@@ -11,7 +11,7 @@ const VERSION_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-
 const SHA_RE = /^[a-f0-9]{40}$/;
 const HMAC_RE = /^[a-f0-9]{64}$/;
 const SUBDOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const MESSAGE_RE = /^AppBasis ulc-linz production runtime ([a-f0-9]{40}) auth-hmac:([a-f0-9]{64}) origin-hmac:([a-f0-9]{64})$/;
+const MESSAGE_RE = /^AppBasis ulc-linz production runtime ([a-f0-9]{40}) auth-hmac:([a-f0-9]{64}) (?: origin-hmac:([a-f0-9]{64}))?$/;
 
 function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
@@ -26,7 +26,8 @@ function versionsBySha(response, authHmac, originHmac) {
     const tag = version?.annotations?.["workers/tag"];
     const match = typeof message === "string" ? MESSAGE_RE.exec(message) : null;
     requireCondition(tag === WORKER_TAG && match !== null, "Unrecognized deployed Worker version.");
-    requireCondition(match[2] === authHmac && match[3] === originHmac, "Worker auth or origin fingerprint drift.");
+    if (match[1] !== EXPECTED_PREVIOUS_SHA && match[1] !== process.env.GITHUB_SHA) continue;
+    requireCondition(match[2] === authHmac && match[3] === originHmac, "Current Worker auth or origin fingerprint drift.");
     const current = result.get(match[1]) || [];
     current.push(version.id);
     result.set(match[1], current);
