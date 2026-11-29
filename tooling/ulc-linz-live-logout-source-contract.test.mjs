@@ -24,6 +24,7 @@ test("live hotfix builds from pinned current production baseline, not newer unre
   assert.match(workflow, /BUILD_ROOT=%s/);
   assert.match(workflow, /cd "\$BUILD_ROOT"/);
   assert.match(workflow, /cd "\$BUILD_ROOT\/apps\/reference"/);
+  assert.ok(workflow.includes("pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/permission-independent-signout-ui.test.ts"));
   assert.doesNotMatch(workflow, /git diff --name-only "\$PREVIOUS_SHA" "\$GITHUB_SHA"/);
 });
 
