@@ -240,6 +240,9 @@ jobs:
       - name: Verify repository and toolchain
         run: pnpm run verify:repo
 
+      - name: Verify ULC live logout hotfix preflight before any manual deploy
+        run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs
+
       - name: Test ULC private runtime refresh safety contract
         run: node --test ./tooling/ulc-linz-m6-private-runtime-refresh.test.mjs
 
