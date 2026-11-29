@@ -6,6 +6,16 @@ const workflow = readFileSync(
   new URL("../.github/workflows/ulc-linz-live-logout-hotfix.yml", import.meta.url),
   "utf8",
 );
+const ci = readFileSync(
+  new URL("../.github/workflows/ci.yml", import.meta.url),
+  "utf8",
+);
+
+test("the full PR quality gate executes the actual live deploy preflight tests", () => {
+  assert.match(ci, /Verify ULC live logout hotfix preflight before any manual deploy/);
+  assert.match(ci, /node --test \.\/tooling\/ulc-linz-live-logout-hotfix\.test\.mjs \.\/tooling\/ulc-linz-live-logout-source-contract\.test\.mjs/);
+  assert.match(workflow, /\.github\/workflows\/ci\.yml\)/);
+});
 
 test("live hotfix builds from pinned current production baseline, not newer unreleased main runtime", () => {
   assert.match(workflow, /git worktree add --detach "\$build_root" "\$PREVIOUS_SHA"/);
