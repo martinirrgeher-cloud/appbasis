@@ -62,21 +62,38 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$PREVIOUS_SHA" "$GITHUB_SHA"
           git merge-base --is-ancestor "$HOTFIX_SHA" "$GITHUB_SHA"
-          git diff --name-only "$PREVIOUS_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/hotfix-changed-files.txt"
+          # Other features landed between the last live release and #747.
+          # They must NEVER be built into this one-purpose production hotfix.
+          # Accept only the hotfix orchestration changes made AFTER the reviewed #747 commit.
+          git diff --name-only "$HOTFIX_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/hotfix-changed-files.txt"
           test -s "$RUNNER_TEMP/hotfix-changed-files.txt"
           while IFS= read -r path; do
             case "$path" in
-              apps/ulc-linz/worker/ui.ts|\
-              apps/ulc-linz/test/permission-independent-signout-ui.test.ts|\
               tooling/ulc-linz-live-logout-hotfix.mjs|\
               tooling/ulc-linz-live-logout-hotfix.test.mjs|\
+              tooling/ulc-linz-live-logout-source-contract.test.mjs|\
               .github/workflows/ulc-linz-live-logout-hotfix.yml) ;;
-              *) echo "Unexpected source change since approved baseline: $path" >&2; exit 1 ;;
+              *) echo "Unexpected source change after approved logout patch: $path" >&2; exit 1 ;;
             esac
           done < "$RUNNER_TEMP/hotfix-changed-files.txt"
           git diff --exit-code "$HOTFIX_SHA" "$GITHUB_SHA" -- apps/ulc-linz/worker/ui.ts
+          # Build from the EXACT previous live release source, replacing only
+          # the reviewed logout UI and adding its regression test.
+          build_root="$RUNNER_TEMP/ulc-logout-verified-runtime"
+          git worktree add --detach "$build_root" "$PREVIOUS_SHA" >/dev/null
+          install -m 0644 apps/ulc-linz/worker/ui.ts "$build_root/apps/ulc-linz/worker/ui.ts"
+          install -m 0644 apps/ulc-linz/test/permission-independent-signout-ui.test.ts \
+            "$build_root/apps/ulc-linz/test/permission-independent-signout-ui.test.ts"
+          test "$(git -C "$build_root" diff --name-only)" = "apps/ulc-linz/worker/ui.ts" || {
+            echo "Unexpected tracked source change in isolated deployment tree." >&2; exit 1;
+          }
+          test "$(git -C "$build_root" ls-files --others --exclude-standard)" = \
+            "apps/ulc-linz/test/permission-independent-signout-ui.test.ts" || {
+            echo "Unexpected new source in isolated deployment tree." >&2; exit 1;
+          }
+          printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
           node --test tooling/ulc-linz-live-logout-hotfix.test.mjs
-          pnpm --version >/dev/null 2>&1 || true
+          node --test tooling/ulc-linz-live-logout-source-contract.test.mjs
 
       - name: Install pinned toolchain
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
@@ -94,6 +111,7 @@ jobs:
       - name: Install dependencies and test permission-independent logout
         run: |
           set -euo pipefail
+          cd "$BUILD_ROOT"
           pnpm install --frozen-lockfile
           pnpm exec vitest run apps/ulc-linz/test/permission-independent-signout-ui.test.ts
 
@@ -167,6 +185,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cd "$BUILD_ROOT"
           node --input-type=module <<'NODE'
           import {writeGeneratedProductionWranglerConfig} from './tooling/generated-production-deploy-config.mjs';
           import {readFile,writeFile} from 'node:fs/promises';
@@ -187,9 +206,9 @@ jobs:
 
       - name: Upload only one new version without deploying it
         shell: bash
-        working-directory: apps/reference
         run: |
           set -euo pipefail
+          cd "$BUILD_ROOT/apps/reference"
           temp="$(mktemp -d)"
           trap 'rm -rf "$temp"' EXIT
           secret_file="$temp/secrets.json"
@@ -242,10 +261,10 @@ jobs:
           jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-before-deploy.json" >/dev/null
 
       - name: Deploy ONLY the just-uploaded checked version to 100 percent
-        working-directory: apps/reference
         shell: bash
         run: |
           set -euo pipefail
+          cd "$BUILD_ROOT/apps/reference"
           pnpm exec wrangler versions deploy "$NEW_VERSION@100%" \
             --name "$TARGET_WORKER" \
             --message "ULC logout hotfix #747 $GITHUB_SHA" \
