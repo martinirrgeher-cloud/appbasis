@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           cd "$BUILD_ROOT"
           pnpm install --frozen-lockfile
-          pnpm exec vitest run apps/ulc-linz/test/permission-independent-signout-ui.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/permission-independent-signout-ui.test.ts
 
       - name: Validate production secrets and derive fingerprints
         shell: bash
