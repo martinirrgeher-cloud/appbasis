@@ -46,3 +46,19 @@ test("hotfix preserves existing live endpoint and checks target before and after
   assert.match(workflow, /wrangler versions deploy "\$NEW_VERSION@100%"/);
   assert.match(workflow, /test "\$GITHUB_RUN_ATTEMPT" = 1/);
 });
+
+
+test("Wrangler write calls use the protected scoped deploy token, not the read-only token", () => {
+  const upload = workflow.split("      - name: Upload only one new version without deploying it")[1]
+    ?.split("      - name: Confirm upload did not change live traffic or pilot access")[0];
+  const deploy = workflow.split("      - name: Deploy ONLY the just-uploaded checked version to 100 percent")[1]
+    ?.split("      - name: Independently verify live Worker")[0];
+  assert.ok(upload, "upload step is present");
+  assert.ok(deploy, "deploy step is present");
+  assert.ok(upload.includes('CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload'));
+  assert.ok(upload.includes('WRANGLER_OUTPUT_FILE_PATH="$output_file" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN"'));
+  assert.ok(deploy.includes('CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions deploy'));
+  const preflight = workflow.split("      - name: Read existing live Cloudflare state only")[1]
+    ?.split("      - name: Require exactly the approved live baseline")[0];
+  assert.ok(preflight?.includes('Authorization: Bearer $CLOUDFLARE_API_TOKEN'), "read-only token remains separate");
+});
