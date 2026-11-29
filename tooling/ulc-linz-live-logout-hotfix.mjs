@@ -37,8 +37,10 @@ function versionsBySha(response, authHmac, originHmac, targetSha) {
 
 function singleVersion(versions, sha, required) {
   const matches = versions.get(sha) || [];
-  requireCondition(!required || matches.length === 1, "Exact target Worker version is not uniquely present.");
+  // Distinguish duplicate versions from an absent required version. This
+  // makes the live safety regression itself deterministic and auditable.
   requireCondition(matches.length <= 1, "Duplicate target Worker versions.");
+  requireCondition(!required || matches.length === 1, "Exact target Worker version is not uniquely present.");
   return matches[0] || null;
 }
 
