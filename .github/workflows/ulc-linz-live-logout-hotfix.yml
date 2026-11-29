@@ -218,10 +218,10 @@ jobs:
           import {writeFile} from 'node:fs/promises';
           await writeFile(process.env.SECRETS_FILE, JSON.stringify({BETTER_AUTH_SECRET:process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET})+'\n', {mode:0o600,flag:'wx'});
           NODE
-          pnpm exec wrangler versions upload --cwd ../ulc-linz --config wrangler.production.generated.json \
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload --cwd ../ulc-linz --config wrangler.production.generated.json \
             --name "$TARGET_WORKER" --secrets-file "$secret_file" --strict --dry-run \
             --experimental-provision=false --experimental-auto-create=false
-          WRANGLER_OUTPUT_FILE_PATH="$output_file" pnpm exec wrangler versions upload \
+          WRANGLER_OUTPUT_FILE_PATH="$output_file" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload \
             --cwd ../ulc-linz --config wrangler.production.generated.json --name "$TARGET_WORKER" \
             --secrets-file "$secret_file" --strict --tag ulc-linz-production-runtime-v1 \
             --message "AppBasis ulc-linz production runtime $GITHUB_SHA auth-hmac:$AUTH_SECRET_FINGERPRINT origin-hmac:$PILOT_ORIGIN_FINGERPRINT" \
@@ -266,7 +266,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$BUILD_ROOT/apps/reference"
-          pnpm exec wrangler versions deploy "$NEW_VERSION@100%" \
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions deploy "$NEW_VERSION@100%" \
             --name "$TARGET_WORKER" \
             --message "ULC logout hotfix #747 $GITHUB_SHA" \
             --experimental-provision=false --experimental-auto-create=false -y
