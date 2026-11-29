@@ -11,13 +11,13 @@ const VERSION_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-
 const SHA_RE = /^[a-f0-9]{40}$/;
 const HMAC_RE = /^[a-f0-9]{64}$/;
 const SUBDOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const MESSAGE_RE = /^AppBasis ulc-linz production runtime ([a-f0-9]{40}) auth-hmac:([a-f0-9]{64}) (?: origin-hmac:([a-f0-9]{64}))?$/;
+const MESSAGE_RE = /^AppBasis ulc-linz production runtime ([a-f0-9]{40}) auth-hmac:([a-f0-9]{64})(?: origin-hmac:([a-f0-9]{64}))?$/;
 
 function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function versionsBySha(response, authHmac, originHmac) {
+function versionsBySha(response, authHmac, originHmac, targetSha) {
   requireCondition(response?.success === true && Array.isArray(response.result), "Invalid Cloudflare version history.");
   const result = new Map();
   for (const version of response.result) {
@@ -26,7 +26,7 @@ function versionsBySha(response, authHmac, originHmac) {
     const tag = version?.annotations?.["workers/tag"];
     const match = typeof message === "string" ? MESSAGE_RE.exec(message) : null;
     requireCondition(tag === WORKER_TAG && match !== null, "Unrecognized deployed Worker version.");
-    if (match[1] !== EXPECTED_PREVIOUS_SHA && match[1] !== process.env.GITHUB_SHA) continue;
+    if (match[1] !== EXPECTED_PREVIOUS_SHA && match[1] !== targetSha) continue;
     requireCondition(match[2] === authHmac && match[3] === originHmac, "Current Worker auth or origin fingerprint drift.");
     const current = result.get(match[1]) || [];
     current.push(version.id);
@@ -75,7 +75,7 @@ export function verifyUlcLinzLiveHotfixState({
   requireCondition(deploymentsResponse?.success === true && VERSION_RE.test(deployment.version?.version_id),
     "Invalid 100-percent production deployment.");
 
-  const bySha = versionsBySha(versionsResponse, authHmac, originHmac);
+  const bySha = versionsBySha(versionsResponse, authHmac, originHmac, targetSha);
   const previousVersion = singleVersion(bySha, EXPECTED_PREVIOUS_SHA, true);
   const targetVersion = singleVersion(bySha, targetSha, phase !== "preflight");
 
