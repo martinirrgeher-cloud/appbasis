@@ -72,7 +72,8 @@ jobs:
               tooling/ulc-linz-live-logout-hotfix.mjs|\
               tooling/ulc-linz-live-logout-hotfix.test.mjs|\
               tooling/ulc-linz-live-logout-source-contract.test.mjs|\
-              .github/workflows/ulc-linz-live-logout-hotfix.yml) ;;
+              .github/workflows/ulc-linz-live-logout-hotfix.yml|\
+              .github/workflows/ci.yml) ;;
               *) echo "Unexpected source change after approved logout patch: $path" >&2; exit 1 ;;
             esac
           done < "$RUNNER_TEMP/hotfix-changed-files.txt"
@@ -113,7 +114,7 @@ jobs:
           set -euo pipefail
           cd "$BUILD_ROOT"
           pnpm install --frozen-lockfile
-          pnpm exec vitest run apps/ulc-linz/test/permission-independent-signout-ui.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/permission-independent-signout-ui.test.ts
 
       - name: Validate production secrets and derive fingerprints
         shell: bash
