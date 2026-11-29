@@ -69,6 +69,7 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
         </a>
         <div class="app-header__actions">
           <button id="app-install" class="app-install" type="button" hidden>App installieren</button>
+          <button id="app-header-sign-out" class="app-header__signout" type="button" hidden aria-label="Abmelden oder Benutzer wechseln">Abmelden</button>
         </div>
       </header>
 
@@ -916,6 +917,8 @@ button, input, select, textarea { font: inherit; }
   backdrop-filter: blur(12px);
 }
 .app-header__actions { display: flex; align-items: center; gap: 6px; }
+.app-header__signout { min-height: 44px; border: 1px solid var(--border-strong); border-radius: 9px; padding: 0 10px; background: white; color: var(--text); font-size: .78rem; font-weight: 750; cursor: pointer; }
+.app-header__signout[hidden] { display: none !important; }
 .app-install { min-height: 36px; border: 1px solid var(--border-strong); border-radius: 9px; padding: 0 9px; background: white; color: var(--text); font-size: .76rem; font-weight: 750; cursor: pointer; }
 .app-brand { display: flex; min-height: var(--touch); align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
 .app-brand__mark {
@@ -2326,6 +2329,7 @@ const elements = {
   passwordMessage: document.querySelector("#password-message"),
   passwordSignOut: document.querySelector("#password-sign-out"),
   appSignOut: document.querySelector("#app-sign-out"),
+  headerSignOut: document.querySelector("#app-header-sign-out"),
   appSessionMessage: document.querySelector("#app-session-message"),
   backgroundSaveStatus: document.querySelector("#app-background-save-status"),
   welcomeEyebrow: document.querySelector("#welcome-eyebrow"),
@@ -2719,6 +2723,7 @@ elements.loginForm?.addEventListener("submit", handleLogin);
 elements.passwordForm?.addEventListener("submit", handlePasswordChange);
 elements.passwordSignOut?.addEventListener("click", () => void handleSignOut());
 elements.appSignOut?.addEventListener("click", () => void handleSignOut());
+elements.headerSignOut?.addEventListener("click", () => void handleSignOut());
 elements.startButton?.addEventListener("click", () => void startCountdown());
 elements.pauseButton?.addEventListener("click", () => void togglePause());
 elements.stopButton?.addEventListener("click", () => void stopCountdown());
@@ -3435,6 +3440,7 @@ async function handleSignOut() {
   setAuthenticatedAppInteractionLocked(true);
   setBusy(true);
   if (elements.appSignOut) elements.appSignOut.disabled = true;
+  if (elements.headerSignOut) elements.headerSignOut.disabled = true;
   if (elements.passwordSignOut) elements.passwordSignOut.disabled = true;
   showMessage(elements.appSessionMessage, "");
   showMessage(elements.passwordMessage, "");
@@ -3462,6 +3468,7 @@ async function handleSignOut() {
   } finally {
     setAuthenticatedAppInteractionLocked(false);
     if (elements.appSignOut) elements.appSignOut.disabled = false;
+    if (elements.headerSignOut) elements.headerSignOut.disabled = false;
     if (elements.passwordSignOut) elements.passwordSignOut.disabled = false;
     setBusy(false);
   }
@@ -8886,6 +8893,9 @@ function showView(view) {
   if (elements.loginView) elements.loginView.hidden = view !== "login";
   if (elements.passwordView) elements.passwordView.hidden = view !== "password";
   if (elements.appView) elements.appView.hidden = view !== "app";
+  // A session may have zero module rights. Sign-out must never depend on the
+  // permission-filtered navigation or its overflow menu.
+  if (elements.headerSignOut) elements.headerSignOut.hidden = view !== "app";
 }
 
 function setBusy(next) {
