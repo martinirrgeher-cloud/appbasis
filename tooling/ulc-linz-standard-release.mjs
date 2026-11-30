@@ -60,6 +60,12 @@ function runGit(args, { cwd } = {}) {
   return p.stdout.trimEnd();
 }
 
+function readGitBlob(sha, path) {
+  const result = spawnSync("git", ["show", sha + ":" + path], { maxBuffer: 8 * 1024 * 1024 });
+  requireValue(result.status === 0, "Pinned source blob is absent: " + path + ".");
+  return result.stdout;
+}
+
 export function verifyReleaseSourceRefs(plan, live, commitSha) {
   validateReleasePlan(plan, live);
   requireValue(SHA.test(commitSha), "Invalid runner Git SHA.");
@@ -80,11 +86,12 @@ export async function assembleReleaseSource(plan, live, root, commitSha) {
   runGit(["worktree", "add", "--detach", root, live.sourceBaseSha]);
   const copies = [UI_PATH, plan.testPath];
   for (const path of copies) {
-    const source = runGit(["show", plan.targetUiCommitSha + ":" + path]);
+    const source = readGitBlob(plan.targetUiCommitSha, path);
     const destination = resolve(root, path);
     requireValue(destination.startsWith(resolve(root) + "/"), "Unsafe release path.");
     await mkdir(dirname(destination), { recursive: true });
-    await writeFile(destination, source + "\n", { encoding: "utf8", mode: 0o644 });
+    await writeFile(destination, source, { mode: 0o644 });
+    requireValue(runGit(["-C", root, "hash-object", path]) === runGit(["rev-parse", plan.targetUiCommitSha + ":" + path]), "Copied source does not match immutable Git blob.");
   }
   const changed = runGit(["-C", root, "diff", "--name-only"]).split("\n").filter(Boolean);
   const added = runGit(["-C", root, "ls-files", "--others", "--exclude-standard"]).split("\n").filter(Boolean);
