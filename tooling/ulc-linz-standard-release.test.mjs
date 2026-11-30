@@ -49,9 +49,29 @@ function state(phase) {
   };
 }
 
-test("recorded production state matches the verified login-proof and source provenance", () => {
-  assert.equal(validateLiveRecord(live).versionId, "61d53066-3e94-476c-82c5-486165e8a4b8");
-  assert.equal(live.uiCommitSha, "5d219117dc20b8f2f3f90e771db4fdf41ba58ec1");
+test("recorded live state accepts future published versions while November provenance remains a fixed fixture", () => {
+  const novemberProof = {
+    schemaVersion: 1,
+    worker: "appbasis-ulc-linz-production",
+    versionId: "61d53066-3e94-476c-82c5-486165e8a4b8",
+    annotationSha: "0b6178ab093a749de863e874d01745656fec7bc5",
+    sourceBaseSha: "763f1f8e96a78e48f9d4e5a82280587e6f722d7a",
+    uiCommitSha: "5d219117dc20b8f2f3f90e771db4fdf41ba58ec1",
+    proof: "https://github.com/martinirrgeher-cloud/appbasis/actions/runs/46494353435",
+  };
+  assert.equal(validateLiveRecord(novemberProof).versionId, novemberProof.versionId);
+  assert.equal(validateLiveRecord(live).schemaVersion, 1);
+  assert.equal(live.sourceBaseSha, novemberProof.sourceBaseSha);
+  const nextLive = {
+    ...live,
+    versionId: "00000000-0000-4000-8000-000000000009",
+    annotationSha: "a".repeat(40),
+    uiCommitSha: "b".repeat(40),
+    proof: "https://github.com/martinirrgeher-cloud/appbasis/actions/runs/123456789",
+  };
+  assert.equal(validateLiveRecord(nextLive).versionId, nextLive.versionId);
+  assert.throws(() => validateReleasePlan(plan, nextLive), /does not match/);
+  assert.equal(validateReleasePlan(plan, nextLive, { requireLiveMatch: false }).id, plan.id);
 });
 
 test("strict plan accepts a reusable UI release ID and rejects unsafe identifiers", () => {
