@@ -43,12 +43,15 @@ export function validateLiveRecord(value) {
   return Object.freeze({ ...value });
 }
 
-export function validateReleasePlan(value, live) {
+export function validateReleasePlan(value, live, { requireLiveMatch = true } = {}) {
   const trusted = validateLiveRecord(live);
   exactKeys(value, ["schemaVersion", "id", "category", "expectedLiveVersionId", "targetUiBlobSha", "testPath", "testBlobSha", "purpose"], "Release plan");
   requireValue(value.schemaVersion === 1 && value.category === "A", "Only class-A UI updates are supported; API, auth and database releases require separate approval.");
   requireValue(typeof value.id === "string" && PLAN_ID.test(value.id) && value.id.length <= 64, "Invalid release plan ID.");
-  requireValue(value.expectedLiveVersionId === trusted.versionId, "Release plan does not match the recorded live Worker version.");
+  requireValue(VERSION.test(value.expectedLiveVersionId), "Invalid expected live Worker version in release plan.");
+  if (requireLiveMatch) {
+    requireValue(value.expectedLiveVersionId === trusted.versionId, "Release plan does not match the recorded live Worker version.");
+  }
   requireValue(SHA.test(value.targetUiBlobSha) && SHA.test(value.testBlobSha), "Target UI or test Git blob hash is invalid.");
   requireValue(typeof value.testPath === "string" && TEST_FILE.test(value.testPath), "A class-A release must have a scoped ULC UI regression test.");
   requireValue(typeof value.purpose === "string" && value.purpose.length >= 8 && value.purpose.length <= 160 && value.purpose.trim() === value.purpose && !/[\r\n]/.test(value.purpose), "Release purpose is invalid.");
@@ -154,19 +157,25 @@ export function verifyUlcStandardReleaseState({
   return Object.freeze({ previousVersion: live.versionId, targetVersion: targetVersion?.id ?? null, activeVersion, phase });
 }
 
-export async function loadReleasePlan(id) {
+export async function loadReleasePlan(id, { allowHistorical = false } = {}) {
   const [live, plan] = await Promise.all([
     readFile(resolve(LIVE_PATH), "utf8").then(JSON.parse),
     readFile(resolve(planPathForId(id)), "utf8").then(JSON.parse),
   ]);
-  validateReleasePlan(plan, live);
+  validateReleasePlan(plan, live, { requireLiveMatch: !allowHistorical });
   requireValue(plan.id === id, "Release ID does not match manifest filename.");
   return { live, plan };
 }
 
 async function cli() {
   const [command, releaseId, ...args] = process.argv.slice(2);
-  const { live, plan } = await loadReleasePlan(releaseId);
+  const { live, plan } = await loadReleasePlan(releaseId, { allowHistorical: command === "lint" });
+  if (command === "lint") {
+    const pending = plan.expectedLiveVersionId === live.versionId;
+    if (pending) verifyReleaseSourceRefs(plan, live, runGit(["rev-parse", "HEAD"]));
+    process.stdout.write(JSON.stringify({ planId: plan.id, pending, state: pending ? "current-reviewed" : "historical-ineligible" }) + "\n");
+    return;
+  }
   if (command === "plan") {
     process.stdout.write(JSON.stringify({ live, plan }) + "\n");
     return;
@@ -198,7 +207,7 @@ async function cli() {
     process.stdout.write(JSON.stringify(value) + "\n");
     return;
   }
-  throw new Error("Usage: node standard-release.mjs <plan|check-source|source|state> <release-id> [arguments]");
+  throw new Error("Usage: node standard-release.mjs <lint|plan|check-source|source|state> <release-id> [arguments]");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
