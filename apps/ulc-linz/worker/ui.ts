@@ -79,7 +79,7 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
           <h1>Willkommen.</h1>
           <p class="summary">Melde dich mit deinem ULC-Benutzer an.</p>
           <form class="form-stack" id="login-form">
-            <label>Benutzername<input id="login-username" autocomplete="username" required /></label>
+            <label>Benutzername<input id="login-username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required /></label>
             <label>Passwort<input id="login-password" type="password" autocomplete="current-password" required /></label>
             <p class="message message--error" id="login-message" role="alert" hidden></p>
             <button class="button button--primary" type="submit">Anmelden</button>
