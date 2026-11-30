@@ -58,10 +58,10 @@ Ein künftiger Workflow `ulc-linz-production-release.yml` muss vor Produktivnutz
 - die vorige Worker-Version als **Rücksprungziel** erfassen (Rollback betrifft nur Worker-Code, keine DB-Migration);
 - Betriebsergebnisse und relevante Versions-IDs in #716 nachvollziehbar hinterlegen.
 
-**Umsetzungsstatus:** Dieser Text beschreibt den Betriebsstandard; der generische Workflow ist **noch zu entwickeln und zu testen**. Bis dahin den bestehenden One-time-Logout-Workflow **nicht für neue Änderungen zweckentfremden**. Nächster eigener Entwicklungs-PR: Quell-Provenienz/Release-Manifest + generischer Workflow, erst Dry-Run/Read-only-Preflight, dann kontrollierte Freigabe eines echten Releases.
+**Umsetzungsstatus:** Ein wiederverwendbarer Workflow für **Klasse-A-UI-Updates** ist als `.github/workflows/ulc-linz-production-release.yml` angelegt. Er verwendet das dokumentierte Live-Quellmanifest in `releases/ulc-linz/current-live.json` und eine eigene, geprüfte Releaseplandatei unter `releases/ulc-linz/plans/`. Er bietet `preflight` (keine Provider-Mutation) und `deploy` (prüfen, hochladen, 100 % kontrolliert umschalten und nachprüfen). Bis zu vollständig grünem CI/Code-Review und einem **separat freigegebenen ersten echten Standardrelease** darf er nicht als vollständig produktionsbewährt bezeichnet werden. Der frühere One-time-Logout-Workflow bleibt unangetastet und darf nicht für andere Features zweckentfremdet werden. Für Klasse B/C sind zusätzliche technische Gates nötig.
 
 ## 5. Bedienablauf nach Einführung
 
-Für normale Kategorie-A-Updates soll die Bedienung auf Folgendes schrumpfen: Änderung als PR abnehmen → CI/Code-Review PASS → einen **„ULC Linz – Production release“**-Workflow für den freigegebenen Commit starten → PASS/FAIL und betroffene Funktion bestätigen.
+Für normale Kategorie-A-Updates besteht die Bedienung aus: UI-Änderung + Test als PR abnehmen → Release-Plan mit festem Quell-SHA als PR prüfen → einen **„ULC Linz – Production release (class A)“**-Workflow für den freigegebenen Releaseplan auf `main` starten (`deploy` und Bestätigung `DEPLOY-ULC-RELEASE`) → PASS/FAIL und betroffene Funktion bestätigen → nach Erfolg `current-live.json` samt belegter Worker-Version für das nächste Release nachführen. Details und Vorlagen: [Releaseplan-Anleitung](../releases/ulc-linz/plans/README.md).
 
 Keine 8er-Erstinbetriebnahmekette, keine manuellen Secretänderungen und keine neuen Einmal-Workflows je kleiner Anpassung. Sobald ein Release fehlgeschlagen ist, sind Folgeaktionen bewusst gestoppt, bis der Live-Stand geprüft wurde.
