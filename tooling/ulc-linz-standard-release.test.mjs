@@ -8,7 +8,8 @@ import {
 
 const live = JSON.parse(readFileSync(new URL("../releases/ulc-linz/current-live.json", import.meta.url), "utf8"));
 const releaseSha = "2".repeat(40);
-const targetUiCommitSha = "3".repeat(40);
+const targetUiBlobSha = "3".repeat(40);
+const testBlobSha = "4".repeat(40);
 const authHmac = "a".repeat(64);
 const originHmac = "b".repeat(64);
 const newVersionId = "00000000-0000-4000-8000-000000000002";
@@ -17,8 +18,9 @@ const plan = Object.freeze({
   id: "ui-training-controls-20261201",
   category: "A",
   expectedLiveVersionId: live.versionId,
-  targetUiCommitSha,
+  targetUiBlobSha,
   testPath: "apps/ulc-linz/test/permission-independent-signout-ui.test.ts",
+  testBlobSha,
   purpose: "Improve the training navigation control layout",
 });
 const annotation = sha => "AppBasis ulc-linz production runtime " + sha +
@@ -64,8 +66,9 @@ test("database, API, secrets and auth changes cannot masquerade as class-A relea
   assert.throws(() => validateReleasePlan({...plan,category:"B"},live), /Only class-A/);
   assert.throws(() => validateReleasePlan({...plan,category:"C"},live), /Only class-A/);
   assert.throws(() => validateReleasePlan({...plan,testPath:"packages/database/src/migrations.test.ts"},live), /scoped/);
-  assert.throws(() => validateReleasePlan({...plan,targetUiCommitSha:live.uiCommitSha},live), /unchanged/);
+  assert.throws(() => validateReleasePlan({...plan,targetUiBlobSha:"invalid"},live), /blob hash/);
   assert.throws(() => validateReleasePlan({...plan,expectedLiveVersionId:"unknown"},live), /does not match/);
+  assert.throws(() => validateReleasePlan({...plan,testBlobSha:"invalid"},live), /blob hash/);
   assert.throws(() => validateReleasePlan({...plan,extra:true},live), /unexpected fields/);
 });
 
