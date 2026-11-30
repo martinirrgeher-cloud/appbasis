@@ -33,6 +33,12 @@ export function validateLiveRecord(value) {
   requireValue(value.schemaVersion === 1 && value.worker === WORKER, "Unexpected live schema or Worker.");
   requireValue(VERSION.test(value.versionId), "Invalid live Worker version ID.");
   requireValue([value.annotationSha, value.sourceBaseSha, value.uiCommitSha].every(v => SHA.test(v)), "Invalid live source lineage.");
+  requireValue(value.sourceBaseSha === "763f1f8e96a78e48f9d4e5a82280587e6f722d7a", "Class-A live source base is not the verified production ancestor.");
+  if (value.versionId === "61d53066-3e94-476c-82c5-486165e8a4b8") {
+    requireValue(value.annotationSha === "0b6178ab093a749de863e874d01745656fec7bc5" &&
+      value.uiCommitSha === "5d219117dc20b8f2f3f90e771db4fdf41ba58ec1",
+      "Initial live UI provenance does not match the approved November release.");
+  }
   requireValue(typeof value.proof === "string" && /^https:\/\/github\.com\/martinirrgeher-cloud\/appbasis\/actions\/runs\/[0-9]+$/.test(value.proof), "Live proof must link to the verified GitHub deployment.");
   return Object.freeze({ ...value });
 }
