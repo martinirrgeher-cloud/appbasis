@@ -87,7 +87,7 @@ test("database, API, secrets and auth changes cannot masquerade as class-A relea
   assert.throws(() => validateReleasePlan({...plan,category:"C"},live), /Only class-A/);
   assert.throws(() => validateReleasePlan({...plan,testPath:"packages/database/src/migrations.test.ts"},live), /scoped/);
   assert.throws(() => validateReleasePlan({...plan,targetUiBlobSha:"invalid"},live), /blob hash/);
-  assert.throws(() => validateReleasePlan({...plan,expectedLiveVersionId:"unknown"},live), /does not match/);
+  assert.throws(() => validateReleasePlan({...plan,expectedLiveVersionId:"00000000-0000-4000-8000-000000000008"},live), /does not match/);
   assert.throws(() => validateReleasePlan({...plan,testBlobSha:"invalid"},live), /blob hash/);
   assert.throws(() => validateReleasePlan({...plan,extra:true},live), /unexpected fields/);
 });
