@@ -249,10 +249,18 @@ jobs:
           node --test ./tooling/ulc-linz-standard-release-workflow.test.mjs
 
       - name: Validate committed ULC class-A release plans
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          for file in releases/ulc-linz/plans/*.json; do
+          plans=(releases/ulc-linz/plans/*.json)
+          if (( ${#plans[@]} > 0 )) && [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+            basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            git -c http.extraheader="AUTHORIZATION: basic $basic" fetch --no-tags --unshallow origin
+            unset basic
+          fi
+          for file in "${plans[@]}"; do
             id="$(basename "$file" .json)"
             node tooling/ulc-linz-standard-release.mjs plan "$id" >/dev/null
             node tooling/ulc-linz-standard-release.mjs check-source "$id" >/dev/null
