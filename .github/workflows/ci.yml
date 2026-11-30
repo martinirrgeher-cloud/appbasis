@@ -243,6 +243,20 @@ jobs:
       - name: Verify ULC live logout hotfix preflight before any manual deploy
         run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs
 
+      - name: Verify reusable ULC production release preflight and source contracts
+        run: |
+          node --test ./tooling/ulc-linz-standard-release.test.mjs
+          node --test ./tooling/ulc-linz-standard-release-workflow.test.mjs
+
+      - name: Validate committed ULC class-A release plans
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for file in releases/ulc-linz/plans/*.json; do
+            id="$(basename "$file" .json)"
+            node tooling/ulc-linz-standard-release.mjs plan "$id" >/dev/null
+          done
+
       - name: Test ULC private runtime refresh safety contract
         run: node --test ./tooling/ulc-linz-m6-private-runtime-refresh.test.mjs
 
