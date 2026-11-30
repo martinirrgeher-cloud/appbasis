@@ -62,6 +62,6 @@ Ein künftiger Workflow `ulc-linz-production-release.yml` muss vor Produktivnutz
 
 ## 5. Bedienablauf nach Einführung
 
-Für normale Kategorie-A-Updates besteht die Bedienung aus: UI-Änderung + Test als PR abnehmen → Release-Plan mit festem Quell-SHA als PR prüfen → einen **„ULC Linz – Production release (class A)“**-Workflow für den freigegebenen Releaseplan auf `main` starten (`deploy` und Bestätigung `DEPLOY-ULC-RELEASE`) → PASS/FAIL und betroffene Funktion bestätigen → nach Erfolg `current-live.json` samt belegter Worker-Version für das nächste Release nachführen. Details und Vorlagen: [Releaseplan-Anleitung](../releases/ulc-linz/plans/README.md).
+Für normale Kategorie-A-Updates besteht die Bedienung aus: UI-Änderung, Regressionstest und Plan mit geprüften UI-/Test-Blob-Hashes **in einem PR** abnehmen → einen **„ULC Linz – Production release (class A)“**-Workflow für den freigegebenen Releaseplan auf `main` starten (`deploy` und Bestätigung `DEPLOY-ULC-RELEASE`) → PASS/FAIL und betroffene Funktion bestätigen → nach Erfolg `current-live.json` samt belegter Worker-Version für das nächste Release nachführen. Details und Vorlagen: [Releaseplan-Anleitung](../releases/ulc-linz/plans/README.md).
 
 Keine 8er-Erstinbetriebnahmekette, keine manuellen Secretänderungen und keine neuen Einmal-Workflows je kleiner Anpassung. Sobald ein Release fehlgeschlagen ist, sind Folgeaktionen bewusst gestoppt, bis der Live-Stand geprüft wurde.
