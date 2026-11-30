@@ -67,6 +67,11 @@ test("live/read-only preflight and both upload/deployed phases use the same prod
   assert.match(step("Independently verify live Worker, no added domains, and 100 percent exact version"), /datenschutz/);
 });
 
+test("historical plans are linted without pinning CI to obsolete UI blobs", () => {
+  assert.match(ci, /ulc-linz-standard-release\.mjs lint "\$id"/);
+  assert.doesNotMatch(ci, /ulc-linz-standard-release\.mjs check-source "\$id"/);
+});
+
 test("the PR quality gate executes the exact standard-release tests before any manual dispatch", () => {
   assert.match(ci, /node --test \.\/tooling\/ulc-linz-standard-release\.test\.mjs/);
   assert.match(ci, /node --test \.\/tooling\/ulc-linz-standard-release-workflow\.test\.mjs/);
