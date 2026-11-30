@@ -43,16 +43,23 @@ jobs:
       ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
 
     steps:
-      - name: Require exact approval, current main, first attempt, and strict patch-only file scope
+      - name: Require current main, exact operator approval and first attempt
         shell: bash
         env:
-          CONFIRMATION: ${{ inputs.confirmation }}
           GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          RELEASE_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          test "$CONFIRMATION" = 'DEPLOY-ULC-LOGOUT-HOTFIX-747'
           test "$GITHUB_REF" = 'refs/heads/main'
           test "$GITHUB_RUN_ATTEMPT" = 1
+          case "$RELEASE_MODE" in
+            preflight) test "$CONFIRMATION" = 'CHECK-ULC-RELEASE' ;;
+            deploy) test "$CONFIRMATION" = 'DEPLOY-ULC-RELEASE' ;;
+            *) echo "Invalid release mode" >&2; exit 1 ;;
+          esac
+          printf '%s' "$RELEASE_ID" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$'
           response="$(mktemp)"
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
             --header "Authorization: Bearer $GH_TOKEN" \
@@ -66,45 +73,29 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Check exact approved UI patch and untouched other runtime files
+      - name: Verify manifest and assemble only explicitly approved UI source
         shell: bash
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor "$PREVIOUS_SHA" "$GITHUB_SHA"
-          git merge-base --is-ancestor "$HOTFIX_SHA" "$GITHUB_SHA"
-          # Other features landed between the last live release and #747.
-          # They must NEVER be built into this one-purpose production hotfix.
-          # Accept only the hotfix orchestration changes made AFTER the reviewed #747 commit.
-          git diff --name-only "$HOTFIX_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/hotfix-changed-files.txt"
-          test -s "$RUNNER_TEMP/hotfix-changed-files.txt"
-          while IFS= read -r path; do
-            case "$path" in
-              tooling/ulc-linz-live-logout-hotfix.mjs|\
-              tooling/ulc-linz-live-logout-hotfix.test.mjs|\
-              tooling/ulc-linz-live-logout-source-contract.test.mjs|\
-              .github/workflows/ulc-linz-live-logout-hotfix.yml|\
-              .github/workflows/ci.yml) ;;
-              *) echo "Unexpected source change after approved logout patch: $path" >&2; exit 1 ;;
-            esac
-          done < "$RUNNER_TEMP/hotfix-changed-files.txt"
-          git diff --exit-code "$HOTFIX_SHA" "$GITHUB_SHA" -- apps/ulc-linz/worker/ui.ts
-          # Build from the EXACT previous live release source, replacing only
-          # the reviewed logout UI and adding its regression test.
-          build_root="$RUNNER_TEMP/ulc-logout-verified-runtime"
-          git worktree add --detach "$build_root" "$PREVIOUS_SHA" >/dev/null
-          install -m 0644 apps/ulc-linz/worker/ui.ts "$build_root/apps/ulc-linz/worker/ui.ts"
-          install -m 0644 apps/ulc-linz/test/permission-independent-signout-ui.test.ts \
-            "$build_root/apps/ulc-linz/test/permission-independent-signout-ui.test.ts"
-          test "$(git -C "$build_root" diff --name-only)" = "apps/ulc-linz/worker/ui.ts" || {
-            echo "Unexpected tracked source change in isolated deployment tree." >&2; exit 1;
-          }
-          test "$(git -C "$build_root" ls-files --others --exclude-standard)" = \
-            "apps/ulc-linz/test/permission-independent-signout-ui.test.ts" || {
-            echo "Unexpected new source in isolated deployment tree." >&2; exit 1;
-          }
-          printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
-          node --test tooling/ulc-linz-live-logout-hotfix.test.mjs
-          node --test tooling/ulc-linz-live-logout-source-contract.test.mjs
+          node --test tooling/ulc-linz-standard-release.test.mjs
+          node --test tooling/ulc-linz-standard-release-workflow.test.mjs
+          node tooling/ulc-linz-standard-release.mjs plan "$RELEASE_ID" > "$RUNNER_TEMP/release-plan.json"
+          jq -e --arg id "$RELEASE_ID" '.plan.id == $id and .plan.category == "A"' "$RUNNER_TEMP/release-plan.json" >/dev/null
+          test_path="$(jq -er '.plan.testPath' "$RUNNER_TEMP/release-plan.json")"
+          test_local="$(printf '%s' "$test_path" | sed 's#^apps/ulc-linz/##')"
+          target_ui_sha="$(jq -er '.plan.targetUiCommitSha' "$RUNNER_TEMP/release-plan.json")"
+          build_root="$RUNNER_TEMP/ulc-standard-release-$GITHUB_RUN_ID"
+          node tooling/ulc-linz-standard-release.mjs source "$RELEASE_ID" "$build_root" \
+            > "$RUNNER_TEMP/release-source.json"
+          jq -e --arg root "$build_root" '.buildRoot == $root' "$RUNNER_TEMP/release-source.json" >/dev/null
+          {
+            printf 'BUILD_ROOT=%s\n' "$build_root"
+            printf 'RELEASE_TEST_LOCAL=%s\n' "$test_local"
+            printf 'TARGET_UI_SHA=%s\n' "$target_ui_sha"
+            printf 'RELEASE_ID=%s\n' "$RELEASE_ID"
+          } >> "$GITHUB_ENV"
 
       - name: Install pinned toolchain
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
