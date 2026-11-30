@@ -85,7 +85,7 @@ jobs:
           jq -e --arg id "$RELEASE_ID" '.plan.id == $id and .plan.category == "A"' "$RUNNER_TEMP/release-plan.json" >/dev/null
           test_path="$(jq -er '.plan.testPath' "$RUNNER_TEMP/release-plan.json")"
           test_local="$(printf '%s' "$test_path" | sed 's#^apps/ulc-linz/##')"
-          target_ui_sha="$(jq -er '.plan.targetUiCommitSha' "$RUNNER_TEMP/release-plan.json")"
+          target_ui_blob="$(jq -er '.plan.targetUiBlobSha' "$RUNNER_TEMP/release-plan.json")"
           build_root="$RUNNER_TEMP/ulc-standard-release-$GITHUB_RUN_ID"
           node tooling/ulc-linz-standard-release.mjs source "$RELEASE_ID" "$build_root" \
             > "$RUNNER_TEMP/release-source.json"
@@ -93,7 +93,7 @@ jobs:
           {
             printf 'BUILD_ROOT=%s\n' "$build_root"
             printf 'RELEASE_TEST_LOCAL=%s\n' "$test_local"
-            printf 'TARGET_UI_SHA=%s\n' "$target_ui_sha"
+            printf 'TARGET_UI_BLOB=%s\n' "$target_ui_blob"
             printf 'RELEASE_ID=%s\n' "$RELEASE_ID"
           } >> "$GITHUB_ENV"
 
@@ -312,7 +312,7 @@ jobs:
           curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "$PILOT_BASE_URL/datenschutz" >/dev/null
           {
             echo '### ULC Linz standard release: verified 100-percent deployment'
-            echo "- Release ID: $RELEASE_ID, UI source: $TARGET_UI_SHA"
+            echo "- Release ID: $RELEASE_ID, reviewed UI blob: $TARGET_UI_BLOB"
             echo '- workers.dev pilot stays enabled; previews and custom domains stay disabled'
             echo '- Exactly one checked Worker version serves 100% of traffic'
             echo '- Next: function-specific browser acceptance (not covered by public smoke)'
