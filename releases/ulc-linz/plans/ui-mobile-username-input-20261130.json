@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "ui-mobile-username-input-20261130",
+  "category": "A",
+  "expectedLiveVersionId": "61d53066-3e94-476c-82c5-486165e8a4b8",
+  "targetUiBlobSha": "864a2c1fea8732af1e96667bb058804bceac590a",
+  "testPath": "apps/ulc-linz/test/login-username-mobile-input.test.ts",
+  "testBlobSha": "bd84657bcd6f5b28efece1586550fae11c6f2dde",
+  "purpose": "Handy-Anmeldung: keine automatische Großschreibung oder Korrektur des Benutzernamens"
+}
