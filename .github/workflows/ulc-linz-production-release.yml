@@ -110,12 +110,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install dependencies and test permission-independent logout
+      - name: Install dependencies, run approved UI regression and typecheck isolated source
+        shell: bash
         run: |
           set -euo pipefail
           cd "$BUILD_ROOT"
           pnpm install --frozen-lockfile
-          pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/permission-independent-signout-ui.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run "./$RELEASE_TEST_LOCAL"
+          pnpm --filter @appbasis/app-ulc-linz typecheck
 
       - name: Validate production secrets and derive fingerprints
         shell: bash
@@ -156,11 +158,11 @@ jobs:
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
 
-      - name: Require exactly the approved live baseline with no altered traffic or domains
+      - name: Require pinned live version and unchanged ingress at 100 percent
         shell: bash
         run: |
           set -euo pipefail
-          node tooling/ulc-linz-live-logout-hotfix.mjs preflight \
+          node tooling/ulc-linz-standard-release.mjs state "$RELEASE_ID" preflight \
             "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
             > "$RUNNER_TEMP/checked-baseline.json"
           old_version="$(jq -er '.previousVersion' "$RUNNER_TEMP/checked-baseline.json")"
@@ -206,7 +208,20 @@ jobs:
           await writeFile(path, JSON.stringify(config,null,2)+'\n', {mode:0o600});
           NODE
 
+      - name: Record read-only preflight result
+        if: inputs.mode == 'preflight'
+        shell: bash
+        run: |
+          {
+            echo '### ULC standard release: read-only preflight PASS'
+            echo "- Release ID: $RELEASE_ID"
+            echo '- Only the pinned class-A UI source was assembled and tested'
+            echo '- Live Worker, 100-percent routing, bindings, secrets and ingress unchanged'
+            echo '- No worker version upload or traffic switch was attempted'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload only one new version without deploying it
+        if: inputs.mode == 'deploy'
         shell: bash
         run: |
           set -euo pipefail
@@ -222,6 +237,7 @@ jobs:
           CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload --cwd ../ulc-linz --config wrangler.production.generated.json \
             --name "$TARGET_WORKER" --secrets-file "$secret_file" --strict --dry-run \
             --experimental-provision=false --experimental-auto-create=false
+          test "${{ inputs.mode }}" = deploy
           WRANGLER_OUTPUT_FILE_PATH="$output_file" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload \
             --cwd ../ulc-linz --config wrangler.production.generated.json --name "$TARGET_WORKER" \
             --secrets-file "$secret_file" --strict --tag ulc-linz-production-runtime-v1 \
@@ -233,6 +249,7 @@ jobs:
           printf 'NEW_VERSION=%s\n' "$new_version" >> "$GITHUB_ENV"
 
       - name: Confirm upload did not change live traffic or pilot access
+        if: inputs.mode == 'deploy'
         shell: bash
         run: |
           set -euo pipefail
@@ -251,6 +268,7 @@ jobs:
           VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/new-version.json"
 
       - name: Require unchanged main immediately before exact version deploy
+        if: inputs.mode == 'deploy'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -263,16 +281,18 @@ jobs:
           jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-before-deploy.json" >/dev/null
 
       - name: Deploy ONLY the just-uploaded checked version to 100 percent
+        if: inputs.mode == 'deploy'
         shell: bash
         run: |
           set -euo pipefail
           cd "$BUILD_ROOT/apps/reference"
           CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions deploy "$NEW_VERSION@100%" \
             --name "$TARGET_WORKER" \
-            --message "ULC logout hotfix #747 $GITHUB_SHA" \
+            --message "ULC class-A release $RELEASE_ID $GITHUB_SHA" \
             --experimental-provision=false --experimental-auto-create=false -y
 
       - name: Independently verify live Worker, no added domains, and 100 percent exact version
+        if: inputs.mode == 'deploy'
         shell: bash
         run: |
           set -euo pipefail
