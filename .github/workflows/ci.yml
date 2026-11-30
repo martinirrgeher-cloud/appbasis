@@ -255,6 +255,7 @@ jobs:
           for file in releases/ulc-linz/plans/*.json; do
             id="$(basename "$file" .json)"
             node tooling/ulc-linz-standard-release.mjs plan "$id" >/dev/null
+            node tooling/ulc-linz-standard-release.mjs check-source "$id" >/dev/null
           done
 
       - name: Test ULC private runtime refresh safety contract
