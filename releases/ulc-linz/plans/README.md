@@ -21,6 +21,8 @@ Der generische Workflow [`ulc-linz-production-release.yml`](../../.github/workfl
 
 Die beiden Datei-Hashes sind mit `git hash-object apps/ulc-linz/worker/ui.ts` und `git hash-object <testPath>` im PR zu bestimmen. Das PR-CI kontrolliert, dass **genau diese beiden Hashes** zum geprüften PR-Code passen. Sie bleiben nach einem Squash-Merge identisch. Der Release-Workflow erstellt einen isolierten Build aus der alten Live-Basis und übernimmt ausschließlich diese geprüfte UI-Datei und den geprüften Test – keine anderen Änderungen aus `main`.
 
+Abgeschlossene Releasepläne bleiben als unveränderliche Historie im Ordner. Das PR-CI prüft ihre unveränderliche Struktur, aber **nur aktuelle Pläne** (deren `expectedLiveVersionId` noch der Live-Version entspricht) gegen die aktuellen UI- und Test-Datei-Hashes. Historische Pläne sind bewusst **nicht mehr deployfähig**; das verhindert Wiederholungen und blockiert die CI nach späteren Updates nicht.
+
 Der Wert `expectedLiveVersionId` muss exakt zum aktuell bestätigten Eintrag in [`current-live.json`](../current-live.json) passen. Vor jedem Release liest der Workflow zusätzlich die *wirklich aktive* Cloudflare-Version aus und blockiert bei Abweichung. Das Quell- und Worker-Manifest gehört zur Freigabe und muss im Review überprüft werden.
 
 ## Normale Bedienung
