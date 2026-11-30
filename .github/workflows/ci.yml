@@ -243,6 +243,28 @@ jobs:
       - name: Verify ULC live logout hotfix preflight before any manual deploy
         run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs
 
+      - name: Verify reusable ULC production release preflight and source contracts
+        run: |
+          node --test ./tooling/ulc-linz-standard-release.test.mjs
+          node --test ./tooling/ulc-linz-standard-release-workflow.test.mjs
+
+      - name: Validate committed ULC class-A release plans
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          plans=(releases/ulc-linz/plans/*.json)
+          if (( ${#plans[@]} > 0 )) && [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+            basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            git -c http.extraheader="AUTHORIZATION: basic $basic" fetch --no-tags --unshallow origin
+            unset basic
+          fi
+          for file in "${plans[@]}"; do
+            id="$(basename "$file" .json)"
+            node tooling/ulc-linz-standard-release.mjs lint "$id" >/dev/null
+          done
+
       - name: Test ULC private runtime refresh safety contract
         run: node --test ./tooling/ulc-linz-m6-private-runtime-refresh.test.mjs
 

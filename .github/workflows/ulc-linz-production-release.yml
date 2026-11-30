@@ -1,0 +1,319 @@
+name: ULC Linz – Production release (class A)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: 'Release plan ID from releases/ulc-linz/plans'
+        required: true
+        type: string
+      mode:
+        description: 'Read-only preflight or approved live update'
+        required: true
+        type: choice
+        options:
+          - preflight
+          - deploy
+        default: preflight
+      confirmation:
+        description: 'CHECK-ULC-RELEASE for preflight; DEPLOY-ULC-RELEASE for deploy'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  production-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: m4-dr
+    env:
+      TARGET_WORKER: appbasis-ulc-linz-production
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+      ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+      ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+      ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+
+    steps:
+      - name: Require current main, exact operator approval and first attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          RELEASE_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          case "$RELEASE_MODE" in
+            preflight) test "$CONFIRMATION" = 'CHECK-ULC-RELEASE' ;;
+            deploy) test "$CONFIRMATION" = 'DEPLOY-ULC-RELEASE' ;;
+            *) echo "Invalid release mode" >&2; exit 1 ;;
+          esac
+          printf '%s' "$RELEASE_ID" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$'
+          response="$(mktemp)"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$response"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$response" >/dev/null
+
+      - name: Check out immutable main with full ancestry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify manifest and assemble only explicitly approved UI source
+        shell: bash
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-standard-release.test.mjs
+          node --test tooling/ulc-linz-standard-release-workflow.test.mjs
+          node tooling/ulc-linz-standard-release.mjs plan "$RELEASE_ID" > "$RUNNER_TEMP/release-plan.json"
+          jq -e --arg id "$RELEASE_ID" '.plan.id == $id and .plan.category == "A"' "$RUNNER_TEMP/release-plan.json" >/dev/null
+          test_path="$(jq -er '.plan.testPath' "$RUNNER_TEMP/release-plan.json")"
+          test_local="$(printf '%s' "$test_path" | sed 's#^apps/ulc-linz/##')"
+          target_ui_blob="$(jq -er '.plan.targetUiBlobSha' "$RUNNER_TEMP/release-plan.json")"
+          build_root="$RUNNER_TEMP/ulc-standard-release-$GITHUB_RUN_ID"
+          node tooling/ulc-linz-standard-release.mjs source "$RELEASE_ID" "$build_root" \
+            > "$RUNNER_TEMP/release-source.json"
+          jq -e --arg root "$build_root" '.buildRoot == $root' "$RUNNER_TEMP/release-source.json" >/dev/null
+          {
+            printf 'BUILD_ROOT=%s\n' "$build_root"
+            printf 'RELEASE_TEST_LOCAL=%s\n' "$test_local"
+            printf 'TARGET_UI_BLOB=%s\n' "$target_ui_blob"
+            printf 'RELEASE_ID=%s\n' "$RELEASE_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Install pinned toolchain
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies, run approved UI regression and typecheck isolated source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run "./$RELEASE_TEST_LOCAL"
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+
+      - name: Validate production secrets and derive fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_WRITE_TOKEN ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET ULC_LINZ_PRODUCTION_DATABASE_URL ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL; do
+            test -n "$(printenv "$key")" || { echo "Missing protected input $key" >&2; exit 1; }
+            echo "::add-mask::$(printenv "$key")"
+          done
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          import {appendFile} from 'node:fs/promises';
+          const s = process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
+          if (!s || s.length < 32 || s.trim() !== s) throw new Error('Auth secret contract invalid.');
+          const fingerprint = createHmac('sha256', s).update('appbasis:ulc-linz:production:better-auth-secret:v1').digest('hex');
+          await appendFile(process.env.GITHUB_ENV, 'AUTH_SECRET_FINGERPRINT=' + fingerprint + '\n');
+          NODE
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+            > "$RUNNER_TEMP/account-subdomain.json"
+          node --input-type=module <<'NODE'
+          import {derivePilotOrigin} from './tooling/ulc-linz-live-logout-hotfix.mjs';
+          import {readFile, appendFile} from 'node:fs/promises';
+          const response=JSON.parse(await readFile(process.env.RUNNER_TEMP+'/account-subdomain.json','utf8'));
+          const {baseURL, originHmac}=derivePilotOrigin(response);
+          await appendFile(process.env.GITHUB_ENV, 'PILOT_BASE_URL='+baseURL+'\nPILOT_ORIGIN_FINGERPRINT='+originHmac+'\n');
+          NODE
+
+      - name: Read existing live Cloudflare state only
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+
+      - name: Require pinned live version and unchanged ingress at 100 percent
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tooling/ulc-linz-standard-release.mjs state "$RELEASE_ID" preflight \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/checked-baseline.json"
+          old_version="$(jq -er '.previousVersion' "$RUNNER_TEMP/checked-baseline.json")"
+          echo "::add-mask::$old_version"
+          printf 'PREVIOUS_VERSION=%s\n' "$old_version" >> "$GITHUB_ENV"
+
+      - name: Verify deployed version bindings and derive exact reuse IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$PREVIOUS_VERSION" > "$RUNNER_TEMP/previous-version.json"
+          VERSION_ID="$PREVIOUS_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids "$RUNNER_TEMP/previous-version.json" \
+            > "$RUNNER_TEMP/verified-bindings.json"
+          app_id="$(jq -er '.applicationHyperdriveId' "$RUNNER_TEMP/verified-bindings.json")"
+          security_id="$(jq -er '.securityLogHyperdriveId' "$RUNNER_TEMP/verified-bindings.json")"
+          echo "::add-mask::$app_id"
+          echo "::add-mask::$security_id"
+          printf 'HYPERDRIVE_ID=%s\nSECURITY_LOG_HYPERDRIVE_ID=%s\n' "$app_id" "$security_id" >> "$GITHUB_ENV"
+
+      - name: Generate checked live config from the approved production config contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          node --input-type=module <<'NODE'
+          import {writeGeneratedProductionWranglerConfig} from './tooling/generated-production-deploy-config.mjs';
+          import {readFile,writeFile} from 'node:fs/promises';
+          const path='./apps/ulc-linz/wrangler.production.generated.json';
+          await writeGeneratedProductionWranglerConfig({
+            appId:'ulc-linz',
+            hyperdriveId:process.env.HYPERDRIVE_ID,
+            securityLogHyperdriveId:process.env.SECURITY_LOG_HYPERDRIVE_ID,
+            baseURL:process.env.PILOT_BASE_URL,
+            entrypoint:'./worker/production-protected.ts',
+            outputPath:path
+          });
+          const config=JSON.parse(await readFile(path,'utf8'));
+          if (config.workers_dev !== false || config.preview_urls !== false || config.keep_vars !== true) throw new Error('Generated config contract drift.');
+          config.workers_dev=true; // Keep the already-enabled production pilot URL; do not change routing
+          await writeFile(path, JSON.stringify(config,null,2)+'\n', {mode:0o600});
+          NODE
+
+      - name: Record read-only preflight result
+        if: inputs.mode == 'preflight'
+        shell: bash
+        run: |
+          {
+            echo '### ULC standard release: read-only preflight PASS'
+            echo "- Release ID: $RELEASE_ID"
+            echo '- Only the pinned class-A UI source was assembled and tested'
+            echo '- Live Worker, 100-percent routing, bindings, secrets and ingress unchanged'
+            echo '- No worker version upload or traffic switch was attempted'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload only one new version without deploying it
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/apps/reference"
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          secret_file="$temp/secrets.json"
+          output_file="$temp/upload.json"
+          SECRETS_FILE="$secret_file" node --input-type=module <<'NODE'
+          import {writeFile} from 'node:fs/promises';
+          await writeFile(process.env.SECRETS_FILE, JSON.stringify({BETTER_AUTH_SECRET:process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET})+'\n', {mode:0o600,flag:'wx'});
+          NODE
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload --cwd ../ulc-linz --config wrangler.production.generated.json \
+            --name "$TARGET_WORKER" --secrets-file "$secret_file" --strict --dry-run \
+            --experimental-provision=false --experimental-auto-create=false
+          test "${{ inputs.mode }}" = deploy
+          WRANGLER_OUTPUT_FILE_PATH="$output_file" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload \
+            --cwd ../ulc-linz --config wrangler.production.generated.json --name "$TARGET_WORKER" \
+            --secrets-file "$secret_file" --strict --tag ulc-linz-production-runtime-v1 \
+            --message "AppBasis ulc-linz production runtime $GITHUB_SHA auth-hmac:$AUTH_SECRET_FINGERPRINT origin-hmac:$PILOT_ORIGIN_FINGERPRINT" \
+            --experimental-provision=false --experimental-auto-create=false
+          new_version="$(jq -er 'select(.type == "version-upload") | .version_id' "$output_file" | tail -n 1)"
+          test -n "$new_version"
+          echo "::add-mask::$new_version"
+          printf 'NEW_VERSION=%s\n' "$new_version" >> "$GITHUB_ENV"
+
+      - name: Confirm upload did not change live traffic or pilot access
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+          node tooling/ulc-linz-standard-release.mjs state "$RELEASE_ID" uploaded \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/checked-upload.json"
+          jq -e --arg id "$NEW_VERSION" '.targetVersion == $id' "$RUNNER_TEMP/checked-upload.json" >/dev/null
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "$auth" "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_VERSION" > "$RUNNER_TEMP/new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/new-version.json"
+
+      - name: Require unchanged main immediately before exact version deploy
+        if: inputs.mode == 'deploy'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$RUNNER_TEMP/main-before-deploy.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-before-deploy.json" >/dev/null
+
+      - name: Deploy ONLY the just-uploaded checked version to 100 percent
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/apps/reference"
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions deploy "$NEW_VERSION@100%" \
+            --name "$TARGET_WORKER" \
+            --message "ULC class-A release $RELEASE_ID $GITHUB_SHA" \
+            --experimental-provision=false --experimental-auto-create=false -y
+
+      - name: Independently verify live Worker, no added domains, and 100 percent exact version
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+          node tooling/ulc-linz-standard-release.mjs state "$RELEASE_ID" deployed \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/checked-deployed.json"
+          jq -e --arg id "$NEW_VERSION" '.targetVersion == $id' "$RUNNER_TEMP/checked-deployed.json" >/dev/null
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "$auth" "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_VERSION" > "$RUNNER_TEMP/actual-new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/actual-new-version.json"
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "$PILOT_BASE_URL/datenschutz" >/dev/null
+          {
+            echo '### ULC Linz standard release: verified 100-percent deployment'
+            echo "- Release ID: $RELEASE_ID, reviewed UI blob: $TARGET_UI_BLOB"
+            echo '- workers.dev pilot stays enabled; previews and custom domains stay disabled'
+            echo '- Exactly one checked Worker version serves 100% of traffic'
+            echo '- Next: function-specific browser acceptance (not covered by public smoke)'
+          } >> "$GITHUB_STEP_SUMMARY"
