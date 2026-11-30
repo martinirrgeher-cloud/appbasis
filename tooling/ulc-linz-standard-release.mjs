@@ -45,11 +45,11 @@ export function validateLiveRecord(value) {
 
 export function validateReleasePlan(value, live) {
   const trusted = validateLiveRecord(live);
-  exactKeys(value, ["schemaVersion", "id", "category", "expectedLiveVersionId", "targetUiCommitSha", "testPath", "purpose"], "Release plan");
+  exactKeys(value, ["schemaVersion", "id", "category", "expectedLiveVersionId", "targetUiBlobSha", "testPath", "testBlobSha", "purpose"], "Release plan");
   requireValue(value.schemaVersion === 1 && value.category === "A", "Only class-A UI updates are supported; API, auth and database releases require separate approval.");
   requireValue(typeof value.id === "string" && PLAN_ID.test(value.id) && value.id.length <= 64, "Invalid release plan ID.");
   requireValue(value.expectedLiveVersionId === trusted.versionId, "Release plan does not match the recorded live Worker version.");
-  requireValue(SHA.test(value.targetUiCommitSha) && value.targetUiCommitSha !== trusted.uiCommitSha, "Target UI SHA is missing or unchanged.");
+  requireValue(SHA.test(value.targetUiBlobSha) && SHA.test(value.testBlobSha), "Target UI or test Git blob hash is invalid.");
   requireValue(typeof value.testPath === "string" && TEST_FILE.test(value.testPath), "A class-A release must have a scoped ULC UI regression test.");
   requireValue(typeof value.purpose === "string" && value.purpose.length >= 8 && value.purpose.length <= 160 && value.purpose.trim() === value.purpose && !/[\r\n]/.test(value.purpose), "Release purpose is invalid.");
   return Object.freeze({ ...value });
@@ -75,15 +75,17 @@ function readGitBlob(sha, path) {
 export function verifyReleaseSourceRefs(plan, live, commitSha) {
   validateReleasePlan(plan, live);
   requireValue(SHA.test(commitSha), "Invalid runner Git SHA.");
-  for (const sha of [live.sourceBaseSha, live.uiCommitSha, plan.targetUiCommitSha]) {
+  for (const sha of [live.sourceBaseSha, live.uiCommitSha]) {
     runGit(["cat-file", "-e", sha + "^{commit}"]);
     runGit(["merge-base", "--is-ancestor", sha, commitSha]);
   }
   const oldBlob = runGit(["rev-parse", live.uiCommitSha + ":" + UI_PATH]);
-  const newBlob = runGit(["rev-parse", plan.targetUiCommitSha + ":" + UI_PATH]);
+  const newBlob = runGit(["rev-parse", commitSha + ":" + UI_PATH]);
+  requireValue(newBlob === plan.targetUiBlobSha, "UI blob differs from reviewed release plan.");
   requireValue(oldBlob !== newBlob, "Target UI content is identical to currently deployed UI.");
-  runGit(["cat-file", "-e", plan.targetUiCommitSha + ":" + plan.testPath]);
-  return Object.freeze({ oldBlob, newBlob });
+  const testBlob = runGit(["rev-parse", commitSha + ":" + plan.testPath]);
+  requireValue(testBlob === plan.testBlobSha, "Regression-test blob differs from reviewed release plan.");
+  return Object.freeze({ oldBlob, newBlob, testBlob });
 }
 
 export async function assembleReleaseSource(plan, live, root, commitSha) {
@@ -92,12 +94,12 @@ export async function assembleReleaseSource(plan, live, root, commitSha) {
   runGit(["worktree", "add", "--detach", root, live.sourceBaseSha]);
   const copies = [UI_PATH, plan.testPath];
   for (const path of copies) {
-    const source = readGitBlob(plan.targetUiCommitSha, path);
+    const source = readGitBlob(commitSha, path);
     const destination = resolve(root, path);
     requireValue(destination.startsWith(resolve(root) + "/"), "Unsafe release path.");
     await mkdir(dirname(destination), { recursive: true });
     await writeFile(destination, source, { mode: 0o644 });
-    requireValue(runGit(["-C", root, "hash-object", path]) === runGit(["rev-parse", plan.targetUiCommitSha + ":" + path]), "Copied source does not match immutable Git blob.");
+    requireValue(runGit(["-C", root, "hash-object", path]) === runGit(["rev-parse", commitSha + ":" + path]), "Copied source does not match immutable Git blob.");
   }
   const changed = runGit(["-C", root, "diff", "--name-only"]).split("\n").filter(Boolean);
   const added = runGit(["-C", root, "ls-files", "--others", "--exclude-standard"]).split("\n").filter(Boolean);
@@ -169,6 +171,11 @@ async function cli() {
     process.stdout.write(JSON.stringify({ live, plan }) + "\n");
     return;
   }
+  if (command === "check-source") {
+    const value = verifyReleaseSourceRefs(plan, live, runGit(["rev-parse", "HEAD"]));
+    process.stdout.write(JSON.stringify(value) + "\n");
+    return;
+  }
   if (command === "source") {
     requireValue(args.length === 1, "Expected isolated build directory.");
     const value = await assembleReleaseSource(plan, live, args[0], process.env.GITHUB_SHA);
@@ -191,7 +198,7 @@ async function cli() {
     process.stdout.write(JSON.stringify(value) + "\n");
     return;
   }
-  throw new Error("Usage: node standard-release.mjs <plan|source|state> <release-id> [arguments]");
+  throw new Error("Usage: node standard-release.mjs <plan|check-source|source|state> <release-id> [arguments]");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
