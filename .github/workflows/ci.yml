@@ -324,6 +324,9 @@ jobs:
       - name: Test ULC K2 isolated backup and restore policy (no provider access)
         run: node --test ./tooling/ulc-linz-k2-backup-plan.test.mjs
 
+      - name: Guard actual ULC K2 offline restore workflow against external mutations
+        run: node --test ./tooling/ulc-linz-k2-offline-restore-workflow.test.mjs
+
       - name: Test read-only ULC production onboarding readiness and no-data-output contract
         run: node --test ./tooling/ulc-linz-production-onboarding-readonly.test.mjs
 
