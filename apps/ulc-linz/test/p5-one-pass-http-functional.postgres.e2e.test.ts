@@ -181,6 +181,24 @@ suite("ULC P5 one-pass synthetic real-HTTP functional admission", () => {
       "INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES ($1,$2,$3,$4)",
       [SUBJECT, ORG, "Synthetic", "P5"],
     );
+    // An authorized trainer needs an actual current group assignment.
+    // These are synthetic data in the disposable local PostgreSQL only.
+    await sql().unsafe(
+      "INSERT INTO appbasis_trainer(id,organization_id,first_name,last_name) VALUES ($1,$2,$3,$4)",
+      [trainerId + "-subject", ORG, "Synthetic", "P5 Trainer"],
+    );
+    await sql().unsafe(
+      "INSERT INTO appbasis_training_group(id,organization_id,name) VALUES ($1,$2,$3)",
+      ["p5-training-group", ORG, "P5 Synthetic Group"],
+    );
+    await sql().unsafe(
+      "INSERT INTO appbasis_trainer_group_membership(organization_id,trainer_id,group_id) VALUES ($1,$2,$3)",
+      [ORG, trainerId + "-subject", "p5-training-group"],
+    );
+    await sql().unsafe(
+      "INSERT INTO appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES ($1,$2,$3,$4::date)",
+      [ORG, SUBJECT, "p5-training-group", "2026-01-01"],
+    );
   }, 120_000);
 
   afterAll(async () => {
