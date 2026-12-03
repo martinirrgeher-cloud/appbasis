@@ -6,6 +6,8 @@
 
 A fully restored, *technical* copy of one actual encrypted daily ULC Linz EU-R2 backup is now supported through [ULC Linz K2 – verschlüsseltes Backup offline wiederherstellen](../.github/workflows/ulc-linz-k2-offline-restore.yml).
 
+**Eingabehinweis:** Beim ersten Funktionslauf [#47191372648](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47191372648) enthielt der manuell eingefügte Backup-Key ein führendes Tab-Zeichen. Die strikte Scope-Prüfung stoppte korrekt, noch bevor R2 geöffnet wurde. Die überarbeitete Eingabeprüfung entfernt ausschließlich äußere ASCII-Leerzeichen, Tabulatoren und Zeilenenden, validiert danach den vollständigen Key weiterhin unverändert streng und lehnt innere Steuerzeichen/fremde Datenbank-/App-Präfixe ab. Die Live-Neon-Datenbankadresse wird für diesen **Offline**-Workflow nicht mehr benötigt oder als Secret an ihn übergeben. Nach einem gescheiterten Lauf immer einen **neuen** Workflow-Lauf auslösen, niemals Re-run.
+
 The workflow is manually initiated on the **main** branch and uses the already tested **ulc-linz-k2-backup** environment with read-only operations against R2. It accepts a single explicitly scoped daily **backup_key** and exact operator confirmation **VERIFY-ULC-OFFLINE-RESTORE**. For the ULC production backup created on 03.12.2026 the repository-defined key is **appbasis/ulc-linz/pilot/db/neondb/daily/2026-12-03.tar.aesgcm** (verify the source workflow run before launching).
 
 It performs the following checks, without transmitting database rows or credentials into the Actions log:
