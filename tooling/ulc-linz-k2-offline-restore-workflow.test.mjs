@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 
 import { assertUlcBackupKey } from "./ulc-linz-k2-backup-plan.mjs";
@@ -101,4 +102,28 @@ test("workflow has no external data-mutation path, secret exposure or persistent
   const cleanup = step("Destroy transient confidential backup files");
   assert.match(cleanup, /if: always\(\) && steps\.backup\.outputs\.workspace != ''/);
   assert.match(cleanup, /rm -rf -- "\$WORK"/);
+});
+
+test("pasted leading/trailing tabs and spaces are removed before the strict key validator", () => {
+  const verifier = step("Verify source key, encryption tools and recovery safety contract");
+  const shellLine = String.raw`CLEAN_BACKUP_KEY="$(printf '%s' "$BACKUP_KEY" | sed -e 's/^[[:blank:]]*//' -e 's/[[:blank:]]*$//')"`;
+  assert.ok(verifier.includes(shellLine), "only outer ASCII blanks may be normalized");
+  assert.match(verifier, /ulc-linz-k2-backup-plan\.mjs key "\$CLEAN_BACKUP_KEY"/);
+  assert.match(verifier, /printf 'BACKUP_KEY=%s\\n' "\$CLEAN_BACKUP_KEY" >> "\$GITHUB_ENV"/);
+  const normalize = (raw) => execFileSync("bash", ["-c",
+    "printf '%s' \\"$BACKUP_KEY\\" | sed -e 's/^[[:blank:]]*//' -e 's/[[:blank:]]*$//'"],
+    { encoding: "utf8", env: { ...process.env, BACKUP_KEY: raw } });
+  for (const raw of ["\t" + key, " \t" + key + "\t ", key]) {
+    const cleaned = normalize(raw);
+    assert.equal(cleaned, key);
+    assert.equal(assertUlcBackupKey(cleaned, "neondb"), key);
+  }
+  for (const raw of [
+    "\t" + key.replace("/neondb/", "/another/") + "\t",
+    key.replace("/daily/", "/weekly/"),
+    key.replace("/daily/", "/daily/ \t"),
+    key.slice(0, -4) + "\nunsafe",
+  ]) {
+    assert.throws(() => assertUlcBackupKey(normalize(raw), "neondb"));
+  }
 });
