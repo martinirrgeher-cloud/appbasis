@@ -61,15 +61,18 @@ jobs:
 
       - name: Verify source key, encryption tools and recovery safety contract
         shell: bash
-        env:
-          APPBASIS_ULC_SOURCE_DATABASE_URL: ${{ secrets.APPBASIS_ULC_SOURCE_DATABASE_URL }}
         run: |
           set -euo pipefail
-          test -n "$APPBASIS_ULC_SOURCE_DATABASE_URL"
-          echo "::add-mask::$APPBASIS_ULC_SOURCE_DATABASE_URL"
           node --test ./tooling/ulc-linz-k2-offline-restore-workflow.test.mjs
-          node ./tooling/ulc-linz-k2-backup-plan.mjs source >/dev/null
-          node ./tooling/ulc-linz-k2-backup-plan.mjs key "$BACKUP_KEY" >/dev/null
+          # Never connect to the live Neon database for an offline archive restore.
+          # Strip only surrounding manual-input whitespace; the existing strict
+          # day, object-prefix and database scope validator is authoritative.
+          NORMALIZED_BACKUP_KEY="$(node ./tooling/ulc-linz-k2-offline-restore-input.mjs)"
+          node ./tooling/ulc-linz-k2-backup-plan.mjs key "$NORMALIZED_BACKUP_KEY" >/dev/null
+          printf 'BACKUP_KEY=%s\n' "$NORMALIZED_BACKUP_KEY" >> "$GITHUB_ENV"
+          if [[ "$BACKUP_KEY" != "$NORMALIZED_BACKUP_KEY" ]]; then
+            echo 'Surrounding whitespace from the manual backup key was removed before strict validation.' >> "$GITHUB_STEP_SUMMARY"
+          fi
           command -v docker
           command -v aws
           command -v jq
