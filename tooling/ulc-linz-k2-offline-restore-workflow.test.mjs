@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { assertUlcBackupKey } from "./ulc-linz-k2-backup-plan.mjs";
+import { normalizeUlcOfflineRestoreBackupKey } from "./ulc-linz-k2-offline-restore-input.mjs";
 
 const workflow = readFileSync(
   new URL("../.github/workflows/ulc-linz-k2-offline-restore.yml", import.meta.url),
@@ -43,8 +44,11 @@ test("only fixed scoped ULC daily archive keys are accepted", () => {
     key.replace(".tar.aesgcm", ".sql"),
     key.replace("2026-12-03", "2026-02-30"),
   ]) assert.throws(() => assertUlcBackupKey(unsafe, "neondb"));
-  assert.match(step("Verify source key, encryption tools and recovery safety contract"),
-    /ulc-linz-k2-backup-plan\.mjs key "\$BACKUP_KEY"/);
+  const check = step("Verify source key, encryption tools and recovery safety contract");
+  assert.match(check, /ulc-linz-k2-offline-restore-input\.mjs/);
+  assert.match(check, /ulc-linz-k2-backup-plan\.mjs key "\$NORMALIZED_BACKUP_KEY"/);
+  assert.match(check, /printf 'BACKUP_KEY=%s\\n' "\$NORMALIZED_BACKUP_KEY" >> "\$GITHUB_ENV"/);
+  assert.doesNotMatch(check, /APPBASIS_ULC_SOURCE_DATABASE_URL|neondb_owner/);
 });
 
 test("read-only provider steps use exactly the backup credentials with checked encryption", () => {
@@ -101,4 +105,31 @@ test("workflow has no external data-mutation path, secret exposure or persistent
   const cleanup = step("Destroy transient confidential backup files");
   assert.match(cleanup, /if: always\(\) && steps\.backup\.outputs\.workspace != ''/);
   assert.match(cleanup, /rm -rf -- "\$WORK"/);
+});
+
+test("manual backup key whitespace is normalized only at ASCII boundaries", () => {
+  const clean = normalizeUlcOfflineRestoreBackupKey(key, "neondb");
+  assert.equal(clean, key);
+  for (const raw of ["\t" + key, " " + key + "\r\n", "\t  " + key + " \n\t"]) {
+    assert.equal(normalizeUlcOfflineRestoreBackupKey(raw, "neondb"), key);
+  }
+  for (const raw of [
+    key.replace("/daily/", "/daily/ "),
+    key.replace("/daily/", "/daily/\t"),
+    key.replace("/neondb/", "/otherdb/"),
+    key.replace("2026-12-03", "2026-02-30"),
+    "appbasis/ulc-linz/pilot/db/neondb/daily/2026-12-03.sql",
+    "\u200b" + key,
+    key + "\u200b",
+    "\nMALICIOUS_ENV=yes\n" + key + "\nTRAILING=bad",
+  ]) {
+    assert.throws(() => normalizeUlcOfflineRestoreBackupKey(raw, "neondb"));
+  }
+  assert.throws(() => normalizeUlcOfflineRestoreBackupKey(42, "neondb"));
+  assert.throws(() => normalizeUlcOfflineRestoreBackupKey(key, "anotherdb"));
+});
+
+test("offline restore does not receive live Neon source URL or request Neon credentials", () => {
+  assert.doesNotMatch(workflow, /secrets\.APPBASIS_ULC_SOURCE_DATABASE_URL/);
+  assert.doesNotMatch(workflow, /ulc-linz-k2-backup-plan\.mjs source/);
 });
