@@ -144,10 +144,12 @@ export function createUlcDocumentationGroupScope(
            ON trainer.organization_id = tg.organization_id
           AND trainer.id = tg.trainer_id AND trainer.is_active = true
          WHERE ag.organization_id = $1 AND ag.athlete_id = $2
-           AND ag.started_on <= $4::date
-           AND (ag.ended_on IS NULL OR ag.ended_on >= $4::date)
+           -- A trainer may only operate on *currently* assigned athletes;
+           -- the day parameter is validated, but does not expand permissions.
+           AND ag.started_on <= CURRENT_DATE
+           AND (ag.ended_on IS NULL OR ag.ended_on >= CURRENT_DATE)
          LIMIT 1`,
-        [organizationId, subjectId, current.subjectId, sessionDate],
+        [organizationId, subjectId, current.subjectId],
       );
       return rows.length === 1 && rows[0]?.athlete_id === subjectId;
     },
