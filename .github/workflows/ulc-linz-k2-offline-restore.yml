@@ -201,6 +201,22 @@ jobs:
                 # Report only a five-character server code. Raw logs can contain backup data.
                 SQLSTATE="$(sed -nE "s/^ULC_SQLSTATE:([0-9A-Z]{5}):ERROR:[[:space:]].*/\1/p" "$ROOT/postgres.log" | sed -n "1p")"
                 echo "ULC K2 offline pg_restore failed (server SQLSTATE: ${SQLSTATE:-unavailable})." >&2
+                # Only fixed labels leave the container. SQL, object names and values stay private.
+                CATEGORY=other
+                for candidate in "unrecognized configuration parameter" "invalid value for parameter" "unrecognized parameter" "unrecognized locale" "invalid locale" "out of bounds" "extension"; do
+                  if grep -Fq "ERROR:  $candidate" "$ROOT/restore.log"; then
+                    CATEGORY="$candidate"
+                    break
+                  fi
+                done
+                COMMAND=other
+                for candidate in "SET" "SELECT" "CREATE TABLE" "CREATE INDEX" "CREATE EXTENSION" "CREATE COLLATION" "CREATE POLICY" "CREATE FUNCTION" "ALTER TABLE" "COPY"; do
+                  if grep -Fq "Command was: $candidate " "$ROOT/restore.log"; then
+                    COMMAND="$candidate"
+                    break
+                  fi
+                done
+                echo "Restore error category=$CATEGORY command=$COMMAND" >&2
                 exit 1
               fi
               OWNERS="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
