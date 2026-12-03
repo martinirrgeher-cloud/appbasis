@@ -107,6 +107,39 @@ describeLocal("P4 documentation real membership and capability SQL authorization
       `INSERT INTO appbasis_permission_principal_role(principal_id,role_id)
        VALUES ($1,$2)`, [id, "ulc-linz:" + role],
     );
+    if (role === "trainer") {
+      // The new real group fence requires a genuine current trainer-group
+      // assignment and athletes in that group. Do not bypass the guard.
+      const group = "synthetic-p4-documentation-group";
+      await db().client.unsafe(
+        `INSERT INTO appbasis_training_group(id,organization_id,name)
+         VALUES ($1,$2,'Synthetic P4 Documentation Group') ON CONFLICT DO NOTHING`,
+        [group, org],
+      );
+      await db().client.unsafe(
+        `INSERT INTO appbasis_trainer(id,organization_id,first_name,last_name)
+         VALUES ($1,$2,'Synthetic','Trainer') ON CONFLICT DO NOTHING`,
+        [subject, org],
+      );
+      await db().client.unsafe(
+        `INSERT INTO appbasis_trainer_group_membership(organization_id,trainer_id,group_id)
+         VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+        [org, subject, group],
+      );
+      for (const athleteId of ["synthetic-p4-target", "p03-atomic-athlete"]) {
+        await db().client.unsafe(
+          `INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name)
+           VALUES ($1,$2,'Synthetic','Athlete') ON CONFLICT DO NOTHING`,
+          [athleteId, org],
+        );
+        await db().client.unsafe(
+          `INSERT INTO appbasis_athlete_group_membership
+             (organization_id,athlete_id,group_id,started_on)
+           VALUES ($1,$2,$3,'2026-01-01'::date) ON CONFLICT DO NOTHING`,
+          [org, athleteId, group],
+        );
+      }
+    }
     return { id, subject, org };
   }
 
@@ -186,6 +219,17 @@ describeLocal("P4 documentation real membership and capability SQL authorization
     await expect(access().assertEditAccess(current(person.id))).resolves.toMatchObject({
       organizationId: person.org, actorPrincipalId: person.id, subjectId: null, canEdit: true,
     });
+  });
+
+  it("rejects a trainer's actual SQL document write for an athlete outside assigned groups", async () => {
+    const person = await member("trainer");
+    await expect(db().client.begin(async transaction =>
+      assertUlcLiveTrainingDocumentationActor(transaction, {
+        organizationId: person.org,
+        subjectId: "synthetic-p4-unassigned",
+        authenticatedIdentityId: person.id,
+      }),
+    )).rejects.toBeInstanceOf(UlcTrainingDocumentationActorWriteBlockedError);
   });
 
   it("allows functionary to view but denies editing without capability", async () => {
