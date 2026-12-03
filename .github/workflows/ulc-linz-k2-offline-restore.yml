@@ -1,0 +1,238 @@
+name: ULC Linz K2 – verschlüsseltes Backup offline wiederherstellen (ohne Neon-Write)
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_key:
+        description: "Exakter ULC-Tagesbackup-Key, z.B. appbasis/ulc-linz/pilot/db/neondb/daily/YYYY-MM-DD.tar.aesgcm"
+        type: string
+        required: true
+      confirmation:
+        description: "Zum Bestätigen VERIFY-ULC-OFFLINE-RESTORE eingeben"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# Do not run alongside a real ULC backup. Never cancel an in-progress writer.
+concurrency:
+  group: ulc-linz-k2-pilot-backup
+  cancel-in-progress: false
+
+jobs:
+  offline-restore:
+    name: Echten EU-R2-Ciphertext nur in kurzlebiges, netzloses PostgreSQL 18 einspielen
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ulc-linz-k2-backup
+    env:
+      BUCKET: ${{ vars.APPBASIS_ULC_R2_BUCKET }}
+      APPBASIS_ULC_R2_BUCKET: ${{ vars.APPBASIS_ULC_R2_BUCKET }}
+      APPBASIS_ULC_R2_JURISDICTION: ${{ vars.APPBASIS_ULC_R2_JURISDICTION }}
+      APPBASIS_ULC_EXPECTED_DATABASE_NAME: ${{ vars.APPBASIS_ULC_EXPECTED_DATABASE_NAME }}
+      BACKUP_KEY: ${{ inputs.backup_key }}
+
+    steps:
+      - name: Require exact explicit operator confirmation and immutable main
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$CONFIRMATION" = VERIFY-ULC-OFFLINE-RESTORE
+          test -n "$BACKUP_KEY"
+          test "$APPBASIS_ULC_EXPECTED_DATABASE_NAME" = neondb
+          test "$APPBASIS_ULC_R2_JURISDICTION" = eu
+
+      - name: Check out pinned repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+
+      - name: Verify source key, encryption tools and recovery safety contract
+        shell: bash
+        env:
+          APPBASIS_ULC_SOURCE_DATABASE_URL: ${{ secrets.APPBASIS_ULC_SOURCE_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$APPBASIS_ULC_SOURCE_DATABASE_URL"
+          echo "::add-mask::$APPBASIS_ULC_SOURCE_DATABASE_URL"
+          node --test ./tooling/ulc-linz-k2-offline-restore-workflow.test.mjs
+          node ./tooling/ulc-linz-k2-backup-plan.mjs source >/dev/null
+          node ./tooling/ulc-linz-k2-backup-plan.mjs key "$BACKUP_KEY" >/dev/null
+          command -v docker
+          command -v aws
+          command -v jq
+          command -v sha256sum
+
+      - name: Validate EU bucket and authenticated encryption key (read-only)
+        shell: bash
+        id: destination
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          APPBASIS_ULC_BACKUP_ENCRYPTION_KEY: ${{ secrets.APPBASIS_ULC_BACKUP_ENCRYPTION_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.APPBASIS_ULC_R2_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.APPBASIS_ULC_R2_BACKUP_SECRET_ACCESS_KEY }}
+          AWS_REGION: auto
+        run: |
+          set -euo pipefail
+          for variable in CLOUDFLARE_ACCOUNT_ID APPBASIS_ULC_BACKUP_ENCRYPTION_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            test -n "$(printenv "$variable")"
+            echo "::add-mask::$(printenv "$variable")"
+          done
+          node ./tooling/ulc-linz-k2-backup-plan.mjs bucket >/dev/null
+          node --input-type=module -e 'import {parseM4BackupEncryptionKey} from "./tooling/m4-backup-crypto.mjs";parseM4BackupEncryptionKey(process.env.APPBASIS_ULC_BACKUP_ENCRYPTION_KEY)'
+          ENDPOINT="$(node ./tooling/ulc-linz-k2-backup-plan.mjs endpoint)"
+          aws s3api head-bucket --bucket "$BUCKET" --endpoint-url "$ENDPOINT" >/dev/null
+          echo "endpoint=$ENDPOINT" >> "$GITHUB_OUTPUT"
+
+      - name: Read exact immutable backup and verify provider checksum
+        shell: bash
+        id: backup
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.APPBASIS_ULC_R2_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.APPBASIS_ULC_R2_BACKUP_SECRET_ACCESS_KEY }}
+          AWS_REGION: auto
+          ENDPOINT: ${{ steps.destination.outputs.endpoint }}
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="$RUNNER_TEMP/ulc-k2-offline-restore-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -m 700 "$WORK"
+          echo "workspace=$WORK" >> "$GITHUB_OUTPUT"
+          aws s3api head-object --bucket "$BUCKET" --key "$BACKUP_KEY" \
+            --endpoint-url "$ENDPOINT" --output json > "$WORK/object.json"
+          jq -e '
+            (.Metadata.appbasisapp == "ulc-linz") and
+            (.Metadata.sourcecommit | type=="string" and test("^[0-9a-f]{40}$")) and
+            (.Metadata.sha256 | type=="string" and test("^[0-9a-f]{64}$")) and
+            (.ContentType == "application/octet-stream") and
+            (.ContentLength > 36)
+          ' "$WORK/object.json" >/dev/null
+          aws s3api get-object --bucket "$BUCKET" --key "$BACKUP_KEY" \
+            --endpoint-url "$ENDPOINT" "$WORK/backup.tar.aesgcm" >/dev/null
+          HASH="$(sha256sum "$WORK/backup.tar.aesgcm" | awk '{print $1}')"
+          SIZE="$(stat -c %s "$WORK/backup.tar.aesgcm")"
+          jq -e --arg sha "$HASH" --arg size "$SIZE" \
+            '.Metadata.sha256==$sha and (.ContentLength|tostring)==$size' \
+            "$WORK/object.json" >/dev/null
+
+      - name: Authenticate encrypted archive and check exact ULC backup manifest
+        shell: bash
+        env:
+          WORK: ${{ steps.backup.outputs.workspace }}
+          APPBASIS_ULC_BACKUP_ENCRYPTION_KEY: ${{ secrets.APPBASIS_ULC_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node --input-type=module <<'NODE'
+          import { join } from "node:path";
+          import { decryptM4BackupFile } from "./tooling/m4-backup-crypto.mjs";
+          await decryptM4BackupFile({
+            inputPath: join(process.env.WORK, "backup.tar.aesgcm"),
+            outputPath: join(process.env.WORK, "backup.tar"),
+            keyHex: process.env.APPBASIS_ULC_BACKUP_ENCRYPTION_KEY,
+          });
+          NODE
+          rm -f -- "$WORK/backup.tar.aesgcm"
+          printf 'database.pgdump\nmanifest.json\n' > "$WORK/expected-entries.txt"
+          tar --list --file "$WORK/backup.tar" > "$WORK/actual-entries.txt"
+          cmp -s "$WORK/expected-entries.txt" "$WORK/actual-entries.txt" || {
+            echo "Encrypted backup contains unexpected archive paths." >&2
+            exit 1
+          }
+          tar --extract --file "$WORK/backup.tar" --directory "$WORK" \
+            --no-same-owner --no-same-permissions
+          rm -f -- "$WORK/backup.tar"
+          DAY="$(basename "$BACKUP_KEY" .tar.aesgcm)"
+          COMMIT="$(jq -er '.Metadata.sourcecommit' "$WORK/object.json")"
+          jq -e --arg key "$BACKUP_KEY" --arg commit "$COMMIT" --arg day "$DAY" '
+            .schemaVersion==1 and .appId=="ulc-linz" and
+            .backupKind=="daily" and .objectKey==$key and
+            .sourceGitSha==$commit and .dumpFile=="database.pgdump" and
+            (.createdAt | type=="string" and startswith($day))
+          ' "$WORK/manifest.json" >/dev/null
+          test -s "$WORK/database.pgdump"
+
+      - name: Restore actual ULC dump in network-disabled disposable PostgreSQL 18
+        shell: bash
+        env:
+          WORK: ${{ steps.backup.outputs.workspace }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export ULC_REQUIRED_SCHEMA_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs schema-sql)"
+          export ULC_RESTORE_INTEGRITY_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs restore-integrity-sql)"
+          # Stdin streams the dump directly into an unnetworked, read-only-rootfs
+          # container with volatile /tmp. No target Neon URL or Docker volume mount.
+          docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g \
+            --pids-limit 256 --memory 2g --cpus 2 \
+            --user postgres -i \
+            --env ULC_REQUIRED_SCHEMA_SQL --env ULC_RESTORE_INTEGRITY_SQL \
+            postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15 \
+            sh -ceu '
+              umask 077
+              ROOT="$(mktemp -d /tmp/ulc-k2-recovered.XXXXXX)"
+              export PGDATA="$ROOT/db" PGHOST=/tmp PGUSER=postgres
+              cat > "$ROOT/database.pgdump"
+              initdb -D "$PGDATA" --auth-local=trust --auth-host=reject --no-instructions \
+                > "$ROOT/initdb.log" 2>&1
+              pg_ctl -D "$PGDATA" -o "-c listen_addresses= -c unix_socket_directories=/tmp" \
+                -l "$ROOT/postgres.log" -w start >/dev/null 2>&1
+              trap "pg_ctl -D \"$PGDATA\" -m immediate -w stop >/dev/null 2>&1 || true" EXIT
+              createdb ulc_k2_recovered
+              if ! pg_restore --single-transaction --no-owner --no-acl --exit-on-error \
+                  --dbname=ulc_k2_recovered "$ROOT/database.pgdump" \
+                  > "$ROOT/restore.log" 2>&1; then
+                echo "ULC K2 offline pg_restore failed. No external database was changed." >&2
+                exit 1
+              fi
+              OWNERS="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
+                --dbname=ulc_k2_recovered --command="$ULC_REQUIRED_SCHEMA_SQL")"
+              test "$OWNERS" = t || {
+                echo "ULC K2 offline recovery missing one or more eight canonical owners." >&2
+                exit 1
+              }
+              STRUCTURE="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
+                --dbname=ulc_k2_recovered --command="$ULC_RESTORE_INTEGRITY_SQL")"
+              test "$STRUCTURE" = t || {
+                echo "ULC K2 offline recovery failed 69-table and write-fence checks." >&2
+                exit 1
+              }
+              OPERATIONS="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
+                --dbname=ulc_k2_recovered --command="SELECT to_regclass('\''ulc_linz_operations.club_admin_recovery_audit'\'') IS NOT NULL")"
+              test "$OPERATIONS" = t || {
+                echo "ULC K2 offline recovery missing the protected operations audit table." >&2
+                exit 1
+              }
+            ' < "$WORK/database.pgdump"
+          {
+            echo '### ULC K2 real encrypted backup – isolated offline PostgreSQL restore PASS'
+            echo '- Authentic ULC EU-R2 ciphertext, SHA-256, AES-256-GCM and manifest validated'
+            echo '- Actual PostgreSQL 18 restore succeeded in a network-disabled, disposable container'
+            echo '- Eight ULC data owners, 69 public tables, five write fences and operations audit table verified'
+            echo '- No Neon, Cloudflare Worker, R2 object or live app writes performed'
+            echo '- This does not establish source/restore row-count parity, ACL role separation, media recovery or legal deletion reconciliation'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Destroy transient confidential backup files
+        if: always() && steps.backup.outputs.workspace != ''
+        shell: bash
+        env:
+          WORK: ${{ steps.backup.outputs.workspace }}
+        run: |
+          set -euo pipefail
+          if [[ "$WORK" == "$RUNNER_TEMP"/ulc-k2-offline-restore-* ]]; then
+            rm -rf -- "$WORK"
+          fi
