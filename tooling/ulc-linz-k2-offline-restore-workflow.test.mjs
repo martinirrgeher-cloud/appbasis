@@ -111,7 +111,7 @@ test("pasted leading/trailing tabs and spaces are removed before the strict key 
   assert.match(verifier, /ulc-linz-k2-backup-plan\.mjs key "\$CLEAN_BACKUP_KEY"/);
   assert.match(verifier, /printf 'BACKUP_KEY=%s\\n' "\$CLEAN_BACKUP_KEY" >> "\$GITHUB_ENV"/);
   const normalize = (raw) => execFileSync("bash", ["-c",
-    "printf '%s' \\"$BACKUP_KEY\\" | sed -e 's/^[[:blank:]]*//' -e 's/[[:blank:]]*$//'"],
+    `printf '%s' "$BACKUP_KEY" | sed -e 's/^[[:blank:]]*//' -e 's/[[:blank:]]*$//'`],
     { encoding: "utf8", env: { ...process.env, BACKUP_KEY: raw } });
   for (const raw of ["\t" + key, " \t" + key + "\t ", key]) {
     const cleaned = normalize(raw);
