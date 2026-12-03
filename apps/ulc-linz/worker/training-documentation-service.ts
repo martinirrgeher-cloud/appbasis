@@ -124,17 +124,14 @@ export function createUlcTrainingDocumentationService({
         ),
         attendance(organizationId, subjectId, sessionDate),
       ]);
-      if (plan === undefined) {
-        throw new UlcTrainingDocumentationPlanNotFoundError();
-      }
       try {
         return await documentation.create(organizationId, {
           subjectId,
           sessionDate,
-          sourcePlanId: plan.id,
-          sourcePlanRevision: plan.currentRevision,
-          note: plan.revision.note,
-          items: documentationItemsFromPlan(plan),
+          sourcePlanId: plan?.id ?? null,
+          sourcePlanRevision: plan?.currentRevision ?? null,
+          note: plan?.revision.note ?? null,
+          items: plan ? documentationItemsFromPlan(plan) : [],
           attendance: [
             {
               participantId: subjectId,
