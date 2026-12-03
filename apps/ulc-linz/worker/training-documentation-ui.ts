@@ -68,6 +68,12 @@ export const ULC_TRAINING_DOCUMENTATION_HTML = `
               </div>
 
               <section class="training-documentation-items" id="training-documentation-items"></section>
+              <div class="training-documentation-manual-add" id="training-documentation-manual-add" hidden>
+                <label>Neue Übung
+                  <input id="training-documentation-new-exercise" type="text" maxlength="120" placeholder="z. B. Sprint 30 m" />
+                </label>
+                <button class="button button--secondary" type="button" id="training-documentation-add-exercise">+ Übung hinzufügen</button>
+              </div>
 
               <section class="card training-documentation-savebar" id="training-documentation-savebar" hidden>
                 <div>
@@ -114,6 +120,7 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 }
 
 .training-documentation-toolbar label,
+.training-documentation-manual-add label,
 .training-documentation-note-card label,
 .training-documentation-field {
   display: grid;
@@ -125,12 +132,16 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 
 .training-documentation-toolbar select,
 .training-documentation-toolbar input,
+.training-documentation-manual-add input,
 .training-documentation-note-card textarea,
 .training-documentation-field input,
 .training-documentation-field textarea {
   width: 100%;
 }
 
+.training-documentation-manual-add { display: grid; gap: 8px; align-items: end; }
+.training-documentation-manual-add[hidden] { display: none; }
+@media (min-width: 720px) { .training-documentation-manual-add { grid-template-columns: 1fr auto; } }
 .training-documentation-day,
 .training-documentation-items {
   display: grid;
@@ -432,6 +443,9 @@ const trainingDocumentationElements = Object.freeze({
   message: document.querySelector("#training-documentation-message"),
   success: document.querySelector("#training-documentation-success"),
   group: document.querySelector("#training-documentation-group"),
+  manualAdd: document.querySelector("#training-documentation-manual-add"),
+  newExercise: document.querySelector("#training-documentation-new-exercise"),
+  addExercise: document.querySelector("#training-documentation-add-exercise"),
   subject: document.querySelector("#training-documentation-subject"),
   date: document.querySelector("#training-documentation-date"),
   load: document.querySelector("#training-documentation-load"),
@@ -887,6 +901,10 @@ function renderTrainingDocumentationDay() {
     trainingDocumentationElements.savebar.hidden =
       documentation === null || completed;
   }
+  if (trainingDocumentationElements.manualAdd) {
+    trainingDocumentationElements.manualAdd.hidden = documentation === null ||
+      completed || documentation.sourcePlanId !== null || !trainingDocumentationCanEdit;
+  }
   renderTrainingDocumentationItems();
   refreshTrainingDocumentationControls();
 }
@@ -925,7 +943,9 @@ function renderTrainingDocumentationItems() {
   if (items.length === 0) {
     const empty = document.createElement("section");
     empty.className = "card training-documentation-item";
-    empty.textContent = "Der übernommene Trainingsplan enthält keine Inhalte.";
+    empty.textContent = trainingDocumentationDay?.documentation?.sourcePlanId === null
+      ? "Noch keine Übungen erfasst. Du kannst eine Übung hinzufügen oder nur eine Notiz speichern."
+      : "Der übernommene Trainingsplan enthält keine Inhalte.";
     container.append(empty);
     return;
   }
@@ -1048,6 +1068,19 @@ function trainingDocumentationExerciseElement(
     completed,
     () => markTrainingDocumentationDirty(),
   ));
+  if (childIndex === null && trainingDocumentationDay?.documentation?.sourcePlanId === null &&
+      !completed && trainingDocumentationCanEdit) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "button button--secondary";
+    remove.textContent = "Entfernen";
+    remove.addEventListener("click", () => {
+      trainingDocumentationDraft?.items?.splice(itemIndex, 1);
+      markTrainingDocumentationDirty();
+      renderTrainingDocumentationItems();
+    });
+    head.append(remove);
+  }
   card.append(head);
 
   const planned = document.createElement("div");
@@ -1480,6 +1513,9 @@ function refreshTrainingDocumentationControls() {
   if (trainingDocumentationElements.group) {
     trainingDocumentationElements.group.disabled = !trainingDocumentationReady || trainingDocumentationBusy;
   }
+  if (trainingDocumentationElements.addExercise) {
+    trainingDocumentationElements.addExercise.disabled = !trainingDocumentationCanEdit || trainingDocumentationBusy;
+  }
   if (trainingDocumentationElements.subject) {
     trainingDocumentationElements.subject.disabled =
       !trainingDocumentationReady || trainingDocumentationBusy;
@@ -1585,6 +1621,20 @@ trainingDocumentationElements.group?.addEventListener("change", async () => {
   trainingDocumentationDirty = false;
   renderTrainingDocumentationSubjects();
   renderTrainingDocumentationDay();
+});
+trainingDocumentationElements.addExercise?.addEventListener("click", () => {
+  if (!trainingDocumentationDraft || trainingDocumentationBusy ||
+      !trainingDocumentationCanEdit || trainingDocumentationDay?.documentation?.status !== "draft" ||
+      trainingDocumentationDay.documentation.sourcePlanId !== null) return;
+  const name = trainingDocumentationElements.newExercise?.value?.trim() || "";
+  if (!name || name.length > 120 || trainingDocumentationDraft.items.length >= 200) {
+    showMessage(trainingDocumentationElements.message, "Bitte einen gültigen Übungsnamen eingeben (max. 120 Zeichen).");
+    return;
+  }
+  trainingDocumentationDraft.items.push({ kind: "exercise", name, performed: true });
+  if (trainingDocumentationElements.newExercise) trainingDocumentationElements.newExercise.value = "";
+  markTrainingDocumentationDirty();
+  renderTrainingDocumentationItems();
 });
 trainingDocumentationElements.load?.addEventListener("click", () => {
   void loadTrainingDocumentationDay();
