@@ -211,7 +211,7 @@ jobs:
                 done
                 if [ "$CATEGORY" = "unrecognized parameter" ]; then
                   # Emit just a conventional option identifier from the server error.
-                  OPTION="$(sed -nE "s/^pg_restore: error: could not execute query: ERROR:[[:space:]]+unrecognized parameter \"([a-z][a-z0-9_.]{0,62})\"[[:space:]]*$/\1/p" "$ROOT/restore.log" | sed -n "1p")"
+                  OPTION="$(sed -nE "s/^ULC_SQLSTATE:22023:ERROR:[[:space:]]+(22023:[[:space:]]+)?unrecognized parameter \"([a-z][a-z0-9_.]{0,62})\"[[:space:]]*$/\2/p" "$ROOT/postgres.log" | sed -n "1p")"
                   echo "Unrecognized table option=${OPTION:-unavailable}" >&2
                 fi
                 COMMAND=other
