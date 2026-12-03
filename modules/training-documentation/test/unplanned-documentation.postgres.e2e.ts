@@ -52,7 +52,6 @@ function db() {
 }
 
 function service() {
-  let index = 0;
   const repository = new PostgresTrainingDocumentationRepository({
     unsafe(query, params) {
       return db().client.unsafe(query, params);
@@ -65,7 +64,7 @@ function service() {
   });
   return new TrainingDocumentationService({
     repository,
-    createId: () => "v3-doc-" + String(++index),
+    createId: () => "v3-doc-" + randomUUID(),
     now: () => new Date("2026-12-03T08:30:00.000Z"),
   });
 }
@@ -108,8 +107,10 @@ describe("documentation v3 nullable source provenance in real PostgreSQL", () =>
       sourcePlanId: "existing-plan", sourcePlanRevision: 7,
     });
     await expect(db().client.unsafe(
-      "UPDATE appbasis_training_documentation SET source_plan_revision = NULL WHERE id = $1",
-      [planned.id],
+      `INSERT INTO appbasis_training_documentation
+        (id, organization_id, subject_id, session_date, source_plan_id, source_plan_revision)
+       VALUES ($1, 'org-planned', 'athlete-extra', '2026-12-03', 'plan-extra', NULL)`,
+      ["invalid-null-provenance-" + randomUUID()],
     )).rejects.toThrow(/plan_provenance_pair_check/);
     const persisted = await db().client.unsafe(
       "SELECT source_plan_id, source_plan_revision FROM appbasis_training_documentation WHERE id = $1",
