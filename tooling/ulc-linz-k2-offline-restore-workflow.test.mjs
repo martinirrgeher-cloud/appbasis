@@ -45,7 +45,7 @@ test("only fixed scoped ULC daily archive keys are accepted", () => {
     key.replace("2026-12-03", "2026-02-30"),
   ]) assert.throws(() => assertUlcBackupKey(unsafe, "neondb"));
   assert.match(step("Verify source key, encryption tools and recovery safety contract"),
-    /ulc-linz-k2-backup-plan\.mjs key "\$BACKUP_KEY"/);
+    /ulc-linz-k2-backup-plan\.mjs key "\$CLEAN_BACKUP_KEY"/);
 });
 
 test("read-only provider steps use exactly the backup credentials with checked encryption", () => {
