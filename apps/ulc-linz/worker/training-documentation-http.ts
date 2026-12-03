@@ -60,15 +60,18 @@ export async function trainingDocumentationHttpResponse(
 
   try {
     const documentationId = decodeIdentifier(match[1]!);
-    if (access.subjectId !== null) {
-      const scoped = await runtime.trainingDocumentation.findCurrent(
-        access.organizationId,
-        documentationId,
-      );
-      if (scoped === undefined || scoped.subjectId !== access.subjectId) {
-        return notFound();
-      }
+    const scoped = await runtime.trainingDocumentation.findCurrent(
+      access.organizationId,
+      documentationId,
+    );
+    if (scoped === undefined) return notFound();
+    if (access.subjectId !== null && scoped.subjectId !== access.subjectId) {
+      return scopeDenied();
     }
+    if (!(await runtime.trainingDocumentationGroupScope.canAccessSubject(
+      access.organizationId, access.actorPrincipalId,
+      scoped.subjectId, scoped.sessionDate,
+    ))) return scopeDenied();
     const service = createUlcTrainingDocumentationService({
       documentation: runtime.trainingDocumentation,
       plans: runtime.trainingPlans,
@@ -139,8 +142,14 @@ async function moduleResponse(
     documentation: runtime.trainingDocumentation,
     plans: runtime.trainingPlans,
   });
+  const groupRoster = await runtime.trainingDocumentationGroupScope.listVisible(
+    access.organizationId, access.actorPrincipalId,
+  );
+  if (groupRoster === null) return scopeDenied();
+  const scopedSubjectIds = new Set(groupRoster.memberships.map(entry => entry.subjectId));
   const subjects = (await service.listSubjects(access.organizationId)).filter(
-    (subject) => access.subjectId === null || subject.id === access.subjectId,
+    (subject) => (access.subjectId === null || subject.id === access.subjectId) &&
+      (!groupRoster.groupRequired || scopedSubjectIds.has(subject.id)),
   );
   return privateJson({
     module: {
@@ -157,6 +166,9 @@ async function moduleResponse(
     },
     access: { view: true, edit: access.canEdit },
     subjects,
+    groups: groupRoster.groups,
+    memberships: groupRoster.memberships,
+    groupRequired: groupRoster.groupRequired,
   });
 }
 
@@ -177,6 +189,10 @@ async function dayResponse(
     if (access.subjectId !== null && access.subjectId !== query.subjectId) {
       return scopeDenied();
     }
+    if (!(await runtime.trainingDocumentationGroupScope.canAccessSubject(
+      access.organizationId, access.actorPrincipalId,
+      query.subjectId, query.sessionDate,
+    ))) return scopeDenied();
     const service = createUlcTrainingDocumentationService({
       documentation: runtime.trainingDocumentation,
       plans: runtime.trainingPlans,
@@ -224,6 +240,10 @@ async function startResponse(
     if (access.subjectId !== null && access.subjectId !== subjectId) {
       return scopeDenied();
     }
+    if (!(await runtime.trainingDocumentationGroupScope.canAccessSubject(
+      access.organizationId, access.actorPrincipalId,
+      subjectId, sessionDate,
+    ))) return scopeDenied();
     const service = createUlcTrainingDocumentationService({
       documentation: runtime.trainingDocumentation,
       plans: runtime.trainingPlans,
