@@ -182,10 +182,11 @@ test("pins the checked module inventory and database-owning contracts", async ()
       "training-documentation:view",
     ],
     database: {
-      schemaVersion: 2,
+      schemaVersion: 3,
       migrations: [
         "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
         "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
+        "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
       ],
     },
   });
