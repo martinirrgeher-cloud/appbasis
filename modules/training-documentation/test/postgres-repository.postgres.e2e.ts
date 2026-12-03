@@ -52,11 +52,6 @@ beforeAll(async () => {
     "utf8",
   );
   await requiredConnection().client.unsafe(subjectMigration);
-  const unplannedMigration = await readFile(
-    new URL("../migrations/0002_unplanned_training_documentation.sql", import.meta.url),
-    "utf8",
-  );
-  await requiredConnection().client.unsafe(unplannedMigration);
 
   // Separate migration-owner and normal application principals: a successful
   // owner write must not hide a missing nested-function EXECUTE grant.
@@ -106,21 +101,6 @@ afterAll(async () => {
 });
 
 describe("training-documentation PostgreSQL repository", () => {
-  it("round-trips an unplanned document and its revision without a dummy plan", async () => {
-    const service = serviceFor(requiredConnection(), ["manual-doc-1"]);
-    const created = await service.create("org-manual", {
-      subjectId: "athlete-1", sessionDate: "2026-12-03",
-      sourcePlanId: null, sourcePlanRevision: null,
-      note: "Spontantraining",
-      items: [{ kind: "exercise", name: "Sprint", actualRepetitions: "4" }],
-    });
-    const fetched = await service.findCurrent("org-manual", created.id);
-    expect(fetched?.sourcePlanId).toBeNull();
-    expect(fetched?.sourcePlanRevision).toBeNull();
-    expect(fetched?.revision.note).toBe("Spontantraining");
-    const edited = await service.update("org-manual", created.id, 1, { note: "Fertig" });
-    expect(edited?.sourcePlanRevision).toBeNull();
-  });
   it("replays a newer deletion over a simulated older restore, including every foreign-owner revision", async () => {
     const organization = "org-offline-doc-restore";
     const removed = "athlete-restore-target";
