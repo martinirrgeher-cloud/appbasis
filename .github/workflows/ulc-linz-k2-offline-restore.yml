@@ -69,7 +69,13 @@ jobs:
           echo "::add-mask::$APPBASIS_ULC_SOURCE_DATABASE_URL"
           node --test ./tooling/ulc-linz-k2-offline-restore-workflow.test.mjs
           node ./tooling/ulc-linz-k2-backup-plan.mjs source >/dev/null
-          node ./tooling/ulc-linz-k2-backup-plan.mjs key "$BACKUP_KEY" >/dev/null
+          # GitHub's manual text field may add a leading tab when pasted from a table.
+          # Strip ONLY surrounding spaces/tabs; the strict ULC daily-key validator
+          # still rejects any altered prefix, internal whitespace or unsafe path.
+          CLEAN_BACKUP_KEY="$(printf '%s' "$BACKUP_KEY" | sed -e 's/^[[:blank:]]*//' -e 's/[[:blank:]]*$//')"
+          test -n "$CLEAN_BACKUP_KEY"
+          node ./tooling/ulc-linz-k2-backup-plan.mjs key "$CLEAN_BACKUP_KEY" >/dev/null
+          printf 'BACKUP_KEY=%s\n' "$CLEAN_BACKUP_KEY" >> "$GITHUB_ENV"
           command -v docker
           command -v aws
           command -v jq
