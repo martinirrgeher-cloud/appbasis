@@ -112,7 +112,7 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 
 .training-documentation-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(150px, .6fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(150px, .6fr) auto;
   gap: 10px;
   align-items: end;
   margin-bottom: 12px;
@@ -359,6 +359,13 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 
   .training-documentation-toolbar label:first-child {
     grid-column: 1 / -1;
+  }
+  .training-documentation-toolbar label:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+  .training-documentation-toolbar button {
+    grid-column: 2;
+    min-width: 0;
   }
 
   .training-documentation-grid {
