@@ -819,6 +819,7 @@ function renderTrainingDocumentationDay() {
     trainingDocumentationElements.day.hidden = day === null;
   }
   if (!day) {
+    if (trainingDocumentationElements.manualAdd) trainingDocumentationElements.manualAdd.hidden = true;
     trainingDocumentationElements.items?.replaceChildren();
     if (trainingDocumentationElements.editor) {
       trainingDocumentationElements.editor.hidden = true;
