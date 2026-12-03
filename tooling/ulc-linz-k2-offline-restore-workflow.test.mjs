@@ -85,7 +85,10 @@ test("the ONLY actual pg_restore is inside a disposable, unnetworked and read-on
   assert.match(restore, /--tmpfs \/tmp:rw,nosuid,nodev/);
   assert.match(restore, /--pids-limit 256 --memory 2g --cpus 2/);
   assert.match(restore, /--user postgres -i/);
-  assert.match(restore, /postgres:18-alpine@sha256:/);
+  const image = restore.match(/postgres:18\.\d+-alpine@sha256:[a-f0-9]{64}/)?.[0];
+  assert.ok(image, "restore must use a pinned PostgreSQL 18 minor release");
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  assert.ok(ci.includes(`image: ${image}\n`), "CI must exercise the same restore image");
   assert.match(restore, /< "\$WORK\/database\.pgdump"/);
   assert.match(restore, /initdb -D "\$PGDATA"/);
   assert.match(restore, /pg_ctl -D "\$PGDATA"/);
