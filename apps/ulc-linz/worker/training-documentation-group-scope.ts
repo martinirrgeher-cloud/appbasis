@@ -47,7 +47,8 @@ function readActor(row: readonly Record<string, unknown>[]): Actor | null {
   const role = row[0].source_role;
   if (role !== "admin" && role !== "trainer" &&
       role !== "functionary" && role !== "athlete") return null;
-  return { role, subjectId: requiredString(row[0].subject_id) };
+  return { role, subjectId: role === "trainer" || role === "athlete"
+    ? requiredString(row[0].subject_id) : "" };
 }
 
 export function createUlcDocumentationGroupScope(
@@ -127,7 +128,7 @@ export function createUlcDocumentationGroupScope(
       if (current === null) return false;
       if (current.role === "athlete") return current.subjectId === subjectId;
       if (current.role !== "trainer") return true;
-      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(sessionDate)) return false;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) return false;
       const rows = await sql.unsafe(
         `SELECT ag.athlete_id FROM appbasis_athlete_group_membership AS ag
          JOIN appbasis_athlete AS athlete
