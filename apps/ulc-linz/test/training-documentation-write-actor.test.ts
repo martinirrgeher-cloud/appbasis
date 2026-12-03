@@ -26,6 +26,7 @@ type Configuration = {
   roleGrant?: boolean;
   selfRelation?: boolean;
   membershipSubject?: string;
+  groupAllowed?: boolean;
 };
 function fixture(config: Configuration = {}) {
   const queries: string[] = [];
@@ -62,6 +63,10 @@ function fixture(config: Configuration = {}) {
       if (query.includes("FROM appbasis_permission_role_capability ")) {
         return config.roleGrant === false ? [] : [{ capability_id: CAP }];
       }
+      if (query.includes("FROM appbasis_athlete_group_membership AS ag")) {
+        expect(parameters).toEqual(["club-1", "athlete-1", config.membershipSubject ?? "trainer-1"]);
+        return config.groupAllowed === false ? [] : [{ athlete_id: "athlete-1" }];
+      }
       if (query.includes("FROM ulc_linz_subject_scope ")) {
         if (config.selfRelation === false) return [];
         expect(parameters).toEqual(["identity-1", "club-1", "athlete-1"]);
@@ -78,12 +83,13 @@ describe("P03 actual documentation writer actor recheck", () => {
     const f = fixture();
     await expect(assertUlcLiveTrainingDocumentationActor(f.sql, SCOPE))
       .resolves.toBeUndefined();
-    expect(f.queries).toHaveLength(8);
+    expect(f.queries).toHaveLength(9);
     expect(f.queries[0]).toMatch(/appbasis_permission_principal.*FOR SHARE/s);
     expect(f.queries[1]).toMatch(/ulc_linz_membership.*active = true.*ended_at IS NULL.*FOR SHARE/s);
     expect(f.queries.slice(2).every((query) => query.includes("FOR SHARE"))).toBe(true);
     expect(f.queries.join("\n")).toContain("appbasis_permission_principal_revoke");
     expect(f.queries.join("\n")).toContain("appbasis_permission_role_capability");
+    expect(f.queries.at(-1)).toMatch(/appbasis_trainer_group_membership.*FOR SHARE/s);
   });
 
   it("does not touch SQL without a trusted authenticated actor", async () => {
@@ -104,6 +110,7 @@ describe("P03 actual documentation writer actor recheck", () => {
     ["explicit revoke", { revoked: true }],
     ["no effective edit capability", { roleGrant: false }],
     ["parent role", { role: "parent" }],
+    ["unassigned athlete group", { groupAllowed: false }],
   ] as const)("blocks %s before any authorized write", async (_case, drift) => {
     const f = fixture(drift);
     await expect(assertUlcLiveTrainingDocumentationActor(f.sql, SCOPE))
