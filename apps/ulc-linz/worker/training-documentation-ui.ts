@@ -13,6 +13,9 @@ export const ULC_TRAINING_DOCUMENTATION_HTML = `
             <p class="message message--success" id="training-documentation-success" role="status" hidden></p>
 
             <section class="card training-documentation-toolbar">
+              <label>Gruppe
+                <select id="training-documentation-group"><option value="">Alle Gruppen</option></select>
+              </label>
               <label>Athlet
                 <select id="training-documentation-subject">
                   <option value="">Athlet wählen</option>
@@ -428,6 +431,7 @@ const trainingDocumentationElements = Object.freeze({
   accessLabel: document.querySelector("#training-documentation-access-label"),
   message: document.querySelector("#training-documentation-message"),
   success: document.querySelector("#training-documentation-success"),
+  group: document.querySelector("#training-documentation-group"),
   subject: document.querySelector("#training-documentation-subject"),
   date: document.querySelector("#training-documentation-date"),
   load: document.querySelector("#training-documentation-load"),
@@ -457,6 +461,10 @@ let trainingDocumentationSessionGeneration = 0;
 let trainingDocumentationReady = false;
 let trainingDocumentationCanEdit = false;
 let trainingDocumentationSubjects = [];
+let trainingDocumentationGroups = [];
+let trainingDocumentationMemberships = [];
+let trainingDocumentationGroupRequired = false;
+let trainingDocumentationSelectedGroupId = "";
 let trainingDocumentationDay = null;
 let trainingDocumentationDraft = null;
 let trainingDocumentationDirty = false;
@@ -497,8 +505,9 @@ function isTrainingDocumentationSnapshot(value) {
       value.id.length > 0 &&
       typeof value.subjectId === "string" &&
       /^\\d{4}-\\d{2}-\\d{2}$/.test(value.sessionDate || "") &&
-      typeof value.sourcePlanId === "string" &&
-      Number.isSafeInteger(value.sourcePlanRevision) &&
+      (value.sourcePlanId === null || typeof value.sourcePlanId === "string") &&
+      (value.sourcePlanRevision === null || Number.isSafeInteger(value.sourcePlanRevision)) &&
+      ((value.sourcePlanId === null) === (value.sourcePlanRevision === null)) &&
       Number.isSafeInteger(value.currentRevision) &&
       ["draft", "completed"].includes(value.status) &&
       value.revision !== null &&
@@ -525,6 +534,10 @@ function resetTrainingDocumentationSessionState() {
   trainingDocumentationReady = false;
   trainingDocumentationCanEdit = false;
   trainingDocumentationSubjects = [];
+  trainingDocumentationGroups = [];
+  trainingDocumentationMemberships = [];
+  trainingDocumentationGroupRequired = false;
+  trainingDocumentationSelectedGroupId = "";
   trainingDocumentationDay = null;
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
@@ -540,10 +553,15 @@ async function bootstrapTrainingDocumentation() {
   trainingDocumentationReady = false;
   trainingDocumentationCanEdit = false;
   trainingDocumentationSubjects = [];
+  trainingDocumentationGroups = [];
+  trainingDocumentationMemberships = [];
+  trainingDocumentationGroupRequired = false;
+  trainingDocumentationSelectedGroupId = "";
   trainingDocumentationDay = null;
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
   trainingDocumentationBusy = false;
+  renderTrainingDocumentationGroups();
   renderTrainingDocumentationSubjects();
   renderTrainingDocumentationDay();
   refreshTrainingDocumentationControls();
@@ -560,13 +578,22 @@ async function bootstrapTrainingDocumentation() {
       payload?.access?.view !== true ||
       typeof payload?.access?.edit !== "boolean" ||
       !Array.isArray(payload?.subjects) ||
-      !payload.subjects.every(isTrainingDocumentationSubject)
+      !payload.subjects.every(isTrainingDocumentationSubject) ||
+      !Array.isArray(payload?.groups) ||
+      !payload.groups.every((g) => g && typeof g.id === "string" && typeof g.name === "string") ||
+      !Array.isArray(payload?.memberships) ||
+      !payload.memberships.every((m) => m && typeof m.subjectId === "string" && typeof m.groupId === "string") ||
+      typeof payload?.groupRequired !== "boolean"
     ) {
       throw new Error("INVALID_TRAINING_DOCUMENTATION_CONTRACT");
     }
     trainingDocumentationReady = true;
     trainingDocumentationCanEdit = payload.access.edit;
     trainingDocumentationSubjects = payload.subjects.slice();
+    trainingDocumentationGroups = payload.groups.slice();
+    trainingDocumentationMemberships = payload.memberships.slice();
+    trainingDocumentationGroupRequired = payload.groupRequired;
+    renderTrainingDocumentationGroups();
     renderTrainingDocumentationSubjects();
   } catch (error) {
     if (generation !== trainingDocumentationSessionGeneration) return;
@@ -589,6 +616,7 @@ async function bootstrapTrainingDocumentation() {
 
 function prepareTrainingDocumentationView() {
   if (!trainingDocumentationReady) return;
+  renderTrainingDocumentationGroups();
   renderTrainingDocumentationSubjects();
   if (
     trainingDocumentationElements.date &&
@@ -615,6 +643,14 @@ async function openTrainingDocumentationForDay(subjectId, sessionDate) {
   ) {
     return false;
   }
+  const member = trainingDocumentationMemberships.find((entry) => entry.subjectId === subjectId);
+  if (member && trainingDocumentationGroups.some((entry) => entry.id === member.groupId)) {
+    trainingDocumentationSelectedGroupId = member.groupId;
+  } else if (!trainingDocumentationGroupRequired) {
+    trainingDocumentationSelectedGroupId = "";
+  }
+  renderTrainingDocumentationGroups();
+  renderTrainingDocumentationSubjects();
   if (trainingDocumentationElements.subject) {
     trainingDocumentationElements.subject.value = subjectId;
   }
@@ -626,6 +662,38 @@ async function openTrainingDocumentationForDay(subjectId, sessionDate) {
   return true;
 }
 
+function renderTrainingDocumentationGroups() {
+  const select = trainingDocumentationElements.group;
+  if (!select) return;
+  if (trainingDocumentationGroupRequired &&
+      !trainingDocumentationGroups.some((g) => g.id === trainingDocumentationSelectedGroupId)) {
+    trainingDocumentationSelectedGroupId = trainingDocumentationGroups[0]?.id || "";
+  }
+  select.replaceChildren();
+  if (!trainingDocumentationGroupRequired) {
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = "Alle Gruppen";
+    select.append(all);
+  }
+  for (const group of trainingDocumentationGroups) {
+    const option = document.createElement("option");
+    option.value = group.id;
+    option.textContent = group.shortName ? group.name + " (" + group.shortName + ")" : group.name;
+    select.append(option);
+  }
+  select.value = trainingDocumentationSelectedGroupId;
+}
+
+function trainingDocumentationVisibleSubjects() {
+  const groupId = trainingDocumentationSelectedGroupId;
+  if (!groupId && !trainingDocumentationGroupRequired) return trainingDocumentationSubjects;
+  if (!groupId) return [];
+  const allowed = new Set(trainingDocumentationMemberships
+    .filter((entry) => entry.groupId === groupId).map((entry) => entry.subjectId));
+  return trainingDocumentationSubjects.filter((entry) => allowed.has(entry.id));
+}
+
 function renderTrainingDocumentationSubjects() {
   const select = trainingDocumentationElements.subject;
   if (!select) return;
@@ -635,16 +703,17 @@ function renderTrainingDocumentationSubjects() {
   placeholder.value = "";
   placeholder.textContent = "Athlet wählen";
   select.append(placeholder);
-  for (const subject of trainingDocumentationSubjects) {
+  const visibleSubjects = trainingDocumentationVisibleSubjects();
+  for (const subject of visibleSubjects) {
     const option = document.createElement("option");
     option.value = subject.id;
     option.textContent = subject.displayName;
     select.append(option);
   }
-  if (trainingDocumentationSubjects.some((entry) => entry.id === selected)) {
+  if (visibleSubjects.some((entry) => entry.id === selected)) {
     select.value = selected;
-  } else if (trainingDocumentationSubjects.length === 1) {
-    select.value = trainingDocumentationSubjects[0].id;
+  } else if (visibleSubjects.length === 1) {
+    select.value = visibleSubjects[0].id;
   }
 }
 
@@ -750,7 +819,7 @@ function renderTrainingDocumentationDay() {
   const dateLabel =
     typeof trainingPlanDateLabel === "function"
       ? trainingPlanDateLabel(day.plan?.planDate || day.documentation?.sessionDate || "")
-      : (day.plan?.planDate || day.documentation?.sessionDate || "");
+      : (day.plan?.planDate || day.documentation?.sessionDate || trainingDocumentationElements.date?.value || "");
   if (trainingDocumentationElements.title) {
     trainingDocumentationElements.title.textContent =
       subjectLabel + " · " + dateLabel;
@@ -762,7 +831,7 @@ function renderTrainingDocumentationDay() {
           ? " · Dokumentation basiert auf Planrevision " +
             String(day.documentation.sourcePlanRevision)
           : "")
-      : "Für diesen Tag ist kein Trainingsplan vorhanden.";
+      : "Spontantraining – ohne vorherigen Trainingsplan.";
   }
   if (trainingDocumentationElements.attendance) {
     const attendanceState =
@@ -796,7 +865,7 @@ function renderTrainingDocumentationDay() {
   if (trainingDocumentationElements.start) {
     trainingDocumentationElements.start.hidden = documentation !== null;
     trainingDocumentationElements.start.disabled =
-      !trainingDocumentationCanEdit || !day.plan || trainingDocumentationBusy;
+      !trainingDocumentationCanEdit || trainingDocumentationBusy;
   }
   if (trainingDocumentationElements.refreshAttendance) {
     trainingDocumentationElements.refreshAttendance.hidden =
@@ -1137,7 +1206,6 @@ async function startTrainingDocumentation() {
   const day = trainingDocumentationDay;
   if (
     !day ||
-    !day.plan ||
     !trainingDocumentationCanEdit ||
     trainingDocumentationBusy
   ) return;
@@ -1151,7 +1219,7 @@ async function startTrainingDocumentation() {
         method: "POST",
         body: JSON.stringify({
           subjectId: day.subject.id,
-          sessionDate: day.plan.planDate,
+          sessionDate: day.plan?.planDate || trainingDocumentationElements.date?.value,
         }),
       },
     );
@@ -1164,14 +1232,14 @@ async function startTrainingDocumentation() {
     trainingDocumentationDirty = false;
     showMessage(
       trainingDocumentationElements.success,
-      "Plan wurde als Dokumentationsgrundlage übernommen.",
+      day.plan ? "Plan wurde als Dokumentationsgrundlage übernommen." : "Spontantraining gestartet.",
     );
     renderTrainingDocumentationDay();
   } catch (error) {
     showMessage(
       trainingDocumentationElements.message,
-      error?.status === 404
-        ? "Für diesen Tag gibt es keinen gespeicherten Trainingsplan."
+      error?.status === 403
+        ? "Für diesen Athleten oder diese Gruppe fehlt die Berechtigung."
         : "Die Dokumentation konnte nicht gestartet werden.",
     );
   } finally {
@@ -1409,6 +1477,9 @@ function refreshTrainingDocumentationControls() {
           : "Nur Lesen freigeschaltet."
         : "Für deinen Benutzer derzeit nicht freigeschaltet.";
   }
+  if (trainingDocumentationElements.group) {
+    trainingDocumentationElements.group.disabled = !trainingDocumentationReady || trainingDocumentationBusy;
+  }
   if (trainingDocumentationElements.subject) {
     trainingDocumentationElements.subject.disabled =
       !trainingDocumentationReady || trainingDocumentationBusy;
@@ -1432,7 +1503,7 @@ function refreshTrainingDocumentationControls() {
     trainingDocumentationElements.start.disabled =
       !trainingDocumentationCanEdit ||
       trainingDocumentationBusy ||
-      !trainingDocumentationDay?.plan;
+      !trainingDocumentationDay;
   }
   if (trainingDocumentationElements.refreshAttendance) {
     trainingDocumentationElements.refreshAttendance.disabled =
@@ -1502,6 +1573,19 @@ async function prepareTrainingDocumentationForLeave() {
   return true;
 }
 
+trainingDocumentationElements.group?.addEventListener("change", async () => {
+  const next = trainingDocumentationElements.group?.value || "";
+  if (trainingDocumentationDirty && !(await prepareTrainingDocumentationForLeave())) {
+    renderTrainingDocumentationGroups();
+    return;
+  }
+  trainingDocumentationSelectedGroupId = next;
+  trainingDocumentationDay = null;
+  trainingDocumentationDraft = null;
+  trainingDocumentationDirty = false;
+  renderTrainingDocumentationSubjects();
+  renderTrainingDocumentationDay();
+});
 trainingDocumentationElements.load?.addEventListener("click", () => {
   void loadTrainingDocumentationDay();
 });
