@@ -81,10 +81,10 @@ jobs:
           set -euo pipefail
           node --test tooling/ulc-linz-t11-live-release.test.mjs tooling/ulc-linz-t11-live-release-workflow.test.mjs
           node tooling/ulc-linz-t11-live-release.mjs plan > "$RUNNER_TEMP/t11-plan.json"
-          jq -e '.releaseId == "t11-documentation-20261204" and .verify.sourceCount == 12 and .verify.testCount == 7 and .verify.reviewOnlyDelta == true' "$RUNNER_TEMP/t11-plan.json" >/dev/null
+          jq -e '.releaseId == "t11-documentation-20261204" and .verify.sourceCount == 12 and .verify.testCount == 8 and .verify.reviewOnlyDelta == true' "$RUNNER_TEMP/t11-plan.json" >/dev/null
           build_root="$RUNNER_TEMP/ulc-t11-$GITHUB_RUN_ID"
           node tooling/ulc-linz-t11-live-release.mjs source "$build_root" > "$RUNNER_TEMP/t11-source.json"
-          jq -e --arg root "$build_root" '.buildRoot == $root and .filesCopied == 20 and .liveUiPreserved == true and .unreviewedSourceChanges == false' "$RUNNER_TEMP/t11-source.json" >/dev/null
+          jq -e --arg root "$build_root" '.buildRoot == $root and .filesCopied == 21 and .liveUiPreserved == true and .unreviewedSourceChanges == false' "$RUNNER_TEMP/t11-source.json" >/dev/null
           printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
 
       - name: Install pinned toolchain
@@ -109,7 +109,7 @@ jobs:
           pnpm --filter @appbasis/training-documentation typecheck
           pnpm --filter @appbasis/app-ulc-linz typecheck
           pnpm --filter @appbasis/training-documentation exec vitest run test/training-documentation.test.ts
-          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/training-documentation-group-scope.test.ts test/training-documentation-write-actor.test.ts test/training-documentation-ui.test.ts test/training-documentation-service.test.ts test/permission-independent-signout-ui.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/training-documentation-group-scope.test.ts test/training-documentation-write-actor.test.ts test/training-documentation-ui.test.ts test/training-documentation-service.test.ts test/permission-independent-signout-ui.test.ts test/worker.test.ts
 
       - name: Validate production secrets and derive fingerprints
         shell: bash
@@ -207,7 +207,7 @@ jobs:
           {
             echo '### ULC T11 existing-live B/C scoped release: read-only preflight PASS'
             echo "- Release ID: $RELEASE_ID"
-            echo '- Only the 12 pinned T11 files and 7 review tests were assembled on documented live code'
+            echo '- Only the 12 pinned T11 files and 8 review tests were assembled on documented live code'
             echo '- Live Worker, 100-percent routing, bindings, secrets and ingress unchanged'
             echo '- No worker version upload or traffic switch was attempted'
           } >> "$GITHUB_STEP_SUMMARY"

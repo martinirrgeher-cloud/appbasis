@@ -476,7 +476,7 @@ jobs:
           set -euo pipefail
           node --test tooling/ulc-linz-t11-live-release.test.mjs tooling/ulc-linz-t11-live-release-workflow.test.mjs
           node tooling/ulc-linz-t11-live-release.mjs source "$RUNNER_TEMP/ulc-t11-reviewed-runtime" > "$RUNNER_TEMP/ulc-t11-isolated-source.json"
-          jq -e '.filesCopied == 20 and .liveUiPreserved == true and .unreviewedSourceChanges == false' "$RUNNER_TEMP/ulc-t11-isolated-source.json" >/dev/null
+          jq -e '.filesCopied == 21 and .liveUiPreserved == true and .unreviewedSourceChanges == false' "$RUNNER_TEMP/ulc-t11-isolated-source.json" >/dev/null
 
       - name: Install source-base toolchain and typecheck real scoped runtime, no provider writes
         run: |
@@ -486,4 +486,4 @@ jobs:
           pnpm --filter @appbasis/training-documentation typecheck
           pnpm --filter @appbasis/app-ulc-linz typecheck
           pnpm --filter @appbasis/training-documentation exec vitest run test/training-documentation.test.ts
-          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/training-documentation-group-scope.test.ts test/training-documentation-write-actor.test.ts test/training-documentation-ui.test.ts test/training-documentation-service.test.ts test/permission-independent-signout-ui.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/training-documentation-group-scope.test.ts test/training-documentation-write-actor.test.ts test/training-documentation-ui.test.ts test/training-documentation-service.test.ts test/permission-independent-signout-ui.test.ts test/worker.test.ts

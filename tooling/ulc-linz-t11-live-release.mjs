@@ -59,7 +59,7 @@ export function validateT11LivePlan(plan,live){
   plan.migration.observedSchema==="nullable-provenance-pair-check"&&
   plan.migration.recordedIssueCommentId===7415857712,"wrong database migration attestation");
  must(Array.isArray(plan.reviewedSource)&&plan.reviewedSource.length===12&&
-  Array.isArray(plan.reviewedTests)&&plan.reviewedTests.length===7,"not the exact selected T11 file set");
+  Array.isArray(plan.reviewedTests)&&plan.reviewedTests.length===8,"not the exact selected T11 file set");
  const wanted=new Set([
   "apps/ulc-linz/worker/postgres.ts",
   "apps/ulc-linz/worker/training-documentation-group-scope.ts",
@@ -81,7 +81,8 @@ export function validateT11LivePlan(plan,live){
  "apps/ulc-linz/test/training-documentation-service.test.ts",
  "modules/training-documentation/test/training-documentation.test.ts",
  "modules/training-documentation/test/unplanned-documentation.postgres.e2e.ts",
- "apps/ulc-linz/test/permission-independent-signout-ui.test.ts"
+ "apps/ulc-linz/test/permission-independent-signout-ui.test.ts",
+ "apps/ulc-linz/test/worker.test.ts"
  ]);
  for(const [refs,expected] of [[plan.reviewedSource,wanted],[plan.reviewedTests,testWanted]]){
   const found=new Set();

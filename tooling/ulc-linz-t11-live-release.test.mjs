@@ -20,7 +20,7 @@ test("exact reviewed T11 delta / old UI / source ancestry and 19 pins",()=>{
  assert.equal(validateT11LivePlan(plan,live).sourceCount,12);
  const result=verifyT11GitEvidence(plan,live);
  assert.equal(result.reviewOnlyDelta,true);assert.equal(result.sourceCount,12);
- assert.equal(result.testCount,7);
+ assert.equal(result.testCount,8);
 });
 test("rejects foreign code, unsigned source, scope, missing reviewed code and changed active baseline",()=>{
  const tries=[

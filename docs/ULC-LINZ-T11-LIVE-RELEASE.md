@@ -4,7 +4,7 @@ Der frühere M6-Refresh-Workflow verlangt einen gesperrten Worker und scheiterte
 
 ## Geprüfter Quellumfang
 
-Der Build startet exakt von der dokumentierten Live-Codebasis `763f1f8e96a78e48f9d4e5a82280587e6f722d7a` und übernimmt die tatsächlich veröffentlichte UI vom Commit `8f1dbb13c71d106a9cc336cc4dbc2f81093354d9`. Darüber werden **ausschließlich 12 einzeln gepinnte Dokumentationsquellen und -Manifestdateien** aus dem PR-763-Main-Commit `3b1b4a16088d60d185e9f89ca226b66c070cbb48` sowie **7 geprüfte Regressionstests** gelegt. Alle Dateinamen und Git-Blob-SHAs sind im unveränderlichen Plan `releases/ulc-linz/plans/t11-documentation-20261204.json` belegt. Sonstige Commits oder Rechteänderungen werden nicht pauschal veröffentlicht.
+Der Build startet exakt von der dokumentierten Live-Codebasis `763f1f8e96a78e48f9d4e5a82280587e6f722d7a` und übernimmt die tatsächlich veröffentlichte UI vom Commit `8f1dbb13c71d106a9cc336cc4dbc2f81093354d9`. Darüber werden **ausschließlich 12 einzeln gepinnte Dokumentationsquellen und -Manifestdateien** aus dem PR-763-Main-Commit `3b1b4a16088d60d185e9f89ca226b66c070cbb48` sowie **8 geprüfte Regressionstests** gelegt. Alle Dateinamen und Git-Blob-SHAs sind im unveränderlichen Plan `releases/ulc-linz/plans/t11-documentation-20261204.json` belegt. Sonstige Commits oder Rechteänderungen werden nicht pauschal veröffentlicht.
 
 ## Durchführung
 

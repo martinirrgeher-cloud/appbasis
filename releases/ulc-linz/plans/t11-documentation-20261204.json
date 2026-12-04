@@ -89,6 +89,10 @@
     {
       "path": "apps/ulc-linz/test/permission-independent-signout-ui.test.ts",
       "gitBlobSha": "af8aa0c34935c005d7adf50c7dd76d67a4345886"
+    },
+    {
+      "path": "apps/ulc-linz/test/worker.test.ts",
+      "gitBlobSha": "316c4e7b298eaefc2d44e8cbd87fc716beaf8028"
     }
   ],
   "approval": {
