@@ -75,13 +75,23 @@ test("P24: canonical athlete row and favorite advisory locks fail fast under dir
     ));
     const current=manifest.owners.flatMap(o=>o.migrations);
     assert.equal(manifest.owners.length,8);
-    assert.equal(current.length,47);
+    assert.equal(current.length,48);
     // P24 intentionally evaluates the old 46-file schema plus its separate
     // 55P03 candidate. The newly published catalog fence would reject UPDATE
     // with 23514 first, invalidating this historical concurrency fixture.
     const migration="modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql";
     assert.equal(current.filter(path=>path===migration).length,1);
-    const migrations=current.filter(path=>path!==migration);
+    // Preserve the original P24 fixture by excluding exactly the later
+    // documentation-v3 addition and the catalog fence from test-only SQL.
+    const v3Documentation = "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
+    const documentation = manifest.owners.find(o => o.id === "training-documentation");
+    assert.equal(documentation?.schemaVersion, 3);
+    assert.deepEqual(documentation?.migrations, [
+      "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
+      "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
+      v3Documentation,
+    ]);
+    const migrations=current.filter(path=>path!==migration && path!==v3Documentation);
     assert.equal(migrations.length,46);
     for(const path of migrations) {
       const sql=await readFile(new URL("../"+path,import.meta.url),"utf8");

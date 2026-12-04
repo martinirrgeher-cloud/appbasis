@@ -42,17 +42,48 @@ describe("T10 protected six-module pilot – lifecycle and privacy boundaries", 
     ]);
     expect(pilot.scopeLimitations.privateMedia).toBe("disabled");
     expect(pilot.scopeLimitations.unverifiedHistoricalRestore).toBe("promotion-denied");
-    expect(await matchesExactBlob(pilot.productionEntrypoint)).toBe(true);
-    expect(await matchesExactBlob(pilot.productionEntrypointTest)).toBe(true);
+    // Preserve the original T10 blob-pins in the historical sidecar. The
+    // operator-approved versioned T11 overlay permits exactly three reviewed
+    // source replacements, never arbitrary re-pinning or fewer stop rules.
+    const candidate = await json<{
+      historicT10: {path:string;gitBlobSha:string};
+      reviewedSource: {path:string;gitBlobSha:string}[];
+      reviewedTests: {path:string;gitBlobSha:string}[];
+    }>("apps/ulc-linz/privacy/t11-documentation-candidate-attestation.json");
+    const release = await json<{
+      operatorGo: {decision:string;recordedIssue:number;recordedIssueCommentId:number};
+      bounds: {privateMedia:string;historicalT10:string};
+    }>("apps/ulc-linz/privacy/t11-documentation-release-go-20261204.json");
+    expect(release.operatorGo).toMatchObject({
+      decision: "go", recordedIssue: 716, recordedIssueCommentId: 7415211652,
+    });
+    expect(release.bounds.privateMedia).toBe("disabled");
+    expect(release.bounds.historicalT10).toBe("preserved");
+    expect(await matchesExactBlob(candidate.historicT10)).toBe(true);
+    const approvedReplacements = new Set([
+      "apps/ulc-linz/worker/postgres.ts",
+      "apps/ulc-linz/worker/training-documentation-write-actor.ts",
+      "modules/training-documentation/src/postgres-repository.ts",
+    ]);
+    const activePins = new Map([
+      ...candidate.reviewedSource, ...candidate.reviewedTests,
+    ].map((reference) => [reference.path, reference.gitBlobSha]));
     expect(pilot.runtimeGuardEvidence).toHaveLength(10);
-    for (const runtimeSource of pilot.runtimeGuardEvidence) {
-      expect(await matchesExactBlob(runtimeSource), runtimeSource.path).toBe(true);
-    }
-    for (const entry of pilot.moduleLifecycle) {
-      for (const proof of entry.evidence) {
-        expect(await matchesExactBlob(proof), proof.path).toBe(true);
+    const legacy = [
+      pilot.productionEntrypoint, pilot.productionEntrypointTest,
+      ...pilot.runtimeGuardEvidence,
+      ...pilot.moduleLifecycle.flatMap(entry => entry.evidence),
+    ];
+    const replacements: string[] = [];
+    for (const ref of legacy) {
+      const currentSha = activePins.get(ref.path) ?? ref.gitBlobSha;
+      if (currentSha !== ref.gitBlobSha) {
+        expect(approvedReplacements.has(ref.path), ref.path).toBe(true);
+        replacements.push(ref.path);
       }
+      expect(await matchesExactBlob({path:ref.path,gitBlobSha:currentSha}),ref.path).toBe(true);
     }
+    expect(new Set(replacements)).toEqual(approvedReplacements);
     const scoped = new Set(pilot.moduleLifecycle.map(x=>x.moduleId));
     for (const module of pilotModules) {
       const contract = await json<Contract>(`modules/${module}/appbasis.production.json`);

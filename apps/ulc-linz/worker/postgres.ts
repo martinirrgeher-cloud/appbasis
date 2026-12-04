@@ -29,6 +29,10 @@ import {
   assertUlcTrainingDocumentationProductionReadiness,
 } from "./training-documentation-production-readiness";
 import { assertUlcLiveTrainingDocumentationActor } from "./training-documentation-write-actor";
+import {
+  createUlcDocumentationGroupScope,
+  type UlcDocumentationGroupScope,
+} from "./training-documentation-group-scope";
 
 import {
   createUlcLinzAthletesAccessService,
@@ -130,6 +134,7 @@ export interface GeneratedPostgresApplicationRuntime {
   trainingBlocksAccess: UlcLinzTrainingBlocksAccessService;
   trainingPlansAccess: UlcLinzTrainingPlansAccessService;
   trainingDocumentationAccess: UlcLinzTrainingDocumentationAccessService;
+  trainingDocumentationGroupScope: UlcDocumentationGroupScope;
   kindertrainingAccess: UlcLinzKindertrainingAccessService;
   selfRegistrationAccess: UlcLinzSelfRegistrationAccessService;
   u12Access: UlcLinzU12AccessService;
@@ -321,6 +326,7 @@ export async function createGeneratedPostgresApplicationRuntime(
         subjectScopes: scopes,
         securityEvents,
       });
+    const trainingDocumentationGroupScope = createUlcDocumentationGroupScope(applicationSql);
     const kindertrainingAccess = createUlcLinzKindertrainingAccessService({
       sql: applicationSql,
       permissions,
@@ -715,6 +721,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       trainingBlocksAccess,
       trainingPlansAccess,
       trainingDocumentationAccess,
+      trainingDocumentationGroupScope,
       kindertrainingAccess,
       selfRegistrationAccess,
       u12Access,

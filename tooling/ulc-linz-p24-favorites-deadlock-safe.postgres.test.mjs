@@ -79,12 +79,23 @@ test("P24: direct favorite SQL bypass before deadlock-safe candidate; both owner
       new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url), "utf8",
     ));
     const current = manifest.owners.flatMap(o => o.migrations);
-    assert.equal(current.length, 47);
+    assert.equal(current.length, 48);
     assert.equal(current.at(current.indexOf("modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql")), "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
     // Historical P24 compares pre-published catalog SQL with its own
     // unregistered candidate. Remove ONLY the exact v6 append from the
     // disposable database, never from the canonical production manifest.
-    const paths = current.filter(path => path !== "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
+    // Historical baseline excludes the exact later documentation-v3 migration
+    // as well as the new catalog fence; never modify the real owner manifest.
+    const v3Documentation = "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
+    const documentation = manifest.owners.find(o => o.id === "training-documentation");
+    assert.equal(documentation?.schemaVersion, 3);
+    assert.deepEqual(documentation?.migrations, [
+      "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
+      "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
+      v3Documentation,
+    ]);
+    const paths = current.filter(path => path !== v3Documentation &&
+      path !== "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
     assert.equal(paths.length, 46);
     assert.equal(new Set(paths).size, 46);
     for (const path of paths) {

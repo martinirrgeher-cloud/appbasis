@@ -118,8 +118,8 @@ suite("ULC P5 one-pass synthetic real-HTTP functional admission", () => {
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as {owners: readonly {migrations: readonly string[]}[]};
     const migrations = manifest.owners.flatMap(o => o.migrations);
-    if (migrations.length !== 47 || new Set(migrations).size !== 47) {
-      throw new Error("P5 requires the current exact 47 canonical migrations.");
+    if (migrations.length !== 48 || new Set(migrations).size !== 48) {
+      throw new Error("P5 requires the current exact 48 canonical migrations.");
     }
     for (const path of migrations) {
       const body = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
@@ -180,6 +180,24 @@ suite("ULC P5 one-pass synthetic real-HTTP functional admission", () => {
     await sql().unsafe(
       "INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES ($1,$2,$3,$4)",
       [SUBJECT, ORG, "Synthetic", "P5"],
+    );
+    // An authorized trainer needs an actual current group assignment.
+    // These are synthetic data in the disposable local PostgreSQL only.
+    await sql().unsafe(
+      "INSERT INTO appbasis_trainer(id,organization_id,first_name,last_name) VALUES ($1,$2,$3,$4)",
+      [trainerId + "-subject", ORG, "Synthetic", "P5 Trainer"],
+    );
+    await sql().unsafe(
+      "INSERT INTO appbasis_training_group(id,organization_id,name) VALUES ($1,$2,$3)",
+      ["p5-training-group", ORG, "P5 Synthetic Group"],
+    );
+    await sql().unsafe(
+      "INSERT INTO appbasis_trainer_group_membership(organization_id,trainer_id,group_id) VALUES ($1,$2,$3)",
+      [ORG, trainerId + "-subject", "p5-training-group"],
+    );
+    await sql().unsafe(
+      "INSERT INTO appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES ($1,$2,$3,$4::date)",
+      [ORG, SUBJECT, "p5-training-group", "2026-01-01"],
     );
   }, 120_000);
 

@@ -311,7 +311,7 @@ suite("T07 catalog SQL erasure fence: disposable PostgreSQL only", () => {
     expect(catalog?.migrations).toHaveLength(6);
     expect(catalog?.migrations.at(-1))
       .toBe("modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
-    expect(manifest.owners.flatMap(owner => owner.migrations)).toHaveLength(47);
+    expect(manifest.owners.flatMap(owner => owner.migrations)).toHaveLength(48);
     // Registered source is not proof of a completed Neon migration.
   });
 });

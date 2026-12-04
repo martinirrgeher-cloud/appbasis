@@ -6,6 +6,24 @@ import {
 } from "../src";
 
 describe("training documentation domain", () => {
+  it("represents spontaneous documentation with null provenance, never invented plan IDs", () => {
+    const manual = normalizeTrainingDocumentationDraft({
+      subjectId: "athlete-1", sessionDate: "2026-12-03",
+      note: "Spontan", items: [{ kind: "exercise", name: "Sprint", actualRepetitions: "4" }],
+    });
+    expect(manual).toMatchObject({
+      sourcePlanId: null, sourcePlanRevision: null, note: "Spontan",
+      items: [{ kind: "exercise", actualRepetitions: "4" }],
+    });
+    for (const invalid of [
+      { sourcePlanId: "plan-1", sourcePlanRevision: null },
+      { sourcePlanId: null, sourcePlanRevision: 1 },
+    ]) {
+      expect(() => normalizeTrainingDocumentationDraft({
+        subjectId: "athlete-1", sessionDate: "2026-12-03", ...invalid,
+      })).toThrow(TrainingDocumentationValidationError);
+    }
+  });
   it("normalizes a plan snapshot, actual values and attendance", () => {
     expect(
       normalizeTrainingDocumentationDraft({

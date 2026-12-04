@@ -223,13 +223,14 @@ test("G-04.2f restores an actual v16 synthetic dump into a distinct empty Postgr
     const additions = [
       "modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql",
       "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql",
+      "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
       "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql",
       "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql",
       "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
     ];
-    assert.equal(publishedPlan.length, 47);
+    assert.equal(publishedPlan.length, 48);
     assert.equal(catalog.migrations.at(-1), additions[1]);
-    assert.deepEqual(owner.migrations.slice(-3), additions.slice(2));
+    assert.deepEqual(owner.migrations.slice(-3), additions.slice(3));
     assert.deepEqual(
       publishedPlan.filter((p) => additions.includes(p.relativePath))
         .map((p) => p.relativePath),

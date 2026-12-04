@@ -64,6 +64,20 @@ export async function loadUlcLifecycleRepairPlan() {
   const lifecycle=manifest?.owners?.find(owner=>owner.id==="ulc-linz-lifecycle");
   const catalog=manifest?.owners?.find(owner=>owner.id==="exercise-catalog");
   const blocks=manifest?.owners?.find(owner=>owner.id==="training-blocks");
+  const docs=manifest?.owners?.find(owner=>owner.id==="training-documentation");
+  // The documented v3 migration is additive to the existing 47-migration
+  // composition. Reject ambiguous owner versions or reordered SQL sources.
+  const currentDocumentationV3 =
+    migrationCount===48 &&
+    docs?.schemaVersion===3 && docs?.migrations?.length===3 &&
+    docs.migrations[0]==="modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql" &&
+    docs.migrations[1]==="modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql" &&
+    docs.migrations[2]==="modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
+  const currentDocumentationV2 =
+    migrationCount===47 &&
+    docs?.schemaVersion===2 && docs?.migrations?.length===2 &&
+    docs.migrations[0]==="modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql" &&
+    docs.migrations[1]==="modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql";
   const publishedV18=(migrationCount===45 &&
     blocks?.schemaVersion===7 &&
     blocks?.migrations?.length===7 &&
@@ -84,7 +98,7 @@ export async function loadUlcLifecycleRepairPlan() {
     lifecycle.migrations[18]==="apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
     catalog?.schemaVersion===5 && catalog?.migrations?.length===5 &&
     catalog.migrations[4]==="modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql");
-  const publishedV19CatalogV6=(migrationCount===47 &&
+  const publishedV19CatalogV6=((currentDocumentationV2 || currentDocumentationV3) &&
     blocks?.schemaVersion===7 && blocks?.migrations?.length===7 &&
     blocks.migrations[6]==="modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql" &&
     lifecycle?.schemaVersion===19 && lifecycle?.migrations?.length===19 &&
@@ -97,7 +111,7 @@ export async function loadUlcLifecycleRepairPlan() {
   const published=publishedV18 || publishedV19 || publishedV19CatalogV6;
   if (manifest.application !== "ulc-linz" || !Array.isArray(manifest.owners) ||
       !(migrationCount===41 || published)) {
-    fail("expected historical 41 or exact published 45/46/47-migration ULC owner manifest changed");
+    fail("expected historical 41 or exact published 45/46/47/48-migration ULC owner manifest changed");
   }
   requiredOwner(manifest, "training-blocks", ULC_LIFECYCLE_REPAIR_PATHS.slice(0, 2));
   requiredOwner(manifest, "training-documentation", ULC_LIFECYCLE_REPAIR_PATHS.slice(2));

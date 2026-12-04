@@ -136,9 +136,9 @@ describeLocal("P4 protected production role admission on real disposable 69-tabl
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as { owners: readonly { migrations: readonly string[] }[] };
     const migrations = manifest.owners.flatMap(x => x.migrations);
-    if (migrations.length !== 47 || new Set(migrations).size !== 47 ||
+    if (migrations.length !== 48 || new Set(migrations).size !== 48 ||
       !migrations.some(x => x.endsWith("0017_ulc_linz_training_subject_write_fence.sql"))) {
-      throw new Error("P4 requires exactly the published 47-migration v19 manifest.");
+      throw new Error("P4 requires exactly the published 48-migration v19 manifest.");
     }
     for (const path of migrations) {
       const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");

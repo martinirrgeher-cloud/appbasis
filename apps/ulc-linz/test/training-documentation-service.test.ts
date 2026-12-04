@@ -10,7 +10,6 @@ import type {
 
 import {
   createUlcTrainingDocumentationService,
-  UlcTrainingDocumentationPlanNotFoundError,
 } from "../worker/training-documentation-service";
 import type { UlcTrainingPlanService } from "../worker/training-plans-service";
 
@@ -161,14 +160,17 @@ describe("ULC training documentation adapter", () => {
     expect(second.currentRevision).toBe(1);
   });
 
-  it("requires a persisted training plan before documentation starts", async () => {
+  it("starts actual-only documentation without a prior training plan", async () => {
     const service = createUlcTrainingDocumentationService({
       documentation: documentationService(),
       plans: planService(null),
     });
-
-    await expect(
-      service.start("org-1", "athlete-1", "2026-10-26"),
-    ).rejects.toBeInstanceOf(UlcTrainingDocumentationPlanNotFoundError);
+    const created = await service.start("org-1", "athlete-1", "2026-10-26");
+    expect(created).toMatchObject({
+      sourcePlanId: null, sourcePlanRevision: null, status: "draft",
+      revision: { items: [], note: null },
+    });
+    const day = await service.readDay("org-1", "athlete-1", "2026-10-26");
+    expect(day.documentation?.id).toBe(created.id);
   });
 });

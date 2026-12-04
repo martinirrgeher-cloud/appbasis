@@ -15,6 +15,16 @@ import {
 } from "../worker/ui";
 
 describe("ULC training documentation UI", () => {
+  it("filters available athletes by group and supports actual-only documentation", () => {
+    expect(ULC_TRAINING_DOCUMENTATION_HTML).toContain('id="training-documentation-group"');
+    expect(ULC_TRAINING_DOCUMENTATION_HTML).toContain('id="training-documentation-add-exercise"');
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("trainingDocumentationVisibleSubjects");
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("trainingDocumentationGroupRequired");
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("day.plan?.planDate || trainingDocumentationElements.date?.value");
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("Spontantraining gestartet.");
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).not.toContain("!day.plan ||");
+  });
+
   it("keeps manual save controls above mobile safe areas", () => {
     expect(ULC_TRAINING_DOCUMENTATION_CSS).toContain("bottom: max(8px, env(safe-area-inset-bottom));");
     expect(ULC_TRAINING_DOCUMENTATION_CSS).toContain(".training-documentation-save-actions { flex-wrap: nowrap; gap: 6px; }");

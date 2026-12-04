@@ -275,7 +275,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
         (owner) => owner.id === "training-documentation",
       ),
     ).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 3,
       lifecycleStatus: "training-documentation-data-lifecycle-pending",
       notes: expect.arrayContaining([
         "training-documentation-revision-and-attendance-lifecycle-pending",

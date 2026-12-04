@@ -21,8 +21,9 @@ export interface TrainingDocumentationSnapshot {
   readonly organizationId: string;
   readonly subjectId: string;
   readonly sessionDate: string;
-  readonly sourcePlanId: string;
-  readonly sourcePlanRevision: number;
+  /** Null provenance for a manual training day. */
+  readonly sourcePlanId: string | null;
+  readonly sourcePlanRevision: number | null;
   readonly currentRevision: number;
   readonly status: TrainingDocumentationStatus;
   readonly completedAt: string | null;

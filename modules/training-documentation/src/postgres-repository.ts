@@ -658,8 +658,8 @@ export class PostgresTrainingDocumentationRepository
           organizationId,
           subjectId: requiredString(row.subject_id, "subject id"),
           sessionDate: requiredDateString(row.session_date, "session date"),
-          sourcePlanId: requiredString(row.source_plan_id, "source plan id"),
-          sourcePlanRevision: requiredInteger(
+          sourcePlanId: row.source_plan_id === null ? null : requiredString(row.source_plan_id, "source plan id"),
+          sourcePlanRevision: row.source_plan_revision === null ? null : requiredInteger(
             row.source_plan_revision,
             "source plan revision",
           ),
@@ -779,8 +779,8 @@ async function readCurrent(
         ),
         subjectId: requiredString(row.subject_id, "subject id"),
         sessionDate: requiredDateString(row.session_date, "session date"),
-        sourcePlanId: requiredString(row.source_plan_id, "source plan id"),
-        sourcePlanRevision: requiredInteger(
+        sourcePlanId: row.source_plan_id === null ? null : requiredString(row.source_plan_id, "source plan id"),
+        sourcePlanRevision: row.source_plan_revision === null ? null : requiredInteger(
           row.source_plan_revision,
           "source plan revision",
         ),

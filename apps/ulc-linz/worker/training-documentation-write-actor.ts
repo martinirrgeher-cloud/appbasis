@@ -128,6 +128,33 @@ export async function assertUlcLiveTrainingDocumentationActor(
     throw new UlcTrainingDocumentationActorWriteBlockedError();
   }
 
+  if (sourceRole === "trainer") {
+    // Re-evaluate the *actual* trainer's current group membership inside the
+    // same write transaction. Membership/roster/active row locks prevent
+    // revocation races with this write. No group IDs from HTTP are trusted.
+    exactlyOne(await sql.unsafe(
+      `SELECT ag.athlete_id
+       FROM appbasis_athlete_group_membership AS ag
+       JOIN appbasis_athlete AS athlete
+         ON athlete.organization_id = ag.organization_id
+        AND athlete.id = ag.athlete_id AND athlete.is_active = true
+       JOIN appbasis_training_group AS g
+         ON g.organization_id = ag.organization_id
+        AND g.id = ag.group_id AND g.is_active = true
+       JOIN appbasis_trainer_group_membership AS tg
+         ON tg.organization_id = ag.organization_id
+        AND tg.group_id = ag.group_id AND tg.trainer_id = $3
+       JOIN appbasis_trainer AS trainer
+         ON trainer.organization_id = tg.organization_id
+        AND trainer.id = tg.trainer_id AND trainer.is_active = true
+       WHERE ag.organization_id = $1 AND ag.athlete_id = $2
+         AND ag.started_on <= CURRENT_DATE
+         AND (ag.ended_on IS NULL OR ag.ended_on >= CURRENT_DATE)
+       LIMIT 1 FOR SHARE OF ag, athlete, g, tg, trainer`,
+      [organizationId, subjectId, membership.subject_id as string],
+    ), "athlete_id", subjectId);
+  }
+
   if (sourceRole === "athlete") {
     // One athlete can edit only their current own documentation subject.
     if (membership.subject_id !== subjectId) {

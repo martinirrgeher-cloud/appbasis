@@ -548,6 +548,16 @@ function runtime(
         };
       },
     },
+    // Synthetic Worker fixture; the group-scope rules have dedicated tests.
+    trainingDocumentationGroupScope: {
+      async listVisible() {
+        return { groups: [], memberships: [], groupRequired: false };
+      },
+      async canAccessSubject(organizationId, actorId) {
+        return organizationId === "verein-1" &&
+          actorId === currentIdentity.identity.identityId;
+      },
+    },
     trainingDocumentationAccess: {
       async assertViewAccess() {
         return {

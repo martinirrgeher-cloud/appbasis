@@ -50,8 +50,9 @@ export interface TrainingDocumentationAttendanceInput {
 export interface CreateTrainingDocumentationDraftInput {
   readonly subjectId: string;
   readonly sessionDate: string;
-  readonly sourcePlanId: string;
-  readonly sourcePlanRevision: number;
+  /** Null provenance denotes actual-only documentation without a plan. */
+  readonly sourcePlanId?: string | null;
+  readonly sourcePlanRevision?: number | null;
   readonly note?: string | null;
   readonly items?: readonly TrainingDocumentationItemInput[];
   readonly attendance?: readonly TrainingDocumentationAttendanceInput[];
@@ -104,8 +105,8 @@ export interface TrainingDocumentationAttendanceDraft {
 export interface TrainingDocumentationDraft {
   readonly subjectId: string;
   readonly sessionDate: string;
-  readonly sourcePlanId: string;
-  readonly sourcePlanRevision: number;
+  readonly sourcePlanId: string | null;
+  readonly sourcePlanRevision: number | null;
   readonly note: string | null;
   readonly items: readonly TrainingDocumentationItemDraft[];
   readonly attendance: readonly TrainingDocumentationAttendanceDraft[];
@@ -165,20 +166,24 @@ export function normalizeTrainingDocumentationDraft(
     );
   }
 
+  const sourcePlanId = input.sourcePlanId === undefined || input.sourcePlanId === null
+    ? null
+    : normalizeTrainingDocumentationIdentifier(input.sourcePlanId, "Training documentation source plan");
+  const sourcePlanRevision = input.sourcePlanRevision === undefined || input.sourcePlanRevision === null
+    ? null
+    : normalizeTrainingDocumentationRevision(input.sourcePlanRevision, "Training documentation source plan revision");
+  if ((sourcePlanId === null) !== (sourcePlanRevision === null)) {
+    throw new TrainingDocumentationValidationError("Training documentation source plan and revision must be present together.");
+  }
+
   return Object.freeze({
     subjectId: normalizeTrainingDocumentationIdentifier(
       input.subjectId,
       "Training documentation subject",
     ),
     sessionDate: normalizeTrainingDocumentationDate(input.sessionDate),
-    sourcePlanId: normalizeTrainingDocumentationIdentifier(
-      input.sourcePlanId,
-      "Training documentation source plan",
-    ),
-    sourcePlanRevision: normalizeTrainingDocumentationRevision(
-      input.sourcePlanRevision,
-      "Training documentation source plan revision",
-    ),
+    sourcePlanId,
+    sourcePlanRevision,
     note: optionalText(input.note, "Training documentation note", 3000),
     items: Object.freeze(normalizedItems),
     attendance: Object.freeze(normalizedAttendance),
