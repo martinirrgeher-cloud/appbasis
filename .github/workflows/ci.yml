@@ -445,7 +445,7 @@ jobs:
   t11-isolated-live-build:
     name: T11 old-live-plus-reviewed-delta build (no provider)
     needs: pr-scope
-    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'release/ulc-t11-live-delta-20261204' }}
+    if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'release/ulc-t11-live-delta-20261204' || github.head_ref == 'fix/ulc-t11-resume-uploaded-20261204') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
