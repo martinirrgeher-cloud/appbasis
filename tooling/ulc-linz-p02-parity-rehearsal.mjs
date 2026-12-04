@@ -136,8 +136,9 @@ export function evaluateUlcP02ParityInventory({ productionTables, previewTables 
  */
 export async function loadUlcP02ParityRehearsalPlan() {
   // This is intentionally a HISTORICAL 51→64→66→68 rehearsal.
-  // The canonical repository now publishes 47 files, including the new
-  // training-block tombstone guard that was NOT part of that old snapshot.
+  // The canonical repository now publishes 48 files, including a later
+  // documentation v3 migration and the training-block tombstone guard,
+  // neither of which existed in this historical snapshot.
   // Verify and remove only the exact post-41 published additions before
   // evaluating the original 41-file historical inventory.
   // Do not reinterpret the old catalog counts as today's production state.
@@ -146,6 +147,20 @@ export async function loadUlcP02ParityRehearsalPlan() {
   // v6 catalog append and v19 reconciliation back to v18 before
   // deriving the older 41-file synthetic schema. Never execute that projection.
   const current = structuredClone(latest);
+  // Project only the exact additive documentation v3 migration back to the
+  // signed historical v2 schema. This is a read-only in-memory projection;
+  // it never applies or rolls back SQL on any database.
+  const documentation = current.owners?.find(o=>o.id==="training-documentation");
+  const v3Documentation = "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
+  if (current?.owners?.flatMap(o=>o.migrations??[]).length!==48 ||
+      documentation?.schemaVersion!==3 || documentation?.migrations?.length!==3 ||
+      documentation.migrations[0]!=="modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql" ||
+      documentation.migrations[1]!=="modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql" ||
+      documentation.migrations[2]!==v3Documentation) {
+    block("documentation v3 forward-security manifest drift");
+  }
+  documentation.migrations.pop();
+  documentation.schemaVersion=2;
   const v6Catalog = current.owners?.find(o=>o.id==="exercise-catalog");
   const v6Guard = "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql";
   if (current?.owners?.flatMap(o=>o.migrations??[]).length!==47 ||
