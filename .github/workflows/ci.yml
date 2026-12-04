@@ -250,6 +250,20 @@ jobs:
       - name: Verify repository and toolchain
         run: pnpm run verify:repo
 
+      # Candidate diagnostics remain independent of the historical T10
+      # production attestation. They never turn a failed gate green.
+      - name: T11 candidate TypeScript verification (no deployment)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'fix/ulc-t11-documentation-manual-group-scope-20261203' }}
+        run: |
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+
+      - name: T11 candidate unit regression (no deployment)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'fix/ulc-t11-documentation-manual-group-scope-20261203' }}
+        run: |
+          pnpm --filter @appbasis/training-documentation test
+          pnpm --filter @appbasis/app-ulc-linz test
+
       - name: Verify ULC live logout hotfix preflight before any manual deploy
         run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs
 
