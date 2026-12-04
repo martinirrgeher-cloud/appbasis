@@ -12,7 +12,7 @@ function state(phase){
  const id=phase==="deployed"?next.id:live.versionId;
  return {workerResponse:{success:true,result:{name:"appbasis-ulc-linz-production",subdomain:{enabled:true,previews_enabled:false},references:{domains:[]}}},
  scriptsResponse:{success:true,result:[{id:"appbasis-ulc-linz-production",routes:[]}]},
- versionsResponse:{success:true,result:[old,...(phase==="preflight"?[]:[next])]},
+ versionsResponse:{success:true,result:[structuredClone(old),...(phase==="preflight"?[]:[structuredClone(next)])]},
  deploymentsResponse:{success:true,result:{deployments:[{versions:[{version_id:id,percentage:100}]}]}},
  authHmac,originHmac,releaseSha:sha,phase,plan,live};
 }
@@ -36,7 +36,7 @@ test("rejects foreign code, unsigned source, scope, missing reviewed code and ch
  [plan,{...live,versionId:"e8abef25-3693-4ad0-a70d-2b593c251144"}],
  [plan,{...live,annotationSha:"f".repeat(40)}]
  ];
- for(const [p,l] of tries)assert.throws(()=>validateT11LivePlan(p,l),/T11 live release denied/);
+ for(const [p,l] of tries)assert.throws(()=>verifyT11GitEvidence(p,l),/T11 live release denied/);
 });
 test("closed Worker, new domain, route, auth and stale version are rejected before writes",()=>{
  assert.equal(verifyT11LiveCloudflareState(state("preflight")).phase,"preflight");
