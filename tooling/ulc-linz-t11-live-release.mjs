@@ -10,6 +10,8 @@ const LIVE="releases/ulc-linz/current-live.json";
 const WORKER="appbasis-ulc-linz-production";
 const TAG="ulc-linz-production-runtime-v1";
 const SOURCE_SHA="3b1b4a16088d60d185e9f89ca226b66c070cbb48";
+// Immutable SHA which annotated the sole already-uploaded (not deployed) version in run #47413435596.
+const RESUME_UPLOADED_SHA="79532a782c2b5898c5f85336c7b09bf38d0b95c8";
 const SHA=/^[a-f0-9]{40}$/;
 const HEX64=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -152,7 +154,7 @@ export function verifyT11LiveCloudflareState({
 }){
  validateT11LivePlan(plan,live);
  must(HEX64.test(authHmac)&&HEX64.test(originHmac)&&SHA.test(releaseSha)&&
-  ["preflight","uploaded","deployed"].includes(phase),"fingerprint, release SHA or phase invalid");
+  ["preflight","uploaded","deployed","resume","resumed"].includes(phase),"fingerprint, release SHA or phase invalid");
  const worker=workerResponse?.result;
  must(workerResponse?.success===true&&worker?.name===WORKER&&
   worker?.subdomain?.enabled===true&&worker?.subdomain?.previews_enabled===false&&
@@ -169,7 +171,8 @@ export function verifyT11LiveCloudflareState({
   original[0]?.annotations?.["workers/message"]===
    "AppBasis ulc-linz production runtime "+live.annotationSha+" auth-hmac:"+authHmac+
    " origin-hmac:"+originHmac,"live source annotation or auth/origin mismatch");
- const targetMessage="AppBasis ulc-linz production runtime "+releaseSha+
+ const targetSourceSha=(phase==="resume"||phase==="resumed")?RESUME_UPLOADED_SHA:releaseSha;
+ const targetMessage="AppBasis ulc-linz production runtime "+targetSourceSha+
   " auth-hmac:"+authHmac+" origin-hmac:"+originHmac;
  const next=versions.filter(v=>v?.annotations?.["workers/message"]===targetMessage);
  must(next.length<2,"duplicate uploaded T11 version");
@@ -184,7 +187,7 @@ export function verifyT11LiveCloudflareState({
  }
  must(next.length===1&&UUID.test(next[0].id)&&
   next[0].annotations?.["workers/tag"]===TAG,"T11 uploaded version proof is absent");
- const wanted=phase==="deployed"?next[0].id:live.versionId;
+ const wanted=(phase==="deployed"||phase==="resumed")?next[0].id:live.versionId;
  must(current.version?.version_id===wanted,"unexpected active version or traffic split");
  return Object.freeze({phase,previousVersion:live.versionId,targetVersion:next[0].id,
   preserveExistingPilot:true,providerWriteAuthorized:false});
