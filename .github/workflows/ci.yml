@@ -264,9 +264,12 @@ jobs:
           pnpm --filter @appbasis/training-documentation test
           pnpm --filter @appbasis/app-ulc-linz test
 
-      - name: T11 pinned candidate attestation and negative controls (no deployment)
+      - name: T11 versioned source + production scope evidence, negative controls (no deployment)
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'fix/ulc-t11-documentation-manual-group-scope-20261203' }}
-        run: node --test ./tooling/ulc-linz-t11-candidate-attestation.test.mjs
+        run: |
+          node --test ./tooling/ulc-linz-t11-candidate-attestation.test.mjs
+          node --test ./tooling/ulc-linz-t11-protected-production-attestation.test.mjs
+          node --test ./tooling/ulc-linz-scoped-production-lifecycle.test.mjs
 
       - name: Verify ULC live logout hotfix preflight before any manual deploy
         run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs

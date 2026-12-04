@@ -5,14 +5,17 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { verifyUlcScopedProductionLifecycle } from "./ulc-linz-scoped-production-lifecycle.mjs";
+import { verifyUlcT11ProtectedProductionComposition } from "./ulc-linz-t11-protected-production-attestation.mjs";
 import { evaluateAppProductionComposition } from "./production-contract.mjs";
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const load=async()=>JSON.parse(await readFile(join(root,
   "apps/ulc-linz/production-scoped-module-lifecycle.json"),"utf8"));
 
-test("ULC private M6 pilot scope is pinned, while standard module contracts stay blocked",async()=>{
-  const scope=await verifyUlcScopedProductionLifecycle(root);
+test("ULC exact T11 operator-approved scoped release keeps standard module contracts blocked",async()=>{
+  const scope=await verifyUlcT11ProtectedProductionComposition(root);
+  assert.equal(scope.historicalT10Preserved,true);
+  assert.equal(scope.version,"T11-protected-20261204");
   assert.deepEqual(scope.verifiedModuleIds,[
     "exercise-catalog","training-blocks","training-documentation"
   ]);
@@ -36,7 +39,8 @@ test("ULC private M6 pilot scope is pinned, while standard module contracts stay
   }
 });
 
-test("scoped overlay rejects changed code, removed fences and widened pilot",async()=>{
+test("historical T10 verifier still rejects changed protected code and widened pilot",async()=>{
+  await assert.rejects(verifyUlcScopedProductionLifecycle(root), /ULC scoped T10 lifecycle denied: pinned source changed/);
   const valid=await load();
   const cases=[
     {...valid, appId:"other-app"},
