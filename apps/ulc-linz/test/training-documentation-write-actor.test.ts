@@ -32,6 +32,7 @@ function fixture(config: Configuration = {}) {
   const queries: string[] = [];
   const role = config.role ?? "trainer";
   const roleId = "ulc-linz:" + role;
+  let membershipOrganization = SCOPE.organizationId;
   const sql = {
     async unsafe(query: string, parameters?: Array<string | number | boolean | null>) {
       queries.push(query);
@@ -40,6 +41,7 @@ function fixture(config: Configuration = {}) {
       }
       if (query.includes("FROM ulc_linz_membership ")) {
         if (config.active === false || config.ended === true) return [];
+        membershipOrganization = String(parameters?.[1] ?? "");
         return [{
           source_role: role,
           subject_id: config.membershipSubject ?? (role === "athlete" ? SCOPE.subjectId : "trainer-1"),
@@ -64,7 +66,7 @@ function fixture(config: Configuration = {}) {
         return config.roleGrant === false ? [] : [{ capability_id: CAP }];
       }
       if (query.includes("FROM appbasis_athlete_group_membership AS ag")) {
-        expect(parameters).toEqual(["club-1", "athlete-1", config.membershipSubject ?? "trainer-1"]);
+        expect(parameters).toEqual([membershipOrganization, "athlete-1", config.membershipSubject ?? "trainer-1"]);
         return config.groupAllowed === false ? [] : [{ athlete_id: "athlete-1" }];
       }
       if (query.includes("FROM ulc_linz_subject_scope ")) {

@@ -840,7 +840,7 @@ function renderTrainingDocumentationDay() {
   const subjectLabel = day.subject.displayName;
   const dateLabel =
     typeof trainingPlanDateLabel === "function"
-      ? trainingPlanDateLabel(day.plan?.planDate || day.documentation?.sessionDate || "")
+      ? trainingPlanDateLabel(day.plan?.planDate || day.documentation?.sessionDate || trainingDocumentationElements.date?.value || "")
       : (day.plan?.planDate || day.documentation?.sessionDate || trainingDocumentationElements.date?.value || "");
   if (trainingDocumentationElements.title) {
     trainingDocumentationElements.title.textContent =
@@ -850,8 +850,10 @@ function renderTrainingDocumentationDay() {
     trainingDocumentationElements.meta.textContent = day.plan
       ? "Planrevision " + String(day.plan.currentRevision) +
         (day.documentation
-          ? " · Dokumentation basiert auf Planrevision " +
-            String(day.documentation.sourcePlanRevision)
+          ? day.documentation.sourcePlanRevision === null
+            ? " · Dokumentation ohne Planbezug"
+            : " · Dokumentation basiert auf Planrevision " +
+              String(day.documentation.sourcePlanRevision)
           : "")
       : "Spontantraining – ohne vorherigen Trainingsplan.";
   }

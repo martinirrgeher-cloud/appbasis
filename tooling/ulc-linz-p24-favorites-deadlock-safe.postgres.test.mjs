@@ -79,7 +79,7 @@ test("P24: direct favorite SQL bypass before deadlock-safe candidate; both owner
       new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url), "utf8",
     ));
     const current = manifest.owners.flatMap(o => o.migrations);
-    assert.equal(current.length, 47);
+    assert.equal(current.length, 48);
     assert.equal(current.at(current.indexOf("modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql")), "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
     // Historical P24 compares pre-published catalog SQL with its own
     // unregistered candidate. Remove ONLY the exact v6 append from the

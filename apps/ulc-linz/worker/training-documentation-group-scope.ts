@@ -64,7 +64,7 @@ export function createUlcDocumentationGroupScope(
   }
 
   return Object.freeze({
-    async listVisible(organizationId, actorId) {
+    async listVisible(organizationId: string, actorId: string) {
       const current = await actor(organizationId, actorId);
       if (current === null) return null;
       if (current.role === "athlete") {
@@ -123,7 +123,7 @@ export function createUlcDocumentationGroupScope(
       });
     },
 
-    async canAccessSubject(organizationId, actorId, subjectId, sessionDate) {
+    async canAccessSubject(organizationId: string, actorId: string, subjectId: string, sessionDate: string) {
       const current = await actor(organizationId, actorId);
       if (current === null) return false;
       if (current.role === "athlete") return current.subjectId === subjectId;

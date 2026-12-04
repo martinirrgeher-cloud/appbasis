@@ -75,7 +75,7 @@ test("P24: canonical athlete row and favorite advisory locks fail fast under dir
     ));
     const current=manifest.owners.flatMap(o=>o.migrations);
     assert.equal(manifest.owners.length,8);
-    assert.equal(current.length,47);
+    assert.equal(current.length,48);
     // P24 intentionally evaluates the old 46-file schema plus its separate
     // 55P03 candidate. The newly published catalog fence would reject UPDATE
     // with 23514 first, invalidating this historical concurrency fixture.

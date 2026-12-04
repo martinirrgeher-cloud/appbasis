@@ -112,10 +112,11 @@
     {
       "id": "training-documentation",
       "root": "modules/training-documentation",
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "migrations": [
         "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
-        "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql"
+        "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
+        "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql"
       ],
       "lifecycleStatus": "training-documentation-data-lifecycle-pending",
       "notes": [
@@ -123,7 +124,8 @@
         "training-documentation-notes-may-contain-user-entered-content",
         "preview-and-production-lifecycle-activation-not-authorized",
         "subject-deletion-atomic-redaction-writer-guard-repository-only-not-runtime-activated",
-        "historical-cross-subject-attendance-json-redaction-is-privacy-exception-to-immutable-revisions"
+        "historical-cross-subject-attendance-json-redaction-is-privacy-exception-to-immutable-revisions",
+        "v3-unplanned-training-documents-record-personal-exercise-values-with-no-source-plan; subject-deletion-and-retention-protections-must-remain-applicable"
       ]
     },
     {
@@ -800,11 +802,11 @@
     "productionReady": false
   },
   "repositorySchemaReview": {
-    "reviewedAt": "2026-11-22",
-    "reviewKind": "repository-schema-v19-catalog-v6-fence-no-legal-or-production-approval",
+    "reviewedAt": "2026-12-04",
+    "reviewKind": "repository-schema-v19-catalog-v6-documentation-v3-no-legal-or-production-approval",
     "sourceManifest": "apps/ulc-linz/appbasis.database.json",
-    "sourceManifestBlobSha": "773239e5e778a6aba25e6ee9570ee8f686cf907c",
-    "declaredMigrationCount": 47,
+    "sourceManifestBlobSha": "06a83743578011f45e52f97600bd82169d83ff3d",
+    "declaredMigrationCount": 48,
     "declaredTableCount": 69,
     "persistentTableInventoryCount": 69,
     "expectedLifecycleSchemaVersion": 19,
@@ -816,7 +818,8 @@
       "modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql",
       "modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql",
       "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
-      "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql"
+      "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql",
+      "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql"
     ],
     "migrationChanges": [
       {
@@ -883,9 +886,20 @@
           "principal_id"
         ],
         "dataRisk": "module-owner additive SQL triggers deny resurrection of erased personal favorites and usage-subject links; operator-controlled production migration, historical free-text deletion and backup restore remain pending"
+      },
+      {
+        "migration": "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
+        "tables": [
+          "appbasis_training_documentation"
+        ],
+        "columns": [
+          "source_plan_id",
+          "source_plan_revision"
+        ],
+        "dataRisk": "both source-plan columns become nullable for spontaneous training data with personal notes and actual results; no new tables; subject retention and restore revalidation required before deployment"
       }
     ],
-    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore",
+    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review",
     "readiness": "blocked-do-not-interpret-as-operator-approval",
     "historyV16MigrationChanges": [
       {
