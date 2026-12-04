@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import { parseAppDefinition } from "./app-definition.mjs";
-import { verifyUlcScopedProductionLifecycle } from "./ulc-linz-scoped-production-lifecycle.mjs";
+import { verifyUlcT11ProtectedProductionComposition } from "./ulc-linz-t11-protected-production-attestation.mjs";
 import { createGeneratedDatabaseManifest } from "./generated-database-manifest.mjs";
 import {
   assertAppModuleCompatibility,
@@ -85,7 +85,7 @@ export async function evaluateAppProductionComposition(
       "training-blocks", "training-plans", "training-documentation",
     ]);
   const scoped = protectedUlcComposition
-    ? await verifyUlcScopedProductionLifecycle(root) : null;
+    ? await verifyUlcT11ProtectedProductionComposition(root) : null;
   const modules = [];
   const blockers = [...appContract.blockers];
 

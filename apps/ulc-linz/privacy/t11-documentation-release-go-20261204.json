@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "appId": "ulc-linz",
+  "scope": "private-members-only-six-module-pilot-no-private-minor-media",
+  "releaseId": "ulc-t11-documentation-20261204",
+  "operatorGo": {
+    "decision": "go",
+    "source": "operator-in-chat",
+    "recordedOn": "2026-12-04",
+    "recordedIssue": 716,
+    "recordedIssueCommentId": 7415211652
+  },
+  "candidateCommit": "39e2be22c5340dc01519404d17a3987274f938c1",
+  "baseMainCommit": "dc2b7aa1d59dd7702f7062255cd85fc5866c56f1",
+  "target": {
+    "neonProjectId": "bold-dew-01343606",
+    "branchId": "br-muddy-heart-b1vtydvc",
+    "database": "neondb",
+    "cloudflareWorker": "appbasis-ulc-linz-production"
+  },
+  "migration": {
+    "path": "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
+    "gitBlobSha": "0f8828228ea347c88bbfd6ef911b202a8f266632",
+    "mode": "additive-only",
+    "isolatedPreflight": "passed-and-discarded",
+    "productionApplied": false
+  },
+  "bounds": {
+    "privateMedia": "disabled",
+    "historicalRestore": "promotion-denied",
+    "genericModuleLifecycles": "blocked",
+    "productionRelease": "separate-deploy-gate-required",
+    "historicalT10": "preserved"
+  },
+  "verifiedPreflight": {
+    "isolatedNeonBranchDeleted": true,
+    "backupRunId": 47266257510,
+    "backupEvidenceRunId": 47269519077,
+    "offlineRestoreRunId": 47204717275,
+    "postgresE2eRunId": 47358312529
+  },
+  "approvedWork": "documentation-planless-and-trainer-current-group-scope-only"
+}
