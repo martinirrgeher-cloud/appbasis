@@ -10,21 +10,25 @@ import { PostgresTrainingDocumentationRepository, TrainingDocumentationService }
  * production evidence SHA must remain exactly unchanged.
  */
 const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) throw new Error("DATABASE_URL required for documentation v3 PostgreSQL test.");
-const host = new URL(databaseUrl);
-if (!["localhost", "127.0.0.1", "::1"].includes(host.hostname) ||
-    host.port !== "5432" || host.username !== "postgres" ||
-    host.pathname !== "/appbasis_identity_e2e") {
-  throw new Error("Documentation v3 proof requires disposable localhost PostgreSQL.");
+const suite = databaseUrl ? describe : describe.skip;
+if (databaseUrl) {
+  const host = new URL(databaseUrl);
+  if (!["localhost", "127.0.0.1", "::1"].includes(host.hostname) ||
+      host.port !== "5432" || host.username !== "postgres" ||
+      host.pathname !== "/appbasis_identity_e2e") {
+    throw new Error("Documentation v3 proof requires disposable localhost PostgreSQL.");
+  }
 }
-const admin = createPostgresDatabase(databaseUrl);
+const admin = databaseUrl ? createPostgresDatabase(databaseUrl) : null;
 const databaseName = "ulc_tdoc_v3_" + randomUUID().replaceAll("-", "").slice(0, 12);
-const target = new URL(databaseUrl);
-target.pathname = "/" + databaseName;
+const target = databaseUrl ? new URL(databaseUrl) : null;
+if (target) target.pathname = "/" + databaseName;
 let isolated: ReturnType<typeof createPostgresDatabase> | null = null;
 let created = false;
 
+suite("documentation v3 nullable source provenance in real PostgreSQL", () => {
 beforeAll(async () => {
+  if (!admin || !target) throw new Error("Disposable documentation PostgreSQL unavailable.");
   await admin.client.unsafe("CREATE DATABASE " + databaseName);
   created = true;
   isolated = createPostgresDatabase(target.toString());
@@ -42,8 +46,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (isolated !== null) await isolated.client.end();
-  if (created) await admin.client.unsafe("DROP DATABASE " + databaseName + " WITH (FORCE)");
-  await admin.client.end();
+  if (admin !== null) {
+    if (created) await admin.client.unsafe("DROP DATABASE " + databaseName + " WITH (FORCE)");
+    await admin.client.end();
+  }
 });
 
 function db() {
@@ -69,7 +75,6 @@ function service() {
   });
 }
 
-describe("documentation v3 nullable source provenance in real PostgreSQL", () => {
   it("round-trips an actual-only day and its revision without manufacturing a plan", async () => {
     const docs = service();
     const created = await docs.create("org-one", {
