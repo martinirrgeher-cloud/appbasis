@@ -111,7 +111,8 @@ describeLocal("P4 documentation real membership and capability SQL authorization
     if (role === "trainer") {
       // The new real group fence requires a genuine current trainer-group
       // assignment and athletes in that group. Do not bypass the guard.
-      const group = "synthetic-p4-documentation-group";
+      // IDs are globally unique; keep fixtures isolated across organizations.
+      const group = "synthetic-p4-documentation-group-" + org;
       await db().client.unsafe(
         `INSERT INTO appbasis_training_group(id,organization_id,name)
          VALUES ($1,$2,'Synthetic P4 Documentation Group') ON CONFLICT DO NOTHING`,
@@ -240,7 +241,7 @@ describeLocal("P4 documentation real membership and capability SQL authorization
     const original = await groups.listVisible(person.org, person.id);
     expect(original?.groupRequired).toBe(true);
     expect(original?.groups.map(group => group.id))
-      .toEqual(["synthetic-p4-documentation-group"]);
+      .toEqual(["synthetic-p4-documentation-group-" + person.org]);
     expect(original?.memberships.map(row => row.subjectId).sort())
       .toEqual(["p03-atomic-athlete", "synthetic-p4-target"]);
     expect(await groups.canAccessSubject(person.org, person.id, "synthetic-p4-target", date))
