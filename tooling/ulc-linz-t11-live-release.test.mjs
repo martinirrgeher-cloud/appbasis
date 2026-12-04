@@ -63,3 +63,32 @@ test("upload cannot move traffic and deployment requires exact new unique versio
  assert.throws(()=>verifyT11LiveCloudflareState(s),/T11 live release denied/);
  assert.equal(verifyT11LiveCloudflareState(state("deployed")).targetVersion,next.id);
 });
+
+test("resume verifies only the original uploaded T11 version and keeps old 100-percent live until deploy",()=>{
+ const uploadedSha="79532a782c2b5898c5f85336c7b09bf38d0b95c8";
+ const resume=state("uploaded");
+ resume.phase="resume";
+ resume.versionsResponse.result[1].annotations["workers/message"]=message(uploadedSha);
+ const verified=verifyT11LiveCloudflareState(resume);
+ assert.equal(verified.targetVersion,next.id);
+ assert.equal(verified.previousVersion,live.versionId);
+ assert.equal(verified.providerWriteAuthorized,false);
+ const resumed=structuredClone(resume);
+ resumed.phase="resumed";
+ resumed.deploymentsResponse.result.deployments[0].versions[0].version_id=next.id;
+ assert.equal(verifyT11LiveCloudflareState(resumed).targetVersion,next.id);
+ for(const modify of [
+  x=>x.versionsResponse.result[1].annotations["workers/message"]=message("d".repeat(40)),
+  x=>x.versionsResponse.result[1].annotations["workers/tag"]="other",
+  x=>x.versionsResponse.result.splice(1,1),
+  x=>x.versionsResponse.result.push(structuredClone(x.versionsResponse.result[1])),
+  x=>x.deploymentsResponse.result.deployments[0].versions[0].version_id=next.id,
+  x=>x.deploymentsResponse.result.deployments[0].versions[0].percentage=50,
+  x=>x.originHmac="c".repeat(64),
+  x=>x.workerResponse.result.subdomain.enabled=false
+ ]){
+  const attempt=structuredClone(resume);
+  modify(attempt);
+  assert.throws(()=>verifyT11LiveCloudflareState(attempt),/T11 live release denied|100-percent|100%|version|deployment/i);
+ }
+});
