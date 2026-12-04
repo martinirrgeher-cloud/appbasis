@@ -9,7 +9,7 @@ test("manual main-only dedicated B/C workflow requires first-attempt exact head 
   "ulc-linz-t11-live-release.mjs plan","ulc-linz-t11-live-release.mjs source",
   "ulc-linz-t11-live-release.mjs state preflight",
   "phase=uploaded","ulc-linz-t11-live-release.mjs state \"$phase\"",
-  "ulc-linz-t11-live-release.mjs state deployed"])assert.ok(y.includes(a),a);
+  "phase=deployed"])assert.ok(y.includes(a),a);
  assert.doesNotMatch(y,/m6-ulc-production-runtime-refresh-config\.yml|m6-ulc-private-production-refresh-deploy\.yml|ulc-linz-standard-release\.mjs/);
 });
 test("no provider mutation before read-only preflight and version/binding checks",()=>{
