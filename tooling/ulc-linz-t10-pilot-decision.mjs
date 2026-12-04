@@ -4,7 +4,7 @@
 // agreements or live runtime; those require a separate operator decision.
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { verifyUlcScopedProductionLifecycle } from "./ulc-linz-scoped-production-lifecycle.mjs";
+import { verifyUlcT11ProtectedProductionComposition } from "./ulc-linz-t11-protected-production-attestation.mjs";
 
 const MODULES = Object.freeze([
   "countdown", "athletes", "exercise-catalog", "training-blocks",
@@ -232,7 +232,9 @@ export async function readCurrentUlcT10PilotDecision(root = new URL("../", impor
   ));
   const retention = await json("apps/ulc-linz/privacy/t10-current-production-legal-decision.json");
   const provider = await json("apps/ulc-linz/privacy/m5-provider-compliance-inventory.json");
-  const scopedPilot = await verifyUlcScopedProductionLifecycle(fileURLToPath(root));
+  // The current protected implementation has a versioned T11 source proof.
+  // Original T10 legal/provider data and its historical SHA record are unchanged.
+  const scopedPilot = await verifyUlcT11ProtectedProductionComposition(fileURLToPath(root));
   return evaluateUlcT10PilotDecision({app, modules, retention, provider, scopedPilot});
 }
 
