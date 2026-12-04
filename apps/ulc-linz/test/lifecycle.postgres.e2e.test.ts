@@ -286,6 +286,7 @@ async function applyManifestMigrations(
       migration !== "modules/training-plans/migrations/0001_appbasis_training_plan_subject_deletion.sql" &&
       migration !== "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql" &&
       migration !== "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql" &&
+      migration !== "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql" &&
       migration !== "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql" &&
       migration !== "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql" &&
       migration !== "apps/ulc-linz/migrations/0002_ulc_linz_security_event_log.sql" &&
