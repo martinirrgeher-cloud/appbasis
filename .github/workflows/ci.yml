@@ -95,6 +95,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
 
       - name: Set up pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
@@ -230,6 +231,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
 
       - name: Set up pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
@@ -273,6 +275,9 @@ jobs:
 
       - name: Verify ULC live logout hotfix preflight before any manual deploy
         run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs
+
+      - name: T11 existing-live B/C scope source proof and workflow negative tests (never deploy)
+        run: node --test ./tooling/ulc-linz-t11-live-release.test.mjs ./tooling/ulc-linz-t11-live-release-workflow.test.mjs
 
       - name: Verify reusable ULC production release preflight and source contracts
         run: |

@@ -304,7 +304,7 @@ jobs:
           curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "$PILOT_BASE_URL/datenschutz" >/dev/null
           {
             echo '### ULC Linz standard release: verified 100-percent deployment'
-            echo "- Release ID: $RELEASE_ID, reviewed UI blob: $TARGET_UI_BLOB"
+            echo "- Release ID: $RELEASE_ID, 12 pinned T11 sources and 7 regression tests, no unreviewed runtime changes"
             echo '- workers.dev pilot stays enabled; previews and custom domains stay disabled'
             echo '- Exactly one checked Worker version serves 100% of traffic'
             echo '- Next: function-specific browser acceptance (not covered by public smoke)'
