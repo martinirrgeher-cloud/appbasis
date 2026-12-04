@@ -21,6 +21,7 @@ const CI_OVERLAY=new Set([
  "tooling/ulc-linz-t11-live-release.mjs",
  "tooling/ulc-linz-t11-live-release.test.mjs",
  "tooling/ulc-linz-t11-live-release-workflow.test.mjs",
+ "tooling/ci-exact-head-contract.test.mjs",
  "docs/ULC-LINZ-T11-LIVE-RELEASE.md"
 ]);
 function must(ok,message){if(!ok)throw new Error("T11 live release denied: "+message);}
