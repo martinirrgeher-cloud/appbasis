@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "t11-documentation-20261204",
+  "category": "B-C-runtime-database-authorization",
+  "worker": "appbasis-ulc-linz-production",
+  "reviewedSourceSha": "3b1b4a16088d60d185e9f89ca226b66c070cbb48",
+  "expectedLive": {
+    "versionId": "6e2c503d-a368-4f0c-8a76-b66098326964",
+    "annotationSha": "8f1dbb13c71d106a9cc336cc4dbc2f81093354d9",
+    "sourceBaseSha": "763f1f8e96a78e48f9d4e5a82280587e6f722d7a",
+    "uiCommitSha": "8f1dbb13c71d106a9cc336cc4dbc2f81093354d9",
+    "uiBlobSha": "864a2c1fea8732af1e96667bb058804bceac590a"
+  },
+  "reviewedSource": [
+    {
+      "path": "apps/ulc-linz/worker/postgres.ts",
+      "gitBlobSha": "bc5e22aaef1305d0cbae0820aacacf70c57d46a1"
+    },
+    {
+      "path": "apps/ulc-linz/worker/training-documentation-group-scope.ts",
+      "gitBlobSha": "e734bcb227e5b3cb53ad274d3b2048c4e9a9ee78"
+    },
+    {
+      "path": "apps/ulc-linz/worker/training-documentation-http.ts",
+      "gitBlobSha": "87eb8e91a7497eaeb9e19bfe570b7b41c097b7d3"
+    },
+    {
+      "path": "apps/ulc-linz/worker/training-documentation-service.ts",
+      "gitBlobSha": "53aae5831d1f022dac7ed28c3b779a54a971178b"
+    },
+    {
+      "path": "apps/ulc-linz/worker/training-documentation-ui.ts",
+      "gitBlobSha": "154cdf739ba4077c6a3bccd88af988fea948902e"
+    },
+    {
+      "path": "apps/ulc-linz/worker/training-documentation-write-actor.ts",
+      "gitBlobSha": "a1a0997c4d5b2da40f48c84601d7e9c99fcfc6fa"
+    },
+    {
+      "path": "modules/training-documentation/src/postgres-repository.ts",
+      "gitBlobSha": "44649d6c50d1e83702965a70e2c44e3623b5939f"
+    },
+    {
+      "path": "modules/training-documentation/src/repository.ts",
+      "gitBlobSha": "4ca8d8780551f16b5db323883642ba952b7a9da9"
+    },
+    {
+      "path": "modules/training-documentation/src/training-documentation.ts",
+      "gitBlobSha": "8cccf78dd398ee821723b4d203d33fed8934836b"
+    },
+    {
+      "path": "modules/training-documentation/appbasis.module.json",
+      "gitBlobSha": "a01dfffc85e5d8e28ddfa5933687a50492971e10"
+    },
+    {
+      "path": "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
+      "gitBlobSha": "0f8828228ea347c88bbfd6ef911b202a8f266632"
+    },
+    {
+      "path": "apps/ulc-linz/appbasis.database.json",
+      "gitBlobSha": "06a83743578011f45e52f97600bd82169d83ff3d"
+    }
+  ],
+  "reviewedTests": [
+    {
+      "path": "apps/ulc-linz/test/training-documentation-group-scope.test.ts",
+      "gitBlobSha": "7f75286d7da2b6669a36eb8faebfaaf324ac9961"
+    },
+    {
+      "path": "apps/ulc-linz/test/training-documentation-write-actor.test.ts",
+      "gitBlobSha": "0e2152a7416067f8443a9c609655f46f781a0fc3"
+    },
+    {
+      "path": "apps/ulc-linz/test/training-documentation-ui.test.ts",
+      "gitBlobSha": "b9b9cdd6f3dc9a4b2255ea3d899a04452a820fa3"
+    },
+    {
+      "path": "apps/ulc-linz/test/training-documentation-service.test.ts",
+      "gitBlobSha": "71461e4849ebed065eb8e4054096a66a1157a250"
+    },
+    {
+      "path": "modules/training-documentation/test/training-documentation.test.ts",
+      "gitBlobSha": "2c1e3cee06725ea40b73d5158660055766ef152b"
+    },
+    {
+      "path": "modules/training-documentation/test/unplanned-documentation.postgres.e2e.ts",
+      "gitBlobSha": "29810a697edb57c7a0ae4a5b98141cb512108c58"
+    },
+    {
+      "path": "apps/ulc-linz/test/permission-independent-signout-ui.test.ts",
+      "gitBlobSha": "af8aa0c34935c005d7adf50c7dd76d67a4345886"
+    }
+  ],
+  "approval": {
+    "decision": "go",
+    "issue": 716,
+    "commentId": 7415211652
+  },
+  "migration": {
+    "id": "14e703a4-019d-4c27-91cb-b527a62c4f7d",
+    "database": "neondb",
+    "neonProject": "bold-dew-01343606",
+    "observedSchema": "nullable-provenance-pair-check",
+    "recordedIssueCommentId": 7415857712
+  },
+  "publicIngress": "preserve-existing-workers-dev-on",
+  "unreviewedRuntimeFiles": "deny",
+  "privateMedia": "disabled",
+  "oldRestorePromotion": "denied",
+  "status": "proposed-preflight-first-no-automatic-deploy"
+}
