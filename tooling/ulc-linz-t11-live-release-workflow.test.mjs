@@ -8,7 +8,7 @@ test("manual main-only dedicated B/C workflow requires first-attempt exact head 
   "CHECK-ULC-T11-LIVE","DEPLOY-ULC-T11-LIVE","RESUME-ULC-T11-LIVE","fetch-depth: 0",
   "ulc-linz-t11-live-release.mjs plan","ulc-linz-t11-live-release.mjs source",
   "ulc-linz-t11-live-release.mjs state preflight",
-  "ulc-linz-t11-live-release.mjs state uploaded",
+  "phase=uploaded","ulc-linz-t11-live-release.mjs state \"$phase\"",
   "ulc-linz-t11-live-release.mjs state deployed"])assert.ok(y.includes(a),a);
  assert.doesNotMatch(y,/m6-ulc-production-runtime-refresh-config\.yml|m6-ulc-private-production-refresh-deploy\.yml|ulc-linz-standard-release\.mjs/);
 });
