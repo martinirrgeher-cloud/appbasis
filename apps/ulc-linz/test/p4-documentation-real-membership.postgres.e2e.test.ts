@@ -235,7 +235,9 @@ describeLocal("P4 documentation real membership and capability SQL authorization
   });
 
   it("enforces assigned trainer groups on real SQL lists, day access and transactional writes after revocation", async () => {
-    const person = await member("trainer", "synthetic-p4-t11-group-org");
+    // The global athlete IDs in this historical fixture are first seeded
+    // in the default organization. Reuse that isolated owner to test roles.
+    const person = await member("trainer");
     const groups = createUlcDocumentationGroupScope(db().client);
     const date = "2026-12-04";
     const original = await groups.listVisible(person.org, person.id);
