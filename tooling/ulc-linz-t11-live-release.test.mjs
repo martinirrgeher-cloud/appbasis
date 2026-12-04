@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {validateT11LivePlan,verifyT11GitEvidence,verifyT11LiveCloudflareState} from "./ulc-linz-t11-live-release.mjs";
-const plan=JSON.parse(readFileSync(new URL("../releases/ulc-linz/plans/t11-documentation-20261204.json",import.meta.url),"utf8"));
+const plan=JSON.parse(readFileSync(new URL("../releases/ulc-linz/bc-live/t11-documentation-20261204.json",import.meta.url),"utf8"));
 const live=JSON.parse(readFileSync(new URL("../releases/ulc-linz/current-live.json",import.meta.url),"utf8"));
 const sha="f".repeat(40),authHmac="a".repeat(64),originHmac="b".repeat(64);
 const message=(x)=>"AppBasis ulc-linz production runtime "+x+" auth-hmac:"+authHmac+" origin-hmac:"+originHmac;

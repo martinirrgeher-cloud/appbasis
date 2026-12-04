@@ -5,7 +5,7 @@ import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare-current-deployment.mjs";
 
-const PATH="releases/ulc-linz/plans/t11-documentation-20261204.json";
+const PATH="releases/ulc-linz/bc-live/t11-documentation-20261204.json";
 const LIVE="releases/ulc-linz/current-live.json";
 const WORKER="appbasis-ulc-linz-production";
 const TAG="ulc-linz-production-runtime-v1";
@@ -17,7 +17,7 @@ const ANNOTATION=/^AppBasis ulc-linz production runtime ([a-f0-9]{40}) auth-hmac
 const CI_OVERLAY=new Set([
  ".github/workflows/ci.yml",
  ".github/workflows/ulc-linz-t11-live-documentation-release.yml",
- "releases/ulc-linz/plans/t11-documentation-20261204.json",
+ "releases/ulc-linz/bc-live/t11-documentation-20261204.json",
  "tooling/ulc-linz-t11-live-release.mjs",
  "tooling/ulc-linz-t11-live-release.test.mjs",
  "tooling/ulc-linz-t11-live-release-workflow.test.mjs",
@@ -94,7 +94,7 @@ export function validateT11LivePlan(plan,live){
   }
   must(found.size===expected.size,"reviewed file absent");
  }
- return Object.freeze({releaseId:plan.releaseId,sourceSha:SOURCE_SHA,sourceCount:12,testCount:7});
+ return Object.freeze({releaseId:plan.releaseId,sourceSha:SOURCE_SHA,sourceCount:12,testCount:8});
 }
 export async function loadT11LivePlan(){
  const [plan,live]=await Promise.all([readFile(resolve(PATH),"utf8").then(JSON.parse),
