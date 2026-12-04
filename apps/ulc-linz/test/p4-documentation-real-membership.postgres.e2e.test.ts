@@ -21,6 +21,7 @@ import {
   assertUlcLiveTrainingDocumentationActor,
   UlcTrainingDocumentationActorWriteBlockedError,
 } from "../worker/training-documentation-write-actor";
+import { createUlcDocumentationGroupScope } from "../worker/training-documentation-group-scope";
 
 /**
  * Genuine SQL membership, role, capability, revoke and subject-scope decisions
@@ -230,6 +231,52 @@ describeLocal("P4 documentation real membership and capability SQL authorization
         authenticatedIdentityId: person.id,
       }),
     )).rejects.toBeInstanceOf(UlcTrainingDocumentationActorWriteBlockedError);
+  });
+
+  it("enforces assigned trainer groups on real SQL lists, day access and transactional writes after revocation", async () => {
+    const person = await member("trainer", "synthetic-p4-t11-group-org");
+    const groups = createUlcDocumentationGroupScope(db().client);
+    const date = "2026-12-04";
+    const original = await groups.listVisible(person.org, person.id);
+    expect(original?.groupRequired).toBe(true);
+    expect(original?.groups.map(group => group.id))
+      .toEqual(["synthetic-p4-documentation-group"]);
+    expect(original?.memberships.map(row => row.subjectId).sort())
+      .toEqual(["p03-atomic-athlete", "synthetic-p4-target"]);
+    expect(await groups.canAccessSubject(person.org, person.id, "synthetic-p4-target", date))
+      .toBe(true);
+    expect(await groups.canAccessSubject(person.org, person.id, "unassigned-athlete", date))
+      .toBe(false);
+    expect(await groups.canAccessSubject("synthetic-p4-other-org", person.id, "synthetic-p4-target", date))
+      .toBe(false);
+
+    // One concrete group removal, not a role/capability simulation, must
+    // invalidate both the roster and the privileged in-transaction writer.
+    await db().client.unsafe(
+      "DELETE FROM appbasis_trainer_group_membership " +
+      "WHERE organization_id=$1 AND trainer_id=$2",
+      [person.org, person.subject],
+    );
+    expect(await groups.listVisible(person.org, person.id))
+      .toEqual({ groupRequired: true, groups: [], memberships: [] });
+    expect(await groups.canAccessSubject(person.org, person.id, "synthetic-p4-target", date))
+      .toBe(false);
+    await expect(db().client.begin(async transaction =>
+      assertUlcLiveTrainingDocumentationActor(transaction, {
+        organizationId: person.org,
+        subjectId: "synthetic-p4-target",
+        authenticatedIdentityId: person.id,
+      }),
+    )).rejects.toBeInstanceOf(UlcTrainingDocumentationActorWriteBlockedError);
+
+    // A formerly assigned trainer must also lose roster access on deactivation.
+    await db().client.unsafe(
+      "UPDATE ulc_linz_membership SET active=false, ended_at=now() WHERE identity_id=$1",
+      [person.id],
+    );
+    expect(await groups.listVisible(person.org, person.id)).toBeNull();
+    expect(await groups.canAccessSubject(person.org, person.id, "synthetic-p4-target", date))
+      .toBe(false);
   });
 
   it("allows functionary to view but denies editing without capability", async () => {
