@@ -31,6 +31,29 @@ function owner(manifest,id,version,count) {
 }
 
 export function buildUlc69ManifestProposal(appManifest,catalogModule) {
+  // Recognize only the exact additive documentation-v3 append. Project it
+  // out of a CLONE before reconstructing the historic 41/44-file P02-J
+  // rehearsal. This is never applied as SQL and cannot edit the caller input.
+  if (appManifest?.application==="ulc-linz" &&
+      appManifest.manifestVersion===1 &&
+      appManifest.owners?.flatMap(x=>x.migrations??[]).length===48) {
+    const documents=appManifest.owners.filter(x=>x.id==="training-documentation");
+    const v3="modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
+    if (documents.length!==1 ||
+        documents[0].schemaVersion!==3 ||
+        JSON.stringify(documents[0].migrations)!==JSON.stringify([
+          "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
+          "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
+          v3,
+        ])) {
+      block("canonical documentation v3 append drift");
+    }
+    const beforeV3=structuredClone(appManifest);
+    const docs=beforeV3.owners.find(x=>x.id==="training-documentation");
+    docs.schemaVersion=2;
+    docs.migrations.pop();
+    appManifest=beforeV3;
+  }
   // The canonical ULC manifest now contains an additional catalog-v6 guard.
   // To evaluate the historical v18/v5 44-file proposal, project only that
   // exact, last module-owner migration out first; never modify caller inputs
