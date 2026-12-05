@@ -58,7 +58,7 @@ test("strict preflight requires exact actually live T11 version, pilot ingress a
   x=>x.expectedBaseVersion=live.versionId,
  ]) {
   const x=structuredClone(fixture());mutate(x);
-  assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100/);
+  assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100|single-version/);
  }
 });
 test("upload cannot move traffic and exact unique new version is mandatory",()=>{
@@ -73,13 +73,13 @@ test("upload cannot move traffic and exact unique new version is mandatory",()=>
   x=>x.deploymentsResponse.result.deployments[0].versions.push({version_id:nextId,percentage:0}),
  ]) {
    const x=structuredClone(uploaded);mutate(x);
-   assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100/);
+   assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100|single-version/);
  }
 });
 test("guarded resume requires uploaded one-and-only candidate and unchanged old 100% live",()=>{
  assert.equal(verifyUlcT13ProviderState(fixture("resume")).targetVersion,nextId);
  const x=fixture("resume");x.deploymentsResponse.result.deployments[0].versions[0].version_id=nextId;
- assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100/);
+ assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100|single-version/);
 });
 test("post-deploy accepts solely exact new version at 100%, never old, stale or split",()=>{
  assert.equal(verifyUlcT13ProviderState(fixture("deployed")).targetVersion,nextId);
@@ -90,6 +90,6 @@ test("post-deploy accepts solely exact new version at 100%, never old, stale or 
   x=>x.workerResponse.result.references.domains.push("unexpected.test"),
  ]){
   const x=fixture("deployed");mutate(x);
-  assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100/);
+  assert.throws(()=>verifyUlcT13ProviderState(x),/denied|invalid|100|single-version/);
  }
 });
