@@ -32,7 +32,7 @@ test("T18 preserves exact T17 live source with only the reviewed user-list UI an
    "regressionTests == 1",
    "reviewedFiles == 3",
    "supportingFiles == 1",
-   "reviewedUiSource == \"75603ca0d6d6b215d70b44a8d96ee6796df0eda3\"",
+   "reviewedUiSource == \"392d8e805473251deac17fecad223c13cc0aa120\"",
    "databaseMigrations == 0",
    "unreviewedRuntimeFiles == 0",
  ]) assert.ok(build.includes(token),token);
