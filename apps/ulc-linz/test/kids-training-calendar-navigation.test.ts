@@ -115,15 +115,18 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
   });
 
 
-  it("places the complete Kids date above the shortcut on narrow screens only", () => {
-    expect(ULC_KIDS_CSS).toContain("@media (max-width: 560px)");
-    expect(ULC_KIDS_CSS).toContain(".kids-date-toolbar {");
-    expect(ULC_KIDS_CSS).toContain("grid-template-columns: minmax(0, 1fr);");
-    expect(ULC_KIDS_CSS).toContain("grid-row: 2;");
-    expect(ULC_KIDS_CSS).toContain(".kids-date-field select { font-size: .88rem;");
+  it("keeps Kids date, training navigation, current and reload on one narrow-screen row", () => {
+    const mobile = ULC_KIDS_CSS.slice(ULC_KIDS_CSS.indexOf("/* Kids only: date, current-training"));
+    expect(mobile).toContain("@media (max-width: 560px)");
+    expect(mobile).toContain(".kids-date-toolbar {\n    grid-template-columns: minmax(0, 1fr) auto;");
+    expect(mobile).toContain(".kids-date-nav {\n    grid-column: 1;\n    grid-row: 1;");
+    expect(mobile).toContain(".kids-date-shortcuts {\n    grid-column: 2;\n    grid-row: 1;");
+    expect(mobile).not.toContain("grid-row: 2;");
+    expect(mobile).toContain(".kids-date-field select { font-size: .78rem;");
+    expect(mobile).toContain(".kids-date-shortcuts #kids-reload { flex: 0 0 44px; width: 44px; min-height: 44px;");
     expect(ULC_U12_CSS).not.toContain(".kids-date-toolbar");
     expect(ULC_U14_SCRIPT).toContain("const u14FollowGroupCalendar = false;");
-    expect(ULC_KIDS_HTML).toContain('id="kids-today">Zum aktuellen Training</button>');
+    expect(ULC_KIDS_HTML).toContain('id="kids-today" aria-label="Zum aktuellen Training" title="Zum aktuellen Training">Aktuell</button>');
   });
 
   it("does not reload eight calendar weeks after a guarded arrow navigation", () => {

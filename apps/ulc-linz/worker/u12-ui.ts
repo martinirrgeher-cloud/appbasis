@@ -165,7 +165,8 @@ export const ULC_U12_CSS = `
 .u12-attendance-toolbar__actions { display:flex; align-items:center; gap:5px; }
 .u12-statistics-open { min-height:42px; padding:0 10px; font-size:.82rem; }
 .u12-content-shell { position:relative; min-width:0; }
-.u12-category-shortcut { position:absolute; top:3px; right:38px; width:44px; min-width:44px; height:44px; padding:0; border:1px solid var(--border); border-radius:9px; background:var(--card); color:var(--text); font-size:1.1rem; cursor:pointer; z-index:1; }
+.u12-category-shortcut { position:absolute; top:6px; right:9px; width:44px; min-width:44px; height:44px; padding:0; border:0; border-radius:9px; background:transparent; color:var(--secondary); font-size:1.1rem; cursor:pointer; z-index:1; }
+.u12-category-shortcut:hover, .u12-category-shortcut:focus-visible { background:color-mix(in srgb, var(--accent) 10%, transparent); color:var(--accent); }
 .u12-category-shortcut[hidden] { display:none !important; }
 .u12-category-shortcut:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .u12-date-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:5px; padding:6px var(--ab-space-2); border-radius:var(--ab-radius-card); background:var(--card); border:1px solid var(--border); min-width:0; box-shadow:0 2px 8px rgba(15,23,42,.035); }
@@ -178,7 +179,8 @@ export const ULC_U12_CSS = `
 .u12-date-shortcuts button { min-height:var(--ab-touch-target); border:0; background:transparent; color:var(--accent); padding:3px 5px; font-size:.73rem; font-weight:750; border-radius:8px; cursor:pointer; }
 .u12-date-shortcuts button[aria-pressed="true"] { background:var(--muted); color:var(--secondary); }
 .u12-week, .u12-days { display:grid; gap:8px; min-width:0; max-width:100%; }
-.u12-info { width:44px; min-width:44px; height:44px; padding:0; border:1px solid var(--border); border-radius:9px; background:var(--card); color:var(--secondary); font-size:1.1rem; font-weight:750; cursor:pointer; }
+.u12-info { width:44px; min-width:44px; height:44px; padding:0; border:0; border-radius:9px; background:transparent; color:var(--secondary); font-size:1.1rem; font-weight:750; cursor:pointer; }
+.u12-info:hover { background:var(--muted); color:var(--accent); }
 .u12-info--emergency { color:var(--accent); border-color:var(--accent); }
 .u12-info:focus-visible, .u12-contact-call:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .u12-person__toggle { display: flex; gap: 10px; flex: 1 1 auto; align-items: center; min-width: 0; cursor: pointer; }
@@ -199,7 +201,7 @@ export const ULC_U12_CSS = `
 .u12-details-section p { overflow-wrap: anywhere; white-space: pre-wrap; }
  .u12-roster { isolation: isolate; }
 .u12-content-card { border:1px solid var(--border); border-radius:12px; background:var(--card); padding:0; min-width:0; box-shadow:0 2px 8px rgba(15,23,42,.035); }
-.u12-content-summary { display:flex; justify-content:flex-start; align-items:center; gap:8px; cursor:pointer; padding:6px 10px; padding-right:90px; font-size:.9rem; font-weight:800; min-height:44px; }
+.u12-content-summary { display:flex; justify-content:flex-start; align-items:center; gap:8px; cursor:pointer; padding:6px 10px; padding-right:62px; font-size:.9rem; font-weight:800; min-height:44px; }
 .u12-content-summary::marker { content:""; }
 .u12-content-summary small { font-size:.75rem; color:var(--secondary); margin-left:7px; }
 .u12-content-body { display:grid; gap:7px; padding:0 8px 9px; }
@@ -257,9 +259,10 @@ export const ULC_U12_CSS = `
 .u12-statistics-athlete__detail { padding:3px 10px 9px; border-top:1px solid var(--border); display:grid; gap:5px; font-size:.75rem; }
 .u12-statistics-athlete__detail > div { display:flex; justify-content:space-between; gap:6px; }
 @media(max-width:370px) { .u12-statistics-filter input { font-size:.76rem; } .u12-statistics-tabs button { font-size:.75rem; } }
-.u12-person { display:grid !important; grid-template-columns:minmax(0,1fr) 44px; column-gap:8px; }
-.u12-person__toggle { grid-column:1; }
-.u12-person:not(:has(.u12-info)) > .u12-person__toggle { grid-column:1 / -1; }
+.u12-person { display:grid !important; grid-template-columns:minmax(0,1fr) 108px; column-gap:8px; }
+.u12-person__identity { grid-column:1; min-width:0; display:flex; align-items:center; gap:6px; }
+.u12-person__toggle { grid-column:2; justify-self:end; width:108px; min-width:108px; }
+.u12-person__toggle .u12-person__answer { width:100%; min-width:0; }
 .u12-person__contents { grid-column:1 / -1; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:3px 4px; padding:1px 2px 3px; font-size:.7rem; color:var(--secondary); }
 .u12-person__contents[hidden] { display:none !important; }
 .u12-person__contents-label { flex:0 0 auto; font-weight:700; }
@@ -332,7 +335,7 @@ export const ULC_U12_CSS = `
 .u12-savebar button { min-height:42px; flex:0 0 auto; padding:0 12px; font-size:.78rem; border-radius:9px; }
 .u12-roster { min-width:0; padding:6px 8px 5px; border-radius:12px; box-shadow:0 2px 8px rgba(15,23,42,.035); }
 .u12-roster-hint { display:block; padding:2px 4px 6px; font-size:.7rem; color:var(--secondary); }
-.u12-person { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) 40px; gap:2px 6px; min-height:50px; padding:7px 4px; border-bottom:1px solid var(--border); cursor:default; }
+.u12-person { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) 108px; gap:2px 8px; min-height:50px; padding:7px 4px; border-bottom:1px solid var(--border); cursor:default; }
 .u12-person:last-child { border-bottom: 0; }
 .u12-person__name { min-width:0; font-size:.84rem; font-weight:750; overflow-wrap:anywhere; }
 .u12-person__answer { position:relative; display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; gap:7px; min-width:90px; min-height:44px; box-sizing:border-box; border:1px solid var(--border-strong); border-radius:999px; padding:0 12px; background:var(--muted); color:var(--text); font-weight:750; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
@@ -1491,11 +1494,14 @@ function renderU12Attendance() {
   for (const person of u12Snapshot.participants) {
     const row = document.createElement("div");
     row.className = "u12-person";
+    const identity = document.createElement("div");
+    identity.className = "u12-person__identity";
     const label = document.createElement("label");
     label.className = "u12-person__toggle";
     const name = document.createElement("span");
     name.className = "u12-person__name";
     name.textContent = person.lastName + " " + person.firstName;
+    identity.append(name);
     const answer = document.createElement("span");
     answer.className = "u12-person__answer";
     const input = document.createElement("input");
@@ -1507,21 +1513,23 @@ function renderU12Attendance() {
     status.dataset.u12AnswerId = person.athleteId;
     answer.append(input, status);
     updateU12AttendanceStatus(status, person);
-    label.append(name, answer);
-    row.append(label);
+    label.append(answer);
+    row.append(identity, label);
     if (person.notes || person.contacts.length > 0) {
       const info = document.createElement("button");
       info.type = "button";
       info.className = "u12-info";
       info.dataset.u12InfoId = person.athleteId;
       const hasEmergencyContact = person.contacts.some((contact) => contact.isEmergency);
-      info.textContent = hasEmergencyContact ? "☎" : "ⓘ";
+      info.textContent = "ⓘ";
+      info.setAttribute("aria-haspopup", "dialog");
+      info.setAttribute("aria-controls", "u12-details-dialog");
       info.classList.toggle("u12-info--emergency", hasEmergencyContact);
       info.title = hasEmergencyContact ? "Notfallkontakte öffnen" : "Hinweise und Kontakte öffnen";
       info.setAttribute("aria-label",
         (hasEmergencyContact ? "Notfallkontakte zu " : "Hinweise und Kontakte zu ") +
         person.firstName + " " + person.lastName + " anzeigen");
-      row.append(info);
+      identity.append(info);
     }
     const summary = document.createElement("div");
     summary.className = "u12-person__contents";

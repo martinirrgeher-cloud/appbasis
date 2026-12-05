@@ -45,7 +45,11 @@ describe("G-03.1 emergency-contact call safety and youth UI parity", () => {
     it(area.id + ": preserves the existing details overlay and group-scoped snapshot", () => {
       expect(area.script).toContain("contacts.some((contact) => contact.isEmergency)");
       expect(area.script).toContain("info.dataset." + area.id + "InfoId = person.athleteId;");
-      expect(area.script).toContain("info.textContent = hasEmergencyContact ? \"☎\" : \"ⓘ\";");
+      // The visible trigger is always an info symbol, while emergency status keeps its accent styling.
+      expect(area.script).toContain('info.textContent = "ⓘ";');
+      expect(area.script).toContain('info.classList.toggle("' + area.id + '-info--emergency", hasEmergencyContact);');
+      expect(area.script).toContain('info.title = hasEmergencyContact ? "Notfallkontakte öffnen" : "Hinweise und Kontakte öffnen";');
+      expect(area.script).toContain('info.setAttribute("aria-haspopup", "dialog");');
       expect(area.script).toContain("detailsDialog.showModal()");
       expect(area.script).toContain('call.href = href;');
       expect(area.script).toContain('call.textContent = "☎ Anrufen";');
