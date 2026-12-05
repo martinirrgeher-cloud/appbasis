@@ -15,7 +15,7 @@ import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare
 export const T15_LIVE_SOURCE_SHA = "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be";
 export const T16_LIVE_SOURCE_SHA = "57d3580b9aebbeb9b66ca9a785644844b66caeeb";
 export const T17_LIVE_SOURCE_SHA = "ac1de62f91df4ac5d40f04e068ffc609d9c5ef8f";
-export const REVIEWED_UI_SOURCE_SHA = "75603ca0d6d6b215d70b44a8d96ee6796df0eda3";
+export const REVIEWED_UI_SOURCE_SHA = "392d8e805473251deac17fecad223c13cc0aa120";
 export const T14_LIVE_SOURCE_SHA = "56b6d3ac8cf538466810c7e1ec073e3ee97f227c";
 export const T13_LIVE_SOURCE_SHA = "64f1a1358cbbf651e174f0068ba36d96fda5fab4";
 export const T11_UPLOADED_SOURCE_SHA = "79532a782c2b5898c5f85336c7b09bf38d0b95c8";
@@ -26,8 +26,8 @@ const SHA = /^[a-f0-9]{40}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export const OVERLAY_FILES = Object.freeze([
-  Object.freeze({path:"apps/ulc-linz/worker/user-admin-ui.ts",source:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"2090a97ec94a69214a14f76193bb83622aa7bd8e",kind:"runtime"}),
-  Object.freeze({path:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"2090a97ec94a69214a14f76193bb83622aa7bd8e",kind:"support"}),
+  Object.freeze({path:"apps/ulc-linz/worker/user-admin-ui.ts",source:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"61155b7021b1da87cb918a100d3587b4ccb17485",kind:"runtime"}),
+  Object.freeze({path:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"61155b7021b1da87cb918a100d3587b4ccb17485",kind:"support"}),
   Object.freeze({path:"apps/ulc-linz/test/technical-admin-list-live.test.ts",hash:"a9eac87be689c3ced1dffca98b785410729b4f4e",kind:"test"}),
 ]);
 
@@ -68,16 +68,16 @@ export function verifyUlcT18SourceHead(head=git(["rev-parse","HEAD"])) {
   // This account-list candidate must equal the *actual* T17 live file
   // plus only the three explicit presentation changes; main has other,
   // not-yet-live user-admin edits and must never leak them into this release.
-  const baseline=git(["show","763f1f8e96a78e48f9d4e5a82280587e6f722d7a:apps/ulc-linz/worker/user-admin-ui.ts"],{binary:true});
-  must(hashBlob(baseline)==="9ea1e696f110e0dd1a1d07d4ec0f0ba749233a2d","original T17 user UI bytes unexpected");
+  const baseline=git(["show","c6280a9f5354fe11edacc73b35cba76c061a082d:apps/ulc-linz/worker/user-admin-ui.ts"],{binary:true});
+  must(hashBlob(baseline)==="3974874187a01f077483094bbb00032ed0c13a35","original T17 user UI bytes unexpected");
   let expected=baseline.toString("utf8");
   const change=(from,to)=>{
     must(expected.split(from).length===2,"original T17 user UI anchor drift");
     expected=expected.replace(from,to);
   };
   change('  const filtered = userAdminUsers.filter((user) => {',
-`  // This is the protected bootstrap root, not a club-managed person account.
-  // Hide only the listing; preserve the account for emergency administrator recovery.
+`  // Technical bootstrap root stays available for emergency administrator recovery.
+  // Hide it only in this ordinary list, its search, status filters and count.
   const visibleUsers = userAdminUsers.filter((user) =>
     !(user.sourceRole === "admin" && user.username === "ulc.production.admin"));
   const filtered = userAdminUsers.filter((user) => {
@@ -86,7 +86,7 @@ export function verifyUlcT18SourceHead(head=git(["rev-parse","HEAD"])) {
          '(filtered.length === visibleUsers.length ? "" : " von " + visibleUsers.length)');
   change('empty.textContent = userAdminUsers.length === 0',
          'empty.textContent = visibleUsers.length === 0');
-  must(hashBlob(Buffer.from(expected,"utf8"))==="2090a97ec94a69214a14f76193bb83622aa7bd8e",
+  must(hashBlob(Buffer.from(expected,"utf8"))==="61155b7021b1da87cb918a100d3587b4ccb17485",
     "T18 candidate contains unapproved changes beyond technical root hiding");
   return Object.freeze({releaseId:RELEASE_ID,sourceBase:T17_LIVE_SOURCE_SHA,reviewedUiSource:REVIEWED_UI_SOURCE_SHA,
     correctedRuntimeFiles:1,regressionTests:1,supportingFiles:1,reviewedFiles:OVERLAY_FILES.length,
@@ -100,7 +100,7 @@ export async function assembleUlcT18Source(root,head=git(["rev-parse","HEAD"])) 
   must(old.t16LivePreserved===true&&old.correctedRuntimeFiles===1&&old.filesCopied===39,
     "underlying T17 protected production scope drift");
   must(hashBlob(await readFile(safeFile(root,"apps/ulc-linz/worker/user-admin-ui.ts")))===
-    "9ea1e696f110e0dd1a1d07d4ec0f0ba749233a2d",
+    "3974874187a01f077483094bbb00032ed0c13a35",
     "underlying T17 live user-admin UI differs; no blind overlay");
   for(const entry of OVERLAY_FILES) {
     const source=git(["show",REVIEWED_UI_SOURCE_SHA+":"+(entry.source||entry.path)],{binary:true});
