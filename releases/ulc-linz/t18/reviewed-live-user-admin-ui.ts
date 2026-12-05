@@ -164,6 +164,8 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-dialog input, .user-admin-dialog select { min-width: 0; width: 100%; font-size: 16px; }
 .user-admin-dialog .message { margin: 9px 0; }
 .user-admin-access-list { display: grid; gap: 0; margin: 8px 0; }
+.user-admin-access-group-heading { margin: 14px 0 2px; padding: 2px 0; font-size: .9rem; font-weight: 700; }
+.user-admin-access-group-heading:first-child { margin-top: 0; }
 .user-admin-access-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 148px); gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .user-admin-access-row span { min-width: 0; overflow-wrap: anywhere; font-size: .9rem; }
 .user-admin-access-row select { min-height: 40px; }
@@ -230,6 +232,7 @@ let userAdminReady = false;
 let userAdminBusy = false;
 let userAdminUsers = [];
 let userAdminTargets = null;
+let userAdminTargetsRequest = 0;
 let userAdminGeneration = 0;
 let userAdminInviteText = "";
 let userAdminAccessSnapshot = null;
@@ -305,15 +308,20 @@ function closeUserAdminCreate(force = false) {
 
 function openUserAdminCreate() {
   if (!userAdminReady || userAdminBusy || userAdminElements.createDialog?.open) return;
+  // Trainer/Athlete masterdata may have been added after the Users tab was opened.
+  // Never reuse an earlier roster when linking a new identity.
+  userAdminTargets = null;
   userAdminElements.form?.reset();
   showMessage(userAdminElements.createError, "");
+  renderUserAdminTargets(); // Clear previously rendered options until the fetch succeeds.
+  if (userAdminElements.target) userAdminElements.target.disabled = true;
   userAdminElements.createDialog?.showModal();
-  renderUserAdminTargets();
   void prepareUserAdminView();
 }
 
 function resetUserAdminSessionState() {
   userAdminGeneration += 1;
+  userAdminTargetsRequest += 1;
   userAdminReady = false;
   userAdminBusy = false;
   userAdminUsers = [];
@@ -401,8 +409,8 @@ function renderUserAdminList() {
     String(user.subjectId || "").startsWith("ulc-unassigned-trainer:");
   const isRetired = (user) => user.sourceRole === "trainer" &&
     String(user.subjectId || "").startsWith("ulc-detached-trainer:");
-  // This is the protected bootstrap root, not a club-managed person account.
-  // Hide only the listing; preserve the account for emergency administrator recovery.
+  // Technical bootstrap root stays available for emergency administrator recovery.
+  // Hide it only in this ordinary list, its search, status filters and count.
   const visibleUsers = userAdminUsers.filter((user) =>
     !(user.sourceRole === "admin" && user.username === "ulc.production.admin"));
   const filtered = userAdminUsers.filter((user) => {
@@ -718,7 +726,18 @@ function renderUserAdminAccess() {
     profileSelect.value = "";
   }
   userAdminElements.accessList.replaceChildren();
+  // Separate three attendance-area permissions; never combine or elevate access.
+  const attendanceModules = new Set(["kindertraining", "u12", "u14"]);
+  let previousSection = null;
   for (const module of snapshot.modules) {
+    const section = attendanceModules.has(module.key) ? "attendance" : "other";
+    if (section !== previousSection) {
+      const heading = document.createElement("h3");
+      heading.className = "user-admin-access-group-heading";
+      heading.textContent = section === "attendance" ? "Anwesenheit" : "Weitere Module";
+      userAdminElements.accessList.append(heading);
+      previousSection = section;
+    }
     const row = document.createElement("label");
     row.className = "user-admin-access-row";
     const name = document.createElement("span");
@@ -810,17 +829,19 @@ async function prepareUserAdminView() {
     return;
   }
   const generation = userAdminGeneration;
+  const requestId = ++userAdminTargetsRequest;
   try {
     const payload = await requestJson("/api/modules/athletes/masterdata");
-    if (generation !== userAdminGeneration) return;
+    if (generation !== userAdminGeneration || requestId !== userAdminTargetsRequest) return;
     const masterdata = payload?.masterdata;
     if (!Array.isArray(masterdata?.athletes) || !Array.isArray(masterdata?.trainers)) {
       throw new Error("INVALID_USER_ADMIN_TARGETS");
     }
     userAdminTargets = masterdata;
+    if (userAdminElements.target) userAdminElements.target.disabled = false;
     renderUserAdminTargets();
   } catch {
-    if (generation === userAdminGeneration) {
+    if (generation === userAdminGeneration && requestId === userAdminTargetsRequest) {
       showMessage(userAdminElements.createError, "Trainer und Athleten konnten nicht geladen werden.");
     }
   }
