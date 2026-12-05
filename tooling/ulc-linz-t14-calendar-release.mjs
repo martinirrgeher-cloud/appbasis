@@ -11,7 +11,7 @@ import { loadT11LivePlan, validateT11LivePlan } from "./ulc-linz-t11-live-releas
 import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare-current-deployment.mjs";
 
 export const T13_LIVE_SOURCE_SHA = "64f1a1358cbbf651e174f0068ba36d96fda5fab4";
-export const T14_REVIEWED_SOURCE_SHA = "a8b8a99b752d7950adfc077fc53deab8e72d4a36";
+export const T14_REVIEWED_SOURCE_SHA = "cc9e163d190c39ec5093bde943e76a3decf669b6";
 export const T11_UPLOADED_SOURCE_SHA = "79532a782c2b5898c5f85336c7b09bf38d0b95c8";
 export const RELEASE_ID = "t14-calendar-production-20261205";
 const WORKER = "appbasis-ulc-linz-production";
@@ -23,7 +23,7 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-
 export const CALENDAR_FILES = Object.freeze([
   Object.freeze({path:"apps/ulc-linz/worker/index.ts",hash:"d6759991b53a4aa5a9392571d91c8102d0b09724",kind:"runtime"}),
   Object.freeze({path:"apps/ulc-linz/worker/postgres.ts",hash:"7adc5da50e9f5aadd2f90ea471c7f67fc86d4c63",kind:"runtime"}),
-  Object.freeze({path:"apps/ulc-linz/worker/registration-calendar-activation.ts",hash:"ab276d1570b96e2f4a6d94e579ad87f2ff6f34ac",kind:"runtime"}),
+  Object.freeze({path:"apps/ulc-linz/worker/registration-calendar-activation.ts",hash:"dee64ddf08e46530796c5196a7edbbc402d39555",kind:"runtime"}),
   Object.freeze({path:"apps/ulc-linz/test/registration-calendar-activation.test.ts",hash:"c13559471ba1359203f9c5c47f77d2e915e002b0",kind:"test"}),
 ]);
 function must(ok,reason) { if (!ok) throw new Error("ULC calendar release denied: "+reason); }
