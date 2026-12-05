@@ -1,0 +1,63 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  STAGE_ONLY_PATCHES, STAGING_WORKER, STAGING_URL, STAGING_DB, STAGING_ROLE,
+  STAGING_CALENDAR_MARKER, replaceExactlyOnce,
+} from "./ulc-linz-t19-stage-release.mjs";
+import { renderUlcT19StageConfig } from "./ulc-linz-t19-stage-config.mjs";
+
+const SHA = "a".repeat(40);
+describe("T19 isolated stage derivative", () => {
+  it("only patches four reviewed fail-closed read-only admissions", () => {
+    assert.equal(STAGE_ONLY_PATCHES.length, 4);
+    assert.equal(STAGE_ONLY_PATCHES.reduce((n,p) => n+p.replacements.length,0),10);
+    assert.equal(new Set(STAGE_ONLY_PATCHES.map(p => p.path)).size,4);
+    assert.ok(STAGE_ONLY_PATCHES.every(p => /^[0-9a-f]{40}$/.test(p.originalBlob)));
+    assert.ok(STAGE_ONLY_PATCHES.every(p => p.path.startsWith("apps/ulc-linz/worker/")));
+    for(const patch of STAGE_ONLY_PATCHES) {
+      assert.ok(patch.replacements.length>0);
+      for(const [from,to] of patch.replacements) {
+        assert.notEqual(from,to);
+        assert.equal(replaceExactlyOnce("BEGIN\n"+from+"\nEND",from,to),"BEGIN\n"+to+"\nEND");
+        assert.throws(()=>replaceExactlyOnce("missing anchor",from,to),/denied/);
+        assert.throws(()=>replaceExactlyOnce(from+"\n"+from,from,to),/denied/);
+      }
+    }
+  });
+  it("never redirects a production release worker or database", () => {
+    assert.equal(STAGING_WORKER,"appbasis-ulc-linz");
+    assert.equal(STAGING_URL,"https://appbasis-ulc-linz.martin-irrgeher.workers.dev");
+    assert.equal(STAGING_DB,"appbasis_ulc_linz_preview");
+    assert.equal(STAGING_ROLE,"appbasis_ulc_linz_preview_application");
+    assert.equal(STAGING_CALENDAR_MARKER,"t19-stage-protected");
+    assert.ok(STAGE_ONLY_PATCHES.every(p=>!p.path.includes("production-protected.ts")));
+    assert.equal(STAGE_ONLY_PATCHES.filter(p=>p.path.endsWith("registration-calendar-activation.ts")).length,1);
+  });
+  it("refuses cross-Worker/cross-database config, preserves exact stage flags",()=>{
+    const cfg=renderUlcT19StageConfig({
+      applicationHyperdriveId:"stage-application-123",
+      securityHyperdriveId:"stage-security-456",buildSha:SHA,
+    });
+    assert.equal(cfg.name,STAGING_WORKER);
+    assert.equal(cfg.main,"./worker/production-protected.ts");
+    assert.equal(cfg.vars.APPBASIS_BASE_URL,STAGING_URL);
+    assert.equal(cfg.vars.APPBASIS_REGISTRATION_CALENDAR_V17,STAGING_CALENDAR_MARKER);
+    assert.equal(cfg.vars.APPBASIS_RUNTIME_ENVIRONMENT,"generated-preview-ulc-linz");
+    assert.equal(cfg.vars.APPBASIS_GENERATED_APP_ID,"ulc-linz");
+    assert.equal(cfg.vars.APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD,"disabled");
+    assert.equal(cfg.vars.APPBASIS_BUILD_SHA,SHA);
+    assert.equal(cfg.workers_dev,true);
+    assert.equal(cfg.preview_urls,false);
+    assert.equal(cfg.keep_vars,true);
+    assert.equal(cfg.r2_buckets,undefined);
+    assert.equal(cfg.hyperdrive.length,2);
+    assert.notEqual(cfg.hyperdrive[0].id,cfg.hyperdrive[1].id);
+    assert.equal(cfg.secrets.required.length,1);
+    assert.throws(()=>renderUlcT19StageConfig({
+      applicationHyperdriveId:"same",securityHyperdriveId:"same",buildSha:SHA,
+    }),/denied/);
+    assert.throws(()=>renderUlcT19StageConfig({
+      applicationHyperdriveId:"a",securityHyperdriveId:"b",buildSha:"bad",
+    }),/denied/);
+  });
+});
