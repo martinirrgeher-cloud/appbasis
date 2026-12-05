@@ -10,7 +10,7 @@ test("CI checks out the literal pull request head in every job", async () => {
   const checkoutCount = [...workflow.matchAll(/uses: actions\/checkout@/gu)].length;
   const exactHeadCount = workflow.split(EXPECTED_EXACT_HEAD_REF).length - 1;
 
-  assert.equal(checkoutCount, 7); // T16 adds one isolated, exact-head release build.
+  assert.equal(checkoutCount, 8); // T17 adds one isolated, exact-head release build.
   assert.equal(exactHeadCount, checkoutCount);
   assert.equal(workflow.includes("github.event.pull_request.head.sha"), true);
 });
