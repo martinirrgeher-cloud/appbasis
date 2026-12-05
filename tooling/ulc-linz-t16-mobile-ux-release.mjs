@@ -13,6 +13,7 @@ import { loadT11LivePlan, validateT11LivePlan } from "./ulc-linz-t11-live-releas
 import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare-current-deployment.mjs";
 
 export const T15_LIVE_SOURCE_SHA = "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be";
+export const REVIEWED_UI_SOURCE_SHA = "1c6498c2caeb9ef8eadff7ad58ec5fefcf707c19";
 export const T14_LIVE_SOURCE_SHA = "56b6d3ac8cf538466810c7e1ec073e3ee97f227c";
 export const T11_UPLOADED_SOURCE_SHA = "79532a782c2b5898c5f85336c7b09bf38d0b95c8";
 export const RELEASE_ID = "t16-attendance-mobile-ux-20261205";
@@ -48,14 +49,16 @@ export function verifyUlcT16SourceHead(head=git(["rev-parse","HEAD"])) {
   verifyUlcT15SourceHead(head);
   git(["cat-file","-e",T15_LIVE_SOURCE_SHA+"^{commit}"]);
   git(["merge-base","--is-ancestor",T15_LIVE_SOURCE_SHA,head]);
+  git(["cat-file","-e",REVIEWED_UI_SOURCE_SHA+"^{commit}"]);
+  git(["merge-base","--is-ancestor",REVIEWED_UI_SOURCE_SHA,head]);
   must(OVERLAY_FILES.length===5&&OVERLAY_FILES.filter(f=>f.kind==="runtime").length===2 &&
     OVERLAY_FILES.filter(f=>f.kind==="test").length===3,"unexpected overlay scope");
   must(new Set(OVERLAY_FILES.map(f=>f.path)).size===OVERLAY_FILES.length,"duplicate reviewed file");
   for(const entry of OVERLAY_FILES) {
     must(SHA.test(entry.hash),"invalid reviewed blob");
-    must(git(["rev-parse",head+":"+entry.path])===entry.hash,"reviewed file changed: "+entry.path);
+    must(git(["rev-parse",REVIEWED_UI_SOURCE_SHA+":"+entry.path])===entry.hash,"reviewed file changed: "+entry.path);
   }
-  return Object.freeze({releaseId:RELEASE_ID,sourceBase:T15_LIVE_SOURCE_SHA,
+  return Object.freeze({releaseId:RELEASE_ID,sourceBase:T15_LIVE_SOURCE_SHA,reviewedUiSource:REVIEWED_UI_SOURCE_SHA,
     correctedRuntimeFiles:2,regressionTests:3,reviewedFiles:OVERLAY_FILES.length,
     databaseMigrations:0,unreviewedRuntimeFiles:0});
 }
@@ -67,7 +70,7 @@ export async function assembleUlcT16Source(root,head=git(["rev-parse","HEAD"])) 
   must(old.t14LivePreserved===true&&old.correctedRuntimeFiles===1,
     "underlying T15 protected production scope drift");
   for(const entry of OVERLAY_FILES) {
-    const source=git(["show",head+":"+entry.path],{binary:true});
+    const source=git(["show",REVIEWED_UI_SOURCE_SHA+":"+entry.path],{binary:true});
     must(hashBlob(source)===entry.hash,"reviewed file bytes drift");
     const filename=safeFile(root,entry.path);
     await mkdir(dirname(filename),{recursive:true});
