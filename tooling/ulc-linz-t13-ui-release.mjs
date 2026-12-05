@@ -81,7 +81,8 @@ export async function assembleUlcT13Source(root,head=git(["rev-parse","HEAD"])) 
   const changed=git(["-C",base,"diff","--name-only"]).split("\n").filter(Boolean);
   const added=git(["-C",base,"ls-files","--others","--exclude-standard"]).split("\n").filter(Boolean);
   must([...changed,...added].every(path=>touched.has(path)),"isolated source changed outside exact reviewed overlay");
-  must(new Set([...changed,...added]).size===touched.size,"isolated source missing an expected file");
+  // Copied files which were already identical to the pinned base need not appear in git diff;
+  // the exact SHA of every copied file was checked by T11 and above.
   return Object.freeze({root:base,filesCopied:source.filesCopied+EXTRA_FILES.length,
     originalT11Preserved:true,followUpRuntimeFiles:2,followUpTests:2});
 }
