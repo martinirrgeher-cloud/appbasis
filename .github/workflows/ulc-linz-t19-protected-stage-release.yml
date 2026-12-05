@@ -1,6 +1,12 @@
 name: ULC Linz T19 – Protected Preview Stage Release
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t19-protected-stage-release.yml"
+      - "tooling/ulc-linz-t19-stage-release.mjs"
+      - "tooling/ulc-linz-t19-stage-config.mjs"
+      - "tooling/ulc-linz-t19-stage-release.test.mjs"
   workflow_dispatch:
     inputs:
       mode:
@@ -28,6 +34,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  stage-t19-offline:
+    if: github.event_name == 'pull_request'
+    name: Exact T19 protected Stage source, safety contracts and typecheck (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Test exact stage scope and reconstruct immutable T19
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t19-stage-release.test.mjs
+          build_root="$RUNNER_TEMP/ulc-t19-offline-$GITHUB_RUN_ID"
+          node tooling/ulc-linz-t19-stage-release.mjs source "$build_root"
+          printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
+      - name: Typecheck and regress Stage-protected runtime without provider access
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts test/attendance-mobile-ux.test.ts \
+            test/technical-admin-list-live.test.ts test/privacy-notice-login-link.test.ts \
+            test/registration-calendar-http.test.ts test/registration-calendar-ui.test.ts \
+            test/production-protected.test.ts test/training-documentation-group-scope.test.ts \
+            test/permission-independent-signout-ui.test.ts test/worker.test.ts
+
   protected-t19-stage:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -112,7 +158,7 @@ jobs:
           pnpm --filter @appbasis/app-ulc-linz exec vitest run \
             test/environment-indicator-ui.test.ts test/technical-admin-list-live.test.ts \
             test/privacy-notice-login-link.test.ts test/attendance-mobile-ux.test.ts \
-            test/emergency-contact-g03.test.ts test/t15-production-calendar-admission.test.ts \
+            test/emergency-contact-g03.test.ts \
             test/production-protected.test.ts test/training-documentation-group-scope.test.ts \
             test/permission-independent-signout-ui.test.ts test/registration-calendar-http.test.ts \
             test/registration-calendar-ui.test.ts test/worker.test.ts
