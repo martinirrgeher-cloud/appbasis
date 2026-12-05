@@ -7,6 +7,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assembleUlcT13Source } from "./ulc-linz-t13-ui-release.mjs";
+import {overlayReviewedUlcT14CalendarRuntime, PINNED_CALENDAR_PATCHES} from "./ulc-linz-t14-calendar-patches.mjs";
 import { loadT11LivePlan, validateT11LivePlan } from "./ulc-linz-t11-live-release.mjs";
 import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare-current-deployment.mjs";
 
@@ -48,16 +49,23 @@ function annotated(x,sha,auth,origin) {
 }
 export function verifyUlcT14SourceHead(head=git(["rev-parse","HEAD"])) {
   must(SHA.test(head),"head invalid");
-  for (const p of [T13_LIVE_SOURCE_SHA,T14_REVIEWED_SOURCE_SHA]) {
-    git(["cat-file","-e",p+"^{commit}"]);
-    git(["merge-base","--is-ancestor",p,head]);
-  }
+  // A squash merge deliberately does not preserve the internal PR commit as a
+  // main ancestor. Byte-exact patches, not a transient PR Git object, provide
+  // the permanent reviewed source; the original T13 SHA is in main history.
+  git(["cat-file","-e",T13_LIVE_SOURCE_SHA+"^{commit}"]);
+  git(["merge-base","--is-ancestor",T13_LIVE_SOURCE_SHA,head]);
+  must(PINNED_CALENDAR_PATCHES.length===2,"reviewed patch file set changed");
   for(const entry of CALENDAR_FILES) {
-    must(git(["rev-parse",T14_REVIEWED_SOURCE_SHA+":"+entry.path])===entry.hash,
-      "unreviewed fixture hash: "+entry.path);
     const expectedMainHash=ORIGINAL_PINNED_RUNTIME.get(entry.path)??entry.hash;
     must(git(["rev-parse",head+":"+entry.path])===expectedMainHash,
       "pinned HEAD drift outside exact isolated T14 overlay: "+entry.path);
+    const patch=PINNED_CALENDAR_PATCHES.find(p=>p.path===entry.path);
+    if(ORIGINAL_PINNED_RUNTIME.has(entry.path)) {
+      must(patch?.beforeHash===expectedMainHash&&patch?.afterHash===entry.hash,
+        "reviewed T14 patch hash mismatch: "+entry.path);
+    } else {
+      must(patch===undefined,"unreviewed extra patched file: "+entry.path);
+    }
   }
   return Object.freeze({sourceBase:T13_LIVE_SOURCE_SHA,reviewedSource:T14_REVIEWED_SOURCE_SHA,
     runtimeCount:3,testCount:1});
@@ -68,10 +76,19 @@ export async function assembleUlcT14Source(root,head=git(["rev-parse","HEAD"])) 
   verifyUlcT14SourceHead(head);
   const old=await assembleUlcT13Source(root,head);
   const base=resolve(root);
+  const patched=await overlayReviewedUlcT14CalendarRuntime(base);
+  must(patched.length===2,"calendar patch count changed");
+  for(const proof of patched){
+    const pinned=CALENDAR_FILES.find(x=>x.path===proof.path);
+    must(pinned?.hash===proof.sha,"calendar patch output does not match reviewed blob");
+  }
+  // These two non-T11-pinned files are already committed in main and are
+  // independently required above to have their exact approved Git blob IDs.
   for(const entry of CALENDAR_FILES) {
+    if(ORIGINAL_PINNED_RUNTIME.has(entry.path))continue;
     const target=resolve(base,entry.path);
     must(target.startsWith(base+sep),"path escapes isolated build");
-    const bytes=git(["show",T14_REVIEWED_SOURCE_SHA+":"+entry.path],{binary:true});
+    const bytes=git(["show",head+":"+entry.path],{binary:true});
     await mkdir(dirname(target),{recursive:true});
     await writeFile(target,bytes,{mode:0o644});
     must(git(["hash-object",target])===entry.hash,"copied file SHA changed: "+entry.path);
