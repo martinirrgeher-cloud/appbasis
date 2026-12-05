@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ULC_USER_ACCESS_MODULES } from "../worker/user-admin-permission-profiles";
+
 import {
   ULC_USER_ADMIN_HTML,
   ULC_USER_ADMIN_CSS,
@@ -243,4 +245,61 @@ it("keeps trainer choice disabled when the roster refresh fails", async () => {
   await run();
   expect(target.disabled).toBe(true);
   expect(showMessage).toHaveBeenCalledWith({}, "Trainer und Athleten konnten nicht geladen werden.");
+});
+
+it("groups attendance permissions as Kindertraining, U12, U14 while preserving all nine selectors", () => {
+  const script = ULC_USER_ADMIN_SCRIPT;
+  const start = script.indexOf("function renderUserAdminAccess() {");
+  const end = script.indexOf("\nfunction applyUserAdminPermissionProfile()", start);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  type Node = {
+    tag: string; className: string; textContent: string; value: string;
+    hidden: boolean; disabled: boolean; title: string;
+    dataset: Record<string, string>; children: Node[];
+    append: (...nodes: Node[]) => void; replaceChildren: () => void;
+  };
+  function element(tag: string): Node {
+    const node: Node = {
+      tag, className: "", textContent: "", value: "", hidden: false,
+      disabled: false, title: "", dataset: {}, children: [],
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren() { this.children = []; },
+    };
+    return node;
+  }
+  const accessList = element("div");
+  const elements = {
+    accessList, accessName: element("p"), accessScope: element("p"),
+    accessSave: element("button"), profileRow: element("label"),
+    profile: element("select"),
+  };
+  const snapshot = {
+    username: "test.trainer", sourceRole: "trainer", editable: true, profiles: [],
+    modules: ULC_USER_ACCESS_MODULES.map(({ key, label }) => ({
+      key, label, level: key === "u12" ? "edit" : "none", editable: true,
+    })),
+  };
+  const render = new Function(
+    "document", "userAdminElements", "userAdminAccessSnapshot",
+    script.slice(start, end) + "\nreturn renderUserAdminAccess;",
+  )({ createElement: element }, elements, snapshot) as () => void;
+  render();
+  const headings = accessList.children.filter(child => child.tag === "h3");
+  expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
+  expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
+  const rows = accessList.children.filter(child => child.tag === "label");
+  expect(rows).toHaveLength(9);
+  expect(rows.map(row => [
+    row.children[1]?.dataset.userAccessModule,
+    row.children[0]?.textContent,
+  ])).toEqual(ULC_USER_ACCESS_MODULES.map(module => [module.key, module.label]));
+  expect(rows.slice(0, 3).map(row => row.children[0]?.textContent)).toEqual([
+    "Kindertraining", "U12", "U14",
+  ]);
+  expect(rows[1]?.children[1]?.value).toBe("edit");
+  expect(rows[0]?.children[1]?.value).toBe("none");
+  expect(rows[2]?.children[1]?.value).toBe("none");
+  expect(accessList.children[0]?.textContent).toBe("Anwesenheit");
+  expect(accessList.children[4]?.textContent).toBe("Weitere Module");
 });
