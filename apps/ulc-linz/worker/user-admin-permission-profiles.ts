@@ -6,8 +6,8 @@
  * membership/subject authorization checks.
  */
 export const ULC_USER_ACCESS_MODULES = Object.freeze([
-  { key: "kindertraining", label: "Anwesenheit" },
-  { key: "u12", label: "Kindertraining U12" },
+  { key: "kindertraining", label: "Kindertraining" },
+  { key: "u12", label: "U12" },
   { key: "u14", label: "U14" },
   { key: "athletes", label: "Stammdaten" },
   { key: "exercise_catalog", label: "Übungskatalog" },
@@ -67,7 +67,7 @@ export const ULC_PERMISSION_PRESETS: readonly UlcPermissionPreset[] = Object.fre
     exercise_catalog: "edit", training_blocks: "edit", training_planning: "edit",
     training_documentation: "edit", countdown: "edit",
   }),
-  preset("kindertrainer", "Kindertrainer", "Anwesenheit und U12 betreuen", "trainer", {
+  preset("kindertrainer", "Kindertrainer", "Kindertraining, U12 und U14 betreuen", "trainer", {
     kindertraining: "edit", u12: "edit", u14: "edit", countdown: "edit",
   }),
   preset("leistungstrainer", "Leistungstrainer", "Planung, Katalog und Training", "trainer", {

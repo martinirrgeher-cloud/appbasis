@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ULC_USER_ACCESS_MODULES } from "../worker/user-admin-permission-profiles";
+
 import {
   ULC_USER_ADMIN_HTML,
   ULC_USER_ADMIN_CSS,
@@ -165,4 +167,139 @@ describe("ULC user invitations and mobile account search", () => {
     expect(ULC_USER_ADMIN_SCRIPT).toContain('if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = "all"');
     expect(ULC_USER_ADMIN_CSS).toContain("grid-template-columns: minmax(0, 1fr)");
   });
+});
+
+it("reloads newly added trainers on each create-dialog open without reusing stale roster", async () => {
+  const script = ULC_USER_ADMIN_SCRIPT;
+  const extract = (start: string, end: string) => {
+    const a = script.indexOf(start), b = script.indexOf(end, a);
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(b).toBeGreaterThan(a);
+    return script.slice(a, b);
+  };
+  const code = [
+    extract("function openUserAdminCreate() {", "\nfunction resetUserAdminSessionState()"),
+    extract("async function prepareUserAdminView() {", "\nfunction renderUserAdminTargets()"),
+    extract("function renderUserAdminTargets() {", "\nfunction updateUserAdminControls()"),
+  ].join("\n");
+  const select = {
+    value: "", required: false, disabled: false,
+    options: [] as { value: string; textContent: string; disabled: boolean }[],
+    replaceChildren() { this.options = []; },
+    append(option: { value: string; textContent: string; disabled: boolean }) { this.options.push(option); },
+  };
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  const elements = {
+    createDialog: dialog, form: { reset: vi.fn() }, createError: {},
+    role: { value: "trainer" }, target: select, targetRow: { hidden: false },
+  };
+  const rosters = [
+    { trainers: [{ id: "trainer-old", firstName: "Alt", lastName: "Trainer", isActive: true },
+      { id: "trainer-new", firstName: "Neu", lastName: "Trainer", isActive: true }], athletes: [] },
+    { trainers: [{ id: "trainer-old", firstName: "Alt", lastName: "Trainer", isActive: true },
+      { id: "trainer-new", firstName: "Neu", lastName: "Trainer", isActive: true },
+      { id: "trainer-later", firstName: "Weiter", lastName: "Trainer", isActive: true }], athletes: [] },
+  ];
+  let requestNo = 0;
+  const requestJson = vi.fn(async () => ({ masterdata: rosters[requestNo++] }));
+  const harness = new Function("requestJson", "userAdminElements", "showMessage", "document", `
+    let userAdminReady = true, userAdminBusy = false, userAdminGeneration = 1, userAdminTargetsRequest = 0;
+    let userAdminTargets = { trainers: [{ id:"trainer-old", firstName:"Alt", lastName:"Trainer", isActive:true }], athletes: [] };
+    const userAdminUsers = [];
+    ${code}
+    return {
+      openUserAdminCreate,
+      getTargets: () => userAdminTargets,
+    };
+  `)(requestJson, elements, vi.fn(), {
+    createElement: () => ({ value: "", textContent: "", disabled: false }),
+  }) as { openUserAdminCreate: () => void; getTargets: () => { trainers: {id: string}[] } | null };
+  harness.openUserAdminCreate();
+  expect(select.disabled).toBe(true);
+  expect(select.options.map(o => o.value)).toEqual([""]);
+  await vi.waitFor(() => expect(select.disabled).toBe(false));
+  expect(harness.getTargets()?.trainers.map(t => t.id)).toEqual(["trainer-old", "trainer-new"]);
+  expect(select.options.map(o => o.value)).toEqual(["", "trainer-old", "trainer-new"]);
+  dialog.close();
+  harness.openUserAdminCreate();
+  await vi.waitFor(() => expect(select.options.map(o => o.value))
+    .toEqual(["", "trainer-old", "trainer-new", "trainer-later"]));
+  expect(requestJson).toHaveBeenCalledTimes(2);
+});
+
+it("keeps trainer choice disabled when the roster refresh fails", async () => {
+  const source = ULC_USER_ADMIN_SCRIPT;
+  const a = source.indexOf("async function prepareUserAdminView() {");
+  const b = source.indexOf("\nfunction renderUserAdminTargets()", a);
+  expect(a).toBeGreaterThanOrEqual(0);
+  expect(b).toBeGreaterThan(a);
+  const target = { disabled: true };
+  const showMessage = vi.fn();
+  const run = new Function("requestJson", "userAdminElements", "showMessage", `
+    let userAdminReady = true, userAdminBusy = false, userAdminGeneration = 1;
+    let userAdminTargets = null, userAdminTargetsRequest = 0;
+    function renderUserAdminTargets() { throw new Error("stale roster must not render"); }
+    ${source.slice(a,b)}
+    return prepareUserAdminView;
+  `)(vi.fn(async () => { throw new Error("NETWORK"); }), { target, createError: {} }, showMessage) as () => Promise<void>;
+  await run();
+  expect(target.disabled).toBe(true);
+  expect(showMessage).toHaveBeenCalledWith({}, "Trainer und Athleten konnten nicht geladen werden.");
+});
+
+it("groups attendance permissions as Kindertraining, U12, U14 while preserving all nine selectors", () => {
+  const script = ULC_USER_ADMIN_SCRIPT;
+  const start = script.indexOf("function renderUserAdminAccess() {");
+  const end = script.indexOf("\nfunction applyUserAdminPermissionProfile()", start);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  type Node = {
+    tag: string; className: string; textContent: string; value: string;
+    hidden: boolean; disabled: boolean; title: string;
+    dataset: Record<string, string>; children: Node[];
+    append: (...nodes: Node[]) => void; replaceChildren: () => void;
+  };
+  function element(tag: string): Node {
+    const node: Node = {
+      tag, className: "", textContent: "", value: "", hidden: false,
+      disabled: false, title: "", dataset: {}, children: [],
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren() { this.children = []; },
+    };
+    return node;
+  }
+  const accessList = element("div");
+  const elements = {
+    accessList, accessName: element("p"), accessScope: element("p"),
+    accessSave: element("button"), profileRow: element("label"),
+    profile: element("select"),
+  };
+  const snapshot = {
+    username: "test.trainer", sourceRole: "trainer", editable: true, profiles: [],
+    modules: ULC_USER_ACCESS_MODULES.map(({ key, label }) => ({
+      key, label, level: key === "u12" ? "edit" : "none", editable: true,
+    })),
+  };
+  const render = new Function(
+    "document", "userAdminElements", "userAdminAccessSnapshot",
+    script.slice(start, end) + "\nreturn renderUserAdminAccess;",
+  )({ createElement: element }, elements, snapshot) as () => void;
+  render();
+  const headings = accessList.children.filter(child => child.tag === "h3");
+  expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
+  expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
+  const rows = accessList.children.filter(child => child.tag === "label");
+  expect(rows).toHaveLength(9);
+  expect(rows.map(row => [
+    row.children[1]?.dataset.userAccessModule,
+    row.children[0]?.textContent,
+  ])).toEqual(ULC_USER_ACCESS_MODULES.map(module => [module.key, module.label]));
+  expect(rows.slice(0, 3).map(row => row.children[0]?.textContent)).toEqual([
+    "Kindertraining", "U12", "U14",
+  ]);
+  expect(rows[1]?.children[1]?.value).toBe("edit");
+  expect(rows[0]?.children[1]?.value).toBe("none");
+  expect(rows[2]?.children[1]?.value).toBe("none");
+  expect(accessList.children[0]?.textContent).toBe("Anwesenheit");
+  expect(accessList.children[4]?.textContent).toBe("Weitere Module");
 });

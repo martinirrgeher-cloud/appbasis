@@ -198,3 +198,36 @@ describe("ULC org-scoped role permissions and functionary presets", () => {
     expect(changes).toHaveLength(0);
   });
 });
+
+describe("ULC attendance access labels stay separate from actual capabilities", () => {
+  it("displays Kindertraining, U12 and U14 separately without changing stored rights", async () => {
+    expect(ULC_TRAINER_ACCESS_MODULES.slice(0, 3)).toEqual([
+      { key: "kindertraining", label: "Kindertraining" },
+      { key: "u12", label: "U12" },
+      { key: "u14", label: "U14" },
+    ]);
+    expect(ULC_TRAINER_ACCESS_MODULES).toHaveLength(9);
+    expect(new Set(ULC_TRAINER_ACCESS_MODULES.map(m => m.key)).size).toBe(9);
+    const { service, changes } = fixture("trainer");
+    const snapshot = await service.read(ORG, USER);
+    expect(snapshot.modules.slice(0, 3).map(m => [m.key, m.label, m.level])).toEqual([
+      ["kindertraining", "Kindertraining", "edit"],
+      ["u12", "U12", "none"],
+      ["u14", "U14", "none"],
+    ]);
+    await service.update(ORG, ACTOR, USER, {
+      modules: snapshot.modules.map(m => ({
+        key: m.key, level: m.key === "u12" ? "edit" as const : m.level,
+      })),
+      expectedGrants: snapshot.expectedGrants,
+      expectedRevokes: snapshot.expectedRevokes,
+    });
+    expect(changes).toHaveLength(1);
+    const access = (changes[0] as {
+      access: { grants: readonly string[]; revokes: readonly string[] };
+    }).access;
+    expect(access.grants).toContain("ulc-linz:module:u12:edit");
+    expect(access.grants).not.toContain("ulc-linz:module:u14:edit");
+    expect(access.revokes).not.toContain("ulc-linz:module:u12:edit");
+  });
+});
