@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   verifyUlcT16ProviderState, verifyUlcT16SourceHead, OVERLAY_FILES,
-  T15_LIVE_SOURCE_SHA, T14_LIVE_SOURCE_SHA, RELEASE_ID
+  T15_LIVE_SOURCE_SHA, T14_LIVE_SOURCE_SHA, REVIEWED_UI_SOURCE_SHA, RELEASE_ID
 } from "./ulc-linz-t16-mobile-ux-release.mjs";
 const plan = JSON.parse(readFileSync(new URL("../releases/ulc-linz/bc-live/t11-documentation-20261204.json",import.meta.url),"utf8"));
 const live = JSON.parse(readFileSync(new URL("../releases/ulc-linz/current-live.json",import.meta.url),"utf8"));
@@ -35,6 +35,8 @@ test("T16 reconstructs EXACT T15 plus only two UI runtime files and three pinned
   const manifest=verifyUlcT16SourceHead();
   assert.equal(manifest.releaseId,RELEASE_ID);
   assert.equal(manifest.sourceBase,T15_LIVE_SOURCE_SHA);
+  assert.equal(manifest.reviewedUiSource,REVIEWED_UI_SOURCE_SHA);
+  assert.equal(REVIEWED_UI_SOURCE_SHA,"1c6498c2caeb9ef8eadff7ad58ec5fefcf707c19");
   assert.equal(manifest.correctedRuntimeFiles,2);
   assert.equal(manifest.regressionTests,3);
   assert.equal(manifest.reviewedFiles,5);
