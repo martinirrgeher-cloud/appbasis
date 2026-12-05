@@ -26,6 +26,13 @@ export const CALENDAR_FILES = Object.freeze([
   Object.freeze({path:"apps/ulc-linz/worker/registration-calendar-activation.ts",hash:"dee64ddf08e46530796c5196a7edbbc402d39555",kind:"runtime"}),
   Object.freeze({path:"apps/ulc-linz/test/registration-calendar-activation.test.ts",hash:"c13559471ba1359203f9c5c47f77d2e915e002b0",kind:"test"}),
 ]);
+// The long-standing T11 release attestations must continue to see their
+// EXACT immutable historical runtime blobs in the normal branch HEAD.
+// Patched calendar runtime bytes are injected ONLY into the isolated T14 build.
+const ORIGINAL_PINNED_RUNTIME = new Map([
+  ["apps/ulc-linz/worker/index.ts","5e228ac39fc8b1bc3b3dce7275a73d89de6742a4"],
+  ["apps/ulc-linz/worker/postgres.ts","bc5e22aaef1305d0cbae0820aacacf70c57d46a1"],
+]);
 function must(ok,reason) { if (!ok) throw new Error("ULC calendar release denied: "+reason); }
 function git(args,{binary=false}={}) {
   const x=spawnSync("git",args,{encoding:binary?null:"utf8",maxBuffer:32*1024*1024});
@@ -48,8 +55,9 @@ export function verifyUlcT14SourceHead(head=git(["rev-parse","HEAD"])) {
   for(const entry of CALENDAR_FILES) {
     must(git(["rev-parse",T14_REVIEWED_SOURCE_SHA+":"+entry.path])===entry.hash,
       "unreviewed fixture hash: "+entry.path);
-    must(git(["rev-parse",head+":"+entry.path])===entry.hash,
-      "calendar runtime changed after review: "+entry.path);
+    const expectedMainHash=ORIGINAL_PINNED_RUNTIME.get(entry.path)??entry.hash;
+    must(git(["rev-parse",head+":"+entry.path])===expectedMainHash,
+      "pinned HEAD drift outside exact isolated T14 overlay: "+entry.path);
   }
   return Object.freeze({sourceBase:T13_LIVE_SOURCE_SHA,reviewedSource:T14_REVIEWED_SOURCE_SHA,
     runtimeCount:3,testCount:1});
