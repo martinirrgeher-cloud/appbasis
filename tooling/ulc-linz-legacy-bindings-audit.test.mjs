@@ -1,0 +1,77 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {summarizeBindingComparison,inspectLegacyBindings} from "./ulc-linz-legacy-bindings-audit.mjs";
+import {CANONICAL_WORKER,LEGACY_WORKER,CANONICAL_ORIGIN,LEGACY_ORIGIN} from "./ulc-linz-canonical-origin-audit.mjs";
+const prodVersion="11111111-1111-4111-8111-111111111111";
+const oldVersion="22222222-2222-4222-8222-222222222222";
+const prod={
+ success:true,result:{id:prodVersion,annotations:{"workers/message":"AppBasis ulc-linz production runtime checked"},
+ resources:{bindings:[
+  {name:"HYPERDRIVE",type:"hyperdrive",id:"prod-app-id"},
+  {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:"log-id"},
+  {name:"APPBASIS_BASE_URL",type:"plain_text",text:CANONICAL_ORIGIN},
+  {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+ ]}}
+};
+const old={
+ success:true,result:{id:oldVersion,annotations:{},
+ resources:{bindings:[
+  {name:"HYPERDRIVE",type:"hyperdrive",id:"legacy-app-id"},
+  {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:"log-id"},
+  {name:"APPBASIS_BASE_URL",type:"plain_text",text:LEGACY_ORIGIN},
+  {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+ ]}}
+};
+const input={canonicalResponse:prod,legacyResponse:old,canonicalVersion:prodVersion,legacyVersion:oldVersion};
+test("compare DB bindings without exposing IDs or secret values",()=>{
+ const r=summarizeBindingComparison(input);
+ assert.equal(r.applicationDatabaseBinding,"DIFFERENT");
+ assert.equal(r.securityLogDatabaseBinding,"SAME");
+ assert.equal(r.legacyConfiguredBaseUrl,"LEGACY");
+ assert.equal(r.authenticationSecretBinding,"PRESENT_VALUE_NOT_READABLE");
+ assert.equal(r.authenticationSecretsEqual,"UNVERIFIABLE");
+ assert.ok(!JSON.stringify(r).includes("prod-app-id"));
+ assert.ok(!JSON.stringify(r).includes("legacy-app-id"));
+});
+test("same DB ID does not imply same password secret",()=>{
+ const p=structuredClone(old);
+ p.result.resources.bindings[0].id="prod-app-id";
+ const r=summarizeBindingComparison({...input,legacyResponse:p});
+ assert.equal(r.applicationDatabaseBinding,"SAME");
+ assert.equal(r.authenticationSecretsEqual,"UNVERIFIABLE");
+});
+test("no canonical binding or altered canonical URL is a hard failure",()=>{
+ const changes=[
+  x=>x.canonicalResponse.result.resources.bindings.splice(0,1),
+  x=>x.canonicalResponse.result.resources.bindings[2].text=LEGACY_ORIGIN,
+  x=>x.canonicalResponse.result.resources.bindings[3].type="plain_text",
+  x=>x.canonicalResponse.result.id=oldVersion,
+ ];
+ for(const mutate of changes){
+  const c=structuredClone(input);mutate(c);
+  assert.throws(()=>summarizeBindingComparison(c),/canonical/);
+ }
+});
+test("read-only API queries never log full provider payloads or forward token to public URL",async()=>{
+ const ids=[prodVersion,oldVersion];
+ const requests=[],out=[];
+ const fetchImpl=async(url,opt)=>{
+  requests.push({url,method:opt.method,auth:opt.headers.Authorization});
+  if(url.endsWith("/"+prodVersion))return {status:200,json:async()=>prod};
+  if(url.endsWith("/"+oldVersion))return {status:200,json:async()=>old};
+  if(url.endsWith("/"+CANONICAL_WORKER+"/deployments"))return {status:200,json:async()=>({success:true,result:{deployments:[{versions:[{version_id:ids[0],percentage:100}]}]}})};
+  if(url.endsWith("/"+LEGACY_WORKER+"/deployments"))return {status:200,json:async()=>({success:true,result:{deployments:[{versions:[{version_id:ids[1],percentage:100}]}]}})};
+  throw new Error("not expected");
+ };
+ const token="never-expose-this-private-token";
+ const r=await inspectLegacyBindings({fetchImpl,accountId:"a".repeat(32),apiToken:token,output:{write:x=>out.push(x)}});
+ assert.equal(r.applicationDatabaseBinding,"DIFFERENT");
+ assert.equal(requests.length,4);
+ assert.ok(requests.every(x=>x.method==="GET"&&x.auth==="Bearer "+token&&x.url.startsWith("https://api.cloudflare.com/")));
+ const log=out.join("");
+ for(const sensitive of [token,"prod-app-id","legacy-app-id",prodVersion,oldVersion])assert.ok(!log.includes(sensitive));
+});
+test("no partial/unknown deployment is accepted as evidence",async()=>{
+ const fetchImpl=async(url,opt)=>({status:200,json:async()=>({success:true,result:{deployments:[{versions:[{version_id:prodVersion,percentage:50},{version_id:oldVersion,percentage:50}]}]}})});
+ await assert.rejects(inspectLegacyBindings({fetchImpl,accountId:"a".repeat(32),apiToken:"a".repeat(32),output:{write() {}}}),/single-version|100%/);
+});
