@@ -33,7 +33,6 @@ import { createIdentityHttpHandlers } from "@appbasis/identity/http";
 import { createGeneratedApp } from "./app";
 import { attendanceWeekDates, isScheduledAttendanceDate, selectAttendanceCalendarDates } from "./attendance-calendar";
 import { registrationCalendarHttpResponse } from "./registration-calendar-http";
-import { isUlcG04ProtectedProductionOrigin } from "./registration-calendar-activation";
 import { UlcLinzAuthorizationDeniedError } from "./authorization";
 import { UlcLinzCountdownAccessDeniedError } from "./countdown-access";
 import type { UlcLinzExerciseCatalogAccessScope } from "./exercise-catalog-access";
@@ -5672,16 +5671,13 @@ function runtimeConfiguration(
     ...(pilotTrainingGuard === "enabled"
       ? { trainingSessionWriteGuardMode: "require-live-training-actor-transaction" as const }
       : {}),
-    // Preserve the existing Preview-only flag. The separately released
-    // production origin uses its OWN exact database-role/SQL-trigger fence;
-    // no extra binding, global setting, or generic Worker activation.
+    // Explicit two-key release gate plus DB identity/trigger/privileges
+    // attestation at runtime. No v17 access for existing Preview/Production.
     ...(env.APPBASIS_REGISTRATION_CALENDAR_V17 === "enabled" &&
         env.APPBASIS_RUNTIME_ENVIRONMENT === "generated-preview-ulc-linz" &&
         env.APPBASIS_GENERATED_APP_ID === "ulc-linz"
       ? { registrationCalendarActivation: "isolated-preview-v17" as const }
-      : isUlcG04ProtectedProductionOrigin(baseURL, env)
-        ? { registrationCalendarActivation: "protected-production-v17" as const }
-        : {}),
+      : {}),
   });
 }
 
