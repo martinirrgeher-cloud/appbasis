@@ -28,7 +28,7 @@ export const ULC_LINZ_PRIVACY_HTML = `<!doctype html>
         <article class="card">
           <p class="eyebrow">Vereins-App</p>
           <h1>Datenschutzinformation</h1>
-          <p>Stand: 22. November 2026. Diese Information gilt für die interne Trainings-App des ULC Linz Oberbank und ergänzt die Datenschutzinformation der Vereinswebsite.</p>
+          <p>Stand: 5. Dezember 2026. Diese Information gilt für die interne Trainings-App des ULC Linz Oberbank und ergänzt die Datenschutzinformation der Vereinswebsite.</p>
 
           <h2>1. Verantwortlicher und Kontakt</h2>
           <p><strong>ULC Linz Oberbank</strong>, Wieningerstraße 11, 4020 Linz, Österreich, ZVR 284674441.</p>
