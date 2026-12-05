@@ -15,6 +15,7 @@ import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare
 export const T15_LIVE_SOURCE_SHA = "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be";
 export const REVIEWED_UI_SOURCE_SHA = "1c6498c2caeb9ef8eadff7ad58ec5fefcf707c19";
 export const T14_LIVE_SOURCE_SHA = "56b6d3ac8cf538466810c7e1ec073e3ee97f227c";
+export const T13_LIVE_SOURCE_SHA = "64f1a1358cbbf651e174f0068ba36d96fda5fab4";
 export const T11_UPLOADED_SOURCE_SHA = "79532a782c2b5898c5f85336c7b09bf38d0b95c8";
 export const RELEASE_ID = "t16-attendance-mobile-ux-20261205";
 const WORKER = "appbasis-ulc-linz-production";
@@ -113,6 +114,7 @@ export function verifyUlcT16ProviderState({
   for(const [id,sha] of [
     [live.versionId,live.annotationSha],
     [null,T11_UPLOADED_SOURCE_SHA],
+    [null,T13_LIVE_SOURCE_SHA],
     [null,T14_LIVE_SOURCE_SHA],
   ]) {
     const matches=versions.filter(v=>id? v?.id===id : annotated(v,sha,authHmac,originHmac));
