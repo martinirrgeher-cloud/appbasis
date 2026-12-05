@@ -176,10 +176,10 @@ it("reloads newly added trainers on each create-dialog open without reusing stal
     return script.slice(a, b);
   };
   const code = [
-    extract("function openUserAdminCreate() {", "\\nfunction resetUserAdminSessionState()"),
-    extract("async function prepareUserAdminView() {", "\\nfunction renderUserAdminTargets()"),
-    extract("function renderUserAdminTargets() {", "\\nfunction updateUserAdminControls()"),
-  ].join("\\n");
+    extract("function openUserAdminCreate() {", "\nfunction resetUserAdminSessionState()"),
+    extract("async function prepareUserAdminView() {", "\nfunction renderUserAdminTargets()"),
+    extract("function renderUserAdminTargets() {", "\nfunction updateUserAdminControls()"),
+  ].join("\n");
   const select = {
     value: "", required: false, disabled: false,
     options: [] as { value: string; textContent: string; disabled: boolean }[],
@@ -228,7 +228,7 @@ it("reloads newly added trainers on each create-dialog open without reusing stal
 it("keeps trainer choice disabled when the roster refresh fails", async () => {
   const source = ULC_USER_ADMIN_SCRIPT;
   const a = source.indexOf("async function prepareUserAdminView() {");
-  const b = source.indexOf("\\nfunction renderUserAdminTargets()", a);
+  const b = source.indexOf("\nfunction renderUserAdminTargets()", a);
   expect(a).toBeGreaterThanOrEqual(0);
   expect(b).toBeGreaterThan(a);
   const target = { disabled: true };
