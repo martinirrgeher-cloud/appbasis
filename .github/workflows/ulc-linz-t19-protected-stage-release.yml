@@ -10,15 +10,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Stage-only read-only preflight or explicitly approved stage-only deployment
+        description: Stage-only preflight, read-only deployed Worker verification, or approved Stage-only deployment
         required: true
         type: choice
         options:
           - preflight
+          - verify
           - deploy
         default: preflight
       confirmation:
-        description: CHECK-ULC-T19-STAGE or DEPLOY-ULC-T19-STAGE
+        description: CHECK-ULC-T19-STAGE, VERIFY-ULC-T19-STAGE or DEPLOY-ULC-T19-STAGE
         required: true
         type: string
       expected_head_sha:
@@ -105,6 +106,7 @@ jobs:
           test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
           case "$STAGE_MODE" in
             preflight) test "$CONFIRMATION" = CHECK-ULC-T19-STAGE ;;
+            verify) test "$CONFIRMATION" = VERIFY-ULC-T19-STAGE ;;
             deploy) test "$CONFIRMATION" = DEPLOY-ULC-T19-STAGE ;;
             *) exit 1 ;;
           esac
@@ -315,36 +317,68 @@ jobs:
             --name appbasis-ulc-linz \
             --experimental-provision=false --experimental-auto-create=false
 
-      - name: Verify the Stage URL, protected anonymous API, and unchanged Production deployment
-        if: inputs.mode == 'deploy'
+      # A successful upload is NOT a successful acceptance. The HTML only contains
+      # the indicator element; the visible TESTVERSION text is assigned by /app.js
+      # after the browser executes it. Never expect that text in the HTML response.
+      # "verify" is GET-only: it validates the already deployed Worker without
+      # uploading it again after a post-deploy smoke failure.
+      - name: Verify Stage HTML and JS separately, protected APIs and unchanged Production
+        if: inputs.mode == 'deploy' || inputs.mode == 'verify'
         shell: bash
         run: |
           set -euo pipefail
           page="$RUNNER_TEMP/stage-home.html"
+          script="$RUNNER_TEMP/stage-app.js"
           ready=0
+          status_html="not_attempted"
+          status_js="not_attempted"
           for n in $(seq 1 16); do
-            status="$(curl --silent --show-error --output "$page" --write-out '%{http_code}' \
+            status_html="$(curl --silent --show-error --connect-timeout 8 --max-time 15 \
+              --header 'Cache-Control: no-cache' \
+              --output "$page" --write-out '%{http_code}' \
               "$STAGE_ORIGIN/" || true)"
-            if test "$status" = 200 &&
+            status_js="$(curl --silent --show-error --connect-timeout 8 --max-time 15 \
+              --header 'Cache-Control: no-cache' \
+              --output "$script" --write-out '%{http_code}' \
+              "$STAGE_ORIGIN/app.js" || true)"
+            if test "$status_html" = 200 && test "$status_js" = 200 &&
               grep -F 'id="ulc-environment-indicator"' "$page" >/dev/null &&
-              grep -F 'Separate Testumgebung' "$page" >/dev/null; then ready=1;break;fi
-            sleep 2
+              grep -F '<script type="module" src="/app.js"></script>' "$page" >/dev/null &&
+              grep -F 'label.textContent = "TESTVERSION"' "$script" >/dev/null &&
+              grep -F 'message.textContent = "Separate Testumgebung' "$script" >/dev/null &&
+              grep -F 'configureUlcEnvironmentIndicator();' "$script" >/dev/null; then
+              ready=1
+              break
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
           done
-          test "$ready" = 1 || { echo 'Stage T19 UI readback FAIL' >&2;exit 1; }
+          if test "$ready" != 1; then
+            echo "Stage UI HTML/JS verification FAIL (HTML HTTP $status_html; JS HTTP $status_js)." >&2
+            echo "Expected: banner element and /app.js module in HTML; TESTVERSION initializer in /app.js." >&2
+            exit 1
+          fi
+          echo "Stage HTML and /app.js UI assets PASS (HTTP 200, TESTVERSION initializer present)."
           for path in /api/modules/training-plans /api/modules/training-documentation; do
-            status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$STAGE_ORIGIN$path")"
-            case "$status" in 401|403) ;; *) echo "Stage protected API FAIL: $path $status" >&2;exit 1;; esac
+            status="$(curl --silent --show-error --connect-timeout 8 --max-time 15 \
+              --output /dev/null --write-out '%{http_code}' "$STAGE_ORIGIN$path" || true)"
+            case "$status" in
+              401|403) echo "Anonymous Stage API $path guarded (HTTP $status)." ;;
+              *) echo "Stage protected API FAIL: $path HTTP $status" >&2;exit 1;;
+            esac
           done
           base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
             --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "$base/workers/scripts/appbasis-ulc-linz-production/deployments" \
             > "$RUNNER_TEMP/deployments-after-production.json"
+          jq -e '.success == true and (.result.deployments[0].versions | length) == 1
+            and .result.deployments[0].versions[0].percentage == 100' \
+            "$RUNNER_TEMP/deployments-after-production.json" >/dev/null
           jq -cr '.result.deployments[0].versions[0].version_id' \
             "$RUNNER_TEMP/deployments-after-production.json" \
             > "$RUNNER_TEMP/production-version-after.txt"
           diff -q "$RUNNER_TEMP/production-version-before.txt" "$RUNNER_TEMP/production-version-after.txt"
-          echo '### ULC T19 Stage deploy PASS – Production version unchanged' >> "$GITHUB_STEP_SUMMARY"
-          echo '- Stage protected T19 UI deployed to the isolated appbasis-ulc-linz Worker' >> "$GITHUB_STEP_SUMMARY"
+          echo "### ULC T19 Stage $STAGE_MODE PASS – Production version unchanged" >> "$GITHUB_STEP_SUMMARY"
+          echo '- Stage protected T19 UI and JS both served with TESTVERSION initializer' >> "$GITHUB_STEP_SUMMARY"
           echo '- Stage application and security logs keep separate Neon Preview Hyperdrives' >> "$GITHUB_STEP_SUMMARY"
           echo '- Protected anonymous APIs verified; Production deployment version unchanged' >> "$GITHUB_STEP_SUMMARY"
