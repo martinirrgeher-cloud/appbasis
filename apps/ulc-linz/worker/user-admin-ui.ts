@@ -164,6 +164,8 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-dialog input, .user-admin-dialog select { min-width: 0; width: 100%; font-size: 16px; }
 .user-admin-dialog .message { margin: 9px 0; }
 .user-admin-access-list { display: grid; gap: 0; margin: 8px 0; }
+.user-admin-access-group-heading { margin: 14px 0 2px; padding: 2px 0; font-size: .9rem; font-weight: 700; }
+.user-admin-access-group-heading:first-child { margin-top: 0; }
 .user-admin-access-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 148px); gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .user-admin-access-row span { min-width: 0; overflow-wrap: anywhere; font-size: .9rem; }
 .user-admin-access-row select { min-height: 40px; }
@@ -719,7 +721,18 @@ function renderUserAdminAccess() {
     profileSelect.value = "";
   }
   userAdminElements.accessList.replaceChildren();
+  // Separate three attendance-area permissions; never combine or elevate access.
+  const attendanceModules = new Set(["kindertraining", "u12", "u14"]);
+  let previousSection = null;
   for (const module of snapshot.modules) {
+    const section = attendanceModules.has(module.key) ? "attendance" : "other";
+    if (section !== previousSection) {
+      const heading = document.createElement("h3");
+      heading.className = "user-admin-access-group-heading";
+      heading.textContent = section === "attendance" ? "Anwesenheit" : "Weitere Module";
+      userAdminElements.accessList.append(heading);
+      previousSection = section;
+    }
     const row = document.createElement("label");
     row.className = "user-admin-access-row";
     const name = document.createElement("span");
