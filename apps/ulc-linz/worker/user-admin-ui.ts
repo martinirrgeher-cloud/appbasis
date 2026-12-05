@@ -230,6 +230,7 @@ let userAdminReady = false;
 let userAdminBusy = false;
 let userAdminUsers = [];
 let userAdminTargets = null;
+let userAdminTargetsRequest = 0;
 let userAdminGeneration = 0;
 let userAdminInviteText = "";
 let userAdminAccessSnapshot = null;
@@ -305,15 +306,20 @@ function closeUserAdminCreate(force = false) {
 
 function openUserAdminCreate() {
   if (!userAdminReady || userAdminBusy || userAdminElements.createDialog?.open) return;
+  // Trainer/Athlete masterdata may have been added after the Users tab was opened.
+  // Never reuse an earlier roster when linking a new identity.
+  userAdminTargets = null;
   userAdminElements.form?.reset();
   showMessage(userAdminElements.createError, "");
+  renderUserAdminTargets(); // Clear previously rendered options until the fetch succeeds.
+  if (userAdminElements.target) userAdminElements.target.disabled = true;
   userAdminElements.createDialog?.showModal();
-  renderUserAdminTargets();
   void prepareUserAdminView();
 }
 
 function resetUserAdminSessionState() {
   userAdminGeneration += 1;
+  userAdminTargetsRequest += 1;
   userAdminReady = false;
   userAdminBusy = false;
   userAdminUsers = [];
@@ -805,17 +811,19 @@ async function prepareUserAdminView() {
     return;
   }
   const generation = userAdminGeneration;
+  const requestId = ++userAdminTargetsRequest;
   try {
     const payload = await requestJson("/api/modules/athletes/masterdata");
-    if (generation !== userAdminGeneration) return;
+    if (generation !== userAdminGeneration || requestId !== userAdminTargetsRequest) return;
     const masterdata = payload?.masterdata;
     if (!Array.isArray(masterdata?.athletes) || !Array.isArray(masterdata?.trainers)) {
       throw new Error("INVALID_USER_ADMIN_TARGETS");
     }
     userAdminTargets = masterdata;
+    if (userAdminElements.target) userAdminElements.target.disabled = false;
     renderUserAdminTargets();
   } catch {
-    if (generation === userAdminGeneration) {
+    if (generation === userAdminGeneration && requestId === userAdminTargetsRequest) {
       showMessage(userAdminElements.createError, "Trainer und Athleten konnten nicht geladen werden.");
     }
   }
