@@ -3,6 +3,7 @@
  * No token, binding value, database URL or raw provider response is logged.
  * Never writes a Worker or user account.
  */
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { CANONICAL_WORKER, LEGACY_WORKER, CANONICAL_ORIGIN, LEGACY_ORIGIN } from "./ulc-linz-canonical-origin-audit.mjs";
@@ -11,6 +12,14 @@ const API="https://api.cloudflare.com/client/v4";
 const ACCOUNT=/^[a-f0-9]{32}$/i;
 const UUID=/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i;
 const marker="AppBasis ulc-linz production runtime ";
+// Neon Preview project's currently observed branch main endpoint (05.12.2026):
+// hashes only, never raw endpoint hostnames in source or public Actions output.
+// Both direct and pooler hostname encodings are admitted. A match proves a
+// provider *binding*, not an application-compatible schema or safe migration.
+const KNOWN_PREVIEW_MAIN_ENDPOINT_SHA256=Object.freeze([
+  "ce40fa9d541e50db7d3087ced135108af0fd69bd3e59dfbf6d24777ce5687f54",
+  "a5c0aeb17d600084488e9153e5c19664b313e6478fa9367dc8b5661c4640502a",
+]);
 
 function ensure(x,message){if(!x)throw new Error("ULC legacy bindings read: "+message);}
 function unique(bindings,name) {
@@ -62,6 +71,31 @@ export function compareHyperdriveOrigins(canonicalConfig,legacyConfig) {
  return a.host===b.host&&a.database===b.database ?
    "SAME_ENDPOINT_DATABASE" : "DIFFERENT_ENDPOINT_OR_DATABASE";
 }
+/**
+ * Cross-check the historical Worker's opaque Hyperdrive origin with the
+ * separately inventoried Neon preview endpoint. No database reads or writes,
+ * credentials, endpoint names, or secret values are exposed.
+ *
+ * Tests may provide synthetic allowlisted hashes; production uses only the
+ * independently observed and hash-pinned Neon preview-main hosts.
+ */
+export function classifyKnownPreviewNeonTarget(
+  response,
+  {allowedHostHashes=KNOWN_PREVIEW_MAIN_ENDPOINT_SHA256,expectedDatabase="neondb"}={},
+) {
+  const origin=response?.result?.origin;
+  if(response?.success!==true||
+     typeof origin?.host!=="string"||!origin.host||
+     typeof origin?.database!=="string"||!origin.database)
+    return "UNKNOWN";
+  const hash=createHash("sha256").update(origin.host).digest("hex");
+  if(!Array.isArray(allowedHostHashes)||!allowedHostHashes.every(x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x)))
+    return "UNKNOWN";
+  if(!allowedHostHashes.includes(hash))return "OTHER_TARGET";
+  return origin.database===expectedDatabase ?
+    "MATCHES_PREVIEW_MAIN" : "HOST_MATCH_DATABASE_DIFFERENT";
+}
+
 export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,output=process.stdout}) {
  ensure(ACCOUNT.test(accountId||""),"Cloudflare account ID invalid");
  ensure(typeof apiToken==="string"&&apiToken.length>=16,"Cloudflare read credential missing");
@@ -93,18 +127,21 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
  const appLegacy=activeAppBinding(legacy.details);
  ensure(appCanonical.length===1,"canonical application binding missing");
  let physicalOriginComparison="UNKNOWN";
+ let knownPreviewTarget="UNKNOWN";
  if(appLegacy.length===1) {
   const [canonicalConfig,legacyConfig]=await Promise.all([
    provider("/hyperdrive/configs/"+encodeURIComponent(appCanonical[0].id)),
    provider("/hyperdrive/configs/"+encodeURIComponent(appLegacy[0].id)),
   ]);
   physicalOriginComparison=compareHyperdriveOrigins(canonicalConfig,legacyConfig);
+  knownPreviewTarget=classifyKnownPreviewNeonTarget(legacyConfig);
  }
  const canonicalSource=canonical.details.result?.annotations?.["workers/message"];
  const legacySource=legacy.details.result?.annotations?.["workers/message"];
  const summary=Object.freeze({
   ...comparison,
   physicalApplicationOrigin:physicalOriginComparison,
+  knownPreviewTarget,
   canonicalReleaseTagged:typeof canonicalSource==="string"&&canonicalSource.startsWith(marker),
   legacyProductionTagged:typeof legacySource==="string"&&legacySource.startsWith(marker),
   canonicalWorker:CANONICAL_WORKER,legacyWorker:LEGACY_WORKER,
@@ -115,6 +152,7 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
   "- Historical origin: "+LEGACY_ORIGIN,
   "- Application database binding: **"+summary.applicationDatabaseBinding+"**",
   "- Application Hyperdrive Neon origin comparison: **"+summary.physicalApplicationOrigin+"**",
+  "- Historical Worker points to independently inventoried Neon preview main: **"+summary.knownPreviewTarget+"** (schema readiness NOT inferred)",
   "- Security log database binding: **"+summary.securityLogDatabaseBinding+"**",
   "- Canonical configured base URL: "+summary.canonicalConfiguredBaseUrl,
   "- Historical configured base URL: **"+summary.legacyConfiguredBaseUrl+"**",
