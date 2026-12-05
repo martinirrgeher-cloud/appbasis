@@ -83,6 +83,9 @@ test("upload one version only in deploy mode and check identical binding IDs bef
  assert.ok(post.includes('phase=deployed'));
  assert.ok(post.includes("actual-binding-ids.json"));
  assert.ok(post.includes('"$PILOT_BASE_URL/datenschutz"'));
+ assert.ok(post.includes('anonymous_status'));
+ assert.ok(post.includes('registration-calendar?groupId=unassigned-calendar-smoke'));
+ assert.ok(post.includes('401|403)'));
 });
 test("no old one-shot T11/T13 deploy, database migration, secret writes or generic standard release",()=>{
  assert.doesNotMatch(y,/m6-ulc-production-runtime-refresh-config\.yml|m6-ulc-private-production-refresh-deploy\.yml/);
