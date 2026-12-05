@@ -297,6 +297,9 @@ jobs:
       - name: T18 exact T17 live plus hidden technical admin release contracts (offline only)
         run: node --test ./tooling/ulc-linz-t18-user-admin-release.test.mjs ./tooling/ulc-linz-t18-user-admin-workflow.test.mjs
 
+      - name: T19 exact T18 live plus canonical production badge contracts (offline only)
+        run: node --test ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs ./tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs
+
       - name: Verify the one canonical ULC production hostname and GET-only dual-Worker monitor
         run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs
 
@@ -461,6 +464,54 @@ jobs:
 
       - name: Check Git whitespace errors
         run: git diff --check
+
+
+  t19-isolated-canonical-banner-build:
+    name: T19 exact T18-live-plus-production-banner UI build (no provider)
+    needs: pr-scope
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'release/ulc-t19-prod-only-environment-label-20261205' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: true
+    steps:
+      - name: Checkout exact branch head and complete immutable ancestry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Assemble exact T18-live Worker plus only SHA-reviewed environment indicator, no provider
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t19-canonical-banner-release.test.mjs tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs
+          node tooling/ulc-linz-t19-canonical-banner-release.mjs source "$RUNNER_TEMP/ulc-t19-reviewed-runtime" > "$RUNNER_TEMP/ulc-t19-isolated-source.json"
+          jq -e '.filesCopied == 46 and .t18LivePreserved == true and .correctedRuntimeFiles == 2 and .regressionTests == 1 and .supportingFiles == 1 and .databaseMigrations == 0 and .unreviewedRuntimeFiles == 0' "$RUNNER_TEMP/ulc-t19-isolated-source.json" >/dev/null
+
+      - name: Typecheck and regress production badge, T18 user list, T17 privacy, mobile UX and calendar
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ulc-t19-reviewed-runtime"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/environment-indicator-ui.test.ts test/technical-admin-list-live.test.ts test/privacy-notice-login-link.test.ts test/attendance-mobile-ux.test.ts test/emergency-contact-g03.test.ts test/t15-production-calendar-admission.test.ts test/production-protected.test.ts test/registration-calendar-activation.test.ts test/registration-calendar-http.test.ts test/registration-calendar-editor.test.ts test/registration-calendar-ui.test.ts test/shared-group-calendar-weekdays-ui.test.ts test/attendance-calendar.test.ts test/kids-training-calendar-navigation.test.ts test/worker.test.ts test/user-admin-invitations-ui.test.ts test/user-admin-access-roles.test.ts test/training-documentation-group-scope.test.ts test/permission-independent-signout-ui.test.ts
+
+
 
 
   t18-isolated-technical-admin-build:
