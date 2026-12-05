@@ -123,7 +123,7 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     expect(ULC_KIDS_CSS).toContain(".kids-date-field select { font-size: .88rem;");
     expect(ULC_U12_CSS).not.toContain(".kids-date-toolbar");
     expect(ULC_U14_SCRIPT).toContain("const u14FollowGroupCalendar = false;");
-    expect(ULC_KIDS_HTML).toContain('id="kids-today">Zum aktuellen Training</button>');
+    expect(ULC_KIDS_HTML).toContain('id="kids-today" aria-label="Zum aktuellen Training" title="Zum aktuellen Training">Aktuell</button>');
   });
 
   it("does not reload eight calendar weeks after a guarded arrow navigation", () => {
