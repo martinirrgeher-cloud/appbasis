@@ -44,7 +44,7 @@ function configureUlcEnvironmentIndicator() {
   } else if (host === "appbasis-ulc-linz.martin-irrgeher.workers.dev") {
     banner.dataset.mode = "test";
     label.textContent = "TESTVERSION";
-    message.textContent = "Getrennte Testdatenbank – nicht der Echtbetrieb";
+    message.textContent = "Separate Testumgebung – nicht der Echtbetrieb";
     link.hidden = false;
   } else {
     banner.dataset.mode = "other";
