@@ -85,7 +85,7 @@ jobs:
           set -euo pipefail
           node --test tooling/ulc-linz-t16-mobile-ux-release.test.mjs tooling/ulc-linz-t16-mobile-ux-workflow.test.mjs
           node tooling/ulc-linz-t16-mobile-ux-release.mjs manifest > "$RUNNER_TEMP/t16-manifest.json"
-          jq -e '.releaseId == "t16-attendance-mobile-ux-20261205" and .sourceBase == "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be" and .correctedRuntimeFiles == 2 and .regressionTests == 3 and .reviewedFiles == 5' "$RUNNER_TEMP/t16-manifest.json" >/dev/null
+          jq -e '.releaseId == "t16-attendance-mobile-ux-20261205" and .sourceBase == "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be" and .correctedRuntimeFiles == 2 and .regressionTests == 3 and .reviewedFiles == 5 and .reviewedUiSource == "1c6498c2caeb9ef8eadff7ad58ec5fefcf707c19"' "$RUNNER_TEMP/t16-manifest.json" >/dev/null
           build_root="$RUNNER_TEMP/ulc-t16-$GITHUB_RUN_ID"
           node tooling/ulc-linz-t16-mobile-ux-release.mjs source "$build_root" > "$RUNNER_TEMP/t16-source.json"
           jq -e --arg root "$build_root" '.root == $root and .filesCopied == 36 and .t15LivePreserved == true and .correctedRuntimeFiles == 2 and .regressionTests == 3 and .databaseMigrations == 0 and .unreviewedRuntimeFiles == 0' "$RUNNER_TEMP/t16-source.json" >/dev/null
