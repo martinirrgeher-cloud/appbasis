@@ -1,3 +1,15 @@
+# T02 – Datenschutzinformation beim App-Login (ohne E-Mail-Erstversand)
+
+**Aktueller Betreiberentscheid vom 05.12.2026:** Die bisher unten archivierte Planung eines einmaligen E-Mail-Versands an Trainer und Eltern wurde **zurückgenommen**. **Keine E-Mails versenden, keine Verteiler suchen oder als Abnahmekriterium verlangen.** Für App-Benutzer ist die vollständige Datenschutzinformation **vor dem Login** über den bestehenden Link „Datenschutzinformation“ auf der Anmeldeseite unter `/datenschutz` abrufbar; dieselbe Seite bleibt ohne Anmeldung dauerhaft zugänglich. Der geschützte T16-Live-Release hat den öffentlichen Pfad technisch geprüft. **Kein neuer Login-Zwang, keine Datenschutz-Einwilligungscheckbox.**
+
+**Abgrenzung für Betroffene ohne App-Zugang:** Eltern/gesetzliche Vertreter oder sonstige Kontaktpersonen, deren Daten der Verein verarbeitet, sehen die Login-Seite womöglich nie. Die passive Veröffentlichung allein ist deshalb kein pauschaler Erfüllungsnachweis nach Art. 13/14 DSGVO. Sie sollen **bei Aufnahme, Erhebung ihrer Kontaktdaten oder einem anderen ersten relevanten Vereinskontakt** auf den öffentlich zugänglichen Link hingewiesen werden. Das kann im bestehenden Vereinsprozess ohne Massenmail erfolgen; ob und wie es geschah, bleibt gegebenenfalls gesondert nachvollziehbar. Kein automatischer Datenschutz-Gesamt-PASS.
+
+**Aktuelle Abnahmepunkte:** (1) öffentlicher statischer Hinweis tatsächlich erreichbar, (2) Link vor Login sichtbar, (3) Kontakt/Zwecke/Datenkategorien/Rechte aktuell, (4) für Nicht-App-Betroffene geeigneter Informationsweg bei Erhebung. **Der frühere E-Mail-Versand, Empfänger- und Zustellnachweis sind gestrichen.**
+
+---
+
+## Historische Planung vom 22.11.2026 – durch Betreiberentscheid vom 05.12.2026 ersetzt (nicht ausführen)
+
 # T02 – Veröffentlichung und einmalige Information der Vereinsmitglieder
 
 **Vereinbarter Informationsweg:** Betreiberentscheidung vom 22.11.2026: **(1) vollständigen Datenschutzhinweis dauerhaft in der App abrufbar machen, (2) Trainerinnen und Trainer sowie Erziehungsberechtigte minderjähriger Athleten einmalig per E-Mail informieren.**
