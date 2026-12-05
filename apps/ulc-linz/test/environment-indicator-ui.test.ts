@@ -34,7 +34,7 @@ describe("ULC canonical production versus separate test Worker indicator",()=>{
   expect(x.banner.hidden).toBe(false);
   expect(x.banner.dataset.mode).toBe("test");
   expect(x.label.textContent).toBe("TESTVERSION");
-  expect(x.message.textContent).toContain("Testdatenbank");
+  expect(x.message.textContent).toContain("Testumgebung");
   expect(x.link.hidden).toBe(false);
   expect(ULC_ENVIRONMENT_HTML).toContain('href="'+ULC_PRODUCTION_ORIGIN+'/"');
  });
