@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { PINNED_CALENDAR_PATCHES } from "./ulc-linz-t14-calendar-patches.mjs";
 import {
   verifyUlcT14ProviderState,verifyUlcT14SourceHead,RELEASE_ID,
   CALENDAR_FILES,T13_LIVE_SOURCE_SHA,T14_REVIEWED_SOURCE_SHA
@@ -40,6 +41,15 @@ test("exact immutable T13 production baseline plus only three calendar runtime f
  assert.equal(x.runtimeCount,3);
  assert.equal(x.testCount,1);
  assert.equal(CALENDAR_FILES.length,4);
+ assert.deepEqual(PINNED_CALENDAR_PATCHES.map(p=>[p.path,p.beforeHash,p.afterHash]),[
+  ["apps/ulc-linz/worker/index.ts","5e228ac39fc8b1bc3b3dce7275a73d89de6742a4","d6759991b53a4aa5a9392571d91c8102d0b09724"],
+  ["apps/ulc-linz/worker/postgres.ts","bc5e22aaef1305d0cbae0820aacacf70c57d46a1","7adc5da50e9f5aadd2f90ea471c7f67fc86d4c63"],
+ ]);
+ for(const p of PINNED_CALENDAR_PATCHES){
+  assert.ok(p.replacements.length>=2);
+  assert.ok(p.replacements.every(([from,to])=>from!==to&&from.length>0&&to.length>0));
+ }
+
  assert.equal(new Set(CALENDAR_FILES.map(x=>x.path)).size,4);
  assert.deepEqual(CALENDAR_FILES.map(x=>x.kind),["runtime","runtime","runtime","test"]);
 });
