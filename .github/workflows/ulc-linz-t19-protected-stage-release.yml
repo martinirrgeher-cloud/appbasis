@@ -190,6 +190,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Dependencies are installed ONLY in this pinned T19 build worktree.
+          cd "$BUILD_ROOT"
           node --input-type=module <<'NODE'
           import {createPostgresDatabase} from './packages/database/src/node-runtime.mjs';
           const db=createPostgresDatabase(process.env.APPBASIS_DATABASE_URL);
