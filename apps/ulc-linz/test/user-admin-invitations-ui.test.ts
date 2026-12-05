@@ -166,3 +166,81 @@ describe("ULC user invitations and mobile account search", () => {
     expect(ULC_USER_ADMIN_CSS).toContain("grid-template-columns: minmax(0, 1fr)");
   });
 });
+
+it("reloads newly added trainers on each create-dialog open without reusing stale roster", async () => {
+  const script = ULC_USER_ADMIN_SCRIPT;
+  const extract = (start: string, end: string) => {
+    const a = script.indexOf(start), b = script.indexOf(end, a);
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(b).toBeGreaterThan(a);
+    return script.slice(a, b);
+  };
+  const code = [
+    extract("function openUserAdminCreate() {", "\\nfunction resetUserAdminSessionState()"),
+    extract("async function prepareUserAdminView() {", "\\nfunction renderUserAdminTargets()"),
+    extract("function renderUserAdminTargets() {", "\\nfunction updateUserAdminControls()"),
+  ].join("\\n");
+  const select = {
+    value: "", required: false, disabled: false,
+    options: [] as { value: string; textContent: string; disabled: boolean }[],
+    replaceChildren() { this.options = []; },
+    append(option: { value: string; textContent: string; disabled: boolean }) { this.options.push(option); },
+  };
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  const elements = {
+    createDialog: dialog, form: { reset: vi.fn() }, createError: {},
+    role: { value: "trainer" }, target: select, targetRow: { hidden: false },
+  };
+  const rosters = [
+    { trainers: [{ id: "trainer-old", firstName: "Alt", lastName: "Trainer", isActive: true },
+      { id: "trainer-new", firstName: "Neu", lastName: "Trainer", isActive: true }], athletes: [] },
+    { trainers: [{ id: "trainer-old", firstName: "Alt", lastName: "Trainer", isActive: true },
+      { id: "trainer-new", firstName: "Neu", lastName: "Trainer", isActive: true },
+      { id: "trainer-later", firstName: "Weiter", lastName: "Trainer", isActive: true }], athletes: [] },
+  ];
+  let requestNo = 0;
+  const requestJson = vi.fn(async () => ({ masterdata: rosters[requestNo++] }));
+  const harness = new Function("requestJson", "userAdminElements", "showMessage", "document", `
+    let userAdminReady = true, userAdminBusy = false, userAdminGeneration = 1, userAdminTargetsRequest = 0;
+    let userAdminTargets = { trainers: [{ id:"trainer-old", firstName:"Alt", lastName:"Trainer", isActive:true }], athletes: [] };
+    const userAdminUsers = [];
+    ${code}
+    return {
+      openUserAdminCreate,
+      getTargets: () => userAdminTargets,
+    };
+  `)(requestJson, elements, vi.fn(), {
+    createElement: () => ({ value: "", textContent: "", disabled: false }),
+  }) as { openUserAdminCreate: () => void; getTargets: () => { trainers: {id: string}[] } | null };
+  harness.openUserAdminCreate();
+  expect(select.disabled).toBe(true);
+  expect(select.options.map(o => o.value)).toEqual([""]);
+  await vi.waitFor(() => expect(select.disabled).toBe(false));
+  expect(harness.getTargets()?.trainers.map(t => t.id)).toEqual(["trainer-old", "trainer-new"]);
+  expect(select.options.map(o => o.value)).toEqual(["", "trainer-old", "trainer-new"]);
+  dialog.close();
+  harness.openUserAdminCreate();
+  await vi.waitFor(() => expect(select.options.map(o => o.value))
+    .toEqual(["", "trainer-old", "trainer-new", "trainer-later"]));
+  expect(requestJson).toHaveBeenCalledTimes(2);
+});
+
+it("keeps trainer choice disabled when the roster refresh fails", async () => {
+  const source = ULC_USER_ADMIN_SCRIPT;
+  const a = source.indexOf("async function prepareUserAdminView() {");
+  const b = source.indexOf("\\nfunction renderUserAdminTargets()", a);
+  expect(a).toBeGreaterThanOrEqual(0);
+  expect(b).toBeGreaterThan(a);
+  const target = { disabled: true };
+  const showMessage = vi.fn();
+  const run = new Function("requestJson", "userAdminElements", "showMessage", `
+    let userAdminReady = true, userAdminBusy = false, userAdminGeneration = 1;
+    let userAdminTargets = null, userAdminTargetsRequest = 0;
+    function renderUserAdminTargets() { throw new Error("stale roster must not render"); }
+    ${source.slice(a,b)}
+    return prepareUserAdminView;
+  `)(vi.fn(async () => { throw new Error("NETWORK"); }), { target, createError: {} }, showMessage) as () => Promise<void>;
+  await run();
+  expect(target.disabled).toBe(true);
+  expect(showMessage).toHaveBeenCalledWith({}, "Trainer und Athleten konnten nicht geladen werden.");
+});
