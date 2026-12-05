@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
  CANONICAL_WORKER, LEGACY_WORKER, CANONICAL_ORIGIN, LEGACY_ORIGIN,
  inspectCanonicalOrigin, inspectCloudflareOrigins
@@ -102,4 +103,25 @@ test("legacy login makes scheduled audit fail; provider payload and credential m
  }),/legacy public entrypoint remains active/);
  assert.equal(urls.length,7);
  assert.ok(!output.join("").includes("Bearer "));
+});
+
+test("protected release targets must agree with the one canonical production Worker",()=>{
+ const workflows=[
+   ".github/workflows/ulc-linz-t11-live-documentation-release.yml",
+   ".github/workflows/ulc-linz-t13-ui-corrections-release.yml",
+   ".github/workflows/ulc-linz-t14-calendar-production-release.yml",
+   ".github/workflows/ulc-linz-t15-calendar-entrypoint-release.yml",
+   ".github/workflows/ulc-linz-t16-mobile-attendance-release.yml",
+   ".github/workflows/ulc-linz-t17-public-privacy-release.yml",
+   ".github/workflows/ulc-linz-t18-technical-admin-hidden-release.yml",
+   ".github/workflows/ulc-linz-production-release.yml"
+ ];
+ for(const file of workflows){
+   const yaml=readFileSync(new URL("../"+file,import.meta.url),"utf8");
+   assert.ok(yaml.includes("TARGET_WORKER: "+CANONICAL_WORKER),file);
+   assert.ok(!yaml.includes("TARGET_WORKER: "+LEGACY_WORKER+"\\n"),file);
+ }
+ const docs=readFileSync(new URL("../docs/ULC-LINZ-CANONICAL-URL.md",import.meta.url),"utf8");
+ assert.ok(docs.includes(CANONICAL_ORIGIN+"/"));
+ assert.ok(docs.includes(LEGACY_ORIGIN+"/"));
 });
