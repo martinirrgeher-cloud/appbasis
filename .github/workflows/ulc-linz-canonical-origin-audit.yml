@@ -1,0 +1,92 @@
+name: ULC Linz – Canonical production origin audit (read only)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-canonical-origin-audit.yml"
+      - "tooling/ulc-linz-canonical-origin-audit.mjs"
+      - "tooling/ulc-linz-canonical-origin-audit.test.mjs"
+      - "docs/ULC-LINZ-CANONICAL-URL.md"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ulc-linz-canonical-origin-audit.yml"
+      - "tooling/ulc-linz-canonical-origin-audit.mjs"
+      - "tooling/ulc-linz-canonical-origin-audit.test.mjs"
+      - "docs/ULC-LINZ-CANONICAL-URL.md"
+  schedule:
+    - cron: "19 5 * * *"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Exact manual confirmation: CHECK-ULC-ORIGIN-ONLY"
+        required: true
+        type: string
+      expected_head_sha:
+        description: "Current reviewed main SHA"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-canonical-origin-readonly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contract:
+    name: Validate immutable canonical URL and GET-only failure cases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Test canonical-only Worker and secret isolation
+        run: node --test tooling/ulc-linz-canonical-origin-audit.test.mjs
+
+  cloudflare-read-only:
+    name: Compare both Worker origins without changing traffic
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: m4-dr
+    steps:
+      - name: Require main-only and explicit confirmation for manual invocation
+        env:
+          APPROVAL: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          if test "$GITHUB_EVENT_NAME" = workflow_dispatch; then
+            test "$APPROVAL" = CHECK-ULC-ORIGIN-ONLY
+            test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+            [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Compare canonical Worker and historical login endpoint (GET only)
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_ACCOUNT_ID:-}"
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
+          echo "::add-mask::$CLOUDFLARE_API_TOKEN"
+          node tooling/ulc-linz-canonical-origin-audit.mjs | tee -a "$GITHUB_STEP_SUMMARY"
