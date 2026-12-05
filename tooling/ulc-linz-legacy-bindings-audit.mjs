@@ -50,6 +50,18 @@ export function summarizeBindingComparison({canonicalResponse,legacyResponse,can
   authenticationSecretsEqual:"UNVERIFIABLE",
  });
 }
+export function compareHyperdriveOrigins(canonicalConfig,legacyConfig) {
+ const a=canonicalConfig?.result?.origin;
+ const b=legacyConfig?.result?.origin;
+ if(canonicalConfig?.success!==true||legacyConfig?.success!==true||
+    typeof a?.host!=="string"||!a.host||typeof b?.host!=="string"||!b.host||
+    typeof a?.database!=="string"||!a.database||
+    typeof b?.database!=="string"||!b.database) return "UNKNOWN";
+ // Different Hyperdrive IDs can still reference the SAME Neon database.
+ // Do not print origin hostname, database name, user or credentials.
+ return a.host===b.host&&a.database===b.database ?
+   "SAME_ENDPOINT_DATABASE" : "DIFFERENT_ENDPOINT_OR_DATABASE";
+}
 export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,output=process.stdout}) {
  ensure(ACCOUNT.test(accountId||""),"Cloudflare account ID invalid");
  ensure(typeof apiToken==="string"&&apiToken.length>=16,"Cloudflare read credential missing");
@@ -74,10 +86,25 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
   canonicalResponse:canonical.details,legacyResponse:legacy.details,
   canonicalVersion:canonical.versionId,legacyVersion:legacy.versionId,
  });
+ const activeAppBinding=(details)=>details.result?.resources?.bindings?.filter(
+   x=>x?.name==="HYPERDRIVE"&&x.type==="hyperdrive"&&
+      typeof x.id==="string"&&x.id.length>0)??[];
+ const appCanonical=activeAppBinding(canonical.details);
+ const appLegacy=activeAppBinding(legacy.details);
+ ensure(appCanonical.length===1,"canonical application binding missing");
+ let physicalOriginComparison="UNKNOWN";
+ if(appLegacy.length===1) {
+  const [canonicalConfig,legacyConfig]=await Promise.all([
+   provider("/hyperdrive/configs/"+encodeURIComponent(appCanonical[0].id)),
+   provider("/hyperdrive/configs/"+encodeURIComponent(appLegacy[0].id)),
+  ]);
+  physicalOriginComparison=compareHyperdriveOrigins(canonicalConfig,legacyConfig);
+ }
  const canonicalSource=canonical.details.result?.annotations?.["workers/message"];
  const legacySource=legacy.details.result?.annotations?.["workers/message"];
  const summary=Object.freeze({
   ...comparison,
+  physicalApplicationOrigin:physicalOriginComparison,
   canonicalReleaseTagged:typeof canonicalSource==="string"&&canonicalSource.startsWith(marker),
   legacyProductionTagged:typeof legacySource==="string"&&legacySource.startsWith(marker),
   canonicalWorker:CANONICAL_WORKER,legacyWorker:LEGACY_WORKER,
@@ -87,6 +114,7 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
   "- Canonical origin: "+CANONICAL_ORIGIN,
   "- Historical origin: "+LEGACY_ORIGIN,
   "- Application database binding: **"+summary.applicationDatabaseBinding+"**",
+  "- Application Hyperdrive Neon origin comparison: **"+summary.physicalApplicationOrigin+"**",
   "- Security log database binding: **"+summary.securityLogDatabaseBinding+"**",
   "- Canonical configured base URL: "+summary.canonicalConfiguredBaseUrl,
   "- Historical configured base URL: **"+summary.legacyConfiguredBaseUrl+"**",
