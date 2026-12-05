@@ -451,7 +451,7 @@ jobs:
   t14-isolated-calendar-build:
     name: T14 exact T13-live-plus-protected-calendar build (no provider)
     needs: pr-scope
-    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/ulc-g04-prod-calendar-20261205' }}
+    if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'feature/ulc-g04-prod-calendar-20261205' || github.head_ref == 'fix/ulc-t14-squash-safe-overlay-20261205') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
