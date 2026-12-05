@@ -298,7 +298,7 @@ jobs:
         run: node --test ./tooling/ulc-linz-t18-user-admin-release.test.mjs ./tooling/ulc-linz-t18-user-admin-workflow.test.mjs
 
       - name: Verify the one canonical ULC production hostname and GET-only dual-Worker monitor
-        run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs
+        run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs
 
       - name: Verify reusable ULC production release preflight and source contracts
         run: |
