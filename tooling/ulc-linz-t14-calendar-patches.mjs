@@ -45,7 +45,7 @@ export const PINNED_CALENDAR_PATCHES=Object.freeze([
 ]);
 
 function blobHash(buffer) {
-  return createHash("sha1").update("blob "+buffer.length+"\\0","utf8").update(buffer).digest("hex");
+  return createHash("sha1").update("blob "+buffer.length+"\0","utf8").update(buffer).digest("hex");
 }
 function must(ok,message){if(!ok)throw new Error("T14 calendar overlay denied: "+message)}
 export async function overlayReviewedUlcT14CalendarRuntime(buildRoot) {
