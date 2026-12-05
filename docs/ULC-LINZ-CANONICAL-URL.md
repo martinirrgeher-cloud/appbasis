@@ -29,6 +29,22 @@ Die URL ohne `-production` ist **ein anderer workers.dev-Hostname**. Sie war in 
 5. **Behandlung des bisherigen Workers:** **Niemals blind überschreiben, deaktivieren oder umleiten.** Vorher Provider-Inventar, Bindings, laufende Sitzungen und tatsächliche Nutzung nur lesend klären; speziell eine mögliche andere Datenbank/Authentifizierung ist ein STOP. Eine spätere Umstellung der alten `workers.dev`-Adresse muss gesondert reversible und freigegeben sein. Der Monitor bleibt bis zu `ABSENT`, `DISABLED` oder verifiziertem `REDIRECT_TO_CANONICAL` rot.
 6. **Benutzer und Datenschutz:** Kein Passwort-Reset aufgrund eines URL-Fehlers. Vorhandene Browser-Tabs mit laufenden Sitzungen nicht automatisch schließen; Benutzer aktiv über die neue Produktivadresse informieren. PWA/Lesezeichen für produktive Nutzung **neu** auf dem kanonischen Host anlegen.
 
+## Zusätzliche Cloudflare-Bindings-Diagnose
+
+Zusätzlich zur URL-Verfügbarkeit läuft die **rein lesende** Vergleichsprüfung
+`tooling/ulc-linz-legacy-bindings-audit.mjs`: Sie liest die aktiven 100-%-
+Deployment-Versionen beider Worker und vergleicht die Cloudflare-Hyperdrive-ID
+für Anwendungsdaten und Sicherheitslogs. In öffentlichen GitHub-Logs stehen
+ausschließlich **SAME / DIFFERENT / UNKNOWN**, nicht die eigentlichen IDs,
+Datenbankadressen oder Geheimnisse.
+
+Der Better-Auth-Secret-Binding-Typ wird nur auf Vorhandensein geprüft. **Die
+Secret-Werte sind nicht auslesbar; Gleichheit darf nie behauptet werden**.
+Eine abweichende Datenbankbindung ist ein STOP für die Abschaltung der alten
+Version, bis etwaige Testdaten und noch laufende Sitzungen getrennt geprüft sind.
+Ist die Datenbankbindung identisch, sind Runtime-/Auth-/Origin-Unterschiede
+gesondert zu untersuchen; dieselbe Bindung ist kein Beweis identischer Passwörter.
+
 ## Zu dokumentierende Abnahme
 
 - Cloudflare-Worker mit `-production` auf exakt einer geprüften Version bei 100 %.
