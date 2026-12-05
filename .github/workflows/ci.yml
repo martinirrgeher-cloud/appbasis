@@ -288,6 +288,9 @@ jobs:
       - name: T15 production calendar entrypoint release contracts (offline only)
         run: node --test ./tooling/ulc-linz-t15-calendar-release.test.mjs ./tooling/ulc-linz-t15-calendar-release-workflow.test.mjs
 
+      - name: T16 exact T15 live plus attendance UX release contracts (offline only)
+        run: node --test ./tooling/ulc-linz-t16-mobile-ux-release.test.mjs ./tooling/ulc-linz-t16-mobile-ux-workflow.test.mjs
+
       - name: Verify reusable ULC production release preflight and source contracts
         run: |
           node --test ./tooling/ulc-linz-standard-release.test.mjs
@@ -450,6 +453,51 @@ jobs:
       - name: Check Git whitespace errors
         run: git diff --check
 
+
+  t16-isolated-mobile-ux-build:
+    name: T16 exact T15-live-plus-two-attendance-UI-files build (no provider)
+    needs: pr-scope
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'release/ulc-t16-attendance-mobile-ux-20261205' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: true
+    steps:
+      - name: Checkout exact branch head and complete immutable ancestry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Assemble exact T15-live Worker plus two reviewed UI files, no provider
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t16-mobile-ux-release.test.mjs tooling/ulc-linz-t16-mobile-ux-workflow.test.mjs
+          node tooling/ulc-linz-t16-mobile-ux-release.mjs source "$RUNNER_TEMP/ulc-t16-reviewed-runtime" > "$RUNNER_TEMP/ulc-t16-isolated-source.json"
+          jq -e '.filesCopied == 36 and .t15LivePreserved == true and .correctedRuntimeFiles == 2 and .regressionTests == 3 and .databaseMigrations == 0 and .unreviewedRuntimeFiles == 0' "$RUNNER_TEMP/ulc-t16-isolated-source.json" >/dev/null
+
+      - name: Typecheck and regress mobile UX, protected calendar, rights, docs and logout
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ulc-t16-reviewed-runtime"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/attendance-mobile-ux.test.ts test/emergency-contact-g03.test.ts test/t15-production-calendar-admission.test.ts test/production-protected.test.ts test/registration-calendar-activation.test.ts test/registration-calendar-http.test.ts test/registration-calendar-editor.test.ts test/registration-calendar-ui.test.ts test/shared-group-calendar-weekdays-ui.test.ts test/attendance-calendar.test.ts test/kids-training-calendar-navigation.test.ts test/worker.test.ts test/user-admin-invitations-ui.test.ts test/user-admin-access-roles.test.ts test/training-documentation-group-scope.test.ts test/permission-independent-signout-ui.test.ts
 
   t15-isolated-calendar-entrypoint-build:
     name: T15 exact T14-live-plus-one-entrypoint-fix build (no provider)
