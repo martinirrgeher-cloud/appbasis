@@ -1,10 +1,9 @@
 import type { UlcRegistrationCalendarSqlClient } from "./registration-calendar-postgres";
 
 /**
- * No implicit schema upgrade. This is an extra guard when a separately
- * approved Preview release explicitly selects isolated-preview-v17.
- * The application is never allowed to activate the feature on Production,
- * on v16, or on a database role without scoped DML privileges.
+ * Neither Preview nor protected Production calendar activation may silently
+ * migrate schemas. The two environments have separate exact DB/role checks;
+ * both require real scoped DML privileges and the active SQL write fence.
  */
 export class UlcRegistrationCalendarActivationError extends Error {
   constructor() {
@@ -49,9 +48,9 @@ export function assertUlcG04PreviewCalendarReadiness(value: unknown): asserts va
   if (!ready) throw new UlcRegistrationCalendarActivationError();
 }
 
-export async function verifyUlcG04PreviewCalendarReadiness(
+async function readUlcG04CalendarReadiness(
   sql: UlcRegistrationCalendarSqlClient,
-): Promise<void> {
+): Promise<unknown> {
   const rows = await sql.unsafe(`
     SELECT
       current_database() AS database_name,
@@ -96,5 +95,67 @@ export async function verifyUlcG04PreviewCalendarReadiness(
         to_regclass('public.ulc_linz_registration_calendar_exception'), 'UPDATE') AS exception_update
   `);
   if (rows.length !== 1) throw new UlcRegistrationCalendarActivationError();
-  assertUlcG04PreviewCalendarReadiness(rows[0]);
+  return rows[0];
+}
+
+/** Preserve the separately verified Preview-specific identity requirement. */
+export async function verifyUlcG04PreviewCalendarReadiness(
+  sql: UlcRegistrationCalendarSqlClient,
+): Promise<void> {
+  assertUlcG04PreviewCalendarReadiness(await readUlcG04CalendarReadiness(sql));
+}
+
+/** Exact protected-production DB identity, no owner, migration, or backup role. */
+export function assertUlcG04ProductionCalendarReadiness(
+  value: unknown,
+): asserts value is UlcCalendarReadiness {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new UlcRegistrationCalendarActivationError();
+  }
+  const row = value as Record<string, unknown>;
+  if (
+    row.database_name !== "neondb" ||
+    row.principal_name !== "ulc_linz_application" ||
+    row.least_privilege_role !== true ||
+    row.rule_table !== true ||
+    row.exception_table !== true ||
+    ![
+      "guard_function", "guard_trigger", "rule_read", "rule_insert",
+      "rule_update", "exception_read", "exception_insert", "exception_update",
+    ].every(field => row[field] === true)
+  ) {
+    throw new UlcRegistrationCalendarActivationError();
+  }
+}
+
+/** App role and active SQL trigger must pass before ANY calendar service is exposed. */
+export async function verifyUlcG04ProductionCalendarReadiness(
+  sql: UlcRegistrationCalendarSqlClient,
+): Promise<void> {
+  assertUlcG04ProductionCalendarReadiness(await readUlcG04CalendarReadiness(sql));
+}
+
+/**
+ * The published production pilot uses exactly four existing bindings.
+ * This opt-in is confined to its already verified workers.dev origin; the
+ * database identity/trigger proof is separate and mandatory at runtime.
+ * It cannot be activated by an arbitrary Preview flag or another Worker.
+ */
+export function isUlcG04ProtectedProductionOrigin(
+  baseURL: string,
+  env: unknown,
+): boolean {
+  if (env === null || typeof env !== "object" || Array.isArray(env)) return false;
+  const vars = env as Record<string, unknown>;
+  return baseURL === "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev" &&
+    vars.APPBASIS_BASE_URL === baseURL &&
+    vars.HYPERDRIVE !== null && typeof vars.HYPERDRIVE === "object" &&
+    !Array.isArray(vars.HYPERDRIVE) &&
+    vars.SECURITY_LOG_HYPERDRIVE !== null &&
+    typeof vars.SECURITY_LOG_HYPERDRIVE === "object" &&
+    !Array.isArray(vars.SECURITY_LOG_HYPERDRIVE) &&
+    typeof vars.BETTER_AUTH_SECRET === "string" && vars.BETTER_AUTH_SECRET.length >= 32 &&
+    vars.APPBASIS_RUNTIME_ENVIRONMENT === undefined &&
+    vars.APPBASIS_GENERATED_APP_ID === undefined &&
+    vars.APPBASIS_REGISTRATION_CALENDAR_V17 === undefined;
 }
