@@ -1,0 +1,360 @@
+name: ULC Linz T16 – Mobile Attendance UX Protected Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Read-only provider preflight, scoped mobile UI overlay, or guarded resume'
+        required: true
+        type: choice
+        options:
+          - preflight
+          - deploy
+          - resume
+        default: preflight
+      confirmation:
+        description: 'CHECK-ULC-T16-UX / DEPLOY-ULC-T16-UX / RESUME-ULC-T16-UX'
+        required: true
+        type: string
+      expected_head_sha:
+        description: 'Exact merged main SHA'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t11-live-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: m4-dr
+    env:
+      TARGET_WORKER: appbasis-ulc-linz-production
+      RELEASE_ID: t16-attendance-mobile-ux-20261205
+      RELEASE_MODE: ${{ inputs.mode }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+      ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+      ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+      ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+
+    steps:
+      - name: Require current main, exact operator approval and first attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          RELEASE_ID: t16-attendance-mobile-ux-20261205
+          RELEASE_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] && test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          case "$RELEASE_MODE" in
+            preflight) test "$CONFIRMATION" = 'CHECK-ULC-T16-UX' ;;
+            deploy) test "$CONFIRMATION" = 'DEPLOY-ULC-T16-UX' ;;
+            resume) test "$CONFIRMATION" = 'RESUME-ULC-T16-UX' ;;
+            *) echo "Invalid release mode" >&2; exit 1 ;;
+          esac
+          printf '%s' "$RELEASE_ID" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$'
+          response="$(mktemp)"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$response"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$response" >/dev/null
+
+      - name: Check out immutable main with full ancestry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Rebuild exact live T15 plus ONLY two pinned attendance UI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t16-mobile-ux-release.test.mjs tooling/ulc-linz-t16-mobile-ux-workflow.test.mjs
+          node tooling/ulc-linz-t16-mobile-ux-release.mjs manifest > "$RUNNER_TEMP/t16-manifest.json"
+          jq -e '.releaseId == "t16-attendance-mobile-ux-20261205" and .sourceBase == "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be" and .correctedRuntimeFiles == 2 and .regressionTests == 3 and .reviewedFiles == 5 and .reviewedUiSource == "1c6498c2caeb9ef8eadff7ad58ec5fefcf707c19"' "$RUNNER_TEMP/t16-manifest.json" >/dev/null
+          build_root="$RUNNER_TEMP/ulc-t16-$GITHUB_RUN_ID"
+          node tooling/ulc-linz-t16-mobile-ux-release.mjs source "$build_root" > "$RUNNER_TEMP/t16-source.json"
+          jq -e --arg root "$build_root" '.root == $root and .filesCopied == 36 and .t15LivePreserved == true and .correctedRuntimeFiles == 2 and .regressionTests == 3 and .databaseMigrations == 0 and .unreviewedRuntimeFiles == 0' "$RUNNER_TEMP/t16-source.json" >/dev/null
+          printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
+
+      - name: Install pinned toolchain
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Typecheck and regress T16 mobile UX, T15 calendar, rights, documentation and logout
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/training-documentation exec vitest run test/training-documentation.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/attendance-mobile-ux.test.ts test/emergency-contact-g03.test.ts test/t15-production-calendar-admission.test.ts test/production-protected.test.ts test/registration-calendar-activation.test.ts test/registration-calendar-http.test.ts test/registration-calendar-editor.test.ts test/registration-calendar-ui.test.ts test/registration-schedule-policy.test.ts test/shared-group-calendar-weekdays-ui.test.ts test/attendance-calendar.test.ts test/kids-training-calendar-navigation.test.ts test/training-documentation-group-scope.test.ts test/training-documentation-write-actor.test.ts test/permission-independent-signout-ui.test.ts test/worker.test.ts test/user-admin-invitations-ui.test.ts test/user-admin-access-roles.test.ts
+
+      - name: Validate production secrets and derive fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_WRITE_TOKEN ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET ULC_LINZ_PRODUCTION_DATABASE_URL ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL; do
+            test -n "$(printenv "$key")" || { echo "Missing protected input $key" >&2; exit 1; }
+            echo "::add-mask::$(printenv "$key")"
+          done
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          import {appendFile} from 'node:fs/promises';
+          const s = process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
+          if (!s || s.length < 32 || s.trim() !== s) throw new Error('Auth secret contract invalid.');
+          const fingerprint = createHmac('sha256', s).update('appbasis:ulc-linz:production:better-auth-secret:v1').digest('hex');
+          await appendFile(process.env.GITHUB_ENV, 'AUTH_SECRET_FINGERPRINT=' + fingerprint + '\n');
+          NODE
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+            > "$RUNNER_TEMP/account-subdomain.json"
+          node --input-type=module <<'NODE'
+          import {derivePilotOrigin} from './tooling/ulc-linz-live-logout-hotfix.mjs';
+          import {readFile, appendFile} from 'node:fs/promises';
+          const response=JSON.parse(await readFile(process.env.RUNNER_TEMP+'/account-subdomain.json','utf8'));
+          const {baseURL, originHmac}=derivePilotOrigin(response);
+          await appendFile(process.env.GITHUB_ENV, 'PILOT_BASE_URL='+baseURL+'\nPILOT_ORIGIN_FINGERPRINT='+originHmac+'\n');
+          NODE
+
+      - name: Read existing live Cloudflare state only
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+
+      - name: Require exact current T15 live version at 100 percent with unchanged auth and bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test "$RELEASE_MODE" = resume; then phase=resume; else phase=preflight; fi
+          node tooling/ulc-linz-t16-mobile-ux-release.mjs state "$phase" \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/checked-baseline.json"
+          old_version="$(jq -er '.previousVersion' "$RUNNER_TEMP/checked-baseline.json")"
+          echo "::add-mask::$old_version"
+          printf 'PREVIOUS_VERSION=%s\nEXPECTED_BASE_VERSION=%s\n' "$old_version" "$old_version" >> "$GITHUB_ENV"
+          if test "$RELEASE_MODE" = resume; then
+            target_version="$(jq -er '.targetVersion' "$RUNNER_TEMP/checked-baseline.json")"
+            echo "::add-mask::$target_version"
+            printf 'NEW_VERSION=%s\n' "$target_version" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify deployed version bindings and derive exact reuse IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$PREVIOUS_VERSION" > "$RUNNER_TEMP/previous-version.json"
+          VERSION_ID="$PREVIOUS_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids "$RUNNER_TEMP/previous-version.json" \
+            > "$RUNNER_TEMP/verified-bindings.json"
+          app_id="$(jq -er '.applicationHyperdriveId' "$RUNNER_TEMP/verified-bindings.json")"
+          security_id="$(jq -er '.securityLogHyperdriveId' "$RUNNER_TEMP/verified-bindings.json")"
+          echo "::add-mask::$app_id"
+          echo "::add-mask::$security_id"
+          printf 'HYPERDRIVE_ID=%s\nSECURITY_LOG_HYPERDRIVE_ID=%s\n' "$app_id" "$security_id" >> "$GITHUB_ENV"
+
+      - name: Generate checked live config from the approved production config contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          node --input-type=module <<'NODE'
+          import {writeGeneratedProductionWranglerConfig} from './tooling/generated-production-deploy-config.mjs';
+          import {readFile,writeFile} from 'node:fs/promises';
+          const path='./apps/ulc-linz/wrangler.production.generated.json';
+          await writeGeneratedProductionWranglerConfig({
+            appId:'ulc-linz',
+            hyperdriveId:process.env.HYPERDRIVE_ID,
+            securityLogHyperdriveId:process.env.SECURITY_LOG_HYPERDRIVE_ID,
+            baseURL:process.env.PILOT_BASE_URL,
+            entrypoint:'./worker/production-protected.ts',
+            outputPath:path
+          });
+          const config=JSON.parse(await readFile(path,'utf8'));
+          if (config.workers_dev !== false || config.preview_urls !== false || config.keep_vars !== true) throw new Error('Generated config contract drift.');
+          config.workers_dev=true; // Keep the already-enabled production pilot URL; do not change routing
+          await writeFile(path, JSON.stringify(config,null,2)+'\n', {mode:0o600});
+          NODE
+
+      - name: Revalidate exact previously uploaded T15 entrypoint version and bindings for safe resume
+        if: inputs.mode == 'resume'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_VERSION" > "$RUNNER_TEMP/resume-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/resume-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids "$RUNNER_TEMP/resume-version.json" \
+            > "$RUNNER_TEMP/resume-binding-ids.json"
+          jq -e --arg app "$HYPERDRIVE_ID" --arg security "$SECURITY_LOG_HYPERDRIVE_ID" \
+            '.applicationHyperdriveId == $app and .securityLogHyperdriveId == $security' \
+            "$RUNNER_TEMP/resume-binding-ids.json" >/dev/null
+
+      - name: Record read-only preflight result
+        if: inputs.mode == 'preflight'
+        shell: bash
+        run: |
+          {
+            echo '### ULC T16 mobile attendance UX read-only Cloudflare preflight PASS'
+            echo "- Release ID: $RELEASE_ID"
+            echo '- Exact T15 live source preserved; only 2 reviewed attendance UI files with 3 tests, no SQL migration'
+            echo '- Verified T15 live Worker at 100%; auth/bindings/ingress unchanged'
+            echo '- No worker version upload or traffic switch was attempted'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload only one new version without deploying it
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/apps/reference"
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          secret_file="$temp/secrets.json"
+          output_file="$temp/upload.json"
+          SECRETS_FILE="$secret_file" node --input-type=module <<'NODE'
+          import {writeFile} from 'node:fs/promises';
+          await writeFile(process.env.SECRETS_FILE, JSON.stringify({BETTER_AUTH_SECRET:process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET})+'\n', {mode:0o600,flag:'wx'});
+          NODE
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload --cwd ../ulc-linz --config wrangler.production.generated.json \
+            --name "$TARGET_WORKER" --secrets-file "$secret_file" --strict --dry-run \
+            --experimental-provision=false --experimental-auto-create=false
+          test "${{ inputs.mode }}" = deploy
+          WRANGLER_OUTPUT_FILE_PATH="$output_file" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions upload \
+            --cwd ../ulc-linz --config wrangler.production.generated.json --name "$TARGET_WORKER" \
+            --secrets-file "$secret_file" --strict --tag ulc-linz-production-runtime-v1 \
+            --message "AppBasis ulc-linz production runtime $GITHUB_SHA auth-hmac:$AUTH_SECRET_FINGERPRINT origin-hmac:$PILOT_ORIGIN_FINGERPRINT" \
+            --experimental-provision=false --experimental-auto-create=false
+          new_version="$(jq -er 'select(.type == "version-upload") | .version_id' "$output_file" | tail -n 1)"
+          test -n "$new_version"
+          echo "::add-mask::$new_version"
+          printf 'NEW_VERSION=%s\n' "$new_version" >> "$GITHUB_ENV"
+
+      - name: Confirm upload did not change live traffic or pilot access
+        if: inputs.mode == 'deploy' || inputs.mode == 'resume'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+          phase=uploaded
+          if test "$RELEASE_MODE" = resume; then phase=resume; fi
+          node tooling/ulc-linz-t16-mobile-ux-release.mjs state "$phase" \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/checked-upload.json"
+          jq -e --arg id "$NEW_VERSION" '.targetVersion == $id' "$RUNNER_TEMP/checked-upload.json" >/dev/null
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "$auth" "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_VERSION" > "$RUNNER_TEMP/new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids "$RUNNER_TEMP/new-version.json" \
+            > "$RUNNER_TEMP/new-binding-ids.json"
+          jq -e --arg app "$HYPERDRIVE_ID" --arg security "$SECURITY_LOG_HYPERDRIVE_ID" \
+            '.applicationHyperdriveId == $app and .securityLogHyperdriveId == $security' \
+            "$RUNNER_TEMP/new-binding-ids.json" >/dev/null
+
+      - name: Require unchanged main immediately before exact version deploy
+        if: inputs.mode == 'deploy' || inputs.mode == 'resume'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$RUNNER_TEMP/main-before-deploy.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-before-deploy.json" >/dev/null
+
+      - name: Deploy ONLY the separately verified uploaded version to 100 percent
+        if: inputs.mode == 'deploy' || inputs.mode == 'resume'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/apps/reference"
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions deploy "$NEW_VERSION@100%" \
+            --name "$TARGET_WORKER" \
+            --message "ULC T16 mobile attendance UX $RELEASE_ID $GITHUB_SHA" \
+            --experimental-provision=false --experimental-auto-create=false -y
+
+      - name: Independently verify live Worker, no added domains, and 100 percent exact version
+        if: inputs.mode == 'deploy' || inputs.mode == 'resume'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+          phase=deployed
+          node tooling/ulc-linz-t16-mobile-ux-release.mjs state "$phase" \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/checked-deployed.json"
+          jq -e --arg id "$NEW_VERSION" '.targetVersion == $id' "$RUNNER_TEMP/checked-deployed.json" >/dev/null
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "$auth" "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_VERSION" > "$RUNNER_TEMP/actual-new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/actual-new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids "$RUNNER_TEMP/actual-new-version.json" \
+            > "$RUNNER_TEMP/actual-binding-ids.json"
+          jq -e --arg app "$HYPERDRIVE_ID" --arg security "$SECURITY_LOG_HYPERDRIVE_ID" \
+            '.applicationHyperdriveId == $app and .securityLogHyperdriveId == $security' \
+            "$RUNNER_TEMP/actual-binding-ids.json" >/dev/null
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "$PILOT_BASE_URL/datenschutz" >/dev/null
+          # Anonymous requests remain forbidden. This DOES NOT prove that an
+          # authenticated masterdata response includes calendarAvailable:true.
+          # The registered operator must separately perform that specific E2E test.
+          anonymous_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+            --output "$RUNNER_TEMP/anonymous-calendar-response.json" --write-out '%{http_code}' \
+            "$PILOT_BASE_URL/api/modules/athletes/registration-calendar?groupId=unassigned-calendar-smoke")"
+          case "$anonymous_status" in
+            401|403) echo 'Protected calendar runtime ready; unauthenticated access denied' ;;
+            *) echo "Protected calendar runtime or access guard failed (HTTP $anonymous_status)." >&2; exit 1 ;;
+          esac
+          {
+            echo '### ULC Linz T16 mobile attendance UX: verified 100-percent deployment'
+            echo "- Release ID: $RELEASE_ID, original T15 source plus two byte-pinned attendance UI files, no unreviewed runtime changes"
+            echo '- workers.dev pilot stays enabled; previews and custom domains stay disabled'
+            echo '- Exactly one checked Worker version serves 100% of traffic'
+            echo '- Next: function-specific browser acceptance (not covered by public smoke)'
+          } >> "$GITHUB_STEP_SUMMARY"
