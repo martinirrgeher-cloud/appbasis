@@ -67,7 +67,7 @@ import {
 } from "./self-registration-access";
 import { createUlcSelfRegistrationService } from "./self-registration-service";
 import { PostgresUlcRegistrationCalendarRepository } from "./registration-calendar-postgres";
-import { verifyUlcG04PreviewCalendarReadiness } from "./registration-calendar-activation";
+import { verifyUlcG04PreviewCalendarReadiness, verifyUlcG04ProductionCalendarReadiness } from "./registration-calendar-activation";
 import {
   createUlcLinzU12AccessService,
   type UlcLinzU12AccessService,
@@ -223,8 +223,8 @@ export interface GeneratedPostgresApplicationRuntime {
 export interface GeneratedPostgresApplicationRuntimeOptions {
   connectionString: string;
   securityLogConnectionString: string;
-  /** Explicit isolated-preview-only activation, never the default. */
-  registrationCalendarActivation?: "isolated-preview-v17";
+  /** Both modes independently attest database name, exact application role, and SQL guard. */
+  registrationCalendarActivation?: "isolated-preview-v17" | "protected-production-v17";
   /** Experimental P03-G protection. OFF unless explicitly requested in an
    * isolated integration preview with canonical athlete-owner row locking. */
   trainingSessionWriteGuardMode?:
@@ -598,12 +598,18 @@ export async function createGeneratedPostgresApplicationRuntime(
       undefined,
       options.trainingSessionWriteGuardMode ?? "legacy",
     );
-    // This branch does not turn on v17. Only the separately approved Preview
-    // Worker flag can request activation, and the DB attestation fails closed.
+    // Never infer calendar access from existing tables. The explicitly selected
+    // Preview/Production mode must pass its own current DB, app-role, privilege
+    // and enabled-trigger attestation before exposing any calendar API/writes.
+    const calendarMode = options.registrationCalendarActivation;
     const registrationCalendar =
-      options.registrationCalendarActivation === "isolated-preview-v17"
+      calendarMode === "isolated-preview-v17" || calendarMode === "protected-production-v17"
         ? await (async () => {
-            await verifyUlcG04PreviewCalendarReadiness(applicationSql);
+            if (calendarMode === "isolated-preview-v17") {
+              await verifyUlcG04PreviewCalendarReadiness(applicationSql);
+            } else {
+              await verifyUlcG04ProductionCalendarReadiness(applicationSql);
+            }
             return new PostgresUlcRegistrationCalendarRepository(applicationSql);
           })()
         : null;
