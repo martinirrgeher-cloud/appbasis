@@ -1,6 +1,7 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import {summarizeBindingComparison,inspectLegacyBindings,compareHyperdriveOrigins} from "./ulc-linz-legacy-bindings-audit.mjs";
+import {summarizeBindingComparison,inspectLegacyBindings,compareHyperdriveOrigins,classifyKnownPreviewNeonTarget} from "./ulc-linz-legacy-bindings-audit.mjs";
 import {CANONICAL_WORKER,LEGACY_WORKER,CANONICAL_ORIGIN,LEGACY_ORIGIN} from "./ulc-linz-canonical-origin-audit.mjs";
 const prodVersion="11111111-1111-4111-8111-111111111111";
 const oldVersion="22222222-2222-4222-8222-222222222222";
@@ -70,6 +71,7 @@ test("read-only API queries never log full provider payloads or forward token to
  assert.equal(r.applicationDatabaseBinding,"DIFFERENT");
  assert.equal(requests.length,6);
  assert.equal(r.physicalApplicationOrigin,"DIFFERENT_ENDPOINT_OR_DATABASE");
+ assert.equal(r.knownPreviewTarget,"OTHER_TARGET");
  assert.ok(requests.every(x=>x.method==="GET"&&x.auth==="Bearer "+token&&x.url.startsWith("https://api.cloudflare.com/")));
  const log=out.join("");
  for(const sensitive of [token,"prod-app-id","legacy-app-id",prodVersion,oldVersion])assert.ok(!log.includes(sensitive));
@@ -85,4 +87,16 @@ test("separate Hyperdrive IDs may still target the SAME physical Neon endpoint",
  assert.equal(compareHyperdriveOrigins(a,{success:true,result:{origin:{host:"test.neon.example",database:"neondb"}}}),"DIFFERENT_ENDPOINT_OR_DATABASE");
  assert.equal(compareHyperdriveOrigins(a,{success:true,result:{origin:{host:"same.neon.example",database:"other"}}}),"DIFFERENT_ENDPOINT_OR_DATABASE");
  assert.equal(compareHyperdriveOrigins(a,{success:true,result:{origin:null}}),"UNKNOWN");
+});
+
+test("preview-main mapping requires independent endpoint hash and exact database",()=>{
+ const host="ep-synthetic-stage.c-1.eu-central-1.aws.neon.test";
+ const fingerprint=createHash("sha256").update(host).digest("hex");
+ const options={allowedHostHashes:[fingerprint],expectedDatabase:"neondb"};
+ const mk=(h,d)=>({success:true,result:{origin:{host:h,database:d}}});
+ assert.equal(classifyKnownPreviewNeonTarget(mk(host,"neondb"),options),"MATCHES_PREVIEW_MAIN");
+ assert.equal(classifyKnownPreviewNeonTarget(mk(host,"not-neondb"),options),"HOST_MATCH_DATABASE_DIFFERENT");
+ assert.equal(classifyKnownPreviewNeonTarget(mk("ep-other.c-1.eu-central-1.aws.neon.test","neondb"),options),"OTHER_TARGET");
+ assert.equal(classifyKnownPreviewNeonTarget({success:true,result:{origin:null}},options),"UNKNOWN");
+ assert.equal(classifyKnownPreviewNeonTarget(mk(host,"neondb"),{allowedHostHashes:["invalid"]}),"UNKNOWN");
 });
