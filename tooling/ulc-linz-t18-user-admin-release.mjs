@@ -15,7 +15,7 @@ import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare
 export const T15_LIVE_SOURCE_SHA = "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be";
 export const T16_LIVE_SOURCE_SHA = "57d3580b9aebbeb9b66ca9a785644844b66caeeb";
 export const T17_LIVE_SOURCE_SHA = "ac1de62f91df4ac5d40f04e068ffc609d9c5ef8f";
-export const REVIEWED_UI_SOURCE_SHA = "392d8e805473251deac17fecad223c13cc0aa120";
+export const REVIEWED_UI_SOURCE_SHA = "1b39155cf6729aafd7cb62571d1cbed53435c9d0";
 export const T14_LIVE_SOURCE_SHA = "56b6d3ac8cf538466810c7e1ec073e3ee97f227c";
 export const T13_LIVE_SOURCE_SHA = "64f1a1358cbbf651e174f0068ba36d96fda5fab4";
 export const T11_UPLOADED_SOURCE_SHA = "79532a782c2b5898c5f85336c7b09bf38d0b95c8";
