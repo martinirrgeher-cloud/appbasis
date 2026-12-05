@@ -15,7 +15,7 @@ import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare
 export const T15_LIVE_SOURCE_SHA = "b45d8b2a4e60d855ef4dfa07bbe832b6ee3f21be";
 export const T16_LIVE_SOURCE_SHA = "57d3580b9aebbeb9b66ca9a785644844b66caeeb";
 export const T17_LIVE_SOURCE_SHA = "ac1de62f91df4ac5d40f04e068ffc609d9c5ef8f";
-export const REVIEWED_UI_SOURCE_SHA = "1eca3fb5ac4bbc59d3b9d2e82932934bc246cd43";
+export const REVIEWED_UI_SOURCE_SHA = "75603ca0d6d6b215d70b44a8d96ee6796df0eda3";
 export const T14_LIVE_SOURCE_SHA = "56b6d3ac8cf538466810c7e1ec073e3ee97f227c";
 export const T13_LIVE_SOURCE_SHA = "64f1a1358cbbf651e174f0068ba36d96fda5fab4";
 export const T11_UPLOADED_SOURCE_SHA = "79532a782c2b5898c5f85336c7b09bf38d0b95c8";
@@ -26,8 +26,8 @@ const SHA = /^[a-f0-9]{40}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export const OVERLAY_FILES = Object.freeze([
-  Object.freeze({path:"apps/ulc-linz/worker/user-admin-ui.ts",source:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"8879b5bec60b273d209aab5597405ab091f87c17",kind:"runtime"}),
-  Object.freeze({path:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"8879b5bec60b273d209aab5597405ab091f87c17",kind:"support"}),
+  Object.freeze({path:"apps/ulc-linz/worker/user-admin-ui.ts",source:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"2090a97ec94a69214a14f76193bb83622aa7bd8e",kind:"runtime"}),
+  Object.freeze({path:"releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts",hash:"2090a97ec94a69214a14f76193bb83622aa7bd8e",kind:"support"}),
   Object.freeze({path:"apps/ulc-linz/test/technical-admin-list-live.test.ts",hash:"a9eac87be689c3ced1dffca98b785410729b4f4e",kind:"test"}),
 ]);
 
@@ -80,12 +80,13 @@ export function verifyUlcT18SourceHead(head=git(["rev-parse","HEAD"])) {
   // Hide only the listing; preserve the account for emergency administrator recovery.
   const visibleUsers = userAdminUsers.filter((user) =>
     !(user.sourceRole === "admin" && user.username === "ulc.production.admin"));
-  const filtered = visibleUsers.filter((user) => {`);
+  const filtered = userAdminUsers.filter((user) => {
+    if (user.sourceRole === "admin" && user.username === "ulc.production.admin") return false;`);
   change('(filtered.length === userAdminUsers.length ? "" : " von " + userAdminUsers.length)',
          '(filtered.length === visibleUsers.length ? "" : " von " + visibleUsers.length)');
   change('empty.textContent = userAdminUsers.length === 0',
          'empty.textContent = visibleUsers.length === 0');
-  must(hashBlob(Buffer.from(expected,"utf8"))==="8879b5bec60b273d209aab5597405ab091f87c17",
+  must(hashBlob(Buffer.from(expected,"utf8"))==="2090a97ec94a69214a14f76193bb83622aa7bd8e",
     "T18 candidate contains unapproved changes beyond technical root hiding");
   return Object.freeze({releaseId:RELEASE_ID,sourceBase:T17_LIVE_SOURCE_SHA,reviewedUiSource:REVIEWED_UI_SOURCE_SHA,
     correctedRuntimeFiles:1,regressionTests:1,supportingFiles:1,reviewedFiles:OVERLAY_FILES.length,
