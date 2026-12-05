@@ -28,7 +28,7 @@ export const ULC_LINZ_PRIVACY_HTML = `<!doctype html>
         <article class="card">
           <p class="eyebrow">Vereins-App</p>
           <h1>Datenschutzinformation</h1>
-          <p>Stand: 5. Dezember 2026. Diese Information gilt für die interne Trainings-App des ULC Linz Oberbank und ergänzt die Datenschutzinformation der Vereinswebsite.</p>
+          <p>Stand: 22. November 2026. Diese Information gilt für die interne Trainings-App des ULC Linz Oberbank und ergänzt die Datenschutzinformation der Vereinswebsite.</p>
 
           <h2>1. Verantwortlicher und Kontakt</h2>
           <p><strong>ULC Linz Oberbank</strong>, Wieningerstraße 11, 4020 Linz, Österreich, ZVR 284674441.</p>
@@ -75,7 +75,7 @@ export const ULC_LINZ_PRIVACY_HTML = `<!doctype html>
 
           <h2>8. Information für Eltern und Trainer</h2>
           <p>Die App unterstützt ausschließlich die vereinsinterne Betreuung und Organisation. Bei Minderjährigen werden die gesetzlichen Vertreter angemessen informiert. Deren Kontaktdaten können auch dann verarbeitet werden, wenn die Eltern selbst keine Vereinsmitglieder sind. Soweit eine Verarbeitung nicht schon durch die notwendige Vereinsorganisation gedeckt ist, wird sie gesondert geprüft. Die App trifft keine ausschließlich automatisierten Entscheidungen mit rechtlicher oder ähnlich erheblicher Wirkung.</p>
-          <p>Diese Datenschutzinformation ist dauerhaft und ohne Anmeldung unter <a href="/datenschutz">/datenschutz</a> erreichbar und bereits auf der Anmeldeseite der App verlinkt. Personen ohne eigenen App-Zugang, deren Daten der Verein verarbeitet, sollen bei der Erhebung ihrer Kontaktdaten oder im Rahmen des ersten einschlägigen Vereinskontakts auf diese Information hingewiesen werden.</p>
+          <p>Die endgültige Information wird über diese dauerhaft erreichbare Seite und bei Einführung zusätzlich einmalig per E-Mail an Trainer und Eltern minderjähriger Athleten bereitgestellt.</p>
 
           <p><a href="/">Zurück zur App</a></p>
         </article>
