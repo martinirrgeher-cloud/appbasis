@@ -12,6 +12,7 @@ describe("T02: publicly available privacy notice without unrequested mail distri
 
   it("offers a privacy page without requiring sign-in or new consent controls", () => {
     expect(ULC_LINZ_PRIVACY_HTML).toContain("Datenschutzinformation");
+    expect(ULC_LINZ_PRIVACY_HTML).toContain("Stand: 5. Dezember 2026");
     expect(ULC_LINZ_PRIVACY_HTML).toContain("ohne Anmeldung");
     expect(ULC_LINZ_PRIVACY_HTML).toContain('href="/datenschutz"');
     expect(ULC_LINZ_PRIVACY_HTML).toContain("mailto:martin.irrgeher@gmail.com");
