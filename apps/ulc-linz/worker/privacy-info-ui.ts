@@ -75,7 +75,7 @@ export const ULC_LINZ_PRIVACY_HTML = `<!doctype html>
 
           <h2>8. Information für Eltern und Trainer</h2>
           <p>Die App unterstützt ausschließlich die vereinsinterne Betreuung und Organisation. Bei Minderjährigen werden die gesetzlichen Vertreter angemessen informiert. Deren Kontaktdaten können auch dann verarbeitet werden, wenn die Eltern selbst keine Vereinsmitglieder sind. Soweit eine Verarbeitung nicht schon durch die notwendige Vereinsorganisation gedeckt ist, wird sie gesondert geprüft. Die App trifft keine ausschließlich automatisierten Entscheidungen mit rechtlicher oder ähnlich erheblicher Wirkung.</p>
-          <p>Die endgültige Information wird über diese dauerhaft erreichbare Seite und bei Einführung zusätzlich einmalig per E-Mail an Trainer und Eltern minderjähriger Athleten bereitgestellt.</p>
+          <p>Diese Datenschutzinformation ist dauerhaft und ohne Anmeldung unter <a href="/datenschutz">/datenschutz</a> erreichbar und bereits auf der Anmeldeseite der App verlinkt. Personen ohne eigenen App-Zugang, deren Daten der Verein verarbeitet, sollen bei der Erhebung ihrer Kontaktdaten oder im Rahmen des ersten einschlägigen Vereinskontakts auf diese Information hingewiesen werden.</p>
 
           <p><a href="/">Zurück zur App</a></p>
         </article>
