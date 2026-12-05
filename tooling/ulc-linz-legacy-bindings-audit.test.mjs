@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {summarizeBindingComparison,inspectLegacyBindings} from "./ulc-linz-legacy-bindings-audit.mjs";
+import {summarizeBindingComparison,inspectLegacyBindings,compareHyperdriveOrigins} from "./ulc-linz-legacy-bindings-audit.mjs";
 import {CANONICAL_WORKER,LEGACY_WORKER,CANONICAL_ORIGIN,LEGACY_ORIGIN} from "./ulc-linz-canonical-origin-audit.mjs";
 const prodVersion="11111111-1111-4111-8111-111111111111";
 const oldVersion="22222222-2222-4222-8222-222222222222";
@@ -57,6 +57,8 @@ test("read-only API queries never log full provider payloads or forward token to
  const requests=[],out=[];
  const fetchImpl=async(url,opt)=>{
   requests.push({url,method:opt.method,auth:opt.headers.Authorization});
+  if(url.endsWith("/hyperdrive/configs/prod-app-id"))return {status:200,json:async()=>({success:true,result:{origin:{host:"prod.neon.example",database:"prod"}}})};
+  if(url.endsWith("/hyperdrive/configs/legacy-app-id"))return {status:200,json:async()=>({success:true,result:{origin:{host:"legacy.neon.example",database:"test"}}})};
   if(url.endsWith("/"+prodVersion))return {status:200,json:async()=>prod};
   if(url.endsWith("/"+oldVersion))return {status:200,json:async()=>old};
   if(url.endsWith("/"+CANONICAL_WORKER+"/deployments"))return {status:200,json:async()=>({success:true,result:{deployments:[{versions:[{version_id:ids[0],percentage:100}]}]}})};
@@ -66,7 +68,8 @@ test("read-only API queries never log full provider payloads or forward token to
  const token="never-expose-this-private-token";
  const r=await inspectLegacyBindings({fetchImpl,accountId:"a".repeat(32),apiToken:token,output:{write:x=>out.push(x)}});
  assert.equal(r.applicationDatabaseBinding,"DIFFERENT");
- assert.equal(requests.length,4);
+ assert.equal(requests.length,6);
+ assert.equal(r.physicalApplicationOrigin,"DIFFERENT_ENDPOINT_OR_DATABASE");
  assert.ok(requests.every(x=>x.method==="GET"&&x.auth==="Bearer "+token&&x.url.startsWith("https://api.cloudflare.com/")));
  const log=out.join("");
  for(const sensitive of [token,"prod-app-id","legacy-app-id",prodVersion,oldVersion])assert.ok(!log.includes(sensitive));
@@ -74,4 +77,12 @@ test("read-only API queries never log full provider payloads or forward token to
 test("no partial/unknown deployment is accepted as evidence",async()=>{
  const fetchImpl=async(url,opt)=>({status:200,json:async()=>({success:true,result:{deployments:[{versions:[{version_id:prodVersion,percentage:50},{version_id:oldVersion,percentage:50}]}]}})});
  await assert.rejects(inspectLegacyBindings({fetchImpl,accountId:"a".repeat(32),apiToken:"a".repeat(32),output:{write() {}}}),/single-version|100%/);
+});
+test("separate Hyperdrive IDs may still target the SAME physical Neon endpoint",()=>{
+ const a={success:true,result:{origin:{host:"same.neon.example",database:"neondb"}}};
+ const b={success:true,result:{origin:{host:"same.neon.example",database:"neondb"}}};
+ assert.equal(compareHyperdriveOrigins(a,b),"SAME_ENDPOINT_DATABASE");
+ assert.equal(compareHyperdriveOrigins(a,{success:true,result:{origin:{host:"test.neon.example",database:"neondb"}}}),"DIFFERENT_ENDPOINT_OR_DATABASE");
+ assert.equal(compareHyperdriveOrigins(a,{success:true,result:{origin:{host:"same.neon.example",database:"other"}}}),"DIFFERENT_ENDPOINT_OR_DATABASE");
+ assert.equal(compareHyperdriveOrigins(a,{success:true,result:{origin:null}}),"UNKNOWN");
 });
