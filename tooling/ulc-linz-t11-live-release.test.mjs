@@ -18,7 +18,9 @@ function state(phase){
 }
 test("exact reviewed T11 delta / old UI / source ancestry and 19 pins",()=>{
  assert.equal(validateT11LivePlan(plan,live).sourceCount,12);
- const result=verifyT11GitEvidence(plan,live);
+ // Verify the exact immutable T11 release commit, not a future unrelated
+ // post-release feature branch. The fail-closed verifier itself remains unchanged.
+ const result=verifyT11GitEvidence(plan,live,"7bd70d10c117d969efb12d31ff5a32237e1b121b");
  assert.equal(result.reviewOnlyDelta,true);assert.equal(result.sourceCount,12);
  assert.equal(result.testCount,8);
 });
