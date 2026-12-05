@@ -65,7 +65,7 @@ function areaUi(source: string, prefix: "u14" | "kids", area: "u14" | "kindertra
     padding: 4px 5px;
     font-size: .7rem;
   }
-  .kids-date-shortcuts #kids-reload { flex: 0 0 36px; width: 36px; min-height: 44px; padding: 0; }
+  .kids-date-shortcuts #kids-reload { flex: 0 0 44px; width: 44px; min-height: 44px; padding: 0; }
 }
 .kids-calendar-hint { grid-column:1 / -1; margin:0; padding:4px 6px; font-size:.76rem; line-height:1.35; color:var(--secondary); background:var(--muted); border-radius:7px; }
 .kids-calendar-hint[hidden] { display:none; }
