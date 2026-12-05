@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   STAGE_ONLY_PATCHES, STAGING_WORKER, STAGING_URL, STAGING_DB, STAGING_ROLE,
   STAGING_CALENDAR_MARKER, replaceExactlyOnce,
@@ -32,6 +33,16 @@ describe("T19 isolated stage derivative", () => {
     assert.equal(STAGING_CALENDAR_MARKER,"t19-stage-protected");
     assert.ok(STAGE_ONLY_PATCHES.every(p=>!p.path.includes("production-protected.ts")));
     assert.equal(STAGE_ONLY_PATCHES.filter(p=>p.path.endsWith("registration-calendar-activation.ts")).length,1);
+  });
+  it("runs guarded database preflight inside the already-installed immutable T19 tree", async () => {
+    const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
+    const start = workflow.indexOf("      - name: Check real Stage schema, exact application role and essential protection (read only)");
+    const end = workflow.indexOf("\n      - name:",start+12);
+    assert.ok(start >= 0 && end > start);
+    const step = workflow.slice(start,end);
+    assert.match(step, /set -euo pipefail\n\s+# Dependencies are installed ONLY in this pinned T19 build worktree\.\n\s+cd "\$BUILD_ROOT"\n\s+node --input-type=module/);
+    assert.match(step, /createPostgresDatabase/);
+    assert.doesNotMatch(step, /CLOUDFLARE_API_WRITE_TOKEN|PRODUCTION_DATABASE_URL/);
   });
   it("refuses cross-Worker/cross-database config, preserves exact stage flags",()=>{
     const cfg=renderUlcT19StageConfig({
