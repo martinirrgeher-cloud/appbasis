@@ -341,6 +341,16 @@ jobs:
             '.applicationHyperdriveId == $app and .securityLogHyperdriveId == $security' \
             "$RUNNER_TEMP/actual-binding-ids.json" >/dev/null
           curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "$PILOT_BASE_URL/datenschutz" >/dev/null
+          # Anonymous call must remain denied AFTER the runtime initialized
+          # its real production calendar SQL/role/trigger attestation.
+          # A 500/503 here means the protected runtime was NOT ready.
+          anonymous_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+            --output "$RUNNER_TEMP/anonymous-calendar-response.json" --write-out '%{http_code}' \
+            "$PILOT_BASE_URL/api/modules/athletes/registration-calendar?groupId=unassigned-calendar-smoke")"
+          case "$anonymous_status" in
+            401|403) echo 'Protected calendar runtime ready; unauthenticated access denied' ;;
+            *) echo "Protected calendar runtime or access guard failed (HTTP $anonymous_status)." >&2; exit 1 ;;
+          esac
           {
             echo '### ULC Linz T14 calendar release: verified 100-percent deployment'
             echo "- Release ID: $RELEASE_ID, original T13 source plus three reviewed calendar runtime files, no unreviewed runtime changes"
