@@ -405,7 +405,8 @@ function renderUserAdminList() {
   // Hide only the listing; preserve the account for emergency administrator recovery.
   const visibleUsers = userAdminUsers.filter((user) =>
     !(user.sourceRole === "admin" && user.username === "ulc.production.admin"));
-  const filtered = visibleUsers.filter((user) => {
+  const filtered = userAdminUsers.filter((user) => {
+    if (user.sourceRole === "admin" && user.username === "ulc.production.admin") return false;
     const active = user.active === true && user.blocked !== true &&
       !isIncomplete(user) && !isRetired(user);
     const statusMatches = statusFilter === "all" ||
