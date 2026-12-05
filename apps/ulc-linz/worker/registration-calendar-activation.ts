@@ -148,6 +148,13 @@ export function isUlcG04ProtectedProductionOrigin(
   if (env === null || typeof env !== "object" || Array.isArray(env)) return false;
   const vars = env as Record<string, unknown>;
   return baseURL === "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev" &&
+    vars.APPBASIS_BASE_URL === baseURL &&
+    vars.HYPERDRIVE !== null && typeof vars.HYPERDRIVE === "object" &&
+    !Array.isArray(vars.HYPERDRIVE) &&
+    vars.SECURITY_LOG_HYPERDRIVE !== null &&
+    typeof vars.SECURITY_LOG_HYPERDRIVE === "object" &&
+    !Array.isArray(vars.SECURITY_LOG_HYPERDRIVE) &&
+    typeof vars.BETTER_AUTH_SECRET === "string" && vars.BETTER_AUTH_SECRET.length >= 32 &&
     vars.APPBASIS_RUNTIME_ENVIRONMENT === undefined &&
     vars.APPBASIS_GENERATED_APP_ID === undefined &&
     vars.APPBASIS_REGISTRATION_CALENDAR_V17 === undefined;
