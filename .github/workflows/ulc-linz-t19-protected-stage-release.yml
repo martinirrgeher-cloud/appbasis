@@ -1,0 +1,350 @@
+name: ULC Linz T19 – Protected Preview Stage Release
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t19-protected-stage-release.yml"
+      - "tooling/ulc-linz-t19-stage-release.mjs"
+      - "tooling/ulc-linz-t19-stage-config.mjs"
+      - "tooling/ulc-linz-t19-stage-release.test.mjs"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Stage-only read-only preflight or explicitly approved stage-only deployment
+        required: true
+        type: choice
+        options:
+          - preflight
+          - deploy
+        default: preflight
+      confirmation:
+        description: CHECK-ULC-T19-STAGE or DEPLOY-ULC-T19-STAGE
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact current merged main commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generated-preview-ulc-linz
+  cancel-in-progress: false
+
+jobs:
+  stage-t19-offline:
+    if: github.event_name == 'pull_request'
+    name: Exact T19 protected Stage source, safety contracts and typecheck (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Test exact stage scope and reconstruct immutable T19
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t19-stage-release.test.mjs
+          build_root="$RUNNER_TEMP/ulc-t19-offline-$GITHUB_RUN_ID"
+          node tooling/ulc-linz-t19-stage-release.mjs source "$build_root"
+          printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
+      - name: Typecheck and regress Stage-protected runtime without provider access
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts test/attendance-mobile-ux.test.ts \
+            test/technical-admin-list-live.test.ts test/privacy-notice-login-link.test.ts \
+            test/registration-calendar-http.test.ts test/registration-calendar-ui.test.ts \
+            test/production-protected.test.ts test/training-documentation-group-scope.test.ts \
+            test/permission-independent-signout-ui.test.ts test/worker.test.ts
+
+  protected-t19-stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: generated-preview-ulc-linz
+    env:
+      STAGE_WORKER: appbasis-ulc-linz
+      STAGE_ORIGIN: https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+      STAGE_MODE: ${{ inputs.mode }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
+      APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+      APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+      APPBASIS_BETTER_AUTH_SECRET: ${{ secrets.APPBASIS_BETTER_AUTH_SECRET }}
+
+    steps:
+      - name: Require exact current main, first attempt and stage-only operator confirmation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          case "$STAGE_MODE" in
+            preflight) test "$CONFIRMATION" = CHECK-ULC-T19-STAGE ;;
+            deploy) test "$CONFIRMATION" = DEPLOY-ULC-T19-STAGE ;;
+            *) exit 1 ;;
+          esac
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/current-main.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/current-main.json" >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Prove exact T19 source and reject unreviewed stage overlays
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t19-stage-release.test.mjs \
+            tooling/ulc-linz-t19-canonical-banner-release.test.mjs \
+            tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs
+          build_root="$RUNNER_TEMP/ulc-t19-protected-stage-$GITHUB_RUN_ID"
+          node tooling/ulc-linz-t19-stage-release.mjs manifest > "$RUNNER_TEMP/stage-manifest.json"
+          jq -e '.targetWorker == "appbasis-ulc-linz" and .overlayFiles == 4 and .exactReplacements == 10 and .productionSecretOrDbUsed == false' \
+            "$RUNNER_TEMP/stage-manifest.json" >/dev/null
+          node tooling/ulc-linz-t19-stage-release.mjs source "$build_root" > "$RUNNER_TEMP/stage-build.json"
+          jq -e '.patchedStageOnlyFiles == 4 and .publishedWorkerFilesPreserved == 46 and .databaseMigrations == 0' \
+            "$RUNNER_TEMP/stage-build.json" >/dev/null
+          printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
+
+      - name: Install exact T19 protected runtime, typecheck and regress its features
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/training-documentation exec vitest run test/training-documentation.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts test/technical-admin-list-live.test.ts \
+            test/privacy-notice-login-link.test.ts test/attendance-mobile-ux.test.ts \
+            test/emergency-contact-g03.test.ts \
+            test/production-protected.test.ts test/training-documentation-group-scope.test.ts \
+            test/permission-independent-signout-ui.test.ts test/registration-calendar-http.test.ts \
+            test/registration-calendar-ui.test.ts test/worker.test.ts
+
+      - name: Validate existing Stage credentials; never use production secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN APPBASIS_MIGRATION_DATABASE_URL APPBASIS_DATABASE_URL APPBASIS_SECURITY_LOG_DATABASE_URL APPBASIS_BETTER_AUTH_SECRET; do
+            value="$(printenv "$key")"
+            test -n "$value" || { echo "Missing isolated Stage input: $key" >&2; exit 1; }
+            echo "::add-mask::$value"
+          done
+          node --input-type=module <<'NODE'
+          import {validateUlcLinzD4PreviewDatabaseCredentials} from './tooling/ulc-linz-d4-preview-hyperdrive.mjs';
+          const p=validateUlcLinzD4PreviewDatabaseCredentials({
+            migrationDatabaseUrl:process.env.APPBASIS_MIGRATION_DATABASE_URL,
+            applicationDatabaseUrl:process.env.APPBASIS_DATABASE_URL,
+            securityLogDatabaseUrl:process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
+          });
+          if(p.application.user!=='appbasis_ulc_linz_preview_application' ||
+             p.securityLog.user!=='appbasis_ulc_linz_preview_security_log' ||
+             !process.env.APPBASIS_BETTER_AUTH_SECRET ||
+             process.env.APPBASIS_BETTER_AUTH_SECRET.length < 32)
+            throw new Error('ULC stage credential isolation refused.');
+          NODE
+
+      - name: Check real Stage schema, exact application role and essential protection (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Dependencies are installed ONLY in this pinned T19 build worktree.
+          cd "$BUILD_ROOT"
+          node --input-type=module <<'NODE'
+          import {createPostgresDatabase} from './packages/database/src/node-runtime.mjs';
+          const db=createPostgresDatabase(process.env.APPBASIS_DATABASE_URL);
+          try {
+            const rows=await db.client.unsafe([
+              'SELECT current_database() AS database_name, current_user AS role_name,',
+              "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,",
+              "(SELECT count(*)::int FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid",
+              " WHERE c.relname IN ('ulc_linz_training_attendance','ulc_linz_training_registration','ulc_linz_training_registration_change')",
+              " AND t.tgname IN ('ulc_linz_training_attendance_subject_fence','ulc_linz_training_registration_subject_fence','ulc_linz_training_registration_change_subject_fence')",
+              " AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal) AS training_fences,",
+              "(SELECT count(*)::int FROM information_schema.columns WHERE table_schema='public'",
+              " AND table_name='appbasis_training_documentation' AND column_name IN ('source_plan_id','source_plan_revision')",
+              " AND is_nullable='YES') AS optional_plan_columns,",
+              "(SELECT count(*)::int FROM pg_catalog.pg_constraint",
+              " WHERE conname='appbasis_training_documentation_plan_provenance_pair_check' AND convalidated) AS pair_checks,",
+              "has_table_privilege(current_user,'public.appbasis_training_documentation','DELETE') AS may_delete_documentation,",
+              "has_table_privilege(current_user,'public.appbasis_training_block_usage','UPDATE,DELETE') AS may_modify_usage,",
+              "to_regprocedure('public.appbasis_exercise_catalog_subject_deletion_write_fence()') IS NOT NULL AS catalog_fence,",
+              "to_regprocedure('public.appbasis_training_block_usage_subject_tombstone_check()') IS NOT NULL AS block_fence",
+            ].join('\n'));
+            const r=rows[0];
+            if(rows.length!==1||r.database_name!=='appbasis_ulc_linz_preview'||
+               r.role_name!=='appbasis_ulc_linz_preview_application'||r.table_count!==69||
+               r.training_fences!==3||r.optional_plan_columns!==2||r.pair_checks!==1||
+               r.may_delete_documentation!==false||r.may_modify_usage!==false||
+               r.catalog_fence!==true||r.block_fence!==true)
+              throw new Error('ULC T19 Stage schema/role guard failed closed.');
+            console.log('Protected Stage schema and ordinary app-role preflight PASS.');
+          } finally {await db.client.end().catch(()=>{});}
+          NODE
+
+      - name: Resolve independently verified Stage-only Cloudflare Hyperdrive IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          node ./tooling/ulc-linz-d4-preview-hyperdrive.mjs resolve > "$RUNNER_TEMP/stage-hyperdrives.json"
+          app="$(jq -er '.applicationId' "$RUNNER_TEMP/stage-hyperdrives.json")"
+          sec="$(jq -er '.securityLogId' "$RUNNER_TEMP/stage-hyperdrives.json")"
+          test "$app" != "$sec"
+          echo "::add-mask::$app"
+          echo "::add-mask::$sec"
+          printf 'APPBASIS_HYPERDRIVE_ID=%s\nAPPBASIS_SECURITY_LOG_HYPERDRIVE_ID=%s\n' "$app" "$sec" >> "$GITHUB_ENV"
+
+      - name: Render pinned stage-only Worker config from existing Stage bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          config="$BUILD_ROOT/apps/ulc-linz/wrangler.t19-stage.generated.json"
+          node ./tooling/ulc-linz-t19-stage-config.mjs write "$config"
+          jq -e --arg name "$STAGE_WORKER" --arg url "$STAGE_ORIGIN" \
+            '.name == $name and .vars.APPBASIS_BASE_URL == $url and .preview_urls == false
+             and .keep_vars == true and .workers_dev == true and .r2_buckets == null
+             and .vars.APPBASIS_REGISTRATION_CALENDAR_V17 == "t19-stage-protected"
+             and .vars.APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD == "disabled"
+             and .main == "./worker/production-protected.ts"' "$config" >/dev/null
+
+      - name: Require the existing legacy Stage Worker and one active Production version (GET only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "$auth" "$base/workers/workers/$name" > "$RUNNER_TEMP/worker-$name.json"
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "$auth" "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/deployments-before-$name.json"
+            jq -e --arg name "$name" '.success == true and .result.name == $name
+              and .result.subdomain.enabled == true and .result.subdomain.previews_enabled == false
+              and (.result.references.domains | length) == 0' "$RUNNER_TEMP/worker-$name.json" >/dev/null
+            jq -e '.success == true and (.result.deployments | length) > 0' \
+              "$RUNNER_TEMP/deployments-before-$name.json" >/dev/null
+          done
+          jq -e '.result.deployments[0].versions | length == 1' \
+            "$RUNNER_TEMP/deployments-before-appbasis-ulc-linz-production.json" >/dev/null
+          jq -e '.result.deployments[0].versions[0].percentage == 100' \
+            "$RUNNER_TEMP/deployments-before-appbasis-ulc-linz-production.json" >/dev/null
+          jq -cr '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/deployments-before-appbasis-ulc-linz-production.json" \
+            > "$RUNNER_TEMP/production-version-before.txt"
+
+      - name: Dry-run exact Stage runtime without provision or traffic changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/apps/reference"
+          pnpm exec wrangler deploy --cwd ../ulc-linz --config wrangler.t19-stage.generated.json \
+            --dry-run --experimental-provision=false --experimental-auto-create=false
+
+      - name: Record read-only preflight PASS
+        if: inputs.mode == 'preflight'
+        shell: bash
+        run: |
+          echo '### ULC T19 isolated Stage preflight PASS – NO DEPLOY' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Exact 46-file published T19 Worker reconstructed; four checked Stage identity/origin guards only' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Independent Preview DB + app-role/schema and two existing Stage Hyperdrives verified' >> "$GITHUB_STEP_SUMMARY"
+          echo '- No Cloudflare upload, no database writes, no Production traffic or secret changes' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Reconfirm immutable main just before Stage-only deployment
+        if: inputs.mode == 'deploy'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/main-before-stage-deploy.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-before-stage-deploy.json" >/dev/null
+
+      - name: Deploy exact protected T19 derivative only to isolated Stage Worker
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          cd "$BUILD_ROOT/apps/reference"
+          pnpm exec wrangler deploy --cwd ../ulc-linz --config wrangler.t19-stage.generated.json \
+            --name appbasis-ulc-linz \
+            --experimental-provision=false --experimental-auto-create=false
+
+      - name: Verify the Stage URL, protected anonymous API, and unchanged Production deployment
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          page="$RUNNER_TEMP/stage-home.html"
+          ready=0
+          for n in $(seq 1 16); do
+            status="$(curl --silent --show-error --output "$page" --write-out '%{http_code}' \
+              "$STAGE_ORIGIN/" || true)"
+            if test "$status" = 200 &&
+              grep -F 'id="ulc-environment-indicator"' "$page" >/dev/null &&
+              grep -F 'Separate Testumgebung' "$page" >/dev/null; then ready=1;break;fi
+            sleep 2
+          done
+          test "$ready" = 1 || { echo 'Stage T19 UI readback FAIL' >&2;exit 1; }
+          for path in /api/modules/training-plans /api/modules/training-documentation; do
+            status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$STAGE_ORIGIN$path")"
+            case "$status" in 401|403) ;; *) echo "Stage protected API FAIL: $path $status" >&2;exit 1;; esac
+          done
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/appbasis-ulc-linz-production/deployments" \
+            > "$RUNNER_TEMP/deployments-after-production.json"
+          jq -cr '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/deployments-after-production.json" \
+            > "$RUNNER_TEMP/production-version-after.txt"
+          diff -q "$RUNNER_TEMP/production-version-before.txt" "$RUNNER_TEMP/production-version-after.txt"
+          echo '### ULC T19 Stage deploy PASS – Production version unchanged' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Stage protected T19 UI deployed to the isolated appbasis-ulc-linz Worker' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Stage application and security logs keep separate Neon Preview Hyperdrives' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Protected anonymous APIs verified; Production deployment version unchanged' >> "$GITHUB_STEP_SUMMARY"
