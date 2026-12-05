@@ -44,6 +44,30 @@ describe("T19 isolated stage derivative", () => {
     assert.match(step, /createPostgresDatabase/);
     assert.doesNotMatch(step, /CLOUDFLARE_API_WRITE_TOKEN|PRODUCTION_DATABASE_URL/);
   });
+  it("verifies TESTVERSION in /app.js rather than falsely requiring it in HTML", async () => {
+    const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
+    const uiSource = await readFile(new URL("../apps/ulc-linz/worker/ui.ts", import.meta.url), "utf8");
+    const indicatorSource = await readFile(new URL("../apps/ulc-linz/worker/environment-indicator-ui.ts", import.meta.url), "utf8");
+    assert.match(uiSource, /\$\{ULC_ENVIRONMENT_HTML\}/);
+    assert.match(uiSource, /\$\{ULC_ENVIRONMENT_SCRIPT\}/);
+    assert.match(uiSource, /if \(pathname === "\/app\.js"\)/);
+    assert.match(indicatorSource, /message\.textContent = "Separate Testumgebung/);
+    const start = workflow.indexOf("      - name: Verify Stage HTML and JS separately");
+    assert.ok(start >= 0);
+    const step = workflow.slice(start);
+    assert.match(step, /if: inputs\.mode == 'deploy' \|\| inputs\.mode == 'verify'/);
+    assert.match(step, /\$STAGE_ORIGIN\/app\.js/);
+    assert.match(step, /grep -F 'id="ulc-environment-indicator"' "\$page"/);
+    assert.match(step, /grep -F 'label\.textContent = "TESTVERSION"' "\$script"/);
+    assert.match(step, /grep -F 'message\.textContent = "Separate Testumgebung' "\$script"/);
+    assert.doesNotMatch(step, /grep -F 'Separate Testumgebung' "\$page"/);
+    assert.match(step, /diff -q "\$RUNNER_TEMP\/production-version-before\.txt" "\$RUNNER_TEMP\/production-version-after\.txt"/);
+    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T19-STAGE/);
+    assert.match(workflow, /- verify/);
+    const deployStep = workflow.slice(workflow.indexOf("      - name: Deploy exact protected T19 derivative only to isolated Stage Worker"));
+    assert.match(deployStep, /if: inputs\.mode == 'deploy'/);
+    assert.ok(!deployStep.includes("--name appbasis-ulc-linz-production"));
+  });
   it("refuses cross-Worker/cross-database config, preserves exact stage flags",()=>{
     const cfg=renderUlcT19StageConfig({
       applicationHyperdriveId:"stage-application-123",
