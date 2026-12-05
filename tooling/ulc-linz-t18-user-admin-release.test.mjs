@@ -48,7 +48,7 @@ test("T18 source consists of exact existing T17 Worker plus one reviewed user-li
  assert.equal(m.sourceBase,T17_LIVE_SOURCE_SHA);
  assert.equal(m.reviewedUiSource,REVIEWED_UI_SOURCE_SHA);
  assert.equal(T17_LIVE_SOURCE_SHA,"ac1de62f91df4ac5d40f04e068ffc609d9c5ef8f");
- assert.equal(REVIEWED_UI_SOURCE_SHA,"392d8e805473251deac17fecad223c13cc0aa120");
+ assert.equal(REVIEWED_UI_SOURCE_SHA,"1b39155cf6729aafd7cb62571d1cbed53435c9d0");
  assert.deepEqual([m.correctedRuntimeFiles,m.regressionTests,m.supportingFiles,m.reviewedFiles,m.databaseMigrations,m.unreviewedRuntimeFiles],[1,1,1,3,0,0]);
  assert.deepEqual(OVERLAY_FILES.map(x=>x.path).sort(),[
   "apps/ulc-linz/worker/user-admin-ui.ts",
