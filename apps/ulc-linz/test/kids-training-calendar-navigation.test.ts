@@ -120,7 +120,7 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     expect(ULC_KIDS_CSS).toContain(".kids-date-toolbar {");
     expect(ULC_KIDS_CSS).toContain("grid-template-columns: minmax(0, 1fr);");
     expect(ULC_KIDS_CSS).toContain("grid-row: 2;");
-    expect(ULC_KIDS_CSS).toContain(".kids-date-field select { font-size: .88rem;");
+    expect(ULC_KIDS_CSS).toContain(".kids-date-field select { font-size: .78rem;");
     expect(ULC_U12_CSS).not.toContain(".kids-date-toolbar");
     expect(ULC_U14_SCRIPT).toContain("const u14FollowGroupCalendar = false;");
     expect(ULC_KIDS_HTML).toContain('id="kids-today" aria-label="Zum aktuellen Training" title="Zum aktuellen Training">Aktuell</button>');
