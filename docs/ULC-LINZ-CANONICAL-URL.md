@@ -40,8 +40,7 @@ Datenbankadressen oder Geheimnisse.
 
 Der Better-Auth-Secret-Binding-Typ wird nur auf Vorhandensein geprüft. **Die
 Secret-Werte sind nicht auslesbar; Gleichheit darf nie behauptet werden**.
-Eine abweichende Datenbankbindung ist ein STOP für die Abschaltung der alten
-Version, bis etwaige Testdaten und noch laufende Sitzungen getrennt geprüft sind.
+Unterschiedliche Hyperdrive-Binding-IDs beweisen zunächst nur getrennte Cloudflare-Konfigurationen, nicht zwingend unterschiedliche physische Neon-Datenbanken. Eine abweichende Bindung ist ein STOP für die Abschaltung der alten Version, bis die tatsächlichen Neon-Ziele sowie etwaige Testdaten und noch laufende Sitzungen geprüft sind.
 Ist die Datenbankbindung identisch, sind Runtime-/Auth-/Origin-Unterschiede
 gesondert zu untersuchen; dieselbe Bindung ist kein Beweis identischer Passwörter.
 
