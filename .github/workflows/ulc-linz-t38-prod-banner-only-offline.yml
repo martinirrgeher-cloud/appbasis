@@ -1,0 +1,103 @@
+name: ULC Linz T38 - cosmetic Production banner-only candidate (OFFLINE)
+
+on:
+  pull_request:
+    paths:
+      - "tooling/ulc-linz-t38-production-banner-only.mjs"
+      - "tooling/ulc-linz-t38-production-banner-only.test.mjs"
+      - ".github/workflows/ulc-linz-t38-prod-banner-only-offline.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-t38-prod-banner-offline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  t38-standalone-production-cosmetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Prove exact T23 69-table Production source and only cosmetic indicator change
+        run: node --test tooling/ulc-linz-t38-production-banner-only.test.mjs
+
+      - name: Construct production candidate without SQL, tokens, or provider access
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleUlcT38ProdBannerOnly,cleanupUlcT38ProdBannerOnly}
+            from "./tooling/ulc-linz-t38-production-banner-only.mjs";
+          const p=await assembleUlcT38ProdBannerOnly({keepBuild:true});
+          let stored=false;
+          try{
+            if(p.targetWorker!=="appbasis-ulc-linz-production"||
+               p.sourceBase!=="T23 live signed 69-table Worker"||
+               p.approvedSourceChanges!==1||p.testsPatchedOnlyInsideTempRoot!==1||
+               p.t29T38FullFeatureAdded!==false||p.requires70TableSchema!==false||
+               p.stageOnlyPatchesApplied!==0||p.databaseMigrations!==0||
+               p.providerWrites!==0||p.deploymentApproved!==false)
+              throw Error("T38 Prod cosmetic source is not exact T23+one-UI-line");
+            await writeFile(join(process.env.RUNNER_TEMP,"t38-prod-owned.json"),
+              JSON.stringify({root:p.root}),{flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupUlcT38ProdBannerOnly(p);}
+          NODE
+
+      - name: Typecheck and test only the retained exact protected T23 Production Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(jq -er '.root' "$RUNNER_TEMP/t38-prod-owned.json")"
+          test -f "$root/apps/ulc-linz/worker/environment-indicator-ui.ts"
+          test ! -f "$root/apps/ulc-linz/worker/exercise-catalog-options.ts"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts \
+            test/production-protected.test.ts \
+            test/permission-independent-signout-ui.test.ts
+
+      - name: Clean up only owned isolated production build on success and failures
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/t38-prod-owned.json"; then
+            node --input-type=module <<'NODE'
+          import {readFile,rm} from "node:fs/promises";
+          import {cleanupUlcT38ProdBannerOnly}
+            from "./tooling/ulc-linz-t38-production-banner-only.mjs";
+          const f=process.env.RUNNER_TEMP+"/t38-prod-owned.json";
+          await cleanupUlcT38ProdBannerOnly(JSON.parse(await readFile(f,"utf8")));
+          await rm(f);
+          NODE
+          fi
+
+      - name: Record OFFLINE result; production deploy requires separate explicit operator GO
+        run: |
+          echo '### T38 cosmetic Prod UI source PASS, NO RELEASE' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Only exact protected T23/69-table Production source used' >> "$GITHUB_STEP_SUMMARY"
+          echo '- No T29/full-vocabulary source, schema changes, Cloudflare writes or Traffic change' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Production banner hidden only on canonical production host; TESTVERSION preserved' >> "$GITHUB_STEP_SUMMARY"
