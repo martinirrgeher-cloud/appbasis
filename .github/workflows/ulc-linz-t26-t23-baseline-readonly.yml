@@ -162,12 +162,19 @@ jobs:
           curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
             --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "$base/workers/scripts/$TARGET_WORKER/versions/$CURRENT_T23_VERSION" > "$RUNNER_TEMP/current-t23-version.json"
-          VERSION_ID="$CURRENT_T23_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
-            "$RUNNER_TEMP/current-t23-version.json" > "$RUNNER_TEMP/t23-binding-check.json"
           VERSION_ID="$CURRENT_T23_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
             "$RUNNER_TEMP/current-t23-version.json" > "$RUNNER_TEMP/t23-binding-ids.json"
-          jq -e '.applicationHyperdriveId != null and .securityLogHyperdriveId != null and
+          jq -e '(.applicationHyperdriveId | type == "string" and length > 0) and
+            (.securityLogHyperdriveId | type == "string" and length > 0) and
             .applicationHyperdriveId != .securityLogHyperdriveId' "$RUNNER_TEMP/t23-binding-ids.json" >/dev/null
+          app_id="$(jq -er '.applicationHyperdriveId' "$RUNNER_TEMP/t23-binding-ids.json")"
+          log_id="$(jq -er '.securityLogHyperdriveId' "$RUNNER_TEMP/t23-binding-ids.json")"
+          echo "::add-mask::$app_id"
+          echo "::add-mask::$log_id"
+          HYPERDRIVE_ID="$app_id" SECURITY_LOG_HYPERDRIVE_ID="$log_id" VERSION_ID="$CURRENT_T23_VERSION" \
+            node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
+            "$RUNNER_TEMP/current-t23-version.json" > "$RUNNER_TEMP/t23-binding-check.json"
+          grep -Fxq 'verified' "$RUNNER_TEMP/t23-binding-check.json"
 
       - name: Confirm public privacy route and record READ-ONLY PASS
         shell: bash
