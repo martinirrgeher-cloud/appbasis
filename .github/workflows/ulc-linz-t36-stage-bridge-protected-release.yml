@@ -460,8 +460,12 @@ jobs:
           }
           if(bindings.filter(b=>b.name==="BETTER_AUTH_SECRET"&&b.type==="secret_text").length!==1||
              bindings.filter(b=>b.name==="APPBASIS_BASE_URL"&&b.type==="plain_text"&&
-               b.text==="https://appbasis-ulc-linz.martin-irrgeher.workers.dev").length!==1)
-            throw Error("T36 STOP: Stage auth secret or origin binding changed");
+               b.text==="https://appbasis-ulc-linz.martin-irrgeher.workers.dev").length!==1||
+             bindings.filter(b=>b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
+               b.text===process.env.GITHUB_SHA).length!==1||
+             bindings.filter(b=>b.name==="APPBASIS_RUNTIME_ENVIRONMENT"&&b.type==="plain_text"&&
+               b.text==="generated-preview-ulc-linz").length!==1)
+            throw Error("T36 STOP: Stage auth, origin, signed build SHA or environment binding changed");
           console.log("T36 Stage deployed binding readback PASS.");
           NODE
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
