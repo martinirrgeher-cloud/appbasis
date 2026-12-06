@@ -106,7 +106,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs \
+          # Both T29 and T31 register temporary Git worktrees. Node's default
+          # cross-file test concurrency makes their independent global
+          # worktree-cleanup assertions race. Run these signed-source tests
+          # SEQUENTIALLY; this does not relax or skip any verification.
+          node --test --test-concurrency=1 tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs \
             tooling/ulc-linz-t29-dual-feature-source.test.mjs \
             tooling/ulc-linz-t31-stage-bridge.test.mjs
           test "$(git hash-object tooling/ulc-linz-t29-exercise-options-migration.sql)" = 0b0a26eeae159cc576af298ba04eefad01d6d9ce
