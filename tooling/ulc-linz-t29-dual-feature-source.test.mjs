@@ -32,7 +32,9 @@ async function assertT29Readiness70(root) {
   const catalog=await load("exercise-catalog-protected-runtime-readiness.ts");
   const block=await load("training-block-verified-runtime-readiness.ts");
   const docs=await load("training-documentation-production-readiness.ts");
-  const prod={database_name:"neondb",principal_name:"ulc_linz_application",
+  const stage=root.endsWith("/preview");
+  const prod={database_name:stage?"appbasis_ulc_linz_preview":"neondb",
+    principal_name:stage?"appbasis_ulc_linz_preview_application":"ulc_linz_application",
     public_tables:70,t29_option_schema_ready:true};
   const catalogReady={...prod,item_exists:true,favorite_exists:true,marker_exists:true,
     usage_subject_exists:true,training_subject_marker_exists:true,
