@@ -126,3 +126,35 @@ test("T39 EVERY YAML literal Bash run block parses with bash -n without credenti
   }
   assert.ok(checked>=8,"all critical Stage release shell steps must be bash-checked");
 });
+
+test("T39 actual last-second jq traffic fence rejects 50/50 split and changed provider response",()=>{
+  const preUpload=step("Recheck exact main and both preexisting Stage/Production Cloudflare versions before upload");
+  assert.match(preUpload,/for name in appbasis-ulc-linz appbasis-ulc-linz-production; do/);
+  const match=preUpload.match(/jq -e '(\.success==true[\s\S]*?)'/);
+  assert.ok(match,"missing actual jq last-second exactly-one-100% assertion");
+  const expr=match[1];
+  assert.ok(expr.includes("(.result.deployments[0].versions | length)==1"));
+  assert.ok(expr.includes(".result.deployments[0].versions[0].percentage==100"));
+  const v=(percentage,id="original-version")=>({version_id:id,percentage});
+  const fixtures=[
+    {name:"one 100-percent version",result:{success:true,versions:[v(100)]},pass:true},
+    {name:"50/50 split with old version still first",result:{success:true,versions:[v(50),v(50,"other")]},pass:false},
+    {name:"100/0 split still two versions",result:{success:true,versions:[v(100),v(0,"other")]},pass:false},
+    {name:"single partial version",result:{success:true,versions:[v(90)]},pass:false},
+    {name:"empty deployment",result:{success:true,versions:[]},pass:false},
+    {name:"provider success false",result:{success:false,versions:[v(100)]},pass:false},
+  ];
+  for(const item of fixtures){
+    const payload={success:item.result.success,
+      result:{deployments:[{versions:item.result.versions}]}};
+    const proc=spawnSync("jq",["-e",expr],{
+      input:JSON.stringify(payload),encoding:"utf8",
+    });
+    assert.equal(proc.status===0,item.pass,
+      "last-second traffic fence failed for "+item.name+
+      ", jq stderr="+(proc.stderr||""));
+  }
+  assert.match(preUpload,/cmp <\(jq -er/);
+  assert.ok(preUpload.indexOf("jq -e '.success==true") <
+    preUpload.indexOf("cmp <(jq -er"),"must check traffic before comparing SHA");
+});
