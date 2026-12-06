@@ -12,8 +12,7 @@ export const ULC_EXERCISE_CATEGORIES = Object.freeze([
   Object.freeze({ key: "other", label: "Sonstiges" }),
 ] as const);
 
-export type UlcExerciseCategoryKey =
-  (typeof ULC_EXERCISE_CATEGORIES)[number]["key"];
+export type UlcExerciseCategoryKey = string; // Built-in keys remain immutable; custom options are allowlisted at the service boundary.
 
 export const ULC_EXERCISE_DIFFICULTIES = Object.freeze([
   Object.freeze({ key: "easy", label: "Leicht" }),
@@ -45,8 +44,7 @@ export const ULC_EXERCISE_PARAMETER_KEYS = Object.freeze([
   "note_text",
 ] as const);
 
-export type UlcExerciseParameterKey =
-  (typeof ULC_EXERCISE_PARAMETER_KEYS)[number];
+export type UlcExerciseParameterKey = string; // Same safety boundary as categories.
 
 export type UlcExerciseParameterInputType = "number" | "text";
 
@@ -121,7 +119,13 @@ export class UlcExerciseCatalogValidationError extends Error {
 
 export function createUlcExerciseCatalogItem(
   input: CreateUlcExerciseCatalogItemInput,
-  context: { readonly id: string; readonly organizationId: string },
+  context: {
+    readonly id: string;
+    readonly organizationId: string;
+    readonly allowedCategoryKeys?: readonly string[];
+    readonly allowedParameterKeys?: readonly string[];
+    readonly allowStoredDynamicOptions?: boolean;
+  },
 ): UlcExerciseCatalogItem {
   const id = requiredIdentifier(context.id, "Exercise id");
   const groupIds = normalizedUniqueIdentifiers(
@@ -137,7 +141,8 @@ export function createUlcExerciseCatalogItem(
       "Exercise cannot be similar to itself.",
     );
   }
-  const parameters = normalizedParameters(input.parameters ?? []);
+  const parameters = normalizedParameters(input.parameters ?? [],
+    context.allowedParameterKeys, context.allowStoredDynamicOptions === true);
   const videoUrls = normalizeVideoUrls(input.videoUrl, input.videoUrls);
 
   return Object.freeze({
@@ -147,7 +152,8 @@ export function createUlcExerciseCatalogItem(
       "Organization id",
     ),
     name: requiredText(input.name, "Exercise name", 2, 120),
-    categoryKey: requiredCategory(input.categoryKey),
+    categoryKey: requiredCategory(input.categoryKey,
+      context.allowedCategoryKeys, context.allowStoredDynamicOptions === true),
     subcategory: optionalText(input.subcategory, "Exercise subcategory", 100),
     difficultyKey: optionalDifficulty(input.difficultyKey),
     goal: optionalText(input.goal, "Exercise goal", 240),
@@ -192,6 +198,8 @@ export function exerciseCategoryLabel(
 
 function normalizedParameters(
   inputs: CreateUlcExerciseCatalogItemInput["parameters"],
+  allowedKeys?: readonly string[],
+  allowStoredDynamic = false,
 ): readonly UlcExerciseParameterDefinition[] {
   if (!Array.isArray(inputs)) {
     throw new UlcExerciseCatalogValidationError(
@@ -238,7 +246,7 @@ function normalizedParameters(
     }
 
     return Object.freeze({
-      key: requiredParameterKey(input.key),
+      key: requiredParameterKey(input.key,allowedKeys,allowStoredDynamic),
       label: requiredText(input.label, "Parameter label", 1, 80),
       unit: optionalText(input.unit, "Parameter unit", 20) ?? "",
       inputType: input.inputType,
@@ -271,16 +279,15 @@ function normalizedParameters(
   );
 }
 
-function requiredCategory(value: unknown): UlcExerciseCategoryKey {
-  if (
-    typeof value !== "string" ||
-    !ULC_EXERCISE_CATEGORIES.some((category) => category.key === value)
-  ) {
-    throw new UlcExerciseCatalogValidationError(
-      "Exercise category is invalid.",
-    );
-  }
-  return value as UlcExerciseCategoryKey;
+function requiredCategory(
+  value: unknown, allowedKeys?: readonly string[], allowStoredDynamic = false,
+): UlcExerciseCategoryKey {
+  const valid = typeof value === "string" &&
+    /^[a-z][a-z0-9_]{0,79}$/.test(value) &&
+    (allowedKeys !== undefined ? allowedKeys.includes(value) :
+      allowStoredDynamic || ULC_EXERCISE_CATEGORIES.some(c=>c.key===value));
+  if(!valid) throw new UlcExerciseCatalogValidationError("Exercise category is invalid.");
+  return value as string;
 }
 
 function optionalDifficulty(value: unknown): UlcExerciseDifficultyKey | null {
@@ -341,18 +348,16 @@ function normalizeVideoUrls(
   return Object.freeze(normalized);
 }
 
-function requiredParameterKey(value: unknown): UlcExerciseParameterKey {
-  if (
-    typeof value !== "string" ||
-    !ULC_EXERCISE_PARAMETER_KEYS.includes(
-      value as UlcExerciseParameterKey,
-    )
-  ) {
-    throw new UlcExerciseCatalogValidationError(
-      "Exercise parameter key is invalid.",
-    );
-  }
-  return value as UlcExerciseParameterKey;
+function requiredParameterKey(
+  value: unknown, allowedKeys?: readonly string[], allowStoredDynamic = false,
+): UlcExerciseParameterKey {
+  const valid = typeof value === "string" &&
+    /^[a-z][a-z0-9_]{0,79}$/.test(value) &&
+    (allowedKeys !== undefined ? allowedKeys.includes(value) :
+      allowStoredDynamic || ULC_EXERCISE_PARAMETER_KEYS.includes(value));
+  if(!valid) throw new UlcExerciseCatalogValidationError(
+    "Exercise parameter key is invalid.");
+  return value as string;
 }
 
 function normalizedUniqueIdentifiers(
