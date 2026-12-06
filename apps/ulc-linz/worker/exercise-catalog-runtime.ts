@@ -504,6 +504,7 @@ function standardItemToUlcRecord(
     {
       id: item.id,
       organizationId: item.organizationId,
+      allowStoredDynamicOptions:true,
     },
   );
   return Object.freeze({ ...normalized, isFavorite });
