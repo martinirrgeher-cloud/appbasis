@@ -98,6 +98,22 @@ function validManifest(data){
   ].map(p=>APP_PREFIX+p));
   ensure([...data.changedFiles].every(x=>allowed.has(x.path)&&SHA.test(x.beforeBlob)),
     "changed protected baseline file list differs");
+  // Three T19 Stage-only readiness guards are never dropped. Their source
+  // overlay uses the signed production before/after pins plus distinct Stage
+  // after pins; the fourth (calendar) remains entirely untouched.
+  const guarded=new Set([
+    APP_PREFIX+"exercise-catalog-protected-runtime-readiness.ts",
+    APP_PREFIX+"training-block-verified-runtime-readiness.ts",
+    APP_PREFIX+"training-documentation-production-readiness.ts",
+  ]);
+  ensure(STAGE_ONLY_PATCHES.length===4 &&
+    [...guarded].every(p=>STAGE_ONLY_PATCHES.some(g=>g.path===p)),
+    "reviewed guarded readiness overlap changed");
+  ensure(data.changedFiles.filter(x=>x.stageAfterBlob!==undefined).length===3 &&
+    data.changedFiles.every(x=>guarded.has(x.path)
+      ? SHA.test(x.stageAfterBlob??"")
+      : x.stageAfterBlob===undefined),
+    "missing or unreviewed Stage-specific after-blobs");
   const expectedNew=[APP_PREFIX+"exercise-catalog-options.ts",
     APP_PREFIX+"exercise-catalog-options-ui.ts"];
   ensure(expectedNew.every(p=>data.newFiles.some(x=>x.path===p)),
@@ -150,8 +166,24 @@ export async function assembleUlcT29DualFeature({keepBuild=false}={}){
       }
     }
     for(const file of manifest.changedFiles){
-      ensure(prodInventory.includes(file.path)&&!stageGuards.has(file.path),
-        "reviewed application source missing or is Stage-only guard");
+      const guard=STAGE_ONLY_PATCHES.find(g=>g.path===file.path);
+      ensure(prodInventory.includes(file.path)&&
+        (!guard||typeof file.stageAfterBlob==="string"),
+        "reviewed application source missing or unauthorized Stage guard overlap");
+      if(guard){
+        // This is an ISOLATED temp worktree only. First prove all historical
+        // Stage guards, then reverse precisely their known replacements so
+        // one reviewed feature patch can apply to identical T23 sources.
+        const path=ownedPath(stageRoot,file.path);
+        let source=(await readFile(path)).toString("utf8");
+        for(const [from,to] of guard.replacements){
+          ensure(source.split(to).length===2,"Stage-only guard reversal ambiguous");
+          source=source.replace(to,()=>from);
+        }
+        ensure(blob(source)===file.beforeBlob,
+          "Stage guard reversal did not restore exact T23 before-blob");
+        await writeFile(path,source,{mode:0o644});
+      }
       for(const folder of [stageRoot,productionRoot])
         ensure(blob(await readFile(ownedPath(folder,file.path)))===file.beforeBlob,
           "T23 original source blob drift: "+file.path);
@@ -164,6 +196,32 @@ export async function assembleUlcT29DualFeature({keepBuild=false}={}){
       for(const folder of [stageRoot,productionRoot])
         ensure(blob(await readFile(ownedPath(folder,file.path)))===file.afterBlob,
           "T29 after-blob mismatch: "+file.path);
+      const guard=STAGE_ONLY_PATCHES.find(g=>g.path===file.path);
+      if(guard){
+        const path=ownedPath(stageRoot,file.path);
+        let source=(await readFile(path)).toString("utf8");
+        for(const [from,to] of guard.replacements){
+          ensure(source.split(from).length===2,
+            "Stage-only guard reapplication ambiguous");
+          source=source.replace(from,()=>to);
+        }
+        ensure(blob(source)===file.stageAfterBlob,
+          "reviewed Stage readiness after-blob mismatch: "+file.path);
+        await writeFile(path,source,{mode:0o644});
+      }
+    }
+    // Final proof: all FOUR immutable Stage-only guard differences still
+    // exist on the full T29 source; no new Stage/Prod drift is allowed.
+    for(const guard of STAGE_ONLY_PATCHES){
+      const prodText=(await readFile(ownedPath(productionRoot,guard.path))).toString("utf8");
+      const stageText=(await readFile(ownedPath(stageRoot,guard.path))).toString("utf8");
+      let expected=prodText;
+      for(const [from,to] of guard.replacements){
+        ensure(expected.split(from).length===2,
+          "T29 final Stage guard anchor ambiguous: "+guard.path);
+        expected=expected.replace(from,()=>to);
+      }
+      assert.equal(stageText,expected,"T29 Stage safety guard was weakened: "+guard.path);
     }
     for(const file of manifest.newFiles){
       const original=ownedPath(process.cwd(),file.path);
