@@ -26,8 +26,8 @@ const ALLOWED=[
 ].map(name=>PATH_PREFIX+name);
 const CATALOG_MAINTENANCE=Object.freeze({
   path:PATH_PREFIX+"index.ts",
-  beforeBlob:"5e228ac39fc8b1bc3b3dce7275a73d89de6742a4",
-  afterBlob:"51c26653c324f216cc33a720d28fecbdaf565a19",
+  beforeBlob:"d6759991b53a4aa5a9392571d91c8102d0b09724",
+  afterBlob:"983f3b227dbefe044d5c8dd540a4d53f09c44458",
   original:String.raw`      const url = new URL(request.url);
       const staticUiResponse = generatedUiResponse(request);`,
   reviewed:String.raw`      const url = new URL(request.url);
