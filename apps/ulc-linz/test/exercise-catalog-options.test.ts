@@ -83,6 +83,55 @@ describe("ULC T29 standalone option repository and validation",()=>{
     expect(seen).toHaveLength(2);
   });
 
+  it("keeps a shared per-org lock throughout both overview reads and uses the rename lock key",async()=>{
+    const seen:string[]=[];
+    let releaseRead!:()=>void;
+    let readStarted!:()=>void;
+    const pendingRead=new Promise<void>(resolve=>{releaseRead=resolve;});
+    const started=new Promise<void>(resolve=>{readStarted=resolve;});
+    const client:UlcExerciseOptionSqlClient={
+      unsafe:async()=>[],
+      begin:async fn=>{
+        seen.push("begin");
+        const result=await fn({unsafe:async(sql,params)=>{
+          expect(params).toEqual(["ulc-linz-preview"]);
+          seen.push(sql);
+          return [];
+        }});
+        seen.push("commit");
+        return result;
+      },
+    };
+    const options=new PostgresUlcExerciseOptionRepository(client);
+    const reading=options.withReadLock("ulc-linz-preview",async()=>{
+      seen.push("read catalog started");
+      readStarted();
+      await pendingRead;
+      seen.push("read catalog and options completed");
+      return 42;
+    });
+    await started;
+    expect(seen.some(entry=>entry.includes("pg_advisory_xact_lock_shared"))).toBe(true);
+    expect(seen).not.toContain("commit");
+    releaseRead();
+    await expect(reading).resolves.toBe(42);
+    expect(seen[seen.length-2]).toBe("read catalog and options completed");
+    expect(seen[seen.length-1]).toBe("commit");
+
+    const lockQueries=seen.filter(entry=>entry.includes("pg_advisory_xact_lock"));
+    seen.length=0;
+    await options.withWriteLock("ulc-linz-preview",async()=>undefined);
+    const writeQuery=seen.find(entry=>entry.includes("pg_advisory_xact_lock"))??"";
+    expect(lockQueries).toHaveLength(1);
+    expect(lockQueries[0]).toContain("pg_advisory_xact_lock_shared(");
+    expect(writeQuery).toContain("pg_advisory_xact_lock(");
+    expect(writeQuery).not.toContain("_shared");
+    // Both lock kinds must derive their key from the exact same
+    // organization-scoped PostgreSQL hash expression.
+    expect(lockQueries[0]!.replace("pg_advisory_xact_lock_shared(",
+      "pg_advisory_xact_lock(")).toBe(writeQuery);
+  });
+
   it("fails closed for unapproved fields, category parent drift and semicolon-delimited material",()=>{
     for(const invalid of [
       {action:"create",kind:"category",label:"Test",organizationId:"other"},
