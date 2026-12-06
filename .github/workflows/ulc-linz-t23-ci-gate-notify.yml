@@ -58,11 +58,12 @@ jobs:
             .status == "ahead" and .truncated != true and
             (([.files[].filename] | sort) ==
              (["AGENTS.md",
+               ".github/workflows/ci.yml",
                ".github/workflows/ulc-linz-t23-ci-gate-notify.yml",
                "tooling/ulc-linz-t23-ci-gate-notify.test.mjs"] | sort))
           ' <<<"$compare" >/dev/null
           # Candidate Worker/source can only be the previously reviewed one:
-          # no files other than the three explicitly whitelisted governance files
+          # no files other than the four explicitly whitelisted CI/governance files
           # may have changed since that exact approved/CI-proven release base.
           issue="$root/issues/716"
           marker='<!-- ulc-linz-t23-ci-gate-ready-v1 -->'
