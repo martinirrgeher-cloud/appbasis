@@ -147,6 +147,12 @@ test("T29 migration keeps all PostgreSQL DO block delimiters valid without execu
   assert.doesNotMatch(sql,/^DO \$$/m);
   assert.doesNotMatch(sql,/^END \$;$/m);
   assert.match(sql,/DATABASE MUTATION \/ GRANT: separate Stage and Production operator GO required/);
+  for(const name of ["ulc_linz_exercise_catalog_item",
+    "appbasis_exercise_catalog_item","ulc_linz_exercise_parameter",
+    "appbasis_exercise_catalog_parameter"])
+    assert.match(sql,new RegExp("has_table_privilege\\(role_name,'public\\."+name+"','UPDATE'\\)"));
+  assert.match(sql,/T29 STOP: application role lacks existing catalog\/parameter rename rights/);
+  assert.doesNotMatch(sql,/GRANT\\s+UPDATE\\s+ON\\s+public\\.appbasis_exercise_catalog_parameter/i);
 });
 
 test("T29 audited builder has no provider/SQL/worker write paths",async()=>{
