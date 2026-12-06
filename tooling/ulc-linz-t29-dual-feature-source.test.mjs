@@ -74,11 +74,11 @@ test("T29 auto cleanup and malicious arbitrary cleanup target are fail-closed",a
 
 test("T29 migration keeps all PostgreSQL DO block delimiters valid without executing DDL",async()=>{
   const sql=await readFile(new URL("./ulc-linz-t29-exercise-options-migration.sql",import.meta.url),"utf8");
-  assert.equal((sql.match(/^DO \\$\\$/gm)??[]).length,4);
-  assert.equal((sql.match(/^END \\$\\$;$/gm)??[]).length,4);
-  assert.doesNotMatch(sql,/^DO \\$/m);
-  assert.doesNotMatch(sql,/^END \\$;$/m);
-  assert.match(sql,/DATABASE MUTATION \\/ GRANT: separate Stage and Production operator GO required/);
+  assert.equal((sql.match(/^DO \$\$$/gm)??[]).length,4);
+  assert.equal((sql.match(/^END \$\$;$/gm)??[]).length,4);
+  assert.doesNotMatch(sql,/^DO \$$/m);
+  assert.doesNotMatch(sql,/^END \$;$/m);
+  assert.match(sql,/DATABASE MUTATION \/ GRANT: separate Stage and Production operator GO required/);
 });
 
 test("T29 audited builder has no provider/SQL/worker write paths",async()=>{
