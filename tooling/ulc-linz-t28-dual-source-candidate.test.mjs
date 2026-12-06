@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleUlcT23Source } from "./ulc-linz-t23-production-release.mjs";
@@ -136,7 +137,7 @@ test("T28 denies unreviewed output hash / duplicated replacement anchor and remo
 });
 
 test("T28 itself has no network/provider/SQL/permission mutations",()=>{
-  const text=readFileSource();
+  const text=readFileSync(new URL("./ulc-linz-t28-dual-source-candidate.mjs", import.meta.url),"utf8");
   assert.doesNotMatch(text, /\b(?:fetch|curl|wrangler|neonctl|psql)\s*\(/i);
   assert.doesNotMatch(text, /\b(?:INSERT INTO|UPDATE public\.|DELETE FROM|TRUNCATE|ALTER TABLE|GRANT|REVOKE)\b/i);
   assert.match(text, /assembleUlcT19StageSource\(/);
@@ -145,10 +146,3 @@ test("T28 itself has no network/provider/SQL/permission mutations",()=>{
   assert.match(text, /deployApproved:false/);
 });
 
-function readFileSource(){
-  return (awaitSyncRead(new URL("./ulc-linz-t28-dual-source-candidate.mjs", import.meta.url)));
-}
-function awaitSyncRead(url){
-  return requireReadFileSync(url,"utf8");
-}
-import {readFileSync as requireReadFileSync} from "node:fs";
