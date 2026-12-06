@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
+import {spawnSync} from "node:child_process";
 
 const yaml=await readFile(new URL("../.github/workflows/ulc-linz-t39-excel-stage-release.yml",import.meta.url),"utf8");
 const step=name=>{
@@ -98,4 +99,30 @@ test("T39 release YAML here-doc markers all have valid indentation",()=>{
   assert.ok(open.length>=6);
   assert.equal(open.length,close.length);
   assert.ok(close.every(x=>x==="          NODE"));
+});
+
+test("T39 EVERY YAML literal Bash run block parses with bash -n without credentials",()=>{
+  const lines=yaml.split("\n");
+  let checked=0;
+  for(let i=0;i<lines.length;i++){
+    const m=/^(\s*)run:\s*\|\s*$/.exec(lines[i]);
+    if(!m)continue;
+    const indent=m[1].length;
+    const code=[];
+    for(let n=i+1;n<lines.length;n++){
+      const line=lines[n];
+      if(!line.trim()){code.push("");continue;}
+      const leading=line.match(/^ */)[0].length;
+      if(leading<=indent)break;
+      assert.ok(leading>=indent+2,"malformed block indentation at YAML line "+(n+1));
+      code.push(line.slice(indent+2));
+    }
+    const script=code.join("\n")+"\n";
+    const parsed=spawnSync("bash",["-n"],{input:script,encoding:"utf8"});
+    assert.equal(parsed.status,0,
+      "T39 bash -n FAILED in YAML run block starting line "+(i+1)+
+      ":\n"+(parsed.stderr||parsed.error?.message||"unknown syntax error"));
+    if(parsed.status===0)checked++;
+  }
+  assert.ok(checked>=8,"all critical Stage release shell steps must be bash-checked");
 });
