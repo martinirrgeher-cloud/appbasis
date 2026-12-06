@@ -48,11 +48,13 @@ test("T23 preflight refreshes only the byte-verified DOM fixture, never worker c
  const regression=production.indexOf("      - name: Typecheck and regress T20/T21/T22");
  assert.ok(build>=0 && fixture>build && regression>fixture);
  const fixtureStep=production.slice(fixture,regression);
- const file="apps/ulc-linz/test/user-admin-invitations-ui.test.ts";
- assert.ok(fixtureStep.includes("fixture='"+file+"'"));
+ const target="apps/ulc-linz/test/user-admin-invitations-ui.test.ts";
+ const source="tooling/fixtures/ulc-linz-t23-user-admin-invitations-ui.test.ts";
+ assert.ok(fixtureStep.includes("target='"+target+"'"));
+ assert.ok(fixtureStep.includes("fixture='"+source+"'"));
  assert.ok(fixtureStep.includes("c186c8c319bfdff38f52b06062168bf3b6314d57"));
  assert.equal(fixtureStep.split("70faf5cb65e3f3a74a24e681ccf06d9e4a3bef98").length,3);
- assert.ok(fixtureStep.includes('cp -- "$fixture" "$BUILD_ROOT/$fixture"'));
+ assert.ok(fixtureStep.includes('cp -- "$fixture" "$BUILD_ROOT/$target"'));
  assert.doesNotMatch(fixtureStep,/wrangler|\.\/worker\/|deploy|migrate/);
 });
 
