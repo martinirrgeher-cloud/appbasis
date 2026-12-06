@@ -286,7 +286,8 @@ jobs:
             # Concurrency fence must reject a 50/50 split even when the old
             # 100% version remains first in the provider response.
             jq -e '.success==true and (.result.deployments[0].versions | length)==1
-              and .result.deployments[0].versions[0].percentage==100'               "$RUNNER_TEMP/t39-last-$name.json" >/dev/null
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t39-last-$name.json" >/dev/null
             cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-last-$name.json") \
               <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-before-$name.json")
           done
