@@ -7,6 +7,7 @@ on:
       - "tooling/ulc-linz-t19-stage-release.mjs"
       - "tooling/ulc-linz-t19-stage-config.mjs"
       - "tooling/ulc-linz-t19-stage-release.test.mjs"
+      - "tooling/ulc-linz-stage-production-parity.test.mjs"
       - "tooling/ulc-linz-t21-user-admin-stage-overlay.mjs"
       - "tooling/ulc-linz-t22-training-block-stage-overlay.mjs"
       - "apps/ulc-linz/worker/training-documentation-ui.ts"
@@ -61,7 +62,7 @@ jobs:
       - name: Test exact stage scope and reconstruct immutable T19 foundation plus T20/T21/T22 UI
         run: |
           set -euo pipefail
-          node --test tooling/ulc-linz-t19-stage-release.test.mjs
+          node --test tooling/ulc-linz-t19-stage-release.test.mjs tooling/ulc-linz-stage-production-parity.test.mjs
           build_root="$RUNNER_TEMP/ulc-t19-offline-$GITHUB_RUN_ID"
           node tooling/ulc-linz-t19-stage-release.mjs source "$build_root"
           printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
