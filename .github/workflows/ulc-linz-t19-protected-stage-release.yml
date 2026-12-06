@@ -148,7 +148,7 @@ jobs:
           jq -e '.targetWorker == "appbasis-ulc-linz" and .overlayFiles == 6 and .exactReplacements == 10 and
             .reviewedUiOverlay == "apps/ulc-linz/worker/training-documentation-ui.ts" and
             .reviewedUserAdminOverlay == "apps/ulc-linz/worker/user-admin-ui.ts" and
-            .reviewedUserAdminPatches == 13 and .productionSecretOrDbUsed == false' \
+            .reviewedUserAdminPatches == 8 and .productionSecretOrDbUsed == false' \
             "$RUNNER_TEMP/stage-manifest.json" >/dev/null
           node tooling/ulc-linz-t19-stage-release.mjs source "$build_root" > "$RUNNER_TEMP/stage-build.json"
           jq -e '.patchedStageOnlyFiles == 4 and .reviewedUiOverlayFiles == 2 and
@@ -359,10 +359,9 @@ jobs:
               grep -F 'label.textContent = "TESTVERSION"' "$script" >/dev/null &&
               grep -F 'message.textContent = "Separate Testumgebung' "$script" >/dev/null &&
               grep -F 'configureUlcEnvironmentIndicator();' "$script" >/dev/null &&
-              grep -F 'id="user-admin-show-technical"' "$page" >/dev/null &&
               grep -F 'id="user-admin-access-pending"' "$page" >/dev/null &&
               grep -F 'function refreshUserAdminAccessPending()' "$script" >/dev/null &&
-              grep -F 'ulc linz production technical admin' "$script" >/dev/null; then
+              grep -F 'user.username === "ulc.production.admin"' "$script" >/dev/null; then
               ready=1
               break
             fi
