@@ -1,27 +1,20 @@
 /** T21 UI-only patch applied exclusively to the isolated Stage build.
  * Main's byte-pinned T11/T19 production sources must never be edited.
  * Both the unchanged source and exact target are verified as Git blobs.
+ * The existing T18 hide of ulc.production.admin is preserved verbatim.
  */
 export const T21_USER_ADMIN_OVERLAY = Object.freeze({
   "path": "apps/ulc-linz/worker/user-admin-ui.ts",
-  "t19Blob": "3974874187a01f077483094bbb00032ed0c13a35",
-  "reviewedBlob": "b3304c8045676ebc85fc9016a10276b7adf46a46",
+  "t19Blob": "61155b7021b1da87cb918a100d3587b4ccb17485",
+  "reviewedBlob": "a292d29a69a6d0d2bb5f5b639dda12ab1538739a",
   "patches": [
-    [
-      "    </div>\n    <div id=\"user-admin-list\" class=\"user-admin-list\"></div>",
-      "    </div>\n    <label class=\"user-admin-technical-toggle\">\n      <input id=\"user-admin-show-technical\" type=\"checkbox\" />\n      Technische Konten anzeigen\n    </label>\n    <p class=\"user-admin-list-help\">Nur Listenanzeige: Konten werden nicht gesperrt, gelöscht oder in ihren Rechten verändert.</p>\n    <div id=\"user-admin-list\" class=\"user-admin-list\"></div>"
-    ],
     [
       "      <div class=\"user-admin-access-list\" id=\"user-admin-access-list\"></div>\n      <div class=\"user-admin-dialog__footer\">",
       "      <div class=\"user-admin-access-list\" id=\"user-admin-access-list\"></div>\n      <p class=\"user-admin-pending\" id=\"user-admin-access-pending\" role=\"status\" aria-live=\"polite\">Keine ungespeicherten Änderungen.</p>\n      <div class=\"user-admin-dialog__footer\">"
     ],
     [
       ".user-admin-filters input, .user-admin-filters select { width: 100%; min-width: 0; min-height: 40px; font-size: 16px; }\n.user-admin-list { display: grid; gap: 0; min-width: 0; }",
-      ".user-admin-filters input, .user-admin-filters select { width: 100%; min-width: 0; min-height: 40px; font-size: 16px; }\n.user-admin-technical-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: .88rem; cursor: pointer; }\n.user-admin-technical-toggle input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; }\n.user-admin-list-help { margin: 0 0 10px; color: var(--secondary); font-size: .77rem; }\n.user-admin-pending { margin: 10px 0 0; color: var(--secondary); font-size: .84rem; }\n.user-admin-pending[data-dirty=\"true\"] { font-weight: 700; color: var(--text); }\n.user-admin-list { display: grid; gap: 0; min-width: 0; }"
-    ],
-    [
-      "  statusFilter: document.querySelector(\"#user-admin-status-filter\"),\n  form: document.querySelector(\"#user-admin-form\"),",
-      "  statusFilter: document.querySelector(\"#user-admin-status-filter\"),\n  showTechnical: document.querySelector(\"#user-admin-show-technical\"),\n  form: document.querySelector(\"#user-admin-form\"),"
+      ".user-admin-filters input, .user-admin-filters select { width: 100%; min-width: 0; min-height: 40px; font-size: 16px; }\n.user-admin-pending { margin: 10px 0 0; color: var(--secondary); font-size: .84rem; }\n.user-admin-pending[data-dirty=\"true\"] { font-weight: 700; color: var(--text); }\n.user-admin-list { display: grid; gap: 0; min-width: 0; }"
     ],
     [
       "  accessList: document.querySelector(\"#user-admin-access-list\"),\n  accessForm: document.querySelector(\"#user-admin-access-form\"),",
@@ -29,19 +22,7 @@ export const T21_USER_ADMIN_OVERLAY = Object.freeze({
     ],
     [
       "userAdminElements.statusFilter?.addEventListener(\"change\", renderUserAdminList);\nuserAdminElements.role?.addEventListener(\"change\", renderUserAdminTargets);",
-      "userAdminElements.statusFilter?.addEventListener(\"change\", renderUserAdminList);\nuserAdminElements.showTechnical?.addEventListener(\"change\", renderUserAdminList);\nuserAdminElements.accessList?.addEventListener(\"change\", (event) => {\n  if (event.target?.matches?.(\"[data-user-access-module]\")) refreshUserAdminAccessPending();\n});\nuserAdminElements.role?.addEventListener(\"change\", renderUserAdminTargets);"
-    ],
-    [
-      "  if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = \"all\";\n  userAdminElements.list?.replaceChildren();",
-      "  if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = \"all\";\n  if (userAdminElements.showTechnical) userAdminElements.showTechnical.checked = false;\n  userAdminElements.list?.replaceChildren();"
-    ],
-    [
-      "  const statusFilter = userAdminElements.statusFilter?.value || \"all\";\n  const isIncomplete = (user) =>",
-      "  const statusFilter = userAdminElements.statusFilter?.value || \"all\";\n  const showTechnical = userAdminElements.showTechnical?.checked === true;\n  // This is a purely local display filter, never a status/role mutation.\n  // Match the exact previously identified service identity only. In\n  // particular \"ulc.admin\" and all other ordinary admins remain visible.\n  const isTechnical = (user) => user.sourceRole === \"admin\" &&\n    String(user.displayName || \"\").trim().toLocaleLowerCase(\"de-AT\") ===\n      \"ulc linz production technical admin\";\n  const isIncomplete = (user) =>"
-    ],
-    [
-      "    return statusMatches && text.includes(search);",
-      "    return (showTechnical || !isTechnical(user)) &&\n      statusMatches && text.includes(search);"
+      "userAdminElements.statusFilter?.addEventListener(\"change\", renderUserAdminList);\nuserAdminElements.accessList?.addEventListener(\"change\", (event) => {\n  if (event.target?.matches?.(\"[data-user-access-module]\")) refreshUserAdminAccessPending();\n});\nuserAdminElements.role?.addEventListener(\"change\", renderUserAdminTargets);"
     ],
     [
       "  userAdminAccessSnapshot = null;\n  userAdminElements.accessList?.replaceChildren();\n  showMessage(userAdminElements.accessMessage, \"\");",
