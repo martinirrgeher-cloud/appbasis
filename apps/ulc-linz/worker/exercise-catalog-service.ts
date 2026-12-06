@@ -16,10 +16,6 @@ import {
 import type {
   UlcExerciseCatalogRecord,
 } from "./exercise-catalog-postgres";
-import {
-  assertUlcExerciseItemVocabulary,
-  type UlcExerciseOption,
-} from "./exercise-catalog-options";
 
 export interface UlcExerciseCatalogRepository {
   list(
@@ -90,8 +86,6 @@ export interface UlcExerciseCatalogTrainingGroup {
 export interface UlcExerciseCatalogOverview {
   readonly items: readonly UlcExerciseCatalogRecord[];
   readonly trainingGroups: readonly UlcExerciseCatalogTrainingGroup[];
-  /** Absent only in legacy isolated tests; production always has a DB vocabulary. */
-  readonly vocabulary?: readonly UlcExerciseOption[];
 }
 
 export class UlcExerciseCatalogGroupNotFoundError extends Error {
@@ -107,10 +101,8 @@ export function createUlcExerciseCatalogService({
   repository,
   masterdata,
   createId = () => crypto.randomUUID(),
-  options,
 }: {
   repository: UlcExerciseCatalogRepository;
-  options?: {list(organizationId: string): Promise<readonly UlcExerciseOption[]>};
   masterdata: Pick<
     {
       readOrganizationSnapshot(
@@ -156,16 +148,9 @@ export function createUlcExerciseCatalogService({
     exerciseId: string,
     input: CreateUlcExerciseCatalogItemInput,
   ): Promise<UlcExerciseCatalogItem> {
-    const allowed = options === undefined ? undefined : await options.list(organizationId);
-    if (allowed !== undefined) assertUlcExerciseItemVocabulary(input,allowed);
     const item = createUlcExerciseCatalogItem(
       { ...input, isActive: true },
-      { id: exerciseId, organizationId,
-        ...(allowed===undefined?{}:{
-          allowedCategoryKeys:allowed.filter(x=>x.kind==="category").map(x=>x.key),
-          allowedParameterKeys:allowed.filter(x=>x.kind==="parameter").map(x=>x.key),
-        }),
-      },
+      { id: exerciseId, organizationId },
     );
     const groups = await activeGroups(organizationId);
     const activeGroupIds = new Set(groups.map((group) => group.id));
@@ -180,15 +165,13 @@ export function createUlcExerciseCatalogService({
       organizationId: string,
       identityId: string,
     ): Promise<UlcExerciseCatalogOverview> {
-      const [items, trainingGroups, vocabulary] = await Promise.all([
+      const [items, trainingGroups] = await Promise.all([
         repository.list(organizationId, identityId),
         activeGroups(organizationId),
-        options===undefined?Promise.resolve(undefined):options.list(organizationId),
       ]);
       return Object.freeze({
         items,
         trainingGroups,
-        ...(vocabulary===undefined?{}:{vocabulary}),
       });
     },
 
