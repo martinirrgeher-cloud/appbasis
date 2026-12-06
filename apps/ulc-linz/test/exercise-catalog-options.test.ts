@@ -8,6 +8,7 @@ import {
   type UlcExerciseOption,
   type UlcExerciseOptionSqlClient,
 } from "../worker/exercise-catalog-options";
+import type { CreateUlcExerciseCatalogItemInput } from "../worker/exercise-catalog-domain";
 
 const category:UlcExerciseOption={kind:"category",key:"x_custom",label:"Koordination",
   parentKey:null,inputType:null,unit:"",sortOrder:140,revision:1,isActive:true};
@@ -23,6 +24,12 @@ const input={
   equipment:["Miniband"],parameters:[{key:"x_reps",label:"Rhythmus",inputType:"number" as const,
     unit:"Takte",defaultValue:"4",minValue:1,maxValue:10,stepValue:1}],
 };
+// The historical T23 source still has static category/parameter unions.
+// This test deliberately sends untrusted JSON with future custom keys;
+// the runtime allowlist, not the historical compile-time union, must decide.
+function assertDynamicVocabulary(value:unknown, options:readonly UlcExerciseOption[]) {
+  return assertUlcExerciseItemVocabulary(value as CreateUlcExerciseCatalogItemInput, options);
+}
 const fakeRow={
   kind:category.kind,key:category.key,label:category.label,parent_key:null,input_type:null,
   unit:"",sort_order:category.sortOrder,revision:1,is_active:true,
@@ -30,13 +37,13 @@ const fakeRow={
 
 describe("ULC T29 standalone option repository and validation",()=>{
   it("uses organization-scoped option validation and rejects foreign or unlisted values",()=>{
-    expect(()=>assertUlcExerciseItemVocabulary(input,vocabulary)).not.toThrow();
-    expect(()=>assertUlcExerciseItemVocabulary({...input,subcategory:"Andere"},vocabulary)).toThrow();
-    expect(()=>assertUlcExerciseItemVocabulary({...input,equipment:["Fremdmaterial"]},vocabulary)).toThrow();
-    expect(()=>assertUlcExerciseItemVocabulary({...input,parameters:[
+    expect(()=>assertDynamicVocabulary(input,vocabulary)).not.toThrow();
+    expect(()=>assertDynamicVocabulary({...input,subcategory:"Andere"},vocabulary)).toThrow();
+    expect(()=>assertDynamicVocabulary({...input,equipment:["Fremdmaterial"]},vocabulary)).toThrow();
+    expect(()=>assertDynamicVocabulary({...input,parameters:[
       {...input.parameters[0]!,inputType:"text" as const}]},vocabulary)).toThrow();
-    expect(()=>assertUlcExerciseItemVocabulary({...input,categoryKey:"x_nope"},vocabulary)).toThrow();
-    expect(()=>assertUlcExerciseItemVocabulary(input,ULC_EXERCISE_DEFAULT_OPTIONS)).toThrow();
+    expect(()=>assertDynamicVocabulary({...input,categoryKey:"x_nope"},vocabulary)).toThrow();
+    expect(()=>assertDynamicVocabulary(input,ULC_EXERCISE_DEFAULT_OPTIONS)).toThrow();
   });
 
   it("requires the same transaction advisory lock for option create/rename and catalog writes",async()=>{
