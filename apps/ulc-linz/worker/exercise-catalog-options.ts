@@ -152,6 +152,24 @@ export class PostgresUlcExerciseOptionRepository {
     ].join(" "),[requireId(organizationId)]);
     return Object.freeze(rows.map(rowOption));
   }
+  /** Hold a SHARED transaction advisory lock until the entire catalog
+   * overview (items plus option labels) has been fetched. Option renames
+   * and catalog writes take the EXCLUSIVE lock with the same per-org key.
+   * This prevents a mixed before/after rename response even when the item
+   * and vocabulary repositories use different pooled SQL connections.
+   * Concurrent catalog readers may proceed together.
+   */
+  withReadLock<T>(organizationId:string,
+    callback:()=>Promise<T>):PromiseLike<T>{
+    const org=requireId(organizationId);
+    return this.#sql.begin(async(tx)=>{
+      await tx.unsafe(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended("+
+          "jsonb_build_array('ulc-t29-exercise-vocabulary',$1::text)::text,0))",
+        [org]);
+      return callback();
+    });
+  }
   /** All option writes and every exercise create/update use the SAME org-wide
    * PostgreSQL advisory transaction lock. No option rename can interleave
    * between option allowlist validation and an exercise's own SQL transaction.
