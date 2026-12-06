@@ -107,13 +107,13 @@ const entries=Object.freeze([
 export async function assembleUlcT38Source({keepBuild=false}={}){
   ensure(typeof keepBuild==="boolean","keepBuild is not boolean");
   const newFiles=[
-    {path:ROOT+NEW,blob:pinned.module},
-    {path:"apps/ulc-linz/test/exercise-catalog-single-sheet.test.ts",blob:pinned.singleSheetTest},
+    {source:ROOT+NEW,target:ROOT+NEW,blob:pinned.module},
+    {source:"tooling/ulc-linz-t38-fixtures/exercise-catalog-single-sheet.test.ts",target:"apps/ulc-linz/test/exercise-catalog-single-sheet.test.ts",blob:pinned.singleSheetTest},
   ];
   for(const entry of newFiles){
-    const st=await lstat(entry.path);
-    ensure(st.isFile()&&!st.isSymbolicLink()&&sha(await readFile(entry.path))===entry.blob,
-      "new T38 module/test differs from pinned reviewed source: "+entry.path);
+    const st=await lstat(entry.source);
+    ensure(st.isFile()&&!st.isSymbolicLink()&&sha(await readFile(entry.source))===entry.blob,
+      "new T38 module/test differs from pinned reviewed source: "+entry.source);
   }
   const p=await assembleUlcT29DualFeature({keepBuild:true});
   let keep=false;
@@ -135,11 +135,11 @@ export async function assembleUlcT38Source({keepBuild=false}={}){
           "T38 post-patch readback mismatch for "+entry.path);
       }
       for(const entry of newFiles){
-        const copied=join(root,entry.path);
+        const copied=join(root,entry.target);
         ensure(resolve(copied).startsWith(resolve(root)+sep),"copy escape attempt");
-        await writeFile(copied,await readFile(entry.path),{flag:"wx",mode:0o644});
+        await writeFile(copied,await readFile(entry.source),{flag:"wx",mode:0o644});
         ensure(sha(await readFile(copied))===entry.blob,
-          "T38 copy drift for "+entry.path);
+          "T38 copy drift for "+entry.target);
       }
     }
     for(const entry of entries){
