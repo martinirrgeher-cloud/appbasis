@@ -1,8 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
-  STAGE_ONLY_PATCHES, STAGING_WORKER, STAGING_URL, STAGING_DB, STAGING_ROLE,
+  STAGE_ONLY_PATCHES, T20_STAGE_UI_OVERLAY, T20_HANDOFF_FROM, T20_HANDOFF_TO, STAGING_WORKER, STAGING_URL, STAGING_DB, STAGING_ROLE,
   STAGING_CALENDAR_MARKER, replaceExactlyOnce,
 } from "./ulc-linz-t19-stage-release.mjs";
 import { renderUlcT19StageConfig } from "./ulc-linz-t19-stage-config.mjs";
@@ -34,6 +35,26 @@ describe("T19 isolated stage derivative", () => {
     assert.ok(STAGE_ONLY_PATCHES.every(p=>!p.path.includes("production-protected.ts")));
     assert.equal(STAGE_ONLY_PATCHES.filter(p=>p.path.endsWith("registration-calendar-activation.ts")).length,1);
   });
+  it("applies T20 handoff only to the isolated Stage tree; production source pin remains intact", async () => {
+    assert.equal(T20_STAGE_UI_OVERLAY.path, "apps/ulc-linz/worker/training-documentation-ui.ts");
+    assert.equal(T20_STAGE_UI_OVERLAY.t19Blob, "154cdf739ba4077c6a3bccd88af988fea948902e");
+    assert.equal(T20_STAGE_UI_OVERLAY.reviewedBlob, "d21ce04b835654343407696f2f5480a43ce3c499");
+    assert.notEqual(T20_STAGE_UI_OVERLAY.t19Blob, T20_STAGE_UI_OVERLAY.reviewedBlob);
+    assert.ok(STAGE_ONLY_PATCHES.every(p => p.path !== T20_STAGE_UI_OVERLAY.path));
+    const protectedSource = await readFile(new URL("../" + T20_STAGE_UI_OVERLAY.path, import.meta.url));
+    const gitHash = (bytes) => createHash("sha1")
+      .update("blob " + bytes.length + "\0")
+      .update(bytes).digest("hex");
+    assert.equal(gitHash(protectedSource), T20_STAGE_UI_OVERLAY.t19Blob);
+    const protectedText = protectedSource.toString("utf8");
+    const reviewedText = replaceExactlyOnce(protectedText,T20_HANDOFF_FROM,T20_HANDOFF_TO);
+    assert.equal(gitHash(Buffer.from(reviewedText,"utf8")), T20_STAGE_UI_OVERLAY.reviewedBlob);
+    assert.ok(T20_HANDOFF_FROM.includes("await loadTrainingDocumentationDay(true);"));
+    assert.ok(T20_HANDOFF_TO.includes("if (!trainingDocumentationReady || trainingDocumentationBusy) return false;"));
+    assert.ok(T20_HANDOFF_TO.includes("return loadTrainingDocumentationDay(true);"));
+    // The pinned current main file may never directly contain the tested T20 overlay.
+    assert.ok(!protectedText.includes("return loadTrainingDocumentationDay(true);"));
+  });
   it("runs guarded database preflight inside the already-installed immutable T19 tree", async () => {
     const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
     const start = workflow.indexOf("      - name: Check real Stage schema, exact application role and essential protection (read only)");
@@ -64,7 +85,9 @@ describe("T19 isolated stage derivative", () => {
     assert.match(step, /diff -q "\$RUNNER_TEMP\/production-version-before\.txt" "\$RUNNER_TEMP\/production-version-after\.txt"/);
     assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T19-STAGE/);
     assert.match(workflow, /- verify/);
-    const deployStep = workflow.slice(workflow.indexOf("      - name: Deploy exact protected T19 derivative only to isolated Stage Worker"));
+    const deployStart = workflow.indexOf("      - name: Deploy protected T19 base plus reviewed T20 UI only to isolated Stage Worker");
+    assert.ok(deployStart >= 0, "required Stage-only deploy step missing");
+    const deployStep = workflow.slice(deployStart);
     assert.match(deployStep, /if: inputs\.mode == 'deploy'/);
     assert.ok(!deployStep.includes("--name appbasis-ulc-linz-production"));
   });

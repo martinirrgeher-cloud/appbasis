@@ -17,7 +17,22 @@ export const STAGING_URL = "https://appbasis-ulc-linz.martin-irrgeher.workers.de
 export const STAGING_DB = "appbasis_ulc_linz_preview";
 export const STAGING_ROLE = "appbasis_ulc_linz_preview_application";
 export const STAGING_CALENDAR_MARKER = "t19-stage-protected";
-export const STAGING_RELEASE = "t19-exact-protected-preview-20261205";
+export const STAGING_RELEASE = "t20-reviewed-documentation-handoff-20261206";
+
+// The T19 source is an immutable historical release, not today's main.
+// An ordinary edit to main would silently be absent from the Stage Worker.
+// Only this reviewed, exact-blob T20 UI delta may be applied IN THE BUILD.
+// Production's T11-pinned source file in main remains byte-for-byte unchanged.
+export const T20_STAGE_UI_OVERLAY = Object.freeze({
+  path: "apps/ulc-linz/worker/training-documentation-ui.ts",
+  t19Blob: "154cdf739ba4077c6a3bccd88af988fea948902e",
+  reviewedBlob: "d21ce04b835654343407696f2f5480a43ce3c499",
+});
+
+// Inline reviewed, deterministic UI delta: never mutate the T11-pinned
+// source file in main, which is enforced by production-contract tests.
+export const T20_HANDOFF_FROM = "async function openTrainingDocumentationForDay(subjectId, sessionDate) {\n  if (!trainingDocumentationReady) return false;\n  if (\n    trainingDocumentationDirty &&\n    !(await prepareTrainingDocumentationForLeave())\n  ) {\n    return false;\n  }\n  const member = trainingDocumentationMemberships.find((entry) => entry.subjectId === subjectId);\n  if (member && trainingDocumentationGroups.some((entry) => entry.id === member.groupId)) {\n    trainingDocumentationSelectedGroupId = member.groupId;\n  } else if (!trainingDocumentationGroupRequired) {\n    trainingDocumentationSelectedGroupId = \"\";\n  }\n  renderTrainingDocumentationGroups();\n  renderTrainingDocumentationSubjects();\n  if (trainingDocumentationElements.subject) {\n    trainingDocumentationElements.subject.value = subjectId;\n  }\n  if (trainingDocumentationElements.date) {\n    trainingDocumentationElements.date.value = sessionDate;\n  }\n  showAppSection(\"training-documentation\");\n  await loadTrainingDocumentationDay(true);\n  return true;\n}\n";
+export const T20_HANDOFF_TO = "async function openTrainingDocumentationForDay(subjectId, sessionDate) {\n  // A prior day fetch/save can still be active while another view requests a\n  // handoff. Do not change the selector underneath that in-flight operation.\n  if (!trainingDocumentationReady || trainingDocumentationBusy) return false;\n  if (\n    trainingDocumentationDirty &&\n    !(await prepareTrainingDocumentationForLeave())\n  ) {\n    return false;\n  }\n  // The confirmation may itself have initiated a write. Recheck after await.\n  if (trainingDocumentationBusy || !trainingDocumentationReady) return false;\n  // Never hand off to a subject outside the already-authorized module list.\n  if (!trainingDocumentationSubjects.some((entry) => entry.id === subjectId)) {\n    return false;\n  }\n  const member = trainingDocumentationMemberships.find(\n    (entry) => entry.subjectId === subjectId &&\n      trainingDocumentationGroups.some((group) => group.id === entry.groupId),\n  );\n  if (trainingDocumentationGroupRequired && !member) return false;\n  if (member) {\n    trainingDocumentationSelectedGroupId = member.groupId;\n  } else {\n    trainingDocumentationSelectedGroupId = \"\";\n  }\n  renderTrainingDocumentationGroups();\n  renderTrainingDocumentationSubjects();\n  if (trainingDocumentationElements.subject) {\n    trainingDocumentationElements.subject.value = subjectId;\n  }\n  if (trainingDocumentationElements.date) {\n    trainingDocumentationElements.date.value = sessionDate;\n  }\n  showAppSection(\"training-documentation\");\n  // The caller must not report a successful handoff when the actual day GET\n  // failed (or was blocked). The service still applies its own auth checks.\n  return loadTrainingDocumentationDay(true);\n}\n";
 
 export const STAGE_ONLY_PATCHES = Object.freeze([
   Object.freeze({
@@ -92,14 +107,21 @@ export function stageOnlyManifest() {
   assertAllowed(new Set(STAGE_ONLY_PATCHES.map(p => p.path)).size === 4, "duplicate patch path");
   assertAllowed(STAGE_ONLY_PATCHES.reduce((sum,p) => sum + p.replacements.length, 0) === 10,
     "unexpected staging replacement count");
+  assertAllowed(T20_STAGE_UI_OVERLAY.path === "apps/ulc-linz/worker/training-documentation-ui.ts" &&
+    /^[a-f0-9]{40}$/.test(T20_STAGE_UI_OVERLAY.t19Blob) &&
+    /^[a-f0-9]{40}$/.test(T20_STAGE_UI_OVERLAY.reviewedBlob) &&
+    T20_STAGE_UI_OVERLAY.t19Blob !== T20_STAGE_UI_OVERLAY.reviewedBlob &&
+    !STAGE_ONLY_PATCHES.some(p => p.path === T20_STAGE_UI_OVERLAY.path),
+    "T20 overlay must be one isolated, byte-pinned UI file");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     targetWorker: STAGING_WORKER,
     stageDatabase: STAGING_DB,
     stageRole: STAGING_ROLE,
-    overlayFiles: 4,
+    overlayFiles: 5,
     exactReplacements: 10,
-    source: "T19 exact published protected Worker",
+    reviewedUiOverlay: T20_STAGE_UI_OVERLAY.path,
+    source: "T19 exact published protected Worker with one reviewed T20 UI file",
     sourceCodeChangedOutsideIsolatedBuild: false,
     productionSecretOrDbUsed: false,
   });
@@ -129,12 +151,31 @@ export async function assembleUlcT19StageSource(root) {
     assertAllowed(gitBlobHash(await readFile(path)) !== patch.originalBlob,
       "staging patch did not modify original");
   }
+  // Overlay after the four Stage-only attestation patches. Reject changed
+  // historical T19 input AND any unknown UI patch content.
+  const uiPath = resolve(base, T20_STAGE_UI_OVERLAY.path);
+  assertAllowed(uiPath.startsWith(base + sep), "T20 overlay escapes build root");
+  const originalUi = await readFile(uiPath);
+  assertAllowed(gitBlobHash(originalUi) === T20_STAGE_UI_OVERLAY.t19Blob,
+    "unexpected historical T19 documentation UI; refusing T20 overlay");
+  const reviewedUi = replaceExactlyOnce(
+    originalUi.toString("utf8"), T20_HANDOFF_FROM, T20_HANDOFF_TO,
+  );
+  assertAllowed(gitBlobHash(Buffer.from(reviewedUi, "utf8")) === T20_STAGE_UI_OVERLAY.reviewedBlob,
+    "unexpected reviewed T20 documentation UI fingerprint; refusing build");
+  assertAllowed(reviewedUi.includes("trainingDocumentationBusy") &&
+    reviewedUi.includes("return loadTrainingDocumentationDay(true);"),
+    "T20 documentation handoff guard absent");
+  await writeFile(uiPath, reviewedUi, { mode: 0o644 });
+  assertAllowed(gitBlobHash(await readFile(uiPath)) === T20_STAGE_UI_OVERLAY.reviewedBlob,
+    "T20 UI overlay read-back mismatch");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     buildRoot: base,
-    sourceBase: "T19",
+    sourceBase: "T19+reviewed-T20-UI",
     patchedStageOnlyFiles: 4,
-    publishedWorkerFilesPreserved: 46,
+    reviewedUiOverlayFiles: 1,
+    publishedWorkerFilesPreserved: 45,
     databaseMigrations: 0,
     targetWorker: STAGING_WORKER,
   });
