@@ -158,7 +158,7 @@ jobs:
             await cleanupT31StageBridge(JSON.parse(await readFile(f,"utf8")));
             await rm(f);
             console.log("T34 temporary signed Stage source cleaned.");
-            NODE
+          NODE
           fi
 
       - name: Offline-only result
