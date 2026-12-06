@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,12 +12,23 @@ import {
   t28GitBlob,
   validateUlcT28Recipe,
   assembleUlcT28DualCandidate,
+  cleanupUlcT28DualBuild,
 } from "./ulc-linz-t28-dual-source-candidate.mjs";
 
 const UI = "apps/ulc-linz/worker/training-blocks-ui.ts";
 const FROM = 'class="training-block-filter-search"';
-const TO = 'class="training-block-filter-search t28-offline-fixture"';
+const TO = 'class="training-block-filter-search t28-offline-fixture" data-t28="$$ $&"';
 const RELEASE_SHA = "f".repeat(40);
+
+function worktreeRegistrations() {
+  const cmd=spawnSync("git",["worktree","list","--porcelain"],{
+    cwd:process.cwd(),encoding:"utf8",
+  });
+  assert.equal(cmd.status,0,"Git worktree inventory must be available");
+  assert.ifError(cmd.error);
+  return new Set(cmd.stdout.split("\n")
+    .filter(x=>x.startsWith("worktree ")).map(x=>x.slice(9)));
+}
 
 let futureRecipe;
 async function reviewedFixture() {
@@ -34,12 +46,22 @@ async function reviewedFixture() {
       uiPatches:[{
         path:UI,
         beforeBlob:t28GitBlob(bytes),
-        afterBlob:t28GitBlob(input.replace(FROM,TO)),
+        afterBlob:t28GitBlob(input.replace(FROM,()=>TO)),
         replacements:[[FROM,TO]],
       }],
     };
     return futureRecipe;
-  } finally {await rm(root,{recursive:true,force:true});}
+  } finally {
+    const path=join(root,"production");
+    if (worktreeRegistrations().has(path)) {
+      const result=spawnSync("git",["worktree","remove","--force",path],{
+        cwd:process.cwd(),encoding:"utf8",
+      });
+      assert.equal(result.status,0,"synthetic T23 fixture must unregister its worktree");
+    }
+    await rm(root,{recursive:true,force:true});
+    assert.ok(!worktreeRegistrations().has(path),"synthetic T23 fixture Git registration leaked");
+  }
 }
 
 test("T28 invalid recipes fail closed before any source checkout", async () => {
@@ -79,7 +101,10 @@ test("T28 invalid recipes fail closed before any source checkout", async () => {
 
 test("T28 builds both full protected workers from immutable T23, changes ONLY reviewed candidate UI and four Stage-only guards", async () => {
   const recipe=await reviewedFixture();
+  const before=worktreeRegistrations();
   const build=await assembleUlcT28DualCandidate(recipe,{keepBuild:true});
+  assert.ok(worktreeRegistrations().has(build.stageRoot));
+  assert.ok(worktreeRegistrations().has(build.productionRoot));
   try {
     assert.equal(build.baseReleaseSha,T23_LIVE_RELEASE_SHA);
     assert.equal(build.featureId,recipe.featureId);
@@ -102,6 +127,8 @@ test("T28 builds both full protected workers from immutable T23, changes ONLY re
     assert.deepEqual(stage,prod);
     assert.equal(t28GitBlob(stage),recipe.uiPatches[0].afterBlob);
     assert.ok(stage.toString("utf8").includes(TO));
+    assert.ok(stage.toString("utf8").includes('data-t28="$$ $&"'));
+    assert.ok(TO.includes("$$") && TO.includes("$&"),"test must catch String.replace template expansion");
     assert.ok(!stage.toString("utf8").includes(FROM));
 
     for(const guard of STAGE_ONLY_PATCHES){
@@ -117,11 +144,14 @@ test("T28 builds both full protected workers from immutable T23, changes ONLY re
       assert.notDeepEqual(ps,pp);
     }
   } finally {
-    await rm(build.buildRoot,{recursive:true,force:true});
+    await cleanupUlcT28DualBuild(build);
+    assert.deepEqual(worktreeRegistrations(),before,
+      "test build must delete BOTH Git registrations as well as temp directories");
   }
 });
 
 test("T28 denies unreviewed output hash / duplicated replacement anchor and removes failed isolated builds", async () => {
+  const before=worktreeRegistrations();
   const wrongHash=structuredClone(await reviewedFixture());
   wrongHash.uiPatches[0].afterBlob="0".repeat(40);
   await assert.rejects(assembleUlcT28DualCandidate(wrongHash),
@@ -134,6 +164,21 @@ test("T28 denies unreviewed output hash / duplicated replacement anchor and remo
   absentAnchor.uiPatches[0].replacements=[["not found in production source",TO]];
   await assert.rejects(assembleUlcT28DualCandidate(absentAnchor),
     /patch input anchor missing or repeated/);
+  assert.deepEqual(worktreeRegistrations(),before,
+    "error/rollback must unregister both temporary Git worktrees");
+});
+
+test("T28 normal auto-cleanup unregisters both Git worktrees; arbitrary cleanup paths are refused", async () => {
+  const before=worktreeRegistrations();
+  const result=await assembleUlcT28DualCandidate(await reviewedFixture());
+  assert.equal(result.sourceInventoriesIdentical,true);
+  assert.ok(!("buildRoot" in result));
+  assert.deepEqual(worktreeRegistrations(),before);
+  await assert.rejects(cleanupUlcT28DualBuild({
+    buildRoot:process.cwd(),
+    stageRoot:join(process.cwd(),"preview"),
+    productionRoot:join(process.cwd(),"production")
+  }),/cleanup target is not an owned isolated T28 build/);
 });
 
 test("T28 itself has no network/provider/SQL/permission mutations",()=>{
