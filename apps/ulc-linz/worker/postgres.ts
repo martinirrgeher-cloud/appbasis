@@ -56,7 +56,6 @@ import {
   assertUlcProtectedCatalogProductionReadiness,
 } from "./exercise-catalog-protected-runtime-readiness";
 import { createUlcExerciseCatalogService } from "./exercise-catalog-service";
-import { PostgresUlcExerciseOptionRepository } from "./exercise-catalog-options";
 import {
   createUlcLinzKindertrainingAccessService,
   type UlcLinzKindertrainingAccessService,
@@ -212,7 +211,6 @@ export interface GeneratedPostgresApplicationRuntime {
   kidsStatistics?: Pick<PostgresUlcU12StatisticsRepository, "read">;
   youthCategories: Pick<PostgresUlcYouthCategoryRepository, "list" | "create" | "update">;
   exerciseCatalog: ReturnType<typeof createUlcExerciseCatalogService>;
-  exerciseCatalogOptions?: Pick<PostgresUlcExerciseOptionRepository, "list" | "save">;
   trainingBlocks: UlcTrainingBlockService;
   trainingPlans: UlcTrainingPlanService;
   trainingDocumentation: TrainingDocumentationService;
@@ -648,15 +646,12 @@ export async function createGeneratedPostgresApplicationRuntime(
     } else if (options.exerciseCatalogRuntimeMode === "standard-module-protected-production") {
       await assertUlcProtectedCatalogProductionReadiness(applicationSql);
     }
-    const exerciseCatalogOptions = new PostgresUlcExerciseOptionRepository(applicationSql);
     const exerciseCatalog = createUlcExerciseCatalogService({
       repository: createUlcExerciseCatalogRuntimeRepository({
         mode: options.exerciseCatalogRuntimeMode ?? "legacy",
         sql: applicationSql,
-        vocabulary: exerciseCatalogOptions,
       }),
       masterdata: athleteMasterdata,
-      options: exerciseCatalogOptions,
     });
     // The experimental block usage writer is not deployed by default.
     // Both opt-in paths fail closed on wrong SQL role, schema or privileges.
@@ -749,7 +744,6 @@ export async function createGeneratedPostgresApplicationRuntime(
       u14Statistics, kidsStatistics,
       youthCategories,
       exerciseCatalog,
-      exerciseCatalogOptions,
       trainingBlocks,
       trainingPlans,
       trainingDocumentation,
