@@ -95,6 +95,10 @@ test("T36 requires 100% postrelease and unchanged Production including Stage aut
   assert.ok(post);
   assert.match(post,/test "\$after_stage" != "\$before_stage"/);
   assert.match(post,/BETTER_AUTH_SECRET/);
+  assert.match(post,/APPBASIS_BUILD_SHA/);
+  assert.match(post,/b.text===process.env.GITHUB_SHA/);
+  assert.match(post,/APPBASIS_RUNTIME_ENVIRONMENT/);
+  assert.match(post,/b.text==="generated-preview-ulc-linz"/);
   assert.match(post,/SECURITY_LOG_HYPERDRIVE/);
   assert.match(post,/\.result\.deployments\[0\]\.versions\[0\]\.percentage==100/);
   assert.match(post,/t36-deploy-appbasis-ulc-linz-production\.json/);
