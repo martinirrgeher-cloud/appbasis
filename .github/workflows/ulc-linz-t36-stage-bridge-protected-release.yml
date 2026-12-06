@@ -1,0 +1,522 @@
+name: ULC Linz T36 - protected Stage bridge release (operator GO)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t36-stage-bridge-protected-release.yml"
+      - "tooling/ulc-linz-t36-stage-bridge-protected-release.test.mjs"
+      - "docs/ULC-LINZ-T36-STAGE-BRIDGE-PROTECTED-RELEASE.md"
+      - "tooling/ulc-linz-t31-stage-bridge.mjs"
+      - "tooling/ulc-linz-t34-stage-release-prep.mjs"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: READ-ONLY preflight or separately approved Stage-only deploy
+        type: choice
+        required: true
+        default: preflight
+        options:
+          - preflight
+          - deploy
+      confirmation:
+        description: CHECK-ULC-T36-BRIDGE or DEPLOY-ULC-T36-BRIDGE-503
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact current merged main SHA
+        required: true
+        type: string
+      backup_attestation:
+        description: Deploy only - exact current T33 snapshot and isolated restore attested in Issue 716 (no Neon key in this job)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generated-preview-ulc-linz
+  cancel-in-progress: false
+
+jobs:
+  t36-no-provider-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Prove Stage-only and read-only workflow
+        run: node --test tooling/ulc-linz-t36-stage-bridge-protected-release.test.mjs tooling/ulc-linz-t34-stage-release-prep.test.mjs
+
+  t36-stage-readonly-provider-preflight:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: generated-preview-ulc-linz
+    env:
+      STAGE_WORKER: appbasis-ulc-linz
+      STAGE_MODE: ${{ inputs.mode }}
+      STAGE_URL: https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+      APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+
+    steps:
+      - name: Require exact current main, first attempt, Stage-only confirmation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          case "$STAGE_MODE" in
+            preflight) test "$CONFIRMATION" = CHECK-ULC-T36-BRIDGE ;;
+            deploy) test "$CONFIRMATION" = DEPLOY-ULC-T36-BRIDGE-503 ;;
+            *) echo "T36 STOP: invalid release mode" >&2; exit 1 ;;
+          esac
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          test "$STAGE_URL" = https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/t36-main-readonly.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' \
+            "$RUNNER_TEMP/t36-main-readonly.json" >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Reprove T31 bridge source and T36 read-only boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t36-stage-bridge-protected-release.test.mjs \
+            tooling/ulc-linz-t34-stage-release-prep.test.mjs \
+            tooling/ulc-linz-t31-stage-bridge.test.mjs \
+            tooling/ulc-linz-t31-bridge-rollback-contract.test.mjs
+
+      - name: Validate only existing Stage credentials (no migration credential)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN APPBASIS_DATABASE_URL APPBASIS_SECURITY_LOG_DATABASE_URL; do
+            value="$(printenv "$key")"
+            test -n "$value" || { echo "T36 STOP: missing Stage-only input $key" >&2; exit 1; }
+            echo "::add-mask::$value"
+          done
+          node --input-type=module <<'NODE'
+          import {validateUlcLinzD4PreviewDatabaseUrls}
+            from "./tooling/ulc-linz-d4-preview-hyperdrive.mjs";
+          const p=validateUlcLinzD4PreviewDatabaseUrls(
+            process.env.APPBASIS_DATABASE_URL,
+            process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
+          );
+          if(p.application.user!=="appbasis_ulc_linz_preview_application"||
+             p.securityLog.user!=="appbasis_ulc_linz_preview_security_log"||
+             p.application.database!=="appbasis_ulc_linz_preview")
+            throw Error("T36 STOP: non-preview credential scope");
+          console.log("Stage URL/user scope validated, no credential values output.");
+          NODE
+
+      - name: Check Cloudflare Stage and Production Workers with GET only
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "$auth" "$base/workers/workers/$name" \
+              > "$RUNNER_TEMP/t36-worker-$name.json"
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "$auth" "$base/workers/scripts/$name/deployments" \
+              > "$RUNNER_TEMP/t36-deploy-$name.json"
+            jq -e --arg worker "$name" \
+              '.success == true and .result.name == $worker
+                and .result.subdomain.enabled == true
+                and .result.subdomain.previews_enabled == false
+                and (.result.references.domains | length) == 0' \
+              "$RUNNER_TEMP/t36-worker-$name.json" >/dev/null
+            jq -e '.success == true and (.result.deployments | length) > 0
+              and (.result.deployments[0].versions | length) == 1
+              and .result.deployments[0].versions[0].percentage == 100
+              and (.result.deployments[0].versions[0].version_id | length) > 0' \
+              "$RUNNER_TEMP/t36-deploy-$name.json" >/dev/null
+          done
+          jq -r '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/t36-deploy-appbasis-ulc-linz.json" \
+            > "$RUNNER_TEMP/t36-stage-version.txt"
+          jq -r '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/t36-deploy-appbasis-ulc-linz-production.json" \
+            > "$RUNNER_TEMP/t36-production-version.txt"
+          test "$(cat "$RUNNER_TEMP/t36-stage-version.txt")" != \
+            "$(cat "$RUNNER_TEMP/t36-production-version.txt")"
+          echo "Stage/Production Worker versions independently present, routes checked by Cloudflare GET."
+
+      - name: Resolve Stage Hyperdrive bindings using existing GET-only resolver
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tooling/ulc-linz-d4-preview-hyperdrive.mjs resolve \
+            > "$RUNNER_TEMP/t36-hyperdrives.json"
+          jq -e '.applicationId != null and .securityLogId != null
+            and .applicationId != .securityLogId' \
+            "$RUNNER_TEMP/t36-hyperdrives.json" >/dev/null
+          echo "Existing Stage Hyperdrive IDs resolved by GET without disclosure."
+
+      - name: Pin exact deployed Stage version Hyperdrive bindings against resolver (GET only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cat "$RUNNER_TEMP/t36-stage-version.txt")"
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/appbasis-ulc-linz/versions/$version" \
+            > "$RUNNER_TEMP/t36-stage-live-bindings.json"
+          node --input-type=module <<'NODE'
+          import {readFile} from "node:fs/promises";
+          const dir=process.env.RUNNER_TEMP;
+          const live=JSON.parse(await readFile(dir+"/t36-stage-live-bindings.json","utf8"));
+          const ids=JSON.parse(await readFile(dir+"/t36-hyperdrives.json","utf8"));
+          const bindings=live?.result?.resources?.bindings;
+          if(live?.success!==true||!Array.isArray(bindings))
+            throw Error("T36 STOP: Stage version binding response missing");
+          for(const [name,id] of [["HYPERDRIVE",ids.applicationId],
+                                  ["SECURITY_LOG_HYPERDRIVE",ids.securityLogId]]){
+            const matches=bindings.filter(b=>b.name===name&&b.type==="hyperdrive");
+            if(matches.length!==1||matches[0].id!==id)
+              throw Error("T36 STOP: Stage deployed Hyperdrive differs from isolated Stage resolver");
+          }
+          const auth=bindings.filter(b=>b.name==="BETTER_AUTH_SECRET"&&b.type==="secret_text");
+          const origin=bindings.filter(b=>b.name==="APPBASIS_BASE_URL"&&b.type==="plain_text");
+          if(auth.length!==1||origin.length!==1||
+             origin[0].text!=="https://appbasis-ulc-linz.martin-irrgeher.workers.dev")
+            throw Error("T36 STOP: Stage auth secret or origin binding missing");
+          console.log("Stage deployed version binding IDs match isolated Stage GET-only resolver.");
+          NODE
+
+      - name: Assemble SIGNED bridge with verified real Stage bindings (no upload)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {readFile,writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleT31StageBridge,cleanupT31StageBridge}
+            from "./tooling/ulc-linz-t31-stage-bridge.mjs";
+          import {assertT34StageBridgeProof,T34_SYNTHETIC_APP_ID,T34_SYNTHETIC_LOG_ID}
+            from "./tooling/ulc-linz-t34-stage-release-prep.mjs";
+          import {renderUlcT19StageConfig}
+            from "./tooling/ulc-linz-t19-stage-config.mjs";
+          const p=await assembleT31StageBridge({keepBuild:true});
+          let stored=false;
+          try{
+            assertT34StageBridgeProof(p);
+            const ids=JSON.parse(await readFile(join(process.env.RUNNER_TEMP,
+              "t36-hyperdrives.json"),"utf8"));
+            if(typeof ids.applicationId!=="string"||
+               typeof ids.securityLogId!=="string"||
+               ids.applicationId===ids.securityLogId||
+               [ids.applicationId,ids.securityLogId].some(id=>
+                 id===T34_SYNTHETIC_APP_ID||id===T34_SYNTHETIC_LOG_ID||
+                 id.includes("not-real")||id.includes("production")))
+              throw Error("T36 STOP: real distinct Stage Hyperdrive IDs required");
+            const config=renderUlcT19StageConfig({
+              applicationHyperdriveId:ids.applicationId,
+              securityHyperdriveId:ids.securityLogId,
+              buildSha:process.env.GITHUB_SHA,
+            });
+            if(config.name!=="appbasis-ulc-linz"||
+               config.vars.APPBASIS_BASE_URL!==
+                 "https://appbasis-ulc-linz.martin-irrgeher.workers.dev"||
+               config.vars.APPBASIS_RUNTIME_ENVIRONMENT!=="generated-preview-ulc-linz"||
+               config.hyperdrive.length!==2||config.r2_buckets!==undefined||
+               config.keep_vars!==true||config.preview_urls!==false)
+              throw Error("T36 STOP: exact signed Stage Worker config differs");
+            await writeFile(join(p.bridgeRoot,"apps/ulc-linz",
+              "wrangler.t36-stage-checked.generated.json"),
+              JSON.stringify(config,null,2)+"\n",{flag:"wx",mode:0o600});
+            await writeFile(join(process.env.RUNNER_TEMP,"t36-owned.json"),
+              JSON.stringify({buildRoot:p.buildRoot,bridgeRoot:p.bridgeRoot}),
+              {flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupT31StageBridge(p);}
+          console.log("T36 real Stage binding config assembled; NO PROVIDER WRITE.");
+          NODE
+
+      - name: Typecheck and Wrangler dry-run exact signed bridge with REAL Stage binding IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(jq -er '.bridgeRoot' "$RUNNER_TEMP/t36-owned.json")"
+          test -s "$root/apps/ulc-linz/wrangler.t36-stage-checked.generated.json"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          cd "$root/apps/reference"
+          env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID \
+            pnpm exec wrangler deploy --cwd ../ulc-linz \
+              --config wrangler.t36-stage-checked.generated.json \
+              --dry-run --experimental-provision=false --experimental-auto-create=false
+          echo "T36 actual Stage-bindings compiler dry-run PASS; no upload, no traffic."
+
+      - name: Read Stage database metadata in an explicit READ ONLY transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --input-type=module <<'NODE'
+          import {createPostgresDatabase} from "./packages/database/src/node-runtime.mjs";
+          const db=createPostgresDatabase(process.env.APPBASIS_DATABASE_URL);
+          try{
+            const rows=await db.client.begin(async tx=>{
+              await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+              return tx.unsafe([
+                "SELECT current_database() AS database_name, current_user AS role_name,",
+                "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,",
+                "(SELECT count(*)::int FROM public.appbasis_training_group WHERE organization_id='ulc-linz-preview') AS stage_groups,",
+                "(SELECT count(*)::int FROM public.appbasis_training_group WHERE organization_id<>'ulc-linz-preview') AS foreign_groups,",
+                "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options_present,",
+                "(SELECT count(*)::int FROM pg_catalog.pg_trigger t",
+                " JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid",
+                " WHERE c.relname IN ('ulc_linz_training_attendance','ulc_linz_training_registration','ulc_linz_training_registration_change')",
+                " AND t.tgname IN ('ulc_linz_training_attendance_subject_fence','ulc_linz_training_registration_subject_fence','ulc_linz_training_registration_change_subject_fence')",
+                " AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal) AS training_fences,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_catalog_item','UPDATE') AS legacy_catalog_update,",
+                "has_table_privilege(current_user,'public.appbasis_exercise_catalog_item','UPDATE') AS standard_catalog_update,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE') AS legacy_parameter_update,",
+                "has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE') AS standard_parameter_update",
+              ].join(" "));
+            });
+            const r=rows[0];
+            if(rows.length!==1||
+               r.database_name!=="appbasis_ulc_linz_preview"||
+               r.role_name!=="appbasis_ulc_linz_preview_application"||
+               r.table_count!==69||r.options_present!==false||
+               r.stage_groups<1||r.foreign_groups!==0||
+               r.training_fences!==3||
+               r.legacy_catalog_update!==true||
+               r.standard_catalog_update!==true||
+               r.legacy_parameter_update!==true||
+               r.standard_parameter_update!==true)
+              throw Error("T36 STOP: Stage schema drift, wrong role, or missing rights");
+            console.log("Stage Preview organization, 69 tables, app role and four UPDATE ACL PASS (READ ONLY).");
+          }finally{await db.client.end().catch(()=>{});}
+          NODE
+
+      - name: Verify public Stage marker, no login and no mutating request
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+            --header 'Cache-Control: no-cache' "$STAGE_URL/" > "$RUNNER_TEMP/t36-stage.html"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+            --header 'Cache-Control: no-cache' "$STAGE_URL/app.js" > "$RUNNER_TEMP/t36-stage.js"
+          grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t36-stage.html" >/dev/null
+          grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t36-stage.js" >/dev/null
+          echo "Public Stage TESTVERSION marker verified with anonymous GET."
+
+
+      - name: Record T36 READ ONLY preflight evidence (never deploy in preflight mode)
+        if: inputs.mode == 'preflight'
+        shell: bash
+        run: |
+          echo '### T36 signed Stage bridge provider preflight PASS - NO DEPLOY' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Exact main, current Cloudflare Stage/Production 100% deployments and existing auth/bindings verified by GET' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Signed T31 bridge reassembled, Stage real-binding TypeScript and Wrangler dry-run PASS' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Preview database actual role, 69 tables, 3 fences, 4 update ACLs checked READ ONLY' >> "$GITHUB_STEP_SUMMARY"
+          echo '- For Stage upload the currently valid T33 backup/isolated restore needs fresh independent Neon readback and separate operator GO' >> "$GITHUB_STEP_SUMMARY"
+          echo '- HTTP 503 catalog-write maintenance ONLY after an explicitly approved separate deploy' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require independent T33 recovery operator attestation before Stage upload
+        if: inputs.mode == 'deploy'
+        shell: bash
+        env:
+          BACKUP_ATTESTATION: ${{ inputs.backup_attestation }}
+        run: |
+          set -euo pipefail
+          test "$BACKUP_ATTESTATION" = "T33-snap-holy-dawn-b1qg1v5e-br-orange-darkness-b15232kp-checked"
+          node --input-type=module <<'NODE'
+          // Strict expiry cap. The operator must independently check Neon LIVE
+          // because this workflow deliberately has NO Neon API key.
+          const expire=Date.parse("2026-12-20T23:59:00Z");
+          if(!(Date.now()<expire&&Date.now()>Date.parse("2026-12-06T19:34:15Z")))
+            throw Error("T36 STOP: reviewed T33 Stage backup attestation expired");
+          console.log("T36 Stage backup attestation and fixed TTL checked; independent Neon GET mandatory.");
+          NODE
+
+      - name: Reconfirm immutable main and unchanged Stage PLUS Production deployment before upload
+        if: inputs.mode == 'deploy'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/t36-main-pre-upload.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' \
+            "$RUNNER_TEMP/t36-main-pre-upload.json" >/dev/null
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t36-before-upload-$name.json"
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t36-before-upload-$name.json" >/dev/null
+            cmp <(jq -r '.result.deployments[0].versions[0].version_id' \
+              "$RUNNER_TEMP/t36-before-upload-$name.json") \
+              <(jq -r '.result.deployments[0].versions[0].version_id' \
+              "$RUNNER_TEMP/t36-deploy-$name.json")
+          done
+
+      - name: DEPLOY only the signed T31 Stage bridge to existing Stage Worker
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          test "$STAGE_MODE" = deploy
+          root="$(jq -er '.bridgeRoot' "$RUNNER_TEMP/t36-owned.json")"
+          config="$root/apps/ulc-linz/wrangler.t36-stage-checked.generated.json"
+          test -s "$config"
+          jq -e '.name=="appbasis-ulc-linz" and .workers_dev==true
+            and .preview_urls==false and .keep_vars==true and
+            .vars.APPBASIS_RUNTIME_ENVIRONMENT=="generated-preview-ulc-linz"
+            and .main=="./worker/production-protected.ts"
+            and .r2_buckets==null and (.hyperdrive | length)==2' "$config" >/dev/null
+          cd "$root/apps/reference"
+          pnpm exec wrangler deploy --cwd ../ulc-linz \
+            --config wrangler.t36-stage-checked.generated.json \
+            --name appbasis-ulc-linz \
+            --experimental-provision=false --experimental-auto-create=false
+          echo "T36 Stage-only bridge upload attempted; Cloudflare readback still required."
+
+      - name: Verify Stage 100 percent, retained bindings, protected HTTP and UNCHANGED Production
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          before_stage="$(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t36-deploy-appbasis-ulc-linz.json")"
+          ready=0
+          for n in $(seq 1 12); do
+            for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+                --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t36-after-$name.json" || true
+            done
+            if jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                and .result.deployments[0].versions[0].percentage==100' \
+                "$RUNNER_TEMP/t36-after-appbasis-ulc-linz.json" >/dev/null 2>&1 &&
+               jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                and .result.deployments[0].versions[0].percentage==100' \
+                "$RUNNER_TEMP/t36-after-appbasis-ulc-linz-production.json" >/dev/null 2>&1; then
+              after_stage="$(jq -er '.result.deployments[0].versions[0].version_id' \
+                "$RUNNER_TEMP/t36-after-appbasis-ulc-linz.json")"
+              if test "$after_stage" != "$before_stage"; then ready=1; break; fi
+            fi
+            if test "$n" -lt 12; then sleep 2; fi
+          done
+          test "$ready" = 1 || { echo "T36 STOP: new Stage 100% version not verified" >&2; exit 1; }
+          cmp <(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t36-deploy-appbasis-ulc-linz-production.json") \
+            <(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t36-after-appbasis-ulc-linz-production.json")
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/appbasis-ulc-linz/versions/$after_stage" > "$RUNNER_TEMP/t36-new-live-bindings.json"
+          node --input-type=module <<'NODE'
+          import {readFile} from "node:fs/promises";
+          const d=process.env.RUNNER_TEMP;
+          const live=JSON.parse(await readFile(d+"/t36-new-live-bindings.json","utf8"));
+          const ids=JSON.parse(await readFile(d+"/t36-hyperdrives.json","utf8"));
+          const bindings=live?.result?.resources?.bindings;
+          if(live?.success!==true||!Array.isArray(bindings))throw Error("T36 STOP: missing deployed bindings");
+          for(const [name,type,id] of [
+            ["HYPERDRIVE","hyperdrive",ids.applicationId],
+            ["SECURITY_LOG_HYPERDRIVE","hyperdrive",ids.securityLogId],
+          ]){
+            const found=bindings.filter(b=>b.name===name&&b.type===type);
+            if(found.length!==1||found[0].id!==id)
+              throw Error("T36 STOP: deployed Stage Hyperdrive changed");
+          }
+          if(bindings.filter(b=>b.name==="BETTER_AUTH_SECRET"&&b.type==="secret_text").length!==1||
+             bindings.filter(b=>b.name==="APPBASIS_BASE_URL"&&b.type==="plain_text"&&
+               b.text==="https://appbasis-ulc-linz.martin-irrgeher.workers.dev").length!==1||
+             bindings.filter(b=>b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
+               b.text===process.env.GITHUB_SHA).length!==1||
+             bindings.filter(b=>b.name==="APPBASIS_RUNTIME_ENVIRONMENT"&&b.type==="plain_text"&&
+               b.text==="generated-preview-ulc-linz").length!==1)
+            throw Error("T36 STOP: Stage auth, origin, signed build SHA or environment binding changed");
+          console.log("T36 Stage deployed binding readback PASS.");
+          NODE
+          stage_ui_ready=0
+          for n in $(seq 1 16); do
+            if curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H 'Cache-Control: no-cache' "$STAGE_URL/" > "$RUNNER_TEMP/t36-after-stage.html" &&
+               curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H 'Cache-Control: no-cache' "$STAGE_URL/app.js" > "$RUNNER_TEMP/t36-after-stage.js" &&
+               grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t36-after-stage.html" >/dev/null &&
+               grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t36-after-stage.js" >/dev/null; then
+              stage_ui_ready=1
+              break
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
+          done
+          test "$stage_ui_ready" = 1 || { echo "T36 STOP: Stage UI not verified after upload" >&2; exit 1; }
+          for path in /api/modules/training-plans /api/modules/training-documentation; do
+            status="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
+              -o /dev/null -w '%{http_code}' "$STAGE_URL$path")"
+            case "$status" in 401|403) : ;; *) echo "T36 STOP: anonymous API exposure ($path=$status)" >&2; exit 1;; esac
+          done
+          echo "### T36 Stage bridge DEPLOY PASS - verified 100% Stage and unchanged Production" >> "$GITHUB_STEP_SUMMARY"
+          echo "- New signed Stage bridge version readback: $after_stage" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stage auth, Hyperdrives, TESTVERSION and anonymous API protections checked" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production Worker version unchanged; no SQL or schema migration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Übungskatalog write maintenance HTTP 503 until separately approved Full T29 Stage release" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up T36 owned signed bridge tree even on failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/t36-owned.json"
+          if test -f "$state"; then
+            node --input-type=module <<'NODE'
+          import {readFile,rm} from "node:fs/promises";
+          import {cleanupT31StageBridge}
+            from "./tooling/ulc-linz-t31-stage-bridge.mjs";
+          const path=process.env.RUNNER_TEMP+"/t36-owned.json";
+          await cleanupT31StageBridge(JSON.parse(await readFile(path,"utf8")));
+          await rm(path);
+          console.log("T36 owned signed Stage tree cleaned.");
+          NODE
+          fi
+
