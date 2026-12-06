@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"
-      - "apps/ulc-linz/test/exercise-catalog-single-sheet.test.ts"
+      - "tooling/ulc-linz-t38-fixtures/exercise-catalog-single-sheet.test.ts"
       - "tooling/ulc-linz-t38-single-sheet-overlay.mjs"
       - "tooling/ulc-linz-t38-single-sheet-overlay.test.mjs"
       - ".github/workflows/ulc-linz-t38-one-sheet-offline.yml"
