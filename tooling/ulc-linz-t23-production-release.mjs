@@ -128,9 +128,9 @@ export async function assembleUlcT23Source(root) {
     "T22 visible filters missing");
   // Production-specific SQL readiness files come unmodified from T19; the four
   // weaker Stage-only readiness/source-origin patches are intentionally absent.
-  const prodReadiness=await readFile(safeFile(base,"apps/ulc-linz/worker/training-documentation-production-readiness.ts"),"utf8");
-  must(prodReadiness.includes('"production"') &&
-    !prodReadiness.includes('"preview"'),"production SQL readiness drift");
+  const prodReadiness=await readFile(safeFile(base,"apps/ulc-linz/worker/training-documentation-production-readiness.ts"));
+  must(gitBlobHash(prodReadiness)==="9002bfa03485014a548de3a76e3249f822a7d860",
+    "T19 production SQL-readiness source altered; refusing Stage-only guards");
   return Object.freeze({
     releaseId:RELEASE_ID,root:base,sourceBase:T19_LIVE_RELEASE_SHA,
     filesCopied:old.filesCopied,reviewedUiOverlays:3,reviewedUiReplacements:14,
