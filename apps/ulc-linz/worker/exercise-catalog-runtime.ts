@@ -320,90 +320,90 @@ export class StandardModuleUlcExerciseCatalogRepository
     if (updated === undefined) throw new UlcExerciseCatalogNotFoundError();
   }
 
+  async #serviceFor(organizationId:string):Promise<ExerciseCatalogService>{
+    if(this.#vocabulary===undefined)return this.#service;
+    const selected=(await this.#vocabulary.list(organizationId))
+      .filter(option=>option.isActive);
+    return new ExerciseCatalogService({
+      repository:this.#standard,
+      definition:createExerciseCatalogDefinition({
+        categories:selected.filter(option=>option.kind==="category")
+          .map(option=>({key:option.key,label:option.label})),
+        difficulties:ULC_EXERCISE_DIFFICULTIES,
+        parameterKeys:selected.filter(option=>option.kind==="parameter")
+          .map(option=>option.key),
+      }),
+    });
+  }
+
   async findDuplicateCandidates(
     organizationId: string,
     input: CreateUlcExerciseCatalogItemInput,
     excludeExerciseId?: string | null,
   ): Promise<readonly ExerciseCatalogDuplicateCandidate[]> {
-    // Core's static legacy definition rejects newly configured keys and even
-    // previously persisted dynamic items. Use current org-scoped definitions.
-    const options=this.#vocabulary===undefined?undefined:
-      await this.#vocabulary.list(organizationId);
-    if(options!==undefined){
-      const selected=options.filter(x=>x.isActive);
-      const definitions=createExerciseCatalogDefinition({
-        categories:selected.filter(x=>x.kind==="category").map(x=>({
-          key:x.key,label:x.label,
-        })),
-        difficulties:ULC_EXERCISE_DIFFICULTIES,
-        parameterKeys:selected.filter(x=>x.kind==="parameter").map(x=>x.key),
-      });
-      return new ExerciseCatalogService({repository:this.#standard,definition:definitions})
-        .findDuplicateCandidates(organizationId,ulcInputToStandardInput(input),excludeExerciseId);
-    }
-    return this.#service.findDuplicateCandidates(
+    return (await this.#serviceFor(organizationId)).findDuplicateCandidates(
       organizationId,ulcInputToStandardInput(input),excludeExerciseId);
   }
 
-  listUsageSummaries(
+  async listUsageSummaries(
     organizationId: string,
   ): Promise<readonly ExerciseCatalogUsageSummary[]> {
-    return this.#service.listUsageSummaries(organizationId);
+    return (await this.#serviceFor(organizationId)).listUsageSummaries(organizationId);
   }
 
-  listUsage(
+  async listUsage(
     organizationId: string,
     exerciseId: string,
     limit?: number,
   ): Promise<readonly ExerciseCatalogUsageEvent[]> {
-    return this.#service.listUsage(organizationId, exerciseId, limit);
+    return (await this.#serviceFor(organizationId)).listUsage(organizationId, exerciseId, limit);
   }
 
-  recordUsage(
+  async recordUsage(
     organizationId: string,
     exerciseId: string,
     input: RecordExerciseCatalogUsageInput,
   ): Promise<ExerciseCatalogUsageEvent | undefined> {
-    return this.#service.recordUsage(organizationId, exerciseId, input);
+    return (await this.#serviceFor(organizationId)).recordUsage(organizationId, exerciseId, input);
   }
 
-  listPrivateMedia(
+  async listPrivateMedia(
     organizationId: string,
     exerciseId: string,
   ): Promise<readonly ExerciseCatalogPrivateMedia[]> {
-    return this.#service.listPrivateMedia(organizationId, exerciseId);
+    return (await this.#serviceFor(organizationId)).listPrivateMedia(organizationId, exerciseId);
   }
 
-  registerPrivateMedia(
+  async registerPrivateMedia(
     organizationId: string,
     exerciseId: string,
     input: RegisterExerciseCatalogPrivateMediaInput,
   ): Promise<ExerciseCatalogPrivateMedia | undefined> {
-    return this.#service.registerPrivateMedia(
+    return (await this.#serviceFor(organizationId)).registerPrivateMedia(
       organizationId,
       exerciseId,
       input,
     );
   }
 
-  requestPrivateMediaDeletion(
+  async requestPrivateMediaDeletion(
     organizationId: string,
     exerciseId: string,
     mediaId: string,
   ): Promise<ExerciseCatalogPrivateMedia | undefined> {
-    return this.#service.requestPrivateMediaDeletion(
+    return (await this.#serviceFor(organizationId)).requestPrivateMediaDeletion(
       organizationId,
       exerciseId,
       mediaId,
     );
   }
 
-  completePrivateMediaDeletion(
+  async completePrivateMediaDeletion(
     organizationId: string,
     exerciseId: string,
     mediaId: string,
   ): Promise<boolean> {
-    return this.#service.completePrivateMediaDeletion(
+    return (await this.#serviceFor(organizationId)).completePrivateMediaDeletion(
       organizationId,
       exerciseId,
       mediaId,
