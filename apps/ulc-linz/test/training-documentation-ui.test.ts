@@ -25,6 +25,28 @@ describe("ULC training documentation UI", () => {
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).not.toContain("!day.plan ||");
   });
 
+  it("fails closed if a plan-to-documentation handoff overlaps a busy request or unauthorized subject", () => {
+    const script = ULC_TRAINING_DOCUMENTATION_SCRIPT;
+    expect(script).toContain(
+      "if (!trainingDocumentationReady || trainingDocumentationBusy) return false;",
+    );
+    expect(script).toContain(
+      "if (trainingDocumentationBusy || !trainingDocumentationReady) return false;",
+    );
+    expect(script).toContain(
+      "trainingDocumentationSubjects.some((entry) => entry.id === subjectId)",
+    );
+    expect(script).toContain(
+      "if (trainingDocumentationGroupRequired && !member) return false;",
+    );
+    expect(script).toContain(
+      "return loadTrainingDocumentationDay(true);",
+    );
+    expect(script).not.toContain(
+      "await loadTrainingDocumentationDay(true);\\n  return true;",
+    );
+  });
+
   it("keeps manual save controls above mobile safe areas", () => {
     expect(ULC_TRAINING_DOCUMENTATION_CSS).toContain("bottom: max(8px, env(safe-area-inset-bottom));");
     expect(ULC_TRAINING_DOCUMENTATION_CSS).toContain(".training-documentation-save-actions { flex-wrap: nowrap; gap: 6px; }");
