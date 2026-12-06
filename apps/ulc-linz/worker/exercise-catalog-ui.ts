@@ -1150,15 +1150,17 @@ function isExerciseCatalogOption(option) {
 function applyExerciseCatalogVocabulary(options) {
   if(!Array.isArray(options)||!options.every(isExerciseCatalogOption))
     throw new Error("INVALID_EXERCISE_VOCABULARY");
-  // Preserve unsaved parameter input values when a shared option is renamed.
-  if(exerciseCatalogReady&&!elements.exerciseCatalogEditor?.hidden)
-    syncExerciseCatalogParameterDraftsFromDom();
+  // Preserve unsaved form/parameter values while refreshing a shared list.
+  const editorOpen=exerciseCatalogReady&&!elements.exerciseCatalogEditor?.hidden;
+  const materials=editorOpen?parseExerciseEquipment():[];
+  const subcategory=editorOpen?elements.exerciseCatalogSubcategory?.value||"":"";
+  if(editorOpen)syncExerciseCatalogParameterDraftsFromDom();
   exerciseCatalogVocabulary=options.slice();
   if(exerciseCatalogReady){
     initializeExerciseCatalogFilters();
     if(!elements.exerciseCatalogEditor?.hidden){
-      renderExerciseCatalogSubcategoryOptions(elements.exerciseCatalogSubcategory?.value||"");
-      renderExerciseCatalogEquipmentChoices(parseExerciseEquipment());
+      renderExerciseCatalogSubcategoryOptions(subcategory);
+      renderExerciseCatalogEquipmentChoices(materials);
       renderExerciseCatalogParameters();
     }
     renderExerciseCatalogList();
@@ -3220,6 +3222,10 @@ async function refreshExerciseCatalogAfterImport() {
   const groups = payload?.catalog?.trainingGroups;
   const features = payload?.module?.features;
   const edit = payload?.access?.edit;
+  const vocabulary=payload?.catalog?.vocabulary;
+  if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+    throw new Error("INVALID_EXERCISE_VOCABULARY");
+  exerciseCatalogVocabulary=vocabulary.slice();
   if (
     payload?.module?.moduleId !== "exercise_catalog" ||
     features === null ||
@@ -3664,6 +3670,7 @@ for (const control of document.querySelectorAll("[data-exercise-catalog-tab]")) 
   });
 }
 elements.exerciseCatalogCategory?.addEventListener("change", () => {
+  renderExerciseCatalogSubcategoryOptions();
   const selected = [
     ...(elements.exerciseCatalogSimilar?.querySelectorAll(
       "input[type='checkbox']:checked",
