@@ -65,7 +65,7 @@ describe("T19 isolated stage derivative", () => {
     assert.notEqual(T21_USER_ADMIN_OVERLAY.path, T20_STAGE_UI_OVERLAY.path);
     const protectedSource = await readFile(new URL("../" + T21_USER_ADMIN_OVERLAY.path, import.meta.url));
     const hashBlob = bytes => createHash("sha1")
-      .update("blob " + bytes.length + "\\0").update(bytes).digest("hex");
+      .update("blob " + bytes.length + "\0").update(bytes).digest("hex");
     assert.equal(hashBlob(protectedSource), T21_USER_ADMIN_OVERLAY.t19Blob);
     let revised = protectedSource.toString("utf8");
     for (const [from,to] of T21_USER_ADMIN_OVERLAY.patches) {
@@ -112,7 +112,7 @@ describe("T19 isolated stage derivative", () => {
     assert.match(step, /grep -F 'message\.textContent = "Separate Testumgebung' "\$script"/);
     assert.doesNotMatch(step, /grep -F 'Separate Testumgebung' "\$page"/);
     assert.match(step, /diff -q "\$RUNNER_TEMP\/production-version-before\.txt" "\$RUNNER_TEMP\/production-version-after\.txt"/);
-    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T19-STAGE/);
+    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T21-STAGE/);
     assert.match(workflow, /- verify/);
     const deployStart = workflow.indexOf("      - name: Deploy reviewed T20 and T21 UI only to isolated Stage Worker");
     assert.ok(deployStart >= 0, "required Stage-only deploy step missing");
