@@ -24,6 +24,7 @@ const pinned=Object.freeze({
   indicator:"e475a15c40b5072a1db7eda6667d28ac2818b144",
   module:"e26442120178e0c8791a183f465796fd9e0a1103",
   indicatorTest:"f213fca639a277471d93752944e5e8ce329c949f",
+  singleSheetTest:"cdc13117d490c88b6dbb84cca99119bfa2c13b42",
 });
 const sha=(data)=>{
   const bytes=Buffer.isBuffer(data)?data:Buffer.from(data);
@@ -105,10 +106,15 @@ const entries=Object.freeze([
 ]);
 export async function assembleUlcT38Source({keepBuild=false}={}){
   ensure(typeof keepBuild==="boolean","keepBuild is not boolean");
-  const source=await readFile(ROOT+NEW);
-  const st=await lstat(ROOT+NEW);
-  ensure(st.isFile()&&!st.isSymbolicLink()&&sha(source)===pinned.module,
-    "single-sheet v4 module differs from pinned reviewed source");
+  const newFiles=[
+    {path:ROOT+NEW,blob:pinned.module},
+    {path:"apps/ulc-linz/test/exercise-catalog-single-sheet.test.ts",blob:pinned.singleSheetTest},
+  ];
+  for(const entry of newFiles){
+    const st=await lstat(entry.path);
+    ensure(st.isFile()&&!st.isSymbolicLink()&&sha(await readFile(entry.path))===entry.blob,
+      "new T38 module/test differs from pinned reviewed source: "+entry.path);
+  }
   const p=await assembleUlcT29DualFeature({keepBuild:true});
   let keep=false;
   try{
@@ -128,11 +134,13 @@ export async function assembleUlcT38Source({keepBuild=false}={}){
         ensure((await readFile(path,"utf8"))===next,
           "T38 post-patch readback mismatch for "+entry.path);
       }
-      const copied=join(root,ROOT+NEW);
-      ensure(resolve(copied).startsWith(resolve(root)+sep),"copy escape attempt");
-      await writeFile(copied,source,{flag:"wx",mode:0o644});
-      ensure(sha(await readFile(copied))===pinned.module,
-        "new v4 module was modified in candidate");
+      for(const entry of newFiles){
+        const copied=join(root,entry.path);
+        ensure(resolve(copied).startsWith(resolve(root)+sep),"copy escape attempt");
+        await writeFile(copied,await readFile(entry.path),{flag:"wx",mode:0o644});
+        ensure(sha(await readFile(copied))===entry.blob,
+          "T38 copy drift for "+entry.path);
+      }
     }
     for(const entry of entries){
       assert.deepEqual(
@@ -145,7 +153,7 @@ export async function assembleUlcT38Source({keepBuild=false}={}){
       featureId:"ulc-t38-single-sheet-xlsx-and-quiet-production",
       sourceBaseline:"T29 signed post-feature + T19 Stage guards",
       sourceModuleBlob:pinned.module,
-      changedSourceBlobs:4,newSourceBlobs:1,
+      changedSourceBlobs:4,newSourceBlobs:2,
       originalT29FeatureBlobs:16,stageOnlyGuardsVerified:4,
       originalProtectedBaselineUntouched:true,
       separateStageGoRequired:true,separateProductionGoRequired:true,
