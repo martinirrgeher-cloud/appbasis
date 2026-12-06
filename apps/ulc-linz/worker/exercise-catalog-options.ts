@@ -24,9 +24,12 @@ export interface UlcExerciseOption {
   readonly revision: number;
   readonly isActive: boolean;
 }
-export interface UlcExerciseOptionSqlClient {
+export interface UlcExerciseOptionTx {
   unsafe(query: string, values?: (string | number | boolean | null)[]):
     PromiseLike<readonly Record<string, unknown>[]>;
+}
+export interface UlcExerciseOptionSqlClient extends UlcExerciseOptionTx {
+  begin<T>(fn: (tx: UlcExerciseOptionTx)=>Promise<T>): PromiseLike<T>;
 }
 export class UlcExerciseOptionConflictError extends Error {
   readonly code = "EXERCISE_OPTION_CONFLICT";
@@ -79,7 +82,8 @@ function requireKey(value: unknown): string {
 function requireLabel(value: unknown,kind: UlcExerciseOptionKind): string {
   const max=(kind==="category"||kind==="subcategory")?100:80;
   if(typeof value!=="string"||!value||value.length>max||
-     value.trim()!==value||/[\x00-\x1f\x7f]/.test(value))
+     value.trim()!==value||/[\x00-\x1f\x7f]/.test(value)||
+     (kind==="material"&&value.includes(";")))
     return invalid("Option label invalid");
   return value;
 }
@@ -148,13 +152,30 @@ export class PostgresUlcExerciseOptionRepository {
     ].join(" "),[requireId(organizationId)]);
     return Object.freeze(rows.map(rowOption));
   }
+  /** All option writes and every exercise create/update use the SAME org-wide
+   * PostgreSQL advisory transaction lock. No option rename can interleave
+   * between option allowlist validation and an exercise's own SQL transaction.
+   * The inner exercise repository can use its existing transaction unchanged.
+   */
+  withWriteLock<T>(organizationId:string,
+    callback:(tx:UlcExerciseOptionTx)=>Promise<T>):PromiseLike<T>{
+    const org=requireId(organizationId);
+    return this.#sql.begin(async(tx)=>{
+      await tx.unsafe(
+        "SELECT pg_advisory_xact_lock(hashtextextended("+
+          "jsonb_build_array('ulc-t29-exercise-vocabulary',$1::text)::text,0))",
+        [org]);
+      return callback(tx);
+    });
+  }
   async save(organizationId:string,raw:unknown):Promise<UlcExerciseOption>{
     const org=requireId(organizationId),body=parseUlcExerciseOptionMutation(raw);
+    return this.withWriteLock(org,async(tx)=>{
     let rows:readonly Record<string,unknown>[];
     try {
       if(body.action==="create"){
         const key="x_"+crypto.randomUUID().replace(/-/g,"");
-        rows=await this.#sql.unsafe([
+        rows=await tx.unsafe([
           "INSERT INTO public.ulc_linz_exercise_option",
           "(organization_id,kind,key,label,parent_key,input_type,unit,sort_order)",
           "SELECT $1,$2,$3,$4,$5,$6,$7,COALESCE((",
@@ -171,7 +192,7 @@ export class PostgresUlcExerciseOptionRepository {
           body.kind==="parameter"?body.unit??"":"",
         ]);
       } else {
-        rows=await this.#sql.unsafe([
+        rows=await tx.unsafe([
           "WITH old AS MATERIALIZED (",
           " SELECT kind,key,label,parent_key FROM public.ulc_linz_exercise_option",
           " WHERE organization_id=$1 AND kind=$2 AND key=$3",
@@ -232,6 +253,7 @@ export class PostgresUlcExerciseOptionRepository {
     if(rows.length===0)throw new UlcExerciseOptionConflictError();
     if(rows.length!==1||!rows[0])throw new Error("INVALID_OPTION_WRITE_RESULT");
     return rowOption(rows[0]);
+    });
   }
 }
 export function assertUlcExerciseItemVocabulary(
