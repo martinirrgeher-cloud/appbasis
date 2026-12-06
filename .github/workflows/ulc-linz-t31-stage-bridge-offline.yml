@@ -8,6 +8,8 @@ on:
       - "tooling/ulc-linz-t31-stage-bridge.test.mjs"
       - "tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"
       - "apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+      - "tooling/ulc-linz-t31-bridge-rollback-readonly.sql"
+      - "tooling/ulc-linz-t31-bridge-rollback-contract.test.mjs"
   push:
     branches: [main]
     paths:
@@ -15,6 +17,9 @@ on:
       - "tooling/ulc-linz-t31-stage-bridge.mjs"
       - "tooling/ulc-linz-t31-stage-bridge.test.mjs"
       - "tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"
+      - "apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+      - "tooling/ulc-linz-t31-bridge-rollback-readonly.sql"
+      - "tooling/ulc-linz-t31-bridge-rollback-contract.test.mjs"
   workflow_dispatch:
     inputs:
       confirmation:
@@ -74,7 +79,8 @@ jobs:
         run: |
           set -euo pipefail
           node --test tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs \
-            tooling/ulc-linz-t31-stage-bridge.test.mjs
+            tooling/ulc-linz-t31-stage-bridge.test.mjs \
+            tooling/ulc-linz-t31-bridge-rollback-contract.test.mjs
 
       - name: Assemble owned Stage bridge (no release)
         shell: bash
