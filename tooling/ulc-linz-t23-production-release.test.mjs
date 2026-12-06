@@ -74,9 +74,8 @@ test("T23 isolated build is exact T19 production plus three SHA-verified accepte
    assert.equal(sha1Blob(b),sha);
    assert.ok(b.toString("utf8").includes(marker));
   }
-  const prod=await readFile(resolve(root,"apps/ulc-linz/worker/training-documentation-production-readiness.ts"),"utf8");
-  assert.ok(prod.includes('"production"'));
-  assert.ok(!prod.includes('"preview"'));
+  const prod=await readFile(resolve(root,"apps/ulc-linz/worker/training-documentation-production-readiness.ts"));
+  assert.equal(sha1Blob(prod),"9002bfa03485014a548de3a76e3249f822a7d860");
   const original=await readFile(new URL("../apps/ulc-linz/worker/training-blocks-ui.ts",import.meta.url));
   assert.equal(sha1Blob(original),"b34e21553ed032bf1acb896829d64bd77bbf0f14");
  }finally{await rm(root,{recursive:true,force:true});}
