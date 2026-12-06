@@ -35,7 +35,7 @@ const BASICS = [
   "Trainingsziel","Beschreibung / Ausführung","Trainerhinweise",
   "Typische Fehler","Aktiv",
 ] as const;
-const FIELDS = ["Parameter","Wert","Minimum","Maximum","Schrittweite","Pflicht","Reihenfolge"] as const;
+const FIELDS = ["Parameter","Bezeichnung","Einheit","Eingabetyp","Wert","Minimum","Maximum","Schrittweite","Pflicht","Reihenfolge"] as const;
 type SlotKind = "material"|"group"|"video"|"similar"|"parameter";
 type Counts = Readonly<Record<SlotKind,number>>;
 const MAX_SLOTS = 100;
@@ -129,10 +129,10 @@ function valuesFor(item:CatalogItem,catalog:UlcExerciseCatalogOverview,counts:Co
   const params=options(catalog).filter(x=>x.kind==="parameter");
   for(let n=0;n<counts.parameter;n++){
     const p=item.parameters[n];
-    if(!p){row.push("","","","","","","");continue;}
+    if(!p){row.push(...Array.from({length:FIELDS.length},()=>""));continue;}
     const current=params.find(x=>x.key===p.key);
     if(!current)throw Error("Planungsparameter '"+p.key+"' von '"+item.name+"' ist nicht verfügbar.");
-    row.push(current.label,p.defaultValue??"",
+    row.push(current.label,p.label,p.unit,p.inputType==="number"?"Zahl":"Text",p.defaultValue??"",
       p.minValue===null?"":String(p.minValue),
       p.maxValue===null?"":String(p.maxValue),
       p.stepValue===null?"":String(p.stepValue),
@@ -169,8 +169,9 @@ function singleSheetXml(catalog:UlcExerciseCatalogOverview,rows:string[][],count
     uniq(catalog.items.map(x=>x.name)),
     uniq(active(catalog,"parameter").map(x=>x.label)),
     ["ja","nein"],
+    ["Zahl","Text"],
   ];
-  for(const [i,name] of ["Kategorie","Unterkategorie","Schwierigkeit","Material","Trainingsgruppe","Ähnliche Übung","Parameter","Ja/Nein"].entries())
+  for(const [i,name] of ["Kategorie","Unterkategorie","Schwierigkeit","Material","Trainingsgruppe","Ähnliche Übung","Parameter","Ja/Nein","Eingabetyp"].entries())
     ensureUniqueLabels(lists[i]!,name);
   const byColumn=new Map<number,number>();
   byColumn.set(1,0);byColumn.set(2,1);byColumn.set(3,2);byColumn.set(8,7);
@@ -185,7 +186,8 @@ function singleSheetXml(catalog:UlcExerciseCatalogOverview,rows:string[][],count
   }
   for(let i=0;i<counts.parameter;i++){
     byColumn.set(cursor,6);
-    byColumn.set(cursor+5,7);
+    byColumn.set(cursor+3,8);
+    byColumn.set(cursor+8,7);
     cursor+=FIELDS.length;
   }
   let validationCount=0;
@@ -312,14 +314,18 @@ function convertRows(
     for(let n=0;n<counts.parameter;n++){
       const values=Array.from({length:FIELDS.length},(_,j)=>cell(cs,at+j));
       at+=FIELDS.length;
-      const [label="",def="",min="",max="",step="",req="",sort=""]=values;
+      const [label="",freeLabel="",freeUnit="",type="",def="",min="",max="",step="",req="",sort=""]=values;
       if(!label){
         if(values.some(Boolean))fail("Planungsparameter ohne Bezeichnung in Zeile "+row.rowNumber+" (Slot "+(n+1)+").");
         continue;
       }
       const parameter=byLabel(pars,label,"Planungsparameter");
+      if(type&&type!=="Zahl"&&type!=="Text")fail("Ungültiger Eingabetyp für "+label+" in Zeile "+row.rowNumber);
+      // Personal label, unit and type belong to the exercise, not only to the
+      // central vocabulary. Preserve even deliberate empty units on import.
       paramRows.push({rowNumber:row.rowNumber,cells:[
-        key,"",name,parameter.key,parameter.label,parameter.unit,parameter.inputType??"number",
+        key,"",name,parameter.key,freeLabel||parameter.label,freeUnit,
+        type==="Zahl"?"number":type==="Text"?"text":parameter.inputType??"number",
         def,min,max,step,req||"nein",sort||String((n+1)*10),
       ]});
     }
