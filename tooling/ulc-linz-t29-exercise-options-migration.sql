@@ -142,7 +142,7 @@ ON CONFLICT DO NOTHING;
 -- Preserve relative input order and deduplicate only equivalent spellings.
 -- Semicolons/newlines cannot roundtrip via the existing semicolon-delimited
 -- Excel material column; stop before schema promotion on incompatible data.
-DO $
+DO $$
 DECLARE table_name text;
 DECLARE bad_material boolean;
 BEGIN
@@ -160,9 +160,9 @@ BEGIN
       RAISE EXCEPTION 'T29 STOP: material contains Excel delimiter/control character in %',table_name;
     END IF;
   END LOOP;
-END $;
+END $$;
 
-DO $
+DO $$
 DECLARE table_name text;
 BEGIN
   FOR table_name IN
@@ -206,7 +206,7 @@ BEGIN
          AND e.equipment IS DISTINCT FROM canonical.equipment
     $query$,table_name,table_name);
   END LOOP;
-END $;
+END $$;
 
 -- Only the existing application role of the TARGET DATABASE gets write rights.
 DO $$
