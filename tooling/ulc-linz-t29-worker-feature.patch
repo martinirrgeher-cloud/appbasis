@@ -1,0 +1,1551 @@
+diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/worker/exercise-catalog-domain.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-domain.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-domain.ts
+@@ -12,8 +12,7 @@ export const ULC_EXERCISE_CATEGORIES = Object.freeze([
+   Object.freeze({ key: "other", label: "Sonstiges" }),
+ ] as const);
+ 
+-export type UlcExerciseCategoryKey =
+-  (typeof ULC_EXERCISE_CATEGORIES)[number]["key"];
++export type UlcExerciseCategoryKey = string; // Built-in keys remain immutable; custom options are allowlisted at the service boundary.
+ 
+ export const ULC_EXERCISE_DIFFICULTIES = Object.freeze([
+   Object.freeze({ key: "easy", label: "Leicht" }),
+@@ -45,8 +44,7 @@ export const ULC_EXERCISE_PARAMETER_KEYS = Object.freeze([
+   "note_text",
+ ] as const);
+ 
+-export type UlcExerciseParameterKey =
+-  (typeof ULC_EXERCISE_PARAMETER_KEYS)[number];
++export type UlcExerciseParameterKey = string; // Same safety boundary as categories.
+ 
+ export type UlcExerciseParameterInputType = "number" | "text";
+ 
+@@ -121,7 +119,13 @@ export class UlcExerciseCatalogValidationError extends Error {
+ 
+ export function createUlcExerciseCatalogItem(
+   input: CreateUlcExerciseCatalogItemInput,
+-  context: { readonly id: string; readonly organizationId: string },
++  context: {
++    readonly id: string;
++    readonly organizationId: string;
++    readonly allowedCategoryKeys?: readonly string[];
++    readonly allowedParameterKeys?: readonly string[];
++    readonly allowStoredDynamicOptions?: boolean;
++  },
+ ): UlcExerciseCatalogItem {
+   const id = requiredIdentifier(context.id, "Exercise id");
+   const groupIds = normalizedUniqueIdentifiers(
+@@ -137,7 +141,8 @@ export function createUlcExerciseCatalogItem(
+       "Exercise cannot be similar to itself.",
+     );
+   }
+-  const parameters = normalizedParameters(input.parameters ?? []);
++  const parameters = normalizedParameters(input.parameters ?? [],
++    context.allowedParameterKeys, context.allowStoredDynamicOptions === true);
+   const videoUrls = normalizeVideoUrls(input.videoUrl, input.videoUrls);
+ 
+   return Object.freeze({
+@@ -147,7 +152,8 @@ export function createUlcExerciseCatalogItem(
+       "Organization id",
+     ),
+     name: requiredText(input.name, "Exercise name", 2, 120),
+-    categoryKey: requiredCategory(input.categoryKey),
++    categoryKey: requiredCategory(input.categoryKey,
++      context.allowedCategoryKeys, context.allowStoredDynamicOptions === true),
+     subcategory: optionalText(input.subcategory, "Exercise subcategory", 100),
+     difficultyKey: optionalDifficulty(input.difficultyKey),
+     goal: optionalText(input.goal, "Exercise goal", 240),
+@@ -192,6 +198,8 @@ export function exerciseCategoryLabel(
+ 
+ function normalizedParameters(
+   inputs: CreateUlcExerciseCatalogItemInput["parameters"],
++  allowedKeys?: readonly string[],
++  allowStoredDynamic = false,
+ ): readonly UlcExerciseParameterDefinition[] {
+   if (!Array.isArray(inputs)) {
+     throw new UlcExerciseCatalogValidationError(
+@@ -238,7 +246,7 @@ function normalizedParameters(
+     }
+ 
+     return Object.freeze({
+-      key: requiredParameterKey(input.key),
++      key: requiredParameterKey(input.key,allowedKeys,allowStoredDynamic),
+       label: requiredText(input.label, "Parameter label", 1, 80),
+       unit: optionalText(input.unit, "Parameter unit", 20) ?? "",
+       inputType: input.inputType,
+@@ -271,16 +279,15 @@ function normalizedParameters(
+   );
+ }
+ 
+-function requiredCategory(value: unknown): UlcExerciseCategoryKey {
+-  if (
+-    typeof value !== "string" ||
+-    !ULC_EXERCISE_CATEGORIES.some((category) => category.key === value)
+-  ) {
+-    throw new UlcExerciseCatalogValidationError(
+-      "Exercise category is invalid.",
+-    );
+-  }
+-  return value as UlcExerciseCategoryKey;
++function requiredCategory(
++  value: unknown, allowedKeys?: readonly string[], allowStoredDynamic = false,
++): UlcExerciseCategoryKey {
++  const valid = typeof value === "string" &&
++    /^[a-z][a-z0-9_]{0,79}$/.test(value) &&
++    (allowedKeys !== undefined ? allowedKeys.includes(value) :
++      allowStoredDynamic || ULC_EXERCISE_CATEGORIES.some(c=>c.key===value));
++  if(!valid) throw new UlcExerciseCatalogValidationError("Exercise category is invalid.");
++  return value as string;
+ }
+ 
+ function optionalDifficulty(value: unknown): UlcExerciseDifficultyKey | null {
+@@ -341,18 +348,16 @@ function normalizeVideoUrls(
+   return Object.freeze(normalized);
+ }
+ 
+-function requiredParameterKey(value: unknown): UlcExerciseParameterKey {
+-  if (
+-    typeof value !== "string" ||
+-    !ULC_EXERCISE_PARAMETER_KEYS.includes(
+-      value as UlcExerciseParameterKey,
+-    )
+-  ) {
+-    throw new UlcExerciseCatalogValidationError(
+-      "Exercise parameter key is invalid.",
+-    );
+-  }
+-  return value as UlcExerciseParameterKey;
++function requiredParameterKey(
++  value: unknown, allowedKeys?: readonly string[], allowStoredDynamic = false,
++): UlcExerciseParameterKey {
++  const valid = typeof value === "string" &&
++    /^[a-z][a-z0-9_]{0,79}$/.test(value) &&
++    (allowedKeys !== undefined ? allowedKeys.includes(value) :
++      allowStoredDynamic || ULC_EXERCISE_PARAMETER_KEYS.includes(value));
++  if(!valid) throw new UlcExerciseCatalogValidationError(
++    "Exercise parameter key is invalid.");
++  return value as string;
+ }
+ 
+ function normalizedUniqueIdentifiers(
+
+
+diff --git a/apps/ulc-linz/worker/exercise-catalog-exchange.ts b/apps/ulc-linz/worker/exercise-catalog-exchange.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-exchange.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-exchange.ts
+@@ -6,16 +6,16 @@ import {
+ } from "@appbasis/xlsx";
+ 
+ import {
+-  ULC_EXERCISE_CATEGORIES,
+   ULC_EXERCISE_DIFFICULTIES,
+-  ULC_EXERCISE_PARAMETER_KEYS,
+-  type UlcExerciseParameterKey,
+ } from "./exercise-catalog-domain";
+ import type {
+   UlcExerciseCatalogOverview,
+ } from "./exercise-catalog-service";
++import { ULC_EXERCISE_DEFAULT_OPTIONS } from "./exercise-catalog-options";
+ 
+ export const ULC_EXERCISE_CATALOG_EXCHANGE_VERSION =
++  "appbasis.exercise-catalog.exchange/v3";
++export const ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION =
+   "appbasis.exercise-catalog.exchange/v2";
+ export const ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION =
+   "appbasis.exercise-catalog.exchange/v1";
+@@ -77,47 +77,27 @@ export const ULC_EXERCISE_CATALOG_EXTENSION_HEADERS = Object.freeze([
+   "Ähnliche Übungs-IDs",
+ ]);
+ 
+-const PARAMETER_META: Readonly<
+-  Record<
+-    UlcExerciseParameterKey,
+-    {
+-      readonly label: string;
+-      readonly unit: string;
+-      readonly inputType: "number" | "text";
+-    }
+-  >
+-> = Object.freeze({
+-  sets: Object.freeze({ label: "Sätze", unit: "", inputType: "number" }),
+-  repetitions: Object.freeze({ label: "Wiederholungen", unit: "", inputType: "number" }),
+-  distance_m: Object.freeze({ label: "Distanz", unit: "m", inputType: "number" }),
+-  weight_kg: Object.freeze({ label: "Gewicht", unit: "kg", inputType: "number" }),
+-  duration_s: Object.freeze({ label: "Dauer", unit: "s", inputType: "number" }),
+-  target_time_s: Object.freeze({ label: "Zielzeit", unit: "s", inputType: "number" }),
+-  intensity_percent: Object.freeze({ label: "Intensität", unit: "%", inputType: "number" }),
+-  rest_s: Object.freeze({ label: "Pause", unit: "s", inputType: "number" }),
+-  series_rest_s: Object.freeze({ label: "Serienpause", unit: "s", inputType: "number" }),
+-  approach_distance_m: Object.freeze({ label: "Anlauf", unit: "m", inputType: "number" }),
+-  flying_distance_m: Object.freeze({ label: "Fliegende Distanz", unit: "m", inputType: "number" }),
+-  contacts: Object.freeze({ label: "Kontakte", unit: "", inputType: "number" }),
+-  resistance_kg: Object.freeze({ label: "Widerstand", unit: "kg", inputType: "number" }),
+-  height_cm: Object.freeze({ label: "Höhe", unit: "cm", inputType: "number" }),
+-  tempo_text: Object.freeze({ label: "Tempo", unit: "", inputType: "text" }),
+-  surface_text: Object.freeze({ label: "Untergrund", unit: "", inputType: "text" }),
+-  start_position_text: Object.freeze({ label: "Startposition", unit: "", inputType: "text" }),
+-  note_text: Object.freeze({ label: "Zusatzhinweis", unit: "", inputType: "text" }),
+-});
+-
+-const PARAMETER_KEYS = ULC_EXERCISE_PARAMETER_KEYS;
+-
+ export function buildUlcExerciseCatalogExchangeSheets(
+   catalog: UlcExerciseCatalogOverview,
+   mode: UlcExerciseCatalogExchangeMode,
+ ): readonly UlcExerciseCatalogWorkbookSheet[] {
++  const catalogOptions = (catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS)
++    .filter(option=>option.isActive);
+   const categoryLabels = new Map(
+-    ULC_EXERCISE_CATEGORIES.map(
+-      (category) => [category.key, category.label] as const,
+-    ),
++    catalogOptions.filter(option=>option.kind==="category")
++      .map(category=>[category.key,category.label] as const),
+   );
++  const parameterOptions=catalogOptions.filter(option=>option.kind==="parameter");
++  const defaultCategory=categoryLabels.get("max_velocity") ?
++    "max_velocity" : (catalogOptions.find(o=>o.kind==="category")?.key||"max_velocity");
++  const exampleMaterial=catalog.vocabulary===undefined
++    ? ["Hütchen","Markierungen"] : catalogOptions.filter(o=>o.kind==="material")
++      .slice(0,2).map(o=>o.label);
++  const exampleSubcategory=catalog.vocabulary===undefined
++    ? "Fliegend" : catalogOptions.find(o=>
++      o.kind==="subcategory"&&o.parentKey===defaultCategory)?.label??"";
++  const defaultParameter=parameterOptions.find(o=>o.key==="distance_m")??
++    parameterOptions[0];
+   const groupLabels = new Map(
+     catalog.trainingGroups.map(
+       (group) => [group.id, group.name] as const,
+@@ -135,14 +115,14 @@ export function buildUlcExerciseCatalogExchangeSheets(
+       exampleKey,
+       "",
+       "Fliegende 30 m",
+-      "max_velocity",
+-      categoryLabels.get("max_velocity") ?? "Maximalgeschwindigkeit",
+-      "Fliegend",
++      defaultCategory,
++      categoryLabels.get(defaultCategory) ?? defaultCategory,
++      exampleSubcategory,
+       "Maximalgeschwindigkeit",
+       "20 m Anlauf, anschließend 30 m maximal schnell bei sauberer Technik.",
+       "Locker bleiben und aktiv nach hinten arbeiten.",
+       "Verkrampfte Schultern; zu frühes Abbremsen.",
+-      "Hütchen; Markierungen",
++      exampleMaterial.join("; "),
+       "",
+       "ja",
+     ]);
+@@ -165,19 +145,19 @@ export function buildUlcExerciseCatalogExchangeSheets(
+       "",
+     ]);
+ 
+-    parameters.push([
++    if(defaultParameter)parameters.push([
+       exampleKey,
+       "",
+       "Fliegende 30 m",
+-      "distance_m",
+-      "Distanz",
+-      "m",
+-      "number",
+-      "30",
+-      "10",
+-      "80",
+-      "5",
+-      "ja",
++      defaultParameter.key,
++      defaultParameter.label,
++      defaultParameter.unit,
++      defaultParameter.inputType ?? "number",
++      defaultParameter.key==="distance_m"?"30":"",
++      defaultParameter.key==="distance_m"?"10":"",
++      defaultParameter.key==="distance_m"?"80":"",
++      defaultParameter.key==="distance_m"?"5":"",
++      defaultParameter.key==="distance_m"?"ja":"nein",
+       "10",
+     ]);
+   } else {
+@@ -248,8 +228,15 @@ export function buildUlcExerciseCatalogExchangeSheets(
+   }
+ 
+   const lists: string[][] = [["Typ", "Key / ID", "Bezeichnung", "Zusatz"]];
+-  for (const category of ULC_EXERCISE_CATEGORIES) {
+-    lists.push(["Kategorie", category.key, category.label, ""]);
++  for (const category of catalogOptions.filter(o=>o.kind==="category")) {
++    lists.push(["Kategorie",category.key,category.label,""]);
++  }
++  for(const sub of catalogOptions.filter(o=>o.kind==="subcategory")) {
++    lists.push(["Unterkategorie",sub.key,sub.label,
++      categoryLabels.get(sub.parentKey??"")??sub.parentKey??""]);
++  }
++  for(const material of catalogOptions.filter(o=>o.kind==="material")) {
++    lists.push(["Material",material.key,material.label,""]);
+   }
+   for (const difficulty of ULC_EXERCISE_DIFFICULTIES) {
+     lists.push(["Schwierigkeit", difficulty.key, difficulty.label, ""]);
+@@ -262,14 +249,9 @@ export function buildUlcExerciseCatalogExchangeSheets(
+       group.shortName ?? "",
+     ]);
+   }
+-  for (const key of PARAMETER_KEYS) {
+-    const meta = PARAMETER_META[key];
+-    lists.push([
+-      "Planungsparameter",
+-      key,
+-      meta.label,
+-      [meta.unit, meta.inputType].filter(Boolean).join(" / "),
+-    ]);
++  for (const option of parameterOptions) {
++    lists.push(["Planungsparameter",option.key,option.label,
++      [option.unit,option.inputType].filter(Boolean).join(" / ")]);
+   }
+ 
+   const notes: string[][] = [
+@@ -295,15 +277,15 @@ export function buildUlcExerciseCatalogExchangeSheets(
+     ],
+     [
+       "Material",
+-      "Mehrere Einträge mit Semikolon trennen.",
++      "Mehrere Einträge mit Semikolon trennen. Alle Materialwerte müssen vorher in der App-Auswahlliste angelegt sein.",
+     ],
+     [
+       "Trainingsgruppen",
+       "Zuordnungen ausschließlich im Blatt Gruppen pflegen. Keine Zeile bedeutet vereinsweit / alle Gruppen.",
+     ],
+     [
+       "Planungsparameter",
+-      "Parameter ausschließlich im Blatt Parameter pflegen. Erlaubte Keys stehen im Blatt Listen.",
++      "Parameter ausschließlich im Blatt Parameter pflegen. Erlaubte Keys (auch eigene) und ihre Datentypen stehen im aktuellen Blatt Listen.",
+     ],
+     [
+       "Erweiterungen",
+@@ -315,7 +297,7 @@ export function buildUlcExerciseCatalogExchangeSheets(
+     ],
+     [
+       "Hinweis",
+-      "Spaltennamen und Blattnamen nicht ändern; v2 erweitert den bisherigen v1-Vertrag um das Blatt Erweiterungen. v1-Dateien bleiben importierbar.",
++      "Spaltennamen und Blattnamen nicht ändern. v3 ergänzt dynamische Kategorien, Unterkategorien, Material und Planungsparameter im Blatt Listen. Alte v1-/v2-Dateien bleiben lesbar. Neue Listenwerte zuerst in der App anlegen.",
+     ],
+   ];
+ 
+
+
+diff --git a/apps/ulc-linz/worker/exercise-catalog-import.ts b/apps/ulc-linz/worker/exercise-catalog-import.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-import.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-import.ts
+@@ -5,9 +5,7 @@ import {
+ } from "@appbasis/xlsx";
+ 
+ import {
+-  ULC_EXERCISE_CATEGORIES,
+   ULC_EXERCISE_DIFFICULTIES,
+-  ULC_EXERCISE_PARAMETER_KEYS,
+   UlcExerciseCatalogValidationError,
+   createUlcExerciseCatalogItem,
+   type CreateUlcExerciseCatalogItemInput,
+@@ -19,11 +17,13 @@ import {
+ import {
+   ULC_EXERCISE_CATALOG_EXCHANGE_VERSION,
+   ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION,
++  ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION,
+   ULC_EXERCISE_CATALOG_EXERCISE_HEADERS,
+   ULC_EXERCISE_CATALOG_EXTENSION_HEADERS,
+   ULC_EXERCISE_CATALOG_GROUP_HEADERS,
+   ULC_EXERCISE_CATALOG_PARAMETER_HEADERS,
+ } from "./exercise-catalog-exchange";
++import { ULC_EXERCISE_DEFAULT_OPTIONS } from "./exercise-catalog-options";
+ import type {
+   UlcExerciseCatalogOverview,
+   UlcExerciseCatalogTrainingGroup,
+@@ -238,7 +238,7 @@ export async function previewUlcExerciseCatalogImport(
+     "Parameter",
+   );
+   const extensionRows =
+-    contractVersion === ULC_EXERCISE_CATALOG_EXCHANGE_VERSION
++    contractVersion !== ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION
+       ? dataRowsWithHeader(
+           workbook.get("Erweiterungen")!,
+           ULC_EXERCISE_CATALOG_EXTENSION_HEADERS,
+@@ -263,7 +263,11 @@ export async function previewUlcExerciseCatalogImport(
+   }
+ 
+   const globalIssues: UlcExerciseCatalogImportIssue[] = [];
+-  const exercises = exerciseRows.map(parseExerciseSource);
++  const catalogOptions = catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS;
++  const allowedCategories = catalogOptions.filter(o=>o.kind==="category");
++  const allowedParameters = catalogOptions.filter(o=>o.kind==="parameter");
++  const strictOptions = catalog.vocabulary !== undefined;
++  const exercises = exerciseRows.map(row=>parseExerciseSource(row,allowedCategories));
+   const groups = groupRows.map(parseGroupSource);
+   const parameters = parameterRows.map(parseParameterSource);
+   const extensions = extensionRows.map(parseExtensionSource);
+@@ -385,7 +389,20 @@ export async function previewUlcExerciseCatalogImport(
+     const resolvedParameters = resolveParameters(
+       parametersByKey.get(source.recordKey) ?? [],
+       rowIssues,
++      allowedParameters,
+     );
++    if(strictOptions){
++      if(source.subcategory && !catalogOptions.some(o=>o.kind==="subcategory"&&
++          o.parentKey===source.categoryKey&&o.label===source.subcategory))
++        rowIssues.push(issue("error","INVALID_SUBCATEGORY",
++          "Unterkategorie zuerst in der Auswahlliste dieser Kategorie anlegen.",
++          "Übungen",source.rowNumber,"Unterkategorie"));
++      for(const value of source.equipment)
++        if(!catalogOptions.some(o=>o.kind==="material"&&o.label===value))
++          rowIssues.push(issue("error","INVALID_MATERIAL",
++            "Material zuerst in der Auswahlliste anlegen: "+value,
++            "Übungen",source.rowNumber,"Material"));
++    }
+     const extension = extensionsByKey.get(source.recordKey) ?? null;
+     if (extension !== null) rowIssues.push(...extension.issues);
+     const resolvedSimilarityIds = resolveSimilarExerciseIds(
+@@ -426,6 +443,8 @@ export async function previewUlcExerciseCatalogImport(
+       normalized = createUlcExerciseCatalogItem(rawInput, {
+         id: source.sourceId ?? previewIdentifier(source.recordKey, source.rowNumber),
+         organizationId: "import-preview",
++        allowedCategoryKeys:allowedCategories.map(o=>o.key),
++        allowedParameterKeys:allowedParameters.map(o=>o.key),
+       });
+     } catch (error) {
+       rowIssues.push(
+@@ -517,6 +536,8 @@ export async function previewUlcExerciseCatalogImport(
+           {
+             id: existing.id,
+             organizationId: "import-preview",
++            allowedCategoryKeys:allowedCategories.map(o=>o.key),
++            allowedParameterKeys:allowedParameters.map(o=>o.key),
+           },
+         );
+       } catch (error) {
+@@ -653,6 +674,10 @@ export async function createUlcExerciseCatalogImportPreviewToken(
+         })),
+         isActive: item.isActive,
+       })),
++    vocabulary: [...(catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS)]
++      .sort((a,b)=>a.kind.localeCompare(b.kind)||a.key.localeCompare(b.key))
++      .map(o=>({kind:o.kind,key:o.key,label:o.label,parentKey:o.parentKey,
++        inputType:o.inputType,unit:o.unit,revision:o.revision,isActive:o.isActive})),
+     trainingGroups: [...catalog.trainingGroups]
+       .sort((left, right) => left.id.localeCompare(right.id))
+       .map((group) => ({
+@@ -706,7 +731,9 @@ export function ulcExerciseCatalogImportDraftToInput(
+   };
+ }
+ 
+-function parseExerciseSource(row: SheetRow): ExerciseSource {
++function parseExerciseSource(
++ row: SheetRow, categories: readonly {key:string}[],
++): ExerciseSource {
+   const cells = padded(row.cells, ULC_EXERCISE_CATALOG_EXERCISE_HEADERS.length);
+   const issues: UlcExerciseCatalogImportIssue[] = [];
+   const active = parseBooleanCell(cells[12]!, true, "Übungen", row.rowNumber, "Aktiv", issues);
+@@ -720,7 +747,7 @@ function parseExerciseSource(row: SheetRow): ExerciseSource {
+     issues.push(issue("error", "MISSING_NAME", "Der Übungsname fehlt.", "Übungen", row.rowNumber, "Name"));
+   }
+   const categoryKey = normalizedCell(cells[3]!);
+-  if (!ULC_EXERCISE_CATEGORIES.some((category) => category.key === categoryKey)) {
++  if (!categories.some((category) => category.key === categoryKey)) {
+     issues.push(
+       issue(
+         "error",
+@@ -982,21 +1009,24 @@ function resolveSimilarExerciseIds(
+ function resolveParameters(
+   rows: readonly ParameterSource[],
+   issues: UlcExerciseCatalogImportIssue[],
++  allowedParameters: readonly {key:string;inputType:"number"|"text"|null}[],
+ ): readonly NonNullable<CreateUlcExerciseCatalogItemInput["parameters"]>[number][] {
+   const result: NonNullable<CreateUlcExerciseCatalogItemInput["parameters"]>[number][] = [];
+   const keys = new Set<string>();
+ 
+   for (const row of rows) {
+     issues.push(...row.issues);
+-    if (!ULC_EXERCISE_PARAMETER_KEYS.includes(row.key as UlcExerciseParameterKey)) {
++    const definition=allowedParameters.find(option=>option.key===row.key);
++    if (!definition) {
+       issues.push(issue("error", "INVALID_PARAMETER_KEY", "Der Parameter-Key ist nicht zulässig: " + (row.key || "(leer)") + ".", "Parameter", row.rowNumber, "Parameter-Key"));
+       continue;
+     }
+     if (row.label.length === 0) {
+       issues.push(issue("error", "MISSING_PARAMETER_LABEL", "Die Parameterbezeichnung fehlt.", "Parameter", row.rowNumber, "Bezeichnung"));
+       continue;
+     }
+-    if (row.inputType !== "number" && row.inputType !== "text") {
++    if ((row.inputType !== "number" && row.inputType !== "text") ||
++        definition.inputType!==row.inputType) {
+       issues.push(issue("error", "INVALID_PARAMETER_TYPE", "Der Parametertyp muss number oder text sein.", "Parameter", row.rowNumber, "Typ"));
+       continue;
+     }
+@@ -1131,7 +1161,9 @@ function dataRowsWithHeader(
+ 
+ function validateWorkbookContract(
+   workbook: ReadonlyMap<string, readonly SheetRow[]>,
+-): typeof ULC_EXERCISE_CATALOG_EXCHANGE_VERSION | typeof ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION {
++): typeof ULC_EXERCISE_CATALOG_EXCHANGE_VERSION |
++    typeof ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION |
++    typeof ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION {
+   for (const sheet of REQUIRED_SHEETS) {
+     if (!workbook.has(sheet)) {
+       throw new UlcExerciseCatalogImportFileError(
+@@ -1149,14 +1181,15 @@ function validateWorkbookContract(
+     contract === undefined ? "" : normalizedCell(contract.cells[1] ?? "");
+   if (
+     version !== ULC_EXERCISE_CATALOG_EXCHANGE_VERSION &&
++    version !== ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION &&
+     version !== ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION
+   ) {
+     throw new UlcExerciseCatalogImportFileError(
+       "INVALID_EXCHANGE_CONTRACT",
+       "Die Datei verwendet keinen unterstützten Exercise-Catalog-Exchange-Vertrag.",
+     );
+   }
+-  if (version === ULC_EXERCISE_CATALOG_EXCHANGE_VERSION) {
++  if (version !== ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION) {
+     for (const sheet of V2_REQUIRED_SHEETS) {
+       if (!workbook.has(sheet)) {
+         throw new UlcExerciseCatalogImportFileError(
+
+
+diff --git a/apps/ulc-linz/worker/exercise-catalog-postgres.ts b/apps/ulc-linz/worker/exercise-catalog-postgres.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-postgres.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-postgres.ts
+@@ -543,7 +543,7 @@ function hydrate(
+             parameters: parameters.get(id) ?? [],
+             isActive: rowBoolean(row, "is_active"),
+           },
+-          { id, organizationId },
++          { id, organizationId, allowStoredDynamicOptions:true },
+         );
+         return Object.freeze({
+           ...item,
+
+
+diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/worker/exercise-catalog-runtime.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-runtime.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-runtime.ts
+@@ -29,6 +29,7 @@ import {
+   type UlcExerciseCatalogSqlClient,
+ } from "./exercise-catalog-postgres";
+ import type { UlcExerciseCatalogRepository } from "./exercise-catalog-service";
++import type { UlcExerciseOption } from "./exercise-catalog-options";
+ 
+ export type UlcExerciseCatalogRuntimeMode =
+   | "legacy"
+@@ -49,9 +50,11 @@ export class UlcExerciseCatalogWriteQuiescedError extends Error {
+ export function createUlcExerciseCatalogRuntimeRepository({
+   mode,
+   sql,
++  vocabulary,
+ }: {
+   readonly mode: UlcExerciseCatalogRuntimeMode;
+   readonly sql: UlcExerciseCatalogSqlClient & ExerciseCatalogPostgresClient;
++  readonly vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>};
+ }): UlcExerciseCatalogRepository {
+   if (mode === "legacy") {
+     return new PostgresUlcExerciseCatalogRepository(sql);
+@@ -64,6 +67,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
+   if (mode === "standard-module") {
+     return new StandardModuleUlcExerciseCatalogRepository(
+       new PostgresExerciseCatalogRepository(sql),
++      vocabulary,
+     );
+   }
+   if (mode === "standard-module-protected-preview" ||
+@@ -75,6 +79,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
+         favoriteFenceMode: "require-catalog-erasure-marker",
+         usageWriteMode: "require-explicit-subject",
+       }),
++      vocabulary,
+     );
+   }
+   return unsupportedMode(mode);
+@@ -206,9 +211,12 @@ export class StandardModuleUlcExerciseCatalogRepository
+ {
+   readonly #standard: ExerciseCatalogRepository;
+   readonly #service: ExerciseCatalogService;
++  readonly #vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>};
+ 
+-  constructor(standard: ExerciseCatalogRepository) {
++  constructor(standard: ExerciseCatalogRepository,
++    vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>}) {
+     this.#standard = standard;
++    this.#vocabulary=vocabulary;
+     this.#service = new ExerciseCatalogService({
+       repository: standard,
+       definition: createExerciseCatalogDefinition({
+@@ -312,77 +320,90 @@ export class StandardModuleUlcExerciseCatalogRepository
+     if (updated === undefined) throw new UlcExerciseCatalogNotFoundError();
+   }
+ 
+-  findDuplicateCandidates(
++  async #serviceFor(organizationId:string):Promise<ExerciseCatalogService>{
++    if(this.#vocabulary===undefined)return this.#service;
++    const selected=(await this.#vocabulary.list(organizationId))
++      .filter(option=>option.isActive);
++    return new ExerciseCatalogService({
++      repository:this.#standard,
++      definition:createExerciseCatalogDefinition({
++        categories:selected.filter(option=>option.kind==="category")
++          .map(option=>({key:option.key,label:option.label})),
++        difficulties:ULC_EXERCISE_DIFFICULTIES,
++        parameterKeys:selected.filter(option=>option.kind==="parameter")
++          .map(option=>option.key),
++      }),
++    });
++  }
++
++  async findDuplicateCandidates(
+     organizationId: string,
+     input: CreateUlcExerciseCatalogItemInput,
+     excludeExerciseId?: string | null,
+   ): Promise<readonly ExerciseCatalogDuplicateCandidate[]> {
+-    return this.#service.findDuplicateCandidates(
+-      organizationId,
+-      ulcInputToStandardInput(input),
+-      excludeExerciseId,
+-    );
++    return (await this.#serviceFor(organizationId)).findDuplicateCandidates(
++      organizationId,ulcInputToStandardInput(input),excludeExerciseId);
+   }
+ 
+-  listUsageSummaries(
++  async listUsageSummaries(
+     organizationId: string,
+   ): Promise<readonly ExerciseCatalogUsageSummary[]> {
+-    return this.#service.listUsageSummaries(organizationId);
++    return (await this.#serviceFor(organizationId)).listUsageSummaries(organizationId);
+   }
+ 
+-  listUsage(
++  async listUsage(
+     organizationId: string,
+     exerciseId: string,
+     limit?: number,
+   ): Promise<readonly ExerciseCatalogUsageEvent[]> {
+-    return this.#service.listUsage(organizationId, exerciseId, limit);
++    return (await this.#serviceFor(organizationId)).listUsage(organizationId, exerciseId, limit);
+   }
+ 
+-  recordUsage(
++  async recordUsage(
+     organizationId: string,
+     exerciseId: string,
+     input: RecordExerciseCatalogUsageInput,
+   ): Promise<ExerciseCatalogUsageEvent | undefined> {
+-    return this.#service.recordUsage(organizationId, exerciseId, input);
++    return (await this.#serviceFor(organizationId)).recordUsage(organizationId, exerciseId, input);
+   }
+ 
+-  listPrivateMedia(
++  async listPrivateMedia(
+     organizationId: string,
+     exerciseId: string,
+   ): Promise<readonly ExerciseCatalogPrivateMedia[]> {
+-    return this.#service.listPrivateMedia(organizationId, exerciseId);
++    return (await this.#serviceFor(organizationId)).listPrivateMedia(organizationId, exerciseId);
+   }
+ 
+-  registerPrivateMedia(
++  async registerPrivateMedia(
+     organizationId: string,
+     exerciseId: string,
+     input: RegisterExerciseCatalogPrivateMediaInput,
+   ): Promise<ExerciseCatalogPrivateMedia | undefined> {
+-    return this.#service.registerPrivateMedia(
++    return (await this.#serviceFor(organizationId)).registerPrivateMedia(
+       organizationId,
+       exerciseId,
+       input,
+     );
+   }
+ 
+-  requestPrivateMediaDeletion(
++  async requestPrivateMediaDeletion(
+     organizationId: string,
+     exerciseId: string,
+     mediaId: string,
+   ): Promise<ExerciseCatalogPrivateMedia | undefined> {
+-    return this.#service.requestPrivateMediaDeletion(
++    return (await this.#serviceFor(organizationId)).requestPrivateMediaDeletion(
+       organizationId,
+       exerciseId,
+       mediaId,
+     );
+   }
+ 
+-  completePrivateMediaDeletion(
++  async completePrivateMediaDeletion(
+     organizationId: string,
+     exerciseId: string,
+     mediaId: string,
+   ): Promise<boolean> {
+-    return this.#service.completePrivateMediaDeletion(
++    return (await this.#serviceFor(organizationId)).completePrivateMediaDeletion(
+       organizationId,
+       exerciseId,
+       mediaId,
+@@ -504,6 +525,7 @@ function standardItemToUlcRecord(
+     {
+       id: item.id,
+       organizationId: item.organizationId,
++      allowStoredDynamicOptions:true,
+     },
+   );
+   return Object.freeze({ ...normalized, isFavorite });
+
+diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/worker/exercise-catalog-service.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-service.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-service.ts
+@@ -16,6 +16,10 @@
+ import type {
+   UlcExerciseCatalogRecord,
+ } from "./exercise-catalog-postgres";
++import {
++  assertUlcExerciseItemVocabulary,
++  type UlcExerciseOption,
++} from "./exercise-catalog-options";
+ 
+ export interface UlcExerciseCatalogRepository {
+   list(
+@@ -86,6 +90,8 @@
+ export interface UlcExerciseCatalogOverview {
+   readonly items: readonly UlcExerciseCatalogRecord[];
+   readonly trainingGroups: readonly UlcExerciseCatalogTrainingGroup[];
++  /** Absent only in legacy isolated tests; production always has a DB vocabulary. */
++  readonly vocabulary?: readonly UlcExerciseOption[];
+ }
+ 
+ export class UlcExerciseCatalogGroupNotFoundError extends Error {
+@@ -101,8 +107,14 @@
+   repository,
+   masterdata,
+   createId = () => crypto.randomUUID(),
++  options,
+ }: {
+   repository: UlcExerciseCatalogRepository;
++  options?: {
++    list(organizationId: string): Promise<readonly UlcExerciseOption[]>;
++    withReadLock<T>(organizationId: string, callback:()=>Promise<T>):PromiseLike<T>;
++    withWriteLock<T>(organizationId: string, callback:()=>Promise<T>):PromiseLike<T>;
++  };
+   masterdata: Pick<
+     {
+       readOrganizationSnapshot(
+@@ -148,9 +160,16 @@
+     exerciseId: string,
+     input: CreateUlcExerciseCatalogItemInput,
+   ): Promise<UlcExerciseCatalogItem> {
++    const allowed = options === undefined ? undefined : await options.list(organizationId);
++    if (allowed !== undefined) assertUlcExerciseItemVocabulary(input,allowed);
+     const item = createUlcExerciseCatalogItem(
+       { ...input, isActive: true },
+-      { id: exerciseId, organizationId },
++      { id: exerciseId, organizationId,
++        ...(allowed===undefined?{}:{
++          allowedCategoryKeys:allowed.filter(x=>x.kind==="category").map(x=>x.key),
++          allowedParameterKeys:allowed.filter(x=>x.kind==="parameter").map(x=>x.key),
++        }),
++      },
+     );
+     const groups = await activeGroups(organizationId);
+     const activeGroupIds = new Set(groups.map((group) => group.id));
+@@ -165,14 +184,25 @@
+       organizationId: string,
+       identityId: string,
+     ): Promise<UlcExerciseCatalogOverview> {
+-      const [items, trainingGroups] = await Promise.all([
+-        repository.list(organizationId, identityId),
+-        activeGroups(organizationId),
+-      ]);
+-      return Object.freeze({
+-        items,
+-        trainingGroups,
+-      });
++      // The material and subcategory fields on exercises are stored as text.
++      // A concurrent rename updates both the item rows and the vocabulary.
++      // Hold the SAME per-organization advisory key in SHARED mode throughout
++      // both independent queries, so no client can receive a mixed snapshot.
++      // Legacy isolated tests without options retain the original behavior.
++      const loadOverview=async():Promise<UlcExerciseCatalogOverview>=>{
++        const [items, trainingGroups, vocabulary] = await Promise.all([
++          repository.list(organizationId, identityId),
++          activeGroups(organizationId),
++          options===undefined?Promise.resolve(undefined):options.list(organizationId),
++        ]);
++        return Object.freeze({
++          items,
++          trainingGroups,
++          ...(vocabulary===undefined?{}:{vocabulary}),
++        });
++      };
++      return options===undefined?loadOverview():
++        await options.withReadLock(organizationId,loadOverview);
+     },
+ 
+     async read(
+@@ -183,17 +213,48 @@
+       return repository.read(organizationId, identityId, exerciseId);
+     },
+ 
++    /** A detail editor must never combine a freshly loaded item with
++     * an older browser vocabulary (or vice versa). Hold the same shared
++     * per-organization advisory lock as the full overview throughout both
++     * independently pooled reads; an option rename takes the exclusive lock.
++     */
++    async readWithVocabulary(
++      organizationId: string,
++      identityId: string,
++      exerciseId: string,
++    ): Promise<{
++      readonly item: UlcExerciseCatalogRecord | null;
++      readonly vocabulary?: readonly UlcExerciseOption[];
++    }> {
++      const load=async()=>{
++        const [item,vocabulary]=await Promise.all([
++          repository.read(organizationId,identityId,exerciseId),
++          options===undefined?Promise.resolve(undefined):options.list(organizationId),
++        ]);
++        return Object.freeze({
++          item,
++          ...(vocabulary===undefined?{}:{vocabulary}),
++        });
++      };
++      return options===undefined?load():
++        await options.withReadLock(organizationId,load);
++    },
++
+     async create(
+       organizationId: string,
+       identityId: string,
+       input: CreateUlcExerciseCatalogItemInput,
+     ): Promise<UlcExerciseCatalogRecord> {
+-      const id = requiredGeneratedId(createId());
+-      const item = await normalizedForWrite(organizationId, id, input);
+-      await repository.create(item);
+-      const created = await repository.read(organizationId, identityId, id);
+-      if (created === null) throw new Error("Created exercise catalog item is unavailable.");
+-      return created;
++      const createWithCheckedOptionLock=async()=>{
++        const id = requiredGeneratedId(createId());
++        const item = await normalizedForWrite(organizationId, id, input);
++        await repository.create(item);
++        const created = await repository.read(organizationId, identityId, id);
++        if (created === null) throw new Error("Created exercise catalog item is unavailable.");
++        return created;
++      };
++      return options===undefined?createWithCheckedOptionLock():
++        await options.withWriteLock(organizationId,createWithCheckedOptionLock);
+     },
+ 
+     async update(
+@@ -202,19 +263,15 @@
+       exerciseId: string,
+       input: CreateUlcExerciseCatalogItemInput,
+     ): Promise<UlcExerciseCatalogRecord> {
+-      const item = await normalizedForWrite(
+-        organizationId,
+-        exerciseId,
+-        input,
+-      );
+-      await repository.update(item);
+-      const updated = await repository.read(
+-        organizationId,
+-        identityId,
+-        exerciseId,
+-      );
+-      if (updated === null) throw new Error("Updated exercise catalog item is unavailable.");
+-      return updated;
++      const updateWithCheckedOptionLock=async()=>{
++        const item = await normalizedForWrite(organizationId,exerciseId,input);
++        await repository.update(item);
++        const updated=await repository.read(organizationId,identityId,exerciseId);
++        if (updated===null)throw new Error("Updated exercise catalog item is unavailable.");
++        return updated;
++      };
++      return options===undefined?updateWithCheckedOptionLock():
++        await options.withWriteLock(organizationId,updateWithCheckedOptionLock);
+     },
+ 
+     deactivate(
+diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/exercise-catalog-ui.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-ui.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-ui.ts
+@@ -1,3 +1,5 @@
++import { ULC_EXERCISE_OPTIONS_CATALOG_HTML } from "./exercise-catalog-options-ui";
++
+ export const ULC_EXERCISE_CATALOG_HTML = `
+           <section class="app-section" data-app-section="exercise-catalog" id="exercise-catalog" hidden>
+             <section class="hero exercise-catalog-hero ab-training-page-header">
+@@ -17,6 +19,7 @@
+ 
+             <p class="message message--error" id="exercise-catalog-message" role="alert" hidden></p>
+             <p class="message message--success" id="exercise-catalog-success" role="status" hidden></p>
++            ${ULC_EXERCISE_OPTIONS_CATALOG_HTML}
+ 
+             <section class="card exercise-catalog-commandbar" aria-label="Übungskatalog durchsuchen">
+               <label class="exercise-catalog-search">Suche
+@@ -153,7 +156,7 @@
+                           <select id="exercise-catalog-category" required></select>
+                         </label>
+                         <label>Unterkategorie
+-                          <input id="exercise-catalog-subcategory" maxlength="100" />
++                          <select id="exercise-catalog-subcategory"><option value="">Keine Unterkategorie</option></select>
+                         </label>
+                         <label>Schwierigkeit
+                           <select id="exercise-catalog-difficulty">
+@@ -166,9 +169,10 @@
+                         <label class="exercise-catalog-wide">Trainingsziel
+                           <input id="exercise-catalog-goal" maxlength="240" />
+                         </label>
+-                        <label class="exercise-catalog-wide">Material
+-                          <input id="exercise-catalog-equipment" maxlength="2000" placeholder="Kommagetrennt, z. B. Hütchen, Minihürden" />
+-                        </label>
++                        <fieldset class="exercise-catalog-wide exercise-catalog-fieldset">
++                          <legend>Material (Mehrfachauswahl)</legend>
++                          <div id="exercise-catalog-equipment" class="exercise-catalog-equipment-choices" role="group" aria-label="Material auswählen"></div>
++                        </fieldset>
+                       </div>
+                     </section>
+ 
+@@ -1114,14 +1118,127 @@
+ let exerciseCatalogImportFileDraft = null;
+ let exerciseCatalogImportResultData = null;
+ let exerciseCatalogEditorReviewMode = false;
++let exerciseCatalogVocabulary = [];
+ 
++function exerciseCatalogActiveOptions(kind) {
++  return exerciseCatalogVocabulary.filter(option=>option.kind===kind&&option.isActive===true);
++}
++function exerciseCatalogCategories() {
++  const values=exerciseCatalogActiveOptions("category");
++  return values.length?values:EXERCISE_CATEGORIES;
++}
++function exerciseCatalogParameterMeta() {
++  const values=exerciseCatalogActiveOptions("parameter");
++  return values.length?values:EXERCISE_PARAMETER_META;
++}
+ function categoryLabel(key) {
+-  return EXERCISE_CATEGORIES.find((category) => category.key === key)?.label || key;
++  return exerciseCatalogCategories().find((category) => category.key === key)?.label || key;
+ }
+-
+ function parameterMeta(key) {
+-  return EXERCISE_PARAMETER_META.find((parameter) => parameter.key === key) || null;
++  return exerciseCatalogParameterMeta().find((parameter) => parameter.key === key) || null;
+ }
++function isExerciseCatalogOption(option) {
++  return option!==null&&typeof option==="object"&&
++    ["category","subcategory","material","parameter"].includes(option.kind)&&
++    typeof option.key==="string"&&/^[a-z][a-z0-9_]{0,79}$/.test(option.key)&&
++    typeof option.label==="string"&&option.label.length>0&&
++    (option.parentKey===null||typeof option.parentKey==="string")&&
++    (option.inputType===null||["text","number"].includes(option.inputType))&&
++    typeof option.unit==="string"&&Number.isSafeInteger(option.revision)&&
++    typeof option.isActive==="boolean";
++}
++function applyExerciseCatalogVocabulary(options) {
++  if(!Array.isArray(options)||!options.every(isExerciseCatalogOption))
++    throw new Error("INVALID_EXERCISE_VOCABULARY");
++  const previous=exerciseCatalogVocabulary;
++  const editorOpen=exerciseCatalogReady&&!elements.exerciseCatalogEditor?.hidden;
++  const groups=editorOpen?
++    [...(elements.exerciseCatalogGroups?.querySelectorAll('input[type="checkbox"]:checked')||[])]
++      .map(input=>input.value):[];
++  const oldMaterials=editorOpen?parseExerciseEquipment():[];
++  const oldSub=editorOpen?elements.exerciseCatalogSubcategory?.value||"":"";
++  const category=elements.exerciseCatalogCategory?.value||"";
++  if(editorOpen)syncExerciseCatalogParameterDraftsFromDom();
++  // Category/parameter IDs are immutable, subcategory/material legacy fields
++  // are text-valued and are atomically renamed by SQL. Update the in-memory
++  // read model BEFORE an editor is reopened, otherwise saving drops values.
++  const mapValue=(kind,parent,value)=>{
++    if(!value)return value;
++    const former=previous.find(o=>o.kind===kind&&o.isActive&&
++      (kind!=="subcategory"||o.parentKey===parent)&&
++      o.label.toLocaleLowerCase("de")===String(value).toLocaleLowerCase("de"));
++    if(!former)return value;
++    const now=options.find(o=>o.kind===kind&&o.key===former.key);
++    return now?.label||value;
++  };
++  const mapItem=item=>({
++    ...item,
++    subcategory:mapValue("subcategory",item.categoryKey,item.subcategory),
++    equipment:item.equipment.map(value=>mapValue("material",null,value)),
++    parameters:item.parameters.map(param=>{
++      const option=options.find(o=>o.kind==="parameter"&&o.key===param.key);
++      return option?{...param,label:option.label}:param;
++    }),
++  });
++  exerciseCatalogItems=exerciseCatalogItems.map(mapItem);
++  if(exerciseCatalogSelectedSnapshot)
++    exerciseCatalogSelectedSnapshot=mapItem(exerciseCatalogSelectedSnapshot);
++  exerciseCatalogVocabulary=options.slice();
++  if(exerciseCatalogReady){
++    initializeExerciseCatalogFilters();
++    if(editorOpen){
++      renderExerciseCatalogGroupChecks(groups);
++      renderExerciseCatalogSubcategoryOptions(mapValue("subcategory",category,oldSub));
++      renderExerciseCatalogEquipmentChoices(
++        oldMaterials.map(value=>mapValue("material",null,value)));
++      exerciseCatalogParameterDrafts=exerciseCatalogParameterDrafts.map(param=>{
++        const option=options.find(o=>o.kind==="parameter"&&o.key===param.key);
++        return option?{...param,label:option.label}:param;
++      });
++      renderExerciseCatalogParameters();
++    }
++    renderExerciseCatalogList();
++  }
++}
++function renderExerciseCatalogSubcategoryOptions(selected="") {
++  const select=elements.exerciseCatalogSubcategory;
++  if(!select)return;
++  const category=elements.exerciseCatalogCategory?.value||"";
++  const values=exerciseCatalogActiveOptions("subcategory")
++    .filter(option=>option.parentKey===category)
++    .map(option=>({value:option.label,label:option.label}));
++  replaceExerciseCatalogSelectOptions(select,
++    [{value:"",label:"Keine Unterkategorie"}].concat(values));
++  const current=values.find(option=>option.value.toLocaleLowerCase("de")===
++    String(selected).toLocaleLowerCase("de"));
++  select.value=current?.value||"";
++}
++function renderExerciseCatalogEquipmentChoices(selected=[]) {
++  const box=elements.exerciseCatalogEquipment;
++  if(!box)return;
++  const preserved=new Set(selected);
++  box.replaceChildren();
++  const values=exerciseCatalogActiveOptions("material");
++  if(values.length===0){
++    const text=document.createElement("small");
++    text.textContent="Noch kein Material hinterlegt. Über Auswahllisten verwalten ergänzen.";
++    box.append(text);
++    return;
++  }
++  for(const item of values){
++    const label=document.createElement("label");
++    const input=document.createElement("input");
++    input.type="checkbox";
++    input.value=item.label;
++    input.checked=[...preserved].some(value=>
++      value.toLocaleLowerCase("de")===item.label.toLocaleLowerCase("de"));
++    input.disabled=exerciseCatalogEditorReviewMode||!exerciseCatalogCanEdit;
++    const caption=document.createElement("span");
++    caption.textContent=item.label;
++    label.append(input,caption);
++    box.append(label);
++  }
++}
+ 
+ function isExerciseCatalogItem(item) {
+   if (
+@@ -1131,7 +1248,7 @@
+     item.id.length === 0 ||
+     typeof item.name !== "string" ||
+     item.name.length < 2 ||
+-    !EXERCISE_CATEGORIES.some((category) => category.key === item.categoryKey) ||
++    !exerciseCatalogCategories().some((category) => category.key === item.categoryKey) ||
+     (item.difficultyKey !== null &&
+       !EXERCISE_DIFFICULTIES.some(
+         (difficulty) => difficulty.key === item.difficultyKey,
+@@ -1207,6 +1324,10 @@
+     const groups = payload?.catalog?.trainingGroups;
+     const features = payload?.module?.features;
+     const edit = payload?.access?.edit;
++    const vocabulary=payload?.catalog?.vocabulary;
++    if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
++      throw new Error("INVALID_EXERCISE_VOCABULARY");
++    exerciseCatalogVocabulary=vocabulary.slice();
+     if (
+       payload?.module?.moduleId !== "exercise_catalog" ||
+       features === null ||
+@@ -1254,7 +1375,7 @@
+   replaceExerciseCatalogSelectOptions(
+     elements.exerciseCatalogCategoryFilter,
+     [{ value: "", label: "Alle Kategorien" }].concat(
+-      EXERCISE_CATEGORIES.map((category) => ({
++      exerciseCatalogCategories().map((category) => ({
+         value: category.key,
+         label: category.label,
+       })),
+@@ -1262,7 +1383,7 @@
+   );
+   replaceExerciseCatalogSelectOptions(
+     elements.exerciseCatalogCategory,
+-    EXERCISE_CATEGORIES.map((category) => ({
++    exerciseCatalogCategories().map((category) => ({
+       value: category.key,
+       label: category.label,
+     })),
+@@ -1289,6 +1410,8 @@
+   );
+   renderExerciseCatalogGroupChecks([]);
+   renderExerciseCatalogParameterSelect();
++  renderExerciseCatalogSubcategoryOptions();
++  renderExerciseCatalogEquipmentChoices([]);
+ }
+ 
+ function replaceExerciseCatalogSelectOptions(select, options) {
+@@ -1584,6 +1707,13 @@
+       "/api/modules/exercise-catalog/" + encodeURIComponent(id),
+     );
+     if (generation !== exerciseCatalogSessionGeneration) return;
++    // The item GET includes a vocabulary from the SAME server-side
++    // advisory-locked read. Applying it before validation/editor rendering
++    // preserves material and subcategory checkbox selections after renames.
++    const vocabulary=payload?.vocabulary;
++    if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
++      throw new Error("INVALID_EXERCISE_VOCABULARY");
++    applyExerciseCatalogVocabulary(vocabulary);
+     if (!isExerciseCatalogItem(payload?.item)) {
+       throw new Error("INVALID_EXERCISE_CATALOG_ITEM");
+     }
+@@ -1727,17 +1857,13 @@
+ 
+   if (elements.exerciseCatalogName) elements.exerciseCatalogName.value = item.name || "";
+   if (elements.exerciseCatalogCategory) elements.exerciseCatalogCategory.value = item.categoryKey || "";
+-  if (elements.exerciseCatalogSubcategory) elements.exerciseCatalogSubcategory.value = item.subcategory || "";
++  renderExerciseCatalogSubcategoryOptions(item.subcategory||"");
+   if (elements.exerciseCatalogDifficulty) elements.exerciseCatalogDifficulty.value = item.difficultyKey || "";
+   if (elements.exerciseCatalogGoal) elements.exerciseCatalogGoal.value = item.goal || "";
+   if (elements.exerciseCatalogDescription) elements.exerciseCatalogDescription.value = item.description || "";
+   if (elements.exerciseCatalogCues) elements.exerciseCatalogCues.value = item.coachingCues || "";
+   if (elements.exerciseCatalogMistakes) elements.exerciseCatalogMistakes.value = item.commonMistakes || "";
+-  if (elements.exerciseCatalogEquipment) {
+-    elements.exerciseCatalogEquipment.value = Array.isArray(item.equipment)
+-      ? item.equipment.join(", ")
+-      : "";
+-  }
++  renderExerciseCatalogEquipmentChoices(Array.isArray(item.equipment)?item.equipment:[]);
+   if (elements.exerciseCatalogVideoUrl) elements.exerciseCatalogVideoUrl.value = item.videoUrl || "";
+   if (elements.exerciseCatalogVideoUrls) {
+     elements.exerciseCatalogVideoUrls.value = Array.isArray(item.videoUrls)
+@@ -2252,7 +2378,7 @@
+   if (!select) return;
+   const selected = select.value;
+   const used = new Set(exerciseCatalogParameterDrafts.map((parameter) => parameter.key));
+-  const available = EXERCISE_PARAMETER_META.filter((parameter) => !used.has(parameter.key));
++  const available = exerciseCatalogParameterMeta().filter((parameter) => !used.has(parameter.key));
+   replaceExerciseCatalogSelectOptions(
+     select,
+     available.length === 0
+@@ -2410,20 +2536,8 @@
+ }
+ 
+ function parseExerciseEquipment() {
+-  const parts = (elements.exerciseCatalogEquipment?.value || "")
+-    .split(/[;,\n]/)
+-    .map((value) => value.trim())
+-    .filter(Boolean);
+-  const result = [];
+-  const seen = new Set();
+-  for (const value of parts) {
+-    const folded = value.toLocaleLowerCase("de");
+-    if (!seen.has(folded)) {
+-      seen.add(folded);
+-      result.push(value);
+-    }
+-  }
+-  return result;
++  return [...(elements.exerciseCatalogEquipment?.querySelectorAll('input[type="checkbox"]:checked')||[])]
++    .map(input=>input.value);
+ }
+ 
+ function exerciseCatalogFormPayload() {
+@@ -3151,6 +3265,10 @@
+   const groups = payload?.catalog?.trainingGroups;
+   const features = payload?.module?.features;
+   const edit = payload?.access?.edit;
++  const vocabulary=payload?.catalog?.vocabulary;
++  if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
++    throw new Error("INVALID_EXERCISE_VOCABULARY");
++  exerciseCatalogVocabulary=vocabulary.slice();
+   if (
+     payload?.module?.moduleId !== "exercise_catalog" ||
+     features === null ||
+@@ -3595,6 +3713,7 @@
+   });
+ }
+ elements.exerciseCatalogCategory?.addEventListener("change", () => {
++  renderExerciseCatalogSubcategoryOptions();
+   const selected = [
+     ...(elements.exerciseCatalogSimilar?.querySelectorAll(
+       "input[type='checkbox']:checked",
+diff --git a/apps/ulc-linz/worker/index.ts b/apps/ulc-linz/worker/index.ts
+--- a/apps/ulc-linz/worker/index.ts
++++ b/apps/ulc-linz/worker/index.ts
+@@ -70,6 +70,7 @@
+   UlcExerciseCatalogNotFoundError,
+ } from "./exercise-catalog-postgres";
+ import { UlcExerciseCatalogWriteQuiescedError } from "./exercise-catalog-runtime";
++import { UlcExerciseOptionConflictError } from "./exercise-catalog-options";
+ import { UlcExerciseCatalogGroupNotFoundError } from "./exercise-catalog-service";
+ import type { UlcLinzKindertrainingAccessScope } from "./kindertraining-access";
+ import {
+@@ -216,6 +217,10 @@
+           );
+         } else if (url.pathname === "/api/modules/exercise-catalog") {
+           response = await exerciseCatalogModuleResponse(request, runtime, url);
++        } else if (url.pathname === "/api/modules/exercise-catalog/options") {
++          response = await exerciseCatalogOptionsHttpResponse(request,runtime,url,"catalog");
++        } else if (url.pathname === "/api/modules/athletes/masterdata/exercise-options") {
++          response = await exerciseCatalogOptionsHttpResponse(request,runtime,url,"masterdata");
+         } else if (
+           url.pathname === "/api/modules/exercise-catalog/export.xlsx" ||
+           url.pathname === "/api/modules/exercise-catalog/template.xlsx"
+@@ -3377,6 +3382,55 @@
+   );
+ }
+ 
++async function exerciseCatalogOptionsHttpResponse(
++  request:Request,
++  runtime:GeneratedPostgresApplicationRuntime,
++  url:URL,
++  location:"catalog"|"masterdata",
++):Promise<Response>{
++  if(request.method!=="GET"&&request.method!=="POST")
++    return methodNotAllowedFor("GET, POST","exercise catalog options");
++  if([...url.searchParams.keys()].length!==0)return invalidExerciseCatalogInput();
++  // IMPORTANT: Central Stammdaten access and catalog editing are independent.
++  // Never authorize via an OR of the other module's grants.
++  const access=location==="catalog"
++    ? await authorizeExerciseCatalogRequest(
++       request,runtime,url,request.method==="GET"?"view":"edit")
++    : await authorizeAthletesRequest(
++       request,runtime,url,request.method==="GET"?"view":"edit");
++  if(access instanceof Response)return access;
++  if(!runtime.exerciseCatalogOptions)return Response.json(
++    {error:{code:"EXERCISE_OPTIONS_UNAVAILABLE"}},
++    {status:503,headers:{"cache-control":"private, no-store"}});
++  try {
++    if(request.method==="GET")return Response.json({
++      options:await runtime.exerciseCatalogOptions.list(access.organizationId),
++      access:{view:true,edit:access.canEdit},
++    },{headers:{"cache-control":"private, no-store"}});
++    if(Number(request.headers.get("content-length")||"0")>4096)
++      return invalidExerciseCatalogInput();
++    const body=await exerciseCatalogJsonBody(
++      request,["action","kind","key","label","parentKey","inputType","unit","expectedRevision"],
++      ["action","kind","label"]);
++    const option=await runtime.exerciseCatalogOptions.save(access.organizationId,body);
++    return Response.json({
++      option,
++      options:await runtime.exerciseCatalogOptions.list(access.organizationId),
++    },{status:body.action==="create"?201:200,
++       headers:{"cache-control":"private, no-store"}});
++  }catch(error){
++    const conflict=ulcWriteLockConflictHttpResponse(error);
++    if(conflict!==null)return conflict;
++    if(error instanceof UlcExerciseOptionConflictError)
++      return Response.json({error:{code:error.code}},
++        {status:409,headers:{"cache-control":"private, no-store"}});
++    if(error instanceof UlcExerciseCatalogValidationError||
++       error instanceof InvalidExerciseCatalogRequestError)
++      return invalidExerciseCatalogInput();
++    throw error;
++  }
++}
++
+ async function exerciseCatalogModuleResponse(
+   request: Request,
+   runtime: GeneratedPostgresApplicationRuntime,
+@@ -3902,13 +3956,16 @@
+   try {
+     if (detail !== null) {
+       const id = decodeExerciseCatalogPathIdentifier(detail[1]);
+-      const item = await runtime.exerciseCatalog.read(
++      // Item and vocabulary must originate from the same rename-safe
++      // read lock; independent GETs can otherwise erase material choices.
++      const detailSnapshot = await runtime.exerciseCatalog.readWithVocabulary(
+         access.organizationId,
+         access.actorPrincipalId,
+         id,
+       );
+-      if (item === null) return exerciseCatalogNotFound();
+-      return Response.json({ item }, { headers: { "cache-control": "private, no-store" } });
++      if (detailSnapshot.item === null) return exerciseCatalogNotFound();
++      return Response.json(detailSnapshot,
++        { headers: { "cache-control": "private, no-store" } });
+     }
+ 
+     if (update !== null) {
+diff --git a/apps/ulc-linz/worker/postgres.ts b/apps/ulc-linz/worker/postgres.ts
+--- a/apps/ulc-linz/worker/postgres.ts
++++ b/apps/ulc-linz/worker/postgres.ts
+@@ -56,6 +56,7 @@ import {
+   assertUlcProtectedCatalogProductionReadiness,
+ } from "./exercise-catalog-protected-runtime-readiness";
+ import { createUlcExerciseCatalogService } from "./exercise-catalog-service";
++import { PostgresUlcExerciseOptionRepository } from "./exercise-catalog-options";
+ import {
+   createUlcLinzKindertrainingAccessService,
+   type UlcLinzKindertrainingAccessService,
+@@ -211,6 +212,7 @@ export interface GeneratedPostgresApplicationRuntime {
+   kidsStatistics?: Pick<PostgresUlcU12StatisticsRepository, "read">;
+   youthCategories: Pick<PostgresUlcYouthCategoryRepository, "list" | "create" | "update">;
+   exerciseCatalog: ReturnType<typeof createUlcExerciseCatalogService>;
++  exerciseCatalogOptions?: Pick<PostgresUlcExerciseOptionRepository, "list" | "save">;
+   trainingBlocks: UlcTrainingBlockService;
+   trainingPlans: UlcTrainingPlanService;
+   trainingDocumentation: TrainingDocumentationService;
+@@ -646,12 +648,15 @@ export async function createGeneratedPostgresApplicationRuntime(
+     } else if (options.exerciseCatalogRuntimeMode === "standard-module-protected-production") {
+       await assertUlcProtectedCatalogProductionReadiness(applicationSql);
+     }
++    const exerciseCatalogOptions = new PostgresUlcExerciseOptionRepository(applicationSql);
+     const exerciseCatalog = createUlcExerciseCatalogService({
+       repository: createUlcExerciseCatalogRuntimeRepository({
+         mode: options.exerciseCatalogRuntimeMode ?? "legacy",
+         sql: applicationSql,
++        vocabulary: exerciseCatalogOptions,
+       }),
+       masterdata: athleteMasterdata,
++      options: exerciseCatalogOptions,
+     });
+     // The experimental block usage writer is not deployed by default.
+     // Both opt-in paths fail closed on wrong SQL role, schema or privileges.
+@@ -744,6 +749,7 @@ export async function createGeneratedPostgresApplicationRuntime(
+       u14Statistics, kidsStatistics,
+       youthCategories,
+       exerciseCatalog,
++      exerciseCatalogOptions,
+       trainingBlocks,
+       trainingPlans,
+       trainingDocumentation,
+
+
+diff --git a/apps/ulc-linz/worker/ui.ts b/apps/ulc-linz/worker/ui.ts
+--- a/apps/ulc-linz/worker/ui.ts
++++ b/apps/ulc-linz/worker/ui.ts
+@@ -8,6 +8,11 @@ import {
+   ULC_EXERCISE_CATALOG_HTML,
+   ULC_EXERCISE_CATALOG_SCRIPT,
+ } from "./exercise-catalog-ui";
++import {
++  ULC_EXERCISE_OPTIONS_MASTER_HTML,
++  ULC_EXERCISE_OPTIONS_CSS,
++  ULC_EXERCISE_OPTIONS_SCRIPT,
++} from "./exercise-catalog-options-ui";
+ import {
+   ULC_TRAINING_BLOCKS_CSS,
+   ULC_TRAINING_BLOCKS_HTML,
+@@ -280,8 +285,15 @@ ${ULC_START_HELP_HTML}
+               <button class="masterdata-tab is-active" type="button" role="tab" aria-selected="true" data-masterdata-tab="athletes">Athleten</button>
+               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="trainers">Trainer</button>
+               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="groups">Gruppen</button>
++              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="options">Auswahllisten</button>
+             </div>
+ 
++            <section class="masterdata-panel" data-masterdata-panel="options" hidden>
++              <h2>Gemeinsame Auswahllisten</h2>
++              <p class="settings-note">Hier werden die Auswahllisten des Übungskatalogs zentral gepflegt. Für diese Ansicht gelten ausschließlich die Stammdatenrechte.</p>
++              ${ULC_EXERCISE_OPTIONS_MASTER_HTML}
++            </section>
++
+             <section class="masterdata-panel" data-masterdata-panel="athletes">
+               <div class="section-heading masterdata-list-heading">
+                 <div><p class="eyebrow">Athleten</p><h2>Athleten <span class="masterdata-inline-count" id="athlete-count">(0)</span></h2></div>
+@@ -1912,6 +1924,7 @@ body.countdown-screen-active #countdown .timer-actions .button {
+   .settings-panel { padding: 20px; }
+ }
+ ${ULC_EXERCISE_CATALOG_CSS}
++${ULC_EXERCISE_OPTIONS_CSS}
+ ${ULC_TRAINING_BLOCKS_CSS}
+ ${ULC_TRAINING_PLANS_CSS}
+ ${ULC_TRAINING_DOCUMENTATION_CSS}
+@@ -3129,6 +3142,7 @@ for (const control of document.querySelectorAll("[data-open-view]")) {
+ }
+ 
+ ${ULC_EXERCISE_CATALOG_SCRIPT}
++${ULC_EXERCISE_OPTIONS_SCRIPT}
+ 
+ ${ULC_TRAINING_BLOCKS_SCRIPT}
+ 
+@@ -6020,7 +6034,7 @@ function germanDate(value) {
+ }
+ 
+ function showMasterdataTab(tab) {
+-  const target = ["athletes", "trainers", "groups"].includes(tab) ? tab : "athletes";
++  const target = ["athletes", "trainers", "groups", "options"].includes(tab) ? tab : "athletes";
+   for (const control of document.querySelectorAll("[data-masterdata-tab]")) {
+     const selected = control.dataset.masterdataTab === target;
+     control.classList.toggle("is-active", selected);
+@@ -6029,6 +6043,10 @@ function showMasterdataTab(tab) {
+   for (const panel of document.querySelectorAll("[data-masterdata-panel]")) {
+     panel.hidden = panel.dataset.masterdataPanel !== target;
+   }
++  if(target==="options"){
++    const root=document.querySelector('[data-exercise-options-source="masterdata"]');
++    if(root)void loadExerciseOptionsPanel(root);
++  }
+ }
+ 
+ function bindMasterdataSwipe() {
+@@ -6051,7 +6069,7 @@ function bindMasterdataSwipe() {
+     const dy = touch.clientY - masterdataSwipeStart.y;
+     masterdataSwipeStart = null;
+     if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+-    const order = ["athletes", "trainers", "groups"];
++    const order = ["athletes", "trainers", "groups", "options"];
+     const active = document.querySelector("[data-masterdata-tab].is-active")?.dataset.masterdataTab || "athletes";
+     const index = order.indexOf(active);
+     const target = dx < 0
+diff --git a/apps/ulc-linz/worker/training-plans-ui.ts b/apps/ulc-linz/worker/training-plans-ui.ts
+--- a/apps/ulc-linz/worker/training-plans-ui.ts
++++ b/apps/ulc-linz/worker/training-plans-ui.ts
+@@ -3166,19 +3166,34 @@ async function openTrainingPlanPicker(mode)
+     renderTrainingPlanPicker();
+     try {
+       const payload = await requestJson("/api/modules/exercise-catalog");
+       if (generation !== trainingPlanSessionGeneration) return;
+-      const items = payload?.catalog?.items;
+-      if (
+-        payload?.module?.moduleId !== "exercise_catalog" ||
+-        payload?.access?.view !== true ||
+-        !Array.isArray(items) ||
+-        !items.every(isExerciseCatalogItem)
+-      ) {
+-        throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
+-      }
+-      exerciseCatalogItems = items.slice();
+-      renderTrainingPlanPickerCategories();
++      const items = payload?.catalog?.items;
++      const vocabulary = payload?.catalog?.vocabulary;
++      if (
++        payload?.module?.moduleId !== "exercise_catalog" ||
++        payload?.access?.view !== true ||
++        !Array.isArray(items) ||
++        !Array.isArray(vocabulary) ||
++        !vocabulary.every(isExerciseCatalogOption)
++      ) {
++        throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
++      }
++      // A second trainer can add options after our last catalog load. Always
++      // validate this response's items against its OWN vocabulary, then apply
++      // the new options without losing an open editor's local selections.
++      const priorVocabulary = exerciseCatalogVocabulary;
++      let validItems = false;
++      try {
++        exerciseCatalogVocabulary = vocabulary.slice();
++        validItems = items.every(isExerciseCatalogItem);
++      } finally {
++        exerciseCatalogVocabulary = priorVocabulary;
++      }
++      if (!validItems) throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
++      applyExerciseCatalogVocabulary(vocabulary);
++      exerciseCatalogItems = items.slice();
++      renderTrainingPlanPickerCategories();
+     } catch {
+       if (generation !== trainingPlanSessionGeneration) return;
+       showMessage(
+         trainingPlanElements.editorMessage,
+diff --git a/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts b/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
+@@ -59,8 +59,22 @@
+         SELECT
+           current_database() AS database_name,
+           current_user AS principal_name,
+-          (SELECT count(*)::int FROM pg_catalog.pg_tables
+-            WHERE schemaname = 'public') AS public_tables,
++          (SELECT count(*)::int FROM pg_catalog.pg_tables
++            WHERE schemaname = 'public') AS public_tables,
++          -- Exact 70-table T29 requires the new options schema and DML rights;
++          -- historical 68/69-table admissions stay unchanged.
++          CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
++            OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL
++          THEN false ELSE
++            has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
++            AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')
++            AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')
++          END AS t29_option_schema_ready,
+           to_regclass('public.appbasis_exercise_catalog_item') IS NOT NULL AS item_exists,
+           to_regclass('public.appbasis_exercise_catalog_favorite') IS NOT NULL AS favorite_exists,
+           to_regclass('public.appbasis_exercise_catalog_favorite_deletion') IS NOT NULL AS marker_exists,
+@@ -147,7 +161,8 @@
+             row?.training_subject_marker_exists === false &&
+             row?.training_subject_fence_triggers === 0 &&
+             row?.may_access_training_subject_marker === false) ||
+-          (row?.public_tables === 69 &&
++          ((row?.public_tables === 69 ||
++            (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) &&
+             row?.training_subject_marker_exists === true &&
+             row?.training_subject_fence_triggers === 3 &&
+             row?.may_access_training_subject_marker === false)
+diff --git a/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts b/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts
+--- a/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts
++++ b/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts
+@@ -64,8 +64,21 @@
+         SELECT
+           current_database() AS database_name,
+           current_user AS principal_name,
+-          (SELECT count(*)::int FROM pg_catalog.pg_tables
+-            WHERE schemaname = 'public') AS public_tables,
++          (SELECT count(*)::int FROM pg_catalog.pg_tables
++            WHERE schemaname = 'public') AS public_tables,
++          -- Exact 70-table T29 admission with option rights and UPDATE fences.
++          CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
++            OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL
++          THEN false ELSE
++            has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
++            AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')
++            AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')
++          END AS t29_option_schema_ready,
+           -- 66 legacy tables are valid for the independent protected block
+           -- writer; a future 68-table schema is valid ONLY with both separately
+           -- reviewed protected catalog relations present.
+@@ -177,7 +190,8 @@
+             row?.training_subject_marker_exists === false &&
+             row?.training_subject_fence_triggers === 0 &&
+             row?.may_access_training_subject_marker === false) ||
+-          (row?.public_tables === 69 &&
++          ((row?.public_tables === 69 ||
++            (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) &&
+             row?.catalog_favorite_guard_exists === true &&
+             row?.catalog_subject_guard_exists === true &&
+             row?.training_subject_marker_exists === true &&
+diff --git a/apps/ulc-linz/worker/training-documentation-production-readiness.ts b/apps/ulc-linz/worker/training-documentation-production-readiness.ts
+--- a/apps/ulc-linz/worker/training-documentation-production-readiness.ts
++++ b/apps/ulc-linz/worker/training-documentation-production-readiness.ts
+@@ -28,7 +28,20 @@
+       await transaction.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+       const rows = await transaction.unsafe([
+         "SELECT current_database() AS database_name, current_user AS principal_name,",
+-        "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS public_tables,",
++        "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS public_tables,",
++        // T29: only exact 70-table source with options ACL and parameter UPDATE.
++        "CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL",
++        "  OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL",
++        "  OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL",
++        "  OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL",
++        "THEN false ELSE",
++        "  has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')",
++        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')",
++        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')",
++        "  AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')",
++        "  AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')",
++        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')",
++        "END AS t29_option_schema_ready,",
+         "to_regclass('public.appbasis_training_documentation') IS NOT NULL AS documentation_exists,",
+         "to_regclass('public.appbasis_training_documentation_revision') IS NOT NULL AS revision_exists,",
+         "to_regclass('public.appbasis_training_documentation_subject_deletion') IS NOT NULL AS marker_exists,",
+@@ -74,7 +87,8 @@
+         rows?.length !== 1 ||
+         row?.database_name !== "neondb" ||
+         row?.principal_name !== "ulc_linz_application" ||
+-        row?.public_tables !== 69 ||
++        !(row?.public_tables === 69 ||
++          (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) ||
+         row?.documentation_exists !== true ||
+         row?.revision_exists !== true ||
+         row?.marker_exists !== true ||

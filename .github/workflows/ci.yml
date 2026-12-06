@@ -246,6 +246,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
+      # Fail fast before expensive install, browser and PostgreSQL jobs:
+      # only built-in Node and Git are used in this isolated source proof.
+      # Never substitute this for full CI or final review.
+      - name: T29 verify exact backend and Excel overlay on reconstructed T23/Stage (OFFLINE ONLY)
+        run: node --test ./tooling/ulc-linz-t29-dual-feature-source.test.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
