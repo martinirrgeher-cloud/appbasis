@@ -10,7 +10,9 @@ BEGIN
     RAISE EXCEPTION 'T29 STOP: wrong database %', current_database();
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relname='ulc_linz_exercise_catalog_item') OR
-     NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relname='ulc_linz_exercise_parameter') THEN
+     NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relname='ulc_linz_exercise_parameter') OR
+     NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relname='appbasis_exercise_catalog_item') OR
+     NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relname='appbasis_exercise_catalog_parameter') THEN
     RAISE EXCEPTION 'T29 STOP: legacy catalog schema not present';
   END IF;
 END $$;
@@ -52,6 +54,7 @@ ALTER TABLE public.ulc_linz_exercise_parameter
 WITH orgs AS (
   SELECT organization_id FROM public.ulc_linz_membership
   UNION SELECT organization_id FROM public.ulc_linz_exercise_catalog_item
+  UNION SELECT organization_id FROM public.appbasis_exercise_catalog_item
 ), defaults(key,label,n) AS (VALUES
  ('warmup','Aufwärmen & Lauf-ABC',10),('acceleration','Beschleunigung',20),
  ('max_velocity','Maximalgeschwindigkeit',30),('speed_endurance','Schnelligkeitsausdauer',40),
@@ -68,6 +71,7 @@ ON CONFLICT DO NOTHING;
 WITH orgs AS (
   SELECT organization_id FROM public.ulc_linz_membership
   UNION SELECT organization_id FROM public.ulc_linz_exercise_catalog_item
+  UNION SELECT organization_id FROM public.appbasis_exercise_catalog_item
 ), defaults(key,label,unit,input_type,n) AS (VALUES
  ('sets','Sätze','','number',10),('repetitions','Wiederholungen','','number',20),
  ('distance_m','Distanz','m','number',30),('weight_kg','Gewicht','kg','number',40),
@@ -88,10 +92,16 @@ FROM orgs CROSS JOIN defaults
 ON CONFLICT DO NOTHING;
 
 -- Existing text-valued subcategories are preserved, scoped to their category.
-WITH existing AS (
+WITH unioned AS (
+ SELECT organization_id,category_key,subcategory
+ FROM public.ulc_linz_exercise_catalog_item
+ UNION ALL
+ SELECT organization_id,category_key,subcategory
+ FROM public.appbasis_exercise_catalog_item
+), existing AS (
  SELECT DISTINCT ON (organization_id,category_key,lower(subcategory))
         organization_id,category_key,subcategory
- FROM public.ulc_linz_exercise_catalog_item
+ FROM unioned
  WHERE subcategory IS NOT NULL AND subcategory<>'' AND
        subcategory = btrim(subcategory)
  ORDER BY organization_id,category_key,lower(subcategory),subcategory
@@ -105,13 +115,20 @@ FROM existing
 ON CONFLICT DO NOTHING;
 
 -- Existing material string arrays stay intact (no silent key conversions).
-WITH existing AS (
- SELECT DISTINCT ON (e.organization_id,lower(m.value))
-        e.organization_id,m.value AS material
+WITH unioned AS (
+ SELECT e.organization_id,m.value AS material
  FROM public.ulc_linz_exercise_catalog_item e
  CROSS JOIN LATERAL unnest(e.equipment) AS m(value)
- WHERE m.value<>'' AND m.value=btrim(m.value)
- ORDER BY e.organization_id,lower(m.value),m.value
+ UNION ALL
+ SELECT e.organization_id,m.value AS material
+ FROM public.appbasis_exercise_catalog_item e
+ CROSS JOIN LATERAL unnest(e.equipment) AS m(value)
+), existing AS (
+ SELECT DISTINCT ON (organization_id,lower(material))
+        organization_id,material
+ FROM unioned
+ WHERE material<>'' AND material=btrim(material)
+ ORDER BY organization_id,lower(material),material
 )
 INSERT INTO public.ulc_linz_exercise_option
 (organization_id,kind,key,label,sort_order)
