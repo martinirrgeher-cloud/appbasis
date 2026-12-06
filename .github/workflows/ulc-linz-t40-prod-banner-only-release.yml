@@ -1,0 +1,510 @@
+name: ULC Linz T40 - protected cosmetic Production banner-only release (OPERATOR GO)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t40-prod-banner-only-release.yml"
+      - "tooling/ulc-linz-t40-prod-banner-release.test.mjs"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "DEPLOY-ULC-T40-PROD-BANNER-ONLY (PRODUCTION; only banner UI; no SQL)"
+        required: true
+        type: string
+      expected_head_sha:
+        description: "Exact current main SHA (40 lowercase hex)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t40-source-only-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Validate exact one-target production release policy and shell syntax (NO PROVIDER)
+        run: node --test tooling/ulc-linz-t40-prod-banner-release.test.mjs tooling/ulc-linz-t38-production-banner-only.test.mjs
+
+  t40-production-cosmetic-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: m4-dr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TARGET_WORKER: appbasis-ulc-linz-production
+      STAGE_WORKER: appbasis-ulc-linz
+      RELEASE_SHA: 0c2325b534c5ebbd5e7581c6bb027baa1c73819d
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+      ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+      ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+      ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+
+    steps:
+      - name: Require independent exact production-only operator GO and unchanged main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRMATION" = DEPLOY-ULC-T40-PROD-BANNER-ONLY
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$TARGET_WORKER" = appbasis-ulc-linz-production
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$RUNNER_TEMP/t40-main-initial.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha==$sha' "$RUNNER_TEMP/t40-main-initial.json" >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Verify the exact T23 69-table UI-only overlay WITHOUT any provider access
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t40-prod-banner-release.test.mjs \
+            tooling/ulc-linz-t38-production-banner-only.test.mjs
+          test -z "$(git status --porcelain)"
+
+      - name: Validate existing production secret contracts and derive NON-SECRET fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_WRITE_TOKEN ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET ULC_LINZ_PRODUCTION_DATABASE_URL ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL; do
+            value="$(printenv "$key")"
+            test -n "$value" || { echo "T40 STOP: missing production input $key" >&2; exit 1; }
+            echo "::add-mask::$value"
+          done
+          node --input-type=module <<'NODE'
+          import {createHmac} from "node:crypto";
+          import {appendFile} from "node:fs/promises";
+          const auth=process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
+          if(!auth||auth.length<32||auth.trim()!==auth)
+            throw Error("T40 STOP: invalid existing production auth secret");
+          const app=new URL(process.env.ULC_LINZ_PRODUCTION_DATABASE_URL);
+          const audit=new URL(process.env.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL);
+          if(!["postgres:","postgresql:"].includes(app.protocol)||app.pathname!=="/neondb"||
+            !["postgres:","postgresql:"].includes(audit.protocol)||
+            !app.hostname.endsWith(".neon.tech")||!audit.hostname.endsWith(".neon.tech"))
+            throw Error("T40 STOP: unexpected production database URL contract");
+          const fp=createHmac("sha256",auth)
+            .update("appbasis:ulc-linz:production:better-auth-secret:v1").digest("hex");
+          await appendFile(process.env.GITHUB_ENV,"AUTH_SECRET_FINGERPRINT="+fp+"\n");
+          NODE
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+            > "$RUNNER_TEMP/t40-subdomain.json"
+          node --input-type=module <<'NODE'
+          import {derivePilotOrigin} from "./tooling/ulc-linz-live-logout-hotfix.mjs";
+          import {readFile,appendFile} from "node:fs/promises";
+          const d=JSON.parse(await readFile(process.env.RUNNER_TEMP+"/t40-subdomain.json","utf8"));
+          const {baseURL,originHmac}=derivePilotOrigin(d);
+          if(baseURL!=="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev")
+            throw Error("T40 STOP: unexpected real production pilot origin");
+          await appendFile(process.env.GITHUB_ENV,
+            "PILOT_BASE_URL="+baseURL+"\nPILOT_ORIGIN_FINGERPRINT="+originHmac+"\n");
+          NODE
+
+      - name: GET original signed T23 Production and T39 Stage versions and exact bindings READ ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz-production appbasis-ulc-linz; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/workers/$name" > "$RUNNER_TEMP/t40-worker-$name.json"
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t40-before-$name.json"
+            jq -e --arg name "$name" '.success==true and .result.name==$name
+              and .result.subdomain.enabled==true and .result.subdomain.previews_enabled==false
+              and (.result.references.domains | length)==0' \
+              "$RUNNER_TEMP/t40-worker-$name.json" >/dev/null
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t40-before-$name.json" >/dev/null
+          done
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER" > "$RUNNER_TEMP/t40-scripts-single.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts" > "$RUNNER_TEMP/t40-scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" \
+            > "$RUNNER_TEMP/t40-versions.json"
+          cp "$RUNNER_TEMP/t40-before-$TARGET_WORKER.json" "$RUNNER_TEMP/t40-deployments.json"
+          RELEASE_SHA=0c2325b534c5ebbd5e7581c6bb027baa1c73819d \
+            node tooling/ulc-linz-t23-production-release.mjs state deployed \
+              "$RUNNER_TEMP/t40-worker-$TARGET_WORKER.json" \
+              "$RUNNER_TEMP/t40-scripts.json" \
+              "$RUNNER_TEMP/t40-versions.json" \
+              "$RUNNER_TEMP/t40-deployments.json" \
+            > "$RUNNER_TEMP/t40-signed-base.json"
+          prod_version="$(jq -er '.targetVersion' "$RUNNER_TEMP/t40-signed-base.json")"
+          test "$prod_version" = "$(jq -er '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/t40-before-$TARGET_WORKER.json")"
+          echo "::add-mask::$prod_version"
+          printf 'OLD_PROD_VERSION=%s\n' "$prod_version" >> "$GITHUB_ENV"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$prod_version" \
+            > "$RUNNER_TEMP/t40-old-version.json"
+          VERSION_ID="$prod_version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
+            "$RUNNER_TEMP/t40-old-version.json"
+          VERSION_ID="$prod_version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
+            "$RUNNER_TEMP/t40-old-version.json" > "$RUNNER_TEMP/t40-old-binding-ids.json"
+          app_id="$(jq -er '.applicationHyperdriveId' "$RUNNER_TEMP/t40-old-binding-ids.json")"
+          log_id="$(jq -er '.securityLogHyperdriveId' "$RUNNER_TEMP/t40-old-binding-ids.json")"
+          test "$app_id" != "$log_id"
+          echo "::add-mask::$app_id"
+          echo "::add-mask::$log_id"
+          printf 'HYPERDRIVE_ID=%s\nSECURITY_LOG_HYPERDRIVE_ID=%s\n' \
+            "$app_id" "$log_id" >> "$GITHUB_ENV"
+          echo "T40 original active production is exact signed T23 (no catalog 70-table code): PASS"
+
+      - name: Build ONLY the signed T23 69-table Worker plus cosmetic production-banner patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleUlcT38ProdBannerOnly,cleanupUlcT38ProdBannerOnly}
+            from "./tooling/ulc-linz-t38-production-banner-only.mjs";
+          const p=await assembleUlcT38ProdBannerOnly({keepBuild:true});
+          let stored=false;
+          try{
+            if(p.sourceBase!=="T23 live signed 69-table Worker"||
+              p.targetWorker!=="appbasis-ulc-linz-production"||
+              p.t29T38FullFeatureAdded!==false||p.requires70TableSchema!==false||
+              p.approvedSourceChanges!==1||p.stageOnlyPatchesApplied!==0||
+              p.databaseMigrations!==0||p.providerWrites!==0||p.deploymentApproved!==false)
+              throw Error("T40 STOP: proposed Worker includes unapproved changes");
+            await writeFile(join(process.env.RUNNER_TEMP,"t40-owned.json"),JSON.stringify({root:p.root}),
+              {flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupUlcT38ProdBannerOnly(p);}
+          NODE
+          root="$(jq -er '.root' "$RUNNER_TEMP/t40-owned.json")"
+          # The T23 archival mock fixture needs one fixed DOM method for tests.
+          fixture='tooling/fixtures/ulc-linz-t23-user-admin-invitations-ui.test.ts'
+          target='apps/ulc-linz/test/user-admin-invitations-ui.test.ts'
+          test "$(git hash-object "$root/$target")" = c186c8c319bfdff38f52b06062168bf3b6314d57
+          test "$(git hash-object "$fixture")" = 70faf5cb65e3f3a74a24e681ccf06d9e4a3bef98
+          cp -- "$fixture" "$root/$target"
+          test "$(git hash-object "$root/$target")" = 70faf5cb65e3f3a74a24e681ccf06d9e4a3bef98
+          cd "$root"
+          node --input-type=module <<'NODE'
+          import {writeGeneratedProductionWranglerConfig} from "./tooling/generated-production-deploy-config.mjs";
+          import {readFile,writeFile} from "node:fs/promises";
+          const path="./apps/ulc-linz/wrangler.t40-production.generated.json";
+          await writeGeneratedProductionWranglerConfig({
+            appId:"ulc-linz",hyperdriveId:process.env.HYPERDRIVE_ID,
+            securityLogHyperdriveId:process.env.SECURITY_LOG_HYPERDRIVE_ID,
+            baseURL:process.env.PILOT_BASE_URL,
+            entrypoint:"./worker/production-protected.ts",outputPath:path,
+          });
+          const config=JSON.parse(await readFile(path,"utf8"));
+          if(config.workers_dev!==false||config.preview_urls!==false||config.keep_vars!==true||
+            config.name!=="appbasis-ulc-linz-production"||config.hyperdrive.length!==2)
+            throw Error("T40 STOP: production config drift");
+          config.workers_dev=true; // existing workers.dev pilot must remain enabled
+          await writeFile(path,JSON.stringify(config,null,2)+"\n",{mode:0o600});
+          NODE
+
+      - name: Typecheck all historical production features and cosmetic banner test before upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(jq -er '.root' "$RUNNER_TEMP/t40-owned.json")"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/training-documentation exec vitest run test/training-documentation.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts \
+            test/technical-admin-list-live.test.ts \
+            test/privacy-notice-login-link.test.ts \
+            test/attendance-mobile-ux.test.ts \
+            test/emergency-contact-g03.test.ts \
+            test/t15-production-calendar-admission.test.ts \
+            test/production-protected.test.ts \
+            test/registration-calendar-activation.test.ts \
+            test/registration-calendar-http.test.ts \
+            test/registration-calendar-editor.test.ts \
+            test/registration-calendar-ui.test.ts \
+            test/registration-schedule-policy.test.ts \
+            test/shared-group-calendar-weekdays-ui.test.ts \
+            test/attendance-calendar.test.ts \
+            test/kids-training-calendar-navigation.test.ts \
+            test/training-documentation-group-scope.test.ts \
+            test/training-documentation-write-actor.test.ts \
+            test/permission-independent-signout-ui.test.ts \
+            test/worker.test.ts \
+            test/user-admin-invitations-ui.test.ts \
+            test/user-admin-access-roles.test.ts \
+            test/training-documentation-ui.test.ts \
+            test/training-blocks-ui.test.ts \
+            test/user-admin-ui.test.ts
+          cd "$root/apps/reference"
+          env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID \
+            pnpm exec wrangler versions upload --cwd ../ulc-linz \
+              --config wrangler.t40-production.generated.json \
+              --name appbasis-ulc-linz-production \
+              --strict --dry-run --experimental-provision=false --experimental-auto-create=false
+
+      - name: Reconfirm exact main, signed live T23 at 100%, and unchanged Stage immediately before upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$RUNNER_TEMP/t40-main-last.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha==$sha' "$RUNNER_TEMP/t40-main-last.json" >/dev/null
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz-production appbasis-ulc-linz; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t40-before-upload-$name.json"
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t40-before-upload-$name.json" >/dev/null
+            cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-before-$name.json") \
+              <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-before-upload-$name.json")
+          done
+
+      - name: Upload EXACTLY one cosmetic-only production version WITHOUT traffic change
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(jq -er '.root' "$RUNNER_TEMP/t40-owned.json")"
+          cd "$root/apps/reference"
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          secret_file="$temp/production-auth.json"
+          output_file="$temp/version-upload.json"
+          SECRETS_FILE="$secret_file" node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          const s=process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
+          if(!s||s.length<32)throw Error("T40 STOP: production auth secret unavailable");
+          await writeFile(process.env.SECRETS_FILE,JSON.stringify({BETTER_AUTH_SECRET:s})+"\n",
+            {mode:0o600,flag:"wx"});
+          NODE
+          WRANGLER_OUTPUT_FILE_PATH="$output_file" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" \
+            pnpm exec wrangler versions upload --cwd ../ulc-linz \
+              --config wrangler.t40-production.generated.json --name "$TARGET_WORKER" \
+              --secrets-file "$secret_file" --strict --tag ulc-linz-production-banner-only-t40 \
+              --message "T40 ULC Linz cosmetic banner-only $GITHUB_SHA auth-hmac:$AUTH_SECRET_FINGERPRINT origin-hmac:$PILOT_ORIGIN_FINGERPRINT" \
+              --experimental-provision=false --experimental-auto-create=false
+          new_version="$(jq -er 'select(.type == "version-upload") | .version_id' "$output_file" | tail -n 1)"
+          test -n "$new_version"
+          echo "::add-mask::$new_version"
+          printf 'NEW_PROD_VERSION=%s\n' "$new_version" >> "$GITHUB_ENV"
+
+      - name: Verify uploaded version preserves T23 live traffic and original binding contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz-production appbasis-ulc-linz; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t40-after-upload-$name.json"
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t40-after-upload-$name.json" >/dev/null
+            cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-before-$name.json") \
+              <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-after-upload-$name.json")
+          done
+          test "$NEW_PROD_VERSION" != "$OLD_PROD_VERSION"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_PROD_VERSION" \
+            > "$RUNNER_TEMP/t40-new-version.json"
+          VERSION_ID="$NEW_PROD_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
+            "$RUNNER_TEMP/t40-new-version.json"
+          VERSION_ID="$NEW_PROD_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
+            "$RUNNER_TEMP/t40-new-version.json" > "$RUNNER_TEMP/t40-new-binding-ids.json"
+          cmp <(jq -S '.applicationHyperdriveId,.securityLogHyperdriveId' "$RUNNER_TEMP/t40-old-binding-ids.json") \
+              <(jq -S '.applicationHyperdriveId,.securityLogHyperdriveId' "$RUNNER_TEMP/t40-new-binding-ids.json")
+          node --input-type=module <<'NODE'
+          import {readFile} from "node:fs/promises";
+          const d=process.env.RUNNER_TEMP;
+          const previous=JSON.parse(await readFile(d+"/t40-old-version.json","utf8"));
+          const current=JSON.parse(await readFile(d+"/t40-new-version.json","utf8"));
+          const normalize=(v)=>{
+            if(v?.success!==true||!Array.isArray(v?.result?.resources?.bindings))
+              throw Error("T40 STOP: incomplete Cloudflare version bindings");
+            return v.result.resources.bindings.map(b=>({
+              name:b.name,type:b.type,
+              id:b.type==="hyperdrive"?b.id:null,
+              text:b.type==="plain_text"&&b.name!=="APPBASIS_BUILD_SHA"?b.text:null,
+            })).sort((a,b)=>a.name.localeCompare(b.name));
+          };
+          const before=normalize(previous),after=normalize(current);
+          if(JSON.stringify(before)!==JSON.stringify(after))
+            throw Error("T40 STOP: production bindings or retained vars changed");
+          if(before.filter(x=>x.name==="BETTER_AUTH_SECRET"&&x.type==="secret_text").length!==1)
+            throw Error("T40 STOP: Better Auth secret binding missing");
+          console.log("T40 matching existing bindings, hyperdrives and auth contract PASS");
+          NODE
+
+      - name: Last instant main and both-version concurrency fence before PRODUCTION traffic switch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$RUNNER_TEMP/t40-main-at-switch.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha==$sha' "$RUNNER_TEMP/t40-main-at-switch.json" >/dev/null
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz-production appbasis-ulc-linz; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t40-before-switch-$name.json"
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t40-before-switch-$name.json" >/dev/null
+            cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-before-$name.json") \
+                <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-before-switch-$name.json")
+          done
+
+      - name: Deploy ONLY exact verified cosmetic version at 100 percent to existing PRODUCTION Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$TARGET_WORKER" = appbasis-ulc-linz-production
+          root="$(jq -er '.root' "$RUNNER_TEMP/t40-owned.json")"
+          cd "$root/apps/reference"
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" \
+            pnpm exec wrangler versions deploy "$NEW_PROD_VERSION@100%" \
+              --name appbasis-ulc-linz-production \
+              --message "T40 PROD cosmetic banner-only $GITHUB_SHA" \
+              --experimental-provision=false --experimental-auto-create=false -y
+
+      - name: Independently verify PROD 100 percent, TESTVERSION unchanged, banner absent, auth and privacy
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          ready=0
+          for n in $(seq 1 16); do
+            for name in appbasis-ulc-linz-production appbasis-ulc-linz; do
+              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+                --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t40-after-deploy-$name.json" || true
+            done
+            if jq -e --arg vid "$NEW_PROD_VERSION" '.success==true and
+                (.result.deployments[0].versions | length)==1 and
+                .result.deployments[0].versions[0].percentage==100 and
+                .result.deployments[0].versions[0].version_id==$vid' \
+                "$RUNNER_TEMP/t40-after-deploy-appbasis-ulc-linz-production.json" >/dev/null 2>&1 &&
+              jq -e '.success==true and (.result.deployments[0].versions | length)==1 and
+                .result.deployments[0].versions[0].percentage==100' \
+                "$RUNNER_TEMP/t40-after-deploy-appbasis-ulc-linz.json" >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
+          done
+          test "$ready" = 1 || { echo "T40 STOP: actual PROD 100% new version not confirmed, no blind retries" >&2; exit 1; }
+          cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-before-appbasis-ulc-linz.json") \
+              <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t40-after-deploy-appbasis-ulc-linz.json")
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_PROD_VERSION" \
+            > "$RUNNER_TEMP/t40-deployed-version.json"
+          cmp <(jq -S '.result.resources.bindings' "$RUNNER_TEMP/t40-deployed-version.json") \
+              <(jq -S '.result.resources.bindings' "$RUNNER_TEMP/t40-new-version.json")
+          for n in $(seq 1 12); do
+            if curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                -H 'Cache-Control: no-cache' "$PILOT_BASE_URL/" > "$RUNNER_TEMP/t40-live-login.html" &&
+              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                -H 'Cache-Control: no-cache' "$PILOT_BASE_URL/app.js" > "$RUNNER_TEMP/t40-live-app.js" &&
+              grep -F 'id="login-form"' "$RUNNER_TEMP/t40-live-login.html" >/dev/null &&
+              grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t40-live-login.html" >/dev/null &&
+              grep -F 'banner.hidden = true;' "$RUNNER_TEMP/t40-live-app.js" >/dev/null &&
+              grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t40-live-app.js" >/dev/null &&
+              ! grep -F 'label.textContent = "PRODUKTIV"' "$RUNNER_TEMP/t40-live-app.js" >/dev/null; then
+              break
+            fi
+            if test "$n" -eq 12; then echo "T40 STOP: live cosmetic PROD JS/HTML verification failed" >&2;exit 1;fi
+            sleep 2
+          done
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            "$PILOT_BASE_URL/datenschutz" > "$RUNNER_TEMP/t40-live-privacy.html"
+          grep -F 'Personen ohne eigenen App-Zugang' "$RUNNER_TEMP/t40-live-privacy.html" >/dev/null
+          for path in /api/modules/athletes/registration-calendar?groupId=unassigned-calendar-smoke /api/modules/training-documentation; do
+            status="$(curl --silent --show-error --connect-timeout 10 --max-time 25 \
+              -o /dev/null -w '%{http_code}' "$PILOT_BASE_URL$path")"
+            case "$status" in
+              401|403) echo "T40 guarded anonymous PROD route PASS: $path ($status)" ;;
+              *) echo "T40 STOP: unexpected anonymous PROD HTTP $path=$status" >&2;exit 1;;
+            esac
+          done
+          echo "### T40 production cosmetic label-only release: verified 100%" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual PROD Worker upgraded only from signed T23 69-table source with one banner cosmetic patch" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stage T39 Excel Worker unchanged, TESTVERSION retained" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production DB/SQL, roles, secrets, hyperdrives and custom domains unchanged" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Auth, login, privacy and anonymous API denial checked" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up ONLY owned T38 production-only source candidate
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/t40-owned.json"; then
+            node --input-type=module <<'NODE'
+          import {readFile,rm} from "node:fs/promises";
+          import {cleanupUlcT38ProdBannerOnly}
+            from "./tooling/ulc-linz-t38-production-banner-only.mjs";
+          const f=process.env.RUNNER_TEMP+"/t40-owned.json";
+          await cleanupUlcT38ProdBannerOnly(JSON.parse(await readFile(f,"utf8")));
+          await rm(f);
+          console.log("T40 owned production candidate safely removed.");
+          NODE
+          fi
