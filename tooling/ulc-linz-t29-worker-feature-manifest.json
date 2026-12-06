@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseReleaseSha": "0c2325b534c5ebbd5e7581c6bb027baa1c73819d",
+  "featureId": "ulc-t29-exercise-vocabulary",
+  "patchPath": "tooling/ulc-linz-t29-worker-feature.patch",
+  "patchBlob": "98f4806aa17f90c5eaea356eab8019a2e027156a",
+  "changedFiles": [
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-domain.ts",
+      "beforeBlob": "70cbfe855b47bf854dcf8e2d502ccc67fcbcd42f",
+      "afterBlob": "ba2c49abfe4d9c1737d5ab30cb52e576b9c6f92d"
+    },
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-exchange.ts",
+      "beforeBlob": "66d053ad0fbd41865ec08c250104e379a28e5a51",
+      "afterBlob": "8c7dbcfd585941f648888c7342d0e4a19cd02db3"
+    },
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-import.ts",
+      "beforeBlob": "04bb600670d76901bf2037bbd50ff9b737c666af",
+      "afterBlob": "381f013a1af18b204f7a7257fcc87e35019b9fe3"
+    },
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-postgres.ts",
+      "beforeBlob": "8df5cc6b5d928b9f99d90bb3dbdaf313dceb0e31",
+      "afterBlob": "1a2aeb26c7fa97e23dbf3c242d94af3fae28e1d1"
+    },
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-runtime.ts",
+      "beforeBlob": "5ac1494ae06852ffc1469103ec6ae056d70416ee",
+      "afterBlob": "60983ca167f21949610d972aa46d6bb24234a2cc"
+    },
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-service.ts",
+      "beforeBlob": "2e22ffc303bafc35d8e68d109a2eae676ed5f10d",
+      "afterBlob": "d00664a677884f52d9173613f6539f3e03a7df64"
+    },
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-ui.ts",
+      "beforeBlob": "a715b5d4329915bfb093c0ff60a0de613bc6aaf9",
+      "afterBlob": "8b8c6f60b18a291bf8cae78308b39afea96f7d82"
+    },
+    {
+      "path": "apps/ulc-linz/worker/index.ts",
+      "beforeBlob": "5e228ac39fc8b1bc3b3dce7275a73d89de6742a4",
+      "afterBlob": "7a6b05ab524b51a5fdc350f1da0af9c38a97ba72"
+    },
+    {
+      "path": "apps/ulc-linz/worker/postgres.ts",
+      "beforeBlob": "bc5e22aaef1305d0cbae0820aacacf70c57d46a1",
+      "afterBlob": "dde7c2b3daa3c0d3ac8c893df621946581220840"
+    },
+    {
+      "path": "apps/ulc-linz/worker/ui.ts",
+      "beforeBlob": "2547f5a1f8e9c1c1f7400f0f21247003346c3b02",
+      "afterBlob": "31ce3eb6404ced467c599c12ce4b559466972567"
+    }
+  ],
+  "newFiles": [
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-options.ts",
+      "afterBlob": "36473b1d4c2d2a3c30c1a3189b650d2269cfc89a"
+    },
+    {
+      "path": "apps/ulc-linz/worker/exercise-catalog-options-ui.ts",
+      "afterBlob": "944a49524710bc98e47e8b7f19cbabd5b3d1c275"
+    }
+  ],
+  "stageOnlyGuards": 4,
+  "requiresNewBackendReleasePipeline": true,
+  "requiresSeparateStageDbGo": true,
+  "requiresSeparateProdDbGo": true,
+  "deployApproved": false
+}
