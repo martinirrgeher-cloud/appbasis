@@ -398,3 +398,4 @@ jobs:
           await rm(f);
           console.log("T39 owned Stage/Production worktrees cleaned.");
           NODE
+          fi
