@@ -141,6 +141,26 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
       assert.match(service,/options\.withReadLock\(organizationId,loadOverview\)/);
       assert.match(service,/repository\.list\(organizationId, identityId\)/);
       assert.match(service,/options\.list\(organizationId\)/);
+      // Single-item GET must also return a self-consistent snapshot. A
+      // second trainer may rename "Miniband" to "Loop" after initial load;
+      // the detail editor must never combine fresh item rows with stale
+      // browser checkbox labels, otherwise saving drops the material.
+      assert.match(service,/async readWithVocabulary\(/);
+      assert.match(service,/options\.withReadLock\(organizationId,load\)/);
+      assert.match(service,/repository\.read\(organizationId,identityId,exerciseId\)/);
+      assert.match(router,/const detailSnapshot = await runtime\.exerciseCatalog\.readWithVocabulary\(/);
+      assert.match(router,/return Response\.json\(detailSnapshot/);
+      const openEditor=ui.slice(ui.indexOf("async function openExerciseCatalogItem("),
+        ui.indexOf("function newExerciseCatalogItem()",ui.indexOf("async function openExerciseCatalogItem(")));
+      assert.ok(openEditor.includes('"/api/modules/exercise-catalog/" + encodeURIComponent(id)'));
+      assert.ok(openEditor.includes("const vocabulary=payload?.vocabulary;"));
+      assert.ok(openEditor.includes("vocabulary.every(isExerciseCatalogOption)"));
+      assert.ok(openEditor.indexOf("applyExerciseCatalogVocabulary(vocabulary);")>
+        openEditor.indexOf("const vocabulary=payload?.vocabulary;"));
+      assert.ok(openEditor.indexOf("applyExerciseCatalogVocabulary(vocabulary);")<
+        openEditor.indexOf("isExerciseCatalogItem(payload?.item)"));
+      assert.ok(openEditor.indexOf("isExerciseCatalogItem(payload?.item)")<
+        openEditor.indexOf("populateExerciseCatalogEditor(payload.item)"));
       assert.match(opts,/appbasis_exercise_catalog_item/);
       assert.match(opts,/ulc_linz_exercise_catalog_item/);
     }
