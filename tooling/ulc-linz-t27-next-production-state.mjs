@@ -28,10 +28,15 @@ function requireState(ok, message) {
 function requireSignedVersion(versions, sha, authHmac, originHmac) {
   const message = "AppBasis ulc-linz production runtime " + sha +
     " auth-hmac:" + authHmac + " origin-hmac:" + originHmac;
-  const matches = versions.filter(x =>
+  const tagged = versions.filter(x =>
     x?.annotations?.["workers/tag"] === T27_RELEASE_TAG &&
-    x.annotations["workers/message"] === message
+    typeof x.annotations["workers/message"] === "string" &&
+    x.annotations["workers/message"].startsWith(
+      "AppBasis ulc-linz production runtime " + sha + " ")
   );
+  const matches = tagged.filter(x => x.annotations["workers/message"] === message);
+  requireState(tagged.length === matches.length,
+    "signed version with stale auth/origin HMAC or ambiguous release " + sha);
   requireState(matches.length <= 1, "duplicate signed version for release " + sha);
   if (matches.length === 1) {
     requireState(UUID.test(matches[0].id), "invalid provider version ID");
