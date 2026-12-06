@@ -53,7 +53,7 @@ test("T40 reconstructs exclusively T23 live Prod source plus one small banner pa
     "p.databaseMigrations!==0","p.providerWrites!==0",
     "p.deploymentApproved!==false",
     "ulc-linz-t23-user-admin-invitations-ui.test.ts",
-    "renderGeneratedProductionWranglerConfig","config.workers_dev=true",
+    "writeGeneratedProductionWranglerConfig","config.workers_dev=true",
     "config.keep_vars!==true",
     'entrypoint:"./worker/production-protected.ts"',
   ])assert.ok(build.includes(s),"unapproved source: "+s);
