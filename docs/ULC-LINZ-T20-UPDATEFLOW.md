@@ -1,5 +1,7 @@
 # ULC Linz T20 – schlanker, geschützter Änderungs- und Testablauf
 
+> **Aktualisierung 06.12.2026:** Diese Anleitung beschreibt den **historischen** T20-Arbeitszeitpunkt. Die Testversion ist bereits **T22**, Produktion **T23**, beide T20/T21/T22 fachlich abgenommen. Der damalige Beispiel-Confirmation-Text DEPLOY-ULC-T19-STAGE entspricht **nicht** dem aktuellen [T22-Stage-Workflow](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-t19-protected-stage-release.yml), der für den bisherigen einmaligen T22-Stand DEPLOY-ULC-T22-STAGE erwartet. Für **künftige** Änderungen ist zuerst eine neue von T23 ausgehende geschützte Release-Kette zu prüfen; keine alten Beispielwerte blind übernehmen. Verbindlicher [Iststandsabgleich](ULC-LINZ-ISTSTAND-PROD-TEST-2026-12-06.md).
+
 Stand: 06.12.2026. Zentrale Betriebs-/Freigabedokumentation: [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716). Die Test-App ist **nicht** der Produktivbetrieb.
 
 ## Arbeitsweise pro Paket
