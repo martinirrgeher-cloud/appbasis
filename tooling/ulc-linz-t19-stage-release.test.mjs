@@ -7,6 +7,7 @@ import {
   STAGING_CALENDAR_MARKER, replaceExactlyOnce,
 } from "./ulc-linz-t19-stage-release.mjs";
 import { renderUlcT19StageConfig } from "./ulc-linz-t19-stage-config.mjs";
+import { T21_USER_ADMIN_OVERLAY } from "./ulc-linz-t21-user-admin-stage-overlay.mjs";
 
 const SHA = "a".repeat(40);
 describe("T19 isolated stage derivative", () => {
@@ -55,6 +56,34 @@ describe("T19 isolated stage derivative", () => {
     // The pinned current main file may never directly contain the tested T20 overlay.
     assert.ok(!protectedText.includes("return loadTrainingDocumentationDay(true);"));
   });
+  it("only overlays the reviewed T21 admin display with no source or permission mutations", async () => {
+    assert.equal(T21_USER_ADMIN_OVERLAY.path, "apps/ulc-linz/worker/user-admin-ui.ts");
+    assert.equal(T21_USER_ADMIN_OVERLAY.t19Blob, "61155b7021b1da87cb918a100d3587b4ccb17485");
+    assert.equal(T21_USER_ADMIN_OVERLAY.reviewedBlob, "a292d29a69a6d0d2bb5f5b639dda12ab1538739a");
+    assert.equal(T21_USER_ADMIN_OVERLAY.patches.length, 8);
+    assert.ok(STAGE_ONLY_PATCHES.every(p => p.path !== T21_USER_ADMIN_OVERLAY.path));
+    assert.notEqual(T21_USER_ADMIN_OVERLAY.path, T20_STAGE_UI_OVERLAY.path);
+    const protectedSource = await readFile(new URL("../releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts", import.meta.url));
+    const hashBlob = bytes => createHash("sha1")
+      .update("blob " + bytes.length + "\0").update(bytes).digest("hex");
+    assert.equal(hashBlob(protectedSource), T21_USER_ADMIN_OVERLAY.t19Blob);
+    let revised = protectedSource.toString("utf8");
+    for (const [from,to] of T21_USER_ADMIN_OVERLAY.patches) {
+      assert.ok(from.length && to.length && from !== to);
+      revised = replaceExactlyOnce(revised,from,to);
+    }
+    assert.equal(hashBlob(Buffer.from(revised,"utf8")), T21_USER_ADMIN_OVERLAY.reviewedBlob);
+    assert.ok(protectedSource.toString("utf8").includes('user.username === "ulc.production.admin"'));
+    assert.ok(revised.includes('user.username === "ulc.production.admin"'));
+    assert.ok(!revised.includes('id="user-admin-show-technical"'));
+    assert.ok(revised.includes('id="user-admin-access-pending"'));
+    assert.ok(revised.includes("function refreshUserAdminAccessPending()"));
+    assert.ok(revised.includes('Keine ungespeicherten Änderungen.'));
+    // Existing authorization/status calls remain byte-for-byte identical outside these exact UI hunks.
+    assert.ok(revised.includes('body: JSON.stringify({ action })'));
+    assert.ok(revised.includes('expectedGrants: snapshot.expectedGrants'));
+    assert.ok(revised.includes('expectedRevokes: snapshot.expectedRevokes'));
+  });
   it("runs guarded database preflight inside the already-installed immutable T19 tree", async () => {
     const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
     const start = workflow.indexOf("      - name: Check real Stage schema, exact application role and essential protection (read only)");
@@ -83,9 +112,9 @@ describe("T19 isolated stage derivative", () => {
     assert.match(step, /grep -F 'message\.textContent = "Separate Testumgebung' "\$script"/);
     assert.doesNotMatch(step, /grep -F 'Separate Testumgebung' "\$page"/);
     assert.match(step, /diff -q "\$RUNNER_TEMP\/production-version-before\.txt" "\$RUNNER_TEMP\/production-version-after\.txt"/);
-    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T19-STAGE/);
+    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T21-STAGE/);
     assert.match(workflow, /- verify/);
-    const deployStart = workflow.indexOf("      - name: Deploy protected T19 base plus reviewed T20 UI only to isolated Stage Worker");
+    const deployStart = workflow.indexOf("      - name: Deploy reviewed T20 and T21 UI only to isolated Stage Worker");
     assert.ok(deployStart >= 0, "required Stage-only deploy step missing");
     const deployStep = workflow.slice(deployStart);
     assert.match(deployStep, /if: inputs\.mode == 'deploy'/);

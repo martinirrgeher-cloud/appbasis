@@ -1,4 +1,4 @@
-name: ULC Linz Protected Preview Stage Release (T20)
+name: ULC Linz Protected Preview Stage Release (T21)
 
 on:
   pull_request:
@@ -7,6 +7,7 @@ on:
       - "tooling/ulc-linz-t19-stage-release.mjs"
       - "tooling/ulc-linz-t19-stage-config.mjs"
       - "tooling/ulc-linz-t19-stage-release.test.mjs"
+      - "tooling/ulc-linz-t21-user-admin-stage-overlay.mjs"
       - "apps/ulc-linz/worker/training-documentation-ui.ts"
       - "apps/ulc-linz/test/training-documentation-ui.test.ts"
   workflow_dispatch:
@@ -21,7 +22,7 @@ on:
           - deploy
         default: preflight
       confirmation:
-        description: CHECK-ULC-T19-STAGE, VERIFY-ULC-T19-STAGE or DEPLOY-ULC-T19-STAGE
+        description: CHECK-ULC-T21-STAGE, VERIFY-ULC-T21-STAGE or DEPLOY-ULC-T21-STAGE
         required: true
         type: string
       expected_head_sha:
@@ -39,7 +40,7 @@ concurrency:
 jobs:
   stage-t19-offline:
     if: github.event_name == 'pull_request'
-    name: Exact protected Stage source plus pinned T20 UI, contracts and typecheck (offline)
+    name: Exact protected Stage source plus pinned T20/T21 UI, contracts and typecheck (offline)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -56,7 +57,7 @@ jobs:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - name: Test exact stage scope and reconstruct immutable T19 foundation plus reviewed T20 UI
+      - name: Test exact stage scope and reconstruct immutable T19 foundation plus T20/T21 UI
         run: |
           set -euo pipefail
           node --test tooling/ulc-linz-t19-stage-release.test.mjs
@@ -75,7 +76,7 @@ jobs:
             test/technical-admin-list-live.test.ts test/privacy-notice-login-link.test.ts \
             test/registration-calendar-http.test.ts test/registration-calendar-ui.test.ts \
             test/production-protected.test.ts test/training-documentation-group-scope.test.ts \
-            test/training-documentation-ui.test.ts \
+            test/training-documentation-ui.test.ts test/user-admin-ui.test.ts \
             test/permission-independent-signout-ui.test.ts test/worker.test.ts
 
   protected-t19-stage:
@@ -108,9 +109,9 @@ jobs:
           [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
           case "$STAGE_MODE" in
-            preflight) test "$CONFIRMATION" = CHECK-ULC-T19-STAGE ;;
-            verify) test "$CONFIRMATION" = VERIFY-ULC-T19-STAGE ;;
-            deploy) test "$CONFIRMATION" = DEPLOY-ULC-T19-STAGE ;;
+            preflight) test "$CONFIRMATION" = CHECK-ULC-T21-STAGE ;;
+            verify) test "$CONFIRMATION" = VERIFY-ULC-T21-STAGE ;;
+            deploy) test "$CONFIRMATION" = DEPLOY-ULC-T21-STAGE ;;
             *) exit 1 ;;
           esac
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
@@ -135,7 +136,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - name: Prove exact T19 foundation and the sole hash-pinned T20 UI overlay
+      - name: Prove exact T19 foundation and both hash-pinned T20/T21 UI overlays
         shell: bash
         run: |
           set -euo pipefail
@@ -144,16 +145,18 @@ jobs:
             tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs
           build_root="$RUNNER_TEMP/ulc-t19-protected-stage-$GITHUB_RUN_ID"
           node tooling/ulc-linz-t19-stage-release.mjs manifest > "$RUNNER_TEMP/stage-manifest.json"
-          jq -e '.targetWorker == "appbasis-ulc-linz" and .overlayFiles == 5 and .exactReplacements == 10 and
-            .reviewedUiOverlay == "apps/ulc-linz/worker/training-documentation-ui.ts" and .productionSecretOrDbUsed == false' \
+          jq -e '.targetWorker == "appbasis-ulc-linz" and .overlayFiles == 6 and .exactReplacements == 10 and
+            .reviewedUiOverlay == "apps/ulc-linz/worker/training-documentation-ui.ts" and
+            .reviewedUserAdminOverlay == "apps/ulc-linz/worker/user-admin-ui.ts" and
+            .reviewedUserAdminPatches == 8 and .productionSecretOrDbUsed == false' \
             "$RUNNER_TEMP/stage-manifest.json" >/dev/null
           node tooling/ulc-linz-t19-stage-release.mjs source "$build_root" > "$RUNNER_TEMP/stage-build.json"
-          jq -e '.patchedStageOnlyFiles == 4 and .reviewedUiOverlayFiles == 1 and
-            .publishedWorkerFilesPreserved == 45 and .databaseMigrations == 0' \
+          jq -e '.patchedStageOnlyFiles == 4 and .reviewedUiOverlayFiles == 2 and
+            .publishedWorkerFilesPreserved == 44 and .databaseMigrations == 0' \
             "$RUNNER_TEMP/stage-build.json" >/dev/null
           printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
 
-      - name: Install protected T19 base plus reviewed T20 UI, typecheck and test
+      - name: Install protected T19 base plus reviewed T20/T21 UI, typecheck and test
         shell: bash
         run: |
           set -euo pipefail
@@ -167,7 +170,7 @@ jobs:
             test/privacy-notice-login-link.test.ts test/attendance-mobile-ux.test.ts \
             test/emergency-contact-g03.test.ts \
             test/production-protected.test.ts test/training-documentation-group-scope.test.ts \
-            test/training-documentation-ui.test.ts \
+            test/training-documentation-ui.test.ts test/user-admin-ui.test.ts \
             test/permission-independent-signout-ui.test.ts test/registration-calendar-http.test.ts \
             test/registration-calendar-ui.test.ts test/worker.test.ts
 
@@ -294,8 +297,8 @@ jobs:
         if: inputs.mode == 'preflight'
         shell: bash
         run: |
-          echo '### ULC T19 isolated Stage preflight PASS – NO DEPLOY' >> "$GITHUB_STEP_SUMMARY"
-          echo '- Exact T19 Worker reconstructed; four Stage-only guards plus one hash-pinned T20 documentation UI file' >> "$GITHUB_STEP_SUMMARY"
+          echo '### ULC T21 isolated Stage preflight PASS – NO DEPLOY' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Exact T19 Worker reconstructed; four Stage-only guards plus hash-pinned T20 documentation and T21 user-admin UI files' >> "$GITHUB_STEP_SUMMARY"
           echo '- Independent Preview DB + app-role/schema and two existing Stage Hyperdrives verified' >> "$GITHUB_STEP_SUMMARY"
           echo '- No Cloudflare upload, no database writes, no Production traffic or secret changes' >> "$GITHUB_STEP_SUMMARY"
 
@@ -312,7 +315,7 @@ jobs:
             > "$RUNNER_TEMP/main-before-stage-deploy.json"
           jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-before-stage-deploy.json" >/dev/null
 
-      - name: Deploy protected T19 base plus reviewed T20 UI only to isolated Stage Worker
+      - name: Deploy reviewed T20 and T21 UI only to isolated Stage Worker
         if: inputs.mode == 'deploy'
         shell: bash
         run: |
@@ -325,7 +328,7 @@ jobs:
 
       # The deploy mode itself runs ALL prior fail-closed read-only Stage
       # preflights before any upload. No separate preflight invocation is
-      # necessary after a reviewed, CI-green T20 change.
+      # necessary after a reviewed, CI-green T21 change.
       # A successful upload is NOT a successful acceptance. The HTML only contains
       # the indicator element; the visible TESTVERSION text is assigned by /app.js
       # after the browser executes it. Never expect that text in the HTML response.
@@ -355,7 +358,10 @@ jobs:
               grep -F '<script type="module" src="/app.js"></script>' "$page" >/dev/null &&
               grep -F 'label.textContent = "TESTVERSION"' "$script" >/dev/null &&
               grep -F 'message.textContent = "Separate Testumgebung' "$script" >/dev/null &&
-              grep -F 'configureUlcEnvironmentIndicator();' "$script" >/dev/null; then
+              grep -F 'configureUlcEnvironmentIndicator();' "$script" >/dev/null &&
+              grep -F 'id="user-admin-access-pending"' "$page" >/dev/null &&
+              grep -F 'function refreshUserAdminAccessPending()' "$script" >/dev/null &&
+              grep -F 'user.username === "ulc.production.admin"' "$script" >/dev/null; then
               ready=1
               break
             fi
@@ -387,7 +393,7 @@ jobs:
             "$RUNNER_TEMP/deployments-after-production.json" \
             > "$RUNNER_TEMP/production-version-after.txt"
           diff -q "$RUNNER_TEMP/production-version-before.txt" "$RUNNER_TEMP/production-version-after.txt"
-          echo "### ULC T20 Stage $STAGE_MODE PASS – Production version unchanged" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ULC T21 Stage $STAGE_MODE PASS – Production version unchanged" >> "$GITHUB_STEP_SUMMARY"
           echo '- Stage protected T19 UI and JS both served with TESTVERSION initializer' >> "$GITHUB_STEP_SUMMARY"
           echo '- Stage application and security logs keep separate Neon Preview Hyperdrives' >> "$GITHUB_STEP_SUMMARY"
           echo '- Protected anonymous APIs verified; Production deployment version unchanged' >> "$GITHUB_STEP_SUMMARY"
