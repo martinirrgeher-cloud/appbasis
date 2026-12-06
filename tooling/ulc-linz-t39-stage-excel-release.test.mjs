@@ -88,7 +88,7 @@ test("T39 exactly one real upload targets Stage only, then validates Prod unchan
   assert.match(post,/t39-before-appbasis-ulc-linz-production\.json/);
   assert.match(post,/t39-after-appbasis-ulc-linz-production\.json/);
   assert.match(post,/APPBASIS_BUILD_SHA","plain_text",process\.env\.GITHUB_SHA/);
-  assert.match(post,/label\.textContent = \\"TESTVERSION\\"/);
+  assert.ok(post.includes('label.textContent = "TESTVERSION"'));
   assert.match(post,/\/api\/modules\/exercise-catalog\/options/);
   assert.match(post,/401\|403/);
 });
