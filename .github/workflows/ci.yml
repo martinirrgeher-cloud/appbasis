@@ -252,6 +252,9 @@ jobs:
       - name: Verify repository and toolchain
         run: pnpm run verify:repo
 
+      - name: Verify event-driven ULC T23 gate notification (no deployment)
+        run: node --test tooling/ulc-linz-t23-ci-gate-notify.test.mjs
+
       # Candidate diagnostics remain independent of the historical T10
       # production attestation. They never turn a failed gate green.
       - name: T11 candidate TypeScript verification (no deployment)
