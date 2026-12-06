@@ -115,6 +115,16 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
       assert.match(planner,/vocabulary\.every\(isExerciseCatalogOption\)/);
       assert.match(planner,/applyExerciseCatalogVocabulary\(vocabulary\)/);
       assert.match(planner,/priorVocabulary/);
+      if(root===build.stageRoot){
+        // Preview already calls preview readiness once; the guarded
+        // production entrypoint becomes a SECOND identical call. Never
+        // reverse Stage changes by an ambiguous global text replacement.
+        const catalogGuard=await readFile(join(root,
+          "apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts"),"utf8");
+        assert.equal(catalogGuard.split(
+          'return assertProtectedCatalogReadiness(applicationSql, "preview");'
+        ).length,3);
+      }
       await assertT29Readiness70(root);
       const opts=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
       assert.match(opts,/FOR UPDATE/);
