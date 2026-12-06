@@ -41,6 +41,8 @@ test("T31 bridge retains signed historical T22, three guards and four Stage prot
   assert.match(workflow,/assembleT31StageBridge\(\{keepBuild:true\}\)/);
   assert.match(workflow,/p\.catalogWritesBlockedDuringBridge!==true/);
   assert.match(workflow,/p\.sourceFilesChanged!==4/);
+  assert.ok(workflow.includes("--testNamePattern='^(?!.*(E6F[123]|[cC]atalog|[mM]edia)).*$'"),
+    "T31 must run historical noncatalog Worker regressions while catalog writes are intentionally denied");
   assert.match(workflow,/test\/t31-bridge-maintenance\.test\.ts/);
   assert.match(workflow,/403ef174a05e523e2bca98af52756150eec6ccb2/);
   assert.match(workflow,/test ! -f "\$root\/apps\/ulc-linz\/worker\/exercise-catalog-options\.ts"/);
