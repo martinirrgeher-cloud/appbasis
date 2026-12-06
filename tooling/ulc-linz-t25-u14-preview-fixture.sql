@@ -30,9 +30,12 @@ BEGIN
   END IF;
 
   IF NOT (
-    has_table_privilege(current_user, 'public.appbasis_training_group', 'SELECT,INSERT')
-    AND has_table_privilege(current_user, 'public.ulc_linz_training_module_group', 'SELECT,INSERT')
-    AND has_table_privilege(current_user, 'public.ulc_linz_youth_group_category', 'SELECT,INSERT')
+    has_table_privilege(current_user, 'public.appbasis_training_group', 'SELECT')
+    AND has_table_privilege(current_user, 'public.appbasis_training_group', 'INSERT')
+    AND has_table_privilege(current_user, 'public.ulc_linz_training_module_group', 'SELECT')
+    AND has_table_privilege(current_user, 'public.ulc_linz_training_module_group', 'INSERT')
+    AND has_table_privilege(current_user, 'public.ulc_linz_youth_group_category', 'SELECT')
+    AND has_table_privilege(current_user, 'public.ulc_linz_youth_group_category', 'INSERT')
   ) THEN
     RAISE EXCEPTION 'T25 STOP: Preview app role lacks necessary table privileges';
   END IF;
