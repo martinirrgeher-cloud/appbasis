@@ -90,10 +90,12 @@ export function buildUlcExerciseCatalogExchangeSheets(
   const parameterOptions=catalogOptions.filter(option=>option.kind==="parameter");
   const defaultCategory=categoryLabels.get("max_velocity") ?
     "max_velocity" : (catalogOptions.find(o=>o.kind==="category")?.key||"max_velocity");
-  const exampleMaterial=catalogOptions.filter(o=>o.kind==="material")
-    .slice(0,2).map(o=>o.label);
-  const exampleSubcategory=catalogOptions.find(o=>
-    o.kind==="subcategory"&&o.parentKey===defaultCategory)?.label??"";
+  const exampleMaterial=catalog.vocabulary===undefined
+    ? ["Hütchen","Markierungen"] : catalogOptions.filter(o=>o.kind==="material")
+      .slice(0,2).map(o=>o.label);
+  const exampleSubcategory=catalog.vocabulary===undefined
+    ? "Fliegend" : catalogOptions.find(o=>
+      o.kind==="subcategory"&&o.parentKey===defaultCategory)?.label??"";
   const defaultParameter=parameterOptions.find(o=>o.key==="distance_m")??
     parameterOptions[0];
   const groupLabels = new Map(
@@ -151,11 +153,11 @@ export function buildUlcExerciseCatalogExchangeSheets(
       defaultParameter.label,
       defaultParameter.unit,
       defaultParameter.inputType ?? "number",
-      "",
-      "",
-      "",
-      "",
-      "nein",
+      defaultParameter.key==="distance_m"?"30":"",
+      defaultParameter.key==="distance_m"?"10":"",
+      defaultParameter.key==="distance_m"?"80":"",
+      defaultParameter.key==="distance_m"?"5":"",
+      defaultParameter.key==="distance_m"?"ja":"nein",
       "10",
     ]);
   } else {
