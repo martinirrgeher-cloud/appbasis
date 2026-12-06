@@ -1,38 +1,31 @@
-# ULC Linz – T21 Benutzerverwaltung (Testversion)
+# ULC Linz – T21 Benutzerverwaltung (nur Testversion)
 
-Stand: 06.12.2026 · Betreiberstatus und laufende Nachweise: [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716)
+Stand: 06.12.2026 · Zentrale Aufgabenliste: [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716)
 
-## Bestandsanalyse
+## Iststand (kein neuer Code dafür)
 
-Folgende Funktionen sind im aktuellen geschützten ULC-Quellstand **bereits umgesetzt** und dürfen nicht erneut aufgebaut oder versehentlich überschrieben werden:
+Die Benutzerverwaltung hat bereits **Statusfilter, Sperren, Entsperren, Reaktivieren, Passwortreset, Rollenvorlagen und Modulrechte**. Es existiert bereits eine exakt auf das technische Konto zugeschnittene **Listen-Ausblendung** im veröffentlichten T18-Quellstand:
 
-- Benutzerliste mit Suchfeld und Filtern **Alle / Aktiv / Inaktiv bzw. gesperrt**
-- Bestehende Aktionen **Sperren / Entsperren / Reaktivieren** (mit Bestätigung und serverseitiger Berechtigungsprüfung); damit sind **echte Änderungen am Loginstatus** verbunden
-- Rollenvorlagen für die jeweils zulässige Quellrolle sowie individuelle, pro Modul beschränkte Rechteverwaltung; technische Administratorrechte bleiben geschützt
-- Eigene Rollen für Trainer, Athleten, Funktionäre und Administratoren; Passwortreset und Sitzungsbeendigung über geschützt validierte API
-- Bestehender Anmeldung-/Logout- und T20-Plan→Doku-Flow
+- In `tooling/ulc-linz-t18-user-admin-release.mjs` sind die T18-Änderungen an `apps/ulc-linz/worker/user-admin-ui.ts` belegt. Der technische Bootstrap-Nutzer `ulc.production.admin` wird **nur** aus Benutzerliste, Suche, Statusfiltern und Zähler entfernt; das tatsächliche Konto bleibt zur technischen Wiederherstellung bestehen.
+- T18-Source `releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts`, Git-Blob `61155b7021b1da87cb918a100d3587b4ccb17485`, ist der **reale Ausgangsstand des rekonstruierten T19/T20-Stage-Workers**. `main` enthält eine andere historische UI-Variante (Blob `3974874187a01f077483094bbb00032ed0c13a35`). Diese nicht austauschen.
+- Benutzerkonten- und Rollenänderungen sind **nicht** Teil von T21; weder User-Sperrung noch Löschung oder Rechteentzug wird ausgeführt.
 
-Es besteht **kein** Bedarf an einer weiteren Backend-Status-API, Datenbankmigration oder parallelem Rollensystem.
+## Neue T21-Verbesserung
 
-## T21 – neue UI-Funktionen ausschließlich auf isolierter Testversion
+Im bestehenden **Modulrechte-Dialog** zeigt ein Statusfeld die Anzahl geänderter, noch nicht gespeicherter Modulberechtigungen. Die Schaltfläche „Speichern“ bleibt bei null Änderungen gesperrt. Durch Auswahl einer vorhandenen Rollenvorlage wird die Anzeige ebenfalls sofort aktualisiert. Gesperrte bzw. rollenbedingt unveränderbare Module bleiben deaktiviert.
 
-1. **Technisches Konto nur ausblenden:** In der Benutzerliste ist das Kästchen „Technische Konten anzeigen“ standardmäßig aus. Ausgeblendet wird **ausschließlich** ein Benutzer, dessen Quellrolle `admin` lautet und dessen Anzeigename nach Trimmen genau „ULC Linz Production Technical Admin“ entspricht. Für alle anderen, insbesondere `ulc.admin`, gelten die normalen Filter. Aktiviert man das Kästchen, wird dieser Eintrag wieder sichtbar. **Keine** Änderung am Benutzerkonto, Kennwort, Login, Session, Rollen, Rechten oder Datenbank; rein lokaler Darstellungsfilter.
-2. **Rechteänderungen klar sichtbar:** Im Dialog „Modulrechte“ wird die Anzahl geänderter Module vor dem Speichern eingeblendet. „Speichern“ ist bei null Änderungen gesperrt und bei tatsächlich geänderten, editierbaren Modulen aktiv. Bei einer serverseitig unveränderbaren Berechtigung bleibt das Modul deaktiviert; die vorhandene CAS-/Rollenprüfung und API bleiben unverändert.
-3. **T20 bleibt enthalten:** Die bereits bestandene planlose Dokumentation, Gruppenfilter und die abgesicherte Plan→Doku-Übergabe sind in der Testversion weiter vorhanden.
+Die bestehende T18-Ausblendung des technischen Administrators wird exakt beibehalten, **nicht** durch eine weitere Filterlogik ersetzt. Die bereits abgenommene T20-Trainingsplan→Dokumentations-Übergabe bleibt in der Testversion enthalten.
 
 ## Technische Sicherheitsgrenzen
 
-- Der in T11 und T19 historisch fest gepinnte Quellstand `apps/ulc-linz/worker/user-admin-ui.ts` wird **nicht** auf `main` verändert. Der T21-UI-Patch wird ausschließlich bei Rekonstruktion des **isolierten Stage-Worker-Builds** eingefügt.
-- Ein altes und ein neues Git-Blob-SHA sind für genau diese Datei fest hinterlegt. Exakt **13** überprüfte Textanker müssen einmalig vorkommen, danach muss der komplette neue Git-Blob-SHA exakt stimmen. Bei Abweichung **fail closed**. Die vier bestehenden Stage-Identity/DB-Guards sowie der T20-Doku-Patch bleiben unverändert.
-- CI: vollständiger PR-Qualitäts-/PostgreSQL-Test, geschützter Stage-Offline-Build, Codex-Review des exakten PR-Heads; im Stage-Workflow nochmals Typecheck, ULC-UI-Vitest, DB-Rollen-Preflight und Live-HTML/JS-Smoketest.
-- Geschützter Stage-Deploy läuft über den bestehenden manuellen Workflow `.github/workflows/ulc-linz-t19-protected-stage-release.yml`, **ein** Lauf mit `mode=deploy`, `confirmation=DEPLOY-ULC-T21-STAGE` und der **nach PR-Merge aktuellen** `main`-SHA. Preflight und Produktionsversions-Gegenkontrolle sind darin enthalten.
-- **Kein Produktiv-Deployment.** Ein späteres Produktivupdate ist ein separates Release mit frischem Cloudflare-Live-Readback und unabhängig geprüfter produktiver Quellableitung, nicht bloß ein Umschalten des Test-Workers.
+- Der T21-UI-Patch wird ausschließlich in der **isolierten Stage-Worker-Rekonstruktion** auf die **tatsächliche T18-Basis** angewendet. Exakt **8** einmalige Textanker und die vollständigen alten/neuen Git-Datei-Hashes werden validiert. Neuer Ziel-Blob: `a292d29a69a6d0d2bb5f5b639dda12ab1538739a`. Unbekannte oder nicht eindeutige Änderungen führen zum Abbruch.
+- Geschützte `main`-Quelldateien `apps/ulc-linz/worker/user-admin-ui.ts` und `apps/ulc-linz/worker/training-documentation-ui.ts` bleiben unverändert. Kein SQL, kein neues Status-API, keine Secrets, keine Login-/Session-Mutation.
+- Stage-Workflow `.github/workflows/ulc-linz-t19-protected-stage-release.yml` rekonstruiert T19 + vier Stage-Identitätswächter + T20-Doku-Patch + T21-Rechteanzeige. TypeScript, Vitest, Git-Blob-SHA, Neon-Stage-Preflight und Live-HTML/JavaScript-Smoke müssen PASS sein. Produktionsversion wird vor/nach Stage geprüft.
+- Nach PR-CI/Codex/Review, Merge und erfolgreicher Main-CI: **ein** geschützter Stage-`deploy` auf `main`, Bestätigung `DEPLOY-ULC-T21-STAGE`, `expected_head_sha` = aktuelle Main-SHA. Kein separates Preflight nötig.
+- **Produktivumgebung bleibt unverändert.** Für eine spätere Produktionsübernahme ist ein getrenntes, auf den echten Provider-Livestand gebundenes Release erforderlich.
 
-## Geplante Handyabnahme
+## Gezielte Abnahme auf Android
 
-- Auf Test-URL einloggen, Benutzerverwaltung öffnen: technisches Konto zunächst **nicht in der Liste**, bei „Technische Konten anzeigen“ sichtbar, ohne Benutzerstatusänderung
-- `ulc.admin` und andere relevante normale Konten weiterhin sichtbar, Suche und Aktiv/Inaktiv-Filter funktionieren
-- Modulrechte öffnen, ein zulässiges Modul probeweise ändern: Anzeige der ungespeicherten Änderung; Änderung **abbrechen** und kontrollieren, dass keine Berechtigung gespeichert wurde. Für diese T21-UI-Abnahme ist **keine produktive Rollenänderung** nötig
-- Trainigsplanung/Trainingsdokumentation als minimale T20-Regression, Logout normal verwendbar
+In der Test-App die Benutzerverwaltung öffnen: Das bestehende technische Konto soll weiterhin nicht in der Liste erscheinen. Ein normales Konto (etwa `ulc.admin`) muss weiterhin zugänglich bleiben. Unter „Rechte“ ein editierbares Modul testweise ändern: Hinweis auf **eine ungespeicherte Änderung** prüfen; Änderung **abbrechen**, damit nichts gespeichert wird. Die Schaltfläche „Speichern“ darf ohne Änderung nicht aktiv sein. Vorhandene Rollenvorlagen weiterhin auswählbar. Danach optional T20-Doku-Übergabe und Abmelden als Regression.
 
-Eine erfolgreiche Code-/Stage-CI wird nicht als tatsächliche Fachabnahme umetikettiert. Fortschritt und konkreter Run-Link gehören in GitHub-Issue #716.
+Eine grüne CI ist **keine** eigenständige Handy-Fachabnahme. PASS/FAIL und Run-Link in Issue #716 dokumentieren.
