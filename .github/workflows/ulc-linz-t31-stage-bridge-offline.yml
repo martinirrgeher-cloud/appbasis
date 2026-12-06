@@ -130,13 +130,19 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @appbasis/training-documentation typecheck
           pnpm --filter @appbasis/app-ulc-linz typecheck
+          # Historical catalog WRITE tests must still pass in normal main CI.
+          # The T31 bridge intentionally blocks those writes with HTTP 503.
+          # Run the real read-only bridge HTTP contract and all other suites;
+          # separately run historical Worker tests outside catalog/media/E6F
+          # mutation paths, without rewriting or weakening the original tests.
           pnpm --filter @appbasis/app-ulc-linz exec vitest run \
             test/t31-bridge-maintenance.test.ts \
             test/exercise-catalog-service.test.ts \
             test/exercise-catalog-ui.test.ts \
             test/production-protected.test.ts \
-            test/permission-independent-signout-ui.test.ts \
-            test/worker.test.ts
+            test/permission-independent-signout-ui.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/worker.test.ts \
+            --testNamePattern='^(?!.*(E6F[123]|[cC]atalog|[mM]edia)).*$'
           cd "$GITHUB_WORKSPACE"
 
       - name: Remove only owned bridge worktree on success or failure
