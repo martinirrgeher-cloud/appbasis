@@ -358,7 +358,7 @@ jobs:
         if: inputs.mode == 'deploy'
         shell: bash
         env:
-          BACKUP_ATTESTATION: \${{ inputs.backup_attestation }}
+          BACKUP_ATTESTATION: ${{ inputs.backup_attestation }}
         run: |
           set -euo pipefail
           test "$BACKUP_ATTESTATION" = "T33-snap-holy-dawn-b1qg1v5e-br-orange-darkness-b15232kp-checked"
@@ -375,7 +375,7 @@ jobs:
         if: inputs.mode == 'deploy'
         shell: bash
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
