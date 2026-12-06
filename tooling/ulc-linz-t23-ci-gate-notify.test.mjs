@@ -6,6 +6,10 @@ const workflow = readFileSync(
   new URL("../.github/workflows/ulc-linz-t23-ci-gate-notify.yml", import.meta.url),
   "utf8",
 );
+const ci = readFileSync(
+  new URL("../.github/workflows/ci.yml", import.meta.url),
+  "utf8",
+);
 
 test("T23 notification runs on CI completion without scheduled polling or deployments", () => {
   assert.match(workflow, /^on:\n  workflow_run:\n    workflows:\n      - CI\n    types:\n      - completed/m);
@@ -28,6 +32,8 @@ test("T23 CI completion is not treated as a production deploy authorization", ()
   assert.match(workflow, /\.status == "ahead"/);
   assert.match(workflow, /\.truncated != true/);
   assert.match(workflow, /"AGENTS.md"/);
+  assert.match(workflow, /"\\.github\\/workflows\\/ci.yml"/);
+  assert.match(ci, /node --test tooling\\/ulc-linz-t23-ci-gate-notify\\.test\\.mjs/);
   assert.match(workflow, /"\.github\/workflows\/ulc-linz-t23-ci-gate-notify.yml"/);
   assert.match(workflow, /"tooling\/ulc-linz-t23-ci-gate-notify.test.mjs"/);
   assert.match(workflow, /ulc-linz-t23-ci-gate-ready-v1/);
