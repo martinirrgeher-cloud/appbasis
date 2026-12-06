@@ -152,7 +152,7 @@ test("T29 migration keeps all PostgreSQL DO block delimiters valid without execu
     "appbasis_exercise_catalog_parameter"])
     assert.match(sql,new RegExp("has_table_privilege\\(role_name,'public\\."+name+"','UPDATE'\\)"));
   assert.match(sql,/T29 STOP: application role lacks existing catalog\/parameter rename rights/);
-  assert.doesNotMatch(sql,/GRANT\\s+UPDATE\\s+ON\\s+public\\.appbasis_exercise_catalog_parameter/i);
+  assert.doesNotMatch(sql,/GRANT\s+UPDATE\s+ON\s+public\.appbasis_exercise_catalog_parameter/i);
 });
 
 test("T29 audited builder has no provider/SQL/worker write paths",async()=>{
