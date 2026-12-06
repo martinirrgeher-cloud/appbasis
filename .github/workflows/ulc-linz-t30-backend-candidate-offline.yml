@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"
       - "tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"
+      - "tooling/ulc-linz-t30-test-fixture.mjs"
       - "tooling/ulc-linz-t29-dual-feature-source.mjs"
       - "tooling/ulc-linz-t29-worker-feature-manifest.json"
       - "tooling/ulc-linz-t29-worker-feature.patch"
@@ -13,6 +14,7 @@ on:
     paths:
       - ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"
       - "tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"
+      - "tooling/ulc-linz-t30-test-fixture.mjs"
   workflow_dispatch:
     inputs:
       confirmation:
@@ -109,6 +111,7 @@ jobs:
           for kind in stageRoot productionRoot; do
             root="$(jq -er --arg kind "$kind" '.[$kind]' "$state")"
             test -f "$root/apps/ulc-linz/worker/exercise-catalog-options.ts"
+            node "$GITHUB_WORKSPACE/tooling/ulc-linz-t30-test-fixture.mjs" "$root"
             cd "$root"
             pnpm install --frozen-lockfile
             pnpm --filter @appbasis/training-documentation typecheck
@@ -141,7 +144,7 @@ jobs:
             await cleanupUlcT29DualBuild(JSON.parse(await readFile(f,"utf8")));
             await rm(f);
             console.log("T30 temporary worktrees cleaned.");
-            NODE
+          NODE
           fi
 
       - name: Record offline-only result (no release authorization)
