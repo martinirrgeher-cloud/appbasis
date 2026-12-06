@@ -1,5 +1,7 @@
 # T23 – Gemeinsamer geschützter Produktivrelease T20–T22 (Vorbereitung)
 
+> **HISTORISCHER AUSFÜHRUNGSPLAN – seit 06.12.2026 überholt:** T23 ist tatsächlich per [Workflow #47637137680](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47637137680) auf 100 % Produktivtraffic veröffentlicht und vom Betreiber **4/4 PASS** abgenommen. Die folgenden „noch kein GO / noch keine CI / nur Vorbereitung“-Zeilen dokumentieren den damaligen Vorbereitungszeitpunkt, **nicht** den aktuellen Iststand. Aktueller [Test-/Produktivabgleich](ULC-LINZ-ISTSTAND-PROD-TEST-2026-12-06.md) und [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716). **Keinesfalls T23 erneut deployen:** der T23-Preflight erwartet die nicht mehr aktive T19-Version bei 100 %; für Folgereleases neuer, explizit freigegebener Workflow nötig.
+
 Stand: 06.12.2026 · [Zentraler Stand #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716)
 
 ## 1. Nachgewiesener Ausgangsstand und offene Live-Prüfung

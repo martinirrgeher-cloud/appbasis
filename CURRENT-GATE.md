@@ -1,6 +1,18 @@
 # AppBasis – Current Gate
 
-## AKTUELL: ULC Linz – der direkte T10-/T11-/T12-Weg (28.11.2026)
+## AKTUELL: ULC Linz – T23 abgeschlossen, verbindlicher Stand 06.12.2026
+
+**Aktuelle vollständige Soll-Ist-Inventur:** [ULC-Linz-Iststand Produktion/Test 06.12.2026](docs/ULC-LINZ-ISTSTAND-PROD-TEST-2026-12-06.md). **Einzige operative To-do-Liste:** [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716). Regeln: [AGENTS.md](AGENTS.md).
+
+- **PRODUKTIV T23 LIVE / technisch PASS / Betreiber-Fachabnahme 4/4 PASS:** [Release-Workflow #47637137680](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47637137680), exakt T19 plus T20/T21/T22, eine Version bei 100 %; kein T23-DB-Write. [Abnahme-Nachweis](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7455728708).
+- **TEST T22 LIVE / Fachabnahme PASS:** [Stage-Workflow #47627874112](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47627874112), dieselben T20/T21/T22-UI-Overlays mit **vier Stage-only-Guards**, separater Neon-DB/Rolle und Secrets.
+- **T24 Quellparitätsprüfung PR #798 noch nicht gemergt (Audit-Zwischenschritt):** [PR #798](https://github.com/martinirrgeher-cloud/appbasis/pull/798). Keine autonomen Merges/Deployments oder Provideränderungen, bis die vom Betreiber eingeschobene Bestandsdokumentation vorliegt und die Entwicklung wieder aufgenommen wird.
+- **Dokumentations-Warnung:** Die historische Datei releases/ulc-linz/current-live.json ist **kein aktueller Cloudflare-T23-Stand**. Der alte T23-Workflow erwartet T19 LIVE und darf nicht erneut blind für den nächsten Produktivrelease benutzt werden. Nächster Release benötigt frisch rekonstruierte T23-Basis, aktuelle Cloudflare-100%-Prüfung und getrenntes Prod-GO.
+- **Abgrenzung:** Bereits bestandenes T01–T23 nicht wiederholen. Offene separate Nachprüfpunkte: Stage-Kalenderregel (0 gegenüber Prod 1), Funktionär-Anzeigename (NULL Prod), Admin-Ablauf-Trigger (9 Stage/11 Prod), Staff-Proxy-POST-Security, M5-Live-Datenflüsse/Elterninformation, Retention-/Restore-STOP und tägliche Betriebsprüfung. Kein neues T10/T11/T12-GO erfinden.
+
+---
+
+## HISTORISCH: ULC Linz – der direkte T10-/T11-/T12-Weg (28.11.2026)
 
 **Einzige operative Aufgabenliste: [GitHub-Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716).** Diese Datei verweist auf denselben Abnahmeplan. Alte T-/P-/M-/A-Sprints und alte Prüfblätter unterhalb der Trennlinie sind **Historie**, keine zweite Arbeitsliste.
 
