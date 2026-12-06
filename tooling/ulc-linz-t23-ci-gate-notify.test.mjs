@@ -32,8 +32,8 @@ test("T23 CI completion is not treated as a production deploy authorization", ()
   assert.match(workflow, /\.status == "ahead"/);
   assert.match(workflow, /\.truncated != true/);
   assert.match(workflow, /"AGENTS.md"/);
-  assert.match(workflow, /"\\.github\\/workflows\\/ci.yml"/);
-  assert.match(ci, /node --test tooling\\/ulc-linz-t23-ci-gate-notify\\.test\\.mjs/);
+  assert.ok(workflow.includes('".github/workflows/ci.yml"'));
+  assert.ok(ci.includes("node --test tooling/ulc-linz-t23-ci-gate-notify.test.mjs"));
   assert.match(workflow, /"\.github\/workflows\/ulc-linz-t23-ci-gate-notify.yml"/);
   assert.match(workflow, /"tooling\/ulc-linz-t23-ci-gate-notify.test.mjs"/);
   assert.match(workflow, /ulc-linz-t23-ci-gate-ready-v1/);
