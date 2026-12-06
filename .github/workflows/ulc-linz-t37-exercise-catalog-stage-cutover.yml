@@ -42,7 +42,9 @@ jobs:
         with:
           node-version: 24.19.0
       - name: Check exact target, source pins and one-way cutover policy (NO PROVIDER)
-        run: node --test tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs tooling/ulc-linz-t29-dual-feature-source.test.mjs
+        # Rehearse the identical three tests in operator preflight with
+        # serialized cross-file worktree usage; NO Stage credentials on PR.
+        run: node --test --test-concurrency=1 tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs tooling/ulc-linz-t29-dual-feature-source.test.mjs tooling/ulc-linz-t31-stage-bridge.test.mjs
 
   t37-stage-catalog-test-release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
