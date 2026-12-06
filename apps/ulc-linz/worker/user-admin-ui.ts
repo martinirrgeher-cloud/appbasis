@@ -25,11 +25,6 @@ export const ULC_USER_ADMIN_HTML = `
         </select>
       </label>
     </div>
-    <label class="user-admin-technical-toggle">
-      <input id="user-admin-show-technical" type="checkbox" />
-      Technische Konten anzeigen
-    </label>
-    <p class="user-admin-list-help">Nur Listenanzeige: Konten werden nicht gesperrt, gelöscht oder in ihren Rechten verändert.</p>
     <div id="user-admin-list" class="user-admin-list"></div>
   </section>
 
@@ -86,7 +81,6 @@ export const ULC_USER_ADMIN_HTML = `
     <p id="user-admin-access-message" class="message message--error" role="alert" hidden></p>
     <form id="user-admin-access-form">
       <div class="user-admin-access-list" id="user-admin-access-list"></div>
-      <p class="user-admin-pending" id="user-admin-access-pending" role="status" aria-live="polite">Keine ungespeicherten Änderungen.</p>
       <div class="user-admin-dialog__footer">
         <button class="button button--secondary" type="button" id="user-admin-access-cancel">Abbrechen</button>
         <button class="button button--primary" type="submit" id="user-admin-access-save">Speichern</button>
@@ -139,11 +133,6 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(108px, .52fr); gap: 8px; margin: 10px 0 4px; }
 .user-admin-filters label { min-width: 0; font-size: .82rem; }
 .user-admin-filters input, .user-admin-filters select { width: 100%; min-width: 0; min-height: 40px; font-size: 16px; }
-.user-admin-technical-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: .88rem; cursor: pointer; }
-.user-admin-technical-toggle input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; }
-.user-admin-list-help { margin: 0 0 10px; color: var(--secondary); font-size: .77rem; }
-.user-admin-pending { margin: 10px 0 0; color: var(--secondary); font-size: .84rem; }
-.user-admin-pending[data-dirty="true"] { font-weight: 700; color: var(--text); }
 .user-admin-list { display: grid; gap: 0; min-width: 0; }
 .user-admin-profile-row { display: grid; gap: 5px; margin: 10px 0; }
 .user-admin-profile-row select { width: 100%; min-height: 42px; font-size: 16px; }
@@ -209,7 +198,6 @@ const userAdminElements = Object.freeze({
   refresh: document.querySelector("#user-admin-refresh"),
   search: document.querySelector("#user-admin-search"),
   statusFilter: document.querySelector("#user-admin-status-filter"),
-  showTechnical: document.querySelector("#user-admin-show-technical"),
   form: document.querySelector("#user-admin-form"),
   role: document.querySelector("#user-admin-role"),
   target: document.querySelector("#user-admin-target"),
@@ -235,7 +223,6 @@ const userAdminElements = Object.freeze({
   profileRow: document.querySelector("#user-admin-profile-row"),
   profile: document.querySelector("#user-admin-profile"),
   accessList: document.querySelector("#user-admin-access-list"),
-  accessPending: document.querySelector("#user-admin-access-pending"),
   accessForm: document.querySelector("#user-admin-access-form"),
   accessSave: document.querySelector("#user-admin-access-save"),
   accessClose: document.querySelector("#user-admin-access-close"),
@@ -280,10 +267,6 @@ document.addEventListener("click", (event) => {
 });
 userAdminElements.search?.addEventListener("input", renderUserAdminList);
 userAdminElements.statusFilter?.addEventListener("change", renderUserAdminList);
-userAdminElements.showTechnical?.addEventListener("change", renderUserAdminList);
-userAdminElements.accessList?.addEventListener("change", (event) => {
-  if (event.target?.matches?.("[data-user-access-module]")) refreshUserAdminAccessPending();
-});
 userAdminElements.role?.addEventListener("change", renderUserAdminTargets);
 userAdminElements.form?.addEventListener("submit", (event) => void createUserAdminAccount(event));
 userAdminElements.copy?.addEventListener("click", () => void copyUserAdminInvitation());
@@ -351,7 +334,6 @@ function resetUserAdminSessionState() {
   userAdminElements.form?.reset();
   if (userAdminElements.search) userAdminElements.search.value = "";
   if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = "all";
-  if (userAdminElements.showTechnical) userAdminElements.showTechnical.checked = false;
   userAdminElements.list?.replaceChildren();
   if (userAdminElements.count) userAdminElements.count.textContent = "";
   showMessage(userAdminElements.message, "");
@@ -423,13 +405,6 @@ function renderUserAdminList() {
   container.replaceChildren();
   const search = (userAdminElements.search?.value || "").trim().toLocaleLowerCase("de-AT");
   const statusFilter = userAdminElements.statusFilter?.value || "all";
-  const showTechnical = userAdminElements.showTechnical?.checked === true;
-  // This is a purely local display filter, never a status/role mutation.
-  // Match the exact previously identified service identity only. In
-  // particular "ulc.admin" and all other ordinary admins remain visible.
-  const isTechnical = (user) => user.sourceRole === "admin" &&
-    String(user.displayName || "").trim().toLocaleLowerCase("de-AT") ===
-      "ulc linz production technical admin";
   const isIncomplete = (user) => user.sourceRole === "trainer" &&
     String(user.subjectId || "").startsWith("ulc-unassigned-trainer:");
   const isRetired = (user) => user.sourceRole === "trainer" &&
@@ -442,8 +417,7 @@ function renderUserAdminList() {
       (statusFilter === "inactive" && !active);
     const text = [user.displayName, user.username].filter(Boolean).join(" ")
       .toLocaleLowerCase("de-AT");
-    return (showTechnical || !isTechnical(user)) &&
-      statusMatches && text.includes(search);
+    return statusMatches && text.includes(search);
   });
   if (userAdminElements.count) {
     userAdminElements.count.textContent = "(" + filtered.length +
@@ -673,10 +647,6 @@ function closeUserAdminAccess(force = false) {
   if (userAdminElements.accessEditor?.open) userAdminElements.accessEditor.close();
   userAdminAccessSnapshot = null;
   userAdminElements.accessList?.replaceChildren();
-  if (userAdminElements.accessPending) {
-    userAdminElements.accessPending.textContent = "Keine ungespeicherten Änderungen.";
-    userAdminElements.accessPending.dataset.dirty = "false";
-  }
   showMessage(userAdminElements.accessMessage, "");
 }
 
@@ -785,27 +755,6 @@ function renderUserAdminAccess() {
     row.append(name, select);
     userAdminElements.accessList.append(row);
   }
-  refreshUserAdminAccessPending();
-}
-
-function refreshUserAdminAccessPending() {
-  const snapshot = userAdminAccessSnapshot;
-  const changes = snapshot
-    ? snapshot.modules.filter(module => {
-        const select = [...(userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || [])]
-          .find(item => item.dataset.userAccessModule === module.key);
-        return select && select.value !== module.level;
-      }).length
-    : 0;
-  if (userAdminElements.accessPending) {
-    userAdminElements.accessPending.textContent = changes
-      ? String(changes) + " Modulrechte geändert – noch nicht gespeichert."
-      : "Keine ungespeicherten Änderungen.";
-    userAdminElements.accessPending.dataset.dirty = changes ? "true" : "false";
-  }
-  if (userAdminElements.accessSave) {
-    userAdminElements.accessSave.disabled = userAdminBusy || !snapshot?.editable || changes === 0;
-  }
 }
 
 function applyUserAdminPermissionProfile() {
@@ -819,7 +768,6 @@ function applyUserAdminPermissionProfile() {
       select.value = selections.get(select.dataset.userAccessModule);
     }
   }
-  refreshUserAdminAccessPending();
 }
 
 async function saveUserAdminAccess(event) {
@@ -952,7 +900,7 @@ function updateUserAdminControls() {
   if (userAdminElements.resetClose) userAdminElements.resetClose.disabled = userAdminBusy;
   if (userAdminElements.share) userAdminElements.share.disabled = userAdminBusy;
   if (userAdminElements.copy) userAdminElements.copy.disabled = userAdminBusy;
-  if (userAdminElements.accessSave) userAdminElements.accessSave.disabled = userAdminBusy || !userAdminAccessSnapshot?.editable || !userAdminAccessHasChanges();
+  if (userAdminElements.accessSave) userAdminElements.accessSave.disabled = userAdminBusy;
   if (userAdminElements.resetConfirm) userAdminElements.resetConfirm.disabled = userAdminBusy;
   if (userAdminElements.resetCancel) userAdminElements.resetCancel.disabled = userAdminBusy;
 }
