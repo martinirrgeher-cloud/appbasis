@@ -1,0 +1,76 @@
+name: ULC Linz T23 – Production Candidate Offline Proof (NO DEPLOY)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t23-production-candidate-offline.yml"
+      - ".github/workflows/ulc-linz-t23-bundled-production-release.yml"
+      - ".github/workflows/ulc-linz-t23-production-rollback.yml"
+      - "tooling/ulc-linz-t23-production-release.mjs"
+      - "tooling/ulc-linz-t23-production-release.test.mjs"
+      - "tooling/ulc-linz-t23-production-workflow.test.mjs"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/ulc-linz-t23-production-candidate-offline.yml"
+      - ".github/workflows/ulc-linz-t23-bundled-production-release.yml"
+      - ".github/workflows/ulc-linz-t23-production-rollback.yml"
+      - "tooling/ulc-linz-t23-production-release.mjs"
+      - "tooling/ulc-linz-t23-production-release.test.mjs"
+      - "tooling/ulc-linz-t23-production-workflow.test.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-t23-production-candidate-offline
+  cancel-in-progress: false
+
+jobs:
+  exact-t23-production-candidate:
+    name: T19 pinned production + 3 reviewed UI overlays, TypeScript/Vitest; zero provider access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: SHA-pinned T19/T20/T21/T22 production source and rollback negative tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t19-canonical-banner-release.test.mjs tooling/ulc-linz-t23-production-release.test.mjs tooling/ulc-linz-t23-production-workflow.test.mjs
+          build_root="$RUNNER_TEMP/ulc-t23-production-offline-$GITHUB_RUN_ID"
+          node tooling/ulc-linz-t23-production-release.mjs manifest > "$RUNNER_TEMP/manifest.json"
+          jq -e '.exactUiOverlays == 3 and .exactUiReplacements == 14 and .stageOnlySafetyPatchesApplied == 0 and .databaseMigrations == 0 and .worker == "appbasis-ulc-linz-production"' "$RUNNER_TEMP/manifest.json" >/dev/null
+          node tooling/ulc-linz-t23-production-release.mjs source "$build_root" > "$RUNNER_TEMP/source.json"
+          jq -e '.reviewedUiOverlays == 3 and .reviewedUiReplacements == 14 and .stageOnlySafetyPatchesApplied == 0 and .targetWorker == "appbasis-ulc-linz-production"' "$RUNNER_TEMP/source.json" >/dev/null
+          printf 'BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
+      - name: Real protected production package typecheck, UI tests and public-route contracts (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/training-documentation exec vitest run test/training-documentation.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts test/attendance-mobile-ux.test.ts \
+            test/technical-admin-list-live.test.ts test/privacy-notice-login-link.test.ts \
+            test/registration-calendar-http.test.ts test/registration-calendar-ui.test.ts \
+            test/production-protected.test.ts test/training-documentation-group-scope.test.ts \
+            test/training-documentation-ui.test.ts test/user-admin-ui.test.ts \
+            test/training-blocks-ui.test.ts \
+            test/permission-independent-signout-ui.test.ts test/worker.test.ts
