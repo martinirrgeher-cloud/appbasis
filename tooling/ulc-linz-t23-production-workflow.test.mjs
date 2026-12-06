@@ -54,6 +54,14 @@ test("T23 rollback targets prior verified version only, not generic deployment",
  assert.ok(rollback.includes('EXPECTED_BASE_VERSION'));
  assert.ok(rollback.includes('RELEASE_SHA'));
  assert.ok(rollback.includes('pnpm exec wrangler versions deploy "$PREVIOUS_VERSION@100%"'));
+ const bindingsStep=rollback.slice(
+   rollback.indexOf("      - name: Derive original protected Hyperdrives"),
+   rollback.indexOf("      - name: Recheck main and live version immediately before rolling back")
+ );
+ assert.ok(bindingsStep.includes('export HYPERDRIVE_ID="$app_id"'));
+ assert.ok(bindingsStep.includes('export SECURITY_LOG_HYPERDRIVE_ID="$log_id"'));
+ assert.ok(bindingsStep.indexOf('binding-ids \\') < bindingsStep.indexOf('m6-private-runtime-refresh.mjs bindings \\'));
+ assert.ok(rollback.includes('main-immediately-before-rollback.json'));
  assert.doesNotMatch(rollback,/wrangler versions upload|wrangler deploy --cwd|neonctl/);
  assert.ok(rollback.includes('test "$GITHUB_RUN_ATTEMPT" = 1'));
  assert.ok(rollback.includes('test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"'));
