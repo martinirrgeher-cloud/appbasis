@@ -219,6 +219,17 @@ BEGIN
     (SELECT 1 FROM pg_roles WHERE rolname=role_name AND NOT rolsuper) THEN
     RAISE EXCEPTION 'T29 STOP: wrong or missing application role';
   END IF;
+  -- The rename CTE touches both catalog schemas, even for an unrelated kind.
+  -- Existing application roles must ALREADY have the narrow update rights.
+  -- Never implicitly broaden legacy parameter privileges as part of T29.
+  IF NOT (
+    has_table_privilege(role_name,'public.ulc_linz_exercise_catalog_item','UPDATE')
+    AND has_table_privilege(role_name,'public.appbasis_exercise_catalog_item','UPDATE')
+    AND has_table_privilege(role_name,'public.ulc_linz_exercise_parameter','UPDATE')
+    AND has_table_privilege(role_name,'public.appbasis_exercise_catalog_parameter','UPDATE')
+  ) THEN
+    RAISE EXCEPTION 'T29 STOP: application role lacks existing catalog/parameter rename rights';
+  END IF;
   EXECUTE format('GRANT SELECT, INSERT, UPDATE ON public.ulc_linz_exercise_option TO %I',role_name);
 END $$;
 
