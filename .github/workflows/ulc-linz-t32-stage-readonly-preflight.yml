@@ -1,0 +1,234 @@
+name: ULC Linz T32 - Stage provider preflight (READ ONLY)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t32-stage-readonly-preflight.yml"
+      - "tooling/ulc-linz-t32-readonly-preflight.test.mjs"
+      - "docs/ULC-LINZ-T32-READONLY-STAGE-PREFLIGHT.md"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: CHECK-ULC-T32-STAGE-READONLY (NO DEPLOY)
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact current merged main SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generated-preview-ulc-linz
+  cancel-in-progress: false
+
+jobs:
+  t32-no-provider-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Prove Stage-only and read-only workflow
+        run: node --test tooling/ulc-linz-t32-readonly-preflight.test.mjs
+
+  t32-stage-readonly-provider-preflight:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: generated-preview-ulc-linz
+    env:
+      STAGE_WORKER: appbasis-ulc-linz
+      STAGE_URL: https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+      APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+
+    steps:
+      - name: Require exact current main, first attempt, Stage-only confirmation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRMATION" = CHECK-ULC-T32-STAGE-READONLY
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          test "$STAGE_URL" = https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/t32-main-readonly.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' \
+            "$RUNNER_TEMP/t32-main-readonly.json" >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Reprove T31 bridge source and T32 read-only boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t32-readonly-preflight.test.mjs \
+            tooling/ulc-linz-t31-stage-bridge.test.mjs \
+            tooling/ulc-linz-t31-bridge-rollback-contract.test.mjs
+
+      - name: Validate only existing Stage credentials (no migration credential)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN APPBASIS_DATABASE_URL APPBASIS_SECURITY_LOG_DATABASE_URL; do
+            value="$(printenv "$key")"
+            test -n "$value" || { echo "T32 STOP: missing Stage-only input $key" >&2; exit 1; }
+            echo "::add-mask::$value"
+          done
+          node --input-type=module <<'NODE'
+          import {validateUlcLinzD4PreviewDatabaseUrls}
+            from "./tooling/ulc-linz-d4-preview-hyperdrive.mjs";
+          const p=validateUlcLinzD4PreviewDatabaseUrls(
+            process.env.APPBASIS_DATABASE_URL,
+            process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
+          );
+          if(p.application.user!=="appbasis_ulc_linz_preview_application"||
+             p.securityLog.user!=="appbasis_ulc_linz_preview_security_log"||
+             p.application.database!=="appbasis_ulc_linz_preview")
+            throw Error("T32 STOP: non-preview credential scope");
+          console.log("Stage URL/user scope validated, no credential values output.");
+          NODE
+
+      - name: Check Cloudflare Stage and Production Workers with GET only
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "$auth" "$base/workers/workers/$name" \
+              > "$RUNNER_TEMP/t32-worker-$name.json"
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "$auth" "$base/workers/scripts/$name/deployments" \
+              > "$RUNNER_TEMP/t32-deploy-$name.json"
+            jq -e --arg worker "$name" \
+              '.success == true and .result.name == $worker
+                and .result.subdomain.enabled == true
+                and .result.subdomain.previews_enabled == false
+                and (.result.references.domains | length) == 0' \
+              "$RUNNER_TEMP/t32-worker-$name.json" >/dev/null
+            jq -e '.success == true and (.result.deployments | length) > 0
+              and (.result.deployments[0].versions | length) == 1
+              and .result.deployments[0].versions[0].percentage == 100
+              and (.result.deployments[0].versions[0].version_id | length) > 0' \
+              "$RUNNER_TEMP/t32-deploy-$name.json" >/dev/null
+          done
+          jq -r '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/t32-deploy-appbasis-ulc-linz.json" \
+            > "$RUNNER_TEMP/t32-stage-version.txt"
+          jq -r '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/t32-deploy-appbasis-ulc-linz-production.json" \
+            > "$RUNNER_TEMP/t32-production-version.txt"
+          test "$(cat "$RUNNER_TEMP/t32-stage-version.txt")" != \
+            "$(cat "$RUNNER_TEMP/t32-production-version.txt")"
+          echo "Stage/Production Worker versions independently present, routes checked by Cloudflare GET."
+
+      - name: Resolve Stage Hyperdrive bindings using existing GET-only resolver
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tooling/ulc-linz-d4-preview-hyperdrive.mjs resolve \
+            > "$RUNNER_TEMP/t32-hyperdrives.json"
+          jq -e '.applicationId != null and .securityLogId != null
+            and .applicationId != .securityLogId' \
+            "$RUNNER_TEMP/t32-hyperdrives.json" >/dev/null
+          echo "Existing Stage Hyperdrive IDs resolved by GET without disclosure."
+
+      - name: Read Stage database metadata in an explicit READ ONLY transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --input-type=module <<'NODE'
+          import {createPostgresDatabase} from "./packages/database/src/node-runtime.mjs";
+          const db=createPostgresDatabase(process.env.APPBASIS_DATABASE_URL);
+          try{
+            const rows=await db.client.begin(async tx=>{
+              await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+              return tx.unsafe([
+                "SELECT current_database() AS database_name, current_user AS role_name,",
+                "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,",
+                "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options_present,",
+                "(SELECT count(*)::int FROM pg_catalog.pg_trigger t",
+                " JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid",
+                " WHERE c.relname IN ('ulc_linz_training_attendance','ulc_linz_training_registration','ulc_linz_training_registration_change')",
+                " AND t.tgname IN ('ulc_linz_training_attendance_subject_fence','ulc_linz_training_registration_subject_fence','ulc_linz_training_registration_change_subject_fence')",
+                " AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal) AS training_fences,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_catalog_item','UPDATE') AS legacy_catalog_update,",
+                "has_table_privilege(current_user,'public.appbasis_exercise_catalog_item','UPDATE') AS standard_catalog_update,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE') AS legacy_parameter_update,",
+                "has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE') AS standard_parameter_update",
+              ].join(" "));
+            });
+            const r=rows[0];
+            if(rows.length!==1||
+               r.database_name!=="appbasis_ulc_linz_preview"||
+               r.role_name!=="appbasis_ulc_linz_preview_application"||
+               r.table_count!==69||r.options_present!==false||
+               r.training_fences!==3||
+               r.legacy_catalog_update!==true||
+               r.standard_catalog_update!==true||
+               r.legacy_parameter_update!==true||
+               r.standard_parameter_update!==true)
+              throw Error("T32 STOP: Stage schema drift, wrong role, or missing rights");
+            console.log("Stage 69-table app-role metadata and all four UPDATE ACL PASS (READ ONLY).");
+          }finally{await db.client.end().catch(()=>{});}
+          NODE
+
+      - name: Verify public Stage marker, no login and no mutating request
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+            --header 'Cache-Control: no-cache' "$STAGE_URL/" > "$RUNNER_TEMP/t32-stage.html"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+            --header 'Cache-Control: no-cache' "$STAGE_URL/app.js" > "$RUNNER_TEMP/t32-stage.js"
+          grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t32-stage.html" >/dev/null
+          grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t32-stage.js" >/dev/null
+          echo "Public Stage TESTVERSION marker verified with anonymous GET."
+
+      - name: Record read-only preflight evidence; release still BLOCKED
+        shell: bash
+        run: |
+          echo '### T32 Stage READ-ONLY preflight evidence (NOT RELEASE GO)' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Bound to exact main SHA and approved Stage Worker URL/environment' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Cloudflare Stage + Production versions inspected with GET only' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Existing Stage Hyperdrive bindings resolved by GET only' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Neon Stage role, 69 tables, 4 UPDATE rights checked with READ ONLY transaction' >> "$GITHUB_STEP_SUMMARY"
+          echo '- No deploy, migration, SQL DDL/DML, secrets, or production mutation' >> "$GITHUB_STEP_SUMMARY"
+          echo '- RELEASE BLOCKED: Stage backup and isolated restore are NOT attested by this workflow' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Separate Stage bridge, schema and T29 Worker operator GOs are required' >> "$GITHUB_STEP_SUMMARY"
