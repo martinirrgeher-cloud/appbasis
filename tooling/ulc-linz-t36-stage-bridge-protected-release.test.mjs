@@ -103,6 +103,10 @@ test("T36 requires 100% postrelease and unchanged Production including Stage aut
   assert.match(post,/\.result\.deployments\[0\]\.versions\[0\]\.percentage==100/);
   assert.match(post,/t36-deploy-appbasis-ulc-linz-production\.json/);
   assert.match(post,/t36-after-appbasis-ulc-linz-production\.json/);
+  assert.match(post,/for n in \$\(seq 1 12\)/);
+  assert.match(post,/test "\$ready" = 1/);
+  assert.match(post,/for n in \$\(seq 1 16\)/);
+  assert.match(post,/test "\$stage_ui_ready" = 1/);
   assert.match(post,/TESTVERSION/);
   assert.match(post,/401\|403/);
   assert.match(post,/HTTP 503/);
