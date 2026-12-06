@@ -110,7 +110,10 @@ export function createUlcExerciseCatalogService({
   options,
 }: {
   repository: UlcExerciseCatalogRepository;
-  options?: {list(organizationId: string): Promise<readonly UlcExerciseOption[]>};
+  options?: {
+    list(organizationId: string): Promise<readonly UlcExerciseOption[]>;
+    withWriteLock<T>(organizationId: string, callback:()=>Promise<T>):PromiseLike<T>;
+  };
   masterdata: Pick<
     {
       readOrganizationSnapshot(
@@ -205,12 +208,16 @@ export function createUlcExerciseCatalogService({
       identityId: string,
       input: CreateUlcExerciseCatalogItemInput,
     ): Promise<UlcExerciseCatalogRecord> {
-      const id = requiredGeneratedId(createId());
-      const item = await normalizedForWrite(organizationId, id, input);
-      await repository.create(item);
-      const created = await repository.read(organizationId, identityId, id);
-      if (created === null) throw new Error("Created exercise catalog item is unavailable.");
-      return created;
+      const createWithCheckedOptionLock=async()=>{
+        const id = requiredGeneratedId(createId());
+        const item = await normalizedForWrite(organizationId, id, input);
+        await repository.create(item);
+        const created = await repository.read(organizationId, identityId, id);
+        if (created === null) throw new Error("Created exercise catalog item is unavailable.");
+        return created;
+      };
+      return options===undefined?createWithCheckedOptionLock():
+        await options.withWriteLock(organizationId,createWithCheckedOptionLock);
     },
 
     async update(
@@ -219,19 +226,15 @@ export function createUlcExerciseCatalogService({
       exerciseId: string,
       input: CreateUlcExerciseCatalogItemInput,
     ): Promise<UlcExerciseCatalogRecord> {
-      const item = await normalizedForWrite(
-        organizationId,
-        exerciseId,
-        input,
-      );
-      await repository.update(item);
-      const updated = await repository.read(
-        organizationId,
-        identityId,
-        exerciseId,
-      );
-      if (updated === null) throw new Error("Updated exercise catalog item is unavailable.");
-      return updated;
+      const updateWithCheckedOptionLock=async()=>{
+        const item = await normalizedForWrite(organizationId,exerciseId,input);
+        await repository.update(item);
+        const updated=await repository.read(organizationId,identityId,exerciseId);
+        if (updated===null)throw new Error("Updated exercise catalog item is unavailable.");
+        return updated;
+      };
+      return options===undefined?updateWithCheckedOptionLock():
+        await options.withWriteLock(organizationId,updateWithCheckedOptionLock);
     },
 
     deactivate(
