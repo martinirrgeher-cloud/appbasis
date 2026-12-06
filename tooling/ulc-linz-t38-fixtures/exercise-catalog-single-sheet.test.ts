@@ -111,8 +111,9 @@ describe("T38 Excel one-sheet user-friendly interface",()=>{
     changed.set("Übungen",rows);
     expect(()=>convertUlcSingleSheetWorkbookIfPresent(changed,catalog)).toThrow(/Kategorie/);
   });
-  it("roundtrips 33 planning parameters past the old 255-column reader limit, safely bounded",async()=>{
-    const options=Array.from({length:33},(_,n)=>({
+  it("roundtrips 33 and 100 planning parameters past the old 255-column reader limit, safely bounded",async()=>{
+    for(const slotCount of [33,100]){
+    const options=Array.from({length:slotCount},(_,n)=>({
       kind:"parameter" as const,key:"x_p_"+n,label:"Parameter Spezial "+n,
       parentKey:null,inputType:"number" as const,unit:"",
       sortOrder:500+n*10,revision:1,isActive:true,
@@ -124,13 +125,36 @@ describe("T38 Excel one-sheet user-friendly interface",()=>{
     }))};
     const big={...catalog,items:[item],vocabulary:[...cats,...options]} as unknown as UlcExerciseCatalogOverview;
     const bytes=createUlcExerciseCatalogSingleSheetWorkbook(big,"export");
-    const direct=await readXlsxWorkbook(bytes,{decodeDates:false,maxColumnIndex:1120});
+    const direct=await readXlsxWorkbook(bytes,{decodeDates:false,maxColumnIndex:1420});
     expect([...direct.keys()]).toEqual(["Übungen"]);
     expect(direct.get("Übungen")![0]!.cells.length).toBeGreaterThan(255);
     const preview=await previewUlcExerciseCatalogImport(bytes,big);
     expect(preview.summary.errors).toBe(0);
     expect(preview.summary.rows).toBe(1);
-    expect(preview.rows[0]!.draft.parameters).toHaveLength(33);
+    expect(preview.rows[0]!.draft.parameters).toHaveLength(slotCount);
+    }
+  });
+  it("preserves individual per-exercise parameter label/unit instead of replacing them with vocabulary metadata",async()=>{
+    const personalParameter={
+      ...a.parameters[0],label:"Sprintstrecke in km",unit:"km",
+      defaultValue:"0.03",minValue:0.01,maxValue:0.08,stepValue:0.005,
+    };
+    const customItem={...a,similarExerciseIds:[],parameters:[personalParameter,...a.parameters.slice(1)]};
+    const customCatalog={...catalog,items:[customItem]} as unknown as UlcExerciseCatalogOverview;
+    const bytes=createUlcExerciseCatalogSingleSheetWorkbook(customCatalog,"export");
+    const parsed=await readXlsxWorkbook(bytes,{decodeDates:false,maxColumnIndex:1420});
+    const converted=convertUlcSingleSheetWorkbookIfPresent(parsed,customCatalog);
+    const p=converted.get("Parameter")!.find(row=>row.cells[3]==="distance_m")!;
+    expect(p.cells[4]).toBe("Sprintstrecke in km");
+    expect(p.cells[5]).toBe("km");
+    expect(p.cells[6]).toBe("number");
+    expect(p.cells[7]).toBe("0.03");
+    const preview=await previewUlcExerciseCatalogImport(bytes,customCatalog);
+    expect(preview.summary.errors).toBe(0);
+    const stored=preview.rows[0]!.draft.parameters.find(x=>x.key==="distance_m")!;
+    expect(stored.label).toBe("Sprintstrecke in km");
+    expect(stored.unit).toBe("km");
+    expect(stored.defaultValue).toBe("0.03");
   });
   it("keeps unchanged multi-sheet v1/v2/v3 workbook contracts untouched",()=>{
     const old=new Map<string,any>([["Übungen",[]],["Hinweise",[]],["Parameter",[]]]);
