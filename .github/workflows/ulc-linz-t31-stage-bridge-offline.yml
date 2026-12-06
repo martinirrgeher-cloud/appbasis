@@ -1,0 +1,150 @@
+name: ULC Linz T31 - protected 69/70 staging bridge (OFFLINE)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t31-stage-bridge-offline.yml"
+      - "tooling/ulc-linz-t31-stage-bridge.mjs"
+      - "tooling/ulc-linz-t31-stage-bridge.test.mjs"
+      - "tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ulc-linz-t31-stage-bridge-offline.yml"
+      - "tooling/ulc-linz-t31-stage-bridge.mjs"
+      - "tooling/ulc-linz-t31-stage-bridge.test.mjs"
+      - "tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: CHECK-ULC-T31-BRIDGE-OFFLINE (NO PROVIDER, NO DB, NO DEPLOY)
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact current merged main SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-t31-stage-bridge-offline
+  cancel-in-progress: false
+
+jobs:
+  t31-exact-stage-bridge-offline:
+    name: Exact signed T22 Stage plus T29 69/70 guards (OFFLINE ONLY)
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Require exact current main on explicit offline dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = CHECK-ULC-T31-BRIDGE-OFFLINE
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Verify provider-free workflow and signed 69/70 bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs \
+            tooling/ulc-linz-t31-stage-bridge.test.mjs
+
+      - name: Assemble owned Stage bridge (no release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleT31StageBridge,cleanupT31StageBridge}
+            from "./tooling/ulc-linz-t31-stage-bridge.mjs";
+          const p=await assembleT31StageBridge({keepBuild:true});
+          let stored=false;
+          try{
+            if(p.readinessFilesChanged!==3||p.stageOnlyGuardsVerified!==4||
+               p.otherFilesUnchanged!==true||p.hasT29OptionsRuntime!==false||
+               p.databaseMigrations!==0||p.hasProviderWrites!==false||
+               p.deployApproved!==false||p.requiresSeparateStageBridgeDeployGo!==true||
+               p.requiresSeparateStageDbGo!==true||
+               p.requiresSeparateT29StageWorkerGo!==true)
+              throw Error("T31 STOP: bridge attestation differs");
+            await writeFile(join(process.env.RUNNER_TEMP,"t31-bridge-owned.json"),
+              JSON.stringify({buildRoot:p.buildRoot,bridgeRoot:p.bridgeRoot}),
+              {flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupT31StageBridge(p);}
+          console.log("Signed Stage bridge assembled offline.");
+          NODE
+
+      - name: Compile real bridge and run historical session/catalog regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/t31-bridge-owned.json"
+          test -s "$state"
+          root="$(jq -er '.bridgeRoot' "$state")"
+          test -f "$root/apps/ulc-linz/worker/index.ts"
+          test ! -f "$root/apps/ulc-linz/worker/exercise-catalog-options.ts"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/exercise-catalog-service.test.ts \
+            test/exercise-catalog-ui.test.ts \
+            test/production-protected.test.ts \
+            test/permission-independent-signout-ui.test.ts \
+            test/worker.test.ts
+          cd "$GITHUB_WORKSPACE"
+
+      - name: Remove only owned bridge worktree on success or failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/t31-bridge-owned.json"; then
+            node --input-type=module <<'NODE'
+            import {readFile,rm} from "node:fs/promises";
+            import {join} from "node:path";
+            import {cleanupT31StageBridge}
+              from "./tooling/ulc-linz-t31-stage-bridge.mjs";
+            const f=join(process.env.RUNNER_TEMP,"t31-bridge-owned.json");
+            await cleanupT31StageBridge(JSON.parse(await readFile(f,"utf8")));
+            await rm(f);
+            console.log("T31 temporary worktree cleaned.");
+          NODE
+          fi
+
+      - name: Record OFFLINE result (not deploy authorization)
+        run: |
+          echo '### T31 Stage bridge OFFLINE PASS' >> "$GITHUB_STEP_SUMMARY"
+          echo '- T22 Stage unchanged except three reviewed 69/70 readiness guards' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Four signed Stage protections preserved; no T29 options API' >> "$GITHUB_STEP_SUMMARY"
+          echo '- No Cloudflare, Neon, DB mutation, Worker upload or traffic write' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Bridge, Stage DB and Stage T29 worker each require later operator GO' >> "$GITHUB_STEP_SUMMARY"
