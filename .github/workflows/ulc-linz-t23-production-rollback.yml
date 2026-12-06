@@ -170,8 +170,14 @@ jobs:
 
       - name: Recheck main and live version immediately before rolling back
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$RUNNER_TEMP/main-immediately-before-rollback.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-immediately-before-rollback.json" >/dev/null
           base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
             --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
