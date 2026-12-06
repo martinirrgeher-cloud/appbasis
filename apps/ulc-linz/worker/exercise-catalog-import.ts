@@ -19,11 +19,13 @@ import {
 import {
   ULC_EXERCISE_CATALOG_EXCHANGE_VERSION,
   ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION,
+  ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION,
   ULC_EXERCISE_CATALOG_EXERCISE_HEADERS,
   ULC_EXERCISE_CATALOG_EXTENSION_HEADERS,
   ULC_EXERCISE_CATALOG_GROUP_HEADERS,
   ULC_EXERCISE_CATALOG_PARAMETER_HEADERS,
 } from "./exercise-catalog-exchange";
+import { ULC_EXERCISE_DEFAULT_OPTIONS } from "./exercise-catalog-options";
 import type {
   UlcExerciseCatalogOverview,
   UlcExerciseCatalogTrainingGroup,
@@ -238,7 +240,7 @@ export async function previewUlcExerciseCatalogImport(
     "Parameter",
   );
   const extensionRows =
-    contractVersion === ULC_EXERCISE_CATALOG_EXCHANGE_VERSION
+    contractVersion !== ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION
       ? dataRowsWithHeader(
           workbook.get("Erweiterungen")!,
           ULC_EXERCISE_CATALOG_EXTENSION_HEADERS,
@@ -263,7 +265,11 @@ export async function previewUlcExerciseCatalogImport(
   }
 
   const globalIssues: UlcExerciseCatalogImportIssue[] = [];
-  const exercises = exerciseRows.map(parseExerciseSource);
+  const catalogOptions = catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS;
+  const allowedCategories = catalogOptions.filter(o=>o.kind==="category");
+  const allowedParameters = catalogOptions.filter(o=>o.kind==="parameter");
+  const strictOptions = catalog.vocabulary !== undefined;
+  const exercises = exerciseRows.map(row=>parseExerciseSource(row,allowedCategories));
   const groups = groupRows.map(parseGroupSource);
   const parameters = parameterRows.map(parseParameterSource);
   const extensions = extensionRows.map(parseExtensionSource);
@@ -385,7 +391,20 @@ export async function previewUlcExerciseCatalogImport(
     const resolvedParameters = resolveParameters(
       parametersByKey.get(source.recordKey) ?? [],
       rowIssues,
+      allowedParameters,
     );
+    if(strictOptions){
+      if(source.subcategory && !catalogOptions.some(o=>o.kind==="subcategory"&&
+          o.parentKey===source.categoryKey&&o.label===source.subcategory))
+        rowIssues.push(issue("error","INVALID_SUBCATEGORY",
+          "Unterkategorie zuerst in der Auswahlliste dieser Kategorie anlegen.",
+          "Übungen",source.rowNumber,"Unterkategorie"));
+      for(const value of source.equipment)
+        if(!catalogOptions.some(o=>o.kind==="material"&&o.label===value))
+          rowIssues.push(issue("error","INVALID_MATERIAL",
+            "Material zuerst in der Auswahlliste anlegen: "+value,
+            "Übungen",source.rowNumber,"Material"));
+    }
     const extension = extensionsByKey.get(source.recordKey) ?? null;
     if (extension !== null) rowIssues.push(...extension.issues);
     const resolvedSimilarityIds = resolveSimilarExerciseIds(
@@ -426,6 +445,8 @@ export async function previewUlcExerciseCatalogImport(
       normalized = createUlcExerciseCatalogItem(rawInput, {
         id: source.sourceId ?? previewIdentifier(source.recordKey, source.rowNumber),
         organizationId: "import-preview",
+        allowedCategoryKeys:allowedCategories.map(o=>o.key),
+        allowedParameterKeys:allowedParameters.map(o=>o.key),
       });
     } catch (error) {
       rowIssues.push(
@@ -517,6 +538,8 @@ export async function previewUlcExerciseCatalogImport(
           {
             id: existing.id,
             organizationId: "import-preview",
+            allowedCategoryKeys:allowedCategories.map(o=>o.key),
+            allowedParameterKeys:allowedParameters.map(o=>o.key),
           },
         );
       } catch (error) {
@@ -653,6 +676,10 @@ export async function createUlcExerciseCatalogImportPreviewToken(
         })),
         isActive: item.isActive,
       })),
+    vocabulary: [...(catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS)]
+      .sort((a,b)=>a.kind.localeCompare(b.kind)||a.key.localeCompare(b.key))
+      .map(o=>({kind:o.kind,key:o.key,label:o.label,parentKey:o.parentKey,
+        inputType:o.inputType,unit:o.unit,revision:o.revision,isActive:o.isActive})),
     trainingGroups: [...catalog.trainingGroups]
       .sort((left, right) => left.id.localeCompare(right.id))
       .map((group) => ({
@@ -706,7 +733,9 @@ export function ulcExerciseCatalogImportDraftToInput(
   };
 }
 
-function parseExerciseSource(row: SheetRow): ExerciseSource {
+function parseExerciseSource(
+ row: SheetRow, categories: readonly {key:string}[],
+): ExerciseSource {
   const cells = padded(row.cells, ULC_EXERCISE_CATALOG_EXERCISE_HEADERS.length);
   const issues: UlcExerciseCatalogImportIssue[] = [];
   const active = parseBooleanCell(cells[12]!, true, "Übungen", row.rowNumber, "Aktiv", issues);
@@ -720,7 +749,7 @@ function parseExerciseSource(row: SheetRow): ExerciseSource {
     issues.push(issue("error", "MISSING_NAME", "Der Übungsname fehlt.", "Übungen", row.rowNumber, "Name"));
   }
   const categoryKey = normalizedCell(cells[3]!);
-  if (!ULC_EXERCISE_CATEGORIES.some((category) => category.key === categoryKey)) {
+  if (!categories.some((category) => category.key === categoryKey)) {
     issues.push(
       issue(
         "error",
@@ -982,13 +1011,15 @@ function resolveSimilarExerciseIds(
 function resolveParameters(
   rows: readonly ParameterSource[],
   issues: UlcExerciseCatalogImportIssue[],
+  allowedParameters: readonly {key:string;inputType:"number"|"text"|null}[],
 ): readonly NonNullable<CreateUlcExerciseCatalogItemInput["parameters"]>[number][] {
   const result: NonNullable<CreateUlcExerciseCatalogItemInput["parameters"]>[number][] = [];
   const keys = new Set<string>();
 
   for (const row of rows) {
     issues.push(...row.issues);
-    if (!ULC_EXERCISE_PARAMETER_KEYS.includes(row.key as UlcExerciseParameterKey)) {
+    const definition=allowedParameters.find(option=>option.key===row.key);
+    if (!definition) {
       issues.push(issue("error", "INVALID_PARAMETER_KEY", "Der Parameter-Key ist nicht zulässig: " + (row.key || "(leer)") + ".", "Parameter", row.rowNumber, "Parameter-Key"));
       continue;
     }
@@ -996,7 +1027,8 @@ function resolveParameters(
       issues.push(issue("error", "MISSING_PARAMETER_LABEL", "Die Parameterbezeichnung fehlt.", "Parameter", row.rowNumber, "Bezeichnung"));
       continue;
     }
-    if (row.inputType !== "number" && row.inputType !== "text") {
+    if ((row.inputType !== "number" && row.inputType !== "text") ||
+        definition.inputType!==row.inputType) {
       issues.push(issue("error", "INVALID_PARAMETER_TYPE", "Der Parametertyp muss number oder text sein.", "Parameter", row.rowNumber, "Typ"));
       continue;
     }
@@ -1131,7 +1163,9 @@ function dataRowsWithHeader(
 
 function validateWorkbookContract(
   workbook: ReadonlyMap<string, readonly SheetRow[]>,
-): typeof ULC_EXERCISE_CATALOG_EXCHANGE_VERSION | typeof ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION {
+): typeof ULC_EXERCISE_CATALOG_EXCHANGE_VERSION |
+    typeof ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION |
+    typeof ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION {
   for (const sheet of REQUIRED_SHEETS) {
     if (!workbook.has(sheet)) {
       throw new UlcExerciseCatalogImportFileError(
@@ -1149,6 +1183,7 @@ function validateWorkbookContract(
     contract === undefined ? "" : normalizedCell(contract.cells[1] ?? "");
   if (
     version !== ULC_EXERCISE_CATALOG_EXCHANGE_VERSION &&
+    version !== ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION &&
     version !== ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION
   ) {
     throw new UlcExerciseCatalogImportFileError(
@@ -1156,7 +1191,7 @@ function validateWorkbookContract(
       "Die Datei verwendet keinen unterstützten Exercise-Catalog-Exchange-Vertrag.",
     );
   }
-  if (version === ULC_EXERCISE_CATALOG_EXCHANGE_VERSION) {
+  if (version !== ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION) {
     for (const sheet of V2_REQUIRED_SHEETS) {
       if (!workbook.has(sheet)) {
         throw new UlcExerciseCatalogImportFileError(
