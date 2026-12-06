@@ -63,6 +63,10 @@ function changeImporter(source){
     '    );',
     '  }',
   ].join("\n");
+  source=exactly(source,
+    "        decodeDates: false,",
+    "        decodeDates: false,\n        // 9 basics + 4*100 choice slots + 7*100 parameter fields\n        // + 8 same-sheet hidden dropdown source columns: <= 1117.\n        // Keep this a bounded XLSX reader cap, never unbounded.\n        maxColumnIndex: 1120,",
+    "safe v4 maximum column count and hidden dropdown sources");
   source=exactly(source,"  const workbook = await readWorkbook(bytes);",
     replacement,"T29 Worker import preview");
   return source;
