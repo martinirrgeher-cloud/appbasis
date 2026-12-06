@@ -9,11 +9,6 @@ import {
   ULC_EXERCISE_CATALOG_SCRIPT,
 } from "./exercise-catalog-ui";
 import {
-  ULC_EXERCISE_OPTIONS_MASTER_HTML,
-  ULC_EXERCISE_OPTIONS_CSS,
-  ULC_EXERCISE_OPTIONS_SCRIPT,
-} from "./exercise-catalog-options-ui";
-import {
   ULC_TRAINING_BLOCKS_CSS,
   ULC_TRAINING_BLOCKS_HTML,
   ULC_TRAINING_BLOCKS_SCRIPT,
@@ -285,14 +280,7 @@ ${ULC_START_HELP_HTML}
               <button class="masterdata-tab is-active" type="button" role="tab" aria-selected="true" data-masterdata-tab="athletes">Athleten</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="trainers">Trainer</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="groups">Gruppen</button>
-              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="options">Auswahllisten</button>
             </div>
-
-            <section class="masterdata-panel" data-masterdata-panel="options" hidden>
-              <h2>Gemeinsame Auswahllisten</h2>
-              <p class="settings-note">Hier werden die Auswahllisten des Übungskatalogs zentral gepflegt. Für diese Ansicht gelten ausschließlich die Stammdatenrechte.</p>
-              ${ULC_EXERCISE_OPTIONS_MASTER_HTML}
-            </section>
 
             <section class="masterdata-panel" data-masterdata-panel="athletes">
               <div class="section-heading masterdata-list-heading">
@@ -1924,7 +1912,6 @@ body.countdown-screen-active #countdown .timer-actions .button {
   .settings-panel { padding: 20px; }
 }
 ${ULC_EXERCISE_CATALOG_CSS}
-${ULC_EXERCISE_OPTIONS_CSS}
 ${ULC_TRAINING_BLOCKS_CSS}
 ${ULC_TRAINING_PLANS_CSS}
 ${ULC_TRAINING_DOCUMENTATION_CSS}
@@ -3142,7 +3129,6 @@ for (const control of document.querySelectorAll("[data-open-view]")) {
 }
 
 ${ULC_EXERCISE_CATALOG_SCRIPT}
-${ULC_EXERCISE_OPTIONS_SCRIPT}
 
 ${ULC_TRAINING_BLOCKS_SCRIPT}
 
@@ -6034,7 +6020,7 @@ function germanDate(value) {
 }
 
 function showMasterdataTab(tab) {
-  const target = ["athletes", "trainers", "groups", "options"].includes(tab) ? tab : "athletes";
+  const target = ["athletes", "trainers", "groups"].includes(tab) ? tab : "athletes";
   for (const control of document.querySelectorAll("[data-masterdata-tab]")) {
     const selected = control.dataset.masterdataTab === target;
     control.classList.toggle("is-active", selected);
@@ -6042,10 +6028,6 @@ function showMasterdataTab(tab) {
   }
   for (const panel of document.querySelectorAll("[data-masterdata-panel]")) {
     panel.hidden = panel.dataset.masterdataPanel !== target;
-  }
-  if(target==="options"){
-    const root=document.querySelector('[data-exercise-options-source="masterdata"]');
-    if(root)void loadExerciseOptionsPanel(root);
   }
 }
 
@@ -6069,7 +6051,7 @@ function bindMasterdataSwipe() {
     const dy = touch.clientY - masterdataSwipeStart.y;
     masterdataSwipeStart = null;
     if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
-    const order = ["athletes", "trainers", "groups", "options"];
+    const order = ["athletes", "trainers", "groups"];
     const active = document.querySelector("[data-masterdata-tab].is-active")?.dataset.masterdataTab || "athletes";
     const index = order.indexOf(active);
     const target = dx < 0
