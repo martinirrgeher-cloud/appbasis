@@ -3,7 +3,7 @@
   "sourceBaseReleaseSha": "0c2325b534c5ebbd5e7581c6bb027baa1c73819d",
   "featureId": "ulc-t29-exercise-vocabulary",
   "patchPath": "tooling/ulc-linz-t29-worker-feature.patch",
-  "patchBlob": "7977a277cb995105b00acd726c0e91f2fde2b39c",
+  "patchBlob": "319356273560bcd63cc7b8d03c18de8fc03d1bf3",
   "changedFiles": [
     {
       "path": "apps/ulc-linz/worker/exercise-catalog-domain.ts",
@@ -33,7 +33,7 @@
     {
       "path": "apps/ulc-linz/worker/exercise-catalog-service.ts",
       "beforeBlob": "2e22ffc303bafc35d8e68d109a2eae676ed5f10d",
-      "afterBlob": "0f4af2c5cabc850c0de8043f5bbbc6ab299d5ddb"
+      "afterBlob": "c9487dc71f5880ded02ed1cba2d4fa6549a60449"
     },
     {
       "path": "apps/ulc-linz/worker/exercise-catalog-ui.ts",
@@ -82,7 +82,7 @@
   "newFiles": [
     {
       "path": "apps/ulc-linz/worker/exercise-catalog-options.ts",
-      "afterBlob": "bd8a3391d002e50f50e73847b3347f6892bc44a7"
+      "afterBlob": "097ef138b0b428343e56e0f425e4f4bd77ff7a33"
     },
     {
       "path": "apps/ulc-linz/worker/exercise-catalog-options-ui.ts",
