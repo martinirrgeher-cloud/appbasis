@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { assembleUlcT23Source } from "./ulc-linz-t23-production-release.mjs";
@@ -153,7 +153,8 @@ function registeredWorktrees() {
  * Exposed to allow a future approved caller with keepBuild=true to clean up.
  */
 export async function cleanupUlcT28DualBuild({buildRoot, stageRoot, productionRoot}) {
-  const prefix=join(tmpdir(), "ulc-t28-isolated-source-");
+  // Git records real/canonical worktree paths, not symlink aliases for TMPDIR.
+  const prefix=join(await realpath(tmpdir()), "ulc-t28-isolated-source-");
   requireValid(typeof buildRoot === "string" &&
     buildRoot.startsWith(prefix) && buildRoot.length > prefix.length &&
     resolve(buildRoot) === buildRoot &&
@@ -190,7 +191,9 @@ export async function cleanupUlcT28DualBuild({buildRoot, stageRoot, productionRo
 export async function assembleUlcT28DualCandidate(recipe, {keepBuild = false} = {}) {
   const checked = validateUlcT28Recipe(recipe);
   requireValid(typeof keepBuild === "boolean", "invalid keepBuild flag");
-  const root = await mkdtemp(join(tmpdir(), "ulc-t28-isolated-source-"));
+  // Resolve TMPDIR symlinks BEFORE registering Git worktrees and before
+  // comparing git worktree list --porcelain paths during cleanup.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ulc-t28-isolated-source-")));
   const stageRoot = join(root, "preview");
   const productionRoot = join(root, "production");
   let keep = false;
