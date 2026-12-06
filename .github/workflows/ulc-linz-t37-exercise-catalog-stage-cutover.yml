@@ -42,7 +42,9 @@ jobs:
         with:
           node-version: 24.19.0
       - name: Check exact target, source pins and one-way cutover policy (NO PROVIDER)
-        run: node --test tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs tooling/ulc-linz-t29-dual-feature-source.test.mjs
+        # Rehearse the identical three tests in operator preflight with
+        # serialized cross-file worktree usage; NO Stage credentials on PR.
+        run: node --test --test-concurrency=1 tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs tooling/ulc-linz-t29-dual-feature-source.test.mjs tooling/ulc-linz-t31-stage-bridge.test.mjs
 
   t37-stage-catalog-test-release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -106,7 +108,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs \
+          # Both T29 and T31 register temporary Git worktrees. Node's default
+          # cross-file test concurrency makes their independent global
+          # worktree-cleanup assertions race. Run these signed-source tests
+          # SEQUENTIALLY; this does not relax or skip any verification.
+          node --test --test-concurrency=1 tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs \
             tooling/ulc-linz-t29-dual-feature-source.test.mjs \
             tooling/ulc-linz-t31-stage-bridge.test.mjs
           test "$(git hash-object tooling/ulc-linz-t29-exercise-options-migration.sql)" = 0b0a26eeae159cc576af298ba04eefad01d6d9ce
