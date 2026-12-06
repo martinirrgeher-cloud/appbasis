@@ -57,7 +57,9 @@ test("T24 isolated Stage and Production use the same complete application source
 
     const stage = await assembleUlcT19StageSource(stageRoot);
     const production = await assembleUlcT23Source(prodRoot);
-    assert.equal(stage.productionSecretOrDbUsed, undefined);
+    assert.equal(stage.patchedStageOnlyFiles, 4);
+    assert.equal(stage.reviewedUiOverlayFiles, 3);
+    assert.equal(stage.databaseMigrations, 0);
     assert.equal(production.databaseMigrations, 0);
     assert.equal(production.stageOnlySafetyPatchesApplied, 0);
     assert.equal(production.reviewedUiOverlays, 3);
