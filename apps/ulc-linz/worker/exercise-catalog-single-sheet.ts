@@ -102,7 +102,7 @@ function columnsFor(counts:Counts):string[]{
 function valuesFor(item:CatalogItem,catalog:UlcExerciseCatalogOverview,counts:Counts):string[]{
   const cats=options(catalog).filter(o=>o.kind==="category");
   const category=cats.find(x=>x.key===item.categoryKey);
-  if(!category)fail("Die Kategorie von '"+item.name+"' fehlt in der Auswahlliste.");
+  if(!category)throw Error("Die Kategorie von '"+item.name+"' fehlt in der Auswahlliste.");
   const difficulty=ULC_EXERCISE_DIFFICULTIES.find(x=>x.key===item.difficultyKey);
   if(item.difficultyKey&&!difficulty)fail("Ungültige Schwierigkeit für '"+item.name+"'.");
   const row=[
@@ -117,13 +117,13 @@ function valuesFor(item:CatalogItem,catalog:UlcExerciseCatalogOverview,counts:Co
   fill(counts.material,item.equipment);
   fill(counts.group,item.groupIds.map(id=>{
     const group=catalog.trainingGroups.find(g=>g.id===id);
-    if(!group)fail("Trainingsgruppe in '"+item.name+"' ist nicht sichtbar.");
+    if(!group)throw Error("Trainingsgruppe in '"+item.name+"' ist nicht sichtbar.");
     return groupLabel(group);
   }));
   fill(counts.video,item.videoUrls);
   fill(counts.similar,item.similarExerciseIds.map(id=>{
     const similar=catalog.items.find(x=>x.id===id);
-    if(!similar)fail("Ähnliche Übung in '"+item.name+"' ist nicht sichtbar.");
+    if(!similar)throw Error("Ähnliche Übung in '"+item.name+"' ist nicht sichtbar.");
     return similar.name;
   }));
   const params=options(catalog).filter(x=>x.kind==="parameter");
@@ -131,7 +131,7 @@ function valuesFor(item:CatalogItem,catalog:UlcExerciseCatalogOverview,counts:Co
     const p=item.parameters[n];
     if(!p){row.push("","","","","","","");continue;}
     const current=params.find(x=>x.key===p.key);
-    if(!current)fail("Planungsparameter '"+p.key+"' von '"+item.name+"' ist nicht verfügbar.");
+    if(!current)throw Error("Planungsparameter '"+p.key+"' von '"+item.name+"' ist nicht verfügbar.");
     row.push(current.label,p.defaultValue??"",
       p.minValue===null?"":String(p.minValue),
       p.maxValue===null?"":String(p.maxValue),
@@ -265,7 +265,7 @@ function convertRows(
   rows:readonly Row[],catalog:UlcExerciseCatalogOverview,
 ):ReadonlyMap<string,readonly Row[]>{
   const headerRow=rows[0];
-  if(!headerRow)fail("Die Datei hat keine Überschrift.");
+  if(!headerRow)throw Error("Die Datei hat keine Überschrift.");
   const headerCells=headerRow.cells.map(v=>v.trim());
   const totalHeaders=headerCells.reduce((end,v,i)=>v?i+1:end,0);
   const counts=requireSheetLayout(headerCells.slice(0,totalHeaders));
@@ -312,7 +312,7 @@ function convertRows(
     for(let n=0;n<counts.parameter;n++){
       const values=Array.from({length:FIELDS.length},(_,j)=>cell(cs,at+j));
       at+=FIELDS.length;
-      const [label,def,min,max,step,req,sort]=values;
+      const [label="",def="",min="",max="",step="",req="",sort=""]=values;
       if(!label){
         if(values.some(Boolean))fail("Planungsparameter ohne Bezeichnung in Zeile "+row.rowNumber+" (Slot "+(n+1)+").");
         continue;
