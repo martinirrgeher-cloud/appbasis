@@ -17,7 +17,16 @@ export const STAGING_URL = "https://appbasis-ulc-linz.martin-irrgeher.workers.de
 export const STAGING_DB = "appbasis_ulc_linz_preview";
 export const STAGING_ROLE = "appbasis_ulc_linz_preview_application";
 export const STAGING_CALENDAR_MARKER = "t19-stage-protected";
-export const STAGING_RELEASE = "t19-exact-protected-preview-20261205";
+export const STAGING_RELEASE = "t20-reviewed-documentation-handoff-20261206";
+
+// The T19 source is an immutable historical release, not today's main.
+// An ordinary edit to main would silently be absent from the Stage Worker.
+// Only this reviewed, exact-blob T20 UI delta may replace a T19 source file.
+export const T20_STAGE_UI_OVERLAY = Object.freeze({
+  path: "apps/ulc-linz/worker/training-documentation-ui.ts",
+  t19Blob: "154cdf739ba4077c6a3bccd88af988fea948902e",
+  reviewedBlob: "d21ce04b835654343407696f2f5480a43ce3c499",
+});
 
 export const STAGE_ONLY_PATCHES = Object.freeze([
   Object.freeze({
@@ -92,14 +101,21 @@ export function stageOnlyManifest() {
   assertAllowed(new Set(STAGE_ONLY_PATCHES.map(p => p.path)).size === 4, "duplicate patch path");
   assertAllowed(STAGE_ONLY_PATCHES.reduce((sum,p) => sum + p.replacements.length, 0) === 10,
     "unexpected staging replacement count");
+  assertAllowed(T20_STAGE_UI_OVERLAY.path === "apps/ulc-linz/worker/training-documentation-ui.ts" &&
+    /^[a-f0-9]{40}$/.test(T20_STAGE_UI_OVERLAY.t19Blob) &&
+    /^[a-f0-9]{40}$/.test(T20_STAGE_UI_OVERLAY.reviewedBlob) &&
+    T20_STAGE_UI_OVERLAY.t19Blob !== T20_STAGE_UI_OVERLAY.reviewedBlob &&
+    !STAGE_ONLY_PATCHES.some(p => p.path === T20_STAGE_UI_OVERLAY.path),
+    "T20 overlay must be one isolated, byte-pinned UI file");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     targetWorker: STAGING_WORKER,
     stageDatabase: STAGING_DB,
     stageRole: STAGING_ROLE,
-    overlayFiles: 4,
+    overlayFiles: 5,
     exactReplacements: 10,
-    source: "T19 exact published protected Worker",
+    reviewedUiOverlay: T20_STAGE_UI_OVERLAY.path,
+    source: "T19 exact published protected Worker with one reviewed T20 UI file",
     sourceCodeChangedOutsideIsolatedBuild: false,
     productionSecretOrDbUsed: false,
   });
@@ -129,12 +145,29 @@ export async function assembleUlcT19StageSource(root) {
     assertAllowed(gitBlobHash(await readFile(path)) !== patch.originalBlob,
       "staging patch did not modify original");
   }
+  // Overlay after the four Stage-only attestation patches. Reject changed
+  // historical T19 input AND any new unreviewed content in this checkout.
+  const uiPath = resolve(base, T20_STAGE_UI_OVERLAY.path);
+  assertAllowed(uiPath.startsWith(base + sep), "T20 overlay escapes build root");
+  const originalUi = await readFile(uiPath);
+  assertAllowed(gitBlobHash(originalUi) === T20_STAGE_UI_OVERLAY.t19Blob,
+    "unexpected historical T19 documentation UI; refusing T20 overlay");
+  const reviewedUi = await readFile(new URL("../" + T20_STAGE_UI_OVERLAY.path, import.meta.url));
+  assertAllowed(gitBlobHash(reviewedUi) === T20_STAGE_UI_OVERLAY.reviewedBlob,
+    "unreviewed or missing T20 documentation UI source");
+  assertAllowed(reviewedUi.includes(Buffer.from("trainingDocumentationBusy")) &&
+    reviewedUi.includes(Buffer.from("return loadTrainingDocumentationDay(true);")),
+    "T20 documentation handoff guard absent");
+  await writeFile(uiPath, reviewedUi, { mode: 0o644 });
+  assertAllowed(gitBlobHash(await readFile(uiPath)) === T20_STAGE_UI_OVERLAY.reviewedBlob,
+    "T20 UI overlay read-back mismatch");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     buildRoot: base,
-    sourceBase: "T19",
+    sourceBase: "T19+reviewed-T20-UI",
     patchedStageOnlyFiles: 4,
-    publishedWorkerFilesPreserved: 46,
+    reviewedUiOverlayFiles: 1,
+    publishedWorkerFilesPreserved: 45,
     databaseMigrations: 0,
     targetWorker: STAGING_WORKER,
   });
