@@ -6,10 +6,7 @@ import {
 } from "@appbasis/xlsx";
 
 import {
-  ULC_EXERCISE_CATEGORIES,
   ULC_EXERCISE_DIFFICULTIES,
-  ULC_EXERCISE_PARAMETER_KEYS,
-  type UlcExerciseParameterKey,
 } from "./exercise-catalog-domain";
 import type {
   UlcExerciseCatalogOverview,
@@ -79,38 +76,6 @@ export const ULC_EXERCISE_CATALOG_EXTENSION_HEADERS = Object.freeze([
   "Weitere Video- / Weblinks",
   "Ähnliche Übungs-IDs",
 ]);
-
-const PARAMETER_META: Readonly<
-  Record<
-    UlcExerciseParameterKey,
-    {
-      readonly label: string;
-      readonly unit: string;
-      readonly inputType: "number" | "text";
-    }
-  >
-> = Object.freeze({
-  sets: Object.freeze({ label: "Sätze", unit: "", inputType: "number" }),
-  repetitions: Object.freeze({ label: "Wiederholungen", unit: "", inputType: "number" }),
-  distance_m: Object.freeze({ label: "Distanz", unit: "m", inputType: "number" }),
-  weight_kg: Object.freeze({ label: "Gewicht", unit: "kg", inputType: "number" }),
-  duration_s: Object.freeze({ label: "Dauer", unit: "s", inputType: "number" }),
-  target_time_s: Object.freeze({ label: "Zielzeit", unit: "s", inputType: "number" }),
-  intensity_percent: Object.freeze({ label: "Intensität", unit: "%", inputType: "number" }),
-  rest_s: Object.freeze({ label: "Pause", unit: "s", inputType: "number" }),
-  series_rest_s: Object.freeze({ label: "Serienpause", unit: "s", inputType: "number" }),
-  approach_distance_m: Object.freeze({ label: "Anlauf", unit: "m", inputType: "number" }),
-  flying_distance_m: Object.freeze({ label: "Fliegende Distanz", unit: "m", inputType: "number" }),
-  contacts: Object.freeze({ label: "Kontakte", unit: "", inputType: "number" }),
-  resistance_kg: Object.freeze({ label: "Widerstand", unit: "kg", inputType: "number" }),
-  height_cm: Object.freeze({ label: "Höhe", unit: "cm", inputType: "number" }),
-  tempo_text: Object.freeze({ label: "Tempo", unit: "", inputType: "text" }),
-  surface_text: Object.freeze({ label: "Untergrund", unit: "", inputType: "text" }),
-  start_position_text: Object.freeze({ label: "Startposition", unit: "", inputType: "text" }),
-  note_text: Object.freeze({ label: "Zusatzhinweis", unit: "", inputType: "text" }),
-});
-
-const PARAMETER_KEYS = ULC_EXERCISE_PARAMETER_KEYS;
 
 export function buildUlcExerciseCatalogExchangeSheets(
   catalog: UlcExerciseCatalogOverview,
