@@ -12,6 +12,9 @@ const cats=[
   ...ULC_EXERCISE_DEFAULT_OPTIONS,
   {kind:"subcategory",key:"x_flug",label:"Fliegend",parentKey:"max_velocity",
    unit:"",inputType:null,sortOrder:20,revision:1,isActive:true},
+  // Same label is legal in two DIFFERENT categories; lookup must use parent.
+  {kind:"subcategory",key:"x_flug_strength",label:"Fliegend",parentKey:"strength",
+   unit:"",inputType:null,sortOrder:30,revision:1,isActive:true},
   {kind:"material",key:"x_cone",label:"Hütchen",parentKey:null,
    unit:"",inputType:null,sortOrder:10,revision:1,isActive:true},
   {kind:"material",key:"x_band",label:"Miniband",parentKey:null,
