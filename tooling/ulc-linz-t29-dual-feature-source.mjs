@@ -171,18 +171,24 @@ export async function assembleUlcT29DualFeature({keepBuild=false}={}){
         (!guard||typeof file.stageAfterBlob==="string"),
         "reviewed application source missing or unauthorized Stage guard overlap");
       if(guard){
-        // This is an ISOLATED temp worktree only. First prove all historical
-        // Stage guards, then reverse precisely their known replacements so
-        // one reviewed feature patch can apply to identical T23 sources.
+        // Stage has already been proved to be EXACTLY the historical T23
+        // source plus approved Stage-only replacements. Reverse-replacing
+        // text would be ambiguous: the legitimate Preview function may
+        // already contain the same target string. Reuse the attested T23
+        // bytes in this disposable worktree only, then restore every guard
+        // and its independent Stage-after hash below.
         const path=ownedPath(stageRoot,file.path);
-        let source=(await readFile(path)).toString("utf8");
+        const original=await readFile(ownedPath(productionRoot,file.path));
+        ensure(blob(original)===file.beforeBlob,
+          "Stage-only feature source is not exact T23 base");
+        let expected=original.toString("utf8");
         for(const [from,to] of guard.replacements){
-          ensure(source.split(to).length===2,"Stage-only guard reversal ambiguous");
-          source=source.replace(to,()=>from);
+          ensure(expected.split(from).length===2,"Stage-only guard baseline ambiguous");
+          expected=expected.replace(from,()=>to);
         }
-        ensure(blob(source)===file.beforeBlob,
-          "Stage guard reversal did not restore exact T23 before-blob");
-        await writeFile(path,source,{mode:0o644});
+        assert.equal((await readFile(path)).toString("utf8"),expected,
+          "historical Stage-only guard does not match signed T23 before-patch");
+        await writeFile(path,original,{mode:0o644});
       }
       for(const folder of [stageRoot,productionRoot])
         ensure(blob(await readFile(ownedPath(folder,file.path)))===file.beforeBlob,
