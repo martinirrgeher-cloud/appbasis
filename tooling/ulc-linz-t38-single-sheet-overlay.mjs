@@ -16,12 +16,14 @@ const paths=Object.freeze({
   router:ROOT+"index.ts",
   importer:ROOT+"exercise-catalog-import.ts",
   indicator:ROOT+"environment-indicator-ui.ts",
+  indicatorTest:"apps/ulc-linz/test/environment-indicator-ui.test.ts",
 });
 const pinned=Object.freeze({
   router:"1e19ec68e58787440982b3df016b0c908e95d7a7",
   importer:"381f013a1af18b204f7a7257fcc87e35019b9fe3",
   indicator:"e475a15c40b5072a1db7eda6667d28ac2818b144",
   module:"e26442120178e0c8791a183f465796fd9e0a1103",
+  indicatorTest:"f213fca639a277471d93752944e5e8ce329c949f",
 });
 const sha=(data)=>{
   const bytes=Buffer.isBuffer(data)?data:Buffer.from(data);
@@ -84,10 +86,22 @@ function changeIndicator(source){
   ].join("\n");
   return exactly(source,old,next,"canonical production indicator");
 }
+function changeIndicatorTest(source){
+  source=exactly(source,
+    ' it("shows a clear production marker only for the exact canonical host",()=>{',
+    ' it("shows NO banner on the exact production host",()=>{',
+    "canonical production banner test name");
+  source=exactly(source,
+    '  expect(x.banner.hidden).toBe(false);\n  expect(x.banner.dataset.mode).toBe("production");\n  expect(x.label.textContent).toBe("PRODUKTIV");',
+    '  expect(x.banner.hidden).toBe(true);\n  expect(x.banner.dataset.mode).toBeUndefined();\n  expect(x.label.textContent).toBe("");',
+    "canonical production banner assertions");
+  return source;
+}
 const entries=Object.freeze([
   {path:paths.router,before:pinned.router,transform:changeRouter},
   {path:paths.importer,before:pinned.importer,transform:changeImporter},
   {path:paths.indicator,before:pinned.indicator,transform:changeIndicator},
+  {path:paths.indicatorTest,before:pinned.indicatorTest,transform:changeIndicatorTest},
 ]);
 export async function assembleUlcT38Source({keepBuild=false}={}){
   ensure(typeof keepBuild==="boolean","keepBuild is not boolean");
@@ -131,7 +145,7 @@ export async function assembleUlcT38Source({keepBuild=false}={}){
       featureId:"ulc-t38-single-sheet-xlsx-and-quiet-production",
       sourceBaseline:"T29 signed post-feature + T19 Stage guards",
       sourceModuleBlob:pinned.module,
-      changedSourceBlobs:3,newSourceBlobs:1,
+      changedSourceBlobs:4,newSourceBlobs:1,
       originalT29FeatureBlobs:16,stageOnlyGuardsVerified:4,
       originalProtectedBaselineUntouched:true,
       separateStageGoRequired:true,separateProductionGoRequired:true,
