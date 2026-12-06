@@ -1,0 +1,334 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { ULC_USER_ACCESS_MODULES } from "../worker/user-admin-permission-profiles";
+
+import {
+  ULC_USER_ADMIN_HTML,
+  ULC_USER_ADMIN_CSS,
+  ULC_USER_ADMIN_SCRIPT,
+} from "../worker/user-admin-ui";
+
+type ShareResult = "shared" | "copied" | "cancelled" | "unavailable";
+
+function shareWith(navigator: object) {
+  const start = ULC_USER_ADMIN_SCRIPT.indexOf("async function shareUserAdminText(");
+  const end = ULC_USER_ADMIN_SCRIPT.indexOf("async function shareUserAdminInvitation()", start);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  const functionSource = ULC_USER_ADMIN_SCRIPT.slice(start, end);
+  return new Function("navigator", functionSource + "\nreturn shareUserAdminText;")(navigator) as (
+    text: string, title: string
+  ) => Promise<ShareResult>;
+}
+
+function renderedTargetOptions(
+  role: "trainer" | "athlete",
+  accounts: readonly Record<string, unknown>[],
+  targets: Record<string, unknown>[],
+) {
+  const start = ULC_USER_ADMIN_SCRIPT.indexOf("function renderUserAdminTargets() {");
+  const end = ULC_USER_ADMIN_SCRIPT.indexOf("\nfunction updateUserAdminControls()", start);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  const source = ULC_USER_ADMIN_SCRIPT.slice(start, end);
+  const select = {
+    value: "",
+    options: [] as { value: string; textContent: string; disabled: boolean }[],
+    replaceChildren() { this.options = []; },
+    append(option: { value: string; textContent: string; disabled: boolean }) {
+      this.options.push(option);
+    },
+  };
+  const render = new Function(
+    "document", "userAdminElements", "userAdminUsers", "userAdminTargets",
+    source + "\nreturn renderUserAdminTargets;",
+  )(
+    { createElement: () => ({ value: "", textContent: "", disabled: false }) },
+    { target: select, role: { value: role } },
+    accounts,
+    role === "trainer" ? { trainers: targets, athletes: [] } : { trainers: [], athletes: targets },
+  ) as () => void;
+  render();
+  return select.options;
+}
+
+describe("ULC user invitations and mobile account search", () => {
+  it("offers mobile share plus clipboard fallback, with a clear security notice", () => {
+    expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-share"');
+    expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-copy"');
+    expect(ULC_USER_ADMIN_HTML).toContain("temporäre Passwort");
+    expect(ULC_USER_ADMIN_HTML).toContain("sicheren Kanal");
+    expect(ULC_USER_ADMIN_SCRIPT).toContain("userAdminInviteText =");
+    expect(ULC_USER_ADMIN_SCRIPT).toContain("clearUserAdminInvitation();");
+    expect(ULC_USER_ADMIN_SCRIPT).toContain(
+      'userAdminElements.share?.addEventListener("click", () => void shareUserAdminInvitation())',
+    );
+  });
+
+  it("sends the invitation through the Android/native share interface", async () => {
+    const share = vi.fn(async () => {});
+    const clipboard = { writeText: vi.fn(async () => {}) };
+    const fn = shareWith({ share, clipboard });
+    await expect(fn("Temporäres Passwort: secret", "ULC Linz Testzugang"))
+      .resolves.toBe("shared");
+    expect(share).toHaveBeenCalledWith({
+      title: "ULC Linz Testzugang",
+      text: "Temporäres Passwort: secret",
+    });
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+  });
+
+  it("keeps the invitation on user cancellation without copying credentials", async () => {
+    const clipboard = { writeText: vi.fn(async () => {}) };
+    const fn = shareWith({
+      share: vi.fn(async () => { throw { name: "AbortError" }; }),
+      clipboard,
+    });
+    await expect(fn("credential text", "Test")).resolves.toBe("cancelled");
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+  });
+
+  it("falls back to clipboard if sharing is unsupported or denied", async () => {
+    const clipboard = { writeText: vi.fn(async () => {}) };
+    await expect(shareWith({ clipboard })("invitation", "Test")).resolves.toBe("copied");
+    expect(clipboard.writeText).toHaveBeenCalledWith("invitation");
+    const denied = shareWith({
+      share: vi.fn(async () => { throw { name: "NotAllowedError" }; }),
+      clipboard,
+    });
+    await expect(denied("invitation again", "Test")).resolves.toBe("copied");
+    expect(clipboard.writeText).toHaveBeenCalledWith("invitation again");
+    await expect(shareWith({})("invitation", "Test")).resolves.toBe("unavailable");
+  });
+
+  it("shares only the login link for existing accounts, never their password", () => {
+    const start = ULC_USER_ADMIN_SCRIPT.indexOf("async function shareExistingUserAdminLogin(");
+    const end = ULC_USER_ADMIN_SCRIPT.indexOf("async function copyUserAdminInvitation()", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const source = ULC_USER_ADMIN_SCRIPT.slice(start, end);
+    expect(source).toContain("window.location.origin");
+    expect(source).toContain("Benutzername:");
+    expect(source).toContain("bestehenden Passwort");
+    expect(source).not.toContain("temporaryPassword");
+    expect(source).not.toContain("userAdminInviteText");
+    expect(ULC_USER_ADMIN_SCRIPT).toContain("const canLink = user.active && !user.blocked && !incomplete && !retired");
+    expect(ULC_USER_ADMIN_SCRIPT).toContain("shareExistingUserAdminLogin(user.username)");
+  });
+
+  it("blocks duplicate onboarding for already linked active, blocked, and inactive accounts", () => {
+    const subjects = ["trainer-active", "trainer-blocked", "trainer-inactive", "trainer-new"];
+    const accounts = [
+      { identityId: "u1", username: "trainer.aktiv", sourceRole: "trainer",
+        subjectId: subjects[0], active: true, blocked: false },
+      { identityId: "u2", username: "trainer.gesperrt", sourceRole: "trainer",
+        subjectId: subjects[1], active: true, blocked: true },
+      { identityId: "u3", username: "trainer.inaktiv", sourceRole: "trainer",
+        subjectId: subjects[2], active: false, blocked: false },
+      // A different role must not erroneously block a trainer target.
+      { identityId: "u4", username: "athlete.other", sourceRole: "athlete",
+        subjectId: subjects[3], active: true, blocked: false },
+    ];
+    const targets = subjects.map((id) => ({ id, firstName: "Demo", lastName: id, isActive: true }));
+    const options = renderedTargetOptions("trainer", accounts, targets);
+    expect(options).toHaveLength(5); // Includes the empty placeholder.
+    expect(options[1]).toMatchObject({ value: subjects[0], disabled: true });
+    expect(options[1]!.textContent).toContain("Konto aktiv");
+    expect(options[2]).toMatchObject({ value: subjects[1], disabled: true });
+    expect(options[2]!.textContent).toContain("Konto gesperrt");
+    expect(options[3]).toMatchObject({ value: subjects[2], disabled: true });
+    expect(options[3]!.textContent).toContain("Konto inaktiv");
+    expect(options[4]).toMatchObject({ value: subjects[3], disabled: false });
+    expect(options[2]!.textContent).toContain("in der Benutzerliste verwalten");
+    expect(ULC_USER_ADMIN_HTML).toContain("nicht erneut anlegen");
+  });
+
+  it("hides inactive athletes and prevents a second athlete account for the same person", () => {
+    const options = renderedTargetOptions("athlete", [
+      { username: "athlete.one", sourceRole: "athlete",
+        subjectId: "athlete-linked", active: false, blocked: true },
+    ], [
+      { id: "athlete-linked", firstName: "Test", lastName: "Athlet", isActive: true },
+      { id: "athlete-archived", firstName: "Inaktiv", lastName: "Athlet", isActive: false },
+      { id: "athlete-available", firstName: "Neu", lastName: "Athlet", isActive: true },
+    ]);
+    expect(options.map(option => option.value)).toEqual(["", "athlete-linked", "athlete-available"]);
+    expect(options[1]).toMatchObject({ disabled: true });
+    expect(options[1]!.textContent).toContain("gesperrt");
+    expect(options[2]).toMatchObject({ disabled: false });
+  });
+
+  it("filters user records locally and clears the filter on session reset", () => {
+    expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-search"');
+    expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-status-filter"');
+    expect(ULC_USER_ADMIN_SCRIPT).toContain('userAdminElements.search?.addEventListener("input", renderUserAdminList)');
+    expect(ULC_USER_ADMIN_SCRIPT).toContain('userAdminElements.statusFilter?.addEventListener("change", renderUserAdminList)');
+    expect(ULC_USER_ADMIN_SCRIPT).toContain("const filtered = userAdminUsers.filter((user) =>");
+    expect(ULC_USER_ADMIN_SCRIPT).toContain('if (userAdminElements.search) userAdminElements.search.value = ""');
+    expect(ULC_USER_ADMIN_SCRIPT).toContain('if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = "all"');
+    expect(ULC_USER_ADMIN_CSS).toContain("grid-template-columns: minmax(0, 1fr)");
+  });
+});
+
+it("reloads newly added trainers on each create-dialog open without reusing stale roster", async () => {
+  const script = ULC_USER_ADMIN_SCRIPT;
+  const extract = (start: string, end: string) => {
+    const a = script.indexOf(start), b = script.indexOf(end, a);
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(b).toBeGreaterThan(a);
+    return script.slice(a, b);
+  };
+  const code = [
+    extract("function openUserAdminCreate() {", "\nfunction resetUserAdminSessionState()"),
+    extract("async function prepareUserAdminView() {", "\nfunction renderUserAdminTargets()"),
+    extract("function renderUserAdminTargets() {", "\nfunction updateUserAdminControls()"),
+  ].join("\n");
+  const select = {
+    value: "", required: false, disabled: false,
+    options: [] as { value: string; textContent: string; disabled: boolean }[],
+    replaceChildren() { this.options = []; },
+    append(option: { value: string; textContent: string; disabled: boolean }) { this.options.push(option); },
+  };
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  const elements = {
+    createDialog: dialog, form: { reset: vi.fn() }, createError: {},
+    role: { value: "trainer" }, target: select, targetRow: { hidden: false },
+  };
+  const rosters = [
+    { trainers: [{ id: "trainer-old", firstName: "Alt", lastName: "Trainer", isActive: true },
+      { id: "trainer-new", firstName: "Neu", lastName: "Trainer", isActive: true }], athletes: [] },
+    { trainers: [{ id: "trainer-old", firstName: "Alt", lastName: "Trainer", isActive: true },
+      { id: "trainer-new", firstName: "Neu", lastName: "Trainer", isActive: true },
+      { id: "trainer-later", firstName: "Weiter", lastName: "Trainer", isActive: true }], athletes: [] },
+  ];
+  let requestNo = 0;
+  const requestJson = vi.fn(async () => ({ masterdata: rosters[requestNo++] }));
+  const harness = new Function("requestJson", "userAdminElements", "showMessage", "document", `
+    let userAdminReady = true, userAdminBusy = false, userAdminGeneration = 1, userAdminTargetsRequest = 0;
+    let userAdminTargets = { trainers: [{ id:"trainer-old", firstName:"Alt", lastName:"Trainer", isActive:true }], athletes: [] };
+    const userAdminUsers = [];
+    ${code}
+    return {
+      openUserAdminCreate,
+      getTargets: () => userAdminTargets,
+    };
+  `)(requestJson, elements, vi.fn(), {
+    createElement: () => ({ value: "", textContent: "", disabled: false }),
+  }) as { openUserAdminCreate: () => void; getTargets: () => { trainers: {id: string}[] } | null };
+  harness.openUserAdminCreate();
+  expect(select.disabled).toBe(true);
+  expect(select.options.map(o => o.value)).toEqual([""]);
+  await vi.waitFor(() => expect(select.disabled).toBe(false));
+  expect(harness.getTargets()?.trainers.map(t => t.id)).toEqual(["trainer-old", "trainer-new"]);
+  expect(select.options.map(o => o.value)).toEqual(["", "trainer-old", "trainer-new"]);
+  dialog.close();
+  harness.openUserAdminCreate();
+  await vi.waitFor(() => expect(select.options.map(o => o.value))
+    .toEqual(["", "trainer-old", "trainer-new", "trainer-later"]));
+  expect(requestJson).toHaveBeenCalledTimes(2);
+});
+
+it("keeps trainer choice disabled when the roster refresh fails", async () => {
+  const source = ULC_USER_ADMIN_SCRIPT;
+  const a = source.indexOf("async function prepareUserAdminView() {");
+  const b = source.indexOf("\nfunction renderUserAdminTargets()", a);
+  expect(a).toBeGreaterThanOrEqual(0);
+  expect(b).toBeGreaterThan(a);
+  const target = { disabled: true };
+  const showMessage = vi.fn();
+  const run = new Function("requestJson", "userAdminElements", "showMessage", `
+    let userAdminReady = true, userAdminBusy = false, userAdminGeneration = 1;
+    let userAdminTargets = null, userAdminTargetsRequest = 0;
+    function renderUserAdminTargets() { throw new Error("stale roster must not render"); }
+    ${source.slice(a,b)}
+    return prepareUserAdminView;
+  `)(vi.fn(async () => { throw new Error("NETWORK"); }), { target, createError: {} }, showMessage) as () => Promise<void>;
+  await run();
+  expect(target.disabled).toBe(true);
+  expect(showMessage).toHaveBeenCalledWith({}, "Trainer und Athleten konnten nicht geladen werden.");
+});
+
+it("groups attendance permissions as Kindertraining, U12, U14 while preserving all nine selectors", () => {
+  const script = ULC_USER_ADMIN_SCRIPT;
+  const start = script.indexOf("function renderUserAdminAccess() {");
+  const end = script.indexOf("\nfunction applyUserAdminPermissionProfile()", start);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  type Node = {
+    tag: string; className: string; textContent: string; value: string;
+    hidden: boolean; disabled: boolean; title: string;
+    dataset: Record<string, string>; children: Node[];
+    append: (...nodes: Node[]) => void; replaceChildren: () => void;
+    querySelectorAll: (selector: string) => Node[];
+  };
+  function element(tag: string): Node {
+    const node: Node = {
+      tag, className: "", textContent: "", value: "", hidden: false,
+      disabled: false, title: "", dataset: {}, children: [],
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren() { this.children = []; },
+      querySelectorAll(selector) {
+        if (selector !== "[data-user-access-module]") {
+          throw new Error("Unsupported selector in test fixture: " + selector);
+        }
+        const walk = (nodes: Node[]): Node[] =>
+          nodes.flatMap(child => [
+            ...(child.dataset.userAccessModule ? [child] : []),
+            ...walk(child.children),
+          ]);
+        return walk(this.children);
+      },
+    };
+    return node;
+  }
+  const accessList = element("div");
+  const elements = {
+    accessList, accessName: element("p"), accessScope: element("p"),
+    accessSave: element("button"), accessPending: element("p"), profileRow: element("label"),
+    profile: element("select"),
+  };
+  const snapshot = {
+    username: "test.trainer", sourceRole: "trainer", editable: true, profiles: [],
+    modules: ULC_USER_ACCESS_MODULES.map(({ key, label }) => ({
+      key, label, level: key === "u12" ? "edit" : "none", editable: true,
+    })),
+  };
+  const harness = new Function(
+    "document", "userAdminElements", "userAdminAccessSnapshot",
+    "let userAdminBusy = false;\n" + script.slice(start, end) +
+      "\nreturn { renderUserAdminAccess, refresh: typeof refreshUserAdminAccessPending === 'function' ? refreshUserAdminAccessPending : null };",
+  )({ createElement: element }, elements, snapshot) as {
+    renderUserAdminAccess: () => void;
+    refresh: (() => void) | null;
+  };
+  harness.renderUserAdminAccess();
+  const headings = accessList.children.filter(child => child.tag === "h3");
+  expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
+  expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
+  const rows = accessList.children.filter(child => child.tag === "label");
+  expect(rows).toHaveLength(9);
+  expect(rows.map(row => [
+    row.children[1]?.dataset.userAccessModule,
+    row.children[0]?.textContent,
+  ])).toEqual(ULC_USER_ACCESS_MODULES.map(module => [module.key, module.label]));
+  expect(rows.slice(0, 3).map(row => row.children[0]?.textContent)).toEqual([
+    "Kindertraining", "U12", "U14",
+  ]);
+  expect(rows[1]?.children[1]?.value).toBe("edit");
+  expect(rows[0]?.children[1]?.value).toBe("none");
+  expect(rows[2]?.children[1]?.value).toBe("none");
+  expect(accessList.children[0]?.textContent).toBe("Anwesenheit");
+  expect(accessList.children[4]?.textContent).toBe("Weitere Module");
+  // T19 has no pending-change indicator; T21 overlays add it to the same render path.
+  if (harness.refresh) {
+    expect(elements.accessSave.disabled).toBe(true);
+    expect(elements.accessPending.textContent).toBe("Keine ungespeicherten Änderungen.");
+    expect(elements.accessPending.dataset.dirty).toBe("false");
+    const u12Select = rows[1]?.children[1];
+    if (!u12Select) throw new Error("U12 permission selector missing");
+    u12Select.value = "view";
+    harness.refresh();
+    expect(elements.accessSave.disabled).toBe(false);
+    expect(elements.accessPending.dataset.dirty).toBe("true");
+    expect(elements.accessPending.textContent).toContain("1 Modulrechte");
+  }
+});
