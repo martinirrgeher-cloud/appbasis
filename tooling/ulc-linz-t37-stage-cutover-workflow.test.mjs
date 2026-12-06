@@ -56,7 +56,11 @@ test("T37 reconstructs exact signed 14+2 T29 feature and retains four Stage guar
   assert.match(yaml,/pnpm --filter @appbasis\/app-ulc-linz typecheck/);
   assert.match(yaml,/--dry-run --experimental-provision=false --experimental-auto-create=false/);
   assert.match(yaml,/env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID/);
-  assert.match(yaml,/cleanupUlcT29DualBuild/);
+  assert.match(yaml,/node --test --test-concurrency=1 tooling\/ulc-linz-t37-stage-cutover-workflow\.test\.mjs/);
+  assert.match(yaml,/tooling\/ulc-linz-t29-dual-feature-source\.test\.mjs/);
+  assert.match(yaml,/tooling\/ulc-linz-t31-stage-bridge\.test\.mjs/);
+  assert.doesNotMatch(yaml,/^\s*node --test tooling\/ulc-linz-t37-stage-cutover-workflow\.test\.mjs/m);
+    assert.match(yaml,/cleanupUlcT29DualBuild/);
 });
 
 test("T37 pins one SQL transaction with exact Stage migration role, 69->70 checks and restricted rights",()=>{
