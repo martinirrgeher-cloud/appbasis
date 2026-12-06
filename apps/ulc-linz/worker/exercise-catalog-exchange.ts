@@ -14,8 +14,11 @@ import {
 import type {
   UlcExerciseCatalogOverview,
 } from "./exercise-catalog-service";
+import { ULC_EXERCISE_DEFAULT_OPTIONS } from "./exercise-catalog-options";
 
 export const ULC_EXERCISE_CATALOG_EXCHANGE_VERSION =
+  "appbasis.exercise-catalog.exchange/v3";
+export const ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION =
   "appbasis.exercise-catalog.exchange/v2";
 export const ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION =
   "appbasis.exercise-catalog.exchange/v1";
@@ -113,11 +116,21 @@ export function buildUlcExerciseCatalogExchangeSheets(
   catalog: UlcExerciseCatalogOverview,
   mode: UlcExerciseCatalogExchangeMode,
 ): readonly UlcExerciseCatalogWorkbookSheet[] {
+  const catalogOptions = (catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS)
+    .filter(option=>option.isActive);
   const categoryLabels = new Map(
-    ULC_EXERCISE_CATEGORIES.map(
-      (category) => [category.key, category.label] as const,
-    ),
+    catalogOptions.filter(option=>option.kind==="category")
+      .map(category=>[category.key,category.label] as const),
   );
+  const parameterOptions=catalogOptions.filter(option=>option.kind==="parameter");
+  const defaultCategory=categoryLabels.get("max_velocity") ?
+    "max_velocity" : (catalogOptions.find(o=>o.kind==="category")?.key||"max_velocity");
+  const exampleMaterial=catalogOptions.filter(o=>o.kind==="material")
+    .slice(0,2).map(o=>o.label);
+  const exampleSubcategory=catalogOptions.find(o=>
+    o.kind==="subcategory"&&o.parentKey===defaultCategory)?.label??"";
+  const defaultParameter=parameterOptions.find(o=>o.key==="distance_m")??
+    parameterOptions[0];
   const groupLabels = new Map(
     catalog.trainingGroups.map(
       (group) => [group.id, group.name] as const,
@@ -135,14 +148,14 @@ export function buildUlcExerciseCatalogExchangeSheets(
       exampleKey,
       "",
       "Fliegende 30 m",
-      "max_velocity",
-      categoryLabels.get("max_velocity") ?? "Maximalgeschwindigkeit",
-      "Fliegend",
+      defaultCategory,
+      categoryLabels.get(defaultCategory) ?? defaultCategory,
+      exampleSubcategory,
       "Maximalgeschwindigkeit",
       "20 m Anlauf, anschließend 30 m maximal schnell bei sauberer Technik.",
       "Locker bleiben und aktiv nach hinten arbeiten.",
       "Verkrampfte Schultern; zu frühes Abbremsen.",
-      "Hütchen; Markierungen",
+      exampleMaterial.join("; "),
       "",
       "ja",
     ]);
@@ -165,19 +178,19 @@ export function buildUlcExerciseCatalogExchangeSheets(
       "",
     ]);
 
-    parameters.push([
+    if(defaultParameter)parameters.push([
       exampleKey,
       "",
       "Fliegende 30 m",
-      "distance_m",
-      "Distanz",
-      "m",
-      "number",
-      "30",
-      "10",
-      "80",
-      "5",
-      "ja",
+      defaultParameter.key,
+      defaultParameter.label,
+      defaultParameter.unit,
+      defaultParameter.inputType ?? "number",
+      "",
+      "",
+      "",
+      "",
+      "nein",
       "10",
     ]);
   } else {
@@ -248,8 +261,15 @@ export function buildUlcExerciseCatalogExchangeSheets(
   }
 
   const lists: string[][] = [["Typ", "Key / ID", "Bezeichnung", "Zusatz"]];
-  for (const category of ULC_EXERCISE_CATEGORIES) {
-    lists.push(["Kategorie", category.key, category.label, ""]);
+  for (const category of catalogOptions.filter(o=>o.kind==="category")) {
+    lists.push(["Kategorie",category.key,category.label,""]);
+  }
+  for(const sub of catalogOptions.filter(o=>o.kind==="subcategory")) {
+    lists.push(["Unterkategorie",sub.key,sub.label,
+      categoryLabels.get(sub.parentKey??"")??sub.parentKey??""]);
+  }
+  for(const material of catalogOptions.filter(o=>o.kind==="material")) {
+    lists.push(["Material",material.key,material.label,""]);
   }
   for (const difficulty of ULC_EXERCISE_DIFFICULTIES) {
     lists.push(["Schwierigkeit", difficulty.key, difficulty.label, ""]);
@@ -262,14 +282,9 @@ export function buildUlcExerciseCatalogExchangeSheets(
       group.shortName ?? "",
     ]);
   }
-  for (const key of PARAMETER_KEYS) {
-    const meta = PARAMETER_META[key];
-    lists.push([
-      "Planungsparameter",
-      key,
-      meta.label,
-      [meta.unit, meta.inputType].filter(Boolean).join(" / "),
-    ]);
+  for (const option of parameterOptions) {
+    lists.push(["Planungsparameter",option.key,option.label,
+      [option.unit,option.inputType].filter(Boolean).join(" / ")]);
   }
 
   const notes: string[][] = [
@@ -295,7 +310,7 @@ export function buildUlcExerciseCatalogExchangeSheets(
     ],
     [
       "Material",
-      "Mehrere Einträge mit Semikolon trennen.",
+      "Mehrere Einträge mit Semikolon trennen. Alle Materialwerte müssen vorher in der App-Auswahlliste angelegt sein.",
     ],
     [
       "Trainingsgruppen",
@@ -303,7 +318,7 @@ export function buildUlcExerciseCatalogExchangeSheets(
     ],
     [
       "Planungsparameter",
-      "Parameter ausschließlich im Blatt Parameter pflegen. Erlaubte Keys stehen im Blatt Listen.",
+      "Parameter ausschließlich im Blatt Parameter pflegen. Erlaubte Keys (auch eigene) und ihre Datentypen stehen im aktuellen Blatt Listen.",
     ],
     [
       "Erweiterungen",
@@ -315,7 +330,7 @@ export function buildUlcExerciseCatalogExchangeSheets(
     ],
     [
       "Hinweis",
-      "Spaltennamen und Blattnamen nicht ändern; v2 erweitert den bisherigen v1-Vertrag um das Blatt Erweiterungen. v1-Dateien bleiben importierbar.",
+      "Spaltennamen und Blattnamen nicht ändern. v3 ergänzt dynamische Kategorien, Unterkategorien, Material und Planungsparameter im Blatt Listen. Alte v1-/v2-Dateien bleiben lesbar. Neue Listenwerte zuerst in der App anlegen.",
     ],
   ];
 
