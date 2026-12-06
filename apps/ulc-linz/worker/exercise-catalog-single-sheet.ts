@@ -14,7 +14,7 @@ import {
   type XlsxSheetRow,
 } from "@appbasis/xlsx";
 import { ULC_EXERCISE_DIFFICULTIES } from "./exercise-catalog-domain";
-import { ULC_EXERCISE_DEFAULT_OPTIONS } from "./exercise-catalog-options";
+import { ULC_EXERCISE_DEFAULT_OPTIONS, type UlcExerciseOption } from "./exercise-catalog-options";
 import {
   ULC_EXERCISE_CATALOG_EXCHANGE_VERSION,
   ULC_EXERCISE_CATALOG_EXERCISE_HEADERS,
@@ -26,7 +26,8 @@ import type { UlcExerciseCatalogOverview } from "./exercise-catalog-service";
 
 type Mode = "template"|"export";
 type Row = XlsxSheetRow;
-type Option = NonNullable<UlcExerciseCatalogOverview["vocabulary"]>[number];
+type Option = UlcExerciseOption;
+type CatalogWithVocabulary = UlcExerciseCatalogOverview & {readonly vocabulary?:readonly Option[]};
 type CatalogItem = UlcExerciseCatalogOverview["items"][number];
 
 const BASICS = [
@@ -43,7 +44,7 @@ const NORMALIZE = (s:string)=>s.normalize("NFKC").trim().toLocaleLowerCase("de")
 const fail = (m:string):never => {throw Error("Ein-Blatt-Übungskatalog: "+m);};
 
 function options(catalog:UlcExerciseCatalogOverview):readonly Option[]{
-  return catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS;
+  return (catalog as CatalogWithVocabulary).vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS;
 }
 function active(catalog:UlcExerciseCatalogOverview,kind:Option["kind"]):readonly Option[]{
   return options(catalog).filter(o=>o.kind===kind&&o.isActive);
@@ -187,7 +188,9 @@ function singleSheetXml(catalog:UlcExerciseCatalogOverview,rows:string[][],count
     byColumn.set(cursor+5,7);
     cursor+=FIELDS.length;
   }
+  let validationCount=0;
   const validation=[...byColumn.entries()].filter(([_,i])=>lists[i]!.length).map(([c,i])=>{
+    validationCount++;
     const values=lists[i]!;
     const src='$'+colName(start+i)+'$2:$'+colName(start+i)+'$'+(1+values.length);
     return '<dataValidation type="list" allowBlank="1" showDropDown="0" showErrorMessage="1" errorStyle="stop" sqref="'+
@@ -205,7 +208,7 @@ function singleSheetXml(catalog:UlcExerciseCatalogOverview,rows:string[][],count
     '<cols>'+widths+hidden+'</cols>'+
     '<sheetData>'+xmlRows(rows,lists,start)+'</sheetData>'+
     '<autoFilter ref="A1:'+colName(h.length-1)+Math.max(1,rows.length)+'"/>'+
-    '<dataValidations count="'+byColumn.size+'">'+validation+'</dataValidations>'+
+    '<dataValidations count="'+validationCount+'">'+validation+'</dataValidations>'+
     '</worksheet>';
 }
 export function createUlcExerciseCatalogSingleSheetWorkbook(
