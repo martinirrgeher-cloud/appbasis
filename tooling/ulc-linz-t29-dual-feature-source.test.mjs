@@ -24,7 +24,7 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
   try {
     build=await assembleUlcT29DualFeature({keepBuild:true});
     assert.equal(build.sourceBaseReleaseSha,"0c2325b534c5ebbd5e7581c6bb027baa1c73819d");
-    assert.equal(build.changedSourceBlobs,10);
+    assert.equal(build.changedSourceBlobs,11);
     assert.equal(build.newSourceBlobs,2);
     assert.equal(build.stageOnlyGuardsVerified,4);
     assert.equal(build.wholeSourceParity,true);
@@ -40,12 +40,16 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
       const ui=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-ui.ts"),"utf8");
       const router=await readFile(join(root,"apps/ulc-linz/worker/index.ts"),"utf8");
       const excel=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-exchange.ts"),"utf8");
+      const planner=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
       assert.match(pg,/exerciseCatalogOptions/);
       assert.match(router,/exerciseCatalogOptionsHttpResponse/);
       assert.match(router,/authorizeAthletesRequest/);
       assert.match(ui,/exerciseCatalogVocabulary/);
       assert.match(ui,/exercise-catalog-equipment-choices/);
       assert.match(excel,/exchange\/v3/);
+      assert.match(planner,/vocabulary\.every\(isExerciseCatalogOption\)/);
+      assert.match(planner,/applyExerciseCatalogVocabulary\(vocabulary\)/);
+      assert.match(planner,/priorVocabulary/);
       const opts=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
       assert.match(opts,/FOR UPDATE/);
       assert.match(opts,/appbasis_exercise_catalog_item/);
