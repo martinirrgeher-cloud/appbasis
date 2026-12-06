@@ -299,6 +299,8 @@ jobs:
               return tx.unsafe([
                 "SELECT current_database() AS database_name, current_user AS role_name,",
                 "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,",
+                "(SELECT count(*)::int FROM public.appbasis_training_group WHERE organization_id='ulc-linz-preview') AS stage_groups,",
+                "(SELECT count(*)::int FROM public.appbasis_training_group WHERE organization_id<>'ulc-linz-preview') AS foreign_groups,",
                 "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options_present,",
                 "(SELECT count(*)::int FROM pg_catalog.pg_trigger t",
                 " JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid",
@@ -316,13 +318,14 @@ jobs:
                r.database_name!=="appbasis_ulc_linz_preview"||
                r.role_name!=="appbasis_ulc_linz_preview_application"||
                r.table_count!==69||r.options_present!==false||
+               r.stage_groups<1||r.foreign_groups!==0||
                r.training_fences!==3||
                r.legacy_catalog_update!==true||
                r.standard_catalog_update!==true||
                r.legacy_parameter_update!==true||
                r.standard_parameter_update!==true)
               throw Error("T35 STOP: Stage schema drift, wrong role, or missing rights");
-            console.log("Stage 69-table app-role metadata and all four UPDATE ACL PASS (READ ONLY).");
+            console.log("Stage Preview organization, 69 tables, app role and four UPDATE ACL PASS (READ ONLY).");
           }finally{await db.client.end().catch(()=>{});}
           NODE
 
