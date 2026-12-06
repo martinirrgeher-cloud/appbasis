@@ -22,6 +22,9 @@ test("T36 is isolated Stage and requires exact explicit operator GO before ANY p
   assert.match(yaml,/preflight\) test "\$CONFIRMATION" = CHECK-ULC-T36-BRIDGE/);
   assert.match(yaml,/deploy\) test "\$CONFIRMATION" = DEPLOY-ULC-T36-BRIDGE-503/);
   assert.match(yaml,/if: inputs.mode == 'preflight'/);
+  assert.ok(!yaml.includes(String.fromCharCode(92)+"${{"),"escaped GitHub expressions must never appear");
+  assert.ok(yaml.includes("BACKUP_ATTESTATION: ${{ inputs.backup_attestation }}"));
+  assert.ok(yaml.includes("GH_TOKEN: ${{ github.token }}"));
   assert.match(yaml,/STAGE_WORKER: appbasis-ulc-linz/);
   assert.match(yaml,/STAGE_URL: https:\/\/appbasis-ulc-linz\.martin-irrgeher\.workers\.dev/);
   assert.doesNotMatch(yaml,/secrets\.APPBASIS_MIGRATION_DATABASE_URL|secrets\.NEON_API_KEY/);
