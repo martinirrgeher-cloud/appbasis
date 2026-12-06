@@ -57,3 +57,17 @@ test("T34 proves exact bridge, runtime compilation and cleanup at every exit",()
   assert.match(yaml,/NO Cloudflare upload, Worker version change, Neon SQL, migration, or traffic/);
   assert.match(yaml,/separate operator GOs/);
 });
+
+test("T34 cleanup shell heredocs close at the exact YAML block indent",()=>{
+  // YAML strips the block's 10-space baseline. Closing NODE one/two columns
+  // deeper leaves literal leading whitespace and causes shell exit 2.
+  // This guards the failure seen AFTER the Wrangler dry-run had passed.
+  const lines=yaml.split("\n");
+  const opens=lines.filter(x=>x.includes("<<'NODE'"));
+  const closes=lines.filter(x=>x.trim()==="NODE");
+  assert.equal(opens.length,2);
+  assert.equal(closes.length,opens.length);
+  for(const line of closes)assert.equal(line,"          NODE");
+  const cleanup=yaml.slice(yaml.indexOf("name: Clean up only the owned bridge tree"));
+  assert.match(cleanup,/^ {10}NODE\n {10}fi$/m);
+});
