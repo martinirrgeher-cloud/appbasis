@@ -426,18 +426,27 @@ jobs:
         run: |
           set -euo pipefail
           base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
-          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
-            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
-              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t36-after-$name.json"
-            jq -e '.success==true and (.result.deployments[0].versions | length)==1
-              and .result.deployments[0].versions[0].percentage==100' \
-              "$RUNNER_TEMP/t36-after-$name.json" >/dev/null
-          done
           before_stage="$(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t36-deploy-appbasis-ulc-linz.json")"
-          after_stage="$(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t36-after-appbasis-ulc-linz.json")"
-          test -n "$after_stage"
-          test "$after_stage" != "$before_stage"
+          ready=0
+          for n in $(seq 1 12); do
+            for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+                --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t36-after-$name.json" || true
+            done
+            if jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                and .result.deployments[0].versions[0].percentage==100' \
+                "$RUNNER_TEMP/t36-after-appbasis-ulc-linz.json" >/dev/null 2>&1 &&
+               jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                and .result.deployments[0].versions[0].percentage==100' \
+                "$RUNNER_TEMP/t36-after-appbasis-ulc-linz-production.json" >/dev/null 2>&1; then
+              after_stage="$(jq -er '.result.deployments[0].versions[0].version_id' \
+                "$RUNNER_TEMP/t36-after-appbasis-ulc-linz.json")"
+              if test "$after_stage" != "$before_stage"; then ready=1; break; fi
+            fi
+            if test "$n" -lt 12; then sleep 2; fi
+          done
+          test "$ready" = 1 || { echo "T36 STOP: new Stage 100% version not verified" >&2; exit 1; }
           cmp <(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t36-deploy-appbasis-ulc-linz-production.json") \
             <(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t36-after-appbasis-ulc-linz-production.json")
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
@@ -468,12 +477,20 @@ jobs:
             throw Error("T36 STOP: Stage auth, origin, signed build SHA or environment binding changed");
           console.log("T36 Stage deployed binding readback PASS.");
           NODE
-          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
-            -H 'Cache-Control: no-cache' "$STAGE_URL/" > "$RUNNER_TEMP/t36-after-stage.html"
-          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
-            -H 'Cache-Control: no-cache' "$STAGE_URL/app.js" > "$RUNNER_TEMP/t36-after-stage.js"
-          grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t36-after-stage.html" >/dev/null
-          grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t36-after-stage.js" >/dev/null
+          stage_ui_ready=0
+          for n in $(seq 1 16); do
+            if curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H 'Cache-Control: no-cache' "$STAGE_URL/" > "$RUNNER_TEMP/t36-after-stage.html" &&
+               curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H 'Cache-Control: no-cache' "$STAGE_URL/app.js" > "$RUNNER_TEMP/t36-after-stage.js" &&
+               grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t36-after-stage.html" >/dev/null &&
+               grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t36-after-stage.js" >/dev/null; then
+              stage_ui_ready=1
+              break
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
+          done
+          test "$stage_ui_ready" = 1 || { echo "T36 STOP: Stage UI not verified after upload" >&2; exit 1; }
           for path in /api/modules/training-plans /api/modules/training-documentation; do
             status="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
               -o /dev/null -w '%{http_code}' "$STAGE_URL$path")"
