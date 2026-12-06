@@ -3,10 +3,73 @@ import assert from "node:assert/strict";
 import { readFile, lstat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   assembleUlcT29DualFeature,
   cleanupUlcT29DualBuild,
 } from "./ulc-linz-t29-dual-feature-source.mjs";
+
+
+function fakeReadinessSql(row) {
+  return {
+    async begin(fn) {
+      return fn({
+        async unsafe(statement) {
+          if (statement.startsWith("SET TRANSACTION")) return [];
+          assert.match(statement, /READ ONLY|SELECT/i);
+          assert.match(statement, /t29_option_schema_ready/);
+          assert.match(statement, /ulc_linz_exercise_option_active_label_uq/);
+          assert.match(statement, /appbasis_exercise_catalog_parameter/);
+          return [row];
+        },
+      });
+    },
+  };
+}
+
+async function assertT29Readiness70(root) {
+  const load=async file=>import(pathToFileURL(join(root,"apps/ulc-linz/worker",file)).href);
+  const catalog=await load("exercise-catalog-protected-runtime-readiness.ts");
+  const block=await load("training-block-verified-runtime-readiness.ts");
+  const docs=await load("training-documentation-production-readiness.ts");
+  const prod={database_name:"neondb",principal_name:"ulc_linz_application",
+    public_tables:70,t29_option_schema_ready:true};
+  const catalogReady={...prod,item_exists:true,favorite_exists:true,marker_exists:true,
+    usage_subject_exists:true,training_subject_marker_exists:true,
+    training_subject_fence_triggers:3,may_access_training_subject_marker:false,
+    may_write_item:true,may_write_favorite:true,may_write_children:true,
+    may_read_marker:true,may_mutate_marker:false};
+  const blockReady={...prod,catalog_favorite_guard_exists:true,
+    catalog_subject_guard_exists:true,training_subject_marker_exists:true,
+    training_subject_fence_triggers:3,may_access_training_subject_marker:false,
+    plan_table_exists:true,plan_revision_exists:true,plan_item_exists:true,
+    usage_table_exists:true,subject_table_exists:true,deletion_table_exists:true,
+    may_insert_subject:true,may_read_subject:true,
+    may_mutate_attributed_subject_usage:false,may_read_deletion:true,
+    may_mutate_deletion_marker:false,may_insert_usage:true,may_read_plan:true,
+    may_read_plan_revision:true,may_read_plan_item:true};
+  const docsReady={...prod,documentation_exists:true,revision_exists:true,
+    marker_exists:true,enabled_documentation_guards:2,
+    documentation_guard_function_count:2,exposed_guard_functions:0,
+    application_documentation_permissions:true,application_revision_permissions:true,
+    deletion_marker_permissions:true,app_can_access_training_subject_deletion:false};
+  const checks=[
+    [catalog.assertUlcProtectedCatalogProductionReadiness,catalogReady],
+    [block.assertUlcVerifiedBlockUsageProductionReadiness,blockReady],
+    [docs.assertUlcTrainingDocumentationProductionReadiness,docsReady],
+  ];
+  for(const [check,good] of checks) {
+    await check(fakeReadinessSql(good));
+    // Legacy T23 at 69 remains valid; unrelated 71 or insufficient T29 rights fail.
+    await check(fakeReadinessSql({...good,public_tables:69}));
+    for(const bad of [
+      {...good,public_tables:70,t29_option_schema_ready:false},
+      {...good,public_tables:70,t29_option_schema_ready:undefined},
+      {...good,public_tables:71},
+      {...good,public_tables:70,training_subject_fence_triggers:0},
+    ]) await assert.rejects(check(fakeReadinessSql(bad)));
+  }
+}
 
 function registered(){
   const p=spawnSync("git",["worktree","list","--porcelain"],{
@@ -24,7 +87,7 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
   try {
     build=await assembleUlcT29DualFeature({keepBuild:true});
     assert.equal(build.sourceBaseReleaseSha,"0c2325b534c5ebbd5e7581c6bb027baa1c73819d");
-    assert.equal(build.changedSourceBlobs,11);
+    assert.equal(build.changedSourceBlobs,14);
     assert.equal(build.newSourceBlobs,2);
     assert.equal(build.stageOnlyGuardsVerified,4);
     assert.equal(build.wholeSourceParity,true);
@@ -50,6 +113,7 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
       assert.match(planner,/vocabulary\.every\(isExerciseCatalogOption\)/);
       assert.match(planner,/applyExerciseCatalogVocabulary\(vocabulary\)/);
       assert.match(planner,/priorVocabulary/);
+      await assertT29Readiness70(root);
       const opts=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
       assert.match(opts,/FOR UPDATE/);
       assert.match(opts,/appbasis_exercise_catalog_item/);
