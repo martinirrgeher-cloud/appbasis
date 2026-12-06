@@ -22,9 +22,9 @@ const pinned=Object.freeze({
   router:"1e19ec68e58787440982b3df016b0c908e95d7a7",
   importer:"381f013a1af18b204f7a7257fcc87e35019b9fe3",
   indicator:"e475a15c40b5072a1db7eda6667d28ac2818b144",
-  module:"ed6ee95f5c6e55436a2ab6ef387d972969fcfc3f",
+  module:"0e103591c2c744fb57e8f504d87664bf3f8a9ba9",
   indicatorTest:"f213fca639a277471d93752944e5e8ce329c949f",
-  singleSheetTest:"b6369f170eeb52c8f31ef7e7d2b4451968e1001d",
+  singleSheetTest:"a0db44691eeaa87a8710f20d2e8f711d68e5e7a1",
 });
 const sha=(data)=>{
   const bytes=Buffer.isBuffer(data)?data:Buffer.from(data);
