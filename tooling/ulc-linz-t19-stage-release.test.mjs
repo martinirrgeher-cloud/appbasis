@@ -43,7 +43,7 @@ describe("T19 isolated stage derivative", () => {
     assert.ok(STAGE_ONLY_PATCHES.every(p => p.path !== T20_STAGE_UI_OVERLAY.path));
     const protectedSource = await readFile(new URL("../" + T20_STAGE_UI_OVERLAY.path, import.meta.url));
     const gitHash = (bytes) => createHash("sha1")
-      .update("blob " + bytes.length + "\\0")
+      .update("blob " + bytes.length + "\0")
       .update(bytes).digest("hex");
     assert.equal(gitHash(protectedSource), T20_STAGE_UI_OVERLAY.t19Blob);
     const protectedText = protectedSource.toString("utf8");
