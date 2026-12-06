@@ -1,8 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
-  STAGE_ONLY_PATCHES, STAGING_WORKER, STAGING_URL, STAGING_DB, STAGING_ROLE,
+  STAGE_ONLY_PATCHES, T20_STAGE_UI_OVERLAY, STAGING_WORKER, STAGING_URL, STAGING_DB, STAGING_ROLE,
   STAGING_CALENDAR_MARKER, replaceExactlyOnce,
 } from "./ulc-linz-t19-stage-release.mjs";
 import { renderUlcT19StageConfig } from "./ulc-linz-t19-stage-config.mjs";
@@ -33,6 +34,21 @@ describe("T19 isolated stage derivative", () => {
     assert.equal(STAGING_CALENDAR_MARKER,"t19-stage-protected");
     assert.ok(STAGE_ONLY_PATCHES.every(p=>!p.path.includes("production-protected.ts")));
     assert.equal(STAGE_ONLY_PATCHES.filter(p=>p.path.endsWith("registration-calendar-activation.ts")).length,1);
+  });
+  it("overlays exactly one source-reviewed T20 UI file with hard-coded Git blob integrity", async () => {
+    assert.equal(T20_STAGE_UI_OVERLAY.path, "apps/ulc-linz/worker/training-documentation-ui.ts");
+    assert.equal(T20_STAGE_UI_OVERLAY.t19Blob, "154cdf739ba4077c6a3bccd88af988fea948902e");
+    assert.equal(T20_STAGE_UI_OVERLAY.reviewedBlob, "d21ce04b835654343407696f2f5480a43ce3c499");
+    assert.notEqual(T20_STAGE_UI_OVERLAY.t19Blob, T20_STAGE_UI_OVERLAY.reviewedBlob);
+    assert.ok(STAGE_ONLY_PATCHES.every(p => p.path !== T20_STAGE_UI_OVERLAY.path));
+    const reviewedSource = await readFile(new URL("../" + T20_STAGE_UI_OVERLAY.path, import.meta.url));
+    const blob = createHash("sha1")
+      .update("blob " + reviewedSource.length + "\\0")
+      .update(reviewedSource).digest("hex");
+    assert.equal(blob, T20_STAGE_UI_OVERLAY.reviewedBlob);
+    const script = reviewedSource.toString("utf8");
+    assert.match(script, /if \\(!trainingDocumentationReady \\|\\| trainingDocumentationBusy\\) return false/);
+    assert.match(script, /return loadTrainingDocumentationDay\\(true\\);/);
   });
   it("runs guarded database preflight inside the already-installed immutable T19 tree", async () => {
     const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
