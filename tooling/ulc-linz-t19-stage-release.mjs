@@ -115,9 +115,9 @@ export function stageOnlyManifest() {
     !STAGE_ONLY_PATCHES.some(p => p.path === T20_STAGE_UI_OVERLAY.path),
     "T20 overlay must be one isolated, byte-pinned UI file");
   assertAllowed(T21_USER_ADMIN_OVERLAY.path === "apps/ulc-linz/worker/user-admin-ui.ts" &&
-    T21_USER_ADMIN_OVERLAY.t19Blob === "3974874187a01f077483094bbb00032ed0c13a35" &&
-    T21_USER_ADMIN_OVERLAY.reviewedBlob === "b3304c8045676ebc85fc9016a10276b7adf46a46" &&
-    T21_USER_ADMIN_OVERLAY.patches.length === 13 &&
+    T21_USER_ADMIN_OVERLAY.t19Blob === "61155b7021b1da87cb918a100d3587b4ccb17485" &&
+    T21_USER_ADMIN_OVERLAY.reviewedBlob === "a292d29a69a6d0d2bb5f5b639dda12ab1538739a" &&
+    T21_USER_ADMIN_OVERLAY.patches.length === 8 &&
     T21_USER_ADMIN_OVERLAY.t19Blob !== T21_USER_ADMIN_OVERLAY.reviewedBlob &&
     T21_USER_ADMIN_OVERLAY.path !== T20_STAGE_UI_OVERLAY.path &&
     !STAGE_ONLY_PATCHES.some(p => p.path === T21_USER_ADMIN_OVERLAY.path),
@@ -131,7 +131,7 @@ export function stageOnlyManifest() {
     exactReplacements: 10,
     reviewedUiOverlay: T20_STAGE_UI_OVERLAY.path,
     reviewedUserAdminOverlay: T21_USER_ADMIN_OVERLAY.path,
-    reviewedUserAdminPatches: 13,
+    reviewedUserAdminPatches: 8,
     source: "T19 protected Worker, with reviewed T20 documentation and T21 user-admin UI-only files",
     sourceCodeChangedOutsideIsolatedBuild: false,
     productionSecretOrDbUsed: false,
@@ -181,8 +181,9 @@ export async function assembleUlcT19StageSource(root) {
   assertAllowed(gitBlobHash(await readFile(uiPath)) === T20_STAGE_UI_OVERLAY.reviewedBlob,
     "T20 UI overlay read-back mismatch");
 
-  // T21 user management is a display-only enhancement: never alter login,
-  // session, role, account status, or the pinned production user-admin source.
+  // T18 already hides the exact ulc.production.admin technical bootstrap user.
+  // T21 only highlights yet-unsaved module rights within the Stage dialog.
+  // Never alter login, session, role, account status, or pinned production UI.
   const userUiPath = resolve(base, T21_USER_ADMIN_OVERLAY.path);
   assertAllowed(userUiPath.startsWith(base + sep), "T21 UI escapes Stage build");
   const originalUserUi = await readFile(userUiPath);
@@ -194,10 +195,11 @@ export async function assembleUlcT19StageSource(root) {
   }
   assertAllowed(gitBlobHash(Buffer.from(reviewedUserUi,"utf8")) === T21_USER_ADMIN_OVERLAY.reviewedBlob,
     "T21 result fingerprint mismatch; refusing Stage build");
-  assertAllowed(reviewedUserUi.includes('id="user-admin-show-technical"') &&
+  assertAllowed(reviewedUserUi.includes('user.username === "ulc.production.admin"') &&
+    reviewedUserUi.includes('id="user-admin-access-pending"') &&
     reviewedUserUi.includes("function refreshUserAdminAccessPending()") &&
-    reviewedUserUi.includes('user.sourceRole === "admin"'),
-    "T21 display protections missing");
+    !reviewedUserUi.includes('id="user-admin-show-technical"'),
+    "T21 existing technical hide or pending-rights UI missing");
   await writeFile(userUiPath, reviewedUserUi, { mode: 0o644 });
   assertAllowed(gitBlobHash(await readFile(userUiPath)) === T21_USER_ADMIN_OVERLAY.reviewedBlob,
     "T21 Stage UI read-back mismatch");
