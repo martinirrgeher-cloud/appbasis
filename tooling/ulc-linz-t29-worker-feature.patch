@@ -697,7 +697,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
 diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/worker/exercise-catalog-service.ts
 --- a/apps/ulc-linz/worker/exercise-catalog-service.ts
 +++ b/apps/ulc-linz/worker/exercise-catalog-service.ts
-@@ -16,6 +16,10 @@ import {
+@@ -16,6 +16,10 @@
  import type {
    UlcExerciseCatalogRecord,
  } from "./exercise-catalog-postgres";
@@ -708,7 +708,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
  
  export interface UlcExerciseCatalogRepository {
    list(
-@@ -86,6 +90,8 @@ export interface UlcExerciseCatalogTrainingGroup {
+@@ -86,6 +90,8 @@
  export interface UlcExerciseCatalogOverview {
    readonly items: readonly UlcExerciseCatalogRecord[];
    readonly trainingGroups: readonly UlcExerciseCatalogTrainingGroup[];
@@ -717,7 +717,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
  }
  
  export class UlcExerciseCatalogGroupNotFoundError extends Error {
-@@ -101,8 +107,13 @@ export function createUlcExerciseCatalogService({
+@@ -101,8 +107,14 @@
    repository,
    masterdata,
    createId = () => crypto.randomUUID(),
@@ -726,12 +726,13 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
    repository: UlcExerciseCatalogRepository;
 +  options?: {
 +    list(organizationId: string): Promise<readonly UlcExerciseOption[]>;
++    withReadLock<T>(organizationId: string, callback:()=>Promise<T>):PromiseLike<T>;
 +    withWriteLock<T>(organizationId: string, callback:()=>Promise<T>):PromiseLike<T>;
 +  };
    masterdata: Pick<
      {
        readOrganizationSnapshot(
-@@ -148,9 +159,16 @@ export function createUlcExerciseCatalogService({
+@@ -148,9 +160,16 @@
      exerciseId: string,
      input: CreateUlcExerciseCatalogItemInput,
    ): Promise<UlcExerciseCatalogItem> {
@@ -749,24 +750,41 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
      );
      const groups = await activeGroups(organizationId);
      const activeGroupIds = new Set(groups.map((group) => group.id));
-@@ -165,13 +183,15 @@ export function createUlcExerciseCatalogService({
+@@ -165,14 +184,25 @@
        organizationId: string,
        identityId: string,
      ): Promise<UlcExerciseCatalogOverview> {
 -      const [items, trainingGroups] = await Promise.all([
-+      const [items, trainingGroups, vocabulary] = await Promise.all([
-         repository.list(organizationId, identityId),
-         activeGroups(organizationId),
-+        options===undefined?Promise.resolve(undefined):options.list(organizationId),
-       ]);
-       return Object.freeze({
-         items,
-         trainingGroups,
-+        ...(vocabulary===undefined?{}:{vocabulary}),
-       });
+-        repository.list(organizationId, identityId),
+-        activeGroups(organizationId),
+-      ]);
+-      return Object.freeze({
+-        items,
+-        trainingGroups,
+-      });
++      // The material and subcategory fields on exercises are stored as text.
++      // A concurrent rename updates both the item rows and the vocabulary.
++      // Hold the SAME per-organization advisory key in SHARED mode throughout
++      // both independent queries, so no client can receive a mixed snapshot.
++      // Legacy isolated tests without options retain the original behavior.
++      const loadOverview=async():Promise<UlcExerciseCatalogOverview>=>{
++        const [items, trainingGroups, vocabulary] = await Promise.all([
++          repository.list(organizationId, identityId),
++          activeGroups(organizationId),
++          options===undefined?Promise.resolve(undefined):options.list(organizationId),
++        ]);
++        return Object.freeze({
++          items,
++          trainingGroups,
++          ...(vocabulary===undefined?{}:{vocabulary}),
++        });
++      };
++      return options===undefined?loadOverview():
++        await options.withReadLock(organizationId,loadOverview);
      },
  
-@@ -188,12 +208,16 @@ export function createUlcExerciseCatalogService({
+     async read(
+@@ -188,12 +218,16 @@
        identityId: string,
        input: CreateUlcExerciseCatalogItemInput,
      ): Promise<UlcExerciseCatalogRecord> {
@@ -789,7 +807,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
      },
  
      async update(
-@@ -202,19 +226,15 @@ export function createUlcExerciseCatalogService({
+@@ -202,19 +236,15 @@
        exerciseId: string,
        input: CreateUlcExerciseCatalogItemInput,
      ): Promise<UlcExerciseCatalogRecord> {
@@ -818,7 +836,6 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
      },
  
      deactivate(
-
 diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/exercise-catalog-ui.ts
 --- a/apps/ulc-linz/worker/exercise-catalog-ui.ts
 +++ b/apps/ulc-linz/worker/exercise-catalog-ui.ts
