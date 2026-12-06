@@ -63,17 +63,20 @@
     {
       "path": "apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts",
       "beforeBlob": "f286a7c667558fbc0cbf18fa0b8ef8e6becee411",
-      "afterBlob": "14bd62a92f14f1834b787063bcc95512c991548c"
+      "afterBlob": "14bd62a92f14f1834b787063bcc95512c991548c",
+      "stageAfterBlob": "2833afa877a0b8d4b4e7fd452923ce0cd81866a2"
     },
     {
       "path": "apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts",
       "beforeBlob": "f212d801eb0e8f2106537fd8a13ef6c243f3d48a",
-      "afterBlob": "b69398e8080e51a7939d3e1a5333fcae0f645310"
+      "afterBlob": "b69398e8080e51a7939d3e1a5333fcae0f645310",
+      "stageAfterBlob": "96da44d4128d79ca0ba17c6d4f3a357325f30504"
     },
     {
       "path": "apps/ulc-linz/worker/training-documentation-production-readiness.ts",
       "beforeBlob": "9002bfa03485014a548de3a76e3249f822a7d860",
-      "afterBlob": "873e8ff53eca9b427eb7fa60cb196549ba220073"
+      "afterBlob": "873e8ff53eca9b427eb7fa60cb196549ba220073",
+      "stageAfterBlob": "20c84d1afa3995360c2d9e7493b1c5d737d90dca"
     }
   ],
   "newFiles": [
