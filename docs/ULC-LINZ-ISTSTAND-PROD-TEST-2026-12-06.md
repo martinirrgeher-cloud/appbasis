@@ -4,6 +4,14 @@
 
 > **Leseanweisung:** Diese Momentaufnahme ersetzt widersprüchliche historische Starttexte aus CURRENT-GATE.md und älteren Issues **für die hier ausdrücklich geprüften Bereiche**. Sie ersetzt nicht die aktuellste GitHub-PR-/CI-Anzeige, einen frischen Cloudflare-Provider-Readback oder eine gesonderte Freigabe. Bereits bestandene Betreiber-PASS werden nicht ohne konkreten Regressionsbefund wiederholt.
 
+## Nachtrag 06.12.2026 – T25 nach ausdrücklicher Staging-Datenfreigabe tatsächlich angewendet
+
+Die Abschnitte unterhalb dieser Aktualisierung bleiben als **frühere Momentaufnahme vor dem T25-Anlagevorgang** erhalten. Nach [abgenommenem PR #801](https://github.com/martinirrgeher-cloud/appbasis/pull/801) mit vollständiger [PR-CI #47640277256](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47640277256) PASS, exaktem Codex-Code-Review ohne Findings und sicherem Main-Merge `a74ada06b9de3033cae8fedd4dd707b3dd2b02a5` hat der Betreiber ausdrücklich **nur** die isolierte U14-Staging-Datenänderung freigegeben. Der atomare versionierte SQL-Block wurde einmalig in `appbasis_ulc_linz_preview` als Preview-Anwendungsrolle ausgeführt. Echter SQL-Readback bestätigt **5 Stage-Trainingsgruppen**, **2 Stage-Nachwuchsmodulzuordnungen** und **9 aktive U14-Kategorien** (vorher 4/1/0); neue synthetische **Test U14**, Modul `u14`, keine Athleten- oder Trainerzuordnung. Die vier vorhandenen Preview-Kalenderregeln bleiben unverändert.
+
+**Produktiv** bleibt bei **4 Gruppen, 3 Modulzuordnungen, 9 U14-Kategorien und 1 Kalenderregel** im gesonderten SQL-Readback; keine Produktiv-DB- oder Worker-Mutation. Ein **authentifizierter U14-Test-App-Browsercheck** steht noch aus. Alle Details und Sicherheitsgrenzen stehen im [T25-Betriebsblatt](ULC-LINZ-T25-U14-STAGING-FIXTURE.md) und im [T25-Apply-PASS-Kommentar in #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7456206711). **Folgereleases bleiben vom T23-Basispin abhängig**; T25 ist eine Datenfixture und kein Staging-Worker-Code-Update.
+
+---
+
 ## 1. Management-Zusammenfassung und Statuslegende
 
 **T23 ist technisch und fachlich ABGESCHLOSSEN.** Die echte Produktion läuft nach dem [geschützten Deploy #47637137680](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47637137680) auf **genau einer T23-Version mit 100 % Traffic**. Die vier vereinbarten echten Browserprüfungen (Login/Logout, Plan→Doku samt Speichern/Wiederladen, Pending-Modulrechte mit Abbrechen, Blockgruppen-/Kategoriefilter) wurden vom Betreiber als **4/4 PASS** bestätigt, [Abschluss in #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7455728708). **Keine T23-Datenbankmigration**, keine Änderung an echten Rollen/Benutzern, Secrets oder Routen.
