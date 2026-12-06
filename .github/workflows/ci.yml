@@ -414,6 +414,9 @@ jobs:
       - name: Test group categories schema-v15 preview migration and guards
         run: node --test ./tooling/ulc-linz-youth-areas-preview.test.mjs
 
+      - name: Test T25 synthetic U14 Preview fixture shape (no Neon write)
+        run: node --test ./tooling/ulc-linz-t25-u14-preview-fixture.test.mjs
+
       - name: Test trainer presence schema-v16 protected Preview migration and guards
         run: node --test ./tooling/ulc-linz-youth-trainers-preview.test.mjs
 
