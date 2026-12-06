@@ -1150,17 +1150,51 @@ function isExerciseCatalogOption(option) {
 function applyExerciseCatalogVocabulary(options) {
   if(!Array.isArray(options)||!options.every(isExerciseCatalogOption))
     throw new Error("INVALID_EXERCISE_VOCABULARY");
-  // Preserve unsaved form/parameter values while refreshing a shared list.
+  const previous=exerciseCatalogVocabulary;
   const editorOpen=exerciseCatalogReady&&!elements.exerciseCatalogEditor?.hidden;
-  const materials=editorOpen?parseExerciseEquipment():[];
-  const subcategory=editorOpen?elements.exerciseCatalogSubcategory?.value||"":"";
+  const groups=editorOpen?
+    [...(elements.exerciseCatalogGroups?.querySelectorAll('input[type="checkbox"]:checked')||[])]
+      .map(input=>input.value):[];
+  const oldMaterials=editorOpen?parseExerciseEquipment():[];
+  const oldSub=editorOpen?elements.exerciseCatalogSubcategory?.value||"":"";
+  const category=elements.exerciseCatalogCategory?.value||"";
   if(editorOpen)syncExerciseCatalogParameterDraftsFromDom();
+  // Category/parameter IDs are immutable, subcategory/material legacy fields
+  // are text-valued and are atomically renamed by SQL. Update the in-memory
+  // read model BEFORE an editor is reopened, otherwise saving drops values.
+  const mapValue=(kind,parent,value)=>{
+    if(!value)return value;
+    const former=previous.find(o=>o.kind===kind&&o.isActive&&
+      (kind!=="subcategory"||o.parentKey===parent)&&
+      o.label.toLocaleLowerCase("de")===String(value).toLocaleLowerCase("de"));
+    if(!former)return value;
+    const now=options.find(o=>o.kind===kind&&o.key===former.key);
+    return now?.label||value;
+  };
+  const mapItem=item=>({
+    ...item,
+    subcategory:mapValue("subcategory",item.categoryKey,item.subcategory),
+    equipment:item.equipment.map(value=>mapValue("material",null,value)),
+    parameters:item.parameters.map(param=>{
+      const option=options.find(o=>o.kind==="parameter"&&o.key===param.key);
+      return option?{...param,label:option.label}:param;
+    }),
+  });
+  exerciseCatalogItems=exerciseCatalogItems.map(mapItem);
+  if(exerciseCatalogSelectedSnapshot)
+    exerciseCatalogSelectedSnapshot=mapItem(exerciseCatalogSelectedSnapshot);
   exerciseCatalogVocabulary=options.slice();
   if(exerciseCatalogReady){
     initializeExerciseCatalogFilters();
-    if(!elements.exerciseCatalogEditor?.hidden){
-      renderExerciseCatalogSubcategoryOptions(subcategory);
-      renderExerciseCatalogEquipmentChoices(materials);
+    if(editorOpen){
+      renderExerciseCatalogGroupChecks(groups);
+      renderExerciseCatalogSubcategoryOptions(mapValue("subcategory",category,oldSub));
+      renderExerciseCatalogEquipmentChoices(
+        oldMaterials.map(value=>mapValue("material",null,value)));
+      exerciseCatalogParameterDrafts=exerciseCatalogParameterDrafts.map(param=>{
+        const option=options.find(o=>o.kind==="parameter"&&o.key===param.key);
+        return option?{...param,label:option.label}:param;
+      });
       renderExerciseCatalogParameters();
     }
     renderExerciseCatalogList();
@@ -1175,8 +1209,9 @@ function renderExerciseCatalogSubcategoryOptions(selected="") {
     .map(option=>({value:option.label,label:option.label}));
   replaceExerciseCatalogSelectOptions(select,
     [{value:"",label:"Keine Unterkategorie"}].concat(values));
-  if(values.some(option=>option.value===selected))select.value=selected;
-  else select.value="";
+  const current=values.find(option=>option.value.toLocaleLowerCase("de")===
+    String(selected).toLocaleLowerCase("de"));
+  select.value=current?.value||"";
 }
 function renderExerciseCatalogEquipmentChoices(selected=[]) {
   const box=elements.exerciseCatalogEquipment;
@@ -1195,7 +1230,8 @@ function renderExerciseCatalogEquipmentChoices(selected=[]) {
     const input=document.createElement("input");
     input.type="checkbox";
     input.value=item.label;
-    input.checked=preserved.has(item.label);
+    input.checked=[...preserved].some(value=>
+      value.toLocaleLowerCase("de")===item.label.toLocaleLowerCase("de"));
     input.disabled=exerciseCatalogEditorReviewMode||!exerciseCatalogCanEdit;
     const caption=document.createElement("span");
     caption.textContent=item.label;
