@@ -657,29 +657,17 @@ function prepareTrainingDocumentationView() {
 }
 
 async function openTrainingDocumentationForDay(subjectId, sessionDate) {
-  // A prior day fetch/save can still be active while another view requests a
-  // handoff. Do not change the selector underneath that in-flight operation.
-  if (!trainingDocumentationReady || trainingDocumentationBusy) return false;
+  if (!trainingDocumentationReady) return false;
   if (
     trainingDocumentationDirty &&
     !(await prepareTrainingDocumentationForLeave())
   ) {
     return false;
   }
-  // The confirmation may itself have initiated a write. Recheck after await.
-  if (trainingDocumentationBusy || !trainingDocumentationReady) return false;
-  // Never hand off to a subject outside the already-authorized module list.
-  if (!trainingDocumentationSubjects.some((entry) => entry.id === subjectId)) {
-    return false;
-  }
-  const member = trainingDocumentationMemberships.find(
-    (entry) => entry.subjectId === subjectId &&
-      trainingDocumentationGroups.some((group) => group.id === entry.groupId),
-  );
-  if (trainingDocumentationGroupRequired && !member) return false;
-  if (member) {
+  const member = trainingDocumentationMemberships.find((entry) => entry.subjectId === subjectId);
+  if (member && trainingDocumentationGroups.some((entry) => entry.id === member.groupId)) {
     trainingDocumentationSelectedGroupId = member.groupId;
-  } else {
+  } else if (!trainingDocumentationGroupRequired) {
     trainingDocumentationSelectedGroupId = "";
   }
   renderTrainingDocumentationGroups();
@@ -691,9 +679,8 @@ async function openTrainingDocumentationForDay(subjectId, sessionDate) {
     trainingDocumentationElements.date.value = sessionDate;
   }
   showAppSection("training-documentation");
-  // The caller must not report a successful handoff when the actual day GET
-  // failed (or was blocked). The service still applies its own auth checks.
-  return loadTrainingDocumentationDay(true);
+  await loadTrainingDocumentationDay(true);
+  return true;
 }
 
 function renderTrainingDocumentationGroups() {
