@@ -1309,3 +1309,52 @@ diff --git a/apps/ulc-linz/worker/ui.ts b/apps/ulc-linz/worker/ui.ts
      const active = document.querySelector("[data-masterdata-tab].is-active")?.dataset.masterdataTab || "athletes";
      const index = order.indexOf(active);
      const target = dx < 0
+diff --git a/apps/ulc-linz/worker/training-plans-ui.ts b/apps/ulc-linz/worker/training-plans-ui.ts
+--- a/apps/ulc-linz/worker/training-plans-ui.ts
++++ b/apps/ulc-linz/worker/training-plans-ui.ts
+@@ -3166,19 +3166,34 @@ async function openTrainingPlanPicker(mode)
+     renderTrainingPlanPicker();
+     try {
+       const payload = await requestJson("/api/modules/exercise-catalog");
+       if (generation !== trainingPlanSessionGeneration) return;
+-      const items = payload?.catalog?.items;
+-      if (
+-        payload?.module?.moduleId !== "exercise_catalog" ||
+-        payload?.access?.view !== true ||
+-        !Array.isArray(items) ||
+-        !items.every(isExerciseCatalogItem)
+-      ) {
+-        throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
+-      }
+-      exerciseCatalogItems = items.slice();
+-      renderTrainingPlanPickerCategories();
++      const items = payload?.catalog?.items;
++      const vocabulary = payload?.catalog?.vocabulary;
++      if (
++        payload?.module?.moduleId !== "exercise_catalog" ||
++        payload?.access?.view !== true ||
++        !Array.isArray(items) ||
++        !Array.isArray(vocabulary) ||
++        !vocabulary.every(isExerciseCatalogOption)
++      ) {
++        throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
++      }
++      // A second trainer can add options after our last catalog load. Always
++      // validate this response's items against its OWN vocabulary, then apply
++      // the new options without losing an open editor's local selections.
++      const priorVocabulary = exerciseCatalogVocabulary;
++      let validItems = false;
++      try {
++        exerciseCatalogVocabulary = vocabulary.slice();
++        validItems = items.every(isExerciseCatalogItem);
++      } finally {
++        exerciseCatalogVocabulary = priorVocabulary;
++      }
++      if (!validItems) throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
++      applyExerciseCatalogVocabulary(vocabulary);
++      exerciseCatalogItems = items.slice();
++      renderTrainingPlanPickerCategories();
+     } catch {
+       if (generation !== trainingPlanSessionGeneration) return;
+       showMessage(
+         trainingPlanElements.editorMessage,
