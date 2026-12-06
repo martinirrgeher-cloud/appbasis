@@ -20,7 +20,7 @@ export const TARGET_WORKER = "appbasis-ulc-linz-production";
 const TAG = "ulc-linz-production-runtime-v1";
 const SHA = /^[a-f0-9]{40}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
-const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][0-9a-f]{12}$/i;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 
 function must(ok,reason) {
   if (!ok) throw new Error("ULC T23 production release denied: " + reason);
