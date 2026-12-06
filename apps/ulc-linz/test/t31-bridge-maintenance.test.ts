@@ -1,6 +1,5 @@
 import {describe,expect,it} from "vitest";
 import {createGeneratedWorker} from "../worker/index";
-import type {GeneratedPostgresApplicationRuntime} from "../worker/postgres";
 
 // T31 fixture is copied ONLY to the temporary signed Stage bridge source.
 // No real DB, Cloudflare account, credential or application state is accessed.
@@ -54,7 +53,8 @@ describe("T31 catalog write maintenance before and after the 69/70 schema change
       const response=await worker.fetch(new Request(target+path,{method}),{
         APPBASIS_RUNTIME_ENVIRONMENT:"generated-preview-ulc-linz",
       });
-      expect(response.status).not.toBe(503);
+      expect((await response.json()).error?.code)
+        .not.toBe("ULC_T31_CATALOG_WRITE_MAINTENANCE");
     }
     expect(calls).toBe(0); // Missing runtime configuration fails closed, not maintenance.
   });
