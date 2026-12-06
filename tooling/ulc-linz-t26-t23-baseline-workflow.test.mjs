@@ -38,6 +38,20 @@ test("T26 reads exact T23 signed production release as the baseline, never T19 a
   assert.match(workflow, /\.applicationHyperdriveId != \.securityLogHyperdriveId/);
 });
 
+test("T26 derives, validates and masks both immutable Hyperdrive IDs BEFORE running binding verifier", () => {
+  const section = workflow.slice(workflow.indexOf("      - name: Verify existing T23 version Hyperdrive bindings, without modification"));
+  const derive = section.indexOf("m6-private-runtime-refresh.mjs binding-ids");
+  const readApp = section.indexOf("app_id=\"$(jq -er '.applicationHyperdriveId'");
+  const readSecurity = section.indexOf("log_id=\"$(jq -er '.securityLogHyperdriveId'");
+  const maskApp = section.indexOf('echo "::add-mask::$app_id"');
+  const maskSecurity = section.indexOf('echo "::add-mask::$log_id"');
+  const validate = section.indexOf("m6-private-runtime-refresh.mjs bindings");
+  assert.ok(derive >= 0 && readApp > derive && readSecurity > readApp);
+  assert.ok(maskApp > readSecurity && maskSecurity > maskApp && validate > maskSecurity);
+  assert.ok(section.includes('HYPERDRIVE_ID="$app_id" SECURITY_LOG_HYPERDRIVE_ID="$log_id" VERSION_ID="$CURRENT_T23_VERSION"'));
+  assert.ok(section.includes("grep -Fxq 'verified'"));
+});
+
 test("T26 provider inventory is GET only; no upload, wrangler write, mutable credentials or SQL", () => {
   assert.ok(!workflow.includes("CLOUDFLARE_API_WRITE_TOKEN"));
   assert.ok(!workflow.includes("ULC_LINZ_PRODUCTION_DATABASE_URL"));
