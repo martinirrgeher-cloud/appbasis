@@ -80,13 +80,14 @@ describe("T38 Excel one-sheet user-friendly interface",()=>{
     expect([...converted.keys()]).toEqual([
       "Übungen","Gruppen","Parameter","Erweiterungen","Listen","Hinweise",
     ]);
-    const exercise=converted.get("Übungen")![1]!;
+    const exercise=converted.get("Übungen")!.find(row=>row.cells[2]==="Fliegende 30 Meter")!;
     expect(exercise.cells[1]).toBe("");
     expect(exercise.cells[3]).toBe("max_velocity");
     expect(exercise.cells[10]).toBe("Hütchen; Miniband");
     expect(converted.get("Gruppen")![1]!.cells).toContain("Sprintgruppe");
     expect(converted.get("Parameter")!.length).toBeGreaterThan(2);
-    expect(converted.get("Erweiterungen")![1]!.cells.join(";")).toContain("private-exercise-id-2");
+    const extension=converted.get("Erweiterungen")!.find(row=>row.cells[0]===exercise.cells[0])!;
+    expect(extension.cells.join(";")).toContain("private-exercise-id-2");
     const result=await previewUlcExerciseCatalogImport(bytes,catalog);
     expect(result.summary.errors).toBe(0);
     expect(result.summary.rows).toBe(2);
