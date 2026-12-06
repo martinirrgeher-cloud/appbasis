@@ -2,7 +2,7 @@
  * T29: isolated read-only-to-provider Stage + Production full-feature candidate.
  *
  * The repository MUST retain exact already-live T23/T22 sources unchanged.
- * This module checks the 12 exact Git blob pins and applies the same
+ * This module checks the 13 exact Git blob pins and applies the same
  * reviewed worker overlay to both full reconstructed historical workers.
  * It cannot deploy, query Cloudflare/Neon or modify current app/runtime DBs.
  */
@@ -80,10 +80,10 @@ function validManifest(data){
     data.requiresSeparateStageDbGo===true&&data.requiresSeparateProdDbGo===true&&
     data.stageOnlyGuards===4&&data.patchPath==="tooling/ulc-linz-t29-worker-feature.patch"&&
     SHA.test(data.patchBlob??""),"unexpected feature manifest/release gates");
-  ensure(Array.isArray(data.changedFiles)&&data.changedFiles.length===10&&
+  ensure(Array.isArray(data.changedFiles)&&data.changedFiles.length===11&&
     Array.isArray(data.newFiles)&&data.newFiles.length===2,"unexpected source set");
   const all=[...data.changedFiles,...data.newFiles];
-  ensure(new Set(all.map(x=>x.path)).size===12 &&
+  ensure(new Set(all.map(x=>x.path)).size===13 &&
     all.every(x=>typeof x.path==="string"&&x.path.startsWith(APP_PREFIX)&&
       !x.path.includes("..")&&SHA.test(x.afterBlob??"")&&
       (x.beforeBlob===undefined||SHA.test(x.beforeBlob))),"unreviewed paths/blobs");
@@ -91,7 +91,7 @@ function validManifest(data){
     "exercise-catalog-domain.ts","exercise-catalog-exchange.ts",
     "exercise-catalog-import.ts","exercise-catalog-postgres.ts",
     "exercise-catalog-runtime.ts","exercise-catalog-service.ts",
-    "exercise-catalog-ui.ts","index.ts","postgres.ts","ui.ts",
+    "exercise-catalog-ui.ts","index.ts","postgres.ts","ui.ts","training-plans-ui.ts",
   ].map(p=>APP_PREFIX+p));
   ensure([...data.changedFiles].every(x=>allowed.has(x.path)&&SHA.test(x.beforeBlob)),
     "changed protected baseline file list differs");
@@ -110,7 +110,7 @@ export async function assembleUlcT29DualFeature({keepBuild=false}={}){
   const patchBytes=await readFile(manifest.patchPath);
   ensure(blob(patchBytes)===manifest.patchBlob,"reviewed patch file hash mismatch");
   const paths=[...patchBytes.toString("utf8").matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gm)];
-  ensure(paths.length===10&&paths.every(([_,a,b])=>a===b)&&
+  ensure(paths.length===11&&paths.every(([_,a,b])=>a===b)&&
     paths.every(([_,a])=>manifest.changedFiles.some(x=>x.path===a)),
     "reviewed patch touches unapproved source files");
   ensure(!patchBytes.toString("utf8").includes("new file mode")&&
