@@ -9,6 +9,7 @@ on:
       - "tooling/ulc-linz-t23-production-release.mjs"
       - "tooling/ulc-linz-t23-production-release.test.mjs"
       - "tooling/ulc-linz-t23-production-workflow.test.mjs"
+      - "tooling/ulc-linz-stage-production-parity.test.mjs"
   push:
     branches:
       - main
@@ -19,6 +20,7 @@ on:
       - "tooling/ulc-linz-t23-production-release.mjs"
       - "tooling/ulc-linz-t23-production-release.test.mjs"
       - "tooling/ulc-linz-t23-production-workflow.test.mjs"
+      - "tooling/ulc-linz-stage-production-parity.test.mjs"
 
 permissions:
   contents: read
@@ -50,7 +52,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test tooling/ulc-linz-t19-canonical-banner-release.test.mjs tooling/ulc-linz-t23-production-release.test.mjs tooling/ulc-linz-t23-production-workflow.test.mjs
+          node --test tooling/ulc-linz-t19-canonical-banner-release.test.mjs tooling/ulc-linz-t23-production-release.test.mjs tooling/ulc-linz-t23-production-workflow.test.mjs tooling/ulc-linz-stage-production-parity.test.mjs
           build_root="$RUNNER_TEMP/ulc-t23-production-offline-$GITHUB_RUN_ID"
           node tooling/ulc-linz-t23-production-release.mjs manifest > "$RUNNER_TEMP/manifest.json"
           jq -e '.exactUiOverlays == 3 and .exactUiReplacements == 14 and .stageOnlySafetyPatchesApplied == 0 and .databaseMigrations == 0 and .worker == "appbasis-ulc-linz-production"' "$RUNNER_TEMP/manifest.json" >/dev/null
