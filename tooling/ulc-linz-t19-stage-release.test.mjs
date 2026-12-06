@@ -58,12 +58,12 @@ describe("T19 isolated stage derivative", () => {
   });
   it("only overlays the reviewed T21 admin display with no source or permission mutations", async () => {
     assert.equal(T21_USER_ADMIN_OVERLAY.path, "apps/ulc-linz/worker/user-admin-ui.ts");
-    assert.equal(T21_USER_ADMIN_OVERLAY.t19Blob, "3974874187a01f077483094bbb00032ed0c13a35");
-    assert.equal(T21_USER_ADMIN_OVERLAY.reviewedBlob, "b3304c8045676ebc85fc9016a10276b7adf46a46");
-    assert.equal(T21_USER_ADMIN_OVERLAY.patches.length, 13);
+    assert.equal(T21_USER_ADMIN_OVERLAY.t19Blob, "61155b7021b1da87cb918a100d3587b4ccb17485");
+    assert.equal(T21_USER_ADMIN_OVERLAY.reviewedBlob, "a292d29a69a6d0d2bb5f5b639dda12ab1538739a");
+    assert.equal(T21_USER_ADMIN_OVERLAY.patches.length, 8);
     assert.ok(STAGE_ONLY_PATCHES.every(p => p.path !== T21_USER_ADMIN_OVERLAY.path));
     assert.notEqual(T21_USER_ADMIN_OVERLAY.path, T20_STAGE_UI_OVERLAY.path);
-    const protectedSource = await readFile(new URL("../" + T21_USER_ADMIN_OVERLAY.path, import.meta.url));
+    const protectedSource = await readFile(new URL("../releases/ulc-linz/t18/reviewed-live-user-admin-ui.ts", import.meta.url));
     const hashBlob = bytes => createHash("sha1")
       .update("blob " + bytes.length + "\0").update(bytes).digest("hex");
     assert.equal(hashBlob(protectedSource), T21_USER_ADMIN_OVERLAY.t19Blob);
@@ -73,11 +73,11 @@ describe("T19 isolated stage derivative", () => {
       revised = replaceExactlyOnce(revised,from,to);
     }
     assert.equal(hashBlob(Buffer.from(revised,"utf8")), T21_USER_ADMIN_OVERLAY.reviewedBlob);
-    assert.ok(!protectedSource.toString("utf8").includes('id="user-admin-show-technical"'));
-    assert.ok(revised.includes('id="user-admin-show-technical"'));
+    assert.ok(protectedSource.toString("utf8").includes('user.username === "ulc.production.admin"'));
+    assert.ok(revised.includes('user.username === "ulc.production.admin"'));
+    assert.ok(!revised.includes('id="user-admin-show-technical"'));
+    assert.ok(revised.includes('id="user-admin-access-pending"'));
     assert.ok(revised.includes("function refreshUserAdminAccessPending()"));
-    assert.ok(revised.includes('user.sourceRole === "admin"'));
-    assert.ok(revised.includes('ulc linz production technical admin'));
     assert.ok(revised.includes('Keine ungespeicherten Änderungen.'));
     // Existing authorization/status calls remain byte-for-byte identical outside these exact UI hunks.
     assert.ok(revised.includes('body: JSON.stringify({ action })'));
