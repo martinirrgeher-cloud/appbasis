@@ -309,6 +309,9 @@ jobs:
       - name: T28 independently reconstruct Stage/Prod and verify one exact next-release UI delta (OFFLINE ONLY)
         run: node --test ./tooling/ulc-linz-t28-dual-source-candidate.test.mjs
 
+      - name: T29 verify exact backend and Excel overlay on reconstructed T23/Stage (OFFLINE ONLY)
+        run: node --test ./tooling/ulc-linz-t29-dual-feature-source.test.mjs
+
       - name: Verify the one canonical ULC production hostname and GET-only dual-Worker monitor
         run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs
 
