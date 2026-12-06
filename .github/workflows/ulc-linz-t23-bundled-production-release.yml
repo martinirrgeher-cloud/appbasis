@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test tooling/ulc-linz-t19-canonical-banner-release.test.mjs tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs tooling/ulc-linz-t23-production-release.test.mjs tooling/ulc-linz-t23-production-workflow.test.mjs
+          node --test tooling/ulc-linz-t19-canonical-banner-release.test.mjs tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs tooling/ulc-linz-t23-production-release.test.mjs tooling/ulc-linz-t23-production-workflow.test.mjs tooling/ulc-linz-stage-production-parity.test.mjs
           node tooling/ulc-linz-t23-production-release.mjs manifest > "$RUNNER_TEMP/t23-manifest.json"
           jq -e '.releaseId == "t23-bundled-t20-t21-t22-production-20261206" and
             .sourceBase == "95c2d9bfdba0ef79683f084acd30498e62cf2211" and
