@@ -56,11 +56,14 @@ async function assertT29Readiness70(root) {
     application_documentation_permissions:true,application_revision_permissions:true,
     deletion_marker_permissions:true,app_can_access_training_subject_deletion:false};
   const checks=[
-    [catalog.assertUlcProtectedCatalogProductionReadiness,catalogReady],
-    [block.assertUlcVerifiedBlockUsageProductionReadiness,blockReady],
-    [docs.assertUlcTrainingDocumentationProductionReadiness,docsReady],
+    [catalog.assertUlcProtectedCatalogProductionReadiness,catalogReady,
+      {training_subject_fence_triggers:0}],
+    [block.assertUlcVerifiedBlockUsageProductionReadiness,blockReady,
+      {training_subject_fence_triggers:0}],
+    [docs.assertUlcTrainingDocumentationProductionReadiness,docsReady,
+      {enabled_documentation_guards:1}],
   ];
-  for(const [check,good] of checks) {
+  for(const [check,good,brokenFence] of checks) {
     await check(fakeReadinessSql(good));
     // Legacy T23 at 69 remains valid; unrelated 71 or insufficient T29 rights fail.
     await check(fakeReadinessSql({...good,public_tables:69}));
@@ -68,7 +71,7 @@ async function assertT29Readiness70(root) {
       {...good,public_tables:70,t29_option_schema_ready:false},
       {...good,public_tables:70,t29_option_schema_ready:undefined},
       {...good,public_tables:71},
-      {...good,public_tables:70,training_subject_fence_triggers:0},
+      {...good,public_tables:70,...brokenFence},
     ]) await assert.rejects(check(fakeReadinessSql(bad)));
   }
 }
