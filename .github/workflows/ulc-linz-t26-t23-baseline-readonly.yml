@@ -1,0 +1,194 @@
+name: ULC Linz T26 – Verify current T23 production baseline (READ ONLY)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t26-t23-baseline-readonly.yml"
+      - "tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: CHECK-ULC-T26-T23-BASELINE (READ ONLY, no deployment)
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact current merged main SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t26-offline-contract:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Prove T26 is only an authenticated READ-ONLY baseline check
+        run: node --test tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs
+
+  t26-protected-readonly-baseline:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: m4-dr
+    env:
+      TARGET_WORKER: appbasis-ulc-linz-production
+      RELEASE_SHA: 0c2325b534c5ebbd5e7581c6bb027baa1c73819d
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+
+    steps:
+      - name: Require exact current main, first attempt and explicit READ-ONLY confirmation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRMATION" = 'CHECK-ULC-T26-T23-BASELINE'
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test -n "$GH_TOKEN"
+          result="$(mktemp)"
+          curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$result"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$result" >/dev/null
+
+      - name: Checkout exact immutable main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install pinned Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+
+      - name: Prove immutable reviewed T23 source and read-only workflow contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs tooling/ulc-linz-t23-production-release.test.mjs
+          node tooling/ulc-linz-t23-production-release.mjs manifest > "$RUNNER_TEMP/t23-source-manifest.json"
+          jq -e '.releaseId == "t23-bundled-t20-t21-t22-production-20261206" and
+            .worker == "appbasis-ulc-linz-production" and
+            .sourceBase == "95c2d9bfdba0ef79683f084acd30498e62cf2211" and
+            .filesCopied == 46 and .exactUiOverlays == 3 and
+            .stageOnlySafetyPatchesApplied == 0 and
+            .databaseMigrations == 0 and .unreviewedRuntimeFiles == 0' "$RUNNER_TEMP/t23-source-manifest.json" >/dev/null
+
+      - name: Derive current auth-secret and canonical workers.dev origin fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET; do
+            test -n "$(printenv "$name")" || { echo "Missing protected input: $name" >&2; exit 1; }
+            echo "::add-mask::$(printenv "$name")"
+          done
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          import {appendFile} from 'node:fs/promises';
+          const secret=process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
+          if (!secret || secret.length < 32 || secret.trim() !== secret)
+            throw new Error('Production auth secret contract invalid');
+          const auth=createHmac('sha256', secret)
+            .update('appbasis:ulc-linz:production:better-auth-secret:v1').digest('hex');
+          await appendFile(process.env.GITHUB_ENV,'AUTH_SECRET_FINGERPRINT='+auth+'\n');
+          NODE
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/subdomain" > "$RUNNER_TEMP/account-subdomain.json"
+          node --input-type=module <<'NODE'
+          import {derivePilotOrigin} from './tooling/ulc-linz-live-logout-hotfix.mjs';
+          import {readFile,appendFile} from 'node:fs/promises';
+          const data=JSON.parse(await readFile(process.env.RUNNER_TEMP+'/account-subdomain.json','utf8'));
+          const {baseURL,originHmac}=derivePilotOrigin(data);
+          await appendFile(process.env.GITHUB_ENV,'PILOT_BASE_URL='+baseURL+'\nPILOT_ORIGIN_FINGERPRINT='+originHmac+'\n');
+          NODE
+
+      - name: Read existing Cloudflare production Worker and version inventory (GET only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+
+      - name: Require exactly signed T23 production version at 100 percent (not T19)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tooling/ulc-linz-t23-production-release.mjs state deployed \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/verified-t23-current.json"
+          jq -e '.phase == "deployed" and .targetWorker == "appbasis-ulc-linz-production" and
+            .protectsAuthIngressAndDatabaseBindings == true and
+            .requiresNoDatabaseMigration == true and
+            (.targetVersion | type == "string" and length > 0) and
+            (.previousVersion | type == "string" and length > 0) and
+            .targetVersion != .previousVersion' "$RUNNER_TEMP/verified-t23-current.json" >/dev/null
+          t23_version="$(jq -er '.targetVersion' "$RUNNER_TEMP/verified-t23-current.json")"
+          echo "::add-mask::$t23_version"
+          printf 'CURRENT_T23_VERSION=%s\n' "$t23_version" >> "$GITHUB_ENV"
+
+      - name: Verify existing T23 version Hyperdrive bindings, without modification
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --request GET --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$CURRENT_T23_VERSION" > "$RUNNER_TEMP/current-t23-version.json"
+          VERSION_ID="$CURRENT_T23_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
+            "$RUNNER_TEMP/current-t23-version.json" > "$RUNNER_TEMP/t23-binding-ids.json"
+          jq -e '(.applicationHyperdriveId | type == "string" and length > 0) and
+            (.securityLogHyperdriveId | type == "string" and length > 0) and
+            .applicationHyperdriveId != .securityLogHyperdriveId' "$RUNNER_TEMP/t23-binding-ids.json" >/dev/null
+          app_id="$(jq -er '.applicationHyperdriveId' "$RUNNER_TEMP/t23-binding-ids.json")"
+          log_id="$(jq -er '.securityLogHyperdriveId' "$RUNNER_TEMP/t23-binding-ids.json")"
+          echo "::add-mask::$app_id"
+          echo "::add-mask::$log_id"
+          HYPERDRIVE_ID="$app_id" SECURITY_LOG_HYPERDRIVE_ID="$log_id" VERSION_ID="$CURRENT_T23_VERSION" \
+            node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
+            "$RUNNER_TEMP/current-t23-version.json" > "$RUNNER_TEMP/t23-binding-check.json"
+          grep -Fxq 'verified' "$RUNNER_TEMP/t23-binding-check.json"
+
+      - name: Confirm public privacy route and record READ-ONLY PASS
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PILOT_BASE_URL" = "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev"
+          curl --request GET --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+            "$PILOT_BASE_URL/datenschutz" > "$RUNNER_TEMP/t26-privacy.html"
+          grep -Fq 'Personen ohne eigenen App-Zugang' "$RUNNER_TEMP/t26-privacy.html"
+          {
+            echo '### T26 signed T23 production baseline: READ-ONLY PASS'
+            echo '- One exact signed T23 Cloudflare version at 100%; original T19 no longer active'
+            echo '- Production worker, ingress, origin, auth HMAC and two Hyperdrive bindings verified'
+            echo '- Exact historical T19+T20/T21/T22 reconstruction and 0 SQL migrations verified'
+            echo '- No Cloudflare upload, traffic change, database call or provider mutation'
+            echo '- Next feature needs a separately reviewed Stage->Prod source/rollback chain and operator GO'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -300,6 +300,9 @@ jobs:
       - name: T19 exact T18 live plus canonical production badge contracts (offline only)
         run: node --test ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs ./tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs
 
+      - name: T26 protected T23 live-baseline read-only workflow shape (NO PROVIDER)
+        run: node --test ./tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs
+
       - name: Verify the one canonical ULC production hostname and GET-only dual-Worker monitor
         run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs
 
