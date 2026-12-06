@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const production=readFileSync(new URL("../.github/workflows/ulc-linz-t23-bundled-production-release.yml",import.meta.url),"utf8");
+const rollback=readFileSync(new URL("../.github/workflows/ulc-linz-t23-production-rollback.yml",import.meta.url),"utf8");
+const currentStage=readFileSync(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml",import.meta.url),"utf8");
+
+test("T23 release never automatically touches production and requires independent exact approval",()=>{
+ assert.match(production,/^on:\n  workflow_dispatch:/m);
+ assert.doesNotMatch(production,/^\s{2}(push|schedule|pull_request):/m);
+ assert.match(production,/group: m6-ulc-production-runtime-config/);
+ assert.match(production,/environment: m4-dr/);
+ assert.match(production,/test "\$GITHUB_RUN_ATTEMPT" = 1/);
+ assert.match(production,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);
+ for(const confirmation of ["CHECK-ULC-T23-BUNDLE","DEPLOY-ULC-T23-BUNDLE","RESUME-ULC-T23-BUNDLE"])
+  assert.ok(production.includes(confirmation));
+ assert.match(production,/if: inputs.mode == 'deploy'/);
+ assert.match(production,/if: inputs.mode == 'preflight'/);
+ assert.ok(production.includes('T19 live Worker at 100%'));
+});
+test("T23 production uses production source and never Stage-only guard bypass",()=>{
+ assert.ok(production.includes("node tooling/ulc-linz-t23-production-release.mjs source"));
+ assert.ok(production.includes("node tooling/ulc-linz-t23-production-release.mjs state"));
+ assert.doesNotMatch(production,/node tooling\/ulc-linz-t19-stage-release\.mjs source/);
+ assert.ok(production.includes('"appbasis-ulc-linz-production"'));
+ assert.ok(production.includes('filesCopied == 46'));
+ assert.ok(production.includes('exactUiOverlays == 3'));
+ assert.ok(production.includes('stageOnlySafetyPatchesApplied == 0'));
+ assert.ok(production.includes("test/training-blocks-ui.test.ts"));
+ assert.ok(production.includes("test/training-documentation-ui.test.ts"));
+ assert.ok(production.includes("test/user-admin-ui.test.ts"));
+ assert.ok(production.includes('pnpm exec wrangler versions upload'));
+ assert.ok(production.includes('pnpm exec wrangler versions deploy'));
+ assert.ok(production.includes('--experimental-provision=false --experimental-auto-create=false'));
+ assert.ok(production.includes('$PILOT_BASE_URL/app.js'));
+ assert.ok(production.includes('id="user-admin-access-pending"'));
+ assert.ok(production.includes('class="training-block-filter-search"'));
+ assert.ok(production.includes('return loadTrainingDocumentationDay(true);'));
+ const preflight=production.indexOf('      - name: Record read-only preflight result');
+ const upload=production.indexOf('      - name: Upload only one new version without deploying it');
+ assert.ok(preflight>=0&&upload>preflight);
+ assert.ok(production.includes("if: inputs.mode == 'deploy'"));
+});
+test("T23 rollback targets prior verified version only, not generic deployment",()=>{
+ assert.match(rollback,/^on:\n  workflow_dispatch:/m);
+ assert.doesNotMatch(rollback,/^\s{2}(push|schedule|pull_request):/m);
+ assert.match(rollback,/group: m6-ulc-production-runtime-config/);
+ assert.match(rollback,/environment: m4-dr/);
+ assert.ok(rollback.includes("ROLLBACK-ULC-T23-BUNDLE"));
+ assert.ok(rollback.includes("rollback-ready"));
+ assert.ok(rollback.includes("rolled-back"));
+ assert.ok(rollback.includes('EXPECTED_NEW_VERSION'));
+ assert.ok(rollback.includes('EXPECTED_BASE_VERSION'));
+ assert.ok(rollback.includes('RELEASE_SHA'));
+ assert.ok(rollback.includes('pnpm exec wrangler versions deploy "$PREVIOUS_VERSION@100%"'));
+ assert.doesNotMatch(rollback,/wrangler versions upload|wrangler deploy --cwd|neonctl/);
+ assert.ok(rollback.includes('test "$GITHUB_RUN_ATTEMPT" = 1'));
+ assert.ok(rollback.includes('test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"'));
+});
+test("T22 Stage remains independent, never reused as production payload",()=>{
+ assert.ok(currentStage.includes('STAGE_ORIGIN: https://appbasis-ulc-linz.martin-irrgeher.workers.dev'));
+ assert.ok(currentStage.includes('appbasis-ulc-linz'));
+ assert.ok(production.includes('TARGET_WORKER: appbasis-ulc-linz-production'));
+ assert.ok(production.includes('workers_dev=true; // Keep the already-enabled production pilot URL'));
+});
