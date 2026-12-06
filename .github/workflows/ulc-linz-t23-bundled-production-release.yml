@@ -121,11 +121,12 @@ jobs:
           # T19's archived test DOM mock lacks querySelectorAll, which the reviewed T21
           # UI overlay now uses. Install exactly one verified TEST fixture into the
           # isolated candidate; never copy worker code or unpinned test files.
-          fixture='apps/ulc-linz/test/user-admin-invitations-ui.test.ts'
-          test "$(git hash-object "$BUILD_ROOT/$fixture")" = 'c186c8c319bfdff38f52b06062168bf3b6314d57'
+          target='apps/ulc-linz/test/user-admin-invitations-ui.test.ts'
+          fixture='tooling/fixtures/ulc-linz-t23-user-admin-invitations-ui.test.ts'
+          test "$(git hash-object "$BUILD_ROOT/$target")" = 'c186c8c319bfdff38f52b06062168bf3b6314d57'
           test "$(git hash-object "$fixture")" = '70faf5cb65e3f3a74a24e681ccf06d9e4a3bef98'
-          cp -- "$fixture" "$BUILD_ROOT/$fixture"
-          test "$(git hash-object "$BUILD_ROOT/$fixture")" = '70faf5cb65e3f3a74a24e681ccf06d9e4a3bef98'
+          cp -- "$fixture" "$BUILD_ROOT/$target"
+          test "$(git hash-object "$BUILD_ROOT/$target")" = '70faf5cb65e3f3a74a24e681ccf06d9e4a3bef98'
 
       - name: Typecheck and regress T20/T21/T22 plus T19 banner, T18 user list, rights, privacy and logout
         shell: bash
