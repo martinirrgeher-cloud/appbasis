@@ -29,6 +29,7 @@ import {
   type UlcExerciseCatalogSqlClient,
 } from "./exercise-catalog-postgres";
 import type { UlcExerciseCatalogRepository } from "./exercise-catalog-service";
+import type { UlcExerciseOption } from "./exercise-catalog-options";
 
 export type UlcExerciseCatalogRuntimeMode =
   | "legacy"
@@ -49,9 +50,11 @@ export class UlcExerciseCatalogWriteQuiescedError extends Error {
 export function createUlcExerciseCatalogRuntimeRepository({
   mode,
   sql,
+  vocabulary,
 }: {
   readonly mode: UlcExerciseCatalogRuntimeMode;
   readonly sql: UlcExerciseCatalogSqlClient & ExerciseCatalogPostgresClient;
+  readonly vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>};
 }): UlcExerciseCatalogRepository {
   if (mode === "legacy") {
     return new PostgresUlcExerciseCatalogRepository(sql);
@@ -64,6 +67,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
   if (mode === "standard-module") {
     return new StandardModuleUlcExerciseCatalogRepository(
       new PostgresExerciseCatalogRepository(sql),
+      vocabulary,
     );
   }
   if (mode === "standard-module-protected-preview" ||
@@ -75,6 +79,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
         favoriteFenceMode: "require-catalog-erasure-marker",
         usageWriteMode: "require-explicit-subject",
       }),
+      vocabulary,
     );
   }
   return unsupportedMode(mode);
@@ -206,9 +211,12 @@ export class StandardModuleUlcExerciseCatalogRepository
 {
   readonly #standard: ExerciseCatalogRepository;
   readonly #service: ExerciseCatalogService;
+  readonly #vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>};
 
-  constructor(standard: ExerciseCatalogRepository) {
+  constructor(standard: ExerciseCatalogRepository,
+    vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>}) {
     this.#standard = standard;
+    this.#vocabulary=vocabulary;
     this.#service = new ExerciseCatalogService({
       repository: standard,
       definition: createExerciseCatalogDefinition({
@@ -312,16 +320,29 @@ export class StandardModuleUlcExerciseCatalogRepository
     if (updated === undefined) throw new UlcExerciseCatalogNotFoundError();
   }
 
-  findDuplicateCandidates(
+  async findDuplicateCandidates(
     organizationId: string,
     input: CreateUlcExerciseCatalogItemInput,
     excludeExerciseId?: string | null,
   ): Promise<readonly ExerciseCatalogDuplicateCandidate[]> {
+    // Core's static legacy definition rejects newly configured keys and even
+    // previously persisted dynamic items. Use current org-scoped definitions.
+    const options=this.#vocabulary===undefined?undefined:
+      await this.#vocabulary.list(organizationId);
+    if(options!==undefined){
+      const selected=options.filter(x=>x.isActive);
+      const definitions=createExerciseCatalogDefinition({
+        categories:selected.filter(x=>x.kind==="category").map(x=>({
+          key:x.key,label:x.label,
+        })),
+        difficulties:ULC_EXERCISE_DIFFICULTIES,
+        parameterKeys:selected.filter(x=>x.kind==="parameter").map(x=>x.key),
+      });
+      return new ExerciseCatalogService({repository:this.#standard,definition:definitions})
+        .findDuplicateCandidates(organizationId,ulcInputToStandardInput(input),excludeExerciseId);
+    }
     return this.#service.findDuplicateCandidates(
-      organizationId,
-      ulcInputToStandardInput(input),
-      excludeExerciseId,
-    );
+      organizationId,ulcInputToStandardInput(input),excludeExerciseId);
   }
 
   listUsageSummaries(
