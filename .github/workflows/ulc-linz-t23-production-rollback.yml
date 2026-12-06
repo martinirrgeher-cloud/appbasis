@@ -1,0 +1,234 @@
+name: ULC Linz T23 – Guarded Exact-Version Production Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_head_sha:
+        description: 'Exact current main SHA'
+        required: true
+        type: string
+      release_sha:
+        description: 'Exact T23 SHA originally deployed to production'
+        required: true
+        type: string
+      confirmation:
+        description: 'ROLLBACK-ULC-T23-BUNDLE (separate production authorization)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t23-protected-rollback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: m4-dr
+    env:
+      TARGET_WORKER: appbasis-ulc-linz-production
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+      ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+      ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+      ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+
+    steps:
+      - name: Require exact operator rollback consent, current main and first attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRMATION" = 'ROLLBACK-ULC-T23-BUNDLE'
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] && test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] && test "$RELEASE_SHA" != '95c2d9bfdba0ef79683f084acd30498e62cf2211'
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" > "$RUNNER_TEMP/main-before-rollback.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' "$RUNNER_TEMP/main-before-rollback.json" >/dev/null
+
+      - name: Check out immutable main with full ancestry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install pinned toolchain
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Verify reviewed release provenance, ancestry and test contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          git cat-file -e "$RELEASE_SHA^{commit}"
+          git merge-base --is-ancestor "$RELEASE_SHA" "$GITHUB_SHA"
+          git cat-file -e "$RELEASE_SHA:tooling/ulc-linz-t23-production-release.mjs"
+          git cat-file -e "$RELEASE_SHA:.github/workflows/ulc-linz-t23-bundled-production-release.yml"
+          node --test tooling/ulc-linz-t23-production-release.test.mjs tooling/ulc-linz-t23-production-workflow.test.mjs
+          node tooling/ulc-linz-t23-production-release.mjs manifest > "$RUNNER_TEMP/rollback-source.json"
+          jq -e '.sourceBase == "95c2d9bfdba0ef79683f084acd30498e62cf2211" and .exactUiOverlays == 3 and .stageOnlySafetyPatchesApplied == 0' "$RUNNER_TEMP/rollback-source.json" >/dev/null
+
+      - name: Install dependencies for exact Cloudflare version switch
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+
+      - name: Validate production secrets and derive fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_WRITE_TOKEN ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET ULC_LINZ_PRODUCTION_DATABASE_URL ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL; do
+            test -n "$(printenv "$key")" || { echo "Missing protected input $key" >&2; exit 1; }
+            echo "::add-mask::$(printenv "$key")"
+          done
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          import {appendFile} from 'node:fs/promises';
+          const s = process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
+          if (!s || s.length < 32 || s.trim() !== s) throw new Error('Auth secret contract invalid.');
+          const fingerprint = createHmac('sha256', s).update('appbasis:ulc-linz:production:better-auth-secret:v1').digest('hex');
+          await appendFile(process.env.GITHUB_ENV, 'AUTH_SECRET_FINGERPRINT=' + fingerprint + '\n');
+          NODE
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+            > "$RUNNER_TEMP/account-subdomain.json"
+          node --input-type=module <<'NODE'
+          import {derivePilotOrigin} from './tooling/ulc-linz-live-logout-hotfix.mjs';
+          import {readFile, appendFile} from 'node:fs/promises';
+          const response=JSON.parse(await readFile(process.env.RUNNER_TEMP+'/account-subdomain.json','utf8'));
+          const {baseURL, originHmac}=derivePilotOrigin(response);
+          await appendFile(process.env.GITHUB_ENV, 'PILOT_BASE_URL='+baseURL+'\nPILOT_ORIGIN_FINGERPRINT='+originHmac+'\n');
+          NODE
+
+      - name: Read existing live Cloudflare state only
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --header "$auth" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+
+      - name: Require actual live T23 version and exact previous T19 baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tooling/ulc-linz-t23-production-release.mjs state rollback-ready \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/rollback-ready.json"
+          old_version="$(jq -er '.previousVersion' "$RUNNER_TEMP/rollback-ready.json")"
+          new_version="$(jq -er '.targetVersion' "$RUNNER_TEMP/rollback-ready.json")"
+          test -n "$old_version" && test -n "$new_version" && test "$old_version" != "$new_version"
+          echo "::add-mask::$old_version"
+          echo "::add-mask::$new_version"
+          printf 'PREVIOUS_VERSION=%s\nEXPECTED_BASE_VERSION=%s\nNEW_VERSION=%s\nEXPECTED_NEW_VERSION=%s\n' \
+            "$old_version" "$old_version" "$new_version" "$new_version" >> "$GITHUB_ENV"
+
+      - name: Verify previous and T23 runtime bindings are identical
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for label in previous new; do
+            if test "$label" = previous; then version="$PREVIOUS_VERSION"; else version="$NEW_VERSION"; fi
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$TARGET_WORKER/versions/$version" > "$RUNNER_TEMP/$label-version.json"
+            VERSION_ID="$version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/$label-version.json"
+            VERSION_ID="$version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
+              "$RUNNER_TEMP/$label-version.json" > "$RUNNER_TEMP/$label-bindings.json"
+          done
+          jq -e --slurpfile before "$RUNNER_TEMP/previous-bindings.json" \
+            '.applicationHyperdriveId == $before[0].applicationHyperdriveId and
+             .securityLogHyperdriveId == $before[0].securityLogHyperdriveId' \
+            "$RUNNER_TEMP/new-bindings.json" >/dev/null
+
+      - name: Recheck main and live version immediately before rolling back
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+          node tooling/ulc-linz-t23-production-release.mjs state rollback-ready \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/recheck-rollback.json"
+          jq -e --arg old "$PREVIOUS_VERSION" --arg current "$NEW_VERSION" \
+            '.previousVersion == $old and .targetVersion == $current' "$RUNNER_TEMP/recheck-rollback.json" >/dev/null
+
+      - name: Roll back ONLY to the verified original T19 version at 100 percent
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd apps/reference
+          CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" pnpm exec wrangler versions deploy "$PREVIOUS_VERSION@100%" \
+            --name "$TARGET_WORKER" \
+            --message "ULC T23 approved rollback to previously verified T19 live version" \
+            --experimental-provision=false --experimental-auto-create=false -y
+
+      - name: Verify T19 at 100 percent; preserve ingress, privacy and protected API
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/workers/$TARGET_WORKER" > "$RUNNER_TEMP/worker.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/scripts" > "$RUNNER_TEMP/scripts.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/workers/$TARGET_WORKER/versions?page=1&per_page=100" > "$RUNNER_TEMP/versions.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/workers/scripts/$TARGET_WORKER/deployments" > "$RUNNER_TEMP/deployments.json"
+          node tooling/ulc-linz-t23-production-release.mjs state rolled-back \
+            "$RUNNER_TEMP/worker.json" "$RUNNER_TEMP/scripts.json" "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/deployments.json" \
+            > "$RUNNER_TEMP/rolled-back.json"
+          jq -e --arg old "$PREVIOUS_VERSION" '.previousVersion == $old' "$RUNNER_TEMP/rolled-back.json" >/dev/null
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "$PILOT_BASE_URL/" > "$RUNNER_TEMP/rollback-login.html"
+          grep -Fq 'id="login-form"' "$RUNNER_TEMP/rollback-login.html"
+          grep -Fq 'id="ulc-environment-indicator"' "$RUNNER_TEMP/rollback-login.html"
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "$PILOT_BASE_URL/datenschutz" > "$RUNNER_TEMP/rollback-privacy.html"
+          grep -Fq 'ohne Anmeldung' "$RUNNER_TEMP/rollback-privacy.html"
+          anonymous_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+            --output "$RUNNER_TEMP/rollback-protected-response" --write-out '%{http_code}' \
+            "$PILOT_BASE_URL/api/modules/athletes/registration-calendar?groupId=unassigned-calendar-smoke")"
+          case "$anonymous_status" in
+            401|403) ;;
+            *) echo "Rollback anonymous access guard failed: HTTP $anonymous_status" >&2; exit 1 ;;
+          esac
+          {
+            echo '### ULC T23 production rollback PASS – exact previous T19 version at 100 percent'
+            echo '- Only the original Cloudflare Worker version was reactivated; no new upload, no SQL or user mutation'
+            echo '- Production auth fingerprint, Hyperdrive bindings, route and privacy contract preserved'
+            echo '- Authenticated login and user-facing smoke verification remain separate'
+          } >> "$GITHUB_STEP_SUMMARY"
