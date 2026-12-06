@@ -5,9 +5,7 @@ import {
 } from "@appbasis/xlsx";
 
 import {
-  ULC_EXERCISE_CATEGORIES,
   ULC_EXERCISE_DIFFICULTIES,
-  ULC_EXERCISE_PARAMETER_KEYS,
   UlcExerciseCatalogValidationError,
   createUlcExerciseCatalogItem,
   type CreateUlcExerciseCatalogItemInput,
