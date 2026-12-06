@@ -543,7 +543,7 @@ function hydrate(
             parameters: parameters.get(id) ?? [],
             isActive: rowBoolean(row, "is_active"),
           },
-          { id, organizationId },
+          { id, organizationId, allowStoredDynamicOptions:true },
         );
         return Object.freeze({
           ...item,
