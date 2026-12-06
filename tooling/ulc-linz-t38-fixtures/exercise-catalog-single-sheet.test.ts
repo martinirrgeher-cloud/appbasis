@@ -41,7 +41,11 @@ const b={...a,id:"private-exercise-id-2",name:"Andere Sprintübung",equipment:[]
   similarExerciseIds:[],videoUrl:null,videoUrls:[],groupIds:[],parameters:[]};
 const catalog={
   items:[a,b],
-  trainingGroups:[{id:"private-group-id",name:"Sprintgruppe",shortName:"SP",sortOrder:10}],
+  trainingGroups:[
+    {id:"private-group-id",name:"Sprintgruppe",shortName:"SP",sortOrder:10},
+    // Full name of one group collides with another group\u0027s short name.
+    {id:"private-group-id-2",name:"Mittelstrecke",shortName:"Sprintgruppe",sortOrder:20},
+  ],
   vocabulary:cats,
 } as unknown as UlcExerciseCatalogOverview;
 
@@ -88,6 +92,7 @@ describe("T38 Excel one-sheet user-friendly interface",()=>{
     expect(exercise.cells[3]).toBe("max_velocity");
     expect(exercise.cells[10]).toBe("Hütchen; Miniband");
     expect(converted.get("Gruppen")![1]!.cells).toContain("Sprintgruppe");
+    expect(converted.get("Gruppen")![1]!.cells[3]).toBe("private-group-id"); // in-memory ONLY
     expect(converted.get("Parameter")!.length).toBeGreaterThan(2);
     const extension=converted.get("Erweiterungen")!.find(row=>row.cells[0]===exercise.cells[0])!;
     expect(extension.cells.join(";")).toContain("private-exercise-id-2");
@@ -105,6 +110,27 @@ describe("T38 Excel one-sheet user-friendly interface",()=>{
     selected.cells[1]="Unbekannte Kategorie";
     changed.set("Übungen",rows);
     expect(()=>convertUlcSingleSheetWorkbookIfPresent(changed,catalog)).toThrow(/Kategorie/);
+  });
+  it("roundtrips 33 planning parameters past the old 255-column reader limit, safely bounded",async()=>{
+    const options=Array.from({length:33},(_,n)=>({
+      kind:"parameter" as const,key:"x_p_"+n,label:"Parameter Spezial "+n,
+      parentKey:null,inputType:"number" as const,unit:"",
+      sortOrder:500+n*10,revision:1,isActive:true,
+    }));
+    const item={...a,similarExerciseIds:[],parameters:options.map((p,n)=>({
+      key:p.key,label:p.label,unit:"",inputType:"number" as const,
+      defaultValue:String(n+1),minValue:null,maxValue:null,stepValue:null,
+      isRequired:false,sortOrder:p.sortOrder,
+    }))};
+    const big={...catalog,items:[item],vocabulary:[...cats,...options]} as unknown as UlcExerciseCatalogOverview;
+    const bytes=createUlcExerciseCatalogSingleSheetWorkbook(big,"export");
+    const direct=await readXlsxWorkbook(bytes,{decodeDates:false,maxColumnIndex:1120});
+    expect([...direct.keys()]).toEqual(["Übungen"]);
+    expect(direct.get("Übungen")![0]!.cells.length).toBeGreaterThan(255);
+    const preview=await previewUlcExerciseCatalogImport(bytes,big);
+    expect(preview.summary.errors).toBe(0);
+    expect(preview.summary.rows).toBe(1);
+    expect(preview.rows[0]!.draft.parameters).toHaveLength(33);
   });
   it("keeps unchanged multi-sheet v1/v2/v3 workbook contracts untouched",()=>{
     const old=new Map<string,any>([["Übungen",[]],["Hinweise",[]],["Parameter",[]]]);
