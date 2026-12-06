@@ -32,6 +32,13 @@ async function sourcePaths(root) {
   async function visit(dir) {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
+      if (dir === root && entry.name === ".git") {
+        // Each isolated git worktree has a different absolute gitdir pointer.
+        // This is runner metadata, not a versioned application/source file.
+        assert.ok(entry.isFile(), "worktree gitdir must be a regular file");
+        assert.match((await readFile(path, "utf8")), /^gitdir: /);
+        continue;
+      }
       if (entry.isDirectory()) await visit(path);
       else {
         assert.ok(entry.isFile(), "unexpected source link: " + path);
