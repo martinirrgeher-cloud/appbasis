@@ -1,5 +1,17 @@
 # T25 – synthetische U14-Testgruppe für die getrennte ULC-Staging-App
 
+> **AKTUELLER AUSFÜHRUNGSSTAND 06.12.2026 – T25 STAGING-SQL PASS.**
+>
+> Betreiber hat die genau begrenzte Anlage ausdrücklich freigegeben. [PR #801](https://github.com/martinirrgeher-cloud/appbasis/pull/801) nach [vollständiger PR-CI #47640277256](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47640277256) PASS und Codex-Review ohne Findings sicher als `a74ada06b9de3033cae8fedd4dd707b3dd2b02a5` gemergt. Exakt die dort versionierte SQL-Datei mit Git-Blob `42a76050e0bb41e86678bca32cc3b1e411c5e8d6` wurde **einmalig** unter der Preview-App-Rolle in `appbasis_ulc_linz_preview` ausgeführt. Echter Neon-Readback nach Apply: **fünf Stage-Gruppen** statt vier, darunter genau eine aktive **Test U14** (`6db78c15-cbee-503c-a7f4-bc4f585c96b1`), zwei Nachwuchsmodul-Mappings statt einem und genau **neun aktive U14-Kategorien**. Vier bestehende Preview-Kalenderregeln unverändert. Athleten- und Trainer-Mitgliedschaften zur neuen Gruppe: **je 0**. Produktive `neondb` per separatem Readback **4 Gruppen / 3 Module / 9 U14-Kategorien / 1 Kalenderregel**, unverändert im geprüften Umfang. **Kein Worker-Deploy, kein echter Personendatentransfer**.
+>
+> Ausführungsbeleg und genaue Checkpoints: [Issue #716 – T25 PASS](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7456206711). **Noch ausständig** ist ausschließlich eine authentifizierte mobile Test-App-Sichtprobe der neuen U14-Oberfläche; eine leere U14-Gruppe kann keinen Trainer-/Athleten-Anwesenheits-E2E belegen.
+>
+> **Wichtig:** Die nachfolgenden Abschnitte dokumentieren den ursprünglichen **historischen Vorbereitungs-/Freigabeplan vor dem Apply**. Ihr „NO APPLY“-/„GO ausständig“-Text ist zeitlich überholt. Die SQL-Datei ohne erneuten fachlichen Auftrag **nicht** erneut ausführen.
+
+---
+
+## Historischer Vorbereitungs- und Freigabeplan (vor dem bestätigten SQL-Apply)
+
 **Stand 06.12.2026 · Zentrale operative Aufgabenliste: [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716).** Diese Datei ist ein **vorbereiteter, noch nicht ausgeführter Datenänderungsplan**. Ein erfolgreicher PR oder CI-PASS bedeutet **keine** Zustimmung zur Ausführung in Neon. Die eigentliche Datenänderung benötigt eine separate, ausdrücklich auf die isolierte Preview-Datenbank begrenzte Betreiberfreigabe. Produktion bleibt bei jedem Schritt unangetastet.
 
 ## 1. Nachgewiesener Iststand (read-only, getrennte App-Rollen)
