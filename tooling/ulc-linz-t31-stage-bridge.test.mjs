@@ -99,6 +99,9 @@ test("T31 signed Stage bridge preserves all existing functionality across 69->70
     assert.equal(candidate.sourceBaselineMergeSha,
       "3de4e2ac2edfe3a68c320e06499b59ac9b724b6f");
     assert.equal(candidate.readinessFilesChanged,3);
+    assert.equal(candidate.maintenanceRoutesChanged,1);
+    assert.equal(candidate.sourceFilesChanged,4);
+    assert.equal(candidate.catalogWritesBlockedDuringBridge,true);
     assert.equal(candidate.stageOnlyGuardsVerified,4);
     assert.equal(candidate.otherFilesUnchanged,true);
     assert.equal(candidate.hasT29OptionsRuntime,false);
@@ -113,6 +116,12 @@ test("T31 signed Stage bridge preserves all existing functionality across 69->70
     const path=join(candidate.bridgeRoot,"apps/ulc-linz/worker");
     const api=await readFile(join(path,"index.ts"),"utf8");
     const pg=await readFile(join(path,"postgres.ts"),"utf8");
+    // T31 MUST block legacy free-text writes from the first deployment on
+    // 69 tables, not merely after the 70th table appears.
+    assert.match(api,/ULC_T31_CATALOG_WRITE_MAINTENANCE/);
+    assert.match(api,/url\.pathname\.startsWith\("\/api\/modules\/exercise-catalog\/"\)/);
+    assert.match(api,/request\.method !== "GET"/);
+    assert.match(api,/request\.method !== "HEAD"/);
     // T31 bridge must NOT activate new options before the 70th table.
     assert.doesNotMatch(api,/function exerciseCatalogOptionsHttpResponse\(/);
     assert.doesNotMatch(pg,/new PostgresUlcExerciseOptionRepository\(/);
