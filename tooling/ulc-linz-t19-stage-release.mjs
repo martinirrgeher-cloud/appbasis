@@ -11,13 +11,14 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assembleUlcT19Source, verifyUlcT19SourceHead } from "./ulc-linz-t19-canonical-banner-release.mjs";
+import { T21_USER_ADMIN_OVERLAY } from "./ulc-linz-t21-user-admin-stage-overlay.mjs";
 
 export const STAGING_WORKER = "appbasis-ulc-linz";
 export const STAGING_URL = "https://appbasis-ulc-linz.martin-irrgeher.workers.dev";
 export const STAGING_DB = "appbasis_ulc_linz_preview";
 export const STAGING_ROLE = "appbasis_ulc_linz_preview_application";
 export const STAGING_CALENDAR_MARKER = "t19-stage-protected";
-export const STAGING_RELEASE = "t20-reviewed-documentation-handoff-20261206";
+export const STAGING_RELEASE = "t21-reviewed-user-admin-20261206";
 
 // The T19 source is an immutable historical release, not today's main.
 // An ordinary edit to main would silently be absent from the Stage Worker.
@@ -113,15 +114,25 @@ export function stageOnlyManifest() {
     T20_STAGE_UI_OVERLAY.t19Blob !== T20_STAGE_UI_OVERLAY.reviewedBlob &&
     !STAGE_ONLY_PATCHES.some(p => p.path === T20_STAGE_UI_OVERLAY.path),
     "T20 overlay must be one isolated, byte-pinned UI file");
+  assertAllowed(T21_USER_ADMIN_OVERLAY.path === "apps/ulc-linz/worker/user-admin-ui.ts" &&
+    T21_USER_ADMIN_OVERLAY.t19Blob === "3974874187a01f077483094bbb00032ed0c13a35" &&
+    T21_USER_ADMIN_OVERLAY.reviewedBlob === "b3304c8045676ebc85fc9016a10276b7adf46a46" &&
+    T21_USER_ADMIN_OVERLAY.patches.length === 13 &&
+    T21_USER_ADMIN_OVERLAY.t19Blob !== T21_USER_ADMIN_OVERLAY.reviewedBlob &&
+    T21_USER_ADMIN_OVERLAY.path !== T20_STAGE_UI_OVERLAY.path &&
+    !STAGE_ONLY_PATCHES.some(p => p.path === T21_USER_ADMIN_OVERLAY.path),
+    "T21 overlay must be exactly one independent, byte-pinned UI file");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     targetWorker: STAGING_WORKER,
     stageDatabase: STAGING_DB,
     stageRole: STAGING_ROLE,
-    overlayFiles: 5,
+    overlayFiles: 6,
     exactReplacements: 10,
     reviewedUiOverlay: T20_STAGE_UI_OVERLAY.path,
-    source: "T19 exact published protected Worker with one reviewed T20 UI file",
+    reviewedUserAdminOverlay: T21_USER_ADMIN_OVERLAY.path,
+    reviewedUserAdminPatches: 13,
+    source: "T19 protected Worker, with reviewed T20 documentation and T21 user-admin UI-only files",
     sourceCodeChangedOutsideIsolatedBuild: false,
     productionSecretOrDbUsed: false,
   });
@@ -169,13 +180,34 @@ export async function assembleUlcT19StageSource(root) {
   await writeFile(uiPath, reviewedUi, { mode: 0o644 });
   assertAllowed(gitBlobHash(await readFile(uiPath)) === T20_STAGE_UI_OVERLAY.reviewedBlob,
     "T20 UI overlay read-back mismatch");
+
+  // T21 user management is a display-only enhancement: never alter login,
+  // session, role, account status, or the pinned production user-admin source.
+  const userUiPath = resolve(base, T21_USER_ADMIN_OVERLAY.path);
+  assertAllowed(userUiPath.startsWith(base + sep), "T21 UI escapes Stage build");
+  const originalUserUi = await readFile(userUiPath);
+  assertAllowed(gitBlobHash(originalUserUi) === T21_USER_ADMIN_OVERLAY.t19Blob,
+    "T21 source fingerprint changed; refusing Stage build");
+  let reviewedUserUi = originalUserUi.toString("utf8");
+  for (const [from,to] of T21_USER_ADMIN_OVERLAY.patches) {
+    reviewedUserUi = replaceExactlyOnce(reviewedUserUi,from,to);
+  }
+  assertAllowed(gitBlobHash(Buffer.from(reviewedUserUi,"utf8")) === T21_USER_ADMIN_OVERLAY.reviewedBlob,
+    "T21 result fingerprint mismatch; refusing Stage build");
+  assertAllowed(reviewedUserUi.includes('id="user-admin-show-technical"') &&
+    reviewedUserUi.includes("function refreshUserAdminAccessPending()") &&
+    reviewedUserUi.includes('user.sourceRole === "admin"'),
+    "T21 display protections missing");
+  await writeFile(userUiPath, reviewedUserUi, { mode: 0o644 });
+  assertAllowed(gitBlobHash(await readFile(userUiPath)) === T21_USER_ADMIN_OVERLAY.reviewedBlob,
+    "T21 Stage UI read-back mismatch");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     buildRoot: base,
-    sourceBase: "T19+reviewed-T20-UI",
+    sourceBase: "T19+reviewed-T20/T21-UI",
     patchedStageOnlyFiles: 4,
-    reviewedUiOverlayFiles: 1,
-    publishedWorkerFilesPreserved: 45,
+    reviewedUiOverlayFiles: 2,
+    publishedWorkerFilesPreserved: 44,
     databaseMigrations: 0,
     targetWorker: STAGING_WORKER,
   });
