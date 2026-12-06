@@ -20,7 +20,12 @@ test("T25 cannot run without explicit Preview DB, least-privilege app role and o
   assert.match(sql, /v_org CONSTANT text := 'ulc-linz-preview'/);
   assert.match(sql, /module_id = 'u12'/);
   assert.match(sql, /group_id = '6d474a2e-c551-43c4-83cd-2800b661c679'/);
-  assert.match(sql, /has_table_privilege\(current_user/);
+  for (const table of ["appbasis_training_group", "ulc_linz_training_module_group", "ulc_linz_youth_group_category"]) {
+    for (const privilege of ["SELECT", "INSERT"]) {
+      assert.ok(sql.includes("has_table_privilege(current_user, 'public." + table + "', '" + privilege + "')"));
+    }
+  }
+  assert.doesNotMatch(sql, /has_table_privilege\([^\n]*'SELECT,INSERT'/);
 });
 
 test("T25 fixture writes only one synthetic group, one module mapping and nine nonpersonal category labels", () => {
