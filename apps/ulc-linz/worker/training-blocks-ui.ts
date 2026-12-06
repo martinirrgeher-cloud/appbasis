@@ -12,14 +12,8 @@ export const ULC_TRAINING_BLOCKS_HTML = `
             <p class="message message--error" id="training-block-message" role="alert" hidden></p>
 
             <section class="card training-block-commandbar" aria-label="Trainingsblöcke filtern">
-              <label class="training-block-filter-search">Suche
+              <label>Suche
                 <input id="training-block-search" type="search" maxlength="160" placeholder="Block suchen …" autocomplete="off" />
-              </label>
-              <label>Gruppe
-                <select id="training-block-audience-filter">
-                  <option value="all">Alle Gruppen</option>
-                  <option value="clubwide">Generell gültig</option>
-                </select>
               </label>
               <label>Kategorie
                 <select id="training-block-category-filter">
@@ -28,8 +22,14 @@ export const ULC_TRAINING_BLOCKS_HTML = `
                 </select>
               </label>
               <details class="training-block-extra-filters">
-                <summary class="ab-disclosure">Statusfilter <span class="training-block-extra-filters__state" id="training-block-filter-summary-state"></span></summary>
+                <summary class="ab-disclosure">Weitere Filter <span class="training-block-extra-filters__state" id="training-block-filter-summary-state"></span></summary>
                 <div class="training-block-extra-filters__fields">
+                  <label>Gruppe
+                    <select id="training-block-audience-filter">
+                      <option value="all">Alle Gruppen</option>
+                      <option value="clubwide">Generell gültig</option>
+                    </select>
+                  </label>
                   <label>Status
                     <select id="training-block-status-filter">
                       <option value="active">Aktiv</option>
@@ -171,7 +171,7 @@ export const ULC_TRAINING_BLOCKS_CSS = `
 }
 .training-block-commandbar {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 8px;
   margin-bottom: 10px;
   padding: 12px;
@@ -203,11 +203,10 @@ export const ULC_TRAINING_BLOCKS_CSS = `
 }
 .training-block-extra-filters__fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   padding: 6px 0 4px;
 }
-.training-block-extra-filters__fields > label { max-width: 280px; }
 .training-block-filter-feedback {
   display: flex;
   min-height: 32px;
@@ -676,7 +675,6 @@ body.training-block-editor-open { overflow: hidden; }
     gap: 8px;
     padding: 10px;
   }
-  .training-block-filter-search { grid-column: 1 / -1; }
   .training-block-extra-filters { grid-column: 1 / -1; }
   .training-block-filter-feedback { flex-wrap: wrap; }
   .training-block-form-grid { grid-template-columns: 1fr; }
@@ -1237,8 +1235,7 @@ function renderTrainingBlocks() {
     );
   });
 
-  // The group selector is always visible; only the collapsed status filter counts here.
-  const advancedCount = Number(status !== "active");
+  const advancedCount = Number(audience !== "all") + Number(status !== "active");
   if (trainingBlockElements.filterSummaryState) {
     trainingBlockElements.filterSummaryState.textContent =
       advancedCount > 0 ? String(advancedCount) + " aktiv" : "";
