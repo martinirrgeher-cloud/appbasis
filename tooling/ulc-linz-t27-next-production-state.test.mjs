@@ -83,6 +83,7 @@ test("T27 must fail closed unless exact signed live T23 is at 100%, with zero ex
     x=>x.expectedNewVersion=ids[9],
     x=>x.versionsResponse.result.splice(9,1), // remove T23 signed base
     x=>x.versionsResponse.result.push(entry(ids[9],nextSha)), // candidate already uploaded
+    x=>x.versionsResponse.result.push(entry(ids[9],nextSha,"c".repeat(64))), // untrusted next with stale HMAC
     x=>x.versionsResponse.result.push(entry(ids[9],T23_LIVE_RELEASE_SHA)), // duplicate base tag
     x=>x.deploymentsResponse.result.deployments[0].versions[0].version_id=ids[7],
     x=>x.deploymentsResponse.result.deployments[0].versions[0].percentage=50,
@@ -146,6 +147,7 @@ test("T27 must reject missing or malformed provenance, inventory and signed vers
     x=>x.versionsResponse.result.push(entry(ids[7],T23_LIVE_RELEASE_SHA)),
     x=>x.versionsResponse.result[9].id="invalid-version",
     x=>x.versionsResponse.result[9].annotations["workers/message"]="wrong-sha",
+    x=>x.versionsResponse.result.push(entry(ids[7],T23_LIVE_RELEASE_SHA,"c".repeat(64))),
     x=>x.authHmac="",
     x=>x.originHmac="0".repeat(63),
   ];
