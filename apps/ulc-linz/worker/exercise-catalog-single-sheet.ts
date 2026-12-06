@@ -290,7 +290,7 @@ function convertRows(
     const category=byLabel(cats,cell(cs,1),"Kategorie");
     const sub=cell(cs,2);
     if(sub){
-      const o=byLabel(subs,sub,"Unterkategorie");
+      const o=byLabel(subs.filter(candidate=>candidate.parentKey===category.key),sub,"Unterkategorie");
       if(o.parentKey!==category.key)
         fail("Unterkategorie '"+sub+"' gehört nicht zur Kategorie '"+category.label+"' (Zeile "+row.rowNumber+").");
     }
