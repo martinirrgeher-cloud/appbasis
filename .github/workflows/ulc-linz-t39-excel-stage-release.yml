@@ -111,11 +111,11 @@ jobs:
             echo "::add-mask::$value"
           done
           node --input-type=module <<'NODE'
-          import {validateUlcLinzD4PreviewDatabaseCredentials} from "./tooling/ulc-linz-d4-preview-hyperdrive.mjs";
-          const p=validateUlcLinzD4PreviewDatabaseCredentials({
-            applicationDatabaseUrl:process.env.APPBASIS_DATABASE_URL,
-            securityLogDatabaseUrl:process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
-          });
+          import {validateUlcLinzD4PreviewDatabaseUrls} from "./tooling/ulc-linz-d4-preview-hyperdrive.mjs";
+          const p=validateUlcLinzD4PreviewDatabaseUrls(
+            process.env.APPBASIS_DATABASE_URL,
+            process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
+          );
           if(p.application.database!=="appbasis_ulc_linz_preview"||
             p.application.user!=="appbasis_ulc_linz_preview_application"||
             p.securityLog.user!=="appbasis_ulc_linz_preview_security_log")
