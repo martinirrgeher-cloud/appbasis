@@ -22,7 +22,7 @@ const pinned=Object.freeze({
   router:"1e19ec68e58787440982b3df016b0c908e95d7a7",
   importer:"381f013a1af18b204f7a7257fcc87e35019b9fe3",
   indicator:"e475a15c40b5072a1db7eda6667d28ac2818b144",
-  module:"e26442120178e0c8791a183f465796fd9e0a1103",
+  module:"44825682ef6655519254939909554ead7f57da4e",
   indicatorTest:"f213fca639a277471d93752944e5e8ce329c949f",
   singleSheetTest:"cdc13117d490c88b6dbb84cca99119bfa2c13b42",
 });
