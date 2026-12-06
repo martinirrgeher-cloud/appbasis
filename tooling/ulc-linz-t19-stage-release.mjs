@@ -12,13 +12,14 @@ import { resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assembleUlcT19Source, verifyUlcT19SourceHead } from "./ulc-linz-t19-canonical-banner-release.mjs";
 import { T21_USER_ADMIN_OVERLAY } from "./ulc-linz-t21-user-admin-stage-overlay.mjs";
+import { T22_TRAINING_BLOCKS_OVERLAY } from "./ulc-linz-t22-training-block-stage-overlay.mjs";
 
 export const STAGING_WORKER = "appbasis-ulc-linz";
 export const STAGING_URL = "https://appbasis-ulc-linz.martin-irrgeher.workers.dev";
 export const STAGING_DB = "appbasis_ulc_linz_preview";
 export const STAGING_ROLE = "appbasis_ulc_linz_preview_application";
 export const STAGING_CALENDAR_MARKER = "t19-stage-protected";
-export const STAGING_RELEASE = "t21-reviewed-user-admin-20261206";
+export const STAGING_RELEASE = "t22-reviewed-mobile-training-block-filters-20261206";
 
 // The T19 source is an immutable historical release, not today's main.
 // An ordinary edit to main would silently be absent from the Stage Worker.
@@ -122,17 +123,27 @@ export function stageOnlyManifest() {
     T21_USER_ADMIN_OVERLAY.path !== T20_STAGE_UI_OVERLAY.path &&
     !STAGE_ONLY_PATCHES.some(p => p.path === T21_USER_ADMIN_OVERLAY.path),
     "T21 overlay must be exactly one independent, byte-pinned UI file");
+  assertAllowed(T22_TRAINING_BLOCKS_OVERLAY.path === "apps/ulc-linz/worker/training-blocks-ui.ts" &&
+    T22_TRAINING_BLOCKS_OVERLAY.t19Blob === "b34e21553ed032bf1acb896829d64bd77bbf0f14" &&
+    T22_TRAINING_BLOCKS_OVERLAY.reviewedBlob === "627b9676e7728005b00dd86b20ba6a0cbcbc813a" &&
+    T22_TRAINING_BLOCKS_OVERLAY.patches.length === 5 &&
+    T22_TRAINING_BLOCKS_OVERLAY.t19Blob !== T22_TRAINING_BLOCKS_OVERLAY.reviewedBlob &&
+    ![T20_STAGE_UI_OVERLAY.path,T21_USER_ADMIN_OVERLAY.path,
+      ...STAGE_ONLY_PATCHES.map(p => p.path)].includes(T22_TRAINING_BLOCKS_OVERLAY.path),
+    "T22 overlay must be exactly one independent, byte-pinned UI file");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     targetWorker: STAGING_WORKER,
     stageDatabase: STAGING_DB,
     stageRole: STAGING_ROLE,
-    overlayFiles: 6,
+    overlayFiles: 7,
     exactReplacements: 10,
     reviewedUiOverlay: T20_STAGE_UI_OVERLAY.path,
     reviewedUserAdminOverlay: T21_USER_ADMIN_OVERLAY.path,
     reviewedUserAdminPatches: 8,
-    source: "T19 protected Worker, with reviewed T20 documentation and T21 user-admin UI-only files",
+    reviewedTrainingBlocksOverlay: T22_TRAINING_BLOCKS_OVERLAY.path,
+    reviewedTrainingBlocksPatches: 5,
+    source: "T19 protected Worker, plus reviewed isolated T20/T21/T22 UI files",
     sourceCodeChangedOutsideIsolatedBuild: false,
     productionSecretOrDbUsed: false,
   });
@@ -203,13 +214,35 @@ export async function assembleUlcT19StageSource(root) {
   await writeFile(userUiPath, reviewedUserUi, { mode: 0o644 });
   assertAllowed(gitBlobHash(await readFile(userUiPath)) === T21_USER_ADMIN_OVERLAY.reviewedBlob,
     "T21 Stage UI read-back mismatch");
+
+  // T22 changes only the presentation of existing group, clubwide, category,
+  // and status filters. Their query/storage semantics remain unchanged.
+  const blocksUiPath = resolve(base, T22_TRAINING_BLOCKS_OVERLAY.path);
+  assertAllowed(blocksUiPath.startsWith(base + sep), "T22 UI escapes Stage build");
+  const originalBlocksUi = await readFile(blocksUiPath);
+  assertAllowed(gitBlobHash(originalBlocksUi) === T22_TRAINING_BLOCKS_OVERLAY.t19Blob,
+    "T22 source fingerprint changed; refusing Stage build");
+  let reviewedBlocksUi = originalBlocksUi.toString("utf8");
+  for (const [from,to] of T22_TRAINING_BLOCKS_OVERLAY.patches) {
+    reviewedBlocksUi = replaceExactlyOnce(reviewedBlocksUi,from,to);
+  }
+  assertAllowed(gitBlobHash(Buffer.from(reviewedBlocksUi,"utf8")) === T22_TRAINING_BLOCKS_OVERLAY.reviewedBlob,
+    "T22 result fingerprint mismatch; refusing Stage build");
+  assertAllowed(reviewedBlocksUi.includes('class="training-block-filter-search"') &&
+    reviewedBlocksUi.includes('<option value="clubwide">Generell gültig</option>') &&
+    reviewedBlocksUi.includes('<summary class="ab-disclosure">Statusfilter') &&
+    reviewedBlocksUi.includes('const advancedCount = Number(status !== "active");'),
+    "T22 mobile/clubwide UI guard absent");
+  await writeFile(blocksUiPath, reviewedBlocksUi, { mode: 0o644 });
+  assertAllowed(gitBlobHash(await readFile(blocksUiPath)) === T22_TRAINING_BLOCKS_OVERLAY.reviewedBlob,
+    "T22 Stage UI read-back mismatch");
   return Object.freeze({
     releaseId: STAGING_RELEASE,
     buildRoot: base,
-    sourceBase: "T19+reviewed-T20/T21-UI",
+    sourceBase: "T19+reviewed-T20/T21/T22-UI",
     patchedStageOnlyFiles: 4,
-    reviewedUiOverlayFiles: 2,
-    publishedWorkerFilesPreserved: 44,
+    reviewedUiOverlayFiles: 3,
+    publishedWorkerFilesPreserved: 43,
     databaseMigrations: 0,
     targetWorker: STAGING_WORKER,
   });
