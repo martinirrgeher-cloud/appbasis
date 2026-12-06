@@ -33,6 +33,7 @@ test("T30 uses exact protected T29 construction and tests BOTH reconstructed wor
   assert.match(workflow,/p\.requiresSeparateProdDbGo!==true/);
   assert.match(workflow,/p\.requiresNewBackendReleasePipeline!==true/);
   assert.match(workflow,/for kind in stageRoot productionRoot; do/);
+  assert.match(workflow,/node "\$GITHUB_WORKSPACE\/tooling\/ulc-linz-t30-test-fixture\.mjs" "\$root"/);
   assert.match(workflow,/pnpm install --frozen-lockfile/);
   assert.match(workflow,/pnpm --filter @appbasis\/app-ulc-linz typecheck/);
   assert.match(workflow,/pnpm --filter @appbasis\/training-documentation typecheck/);
@@ -55,6 +56,7 @@ test("T30 cleans only owned isolated worktrees on success and all failures",()=>
   assert.match(workflow,/name: Remove both owned candidate worktrees also on failure\n        if: always\(\)/);
   assert.match(workflow,/await cleanupUlcT29DualBuild\(JSON\.parse\(await readFile\(f,"utf8"\)\)\)/);
   assert.match(workflow,/await rm\(f\)/);
+  assert.match(workflow,/\n          NODE\n          fi\n/);
   assert.match(workflow,/No Cloudflare, Neon, DB mutation, Worker upload or traffic action/);
   assert.match(workflow,/Protected backend\+schema Stage release and operator GO remain separate/);
 });
