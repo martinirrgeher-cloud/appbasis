@@ -266,7 +266,7 @@ function convertRows(
 ):ReadonlyMap<string,readonly Row[]>{
   const headerRow=rows[0];
   if(!headerRow)throw Error("Die Datei hat keine Überschrift.");
-  const headerCells=headerRow.cells.map(v=>v.trim());
+  const headerCells=headerRow.cells.map(v=>(v??"").trim());
   const totalHeaders=headerCells.reduce((end,v,i)=>v?i+1:end,0);
   const counts=requireSheetLayout(headerCells.slice(0,totalHeaders));
   const width=columnsFor(counts).length;
@@ -280,7 +280,7 @@ function convertRows(
   const pars=active(catalog,"parameter");
   const normalizedNames=new Set<string>();
   for(const row of rows.slice(1)){
-    const cs=row.cells.slice(0,width).map(s=>s.trim());
+    const cs=row.cells.slice(0,width).map(s=>(s??"").trim());
     if(!cs.some(Boolean))continue; // ignore hidden source lists
     const name=cell(cs,0);
     if(!name)fail("Übungsname fehlt in Zeile "+row.rowNumber+".");
