@@ -8,6 +8,7 @@ import {
 } from "./ulc-linz-t19-stage-release.mjs";
 import { renderUlcT19StageConfig } from "./ulc-linz-t19-stage-config.mjs";
 import { T21_USER_ADMIN_OVERLAY } from "./ulc-linz-t21-user-admin-stage-overlay.mjs";
+import { T22_TRAINING_BLOCKS_OVERLAY } from "./ulc-linz-t22-training-block-stage-overlay.mjs";
 
 const SHA = "a".repeat(40);
 describe("T19 isolated stage derivative", () => {
@@ -84,6 +85,37 @@ describe("T19 isolated stage derivative", () => {
     assert.ok(revised.includes('expectedGrants: snapshot.expectedGrants'));
     assert.ok(revised.includes('expectedRevokes: snapshot.expectedRevokes'));
   });
+  it("reveals group and clubwide controls on mobile only within the hash-reviewed T22 Stage UI", async () => {
+    assert.equal(T22_TRAINING_BLOCKS_OVERLAY.path, "apps/ulc-linz/worker/training-blocks-ui.ts");
+    assert.equal(T22_TRAINING_BLOCKS_OVERLAY.t19Blob, "b34e21553ed032bf1acb896829d64bd77bbf0f14");
+    assert.equal(T22_TRAINING_BLOCKS_OVERLAY.reviewedBlob, "627b9676e7728005b00dd86b20ba6a0cbcbc813a");
+    assert.equal(T22_TRAINING_BLOCKS_OVERLAY.patches.length, 5);
+    assert.ok(STAGE_ONLY_PATCHES.every(p => p.path !== T22_TRAINING_BLOCKS_OVERLAY.path));
+    assert.notEqual(T22_TRAINING_BLOCKS_OVERLAY.path, T20_STAGE_UI_OVERLAY.path);
+    assert.notEqual(T22_TRAINING_BLOCKS_OVERLAY.path, T21_USER_ADMIN_OVERLAY.path);
+    const protectedSource = await readFile(new URL("../" + T22_TRAINING_BLOCKS_OVERLAY.path, import.meta.url));
+    const hashBlob = bytes => createHash("sha1")
+      .update("blob " + bytes.length + "\0").update(bytes).digest("hex");
+    assert.equal(hashBlob(protectedSource), T22_TRAINING_BLOCKS_OVERLAY.t19Blob);
+    let revised = protectedSource.toString("utf8");
+    for (const [from,to] of T22_TRAINING_BLOCKS_OVERLAY.patches) {
+      assert.ok(from.length && to.length && from !== to);
+      revised = replaceExactlyOnce(revised,from,to);
+    }
+    assert.equal(hashBlob(Buffer.from(revised,"utf8")), T22_TRAINING_BLOCKS_OVERLAY.reviewedBlob);
+    const groupPos = revised.indexOf('id="training-block-audience-filter"');
+    const categoryPos = revised.indexOf('id="training-block-category-filter"');
+    const statusDetailsPos = revised.indexOf('<details class="training-block-extra-filters">');
+    assert.ok(groupPos > 0 && categoryPos > groupPos && statusDetailsPos > categoryPos);
+    assert.ok(revised.includes('<option value="clubwide">Generell gültig</option>'));
+    assert.ok(revised.includes('class="training-block-filter-search"'));
+    assert.ok(revised.includes('.training-block-filter-search { grid-column: 1 / -1; }'));
+    assert.ok(revised.includes('const advancedCount = Number(status !== "active");'));
+    // Important: group and category queries are exactly the same predicates as before.
+    assert.ok(revised.includes('!block.revision.audienceIds.includes(audience)'));
+    assert.ok(revised.includes('block.revision.category !== category'));
+    assert.ok(revised.includes('trainingBlockElements.filterReset?.addEventListener("click", resetTrainingBlockFilters)'));
+  });
   it("runs guarded database preflight inside the already-installed immutable T19 tree", async () => {
     const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
     const start = workflow.indexOf("      - name: Check real Stage schema, exact application role and essential protection (read only)");
@@ -112,9 +144,9 @@ describe("T19 isolated stage derivative", () => {
     assert.match(step, /grep -F 'message\.textContent = "Separate Testumgebung' "\$script"/);
     assert.doesNotMatch(step, /grep -F 'Separate Testumgebung' "\$page"/);
     assert.match(step, /diff -q "\$RUNNER_TEMP\/production-version-before\.txt" "\$RUNNER_TEMP\/production-version-after\.txt"/);
-    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T21-STAGE/);
+    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T22-STAGE/);
     assert.match(workflow, /- verify/);
-    const deployStart = workflow.indexOf("      - name: Deploy reviewed T20 and T21 UI only to isolated Stage Worker");
+    const deployStart = workflow.indexOf("      - name: Deploy reviewed T20/T21/T22 UI only to isolated Stage Worker");
     assert.ok(deployStart >= 0, "required Stage-only deploy step missing");
     const deployStep = workflow.slice(deployStart);
     assert.match(deployStep, /if: inputs\.mode == 'deploy'/);
