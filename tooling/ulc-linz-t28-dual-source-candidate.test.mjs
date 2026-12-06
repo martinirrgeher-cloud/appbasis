@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ function worktreeRegistrations() {
 let futureRecipe;
 async function reviewedFixture() {
   if (futureRecipe) return futureRecipe;
-  const root=await mkdtemp(join(tmpdir(),"ulc-t28-synthetic-review-"));
+  const root=await realpath(await mkdtemp(join(tmpdir(),"ulc-t28-synthetic-review-")));
   try {
     await assembleUlcT23Source(join(root, "production"));
     const bytes=await readFile(join(root,"production",UI));
@@ -179,6 +179,43 @@ test("T28 normal auto-cleanup unregisters both Git worktrees; arbitrary cleanup 
     stageRoot:join(process.cwd(),"preview"),
     productionRoot:join(process.cwd(),"production")
   }),/cleanup target is not an owned isolated T28 build/);
+});
+
+test("T28 Git worktree cleanup resolves symlinked TMPDIR aliases without leaking registrations", async () => {
+  const recipe=await reviewedFixture(); // Cache original reviewed source before changing TMPDIR.
+  const baseline=worktreeRegistrations();
+  const outer=await realpath(await mkdtemp(join(tmpdir(),"ulc-t28-symlink-root-")));
+  const physical=join(outer,"physical");
+  const alias=join(outer,"temp-alias");
+  await mkdir(physical);
+  await symlink(physical,alias,"dir");
+  const previous=process.env.TMPDIR;
+  process.env.TMPDIR=alias;
+  let kept;
+  try {
+    assert.equal(await realpath(tmpdir()),physical);
+    kept=await assembleUlcT28DualCandidate(recipe,{keepBuild:true});
+    assert.ok(kept.buildRoot.startsWith(physical+"/"),
+      "build paths must use canonical physical temp directory");
+    const names=worktreeRegistrations();
+    assert.ok(names.has(kept.stageRoot));
+    assert.ok(names.has(kept.productionRoot));
+    await cleanupUlcT28DualBuild(kept);
+    kept=null;
+    assert.deepEqual(worktreeRegistrations(),baseline,
+      "symlink TMPDIR worktree registrations must be fully removed");
+
+    // Also cover default success cleanup under the same symlink alias.
+    const auto=await assembleUlcT28DualCandidate(recipe);
+    assert.equal(auto.sourceInventoriesIdentical,true);
+    assert.deepEqual(worktreeRegistrations(),baseline,
+      "automatic symlink TMPDIR cleanup must leave Git metadata unchanged");
+  } finally {
+    if (kept) await cleanupUlcT28DualBuild(kept);
+    if (previous===undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR=previous;
+    await rm(outer,{recursive:true,force:true});
+  }
 });
 
 test("T28 itself has no network/provider/SQL/permission mutations",()=>{
