@@ -3,7 +3,7 @@
   "sourceBaseReleaseSha": "0c2325b534c5ebbd5e7581c6bb027baa1c73819d",
   "featureId": "ulc-t29-exercise-vocabulary",
   "patchPath": "tooling/ulc-linz-t29-worker-feature.patch",
-  "patchBlob": "b999cc2af7e34ba94e53dfbd3f03d81af6131253",
+  "patchBlob": "addf4683f66f798276723c2f9cbe8dd2bc5e476e",
   "changedFiles": [
     {
       "path": "apps/ulc-linz/worker/exercise-catalog-domain.ts",
@@ -42,18 +42,23 @@
     },
     {
       "path": "apps/ulc-linz/worker/index.ts",
-      "beforeBlob": "5e228ac39fc8b1bc3b3dce7275a73d89de6742a4",
-      "afterBlob": "7a6b05ab524b51a5fdc350f1da0af9c38a97ba72"
+      "beforeBlob": "d6759991b53a4aa5a9392571d91c8102d0b09724",
+      "afterBlob": "b121414b4a0fa868f2337d499403725d6c348b78"
     },
     {
       "path": "apps/ulc-linz/worker/postgres.ts",
-      "beforeBlob": "bc5e22aaef1305d0cbae0820aacacf70c57d46a1",
-      "afterBlob": "dde7c2b3daa3c0d3ac8c893df621946581220840"
+      "beforeBlob": "7adc5da50e9f5aadd2f90ea471c7f67fc86d4c63",
+      "afterBlob": "a975d5887dea7f42af01c81b9ea2b6c756fb97f0"
     },
     {
       "path": "apps/ulc-linz/worker/ui.ts",
       "beforeBlob": "2547f5a1f8e9c1c1f7400f0f21247003346c3b02",
       "afterBlob": "31ce3eb6404ced467c599c12ce4b559466972567"
+    },
+    {
+      "path": "apps/ulc-linz/worker/training-plans-ui.ts",
+      "beforeBlob": "95c77807eeca5d4dd29c51540b78dce735fc946d",
+      "afterBlob": "b7b411991f07fc7a8d102c7e7b87833014828fb8"
     }
   ],
   "newFiles": [
