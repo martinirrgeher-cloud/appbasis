@@ -328,8 +328,12 @@ function convertRows(
       cell(cs,4),cell(cs,5),cell(cs,6),cell(cs,7),
       equipment.join("; "),videos[0]??"",cell(cs,8)||"ja",
     ]});
-    for(const group of groups)
-      gr.push({rowNumber:row.rowNumber,cells:[key,"",name,"",group]});
+    for(const group of groups){
+      // A full group name may equal ANOTHER group's short name.
+      // Resolve against authorized full names here, never expose ID in XLSX.
+      const resolved=byName(catalog.trainingGroups,group,"Trainingsgruppe");
+      gr.push({rowNumber:row.rowNumber,cells:[key,"",name,resolved.id,resolved.name]});
+    }
     for(const p of paramRows)pa.push(p);
     const ids=similars.map(value=>byName(catalog.items,value,"Ähnliche Übung").id);
     ext.push({rowNumber:row.rowNumber,cells:[
