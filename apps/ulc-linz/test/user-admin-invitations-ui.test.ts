@@ -258,6 +258,7 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
     hidden: boolean; disabled: boolean; title: string;
     dataset: Record<string, string>; children: Node[];
     append: (...nodes: Node[]) => void; replaceChildren: () => void;
+    querySelectorAll: (selector: string) => Node[];
   };
   function element(tag: string): Node {
     const node: Node = {
@@ -265,13 +266,24 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
       disabled: false, title: "", dataset: {}, children: [],
       append(...nodes) { this.children.push(...nodes); },
       replaceChildren() { this.children = []; },
+      querySelectorAll(selector) {
+        if (selector !== "[data-user-access-module]") {
+          throw new Error("Unsupported selector in test fixture: " + selector);
+        }
+        const walk = (nodes: Node[]): Node[] =>
+          nodes.flatMap(child => [
+            ...(child.dataset.userAccessModule ? [child] : []),
+            ...walk(child.children),
+          ]);
+        return walk(this.children);
+      },
     };
     return node;
   }
   const accessList = element("div");
   const elements = {
     accessList, accessName: element("p"), accessScope: element("p"),
-    accessSave: element("button"), profileRow: element("label"),
+    accessSave: element("button"), accessPending: element("p"), profileRow: element("label"),
     profile: element("select"),
   };
   const snapshot = {
@@ -280,11 +292,15 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
       key, label, level: key === "u12" ? "edit" : "none", editable: true,
     })),
   };
-  const render = new Function(
+  const harness = new Function(
     "document", "userAdminElements", "userAdminAccessSnapshot",
-    script.slice(start, end) + "\nreturn renderUserAdminAccess;",
-  )({ createElement: element }, elements, snapshot) as () => void;
-  render();
+    "let userAdminBusy = false;\n" + script.slice(start, end) +
+      "\nreturn { renderUserAdminAccess, refresh: typeof refreshUserAdminAccessPending === 'function' ? refreshUserAdminAccessPending : null };",
+  )({ createElement: element }, elements, snapshot) as {
+    renderUserAdminAccess: () => void;
+    refresh: (() => void) | null;
+  };
+  harness.renderUserAdminAccess();
   const headings = accessList.children.filter(child => child.tag === "h3");
   expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
   expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
@@ -302,4 +318,17 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
   expect(rows[2]?.children[1]?.value).toBe("none");
   expect(accessList.children[0]?.textContent).toBe("Anwesenheit");
   expect(accessList.children[4]?.textContent).toBe("Weitere Module");
+  // T19 has no pending-change indicator; T21 overlays add it to the same render path.
+  if (harness.refresh) {
+    expect(elements.accessSave.disabled).toBe(true);
+    expect(elements.accessPending.textContent).toBe("Keine ungespeicherten Änderungen.");
+    expect(elements.accessPending.dataset.dirty).toBe("false");
+    const u12Select = rows[1]?.children[1];
+    if (!u12Select) throw new Error("U12 permission selector missing");
+    u12Select.value = "view";
+    harness.refresh();
+    expect(elements.accessSave.disabled).toBe(false);
+    expect(elements.accessPending.dataset.dirty).toBe("true");
+    expect(elements.accessPending.textContent).toContain("1 Modulrechte");
+  }
 });
