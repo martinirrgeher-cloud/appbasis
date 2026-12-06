@@ -784,7 +784,39 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
      },
  
      async read(
-@@ -188,12 +218,16 @@
+@@ -183,17 +213,48 @@
+       return repository.read(organizationId, identityId, exerciseId);
+     },
+ 
++    /** A detail editor must never combine a freshly loaded item with
++     * an older browser vocabulary (or vice versa). Hold the same shared
++     * per-organization advisory lock as the full overview throughout both
++     * independently pooled reads; an option rename takes the exclusive lock.
++     */
++    async readWithVocabulary(
++      organizationId: string,
++      identityId: string,
++      exerciseId: string,
++    ): Promise<{
++      readonly item: UlcExerciseCatalogRecord | null;
++      readonly vocabulary?: readonly UlcExerciseOption[];
++    }> {
++      const load=async()=>{
++        const [item,vocabulary]=await Promise.all([
++          repository.read(organizationId,identityId,exerciseId),
++          options===undefined?Promise.resolve(undefined):options.list(organizationId),
++        ]);
++        return Object.freeze({
++          item,
++          ...(vocabulary===undefined?{}:{vocabulary}),
++        });
++      };
++      return options===undefined?load():
++        await options.withReadLock(organizationId,load);
++    },
++
+     async create(
+       organizationId: string,
        identityId: string,
        input: CreateUlcExerciseCatalogItemInput,
      ): Promise<UlcExerciseCatalogRecord> {
@@ -807,7 +839,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/wo
      },
  
      async update(
-@@ -202,19 +236,15 @@
+@@ -202,19 +263,15 @@
        exerciseId: string,
        input: CreateUlcExerciseCatalogItemInput,
      ): Promise<UlcExerciseCatalogRecord> {
@@ -845,7 +877,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
  export const ULC_EXERCISE_CATALOG_HTML = `
            <section class="app-section" data-app-section="exercise-catalog" id="exercise-catalog" hidden>
              <section class="hero exercise-catalog-hero ab-training-page-header">
-@@ -17,6 +19,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
+@@ -17,6 +19,7 @@
  
              <p class="message message--error" id="exercise-catalog-message" role="alert" hidden></p>
              <p class="message message--success" id="exercise-catalog-success" role="status" hidden></p>
@@ -853,7 +885,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
  
              <section class="card exercise-catalog-commandbar" aria-label="Übungskatalog durchsuchen">
                <label class="exercise-catalog-search">Suche
-@@ -153,7 +156,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
+@@ -153,7 +156,7 @@
                            <select id="exercise-catalog-category" required></select>
                          </label>
                          <label>Unterkategorie
@@ -862,7 +894,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
                          </label>
                          <label>Schwierigkeit
                            <select id="exercise-catalog-difficulty">
-@@ -166,9 +169,10 @@ export const ULC_EXERCISE_CATALOG_HTML = `
+@@ -166,9 +169,10 @@
                          <label class="exercise-catalog-wide">Trainingsziel
                            <input id="exercise-catalog-goal" maxlength="240" />
                          </label>
@@ -876,7 +908,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
                        </div>
                      </section>
  
-@@ -1114,13 +1118,126 @@ let exerciseCatalogImportPreviewToken = null;
+@@ -1114,14 +1118,127 @@
  let exerciseCatalogImportFileDraft = null;
  let exerciseCatalogImportResultData = null;
  let exerciseCatalogEditorReviewMode = false;
@@ -901,7 +933,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
  function parameterMeta(key) {
 -  return EXERCISE_PARAMETER_META.find((parameter) => parameter.key === key) || null;
 +  return exerciseCatalogParameterMeta().find((parameter) => parameter.key === key) || null;
-+}
+ }
 +function isExerciseCatalogOption(option) {
 +  return option!==null&&typeof option==="object"&&
 +    ["category","subcategory","material","parameter"].includes(option.kind)&&
@@ -1003,10 +1035,11 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
 +    label.append(input,caption);
 +    box.append(label);
 +  }
- }
++}
  
  function isExerciseCatalogItem(item) {
-@@ -1131,7 +1248,7 @@ function isExerciseCatalogItem(item) {
+   if (
+@@ -1131,7 +1248,7 @@
      item.id.length === 0 ||
      typeof item.name !== "string" ||
      item.name.length < 2 ||
@@ -1015,7 +1048,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
      (item.difficultyKey !== null &&
        !EXERCISE_DIFFICULTIES.some(
          (difficulty) => difficulty.key === item.difficultyKey,
-@@ -1207,6 +1324,10 @@ async function bootstrapExerciseCatalog() {
+@@ -1207,6 +1324,10 @@
      const groups = payload?.catalog?.trainingGroups;
      const features = payload?.module?.features;
      const edit = payload?.access?.edit;
@@ -1026,7 +1059,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
      if (
        payload?.module?.moduleId !== "exercise_catalog" ||
        features === null ||
-@@ -1254,15 +1375,15 @@ function initializeExerciseCatalogFilters() {
+@@ -1254,7 +1375,7 @@
    replaceExerciseCatalogSelectOptions(
      elements.exerciseCatalogCategoryFilter,
      [{ value: "", label: "Alle Kategorien" }].concat(
@@ -1035,7 +1068,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
          value: category.key,
          label: category.label,
        })),
-     ),
+@@ -1262,7 +1383,7 @@
    );
    replaceExerciseCatalogSelectOptions(
      elements.exerciseCatalogCategory,
@@ -1044,7 +1077,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
        value: category.key,
        label: category.label,
      })),
-@@ -1289,6 +1410,8 @@ function initializeExerciseCatalogFilters() {
+@@ -1289,6 +1410,8 @@
    );
    renderExerciseCatalogGroupChecks([]);
    renderExerciseCatalogParameterSelect();
@@ -1053,7 +1086,21 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
  }
  
  function replaceExerciseCatalogSelectOptions(select, options) {
-@@ -1727,17 +1850,13 @@ function populateExerciseCatalogEditor(item, options = {}) {
+@@ -1584,6 +1707,13 @@
+       "/api/modules/exercise-catalog/" + encodeURIComponent(id),
+     );
+     if (generation !== exerciseCatalogSessionGeneration) return;
++    // The item GET includes a vocabulary from the SAME server-side
++    // advisory-locked read. Applying it before validation/editor rendering
++    // preserves material and subcategory checkbox selections after renames.
++    const vocabulary=payload?.vocabulary;
++    if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
++      throw new Error("INVALID_EXERCISE_VOCABULARY");
++    applyExerciseCatalogVocabulary(vocabulary);
+     if (!isExerciseCatalogItem(payload?.item)) {
+       throw new Error("INVALID_EXERCISE_CATALOG_ITEM");
+     }
+@@ -1727,17 +1857,13 @@
  
    if (elements.exerciseCatalogName) elements.exerciseCatalogName.value = item.name || "";
    if (elements.exerciseCatalogCategory) elements.exerciseCatalogCategory.value = item.categoryKey || "";
@@ -1073,7 +1120,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
    if (elements.exerciseCatalogVideoUrl) elements.exerciseCatalogVideoUrl.value = item.videoUrl || "";
    if (elements.exerciseCatalogVideoUrls) {
      elements.exerciseCatalogVideoUrls.value = Array.isArray(item.videoUrls)
-@@ -2252,7 +2371,7 @@ function renderExerciseCatalogParameterSelect() {
+@@ -2252,7 +2378,7 @@
    if (!select) return;
    const selected = select.value;
    const used = new Set(exerciseCatalogParameterDrafts.map((parameter) => parameter.key));
@@ -1082,7 +1129,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
    replaceExerciseCatalogSelectOptions(
      select,
      available.length === 0
-@@ -2410,20 +2529,8 @@ function numericInputValue(input) {
+@@ -2410,20 +2536,8 @@
  }
  
  function parseExerciseEquipment() {
@@ -1105,7 +1152,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
  }
  
  function exerciseCatalogFormPayload() {
-@@ -3151,6 +3258,10 @@ async function refreshExerciseCatalogAfterImport() {
+@@ -3151,6 +3265,10 @@
    const groups = payload?.catalog?.trainingGroups;
    const features = payload?.module?.features;
    const edit = payload?.access?.edit;
@@ -1116,7 +1163,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
    if (
      payload?.module?.moduleId !== "exercise_catalog" ||
      features === null ||
-@@ -3595,6 +3706,7 @@ for (const control of document.querySelectorAll("[data-exercise-catalog-tab]"))
+@@ -3595,6 +3713,7 @@
    });
  }
  elements.exerciseCatalogCategory?.addEventListener("change", () => {
@@ -1124,11 +1171,10 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-ui.ts b/apps/ulc-linz/worker/
    const selected = [
      ...(elements.exerciseCatalogSimilar?.querySelectorAll(
        "input[type='checkbox']:checked",
-
 diff --git a/apps/ulc-linz/worker/index.ts b/apps/ulc-linz/worker/index.ts
 --- a/apps/ulc-linz/worker/index.ts
 +++ b/apps/ulc-linz/worker/index.ts
-@@ -69,6 +69,7 @@ import {
+@@ -70,6 +70,7 @@
    UlcExerciseCatalogNotFoundError,
  } from "./exercise-catalog-postgres";
  import { UlcExerciseCatalogWriteQuiescedError } from "./exercise-catalog-runtime";
@@ -1136,7 +1182,7 @@ diff --git a/apps/ulc-linz/worker/index.ts b/apps/ulc-linz/worker/index.ts
  import { UlcExerciseCatalogGroupNotFoundError } from "./exercise-catalog-service";
  import type { UlcLinzKindertrainingAccessScope } from "./kindertraining-access";
  import {
-@@ -215,6 +216,10 @@ export function createGeneratedWorker(
+@@ -216,6 +217,10 @@
            );
          } else if (url.pathname === "/api/modules/exercise-catalog") {
            response = await exerciseCatalogModuleResponse(request, runtime, url);
@@ -1147,7 +1193,7 @@ diff --git a/apps/ulc-linz/worker/index.ts b/apps/ulc-linz/worker/index.ts
          } else if (
            url.pathname === "/api/modules/exercise-catalog/export.xlsx" ||
            url.pathname === "/api/modules/exercise-catalog/template.xlsx"
-@@ -3376,6 +3381,55 @@ function validRequestIdentifier(value: unknown): value is string {
+@@ -3377,6 +3382,55 @@
    );
  }
  
@@ -1203,8 +1249,26 @@ diff --git a/apps/ulc-linz/worker/index.ts b/apps/ulc-linz/worker/index.ts
  async function exerciseCatalogModuleResponse(
    request: Request,
    runtime: GeneratedPostgresApplicationRuntime,
-
-
+@@ -3902,13 +3956,16 @@
+   try {
+     if (detail !== null) {
+       const id = decodeExerciseCatalogPathIdentifier(detail[1]);
+-      const item = await runtime.exerciseCatalog.read(
++      // Item and vocabulary must originate from the same rename-safe
++      // read lock; independent GETs can otherwise erase material choices.
++      const detailSnapshot = await runtime.exerciseCatalog.readWithVocabulary(
+         access.organizationId,
+         access.actorPrincipalId,
+         id,
+       );
+-      if (item === null) return exerciseCatalogNotFound();
+-      return Response.json({ item }, { headers: { "cache-control": "private, no-store" } });
++      if (detailSnapshot.item === null) return exerciseCatalogNotFound();
++      return Response.json(detailSnapshot,
++        { headers: { "cache-control": "private, no-store" } });
+     }
+ 
+     if (update !== null) {
 diff --git a/apps/ulc-linz/worker/postgres.ts b/apps/ulc-linz/worker/postgres.ts
 --- a/apps/ulc-linz/worker/postgres.ts
 +++ b/apps/ulc-linz/worker/postgres.ts
