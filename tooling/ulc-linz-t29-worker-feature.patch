@@ -1,7 +1,7 @@
 diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/worker/exercise-catalog-domain.ts
 --- a/apps/ulc-linz/worker/exercise-catalog-domain.ts
 +++ b/apps/ulc-linz/worker/exercise-catalog-domain.ts
-@@ -12,8 +12,7 @@ export const ULC_EXERCISE_CATEGORIES = Object.freeze([
+@@ -12,8 +12,7 @@
    Object.freeze({ key: "other", label: "Sonstiges" }),
  ] as const);
  
@@ -11,7 +11,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
  
  export const ULC_EXERCISE_DIFFICULTIES = Object.freeze([
    Object.freeze({ key: "easy", label: "Leicht" }),
-@@ -45,8 +44,7 @@ export const ULC_EXERCISE_PARAMETER_KEYS = Object.freeze([
+@@ -45,8 +44,7 @@
    "note_text",
  ] as const);
  
@@ -21,7 +21,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
  
  export type UlcExerciseParameterInputType = "number" | "text";
  
-@@ -121,7 +119,13 @@ export class UlcExerciseCatalogValidationError extends Error {
+@@ -121,7 +119,13 @@
  
  export function createUlcExerciseCatalogItem(
    input: CreateUlcExerciseCatalogItemInput,
@@ -36,7 +36,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
  ): UlcExerciseCatalogItem {
    const id = requiredIdentifier(context.id, "Exercise id");
    const groupIds = normalizedUniqueIdentifiers(
-@@ -137,7 +141,8 @@ export function createUlcExerciseCatalogItem(
+@@ -137,7 +141,8 @@
        "Exercise cannot be similar to itself.",
      );
    }
@@ -46,7 +46,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
    const videoUrls = normalizeVideoUrls(input.videoUrl, input.videoUrls);
  
    return Object.freeze({
-@@ -147,7 +152,8 @@ export function createUlcExerciseCatalogItem(
+@@ -147,7 +152,8 @@
        "Organization id",
      ),
      name: requiredText(input.name, "Exercise name", 2, 120),
@@ -56,7 +56,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
      subcategory: optionalText(input.subcategory, "Exercise subcategory", 100),
      difficultyKey: optionalDifficulty(input.difficultyKey),
      goal: optionalText(input.goal, "Exercise goal", 240),
-@@ -192,6 +198,8 @@ export function exerciseCategoryLabel(
+@@ -192,6 +198,8 @@
  
  function normalizedParameters(
    inputs: CreateUlcExerciseCatalogItemInput["parameters"],
@@ -65,7 +65,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
  ): readonly UlcExerciseParameterDefinition[] {
    if (!Array.isArray(inputs)) {
      throw new UlcExerciseCatalogValidationError(
-@@ -238,7 +246,7 @@ function normalizedParameters(
+@@ -238,7 +246,7 @@
      }
  
      return Object.freeze({
@@ -74,7 +74,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
        label: requiredText(input.label, "Parameter label", 1, 80),
        unit: optionalText(input.unit, "Parameter unit", 20) ?? "",
        inputType: input.inputType,
-@@ -271,16 +279,15 @@ function normalizedParameters(
+@@ -271,16 +279,15 @@
    );
  }
  
@@ -100,7 +100,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
  }
  
  function optionalDifficulty(value: unknown): UlcExerciseDifficultyKey | null {
-@@ -341,18 +348,16 @@ function normalizeVideoUrls(
+@@ -341,18 +348,16 @@
    return Object.freeze(normalized);
  }
  
@@ -122,15 +122,13 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-domain.ts b/apps/ulc-linz/wor
 +  const valid = typeof value === "string" &&
 +    /^[a-z][a-z0-9_]{0,79}$/.test(value) &&
 +    (allowedKeys !== undefined ? allowedKeys.includes(value) :
-+      allowStoredDynamic || ULC_EXERCISE_PARAMETER_KEYS.includes(value));
++      allowStoredDynamic || ULC_EXERCISE_PARAMETER_KEYS.some(key=>key===value));
 +  if(!valid) throw new UlcExerciseCatalogValidationError(
 +    "Exercise parameter key is invalid.");
 +  return value as string;
  }
  
  function normalizedUniqueIdentifiers(
-
-
 diff --git a/apps/ulc-linz/worker/exercise-catalog-exchange.ts b/apps/ulc-linz/worker/exercise-catalog-exchange.ts
 --- a/apps/ulc-linz/worker/exercise-catalog-exchange.ts
 +++ b/apps/ulc-linz/worker/exercise-catalog-exchange.ts
@@ -524,7 +522,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-postgres.ts b/apps/ulc-linz/w
 diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/worker/exercise-catalog-runtime.ts
 --- a/apps/ulc-linz/worker/exercise-catalog-runtime.ts
 +++ b/apps/ulc-linz/worker/exercise-catalog-runtime.ts
-@@ -29,6 +29,7 @@ import {
+@@ -29,6 +29,7 @@
    type UlcExerciseCatalogSqlClient,
  } from "./exercise-catalog-postgres";
  import type { UlcExerciseCatalogRepository } from "./exercise-catalog-service";
@@ -532,7 +530,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
  
  export type UlcExerciseCatalogRuntimeMode =
    | "legacy"
-@@ -49,9 +50,11 @@ export class UlcExerciseCatalogWriteQuiescedError extends Error {
+@@ -49,9 +50,11 @@
  export function createUlcExerciseCatalogRuntimeRepository({
    mode,
    sql,
@@ -544,7 +542,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
  }): UlcExerciseCatalogRepository {
    if (mode === "legacy") {
      return new PostgresUlcExerciseCatalogRepository(sql);
-@@ -64,6 +67,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
+@@ -64,6 +67,7 @@
    if (mode === "standard-module") {
      return new StandardModuleUlcExerciseCatalogRepository(
        new PostgresExerciseCatalogRepository(sql),
@@ -552,7 +550,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
      );
    }
    if (mode === "standard-module-protected-preview" ||
-@@ -75,6 +79,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
+@@ -75,6 +79,7 @@
          favoriteFenceMode: "require-catalog-erasure-marker",
          usageWriteMode: "require-explicit-subject",
        }),
@@ -560,11 +558,11 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
      );
    }
    return unsupportedMode(mode);
-@@ -206,9 +211,12 @@ export class StandardModuleUlcExerciseCatalogRepository
+@@ -206,9 +211,12 @@
  {
    readonly #standard: ExerciseCatalogRepository;
    readonly #service: ExerciseCatalogService;
-+  readonly #vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>};
++  readonly #vocabulary: {list(org:string):Promise<readonly UlcExerciseOption[]>} | undefined;
  
 -  constructor(standard: ExerciseCatalogRepository) {
 +  constructor(standard: ExerciseCatalogRepository,
@@ -574,7 +572,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
      this.#service = new ExerciseCatalogService({
        repository: standard,
        definition: createExerciseCatalogDefinition({
-@@ -312,77 +320,90 @@ export class StandardModuleUlcExerciseCatalogRepository
+@@ -312,77 +320,90 @@
      if (updated === undefined) throw new UlcExerciseCatalogNotFoundError();
    }
  
@@ -685,7 +683,7 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
        organizationId,
        exerciseId,
        mediaId,
-@@ -504,6 +525,7 @@ function standardItemToUlcRecord(
+@@ -504,6 +525,7 @@
      {
        id: item.id,
        organizationId: item.organizationId,
@@ -693,7 +691,6 @@ diff --git a/apps/ulc-linz/worker/exercise-catalog-runtime.ts b/apps/ulc-linz/wo
      },
    );
    return Object.freeze({ ...normalized, isFavorite });
-
 diff --git a/apps/ulc-linz/worker/exercise-catalog-service.ts b/apps/ulc-linz/worker/exercise-catalog-service.ts
 --- a/apps/ulc-linz/worker/exercise-catalog-service.ts
 +++ b/apps/ulc-linz/worker/exercise-catalog-service.ts
