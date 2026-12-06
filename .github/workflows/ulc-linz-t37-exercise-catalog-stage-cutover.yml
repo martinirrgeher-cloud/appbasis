@@ -1,0 +1,458 @@
+name: ULC Linz T37 - one-step Stage exercise vocabulary test release (OPERATOR GO)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml"
+      - "tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs"
+      - "docs/ULC-LINZ-T37-EXERCISE-TEST-RELEASE.md"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: RELEASE-ULC-T37-EXERCISE-STAGE (SCHEMA + WORKER, NO PRODUCTION)
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exactly the current main SHA at dispatch
+        required: true
+        type: string
+      backup_attestation:
+        description: T33 preview snapshot+restored branch independently checked; exact string from runbook
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generated-preview-ulc-linz
+  cancel-in-progress: false
+
+jobs:
+  t37-source-safety:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Check exact target, source pins and one-way cutover policy (NO PROVIDER)
+        run: node --test tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs tooling/ulc-linz-t29-dual-feature-source.test.mjs
+
+  t37-stage-catalog-test-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: generated-preview-ulc-linz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STAGE_WORKER: appbasis-ulc-linz
+      STAGE_URL: https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
+      APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+      APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+
+    steps:
+      - name: Enforce operator GO, exact immutable main and unexpired T33 Stage recovery
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          BACKUP_ATTESTATION: ${{ inputs.backup_attestation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRMATION" = RELEASE-ULC-T37-EXERCISE-STAGE
+          test "$BACKUP_ATTESTATION" = T33-snap-holy-dawn-b1qg1v5e-br-orange-darkness-b15232kp-checked
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          test "$STAGE_URL" = https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+          node --input-type=module <<'NODE'
+          if(Date.now()>=Date.parse("2026-12-20T23:59:00Z"))
+            throw Error("T37 STOP: T33 Stage snapshot expired; a new recovery proof is required");
+          NODE
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/t37-main-before.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha==$sha' "$RUNNER_TEMP/t37-main-before.json" >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Pin original T29 SQL and source patches before any Provider access
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs \
+            tooling/ulc-linz-t29-dual-feature-source.test.mjs \
+            tooling/ulc-linz-t31-stage-bridge.test.mjs
+          test "$(git hash-object tooling/ulc-linz-t29-exercise-options-migration.sql)" = 0b0a26eeae159cc576af298ba04eefad01d6d9ce
+          grep -Fx 'BEGIN;' tooling/ulc-linz-t29-exercise-options-migration.sql >/dev/null
+          grep -Fx 'COMMIT;' tooling/ulc-linz-t29-exercise-options-migration.sql >/dev/null
+          test "$(git status --porcelain | wc -l)" -eq 0
+
+      - name: Validate isolated Stage application, security-log AND migration roles
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN APPBASIS_MIGRATION_DATABASE_URL APPBASIS_DATABASE_URL APPBASIS_SECURITY_LOG_DATABASE_URL; do
+            value="$(printenv "$key")"
+            test -n "$value" || { echo "T37 STOP: missing Stage-only key $key" >&2; exit 1; }
+            echo "::add-mask::$value"
+          done
+          node --input-type=module <<'NODE'
+          import {validateUlcLinzD4PreviewDatabaseCredentials} from "./tooling/ulc-linz-d4-preview-hyperdrive.mjs";
+          const p=validateUlcLinzD4PreviewDatabaseCredentials({
+            migrationDatabaseUrl:process.env.APPBASIS_MIGRATION_DATABASE_URL,
+            applicationDatabaseUrl:process.env.APPBASIS_DATABASE_URL,
+            securityLogDatabaseUrl:process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
+          });
+          if(p.migration.database!=="appbasis_ulc_linz_preview"||
+             p.migration.user!=="appbasis_ulc_linz_preview_migration"||
+             p.application.user!=="appbasis_ulc_linz_preview_application"||
+             p.securityLog.user!=="appbasis_ulc_linz_preview_security_log")
+            throw Error("T37 STOP: non-Stage DB/role");
+          NODE
+
+      - name: Require CURRENT signed T36 Bridge at 100 percent, unchanged Prod and exact Stage Hyperdrives (GET only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/workers/$name" > "$RUNNER_TEMP/t37-worker-$name.json"
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t37-before-$name.json"
+            jq -e --arg name "$name" '.success==true and .result.name==$name
+              and .result.subdomain.enabled==true and .result.subdomain.previews_enabled==false
+              and (.result.references.domains | length)==0' \
+              "$RUNNER_TEMP/t37-worker-$name.json" >/dev/null
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t37-before-$name.json" >/dev/null
+          done
+          node tooling/ulc-linz-d4-preview-hyperdrive.mjs resolve > "$RUNNER_TEMP/t37-stage-ids.json"
+          version="$(jq -er '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/t37-before-appbasis-ulc-linz.json")"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/appbasis-ulc-linz/versions/$version" \
+            > "$RUNNER_TEMP/t37-bridge-live.json"
+          node --input-type=module <<'NODE'
+          import {readFile} from "node:fs/promises";
+          const d=process.env.RUNNER_TEMP;
+          const live=JSON.parse(await readFile(d+"/t37-bridge-live.json","utf8"));
+          const ids=JSON.parse(await readFile(d+"/t37-stage-ids.json","utf8"));
+          const b=live?.result?.resources?.bindings;
+          if(live?.success!==true||!Array.isArray(b))throw Error("T37 STOP: Bridge bindings missing");
+          for(const [name,type,value] of [
+            ["HYPERDRIVE","hyperdrive",ids.applicationId],
+            ["SECURITY_LOG_HYPERDRIVE","hyperdrive",ids.securityLogId],
+            ["APPBASIS_BASE_URL","plain_text","https://appbasis-ulc-linz.martin-irrgeher.workers.dev"],
+            ["APPBASIS_BUILD_SHA","plain_text","a2c8a0ab2ff97790a7f4578ecfbb4653b8cc4848"],
+            ["APPBASIS_RUNTIME_ENVIRONMENT","plain_text","generated-preview-ulc-linz"],
+          ]){
+            const matches=b.filter(x=>x.name===name&&x.type===type);
+            if(matches.length!==1||
+               (type==="hyperdrive"?matches[0].id:matches[0].text)!==value)
+              throw Error("T37 STOP: existing T36 Stage bridge differs at "+name);
+          }
+          if(b.filter(x=>x.name==="BETTER_AUTH_SECRET"&&x.type==="secret_text").length!==1)
+            throw Error("T37 STOP: existing Stage auth binding missing");
+          console.log("Exact T36 Stage bridge, existing auth and Preview-only Hyperdrives verified.");
+          NODE
+
+      - name: Confirm Stage 69-table database baseline READ ONLY before mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --input-type=module <<'NODE'
+          import {createPostgresDatabase} from "./packages/database/src/node-runtime.mjs";
+          const db=createPostgresDatabase(process.env.APPBASIS_DATABASE_URL);
+          try{
+            const r=(await db.client.begin(async tx=>{
+              await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+              return tx.unsafe([
+                "SELECT current_database() AS database_name,current_user AS role_name,",
+                "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,",
+                "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options_present,",
+                "(SELECT count(*)::int FROM public.appbasis_training_group WHERE organization_id='ulc-linz-preview') AS stage_groups,",
+                "(SELECT count(*)::int FROM public.appbasis_training_group WHERE organization_id<>'ulc-linz-preview') AS foreign_groups,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_catalog_item','UPDATE') AS a,",
+                "has_table_privilege(current_user,'public.appbasis_exercise_catalog_item','UPDATE') AS b,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE') AS c,",
+                "has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE') AS d",
+              ].join(" "));
+            }))[0];
+            if(!r||r.database_name!=="appbasis_ulc_linz_preview"||
+               r.role_name!=="appbasis_ulc_linz_preview_application"||
+               r.table_count!==69||r.options_present!==false||
+               r.stage_groups<1||r.foreign_groups!==0||
+               !r.a||!r.b||!r.c||!r.d)
+              throw Error("T37 STOP: wrong Preview DB/69-schema/ACL/organization");
+            console.log("T37 Stage baseline: 69 tables, Preview role/org and 4 UPDATE ACLs verified.");
+          }finally{await db.client.end().catch(()=>{});}
+          NODE
+
+      - name: Reconstruct full signed T29 Stage worker (14+2 reviewed files, 4 Stage protections)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile,readFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleUlcT29DualFeature,cleanupUlcT29DualBuild}
+            from "./tooling/ulc-linz-t29-dual-feature-source.mjs";
+          import {renderUlcT19StageConfig} from "./tooling/ulc-linz-t19-stage-config.mjs";
+          const p=await assembleUlcT29DualFeature({keepBuild:true});
+          let stored=false;
+          try{
+            if(p.changedSourceBlobs!==14||p.newSourceBlobs!==2||
+               p.stageOnlyGuardsVerified!==4||p.wholeSourceParity!==true||
+               p.databaseMigrations!==0||p.deployApproved!==false)
+              throw Error("T37 STOP: source not exact reviewed full T29 candidate");
+            const ids=JSON.parse(await readFile(join(process.env.RUNNER_TEMP,"t37-stage-ids.json"),"utf8"));
+            if(typeof ids.applicationId!=="string"||typeof ids.securityLogId!=="string"||
+               ids.applicationId===ids.securityLogId)
+              throw Error("T37 STOP: distinct existing Stage Hyperdrives required");
+            const cfg=renderUlcT19StageConfig({
+              applicationHyperdriveId:ids.applicationId,
+              securityHyperdriveId:ids.securityLogId,
+              buildSha:process.env.GITHUB_SHA,
+            });
+            if(cfg.name!=="appbasis-ulc-linz"||cfg.r2_buckets!==undefined||
+               cfg.keep_vars!==true||cfg.preview_urls!==false||cfg.hyperdrive.length!==2)
+              throw Error("T37 STOP: unexpected Worker config");
+            await writeFile(join(p.stageRoot,"apps/ulc-linz/wrangler.t37-stage.generated.json"),
+              JSON.stringify(cfg,null,2)+"\n",{flag:"wx",mode:0o600});
+            await writeFile(join(process.env.RUNNER_TEMP,"t37-owned.json"),
+              JSON.stringify({buildRoot:p.buildRoot,stageRoot:p.stageRoot,productionRoot:p.productionRoot}),
+              {flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupUlcT29DualBuild(p);}
+          NODE
+
+      - name: Test full T29 Stage UI, backend, options and Excel before touching the database
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(jq -er '.stageRoot' "$RUNNER_TEMP/t37-owned.json")"
+          test -f "$root/apps/ulc-linz/worker/exercise-catalog-options.ts"
+          node "$GITHUB_WORKSPACE/tooling/ulc-linz-t30-test-fixture.mjs" "$root"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/exercise-catalog-options.test.ts \
+            test/exercise-catalog-service.test.ts \
+            test/exercise-catalog-ui.test.ts \
+            test/exercise-catalog-runtime.test.ts \
+            test/training-plans-ui.test.ts \
+            test/permission-independent-signout-ui.test.ts \
+            test/production-protected.test.ts \
+            test/worker.test.ts
+          cd "$root/apps/reference"
+          env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID \
+            pnpm exec wrangler deploy --cwd ../ulc-linz \
+              --config wrangler.t37-stage.generated.json \
+              --dry-run --experimental-provision=false --experimental-auto-create=false
+
+      - name: Last-second immutable main, unchanged Stage Bridge and Production versions (GET only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/t37-main-last.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha==$sha' "$RUNNER_TEMP/t37-main-last.json" >/dev/null
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" \
+              > "$RUNNER_TEMP/t37-last-$name.json"
+            cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t37-last-$name.json") \
+              <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t37-before-$name.json")
+          done
+
+      - name: Expand ONLY isolated Stage database from 69 to 70 tables, exactly one pinned SQL transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          test "$(git hash-object tooling/ulc-linz-t29-exercise-options-migration.sql)" = 0b0a26eeae159cc576af298ba04eefad01d6d9ce
+          command -v psql >/dev/null || { echo "T37 STOP: PostgreSQL client unavailable" >&2; exit 1; }
+          PGCONNECT_TIMEOUT=10 PGOPTIONS="-c statement_timeout=60000 -c lock_timeout=5000" \
+            psql -X -v ON_ERROR_STOP=1 --dbname="$APPBASIS_MIGRATION_DATABASE_URL" \
+            --file="$GITHUB_WORKSPACE/tooling/ulc-linz-t29-exercise-options-migration.sql"
+          echo "T37 Stage SQL migration committed; bridge protects Stage during next Worker release."
+
+      - name: Verify 70-table Stage schema and exact app-role GRANTs immediately
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createPostgresDatabase} from "./packages/database/src/node-runtime.mjs";
+          const db=createPostgresDatabase(process.env.APPBASIS_DATABASE_URL);
+          try{
+            const r=(await db.client.unsafe([
+              "SELECT current_database() AS db,current_user AS role,",
+              "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS tables,",
+              "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options,",
+              "has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT') AS may_read,",
+              "has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT') AS may_insert,",
+              "has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE') AS may_update,",
+              "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS may_delete,",
+              "(SELECT count(*)::int FROM public.ulc_linz_exercise_option WHERE organization_id='ulc-linz-preview') AS option_count",
+            ].join(" ")))[0];
+            if(!r||r.db!=="appbasis_ulc_linz_preview"||
+               r.role!=="appbasis_ulc_linz_preview_application"||
+               r.tables!==70||r.options!==true||r.option_count<1||
+               !r.may_read||!r.may_insert||!r.may_update||r.may_delete!==false)
+              throw Error("T37 STOP: 70-table expansion or least-privilege app-role readback failed");
+            console.log("T37 Stage schema 70/70, org option rows, app-role S/I/U only PASS.");
+          }finally{await db.client.end().catch(()=>{});}
+          NODE
+
+      - name: Deploy reviewed FULL T29 vocabulary Worker ONLY to isolated Stage, never Production
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          root="$(jq -er '.stageRoot' "$RUNNER_TEMP/t37-owned.json")"
+          config="$root/apps/ulc-linz/wrangler.t37-stage.generated.json"
+          jq -e '.name=="appbasis-ulc-linz" and .workers_dev==true
+            and .preview_urls==false and .keep_vars==true
+            and .vars.APPBASIS_RUNTIME_ENVIRONMENT=="generated-preview-ulc-linz"
+            and .vars.APPBASIS_BASE_URL=="https://appbasis-ulc-linz.martin-irrgeher.workers.dev"
+            and .main=="./worker/production-protected.ts"
+            and .r2_buckets==null and (.hyperdrive | length)==2' "$config" >/dev/null
+          cd "$root/apps/reference"
+          pnpm exec wrangler deploy --cwd ../ulc-linz \
+            --config wrangler.t37-stage.generated.json \
+            --name appbasis-ulc-linz \
+            --experimental-provision=false --experimental-auto-create=false
+
+      - name: Verify new full 100 percent Stage version, TESTVERSION and unchanged Production
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          old="$(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t37-before-appbasis-ulc-linz.json")"
+          ready=0
+          for n in $(seq 1 16); do
+            for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+                --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t37-after-$name.json" || true
+            done
+            if jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                 and .result.deployments[0].versions[0].percentage==100' \
+                 "$RUNNER_TEMP/t37-after-appbasis-ulc-linz.json" >/dev/null 2>&1 &&
+               jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                 and .result.deployments[0].versions[0].percentage==100' \
+                 "$RUNNER_TEMP/t37-after-appbasis-ulc-linz-production.json" >/dev/null 2>&1; then
+              new="$(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t37-after-appbasis-ulc-linz.json")"
+              if test "$new" != "$old"; then ready=1; break; fi
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
+          done
+          test "$ready" = 1 || { echo "T37 STOP: new Stage Worker 100% missing; review Bridge/70-schema before any retry" >&2; exit 1; }
+          cmp <(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t37-before-appbasis-ulc-linz-production.json") \
+              <(jq -r '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t37-after-appbasis-ulc-linz-production.json")
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/appbasis-ulc-linz/versions/$new" > "$RUNNER_TEMP/t37-new-stage-bindings.json"
+          node --input-type=module <<'NODE'
+          import {readFile} from "node:fs/promises";
+          const d=process.env.RUNNER_TEMP;
+          const live=JSON.parse(await readFile(d+"/t37-new-stage-bindings.json","utf8"));
+          const ids=JSON.parse(await readFile(d+"/t37-stage-ids.json","utf8"));
+          const b=live?.result?.resources?.bindings;
+          if(live?.success!==true||!Array.isArray(b))throw Error("T37 STOP: Stage new bindings missing");
+          for(const [name,type,value] of [
+            ["HYPERDRIVE","hyperdrive",ids.applicationId],
+            ["SECURITY_LOG_HYPERDRIVE","hyperdrive",ids.securityLogId],
+            ["APPBASIS_BASE_URL","plain_text","https://appbasis-ulc-linz.martin-irrgeher.workers.dev"],
+            ["APPBASIS_BUILD_SHA","plain_text",process.env.GITHUB_SHA],
+            ["APPBASIS_RUNTIME_ENVIRONMENT","plain_text","generated-preview-ulc-linz"],
+          ]){
+            const x=b.filter(a=>a.name===name&&a.type===type);
+            if(x.length!==1||(type==="hyperdrive"?x[0].id:x[0].text)!==value)
+              throw Error("T37 STOP: postdeploy binding "+name);
+          }
+          if(b.filter(a=>a.name==="BETTER_AUTH_SECRET"&&a.type==="secret_text").length!==1)
+            throw Error("T37 STOP: Stage auth secret lost");
+          NODE
+          ready=0
+          for n in $(seq 1 16); do
+            if curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H "Cache-Control: no-cache" "$STAGE_URL/" > "$RUNNER_TEMP/t37-stage.html" &&
+               curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H "Cache-Control: no-cache" "$STAGE_URL/app.js" > "$RUNNER_TEMP/t37-app.js" &&
+               grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t37-stage.html" >/dev/null &&
+               grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t37-app.js" >/dev/null; then
+              ready=1; break
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
+          done
+          test "$ready" = 1 || { echo "T37 STOP: Stage UI not ready" >&2; exit 1; }
+          for path in /api/modules/exercise-catalog/options /api/modules/training-plans /api/modules/training-documentation; do
+            status="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
+              -o /dev/null -w '%{http_code}' "$STAGE_URL$path")"
+            case "$status" in
+              401|403) echo "Authenticated Stage API guarded: $path ($status)" ;;
+              *) echo "T37 STOP: unexpected anonymous API status $path=$status" >&2;exit 1;;
+            esac
+          done
+          echo "### T37 Stage exercise vocabulary 70-table + FULL T29 Worker PASS" >> "$GITHUB_STEP_SUMMARY"
+          echo "- New full T29 Stage Worker at 100%, original Production version unchanged" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 70-table Stage schema, org-scoped vocabulary and app-role grant verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TESTVERSION HTML/JS and protected anonymous APIs verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Operator can now log in to TESTVERSION and test editing categories, subcategories, materials, parameters and Excel v3" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up only the owned T29 source worktrees, on success OR failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/t37-owned.json"; then
+            node --input-type=module <<'NODE'
+          import {readFile,rm} from "node:fs/promises";
+          import {cleanupUlcT29DualBuild} from "./tooling/ulc-linz-t29-dual-feature-source.mjs";
+          const f=process.env.RUNNER_TEMP+"/t37-owned.json";
+          await cleanupUlcT29DualBuild(JSON.parse(await readFile(f,"utf8")));
+          await rm(f);
+          console.log("T37 owned isolated Stage and Production worktrees removed.");
+          NODE
+          fi
