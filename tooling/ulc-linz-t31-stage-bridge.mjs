@@ -24,6 +24,38 @@ const ALLOWED=[
   "training-block-verified-runtime-readiness.ts",
   "training-documentation-production-readiness.ts",
 ].map(name=>PATH_PREFIX+name);
+const CATALOG_MAINTENANCE=Object.freeze({
+  path:PATH_PREFIX+"index.ts",
+  beforeBlob:"5e228ac39fc8b1bc3b3dce7275a73d89de6742a4",
+  afterBlob:"51c26653c324f216cc33a720d28fecbdaf565a19",
+  original:String.raw`      const url = new URL(request.url);
+      const staticUiResponse = generatedUiResponse(request);`,
+  reviewed:String.raw`      const url = new URL(request.url);
+      // T31 STAGING BRIDGE: server-side catalog-write maintenance is on from
+      // the FIRST bridge release at 69 tables until the full T29 cutover.
+      // No legacy free-text catalog write may race the 69->70 vocabulary seed.
+      // All other modules, including attendance and authentication, are unchanged.
+      if (
+        (url.pathname === "/api/modules/exercise-catalog" ||
+          url.pathname.startsWith("/api/modules/exercise-catalog/")) &&
+        request.method !== "GET" && request.method !== "HEAD" &&
+        request.method !== "OPTIONS"
+      ) {
+        return Response.json({
+          error: {
+            code: "ULC_T31_CATALOG_WRITE_MAINTENANCE",
+            message: "Der Übungskatalog wird aktualisiert. Bitte später erneut versuchen.",
+          },
+        }, {
+          status: 503,
+          headers: {
+            "cache-control": "private, no-store",
+            "retry-after": "300",
+          },
+        });
+      }
+      const staticUiResponse = generatedUiResponse(request);`,
+});
 const SHA=/^[a-f0-9]{40}$/;
 function ensure(value,message){if(!value)throw Error("ULC T31 bridge STOP: "+message);}
 function git(args,cwd=process.cwd()){
@@ -135,13 +167,30 @@ export async function assembleT31StageBridge({keepBuild=false}={}){
       ensure(blob(await readFile(path))===entry.stageAfterBlob,
         "T31 readiness copy read-back mismatch");
     }
+    // The bridge MUST pause ALL catalog mutations from its first 69-table
+    // activation until T29 takes over. The gate is not conditioned on the
+    // table count: otherwise a request could race the schema transition.
+    const index=allowedPath(bridgeRoot,CATALOG_MAINTENANCE.path);
+    const originalRouter=await readFile(index);
+    ensure(blob(originalRouter)===CATALOG_MAINTENANCE.beforeBlob,
+      "historical Stage API/maintenance insertion pin drift");
+    const router=originalRouter.toString("utf8");
+    ensure(router.split(CATALOG_MAINTENANCE.original).length===2,
+      "catalog-write maintenance anchor must appear exactly once");
+    const reviewedRouter=router.replace(CATALOG_MAINTENANCE.original,
+      ()=>CATALOG_MAINTENANCE.reviewed);
+    ensure(blob(reviewedRouter)===CATALOG_MAINTENANCE.afterBlob,
+      "catalog-write maintenance reviewed source pin mismatch");
+    await writeFile(index,reviewedRouter,{mode:0o644});
+    ensure(blob(await readFile(index))===CATALOG_MAINTENANCE.afterBlob,
+      "catalog-write maintenance read-back mismatch");
     const after=await inventory(bridgeRoot);
     assert.deepEqual([...after.keys()].sort(),[...before.keys()].sort(),
       "T31 unexpectedly created or deleted source files");
     const difference=[...before.keys()].filter(path=>
       before.get(path)!==after.get(path)).sort();
-    assert.deepEqual(difference,ALLOWED.slice().sort(),
-      "T31 changed source outside three approved Stage readiness guards");
+    assert.deepEqual(difference,[...ALLOWED,CATALOG_MAINTENANCE.path].sort(),
+      "T31 changed source outside three signed Stage guards and maintenance gate");
     for(const entry of changes)ensure(after.get(entry.path)===entry.stageAfterBlob,
       "T31 final guard blob drift: "+entry.path);
     const untouched=STAGE_ONLY_PATCHES.filter(x=>!ALLOWED.includes(x.path));
@@ -154,7 +203,10 @@ export async function assembleT31StageBridge({keepBuild=false}={}){
     const proof=Object.freeze({
       featureId:"ulc-t31-staging-69-70-readiness-bridge",
       sourceBaselineMergeSha:HISTORICAL_MAIN,
-      readinessFilesChanged:difference.length,
+      readinessFilesChanged:ALLOWED.length,
+      maintenanceRoutesChanged:1,
+      sourceFilesChanged:difference.length,
+      catalogWritesBlockedDuringBridge:true,
       stageOnlyGuardsVerified:4,
       otherFilesUnchanged:true,
       hasT29OptionsRuntime:false,
