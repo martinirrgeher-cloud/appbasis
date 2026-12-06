@@ -358,7 +358,11 @@ jobs:
               grep -F '<script type="module" src="/app.js"></script>' "$page" >/dev/null &&
               grep -F 'label.textContent = "TESTVERSION"' "$script" >/dev/null &&
               grep -F 'message.textContent = "Separate Testumgebung' "$script" >/dev/null &&
-              grep -F 'configureUlcEnvironmentIndicator();' "$script" >/dev/null; then
+              grep -F 'configureUlcEnvironmentIndicator();' "$script" >/dev/null &&
+              grep -F 'id="user-admin-show-technical"' "$page" >/dev/null &&
+              grep -F 'id="user-admin-access-pending"' "$page" >/dev/null &&
+              grep -F 'function refreshUserAdminAccessPending()' "$script" >/dev/null &&
+              grep -F 'ulc linz production technical admin' "$script" >/dev/null; then
               ready=1
               break
             fi
