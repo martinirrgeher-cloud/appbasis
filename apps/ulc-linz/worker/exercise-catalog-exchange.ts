@@ -6,16 +6,16 @@ import {
 } from "@appbasis/xlsx";
 
 import {
+  ULC_EXERCISE_CATEGORIES,
   ULC_EXERCISE_DIFFICULTIES,
+  ULC_EXERCISE_PARAMETER_KEYS,
+  type UlcExerciseParameterKey,
 } from "./exercise-catalog-domain";
 import type {
   UlcExerciseCatalogOverview,
 } from "./exercise-catalog-service";
-import { ULC_EXERCISE_DEFAULT_OPTIONS } from "./exercise-catalog-options";
 
 export const ULC_EXERCISE_CATALOG_EXCHANGE_VERSION =
-  "appbasis.exercise-catalog.exchange/v3";
-export const ULC_EXERCISE_CATALOG_PREVIOUS_EXCHANGE_VERSION =
   "appbasis.exercise-catalog.exchange/v2";
 export const ULC_EXERCISE_CATALOG_LEGACY_EXCHANGE_VERSION =
   "appbasis.exercise-catalog.exchange/v1";
@@ -77,27 +77,47 @@ export const ULC_EXERCISE_CATALOG_EXTENSION_HEADERS = Object.freeze([
   "Ähnliche Übungs-IDs",
 ]);
 
+const PARAMETER_META: Readonly<
+  Record<
+    UlcExerciseParameterKey,
+    {
+      readonly label: string;
+      readonly unit: string;
+      readonly inputType: "number" | "text";
+    }
+  >
+> = Object.freeze({
+  sets: Object.freeze({ label: "Sätze", unit: "", inputType: "number" }),
+  repetitions: Object.freeze({ label: "Wiederholungen", unit: "", inputType: "number" }),
+  distance_m: Object.freeze({ label: "Distanz", unit: "m", inputType: "number" }),
+  weight_kg: Object.freeze({ label: "Gewicht", unit: "kg", inputType: "number" }),
+  duration_s: Object.freeze({ label: "Dauer", unit: "s", inputType: "number" }),
+  target_time_s: Object.freeze({ label: "Zielzeit", unit: "s", inputType: "number" }),
+  intensity_percent: Object.freeze({ label: "Intensität", unit: "%", inputType: "number" }),
+  rest_s: Object.freeze({ label: "Pause", unit: "s", inputType: "number" }),
+  series_rest_s: Object.freeze({ label: "Serienpause", unit: "s", inputType: "number" }),
+  approach_distance_m: Object.freeze({ label: "Anlauf", unit: "m", inputType: "number" }),
+  flying_distance_m: Object.freeze({ label: "Fliegende Distanz", unit: "m", inputType: "number" }),
+  contacts: Object.freeze({ label: "Kontakte", unit: "", inputType: "number" }),
+  resistance_kg: Object.freeze({ label: "Widerstand", unit: "kg", inputType: "number" }),
+  height_cm: Object.freeze({ label: "Höhe", unit: "cm", inputType: "number" }),
+  tempo_text: Object.freeze({ label: "Tempo", unit: "", inputType: "text" }),
+  surface_text: Object.freeze({ label: "Untergrund", unit: "", inputType: "text" }),
+  start_position_text: Object.freeze({ label: "Startposition", unit: "", inputType: "text" }),
+  note_text: Object.freeze({ label: "Zusatzhinweis", unit: "", inputType: "text" }),
+});
+
+const PARAMETER_KEYS = ULC_EXERCISE_PARAMETER_KEYS;
+
 export function buildUlcExerciseCatalogExchangeSheets(
   catalog: UlcExerciseCatalogOverview,
   mode: UlcExerciseCatalogExchangeMode,
 ): readonly UlcExerciseCatalogWorkbookSheet[] {
-  const catalogOptions = (catalog.vocabulary ?? ULC_EXERCISE_DEFAULT_OPTIONS)
-    .filter(option=>option.isActive);
   const categoryLabels = new Map(
-    catalogOptions.filter(option=>option.kind==="category")
-      .map(category=>[category.key,category.label] as const),
+    ULC_EXERCISE_CATEGORIES.map(
+      (category) => [category.key, category.label] as const,
+    ),
   );
-  const parameterOptions=catalogOptions.filter(option=>option.kind==="parameter");
-  const defaultCategory=categoryLabels.get("max_velocity") ?
-    "max_velocity" : (catalogOptions.find(o=>o.kind==="category")?.key||"max_velocity");
-  const exampleMaterial=catalog.vocabulary===undefined
-    ? ["Hütchen","Markierungen"] : catalogOptions.filter(o=>o.kind==="material")
-      .slice(0,2).map(o=>o.label);
-  const exampleSubcategory=catalog.vocabulary===undefined
-    ? "Fliegend" : catalogOptions.find(o=>
-      o.kind==="subcategory"&&o.parentKey===defaultCategory)?.label??"";
-  const defaultParameter=parameterOptions.find(o=>o.key==="distance_m")??
-    parameterOptions[0];
   const groupLabels = new Map(
     catalog.trainingGroups.map(
       (group) => [group.id, group.name] as const,
@@ -115,14 +135,14 @@ export function buildUlcExerciseCatalogExchangeSheets(
       exampleKey,
       "",
       "Fliegende 30 m",
-      defaultCategory,
-      categoryLabels.get(defaultCategory) ?? defaultCategory,
-      exampleSubcategory,
+      "max_velocity",
+      categoryLabels.get("max_velocity") ?? "Maximalgeschwindigkeit",
+      "Fliegend",
       "Maximalgeschwindigkeit",
       "20 m Anlauf, anschließend 30 m maximal schnell bei sauberer Technik.",
       "Locker bleiben und aktiv nach hinten arbeiten.",
       "Verkrampfte Schultern; zu frühes Abbremsen.",
-      exampleMaterial.join("; "),
+      "Hütchen; Markierungen",
       "",
       "ja",
     ]);
@@ -145,19 +165,19 @@ export function buildUlcExerciseCatalogExchangeSheets(
       "",
     ]);
 
-    if(defaultParameter)parameters.push([
+    parameters.push([
       exampleKey,
       "",
       "Fliegende 30 m",
-      defaultParameter.key,
-      defaultParameter.label,
-      defaultParameter.unit,
-      defaultParameter.inputType ?? "number",
-      defaultParameter.key==="distance_m"?"30":"",
-      defaultParameter.key==="distance_m"?"10":"",
-      defaultParameter.key==="distance_m"?"80":"",
-      defaultParameter.key==="distance_m"?"5":"",
-      defaultParameter.key==="distance_m"?"ja":"nein",
+      "distance_m",
+      "Distanz",
+      "m",
+      "number",
+      "30",
+      "10",
+      "80",
+      "5",
+      "ja",
       "10",
     ]);
   } else {
@@ -228,15 +248,8 @@ export function buildUlcExerciseCatalogExchangeSheets(
   }
 
   const lists: string[][] = [["Typ", "Key / ID", "Bezeichnung", "Zusatz"]];
-  for (const category of catalogOptions.filter(o=>o.kind==="category")) {
-    lists.push(["Kategorie",category.key,category.label,""]);
-  }
-  for(const sub of catalogOptions.filter(o=>o.kind==="subcategory")) {
-    lists.push(["Unterkategorie",sub.key,sub.label,
-      categoryLabels.get(sub.parentKey??"")??sub.parentKey??""]);
-  }
-  for(const material of catalogOptions.filter(o=>o.kind==="material")) {
-    lists.push(["Material",material.key,material.label,""]);
+  for (const category of ULC_EXERCISE_CATEGORIES) {
+    lists.push(["Kategorie", category.key, category.label, ""]);
   }
   for (const difficulty of ULC_EXERCISE_DIFFICULTIES) {
     lists.push(["Schwierigkeit", difficulty.key, difficulty.label, ""]);
@@ -249,9 +262,14 @@ export function buildUlcExerciseCatalogExchangeSheets(
       group.shortName ?? "",
     ]);
   }
-  for (const option of parameterOptions) {
-    lists.push(["Planungsparameter",option.key,option.label,
-      [option.unit,option.inputType].filter(Boolean).join(" / ")]);
+  for (const key of PARAMETER_KEYS) {
+    const meta = PARAMETER_META[key];
+    lists.push([
+      "Planungsparameter",
+      key,
+      meta.label,
+      [meta.unit, meta.inputType].filter(Boolean).join(" / "),
+    ]);
   }
 
   const notes: string[][] = [
@@ -277,7 +295,7 @@ export function buildUlcExerciseCatalogExchangeSheets(
     ],
     [
       "Material",
-      "Mehrere Einträge mit Semikolon trennen. Alle Materialwerte müssen vorher in der App-Auswahlliste angelegt sein.",
+      "Mehrere Einträge mit Semikolon trennen.",
     ],
     [
       "Trainingsgruppen",
@@ -285,7 +303,7 @@ export function buildUlcExerciseCatalogExchangeSheets(
     ],
     [
       "Planungsparameter",
-      "Parameter ausschließlich im Blatt Parameter pflegen. Erlaubte Keys (auch eigene) und ihre Datentypen stehen im aktuellen Blatt Listen.",
+      "Parameter ausschließlich im Blatt Parameter pflegen. Erlaubte Keys stehen im Blatt Listen.",
     ],
     [
       "Erweiterungen",
@@ -297,7 +315,7 @@ export function buildUlcExerciseCatalogExchangeSheets(
     ],
     [
       "Hinweis",
-      "Spaltennamen und Blattnamen nicht ändern. v3 ergänzt dynamische Kategorien, Unterkategorien, Material und Planungsparameter im Blatt Listen. Alte v1-/v2-Dateien bleiben lesbar. Neue Listenwerte zuerst in der App anlegen.",
+      "Spaltennamen und Blattnamen nicht ändern; v2 erweitert den bisherigen v1-Vertrag um das Blatt Erweiterungen. v1-Dateien bleiben importierbar.",
     ],
   ];
 
