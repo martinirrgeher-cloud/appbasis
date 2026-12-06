@@ -91,7 +91,7 @@ async function checkStageReadiness(root){
   }
 }
 
-test("T31 signed Stage bridge preserves all existing functionality across 69->70",async()=>{
+test("T31 Stage bridge preserves noncatalog APIs, blocks catalog writes, and accepts 69/70",async()=>{
   const existing=registered();
   let candidate;
   try{
