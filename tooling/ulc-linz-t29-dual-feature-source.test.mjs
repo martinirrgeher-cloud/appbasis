@@ -109,6 +109,8 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
       const router=await readFile(join(root,"apps/ulc-linz/worker/index.ts"),"utf8");
       const excel=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-exchange.ts"),"utf8");
       const planner=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
+      const service=await readFile(join(root,
+        "apps/ulc-linz/worker/exercise-catalog-service.ts"),"utf8");
       assert.match(pg,/exerciseCatalogOptions/);
       assert.match(router,/exerciseCatalogOptionsHttpResponse/);
       assert.match(router,/authorizeAthletesRequest/);
@@ -131,6 +133,14 @@ test("T29 preserves historical T23 without patch and constructs BOTH isolated wo
       await assertT29Readiness70(root);
       const opts=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
       assert.match(opts,/FOR UPDATE/);
+      // A catalog overview MUST keep a shared advisory transaction lock
+      // until BOTH independently pooled reads (items and labels) finish.
+      // Renames take the identical org hash under the exclusive lock.
+      assert.match(opts,/pg_advisory_xact_lock_shared/);
+      assert.match(opts,/pg_advisory_xact_lock\(/);
+      assert.match(service,/options\.withReadLock\(organizationId,loadOverview\)/);
+      assert.match(service,/repository\.list\(organizationId, identityId\)/);
+      assert.match(service,/options\.list\(organizationId\)/);
       assert.match(opts,/appbasis_exercise_catalog_item/);
       assert.match(opts,/ulc_linz_exercise_catalog_item/);
     }
