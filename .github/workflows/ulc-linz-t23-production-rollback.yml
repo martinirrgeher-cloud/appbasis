@@ -149,23 +149,36 @@ jobs:
           printf 'PREVIOUS_VERSION=%s\nEXPECTED_BASE_VERSION=%s\nNEW_VERSION=%s\nEXPECTED_NEW_VERSION=%s\n' \
             "$old_version" "$old_version" "$new_version" "$new_version" >> "$GITHUB_ENV"
 
-      - name: Verify previous and T23 runtime bindings are identical
+      - name: Derive original protected Hyperdrives, then verify both versions have identical bindings
         shell: bash
         run: |
           set -euo pipefail
           base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
-          for label in previous new; do
-            if test "$label" = previous; then version="$PREVIOUS_VERSION"; else version="$NEW_VERSION"; fi
-            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
-              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "$base/workers/scripts/$TARGET_WORKER/versions/$version" > "$RUNNER_TEMP/$label-version.json"
-            VERSION_ID="$version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings "$RUNNER_TEMP/$label-version.json"
-            VERSION_ID="$version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
-              "$RUNNER_TEMP/$label-version.json" > "$RUNNER_TEMP/$label-bindings.json"
-          done
-          jq -e --slurpfile before "$RUNNER_TEMP/previous-bindings.json" \
-            '.applicationHyperdriveId == $before[0].applicationHyperdriveId and
-             .securityLogHyperdriveId == $before[0].securityLogHyperdriveId' \
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$PREVIOUS_VERSION" > "$RUNNER_TEMP/previous-version.json"
+          # First derive IDs from the previously active, signed T19 version.
+          # The 'bindings' validator requires these IDs, so DO NOT call it first.
+          VERSION_ID="$PREVIOUS_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
+            "$RUNNER_TEMP/previous-version.json" > "$RUNNER_TEMP/previous-bindings.json"
+          app_id="$(jq -er '.applicationHyperdriveId' "$RUNNER_TEMP/previous-bindings.json")"
+          log_id="$(jq -er '.securityLogHyperdriveId' "$RUNNER_TEMP/previous-bindings.json")"
+          test -n "$app_id" && test -n "$log_id" && test "$app_id" != "$log_id"
+          echo "::add-mask::$app_id"
+          echo "::add-mask::$log_id"
+          export HYPERDRIVE_ID="$app_id"
+          export SECURITY_LOG_HYPERDRIVE_ID="$log_id"
+          VERSION_ID="$PREVIOUS_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
+            "$RUNNER_TEMP/previous-version.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/$TARGET_WORKER/versions/$NEW_VERSION" > "$RUNNER_TEMP/new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
+            "$RUNNER_TEMP/new-version.json"
+          VERSION_ID="$NEW_VERSION" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
+            "$RUNNER_TEMP/new-version.json" > "$RUNNER_TEMP/new-bindings.json"
+          jq -e --arg app "$app_id" --arg log "$log_id" \
+            '.applicationHyperdriveId == $app and .securityLogHyperdriveId == $log' \
             "$RUNNER_TEMP/new-bindings.json" >/dev/null
 
       - name: Recheck main and live version immediately before rolling back
