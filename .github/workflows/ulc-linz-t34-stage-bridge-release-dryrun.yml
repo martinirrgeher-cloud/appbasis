@@ -1,0 +1,172 @@
+name: ULC Linz T34 - signed Stage bridge release dry-run (OFFLINE)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml"
+      - "tooling/ulc-linz-t34-stage-release-prep.mjs"
+      - "tooling/ulc-linz-t34-stage-release-prep.test.mjs"
+      - "tooling/ulc-linz-t34-stage-release-workflow.test.mjs"
+      - "tooling/ulc-linz-t31-stage-bridge.mjs"
+      - "tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts"
+      - "docs/ULC-LINZ-T34-STAGE-BRIDGE-RELEASE-PREPARATION.md"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml"
+      - "tooling/ulc-linz-t34-stage-release-prep.mjs"
+      - "tooling/ulc-linz-t34-stage-release-prep.test.mjs"
+      - "tooling/ulc-linz-t34-stage-release-workflow.test.mjs"
+      - "tooling/ulc-linz-t31-stage-bridge.mjs"
+      - "tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts"
+      - "docs/ULC-LINZ-T34-STAGE-BRIDGE-RELEASE-PREPARATION.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-t34-stage-bridge-offline
+  cancel-in-progress: false
+
+jobs:
+  t34-signed-stage-dry-run:
+    name: Build signed Stage bridge and Wrangler dry-run only (no Provider credentials)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Validate provider-free Stage release contract and negative targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t34-stage-release-prep.test.mjs \
+            tooling/ulc-linz-t34-stage-release-workflow.test.mjs \
+            tooling/ulc-linz-t31-stage-bridge.test.mjs \
+            tooling/ulc-linz-t31-bridge-rollback-contract.test.mjs
+
+      - name: Assemble owned signed Stage bridge and inert Worker config
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleT31StageBridge,cleanupT31StageBridge}
+            from "./tooling/ulc-linz-t31-stage-bridge.mjs";
+          import {
+            assertT34StageBridgeProof,renderT34OfflineStageConfig,
+            assertT34OfflineOnlyConfig,T34_OFFLINE_CONFIG_NAME,
+          } from "./tooling/ulc-linz-t34-stage-release-prep.mjs";
+          const p=await assembleT31StageBridge({keepBuild:true});
+          let stored=false;
+          try{
+            assertT34StageBridgeProof(p);
+            const config=renderT34OfflineStageConfig(process.env.GITHUB_SHA);
+            const proof=assertT34OfflineOnlyConfig(config,process.env.GITHUB_SHA);
+            if(!proof.dryRunOnly||proof.cloudflareDeployment||proof.schemaMigration||
+               proof.providerCredentials||proof.realHyperdriveBindings)
+              throw Error("T34 STOP: offline source/target contract differs");
+            const configPath=join(p.bridgeRoot,"apps/ulc-linz",T34_OFFLINE_CONFIG_NAME);
+            await writeFile(configPath,JSON.stringify(config,null,2)+"\n",
+              {flag:"wx",mode:0o600});
+            await writeFile(join(process.env.RUNNER_TEMP,"t34-bridge-owned.json"),
+              JSON.stringify({buildRoot:p.buildRoot,bridgeRoot:p.bridgeRoot}),
+              {flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupT31StageBridge(p);}
+          console.log("T34 signed T31 Stage bridge assembled; SYNTHETIC config only.");
+          NODE
+
+      - name: Compile real Stage bridge and test guarded HTTP behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/t34-bridge-owned.json"
+          test -s "$state"
+          root="$(jq -er '.bridgeRoot' "$state")"
+          test -f "$root/apps/ulc-linz/worker/index.ts"
+          test ! -f "$root/apps/ulc-linz/worker/exercise-catalog-options.ts"
+          test ! -e "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+          test "$(git hash-object "$GITHUB_WORKSPACE/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts")" = 403ef174a05e523e2bca98af52756150eec6ccb2
+          cp -- "$GITHUB_WORKSPACE/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts" \
+            "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/t31-bridge-maintenance.test.ts \
+            test/exercise-catalog-service.test.ts \
+            test/exercise-catalog-ui.test.ts \
+            test/production-protected.test.ts \
+            test/permission-independent-signout-ui.test.ts
+          cd "$GITHUB_WORKSPACE"
+
+      - name: Dry-run exact Stage Worker with SYNTHETIC bindings ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(jq -er '.bridgeRoot' "$RUNNER_TEMP/t34-bridge-owned.json")"
+          config="$root/apps/ulc-linz/wrangler.t34-stage-offline.generated.json"
+          test -s "$config"
+          jq -e --arg sha "$GITHUB_SHA" \
+            '.name == "appbasis-ulc-linz" and
+             .main == "./worker/production-protected.ts" and
+             .vars.APPBASIS_BUILD_SHA == $sha and
+             .vars.APPBASIS_RUNTIME_ENVIRONMENT == "generated-preview-ulc-linz" and
+             .vars.APPBASIS_BASE_URL == "https://appbasis-ulc-linz.martin-irrgeher.workers.dev" and
+             .preview_urls == false and .workers_dev == true and
+             .keep_vars == true and .r2_buckets == null and
+             .hyperdrive == [
+               {"binding":"HYPERDRIVE","id":"t34-offline-not-real-app-hyperdrive"},
+               {"binding":"SECURITY_LOG_HYPERDRIVE","id":"t34-offline-not-real-security-log-hyperdrive"}
+             ]' "$config" > /dev/null
+          cd "$root/apps/reference"
+          pnpm exec wrangler deploy --cwd ../ulc-linz \
+            --config wrangler.t34-stage-offline.generated.json \
+            --dry-run --experimental-provision=false --experimental-auto-create=false
+          cd "$GITHUB_WORKSPACE"
+          echo "T34 Wrangler dry-run PASS; no actual Hyperdrive bindings, secrets or Worker upload."
+
+      - name: Clean up only the owned bridge tree (also on failure)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/t34-bridge-owned.json"
+          if test -f "$state"; then
+            node --input-type=module <<'NODE'
+            import {readFile,rm} from "node:fs/promises";
+            import {cleanupT31StageBridge}
+              from "./tooling/ulc-linz-t31-stage-bridge.mjs";
+            const f=process.env.RUNNER_TEMP+"/t34-bridge-owned.json";
+            await cleanupT31StageBridge(JSON.parse(await readFile(f,"utf8")));
+            await rm(f);
+            console.log("T34 temporary signed Stage source cleaned.");
+            NODE
+          fi
+
+      - name: Offline-only result
+        run: |
+          echo '### T34 Stage Bridge Packaging OFFLINE PASS' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Exact historical T22 Stage + T31 69/70 compatibility and maintenance guard' >> "$GITHUB_STEP_SUMMARY"
+          echo '- TypeScript, read-only/HTTP security tests and Wrangler --dry-run PASS' >> "$GITHUB_STEP_SUMMARY"
+          echo '- SYNTHETIC invalid Stage Hyperdrives; NO real Provider token, secrets or environment' >> "$GITHUB_STEP_SUMMARY"
+          echo '- NO Cloudflare upload, Worker version change, Neon SQL, migration, or traffic' >> "$GITHUB_STEP_SUMMARY"
+          echo '- T33 restore is separate; future Stage GO needs provider live-state checks' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Stage bridge, Stage DB migration and full T29 Stage worker need separate operator GOs' >> "$GITHUB_STEP_SUMMARY"
