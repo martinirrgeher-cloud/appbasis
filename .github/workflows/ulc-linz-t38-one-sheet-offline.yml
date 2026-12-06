@@ -1,0 +1,118 @@
+name: ULC Linz T38 - single-sheet Excel and quiet Production candidate (OFFLINE)
+
+on:
+  pull_request:
+    paths:
+      - "apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"
+      - "apps/ulc-linz/test/exercise-catalog-single-sheet.test.ts"
+      - "tooling/ulc-linz-t38-single-sheet-overlay.mjs"
+      - "tooling/ulc-linz-t38-single-sheet-overlay.test.mjs"
+      - ".github/workflows/ulc-linz-t38-one-sheet-offline.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-t38-single-sheet-offline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  t38-offline-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Prove immutable reviewed T29 Stage and Production sources plus T38 overlay (NO PROVIDER)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t38-single-sheet-overlay.test.mjs \
+            tooling/ulc-linz-t29-dual-feature-source.test.mjs
+
+      - name: Build and pin T38 candidates in disposable worktrees
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleUlcT38Source,cleanupUlcT38Source}
+            from "./tooling/ulc-linz-t38-single-sheet-overlay.mjs";
+          const p=await assembleUlcT38Source({keepBuild:true});
+          let stored=false;
+          try{
+            if(p.changedSourceBlobs!==4||p.newSourceBlobs!==2||
+               p.originalT29FeatureBlobs!==16||p.stageOnlyGuardsVerified!==4||
+               p.databaseMigrations!==0||p.providerWrites!==0||p.deployApproved!==false)
+              throw Error("T38 STOP: unreviewed full source candidate");
+            await writeFile(join(process.env.RUNNER_TEMP,"t38-owned.json"),JSON.stringify({
+              buildRoot:p.buildRoot,stageRoot:p.stageRoot,productionRoot:p.productionRoot,
+            }),{flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupUlcT38Source(p);}
+          NODE
+
+      - name: Compile real Stage and Production v4 plus Excel/indicator security regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/t38-owned.json"
+          test -s "$state"
+          for kind in stageRoot productionRoot; do
+            root="$(jq -er --arg name "$kind" '.[$name]' "$state")"
+            test -f "$root/apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"
+            node "$GITHUB_WORKSPACE/tooling/ulc-linz-t30-test-fixture.mjs" "$root"
+            cd "$root"
+            pnpm install --frozen-lockfile
+            pnpm --filter @appbasis/training-documentation typecheck
+            pnpm --filter @appbasis/app-ulc-linz typecheck
+            pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+              test/exercise-catalog-single-sheet.test.ts \
+              test/exercise-catalog-exchange.test.ts \
+              test/exercise-catalog-import.test.ts \
+              test/environment-indicator-ui.test.ts \
+              test/exercise-catalog-options.test.ts \
+              test/exercise-catalog-service.test.ts \
+              test/production-protected.test.ts
+            cd "$GITHUB_WORKSPACE"
+            echo "T38 $kind single-sheet and unchanged protected operations PASS."
+          done
+
+      - name: Remove ONLY owned T38 worktrees on pass OR failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/t38-owned.json"; then
+            node --input-type=module <<'NODE'
+          import {readFile,rm} from "node:fs/promises";
+          import {cleanupUlcT38Source} from "./tooling/ulc-linz-t38-single-sheet-overlay.mjs";
+          const f=process.env.RUNNER_TEMP+"/t38-owned.json";
+          await cleanupUlcT38Source(JSON.parse(await readFile(f,"utf8")));
+          await rm(f);
+          NODE
+          fi
+
+      - name: Record OFFLINE result (NO DEPLOY)
+        run: |
+          echo '### T38 single sheet v4 + production banner OFFLINE source PASS' >> "$GITHUB_STEP_SUMMARY"
+          echo '- One-sheet Excel with dropdowns/no ids and old v1-v3 compatibility verified' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Prod banner absent; TESTVERSION and unknown-host warning maintained' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Stage/Prod source candidate compiled in separately pinned worktrees' >> "$GITHUB_STEP_SUMMARY"
+          echo '- NO Cloudflare, Neon, DB mutation, Worker upload or traffic change' >> "$GITHUB_STEP_SUMMARY"
