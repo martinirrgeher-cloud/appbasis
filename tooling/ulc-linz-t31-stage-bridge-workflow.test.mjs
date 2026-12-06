@@ -29,7 +29,7 @@ test("T31 bridge retains signed historical T22, three guards and four Stage prot
   assert.match(source,/manifest\.changedFiles\?\.length===14/);
   assert.match(source,/manifest\.newFiles\?\.length===2/);
   assert.match(source,/STAGE_ONLY_PATCHES\.length===4/);
-  assert.match(source,/assert\.deepEqual\(difference,ALLOWED\.slice\(\)\.sort\(\)/);
+  assert.match(source,/assert\.deepEqual\(difference,\[\.\.\.ALLOWED,CATALOG_MAINTENANCE\.path\]\.sort\(\)/);
   assert.match(source,/T29 Stage-after blob differs from manifest/);
   assert.match(source,/T31 changed source outside three signed Stage guards and maintenance gate/);
   assert.match(source,/CATALOG_MAINTENANCE\.beforeBlob/);
