@@ -1358,3 +1358,113 @@ diff --git a/apps/ulc-linz/worker/training-plans-ui.ts b/apps/ulc-linz/worker/tr
        if (generation !== trainingPlanSessionGeneration) return;
        showMessage(
          trainingPlanElements.editorMessage,
+diff --git a/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts b/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
+--- a/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
++++ b/apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
+@@ -59,8 +59,22 @@
+         SELECT
+           current_database() AS database_name,
+           current_user AS principal_name,
+-          (SELECT count(*)::int FROM pg_catalog.pg_tables
+-            WHERE schemaname = 'public') AS public_tables,
++          (SELECT count(*)::int FROM pg_catalog.pg_tables
++            WHERE schemaname = 'public') AS public_tables,
++          -- Exact 70-table T29 requires the new options schema and DML rights;
++          -- historical 68/69-table admissions stay unchanged.
++          CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
++            OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL
++          THEN false ELSE
++            has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
++            AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')
++            AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')
++          END AS t29_option_schema_ready,
+           to_regclass('public.appbasis_exercise_catalog_item') IS NOT NULL AS item_exists,
+           to_regclass('public.appbasis_exercise_catalog_favorite') IS NOT NULL AS favorite_exists,
+           to_regclass('public.appbasis_exercise_catalog_favorite_deletion') IS NOT NULL AS marker_exists,
+@@ -147,7 +161,8 @@
+             row?.training_subject_marker_exists === false &&
+             row?.training_subject_fence_triggers === 0 &&
+             row?.may_access_training_subject_marker === false) ||
+-          (row?.public_tables === 69 &&
++          ((row?.public_tables === 69 ||
++            (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) &&
+             row?.training_subject_marker_exists === true &&
+             row?.training_subject_fence_triggers === 3 &&
+             row?.may_access_training_subject_marker === false)
+diff --git a/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts b/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts
+--- a/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts
++++ b/apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts
+@@ -64,8 +64,21 @@
+         SELECT
+           current_database() AS database_name,
+           current_user AS principal_name,
+-          (SELECT count(*)::int FROM pg_catalog.pg_tables
+-            WHERE schemaname = 'public') AS public_tables,
++          (SELECT count(*)::int FROM pg_catalog.pg_tables
++            WHERE schemaname = 'public') AS public_tables,
++          -- Exact 70-table T29 admission with option rights and UPDATE fences.
++          CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
++            OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL
++            OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL
++          THEN false ELSE
++            has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
++            AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')
++            AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
++            AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')
++          END AS t29_option_schema_ready,
+           -- 66 legacy tables are valid for the independent protected block
+           -- writer; a future 68-table schema is valid ONLY with both separately
+           -- reviewed protected catalog relations present.
+@@ -177,7 +190,8 @@
+             row?.training_subject_marker_exists === false &&
+             row?.training_subject_fence_triggers === 0 &&
+             row?.may_access_training_subject_marker === false) ||
+-          (row?.public_tables === 69 &&
++          ((row?.public_tables === 69 ||
++            (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) &&
+             row?.catalog_favorite_guard_exists === true &&
+             row?.catalog_subject_guard_exists === true &&
+             row?.training_subject_marker_exists === true &&
+diff --git a/apps/ulc-linz/worker/training-documentation-production-readiness.ts b/apps/ulc-linz/worker/training-documentation-production-readiness.ts
+--- a/apps/ulc-linz/worker/training-documentation-production-readiness.ts
++++ b/apps/ulc-linz/worker/training-documentation-production-readiness.ts
+@@ -28,7 +28,20 @@
+       await transaction.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+       const rows = await transaction.unsafe([
+         "SELECT current_database() AS database_name, current_user AS principal_name,",
+-        "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS public_tables,",
++        "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS public_tables,",
++        // T29: only exact 70-table source with options ACL and parameter UPDATE.
++        "CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL",
++        "  OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL",
++        "  OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL",
++        "  OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL",
++        "THEN false ELSE",
++        "  has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')",
++        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')",
++        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')",
++        "  AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')",
++        "  AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')",
++        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')",
++        "END AS t29_option_schema_ready,",
+         "to_regclass('public.appbasis_training_documentation') IS NOT NULL AS documentation_exists,",
+         "to_regclass('public.appbasis_training_documentation_revision') IS NOT NULL AS revision_exists,",
+         "to_regclass('public.appbasis_training_documentation_subject_deletion') IS NOT NULL AS marker_exists,",
+@@ -74,7 +87,8 @@
+         rows?.length !== 1 ||
+         row?.database_name !== "neondb" ||
+         row?.principal_name !== "ulc_linz_application" ||
+-        row?.public_tables !== 69 ||
++        !(row?.public_tables === 69 ||
++          (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) ||
+         row?.documentation_exists !== true ||
+         row?.revision_exists !== true ||
+         row?.marker_exists !== true ||
