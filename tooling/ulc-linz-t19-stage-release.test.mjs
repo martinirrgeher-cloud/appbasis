@@ -80,7 +80,9 @@ describe("T19 isolated stage derivative", () => {
     assert.match(step, /diff -q "\$RUNNER_TEMP\/production-version-before\.txt" "\$RUNNER_TEMP\/production-version-after\.txt"/);
     assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T19-STAGE/);
     assert.match(workflow, /- verify/);
-    const deployStep = workflow.slice(workflow.indexOf("      - name: Deploy exact protected T19 derivative only to isolated Stage Worker"));
+    const deployStart = workflow.indexOf("      - name: Deploy protected T19 base plus reviewed T20 UI only to isolated Stage Worker");
+    assert.ok(deployStart >= 0, "required Stage-only deploy step missing");
+    const deployStep = workflow.slice(deployStart);
     assert.match(deployStep, /if: inputs\.mode == 'deploy'/);
     assert.ok(!deployStep.includes("--name appbasis-ulc-linz-production"));
   });
