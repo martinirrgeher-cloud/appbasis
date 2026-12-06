@@ -121,11 +121,11 @@ jobs:
           test -f "$root/apps/ulc-linz/worker/index.ts"
           test ! -f "$root/apps/ulc-linz/worker/exercise-catalog-options.ts"
           # This NEW test is TEST-ONLY, never part of a worker release.
-          test ! -e "$root/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts"
+          test ! -e "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
           test "$(git hash-object "$GITHUB_WORKSPACE/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts")" = '403ef174a05e523e2bca98af52756150eec6ccb2'
           cp -- "$GITHUB_WORKSPACE/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts" \
-            "$root/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts"
-          test "$(git hash-object "$root/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts")" = '403ef174a05e523e2bca98af52756150eec6ccb2'
+            "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+          test "$(git hash-object "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts")" = '403ef174a05e523e2bca98af52756150eec6ccb2'
           cd "$root"
           pnpm install --frozen-lockfile
           pnpm --filter @appbasis/training-documentation typecheck
