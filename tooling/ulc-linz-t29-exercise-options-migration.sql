@@ -136,6 +136,78 @@ SELECT organization_id,'material','m_' || md5(lower(material)),material,10
 FROM existing
 ON CONFLICT DO NOTHING;
 
+-- The old free-text editor permitted case variants of one material or
+-- subcategory. Seed keys use case-insensitive uniqueness, so canonicalize
+-- those EXISTING references in BOTH schemas before the first dropdown save.
+-- Preserve relative input order and deduplicate only equivalent spellings.
+-- Semicolons/newlines cannot roundtrip via the existing semicolon-delimited
+-- Excel material column; stop before schema promotion on incompatible data.
+DO $
+DECLARE table_name text;
+DECLARE bad_material boolean;
+BEGIN
+  FOR table_name IN
+    SELECT unnest(ARRAY['ulc_linz_exercise_catalog_item',
+                        'appbasis_exercise_catalog_item'])
+  LOOP
+    EXECUTE format(
+      'SELECT EXISTS (SELECT 1 FROM public.%I e CROSS JOIN LATERAL
+           unnest(e.equipment) AS v(material)
+          WHERE v.material LIKE ''%%;%%'' OR
+                v.material ~ ''[[:cntrl:]]'')',table_name
+    ) INTO bad_material;
+    IF bad_material THEN
+      RAISE EXCEPTION 'T29 STOP: material contains Excel delimiter/control character in %',table_name;
+    END IF;
+  END LOOP;
+END $;
+
+DO $
+DECLARE table_name text;
+BEGIN
+  FOR table_name IN
+    SELECT unnest(ARRAY['ulc_linz_exercise_catalog_item',
+                        'appbasis_exercise_catalog_item'])
+  LOOP
+    EXECUTE format($query$
+      UPDATE public.%I AS e
+         SET subcategory=o.label,updated_at=now()
+        FROM public.ulc_linz_exercise_option AS o
+       WHERE o.organization_id=e.organization_id
+         AND o.kind='subcategory' AND o.is_active=true
+         AND o.parent_key=e.category_key
+         AND lower(o.label)=lower(e.subcategory)
+         AND e.subcategory IS DISTINCT FROM o.label
+    $query$,table_name);
+    EXECUTE format($query$
+      WITH canonical AS (
+        SELECT e.organization_id,e.id,
+          ARRAY(
+            SELECT normalized.material
+              FROM (
+                SELECT DISTINCT ON (lower(coalesce(o.label,v.material)))
+                  coalesce(o.label,v.material) AS material,v.ordinal
+                FROM unnest(e.equipment) WITH ORDINALITY AS v(material,ordinal)
+                LEFT JOIN public.ulc_linz_exercise_option AS o
+                  ON o.organization_id=e.organization_id
+                 AND o.kind='material' AND o.is_active=true
+                 AND lower(o.label)=lower(v.material)
+                ORDER BY lower(coalesce(o.label,v.material)),v.ordinal
+              ) AS normalized
+            ORDER BY normalized.ordinal
+          ) AS equipment
+        FROM public.%I e
+      )
+      UPDATE public.%I AS e
+         SET equipment=canonical.equipment,updated_at=now()
+        FROM canonical
+       WHERE e.organization_id=canonical.organization_id
+         AND e.id=canonical.id
+         AND e.equipment IS DISTINCT FROM canonical.equipment
+    $query$,table_name,table_name);
+  END LOOP;
+END $;
+
 -- Only the existing application role of the TARGET DATABASE gets write rights.
 DO $$
 DECLARE role_name text;
