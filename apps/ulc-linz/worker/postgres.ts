@@ -653,6 +653,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       repository: createUlcExerciseCatalogRuntimeRepository({
         mode: options.exerciseCatalogRuntimeMode ?? "legacy",
         sql: applicationSql,
+        vocabulary: exerciseCatalogOptions,
       }),
       masterdata: athleteMasterdata,
       options: exerciseCatalogOptions,
