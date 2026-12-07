@@ -108,3 +108,142 @@ const s=process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
 if(!s||s.length<32||s.trim()!==s)throw Error("T41 STOP: invalid live auth secret");
 NODE
 }
+
+case "$1" in
+  preflight)
+    test "$GITHUB_REF" = refs/heads/main && test "$GITHUB_RUN_ATTEMPT" = 1 ||
+      stop "not first operator dispatch on main"
+    test "$CONFIRMATION" = RELEASE-ULC-T41-PROD-CATALOG-SCHEMA-AND-WORKER ||
+      stop "new Production database + Worker GO missing"
+    [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]] &&
+      test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA" || stop "operator SHA mismatch"
+    test "$RECOVERY_ATTESTATION" = T41-ISOLATED-RECOVERY-REVIEWED ||
+      stop "separate Production recovery evidence attestation missing"
+    main_fence
+    check_credential_contract
+    check_backup
+    test "$(git hash-object tooling/ulc-linz-t29-exercise-options-migration.sql)" = "$T29_SQL_BLOB" ||
+      stop "pinned transactional migration source modified"
+    for name in "$TARGET" "$STAGE"; do
+      cf_get "$CF_API/workers/workers/$name" "$DATA/worker-$name.json"
+      jq -e --arg name "$name" '.success==true and .result.name==$name
+        and .result.subdomain.enabled==true and .result.subdomain.previews_enabled==false
+        and (.result.references.domains | length)==0' "$DATA/worker-$name.json" >/dev/null ||
+        stop "Worker routing drift: $name"
+      traffic "$name" "$DATA/before-$name.json"
+    done
+    test "$(version "$DATA/before-$TARGET.json")" = "$T40_LIVE_VERSION" ||
+      stop "current Production is not signed T40 version at 100 percent"
+    version "$DATA/before-$STAGE.json" > "$DATA/stage-version-id"
+    cf_get "$CF_API/workers/scripts/$STAGE/versions/$(cat "$DATA/stage-version-id")" \
+      "$DATA/stage-original.json"
+    cf_get "$CF_API/workers/scripts/$TARGET/versions/$T40_LIVE_VERSION" \
+      "$DATA/prod-original.json"
+    jq -e --arg sha "$T39_SOURCE_SHA" '.success==true and
+      ([.result.resources.bindings[] |
+        select(.name=="APPBASIS_BUILD_SHA" and .type=="plain_text" and .text==$sha)]|length)==1 and
+      ([.result.resources.bindings[] |
+        select(.name=="BETTER_AUTH_SECRET" and .type=="secret_text")]|length)==1' \
+      "$DATA/stage-original.json" >/dev/null || stop "Stage not the signed T39 Excel release"
+    jq -e '.success==true and
+      ([.result.resources.bindings[] |
+        select(.name=="BETTER_AUTH_SECRET" and .type=="secret_text")]|length)==1 and
+      ([.result.resources.bindings[] |
+        select(.name=="APPBASIS_BASE_URL" and .type=="plain_text" and .text=="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev")]|length)==1' \
+      "$DATA/prod-original.json" >/dev/null || stop "Production auth or canonical origin drift"
+    VERSION_ID="$T40_LIVE_VERSION" \
+      node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
+      "$DATA/prod-original.json" > "$DATA/binding-ids.json"
+    app_id="$(jq -er '.applicationHyperdriveId' "$DATA/binding-ids.json")"
+    log_id="$(jq -er '.securityLogHyperdriveId' "$DATA/binding-ids.json")"
+    test -n "$app_id" && test -n "$log_id" && test "$app_id" != "$log_id" ||
+      stop "original Production Hyperdrives invalid"
+    echo "::add-mask::$app_id"
+    echo "::add-mask::$log_id"
+    printf 'HYPERDRIVE_ID=%s\nSECURITY_LOG_HYPERDRIVE_ID=%s\n' \
+      "$app_id" "$log_id" >> "$GITHUB_ENV"
+    read_prod_db > "$DATA/database-before.json"
+    jq -e '.table_count==69 and .options_present==false' \
+      "$DATA/database-before.json" >/dev/null || stop "not original 69-table Production"
+    echo "T41 read-only Production/Stage/backup/owner/DB preflight PASS" >> "$GITHUB_STEP_SUMMARY"
+    ;;
+  build)
+    node --test --test-concurrency=1 \
+      tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs \
+      tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs \
+      tooling/ulc-linz-t38-single-sheet-overlay.test.mjs
+    node --input-type=module <<'NODE'
+import {writeFile,readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {assembleT41ProductionBridge} from "./tooling/ulc-linz-t41-prod-catalog-bridge.mjs";
+import {assembleT41CatalogCandidate} from "./tooling/ulc-linz-t41-prod-catalog-candidate.mjs";
+import {writeGeneratedProductionWranglerConfig} from "./tooling/generated-production-deploy-config.mjs";
+const d=process.env.RUNNER_TEMP+"/t41-release-state";
+const ids=JSON.parse(await readFile(d+"/binding-ids.json","utf8"));
+const b=await assembleT41ProductionBridge({keepBuild:true});
+await writeFile(d+"/bridge-owned.json",JSON.stringify(b),{flag:"wx",mode:0o600});
+const f=await assembleT41CatalogCandidate({keepBuild:true});
+await writeFile(d+"/full-owned.json",JSON.stringify(f),{flag:"wx",mode:0o600});
+for(const root of [b.root,f.productionRoot]){
+ const path=join(root,"apps/ulc-linz/wrangler.t41-production.generated.json");
+ await writeGeneratedProductionWranglerConfig({
+   appId:"ulc-linz",hyperdriveId:ids.applicationHyperdriveId,
+   securityLogHyperdriveId:ids.securityLogHyperdriveId,
+   baseURL:"https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev",
+   entrypoint:"./worker/production-protected.ts",outputPath:path,
+ });
+ const c=JSON.parse(await readFile(path,"utf8"));
+ if(c.name!=="appbasis-ulc-linz-production"||c.keep_vars!==true||
+    c.preview_urls!==false||c.hyperdrive?.length!==2||c.r2_buckets!==undefined)
+   throw Error("T41 STOP: wrong Production Wrangler config");
+ c.workers_dev=true; // existing canonical workers.dev Production origin
+ await writeFile(path,JSON.stringify(c,null,2)+"\n",{mode:0o600});
+}
+NODE
+    for kind in bridge full; do
+      if test "$kind" = bridge; then
+        root="$(jq -er '.root' "$DATA/bridge-owned.json")"
+        fixture="$GITHUB_WORKSPACE/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts"
+        test "$(git hash-object "$fixture")" = 403ef174a05e523e2bca98af52756150eec6ccb2 ||
+          stop "reviewed 503-bridge behavior test altered"
+        test ! -f "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+        cp -- "$fixture" "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+      else
+        root="$(jq -er '.productionRoot' "$DATA/full-owned.json")"
+        node "$GITHUB_WORKSPACE/tooling/ulc-linz-t30-test-fixture.mjs" "$root"
+      fi
+      (
+        cd "$root"
+        pnpm install --frozen-lockfile
+        pnpm --filter @appbasis/training-documentation typecheck
+        pnpm --filter @appbasis/app-ulc-linz typecheck
+        if test "$kind" = bridge; then
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/t31-bridge-maintenance.test.ts \
+            test/environment-indicator-ui.test.ts \
+            test/production-protected.test.ts \
+            test/permission-independent-signout-ui.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/worker.test.ts \
+            --testNamePattern="^(?!.*(E6F[123]|[cC]atalog|[mM]edia)).*"
+        else
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts \
+            test/exercise-catalog-options.test.ts \
+            test/exercise-catalog-service.test.ts \
+            test/exercise-catalog-ui.test.ts \
+            test/exercise-catalog-runtime.test.ts \
+            test/exercise-catalog-single-sheet.test.ts \
+            test/training-plans-ui.test.ts \
+            test/permission-independent-signout-ui.test.ts \
+            test/production-protected.test.ts test/worker.test.ts
+        fi
+        cd apps/reference
+        env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID \
+          pnpm exec wrangler versions upload --cwd ../ulc-linz \
+          --config wrangler.t41-production.generated.json \
+          --name appbasis-ulc-linz-production --strict --dry-run \
+          --experimental-provision=false --experimental-auto-create=false
+      )
+    done
+    echo "T41 signed BRIDGE and FULL Worker compiled and dry-run PASS; no provider write" >> "$GITHUB_STEP_SUMMARY"
+    ;;
