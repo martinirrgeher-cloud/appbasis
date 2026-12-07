@@ -42,6 +42,25 @@ In `.github/workflows/` gibt es T29–T40 Offline-, Stage- und kosmetischen Prod
 - Bekannte funktionierende T20–T23-/T39-/T40-Funktionen und ursprüngliche Produktionsdaten bleiben erhalten. Bei Schema-/Authentifizierungs-/Versionabweichung STOP mit konkreter Meldung.
 - Source-/CI-PASS ≠ Stage-Fach-PASS ≠ Prod-Live-PASS. Alle Gates mit exakten Run-IDs in #820/#716 verankern.
 
-## Nächster konkreter Coding-Auftrag
+## Implementierte T41-Releasekette – weiterhin SOURCE-ONLY, kein GO
 
-Neuen `ulc-linz-t41-catalog-production-release.yml` aus dem **tatsächlich geprüften** T37-Stage-Cutover und T40-Traffic-Fence konstruieren, mit eigenem Worker-Builder und ausschließlich produktionsspezifischen Kontrakten; dazu Policy-/Shell-/Bash-/JQ-Simulationen und Regressionstests im **selben** PR. Erst nach Final-CI und unabhängiger Review eine gesonderte manuelle DB-/Deploy-GO-Freigabe anfordern.
+- **Production Source**: `tooling/ulc-linz-t41-prod-catalog-candidate.mjs` rekonstruiert den signierten T23/T29/T38-Vollkatalog samt Einblatt-Excel und ruhigem T40-Produktivbanner.
+- **69/70-Bridge**: `tooling/ulc-linz-t41-prod-catalog-bridge.mjs` verwendet ausschließlich die signierte T40-Produktivquelle plus die **genau drei** geprüften T29-Produktions-Readiness-Guards und den hashgepinnten T31-Wartungsrouter (Katalog-POST 503). Keine vollständigen Optionsfunktionen vor Schemaänderung.
+- **Offline-Gates**: `.github/workflows/ulc-linz-t41-catalog-source-preflight.yml` inkl. TypeScript, historischer FULL-Katalog-Mutationstests, separater 503-Bridge-Regression, Git-Worktree-Cleanup und Bash-Syntaxprüfungen. Auch die neue Release-Policy wird ohne Providerzugriffe in PR-CI geprüft.
+- **Geschützter kombinierter Release**: `.github/workflows/ulc-linz-t41-catalog-production-release.yml` ruft nach separatem `workflow_dispatch` den schrittweisen Script-Controller `tooling/ulc-linz-t41-prod-release.sh` auf: (1) read-only SHA/Provider/DB/Backup/Secret-Gate, (2) beide signierten Worker offline komplett testen + dry-run, (3) Bridge bei 100%, (4) die unveränderte T29-Migration genau einmal mit `neondb_owner`, (5) 70-Tabellen-/ACL-/Übungs-ID-Prüfung, (6) finaler Full-Worker bei 100%, Login/Privacy/TESTVERSION/401-403-Smokes und Cleanup. Alles andere bleibt geschützt.
+- **Nach SQL-Commit**: Wenn der Worker-Deploy oder eine Postprüfung scheitert, bleibt die Bridge mit HTTP 503 für Katalog-Schreibzugriffe aktiv. **Keine automatische Schema-Rückmigration, kein Workflow-Rerun und kein unkontrolliertes Rollback.** Manuelle Diagnose/Rettung mit separat geprüften Schritten notwendig.
+
+### Ein einziges späteres Betreiber-GO – erst nach finalem PR-CI/Codex-PASS und source-only Merge
+
+GitHub Actions → **ULC Linz T41 - protected Production catalog bridge, SQL, FULL Worker (OPERATOR GO)**, Branch `main`.
+
+| Workflow-Eingabe | Verbindlicher Wert |
+| --- | --- |
+| `confirmation` | `RELEASE-ULC-T41-PROD-CATALOG-SCHEMA-AND-WORKER` |
+| `expected_head_sha` | **Frisch geprüfter dann aktueller main-Commit**, 40 Hex-Zeichen |
+| `backup_run_id` | ID eines innerhalb 48 Stunden erfolgreich abgeschlossenen echten `ulc-linz-k2-encrypted-backup.yml`-Runs auf main |
+| `recovery_attestation` | `T41-ISOLATED-RECOVERY-REVIEWED` – nur nach aktueller unabhängiger Prüfung der isolierten Wiederherstellung |
+
+**Zusätzliche technische Voraussetzung:** Im geschützten GitHub Environment `m4-dr` muss vor dem Release die temporäre Secret-Variable `ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL` für die Rolle `neondb_owner` zur **exakt gleichen** produktiven Neon-Branch/DB `neondb` wie die bestehende Anwendungs-URL vorhanden sein. Das Script gleicht beide Endpoint-Hostnamen und Benutzerrollen ab; ohne sie STOP vor jeder Änderung. Die URL **nie** in Issue, PR, Chat oder Log kopieren; nach dem Release das zusätzliche privilegierte Secret wieder sicher entfernen. Die bestehende Prod-Auth-Secret wird per nicht-reversibler T40-HMAC-Pin geprüft, nicht rotiert.
+
+**Noch keine Live-PASS-Behauptung:** Diese Workflow-Dateien sind vor einem operatorseitigen Dispatch nur Code. Finaler PR-CI/Codex und Quellen-Merge sind separat nachzuweisen. Produktive SQL- und Worker-Änderungen werden **nicht** aus `weiter`, PR-Merge oder diesen Notizen abgeleitet. Danach ist die abschließende echte Übungskatalog-Browserabnahme und dokumentierte Schließung von [#820](https://github.com/martinirrgeher-cloud/appbasis/issues/820) notwendig.
