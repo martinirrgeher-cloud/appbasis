@@ -41,7 +41,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test tooling/appbasis-release-v2-risk.test.mjs
+          node --test tooling/appbasis-release-v2-risk.test.mjs \
+            tooling/ulc-linz-k2-backup-plan.test.mjs \
+            tooling/ulc-linz-k2-offline-restore-workflow.test.mjs
 
       - name: Require exact immutable Git diff and generate classified release manifest
         shell: bash
