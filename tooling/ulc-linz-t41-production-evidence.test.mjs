@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import {
   verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives,
   verifyT41EncryptedBackupJobs,verifyT41ProductionBackupSourceUrl,
@@ -162,4 +163,18 @@ test("T41 P1: stale, failed, wrong branch and wrong workflow backup runs are rej
   assert.throws(()=>verifyT41EncryptedBackupJobs({
    run:{...run,...change},jobs:jobs(),now:when}),/T41 production evidence STOP/);
  }
+});
+
+test("T41 P1: scheduled K2 workflow verifies exact source before the actual pg_dump and R2 upload",async()=>{
+ const yaml=await readFile(new URL("../.github/workflows/ulc-linz-k2-encrypted-backup.yml",import.meta.url),"utf8");
+ const origin=yaml.indexOf("      - name: Verify exact ULC Production Neon source origin before backup dump");
+ const dump=yaml.indexOf("      - name: Verify target is ULC and capture consistent PostgreSQL custom dump");
+ const upload=yaml.indexOf("      - name: Store immutable ciphertext and verify provider metadata");
+ assert.ok(origin>0&&dump>origin&&upload>dump,
+  "the strict Production source check must precede dump and encrypted R2 upload");
+ const proof=yaml.slice(origin,yaml.indexOf("\n      - name: ",origin+1));
+ assert.match(proof,/if: steps\.gate\.outputs\.run == 'upload'/);
+ assert.match(proof,/verifyT41ProductionBackupSourceUrl/);
+ assert.match(proof,/secrets\.APPBASIS_ULC_SOURCE_DATABASE_URL/);
+ assert.doesNotMatch(proof,/echo "\$APPBASIS_ULC_SOURCE_DATABASE_URL"|cat \$APPBASIS_ULC_SOURCE_DATABASE_URL/);
 });
