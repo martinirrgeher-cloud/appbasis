@@ -109,6 +109,7 @@ test("T41 actual DML order is build -> bridge upload -> 100% bridge -> pinned SQ
  requireAll(bridge,["fence \"$T40_LIVE_VERSION\"","upload_candidate bridge",
   "deploy_checked bridge","test \"$status\" = 503","catalog-write maintenance"]);
  const schema=bash.slice(bash.indexOf("  schema)"),bash.indexOf("  final)"));
+ assert.equal((schema.match(/env -u PGHOST -u PGHOSTADDR -u PGPORT -u PGUSER -u PGDATABASE -u PGSERVICE -u PGSERVICEFILE -u PGPASSWORD -u PGPASSFILE/g)||[]).length,2,"both psql invocations must scrub libpq endpoint/service overrides");
  requireAll(schema,[
   "fence \"$(cat \"$DATA/bridge-version-id\")\"",
   "check_backup","role","neondb:neondb_owner",
