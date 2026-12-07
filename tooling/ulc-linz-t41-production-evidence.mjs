@@ -11,7 +11,28 @@ import {
 
 function stop(message){throw Error("T41 production evidence STOP: "+message);}
 function requireTrue(ok,message){if(!ok)stop(message);}
+// libpq accepts host/port/user/dbname/password and even service options
+// from URI query parameters, overriding the hierarchical URI authority.
+// Never let a visually correct signed URL select another Neon branch in psql.
+function requireNoLibpqTargetOverrides(value,label){
+  let uri;
+  try{uri=new URL(value);}catch{stop(label+" is not a valid URL");}
+  const allowed=new Map([
+    ["sslmode",new Set(["require","verify-full"])],
+    ["channel_binding",new Set(["require","prefer"])],
+  ]);
+  const keys=[...uri.searchParams.keys()];
+  if(keys.length!==new Set(keys).size)
+    stop(label+" contains duplicate libpq URL parameters");
+  for(const [key,val] of uri.searchParams){
+    if(!allowed.has(key)||!allowed.get(key).has(val))
+      stop(label+" contains a non-whitelisted libpq override or connection parameter");
+  }
+}
 export function verifyT41ExactProductionUrls({applicationUrl,migrationUrl,securityLogUrl}={}){
+  requireNoLibpqTargetOverrides(applicationUrl,"Production app URL");
+  requireNoLibpqTargetOverrides(migrationUrl,"Production owner SQL URL");
+  requireNoLibpqTargetOverrides(securityLogUrl,"Production security-log URL");
   // The M6 parser pins the *exact* production Neon origin, not merely two
   // mutually equal hosts (which might both point at a wrong cloned branch).
   const app=parseUlcLinzProductionDatabaseUrl(applicationUrl);
