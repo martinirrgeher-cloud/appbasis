@@ -226,6 +226,14 @@ jobs:
           WORK: ${{ steps.setup.outputs.workspace }}
         run: |
           set -euo pipefail
+          # Revalidate the very same step-local secret passed into psql/pg_dump.
+          # Fail closed if its exact Neon Production origin or libpq URL contract drifts.
+          node --input-type=module <<'NODE'
+          import {verifyT41ProductionBackupSourceUrl} from "./tooling/ulc-linz-t41-production-evidence.mjs";
+          const p=verifyT41ProductionBackupSourceUrl(process.env.APPBASIS_ULC_SOURCE_DATABASE_URL);
+          if(!p.actualProductionBackupSourceVerified)
+            throw Error("K2 STOP: dump would target an unverified Neon source");
+          NODE
           export ULC_REQUIRED_SCHEMA_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs schema-sql)"
           docker run --rm --user "$(id -u):$(id -g)" \
             --env APPBASIS_ULC_SOURCE_DATABASE_URL \
