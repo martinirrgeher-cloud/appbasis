@@ -177,4 +177,7 @@ test("T41 P1: scheduled K2 workflow verifies exact source before the actual pg_d
  assert.match(proof,/verifyT41ProductionBackupSourceUrl/);
  assert.match(proof,/secrets\.APPBASIS_ULC_SOURCE_DATABASE_URL/);
  assert.doesNotMatch(proof,/echo "\$APPBASIS_ULC_SOURCE_DATABASE_URL"|cat \$APPBASIS_ULC_SOURCE_DATABASE_URL/);
+ const dumpStep=yaml.slice(dump,yaml.indexOf("\n      - name: ",dump+1));
+ assert.match(dumpStep,/verifyT41ProductionBackupSourceUrl/);
+ assert.match(dumpStep,/pg_dump --dbname="\$APPBASIS_ULC_SOURCE_DATABASE_URL"/);
 });
