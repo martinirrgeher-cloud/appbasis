@@ -418,11 +418,12 @@ NODE
     jq -e '.table_count==69 and .options_present==false' \
       "$DATA/database-pre-schema.json" >/dev/null || stop "not exact original 69-table Production"
     command -v psql >/dev/null || stop "PostgreSQL client missing"
-    actual_role="$(PGCONNECT_TIMEOUT=10 psql -X -v ON_ERROR_STOP=1 \
+    actual_role="$(env -u PGHOST -u PGHOSTADDR -u PGPORT -u PGUSER -u PGDATABASE -u PGSERVICE -u PGSERVICEFILE -u PGPASSWORD -u PGPASSFILE PGCONNECT_TIMEOUT=10 psql -X -v ON_ERROR_STOP=1 \
       --dbname="$ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL" \
       -Atc "SELECT current_database()||':'||current_user")"
     test "$actual_role" = neondb:neondb_owner || stop "wrong Production owner connection"
-    PGCONNECT_TIMEOUT=10 PGOPTIONS="-c statement_timeout=60000 -c lock_timeout=5000" \
+    env -u PGHOST -u PGHOSTADDR -u PGPORT -u PGUSER -u PGDATABASE -u PGSERVICE -u PGSERVICEFILE -u PGPASSWORD -u PGPASSFILE \
+      PGCONNECT_TIMEOUT=10 PGOPTIONS="-c statement_timeout=60000 -c lock_timeout=5000" \
       psql -X -v ON_ERROR_STOP=1 \
       --dbname="$ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL" \
       --file=tooling/ulc-linz-t29-exercise-options-migration.sql
