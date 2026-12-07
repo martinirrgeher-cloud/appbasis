@@ -16,7 +16,8 @@ permissions:
 
 concurrency:
   group: ulc-linz-t41-offline-${{ github.ref }}
-  cancel-in-progress: false
+  # This is strictly source-only: superseded PR runs may be cancelled safely.
+  cancel-in-progress: true
 
 jobs:
   signed-source-and-schema-contract:
