@@ -178,7 +178,10 @@ test("T41 P1: scheduled K2 workflow verifies exact source before the actual pg_d
  const proof=yaml.slice(origin,yaml.indexOf("\n      - name: ",origin+1));
  assert.match(proof,/if: steps\.gate\.outputs\.run == 'upload'/);
  assert.match(proof,/verifyT41ProductionBackupSourceUrl/);
- assert.match(proof,/secrets\.APPBASIS_ULC_SOURCE_DATABASE_URL/);
+ assert.match(proof,/^          APPBASIS_ULC_SOURCE_DATABASE_URL: \$\{\{ secrets\.APPBASIS_ULC_SOURCE_DATABASE_URL \}\}$/m,
+  "origin validation must receive step-scoped backup secret under exact fixed env key");
+ assert.doesNotMatch(proof,/APPBASIS_ULC\$\{\{|DATABASE_URL: _SOURCE_/,
+  "wrong variable-key interpolation must fail offline before scheduled backup");
  assert.doesNotMatch(proof,/echo "\$APPBASIS_ULC_SOURCE_DATABASE_URL"|cat \$APPBASIS_ULC_SOURCE_DATABASE_URL/);
  const dumpStep=yaml.slice(dump,yaml.indexOf("\n      - name: ",dump+1));
  assert.match(dumpStep,/verifyT41ProductionBackupSourceUrl/);
