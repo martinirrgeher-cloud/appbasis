@@ -71,8 +71,19 @@ test("Release V2: auth and permission SQL stays CRITICAL even when DDL is additi
     authSql,
     "CREATE TABLE IF NOT EXISTS public.users (id uuid NOT NULL);",
     "ALTER TABLE public.appbasis_user_sessions ADD COLUMN IF NOT EXISTS login_at timestamptz;",
+    "ALTER TABLE public.verification ADD COLUMN IF NOT EXISTS expires_reason text;",
     "CREATE INDEX CONCURRENTLY IF NOT EXISTS sessions_id_idx ON public.sessions (id);",
   ])assert.equal(risk(added("modules/training/migrations/0008.sql",sql)),"CRITICAL",sql);
+  // Contract test against the actual Better Auth-generated schema. When a
+  // new Better Auth pgTable is introduced, the risk policy must catch it too.
+  const authSchema=readFileSync(new URL("../packages/identity/src/schema/auth.ts",import.meta.url),"utf8");
+  const authTables=[...authSchema.matchAll(/pgTable\(\s*"([a-z][a-z0-9_]*)"/g)].map(x=>x[1]);
+  assert.deepEqual(authTables.sort(),["account","session","user","verification"]);
+  for(const name of authTables){
+    const sql="ALTER TABLE public."+name+" ADD COLUMN IF NOT EXISTS metadata text;";
+    assert.equal(risk(added("modules/training/migrations/0010_metadata.sql",sql)),"CRITICAL",
+      "Better Auth "+name+" cannot bypass recovery/permission policy");
+  }
   assert.equal(risk(added("modules/training/migrations/0009.sql",additive)),"STANDARD",
     "ordinary narrowly additive domain migration still qualifies");
 });
