@@ -47,6 +47,17 @@ export function verifyT41ExactProductionUrls({applicationUrl,migrationUrl,securi
   return Object.freeze({exactProductionOriginVerified:true,port:app.port,
     database:"neondb",migrationRole:"neondb_owner"});
 }
+export function verifyT41ProductionBackupSourceUrl(value){
+  // K2 uses a separately scoped backup-secret URL. Prove its actual dump
+  // source is the identical, hard-pinned Production origin *in the backup run*.
+  // Never emit credentials or the full URL as step output.
+  requireNoLibpqTargetOverrides(value,"K2 backup source URL");
+  const source=parseUlcLinzProductionDatabaseUrl(value);
+  requireTrue(["ulc_linz_backup","ulc_linz_application","neondb_owner"].includes(source.user),
+    "K2 source role does not belong to the approved Production role set");
+  return Object.freeze({actualProductionBackupSourceVerified:true,
+    database:"neondb",providerWrites:0});
+}
 export function verifyT41BoundProductionHyperdrives({
   applicationUrl,securityLogUrl,applicationHyperdriveId,securityLogHyperdriveId,
   applicationConfig,securityLogConfig,
@@ -85,14 +96,18 @@ export function verifyT41EncryptedBackupJobs({run,jobs,now=Date.now()}={}){
   }
   requireTrue(singleStep("Confirm local preflight passed without uploading").conclusion==="skipped",
     "Successful K2 apply=false/preflight did NOT persist an R2 backup");
+  requireTrue(singleStep("Verify exact ULC Production Neon source origin before backup dump").conclusion==="success",
+    "K2 upload does not prove its dump source was the exact pinned Production Neon endpoint");
   requireTrue(singleStep("Require exact ULC R2 30-day backup lifecycle").conclusion==="success",
     "K2 EU-R2 lifecycle evidence missing");
   const uploaded=singleStep("Store immutable ciphertext and verify provider metadata");
   const existing=singleStep("Verify pre-existing immutable daily backup before new dump");
-  requireTrue(uploaded.conclusion==="success"||
-    (uploaded.conclusion==="skipped"&&existing.conclusion==="success"),
-    "Neither actual encrypted R2 upload nor verified immutable existing daily backup");
+  // An old immutable object may predate the new strict source-origin proof.
+  // Until the ciphertext carries its own immutable origin attestation, do
+  // NOT accept a "verified existing" object. Require a *new* upload by the
+  // strict K2 job, AFTER its production-source verification step passed.
+  requireTrue(uploaded.conclusion==="success"&&existing.conclusion==="success",
+    "T41 requires a NEW encrypted R2 backup uploaded under exact Production source-proof");
   return Object.freeze({encryptedR2BackupVerified:true,
-    providerWrites:0,runId:run.id,
-    evidence:uploaded.conclusion==="success"?"uploaded-and-verified":"existing-and-verified"});
+    providerWrites:0,runId:run.id,evidence:"new-production-origin-pinned-upload"});
 }
