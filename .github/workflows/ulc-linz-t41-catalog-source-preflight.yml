@@ -8,6 +8,7 @@ on:
       - "tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs"
+      - "tooling/ulc-linz-t41-source-preflight-workflow.test.mjs"
       - "docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md"
   workflow_dispatch:
 
@@ -47,6 +48,7 @@ jobs:
           # The T29/T38 builders register temporary Git worktrees. Run in one
           # serial test process to avoid cross-file cleanup races.
           node --test --test-concurrency=1 \
+            tooling/ulc-linz-t41-source-preflight-workflow.test.mjs \
             tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs \
             tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs \
             tooling/ulc-linz-t38-single-sheet-overlay.test.mjs
@@ -162,6 +164,6 @@ jobs:
           # Original historical Worker tests stay UNCHANGED and run in the full
           # T41 candidate step above; bridge only runs non-catalog/non-media.
           pnpm --filter @appbasis/app-ulc-linz exec vitest run test/worker.test.ts \
-            --testNamePattern='^(?!.*(E6F[123]|[cC]atalog|[mM]edia)).*
+            --testNamePattern="^(?!.*(E6F[123]|[cC]atalog|[mM]edia)).*"
 
           echo "T41 69/70 Production maintenance bridge: source/TypeScript/regression PASS" >> "$GITHUB_STEP_SUMMARY"
