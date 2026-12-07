@@ -29,7 +29,7 @@ export function patchT42ImportPreviewUi(source){
     "      // Only pre-existing, reviewed import validation messages may be shown.",
     "      problem.safeMessage = [\"INVALID_XLSX\",\"INVALID_EXCHANGE_CONTRACT\",\"IMPORT_ROW_LIMIT_EXCEEDED\"].includes(problem.code) &&",
     "        typeof payload?.error?.message === \"string\" && payload.error.message.length <= 280 &&",
-    "        !/[\\x00-\\x1f\\x7f]/.test(payload.error.message) ? payload.error.message : null;",
+    "        [...payload.error.message].every(character => character.charCodeAt(0) >= 32) ? payload.error.message : null;",
     "      throw problem;",
     "    }",
     "    if (!isExerciseCatalogImportPreview(payload?.preview) ||",
