@@ -8,6 +8,8 @@ on:
       - "tooling/ulc-linz-t41-prod-release.test.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-candidate.mjs"
+      - "docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md"
+      - "CURRENT-GATE.md"
   workflow_dispatch:
     inputs:
       confirmation:
