@@ -26,6 +26,48 @@ test("T41 production release is opt-in ONLY: operator GO, exact main, environmen
  assert.doesNotMatch(pr,/secrets\.|CLOUDFLARE_API_TOKEN|DATABASE_URL|psql |wrangler versions deploy|wrangler versions upload/);
  assert.match(pr,/bash -n tooling\/ulc-linz-t41-prod-release\.sh/);
 });
+test("T41 secrets are never job-scoped or available during install, tests or build",()=>{
+ const job=yaml.slice(yaml.indexOf("  t41-prod-full-release:"));
+ const start=job.indexOf("\n    env:\n");
+ const end=job.indexOf("\n    steps:",start);
+ assert.ok(start>=0&&end>start,"protected operator env must exist");
+ const shared=job.slice(start,end);
+ assert.doesNotMatch(shared,
+  /GH_TOKEN:|CLOUDFLARE_API_TOKEN:|CLOUDFLARE_API_WRITE_TOKEN:|ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET:|ULC_LINZ_PRODUCTION_DATABASE_URL:|ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL:|ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL:/);
+ const steps=job.slice(end);
+ const part=(name,next)=>{
+  const a=steps.indexOf("      - name: "+name);
+  assert.ok(a>=0,"operator phase not found: "+name);
+  const b=next?steps.indexOf("      - name: "+next,a+1):-1;
+  return steps.slice(a,b<0?undefined:b);
+ };
+ const prepare=part("Install dependencies and validate T41 policy WITHOUT Provider credentials",
+  "Read-only exact T40/T39, Production 69-table, owner URL and fresh encrypted-backup preflight");
+ assert.match(prepare,/pnpm install --frozen-lockfile/);
+ assert.doesNotMatch(prepare,/env:\n|secrets\.|GH_TOKEN:|DATABASE_URL:|CLOUDFLARE_API_TOKEN:/);
+ const before=part("Read-only exact T40/T39, Production 69-table, owner URL and fresh encrypted-backup preflight",
+  "Build, typecheck, regress and tokenless-dry-run BOTH signed 69\/70 Bridge and FULL catalog");
+ assert.doesNotMatch(before,/pnpm install|node --test/);
+ const build=part("Build, typecheck, regress and tokenless-dry-run BOTH signed 69/70 Bridge and FULL catalog",
+  "Publish ONLY reviewed Production catalog-write-maintenance Bridge at 100 percent");
+ assert.doesNotMatch(build,/env:\n|secrets\.|DATABASE_URL:|CLOUDFLARE_API_TOKEN:|GH_TOKEN:|ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET:/);
+ const bridge=part("Publish ONLY reviewed Production catalog-write-maintenance Bridge at 100 percent",
+  "Commit ONLY pinned 69-to-70 Production SQL transaction after LIVE Bridge and backup fences");
+ assert.doesNotMatch(bridge,/ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL:|ULC_LINZ_PRODUCTION_DATABASE_URL:/);
+ const schema=part("Commit ONLY pinned 69-to-70 Production SQL transaction after LIVE Bridge and backup fences",
+  "Publish ONLY reviewed FULL catalog Worker at 100 percent; verify Stage, auth, XLSX and privacy");
+ assert.match(schema,/ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: \$\{\{ secrets\.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL \}\}/);
+ assert.doesNotMatch(schema,/CLOUDFLARE_API_WRITE_TOKEN:|ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET:/);
+ const full=part("Publish ONLY reviewed FULL catalog Worker at 100 percent; verify Stage, auth, XLSX and privacy",
+  "Clean up only owned temporary T41 Git worktrees on success or failure");
+ assert.doesNotMatch(full,/ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL:/);
+ const cleanup=part("Clean up only owned temporary T41 Git worktrees on success or failure");
+ assert.doesNotMatch(cleanup,/env:\n|secrets\.|DATABASE_URL:|CLOUDFLARE_API_TOKEN:/);
+ const expected="ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: "+ "$"+"{{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}";
+ assert.ok(yaml.includes(expected),"auth secret binding key is malformed or missing");
+ assert.doesNotMatch(yaml,/ULC_LINZ_PRODUCTION_BETTER\$\{\{/);
+});
+
 test("T41 code STOPs before writes for wrong Prod T40, Stage T39, wrong role, stale backup or auth secret",()=>{
  requireAll(bash,[
   "T40_LIVE_VERSION=924f4b14-8e79-4aaa-b180-1bdcfbd51c33",
