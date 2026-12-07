@@ -1,5 +1,18 @@
 # AppBasis – Current Gate
 
+## AKTUELL: ULC Linz T41 – Übungskatalog vollständig abschließen (07.12.2026)
+
+**Verbindliches Backlog:** [T41 #820](https://github.com/martinirrgeher-cloud/appbasis/issues/820), Gesamtfortschritt [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716), [T41-Release- und STOP-Betriebsblatt](docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md).
+
+- **T39 TESTVERSION:** Einblatt-Excel mit Dropdowns und ohne technische IDs technisch und fachlich PASS; isolierte Preview-Datenbank mit **70 Tabellen**. Eine reale Test-Import-Anwendung ist nicht als Betreiber-PASS dokumentiert.
+- **T40 PRODUKTIV:** Nur `PRODUKTIV`-Banner entfernt, Betreiber-Browser-PASS; ansonsten signierter bestehender T23-Worker auf **69-Tabellen-Schema**. **Keine** produktiven dynamischen Katalog-Auswahllisten aus dem T29/T38-Test-Release übernommen.
+- **T41 Arbeitsumfang:** Dynamische Kategorien, Unterkategorien, Material-Mehrfachauswahl, Planungsparameter, zentrale Stammdaten-Sammelstelle mit getrennten Rechten und T39-Einblatt-Excel vollständig und sicher nach Produktion überführen; getestete übrige Module unverändert halten.
+- **Ein einziges technisches Source-/Release-Paket:** [Draft-PR #821](https://github.com/martinirrgeher-cloud/appbasis/pull/821) umfasst signierte FULL-Quellrekonstruktion, 69/70-kompatible Wartungsbrücke, gepinnte 69→70-SQL-Migration und einen **separat GO-geschützten kombinierten** Produktions-Workflow. PR-/CI-/Review-Livestatus stets direkt aus GitHub prüfen, nicht aus diesem Text ableiten.
+- **Nicht delegierte Grenzen:** kein produktives Neon-SQL, Cloudflare-Worker-Upload/-Trafficwechsel, Benutzer-/Rechte-/Secrets-Änderung oder Provideraktion durch allgemeinen `weiter`-Auftrag. Eigene Production-DB- und Worker-Freigabe plus Backup-/Restore-/Version-/Binding-/Secret-HMAC-Gates sind zwingend. Nach SQL-Teilfehler kein automatisches Downgrade oder Workflow-Rerun.
+- **Nächster belastbarer Gate:** finaler PR-CI **und** unabhängiger Codex-Review auf exakt HEAD, danach ausschließlich source-only Merge mit Main-Push-CI; erst dann genau ein separater Operator-Dispatch. Bereits abgenommene T39-/T40-Funktionen nicht wiederholen. 
+
+---
+
 ## AKTUELL: ULC Linz – T29 Quellcode abgeschlossen, T30 geschützte Backend-Vorprüfung (06.12.2026)
 
 **Aktuelle vollständige Soll-Ist-Inventur:** [ULC-Linz-Iststand Produktion/Test 06.12.2026](docs/ULC-LINZ-ISTSTAND-PROD-TEST-2026-12-06.md). **Einzige operative To-do-Liste:** [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716). Regeln: [AGENTS.md](AGENTS.md).
