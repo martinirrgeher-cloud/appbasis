@@ -10,6 +10,7 @@ on:
       - "tooling/ulc-linz-t41-prod-catalog-candidate.mjs"
       - "tooling/ulc-linz-t41-production-evidence.mjs"
       - "tooling/ulc-linz-t41-production-evidence.test.mjs"
+      - ".github/workflows/ulc-linz-k2-encrypted-backup.yml"
       - "docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md"
       - "CURRENT-GATE.md"
   workflow_dispatch:
