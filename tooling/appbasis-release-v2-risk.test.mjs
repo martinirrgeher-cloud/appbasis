@@ -125,6 +125,8 @@ test("Release V2: policy CI remains source-only and has no deployment/credential
   assert.match(workflow,/permissions:\n  contents: read/);
   assert.match(workflow,/tooling\/appbasis-release-v2-risk\.mjs/);
   assert.match(workflow,/tooling\/appbasis-release-v2-risk\.test\.mjs/);
+  assert.match(workflow,/tooling\/ulc-linz-k2-backup-plan\.test\.mjs/);
+  assert.match(workflow,/tooling\/ulc-linz-k2-offline-restore-workflow\.test\.mjs/);
   assert.match(workflow,/--base "\$BASE_SHA" --head "\$HEAD_SHA"/);
   assert.doesNotMatch(workflow,/wrangler versions deploy|wrangler publish|psql |pg_restore|neonctl |aws s3api put-object/);
   assert.doesNotMatch(workflow,/\$\{\{\s*secrets\./);
