@@ -114,6 +114,8 @@ function jobs({preflight="skipped",upload="success",existing="success",lifecycle
   steps:[
    {name:"Confirm local preflight passed without uploading",conclusion:preflight},
    {name:"Verify exact ULC Production Neon source origin before backup dump",conclusion:origin},
+   {name:"Verify target is ULC and capture consistent PostgreSQL custom dump",conclusion:"success"},
+   {name:"Create bounded manifest, encrypt archive, remove plaintext",conclusion:"success"},
    {name:"Require exact ULC R2 30-day backup lifecycle",conclusion:lifecycle},
    {name:"Store immutable ciphertext and verify provider metadata",conclusion:upload},
    {name:"Verify pre-existing immutable daily backup before new dump",conclusion:existing},
@@ -146,6 +148,7 @@ test("T41 P1: successful apply=false preflight never qualifies as R2 backup",()=
   jobs({preflight:"skipped",upload:"skipped",existing:"skipped"}),
   jobs({preflight:"skipped",upload:"skipped",existing:"success",lifecycle:"skipped"}),
   jobs({preflight:"skipped",upload:"success",existing:"success",origin:"skipped"}),
+  {...jobs(),jobs:[{...jobs().jobs[0],steps:jobs().jobs[0].steps.map(s=>s.name==="Verify target is ULC and capture consistent PostgreSQL custom dump"?{...s,conclusion:"skipped"}:s)}]},
   jobs({preflight:"skipped",upload:"failure",existing:"success"}),
   {...jobs(),total_count:2},
   {...jobs(),jobs:[]},
