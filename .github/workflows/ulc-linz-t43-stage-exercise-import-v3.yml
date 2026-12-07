@@ -64,7 +64,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$CONFIRMATION" = DEPLOY-ULC-T42-STAGE-IMPORT-DIAGNOSTICS
+          test "$CONFIRMATION" = DEPLOY-ULC-T43-STAGE-IMPORT-V3
           [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
           test "$STAGE_WORKER" = appbasis-ulc-linz
