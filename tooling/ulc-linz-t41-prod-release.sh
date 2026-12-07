@@ -36,6 +36,36 @@ traffic(){
     stop "$1 not on one version at exactly 100 percent"
 }
 version(){ jq -er '.result.deployments[0].versions[0].version_id' "$1"; }
+hyperdrive_fence(){
+  # Hyperdrive origin can be edited in place without moving Worker version:
+  # prevent a post-preflight endpoint redirect before Bridge/SQL/Full writes.
+  test -s "$DATA/app-hyperdrive.json" && test -s "$DATA/security-log-hyperdrive.json" &&
+    test -s "$DATA/binding-ids.json" || stop "verified Production Hyperdrive baseline missing"
+  local app_id log_id
+  app_id="$(jq -er '.applicationHyperdriveId' "$DATA/binding-ids.json")"
+  log_id="$(jq -er '.securityLogHyperdriveId' "$DATA/binding-ids.json")"
+  cf_get "$CF_API/hyperdrive/configs/$app_id" "$DATA/current-app-hyperdrive.json"
+  cf_get "$CF_API/hyperdrive/configs/$log_id" "$DATA/current-security-log-hyperdrive.json"
+  node --input-type=module <<'NODE'
+import {readFile} from "node:fs/promises";
+const dir=process.env.RUNNER_TEMP+"/t41-release-state/";
+const read=async n=>JSON.parse(await readFile(dir+n+".json","utf8"));
+function contract(raw){
+ if(raw?.success!==true||!raw.result?.origin||!raw.result?.caching)
+  throw Error("T41 STOP: Hyperdrive readback missing");
+ const {id,name,origin,caching}=raw.result;
+ return {id,name,scheme:origin.scheme,host:origin.host,port:Number(origin.port??5432),
+  database:origin.database,user:origin.user,cachingDisabled:caching.disabled};
+}
+for(const [before,now] of [
+ ["app-hyperdrive","current-app-hyperdrive"],
+ ["security-log-hyperdrive","current-security-log-hyperdrive"],
+]){
+ if(JSON.stringify(contract(await read(before)))!==JSON.stringify(contract(await read(now))))
+  throw Error("T41 STOP: Live Production Hyperdrive binding origin/config drifted after preflight");
+}
+NODE
+}
 fence(){
   main_fence
   traffic "$TARGET" "$DATA/prod-current.json"
@@ -43,6 +73,7 @@ fence(){
   test "$(version "$DATA/prod-current.json")" = "$1" || stop "PROD live version drift"
   test "$(version "$DATA/stage-current.json")" = "$(cat "$DATA/stage-version-id")" ||
     stop "TESTVERSION changed"
+  hyperdrive_fence
 }
 check_backup(){
   [[ "$BACKUP_RUN_ID" =~ ^[0-9]{6,15}$ ]] || stop "backup run ID invalid"
