@@ -58,6 +58,25 @@ test("Release V2: safe additive PostgreSQL table/nullable column/index must pass
   assert.equal(risk(added("modules/exercise-catalog/migrations/0004_index.sql",index)),"STANDARD");
   assert.equal(inspectAdditiveSql("BEGIN;"+index+"COMMIT;").safe,false);
 });
+test("Release V2: auth and permission SQL stays CRITICAL even when DDL is additive",()=>{
+  const additive="ALTER TABLE public.workout ADD COLUMN IF NOT EXISTS notes text;";
+  const authSql="ALTER TABLE public.session ADD COLUMN IF NOT EXISTS revoked_at timestamptz;";
+  for(const path of [
+    "packages/identity/drizzle/0001_session_metadata.sql",
+    "modules/training/migrations/0005_permissions.sql",
+    "apps/ulc-linz/auth/schema/0002.sql",
+    "modules/training/migrations/0004_session.sql",
+  ])assert.equal(risk(added(path,additive)),"CRITICAL",path);
+  for(const sql of [
+    authSql,
+    "CREATE TABLE IF NOT EXISTS public.users (id uuid NOT NULL);",
+    "ALTER TABLE public.appbasis_user_sessions ADD COLUMN IF NOT EXISTS login_at timestamptz;",
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS sessions_id_idx ON public.sessions (id);",
+  ])assert.equal(risk(added("modules/training/migrations/0008.sql",sql)),"CRITICAL",sql);
+  assert.equal(risk(added("modules/training/migrations/0009.sql",additive)),"STANDARD",
+    "ordinary narrowly additive domain migration still qualifies");
+});
+
 test("Release V2: SQL data writes, ACL, destructive ops, executable bodies and unknown statements are CRITICAL",()=>{
   const forbidden=[
     "DROP TABLE public.user;",
