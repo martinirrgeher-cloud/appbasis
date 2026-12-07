@@ -71,6 +71,10 @@ try {
    "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options_present,",
    "(SELECT count(*)::int FROM public.appbasis_exercise_catalog_item) AS standard_count,",
    "(SELECT count(*)::int FROM public.ulc_linz_exercise_catalog_item) AS legacy_count,",
+   "(SELECT md5(coalesce(string_agg(id::text,'|' ORDER BY id::text),''))",
+   " FROM public.appbasis_exercise_catalog_item) AS standard_id_fingerprint,",
+   "(SELECT md5(coalesce(string_agg(id::text,'|' ORDER BY id::text),''))",
+   " FROM public.ulc_linz_exercise_catalog_item) AS legacy_id_fingerprint,",
    "has_table_privilege(current_user,'public.ulc_linz_exercise_catalog_item','UPDATE') AS a,",
    "has_table_privilege(current_user,'public.appbasis_exercise_catalog_item','UPDATE') AS b,",
    "has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE') AS c,",
@@ -371,7 +375,9 @@ NODE
     jq -e --slurpfile before "$DATA/database-pre-schema.json" '
       .table_count==70 and .options_present==true and
       .standard_count==$before[0].standard_count and
-      .legacy_count==$before[0].legacy_count' \
+      .legacy_count==$before[0].legacy_count and
+      .standard_id_fingerprint==$before[0].standard_id_fingerprint and
+      .legacy_id_fingerprint==$before[0].legacy_id_fingerprint' \
       "$DATA/database-post-schema.json" >/dev/null ||
       stop "70-table or existing exercise counts disagree after migration"
     node --input-type=module <<'NODE'
@@ -421,8 +427,8 @@ NODE
     fi
     grep -F 'data-exercise-options-source' "$DATA/prod.js" >/dev/null ||
       stop "new editable catalog options UI missing"
-    grep -F 'createUlcExerciseCatalogSingleSheetWorkbook' "$DATA/prod.js" >/dev/null ||
-      stop "T39 single-sheet Excel import/export missing"
+    grep -F 'Importvorlage' "$DATA/prod.js" >/dev/null ||
+      stop "Excel import template UI missing after full Worker"
     for path in /api/modules/exercise-catalog/options /api/modules/training-plans /api/modules/training-documentation; do
       status="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
         -o /dev/null -w '%{http_code}' "$PROD_URL$path")"
