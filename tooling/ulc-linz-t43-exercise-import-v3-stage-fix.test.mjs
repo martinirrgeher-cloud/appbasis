@@ -73,6 +73,8 @@ test("T43: separate operator-only isolated Stage deploy, no SQL/Prod mutation",a
   const workflow=await readFile(".github/workflows/ulc-linz-t43-stage-exercise-import-v3.yml","utf8");
   assert.match(workflow,/workflow_dispatch:/);
   assert.match(workflow,/DEPLOY-ULC-T43-STAGE-IMPORT-V3/);
+  assert.match(workflow,/test "\\$CONFIRMATION" = DEPLOY-ULC-T43-STAGE-IMPORT-V3/);
+  assert.doesNotMatch(workflow,/test "\\$CONFIRMATION" = DEPLOY-ULC-T42-STAGE-IMPORT-DIAGNOSTICS/);
   assert.match(workflow,/expected_head_sha/);
   assert.match(workflow,/generated-preview-ulc-linz/);
   assert.match(workflow,/applyT43StageImportContractUi\(p\)/);
