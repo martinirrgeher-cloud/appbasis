@@ -73,7 +73,7 @@ test("T41 code STOPs before writes for wrong Prod T40, Stage T39, wrong role, st
   "T40_LIVE_VERSION=924f4b14-8e79-4aaa-b180-1bdcfbd51c33",
   "T39_SOURCE_SHA=9183cfd1041b1b1b2e293ef4e532d1fc1dcc6c14",
   "T29_SQL_BLOB=0b0a26eeae159cc576af298ba04eefad01d6d9ce",
-  "mig.username!==\"neondb_owner\"",
+  // SQL owner role and precise origin are now verified in the separately tested M6 parser.
   "verifyT41ExactProductionUrls", "verifyT41BoundProductionHyperdrives",
   "verifyT41EncryptedBackupJobs", "backup-jobs.json",
   "cf_get \"$CF_API/hyperdrive/configs/$app_id\"",
