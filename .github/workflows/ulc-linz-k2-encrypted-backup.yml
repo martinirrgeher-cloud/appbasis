@@ -105,6 +105,21 @@ jobs:
           aws s3api head-bucket --bucket "$BUCKET" --endpoint-url "$ENDPOINT" >/dev/null
           echo "endpoint=$ENDPOINT" >> "$GITHUB_OUTPUT"
 
+      - name: Verify exact ULC Production Neon source origin before backup dump
+        if: steps.gate.outputs.run == 'upload'
+        shell: bash
+        env:
+          APPBASIS_ULC_SOURCE_DATABASE_URL: ${{ secrets.APPBASIS_ULC_SOURCE_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {verifyT41ProductionBackupSourceUrl} from "./tooling/ulc-linz-t41-production-evidence.mjs";
+          const p=verifyT41ProductionBackupSourceUrl(process.env.APPBASIS_ULC_SOURCE_DATABASE_URL);
+          if(!p.actualProductionBackupSourceVerified||p.providerWrites!==0)
+            throw Error("K2 STOP: cannot prove exact Production source before dump");
+          console.log("K2 encrypted daily backup: exact pinned Production Neon source verified");
+          NODE
+
       - name: Require exact ULC R2 30-day backup lifecycle
         if: steps.gate.outputs.run == 'upload'
         shell: bash
@@ -211,6 +226,14 @@ jobs:
           WORK: ${{ steps.setup.outputs.workspace }}
         run: |
           set -euo pipefail
+          # Revalidate the very same step-local secret passed into psql/pg_dump.
+          # Fail closed if its exact Neon Production origin or libpq URL contract drifts.
+          node --input-type=module <<'NODE'
+          import {verifyT41ProductionBackupSourceUrl} from "./tooling/ulc-linz-t41-production-evidence.mjs";
+          const p=verifyT41ProductionBackupSourceUrl(process.env.APPBASIS_ULC_SOURCE_DATABASE_URL);
+          if(!p.actualProductionBackupSourceVerified)
+            throw Error("K2 STOP: dump would target an unverified Neon source");
+          NODE
           export ULC_REQUIRED_SCHEMA_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs schema-sql)"
           docker run --rm --user "$(id -u):$(id -g)" \
             --env APPBASIS_ULC_SOURCE_DATABASE_URL \

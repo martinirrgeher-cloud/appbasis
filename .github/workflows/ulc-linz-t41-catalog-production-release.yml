@@ -1,0 +1,169 @@
+name: ULC Linz T41 - protected Production catalog bridge, SQL, FULL Worker (OPERATOR GO)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t41-catalog-production-release.yml"
+      - "tooling/ulc-linz-t41-prod-release.sh"
+      - "tooling/ulc-linz-t41-prod-release.test.mjs"
+      - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
+      - "tooling/ulc-linz-t41-prod-catalog-candidate.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.test.mjs"
+      - ".github/workflows/ulc-linz-k2-encrypted-backup.yml"
+      - "docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md"
+      - "CURRENT-GATE.md"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "RELEASE-ULC-T41-PROD-CATALOG-SCHEMA-AND-WORKER (separate real Production DB+Worker GO)"
+        required: true
+        type: string
+      expected_head_sha:
+        description: "Exact current main SHA (40 lowercase hex)"
+        required: true
+        type: string
+      backup_run_id:
+        description: "Successful Production encrypted K2 backup run within 48 hours"
+        required: true
+        type: string
+      recovery_attestation:
+        description: "T41-ISOLATED-RECOVERY-REVIEWED (operator confirms independently checked recovery)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read # read-only verification of successful encrypted K2 backup run
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t41-prod-source-only-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Validate release shell, operator boundaries and fail-closed 69/70 gates (NO PROVIDER)
+        run: |
+          set -euo pipefail
+          bash -n tooling/ulc-linz-t41-prod-release.sh
+          node --test tooling/ulc-linz-t41-prod-release.test.mjs tooling/ulc-linz-t41-production-evidence.test.mjs
+
+  t41-prod-full-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: m4-dr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CONFIRMATION: ${{ inputs.confirmation }}
+      EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+      BACKUP_RUN_ID: ${{ inputs.backup_run_id }}
+      RECOVERY_ATTESTATION: ${{ inputs.recovery_attestation }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+    steps:
+      - name: Require separate T41 operator GO, first dispatch, exact main (no Provider access)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRMATION" = RELEASE-ULC-T41-PROD-CATALOG-SCHEMA-AND-WORKER
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$RECOVERY_ATTESTATION" = T41-ISOLATED-RECOVERY-REVIEWED
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies and validate T41 policy WITHOUT Provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n tooling/ulc-linz-t41-prod-release.sh
+          node --test tooling/ulc-linz-t41-prod-release.test.mjs tooling/ulc-linz-t41-production-evidence.test.mjs
+          pnpm install --frozen-lockfile
+
+      - name: Read-only exact T40/T39, Production 69-table, owner URL and fresh encrypted-backup preflight
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          bash tooling/ulc-linz-t41-prod-release.sh preflight
+
+      - name: Build, typecheck, regress and tokenless-dry-run BOTH signed 69/70 Bridge and FULL catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tooling/ulc-linz-t41-prod-release.sh build
+
+      - name: Publish ONLY reviewed Production catalog-write-maintenance Bridge at 100 percent
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: |
+          set -euo pipefail
+          bash tooling/ulc-linz-t41-prod-release.sh bridge
+
+      - name: Commit ONLY pinned 69-to-70 Production SQL transaction after LIVE Bridge and backup fences
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          bash tooling/ulc-linz-t41-prod-release.sh schema
+
+      - name: Publish ONLY reviewed FULL catalog Worker at 100 percent; verify Stage, auth, XLSX and privacy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          bash tooling/ulc-linz-t41-prod-release.sh final
+
+      - name: Clean up only owned temporary T41 Git worktrees on success or failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f tooling/ulc-linz-t41-prod-release.sh; then
+            bash tooling/ulc-linz-t41-prod-release.sh cleanup
+          fi
