@@ -11,7 +11,7 @@ import {writeFileSync} from "node:fs";
 
 const RANK=Object.freeze({NONE:0,FAST:1,STANDARD:2,CRITICAL:3});
 const SHA=/^[0-9a-f]{40}$/;
-const FILE=/^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,299}$/;
+const FILE=/^[.a-zA-Z0-9][a-zA-Z0-9_./-]{0,299}$/;
 const NAME="[a-z_][a-z0-9_]*";
 const SAFE_TYPES="(?:text|uuid|integer|bigint|boolean|date|timestamptz)";
 const SENSITIVE=/(^|[/. _-])(auth|login|identity|session|permission|role|grant|acl|rls|security|privacy|secret|credential|token|password|migration|backup|restore|deploy|release|cloudflare|neon|worker-config|data-erasure|lifecycle)([/. _-]|$)/i;
