@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # read-only verification of successful encrypted K2 backup run
 
 concurrency:
   group: m6-ulc-production-runtime-config
