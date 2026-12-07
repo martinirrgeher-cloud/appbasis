@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   ulcBackupPlan,
+  ulcReleaseBackupPlan,
   ULC_REQUIRED_OWNER_TABLES,
   ulcRequiredOwnerSchemaSql,
   ulcRestoreIntegritySql,
@@ -34,6 +35,50 @@ test("ULC backup keys are daily, app-isolated, date-bound and immutable by conve
   assert.throws(() => ulcBackupPlan(new Date(), ""), /missing or invalid/);
   assert.throws(() => ulcBackupPlan(new Date("bad"), "appbasis_ulc_linz_preview"), /timestamp/);
   assert.throws(() => assertUlcBackupKey("appbasis/m3-preview/m4/daily/2026-11-14.tar.aesgcm", "appbasis_ulc_linz_preview"), /approved database scope/);
+});
+
+test("Release V2: release backup is fresh and immutable even if today's daily key already exists",()=>{
+  const now=new Date("2026-12-07T21:59:30.000Z");
+  const sourceSha="c660c50da5632fb3de3983b467b489239f50b74b";
+  const first=ulcReleaseBackupPlan(now,"neondb",sourceSha,"47915445578");
+  const second=ulcReleaseBackupPlan(now,"neondb",sourceSha,"47915445579");
+  const daily=ulcBackupPlan(now,"neondb");
+  assert.equal(first.kind,"daily","unchanged AES manifest protocol and retention class");
+  assert.equal(first.releaseCheckpoint,true);
+  assert.notEqual(first.key,daily.key);
+  assert.notEqual(first.key,second.key);
+  assert.equal(first.key,
+    "appbasis/ulc-linz/pilot/db/neondb/daily/2026-12-07-release-"+
+    sourceSha+"-47915445578.tar.aesgcm");
+  assert.equal(assertUlcBackupKey(first.key,"neondb"),first.key);
+  assert.equal(assertUlcBackupKey(daily.key,"neondb"),daily.key);
+  for(const [sha,runId] of [
+    ["abc","47915445578"],[sourceSha,"1"],[sourceSha,"0"],
+    [sourceSha,"-1"],[sourceSha,"47915445578/../"],
+    [sourceSha.toUpperCase(),"47915445578"]
+  ])assert.throws(()=>ulcReleaseBackupPlan(now,"neondb",sha,runId),/requires exact immutable/);
+  assert.throws(()=>assertUlcBackupKey(first.key.replace("-release-","-overwrite-"),"neondb"),/approved database scope/);
+  assert.throws(()=>assertUlcBackupKey(first.key,"other_app_database"),/approved database scope/);
+});
+
+test("Release V2: protected manual release checkpoint does not modify daily schedule or retention gates",()=>{
+  const workflow=readFileSync(new URL("../.github/workflows/ulc-linz-k2-encrypted-backup.yml",import.meta.url),"utf8");
+  assert.match(workflow,/release_checkpoint:/);
+  assert.match(workflow,/expected_head_sha:/);
+  assert.match(workflow,/RELEASE_CHECKPOINT: \$\{\{ inputs\.release_checkpoint && 'true' \|\| 'false' \}\}/);
+  assert.match(workflow,/test "\$MANUAL_APPLY" = true/);
+  assert.match(workflow,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);
+  assert.match(workflow,/test "\$GITHUB_RUN_ATTEMPT" = 1/);
+  assert.match(workflow,/plan-release "\$GITHUB_SHA" "\$GITHUB_RUN_ID"/);
+  assert.match(workflow,/--if-none-match '\*'/);
+  assert.match(workflow,/name: Verify exact ULC Production Neon source origin before backup dump/);
+  assert.match(workflow,/name: Store immutable ciphertext and verify provider metadata/);
+  assert.match(workflow,/cron: "19 3 \* \* \*"/);
+  const c=workflow.match(/- name: Create secure temporary workspace and fixed daily object key[\s\S]+?- name: Verify pre-existing/);
+  assert.ok(c&&c[0].includes('PLAN="$(node ./tooling/ulc-linz-k2-backup-plan.mjs plan)"'));
+  assert.ok(c&&c[0].includes('PLAN="$(node ./tooling/ulc-linz-k2-backup-plan.mjs plan-release "$GITHUB_SHA" "$GITHUB_RUN_ID")"'));
+  assert.match(workflow,/name: Require exact ULC R2 30-day backup lifecycle/);
+  assert.doesNotMatch(workflow,/put-bucket-lifecycle|delete-object|rm -rf "\$BUCKET"/);
 });
 
 test("ULC exports require an explicit Neon TLS source and a distinct branch endpoint", () => {
