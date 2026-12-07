@@ -92,6 +92,25 @@ export function ulcBackupPlan(now = new Date(), databaseName) {
   });
 }
 
+/**
+ * On-demand release checkpoint under the EXISTING 30-day EU-R2 daily prefix.
+ * GitHub run ID makes the key unique without overwriting the immutable daily
+ * snapshot. All dump, origin attestation, encryption and retention logic stays
+ * identical to the existing approved K2 daily workflow.
+ * NOTE: backupKind remains "daily": this is a daily-retention checkpoint,
+ * not a new unreviewed archive format.
+ */
+export function ulcReleaseBackupPlan(now, databaseName, sourceCommit, githubRunId) {
+  if(typeof sourceCommit!=="string"||!/^[a-f0-9]{40}$/.test(sourceCommit)||
+     typeof githubRunId!=="string"||!/^[1-9][0-9]{5,14}$/.test(githubRunId))
+    throw new Error("Release checkpoint requires exact immutable main SHA and GitHub run ID.");
+  const baseline=ulcBackupPlan(now,databaseName);
+  const key=ULC_BACKUP_PREFIX+baseline.databaseName+"/daily/"+baseline.date+
+    "-release-"+sourceCommit+"-"+githubRunId+".tar.aesgcm";
+  assertUlcBackupKey(key,baseline.databaseName);
+  return Object.freeze({...baseline,key,releaseCheckpoint:true});
+}
+
 export function assertUlcNeonDatabaseUrl(value) {
   if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
     throw new Error("ULC database URL is missing or invalid.");
@@ -232,7 +251,7 @@ export function assertUlcBackupKey(value, expectedDatabaseName) {
   const databaseName = assertUlcDatabaseName(expectedDatabaseName);
   const prefix = ULC_BACKUP_PREFIX + databaseName + "/daily/";
   if (typeof value !== "string" || !value.startsWith(prefix) ||
-      !/^\d{4}-\d{2}-\d{2}\.tar\.aesgcm$/.test(value.slice(prefix.length))) {
+      !/^\d{4}-\d{2}-\d{2}(?:-release-[0-9a-f]{40}-[1-9][0-9]{5,14})?\.tar\.aesgcm$/.test(value.slice(prefix.length))) {
     throw new Error("ULC backup object key is not in the approved database scope.");
   }
   const day = value.slice(prefix.length, prefix.length + 10);
@@ -247,6 +266,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const command = process.argv[2];
     if (command === "plan") {
       process.stdout.write(JSON.stringify(ulcBackupPlan(new Date(), process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME)) + "\n");
+    } else if (command === "plan-release") {
+      process.stdout.write(JSON.stringify(ulcReleaseBackupPlan(new Date(),process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME,process.argv[3],process.argv[4]))+"\n");
     } else if (command === "endpoint") {
       process.stdout.write(ulcR2Endpoint(
         process.env.CLOUDFLARE_ACCOUNT_ID,

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { assertUlcBackupKey } from "./ulc-linz-k2-backup-plan.mjs";
+import { assertUlcBackupKey, ulcReleaseBackupPlan } from "./ulc-linz-k2-backup-plan.mjs";
 import { normalizeUlcOfflineRestoreBackupKey } from "./ulc-linz-k2-offline-restore-input.mjs";
 
 const workflow = readFileSync(
@@ -49,6 +50,39 @@ test("only fixed scoped ULC daily archive keys are accepted", () => {
   assert.match(check, /ulc-linz-k2-backup-plan\.mjs key "\$NORMALIZED_BACKUP_KEY"/);
   assert.match(check, /printf 'BACKUP_KEY=%s\\n' "\$NORMALIZED_BACKUP_KEY" >> "\$GITHUB_ENV"/);
   assert.doesNotMatch(check, /APPBASIS_ULC_SOURCE_DATABASE_URL|neondb_owner/);
+});
+
+test("Release V2: offline recovery accepts immutable release key and proves day and signed SHA in real Bash",()=>{
+  const sha="c660c50da5632fb3de3983b467b489239f50b74b";
+  const release=ulcReleaseBackupPlan(new Date("2026-12-07T21:59:30.000Z"),"neondb",sha,"47915445578");
+  assert.equal(normalizeUlcOfflineRestoreBackupKey(release.key,"neondb"),release.key);
+  const manifest={schemaVersion:1,appId:"ulc-linz",backupKind:"daily",
+    objectKey:release.key,sourceGitSha:sha,
+    createdAt:"2026-12-07T21:59:30.000Z",dumpFile:"database.pgdump"};
+  const source=step("Authenticate encrypted archive and check exact ULC backup manifest");
+  assert.ok(source.includes('BASENAME="$(basename "$BACKUP_KEY")"'));
+  assert.ok(source.includes('DAY="'+'$'+'{BASENAME:0:10}"'));
+  assert.ok(source.includes('test "'+'$'+'{BASH_REMATCH[1]}" = "$COMMIT"'));
+  assert.ok(!source.includes('DAY="$(basename "$BACKUP_KEY" .tar.aesgcm)"'));
+  const start=source.indexOf('BASENAME="$(basename "$BACKUP_KEY")"');
+  const end=source.indexOf('jq -e --arg key "$BACKUP_KEY"',start);
+  assert.ok(start>=0&&end>start,"must derive date and source SHA before signed manifest check");
+  const assignment='COMMIT="$(jq -er \'.Metadata.sourcecommit\' "$WORK/object.json")"';
+  let bash=source.slice(start,end);
+  assert.equal(bash.split(assignment).length-1,1);
+  bash=bash.replace(assignment,()=> 'COMMIT="$EXPECTED_COMMIT"');
+  bash="set -euo pipefail\n"+bash+"\nprintf '%s' \"$DAY\"\n";
+  const run=(backupKey,commit)=>spawnSync("bash",["-ceu",bash],{
+    env:{...process.env,BACKUP_KEY:backupKey,EXPECTED_COMMIT:commit},encoding:"utf8"
+  });
+  const result=run(release.key,sha);
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(result.stdout,"2026-12-07");
+  assert.equal(manifest.createdAt.startsWith(result.stdout),true);
+  assert.equal(manifest.sourceGitSha,sha);
+  assert.equal(run(key,sha).status,0,"original daily format must remain restorable");
+  assert.equal(run(release.key,"a".repeat(40)).status,1,
+    "release filename and signed source metadata must match");
 });
 
 test("read-only provider steps use exactly the backup credentials with checked encryption", () => {

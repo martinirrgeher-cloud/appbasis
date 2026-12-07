@@ -10,6 +10,15 @@ on:
         type: boolean
         required: true
         default: false
+      release_checkpoint:
+        description: "Separate immutable on-demand backup key for STANDARD/CRITICAL releases; requires apply=true"
+        type: boolean
+        required: false
+        default: false
+      expected_head_sha:
+        description: "Exact approved main SHA; mandatory only for release_checkpoint=true"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -27,6 +36,7 @@ jobs:
     environment: ulc-linz-k2-backup
     env:
       ENABLED: ${{ vars.APPBASIS_ULC_K2_BACKUP_ENABLED }}
+      RELEASE_CHECKPOINT: ${{ inputs.release_checkpoint && 'true' || 'false' }}
       BUCKET: ${{ vars.APPBASIS_ULC_R2_BUCKET }}
       APPBASIS_ULC_R2_BUCKET: ${{ vars.APPBASIS_ULC_R2_BUCKET }}
       APPBASIS_ULC_R2_JURISDICTION: ${{ vars.APPBASIS_ULC_R2_JURISDICTION }}
@@ -38,6 +48,7 @@ jobs:
         shell: bash
         env:
           MANUAL_APPLY: ${{ inputs.apply && 'true' || 'false' }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
@@ -49,6 +60,18 @@ jobs:
             fi
             echo "run=upload" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$RELEASE_CHECKPOINT" == "true" ]]; then
+              test "$MANUAL_APPLY" = true || { echo "K2 STOP: checkpoint requires apply=true" >&2; exit 1; }
+              [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+                test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA" &&
+                test "$GITHUB_REF" = refs/heads/main &&
+                test "$GITHUB_RUN_ATTEMPT" = 1 ||
+                { echo "K2 STOP: release checkpoint main SHA/first run mismatch" >&2; exit 1; }
+              echo "release_checkpoint=true" >> "$GITHUB_OUTPUT"
+            else
+              test "$RELEASE_CHECKPOINT" = false && test -z "$EXPECTED_HEAD_SHA" ||
+                { echo "K2 STOP: invalid standard backup release inputs" >&2; exit 1; }
+            fi
             if [[ "$MANUAL_APPLY" == "true" ]]; then
               echo "run=upload" >> "$GITHUB_OUTPUT"
             else
@@ -149,7 +172,13 @@ jobs:
           umask 077
           WORK="$RUNNER_TEMP/ulc-k2-backup-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           mkdir -m 700 "$WORK"
-          PLAN="$(node ./tooling/ulc-linz-k2-backup-plan.mjs plan)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                "$RELEASE_CHECKPOINT" == true ]]; then
+            PLAN="$(node ./tooling/ulc-linz-k2-backup-plan.mjs plan-release "$GITHUB_SHA" "$GITHUB_RUN_ID")"
+            echo "K2 RELEASE CHECKPOINT: immutable run-scoped key under verified 30-day EU-R2 prefix" >> "$GITHUB_STEP_SUMMARY"
+          else
+            PLAN="$(node ./tooling/ulc-linz-k2-backup-plan.mjs plan)"
+          fi
           echo "workspace=$WORK" >> "$GITHUB_OUTPUT"
           echo "key=$(jq -r .key <<<"$PLAN")" >> "$GITHUB_OUTPUT"
           echo "created_at=$(jq -r .createdAt <<<"$PLAN")" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,93 @@
+name: AppBasis Release V2 - risk classification (READ ONLY)
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: "Exact reviewed base SHA to compare; advisory, never authorizes a deploy"
+        type: string
+        required: true
+      expected_head_sha:
+        description: "Exact main SHA (must match dispatch HEAD)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appbasis-release-v2-policy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  classify:
+    name: Classify actual Git diff, verify tests (NO PROVIDER WRITE)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact review sources without stored credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Node 24 (no provider credentials)
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+
+      - name: Validate release classifier and conservative SQL cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tooling/appbasis-release-v2-risk.test.mjs \
+            tooling/ulc-linz-k2-backup-plan.test.mjs \
+            tooling/ulc-linz-k2-offline-restore-workflow.test.mjs
+
+      - name: Require exact immutable Git diff and generate classified release manifest
+        shell: bash
+        env:
+          GH_EVENT: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MANUAL_BASE_SHA: ${{ inputs.base_sha }}
+          MANUAL_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          if test "$GH_EVENT" = pull_request; then
+            BASE_SHA="$PR_BASE_SHA"
+            HEAD_SHA="$PR_HEAD_SHA"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            BASE_SHA="$MANUAL_BASE_SHA"
+            HEAD_SHA="$MANUAL_HEAD_SHA"
+            test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+            test "$GITHUB_SHA" = "$HEAD_SHA"
+          fi
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          node tooling/appbasis-release-v2-risk.mjs \
+            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --output "$RUNNER_TEMP/appbasis-release-v2-manifest.json" \
+            > "$RUNNER_TEMP/appbasis-release-v2-manifest-output.json"
+          diff -q "$RUNNER_TEMP/appbasis-release-v2-manifest.json" \
+            "$RUNNER_TEMP/appbasis-release-v2-manifest-output.json" >/dev/null
+          jq -e '.policy=="appbasis-release-v2" and .schemaVersion==1 and
+            .deploymentAuthorized==false and
+            (.risk=="NONE" or .risk=="FAST" or .risk=="STANDARD" or .risk=="CRITICAL") and
+            (.changedFiles|length)>0' "$RUNNER_TEMP/appbasis-release-v2-manifest.json" >/dev/null
+
+          {
+            echo "## AppBasis Release V2 – Source-only risk assessment"
+            jq -r '"- **Risk**: \(.risk)"' "$RUNNER_TEMP/appbasis-release-v2-manifest.json"
+            jq -r '"- **Backup required for this class**: \(.backupRequired)"' "$RUNNER_TEMP/appbasis-release-v2-manifest.json"
+            jq -r '"- **Isolated restore required for this class**: \(.isolatedRestoreRequired)"' "$RUNNER_TEMP/appbasis-release-v2-manifest.json"
+            jq -r '"- **Policy digest**: \(.manifestSha256)"' "$RUNNER_TEMP/appbasis-release-v2-manifest.json"
+            jq -r '.changedFiles[] | "- \(.risk): \(.path) – \(.reason)"' \
+              "$RUNNER_TEMP/appbasis-release-v2-manifest.json"
+            echo ""
+            echo "**THIS IS A READ-ONLY POLICY REPORT.** No production release, backup, migration, Cloudflare change, or operator GO is implied."
+            echo "Actual deployment baseline MUST be verified separately against the live Cloudflare Worker and Neon target."
+          } >> "$GITHUB_STEP_SUMMARY"
