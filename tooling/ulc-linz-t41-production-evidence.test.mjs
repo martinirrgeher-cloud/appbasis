@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives,
+  verifyT41EncryptedBackupJobs,
+} from "./ulc-linz-t41-production-evidence.mjs";
+
+const HOST="ep-crimson-boat-b1aqfjwf.c-5.eu-central-1.aws.neon.tech";
+const WRONG_HOST="ep-synthetic-clone.c-5.eu-central-1.aws.neon.tech";
+const url=(role,host=HOST)=>"postgresql://"+role+":test-credential@"+host+"/neondb?sslmode=require";
+const appUrl=(host=HOST)=>url("ulc_linz_application",host);
+const ownerUrl=(host=HOST)=>url("neondb_owner",host);
+const auditUrl=(host=HOST)=>url("ulc_linz_security_log_ingest",host);
+const ids=Object.freeze({applicationHyperdriveId:"test-app-hyperdrive-id",
+ securityLogHyperdriveId:"test-security-hyperdrive-id"});
+const cfg=(name,id,user,host=HOST)=>({
+ id,name,origin:{scheme:"postgresql",host,port:5432,database:"neondb",user},
+ caching:{disabled:true},
+});
+const appCfg=(host=HOST)=>cfg("appbasis-ulc-linz-production-db",
+  ids.applicationHyperdriveId,"ulc_linz_application",host);
+const auditCfg=(host=HOST)=>cfg("appbasis-ulc-linz-production-security-log",
+  ids.securityLogHyperdriveId,"ulc_linz_security_log_ingest",host);
+
+test("T41 P1: Prod, audit and owner SQL must independently match exact pinned M6 Neon Production origin",()=>{
+ assert.equal(verifyT41ExactProductionUrls({
+  applicationUrl:appUrl(),migrationUrl:ownerUrl(),securityLogUrl:auditUrl(),
+ }).exactProductionOriginVerified,true);
+ for(const wrong of [
+  {applicationUrl:appUrl(WRONG_HOST),migrationUrl:ownerUrl(WRONG_HOST),securityLogUrl:auditUrl(WRONG_HOST)},
+  {applicationUrl:appUrl(),migrationUrl:ownerUrl(WRONG_HOST),securityLogUrl:auditUrl()},
+  {applicationUrl:appUrl(),migrationUrl:ownerUrl(),securityLogUrl:auditUrl(WRONG_HOST)},
+  {applicationUrl:appUrl().replace("ulc_linz_application","neondb_owner"),migrationUrl:ownerUrl(),securityLogUrl:auditUrl()},
+  {applicationUrl:appUrl(),migrationUrl:ownerUrl().replace("neondb_owner","ulc_linz_application"),securityLogUrl:auditUrl()},
+  {applicationUrl:appUrl(),migrationUrl:ownerUrl().replace(HOST,HOST.replace(".c-5.", "-pooler.c-5.")),securityLogUrl:auditUrl()},
+  {applicationUrl:appUrl(),migrationUrl:ownerUrl().replace("/neondb","/otherdb"),securityLogUrl:auditUrl()},
+ ]){
+  assert.throws(()=>verifyT41ExactProductionUrls({
+   applicationUrl:appUrl(),migrationUrl:ownerUrl(),securityLogUrl:auditUrl(),...wrong,
+  }),/T41 production evidence STOP|exact ULC production Neon origin|direct Neon origin|dedicated generated preview database/);
+ }
+});
+
+test("T41 P1: original live T40 Hyperdrive IDs must be the ones routing to the exact Production endpoint",()=>{
+ assert.equal(verifyT41BoundProductionHyperdrives({
+  applicationUrl:appUrl(),securityLogUrl:auditUrl(),...ids,
+  applicationConfig:appCfg(),securityLogConfig:auditCfg(),
+ }).liveT40BindingsMatchExactProductionOrigin,true);
+ for(const changes of [
+  {applicationHyperdriveId:"test-unbound-hyperdrive"},
+  {securityLogHyperdriveId:"test-unbound-audit"},
+  {applicationConfig:appCfg(WRONG_HOST)},
+  {securityLogConfig:auditCfg(WRONG_HOST)},
+  {applicationConfig:{...appCfg(),caching:{disabled:false}}},
+  {applicationConfig:{...appCfg(),origin:{...appCfg().origin,user:"neondb_owner"}}},
+  {securityLogConfig:{...auditCfg(),name:"unrelated"}}
+ ]){
+  assert.throws(()=>verifyT41BoundProductionHyperdrives({
+   applicationUrl:appUrl(),securityLogUrl:auditUrl(),...ids,
+   applicationConfig:appCfg(),securityLogConfig:auditCfg(),...changes,
+  }),/T41 production evidence STOP|does not match the database binding contract/);
+ }
+});
+
+function jobs({preflight="skipped",upload="success",existing="success",lifecycle="success"}={}){
+ return {total_count:1,jobs:[{name:"ULC-Datenbank separat und verschlüsselt sichern",
+  status:"completed",conclusion:"success",
+  steps:[
+   {name:"Confirm local preflight passed without uploading",conclusion:preflight},
+   {name:"Require exact ULC R2 30-day backup lifecycle",conclusion:lifecycle},
+   {name:"Store immutable ciphertext and verify provider metadata",conclusion:upload},
+   {name:"Verify pre-existing immutable daily backup before new dump",conclusion:existing},
+  ]}]};
+}
+const run=Object.freeze({id:47832220945,
+ path:".github/workflows/ulc-linz-k2-encrypted-backup.yml",status:"completed",
+ conclusion:"success",created_at:"2026-12-07T13:35:26.000Z",
+ head_branch:"main",event:"schedule"});
+const when=Date.parse("2026-12-07T17:10:00.000Z");
+
+test("T41 P1: only actual encrypted upload or verified immutable existing backup is accepted",()=>{
+ assert.equal(verifyT41EncryptedBackupJobs({run,jobs:jobs(),now:when}).evidence,
+  "uploaded-and-verified");
+ assert.equal(verifyT41EncryptedBackupJobs({run,
+  jobs:jobs({upload:"skipped",existing:"success"}),now:when}).evidence,"existing-and-verified");
+});
+
+test("T41 P1: successful apply=false preflight never qualifies as R2 backup",()=>{
+ for(const evidence of [
+  jobs({preflight:"success",upload:"skipped",existing:"skipped",lifecycle:"skipped"}),
+  jobs({preflight:"success",upload:"skipped",existing:"success"}),
+  jobs({preflight:"skipped",upload:"skipped",existing:"skipped"}),
+  jobs({preflight:"skipped",upload:"skipped",existing:"success",lifecycle:"skipped"}),
+  jobs({preflight:"skipped",upload:"failure",existing:"success"}),
+  {...jobs(),total_count:2},
+  {...jobs(),jobs:[]},
+ ]){
+  assert.throws(()=>verifyT41EncryptedBackupJobs({run,jobs:evidence,now:when}),
+   /T41 production evidence STOP/);
+ }
+});
+test("T41 P1: stale, failed, wrong branch and wrong workflow backup runs are rejected",()=>{
+ for(const change of [
+  {event:"push"},{head_branch:"preview"},{conclusion:"failure"},
+  {status:"in_progress"},{created_at:"2026-11-30T08:00:00Z"},
+  {path:".github/workflows/other-backup.yml"},
+ ]){
+  assert.throws(()=>verifyT41EncryptedBackupJobs({
+   run:{...run,...change},jobs:jobs(),now:when}),/T41 production evidence STOP/);
+ }
+});
