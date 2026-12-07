@@ -15,6 +15,10 @@ const FILE=/^[.a-zA-Z0-9][a-zA-Z0-9_./-]{0,299}$/;
 const NAME="[a-z_][a-z0-9_]*";
 const SAFE_TYPES="(?:text|uuid|integer|bigint|boolean|date|timestamptz)";
 const SENSITIVE=/(^|[/. _-])(auth|login|identity|admin|accounts?|access|audit|api|sessions?|permissions?|roles?|grants?|acl|rls|security|privacy|secrets?|credentials?|tokens?|passwords?|migrations?|backups?|restores?|deploys?|releases?|cloudflare|neon|worker-config|data-erasure|lifecycle)([/. _-]|$)/i;
+// SQL is special: generic "migrations/" cannot make every additive DDL
+// critical, but auth/identity/restriction paths and target tables always must.
+const SQL_SENSITIVE=/(^|[/. _-])(auth|login|identity|admin|accounts?|access|audit|api|sessions?|permissions?|roles?|grants?|acl|rls|security|privacy|secrets?|credentials?|tokens?|passwords?|backups?|restores?|deploys?|releases?|cloudflare|neon|worker-config|data-erasure|lifecycle)([/. _-]|$)/i;
+const SQL_TARGET_SENSITIVE=/\bpublic\.[a-z_]*(?:auth|session|permission|identity|users?|accounts?|roles?|grants?|audit|security|privacy|secrets?|tokens?)[a-z_]*\b/i;
 const NONRELEASE=/^(?:docs\/|[^/]+\.md$|CHANGELOG(?:\.md)?$|\.github\/ISSUE_TEMPLATE\/)/;
 const TEST=/^(?:test\/|tests\/|apps\/[^/]+\/test\/|modules\/[^/]+\/test\/)/;
 const APP=/^apps\/[a-z][a-z0-9-]*\//;
@@ -132,6 +136,10 @@ export function classifyChange({path,status,content}){
      /(^|\/)(?:pnpm-lock\.yaml|package\.json|wrangler(?:\.[^/]+)?\.(?:toml|jsonc?)|tsconfig(?:\.[^/]+)?\.json)$/.test(path))
     return {path,status,risk:"CRITICAL",reason:"release/build/credential-capable infrastructure"};
   if(path.toLowerCase().endsWith(".sql")){
+    if(SQL_SENSITIVE.test(path))
+      return {path,status,risk:"CRITICAL",reason:"sensitive SQL source path (auth/identity/permissions)"};
+    if(typeof content==="string"&&SQL_TARGET_SENSITIVE.test(content))
+      return {path,status,risk:"CRITICAL",reason:"SQL touches a sensitive identity/authorization table"};
     const result=status==="A"?inspectAdditiveSql(content):{safe:false,reason:"existing migration modified"};
     return {path,status,risk:result.safe?"STANDARD":"CRITICAL",reason:result.reason};
   }
