@@ -24,6 +24,8 @@ test("Release V2: FAST only explicit UI/asset paths, never backend/security infr
   ])assert.equal(risk(mod(path)),"STANDARD",path);
   for(const path of [
     "apps/ulc-linz/worker/better-auth-ui.ts",
+    "apps/ulc-linz/src/pages/admin.tsx",
+    "apps/ulc-linz/src/api/widget.tsx",
     "apps/ulc-linz/worker/session.ts",
     "modules/training-documentation/src/permissions.ts",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
@@ -47,11 +49,14 @@ test("Release V2: safe additive PostgreSQL table/nullable column/index must pass
     "  PRIMARY KEY (organization_id, id)",
     ");",
     "ALTER TABLE public.training_catalog ADD COLUMN IF NOT EXISTS label text NULL;",
-    "CREATE INDEX IF NOT EXISTS training_catalog_option_org_idx ON public.training_catalog_option (organization_id, id);",
     "COMMIT;"
   ].join("\n");
   assert.equal(inspectAdditiveSql(sql).safe,true);
   assert.equal(risk(added("modules/exercise-catalog/migrations/0003_add_options.sql",sql)),"STANDARD");
+  const index="CREATE INDEX CONCURRENTLY IF NOT EXISTS catalog_org_idx ON public.training_catalog_option (organization_id, id);";
+  assert.equal(inspectAdditiveSql(index).safe,true);
+  assert.equal(risk(added("modules/exercise-catalog/migrations/0004_index.sql",index)),"STANDARD");
+  assert.equal(inspectAdditiveSql("BEGIN;"+index+"COMMIT;").safe,false);
 });
 test("Release V2: SQL data writes, ACL, destructive ops, executable bodies and unknown statements are CRITICAL",()=>{
   const forbidden=[
@@ -72,6 +77,7 @@ test("Release V2: SQL data writes, ACL, destructive ops, executable bodies and u
     "CREATE TABLE IF NOT EXISTS public.a (id text DEFAULT 'bad'); /* dangling",
     "BEGIN; CREATE TABLE IF NOT EXISTS public.a (id integer);",
     "CREATE UNIQUE INDEX IF NOT EXISTS a_uq ON public.existing (id);",
+    "CREATE INDEX IF NOT EXISTS a_idx ON public.existing (id);",
   ];
   for(const sql of forbidden){
     assert.equal(inspectAdditiveSql(sql).safe,false,sql);
