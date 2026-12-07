@@ -78,7 +78,7 @@ test("T41 constructs protected full Prod candidate, not Stage worker; always cle
       assert.ok(first>0&&last>first);
       const sandbox={};
       vm.runInNewContext(src.slice(first,last)+
-        "\\nthis.preview=isExerciseCatalogImportPreview;"+
+        "\nthis.preview=isExerciseCatalogImportPreview;"+
         "this.apply=isExerciseCatalogImportApplyEnvelope;",sandbox);
       return sandbox;
     };
