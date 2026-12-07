@@ -18,6 +18,7 @@ export function patchT42ImportPreviewUi(source){
     "    // T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1",
     "    const payload = await response.json().catch(() => {",
     "      const problem = new Error(\"IMPORT_RESPONSE_NOT_JSON\");",
+    "      problem.status = response.status;",
     "      problem.code = \"IMPORT_RESPONSE_NOT_JSON\";",
     "      throw problem;",
     "    });",
@@ -73,10 +74,10 @@ export function patchT42ImportPreviewUi(source){
     "      : error?.code === \"INVALID_XLSX\" || error?.code === \"INVALID_EXCHANGE_CONTRACT\"",
     "        ? (error.safeMessage || \"Die Importdatei erfüllt nicht den erwarteten Übungskatalog-Vertrag.\")",
     "      : error?.code === \"INVALID_IMPORT_PREVIEW_CONTRACT\" ? \"Die Datei wurde beantwortet, aber die Importvorschau entspricht nicht dem erwarteten Datenformat (CLIENT_CONTRACT). Es wurde nichts gespeichert.\"",
-    "      : error?.code === \"IMPORT_RESPONSE_NOT_JSON\" ? \"Die Serverantwort war kein gültiges JSON (CLIENT_JSON). Es wurde nichts gespeichert.\"",
     "      : error?.status === 415 ? \"Der Server akzeptiert dieses Dateiformat nicht.\"",
     "      : error?.status >= 500 ? \"Der Importserver meldet einen technischen Fehler (SERVER_5XX). Es wurde nichts gespeichert.\"",
-    "      : error?.status ? \"Importvorschau abgebrochen (HTTP \" + String(error.status) + \", Code \" + String(error.code || \"unbekannt\") + \"). Es wurde nichts gespeichert.\"",
+    "      : error?.code === \"IMPORT_RESPONSE_NOT_JSON\" ? \"Die Serverantwort war kein gültiges JSON (CLIENT_JSON). Es wurde nichts gespeichert.\"",
+    "      : error?.status ? \"Importvorschau abgebrochen (HTTP \" + String(error.status) + \"). Es wurde nichts gespeichert.\"",
     "      : \"Die Importvorschau konnte nicht dargestellt werden (CLIENT_RENDER). Es wurde nichts gespeichert.\";"
   ].join("\n");
   source=requireExact(source,oldCatch,newCatch);
