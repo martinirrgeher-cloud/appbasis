@@ -1,0 +1,417 @@
+name: ULC Linz T43 - Stage exercise import v3 contract repair (OPERATOR GO)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t43-stage-exercise-import-v3.yml"
+      - "tooling/ulc-linz-t43-exercise-import-v3-stage-fix.mjs"
+      - "tooling/ulc-linz-t43-exercise-import-v3-stage-fix.test.mjs"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: DEPLOY-ULC-T43-STAGE-IMPORT-V3 (STAGE ONLY; no SQL or Production)
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact current main SHA, full 40 hex characters
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generated-preview-ulc-linz
+  cancel-in-progress: false
+
+jobs:
+  t43-policy-source-only:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Verify T43 v3 contract source and Stage-only safety policy WITHOUT providers
+        run: node --test --test-concurrency=1 tooling/ulc-linz-t43-exercise-import-v3-stage-fix.test.mjs
+
+  t43-stage-exercise-import-v3:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: generated-preview-ulc-linz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STAGE_WORKER: appbasis-ulc-linz
+      STAGE_URL: https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+      APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+
+    steps:
+      - name: Require exact current main, separately approved Stage-only deploy and first attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRMATION" = DEPLOY-ULC-T42-STAGE-IMPORT-DIAGNOSTICS
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          test "$STAGE_URL" = https://appbasis-ulc-linz.martin-irrgeher.workers.dev
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/t39-main-before.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha==$sha' "$RUNNER_TEMP/t39-main-before.json" >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Rehearse signed T38, T42 and T43 contract patch without provider changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f tooling/ulc-linz-t38-single-sheet-overlay.mjs
+          test -f apps/ulc-linz/worker/exercise-catalog-single-sheet.ts
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t39-stage-excel-release.test.mjs \
+            tooling/ulc-linz-t38-single-sheet-overlay.test.mjs \
+            tooling/ulc-linz-t42-import-preview-ui-fix.test.mjs \
+            tooling/ulc-linz-t43-exercise-import-v3-stage-fix.test.mjs
+          test -z "$(git status --porcelain)"
+
+      - name: Confirm Stage-only credentials and READ-ONLY cloud bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN APPBASIS_DATABASE_URL APPBASIS_SECURITY_LOG_DATABASE_URL; do
+            value="$(printenv "$key")"
+            test -n "$value" || { echo "T39 STOP: missing Stage-only key $key" >&2; exit 1; }
+            echo "::add-mask::$value"
+          done
+          node --input-type=module <<'NODE'
+          import {validateUlcLinzD4PreviewDatabaseUrls} from "./tooling/ulc-linz-d4-preview-hyperdrive.mjs";
+          const p=validateUlcLinzD4PreviewDatabaseUrls(
+            process.env.APPBASIS_DATABASE_URL,
+            process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
+          );
+          if(p.application.database!=="appbasis_ulc_linz_preview"||
+            p.application.user!=="appbasis_ulc_linz_preview_application"||
+            p.securityLog.user!=="appbasis_ulc_linz_preview_security_log")
+            throw Error("T39 STOP: Stage credential isolation failed");
+          NODE
+          node tooling/ulc-linz-d4-preview-hyperdrive.mjs resolve > "$RUNNER_TEMP/t39-stage-ids.json"
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/workers/$name" > "$RUNNER_TEMP/t39-worker-$name.json"
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t39-before-$name.json"
+            jq -e --arg name "$name" '.success==true and .result.name==$name
+              and .result.subdomain.enabled==true and .result.subdomain.previews_enabled==false
+              and (.result.references.domains | length)==0' \
+              "$RUNNER_TEMP/t39-worker-$name.json" >/dev/null
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t39-before-$name.json" >/dev/null
+          done
+          version="$(jq -er '.result.deployments[0].versions[0].version_id' \
+            "$RUNNER_TEMP/t39-before-appbasis-ulc-linz.json")"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/appbasis-ulc-linz/versions/$version" \
+            > "$RUNNER_TEMP/t39-existing-stage-bindings.json"
+          node --input-type=module <<'NODE'
+          import {readFile} from "node:fs/promises";
+          const d=process.env.RUNNER_TEMP;
+          const live=JSON.parse(await readFile(d+"/t39-existing-stage-bindings.json","utf8"));
+          const ids=JSON.parse(await readFile(d+"/t39-stage-ids.json","utf8"));
+          const bindings=live?.result?.resources?.bindings;
+          if(live?.success!==true||!Array.isArray(bindings))
+            throw Error("T39 STOP: live T37 Stage bindings unavailable");
+          for(const [name,type,value] of [
+            ["HYPERDRIVE","hyperdrive",ids.applicationId],
+            ["SECURITY_LOG_HYPERDRIVE","hyperdrive",ids.securityLogId],
+            ["APPBASIS_BASE_URL","plain_text","https://appbasis-ulc-linz.martin-irrgeher.workers.dev"],
+            ["APPBASIS_BUILD_SHA","plain_text","0f4ba638301551f450c0d1d33480465e8b627034"],
+            ["APPBASIS_RUNTIME_ENVIRONMENT","plain_text","generated-preview-ulc-linz"],
+          ]){
+            const x=bindings.filter(b=>b.name===name&&b.type===type);
+            if(x.length!==1||(type==="hyperdrive"?x[0].id:x[0].text)!==value)
+              throw Error("T39 STOP: wrong existing T37 Stage "+name);
+          }
+          if(bindings.filter(b=>b.name==="BETTER_AUTH_SECRET"&&b.type==="secret_text").length!==1)
+            throw Error("T39 STOP: current Stage auth binding missing");
+          console.log("T39 original full T37 Stage live Worker / auth / Hyperdrives PASS");
+          NODE
+
+      - name: Validate existing Stage 70-table vocabulary database READ ONLY (NO SQL MIGRATION)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --input-type=module <<'NODE'
+          import {createPostgresDatabase} from "./packages/database/src/node-runtime.mjs";
+          const db=createPostgresDatabase(process.env.APPBASIS_DATABASE_URL);
+          try{
+            const row=(await db.client.begin(async tx=>{
+              await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+              return tx.unsafe([
+                "SELECT current_database() AS database_name,current_user AS role_name,",
+                "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,",
+                "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options_present,",
+                "(SELECT count(*)::int FROM public.ulc_linz_exercise_option WHERE organization_id='ulc-linz-preview') AS option_count,",
+                "(SELECT count(*)::int FROM public.ulc_linz_exercise_option WHERE organization_id<>'ulc-linz-preview') AS foreign_options,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT') AS may_read,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT') AS may_insert,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE') AS may_update,",
+                "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS may_delete",
+              ].join(" "));
+            }))[0];
+            if(!row||row.database_name!=="appbasis_ulc_linz_preview"||
+              row.role_name!=="appbasis_ulc_linz_preview_application"||
+              row.table_count!==70||row.options_present!==true||
+              row.option_count<1||row.foreign_options!==0||
+              !row.may_read||!row.may_insert||!row.may_update||row.may_delete!==false)
+              throw Error("T39 STOP: current Stage T37 70-table DB/ACL/org baseline incorrect");
+            console.log("T39 READ ONLY Stage 70 tables, vocabulary and application rights PASS");
+          }finally{await db.client.end().catch(()=>{});}
+          NODE
+
+      - name: Reconstruct signed T29 plus T38/T42 and one T43 Stage UI fix in isolated worktree
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {readFile,writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleUlcT38Source,cleanupUlcT38Source}
+            from "./tooling/ulc-linz-t38-single-sheet-overlay.mjs";
+          import {renderUlcT19StageConfig} from "./tooling/ulc-linz-t19-stage-config.mjs";
+          import {applyT43StageImportContractUi} from "./tooling/ulc-linz-t43-exercise-import-v3-stage-fix.mjs";
+          const p=await assembleUlcT38Source({keepBuild:true});
+          let stored=false;
+          try{
+            if(p.changedSourceBlobs!==4||p.newSourceBlobs!==2||
+              p.originalT29FeatureBlobs!==16||p.stageOnlyGuardsVerified!==4||
+              p.originalProtectedBaselineUntouched!==true||
+              p.databaseMigrations!==0||p.providerWrites!==0||p.deployApproved!==false)
+              throw Error("T39 STOP: T38 Stage source integrity failed");
+            const patch=await applyT43StageImportContractUi(p);
+            if(!patch.stageOnly||!patch.productionUntouched||!patch.serverCodeUntouched||
+              patch.previewVersion!=="v3"||patch.changedUiFiles!==1||
+              patch.providerWrites!==0||patch.databaseWrites!==0)
+              throw Error("T42 STOP: single Stage UI change not proved");
+            const ids=JSON.parse(await readFile(join(process.env.RUNNER_TEMP,"t39-stage-ids.json"),"utf8"));
+            if(!ids.applicationId||!ids.securityLogId||ids.applicationId===ids.securityLogId)
+              throw Error("T39 STOP: distinct Stage Hyperdrive IDs required");
+            const cfg=renderUlcT19StageConfig({
+              applicationHyperdriveId:ids.applicationId,
+              securityHyperdriveId:ids.securityLogId,
+              buildSha:process.env.GITHUB_SHA,
+            });
+            if(cfg.name!=="appbasis-ulc-linz"||cfg.r2_buckets!==undefined||
+              cfg.keep_vars!==true||cfg.preview_urls!==false||cfg.hyperdrive.length!==2)
+              throw Error("T39 STOP: wrong Stage config");
+            await writeFile(join(p.stageRoot,"apps/ulc-linz/wrangler.t39-stage.generated.json"),
+              JSON.stringify(cfg,null,2)+"\n",{flag:"wx",mode:0o600});
+            await writeFile(join(process.env.RUNNER_TEMP,"t39-owned.json"),
+              JSON.stringify({buildRoot:p.buildRoot,stageRoot:p.stageRoot,productionRoot:p.productionRoot}),
+              {flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupUlcT38Source(p);}
+          NODE
+
+      - name: Typecheck, XLSX roundtrip, UI auth regressions and NO-TOKEN Wrangler dry-run
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(jq -er '.stageRoot' "$RUNNER_TEMP/t39-owned.json")"
+          test -f "$root/apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"
+          grep -F "T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1" "$root/apps/ulc-linz/worker/exercise-catalog-ui.ts" >/dev/null
+          grep -F 'value.contractVersion !== "appbasis.exercise-catalog.exchange/v3"' "$root/apps/ulc-linz/worker/exercise-catalog-ui.ts" >/dev/null
+          node "$GITHUB_WORKSPACE/tooling/ulc-linz-t30-test-fixture.mjs" "$root"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/training-documentation typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/exercise-catalog-single-sheet.test.ts \
+            test/exercise-catalog-exchange.test.ts \
+            test/exercise-catalog-import.test.ts \
+            test/exercise-catalog-options.test.ts \
+            test/exercise-catalog-service.test.ts \
+            test/exercise-catalog-ui.test.ts \
+            test/environment-indicator-ui.test.ts \
+            test/permission-independent-signout-ui.test.ts \
+            test/production-protected.test.ts \
+            test/worker.test.ts
+          cd "$root/apps/reference"
+          env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID \
+            pnpm exec wrangler deploy --cwd ../ulc-linz \
+              --config wrangler.t39-stage.generated.json \
+              --dry-run --experimental-provision=false --experimental-auto-create=false
+
+      - name: Recheck exact main and both preexisting Stage/Production Cloudflare versions before upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/branches/main" \
+            > "$RUNNER_TEMP/t39-main-last.json"
+          jq -e --arg sha "$GITHUB_SHA" '.commit.sha==$sha' "$RUNNER_TEMP/t39-main-last.json" >/dev/null
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t39-last-$name.json"
+            # Concurrency fence must reject a 50/50 split even when the old
+            # 100% version remains first in the provider response.
+            jq -e '.success==true and (.result.deployments[0].versions | length)==1
+              and .result.deployments[0].versions[0].percentage==100' \
+              "$RUNNER_TEMP/t39-last-$name.json" >/dev/null
+            cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-last-$name.json") \
+              <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-before-$name.json")
+          done
+
+      - name: Deploy T43 v3 import preview contract fix to TESTVERSION ONLY (no SQL / NO PROD)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STAGE_WORKER" = appbasis-ulc-linz
+          root="$(jq -er '.stageRoot' "$RUNNER_TEMP/t39-owned.json")"
+          cfg="$root/apps/ulc-linz/wrangler.t39-stage.generated.json"
+          jq -e '.name=="appbasis-ulc-linz" and .workers_dev==true
+            and .preview_urls==false and .keep_vars==true
+            and .vars.APPBASIS_RUNTIME_ENVIRONMENT=="generated-preview-ulc-linz"
+            and .vars.APPBASIS_BASE_URL=="https://appbasis-ulc-linz.martin-irrgeher.workers.dev"
+            and .main=="./worker/production-protected.ts"
+            and .r2_buckets==null and (.hyperdrive | length)==2' "$cfg" >/dev/null
+          cd "$root/apps/reference"
+          pnpm exec wrangler deploy --cwd ../ulc-linz \
+            --config wrangler.t39-stage.generated.json \
+            --name appbasis-ulc-linz \
+            --experimental-provision=false --experimental-auto-create=false
+
+      - name: Verify NEW 100 percent TESTVERSION, old PROD unchanged and retained auth+bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          old="$(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-before-appbasis-ulc-linz.json")"
+          ready=0
+          for n in $(seq 1 16); do
+            for name in appbasis-ulc-linz appbasis-ulc-linz-production; do
+              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+                --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "$base/workers/scripts/$name/deployments" > "$RUNNER_TEMP/t39-after-$name.json" || true
+            done
+            if jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                 and .result.deployments[0].versions[0].percentage==100' \
+                 "$RUNNER_TEMP/t39-after-appbasis-ulc-linz.json" >/dev/null 2>&1 &&
+               jq -e '.success==true and (.result.deployments[0].versions | length)==1
+                 and .result.deployments[0].versions[0].percentage==100' \
+                 "$RUNNER_TEMP/t39-after-appbasis-ulc-linz-production.json" >/dev/null 2>&1; then
+              new="$(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-after-appbasis-ulc-linz.json")"
+              if test "$new" != "$old"; then ready=1;break;fi
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
+          done
+          test "$ready" = 1 || { echo "T39 STOP: new Stage Worker at 100% missing; no blind retries" >&2; exit 1; }
+          cmp <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-before-appbasis-ulc-linz-production.json") \
+              <(jq -er '.result.deployments[0].versions[0].version_id' "$RUNNER_TEMP/t39-after-appbasis-ulc-linz-production.json")
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$base/workers/scripts/appbasis-ulc-linz/versions/$new" > "$RUNNER_TEMP/t39-new-stage-bindings.json"
+          node --input-type=module <<'NODE'
+          import {readFile} from "node:fs/promises";
+          const d=process.env.RUNNER_TEMP;
+          const live=JSON.parse(await readFile(d+"/t39-new-stage-bindings.json","utf8"));
+          const ids=JSON.parse(await readFile(d+"/t39-stage-ids.json","utf8"));
+          const b=live?.result?.resources?.bindings;
+          if(live?.success!==true||!Array.isArray(b))
+            throw Error("T39 STOP: missing new Stage bindings");
+          for(const [name,type,value] of [
+            ["HYPERDRIVE","hyperdrive",ids.applicationId],
+            ["SECURITY_LOG_HYPERDRIVE","hyperdrive",ids.securityLogId],
+            ["APPBASIS_BASE_URL","plain_text","https://appbasis-ulc-linz.martin-irrgeher.workers.dev"],
+            ["APPBASIS_BUILD_SHA","plain_text",process.env.GITHUB_SHA],
+            ["APPBASIS_RUNTIME_ENVIRONMENT","plain_text","generated-preview-ulc-linz"],
+          ]){
+            const x=b.filter(a=>a.name===name&&a.type===type);
+            if(x.length!==1||(type==="hyperdrive"?x[0].id:x[0].text)!==value)
+              throw Error("T39 STOP: new Stage binding "+name);
+          }
+          if(b.filter(a=>a.name==="BETTER_AUTH_SECRET"&&a.type==="secret_text").length!==1)
+            throw Error("T39 STOP: Stage auth secret absent");
+          NODE
+          ready=0
+          for n in $(seq 1 16); do
+            if curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H "Cache-Control: no-cache" "$STAGE_URL/" > "$RUNNER_TEMP/t39-stage.html" &&
+               curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 20 \
+                 -H "Cache-Control: no-cache" "$STAGE_URL/app.js" > "$RUNNER_TEMP/t39-app.js" &&
+               grep -F 'id="ulc-environment-indicator"' "$RUNNER_TEMP/t39-stage.html" >/dev/null &&
+               grep -F 'label.textContent = "TESTVERSION"' "$RUNNER_TEMP/t39-app.js" >/dev/null; then
+              ready=1;break
+            fi
+            if test "$n" -lt 16; then sleep 2; fi
+          done
+          test "$ready" = 1 || { echo "T39 STOP: TESTVERSION UI missing" >&2; exit 1; }
+          for path in /api/modules/exercise-catalog/options /api/modules/training-plans /api/modules/training-documentation; do
+            status="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
+              -o /dev/null -w '%{http_code}' "$STAGE_URL$path")"
+            case "$status" in
+              401|403) echo "Authenticated Stage API guarded: $path ($status)" ;;
+              *) echo "T39 STOP: unprotected or unavailable anonymous API $path=$status" >&2;exit 1;;
+            esac
+          done
+          echo "### T43 Stage-only v3 Import preview UI contract release PASS" >> "$GITHUB_STEP_SUMMARY"
+          echo "- New isolated Stage Worker 100%, original Production version unchanged" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 70-table Stage database not modified; auth/hyperdrive/TESTVERSION checks passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TESTVERSION now accepts the signed v3 preview contract; re-run real XLSX preview and inspect create/update/skip before Apply" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up only the owned reviewed T38 worktrees on success or failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/t39-owned.json"; then
+            node --input-type=module <<'NODE'
+          import {readFile,rm} from "node:fs/promises";
+          import {cleanupUlcT38Source} from "./tooling/ulc-linz-t38-single-sheet-overlay.mjs";
+          const f=process.env.RUNNER_TEMP+"/t39-owned.json";
+          await cleanupUlcT38Source(JSON.parse(await readFile(f,"utf8")));
+          await rm(f);
+          console.log("T39 owned Stage/Production worktrees cleaned.");
+          NODE
+          fi
