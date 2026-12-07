@@ -22,6 +22,16 @@ test("T42 Stage-only diagnostics on exact signed T29+T38 worker, no validation b
     assert.ok(changed.includes("INVALID_XLSX"));
     assert.ok(changed.includes("INVALID_EXCHANGE_CONTRACT"));
     assert.ok(changed.includes("response.status"));
+    assert.ok(changed.includes("problem.status = response.status;"));
+    // P2 regression: preserve failed HTTP status and prioritize before JSON error.
+    const status403=changed.indexOf('error?.status === 403 ?');
+    const status413=changed.indexOf('error?.status === 413 ||');
+    const status5xx=changed.indexOf('error?.status >= 500 ?');
+    const invalidJson=changed.indexOf('error?.code === "IMPORT_RESPONSE_NOT_JSON" ?');
+    assert.ok(status403 > 0 && status403 < invalidJson);
+    assert.ok(status413 > 0 && status413 < invalidJson);
+    assert.ok(status5xx > 0 && status5xx < invalidJson);
+    assert.ok(!changed.includes("String(error.code ||"));
     assert.ok(!changed.includes("console.log(payload)"));
     assert.throws(()=>patchT42ImportPreviewUi(changed),/signed T29.*drift/);
     const proof=await applyT42StageImportUi(p);
