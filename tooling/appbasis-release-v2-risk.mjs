@@ -14,7 +14,7 @@ const SHA=/^[0-9a-f]{40}$/;
 const FILE=/^[.a-zA-Z0-9][a-zA-Z0-9_./-]{0,299}$/;
 const NAME="[a-z_][a-z0-9_]*";
 const SAFE_TYPES="(?:text|uuid|integer|bigint|boolean|date|timestamptz)";
-const SENSITIVE=/(^|[/. _-])(auth|login|identity|sessions?|permissions?|roles?|grants?|acl|rls|security|privacy|secrets?|credentials?|tokens?|passwords?|migrations?|backups?|restores?|deploys?|releases?|cloudflare|neon|worker-config|data-erasure|lifecycle)([/. _-]|$)/i;
+const SENSITIVE=/(^|[/. _-])(auth|login|identity|admin|accounts?|access|audit|api|sessions?|permissions?|roles?|grants?|acl|rls|security|privacy|secrets?|credentials?|tokens?|passwords?|migrations?|backups?|restores?|deploys?|releases?|cloudflare|neon|worker-config|data-erasure|lifecycle)([/. _-]|$)/i;
 const NONRELEASE=/^(?:docs\/|[^/]+\.md$|CHANGELOG(?:\.md)?$|\.github\/ISSUE_TEMPLATE\/)/;
 const TEST=/^(?:test\/|tests\/|apps\/[^/]+\/test\/|modules\/[^/]+\/test\/)/;
 const APP=/^apps\/[a-z][a-z0-9-]*\//;
@@ -104,7 +104,7 @@ function simpleAddColumn(statement){
   return pattern.test(statement);
 }
 function simpleIndex(statement){
-  const pattern=new RegExp("^CREATE\\s+INDEX\\s+(?:CONCURRENTLY\\s+)?IF\\s+NOT\\s+EXISTS\\s+"+
+  const pattern=new RegExp("^CREATE\\s+INDEX\\s+CONCURRENTLY\\s+IF\\s+NOT\\s+EXISTS\\s+"+
     NAME+"\\s+ON\\s+public\\."+NAME+"\\s*\\(\\s*"+NAME+
     "(?:\\s*,\\s*"+NAME+")*\\s*\\)$","i");
   return pattern.test(statement);
@@ -113,8 +113,10 @@ export function inspectAdditiveSql(sql){
   try{
     let statements=removeCommentsAndSplit(sql);
     if(statements.length===0) return {safe:false,reason:"empty SQL"};
-    if(statements[0].toUpperCase()==="BEGIN"&&statements.at(-1).toUpperCase()==="COMMIT")
-      statements=statements.slice(1,-1);
+    const inTransaction=statements[0].toUpperCase()==="BEGIN"&&statements.at(-1).toUpperCase()==="COMMIT";
+    if(inTransaction) statements=statements.slice(1,-1);
+    if(inTransaction&&statements.some(simpleIndex))
+      return {safe:false,reason:"CREATE INDEX CONCURRENTLY cannot run within BEGIN/COMMIT"};
     if(statements.length===0)return {safe:false,reason:"empty transaction"};
     if(statements.some(s=>/\b(?:BEGIN|COMMIT|ROLLBACK|DO|DROP|TRUNCATE|UPDATE|DELETE|INSERT|MERGE|GRANT|REVOKE|ALTER\s+DEFAULT|SECURITY\s+DEFINER|EXECUTE|REPLACE)\b/i.test(s)))
       return {safe:false,reason:"writes/permissions/destructive or complex SQL"};
