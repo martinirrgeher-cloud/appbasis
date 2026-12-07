@@ -47,15 +47,18 @@ fence(){
 check_backup(){
   [[ "$BACKUP_RUN_ID" =~ ^[0-9]{6,15}$ ]] || stop "backup run ID invalid"
   gh_get "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$BACKUP_RUN_ID" "$DATA/backup-run.json"
+  # K2 workflow_dispatch apply=false is success but uploads NOTHING.
+  # Require step-level proof of an actual encrypted R2 upload or a verified object.
+  gh_get "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$BACKUP_RUN_ID/jobs?per_page=100&page=1" \
+    "$DATA/backup-jobs.json"
   node --input-type=module <<'NODE'
 import {readFile} from "node:fs/promises";
-const x=JSON.parse(await readFile(process.env.RUNNER_TEMP+"/t41-release-state/backup-run.json","utf8"));
-const age=Date.now()-Date.parse(x.created_at);
-if(x.status!=="completed"||x.conclusion!=="success"||
- !x.path?.endsWith("/ulc-linz-k2-encrypted-backup.yml")||
- x.head_branch!=="main"||!["schedule","workflow_dispatch"].includes(x.event)||
- !Number.isFinite(age)||age<0||age>48*60*60*1000)
- throw Error("T41 STOP: fresh successful encrypted Production backup missing");
+import {verifyT41EncryptedBackupJobs} from "./tooling/ulc-linz-t41-production-evidence.mjs";
+const dir=process.env.RUNNER_TEMP+"/t41-release-state/";
+const run=JSON.parse(await readFile(dir+"backup-run.json","utf8"));
+const jobs=JSON.parse(await readFile(dir+"backup-jobs.json","utf8"));
+const proof=verifyT41EncryptedBackupJobs({run,jobs});
+console.log("T41 encrypted K2 backup actual EU-R2 evidence PASS ("+proof.evidence+"); not apply=false.");
 NODE
 }
 read_prod_db(){
@@ -96,18 +99,13 @@ check_credential_contract(){
     echo "::add-mask::$value"
   done
   node --input-type=module <<'NODE'
-const prod=new URL(process.env.ULC_LINZ_PRODUCTION_DATABASE_URL);
-const mig=new URL(process.env.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL);
-const audit=new URL(process.env.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL);
-const canon=h=>h.replace(/-pooler(?=\.)/,"");
-for(const v of [prod,mig,audit]){
- if(!["postgres:","postgresql:"].includes(v.protocol)||!v.password||
-  !v.hostname.endsWith(".neon.tech"))throw Error("T41 STOP: malformed Production Neon URL");
-}
-if(prod.username!=="ulc_linz_application"||mig.username!=="neondb_owner"||
- prod.pathname!=="/neondb"||mig.pathname!=="/neondb"||
- canon(prod.hostname)!==canon(mig.hostname))
- throw Error("T41 STOP: migration URL not the owner of the SAME live Neon Production endpoint");
+import {verifyT41ExactProductionUrls} from "./tooling/ulc-linz-t41-production-evidence.mjs";
+const proof=verifyT41ExactProductionUrls({
+ applicationUrl:process.env.ULC_LINZ_PRODUCTION_DATABASE_URL,
+ migrationUrl:process.env.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL,
+ securityLogUrl:process.env.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL,
+});
+if(!proof.exactProductionOriginVerified)throw Error("T41 STOP: wrong Production Neon origin");
 const s=process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
 if(!s||s.length<32||s.trim()!==s)throw Error("T41 STOP: invalid live auth secret");
 // Exact non-secret HMAC from successful T40 release #47865346679.
@@ -249,6 +247,34 @@ case "$1" in
       stop "original Production Hyperdrives invalid"
     echo "::add-mask::$app_id"
     echo "::add-mask::$log_id"
+    # Link the actual LIVE T40 Hyperdrive IDs to the EXACT pinned Neon
+    # origin and role before any Provider write. Never trust only two SQL URLs.
+    cf_get "$CF_API/hyperdrive/configs/$app_id" "$DATA/app-hyperdrive.json"
+    cf_get "$CF_API/hyperdrive/configs/$log_id" "$DATA/security-log-hyperdrive.json"
+    node --input-type=module <<'NODE'
+import {readFile} from "node:fs/promises";
+import {verifyT41BoundProductionHyperdrives,verifyT41ExactProductionUrls} from "./tooling/ulc-linz-t41-production-evidence.mjs";
+const dir=process.env.RUNNER_TEMP+"/t41-release-state/";
+const app=JSON.parse(await readFile(dir+"app-hyperdrive.json","utf8"));
+const audit=JSON.parse(await readFile(dir+"security-log-hyperdrive.json","utf8"));
+const ids=JSON.parse(await readFile(dir+"binding-ids.json","utf8"));
+if(app.success!==true||audit.success!==true)
+ throw Error("T41 STOP: bound Production Hyperdrive configs unavailable");
+verifyT41ExactProductionUrls({
+ applicationUrl:process.env.ULC_LINZ_PRODUCTION_DATABASE_URL,
+ migrationUrl:process.env.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL,
+ securityLogUrl:process.env.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL,
+});
+verifyT41BoundProductionHyperdrives({
+ applicationUrl:process.env.ULC_LINZ_PRODUCTION_DATABASE_URL,
+ securityLogUrl:process.env.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL,
+ applicationHyperdriveId:ids.applicationHyperdriveId,
+ securityLogHyperdriveId:ids.securityLogHyperdriveId,
+ applicationConfig:app.result,
+ securityLogConfig:audit.result,
+});
+console.log("T41 bound T40 PROD app/audit Hyperdrives both match exact signed Neon Production origin: PASS");
+NODE
     printf 'HYPERDRIVE_ID=%s\nSECURITY_LOG_HYPERDRIVE_ID=%s\n' \
       "$app_id" "$log_id" >> "$GITHUB_ENV"
     read_prod_db > "$DATA/database-before.json"
