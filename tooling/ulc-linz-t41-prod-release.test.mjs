@@ -17,7 +17,7 @@ test("T41 production release is opt-in ONLY: operator GO, exact main, environmen
   "RELEASE-ULC-T41-PROD-CATALOG-SCHEMA-AND-WORKER",
   "test \"$GITHUB_RUN_ATTEMPT\" = 1",
   "test \"$EXPECTED_HEAD_SHA\" = \"$GITHUB_SHA\"",
-  "contents: read","ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL",
+  "contents: read","actions: read","ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL",
   "ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET",
   "T41-ISOLATED-RECOVERY-REVIEWED",
  ]);
@@ -78,7 +78,7 @@ test("T41 actual DML order is build -> bridge upload -> 100% bridge -> pinned SQ
 });
 test("T41 Cloudflare uploads exactly one version per phase and uses no Stage write target",()=>{
  const matches=[...bash.matchAll(/pnpm exec wrangler versions (upload|deploy)/g)].map(x=>x[1]);
- assert.deepEqual(matches,["upload","deploy"]);
+ assert.deepEqual(matches,["upload","upload","deploy"]);
  requireAll(bash,["--name appbasis-ulc-linz-production","--secrets-file",
   "--experimental-provision=false","--experimental-auto-create=false",
   "WRANGLER_OUTPUT_FILE_PATH","$vid@100%",
