@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives,
-  verifyT41EncryptedBackupJobs,
+  verifyT41EncryptedBackupJobs,verifyT41ProductionBackupSourceUrl,
 } from "./ulc-linz-t41-production-evidence.mjs";
 
 const HOST="ep-crimson-boat-b1aqfjwf.c-5.eu-central-1.aws.neon.tech";
@@ -70,6 +70,22 @@ test("T41 P1: libpq URI parameters cannot redirect a signed Production owner SQL
  }
 });
 
+test("T41 P1: actual K2 backup source must be exactly the Production Neon endpoint",()=>{
+ assert.equal(verifyT41ProductionBackupSourceUrl(url("ulc_linz_backup"))
+  .actualProductionBackupSourceVerified,true);
+ for(const uri of [
+  url("ulc_linz_backup",WRONG_HOST),
+  url("ulc_linz_backup")+"&host="+WRONG_HOST,
+  url("ulc_linz_backup")+"&hostaddr=198.51.100.55",
+  url("ulc_linz_backup")+"&dbname=other",
+  url("ulc_linz_backup").replace("/neondb","/preview"),
+  url("intruder"),
+ ]){
+  assert.throws(()=>verifyT41ProductionBackupSourceUrl(uri),
+    /T41 production evidence STOP|exact ULC production Neon origin|dedicated generated preview database/);
+ }
+});
+
 test("T41 P1: original live T40 Hyperdrive IDs must be the ones routing to the exact Production endpoint",()=>{
  assert.equal(verifyT41BoundProductionHyperdrives({
   applicationUrl:appUrl(),securityLogUrl:auditUrl(),...ids,
@@ -91,11 +107,12 @@ test("T41 P1: original live T40 Hyperdrive IDs must be the ones routing to the e
  }
 });
 
-function jobs({preflight="skipped",upload="success",existing="success",lifecycle="success"}={}){
+function jobs({preflight="skipped",upload="success",existing="success",lifecycle="success",origin="success"}={}){
  return {total_count:1,jobs:[{name:"ULC-Datenbank separat und verschlüsselt sichern",
   status:"completed",conclusion:"success",
   steps:[
    {name:"Confirm local preflight passed without uploading",conclusion:preflight},
+   {name:"Verify exact ULC Production Neon source origin before backup dump",conclusion:origin},
    {name:"Require exact ULC R2 30-day backup lifecycle",conclusion:lifecycle},
    {name:"Store immutable ciphertext and verify provider metadata",conclusion:upload},
    {name:"Verify pre-existing immutable daily backup before new dump",conclusion:existing},
@@ -107,11 +124,18 @@ const run=Object.freeze({id:47832220945,
  head_branch:"main",event:"schedule"});
 const when=Date.parse("2026-12-07T17:10:00.000Z");
 
-test("T41 P1: only actual encrypted upload or verified immutable existing backup is accepted",()=>{
+test("T41 P1: only a NEW encrypted R2 upload with successful Production-origin step qualifies",()=>{
  assert.equal(verifyT41EncryptedBackupJobs({run,jobs:jobs(),now:when}).evidence,
-  "uploaded-and-verified");
- assert.equal(verifyT41EncryptedBackupJobs({run,
-  jobs:jobs({upload:"skipped",existing:"success"}),now:when}).evidence,"existing-and-verified");
+  "new-production-origin-pinned-upload");
+ for(const unverified of [
+  jobs({upload:"skipped",existing:"success"}),
+  jobs({origin:"skipped"}),
+  jobs({origin:"failure"}),
+  jobs({origin:"success",upload:"skipped"}),
+ ]){
+  assert.throws(()=>verifyT41EncryptedBackupJobs({run,jobs:unverified,now:when}),
+   /T41 production evidence STOP/);
+ }
 });
 
 test("T41 P1: successful apply=false preflight never qualifies as R2 backup",()=>{
@@ -120,6 +144,7 @@ test("T41 P1: successful apply=false preflight never qualifies as R2 backup",()=
   jobs({preflight:"success",upload:"skipped",existing:"success"}),
   jobs({preflight:"skipped",upload:"skipped",existing:"skipped"}),
   jobs({preflight:"skipped",upload:"skipped",existing:"success",lifecycle:"skipped"}),
+  jobs({preflight:"skipped",upload:"success",existing:"success",origin:"skipped"}),
   jobs({preflight:"skipped",upload:"failure",existing:"success"}),
   {...jobs(),total_count:2},
   {...jobs(),jobs:[]},
