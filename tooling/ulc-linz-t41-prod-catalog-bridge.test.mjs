@@ -55,7 +55,7 @@ test("T41 bridge cleanup is restricted to builder-owned temporary root",async()=
   assert.equal(proof.root,undefined);
   assert.deepEqual(registered(),existing);
   await assert.rejects(cleanupT41ProductionBridge({root:process.cwd()}),
-    /cleanup target must be exactly owned T38 prod candidate/);
+    /cleanup target is not an owned T41 production bridge/);
 });
 test("T41 production bridge never talks to Neon/Cloudflare",async()=>{
   const code=await readFile("tooling/ulc-linz-t41-prod-catalog-bridge.mjs","utf8");
