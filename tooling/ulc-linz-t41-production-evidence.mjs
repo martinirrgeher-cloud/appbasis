@@ -98,6 +98,10 @@ export function verifyT41EncryptedBackupJobs({run,jobs,now=Date.now()}={}){
     "Successful K2 apply=false/preflight did NOT persist an R2 backup");
   requireTrue(singleStep("Verify exact ULC Production Neon source origin before backup dump").conclusion==="success",
     "K2 upload does not prove its dump source was the exact pinned Production Neon endpoint");
+  requireTrue(singleStep("Verify target is ULC and capture consistent PostgreSQL custom dump").conclusion==="success",
+    "K2 actual Production pg_dump step was not completed");
+  requireTrue(singleStep("Create bounded manifest, encrypt archive, remove plaintext").conclusion==="success",
+    "K2 encrypted ciphertext creation did not succeed");
   requireTrue(singleStep("Require exact ULC R2 30-day backup lifecycle").conclusion==="success",
     "K2 EU-R2 lifecycle evidence missing");
   const uploaded=singleStep("Store immutable ciphertext and verify provider metadata");
