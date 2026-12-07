@@ -18,7 +18,7 @@ const SENSITIVE=/(^|[/. _-])(auth|login|identity|admin|accounts?|access|audit|ap
 // SQL is special: generic "migrations/" cannot make every additive DDL
 // critical, but auth/identity/restriction paths and target tables always must.
 const SQL_SENSITIVE=/(^|[/. _-])(auth|login|identity|admin|accounts?|access|audit|api|sessions?|permissions?|roles?|grants?|acl|rls|security|privacy|secrets?|credentials?|tokens?|passwords?|backups?|restores?|deploys?|releases?|cloudflare|neon|worker-config|data-erasure|lifecycle)([/. _-]|$)/i;
-const SQL_TARGET_SENSITIVE=/\bpublic\.[a-z_]*(?:auth|session|permission|identity|users?|accounts?|roles?|grants?|audit|security|verification|credentials?|recovery|oauth|mfa|security|privacy|secrets?|tokens?)[a-z_]*\b/i;
+const SQL_TARGET_SENSITIVE=/\bpublic\.[a-z_]*(?:auth|session|permission|identity|users?|accounts?|roles?|grants?|audit|verification|credentials?|recovery|oauth|mfa|security|privacy|secrets?|tokens?)[a-z_]*\b/i;
 const NONRELEASE=/^(?:docs\/|[^/]+\.md$|CHANGELOG(?:\.md)?$|\.github\/ISSUE_TEMPLATE\/)/;
 const TEST=/^(?:test\/|tests\/|apps\/[^/]+\/test\/|modules\/[^/]+\/test\/)/;
 const APP=/^apps\/[a-z][a-z0-9-]*\//;
