@@ -8,6 +8,8 @@ on:
       - "tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.test.mjs"
       - "tooling/ulc-linz-t41-source-preflight-workflow.test.mjs"
       - "docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md"
       - "CURRENT-GATE.md"
@@ -51,6 +53,7 @@ jobs:
           node --test --test-concurrency=1 \
             tooling/ulc-linz-t41-source-preflight-workflow.test.mjs \
             tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs \
+            tooling/ulc-linz-t41-production-evidence.test.mjs \
             tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs \
             tooling/ulc-linz-t38-single-sheet-overlay.test.mjs
           test -z "$(git status --porcelain)"
