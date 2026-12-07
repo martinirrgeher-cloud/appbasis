@@ -6,6 +6,8 @@ on:
       - ".github/workflows/ulc-linz-t41-catalog-source-preflight.yml"
       - "tooling/ulc-linz-t41-prod-catalog-candidate.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs"
+      - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
+      - "tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs"
       - "docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md"
   workflow_dispatch:
 
@@ -45,6 +47,7 @@ jobs:
           # serial test process to avoid cross-file cleanup races.
           node --test --test-concurrency=1 \
             tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs \
+            tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs \
             tooling/ulc-linz-t38-single-sheet-overlay.test.mjs
           test -z "$(git status --porcelain)"
           echo "T41 signed source and migration candidate: offline PASS"
@@ -104,3 +107,45 @@ jobs:
             test/worker.test.ts
           echo "T41 production source compile/functional regression: offline PASS" >> "$GITHUB_STEP_SUMMARY"
           echo "NO Neon writes, Cloudflare uploads, traffic changes or Prod GO" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Typecheck and regress the signed 69/70 production maintenance bridge (OFFLINE)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleT41ProductionBridge} from "./tooling/ulc-linz-t41-prod-catalog-bridge.mjs";
+          const p=await assembleT41ProductionBridge({keepBuild:true});
+          if(!p.catalogWritesBlocked||p.stageOnlyGuardsApplied!==0||
+             p.providerWrites!==0||p.databaseMigrations!==0||
+             p.deployApproved!==false)
+            throw Error("T41 STOP: protected production maintenance bridge invalid");
+          await writeFile(join(process.env.RUNNER_TEMP,"t41-bridge-owned.json"),
+            JSON.stringify(p),{flag:"wx",mode:0o600});
+          NODE
+          cleanup(){
+            cd "$GITHUB_WORKSPACE"
+            node --input-type=module <<'NODE'
+          import {readFile,rm} from "node:fs/promises";
+          import {join} from "node:path";
+          import {cleanupT41ProductionBridge} from "./tooling/ulc-linz-t41-prod-catalog-bridge.mjs";
+          const f=join(process.env.RUNNER_TEMP,"t41-bridge-owned.json");
+          try{
+            const p=JSON.parse(await readFile(f,"utf8"));
+            await cleanupT41ProductionBridge(p);
+            await rm(f);
+          }catch(e){if(e.code!=="ENOENT")throw e;}
+          NODE
+          }
+          trap cleanup EXIT
+          root="$(jq -er '.root' "$RUNNER_TEMP/t41-bridge-owned.json")"
+          cd "$root"
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/environment-indicator-ui.test.ts \
+            test/production-protected.test.ts \
+            test/permission-independent-signout-ui.test.ts \
+            test/worker.test.ts
+          echo "T41 69/70 Production maintenance bridge: source/TypeScript/regression PASS" >> "$GITHUB_STEP_SUMMARY"
