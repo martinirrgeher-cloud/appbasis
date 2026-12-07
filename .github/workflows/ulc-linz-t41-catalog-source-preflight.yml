@@ -144,9 +144,24 @@ jobs:
           cd "$root"
           pnpm install --frozen-lockfile
           pnpm --filter @appbasis/app-ulc-linz typecheck
+          # Bridge intentionally rejects catalog POST/PUT/PATCH/DELETE (HTTP 503);
+          # do not execute historical catalog-write-success tests against it.
+          # Reuse the pinned T31 behavioral fixture (test-only; never deployed).
+          test ! -e "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+          test "$(git hash-object "$GITHUB_WORKSPACE/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts")" = 403ef174a05e523e2bca98af52756150eec6ccb2
+          cp -- "$GITHUB_WORKSPACE/tooling/fixtures/ulc-linz-t31-bridge-maintenance.test.ts" \
+            "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts"
+          test "$(git hash-object "$root/apps/ulc-linz/test/t31-bridge-maintenance.test.ts")" = 403ef174a05e523e2bca98af52756150eec6ccb2
           pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+            test/t31-bridge-maintenance.test.ts \
             test/environment-indicator-ui.test.ts \
             test/production-protected.test.ts \
             test/permission-independent-signout-ui.test.ts \
-            test/worker.test.ts
+            test/exercise-catalog-service.test.ts \
+            test/exercise-catalog-ui.test.ts
+          # Original historical Worker tests stay UNCHANGED and run in the full
+          # T41 candidate step above; bridge only runs non-catalog/non-media.
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/worker.test.ts \
+            --testNamePattern='^(?!.*(E6F[123]|[cC]atalog|[mM]edia)).*
+
           echo "T41 69/70 Production maintenance bridge: source/TypeScript/regression PASS" >> "$GITHUB_STEP_SUMMARY"
