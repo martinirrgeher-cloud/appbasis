@@ -41,6 +41,35 @@ test("T41 P1: Prod, audit and owner SQL must independently match exact pinned M6
  }
 });
 
+test("T41 P1: libpq URI parameters cannot redirect a signed Production owner SQL URL",()=>{
+ const approved=ownerUrl()+"&channel_binding=require";
+ assert.equal(verifyT41ExactProductionUrls({
+  applicationUrl:appUrl(),migrationUrl:approved,securityLogUrl:auditUrl(),
+ }).migrationRole,"neondb_owner");
+ const bad=[
+  "host=ep-synthetic-clone.c-5.eu-central-1.aws.neon.tech",
+  "hostaddr=198.51.100.55",
+  "port=5433","user=unexpected_role","password=unexpected",
+  "dbname=otherdb","service=unexpected","servicefile=%2Ftmp%2Fother",
+  "options=-c%20search_path%3Dother","target_session_attrs=any",
+  "sslmode=disable","sslmode=require&sslmode=require",
+  "channel_binding=disable","channel_binding=require&channel_binding=require",
+  "%68ost=ep-synthetic-clone.c-5.eu-central-1.aws.neon.tech",
+ ];
+ for(const item of bad){
+  const modified=ownerUrl()+"&"+item;
+  assert.throws(()=>verifyT41ExactProductionUrls({
+   applicationUrl:appUrl(),migrationUrl:modified,securityLogUrl:auditUrl(),
+  }),/T41 production evidence STOP/,item);
+ }
+ for(const field of ["applicationUrl","securityLogUrl"]){
+  const defaults={applicationUrl:appUrl(),migrationUrl:ownerUrl(),securityLogUrl:auditUrl()};
+  defaults[field]+="&host=ep-synthetic-clone.c-5.eu-central-1.aws.neon.tech";
+  assert.throws(()=>verifyT41ExactProductionUrls(defaults),
+   /T41 production evidence STOP/);
+ }
+});
+
 test("T41 P1: original live T40 Hyperdrive IDs must be the ones routing to the exact Production endpoint",()=>{
  assert.equal(verifyT41BoundProductionHyperdrives({
   applicationUrl:appUrl(),securityLogUrl:auditUrl(),...ids,
