@@ -71,7 +71,8 @@ test("T41 secrets are never job-scoped or available during install, tests or bui
 test("T41 code STOPs before writes for wrong Prod T40, Stage T39, wrong role, stale backup or auth secret",()=>{
  requireAll(bash,[
   "T40_LIVE_VERSION=924f4b14-8e79-4aaa-b180-1bdcfbd51c33",
-  "T39_SOURCE_SHA=9183cfd1041b1b1b2e293ef4e532d1fc1dcc6c14",
+  "T43_SOURCE_SHA=866ec6d2e9a3505a1326dd28a7179edcdda69c8e",
+  "test \"$GITHUB_RUN_ATTEMPT\" = 1",
   "T29_SQL_BLOB=0b0a26eeae159cc576af298ba04eefad01d6d9ce",
   // SQL owner role and precise origin are now verified in the separately tested M6 parser.
   "verifyT41ExactProductionUrls", "verifyT41BoundProductionHyperdrives",

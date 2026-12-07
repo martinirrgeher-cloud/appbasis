@@ -8,6 +8,7 @@ on:
       - "tooling/ulc-linz-t41-prod-release.test.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-candidate.mjs"
+      - "tooling/ulc-linz-t44-production-import-v3-compat.mjs"
       - "tooling/ulc-linz-t41-production-evidence.mjs"
       - "tooling/ulc-linz-t41-production-evidence.test.mjs"
       - ".github/workflows/ulc-linz-k2-encrypted-backup.yml"

@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/ulc-linz-t41-catalog-source-preflight.yml"
       - "tooling/ulc-linz-t41-prod-catalog-candidate.mjs"
+      - "tooling/ulc-linz-t44-production-import-v3-compat.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-candidate.test.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.test.mjs"

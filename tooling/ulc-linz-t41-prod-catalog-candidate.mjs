@@ -6,8 +6,9 @@
  */
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {readFile} from "node:fs/promises";
+import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
+import {patchT44ProductionImportPreviewV3} from "./ulc-linz-t44-production-import-v3-compat.mjs";
 import {
   assembleUlcT38Source,cleanupUlcT38Source,
 } from "./ulc-linz-t38-single-sheet-overlay.mjs";
@@ -56,6 +57,19 @@ export async function assembleT41CatalogCandidate({keepBuild=false}={}){
       p.providerWrites===0 && p.databaseMigrations===0 &&
       p.deployApproved===false && p.separateProductionGoRequired===true,
       "candidate is not the signed protected T29/T38 dual-source Worker");
+    // T44: reproduce the exact Stage-proven T43 v3 preview contract in the
+    // isolated future FULL Production worker, never in the current live worker.
+    // The source is signed and the entire apply/token/backend logic is unchanged.
+    const uiFile="exercise-catalog-ui.ts";
+    const baselineUi=await read(p.productionRoot,uiFile);
+    const stageBaselineUi=await read(p.stageRoot,uiFile);
+    must(baselineUi===stageBaselineUi,"T44 signed Stage/Production UI baseline differs");
+    const backendSource=await read(p.productionRoot,"exercise-catalog-exchange.ts");
+    const fullUi=patchT44ProductionImportPreviewV3(baselineUi,backendSource);
+    await writeFile(join(p.productionRoot,PREFIX+uiFile),fullUi,{mode:0o644});
+    must(await read(p.productionRoot,uiFile)===fullUi &&
+      await read(p.stageRoot,uiFile)===stageBaselineUi,
+      "T44 Production-only v3 compatibility readback or Stage isolation failed");
     const [indicator,router,importer,options,optionUi,xlsx,prodReadiness,stageReadiness]=
       await Promise.all([
         read(p.productionRoot,"environment-indicator-ui.ts"),
@@ -85,10 +99,11 @@ export async function assembleT41CatalogCandidate({keepBuild=false}={}){
     assert.notEqual(p.productionRoot,p.stageRoot);
     const proof=Object.freeze({
       featureId:"ulc-t41-catalog-prod-candidate",
-      baseline:"signed T23 + reviewed T29 options + reviewed T38 single-sheet",
+      baseline:"signed T23 + T29 options + T38 single-sheet + Stage-proven T43 v3 preview contract",
       productionIndicator:"hidden",
       stageIndicator:"TESTVERSION",
-      sourceGuards:4,sourceOverlays:20,
+      sourceGuards:4,sourceOverlays:21,
+      productionImportPreviewContract:"v3",
       requires70TableSchema:true,
       migrationBlob:migration.migrationBlob,
       migrationExecuted:false,providerWrites:0,

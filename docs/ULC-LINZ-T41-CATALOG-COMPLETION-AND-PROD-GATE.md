@@ -1,6 +1,13 @@
 # T41 – Übungskatalog abschließen: belegter Stand und Produktionsfreigabe-Gate
 
-Stand 07.12.2026 · Tracking [#820](https://github.com/martinirrgeher-cloud/appbasis/issues/820) / [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716)
+Stand 07.12.2026, aktualisiert nach T43-Stage-Apply · Tracking [#820](https://github.com/martinirrgeher-cloud/appbasis/issues/820) / [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716)
+
+## Aktueller T43/T44-Abnahmestand (07.12.2026)
+
+- **T43 Excel Import in TESTVERSION – PASS:** [Stage-Workflow #47910564002](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47910564002). Echter Betreiber-Excel-Export nach Bearbeitung: Vorschau 1 neu, 3 ändern, 0 Fehler; anschließend Betreiber-Apply und unabhängiger lesender Neon-Nachweis: **3 bestehende Übungen aktualisiert, 1 hinzugefügt, 2 andere erhalten**, Katalog nun **6** Datensätze. Kein Produktivimport.
+- **Noch offen:** Erneuter Export aus dem **jetzt 6 Übungen** umfassenden Testkatalog und browserseitiger Export→Import-Vorschau-Roundtrip mit 0 Änderungen. Der zuvor fehlerhafte v2-Clientvalidator akzeptiert auf T43 exakt den v3-Backend-Vertrag. **Kein** ungetesteter Produktiv-Go aus Stage-Daten-Apply.
+- **T44 Production-Candidate-only:** Der bestehende T41-69/70-Worker würde sonst noch den v2-Client-Fehler enthalten. Source-Builder bekommt deshalb ausschließlich im temporären FULL-Produktions-Worktree den signierten Einzeilen-fix auf **v3**; daneben wird das Read-only-Stage-Pin des T41-Release-Skripts auf das real veröffentlichte **T43-Build-SHA `866ec6d2e9a3505a1326dd28a7179edcdda69c8e`** aktualisiert. Der T40-Produktiv-Worker mit 69 Tabellen bleibt unverändert.
+- **STOP vor Produktivmutationen** bleibt: neuer Herkunfts-geprüfter K2-Backup-Upload, isolierter Restore-Nachweis, exakte Cloudflare-/Neon-Bindings, separater `RELEASE-ULC-T41-PROD-CATALOG-SCHEMA-AND-WORKER` Betreiber-GO mit aktuellem Main-SHA, dann erst Bridge→SQL→FULL. Ohne diese Nachweise **kein Produktionsworkflow-Dispatch**.
 
 ## Belegte Bestandteile (kein erneuter Funktions-Neubau)
 
@@ -9,7 +16,7 @@ Stand 07.12.2026 · Tracking [#820](https://github.com/martinirrgeher-cloud/appb
 - `apps/ulc-linz/worker/exercise-catalog-single-sheet.ts`: Einblatt-XLSX ohne technische IDs, menschenlesbare Dropdowns, Vorschau/Import-Brücke.
 - `tooling/ulc-linz-t29-exercise-options-migration.sql`: transaktionale neue Optionstabelle sowie gezielte Legacy-Constraint-Anpassungen, Altwertübernahme und Rechte.
 - `.github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml`: separater, schutzgeprüfter Stage-Schema-/Worker-Cutover.
-- T39 Stage XLSX: [Workflow #47708597138](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47708597138) technisch PASS und durch Betreiber fachlich PASS für Einblatt, Dropdowns, Export/Importvorschau. Tatsächliches `Import anwenden` noch nicht belegt.
+- T39 Stage XLSX: [Workflow #47708597138](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47708597138) technisch PASS und durch Betreiber fachlich PASS für Einblatt, Dropdowns, Export/Importvorschau. Tatsächliches `Import anwenden` nach T43 nun durch Betreiber und Neon-Readback nachgewiesen (1 Create + 3 Updates, 2 andere Übungseinträge unverändert).
 - T40: [Workflow #47865346679](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/47865346679) technisch PASS, Betreiber bestätigt Banner aus Produktivansicht entfernt. T40 enthält bewusst *nicht* die T29-Optionsfunktion und verwendet die signierte 69-Tabellen-Quelle.
 
 ## Akute Lieferlücke
@@ -28,7 +35,7 @@ In `.github/workflows/` gibt es T29–T40 Offline-, Stage- und kosmetischen Prod
 
 ### B – Geschützter produktiver Schema-/Worker-Cutover (neues separates Workflow-Gate)
 
-1. Vor dem ersten Write: exaktes aktuelles `main`-SHA, separater eindeutiger Betreiber-GO mit erwarteter SHA und erster Versuch; aktuelle **Live-**Produktivversion T40 zu 100 % sowie TESTVERSION T39 zu 100 % aus Cloudflare lesen; Ingress/Origin, Auth-Fingerprints, beide Hyperdrive-ID-Bindings, Produktiv-/Stage-Bindings und historische Schutzfunktionen gegen signierte Werte validieren.
+1. Vor dem ersten Write: exaktes aktuelles `main`-SHA, separater eindeutiger Betreiber-GO mit erwarteter SHA und erster Versuch; aktuelle **Live-**Produktivversion T40 zu 100 % sowie TESTVERSION T43 zu 100 % aus Cloudflare lesen; Ingress/Origin, Auth-Fingerprints, beide Hyperdrive-ID-Bindings, Produktiv-/Stage-Bindings und historische Schutzfunktionen gegen signierte Werte validieren.
 2. Vorab nur lesende **Produktiv-SQL-Abfragen** über aktuelle echte Datenbank und jeweilige Rollen: genau erwartete 69 Tabellen; Optionstabelle fehlt; Legacy-/Standard-Katalog und Privilegien/Constraints/Altwerte kompatibel; migrationsfähige Rolle; kein fremder Org-Scope. Eindeutigen täglichen Backup-Beleg und isolierte Restore-Eignung aktuell prüfen; bei fehlendem Backup-/Recovery-Nachweis STOP.
 3. T29-Migrationsblob exakt pinnen und vor Write vollständig mit `psql -X -v ON_ERROR_STOP=1` und transaktionalem `BEGIN/COMMIT` verifizieren. Vorab neuen T41-Worker ausschließlich aus signierter produktiver T40-Quelle **plus nachgewiesenen** Options-/Excel-Overlays bauen (keine stillschweigende T29/T38-/Stage-Konfig-Verwechslung); Typecheck, alte Features, Rollen/Auth, XLSX und Wrangler Dry-run ohne Providerwrite.
 4. Eine **streng produktionsgebundene** additive Migration durchführen, danach Rollen-Readback 70 Tabellen, Organisationswerte/Optionen, `SELECT/INSERT/UPDATE` erlaubt und `DELETE` verboten, ursprüngliche Übungs-IDs/Plan-/Blockdaten unverändert. Erfolgt SQL-Commit, aber scheitert Worker, **nicht** automatisch rückmigrieren oder blind retryen; expliziten kompatiblen Fail-Safe-Status nachweisen.

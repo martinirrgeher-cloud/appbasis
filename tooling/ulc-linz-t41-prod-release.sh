@@ -9,7 +9,7 @@ STAGE=appbasis-ulc-linz
 PROD_URL=https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev
 STAGE_URL=https://appbasis-ulc-linz.martin-irrgeher.workers.dev
 T40_LIVE_VERSION=924f4b14-8e79-4aaa-b180-1bdcfbd51c33
-T39_SOURCE_SHA=9183cfd1041b1b1b2e293ef4e532d1fc1dcc6c14
+T43_SOURCE_SHA=866ec6d2e9a3505a1326dd28a7179edcdda69c8e
 T29_SQL_BLOB=0b0a26eeae159cc576af298ba04eefad01d6d9ce
 DATA="$RUNNER_TEMP/t41-release-state"
 CF_API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
@@ -257,12 +257,12 @@ case "$1" in
       "$DATA/stage-original.json"
     cf_get "$CF_API/workers/scripts/$TARGET/versions/$T40_LIVE_VERSION" \
       "$DATA/prod-original.json"
-    jq -e --arg sha "$T39_SOURCE_SHA" '.success==true and
+    jq -e --arg sha "$T43_SOURCE_SHA" '.success==true and
       ([.result.resources.bindings[] |
         select(.name=="APPBASIS_BUILD_SHA" and .type=="plain_text" and .text==$sha)]|length)==1 and
       ([.result.resources.bindings[] |
         select(.name=="BETTER_AUTH_SECRET" and .type=="secret_text")]|length)==1' \
-      "$DATA/stage-original.json" >/dev/null || stop "Stage not the signed T39 Excel release"
+      "$DATA/stage-original.json" >/dev/null || stop "Stage not the signed T43 v3 import-preview release"
     jq -e '.success==true and
       ([.result.resources.bindings[] |
         select(.name=="BETTER_AUTH_SECRET" and .type=="secret_text")]|length)==1 and

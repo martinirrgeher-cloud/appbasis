@@ -2,12 +2,15 @@
 
 ## AKTUELL: ULC Linz T41 – Übungskatalog vollständig abschließen (07.12.2026)
 
+**T44 aktueller Vorbereitungsschritt:** T41-Produktivkandidat wird nach dem erfolgreichen T43-Stage-Apply um den **exakten v3-Import-Preview-Clientfix** ergänzt; die geschützte T41-Read-only-Stage-Version-Prüfung erwartet künftig den erfolgreich veröffentlichten T43-Main-Build `866ec6d2e9a3505a1326dd28a7179edcdda69c8e`, statt T39. Kein Produktiv-SQL/Worker-Write, solange explizite Operator-/Backup-/Restore-Gates nicht erfüllt sind. Vollständiger Test-Export→Import-Roundtrip noch zu prüfen.
+
+
 **Verbindliches Backlog:** [T41 #820](https://github.com/martinirrgeher-cloud/appbasis/issues/820), Gesamtfortschritt [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716), [T41-Release- und STOP-Betriebsblatt](docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md).
 
-- **T39 TESTVERSION:** Einblatt-Excel mit Dropdowns und ohne technische IDs technisch und fachlich PASS; isolierte Preview-Datenbank mit **70 Tabellen**. Eine reale Test-Import-Anwendung ist nicht als Betreiber-PASS dokumentiert.
+- **T39 TESTVERSION:** Einblatt-Excel mit Dropdowns und ohne technische IDs technisch und fachlich PASS; isolierte Preview-Datenbank mit **70 Tabellen**. T43 echter XLSX-Import vom Betreiber angewendet; unabhängiger Neon-Readback **3 Updates + 1 Neuanlage**, sechs Gesamtübungen, zwei unberührt. Browser-Export-Roundtrip noch offen.
 - **T40 PRODUKTIV:** Nur `PRODUKTIV`-Banner entfernt, Betreiber-Browser-PASS; ansonsten signierter bestehender T23-Worker auf **69-Tabellen-Schema**. **Keine** produktiven dynamischen Katalog-Auswahllisten aus dem T29/T38-Test-Release übernommen.
 - **T41 Arbeitsumfang:** Dynamische Kategorien, Unterkategorien, Material-Mehrfachauswahl, Planungsparameter, zentrale Stammdaten-Sammelstelle mit getrennten Rechten und T39-Einblatt-Excel vollständig und sicher nach Produktion überführen; getestete übrige Module unverändert halten.
-- **Ein einziges technisches Source-/Release-Paket:** [Draft-PR #821](https://github.com/martinirrgeher-cloud/appbasis/pull/821) umfasst signierte FULL-Quellrekonstruktion, 69/70-kompatible Wartungsbrücke, gepinnte 69→70-SQL-Migration und einen **separat GO-geschützten kombinierten** Produktions-Workflow. PR-/CI-/Review-Livestatus stets direkt aus GitHub prüfen, nicht aus diesem Text ableiten.
+- **Ein einziges technisches Source-/Release-Paket:** [gemergter PR #821](https://github.com/martinirrgeher-cloud/appbasis/pull/821) umfasst signierte FULL-Quellrekonstruktion, 69/70-kompatible Wartungsbrücke, gepinnte 69→70-SQL-Migration und einen **separat GO-geschützten kombinierten** Produktions-Workflow. PR-/CI-/Review-Livestatus stets direkt aus GitHub prüfen, nicht aus diesem Text ableiten.
 - **Nicht delegierte Grenzen:** kein produktives Neon-SQL, Cloudflare-Worker-Upload/-Trafficwechsel, Benutzer-/Rechte-/Secrets-Änderung oder Provideraktion durch allgemeinen `weiter`-Auftrag. Eigene Production-DB- und Worker-Freigabe plus Backup-/Restore-/Version-/Binding-/Secret-HMAC-Gates sind zwingend. Nach SQL-Teilfehler kein automatisches Downgrade oder Workflow-Rerun.
 - **Nächster belastbarer Gate:** finaler PR-CI **und** unabhängiger Codex-Review auf exakt HEAD, danach ausschließlich source-only Merge mit Main-Push-CI; erst dann genau ein separater Operator-Dispatch. Bereits abgenommene T39-/T40-Funktionen nicht wiederholen. 
 
