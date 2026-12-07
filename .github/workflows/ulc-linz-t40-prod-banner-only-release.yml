@@ -188,15 +188,18 @@ jobs:
             --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "$base/workers/scripts/$TARGET_WORKER/versions/$prod_version" \
             > "$RUNNER_TEMP/t40-old-version.json"
-          VERSION_ID="$prod_version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
-            "$RUNNER_TEMP/t40-old-version.json"
+          # Extract IDs from the existing signed Worker FIRST; bindings mode
+          # requires both IDs in the current process environment (not merely GITHUB_ENV).
           VERSION_ID="$prod_version" node tooling/ulc-linz-m6-private-runtime-refresh.mjs binding-ids \
             "$RUNNER_TEMP/t40-old-version.json" > "$RUNNER_TEMP/t40-old-binding-ids.json"
           app_id="$(jq -er '.applicationHyperdriveId' "$RUNNER_TEMP/t40-old-binding-ids.json")"
           log_id="$(jq -er '.securityLogHyperdriveId' "$RUNNER_TEMP/t40-old-binding-ids.json")"
-          test "$app_id" != "$log_id"
+          test -n "$app_id" && test -n "$log_id" && test "$app_id" != "$log_id"
           echo "::add-mask::$app_id"
           echo "::add-mask::$log_id"
+          HYPERDRIVE_ID="$app_id" SECURITY_LOG_HYPERDRIVE_ID="$log_id" VERSION_ID="$prod_version" \
+            node tooling/ulc-linz-m6-private-runtime-refresh.mjs bindings \
+            "$RUNNER_TEMP/t40-old-version.json"
           printf 'HYPERDRIVE_ID=%s\nSECURITY_LOG_HYPERDRIVE_ID=%s\n' \
             "$app_id" "$log_id" >> "$GITHUB_ENV"
           echo "T40 original active production is exact signed T23 (no catalog 70-table code): PASS"
