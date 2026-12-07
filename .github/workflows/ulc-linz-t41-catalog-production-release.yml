@@ -8,6 +8,8 @@ on:
       - "tooling/ulc-linz-t41-prod-release.test.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-bridge.mjs"
       - "tooling/ulc-linz-t41-prod-catalog-candidate.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.test.mjs"
       - "docs/ULC-LINZ-T41-CATALOG-COMPLETION-AND-PROD-GATE.md"
       - "CURRENT-GATE.md"
   workflow_dispatch:
@@ -54,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n tooling/ulc-linz-t41-prod-release.sh
-          node --test tooling/ulc-linz-t41-prod-release.test.mjs
+          node --test tooling/ulc-linz-t41-prod-release.test.mjs tooling/ulc-linz-t41-production-evidence.test.mjs
 
   t41-prod-full-release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -99,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n tooling/ulc-linz-t41-prod-release.sh
-          node --test tooling/ulc-linz-t41-prod-release.test.mjs
+          node --test tooling/ulc-linz-t41-prod-release.test.mjs tooling/ulc-linz-t41-production-evidence.test.mjs
           pnpm install --frozen-lockfile
 
       - name: Read-only exact T40/T39, Production 69-table, owner URL and fresh encrypted-backup preflight
