@@ -5,8 +5,10 @@
  * (not Stage guards). This source-only function cannot alter any live system.
  */
 import {createHash} from "node:crypto";
-import {readFile,writeFile,access} from "node:fs/promises";
-import {join} from "node:path";
+import {spawnSync} from "node:child_process";
+import {realpath,readFile,writeFile,access} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join,dirname,resolve} from "node:path";
 import {assembleUlcT38ProdBannerOnly,cleanupUlcT38ProdBannerOnly}
   from "./ulc-linz-t38-production-banner-only.mjs";
 import {assembleT31StageBridge,cleanupT31StageBridge}
@@ -104,10 +106,32 @@ export async function assembleT41ProductionBridge({keepBuild=false}={}){
     try{if(t29)await cleanupUlcT29DualBuild(t29);}
     finally{
       try{if(stageBridge)await cleanupT31StageBridge(stageBridge);}
-      finally{if(prod&&!keep)await cleanupUlcT38ProdBannerOnly(prod);}
+      finally{if(prod&&!keep)await cleanupT41ProductionBridge(prod);}
     }
   }
 }
 export async function cleanupT41ProductionBridge({root}){
+  // The historical T38 builder owns an actual git worktree, but its generic
+  // rm-only cleanup leaves the registered Git worktree behind. Remove only
+  // this narrowly owned T38 temp root *through Git first*, then rm the owned
+  // directory. Never pass an arbitrary user-supplied path to worktree remove.
+  const temp=await realpath(tmpdir());
+  const prefix=join(temp,"ulc-t38-prod-banner-only-");
+  ensure(typeof root==="string"&&root.startsWith(prefix)&&
+    root.length>prefix.length&&resolve(root)===root&&dirname(root)===temp,
+    "cleanup target is not an owned T41 production bridge");
+  const existing=spawnSync("git",["worktree","list","--porcelain"],{
+    cwd:process.cwd(),encoding:"utf8",
+  });
+  ensure(!existing.error&&existing.status===0,"cannot inspect Git worktree registration");
+  const registered=new Set(existing.stdout.split("\n").filter(x=>x.startsWith("worktree "))
+    .map(x=>x.slice(9)));
+  if(registered.has(root)){
+    const removed=spawnSync("git",["worktree","remove","--force",root],{
+      cwd:process.cwd(),encoding:"utf8",
+    });
+    ensure(!removed.error&&removed.status===0,
+      "cannot remove registered owned T41 production worktree");
+  }
   await cleanupUlcT38ProdBannerOnly({root});
 }
