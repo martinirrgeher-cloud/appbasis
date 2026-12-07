@@ -33,6 +33,11 @@ test("T40 proves existing signed T23 69-table Production version at 100%, plus S
   assert.match(read,/\.result\.deployments\[0\]\.versions\[0\]\.percentage==100/);
   assert.match(read,/m6-private-runtime-refresh\.mjs bindings/);
   assert.match(read,/m6-private-runtime-refresh\.mjs binding-ids/);
+  assert.ok(read.indexOf("m6-private-runtime-refresh.mjs binding-ids") <
+    read.indexOf("m6-private-runtime-refresh.mjs bindings"),
+    "existing Hyperdrive IDs MUST be derived before bindings validation");
+  assert.match(read,/HYPERDRIVE_ID="\$app_id" SECURITY_LOG_HYPERDRIVE_ID="\$log_id" VERSION_ID="\$prod_version"/);
+  assert.match(read,/printf 'HYPERDRIVE_ID=%s\\nSECURITY_LOG_HYPERDRIVE_ID=%s\\n'/);
   assert.match(read,/test "\$prod_version" =/);
   assert.match(read,/for name in appbasis-ulc-linz-production appbasis-ulc-linz; do/);
   const secret=step("Validate existing production secret contracts and derive NON-SECRET fingerprints");
