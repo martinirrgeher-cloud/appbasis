@@ -106,6 +106,14 @@ if(prod.username!=="ulc_linz_application"||mig.username!=="neondb_owner"||
  throw Error("T41 STOP: migration URL not the owner of the SAME live Neon Production endpoint");
 const s=process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
 if(!s||s.length<32||s.trim()!==s)throw Error("T41 STOP: invalid live auth secret");
+// Exact non-secret HMAC from successful T40 release #47865346679.
+// Refuse to rotate real user sessions as a side effect of the catalog release.
+const {createHmac}=await import("node:crypto");
+const fp=createHmac("sha256",s)
+ .update("appbasis:ulc-linz:production:better-auth-secret:v1").digest("hex");
+if(fp!=="0fc9e37061dccdfd34333d0378bdb20e55084d4455fcbc89d09ebba3eb5bd100")
+ throw Error("T41 STOP: current Production auth secret does not match signed T40");
+
 NODE
 }
 
