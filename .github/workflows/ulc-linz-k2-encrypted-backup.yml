@@ -36,6 +36,7 @@ jobs:
     environment: ulc-linz-k2-backup
     env:
       ENABLED: ${{ vars.APPBASIS_ULC_K2_BACKUP_ENABLED }}
+      RELEASE_CHECKPOINT: ${{ inputs.release_checkpoint && 'true' || 'false' }}
       BUCKET: ${{ vars.APPBASIS_ULC_R2_BUCKET }}
       APPBASIS_ULC_R2_BUCKET: ${{ vars.APPBASIS_ULC_R2_BUCKET }}
       APPBASIS_ULC_R2_JURISDICTION: ${{ vars.APPBASIS_ULC_R2_JURISDICTION }}
@@ -47,7 +48,6 @@ jobs:
         shell: bash
         env:
           MANUAL_APPLY: ${{ inputs.apply && 'true' || 'false' }}
-          RELEASE_CHECKPOINT: ${{ inputs.release_checkpoint && 'true' || 'false' }}
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
         run: |
           set -euo pipefail
