@@ -78,7 +78,7 @@ test("T41 actual DML order is build -> bridge upload -> 100% bridge -> pinned SQ
 });
 test("T41 Cloudflare uploads exactly one version per phase and uses no Stage write target",()=>{
  const matches=[...bash.matchAll(/pnpm exec wrangler versions (upload|deploy)/g)].map(x=>x[1]);
- assert.deepEqual(matches,["upload","upload","deploy"]);
+ assert.deepEqual(matches,["upload","deploy","upload"]); // one real upload, one exact deploy, one dry-run
  requireAll(bash,["--name appbasis-ulc-linz-production","--secrets-file",
   "--experimental-provision=false","--experimental-auto-create=false",
   "WRANGLER_OUTPUT_FILE_PATH","$vid@100%",
