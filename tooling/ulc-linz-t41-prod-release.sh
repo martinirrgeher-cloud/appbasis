@@ -109,6 +109,83 @@ if(!s||s.length<32||s.trim()!==s)throw Error("T41 STOP: invalid live auth secret
 NODE
 }
 
+check_immutable_bindings(){
+  node --input-type=module - "$DATA/prod-original.json" "$1" <<'NODE'
+import {readFile} from "node:fs/promises";
+const original=JSON.parse(await readFile(process.argv[2],"utf8"));
+const uploaded=JSON.parse(await readFile(process.argv[3],"utf8"));
+const normalized=x=>{
+ if(x?.success!==true||!Array.isArray(x?.result?.resources?.bindings))
+  throw Error("T41 STOP: incomplete version bindings");
+ return x.result.resources.bindings.map(b=>({
+  name:b.name,type:b.type,
+  id:b.type==="hyperdrive"?b.id:null,
+  text:b.type==="plain_text"&&b.name!=="APPBASIS_BUILD_SHA"?b.text:null,
+ })).sort((a,b)=>a.name.localeCompare(b.name));
+};
+const old=normalized(original),next=normalized(uploaded);
+if(JSON.stringify(old)!==JSON.stringify(next))
+ throw Error("T41 STOP: Production auth, hyperdrive, routing or retained vars changed");
+if(next.filter(x=>x.name==="BETTER_AUTH_SECRET"&&x.type==="secret_text").length!==1)
+ throw Error("T41 STOP: Better-Auth secret binding lost");
+NODE
+}
+upload_candidate(){
+  local kind="$1" root="$2"
+  # Upload does NOT move production traffic.
+  (
+    set -euo pipefail
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    SECRET_FILE="$tmp/production-auth.json" node --input-type=module <<'NODE'
+import {writeFile} from "node:fs/promises";
+const auth=process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET;
+if(!auth||auth.length<32||auth.trim()!==auth)
+ throw Error("T41 STOP: production auth secret missing or malformed");
+await writeFile(process.env.SECRET_FILE,JSON.stringify({BETTER_AUTH_SECRET:auth})+"\n",
+ {flag:"wx",mode:0o600});
+NODE
+    cd "$root/apps/reference"
+    WRANGLER_OUTPUT_FILE_PATH="$tmp/upload.json" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" \
+      pnpm exec wrangler versions upload --cwd ../ulc-linz \
+      --config wrangler.t41-production.generated.json --name appbasis-ulc-linz-production \
+      --secrets-file "$tmp/production-auth.json" --strict \
+      --tag "ulc-linz-t41-$kind" \
+      --message "T41 $kind authorized full cutover $GITHUB_SHA" \
+      --experimental-provision=false --experimental-auto-create=false
+    new="$(jq -er 'select(.type=="version-upload") | .version_id' "$tmp/upload.json" | tail -n 1)"
+    test -n "$new" || stop "Wrangler did not provide uploaded version"
+    printf '%s\n' "$new" > "$DATA/$kind-version-id"
+  )
+  local vid
+  vid="$(cat "$DATA/$kind-version-id")"
+  test -n "$vid" || stop "Uploaded version missing"
+  cf_get "$CF_API/workers/scripts/$TARGET/versions/$vid" "$DATA/$kind-version.json"
+  check_immutable_bindings "$DATA/$kind-version.json"
+}
+deploy_checked(){
+  local kind="$1" root="$2" vid="$3"
+  test "$TARGET" = appbasis-ulc-linz-production || stop "wrong production Worker"
+  (
+    cd "$root/apps/reference"
+    CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_WRITE_TOKEN" \
+      pnpm exec wrangler versions deploy "$vid@100%" \
+      --name appbasis-ulc-linz-production \
+      --message "T41 $kind checked $GITHUB_SHA" \
+      --experimental-provision=false --experimental-auto-create=false -y
+  )
+  local ready=0
+  for n in $(seq 1 16); do
+    traffic "$TARGET" "$DATA/$kind-after-prod.json"
+    if test "$(version "$DATA/$kind-after-prod.json")" = "$vid"; then ready=1;break;fi
+    if test "$n" -lt 16; then sleep 2; fi
+  done
+  test "$ready" = 1 || stop "new Production version not verified @100"
+  traffic "$STAGE" "$DATA/$kind-after-stage.json"
+  test "$(version "$DATA/$kind-after-stage.json")" = "$(cat "$DATA/stage-version-id")" ||
+    stop "TESTVERSION changed in Production cutover"
+}
 case "$1" in
   preflight)
     test "$GITHUB_REF" = refs/heads/main && test "$GITHUB_RUN_ATTEMPT" = 1 ||
