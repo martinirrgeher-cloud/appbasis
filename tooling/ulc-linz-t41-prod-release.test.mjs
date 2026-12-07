@@ -90,6 +90,24 @@ test("T41 code STOPs before writes for wrong Prod T40, Stage T39, wrong role, st
   "data-exercise-options-source",
  ]);
 });
+test("T41 missing protected credential fails with named STOP, not silent set -e exit",()=>{
+  // Exercise the real credential-loop shell lines, without sourcing provider functions.
+  const part=bash.match(/check_credential_contract\\(\\)\\{\\n([\\s\\S]*?)\\n  node --input-type=module <<'NODE'/);
+  assert.ok(part,"credential shell loop missing");
+  const names=[
+   "CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","CLOUDFLARE_API_WRITE_TOKEN",
+   "ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET","ULC_LINZ_PRODUCTION_DATABASE_URL",
+   "ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL","ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL",
+  ];
+  const probeScript='set -euo pipefail\\nstop(){ echo "T41 STOP: $*" >&2; exit 1; }\\ncheck_credential_contract(){\\n'+part[1]+'\\n}\\ncheck_credential_contract\\n';
+  for(const missing of [names[0],names[names.length-1]]){
+    const env={PATH:process.env.PATH,...Object.fromEntries(names.filter(n=>n!==missing).map(n=>[n,"synthetic-not-a-secret"]))};
+    const probe=spawnSync("bash",["-c",probeScript],{encoding:"utf8",env});
+    assert.equal(probe.status,1,"missing "+missing+" must fail closed");
+    assert.match(probe.stderr,new RegExp("T41 STOP: missing protected environment credential "+missing));
+  }
+});
+
 test("T41 actual DML order is build -> bridge upload -> 100% bridge -> pinned SQL -> FULL Worker upload -> 100% full",()=>{
  const begin=bash.indexOf('case "$1" in');
  assert.ok(begin>0);
