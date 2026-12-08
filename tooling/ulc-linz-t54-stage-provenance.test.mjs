@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeT54StageEvidence,readLatestT54StageEvidence,
-  assertNoPriorT54StageEvidence,
+  assertNoPriorT54StageEvidence,recordT54StageOnlyEvidence,
   T54_STAGE_EVIDENCE_ENVIRONMENT,T54_STAGE_WORKFLOW,
   T54_STAGE_STATUS,T54_STAGE_REVISION,
 } from "./ulc-linz-t54-stage-provenance.mjs";
@@ -148,4 +148,143 @@ test("only explicit T54 evidence Environment is queried, and no production write
  assert.equal(ctx.calls.some(x=>x.url.includes("ulc-linz-production")),false);
  assert.equal(ctx.calls.some(x=>x.url.includes("ulc-linz-t54-stage-only-evidence")),true);
  assert.equal(ctx.calls.some(x=>x.method!=="GET"),false);
+});
+
+
+test("T54 end-to-end SIGNED WRITE RECEIPT follows proven T52 Stage run and binds exact main SHA",async()=>{
+ const {BOOTSTRAP}=await import("./ulc-linz-release-provenance.mjs");
+ const {readEffectiveStageReleaseRecord}=await import("./ulc-linz-t52-stage-provenance.mjs");
+ const t52Run=48150062829, t52Sha="b".repeat(40);
+ const baselineStage="44444444-4444-4444-8444-444444444444";
+ const t52Payload={
+  schemaTables:70,trainingPlansSchemaVersion:3,runSha:t52Sha,runId:t52Run,
+  baseSha:BOOTSTRAP.sha,baseDeploymentId:null,
+  productionVersion:BOOTSTRAP.productionVersion,
+  previousStageVersion:null,stageVersion:stageBefore,
+  stageBuildSha:t52Sha,
+  candidateRevision:"ulc-t52-individual-sets-stage-20261208",
+  candidateDigest:"d".repeat(64),
+ };
+ const t52Deployment={
+  id:8390005163,environment:"ulc-linz-t52-stage-only-evidence",
+  sha:t52Sha,creator:{login:"github-actions[bot]"},payload:t52Payload,
+ };
+ const t52Status={
+  state:"success",creator:{login:"github-actions[bot]"},
+  description:"ULC T52 Stage-only LIVE PASS (Production unchanged)",
+  environment_url:"https://appbasis-ulc-linz.martin-irrgeher.workers.dev",
+ };
+ const t52Steps=[
+  "Require explicit one-click Stage-only main run, first attempt, no optional fields",
+  "READ-ONLY Stage v3 schema/role and Stage+Production versions/auth/Hyperdrive/main CI preflight",
+  "Assemble reviewed T52 full Worker; module/ULC TypeScript and real Wrangler DRY-RUN",
+  "Deploy reviewed T52 candidate to TESTVERSION ONLY; verify 100% Stage, auth and unchanged Production",
+ ];
+ const t54run={
+  id:payload.runId,head_sha:sha,event:"workflow_dispatch",head_branch:"main",
+  run_attempt:1,path:T54_STAGE_WORKFLOW,status:"in_progress",conclusion:null,
+ };
+ function fixture({failedStageStep=false,postFails=false,statusFails=false}={}){
+  const calls=[];
+  let saved=null,savedStatus=null;
+  const request=async(url,args)=>{
+   const u=new URL(url),p=u.pathname,method=args.method;
+   calls.push({p:p+u.search,method});
+   if(!url.startsWith("https://api.github.com/repos/martinirrgeher-cloud/appbasis/"))
+    throw Error("unsafe GitHub domain");
+   const q=u.searchParams.get("environment");
+   if(p.endsWith("/deployments")&&method==="GET"){
+    if(q==="ulc-linz-worker-release-evidence")return response([]);
+    if(q==="ulc-linz-t52-stage-only-evidence")return response([t52Deployment]);
+    if(q===T54_STAGE_EVIDENCE_ENVIRONMENT)return response(saved?[saved]:[]);
+    throw Error("bad deployment inventory "+q);
+   }
+   if(p.endsWith("/deployments")&&method==="POST"){
+    if(postFails)return {ok:false,status:409};
+    const body=JSON.parse(args.body);
+    assert.equal(body.environment,T54_STAGE_EVIDENCE_ENVIRONMENT);
+    assert.equal(body.production_environment,false);
+    assert.equal(body.auto_merge,false);
+    assert.equal(body.ref,sha);
+    saved={id:8410000000,environment:body.environment,sha:body.ref,
+      creator:{login:"github-actions[bot]"},payload:body.payload};
+    assert.equal(saved.payload.t52StageEvidenceId,8390005163);
+    return response(saved);
+   }
+   if(p.endsWith("/deployments/8390005163/statuses"))
+    return response([t52Status]);
+   if(p.endsWith("/deployments/8410000000/statuses")){
+    if(method==="POST"){
+      if(statusFails)return {ok:false,status:403};
+      const body=JSON.parse(args.body);
+      assert.equal(body.state,"success");
+      assert.equal(body.description,T54_STAGE_STATUS);
+      savedStatus={...status,creator:{login:"github-actions[bot]"}};
+      return response(savedStatus);
+    }
+    return response(savedStatus?[savedStatus]:[]);
+   }
+   if(p.includes("/actions/runs/"+t52Run+"/jobs"))
+    return response({total_count:1,jobs:[{
+      run_id:t52Run,name:"t52-testversion-only",
+      status:"completed",conclusion:"success",
+      steps:t52Steps.map(name=>({name,status:"completed",conclusion:"success"})),
+    }]});
+   if(p.endsWith("/actions/runs/"+t52Run))
+    return response({id:t52Run,head_sha:t52Sha,event:"workflow_dispatch",
+      head_branch:"main",run_attempt:1,
+      path:".github/workflows/ulc-linz-t52-stage-only-release.yml",
+      status:"completed",conclusion:"success"});
+   if(p.includes("/actions/runs/"+payload.runId+"/jobs"))
+    return response({total_count:1,jobs:[{
+      run_id:payload.runId,name:"t54-testversion-only",
+      status:"in_progress",conclusion:null,
+      steps:steps.map(name=>({
+       name,status:"completed",conclusion:
+        name===steps[4]&&failedStageStep?"failure":"success",
+      })),
+    }]});
+   if(p.endsWith("/actions/runs/"+payload.runId))
+    return response(t54run);
+   if(p.includes("/compare/"))return response({status:"ahead"});
+   throw Error("unexpected request "+method+" "+p);
+  };
+  return {request,calls};
+ }
+ const ctx=fixture();
+ const previous=await readEffectiveStageReleaseRecord({
+  repo:"martinirrgeher-cloud/appbasis",sha,token:"test",request:ctx.request,
+ });
+ assert.equal(previous.stageEvidenceId,8390005163);
+ assert.equal(previous.stageVersion,stageBefore);
+ assert.equal(previous.candidateRevision,"ulc-t52-individual-sets-stage-20261208");
+ assert.equal(previous.productionVersion,BOOTSTRAP.productionVersion);
+ const got=await recordT54StageOnlyEvidence({
+  repo:"martinirrgeher-cloud/appbasis",sha,runId:payload.runId,
+  token:"test",previous,stageVersion:version,
+  candidateDigest:payload.candidateDigest,request:ctx.request,
+ });
+ assert.equal(got.evidenceId,8410000000);
+ assert.equal(got.t52StageEvidenceId,8390005163);
+ assert.equal(got.stageBuildSha,sha);
+ assert.deepEqual(ctx.calls.filter(x=>x.method==="POST").map(x=>x.p),[
+  "/repos/martinirrgeher-cloud/appbasis/deployments",
+  "/repos/martinirrgeher-cloud/appbasis/deployments/8410000000/statuses",
+ ]);
+ // Before any write, a successful Stage LIVE step is mandatory.
+ const failure=fixture({failedStageStep:true});
+ await assert.rejects(()=>recordT54StageOnlyEvidence({
+  repo:"martinirrgeher-cloud/appbasis",sha,runId:payload.runId,
+  token:"test",previous,stageVersion:version,
+  candidateDigest:payload.candidateDigest,request:failure.request,
+ }),/T54 STAGE EVIDENCE STOP/);
+ assert.equal(failure.calls.filter(x=>x.method==="POST").length,0);
+ // A failed GitHub deployment receipt MUST not be announced as successful.
+ const denied=fixture({postFails:true});
+ await assert.rejects(()=>recordT54StageOnlyEvidence({
+  repo:"martinirrgeher-cloud/appbasis",sha,runId:payload.runId,
+  token:"test",previous,stageVersion:version,
+  candidateDigest:payload.candidateDigest,request:denied.request,
+ }),/T54 STAGE EVIDENCE STOP/);
+ assert.equal(denied.calls.filter(x=>x.method==="POST").length,1);
 });
