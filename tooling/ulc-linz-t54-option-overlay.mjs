@@ -65,6 +65,19 @@ export function patchT54CatalogUi(source){
     "inactive material label");
   return s;
 }
+export function patchT54SingleSheet(source){
+ let s=source;
+ s=change(s,
+   '  const cats=active(catalog,"category");\n  const subs=active(catalog,"subcategory");\n  const mats=active(catalog,"material");\n  const pars=active(catalog,"parameter");\n  const normalizedNames=new Set<string>();',
+   '  // Inactive choices remain valid only on the SAME stored exercise row.\n  // The spreadsheet dropdowns remain active-only; old exports can roundtrip.\n  const normalizedNames=new Set<string>();',
+   "single-sheet active-only row lists");
+ s=change(s,
+   '    normalizedNames.add(NORMALIZE(name));\n    const category=byLabel(cats,cell(cs,1),"Kategorie");',
+   '    normalizedNames.add(NORMALIZE(name));\n    const stored=catalog.items.find(item=>NORMALIZE(item.name)===NORMALIZE(name));\n    const retained=(kind:UlcExerciseOption["kind"],predicate:(o:UlcExerciseOption)=>boolean)=>\n      options(catalog).filter(o=>o.kind===kind&&(o.isActive||(stored&&predicate(o))));\n    const cats=retained("category",o=>stored?.categoryKey===o.key);\n    const subs=retained("subcategory",o=>stored?.categoryKey===o.parentKey&&stored?.subcategory===o.label);\n    const mats=retained("material",o=>stored?.equipment.includes(o.label)===true);\n    const pars=retained("parameter",o=>stored?.parameters.some(p=>p.key===o.key)===true);\n    const category=byLabel(cats,cell(cs,1),"Kategorie");',
+   "same-row only grandfathered workbook import");
+ return s;
+}
+
 export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
   if(typeof keepBuild!=="boolean")stop("keepBuild invalid");
   const base=await assembleT52StageCandidate();
@@ -85,6 +98,7 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
       for(const [name,patch] of [
         ["exercise-catalog-service.ts",patchT54CatalogService],
         ["exercise-catalog-ui.ts",patchT54CatalogUi],
+        ["exercise-catalog-single-sheet.ts",patchT54SingleSheet],
       ]){
         const dest=join(root,ROOT+name);
         await writeFile(dest,patch(await readFile(dest,"utf8")),{encoding:"utf8"});
