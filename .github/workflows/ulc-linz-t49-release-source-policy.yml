@@ -1,0 +1,39 @@
+name: ULC Linz T49 - protected Stage and Production Worker-only release source (NO DEPLOY)
+
+on:
+  pull_request:
+    paths:
+      - "tooling/ulc-linz-t49-stage-worker-release.mjs"
+      - "tooling/ulc-linz-t49-production-worker-release.mjs"
+      - "tooling/ulc-linz-t49-worker-release.test.mjs"
+      - ".github/workflows/ulc-linz-t49-release-source-policy.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  no-provider-release-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify signed T49 Stage/Prod version gates, exact T48 source and release policy without providers
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-t49-stage-worker-release.mjs
+          node --check tooling/ulc-linz-t49-production-worker-release.mjs
+          node --test --test-concurrency=1 tooling/ulc-linz-t49-worker-release.test.mjs
+          test -z "$(git status --porcelain)"
