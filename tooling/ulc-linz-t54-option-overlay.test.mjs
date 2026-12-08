@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {assembleT54VocabularyCandidate,patchT54CatalogService,
-  patchT54CatalogUi,patchT54SingleSheet} from "./ulc-linz-t54-option-overlay.mjs";
+  patchT54CatalogUi,patchT54SingleSheet,patchT54TrainingBlocksService,
+  patchT54PostgresWiring} from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
 const source=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
@@ -20,7 +21,11 @@ test("T54 deletion is explicitly guarded by existing and standard schema referen
   "LOCK TABLE public.ulc_linz_exercise_catalog_item,",
   "public.appbasis_exercise_catalog_item,",
   "public.ulc_linz_exercise_parameter,",
-  "public.appbasis_exercise_catalog_parameter IN SHARE MODE",
+  "public.appbasis_exercise_catalog_parameter,",
+  "public.appbasis_training_block_revision IN SHARE MODE",
+  "b.category=$3",
+  "lower(e.subcategory)=lower($4)",
+  "lower(v.material)=lower($4)",
   "AND child.kind='subcategory'",
   "throw new UlcExerciseOptionConflictError()",
   "previous?.categoryKey===input.categoryKey",
@@ -68,6 +73,8 @@ test("T54 refuses unexpected patch context; never silently drop T47/T52 behavior
  assert.throws(()=>patchT54CatalogService("not a real service"),/STOP/);
  assert.throws(()=>patchT54CatalogUi("not a real catalog UI"),/STOP/);
  assert.throws(()=>patchT54SingleSheet("not the approved single-sheet importer"),/STOP/);
+ assert.throws(()=>patchT54TrainingBlocksService("invalid block adapter"),/STOP/);
+ assert.throws(()=>patchT54PostgresWiring("invalid DB wiring"),/STOP/);
 });
 test("T54 reconstructs both T52 full sources and safely preserves all existing features",async()=>{
  let proof;
@@ -86,12 +93,22 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    const options=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
    const optionUi=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
    const sheet=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"),"utf8");
+   const blockSvc=await readFile(join(root,"apps/ulc-linz/worker/training-blocks-service.ts"),"utf8");
+   const pgWiring=await readFile(join(root,"apps/ulc-linz/worker/postgres.ts"),"utf8");
    const plan=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
    assert.match(service,/previous=await repository\.read\(organizationId,identityId,exerciseId\)/);
    assert.match(service,/assertUlcExerciseItemVocabulary\(input,allowed,previous\?\?undefined\)/);
    assert.match(ui,/T47_CATALOG_DEPENDENT_FILTERS_V1/);
+   assert.match(ui,/unit: previous.unit,/);
+   assert.doesNotMatch(ui,/unit: previous.unit \|\| meta.unit,/);
+   assert.match(ui,/rebuild active\+previous categories/);
+   assert.match(pgWiring,/vocabulary: exerciseCatalogOptions/);
+   assert.match(blockSvc,/withCategoryWriteLock/);
+   assert.match(blockSvc,/retainedCategory!==draft.category/);
+   assert.match(blockSvc,/return withCategoryWriteLock\(organizationId,async\(\)=>/);
    assert.match(ui,/option\.isActive\|\|option\.label===selected/);
    assert.match(options,/AND child\.kind='subcategory'/);
+   assert.match(options,/public\.appbasis_training_block_revision/);
    assert.match(optionUi,/Einheit speichern/);
    assert.match(sheet,/const stored=catalog\.items\.find\(item=>NORMALIZE\(item\.name\)/);
    assert.match(sheet,/o\.isActive\|\|\(stored&&predicate\(o\)\)/);
