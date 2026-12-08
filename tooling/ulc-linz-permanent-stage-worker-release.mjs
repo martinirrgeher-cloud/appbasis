@@ -17,7 +17,7 @@ import {normalizedBindings,trafficVersion,providerOrigin} from
 import {assembleUlcReleaseCandidate,cleanupUlcReleaseCandidate,
   CANDIDATE_REVISION,CANDIDATE_FEATURE} from "./ulc-linz-release-candidate.mjs";
 import {verifyReleaseSession,readLastSuccessfulRelease,
-  verifyPreviousRuntime,verifyCandidateAdvance}
+  verifyPreviousRuntime,verifyCandidateAdvance,verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
 
 const STAGE="appbasis-ulc-linz";
@@ -84,6 +84,9 @@ function hasBinding(list,name,type,text){
 async function baseline(){return JSON.parse(await readFile(path("baseline.json"),"utf8"));}
 async function preflight(){
   guard();await mainFence();
+  await verifyGreenMainCI({
+    repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
+  });
   const applicationUrl=env("APPBASIS_DATABASE_URL");
   const securityLogUrl=env("APPBASIS_SECURITY_LOG_DATABASE_URL");
   const parsed=validateUlcLinzD4PreviewDatabaseUrls(applicationUrl,securityLogUrl);
@@ -146,6 +149,9 @@ async function preflight(){
 }
 async function fence(){
   await mainFence();
+  await verifyGreenMainCI({
+    repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
+  });
   const old=await baseline();
   const prior=await previousRecord();
   must(prior.deploymentId===old.previous.deploymentId&&
