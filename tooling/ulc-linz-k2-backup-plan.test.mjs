@@ -308,7 +308,12 @@ test("K2 restored production structural attestation is metadata-only and strict"
   assert.match(sql, /ulc_linz_exercise_option_pkey/);
   assert.match(sql, /ulc_linz_exercise_option_active_label_uq/);
   assert.match(sql, /attnum>0 AND NOT attisdropped/);
-  assert.match(sql, /AND contype='p'/);
+  assert.match(sql, /pg_catalog\.pg_get_expr/);
+  assert.match(sql, /pg_catalog\.pg_get_constraintdef/);
+  assert.match(sql, /pg_catalog\.pg_get_indexdef/);
+  assert.match(sql, /PRIMARY KEY \(organization_id, kind, key\)/);
+  assert.match(sql, /COALESCE\(parent_key, ''::text\), lower\(label\)/);
+  assert.match(sql, /WHERE is_active/);
   assert.match(sql, /NOT x\.convalidated\)=0/);
   assert.match(sql, /expected_fences/);
   assert.match(sql, /ulc_linz_training_attendance_subject_fence/);

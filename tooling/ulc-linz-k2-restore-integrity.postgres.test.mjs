@@ -79,10 +79,35 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await query("ALTER TABLE public.ulc_linz_exercise_option_unexpected RENAME TO ulc_linz_exercise_option");
     assert.equal(await verified(),true);
 
-    // A valid 70-table count is insufficient if option keys/index are damaged.
+    // A valid 70-table count is insufficient if option indexes or definitions
+    // are damaged. The SAME index name with the WRONG indexed expression
+    // must still fail closed.
     await query("DROP INDEX public.ulc_linz_exercise_option_active_label_uq");
     assert.equal(await verified(),false);
+    await query("CREATE UNIQUE INDEX ulc_linz_exercise_option_active_label_uq ON public.ulc_linz_exercise_option (organization_id,kind,key)");
+    assert.equal(await verified(),false,"same-name wrong-index contract must fail");
+    await query("DROP INDEX public.ulc_linz_exercise_option_active_label_uq");
     await query("CREATE UNIQUE INDEX ulc_linz_exercise_option_active_label_uq ON public.ulc_linz_exercise_option (organization_id,kind,coalesce(parent_key,''),lower(label)) WHERE is_active");
+    assert.equal(await verified(),true);
+
+    // Non-key schema contracts are critical for T29 app persistence.
+    await query("ALTER TABLE public.ulc_linz_exercise_option ALTER COLUMN revision SET DEFAULT 2");
+    assert.equal(await verified(),false,"wrong column default must fail");
+    await query("ALTER TABLE public.ulc_linz_exercise_option ALTER COLUMN revision SET DEFAULT 1");
+    assert.equal(await verified(),true);
+    await query("ALTER TABLE public.ulc_linz_exercise_option DROP CONSTRAINT ulc_linz_exercise_option_sort_order_check");
+    await query("ALTER TABLE public.ulc_linz_exercise_option ADD CONSTRAINT ulc_linz_exercise_option_sort_order_check CHECK (sort_order >= 0)");
+    assert.equal(await verified(),false,"same-name weakened CHECK must fail");
+    await query("ALTER TABLE public.ulc_linz_exercise_option DROP CONSTRAINT ulc_linz_exercise_option_sort_order_check");
+    await query("ALTER TABLE public.ulc_linz_exercise_option ADD CONSTRAINT ulc_linz_exercise_option_sort_order_check CHECK (sort_order BETWEEN 0 AND 100000)");
+    assert.equal(await verified(),true);
+
+    // Even a same-name PRIMARY KEY on other columns must fail.
+    await query("ALTER TABLE public.ulc_linz_exercise_option DROP CONSTRAINT ulc_linz_exercise_option_pkey");
+    await query("ALTER TABLE public.ulc_linz_exercise_option ADD CONSTRAINT ulc_linz_exercise_option_pkey PRIMARY KEY (organization_id,kind,label)");
+    assert.equal(await verified(),false,"same-name wrong PRIMARY KEY must fail");
+    await query("ALTER TABLE public.ulc_linz_exercise_option DROP CONSTRAINT ulc_linz_exercise_option_pkey");
+    await query("ALTER TABLE public.ulc_linz_exercise_option ADD CONSTRAINT ulc_linz_exercise_option_pkey PRIMARY KEY (organization_id,kind,key)");
     assert.equal(await verified(),true);
 
     await query("CREATE TABLE public.k2_unexpected_extra (id integer PRIMARY KEY)");
