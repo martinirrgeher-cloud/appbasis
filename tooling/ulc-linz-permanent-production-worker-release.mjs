@@ -12,7 +12,7 @@ import {verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives,
   verifyT41EncryptedBackupJobs}
   from "./ulc-linz-t41-production-evidence.mjs";
 import {assembleUlcReleaseCandidate,cleanupUlcReleaseCandidate,
-  CANDIDATE_FEATURE,CANDIDATE_REVISION} from "./ulc-linz-release-candidate.mjs";
+  CANDIDATE_FEATURE,CANDIDATE_REVISION,CANDIDATE_RUNTIME_MARKER} from "./ulc-linz-release-candidate.mjs";
 import {verifyReleaseSession,readLastSuccessfulRelease,
   verifyCandidateAdvance,verifySameRunStageJob,recordSuccessfulRelease,
   verifyGreenMainCI}
@@ -203,7 +203,8 @@ async function preflight(){
   const stageJs=stageHtml.ok?await stageHtml.text():"";
   requireTrue(stageJs.includes("T46_ALPHABETISCHE_DROPDOWNS_V1")&&
     stageJs.includes("T47_CATALOG_DEPENDENT_FILTERS_V1")&&
-    stageJs.includes("T48_FILTERED_XLSX_EXPORT_V1"),
+    stageJs.includes("T48_FILTERED_XLSX_EXPORT_V1")&&
+    stageJs.includes(CANDIDATE_RUNTIME_MARKER),
     "ULC-RELEASE Stage functional build not yet live: do NOT publish Production");
   const sr=await versionBindings(STAGE,stage);
   requireTrue(sr?.result?.resources?.bindings?.some(b=>
@@ -404,6 +405,7 @@ async function deploy(){
       js.includes("T46_ALPHABETISCHE_DROPDOWNS_V1")&&
       js.includes("T47_CATALOG_DEPENDENT_FILTERS_V1")&&
       js.includes("T48_FILTERED_XLSX_EXPORT_V1")&&
+      js.includes(CANDIDATE_RUNTIME_MARKER)&&
       js.includes("data-exercise-options-source")&&
       js.includes("banner.hidden = true;")){visible=true;break;}
     await new Promise(resolve=>setTimeout(resolve,2000));
