@@ -834,7 +834,7 @@ async function readRevisionItems(
             item.repetitions_value,
             item.amount_value,
             item.unit_value,
-            item.set_details,
+            (to_jsonb(item) -> 'set_details') AS set_details,
             item.comment
      FROM appbasis_training_plan_revision_item AS item
      INNER JOIN target
@@ -1049,13 +1049,17 @@ async function insertRevision(
   });
   if (payload.length === 0) return;
 
+  // Older compatible schemas have no set_details column. Preserve every
+  // legacy write without requiring the optional v3 expansion, while a
+  // new heterogeneous prescription MUST fail until the migration exists.
+  const hasDetailedSets = payload.some((row) => row.set_details !== null);
   await transaction.unsafe(
     `INSERT INTO appbasis_training_plan_revision_item (
        organization_id, plan_id, revision, item_id, item_kind,
        parent_block_item_id, sort_order, name,
        source_block_id, source_block_revision, source_exercise_id,
        duration_minutes, note, sets_value, repetitions_value,
-       amount_value, unit_value, set_details, comment
+       amount_value, unit_value, ${hasDetailedSets ? "set_details, " : ""}comment
      )
      SELECT payload.organization_id,
             payload.plan_id,
@@ -1074,8 +1078,7 @@ async function insertRevision(
             payload.repetitions_value,
             payload.amount_value,
             payload.unit_value,
-            payload.set_details,
-            payload.comment
+            ${hasDetailedSets ? "payload.set_details, " : ""}payload.comment
      FROM jsonb_to_recordset($1::jsonb) AS payload(
        organization_id text,
        plan_id text,
