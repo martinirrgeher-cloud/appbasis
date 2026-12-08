@@ -5,7 +5,8 @@ import {readFile,writeFile} from "node:fs/promises";
 import {spawnSync} from "node:child_process";
 import {
   BOOTSTRAP,BOOTSTRAP_RUN_ID,RELEASE_EVIDENCE_ENVIRONMENT,
-  SIGNED_WORKFLOW_PATH,RELEASE_STATUS_DESCRIPTION,
+  SIGNED_WORKFLOW_PATH,RELEASE_STATUS_DESCRIPTION,T50_RECORD_ONLY_FAILURE,
+  verifyT50RecordOnlyFailure,
   verifyReleaseSession,readLastSuccessfulRelease,
   verifyPreviousRuntime,verifyCandidateAdvance,
   verifySameRunStageJob,verifyGreenMainCI,recordSuccessfulRelease,
@@ -358,4 +359,133 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
     if(owned)await cleanupUlcReleaseCandidate(owned);
     assert.deepEqual(currentWorktrees(),prior);
   }
+});
+
+test("GitHub REST actual run.path is branchless; dispatch/main/SHA gates remain",()=>{
+  assert.equal(SIGNED_WORKFLOW_PATH,
+    ".github/workflows/ulc-linz-worker-release.yml");
+  assert.doesNotMatch(SIGNED_WORKFLOW_PATH,/@refs\/heads\/main$/);
+  for(const variant of [
+    {...ENV,GITHUB_REF:"refs/heads/another"},
+    {...ENV,GITHUB_RUN_ATTEMPT:"2"},
+    {...ENV,GITHUB_EVENT_NAME:"push"},
+  ])assert.throws(()=>verifyReleaseSession(variant),/STOP/);
+});
+test("T50 record-only red job is accepted ONLY with pinned immutable LIVE steps and Worker IDs",async()=>{
+  const fixed=T50_RECORD_ONLY_FAILURE;
+  const evidence={
+    ...signed({runId:fixed.runId,sha:fixed.sha}),
+    payload:{
+      ...signed({runId:fixed.runId,sha:fixed.sha}).payload,
+      runId:fixed.runId,runSha:fixed.sha,stageBuildSha:fixed.sha,
+      candidateRevision:fixed.candidateRevision,
+      stageVersion:fixed.stageVersion,productionVersion:fixed.productionVersion,
+    },
+  };
+  const run={
+    id:fixed.runId,head_sha:fixed.sha,event:"workflow_dispatch",
+    head_branch:"main",run_attempt:1,path:SIGNED_WORKFLOW_PATH,
+    status:"completed",conclusion:"failure",
+  };
+  const stage={
+    name:"testversion-worker-only",run_id:fixed.runId,
+    status:"completed",conclusion:"success",
+  };
+  const stepNames=new Map([
+    [2,"Require single approved main-run Stage success before any Provider mutation"],
+    [3,"Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"],
+    [4,"Run pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86"],
+    [5,"Run actions/setup-node@820762786026740c76f36085b0efc47a31fe5020"],
+    [6,"Verify current signed candidate, provenance and XLSX without provider writes"],
+    [7,"READ-ONLY main-CI/last-release/Production70/Stage/Auth/Hyperdrive/K2 preflight"],
+    [8,"Build matching reviewed Production Worker, TypeScript/XLSX/Wrangler dry-run"],
+    [9,"Upload new Production version WITHOUT traffic change; verify every old binding"],
+    [10,"Fence then deploy NEW Production version to 100%; verify Auth/Privacy LIVE"],
+    [11,"Record signed success in durable GitHub deployment evidence (no Worker write)"],
+    [12,"Cleanup only owned temporary Production source worktrees/secrets"],
+  ]);
+  const prod={
+    name:"production-worker-only",run_id:fixed.runId,
+    status:"completed",conclusion:"failure",
+    steps:[...stepNames].map(([number,name])=>({
+      number,name,status:"completed",conclusion:number===11?"failure":"success",
+    })),
+  };
+  assert.equal(verifyT50RecordOnlyFailure({record:{
+    runId:fixed.runId,sha:fixed.sha,stageVersion:fixed.stageVersion,
+    productionVersion:fixed.productionVersion,
+    candidateRevision:fixed.candidateRevision,
+  },run,jobs:[stage,prod]}),true);
+  const api=fakeApi([evidence]);
+  const request=async(url,options)=>{
+    if(url.endsWith("/actions/runs/"+fixed.runId))
+      return success(run);
+    if(url.includes("/actions/runs/"+fixed.runId+"/jobs"))
+      return success({total_count:2,jobs:[stage,prod]});
+    return api.request(url,options);
+  };
+  const item=await readLastSuccessfulRelease({
+    repo:REPO,sha:fixed.sha,token:"testtoken",request,
+  });
+  assert.equal(item.source,"github-deployment");
+  assert.equal(item.productionVersion,fixed.productionVersion);
+  assert.equal(item.stageVersion,fixed.stageVersion);
+  assert.equal(item.runId,fixed.runId);
+  for(const [label,payload] of [
+    ["wrong run path",{run:{...run,path:SIGNED_WORKFLOW_PATH+"@refs/heads/main"}}],
+    ["wrong event",{run:{...run,event:"push"}}],
+    ["wrong run SHA",{run:{...run,head_sha:SHA}}],
+    ["wrong previous prod UUID",{evidence:{...evidence,payload:{
+      ...evidence.payload,productionVersion:VERSION3}}}],
+    ["wrong previous Stage UUID",{evidence:{...evidence,payload:{
+      ...evidence.payload,stageVersion:VERSION1}}}],
+    ["wrong revision",{evidence:{...evidence,payload:{
+      ...evidence.payload,candidateRevision:REVISION}}}],
+    ["different red run ID",{evidence:{...evidence,payload:{
+      ...evidence.payload,runId:fixed.runId+2}}}],
+    ["stage not successful",{stage:{...stage,conclusion:"failure"}}],
+    ["prod write step failed",{prod:{...prod,steps:prod.steps.map(s=>
+      s.number===10?{...s,conclusion:"failure"}:s)}}],
+    ["prod upload step skipped",{prod:{...prod,steps:prod.steps.map(s=>
+      s.number===9?{...s,conclusion:"skipped"}:s)}}],
+    ["record did not fail",{prod:{...prod,steps:prod.steps.map(s=>
+      s.number===11?{...s,conclusion:"success"}:s)}}],
+    ["post cleanup failed",{prod:{...prod,steps:prod.steps.map(s=>
+      s.number===12?{...s,conclusion:"failure"}:s)}}],
+    ["extra job",{jobs:[stage,prod,{name:"unknown",run_id:fixed.runId,
+      conclusion:"success",status:"completed"}]}],
+  ]){
+    const variantApi=fakeApi([payload.evidence??evidence]);
+    const vRun=payload.run??run;
+    const vStage=payload.stage??stage;
+    const vProd=payload.prod??prod;
+    const vJobs=payload.jobs??[vStage,vProd];
+    const variantRequest=async(url,options)=>{
+      if(url.endsWith("/actions/runs/"+fixed.runId))return success(vRun);
+      if(url.includes("/actions/runs/"+fixed.runId+"/jobs"))
+        return success({total_count:vJobs.length,jobs:vJobs});
+      return variantApi.request(url,options);
+    };
+    await assert.rejects(readLastSuccessfulRelease({
+      repo:REPO,sha:fixed.sha,token:"testtoken",request:variantRequest,
+    }),/STOP/,label);
+  }
+  // Other historical failed runs remain blocked even with valid Stage/Prod
+  // evidence; the exceptional T50 UUID+SHA+run combination cannot be reused.
+  const unrelated={...signed(),payload:{...signed().payload,
+    runId:987,candidateRevision:REVISION}};
+  const oldApi=fakeApi([unrelated]);
+  const otherRequest=async(url,options)=>{
+    if(url.endsWith("/actions/runs/987"))return success({
+      ...run,id:987,head_sha:unrelated.sha,
+    });
+    if(url.includes("/actions/runs/987/jobs"))
+      return success({total_count:2,jobs:[
+        {...stage,run_id:987},{...prod,run_id:987},
+      ]});
+    return oldApi.request(url,options);
+  };
+  await assert.rejects(readLastSuccessfulRelease({
+    repo:REPO,sha:SHA,token:"testtoken",request:otherRequest,
+  }),/STOP/);
 });
