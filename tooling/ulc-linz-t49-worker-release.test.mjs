@@ -71,6 +71,16 @@ test("Provider preflight checks versions, rights and bindings BEFORE uploads",()
   assert.match(prod,/await verifyFreshExistingBackup\(\)/);
   assert.match(prod,/live===BASE_VERSION/);
   assert.match(prod,/stageJs\.includes\("T48_FILTERED_XLSX_EXPORT_V1"\)/);
+  assert.match(prod,/verifySameRunStageLivePass\(\)/);
+  assert.match(prod,/GITHUB_RUN_ID/);
+  assert.match(prod,/run\?\.head_sha===requireEnv\("GITHUB_SHA"\)/);
+  assert.match(prod,/run\?\.run_attempt===1/);
+  assert.match(prod,/stage\[0\]\.status==="completed"/);
+  assert.match(prod,/stage\[0\]\.conclusion==="success"/);
+  assert.match(prod,/stage\[0\]\.run_id===Number\(id\)/);
+  assert.match(prod,/await mainFence\(\);await verifySameRunStageLivePass\(\)/);
+  assert.match(prod,/await mainFence\(\);await verifySameRunStageLivePass\(\);\n  const old=await readState\(\)/);
+  assert.match(prod,/actions\/runs\/.*jobs\?per_page=100&page=1/);
   assert.match(prod,/b\.text===requireEnv\("GITHUB_SHA"\)/);
   assert.match(prod,/const old=await fence\(\)/);
   assert.match(prod,/normalizedBindings\(await versionBindings\(PROD,version\)\)/);
