@@ -114,8 +114,11 @@ export function patchT51TrainingPlansUi(input) {
   // Compact on phones but keep 40px controls, all edit actions and multiline notes.
   s=once(s,
     ".training-plan-exercise-grid textarea { min-height: 58px; }",
+    ".training-plan-exercise-grid textarea { min-height: 40px; }",
+    "keep multiline comments compact");
+  s=once(s,
+    "/* Narrow-day editor: retain all six actions without horizontal overflow. */",
     [
-      ".training-plan-exercise-grid textarea { min-height: 40px; }",
       "/* T51: compact exercise editor only; all legacy values and controls stay. */",
       "@media (max-width: 480px) {",
       "  .training-plan-item { padding: 7px; gap: 5px; }",
@@ -127,8 +130,9 @@ export function patchT51TrainingPlansUi(input) {
       "  .training-plan-exercise-grid textarea { min-height: 40px; padding: 6px 8px; }",
       "  .training-plan-item-editor { min-width: 0; }",
       "}",
+      "/* Narrow-day editor: retain all six actions without horizontal overflow. */",
     ].join("\n"),
-    "compact mobile planning editor without reducing touch controls");
+    "compact mobile planning editor after the existing mobile styles");
   s=once(s,
     '    label.textContent = "Übung " + String(childIndex + 1) + " bearbeiten";',
     '    label.textContent = "Übung " + String(childIndex + 1);',
@@ -141,9 +145,8 @@ export function patchT51TrainingBlocksUi(input) {
     !s.includes("function renderTrainingBlockExercises()"))
     throw Error("T51 SOURCE STOP: unreviewed block UI");
   s=once(s,
-    ".training-block-parameter small { display: block; margin-top: 3px; color: var(--secondary); }",
+    "/* Compact block editor and info-dialog actions remain visible on small screens. */",
     [
-      ".training-block-parameter small { display: block; margin-top: 3px; color: var(--secondary); }",
       "/* T51_COMPACT_BLOCK_EXERCISES_V1 */",
       "@media (max-width: 480px) {",
       "  .training-block-exercise { padding: 7px; }",
@@ -160,8 +163,9 @@ export function patchT51TrainingBlocksUi(input) {
       "  .training-block-parameters--prescription { padding: 5px; }",
       "  .training-block-parameter input { min-height: 40px; }",
       "}",
+      "/* Compact block editor and info-dialog actions remain visible on small screens. */",
     ].join("\n"),
-    "reduce exercise card spacing while keeping complete fields and touch controls");
+    "reduce exercise card spacing after existing mobile styles while keeping all controls");
   return s;
 }
 export async function assembleT51CompactExercises({keepBuild=false}={}) {
