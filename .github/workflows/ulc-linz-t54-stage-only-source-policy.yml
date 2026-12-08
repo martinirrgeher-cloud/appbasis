@@ -1,0 +1,54 @@
+name: ULC T54 Stage-only release source checks (NO PROVIDER)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t54-stage-only-release.yml"
+      - ".github/workflows/ulc-linz-t54-stage-only-source-policy.yml"
+      - "tooling/ulc-linz-t54-stage-only-release.mjs"
+      - "tooling/ulc-linz-t54-stage-only-release.test.mjs"
+      - "tooling/ulc-linz-t54-stage-provenance.mjs"
+      - "tooling/ulc-linz-t54-stage-provenance.test.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  no-provider-source-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: T54 stage-only source syntax and independent signed-evidence anti-replay tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-t54-stage-only-release.mjs
+          node --check tooling/ulc-linz-t54-stage-provenance.mjs
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t54-stage-only-release.test.mjs \
+            tooling/ulc-linz-t54-stage-provenance.test.mjs \
+            tooling/ulc-linz-t54-option-overlay.test.mjs \
+            tooling/ulc-linz-t52-stage-provenance.test.mjs
+      - name: Reconstruct dual full T52/T54 Worker sources and run TypeScript + Vitest OFFLINE
+        run: node tooling/ulc-linz-t54-option-offline-check.mjs
+      - name: Verify unchanged checked-out source and absence of provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          test -z "${CLOUDFLARE_API_TOKEN:-}"
+          test -z "${APPBASIS_DATABASE_URL:-}"
