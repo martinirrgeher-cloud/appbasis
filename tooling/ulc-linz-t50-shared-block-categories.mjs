@@ -15,6 +15,7 @@ import {
 const ROOT="apps/ulc-linz/worker/";
 const BLOCKS=ROOT+"training-blocks-ui.ts";
 const CATALOG=ROOT+"exercise-catalog-ui.ts";
+const ROUTER=ROOT+"index.ts";
 
 function once(input,from,to,what) {
   if (input.split(from).length!==2)
@@ -75,15 +76,10 @@ export function patchT50TrainingBlocksUi(input) {
       "  try {",
       "    let resolvedPayload = payload;",
       "    if (trainingBlockElements.category?.value === \"__new__\") {",
-      "      // A new block category is a REAL shared exercise option, never a",
-      "      // block-only free text category. The API enforces catalog edit rights.",
-      "      if (!exerciseCatalogCanEdit) {",
-      "        const denied = new Error(\"Shared category requires catalog edit permission\");",
-      "        denied.status = 403;",
-      "        throw denied;",
-      "      }",
+      "      // A shared category is created with the narrow training-blocks edit",
+      "      // permission, never by granting access to catalog item editing.",
       "      const label = String(payload.category || \"\").trim();",
-      "      const created = await requestJson(\"/api/modules/exercise-catalog/options\", {",
+      "      const created = await requestJson(\"/api/modules/training-blocks/categories\", {",
       "        method: \"POST\",",
       "        body: JSON.stringify({action: \"create\", kind: \"category\", label}),",
       "      });",
@@ -116,7 +112,7 @@ export function patchT50TrainingBlocksUi(input) {
     "resolved create body");
   s=once(s,
     "  } catch (error) {\n    trainingBlockDirty = true;\n    if (error?.status === 409",
-    "  } catch (error) {\n    trainingBlockDirty = true;\n    if (!blockWriteStarted && trainingBlockElements.category?.value === \"__new__\") {\n      setTrainingBlockSaveState(\"error\", \"Kategorie nicht gespeichert\");\n      if (trainingBlockElements.retry) trainingBlockElements.retry.hidden = false;\n      showMessage(trainingBlockElements.editorMessage,\n        error?.status === 403\n          ? \"Gemeinsame Kategorien dürfen nur mit Bearbeitungsrecht für den Übungskatalog angelegt werden. Eine vorhandene Kategorie kann weiterhin gewählt werden.\"\n          : \"Die gemeinsame Kategorie konnte nicht gespeichert werden. Bitte vor einem erneuten Versuch die Kategorien im Übungskatalog prüfen.\");\n    } else if (error?.status === 409",
+    "  } catch (error) {\n    trainingBlockDirty = true;\n    if (!blockWriteStarted && trainingBlockElements.category?.value === \"__new__\") {\n      setTrainingBlockSaveState(\"error\", \"Kategorie nicht gespeichert\");\n      if (trainingBlockElements.retry) trainingBlockElements.retry.hidden = false;\n      showMessage(trainingBlockElements.editorMessage,\n        error?.status === 403\n          ? \"Gemeinsame Kategorien dürfen nur mit Bearbeitungsrecht für Trainingsblöcke angelegt werden.\"\n          : \"Die gemeinsame Kategorie konnte nicht gespeichert werden. Bitte vor einem erneuten Versuch die Kategorien im Übungskatalog prüfen.\");\n    } else if (error?.status === 409",
     "shared option pre-write error");
   s=once(s,
     "      creating &&\n      !(",
@@ -165,6 +161,70 @@ export function patchT50ExerciseCatalogUi(input) {
     "bootstrap loads shared category choices");
   return s;
 }
+
+export function patchT50TrainingBlocksRouter(input) {
+  let s=input;
+  if(s.includes("T50_SHARED_BLOCK_CATEGORIES_V1") ||
+    !s.includes("async function exerciseCatalogOptionsHttpResponse(") ||
+    !s.includes("async function authorizeTrainingBlocksRequest(") ||
+    !s.includes("runtime.exerciseCatalogOptions"))
+    throw Error("T50 SOURCE STOP: guarded 70-table options router unavailable");
+  s=once(s,
+    '        } else if (url.pathname === "/api/modules/training-blocks") {',
+    '        } else if (url.pathname === "/api/modules/training-blocks/categories") {\n'+
+    '          response = await trainingBlockSharedCategoriesResponse(request,runtime,url);\n'+
+    '        } else if (url.pathname === "/api/modules/training-blocks") {',
+    "narrow route before dynamic block id path");
+  const handler=[
+    "/* T50_SHARED_BLOCK_CATEGORIES_V1 */",
+    "async function trainingBlockSharedCategoriesResponse(",
+    "  request:Request,runtime:GeneratedPostgresApplicationRuntime,url:URL,",
+    "):Promise<Response>{",
+    "  if(request.method!==\"GET\" && request.method!==\"POST\")",
+    "    return methodNotAllowedFor(\"GET, POST\",\"training-blocks shared categories\");",
+    "  if([...url.searchParams.keys()].length!==0)return invalidExerciseCatalogInput();",
+    "  const access=await authorizeTrainingBlocksRequest(",
+    "    request,runtime,url,request.method===\"GET\"?\"view\":\"edit\");",
+    "  if(access instanceof Response)return access;",
+    "  if(!runtime.exerciseCatalogOptions)return Response.json(",
+    "    {error:{code:\"EXERCISE_OPTIONS_UNAVAILABLE\"}},",
+    "    {status:503,headers:{\"cache-control\":\"private, no-store\"}});",
+    "  try {",
+    "    if(request.method===\"GET\")return Response.json({",
+    "      options:await runtime.exerciseCatalogOptions.list(access.organizationId),",
+    "    },{headers:{\"cache-control\":\"private, no-store\"}});",
+    "    if(Number(request.headers.get(\"content-length\")||\"0\")>4096)",
+    "      return invalidExerciseCatalogInput();",
+    "    // Only category creation is delegated. No material/parameter/subcategory",
+    "    // edits, catalog item writes or broad cross-module permissions.",
+    "    const body=await exerciseCatalogJsonBody(request,",
+    "      [\"action\",\"kind\",\"label\"],[\"action\",\"kind\",\"label\"]);",
+    "    if(body.action!==\"create\"||body.kind!==\"category\")",
+    "      return invalidExerciseCatalogInput();",
+    "    const option=await runtime.exerciseCatalogOptions.save(access.organizationId,body);",
+    "    return Response.json({option,",
+    "      options:await runtime.exerciseCatalogOptions.list(access.organizationId),",
+    "    },{status:201,headers:{\"cache-control\":\"private, no-store\"}});",
+    "  }catch(error){",
+    "    const conflict=ulcWriteLockConflictHttpResponse(error);",
+    "    if(conflict!==null)return conflict;",
+    "    if(error instanceof UlcExerciseOptionConflictError)",
+    "      return Response.json({error:{code:error.code}},",
+    "        {status:409,headers:{\"cache-control\":\"private, no-store\"}});",
+    "    if(error instanceof UlcExerciseCatalogValidationError||",
+    "       error instanceof InvalidExerciseCatalogRequestError)",
+    "      return invalidExerciseCatalogInput();",
+    "    throw error;",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+  s=once(s,"async function trainingBlocksModuleResponse(",
+    handler+"async function trainingBlocksModuleResponse(",
+    "read/write permission-isolated category handler");
+  return s;
+}
+
 export async function assembleT50SharedBlockCategories({keepBuild=false}={}) {
   if(typeof keepBuild!=="boolean") throw Error("T50 SOURCE STOP: invalid option");
   let source,retained=false;
@@ -179,17 +239,22 @@ export async function assembleT50SharedBlockCategories({keepBuild=false}={}) {
     for(const root of [source.stageRoot,source.productionRoot]) {
       const blocksBefore=await readFile(join(root,BLOCKS),"utf8");
       const catalogBefore=await readFile(join(root,CATALOG),"utf8");
+      const routerBefore=await readFile(join(root,ROUTER),"utf8");
       const blocks=patchT50TrainingBlocksUi(blocksBefore);
       const catalog=patchT50ExerciseCatalogUi(catalogBefore);
+      const router=patchT50TrainingBlocksRouter(routerBefore);
       await writeFile(join(root,BLOCKS),blocks,{mode:0o644});
       await writeFile(join(root,CATALOG),catalog,{mode:0o644});
+      await writeFile(join(root,ROUTER),router,{mode:0o644});
       assert.equal(await readFile(join(root,BLOCKS),"utf8"),blocks);
       assert.equal(await readFile(join(root,CATALOG),"utf8"),catalog);
+      assert.equal(await readFile(join(root,ROUTER),"utf8"),router);
       if(previous){
         assert.equal(previous.blocks,blocks,"T50 Stage/Prod blocks drift");
         assert.equal(previous.catalog,catalog,"T50 Stage/Prod catalog drift");
+        assert.equal(previous.router,router,"T50 Stage/Prod router drift");
       }
-      previous={blocks,catalog};
+      previous={blocks,catalog,router};
     }
     const proof=Object.freeze({
       featureId:"ulc-t50-shared-block-categories-info-row",
@@ -197,7 +262,7 @@ export async function assembleT50SharedBlockCategories({keepBuild=false}={}) {
       sharedVocabulary:true,legacyBlockCategoriesPreserved:true,
       customCategoryWritesToSharedOptions:true,
       fullMobileInfoTabsInOneRow:true,
-      modifiedSourceFilesPerTarget:2,
+      modifiedSourceFilesPerTarget:3,
       databaseMigrations:0,providerWrites:0,deployApproved:false,
       requires70TableSchema:true,
       separateStageGoRequired:true,separateProductionGoRequired:true,
