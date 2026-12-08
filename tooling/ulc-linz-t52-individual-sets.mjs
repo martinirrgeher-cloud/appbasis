@@ -15,6 +15,7 @@ const OWNED=[
   "modules/training-plans/src/postgres-repository.ts",
   "modules/training-plans/src/in-memory-repository.ts",
   "modules/training-plans/appbasis.module.json",
+  "apps/ulc-linz/appbasis.database.json",
   "modules/training-plans/migrations/0002_appbasis_training_plan_individual_sets.sql",
   "apps/ulc-linz/worker/training-plans-http.ts",
   "apps/ulc-linz/worker/training-plans-service.ts",
