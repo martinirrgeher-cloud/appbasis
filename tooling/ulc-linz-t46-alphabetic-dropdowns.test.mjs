@@ -125,9 +125,11 @@ test("T46 source-only rebuild modifies only the script in the already signed T45
     const stage=await readFile(join(owned.stageRoot,path),"utf8");
     assert.equal(stage,prod,"the exact same sorting implementation in both environments");
     assert.match(prod,/T46_ALPHABETISCHE_DROPDOWNS_V1/);
-    assert.match(prod,/T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1/);
-    assert.match(prod,/appbasis\.exercise-catalog\.exchange\/v3/);
     assert.match(prod,/MutationObserver/);
+    const catalog=await readFile(join(owned.productionRoot,
+      "apps/ulc-linz/worker/exercise-catalog-ui.ts"),"utf8");
+    assert.match(catalog,/T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1/);
+    assert.match(catalog,/appbasis\.exercise-catalog\.exchange\/v3/);
   }finally {
     if(owned)await cleanupT46AlphabeticDropdowns(owned);
     assert.deepEqual(worktrees(),existing,"do not leak protected source worktrees");
