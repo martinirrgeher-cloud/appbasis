@@ -119,6 +119,9 @@ jobs:
           for path in \
             apps/ulc-linz/worker/training-plans-http.ts \
             apps/ulc-linz/worker/training-plans-service.ts \
+            apps/ulc-linz/worker/training-documentation-service.ts \
+            apps/ulc-linz/worker/training-documentation-http.ts \
+            apps/ulc-linz/test/training-documentation-service.test.ts \
             modules/training-plans/src/in-memory-repository.ts \
             modules/training-plans/src/index.ts \
             modules/training-plans/src/postgres-repository.ts \
@@ -132,7 +135,7 @@ jobs:
             test -f "$root/$path"
             test -f "$path"
             archived="$root/$path"
-            if [[ "$path" == modules/training-plans/test/* ]]; then
+            if [[ "$path" == */test/* ]]; then
               archived="$archived.source"
             fi
             test -f "$archived"
@@ -153,6 +156,7 @@ jobs:
         run: |
           pnpm --filter @appbasis/training-plans test
           pnpm --filter @appbasis/training-plans test:postgres
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/training-documentation-service.test.ts
       - name: Preserve protected production manifest and identity
         if: always()
         shell: bash

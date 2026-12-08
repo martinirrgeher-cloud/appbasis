@@ -17,6 +17,9 @@ const OWNED=[
   "modules/training-plans/src/in-memory-repository.ts",
   "apps/ulc-linz/worker/training-plans-http.ts",
   "apps/ulc-linz/worker/training-plans-service.ts",
+  "apps/ulc-linz/worker/training-documentation-service.ts",
+  "apps/ulc-linz/worker/training-documentation-http.ts",
+  "apps/ulc-linz/test/training-documentation-service.test.ts",
   "modules/training-plans/test/postgres-repository.postgres.e2e.ts",
   "modules/training-plans/test/schema.test.ts",
   "modules/training-plans/test/training-plan.test.ts",
@@ -305,7 +308,7 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
       // module implementation; only this explicit allowlist may change.
       const overlays=[];
       for(const path of OWNED){
-        const archivedPath=path.startsWith("modules/training-plans/test/")
+        const archivedPath=path.includes("/test/")
           ? path+".source" : path;
         const reviewed=await readFile(join(process.cwd(),"apps/ulc-linz/proposals/t52/overlays",archivedPath));
         const inherited=await readFile(join(root,path));

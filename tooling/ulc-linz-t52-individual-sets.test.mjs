@@ -18,6 +18,8 @@ test("T52 preserves T51 and adds a compact, lossless individual-set editor",asyn
   assert.match(text,/Sätze haben verschiedene Werte/);
   assert.match(text,/item\.setDetails\.push\(\{\.\.\.last\}\)/);
   assert.match(text,/trainingPlanDetailedNumericParameter\(item\)/);
+  assert.match(text,/if \(unitControl\) unitControl.value =/);
+  assert.match(text,/wrapper\.replaceWith\(trainingPlanExerciseFields\(item, editable, refreshSummary\)\)/);
   assert.match(text,/markTrainingPlanDirty\(\)/);
   assert.match(text,/training-plan-set-row input \{ min-width: 0; width: 100%; min-height: 40px/);
   assert.match(text,/trainingPlanCanSaveBlockTemplate\(item\)/);
@@ -74,6 +76,11 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
       const manifest=JSON.parse(await readFile(join(root,"modules/training-plans/appbasis.module.json"),"utf8"));
       assert.match(ui,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
       assert.match(data,/MAX_DETAILED_SETS = 30/);
+      const documentation=await readFile(join(root,"apps/ulc-linz/worker/training-documentation-service.ts"),"utf8");
+      const documentationHttp=await readFile(join(root,"apps/ulc-linz/worker/training-documentation-http.ts"),"utf8");
+      assert.match(documentation,/UlcTrainingDocumentationDetailedSetsUnsupportedError/);
+      assert.match(documentation,/item\.exercises\.some\(\(exercise\) => Boolean\(exercise\.setDetails/);
+      assert.match(documentationHttp,/Individual planned sets cannot yet be copied into training documentation/);
       assert.equal(manifest.database.schemaVersion,2);
       assert.equal(manifest.database.migrations.length,2);
     }
