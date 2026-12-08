@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {assembleT54VocabularyCandidate,patchT54CatalogService,
-  patchT54CatalogUi,patchT54SingleSheet,patchT54TrainingBlocksService,
+  patchT54CatalogUi,patchT54SingleSheet,patchT54TrainingBlocksUi,patchT54TrainingBlocksService,
   patchT54PostgresWiring} from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
@@ -76,6 +76,7 @@ test("T54 refuses unexpected patch context; never silently drop T47/T52 behavior
  assert.throws(()=>patchT54CatalogUi("not a real catalog UI"),/STOP/);
  assert.throws(()=>patchT54SingleSheet("not the approved single-sheet importer"),/STOP/);
  assert.throws(()=>patchT54TrainingBlocksService("invalid block adapter"),/STOP/);
+ assert.throws(()=>patchT54TrainingBlocksUi("invalid block UI"),/STOP/);
  assert.throws(()=>patchT54PostgresWiring("invalid DB wiring"),/STOP/);
 });
 test("T54 reconstructs both T52 full sources and safely preserves all existing features",async()=>{
@@ -96,6 +97,7 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    const optionUi=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
    const sheet=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"),"utf8");
    const blockSvc=await readFile(join(root,"apps/ulc-linz/worker/training-blocks-service.ts"),"utf8");
+   const blockUi=await readFile(join(root,"apps/ulc-linz/worker/training-blocks-ui.ts"),"utf8");
    const pgWiring=await readFile(join(root,"apps/ulc-linz/worker/postgres.ts"),"utf8");
    const plan=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
    assert.match(service,/previous=await repository\.read\(organizationId,identityId,exerciseId\)/);
@@ -107,6 +109,9 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    assert.match(pgWiring,/vocabulary: exerciseCatalogOptions/);
    assert.match(blockSvc,/withCategoryWriteLock/);
    assert.match(blockSvc,/retainedCategory!==draft.category/);
+   assert.match(blockSvc,/(!match||!match.isActive)/);
+   assert.match(blockUi,/Only this opened historic block/);
+   assert.doesNotMatch(blockUi,/...trainingBlocks.map((block) => block.revision.category?.trim())/);
    assert.match(blockSvc,/return withCategoryWriteLock\(organizationId,async\(\)=>/);
    assert.match(ui,/option\.isActive\|\|option\.label===selected/);
    assert.match(options,/AND child\.kind='subcategory'/);
