@@ -61,11 +61,14 @@ export async function assembleT46AlphabeticDropdowns({keepBuild=false}={}){
       const updated=original.replace(ANCHOR,ANCHOR+"\n"+T46_RUNTIME+"\n");
       await writeFile(file,updated,{mode:0o644});
       assert.equal(await readFile(file,"utf8"),updated);
-      ensure(updated.includes("T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1")&&
-        updated.includes("data-exercise-options-source")&&
-        updated.includes("appbasis.exercise-catalog.exchange/v3")&&
-        updated.includes("isExerciseCatalogImportApplyEnvelope(payload?.apply)"),
-        "existing T45 signed v3 import features must remain");
+      const catalog=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-ui.ts"),"utf8");
+      const manager=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
+      ensure(updated.includes("ULC_EXERCISE_CATALOG_SCRIPT")&&
+        catalog.includes("T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1")&&
+        catalog.includes("appbasis.exercise-catalog.exchange/v3")&&
+        catalog.includes("isExerciseCatalogImportApplyEnvelope(payload?.apply)")&&
+        manager.includes("data-exercise-options-source"),
+        "existing T45 signed v3 catalog and option-manager files must remain");
     }
     const proof=Object.freeze({
       featureId:"ulc-t46-alphabetical-named-dropdowns",
