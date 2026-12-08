@@ -74,6 +74,13 @@ export function patchT54CatalogUi(source){
     "inactive material label");
   return s;
 }
+export function patchT54TrainingBlocksUi(source){
+  return change(source,
+    '    ...trainingBlocks.map((block) => block.revision.category?.trim()),\n    current,',
+    '    // Only this opened historic block may retain an older text category.\n    // Do not offer other unregistered legacy values for new block usage.\n    current,',
+    "do not reoffer unregistered block categories");
+}
+
 export function patchT54TrainingBlocksService(source){
   let s=source;
   s=change(s,
@@ -160,6 +167,7 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
         ["exercise-catalog-ui.ts",patchT54CatalogUi],
         ["exercise-catalog-single-sheet.ts",patchT54SingleSheet],
         ["training-blocks-service.ts",patchT54TrainingBlocksService],
+        ["training-blocks-ui.ts",patchT54TrainingBlocksUi],
         ["postgres.ts",patchT54PostgresWiring],
       ]){
         const dest=join(root,ROOT+name);
@@ -172,7 +180,8 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
     const changed=[
       "exercise-catalog-options.ts","exercise-catalog-options-ui.ts",
       "exercise-catalog-service.ts","exercise-catalog-ui.ts",
-      "exercise-catalog-single-sheet.ts","training-blocks-service.ts","postgres.ts",
+      "exercise-catalog-single-sheet.ts","training-blocks-service.ts",
+      "training-blocks-ui.ts","postgres.ts",
     ];
     const hash=createHash("sha256").update("t54-stage-prod-option-lifecycle-v1\0")
       .update(base.candidateDigest).update("\0");
