@@ -21,7 +21,7 @@ try{
  for(const root of [proof.stageRoot,proof.productionRoot]){
   run("node",[join(process.cwd(),
     "tooling/ulc-linz-t30-test-fixture.mjs"),root],process.cwd());
-  await cp("apps/ulc-linz/proposals/t54/tests/exercise-options-lifecycle.test.ts",
+  await cp("tooling/ulc-linz-t54-fixtures/exercise-options-lifecycle.test.ts",
     join(root,"apps/ulc-linz/test/t54-exercise-options-lifecycle.test.ts"));
   run("pnpm",["install","--frozen-lockfile"],root);
   run("pnpm",["--filter","@appbasis/app-ulc-linz","typecheck"],root);
