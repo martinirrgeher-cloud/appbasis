@@ -32,6 +32,8 @@ jobs:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+      - name: Parse the actual GitHub Actions workflow YAML before acceptance
+        run: ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-worker-release.yml
       - name: Validate reusable workflow, fail-closed provenance, protected build and full signed parity
         run: |
           set -euo pipefail

@@ -256,6 +256,10 @@ test("Permanent workflow has ZERO operator fields and no push-triggered deploy",
     "../.github/workflows/ulc-linz-worker-release.yml",import.meta.url),"utf8");
   assert.match(wf,/name: ULC Linz – Update veröffentlichen/);
   assert.match(wf,/on:\n  workflow_dispatch:/);
+  const invalidYamlNames=wf.split("\n").filter(line=>
+    /^\s*-\s*name:\s+[^"'[{].*:\s/.test(line));
+  assert.deepEqual(invalidYamlNames,[],
+    "GitHub Actions YAML: colon-space in an unquoted step name makes the workflow invalid");
   assert.doesNotMatch(wf,/^\s+inputs:|\$\{\{\s*inputs\./m);
   assert.doesNotMatch(wf,/^\s+push:|\bEXPECTED_HEAD_SHA\b|\bCONFIRMATION\b|\bRECOVERY_ATTESTATION\b/m);
   assert.match(wf,/environment: generated-preview-ulc-linz/);
