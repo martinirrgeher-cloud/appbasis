@@ -67,5 +67,27 @@ jobs:
             echo "T41 LIVE READ-ONLY FAIL: privacy text missing" >&2
             exit 1
           }
+          # Stage-proven T43 preview contract must also be in the actual LIVE
+          # Production JS, not just in the offline signed production candidate.
+          stage="https://appbasis-ulc-linz.martin-irrgeher.workers.dev"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 25 \
+            -H 'Cache-Control: no-cache' "$stage/app.js" -o "$tmp/stage.js"
+          for label in stage prod; do
+            file="$tmp/$label.js"
+            if grep -Fq 'value.contractVersion !== "appbasis.exercise-catalog.exchange/v3"' "$file"; then
+              echo "$label LIVE import client contract: exchange/v3"
+            elif grep -Fq 'value.contractVersion !== "appbasis.exercise-catalog.exchange/v2"' "$file"; then
+              echo "$label LIVE import client contract: exchange/v2 (INCOMPATIBLE)" >&2
+              exit 1
+            else
+              echo "$label LIVE import client contract: missing or different (INCOMPATIBLE)" >&2
+              exit 1
+            fi
+            if ! grep -Fq 'isExerciseCatalogImportApplyEnvelope(payload?.apply)' "$file"; then
+              echo "$label LIVE import apply envelope validator missing" >&2
+              exit 1
+            fi
+            echo "$label public script sha256: $(sha256sum "$file" | awk '{print $1}')"
+          done
           echo "T41 LIVE READ-ONLY HTTP AUDIT PASS: JS options/import/banner; login; three 401/403; privacy."
           echo "No credentials, no database connections, no Provider API writes, no deploy." >> "$GITHUB_STEP_SUMMARY"
