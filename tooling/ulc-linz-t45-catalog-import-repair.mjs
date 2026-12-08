@@ -87,7 +87,7 @@ export async function assembleT45CatalogImportRepair({keepBuild=false}={}){
       requiresSeparateProductionWorkerGo:true,
     });
     retained=keepBuild;
-    return keepBuild?{...proof,...source}:proof;
+    return keepBuild?{...source,...proof}:proof;
   }finally{
     if(source&&!retained)await cleanupT41CatalogCandidate(source);
   }
