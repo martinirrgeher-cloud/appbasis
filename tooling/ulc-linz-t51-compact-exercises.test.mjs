@@ -10,7 +10,7 @@ test("T51 names the sole numeric planning field by its catalog label and unit, e
   const text=patchT51TrainingPlansUi(await readFile(PLAN,"utf8"));
   assert.match(text,/T51_COMPACT_EXERCISE_FIELDS_V1/);
   assert.match(text,/function trainingPlanNumericCatalogParameter\(item\)/);
-  assert.match(text,/if \(numeric.length === 1\) return numeric\[0\]/);
+  assert.match(text,/if \(item.amount\) return null/);
   assert.match(text,/numericParameter.label \+/);
   assert.match(text,/numericParameter.unit/);
   assert.match(text,/const primary = withDefault\[0\] \|\|/);
