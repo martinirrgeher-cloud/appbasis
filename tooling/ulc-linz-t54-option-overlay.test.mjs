@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {assembleT54VocabularyCandidate,patchT54CatalogService,
-  patchT54CatalogUi} from "./ulc-linz-t54-option-overlay.mjs";
+  patchT54CatalogUi,patchT54SingleSheet} from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
 const source=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
@@ -11,7 +11,7 @@ const proposal="apps/ulc-linz/proposals/t54/";
 test("T54 deletion is explicitly guarded by existing and standard schema references",async()=>{
  const code=await source(proposal+"overlays/apps/ulc-linz/worker/exercise-catalog-options.ts");
  for(const fragment of [
-  'action:"activate"|"deactivate"|"delete"',
+  'action:"rename"|"activate"|"deactivate"|"delete"',
   'action:"updateUnit"',
   'WHERE organization_id=$1',
   "is_active=$5,revision=revision+1",
@@ -67,6 +67,7 @@ test("T54 both module and central masterdata editors expose all actions",async()
 test("T54 refuses unexpected patch context; never silently drop T47/T52 behavior",()=>{
  assert.throws(()=>patchT54CatalogService("not a real service"),/STOP/);
  assert.throws(()=>patchT54CatalogUi("not a real catalog UI"),/STOP/);
+ assert.throws(()=>patchT54SingleSheet("not the approved single-sheet importer"),/STOP/);
 });
 test("T54 reconstructs both T52 full sources and safely preserves all existing features",async()=>{
  let proof;
@@ -82,6 +83,7 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    const ui=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-ui.ts"),"utf8");
    const options=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
    const optionUi=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
+   const sheet=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"),"utf8");
    const plan=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
    assert.match(service,/previous=await repository\.read\(organizationId,identityId,exerciseId\)/);
    assert.match(service,/assertUlcExerciseItemVocabulary\(input,allowed,previous\?\?undefined\)/);
@@ -89,6 +91,8 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    assert.match(ui,/option\.isActive\|\|option\.label===selected/);
    assert.match(options,/AND child\.kind='subcategory'/);
    assert.match(optionUi,/Einheit speichern/);
+   assert.match(sheet,/const stored=catalog\.items\.find\(item=>NORMALIZE\(item\.name\)/);
+   assert.match(sheet,/o\.isActive\|\|\(stored&&predicate\(o\)\)/);
    assert.match(plan,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
   }
  }finally{if(proof)await cleanupT52IndividualSets(proof);}
