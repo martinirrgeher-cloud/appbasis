@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {
-  BASE_VERSION,STAGE_BUILD,CONFIRMATION,
+  BASE_VERSION,STAGE_BUILD,CONFIRMATION,RECOVERY_ATTESTATION,
   normalizedBindings,trafficVersion,providerOrigin,parseUpload,
 } from "./ulc-linz-t45-worker-only-release.mjs";
 
@@ -10,6 +10,7 @@ test("T45 pins the already LIVE T41 FULL Worker and separate operator GO",()=>{
   assert.equal(BASE_VERSION,"aad1f8ae-25a1-4dd6-904f-099905d66af2");
   assert.equal(STAGE_BUILD,"866ec6d2e9a3505a1326dd28a7179edcdda69c8e");
   assert.equal(CONFIRMATION,"DEPLOY-ULC-T45-PRODUCTION-IMPORT-WORKER-ONLY");
+  assert.equal(RECOVERY_ATTESTATION,"T41-ISOLATED-RECOVERY-REVIEWED");
 });
 test("Cloudflare readback must have exactly one 100-percent version",()=>{
   const ok={success:true,result:{deployments:[{versions:[
@@ -64,10 +65,14 @@ test("Hyperdrive origins retain immutable target details, without credentials",(
   assert.equal(JSON.stringify(x).includes("do-not-expose"),false);
   assert.throws(()=>providerOrigin({success:false,result:r.result}),/T45 STOP/);
 });
-test("T45 release source has NO SQL or backup and forbids non-operator main triggers",async()=>{
+test("T45 release makes NO SQL/backup writes, requires existing K2 and reviewed recovery proof",async()=>{
   const s=await readFile("tooling/ulc-linz-t45-worker-only-release.mjs","utf8");
   assert.match(s,/GITHUB_EVENT_NAME==="workflow_dispatch"/);
   assert.match(s,/GITHUB_RUN_ATTEMPT==="1"/);
+  assert.match(s,/verifyFreshExistingBackup/);
+  assert.match(s,/verifyT41EncryptedBackupJobs/);
+  assert.match(s,/no existing fresh origin-pinned K2 encrypted EU-R2 backup/);
+  assert.match(s,/process.env.RECOVERY_ATTESTATION===RECOVERY_ATTESTATION/);
   assert.match(s,/read-only production 70-table/);
   assert.match(s,/--dry-run/);
   assert.match(s,/versions","upload"/);
