@@ -17,7 +17,7 @@ import {writeGeneratedProductionWranglerConfig}
 
 const PROD="appbasis-ulc-linz-production";
 const STAGE="appbasis-ulc-linz";
-const URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+const PROD_URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
 export const BASE_VERSION="aad1f8ae-25a1-4dd6-904f-099905d66af2";
 export const STAGE_BUILD="866ec6d2e9a3505a1326dd28a7179edcdda69c8e";
 export const CONFIRMATION="DEPLOY-ULC-T45-PRODUCTION-IMPORT-WORKER-ONLY";
@@ -147,7 +147,7 @@ async function preflight(){
   requireTrue(bindings.some(b=>b.name==="BETTER_AUTH_SECRET"&&b.type==="secret_text"),
     "existing production auth binding missing");
   requireTrue(bindings.some(b=>b.name==="APPBASIS_BASE_URL"&&
-    b.text===URL),"Production canonical URL binding missing");
+    b.text===PROD_URL),"Production canonical URL binding missing");
   const sr=await versionBindings(STAGE,stage);
   requireTrue(sr?.result?.resources?.bindings?.some(b=>
     b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
@@ -215,7 +215,7 @@ async function build(){
     await writeGeneratedProductionWranglerConfig({
       appId:"ulc-linz",hyperdriveId:old.ids.app,
       securityLogHyperdriveId:old.ids.audit,
-      baseURL:URL,entrypoint:"./worker/production-protected.ts",outputPath:config,
+      baseURL:PROD_URL,entrypoint:"./worker/production-protected.ts",outputPath:config,
     });
     const cfg=JSON.parse(await readFile(config,"utf8"));
     requireTrue(cfg.name===PROD&&cfg.keep_vars===true&&cfg.preview_urls===false&&
@@ -315,7 +315,7 @@ async function deploy(){
     "Stage changed during Production Worker-only release");
   let visible=false;
   for(let n=0;n<16;n++){
-    const r=await fetch(URL+"/app.js",{headers:{"Cache-Control":"no-cache"},
+    const r=await fetch(PROD_URL+"/app.js",{headers:{"Cache-Control":"no-cache"},
       signal:AbortSignal.timeout(30000)});
     const js=r.ok?await r.text():"";
     if(js.includes("T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1")&&
@@ -327,11 +327,11 @@ async function deploy(){
   requireTrue(visible,"post-deploy XLSX UI not yet visible; do NOT rerun release");
   for(const endpoint of ["/api/modules/exercise-catalog/options",
     "/api/modules/training-plans","/api/modules/training-documentation"]){
-    const r=await fetch(URL+endpoint,{signal:AbortSignal.timeout(30000)});
+    const r=await fetch(PROD_URL+endpoint,{signal:AbortSignal.timeout(30000)});
     requireTrue([401,403].includes(r.status),
       "anonymous API not denied at "+endpoint);
   }
-  const privacy=await fetch(URL+"/datenschutz",{signal:AbortSignal.timeout(30000)});
+  const privacy=await fetch(PROD_URL+"/datenschutz",{signal:AbortSignal.timeout(30000)});
   requireTrue(privacy.ok&&(await privacy.text()).includes("Personen ohne eigenen App-Zugang"),
     "privacy URL changed after Worker-only deploy");
   console.log("T45 LIVE PRODUCTION @100% import, auth, privacy PASS; no SQL");
