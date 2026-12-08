@@ -739,18 +739,20 @@ function assertXml10Text(value: string): void {
 function normalizeSpreadsheetMlElementPrefixes(xml: string): string {
   const spreadsheetNs =
     "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-  const declared = new Map<string, string>();
-  // Parse only actual XML tag attributes, never text or a quoted attribute
-  // value that happens to contain "xmlns:...".
-  const scopes: Map<string, string>[] = [new Map()];
-  const elementNames: string[] = [];
+  // A single scoped binding table: every element frame retains ONLY the
+  // bindings it introduced, not a copy of every ancestor namespace.
+  const bindings = new Map<string, string>();
+  const frames: Array<{
+    name: string;
+    changed: Array<{ prefix: string; previous: string | undefined }>;
+  }> = [];
   let cursor = 0;
   let result = "";
   while (cursor < xml.length) {
     const start = xml.indexOf("<", cursor);
     if (start < 0) return result + xml.slice(cursor);
     result += xml.slice(cursor, start);
-    // Find the actual tag end, not a '>' embedded in an attribute value.
+    // Find '>' outside quoted values, including values containing '>'.
     let quote: string | null = null;
     let end = start + 1;
     for (; end < xml.length; end += 1) {
@@ -763,7 +765,9 @@ function normalizeSpreadsheetMlElementPrefixes(xml: string): string {
         break;
       }
     }
-    if (end === xml.length) throw new XlsxReadError("Unvollständiges XLSX-XML-Tag.");
+    if (end === xml.length) {
+      throw new XlsxReadError("Unvollständiges XLSX-XML-Tag.");
+    }
     const tag = xml.slice(start, end + 1);
     cursor = end + 1;
     if (tag.startsWith("<!")) {
@@ -771,40 +775,60 @@ function normalizeSpreadsheetMlElementPrefixes(xml: string): string {
       continue;
     }
     const closing = tag.startsWith("</");
-    const nameStart = start + (closing ? 2 : 1);
-    const nameMatch = /^[A-Za-z_][\w.:-]*/.exec(xml.slice(nameStart, end));
-    if (!nameMatch) {
+    const offset = closing ? 2 : 1;
+    let nameEnd = offset;
+    while (
+      nameEnd < tag.length &&
+      !/[\s/>]/.test(tag[nameEnd]!)
+    ) {
+      nameEnd += 1;
+    }
+    if (nameEnd === offset) {
       result += tag;
       continue;
     }
-    const qualifiedName = nameMatch[0];
-    const afterName = nameStart + qualifiedName.length;
-    const tail = xml.slice(afterName, end);
+    const name = tag.slice(offset, nameEnd);
+    const rest = tag.slice(nameEnd, -1);
     if (closing) {
-      if (tail.trim() !== "") throw new XlsxReadError("Ungültiges XML-Endtag.");
-      if (elementNames.pop() !== qualifiedName || scopes.length < 2) {
+      if (rest.trim() !== "") throw new XlsxReadError("Ungültiges XML-Endtag.");
+      const frame = frames.pop();
+      if (!frame || frame.name !== name) {
         throw new XlsxReadError("Nicht übereinstimmende XML-Tags in der XLSX-Datei.");
       }
-      const currentScope = scopes.pop()!;
-      const colon = qualifiedName.indexOf(":");
+      const colon = name.indexOf(":");
       const normalized = colon >= 0 &&
-        currentScope.get(qualifiedName.slice(0, colon)) === spreadsheetNs
-        ? qualifiedName.slice(colon + 1) : qualifiedName;
+        bindings.get(name.slice(0, colon)) === spreadsheetNs
+        ? name.slice(colon + 1) : name;
+      for (let i = frame.changed.length - 1; i >= 0; i -= 1) {
+        const { prefix, previous } = frame.changed[i]!;
+        if (previous === undefined) bindings.delete(prefix);
+        else bindings.set(prefix, previous);
+      }
       result += "</" + normalized + ">";
       continue;
     }
-    const selfClosing = /\/\s*$/.test(tail);
-    const attributes = selfClosing ? tail.replace(/\/\s*$/, "") : tail;
-    const scope = new Map(scopes[scopes.length - 1]!);
+    const selfClosing = /\/\s*$/.test(rest);
+    const attributes = selfClosing ? rest.replace(/\/\s*$/, "") : rest;
+    const changed: Array<{ prefix: string; previous: string | undefined }> = [];
     let pos = 0;
     while (pos < attributes.length) {
       while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
       if (pos >= attributes.length) break;
-      const name = /^[A-Za-z_][\w.:-]*/.exec(attributes.slice(pos))?.[0];
-      if (!name) throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
-      pos += name.length;
+      const startName = pos;
+      // XML names can contain Unicode. Only the separating '=' matters here;
+      // unrelated extension attributes are never interpreted or rewritten.
+      while (
+        pos < attributes.length &&
+        !/[\s=]/.test(attributes[pos]!)
+      ) {
+        pos += 1;
+      }
+      const attrName = attributes.slice(startName, pos);
+      if (!attrName) throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
       while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
-      if (attributes[pos] !== "=") throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      if (attributes[pos] !== "=") {
+        throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      }
       pos += 1;
       while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
       const delimiter = attributes[pos];
@@ -816,26 +840,33 @@ function normalizeSpreadsheetMlElementPrefixes(xml: string): string {
       if (close < 0) throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
       const value = attributes.slice(pos, close);
       pos = close + 1;
-      if (name.startsWith("xmlns:")) {
-        const prefix = name.slice("xmlns:".length);
-        const previous = declared.get(prefix);
-        if (previous !== undefined && previous !== value) {
+      if (attrName.startsWith("xmlns:")) {
+        const prefix = attrName.slice("xmlns:".length);
+        const previous = bindings.get(prefix);
+        // Only protect a prefix actively used for SpreadsheetML. Independent
+        // foreign extension subtrees may legally reuse the same prefix.
+        if (previous === spreadsheetNs && value !== spreadsheetNs) {
           throw new XlsxReadError(
             "Widersprüchliche XML-Namensräume in der XLSX-Datei.",
           );
         }
-        declared.set(prefix, value);
-        scope.set(prefix, value);
+        changed.push({ prefix, previous });
+        bindings.set(prefix, value);
       }
     }
-    const colon = qualifiedName.indexOf(":");
+    const colon = name.indexOf(":");
     const normalized = colon >= 0 &&
-      scope.get(qualifiedName.slice(0, colon)) === spreadsheetNs
-      ? qualifiedName.slice(colon + 1) : qualifiedName;
-    result += "<" + normalized + xml.slice(afterName, end + 1);
-    if (!selfClosing) {
-      scopes.push(scope);
-      elementNames.push(qualifiedName);
+      bindings.get(name.slice(0, colon)) === spreadsheetNs
+      ? name.slice(colon + 1) : name;
+    result += "<" + normalized + tag.slice(nameEnd);
+    if (selfClosing) {
+      for (let i = changed.length - 1; i >= 0; i -= 1) {
+        const { prefix, previous } = changed[i]!;
+        if (previous === undefined) bindings.delete(prefix);
+        else bindings.set(prefix, previous);
+      }
+    } else {
+      frames.push({ name, changed });
     }
   }
   return result;
