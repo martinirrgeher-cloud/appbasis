@@ -34,12 +34,12 @@ export function verifyReleaseSession(env=process.env){
   must(SHA.test(env.GITHUB_SHA||""),"main commit SHA invalid");
   must(/^[0-9]+$/.test(env.GITHUB_RUN_ID||""),"GitHub run ID missing");
   must(typeof env.GITHUB_REPOSITORY==="string"&&
-    /^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY),"repo invalid");
+    /^[A-Za-z0-9_][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(env.GITHUB_REPOSITORY),"repo invalid");
   return {repo:env.GITHUB_REPOSITORY,sha:env.GITHUB_SHA,
     runId:Number(env.GITHUB_RUN_ID)};
 }
 async function requestJson(path,{repo,token,request=fetch,method="GET",body}={}){
-  must(typeof repo==="string"&&/^[\w.-]+\/[\w.-]+$/.test(repo),
+  must(typeof repo==="string"&&/^[A-Za-z0-9_][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(repo),
     "repository missing or malformed");
   must(typeof token==="string"&&token.length>0,"GitHub read/audit token missing");
   const url="https://api.github.com/repos/"+repo+path;
