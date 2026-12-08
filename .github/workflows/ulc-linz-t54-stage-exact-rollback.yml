@@ -1,0 +1,52 @@
+# Exact T54 failure recovery. Explicit operator GO: T54 STAGE ROLLBACK GO.
+# This is NOT a second T54 release and cannot touch production, SQL or secrets.
+name: ULC T54 – Testversion auf signiertes T52 zurücksetzen (STAGE ONLY)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t54-rollback-to-signed-t52-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: generated-preview-ulc-linz
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Require exact manual Stage rollback main, first attempt, never Production
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-t54-stage-exact-rollback.yml@refs/heads/main" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Validate exact signed T52 evidence and forbidden writes OFFLINE
+        run: |
+          set -euo pipefail
+          node --check tooling/ulc-linz-t54-stage-exact-rollback.mjs
+          node --test tooling/ulc-linz-t54-stage-exact-rollback.test.mjs
+      - name: Check signed T52 receipt, failed T54 run, Stage and Production READ ONLY
+        run: node tooling/ulc-linz-t54-stage-exact-rollback.mjs preflight
+      - name: Roll back ONLY Stage traffic to signed exact T52 version and verify HTTP
+        run: node tooling/ulc-linz-t54-stage-exact-rollback.mjs apply
