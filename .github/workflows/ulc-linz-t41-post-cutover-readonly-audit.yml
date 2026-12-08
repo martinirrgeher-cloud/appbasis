@@ -73,7 +73,7 @@ jobs:
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 25 \
             -H 'Cache-Control: no-cache' "$stage/app.js" -o "$tmp/stage.js"
           for label in stage prod; do
-            file="$tmp/$label.js"
+            file="$tmp/$([ "$label" = prod ] && echo app || echo stage).js"
             if grep -Fq 'value.contractVersion !== "appbasis.exercise-catalog.exchange/v3"' "$file"; then
               echo "$label LIVE import client contract: exchange/v3"
             elif grep -Fq 'value.contractVersion !== "appbasis.exercise-catalog.exchange/v2"' "$file"; then
