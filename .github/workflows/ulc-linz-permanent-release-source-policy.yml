@@ -8,6 +8,11 @@ on:
       - "tooling/ulc-linz-t50-shared-block-categories.test.mjs"
       - "tooling/ulc-linz-t51-compact-exercises.mjs"
       - "tooling/ulc-linz-t51-compact-exercises.test.mjs"
+      - "tooling/ulc-linz-t52-individual-sets.mjs"
+      - "tooling/ulc-linz-t52-individual-sets.test.mjs"
+      - "modules/training-plans/**"
+      - "apps/ulc-linz/worker/training-plans-http.ts"
+      - "apps/ulc-linz/worker/training-plans-service.ts"
       - "tooling/ulc-linz-release-provenance.mjs"
       - "tooling/ulc-linz-permanent-stage-worker-release.mjs"
       - "tooling/ulc-linz-permanent-production-worker-release.mjs"
@@ -44,6 +49,7 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-release-candidate.mjs
           node --check tooling/ulc-linz-t51-compact-exercises.mjs
+          node --check tooling/ulc-linz-t52-individual-sets.mjs
           node --check tooling/ulc-linz-t50-shared-block-categories.mjs
           node --check tooling/ulc-linz-release-provenance.mjs
           node --check tooling/ulc-linz-permanent-stage-worker-release.mjs
@@ -54,5 +60,6 @@ jobs:
             tooling/ulc-linz-t47-catalog-filters.test.mjs \
             tooling/ulc-linz-t48-filtered-export.test.mjs \
             tooling/ulc-linz-t50-shared-block-categories.test.mjs \
-            tooling/ulc-linz-t51-compact-exercises.test.mjs
+            tooling/ulc-linz-t51-compact-exercises.test.mjs \
+            tooling/ulc-linz-t52-individual-sets.test.mjs
           test -z "$(git status --porcelain)"
