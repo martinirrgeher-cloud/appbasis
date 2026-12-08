@@ -57,7 +57,12 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
       const hash=createHash("sha256");
       for(const path of CANDIDATE_WORKER_FILES){
         const bytes=await readFile(join(root,path));
-        hash.update(path).update("\x00").update(bytes).update("\x00");
+        // A revision-only bump must NOT look like a real feature change.
+        // The visible runtime marker is excluded from the canonical digest.
+        const canonical=path==="apps/ulc-linz/worker/ui.ts"
+          ?Buffer.from(bytes.toString("utf8").replace("\n"+marker,""),"utf8")
+          :bytes;
+        hash.update(path).update("\x00").update(canonical).update("\x00");
       }
       sha.set(root,hash.digest("hex"));
     }
