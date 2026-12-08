@@ -200,3 +200,17 @@ export async function recordSuccessfulRelease({repo,sha,runId,token,
     "new release evidence failed independent GitHub readback");
   return result;
 }
+
+export async function verifyGreenMainCI({repo,sha,token,request=fetch}){
+  must(SHA.test(sha||""),"main commit invalid for CI gate");
+  const history=await requestJson(
+    "/actions/workflows/ci.yml/runs?branch=main&head_sha="+sha+
+    "&event=push&per_page=30&page=1",{repo,token,request});
+  const matching=(history?.workflow_runs||[]).filter(run=>
+    run.head_sha===sha&&run.event==="push"&&
+    run.head_branch==="main"&&run.name==="CI");
+  must(matching.length>=1&&matching[0].status==="completed"&&
+    matching[0].conclusion==="success",
+    "current main CI is not fully completed and successful");
+  return matching[0].id;
+}
