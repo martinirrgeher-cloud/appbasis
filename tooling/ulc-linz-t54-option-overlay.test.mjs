@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {assembleT54VocabularyCandidate,patchT54CatalogService,
-  patchT54CatalogUi,patchT54SingleSheet,patchT54TrainingBlocksUi,patchT54TrainingBlocksService,
+  patchT54CatalogUi,patchT54CatalogRuntime,patchT54SingleSheet,patchT54TrainingBlocksUi,patchT54TrainingBlocksService,
   patchT54PostgresWiring} from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
@@ -74,6 +74,7 @@ test("T54 both module and central masterdata editors expose all actions",async()
 test("T54 refuses unexpected patch context; never silently drop T47/T52 behavior",()=>{
  assert.throws(()=>patchT54CatalogService("not a real service"),/STOP/);
  assert.throws(()=>patchT54CatalogUi("not a real catalog UI"),/STOP/);
+ assert.throws(()=>patchT54CatalogRuntime("not actual standard catalog runtime"),/STOP/);
  assert.throws(()=>patchT54SingleSheet("not the approved single-sheet importer"),/STOP/);
  assert.throws(()=>patchT54TrainingBlocksService("invalid block adapter"),/STOP/);
  assert.throws(()=>patchT54TrainingBlocksUi("invalid block UI"),/STOP/);
@@ -93,6 +94,7 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
   for(const root of [proof.stageRoot,proof.productionRoot]){
    const service=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-service.ts"),"utf8");
    const ui=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-ui.ts"),"utf8");
+   const runtime=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-runtime.ts"),"utf8");
    const options=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
    const optionUi=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
    const sheet=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"),"utf8");
@@ -103,6 +105,8 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    assert.match(service,/previous=await repository\.read\(organizationId,identityId,exerciseId\)/);
    assert.match(service,/assertUlcExerciseItemVocabulary\(input,allowed,previous\?\?undefined\)/);
    assert.match(ui,/T47_CATALOG_DEPENDENT_FILTERS_V1/);
+   assert.match(runtime,/const selected=await this.#vocabulary.list\(organizationId\)/);
+   assert.doesNotMatch(runtime,/const selected=\(await this.#vocabulary.list\(organizationId\)\)\s*\.filter\(option=>option.isActive\)/);
    assert.match(ui,/unit: previous.unit,/);
    assert.doesNotMatch(ui,/unit: previous.unit \|\| meta.unit,/);
    assert.match(ui,/rebuild active\+previous categories/);
