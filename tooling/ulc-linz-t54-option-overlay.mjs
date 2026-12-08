@@ -74,6 +74,57 @@ export function patchT54CatalogUi(source){
     "inactive material label");
   return s;
 }
+export function patchT54TrainingBlocksService(source){
+  let s=source;
+  s=change(s,
+    '} from "@appbasis/training-blocks";\n',
+    '} from "@appbasis/training-blocks";\nimport type {PostgresUlcExerciseOptionRepository} from "./exercise-catalog-options";\n',
+    "narrow vocabulary service import");
+  s=change(s,
+    '  usageWriteMode = "legacy",\n}: {',
+    '  usageWriteMode = "legacy",\n  vocabulary,\n}: {',
+    "vocabulary injection");
+  s=change(s,
+    '  exerciseCatalog: UlcTrainingBlockExerciseReader;\n  /**',
+    '  exerciseCatalog: UlcTrainingBlockExerciseReader;\n  vocabulary?:Pick<PostgresUlcExerciseOptionRepository,"list"|"withWriteLock">;\n  /**',
+    "narrow vocabulary interface");
+  s=change(s,
+    '  async function assertReferences(\n    organizationId: string,\n    input: CreateTrainingBlockDraftInput | UpdateTrainingBlockDraftInput,\n  ): Promise<void> {\n    const draft = normalizeTrainingBlockDraft(input);',
+    '  async function withCategoryWriteLock<T>(org:string,operation:()=>Promise<T>):Promise<T>{\n    return vocabulary ? await vocabulary.withWriteLock(org,async()=>operation()) : operation();\n  }\n  async function assertReferences(\n    organizationId: string,\n    input: CreateTrainingBlockDraftInput | UpdateTrainingBlockDraftInput,\n    retainedCategory:string|null=null,\n  ): Promise<void> {\n    const draft = normalizeTrainingBlockDraft(input);\n    if(vocabulary&&draft.category!==null){\n      const categories=await vocabulary.list(organizationId);\n      const match=categories.find(o=>o.kind==="category"&&o.key===draft.category);\n      // UPDATE may retain the exact historical category, never choose\n      // another inactive/deleted one or duplicate an inactive category.\n      if(!match||(!match.isActive&&retainedCategory!==draft.category))\n        throw new TrainingBlockValidationError("Training block category is unavailable.");\n    }',
+    "category allowlist under shared option advisory mutex");
+  s=change(s,
+    '    async create(\n      organizationId: string,\n      input: CreateTrainingBlockDraftInput,\n    ) {\n      await assertReferences(organizationId, input);\n      return blocks.create(organizationId, input);\n    },',
+    '    async create(\n      organizationId: string,\n      input: CreateTrainingBlockDraftInput,\n    ) {\n      return withCategoryWriteLock(organizationId,async()=>{\n        await assertReferences(organizationId, input);\n        return blocks.create(organizationId, input);\n      });\n    },',
+    "locked category check and block creation");
+  s=change(s,
+    '    async duplicate(\n      organizationId: string,\n      blockId: string,\n      input: DuplicateTrainingBlockInput = {},\n    ) {\n      const source = await blocks.findCurrent(organizationId, blockId);',
+    '    async duplicate(\n      organizationId: string,\n      blockId: string,\n      input: DuplicateTrainingBlockInput = {},\n    ) {\n      return withCategoryWriteLock(organizationId,async()=>{\n      const source = await blocks.findCurrent(organizationId, blockId);',
+    "locked duplicate start");
+  s=change(s,
+    '      return blocks.duplicate(organizationId, blockId, input);\n    },',
+    '      return blocks.duplicate(organizationId, blockId, input);\n      });\n    },',
+    "locked duplicate end");
+  s=change(s,
+    '    async update(\n      organizationId: string,\n      blockId: string,\n      expectedRevision: number,\n      input: UpdateTrainingBlockDraftInput,\n    ) {\n      const exists = await assertUpdatePrecondition(',
+    '    async update(\n      organizationId: string,\n      blockId: string,\n      expectedRevision: number,\n      input: UpdateTrainingBlockDraftInput,\n    ) {\n      return withCategoryWriteLock(organizationId,async()=>{\n      const exists = await assertUpdatePrecondition(',
+    "locked update start");
+  s=change(s,
+    '      if (!exists) return undefined;\n      await assertReferences(organizationId, input);\n      return blocks.update(',
+    '      if (!exists) return undefined;\n      const previous=await blocks.findCurrent(organizationId,blockId);\n      await assertReferences(organizationId, input,previous?.revision.category??null);\n      return blocks.update(',
+    "retain exact old category only");
+  s=change(s,
+    '        input,\n      );\n    },\n    deactivate(',
+    '        input,\n      );\n      });\n    },\n    deactivate(',
+    "locked update end");
+  return s;
+}
+export function patchT54PostgresWiring(source){
+  return change(source,
+    '      exerciseCatalog: new PostgresExerciseCatalogRepository(applicationSql),\n      ...(verifiedBlockUsageMode',
+    '      exerciseCatalog: new PostgresExerciseCatalogRepository(applicationSql),\n      vocabulary: exerciseCatalogOptions,\n      ...(verifiedBlockUsageMode',
+    "connect option advisory lock to all block writes");
+}
+
 export function patchT54SingleSheet(source){
  let s=source;
  s=change(s,
@@ -108,6 +159,8 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
         ["exercise-catalog-service.ts",patchT54CatalogService],
         ["exercise-catalog-ui.ts",patchT54CatalogUi],
         ["exercise-catalog-single-sheet.ts",patchT54SingleSheet],
+        ["training-blocks-service.ts",patchT54TrainingBlocksService],
+        ["postgres.ts",patchT54PostgresWiring],
       ]){
         const dest=join(root,ROOT+name);
         await writeFile(dest,patch(await readFile(dest,"utf8")),{encoding:"utf8"});
@@ -119,7 +172,7 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
     const changed=[
       "exercise-catalog-options.ts","exercise-catalog-options-ui.ts",
       "exercise-catalog-service.ts","exercise-catalog-ui.ts",
-      "exercise-catalog-single-sheet.ts",
+      "exercise-catalog-single-sheet.ts","training-blocks-service.ts","postgres.ts",
     ];
     const hash=createHash("sha256").update("t54-stage-prod-option-lifecycle-v1\0")
       .update(base.candidateDigest).update("\0");
