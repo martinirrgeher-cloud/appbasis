@@ -331,7 +331,7 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
       await writeFile(target,await readFile(join(process.cwd(),proposal)));
       // Versioned v3 proposal is copied only into disposable builds,
       // never inserted into either protected active migration manifest.
-      const candidateMigration="modules/training-plans/migrations/0002_appbasis_training_plan_individual_sets.sql";
+      const candidateMigration="apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql";
       const candidateTarget=join(root,candidateMigration);
       await mkdir(dirname(candidateTarget),{recursive:true});
       await writeFile(candidateTarget,await readFile(join(process.cwd(),candidateMigration)));

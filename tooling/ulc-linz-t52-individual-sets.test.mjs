@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {readFile,readdir} from "node:fs/promises";
 import {patchT51TrainingPlansUi} from "./ulc-linz-t51-compact-exercises.mjs";
 import {patchT52TrainingPlansUi,assembleT52IndividualSets,cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
@@ -83,7 +83,7 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
       assert.match(documentationHttp,/Individual planned sets cannot yet be copied into training documentation/);
       assert.equal(manifest.database.schemaVersion,2);
       assert.equal(manifest.database.migrations.length,2);
-      const candidatePath="modules/training-plans/migrations/0002_appbasis_training_plan_individual_sets.sql";
+      const candidatePath="apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql";
       assert.equal(manifest.database.migrations.includes(candidatePath),false);
       assert.match(await readFile(join(root,candidatePath),"utf8"),/ADD COLUMN set_details jsonb/);
     }
@@ -94,7 +94,7 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
 
 test("T52 proposes only additive v3 migration after exactly 48 historical migrations",async()=>{
   const read=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
-  const candidatePath="modules/training-plans/migrations/0002_appbasis_training_plan_individual_sets.sql";
+  const candidatePath="apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql";
   const candidate=await read(candidatePath);
   const proposal=await read("apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql");
   const normalized=sql=>sql.split("\n").filter(line=>!line.trimStart().startsWith("--")).join("\n").trim();
@@ -119,6 +119,12 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
   assert.deepEqual(plan.migrations,module.database.migrations);
   assert.equal(module.database.schemaVersion,2);
   assert.equal(module.database.migrations.length,2);
+  // An unregistered SQL file inside the ACTIVE module/migrations folder
+  // would break module-definition registry and all other apps.
+  const activeMigrationFiles=(await readdir(new URL("../modules/training-plans/migrations/",import.meta.url)))
+    .filter(name=>name.endsWith(".sql")).sort();
+  assert.deepEqual(activeMigrationFiles,
+    module.database.migrations.map(path=>path.split("/").at(-1)).sort());
   const v3=structuredClone(app);
   const future=v3.owners.find(owner=>owner.id==="training-plans");
   future.schemaVersion=3;

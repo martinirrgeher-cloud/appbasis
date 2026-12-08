@@ -19,7 +19,7 @@ const lifecycleMigration = readFileSync(
 );
 
 const individualSetsMigration = readFileSync(
-  new URL("../migrations/0002_appbasis_training_plan_individual_sets.sql", import.meta.url),
+  new URL("../../../apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql", import.meta.url),
   "utf8",
 );
 
