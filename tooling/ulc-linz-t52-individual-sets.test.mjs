@@ -69,6 +69,8 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
       const {join}=await import("node:path");
       const ui=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
       const data=await readFile(join(root,"modules/training-plans/src/training-plan.ts"),"utf8");
+      const reviewed=await readFile(new URL("../apps/ulc-linz/proposals/t52/overlays/modules/training-plans/src/training-plan.ts",import.meta.url),"utf8");
+      assert.equal(data,reviewed);
       const manifest=JSON.parse(await readFile(join(root,"modules/training-plans/appbasis.module.json"),"utf8"));
       assert.match(ui,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
       assert.match(data,/MAX_DETAILED_SETS = 30/);

@@ -4,8 +4,8 @@
  * separately approved database migration and schema-proof gate.
  */
 import assert from "node:assert/strict";
-import {readFile, writeFile} from "node:fs/promises";
-import {join} from "node:path";
+import {readFile, writeFile, mkdir} from "node:fs/promises";
+import {join, dirname} from "node:path";
 import {assembleT51CompactExercises,cleanupT51CompactExercises} from "./ulc-linz-t51-compact-exercises.mjs";
 const PLAN="apps/ulc-linz/worker/training-plans-ui.ts";
 const OWNED=[
@@ -17,6 +17,9 @@ const OWNED=[
   "modules/training-plans/src/in-memory-repository.ts",
   "apps/ulc-linz/worker/training-plans-http.ts",
   "apps/ulc-linz/worker/training-plans-service.ts",
+  "modules/training-plans/test/postgres-repository.postgres.e2e.ts",
+  "modules/training-plans/test/schema.test.ts",
+  "modules/training-plans/test/training-plan.test.ts",
 ];
 function once(source,oldText,newText,reason) {
   const count=source.split(oldText).length-1;
@@ -293,7 +296,7 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
       // module implementation; only this explicit allowlist may change.
       const overlays=[];
       for(const path of OWNED){
-        const reviewed=await readFile(join(process.cwd(),path));
+        const reviewed=await readFile(join(process.cwd(),"apps/ulc-linz/proposals/t52/overlays",path));
         const inherited=await readFile(join(root,path));
         assert.ok(inherited.length>0 && reviewed.length>0,
           "T52 SOURCE STOP: missing known backend source "+path);
@@ -306,6 +309,12 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
       }
       previous=updated;
       assert.equal(overlays.length,OWNED.length);
+      // A disposable test tree gets the proposal SQL, never an activated
+      // module migration or any release/production manifest change.
+      const proposal="apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql";
+      const target=join(root,proposal);
+      await mkdir(dirname(target),{recursive:true});
+      await writeFile(target,await readFile(join(process.cwd(),proposal)));
     }
     const proof=Object.freeze({
       featureId:"ulc-t52-individual-training-sets",

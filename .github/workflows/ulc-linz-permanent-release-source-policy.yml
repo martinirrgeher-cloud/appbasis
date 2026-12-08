@@ -11,6 +11,7 @@ on:
       - "tooling/ulc-linz-t52-individual-sets.mjs"
       - "tooling/ulc-linz-t52-individual-sets.test.mjs"
       - "modules/training-plans/**"
+      - "apps/ulc-linz/proposals/t52/**"
       - "apps/ulc-linz/worker/training-plans-http.ts"
       - "apps/ulc-linz/worker/training-plans-service.ts"
       - "tooling/ulc-linz-release-provenance.mjs"
