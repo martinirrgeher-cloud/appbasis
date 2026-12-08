@@ -44,11 +44,15 @@ beforeAll(async () => {
       "../migrations/0002_appbasis_training_plan_individual_sets.sql",
     ].map((path) => readFile(new URL(path, import.meta.url), "utf8")),
   );
+  const [foundation, subjectDeletion, individualSets] = migrations;
+  if (!foundation || !subjectDeletion || !individualSets) {
+    throw new Error("T52 isolated PostgreSQL migrations are incomplete.");
+  }
   // Rehearse the REAL v2 -> v3 transition with an existing legacy plan
   // before the new nullable column/constraint exists. This fixture is in a
   // disposable localhost PG18 database, never on a Neon branch.
-  await requiredConnection().client.unsafe(migrations[0]);
-  await requiredConnection().client.unsafe(migrations[1]);
+  await requiredConnection().client.unsafe(foundation);
+  await requiredConnection().client.unsafe(subjectDeletion);
   await requiredConnection().client.begin(async (sql) => {
     await sql.unsafe("INSERT INTO appbasis_training_plan (id,organization_id,subject_id,plan_date) VALUES ('t52-preexisting','legacy-org','legacy-athlete','2026-10-12')");
     await sql.unsafe("INSERT INTO appbasis_training_plan_revision (organization_id,plan_id,revision) VALUES ('legacy-org','t52-preexisting',1)");
@@ -58,7 +62,7 @@ beforeAll(async () => {
     "SELECT sets_value,repetitions_value,amount_value,unit_value FROM appbasis_training_plan_revision_item WHERE item_id='old-strength'",
   );
   expect(oldRows).toHaveLength(1);
-  await requiredConnection().client.unsafe(migrations[2]);
+  await requiredConnection().client.unsafe(individualSets);
   const afterUpgrade=await requiredConnection().client.unsafe(
     "SELECT sets_value,repetitions_value,amount_value,unit_value,set_details FROM appbasis_training_plan_revision_item WHERE item_id='old-strength'",
   );
