@@ -10,6 +10,10 @@
  * Importing this module never talks to GitHub or Cloudflare.
  */
 export const RELEASE_EVIDENCE_ENVIRONMENT="ulc-linz-worker-release-evidence";
+export const SIGNED_WORKFLOW_PATH=".github/workflows/ulc-linz-worker-release.yml@refs/heads/main";
+export const RELEASE_STATUS_DESCRIPTION="Stage+Production signed Worker-only LIVE PASS";
+const RELEASE_ACTOR="github-actions[bot]";
+const RUN_CHECK_DAYS=85;
 export const BOOTSTRAP_RUN_ID=48043691908;
 export const BOOTSTRAP=Object.freeze({
   source:"signed-t49-bootstrap",
@@ -59,8 +63,13 @@ async function requestJson(path,{repo,token,request=fetch,method="GET",body}={})
 }
 function parseReleaseEvidence(deployment,status){
   must(deployment&&deployment.environment===RELEASE_EVIDENCE_ENVIRONMENT&&
-    SHA.test(deployment.sha||"")&&status?.state==="success",
-    "latest release evidence was not successful on a signed SHA");
+    SHA.test(deployment.sha||"")&&status?.state==="success"&&
+    deployment.creator?.login===RELEASE_ACTOR&&
+    status.creator?.login===RELEASE_ACTOR&&
+    status.description===RELEASE_STATUS_DESCRIPTION&&
+    status.environment_url===
+      "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev",
+    "latest release was not attested by the protected GitHub Actions actor");
   const value=typeof deployment.payload==="string"
     ?JSON.parse(deployment.payload):deployment.payload;
   must(value&&value.schemaTables===70&&
@@ -85,7 +94,38 @@ function parseReleaseEvidence(deployment,status){
     schemaTables:70,
   });
 }
-export async function readLastSuccessfulRelease({repo,sha,token,request=fetch}){
+async function verifyHistoricalReleaseRun({
+  repo,token,request,record,allowCurrentRunId,
+}){
+  // GitHub's immutable deployment creator + status remain available beyond
+  // workflow-log retention. For runs still retained by GitHub, verify the
+  // actual workflow path, exact commit and BOTH job conclusions.
+  const opts={repo,token,request};
+  const run=await requestJson("/actions/runs/"+record.runId,opts);
+  must(run?.id===record.runId&&run.head_sha===record.sha&&
+    run.event==="workflow_dispatch"&&run.head_branch==="main"&&
+    run.run_attempt===1&&run.path===SIGNED_WORKFLOW_PATH,
+    "deployment provenance does not originate from reviewed permanent workflow");
+  const isCurrent=record.runId===allowCurrentRunId;
+  must(isCurrent?run.status==="in_progress"&&run.conclusion==null:
+    run.status==="completed"&&run.conclusion==="success",
+    "deployment links to a failed/unfinished unrelated release run");
+  const jobs=await requestJson(
+    "/actions/runs/"+record.runId+"/jobs?per_page=100&page=1",opts);
+  must(Array.isArray(jobs.jobs)&&jobs.total_count===jobs.jobs.length,
+    "attested run job inventory incomplete");
+  for(const name of ["testversion-worker-only","production-worker-only"]){
+    const hits=jobs.jobs.filter(job=>job.name===name);
+    must(hits.length===1&&hits[0].run_id===record.runId&&
+      (isCurrent&&name==="production-worker-only"
+        ?hits[0].status==="in_progress"
+        :hits[0].status==="completed"&&hits[0].conclusion==="success"),
+      "deployment attestation not backed by successful Stage and protected Production jobs");
+  }
+}
+export async function readLastSuccessfulRelease({
+  repo,sha,token,request=fetch,allowCurrentRunId=null,
+}){
   must(SHA.test(sha||""),"current main SHA missing");
   const opts={repo,token,request};
   const deployments=await requestJson(
@@ -104,6 +144,19 @@ export async function readLastSuccessfulRelease({repo,sha,token,request=fetch}){
   must(Array.isArray(statuses)&&statuses.length===1,
     "latest deployment has no final success status (partial write?)");
   const previous=parseReleaseEvidence(latest,statuses[0]);
+  const created=Date.parse(latest.created_at);
+  const ageDays=(Date.now()-created)/(24*60*60*1000);
+  must(Number.isFinite(created)&&ageDays>=0,
+    "deployment record has invalid or future GitHub creation timestamp");
+  // Workflow logs / run metadata can expire. Recent evidence MUST prove
+  // exact GitHub workflow path and protected same-run jobs. Older evidence
+  // remains pinned to the immutable github-actions bot-created deployment
+  // and bot-created success status, exact Worker UUIDs and main ancestry.
+  if(ageDays<=RUN_CHECK_DAYS){
+    await verifyHistoricalReleaseRun({
+      repo,token,request,record:previous,allowCurrentRunId,
+    });
+  }
   const comparison=await requestJson(
     "/compare/"+previous.sha+"..."+sha,opts);
   must(["ahead","identical"].includes(comparison.status),
@@ -187,11 +240,13 @@ export async function recordSuccessfulRelease({repo,sha,runId,token,
   await requestJson("/deployments/"+saved.id+"/statuses",{
     ...opts,method:"POST",body:{
       state:"success",auto_inactive:false,
-      description:"Stage+Production signed Worker-only LIVE PASS",
+      description:RELEASE_STATUS_DESCRIPTION,
       environment_url:"https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev",
     },
   });
-  const result=await readLastSuccessfulRelease({repo,sha,token,request});
+  const result=await readLastSuccessfulRelease({
+    repo,sha,token,request,allowCurrentRunId:runId,
+  });
   must(result.deploymentId===saved.id&&
     result.productionVersion===productionVersion&&
     result.stageVersion===stageVersion,
