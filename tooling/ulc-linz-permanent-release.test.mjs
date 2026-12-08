@@ -9,7 +9,8 @@ import {
   verifySameRunStageJob,verifyGreenMainCI,recordSuccessfulRelease,
 } from "./ulc-linz-release-provenance.mjs";
 import {
-  CANDIDATE_REVISION,CANDIDATE_FEATURE,assembleUlcReleaseCandidate,
+  CANDIDATE_REVISION,CANDIDATE_FEATURE,CANDIDATE_RUNTIME_MARKER,
+  assembleUlcReleaseCandidate,
   cleanupUlcReleaseCandidate,CANDIDATE_WORKER_FILES,
 } from "./ulc-linz-release-candidate.mjs";
 
@@ -248,6 +249,7 @@ test("Protected release runners do not pin historic Worker version for every upd
     assert.match(source,/assembleUlcReleaseCandidate\(\{keepBuild:true\}\)/);
     assert.match(source,/verifyCandidateAdvance/);
     assert.match(source,/verifyGreenMainCI/);
+    assert.match(source,/CANDIDATE_RUNTIME_MARKER/);
     assert.match(source,/readLastSuccessfulRelease/);
     assert.match(source,/verifyReleaseSession/);
     assert.match(source,/databaseMigrations===0/);
@@ -281,6 +283,7 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
     assert.equal(owned.featureId,CANDIDATE_FEATURE);
     assert.equal(owned.candidateRevision,CANDIDATE_REVISION);
     assert.match(owned.candidateDigest,/^[a-f0-9]{64}$/);
+    assert.equal(owned.candidateRuntimeMarker,CANDIDATE_RUNTIME_MARKER);
     assert.equal(owned.requires70TableSchema,true);
     assert.equal(owned.databaseMigrations,0);
     assert.equal(owned.providerWrites,0);
@@ -289,6 +292,10 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
       const stage=await readFile(owned.stageRoot+"/"+file,"utf8");
       const prod=await readFile(owned.productionRoot+"/"+file,"utf8");
       assert.equal(stage,prod);
+      if(file.endsWith("/worker/ui.ts")){
+        assert.ok(stage.includes(CANDIDATE_RUNTIME_MARKER),
+          "the signed revision must be visible in LIVE /app.js");
+      }
     }
   }finally{
     if(owned)await cleanupUlcReleaseCandidate(owned);
