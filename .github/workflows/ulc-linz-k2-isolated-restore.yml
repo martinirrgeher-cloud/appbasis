@@ -188,7 +188,7 @@ jobs:
           test "$STATUS" = "t" || { echo "ULC K2 restore is missing one or more of the eight canonical app owners." >&2; exit 1; }
           echo "ULC K2 encrypted backup restored into separate quarantine; no promotion or user access was enabled." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Attest full 69-table production restore and five write fences (metadata only)
+      - name: Attest full 69/70-table production restore and five write fences (metadata only)
         if: inputs.apply == true
         shell: bash
         env:
@@ -207,7 +207,7 @@ jobs:
             exit 1
           }
           if [[ "$APPBASIS_ULC_EXPECTED_DATABASE_NAME" == "neondb" ]]; then
-            echo "ULC K2 quarantine production structural integrity PASS: 69 tables, eight owners, five active write fences, zero NOT VALID constraints. This is not a personal-data fingerprint, media or privacy acceptance." >> "$GITHUB_STEP_SUMMARY"
+            echo "ULC K2 quarantine production structural integrity PASS: verified historical 69/current 70 tables, eight owners, five active write fences, zero NOT VALID constraints. This is not a personal-data fingerprint, media or privacy acceptance." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "ULC K2 historical Preview archive: eight-owner minimum restored. This is NOT full 69-table production integrity, media or privacy acceptance." >> "$GITHUB_STEP_SUMMARY"
           fi

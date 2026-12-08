@@ -29,7 +29,7 @@ export function ulcRequiredOwnerSchemaSql() {
 
 /**
  * Read-only structural integrity attestation for an isolated K2 restore.
- * It never scans or returns personal rows. For the actual 69-table neondb
+ * It never scans or returns personal rows. For both the historical 69-table and current 70-table neondb
  * production layout, require all eight app owners, all five published write
  * fences and no NOT VALID constraints. Any future intentional schema change
  * must be reviewed here explicitly. Historical preview archives retain the
@@ -52,11 +52,40 @@ export function ulcRestoreIntegritySql(databaseName) {
     ["appbasis_training_documentation_revision", "appbasis_training_documentation_guard_revision", "appbasis_training_documentation_guard_revision_write"],
   ];
   const values = expected.map(row => "(" + row.map(value => "'" + value + "'").join(",") + ")").join(",\n      ");
+  // The canonical v2 manifest produces 69 public tables. T29 expanded
+  // Production to 70 with a separately approved dynamic catalog-option table.
+  // Both historic v2 backups and current T29 backups remain recoverable.
+  // Never accept a 70th arbitrary table in place of that exact object.
+  const optionalTable = "public.ulc_linz_exercise_option";
+  const optionReg = "to_regclass('" + optionalTable + "')";
+  const publicTables = "(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')";
+  const exactOptionColumns = [
+    "organization_id", "kind", "key", "label", "parent_key",
+    "input_type", "unit", "sort_order", "revision", "is_active",
+    "created_at", "updated_at",
+  ];
+  const quotedNames = exactOptionColumns.map(name => "'" + name + "'").join(",");
+  const optionShape = [
+    optionReg + " IS NOT NULL",
+    "(SELECT count(*) FROM pg_catalog.pg_class WHERE oid=" + optionReg + " AND relkind='r')=1",
+    "(SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid=" + optionReg +
+      " AND attnum>0 AND NOT attisdropped)=12",
+    "(SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid=" + optionReg +
+      " AND attnum>0 AND NOT attisdropped AND attname IN (" + quotedNames + "))=12",
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid=" + optionReg +
+      " AND contype='p' AND conname='ulc_linz_exercise_option_pkey')=1",
+    "(SELECT count(*) FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class idx" +
+      " ON idx.oid=i.indexrelid WHERE i.indrelid=" + optionReg +
+      " AND idx.relname='ulc_linz_exercise_option_active_label_uq'" +
+      " AND i.indisunique AND i.indisvalid)=1",
+  ];
+  const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL) OR (" +
+    publicTables + "=70 AND " + optionShape.join(" AND ") + "))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
     ") SELECT ",
-    "  (SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')=69",
+    "  " + tableShape,
     "  AND " + owners,
     "  AND (SELECT count(*) FROM pg_catalog.pg_constraint x",
     "    JOIN pg_catalog.pg_class r ON r.oid=x.conrelid",

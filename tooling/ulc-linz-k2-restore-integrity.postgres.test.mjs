@@ -18,7 +18,7 @@ if (DATABASE_URL) {
 }
 const statements = text => text.split("--> statement-breakpoint").map(x => x.trim()).filter(Boolean);
 
-test("K2 restore: complete 69-table eight-owner schema PASS; missing fences, invalid constraints and missing owner fail", {
+test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missing catalog shape, fences, constraints or owner FAIL", {
   skip: !DATABASE_URL,
   timeout: 145_000,
 }, async () => {
@@ -56,6 +56,40 @@ test("K2 restore: complete 69-table eight-owner schema PASS; missing fences, inv
     assert.equal(tableCount[0]?.count,69);
     assert.equal(await verified(),true);
 
+    // Reconstruct ONLY the exact published T29 catalog-option CREATE TABLE
+    // and index, no T29 data migration, on a disposable localhost database.
+    const optionsSql=await readFile(new URL(
+      "./ulc-linz-t29-exercise-options-migration.sql",import.meta.url,
+    ),"utf8");
+    const optionStart=optionsSql.indexOf(
+      "CREATE TABLE IF NOT EXISTS public.ulc_linz_exercise_option (",
+    );
+    const optionEnd=optionsSql.indexOf("-- No accidental broadened DDL", optionStart);
+    assert.ok(optionStart>0 && optionEnd>optionStart,"Published T29 DDL must be pinned");
+    for(const stmt of optionsSql.slice(optionStart,optionEnd).split(";").map(x=>x.trim()).filter(Boolean)){
+      await query(stmt);
+    }
+    const currentCount=await query("SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'");
+    assert.equal(currentCount[0]?.count,70);
+    assert.equal(await verified(),true,"exact current 70-table option schema must restore");
+
+    // A fake 70th table cannot satisfy T29 shape.
+    await query("ALTER TABLE public.ulc_linz_exercise_option RENAME TO ulc_linz_exercise_option_unexpected");
+    assert.equal(await verified(),false);
+    await query("ALTER TABLE public.ulc_linz_exercise_option_unexpected RENAME TO ulc_linz_exercise_option");
+    assert.equal(await verified(),true);
+
+    // A valid 70-table count is insufficient if option keys/index are damaged.
+    await query("DROP INDEX public.ulc_linz_exercise_option_active_label_uq");
+    assert.equal(await verified(),false);
+    await query("CREATE UNIQUE INDEX ulc_linz_exercise_option_active_label_uq ON public.ulc_linz_exercise_option (organization_id,kind,coalesce(parent_key,''),lower(label)) WHERE is_active");
+    assert.equal(await verified(),true);
+
+    await query("CREATE TABLE public.k2_unexpected_extra (id integer PRIMARY KEY)");
+    assert.equal(await verified(),false,"71st public table must be rejected");
+    await query("DROP TABLE public.k2_unexpected_extra");
+    assert.equal(await verified(),true);
+
     // Disabling an app-owned fence blocks the restore readiness assertion.
     await query("ALTER TABLE public.ulc_linz_training_registration DISABLE TRIGGER ulc_linz_training_registration_subject_fence");
     assert.equal(await verified(),false);
@@ -69,13 +103,13 @@ test("K2 restore: complete 69-table eight-owner schema PASS; missing fences, inv
     assert.equal(await verified(),true);
 
     // A NOT VALID constraint means the restore has not verified the full
-    // schema's historical contents, even if table count is still 69.
+    // schema's historical contents, regardless of the known table count.
     await query("ALTER TABLE public.appbasis_training_block ADD CONSTRAINT k2_unvalidated CHECK (id <> '') NOT VALID");
     assert.equal(await verified(),false);
     await query("ALTER TABLE public.appbasis_training_block DROP CONSTRAINT k2_unvalidated");
     assert.equal(await verified(),true);
 
-    // Do not mistake 69 unrelated tables for eight correctly restored owners.
+    // Do not mistake an otherwise plausible table count for correct owners.
     await query("ALTER TABLE public.ulc_linz_membership RENAME TO ulc_linz_membership_missing_in_restore");
     assert.equal(await verified(),false);
     await query("ALTER TABLE public.ulc_linz_membership_missing_in_restore RENAME TO ulc_linz_membership");

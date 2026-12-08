@@ -302,7 +302,13 @@ test("ULC repeated same-day apply verifies immutable ciphertext and never overwr
 test("K2 restored production structural attestation is metadata-only and strict", () => {
   const sql = ulcRestoreIntegritySql("neondb");
   assert.match(sql, /pg_catalog\.pg_tables/);
-  assert.match(sql, /schemaname='public'\)=69/);
+  assert.match(sql, /schemaname='public'\)\=69/);
+  assert.match(sql, /schemaname='public'\)\=70/);
+  assert.match(sql, /public\.ulc_linz_exercise_option/);
+  assert.match(sql, /ulc_linz_exercise_option_pkey/);
+  assert.match(sql, /ulc_linz_exercise_option_active_label_uq/);
+  assert.match(sql, /attnum>0 AND NOT attisdropped/);
+  assert.match(sql, /AND contype='p'/);
   assert.match(sql, /NOT x\.convalidated\)=0/);
   assert.match(sql, /expected_fences/);
   assert.match(sql, /ulc_linz_training_attendance_subject_fence/);

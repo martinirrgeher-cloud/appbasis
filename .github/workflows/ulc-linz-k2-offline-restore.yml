@@ -243,7 +243,7 @@ jobs:
               STRUCTURE="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
                 --dbname=ulc_k2_recovered --command="$ULC_RESTORE_INTEGRITY_SQL")"
               test "$STRUCTURE" = t || {
-                echo "ULC K2 offline recovery failed 69-table and write-fence checks." >&2
+                echo "ULC K2 offline recovery failed 69/70-table and write-fence checks." >&2
                 exit 1
               }
               OPERATIONS="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
@@ -257,7 +257,7 @@ jobs:
             echo '### ULC K2 real encrypted backup – isolated offline PostgreSQL restore PASS'
             echo '- Authentic ULC EU-R2 ciphertext, SHA-256, AES-256-GCM and manifest validated'
             echo '- Actual PostgreSQL 18 restore succeeded in a network-disabled, disposable container'
-            echo '- Eight ULC data owners, 69 public tables, five write fences and operations audit table verified'
+            echo '- Eight ULC data owners, strict historical 69 / current T29 70 public tables, five write fences and operations audit table verified'
             echo '- No Neon, Cloudflare Worker, R2 object or live app writes performed'
             echo '- This does not establish source/restore row-count parity, ACL role separation, media recovery or legal deletion reconciliation'
           } >> "$GITHUB_STEP_SUMMARY"
