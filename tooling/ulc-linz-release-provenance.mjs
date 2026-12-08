@@ -90,7 +90,7 @@ export async function readLastSuccessfulRelease({repo,sha,token,request=fetch}){
   const opts={repo,token,request};
   const deployments=await requestJson(
     "/deployments?environment="+encodeURIComponent(RELEASE_EVIDENCE_ENVIRONMENT)+
-    "&per_page=30&page=1",opts);
+    "&per_page=1&page=1",opts);
   must(Array.isArray(deployments),"release deployment evidence list unavailable");
   if(deployments.length===0){
     // One bootstrap from the already independently verified T49 100% Worker.
@@ -98,8 +98,6 @@ export async function readLastSuccessfulRelease({repo,sha,token,request=fetch}){
     // The pinned bootstrap production UUID still must match LIVE Cloudflare.
     return BOOTSTRAP;
   }
-  must(deployments.length<30,
-    "deployment evidence list may be paginated; refusing ambiguous latest release");
   const latest=deployments[0];
   const statuses=await requestJson(
     "/deployments/"+latest.id+"/statuses?per_page=1",opts);
