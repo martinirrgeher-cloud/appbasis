@@ -34,6 +34,9 @@ test("T50 custom block categories create catalog options BEFORE a block write an
   assert.match(save,/created\.options\.every\(isExerciseCatalogOption\)/);
   assert.match(save,/resolvedPayload = \{\.\.\.payload,category:category\.key\}/);
   assert.match(save,/applyExerciseCatalogVocabulary\(created\.options\)/);
+  assert.ok(save.indexOf("refreshTrainingBlockEditorLock();") <
+    save.indexOf("const created = await requestJson("),
+    "Editor must lock before the first awaited category write");
   assert.ok(save.indexOf("applyExerciseCatalogVocabulary(created.options)")<
     save.indexOf("blockWriteStarted = true;"));
   assert.match(save,/body: JSON\.stringify\(resolvedPayload\)/);
