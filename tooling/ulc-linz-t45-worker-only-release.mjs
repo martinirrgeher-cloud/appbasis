@@ -8,7 +8,8 @@ import {spawnSync} from "node:child_process";
 import {mkdir,readFile,writeFile,rm,copyFile} from "node:fs/promises";
 import {join} from "node:path";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
-import {verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives}
+import {verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives,
+  verifyT41EncryptedBackupJobs}
   from "./ulc-linz-t41-production-evidence.mjs";
 import {assembleT45CatalogImportRepair,cleanupT45CatalogImportRepair}
   from "./ulc-linz-t45-catalog-import-repair.mjs";
@@ -21,6 +22,7 @@ const PROD_URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev
 export const BASE_VERSION="aad1f8ae-25a1-4dd6-904f-099905d66af2";
 export const STAGE_BUILD="866ec6d2e9a3505a1326dd28a7179edcdda69c8e";
 export const CONFIRMATION="DEPLOY-ULC-T45-PRODUCTION-IMPORT-WORKER-ONLY";
+export const RECOVERY_ATTESTATION="T41-ISOLATED-RECOVERY-REVIEWED";
 const DB_ROLE="ulc_linz_application";
 const HMAC="0fc9e37061dccdfd34333d0378bdb20e55084d4455fcbc89d09ebba3eb5bd100";
 const DATA=join(process.env.RUNNER_TEMP||"/tmp","t45-worker-only-state");
@@ -82,12 +84,43 @@ function operatorGuard(){
   requireTrue(process.env.GITHUB_REF==="refs/heads/main"&&
     process.env.GITHUB_RUN_ATTEMPT==="1","must be initial main dispatch");
   requireTrue(process.env.CONFIRMATION===CONFIRMATION,"separate Worker-only GO missing");
+  requireTrue(process.env.RECOVERY_ATTESTATION===RECOVERY_ATTESTATION,
+    "previous independent Production recovery evidence attestation missing");
   const expected=requireEnv("EXPECTED_HEAD_SHA"),sha=requireEnv("GITHUB_SHA");
   requireTrue(/^[a-f0-9]{40}$/.test(expected)&&sha===expected,
     "operator main SHA mismatch");
   requireTrue(process.env.GITHUB_EVENT_NAME==="workflow_dispatch",
     "production changes blocked from pull_request and push");
 }
+async function verifyFreshExistingBackup(){
+  // No new backup or restore job is launched. The strict K2 verifier proves
+  // an existing daily/signed manual run actually uploaded an encrypted R2
+  // artifact from the exact Production Neon source within the last 48 hours.
+  const repo=requireEnv("GITHUB_REPOSITORY");
+  const token=requireEnv("GH_TOKEN");
+  const source=await json("https://api.github.com/repos/"+repo+
+    "/actions/workflows/ulc-linz-k2-encrypted-backup.yml/runs?branch=main&status=completed&per_page=20",
+    token);
+  requireTrue(Array.isArray(source?.workflow_runs),
+    "fresh encrypted backup run inventory unavailable");
+  for(const run of source.workflow_runs){
+    if(run?.conclusion!=="success")continue;
+    const age=Date.now()-Date.parse(run.created_at);
+    if(!Number.isFinite(age)||age<0||age>48*60*60*1000)continue;
+    const jobs=await json("https://api.github.com/repos/"+repo+
+      "/actions/runs/"+run.id+"/jobs?per_page=100&page=1",token);
+    try{
+      const proof=verifyT41EncryptedBackupJobs({run,jobs});
+      if(proof.encryptedR2BackupVerified===true){
+        return run.id;
+      }
+    }catch{
+      // Do not accept success for apply=false or a run lacking origin proof.
+    }
+  }
+  stop("no existing fresh origin-pinned K2 encrypted EU-R2 backup; do NOT deploy");
+}
+
 async function cfRead(route){
   const id=requireEnv("CLOUDFLARE_ACCOUNT_ID");
   return json("https://api.cloudflare.com/client/v4/accounts/"+id+route,
@@ -140,6 +173,7 @@ async function preflight(){
     applicationUrl:appUrl,migrationUrl,securityLogUrl:auditUrl,
   }).exactProductionOriginVerified,"wrong production Neon URL");
   originalAuth();
+  const backupRunId=await verifyFreshExistingBackup();
   const live=await deployment(PROD),stage=await deployment(STAGE);
   requireTrue(live===BASE_VERSION,
     "live Production not exactly prior signed T41 FULL Worker");
@@ -180,10 +214,10 @@ async function preflight(){
   }finally{await db.client.end().catch(()=>{});}
   await mkdir(DATA,{recursive:true});
   await writeFile(path("baseline.json"),JSON.stringify({
-    prodVersion:live,stageVersion:stage,bindings,ids,
+    prodVersion:live,stageVersion:stage,bindings,ids,backupRunId,
     appHyperdrive:providerOrigin(a),auditHyperdrive:providerOrigin(b),
   }),{flag:"wx",mode:0o600});
-  console.log("T45 read-only production 70-table, auth, Hyperdrives, Stage and main: PASS");
+  console.log("T45 read-only production 70-table, auth, Hyperdrives, Stage, main and existing fresh encrypted backup: PASS (run "+backupRunId+")");
 }
 async function fence(){
   await mainFence();
