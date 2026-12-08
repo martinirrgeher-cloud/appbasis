@@ -1,0 +1,116 @@
+# ULC Linz T45: one-time authorized GitHub setup; manually dispatched only.
+# Deploys the reviewed XLSX import fix as a Worker-only update on existing 70-table schema.
+# Never run the obsolete T41 69-to-70 SQL release again.
+name: ULC Linz T45 - Production Import Worker ONLY (Manual GO)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type DEPLOY-ULC-T45-PRODUCTION-IMPORT-WORKER-ONLY'
+        type: string
+        required: true
+      expected_head_sha:
+        description: 'Current FULL 40-character main commit SHA after adding this workflow'
+        type: string
+        required: true
+      recovery_attestation:
+        description: 'Type T41-ISOLATED-RECOVERY-REVIEWED only after accepting the existing restore evidence'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  production-worker-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: m4-dr
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+      RECOVERY_ATTESTATION: ${{ inputs.recovery_attestation }}
+    steps:
+      - name: Reject stale SHA, non-main, or repeat attempt BEFORE provider access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          test "$CONFIRMATION" = 'DEPLOY-ULC-T45-PRODUCTION-IMPORT-WORKER-ONLY'
+          test "$RECOVERY_ATTESTATION" = 'T41-ISOLATED-RECOVERY-REVIEWED'
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_HEAD_SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Validate signed XLSX parser and T45 release code offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm --filter @appbasis/xlsx typecheck
+          pnpm --filter @appbasis/xlsx test
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t45-catalog-import-repair.test.mjs \
+            tooling/ulc-linz-t45-worker-only-release.test.mjs
+          test -z "$(git status --porcelain)"
+
+      - name: Read-only preflight - main, exact PROD, Stage, auth, Hyperdrives, schema 70, existing K2 backup
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-t45-worker-only-release.mjs preflight
+
+      - name: Build T45 signed FULL Worker and verify tests plus dry-run (no provider mutation)
+        run: node tooling/ulc-linz-t45-worker-only-release.mjs build
+
+      - name: Upload single reviewed Worker version only - no traffic change
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-t45-worker-only-release.mjs upload
+
+      - name: Final immutability fence, move T45 version to 100-percent, bounded live HTTP checks
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-t45-worker-only-release.mjs deploy
+
+      - name: Remove only owned temporary T45 worktrees / secret file even after failure
+        if: always()
+        shell: bash
+        run: |
+          if test -f tooling/ulc-linz-t45-worker-only-release.mjs; then
+            node tooling/ulc-linz-t45-worker-only-release.mjs cleanup
+          fi
