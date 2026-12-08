@@ -254,10 +254,17 @@ async function build(){
     if(!retained)await cleanupT45CatalogImportRepair(root);
   }
 }
-function parseUpload(bytes){
-  const entries=bytes.split("\n").filter(x=>x.trim()).flatMap(line=>{
-    try{return [JSON.parse(line)];}catch{return [];}
-  });
+export function parseUpload(bytes){
+  let entries=[];
+  try {
+    const complete=JSON.parse(bytes);
+    entries=Array.isArray(complete)?complete:[complete];
+  } catch {
+    // Wrangler may emit more than one newline-delimited JSON event.
+    entries=bytes.split("\n").filter(x=>x.trim()).flatMap(line=>{
+      try{return [JSON.parse(line)];}catch{return [];}
+    });
+  }
   const a=entries.filter(x=>x?.type==="version-upload"&&
     typeof x.version_id==="string");
   requireTrue(a.length===1,"unique Wrangler upload version ID not received");
