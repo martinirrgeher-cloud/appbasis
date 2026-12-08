@@ -66,6 +66,45 @@ export function patchT50TrainingBlocksUi(input) {
       "function resetTrainingBlockFilters() {",
     ].join("\n"),
     "category refresh hook");
+
+  s=once(s,
+    '    const payload = await requestJson("/api/modules/training-blocks");\n    if (generation !== trainingBlockSessionGeneration) return;',
+    [
+      '    const [payload,categoriesPayload] = await Promise.all([',
+      '      requestJson("/api/modules/training-blocks"),',
+      '      requestJson("/api/modules/training-blocks/categories"),',
+      '    ]);',
+      '    if (generation !== trainingBlockSessionGeneration) return;',
+      '    if (!Array.isArray(categoriesPayload?.options) ||',
+      '        !categoriesPayload.options.every(isExerciseCatalogOption))',
+      '      throw new Error("INVALID_SHARED_TRAINING_BLOCK_CATEGORIES");',
+      '    applyExerciseCatalogVocabulary(categoriesPayload.options);',
+    ].join("\n"),
+    "category dependency during first blocks bootstrap");
+  s=once(s,
+    '    const payload = await requestJson("/api/modules/training-blocks");\n    if (\n      generation !== trainingBlockSessionGeneration ||',
+    [
+      '    const [payload,categoriesPayload] = await Promise.all([',
+      '      requestJson("/api/modules/training-blocks"),',
+      '      requestJson("/api/modules/training-blocks/categories"),',
+      '    ]);',
+      '    if (',
+      '      generation !== trainingBlockSessionGeneration ||',
+    ].join("\n"),
+    "category dependency during block overview refresh");
+  s=once(s,
+    '      requestId !== trainingBlockAudienceRequestId\n    ) return;\n    if (\n      payload?.module?.moduleId',
+    [
+      '      requestId !== trainingBlockAudienceRequestId',
+      '    ) return;',
+      '    if (!Array.isArray(categoriesPayload?.options) ||',
+      '        !categoriesPayload.options.every(isExerciseCatalogOption))',
+      '      throw new Error("INVALID_SHARED_TRAINING_BLOCK_CATEGORIES");',
+      '    applyExerciseCatalogVocabulary(categoriesPayload.options);',
+      '    if (',
+      '      payload?.module?.moduleId',
+    ].join("\n"),
+    "safe refresh contract after matching generation");
   s=once(s,
     "  const creating = trainingBlockSelected === null;\n  let saveSucceeded = false;",
     "  const creating = trainingBlockSelected === null;\n  let blockWriteStarted = false;\n  let saveSucceeded = false;",
