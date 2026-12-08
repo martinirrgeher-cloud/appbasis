@@ -1,0 +1,43 @@
+name: ULC Linz T46/T47/T48 - alphabetical menus, dependent filters, scoped XLSX (SOURCE ONLY)
+
+on:
+  pull_request:
+    paths:
+      - "tooling/ulc-linz-t46-alphabetic-dropdowns.mjs"
+      - "tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs"
+      - "tooling/ulc-linz-t47-catalog-filters.mjs"
+      - "tooling/ulc-linz-t47-catalog-filters.test.mjs"
+      - "tooling/ulc-linz-t48-filtered-export.mjs"
+      - "tooling/ulc-linz-t48-filtered-export.test.mjs"
+      - ".github/workflows/ulc-linz-t46-alphabetic-dropdowns-source.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  t46-offline-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Validate alphabetical dropdowns, dependent filters and scoped XLSX in signed Stage/Prod (no provider)
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-t46-alphabetic-dropdowns.mjs
+          node --check tooling/ulc-linz-t47-catalog-filters.mjs
+          node --check tooling/ulc-linz-t48-filtered-export.mjs
+          node --test --test-concurrency=1 tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs tooling/ulc-linz-t47-catalog-filters.test.mjs tooling/ulc-linz-t48-filtered-export.test.mjs
+          test -z "$(git status --porcelain)"
