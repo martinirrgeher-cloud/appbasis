@@ -12,11 +12,11 @@ import {createHash} from "node:crypto";
 import {readFile,writeFile,readdir} from "node:fs/promises";
 import {join} from "node:path";
 import {
-  assembleT48FilteredCatalogExport,cleanupT48FilteredCatalogExport,
-} from "./ulc-linz-t48-filtered-export.mjs";
+  assembleT50SharedBlockCategories,cleanupT50SharedBlockCategories,
+} from "./ulc-linz-t50-shared-block-categories.mjs";
 
-export const CANDIDATE_REVISION="ulc-t48-filtered-export-20261208";
-export const CANDIDATE_FEATURE="ulc-t48-filtered-catalog-export";
+export const CANDIDATE_REVISION="ulc-t50-shared-block-categories-20261208";
+export const CANDIDATE_FEATURE="ulc-t50-shared-block-categories-info-row";
 export const CANDIDATE_RUNTIME_MARKER="ULC_LINZ_CANDIDATE_REVISION:"+CANDIDATE_REVISION;
 export const CANDIDATE_WORKER_FILES=Object.freeze([
   "apps/ulc-linz/worker/ui.ts",
@@ -24,6 +24,7 @@ export const CANDIDATE_WORKER_FILES=Object.freeze([
   "apps/ulc-linz/worker/exercise-catalog-ui.ts",
   "apps/ulc-linz/worker/exercise-catalog-single-sheet.ts",
   "apps/ulc-linz/worker/exercise-catalog-options-ui.ts",
+  "apps/ulc-linz/worker/training-blocks-ui.ts",
 ]);
 function ensure(ok,why){if(!ok)throw Error("ULC RELEASE CANDIDATE STOP: "+why);}
 export const CANDIDATE_SOURCE_ROOTS=Object.freeze([
@@ -70,7 +71,7 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
   ensure(typeof keepBuild==="boolean","invalid source-only parameter");
   let source,retained=false;
   try{
-    source=await assembleT48FilteredCatalogExport({keepBuild:true});
+    source=await assembleT50SharedBlockCategories({keepBuild:true});
     ensure(source.featureId===CANDIDATE_FEATURE&&
       source.databaseMigrations===0&&source.providerWrites===0&&
       source.requires70TableSchema===true&&source.deployApproved===false,
@@ -124,11 +125,11 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
     retained=keepBuild;
     return keepBuild?{...source,...proof}:proof;
   }finally{
-    if(source&&!retained)await cleanupT48FilteredCatalogExport(source);
+    if(source&&!retained)await cleanupT50SharedBlockCategories(source);
   }
 }
 export async function cleanupUlcReleaseCandidate(source){
-  await cleanupT48FilteredCatalogExport(source);
+  await cleanupT50SharedBlockCategories(source);
 }
 if(process.argv[1]&&import.meta.url===new URL("file://"+process.argv[1]).href){
   process.stdout.write(JSON.stringify(await assembleUlcReleaseCandidate())+"\n");
