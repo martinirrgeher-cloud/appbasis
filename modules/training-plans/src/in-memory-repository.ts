@@ -4,6 +4,7 @@ import {
   type TrainingPlanCreateResult,
   type TrainingPlanLifecycleRepository,
   type TrainingPlanRepository,
+  type TrainingPlanExerciseRevision,
   type TrainingPlanRevision,
   type TrainingPlanDeletionReplayResult,
   type TrainingPlanRevisionAppendResult,
@@ -438,19 +439,26 @@ function clonePlan(plan: TrainingPlanSnapshot): TrainingPlanSnapshot {
   return Object.freeze({ ...plan, revision: cloneRevision(plan.revision) });
 }
 
+function cloneExerciseWithSets<T extends TrainingPlanExerciseRevision>(item: T): T {
+  return Object.freeze({
+    ...item,
+    ...(item.setDetails
+      ? {setDetails: Object.freeze(item.setDetails.map((row) => Object.freeze({...row})))}
+      : {}),
+  });
+}
+
 function cloneRevision(revision: TrainingPlanRevision): TrainingPlanRevision {
   return Object.freeze({
     ...revision,
     items: Object.freeze(
       revision.items.map((item) =>
         item.kind === "exercise"
-          ? Object.freeze({ ...item })
+          ? cloneExerciseWithSets(item)
           : Object.freeze({
               ...item,
               exercises: Object.freeze(
-                item.exercises.map((exercise) =>
-                  Object.freeze({ ...exercise }),
-                ),
+                item.exercises.map(cloneExerciseWithSets),
               ),
             }),
       ),
