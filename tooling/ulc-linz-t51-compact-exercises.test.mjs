@@ -27,7 +27,8 @@ test("T51 never guesses among multiple numeric parameters or overwrites legacy u
   const resolver=text.slice(begin,end);
   assert.match(resolver,/if \(item.unit\)/);
   assert.match(resolver,/matches.length === 1 \? matches\[0\] : null/);
-  assert.match(resolver,/if \(numeric.length === 1\) return numeric\[0\]/);
+  assert.match(resolver,/if \(item.amount\) return null/);
+  assert.match(resolver,/return numeric.length === 1 \? numeric\[0\] : null/);
   assert.match(resolver,/return null;/);
   assert.match(text,/const unit = numericParameter \? null : trainingPlanTextField/);
   assert.match(text,/amount: primary \? defaults.get\(primary.key\) \|\| "" : ""/);
@@ -54,4 +55,40 @@ test("T51 mobile exercise UI is compact without discarding editor or video and i
   assert.match(blocks,/trainingBlockExerciseCompactSummary\(/);
   assert.match(blocks,/trainingBlockInfoPrivateMedia/);
   assert.throws(()=>patchT51TrainingBlocksUi(blocks),/T51 SOURCE STOP/);
+});
+
+test("T51 dynamic numeric parameter binding preserves filled unitted and unitless legacy amounts",async()=>{
+  const text=patchT51TrainingPlansUi(await readFile(PLAN,"utf8"));
+  const start=text.indexOf("function trainingPlanNumericCatalogParameter(item) {");
+  const end=text.indexOf("function trainingPlanExerciseFields(",start);
+  assert.ok(start>0&&end>start);
+  const resolver=new Function("exerciseCatalogItems",
+    text.slice(start,end)+"\nreturn trainingPlanNumericCatalogParameter;")([
+    {id:"strength",parameters:[
+      {key:"sets",inputType:"number",unit:"",label:"Sätze",defaultValue:"3"},
+      {key:"weight",inputType:"number",unit:"kg",label:"Gewicht",defaultValue:null},
+    ]},
+    {id:"two",parameters:[
+      {key:"weight",inputType:"number",unit:"kg",label:"Gewicht",defaultValue:null},
+      {key:"power",inputType:"number",unit:"W",label:"Leistung",defaultValue:null},
+    ]},
+  ]);
+  assert.equal(resolver({sourceExerciseId:"strength",amount:"",unit:""})?.label,
+    "Gewicht", "blank weight should show the correct optional field");
+  assert.equal(resolver({sourceExerciseId:"strength",amount:"70",unit:"kg"})?.key,
+    "weight","already unit-bound weight remains correctly labeled");
+  assert.equal(resolver({sourceExerciseId:"strength",amount:"10 m",unit:""}),null,
+    "unitless legacy distance must not become weight in kilograms");
+  assert.equal(resolver({sourceExerciseId:"strength",amount:"10",unit:""}),null,
+    "all filled unitless legacy values preserve the generic editor");
+  assert.equal(resolver({sourceExerciseId:"strength",amount:"",unit:"kg"}),null,
+    "orphan legacy units remain visible, never silently hidden");
+  assert.equal(resolver({sourceExerciseId:"strength",amount:"10",unit:"m"}),null,
+    "unknown legacy units may not be rewritten");
+  assert.equal(resolver({sourceExerciseId:"two",amount:"",unit:""}),null,
+    "two empty numeric parameters cannot be saved in one legacy amount slot");
+  assert.equal(resolver({sourceExerciseId:"two",amount:"75",unit:"kg"})?.key,
+    "weight", "unambiguous existing catalog unit still maps correctly");
+  assert.equal(resolver({sourceExerciseId:null,amount:"",unit:""}),null);
+  assert.equal(resolver({sourceExerciseId:"missing",amount:"",unit:""}),null);
 });
