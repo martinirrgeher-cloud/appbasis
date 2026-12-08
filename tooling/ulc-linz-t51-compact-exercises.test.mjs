@@ -31,7 +31,8 @@ test("T51 never guesses among multiple numeric parameters or overwrites legacy u
   assert.match(resolver,/return null;/);
   assert.match(text,/const unit = numericParameter \? null : trainingPlanTextField/);
   assert.match(text,/amount: primary \? defaults.get\(primary.key\) \|\| "" : ""/);
-  assert.match(text,/unit: primary\?\.unit \|\| ""/);
+  assert.match(text,/unit: primary && defaults.get\(primary.key\) \? primary.unit : ""/);
+  assert.doesNotMatch(text,/unit: primary\?\.unit \|\| ""/);
   assert.match(text,/function trainingPlanExercisePayload\(/);
   assert.match(text,/amount: trainingPlanOptionalText\(item.amount\)/);
   assert.match(text,/unit: trainingPlanOptionalText\(item.unit\)/);

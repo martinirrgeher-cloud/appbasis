@@ -105,6 +105,12 @@ export function patchT51TrainingPlansUi(input) {
       "    (numeric.length === 1 ? numeric[0] : null);",
     ].join("\n"),
     "keep optional single numeric catalog parameter visible even with no default");
+  // An optional unfilled amount must not leave a phantom unit behind:
+  // save-back-to-template validates amount+unit as an atomic pair.
+  s=once(s,
+    '    unit: primary?.unit || "",',
+    '    unit: primary && defaults.get(primary.key) ? primary.unit : "",',
+    "empty optional numeric values may not persist an unattached unit");
   // Compact on phones but keep 40px controls, all edit actions and multiline notes.
   s=once(s,
     ".training-plan-exercise-grid textarea { min-height: 58px; }",
