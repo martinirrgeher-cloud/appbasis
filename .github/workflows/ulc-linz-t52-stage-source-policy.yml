@@ -1,0 +1,48 @@
+name: ULC T52 Stage-only source security checks (NO DEPLOY)
+
+on:
+  pull_request:
+    paths:
+      - "tooling/ulc-linz-t52-stage-only-release.mjs"
+      - "tooling/ulc-linz-t52-stage-only-release.test.mjs"
+      - "tooling/ulc-linz-t52-stage-provenance.mjs"
+      - "tooling/ulc-linz-t52-stage-provenance.test.mjs"
+      - "tooling/ulc-linz-permanent-stage-worker-release.mjs"
+      - ".github/workflows/ulc-linz-t52-stage-only-release.yml"
+      - ".github/workflows/ulc-linz-t52-stage-source-policy.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Parse Stage workflow YAML (NO RUN)
+        run: ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-t52-stage-only-release.yml
+      - name: Typecheck source shape and prove Stage-only release without secrets or provider credentials
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-t52-stage-only-release.mjs
+          node --check tooling/ulc-linz-t52-stage-provenance.mjs
+          node --check tooling/ulc-linz-permanent-stage-worker-release.mjs
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t52-stage-only-release.test.mjs \
+            tooling/ulc-linz-t52-stage-provenance.test.mjs \
+            tooling/ulc-linz-permanent-release.test.mjs
+          test -z "$(git status --porcelain)"

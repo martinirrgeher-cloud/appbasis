@@ -16,9 +16,11 @@ import {normalizedBindings,trafficVersion,providerOrigin} from
   "./ulc-linz-t45-worker-only-release.mjs";
 import {assembleUlcReleaseCandidate,cleanupUlcReleaseCandidate,
   CANDIDATE_REVISION,CANDIDATE_FEATURE,CANDIDATE_RUNTIME_MARKER} from "./ulc-linz-release-candidate.mjs";
-import {verifyReleaseSession,readLastSuccessfulRelease,
+import {verifyReleaseSession,
   verifyPreviousRuntime,verifyCandidateAdvance,verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
+import {readEffectiveStageReleaseRecord,verifyCombinedCandidateAfterStageOnly}
+  from "./ulc-linz-t52-stage-provenance.mjs";
 
 const STAGE="appbasis-ulc-linz";
 const PROD="appbasis-ulc-linz-production";
@@ -38,7 +40,7 @@ function guard(){
   verifyReleaseSession(process.env);
 }
 async function previousRecord(){
-  return readLastSuccessfulRelease({
+  return readEffectiveStageReleaseRecord({
     repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),
     token:env("GH_TOKEN"),
   });
@@ -95,6 +97,9 @@ async function preflight(){
     parsed.securityLog.user==="appbasis_ulc_linz_preview_security_log",
     "credentials are not scoped to isolated Stage");
   const previous=await previousRecord();
+  // A standalone Stage release must NOT make the original already-published
+  // combined candidate look new. This guard runs before Stage provider access.
+  verifyCombinedCandidateAfterStageOnly(previous,CANDIDATE_REVISION);
   const stage=await deployment(STAGE),prod=await deployment(PROD);
   const original=await cf("/workers/scripts/"+STAGE+"/versions/"+stage);
   const stageBuild=original?.result?.resources?.bindings?.find(b=>
@@ -155,7 +160,8 @@ async function fence(){
   const old=await baseline();
   const prior=await previousRecord();
   must(prior.deploymentId===old.previous.deploymentId&&
-    prior.productionVersion===old.previous.productionVersion,
+    prior.productionVersion===old.previous.productionVersion&&
+    prior.stageEvidenceId===old.previous.stageEvidenceId,
     "newer signed release evidence appeared during Stage job");
   must(await deployment(STAGE)===old.stage&&
     await deployment(PROD)===old.prod,"Stage/Production versions changed since preflight");
@@ -181,6 +187,8 @@ async function build(){
       root.requires70TableSchema===true&&root.databaseMigrations===0&&
       root.providerWrites===0&&root.deployApproved===false,
       "reviewed 70-table Stage candidate missing or unsigned");
+    verifyCombinedCandidateAfterStageOnly(
+      old.previous,root.candidateRevision,root.candidateDigest);
     verifyCandidateAdvance({
       previous:old.previous,revision:root.candidateRevision,
       digest:root.candidateDigest,

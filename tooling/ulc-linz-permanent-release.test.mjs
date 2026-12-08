@@ -282,7 +282,8 @@ test("Protected release runners do not pin historic Worker version for every upd
     assert.match(source,/verifyCandidateAdvance/);
     assert.match(source,/verifyGreenMainCI/);
     assert.match(source,/CANDIDATE_RUNTIME_MARKER/);
-    assert.match(source,/readLastSuccessfulRelease/);
+    // Production preserves the immutable combined release ledger; Stage
+    // additionally incorporates independently verified Stage-only evidence.
     assert.match(source,/verifyReleaseSession/);
     assert.match(source,/databaseMigrations===0/);
     assert.match(source,/requires70TableSchema===true/);
@@ -290,6 +291,9 @@ test("Protected release runners do not pin historic Worker version for every upd
     assert.doesNotMatch(source,/9d4fc3c4-2f2b-47c9-a808-9b689ad8a9f0|1abec3f1-5ca1/);
     assert.doesNotMatch(source,/\b(DROP TABLE|TRUNCATE|UPDATE public\.|DELETE FROM)\b/i);
   }
+  assert.match(stage,/readEffectiveStageReleaseRecord/);
+  assert.match(stage,/stageEvidenceId/);
+  assert.match(prod,/readLastSuccessfulRelease/);
   assert.match(stage,/verifyPreviousRuntime/);
   assert.match(stage,/generated-preview-ulc-linz/);
   assert.match(stage,/cfg\.keep_vars===true/);

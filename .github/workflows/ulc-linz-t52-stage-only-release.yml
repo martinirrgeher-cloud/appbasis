@@ -1,0 +1,91 @@
+# T52: exclusively TESTVERSION Worker deployment, no Production job or SQL.
+# Only a separate operator-initiated run on main after explicit Stage GO.
+name: ULC Linz T52 – Testversion individuelle Kraftsätze (STAGE ONLY)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t52-testversion-only:
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: generated-preview-ulc-linz
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require explicit one-click Stage-only main run, first attempt, no optional fields
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          test "$GITHUB_REPOSITORY" = 'martinirrgeher-cloud/appbasis'
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-t52-stage-only-release.yml@refs/heads/main" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Check signed T51/T52 source, module integrity, DB v3 proposal and existing ULC regressions OFFLINE
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-t52-stage-only-release.mjs
+          node --check tooling/ulc-linz-t52-stage-provenance.mjs
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t51-compact-exercises.test.mjs \
+            tooling/ulc-linz-t52-individual-sets.test.mjs \
+            tooling/ulc-linz-t52-stage-only-release.test.mjs \
+            tooling/ulc-linz-t52-stage-provenance.test.mjs \
+            tooling/ulc-linz-permanent-release.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: READ-ONLY Stage v3 schema/role and Stage+Production versions/auth/Hyperdrive/main CI preflight
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+        run: node tooling/ulc-linz-t52-stage-only-release.mjs preflight
+      - name: Assemble reviewed T52 full Worker; module/ULC TypeScript and real Wrangler DRY-RUN
+        run: node tooling/ulc-linz-t52-stage-only-release.mjs build
+      - name: Deploy reviewed T52 candidate to TESTVERSION ONLY; verify 100% Stage, auth and unchanged Production
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-t52-stage-only-release.mjs deploy
+      - name: Record signed T52 Stage-only success, leaving Production release ledger untouched
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-t52-stage-only-release.mjs record
+      - name: Cleanup only T52-owned disposable source worktrees
+        if: always()
+        run: |
+          if test -f tooling/ulc-linz-t52-stage-only-release.mjs; then
+            node tooling/ulc-linz-t52-stage-only-release.mjs cleanup
+          fi
