@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {patchT51TrainingPlansUi} from "./ulc-linz-t51-compact-exercises.mjs";
-import {patchT52TrainingPlansUi} from "./ulc-linz-t52-individual-sets.mjs";
+import {patchT52TrainingPlansUi,assembleT52IndividualSets,cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
 const PLAN=new URL("../apps/ulc-linz/worker/training-plans-ui.ts",import.meta.url);
 async function compiled() {
@@ -53,4 +53,27 @@ test("T52 serializes three different weights without rewriting legacy compact pl
       {repetitions:"10",amount:"130",unit:"kg"},
     ],
   });
+});
+
+test("T52 reconstructs both signed T51 targets and overlays only the reviewed backend",async()=>{
+  let source;
+  try {
+    source=await assembleT52IndividualSets({keepBuild:true});
+    assert.equal(source.featureId,"ulc-t52-individual-training-sets");
+    assert.equal(source.requiresTrainingPlanSchemaVersion,3);
+    assert.equal(source.deployApproved,false);
+    assert.equal(source.providerWrites,0);
+    assert.equal(source.databaseMigrations,1);
+    for(const root of [source.stageRoot,source.productionRoot]){
+      const {join}=await import("node:path");
+      const ui=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
+      const data=await readFile(join(root,"modules/training-plans/src/training-plan.ts"),"utf8");
+      const manifest=JSON.parse(await readFile(join(root,"modules/training-plans/appbasis.module.json"),"utf8"));
+      assert.match(ui,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
+      assert.match(data,/MAX_DETAILED_SETS = 30/);
+      assert.equal(manifest.database.schemaVersion,3);
+    }
+  }finally {
+    if(source)await cleanupT52IndividualSets(source);
+  }
 });
