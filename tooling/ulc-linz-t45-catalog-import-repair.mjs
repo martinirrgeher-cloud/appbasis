@@ -15,7 +15,7 @@ import {patchT42ImportPreviewUi} from "./ulc-linz-t42-import-preview-ui-fix.mjs"
 import {patchT43StageImportContractUi} from "./ulc-linz-t43-exercise-import-v3-stage-fix.mjs";
 
 export const T45_XLSX_BASE_BLOB="b4ac67d9fde3c67acbbbbd1df24e3176851bdddc";
-export const T45_XLSX_REVIEWED_BLOB="f7d97708cd2807c8317f348bcc5e03aefb43f938";
+export const T45_XLSX_REVIEWED_BLOB="92b08cf1dad08f2ea95b2b5e5cca9f244ac7f8a6";
 export const T45_SIGNED_T29_UI_BLOB="2674ef507fa13c5ab66dbedcf6a84e2ee5bfec60";
 const XLSX="packages/xlsx/src/index.ts";
 const UI="apps/ulc-linz/worker/exercise-catalog-ui.ts";
