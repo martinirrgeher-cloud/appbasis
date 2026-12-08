@@ -30,6 +30,17 @@ export function patchT54CatalogService(source){
     "update read-before-validation");
   return s;
 }
+export function patchT54CatalogRuntime(source){
+  // Standard-module duplicate detection reads every existing exercise.
+  // Include inactive vocabulary in its READ definition so historical rows
+  // can be normalized. All new assignments remain separately active-only
+  // in assertUlcExerciseItemVocabulary under the original org write lock.
+  return change(source,
+    '    const selected=(await this.#vocabulary.list(organizationId))\n      .filter(option=>option.isActive);',
+    '    const selected=await this.#vocabulary.list(organizationId);',
+    "standard-module duplicate candidate historical vocabulary");
+}
+
 export function patchT54CatalogUi(source){
   let s=source;
   s=change(s,
@@ -165,6 +176,7 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
       for(const [name,patch] of [
         ["exercise-catalog-service.ts",patchT54CatalogService],
         ["exercise-catalog-ui.ts",patchT54CatalogUi],
+        ["exercise-catalog-runtime.ts",patchT54CatalogRuntime],
         ["exercise-catalog-single-sheet.ts",patchT54SingleSheet],
         ["training-blocks-service.ts",patchT54TrainingBlocksService],
         ["training-blocks-ui.ts",patchT54TrainingBlocksUi],
@@ -180,6 +192,7 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
     const changed=[
       "exercise-catalog-options.ts","exercise-catalog-options-ui.ts",
       "exercise-catalog-service.ts","exercise-catalog-ui.ts",
+      "exercise-catalog-runtime.ts",
       "exercise-catalog-single-sheet.ts","training-blocks-service.ts",
       "training-blocks-ui.ts","postgres.ts",
     ];
