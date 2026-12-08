@@ -94,6 +94,10 @@ export function patchT47CatalogFilters(source){
     '  const materialKey = elements.exerciseCatalogMaterialFilter?.value || "";',
     "read material key instead of fuzzy text");
   source=exactly(source,
+    '  if (elements.exerciseCatalogVideoFilter) elements.exerciseCatalogVideoFilter.value = "all";\n  updateExerciseCatalogFilterBadge();\n  renderExerciseCatalogList();',
+    '  if (elements.exerciseCatalogVideoFilter) elements.exerciseCatalogVideoFilter.value = "all";\n  renderT47CatalogFilters();\n  updateExerciseCatalogFilterBadge();\n  renderExerciseCatalogList();',
+    "rebuild all subcategories after filter reset");
+  source=exactly(source,
     '    if (category && item.categoryKey !== category) return false;',
     '    if (category && item.categoryKey !== category) return false;\n    if (!t47CatalogMatchesOptionFilters(item,subcategoryKey,materialKey,exerciseCatalogVocabulary)) return false;',
     "exact subcategory and material match");
