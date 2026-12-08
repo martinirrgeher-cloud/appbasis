@@ -41,7 +41,7 @@ export async function inspectOne({
     isAuthorizationDenied:response.status===401||response.status===403,
     serverError:response.status>=500,
   };
-  // Do not access response.text()/json()/body: never leak sensitive data.
+  // Do not access HTTP response bodies: never leak sensitive data.
   return Object.freeze(result);
 }
 export async function diagnose({request=fetch}={}){
