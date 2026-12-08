@@ -23,7 +23,7 @@ const voc=[
   {kind:"material",key:"mat-old",label:"Alter Typ",isActive:false},
 ];
 const categoryLabel=key=>voc.find(x=>x.kind==="category"&&x.key===key)?.label||key;
-const values=arr=>arr.map(x=>x.value);
+const values=arr=>[...arr].map(x=>x.value);
 test("No category shows all active subcategories, with readable category disambiguation",()=>{
   assert.deepEqual(t47CatalogFilterChoices(voc,"subcategory","",categoryLabel).map(x=>x.label),[
     "Kraft · Drills","Laufen · ABC","Laufen · Drills",
