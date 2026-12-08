@@ -9,7 +9,7 @@
  * This prevents a useless re-deploy immediately after enabling the workflow.
  */
 import {createHash} from "node:crypto";
-import {readFile} from "node:fs/promises";
+import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {
   assembleT48FilteredCatalogExport,cleanupT48FilteredCatalogExport,
@@ -17,6 +17,7 @@ import {
 
 export const CANDIDATE_REVISION="ulc-t48-filtered-export-20261208";
 export const CANDIDATE_FEATURE="ulc-t48-filtered-catalog-export";
+export const CANDIDATE_RUNTIME_MARKER="ULC_LINZ_CANDIDATE_REVISION:"+CANDIDATE_REVISION;
 export const CANDIDATE_WORKER_FILES=Object.freeze([
   "apps/ulc-linz/worker/ui.ts",
   "apps/ulc-linz/worker/index.ts",
@@ -34,6 +35,23 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
       source.databaseMigrations===0&&source.providerWrites===0&&
       source.requires70TableSchema===true&&source.deployApproved===false,
       "unauthorized unsigned/migration candidate source");
+    // The exact reviewed revision must be visible in LIVE /app.js, not
+    // inferred only from a Git SHA or the presence of older feature markers.
+    // Append this benign JS comment inside the existing signed client
+    // script, preserving all T45/T46/T47/T48 modules and selection state.
+    const marker="/* "+CANDIDATE_RUNTIME_MARKER+" */";
+    const anchor="export const ULC_LINZ_APP_SCRIPT = "+
+      String.fromCharCode(96)+'const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";';
+    for(const root of [source.stageRoot,source.productionRoot]){
+      const file=join(root,"apps/ulc-linz/worker/ui.ts");
+      const original=await readFile(file,"utf8");
+      ensure(original.split(anchor).length===2&&!original.includes(marker),
+        "signed main UI revision insertion anchor changed");
+      const next=original.replace(anchor,anchor+"\n"+marker);
+      await writeFile(file,next,{mode:0o644});
+      ensure((await readFile(file,"utf8")).includes(marker),
+        "signed UI candidate marker write failed");
+    }
     const sha=new Map();
     for(const root of [source.stageRoot,source.productionRoot]){
       const hash=createHash("sha256");
@@ -48,6 +66,7 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
     ensure(stageDigest===prodDigest,"Stage/Production signed source mismatch");
     const proof=Object.freeze({
       candidateRevision:CANDIDATE_REVISION,
+      candidateRuntimeMarker:CANDIDATE_RUNTIME_MARKER,
       candidateFeature:CANDIDATE_FEATURE,
       candidateDigest:stageDigest,
       changedDatabaseTables:0,databaseMigrations:0,providerWrites:0,
