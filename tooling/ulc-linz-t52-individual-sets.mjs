@@ -120,6 +120,8 @@ export function patchT52TrainingPlansUi(input) {
     [
       "function trainingPlanDetailedNumericParameter(item) {",
       "  const rows = Array.isArray(item.setDetails) ? item.setDetails : [];",
+      "  // Legacy unitless amounts must NOT silently become kilograms.",
+      "  if (rows.some((row) => (row.amount && !row.unit) || (!row.amount && row.unit))) return null;",
       "  const valued = rows.find((row) => row.amount && row.unit);",
       "  const inferred = trainingPlanNumericCatalogParameter({",
       "    ...item, amount: valued?.amount || \"\", unit: valued?.unit || \"\",",
