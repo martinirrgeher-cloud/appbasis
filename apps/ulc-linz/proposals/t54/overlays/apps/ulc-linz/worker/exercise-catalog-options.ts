@@ -31,13 +31,6 @@ export interface UlcExerciseOptionTx {
 export interface UlcExerciseOptionSqlClient extends UlcExerciseOptionTx {
   begin<T>(fn: (tx: UlcExerciseOptionTx)=>Promise<T>): PromiseLike<T>;
 }
-export class UlcExerciseOptionInUseError extends Error {
-  readonly code="EXERCISE_OPTION_IN_USE";
-  constructor(){
-    super("Option is used by existing exercises or has subcategories.");
-    this.name="UlcExerciseOptionInUseError";
-  }
-}
 export class UlcExerciseOptionConflictError extends Error {
   readonly code = "EXERCISE_OPTION_CONFLICT";
   constructor() {
@@ -340,7 +333,7 @@ export class PostgresUlcExerciseOptionRepository {
           ") AS in_use",
         ].join(" "),[org,body.kind,body.key,body.label,current.parentKey]);
         if(references.length!==1||references[0]?.in_use!==false)
-          throw new UlcExerciseOptionInUseError();
+          throw new UlcExerciseOptionConflictError();
         rows=await tx.unsafe([
           "DELETE FROM public.ulc_linz_exercise_option",
           "WHERE organization_id=$1 AND kind=$2 AND key=$3",
@@ -359,20 +352,38 @@ export class PostgresUlcExerciseOptionRepository {
     });
   }
 }
+/** Existing assignments remain valid when an option is deactivated.
+ * Only the EXACT already-stored association may be retained by UPDATE;
+ * CREATE and any newly selected inactive value remain forbidden.
+ */
 export function assertUlcExerciseItemVocabulary(
- input:CreateUlcExerciseCatalogItemInput,options:readonly UlcExerciseOption[]
+ input:CreateUlcExerciseCatalogItemInput,
+ options:readonly UlcExerciseOption[],
+ previous?:Pick<CreateUlcExerciseCatalogItemInput,
+  "categoryKey"|"subcategory"|"equipment"|"parameters">,
 ):void{
-  const selected=options.filter(o=>o.isActive);
-  if(!selected.some(o=>o.kind==="category"&&o.key===input.categoryKey))
-    invalid("Unbekannte Übungskategorie");
-  if(input.subcategory && !selected.some(o=>o.kind==="subcategory"&&
-     o.parentKey===input.categoryKey&&o.label===input.subcategory))
-    invalid("Unbekannte Unterkategorie");
+  const valid=(kind:UlcExerciseOptionKind,
+    matches:(option:UlcExerciseOption)=>boolean,
+    wasPreviouslyAssigned:boolean)=>{
+    const option=options.find(o=>o.kind===kind&&matches(o));
+    return option!==undefined&&(option.isActive||wasPreviouslyAssigned);
+  };
+  if(!valid("category",o=>o.key===input.categoryKey,
+    previous?.categoryKey===input.categoryKey))
+    invalid("Unbekannte oder deaktivierte Übungskategorie");
+  if(input.subcategory&&!valid("subcategory",o=>
+    o.parentKey===input.categoryKey&&o.label===input.subcategory,
+    previous?.categoryKey===input.categoryKey&&
+    previous?.subcategory===input.subcategory))
+    invalid("Unbekannte oder deaktivierte Unterkategorie");
   for(const label of input.equipment??[])
-    if(!selected.some(o=>o.kind==="material"&&o.label===label))
-      invalid("Unbekanntes Material");
+    if(!valid("material",o=>o.label===label,
+      previous?.equipment?.includes(label)===true))
+      invalid("Unbekanntes oder deaktiviertes Material");
   for(const param of input.parameters??[])
-    if(!selected.some(o=>o.kind==="parameter"&&o.key===param.key&&
-      o.inputType===param.inputType))
-      invalid("Unbekannter Planungsparameter");
+    if(!valid("parameter",o=>o.key===param.key&&
+      o.inputType===param.inputType,
+      previous?.parameters?.some(p=>p.key===param.key&&
+        p.inputType===param.inputType)===true))
+      invalid("Unbekannter oder deaktivierter Planungsparameter");
 }
