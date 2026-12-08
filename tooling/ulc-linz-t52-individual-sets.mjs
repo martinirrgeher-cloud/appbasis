@@ -11,6 +11,7 @@ const PLAN="apps/ulc-linz/worker/training-plans-ui.ts";
 const OWNED=[
   "modules/training-plans/src/training-plan.ts",
   "modules/training-plans/src/repository.ts",
+  "modules/training-plans/src/index.ts",
   "modules/training-plans/src/service.ts",
   "modules/training-plans/src/postgres-repository.ts",
   "modules/training-plans/src/in-memory-repository.ts",
