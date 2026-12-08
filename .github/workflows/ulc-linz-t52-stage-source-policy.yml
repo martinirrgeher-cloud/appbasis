@@ -5,6 +5,9 @@ on:
     paths:
       - "tooling/ulc-linz-t52-stage-only-release.mjs"
       - "tooling/ulc-linz-t52-stage-only-release.test.mjs"
+      - "tooling/ulc-linz-t52-stage-provenance.mjs"
+      - "tooling/ulc-linz-t52-stage-provenance.test.mjs"
+      - "tooling/ulc-linz-permanent-stage-worker-release.mjs"
       - ".github/workflows/ulc-linz-t52-stage-only-release.yml"
       - ".github/workflows/ulc-linz-t52-stage-source-policy.yml"
 
@@ -36,5 +39,10 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-t52-stage-only-release.mjs
-          node --test --test-concurrency=1 tooling/ulc-linz-t52-stage-only-release.test.mjs
+          node --check tooling/ulc-linz-t52-stage-provenance.mjs
+          node --check tooling/ulc-linz-permanent-stage-worker-release.mjs
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t52-stage-only-release.test.mjs \
+            tooling/ulc-linz-t52-stage-provenance.test.mjs \
+            tooling/ulc-linz-permanent-release.test.mjs
           test -z "$(git status --porcelain)"

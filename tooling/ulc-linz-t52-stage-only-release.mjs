@@ -21,6 +21,8 @@ import {assembleT52IndividualSets,cleanupT52IndividualSets}
   from "./ulc-linz-t52-individual-sets.mjs";
 import {canonicalUlcSourceDigest}
   from "./ulc-linz-release-candidate.mjs";
+import {recordT52StageOnlyEvidence}
+  from "./ulc-linz-t52-stage-provenance.mjs";
 import {verifyReleaseSession,readLastSuccessfulRelease,
   verifyPreviousRuntime,verifyCandidateAdvance,verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
@@ -321,6 +323,7 @@ async function build(){
     await writeFile(path("owned.json"),JSON.stringify({
       buildRoot:root.buildRoot,stageRoot:root.stageRoot,
       productionRoot:root.productionRoot,
+      candidateDigest:root.candidateDigest,
     }),{flag:"wx",mode:0o600});
     retained=true;
     console.log("ULC T52 STAGE-ONLY FULL Worker: TYPES/DOCS/CATALOG/DRYRUN PASS");
@@ -379,12 +382,43 @@ async function deploy(){
   }
   console.log("ULC T52 STAGE LIVE @100% individual sets, auth/ACL checked, PRODUCTION preserved; no SQL");
 }
+
+async function record(){
+  guard();await mainFence();
+  await verifyGreenMainCI({
+    repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
+  });
+  const old=await baseline();
+  const owned=JSON.parse(await readFile(path("owned.json"),"utf8"));
+  must(/^[a-f0-9]{64}$/.test(owned.candidateDigest||""),
+    "signed T52 source digest missing");
+  const stage=await deployment(STAGE),prod=await deployment(PROD);
+  must(stage!==old.stage&&prod===old.prod,
+    "Stage-only LIVE not confirmed or Production Worker drifted");
+  const raw=await cf("/workers/scripts/"+STAGE+"/versions/"+stage);
+  must(raw?.result?.resources?.bindings?.some(b=>
+    b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
+    b.text===env("GITHUB_SHA")),
+    "T52 new Stage version missing exact main build SHA");
+  must(JSON.stringify(normalizedBindings(raw))===JSON.stringify(old.old),
+    "Stage auth, Hyperdrive or non-build bindings changed before receipt");
+  const recorded=await recordT52StageOnlyEvidence({
+    repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),
+    runId:Number(env("GITHUB_RUN_ID")),token:env("GH_TOKEN"),
+    previous:old.previous,stageVersion:stage,
+    candidateRevision:CANDIDATE_REVISION,
+    candidateDigest:owned.candidateDigest,
+  });
+  console.log("T52 STAGE-ONLY signed GitHub deployment receipt PASS #"+recorded.evidenceId+
+    "; previous PRODUCTION ledger and Worker unchanged");
+}
 async function cleanup(){
   const raw=await readFile(path("owned.json"),"utf8").catch(()=>null);
   if(raw)await cleanupT52IndividualSets(JSON.parse(raw));
 }
 const modes=new Map([
-  ["preflight",preflight],["build",build],["deploy",deploy],["cleanup",cleanup],
+  ["preflight",preflight],["build",build],["deploy",deploy],
+  ["record",record],["cleanup",cleanup],
 ]);
 if(process.argv[1]&&import.meta.url===new URL("file://"+process.argv[1]).href){
   const mode=process.argv[2];

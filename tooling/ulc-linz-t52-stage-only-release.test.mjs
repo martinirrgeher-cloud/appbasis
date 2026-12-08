@@ -20,6 +20,9 @@ test("T52 separate operator workflow only builds/deploys TESTVERSION (never prod
   assert.match(workflow,/t52-stage-only-release\.mjs preflight/);
   assert.match(workflow,/t52-stage-only-release\.mjs build/);
   assert.match(workflow,/t52-stage-only-release\.mjs deploy/);
+  assert.match(workflow,/t52-stage-only-release\.mjs record/);
+  assert.match(workflow,/deployments: write/);
+  assert.match(release,/recordT52StageOnlyEvidence/);
   assert.match(release,/assembleT52IndividualSets\(\{keepBuild:true\}\)/);
   assert.match(release,/set_details_column_count===1/);
   assert.match(release,/set_details_check_count===1/);

@@ -16,9 +16,11 @@ import {normalizedBindings,trafficVersion,providerOrigin} from
   "./ulc-linz-t45-worker-only-release.mjs";
 import {assembleUlcReleaseCandidate,cleanupUlcReleaseCandidate,
   CANDIDATE_REVISION,CANDIDATE_FEATURE,CANDIDATE_RUNTIME_MARKER} from "./ulc-linz-release-candidate.mjs";
-import {verifyReleaseSession,readLastSuccessfulRelease,
+import {verifyReleaseSession,
   verifyPreviousRuntime,verifyCandidateAdvance,verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
+import {readEffectiveStageReleaseRecord}
+  from "./ulc-linz-t52-stage-provenance.mjs";
 
 const STAGE="appbasis-ulc-linz";
 const PROD="appbasis-ulc-linz-production";
@@ -38,7 +40,7 @@ function guard(){
   verifyReleaseSession(process.env);
 }
 async function previousRecord(){
-  return readLastSuccessfulRelease({
+  return readEffectiveStageReleaseRecord({
     repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),
     token:env("GH_TOKEN"),
   });
@@ -155,7 +157,8 @@ async function fence(){
   const old=await baseline();
   const prior=await previousRecord();
   must(prior.deploymentId===old.previous.deploymentId&&
-    prior.productionVersion===old.previous.productionVersion,
+    prior.productionVersion===old.previous.productionVersion&&
+    prior.stageEvidenceId===old.previous.stageEvidenceId,
     "newer signed release evidence appeared during Stage job");
   must(await deployment(STAGE)===old.stage&&
     await deployment(PROD)===old.prod,"Stage/Production versions changed since preflight");

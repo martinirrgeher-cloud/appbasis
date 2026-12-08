@@ -16,6 +16,10 @@ concurrency:
 
 jobs:
   t52-testversion-only:
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -52,10 +56,12 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-t52-stage-only-release.mjs
+          node --check tooling/ulc-linz-t52-stage-provenance.mjs
           node --test --test-concurrency=1 \
             tooling/ulc-linz-t51-compact-exercises.test.mjs \
             tooling/ulc-linz-t52-individual-sets.test.mjs \
             tooling/ulc-linz-t52-stage-only-release.test.mjs \
+            tooling/ulc-linz-t52-stage-provenance.test.mjs \
             tooling/ulc-linz-permanent-release.test.mjs
           test -z "$(git status --porcelain)"
       - name: READ-ONLY Stage v3 schema/role and Stage+Production versions/auth/Hyperdrive/main CI preflight
@@ -72,6 +78,11 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node tooling/ulc-linz-t52-stage-only-release.mjs deploy
+      - name: Record signed T52 Stage-only success, leaving Production release ledger untouched
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-t52-stage-only-release.mjs record
       - name: Cleanup only T52-owned disposable source worktrees
         if: always()
         run: |
