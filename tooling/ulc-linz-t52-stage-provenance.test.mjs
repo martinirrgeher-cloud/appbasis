@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {applyStageOnlyEvidence,normalizeStageOnlyEvidence,readLatestStageOnlyEvidence,verifyCombinedCandidateAfterStageOnly,STAGE_ONLY_ENVIRONMENT,
+import {applyStageOnlyEvidence,normalizeStageOnlyEvidence,readLatestStageOnlyEvidence,assertNoPriorT52StageOnlyEvidence,verifyCombinedCandidateAfterStageOnly,STAGE_ONLY_ENVIRONMENT,
  STAGE_ONLY_STATUS,STAGE_ONLY_WORKFLOW} from "./ulc-linz-t52-stage-provenance.mjs";
 
 const SHA="a".repeat(40),NEW_SHA="b".repeat(40),DIGEST="c".repeat(64);
@@ -98,6 +98,21 @@ test("real GitHub receipt reader verifies exact Stage-only workflow run, single 
  const args={repo:"martinirrgeher-cloud/appbasis",sha:"f".repeat(40),
   token:"dummy",request:api};
  assert.deepEqual(await readLatestStageOnlyEvidence(args),stage);
+ // A previously successful T52 receipt is never reusable, even when a
+ // newer combined Stage+Production release has since superseded its runtime.
+ await assert.rejects(assertNoPriorT52StageOnlyEvidence(args),/already published/);
+ const neverPublished=async(url,options)=>{
+  assert.match(url,/\/deployments\?environment=/);
+  assert.equal(options.method,"GET");
+  return {ok:true,status:200,json:async()=>[]};
+ };
+ assert.equal(await assertNoPriorT52StageOnlyEvidence({
+  ...args,request:neverPublished,
+ }),true);
+ const inaccessible=async()=>({ok:false,status:403});
+ await assert.rejects(assertNoPriorT52StageOnlyEvidence({
+  ...args,request:inaccessible,
+ }),/STOP/);
  failedStep=required[3];
  await assert.rejects(readLatestStageOnlyEvidence(args),/STOP/);
 });
