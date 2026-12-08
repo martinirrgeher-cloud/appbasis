@@ -227,7 +227,7 @@ test("Production LIVE PASS records durable exact Stage/Prod version; a partial w
 test("Permanent workflow has ZERO operator fields and no push-triggered deploy",async()=>{
   const wf=await readFile(new URL(
     "../.github/workflows/ulc-linz-worker-release.yml",import.meta.url),"utf8");
-  assert.match(wf,/name: ULC Linz - Update veroeffentlichen/);
+  assert.match(wf,/name: ULC Linz – Update veröffentlichen/);
   assert.match(wf,/on:\n  workflow_dispatch:/);
   assert.doesNotMatch(wf,/^\s+inputs:|\$\{\{\s*inputs\./m);
   assert.doesNotMatch(wf,/^\s+push:|\bEXPECTED_HEAD_SHA\b|\bCONFIRMATION\b|\bRECOVERY_ATTESTATION\b/m);
