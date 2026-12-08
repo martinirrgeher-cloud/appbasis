@@ -10,6 +10,7 @@ import {
   patchT48CatalogUi,patchT48CatalogRouter,patchT48SingleSheetWorkbook,
   assembleT48FilteredCatalogExport,cleanupT48FilteredCatalogExport,
 } from "./ulc-linz-t48-filtered-export.mjs";
+import {overlaySignedT30Tests} from "./ulc-linz-t30-test-fixture.mjs";
 
 const requireApp=createRequire(new URL("../apps/ulc-linz/package.json",import.meta.url));
 const ts=requireApp("typescript");
@@ -111,6 +112,9 @@ test("Signed T48 source changes only bounded authenticated export while retainin
         "offline signed Worker check failed: pnpm "+args.join(" ")+"\n"+
         (p.stdout||"").slice(-5000)+"\n"+(p.stderr||"").slice(-2500));
     };
+    // This historical signed T29 snapshot needs the exact T30 test-only
+    // interface mock used by the already successful T45 release build.
+    await overlaySignedT30Tests(owned.productionRoot);
     runOffline(["install","--frozen-lockfile"]);
     runOffline(["--filter","@appbasis/app-ulc-linz","typecheck"]);
     runOffline(["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
