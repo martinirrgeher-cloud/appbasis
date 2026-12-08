@@ -9,7 +9,7 @@
  * This prevents a useless re-deploy immediately after enabling the workflow.
  */
 import {createHash} from "node:crypto";
-import {readFile,writeFile} from "node:fs/promises";
+import {readFile,writeFile,readdir} from "node:fs/promises";
 import {join} from "node:path";
 import {
   assembleT48FilteredCatalogExport,cleanupT48FilteredCatalogExport,
@@ -26,6 +26,46 @@ export const CANDIDATE_WORKER_FILES=Object.freeze([
   "apps/ulc-linz/worker/exercise-catalog-options-ui.ts",
 ]);
 function ensure(ok,why){if(!ok)throw Error("ULC RELEASE CANDIDATE STOP: "+why);}
+export const CANDIDATE_SOURCE_ROOTS=Object.freeze([
+  "apps/ulc-linz","packages",
+]);
+const EXCLUDED_DIRS=new Set(["node_modules","test","tests","__tests__",
+  ".git","dist","build","coverage",".turbo"]);
+const INCLUDED_SOURCE=/\.(?:[cm]?[jt]sx?|css|json|sql)$/i;
+async function collectSourceFiles(root,rel){
+  let entries;
+  try {entries=await readdir(join(root,rel),{withFileTypes:true});}
+  catch(error){
+    if(error?.code==="ENOENT")return [];
+    throw error;
+  }
+  const paths=[];
+  for(const entry of entries.sort((a,b)=>a.name.localeCompare(b.name,"en"))){
+    if(EXCLUDED_DIRS.has(entry.name))continue;
+    const sub=rel+"/"+entry.name;
+    ensure(!entry.isSymbolicLink(),"source candidate contains symlink "+sub);
+    if(entry.isDirectory())paths.push(...await collectSourceFiles(root,sub));
+    else if(entry.isFile()&&INCLUDED_SOURCE.test(entry.name)&&
+      !entry.name.startsWith("wrangler."))paths.push(sub);
+  }
+  return paths;
+}
+export async function canonicalUlcSourceDigest(root,marker){
+  const files=(await Promise.all(CANDIDATE_SOURCE_ROOTS.map(rel=>
+    collectSourceFiles(root,rel)))).flat().sort();
+  ensure(files.length>=50,"incomplete signed Worker source tree");
+  const hash=createHash("sha256");
+  for(const path of files){
+    const bytes=await readFile(join(root,path));
+    // The marker is visible in /app.js but must not manufacture a source
+    // change: review diffs, not just revision numbers, trigger releases.
+    const normalized=path==="apps/ulc-linz/worker/ui.ts"
+      ?Buffer.from(bytes.toString("utf8").replace("\n/* "+marker+" */",""),"utf8")
+      :bytes;
+    hash.update(path).update("\x00").update(normalized).update("\x00");
+  }
+  return hash.digest("hex");
+}
 export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
   ensure(typeof keepBuild==="boolean","invalid source-only parameter");
   let source,retained=false;
@@ -54,17 +94,7 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
     }
     const sha=new Map();
     for(const root of [source.stageRoot,source.productionRoot]){
-      const hash=createHash("sha256");
-      for(const path of CANDIDATE_WORKER_FILES){
-        const bytes=await readFile(join(root,path));
-        // A revision-only bump must NOT look like a real feature change.
-        // The visible runtime marker is excluded from the canonical digest.
-        const canonical=path==="apps/ulc-linz/worker/ui.ts"
-          ?Buffer.from(bytes.toString("utf8").replace("\n"+marker,""),"utf8")
-          :bytes;
-        hash.update(path).update("\x00").update(canonical).update("\x00");
-      }
-      sha.set(root,hash.digest("hex"));
+      sha.set(root,await canonicalUlcSourceDigest(root,CANDIDATE_RUNTIME_MARKER));
     }
     const stageDigest=sha.get(source.stageRoot);
     const prodDigest=sha.get(source.productionRoot);
