@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {
   patchT50TrainingBlocksUi,patchT50ExerciseCatalogUi,patchT50TrainingBlocksRouter,
+  t50ResolveCreatedCategoryKey,
 } from "./ulc-linz-t50-shared-block-categories.mjs";
 
 const BLOCK_FILE=new URL("../apps/ulc-linz/worker/training-blocks-ui.ts",import.meta.url);
@@ -32,7 +33,9 @@ test("T50 custom block categories create catalog options BEFORE a block write an
   assert.match(save,/\/api\/modules\/training-blocks\/categories/);
   assert.match(save,/action: "create", kind: "category", label/);
   assert.match(save,/created\.options\.every\(isExerciseCatalogOption\)/);
-  assert.match(save,/resolvedPayload = \{\.\.\.payload,category:category\.key\}/);
+  assert.match(save,/t50ResolveCreatedCategoryKey\(created\)/);
+  assert.match(save,/resolvedPayload = \{\.\.\.payload,category:categoryKey\}/);
+  assert.doesNotMatch(save,/created\.options\.find\(option =>[\s\S]*?option\.label/);
   assert.match(save,/applyExerciseCatalogVocabulary\(created\.options\)/);
   assert.ok(save.indexOf("refreshTrainingBlockEditorLock();") <
     save.indexOf("const created = await requestJson("),
@@ -109,4 +112,28 @@ test("T50 blocks always load the current shared vocabulary even without catalog 
   assert.equal((s.match(/applyExerciseCatalogVocabulary\(categoriesPayload.options\)/g)||[]).length,2);
   assert.match(s,/INVALID_SHARED_TRAINING_BLOCK_CATEGORIES/);
   assert.match(s,/trainingBlockSessionGeneration/);
+});
+
+test("T50 reconciles category rename/reused labels by immutable server key",()=>{
+  const existing={kind:"category",key:"x_original",label:"Neu benannt",isActive:true};
+  const renamedResult={
+    option:{kind:"category",key:"x_original",label:"Ursprünglicher Name",isActive:true},
+    options:[
+      {kind:"category",key:"x_duplicate",label:"Ursprünglicher Name",isActive:true},
+      existing,
+    ],
+  };
+  assert.equal(t50ResolveCreatedCategoryKey(renamedResult),"x_original",
+    "rename must not select a different item with the old label");
+  const noRename={option:existing,options:[existing]};
+  assert.equal(t50ResolveCreatedCategoryKey(noRename),"x_original");
+  for (const invalid of [
+    {...renamedResult,option:undefined},
+    {...renamedResult,option:{...renamedResult.option,key:"x_missing"}},
+    {...renamedResult,option:{...renamedResult.option,kind:"material"}},
+    {...renamedResult,options:[{...existing,isActive:false}]},
+    {...renamedResult,options:[{...existing,kind:"subcategory"}]},
+    {...renamedResult,options:null},
+  ]) assert.throws(()=>t50ResolveCreatedCategoryKey(invalid),
+    /SHARED_BLOCK_CATEGORY_NOT_RETURNED/);
 });

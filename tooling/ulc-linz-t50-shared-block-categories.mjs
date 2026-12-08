@@ -27,6 +27,17 @@ function exactCount(input,from,count,what) {
     throw Error("T50 SOURCE STOP: unexpected "+what);
   return input;
 }
+export function t50ResolveCreatedCategoryKey(response) {
+  const created=response?.option;
+  const options=response?.options;
+  if(created?.kind!=="category" || created.isActive!==true ||
+     typeof created.key!=="string" || !created.key ||
+     !Array.isArray(options) || !options.some(option=>
+       option?.kind==="category" && option.isActive===true &&
+       option.key===created.key))
+    throw Error("SHARED_BLOCK_CATEGORY_NOT_RETURNED");
+  return created.key;
+}
 export function patchT50TrainingBlocksUi(input) {
   let s=input;
   if(s.includes("T50_SHARED_BLOCK_CATEGORIES_V1") ||
@@ -54,6 +65,7 @@ export function patchT50TrainingBlocksUi(input) {
     "function resetTrainingBlockFilters() {",
     [
       "/* T50_SHARED_BLOCK_CATEGORIES_V1 */",
+      t50ResolveCreatedCategoryKey.toString(),
       "function refreshTrainingBlockSharedCategories() {",
       "  if (!trainingBlocksReady) return;",
       "  renderTrainingBlocks();",
@@ -127,17 +139,14 @@ export function patchT50TrainingBlocksUi(input) {
       "        method: \"POST\",",
       "        body: JSON.stringify({action: \"create\", kind: \"category\", label}),",
       "      });",
-      "      if (!Array.isArray(created?.options) ||",
+      "      if (!isExerciseCatalogOption(created?.option) ||",
+      "          !Array.isArray(created?.options) ||",
       "          !created.options.every(isExerciseCatalogOption)) {",
       "        throw new Error(\"INVALID_SHARED_BLOCK_CATEGORY_OPTIONS\");",
       "      }",
-      "      const category = created.options.find(option =>",
-      "        option.kind === \"category\" && option.isActive === true &&",
-      "        option.label.trim().toLocaleLowerCase(\"de\") ===",
-      "          label.toLocaleLowerCase(\"de\"));",
-      "      if (!category) throw new Error(\"SHARED_BLOCK_CATEGORY_NOT_RETURNED\");",
-      "      resolvedPayload = {...payload,category:category.key};",
-      "      if (trainingBlockDraft) trainingBlockDraft.category = category.key;",
+      "      const categoryKey = t50ResolveCreatedCategoryKey(created);",
+      "      resolvedPayload = {...payload,category:categoryKey};",
+      "      if (trainingBlockDraft) trainingBlockDraft.category = categoryKey;",
       "      applyExerciseCatalogVocabulary(created.options);",
       "      renderTrainingBlockCategoryEditor();",
       "    }",
