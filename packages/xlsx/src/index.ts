@@ -725,6 +725,153 @@ function assertXml10Text(value: string): void {
   }
 }
 
+/**
+ * OOXML editors may bind SpreadsheetML to an explicit element prefix (e.g.
+ * <x:sheet> / <x:row>). Our bounded reader intentionally uses regex on
+ * sanitized XML, so strip ONLY element prefixes proven to map to the
+ * SpreadsheetML namespace. Other namespaces, in particular relationship
+ * attributes (r:id), are never rewritten.
+ *
+ * Reject any conflicting redeclaration of a normalized prefix: otherwise a
+ * later nested subtree could spoof a worksheet element in another namespace.
+ * Comments, CDATA and processing instructions are handled before this step.
+ */
+function normalizeSpreadsheetMlElementPrefixes(xml: string): string {
+  const spreadsheetNs =
+    "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  // A single scoped binding table: every element frame retains ONLY the
+  // bindings it introduced, not a copy of every ancestor namespace.
+  const bindings = new Map<string, string>();
+  const frames: Array<{
+    name: string;
+    changed: Array<{ prefix: string; previous: string | undefined }>;
+  }> = [];
+  let cursor = 0;
+  let result = "";
+  while (cursor < xml.length) {
+    const start = xml.indexOf("<", cursor);
+    if (start < 0) return result + xml.slice(cursor);
+    result += xml.slice(cursor, start);
+    // Find '>' outside quoted values, including values containing '>'.
+    let quote: string | null = null;
+    let end = start + 1;
+    for (; end < xml.length; end += 1) {
+      const char = xml[end]!;
+      if (quote !== null) {
+        if (char === quote) quote = null;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        break;
+      }
+    }
+    if (end === xml.length) {
+      throw new XlsxReadError("Unvollständiges XLSX-XML-Tag.");
+    }
+    const tag = xml.slice(start, end + 1);
+    cursor = end + 1;
+    if (tag.startsWith("<!")) {
+      result += tag;
+      continue;
+    }
+    const closing = tag.startsWith("</");
+    const offset = closing ? 2 : 1;
+    let nameEnd = offset;
+    while (
+      nameEnd < tag.length &&
+      !/[\s/>]/.test(tag[nameEnd]!)
+    ) {
+      nameEnd += 1;
+    }
+    if (nameEnd === offset) {
+      result += tag;
+      continue;
+    }
+    const name = tag.slice(offset, nameEnd);
+    const rest = tag.slice(nameEnd, -1);
+    if (closing) {
+      if (rest.trim() !== "") throw new XlsxReadError("Ungültiges XML-Endtag.");
+      const frame = frames.pop();
+      if (!frame || frame.name !== name) {
+        throw new XlsxReadError("Nicht übereinstimmende XML-Tags in der XLSX-Datei.");
+      }
+      const colon = name.indexOf(":");
+      const normalized = colon >= 0 &&
+        bindings.get(name.slice(0, colon)) === spreadsheetNs
+        ? name.slice(colon + 1) : name;
+      for (let i = frame.changed.length - 1; i >= 0; i -= 1) {
+        const { prefix, previous } = frame.changed[i]!;
+        if (previous === undefined) bindings.delete(prefix);
+        else bindings.set(prefix, previous);
+      }
+      result += "</" + normalized + ">";
+      continue;
+    }
+    const selfClosing = /\/\s*$/.test(rest);
+    const attributes = selfClosing ? rest.replace(/\/\s*$/, "") : rest;
+    const changed: Array<{ prefix: string; previous: string | undefined }> = [];
+    let pos = 0;
+    while (pos < attributes.length) {
+      while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
+      if (pos >= attributes.length) break;
+      const startName = pos;
+      // XML names can contain Unicode. Only the separating '=' matters here;
+      // unrelated extension attributes are never interpreted or rewritten.
+      while (
+        pos < attributes.length &&
+        !/[\s=]/.test(attributes[pos]!)
+      ) {
+        pos += 1;
+      }
+      const attrName = attributes.slice(startName, pos);
+      if (!attrName) throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
+      if (attributes[pos] !== "=") {
+        throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      }
+      pos += 1;
+      while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
+      const delimiter = attributes[pos];
+      if (delimiter !== '"' && delimiter !== "'") {
+        throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      }
+      pos += 1;
+      const close = attributes.indexOf(delimiter, pos);
+      if (close < 0) throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      const value = attributes.slice(pos, close);
+      pos = close + 1;
+      if (attrName.startsWith("xmlns:")) {
+        const prefix = attrName.slice("xmlns:".length);
+        const previous = bindings.get(prefix);
+        // Only protect a prefix actively used for SpreadsheetML. Independent
+        // foreign extension subtrees may legally reuse the same prefix.
+        if (previous === spreadsheetNs && value !== spreadsheetNs) {
+          throw new XlsxReadError(
+            "Widersprüchliche XML-Namensräume in der XLSX-Datei.",
+          );
+        }
+        changed.push({ prefix, previous });
+        bindings.set(prefix, value);
+      }
+    }
+    const colon = name.indexOf(":");
+    const normalized = colon >= 0 &&
+      bindings.get(name.slice(0, colon)) === spreadsheetNs
+      ? name.slice(colon + 1) : name;
+    result += "<" + normalized + tag.slice(nameEnd);
+    if (selfClosing) {
+      for (let i = changed.length - 1; i >= 0; i -= 1) {
+        const { prefix, previous } = changed[i]!;
+        if (previous === undefined) bindings.delete(prefix);
+        else bindings.set(prefix, previous);
+      }
+    } else {
+      frames.push({ name, changed });
+    }
+  }
+  return result;
+}
+
 function sanitizeXmlForRegexParsing(xml: string): string {
   let cursor = 0;
   let result = "";
@@ -743,7 +890,7 @@ function sanitizeXmlForRegexParsing(xml: string): string {
           "Ein XML-Kommentar der XLSX-Datei ist ungültig.",
         );
       }
-      return result + xml.slice(cursor);
+      return normalizeSpreadsheetMlElementPrefixes(result + xml.slice(cursor));
     }
 
     const start = Math.min(...starts);
@@ -787,7 +934,7 @@ function sanitizeXmlForRegexParsing(xml: string): string {
     cursor = end + 2;
   }
 
-  return result;
+  return normalizeSpreadsheetMlElementPrefixes(result);
 }
 
 function parseWorkbookSheets(
