@@ -59,6 +59,26 @@ describe("T54 shared category write/delete serialization",()=>{
     updated!.currentRevision,{
       name:"Neue ungültige Zuordnung",audienceIds:[],category:"x_missing",exercises:[],
     })).rejects.toBeInstanceOf(TrainingBlockValidationError);
+  // Historical text categories were valid before T50 and are still
+  // editable when unchanged, even though no shared option exists.
+  const legacy=createUlcTrainingBlockService({
+    blocks,
+    masterdata:{async readOrganizationSnapshot(){return {trainingGroups:[]};}},
+    exerciseCatalog:{async listItems(){return [];}},
+  });
+  const historical=await legacy.create("ulc-linz-preview",{
+    name:"Altbestand",audienceIds:[],category:"Drills",exercises:[],
+  });
+  const retained=await service.update("ulc-linz-preview",historical.id,
+    historical.currentRevision,{
+      name:"Historischer Block umbenannt",audienceIds:[],
+      category:"Drills",exercises:[],
+    });
+  expect(retained?.revision.category).toBe("Drills");
+  await expect(service.create("ulc-linz-preview",{
+    name:"Keine neue Legacy-Nutzung",audienceIds:[],
+    category:"Drills",exercises:[],
+  })).rejects.toBeInstanceOf(TrainingBlockValidationError);
   expect(trace.filter(x=>x==="lock").length).toBe(
     trace.filter(x=>x==="unlock").length);
  });
