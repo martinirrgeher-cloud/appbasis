@@ -1,0 +1,103 @@
+/**
+ * T54 proposal: bounded changes to the signed T52 dual-source candidate.
+ * NO provider writes, migrations, secrets, traffic or deployment actions.
+ */
+import {readFile,writeFile} from "node:fs/promises";
+import {join} from "node:path";
+import {assembleT52StageCandidate} from "./ulc-linz-t52-stage-only-release.mjs";
+import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
+
+const ROOT="apps/ulc-linz/worker/";
+const OVERLAY="apps/ulc-linz/proposals/t54/overlays/apps/ulc-linz/worker/";
+function stop(message){throw Error("T54 SAFE OVERLAY STOP: "+message);}
+function change(source,from,to,what){
+  if(source.split(from).length!==2)stop("source drift: "+what);
+  return source.replace(from,to);
+}
+export function patchT54CatalogService(source){
+  let s=change(source,
+    "    input: CreateUlcExerciseCatalogItemInput,\n  ): Promise<UlcExerciseCatalogItem> {\n    const allowed = options === undefined ? undefined : await options.list(organizationId);",
+    "    input: CreateUlcExerciseCatalogItemInput,\n    previous?: UlcExerciseCatalogRecord | null,\n  ): Promise<UlcExerciseCatalogItem> {\n    const allowed = options === undefined ? undefined : await options.list(organizationId);",
+    "catalog normalizedForWrite signature");
+  s=change(s,
+    "assertUlcExerciseItemVocabulary(input,allowed);",
+    "assertUlcExerciseItemVocabulary(input,allowed,previous??undefined);",
+    "grandfathered validation");
+  s=change(s,
+    "      const updateWithCheckedOptionLock=async()=>{\n        const item = await normalizedForWrite(organizationId,exerciseId,input);",
+    "      const updateWithCheckedOptionLock=async()=>{\n        // Read under the same org lock; no new inactive assignment allowed.\n        const previous=await repository.read(organizationId,identityId,exerciseId);\n        const item = await normalizedForWrite(organizationId,exerciseId,input,previous);",
+    "update read-before-validation");
+  return s;
+}
+export function patchT54CatalogUi(source){
+  let s=source;
+  s=change(s,
+    '  const values=exerciseCatalogActiveOptions("category");\n  return values.length?values:EXERCISE_CATEGORIES;',
+    '  const selected=exerciseCatalogSelectedSnapshot?.categoryKey;\n  const values=exerciseCatalogVocabulary.filter(o=>o.kind==="category"&&\n    (o.isActive||(selected&&o.key===selected)));\n  return exerciseCatalogVocabulary.length?values:EXERCISE_CATEGORIES;',
+    "new vs existing category");
+  s=change(s,
+    '  return values.length?values:EXERCISE_PARAMETER_META;',
+    '  return exerciseCatalogVocabulary.length?values:EXERCISE_PARAMETER_META;',
+    "do not reoffer inactive parameter defaults");
+  s=change(s,
+    '  return exerciseCatalogCategories().find((category) => category.key === key)?.label || key;',
+    '  return exerciseCatalogVocabulary.find(o=>o.kind==="category"&&o.key===key)?.label||\n    EXERCISE_CATEGORIES.find(o=>o.key===key)?.label||key;',
+    "historic category label");
+  s=change(s,
+    '  return exerciseCatalogParameterMeta().find((parameter) => parameter.key === key) || null;',
+    '  return exerciseCatalogVocabulary.find(o=>o.kind==="parameter"&&o.key===key)||\n    (exerciseCatalogVocabulary.length?null:\n      EXERCISE_PARAMETER_META.find(o=>o.key===key)||null);',
+    "historic parameter details");
+  s=change(s,
+    '    !exerciseCatalogCategories().some((category) => category.key === item.categoryKey) ||',
+    '    !(exerciseCatalogVocabulary.length\n      ? exerciseCatalogVocabulary.some(o=>o.kind==="category"&&o.key===item.categoryKey)\n      : EXERCISE_CATEGORIES.some(o=>o.key===item.categoryKey)) ||',
+    "existing inactive category stays readable");
+  s=change(s,
+    '  const values=exerciseCatalogActiveOptions("subcategory")\n    .filter(option=>option.parentKey===category)\n    .map(option=>({value:option.label,label:option.label}));',
+    '  const values=exerciseCatalogVocabulary\n    .filter(option=>option.kind==="subcategory"&&option.parentKey===category&&\n      (option.isActive||option.label===selected))\n    .map(option=>({value:option.label,\n      label:option.label+(option.isActive?"":" (inaktiv)")}));',
+    "retain stored inactive subcategory");
+  s=change(s,
+    '  const values=exerciseCatalogActiveOptions("material");\n  if(values.length===0){',
+    '  const values=exerciseCatalogVocabulary.filter(o=>o.kind==="material"&&\n    (o.isActive||preserved.has(o.label)));\n  if(values.length===0){',
+    "retain stored inactive material");
+  s=change(s,
+    '    caption.textContent=item.label;\n    label.append(input,caption);',
+    '    caption.textContent=item.label+(item.isActive?"":" (inaktiv)");\n    label.append(input,caption);',
+    "inactive material label");
+  return s;
+}
+export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
+  if(typeof keepBuild!=="boolean")stop("keepBuild invalid");
+  const base=await assembleT52StageCandidate();
+  let retain=false;
+  try{
+    if(base.featureId!=="ulc-t52-individual-training-sets"||
+       base.databaseMigrations!==0||base.providerWrites!==0||
+       base.requiresTrainingPlanSchemaVersion!==3)
+      stop("T52 source base/Stage v3 contract drift");
+    for(const root of [base.stageRoot,base.productionRoot]){
+      for(const name of ["exercise-catalog-options.ts","exercise-catalog-options-ui.ts"]){
+        const relative=ROOT+name;
+        const old=await readFile(join(root,relative));
+        const pinned=await readFile(relative);
+        if(!old.equals(pinned))stop("T29 signed option baseline drift "+name);
+        await writeFile(join(root,relative),await readFile(OVERLAY+name));
+      }
+      for(const [name,patch] of [
+        ["exercise-catalog-service.ts",patchT54CatalogService],
+        ["exercise-catalog-ui.ts",patchT54CatalogUi],
+      ]){
+        const dest=join(root,ROOT+name);
+        await writeFile(dest,patch(await readFile(dest,"utf8")),{encoding:"utf8"});
+      }
+    }
+    retain=keepBuild;
+    return {
+      ...base,featureId:"ulc-t54-option-lifecycle-and-units",
+      providerWrites:0,databaseMigrations:0,
+      requiresSeparateStagePermissionGo:true,requiresSeparateProductionPermissionGo:true,
+      deployApproved:false,
+    };
+  }finally{
+    if(!retain)await cleanupT52IndividualSets(base);
+  }
+}
