@@ -1,10 +1,12 @@
-name: ULC Linz T46 - alphabetical native dropdowns (SOURCE ONLY)
+name: ULC Linz T46/T47 - alphabetical menus and dependent catalog filters (SOURCE ONLY)
 
 on:
   pull_request:
     paths:
       - "tooling/ulc-linz-t46-alphabetic-dropdowns.mjs"
       - "tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs"
+      - "tooling/ulc-linz-t47-catalog-filters.mjs"
+      - "tooling/ulc-linz-t47-catalog-filters.test.mjs"
       - ".github/workflows/ulc-linz-t46-alphabetic-dropdowns-source.yml"
 
 permissions:
@@ -28,10 +30,11 @@ jobs:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - name: Validate names, placeholders, selection, dates, Stage/Prod signed build (no provider)
+      - name: Validate alphabetical dropdowns, dependent catalog filters and signed 70-table Stage/Prod (no provider)
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-t46-alphabetic-dropdowns.mjs
-          node --test --test-concurrency=1 tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs
+          node --check tooling/ulc-linz-t47-catalog-filters.mjs
+          node --test --test-concurrency=1 tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs tooling/ulc-linz-t47-catalog-filters.test.mjs
           test -z "$(git status --porcelain)"
