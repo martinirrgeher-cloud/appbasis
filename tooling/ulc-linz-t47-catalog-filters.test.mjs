@@ -98,6 +98,12 @@ test("Real browser filter functions preserve matching keys and reset obsolete su
   assert.deepEqual(values(selects.sub.options),["","sub-k-drills"]);
   assert.equal(selects.sub.options[0].label,"Alle Unterkategorien");
   assert.equal(selects.material.options[0].label,"Alle Materialien");
+  selected.category="";
+  selects.sub.value="";
+  runInNewContext("renderT47CatalogFilters()",context);
+  assert.deepEqual(values(selects.sub.options),[
+    "","sub-k-drills","sub-l-abc","sub-l-drills",
+  ],"resetting category must again expose all subcategories");
 });
 test("Fail closed when the UI is already patched or lacks a signed insertion anchor",()=>{
   assert.throws(()=>patchT47CatalogFilters("unrelated"),/T47 SOURCE STOP/);
@@ -130,6 +136,8 @@ test("T47 signed 70-table Stage and Production overlays match and retain full XL
     assert.doesNotMatch(prod,/<input id="exercise-catalog-material-filter"/);
     assert.match(prod,/T47_CATALOG_DEPENDENT_FILTERS_V1/);
     assert.match(prod,/renderT47CatalogFilters\(\)/);
+    assert.match(prod,/exerciseCatalogVideoFilter\.value = "all";\n  renderT47CatalogFilters\(\);\n  updateExerciseCatalogFilterBadge\(\)/,
+      "reset must rebuild subcategory choices after clearing category");
     assert.match(prod,/t47CatalogMatchesOptionFilters\(item,subcategoryKey,materialKey,exerciseCatalogVocabulary\)/);
     assert.match(prod,/appbasis\.exercise-catalog\.exchange\/v3/);
     assert.match(prod,/T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1/);
