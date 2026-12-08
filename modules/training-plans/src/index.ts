@@ -30,6 +30,8 @@ export type {
   TrainingPlanDraft,
   TrainingPlanExerciseDraft,
   TrainingPlanExerciseInput,
+  TrainingPlanExerciseSetInput,
+  TrainingPlanExerciseSet,
   TrainingPlanItemDraft,
   TrainingPlanItemInput,
 } from "./training-plan";
