@@ -21,7 +21,7 @@ import {assembleT52IndividualSets,cleanupT52IndividualSets}
   from "./ulc-linz-t52-individual-sets.mjs";
 import {canonicalUlcSourceDigest}
   from "./ulc-linz-release-candidate.mjs";
-import {recordT52StageOnlyEvidence}
+import {recordT52StageOnlyEvidence,assertNoPriorT52StageOnlyEvidence}
   from "./ulc-linz-t52-stage-provenance.mjs";
 import {verifyReleaseSession,readLastSuccessfulRelease,
   verifyPreviousRuntime,verifyCandidateAdvance,verifyGreenMainCI}
@@ -68,6 +68,13 @@ async function previousRecord(){
   return readLastSuccessfulRelease({
     repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),
     token:env("GH_TOKEN"),
+  });
+}
+async function requireNoPriorT52Publication(){
+  // A Stage-only receipt remains a permanent replay barrier even after
+  // a newer combined Stage+Production release supersedes its runtime.
+  await assertNoPriorT52StageOnlyEvidence({
+    repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
   });
 }
 async function json(url,token){
@@ -170,6 +177,7 @@ export async function assembleT52StageCandidate(){
 }
 async function preflight(){
   guard();await mainFence();
+  await requireNoPriorT52Publication();
   await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
   });
@@ -245,6 +253,7 @@ async function preflight(){
 }
 async function fence(){
   await mainFence();
+  await requireNoPriorT52Publication();
   await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
   });
