@@ -6,6 +6,8 @@ on:
       - "tooling/ulc-linz-release-candidate.mjs"
       - "tooling/ulc-linz-t50-shared-block-categories.mjs"
       - "tooling/ulc-linz-t50-shared-block-categories.test.mjs"
+      - "tooling/ulc-linz-t51-compact-exercises.mjs"
+      - "tooling/ulc-linz-t51-compact-exercises.test.mjs"
       - "tooling/ulc-linz-release-provenance.mjs"
       - "tooling/ulc-linz-permanent-stage-worker-release.mjs"
       - "tooling/ulc-linz-permanent-production-worker-release.mjs"
@@ -41,6 +43,7 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-release-candidate.mjs
+          node --check tooling/ulc-linz-t51-compact-exercises.mjs
           node --check tooling/ulc-linz-t50-shared-block-categories.mjs
           node --check tooling/ulc-linz-release-provenance.mjs
           node --check tooling/ulc-linz-permanent-stage-worker-release.mjs
@@ -50,5 +53,6 @@ jobs:
             tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs \
             tooling/ulc-linz-t47-catalog-filters.test.mjs \
             tooling/ulc-linz-t48-filtered-export.test.mjs \
-            tooling/ulc-linz-t50-shared-block-categories.test.mjs
+            tooling/ulc-linz-t50-shared-block-categories.test.mjs \
+            tooling/ulc-linz-t51-compact-exercises.test.mjs
           test -z "$(git status --porcelain)"

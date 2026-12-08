@@ -12,11 +12,11 @@ import {createHash} from "node:crypto";
 import {readFile,writeFile,readdir} from "node:fs/promises";
 import {join} from "node:path";
 import {
-  assembleT50SharedBlockCategories,cleanupT50SharedBlockCategories,
-} from "./ulc-linz-t50-shared-block-categories.mjs";
+  assembleT51CompactExercises,cleanupT51CompactExercises,
+} from "./ulc-linz-t51-compact-exercises.mjs";
 
-export const CANDIDATE_REVISION="ulc-t50-shared-block-categories-20261208";
-export const CANDIDATE_FEATURE="ulc-t50-shared-block-categories-info-row";
+export const CANDIDATE_REVISION="ulc-t51-compact-plan-block-parameters-20261208";
+export const CANDIDATE_FEATURE="ulc-t51-compact-plan-block-parameters";
 export const CANDIDATE_RUNTIME_MARKER="ULC_LINZ_CANDIDATE_REVISION:"+CANDIDATE_REVISION;
 export const CANDIDATE_WORKER_FILES=Object.freeze([
   "apps/ulc-linz/worker/ui.ts",
@@ -25,6 +25,7 @@ export const CANDIDATE_WORKER_FILES=Object.freeze([
   "apps/ulc-linz/worker/exercise-catalog-single-sheet.ts",
   "apps/ulc-linz/worker/exercise-catalog-options-ui.ts",
   "apps/ulc-linz/worker/training-blocks-ui.ts",
+  "apps/ulc-linz/worker/training-plans-ui.ts",
 ]);
 function ensure(ok,why){if(!ok)throw Error("ULC RELEASE CANDIDATE STOP: "+why);}
 export const CANDIDATE_SOURCE_ROOTS=Object.freeze([
@@ -71,7 +72,7 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
   ensure(typeof keepBuild==="boolean","invalid source-only parameter");
   let source,retained=false;
   try{
-    source=await assembleT50SharedBlockCategories({keepBuild:true});
+    source=await assembleT51CompactExercises({keepBuild:true});
     ensure(source.featureId===CANDIDATE_FEATURE&&
       source.databaseMigrations===0&&source.providerWrites===0&&
       source.requires70TableSchema===true&&source.deployApproved===false,
@@ -125,11 +126,11 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
     retained=keepBuild;
     return keepBuild?{...source,...proof}:proof;
   }finally{
-    if(source&&!retained)await cleanupT50SharedBlockCategories(source);
+    if(source&&!retained)await cleanupT51CompactExercises(source);
   }
 }
 export async function cleanupUlcReleaseCandidate(source){
-  await cleanupT50SharedBlockCategories(source);
+  await cleanupT51CompactExercises(source);
 }
 if(process.argv[1]&&import.meta.url===new URL("file://"+process.argv[1]).href){
   process.stdout.write(JSON.stringify(await assembleUlcReleaseCandidate())+"\n");
