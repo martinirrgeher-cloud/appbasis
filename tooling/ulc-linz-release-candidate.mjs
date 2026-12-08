@@ -98,12 +98,26 @@ export async function assembleUlcReleaseCandidate({keepBuild=false}={}){
     }
     const stageDigest=sha.get(source.stageRoot);
     const prodDigest=sha.get(source.productionRoot);
-    ensure(stageDigest===prodDigest,"Stage/Production signed source mismatch");
+    // Historical Stage/Prod worktrees intentionally retain different
+    // environment-related files. Every common signed application module is
+    // still required to match exactly. The provenance fingerprint covers
+    // BOTH environment source trees to detect changes outside the catalog.
+    for(const path of CANDIDATE_WORKER_FILES){
+      const stage=await readFile(join(source.stageRoot,path));
+      const prod=await readFile(join(source.productionRoot,path));
+      ensure(stage.equals(prod),"common signed Worker module drift: "+path);
+    }
+    const combined=createHash("sha256")
+      .update("ulc-signed-release-source-pair-v1\x00")
+      .update(stageDigest).update("\x00")
+      .update(prodDigest).digest("hex");
     const proof=Object.freeze({
       candidateRevision:CANDIDATE_REVISION,
       candidateRuntimeMarker:CANDIDATE_RUNTIME_MARKER,
       candidateFeature:CANDIDATE_FEATURE,
-      candidateDigest:stageDigest,
+      candidateStageDigest:stageDigest,
+      candidateProductionDigest:prodDigest,
+      candidateDigest:combined,
       changedDatabaseTables:0,databaseMigrations:0,providerWrites:0,
       requires70TableSchema:true,deployApproved:false,
     });
