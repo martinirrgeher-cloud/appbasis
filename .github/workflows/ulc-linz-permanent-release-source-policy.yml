@@ -131,7 +131,12 @@ jobs:
           do
             test -f "$root/$path"
             test -f "$path"
-            cp -- "$root/$path" "$path"
+            archived="$root/$path"
+            if [[ "$path" == modules/training-plans/test/* ]]; then
+              archived="$archived.source"
+            fi
+            test -f "$archived"
+            cp -- "$archived" "$path"
           done
           test -f apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql
           # Never register the proposal in an active database manifest.

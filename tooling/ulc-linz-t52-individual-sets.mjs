@@ -296,7 +296,9 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
       // module implementation; only this explicit allowlist may change.
       const overlays=[];
       for(const path of OWNED){
-        const reviewed=await readFile(join(process.cwd(),"apps/ulc-linz/proposals/t52/overlays",path));
+        const archivedPath=path.startsWith("modules/training-plans/test/")
+          ? path+".source" : path;
+        const reviewed=await readFile(join(process.cwd(),"apps/ulc-linz/proposals/t52/overlays",archivedPath));
         const inherited=await readFile(join(root,path));
         assert.ok(inherited.length>0 && reviewed.length>0,
           "T52 SOURCE STOP: missing known backend source "+path);
