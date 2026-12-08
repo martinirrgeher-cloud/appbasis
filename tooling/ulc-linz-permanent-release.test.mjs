@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import {spawnSync} from "node:child_process";
 import {
   BOOTSTRAP,BOOTSTRAP_RUN_ID,RELEASE_EVIDENCE_ENVIRONMENT,
+  SIGNED_WORKFLOW_PATH,RELEASE_STATUS_DESCRIPTION,
   verifyReleaseSession,readLastSuccessfulRelease,
   verifyPreviousRuntime,verifyCandidateAdvance,
   verifySameRunStageJob,verifyGreenMainCI,recordSuccessfulRelease,
@@ -26,7 +27,7 @@ const ENV={GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REF:"refs/heads/main",
   GITHUB_REPOSITORY:REPO};
 const success=json=>({ok:true,status:200,json:async()=>json});
 function fakeApi(initial=[]){
-  let deployments=[...initial], nextId=100, calls=[];
+  let deployments=[...initial],nextId=100,calls=[];
   const request=async(url,options)=>{
     const u=new URL(url),p=u.pathname,method=options.method;
     calls.push({p,method,body:options.body?JSON.parse(options.body):null});
@@ -38,25 +39,42 @@ function fakeApi(initial=[]){
     if(method==="GET"&&p.includes("/compare/"))return success({status:"ahead"});
     if(method==="POST"&&p.endsWith("/deployments")){
       const body=JSON.parse(options.body);
-      const deployment={id:++nextId,sha:body.ref,
-        environment:body.environment,payload:body.payload,_statuses:[]};
+      const deployment={
+        id:++nextId,sha:body.ref,
+        environment:body.environment,payload:body.payload,_statuses:[],
+        created_at:new Date().toISOString(),
+        creator:{login:"github-actions[bot]",type:"Bot"},
+      };
       deployments.unshift(deployment);
       return success(deployment);
     }
     if(method==="POST"&&/\/deployments\/\d+\/statuses$/.test(p)){
       const id=Number(p.split("/").at(-2));
       const d=deployments.find(x=>x.id===id);
-      d._statuses.unshift(JSON.parse(options.body));
+      d._statuses.unshift({...JSON.parse(options.body),
+        creator:{login:"github-actions[bot]",type:"Bot"}});
       return success({id:777,state:d._statuses[0].state});
     }
-    if(method==="GET"&&p.endsWith("/actions/runs/123456"))
-      return success({id:123456,head_sha:SHA,event:"workflow_dispatch",
-        head_branch:"main",run_attempt:1});
-    if(method==="GET"&&p.endsWith("/actions/runs/123456/jobs"))
-      return success({total_count:1,jobs:[{
-        name:"testversion-worker-only",run_id:123456,
-        status:"completed",conclusion:"success",
-      }]});
+    if(method==="GET"&&/\/actions\/runs\/\d+$/.test(p)){
+      const id=Number(p.split("/").at(-1));
+      return success({
+        id,head_sha:id===123456?SHA:BOOTSTRAP.sha,
+        event:"workflow_dispatch",head_branch:"main",run_attempt:1,
+        path:SIGNED_WORKFLOW_PATH,
+        status:id===123456?"in_progress":"completed",
+        conclusion:id===123456?null:"success",
+      });
+    }
+    if(method==="GET"&&/\/actions\/runs\/\d+\/jobs$/.test(p)){
+      const id=Number(p.split("/").at(-2));
+      return success({total_count:2,jobs:[
+        {name:"testversion-worker-only",run_id:id,
+          status:"completed",conclusion:"success"},
+        {name:"production-worker-only",run_id:id,
+          status:id===123456?"in_progress":"completed",
+          conclusion:id===123456?null:"success"},
+      ]});
+    }
     if(method==="GET"&&p.endsWith("/actions/workflows/ci.yml/runs"))
       return success({workflow_runs:[{
         id:9,head_sha:SHA,event:"push",head_branch:"main",
@@ -69,12 +87,18 @@ function fakeApi(initial=[]){
 function signed({state="success",runId=987,sha=BOOTSTRAP.sha}={}){
   return {
     id:34,sha,environment:RELEASE_EVIDENCE_ENVIRONMENT,
+    creator:{login:"github-actions[bot]",type:"Bot"},
+    created_at:new Date(Date.now()-10000).toISOString(),
     payload:{
       schemaTables:70,runSha:sha,runId,stageVersion:VERSION1,
       productionVersion:VERSION2,stageBuildSha:sha,
       candidateRevision:REVISION,candidateDigest:DIGEST,
     },
-    _statuses:[{state}],
+    _statuses:[{
+      state,creator:{login:"github-actions[bot]",type:"Bot"},
+      description:RELEASE_STATUS_DESCRIPTION,
+      environment_url:"https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev",
+    }],
   };
 }
 test("One click is ONLY first manual dispatch on main; SHA/attempt/name fail closed",()=>{
@@ -147,6 +171,8 @@ test("Fail closed when latest deployment is pending, invalid, foreign or ancestr
     {...signed(),payload:{...signed().payload,stageVersion:"not-an-id"}},
     {...signed(),environment:"wrong"},
     {...signed(),payload:{...signed().payload,candidateDigest:null}},
+    {...signed(),creator:{login:"foreign-user",type:"User"}},
+    {...signed(),_statuses:[{...signed()._statuses[0],creator:{login:"other-bot"}}]},
   ]){
     const api=fakeApi([variant]);
     await assert.rejects(readLastSuccessfulRelease({
