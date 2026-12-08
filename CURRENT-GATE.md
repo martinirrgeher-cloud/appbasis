@@ -1,6 +1,26 @@
 # AppBasis – Current Gate
 
-## AKTUELL: ULC Linz T41 – Übungskatalog vollständig abschließen (07.12.2026)
+## AKTUELL: ULC Linz T45 – Excel-Import stabilisieren und geschützten Worker-only-Release einrichten (08.12.2026)
+
+**Wahrheitsstand – technisch und fachlich nachgewiesen:**
+- Die **PRODUKTIV-Datenbank** besitzt seit dem T41-Cutover **70 Tabellen**, inklusive dynamischer Übungskatalog-Optionen. Letzter read-only Neon-Readback: 5 Übungen (4 Skip-Übungen + bisherige Testübung), 32 Optionswerte. Dynamische Auswahllisten/Stammdaten-UI vom Betreiber PASS; der kompatibel aus dem unveränderten App-Original-OOXML erzeugte Einblatt-XLSX-Import wurde produktiv angewendet.
+- **PROD Worker:** Beim letzten belegten T41-Cutover wurde der FULL-Worker `aad1f8ae-25a1-4dd6-904f-099905d66af2` auf 100 % veröffentlicht; der anschließend verzögert sichtbare Client bestand den unabhängigen Live-HTTP-Test. Vor jeder neuen Freigabe den tatsächlichen Cloudflare-Provider-Iststand erneut prüfen.
+- **Quellcode (kein Deploy):** Der in PR [#828](https://github.com/martinirrgeher-cloud/appbasis/pull/828) entwickelte XLSX-Parser unterstützt gültige namespace-präfixierte Excel-XML-Dateien; der T45-Quellbuilder erzeugt die gleiche v3-Importdiagnostik für Stage und Produktion. Ob Code und Prüfungen aktuell im gewählten Branch gültig sind, ist ausschließlich live in GitHub festzustellen.
+- **Worker-only-Release-Hilfscode, noch kein ausführbarer Actions-Operator-Workflow:** PR [#829](https://github.com/martinirrgeher-cloud/appbasis/pull/829) liefert die T45-Phasen `preflight/build/upload/deploy/cleanup` für die signierte T41-FULL-70-Tabellen-Quelle sowie Version-, Auth-, Hyperdrive-, Stage- und Traffic-Fences. Die Datei `.github/workflows/ulc-linz-t45-worker-only-source-policy.yml` dient **nur der PR-Offline-Prüfung**, nicht als `workflow_dispatch` für Produktion. Den tatsächlichen GitHub-Main-Stand und alle erforderlichen CI-/Review-Nachweise **vor einer Freigabe live prüfen**, niemals diesem Gate-Text entnehmen.
+- **Sicherheits-/Prozessblocker:** Die Erstellung des eigentlichen `m4-dr`-geschützten Produktions-`workflow_dispatch` mit Provider-Secrets wurde durch Sicherheitsprüfungen blockiert und **nicht** umgangen. Für den Operator-Workflow sind eine gesonderte autorisierte Einrichtung sowie eine eigene ausdrückliche **Produktions-Worker-GO-Freigabe** nötig. Ohne dieses Gate nicht deployen und T45 nicht als live abgeschlossen markieren.
+
+**Klares Releaseverfahren statt unnötiger Backup-Test-Wartezeit:** Der vorbereitete T45-Preflight prüft automatisch den **bereits vorhandenen** erfolgreichen, origin-gepinnten K2-EU-R2-Tagesbackup-Upload innerhalb 48 h mit bestehendem T41-Evidenzprüfer sowie die zuvor akzeptierte isolierte Restore-Attestation. Fehlende Evidenz = STOP, aber keine neue Backup-/Restore-Ausführung durch T45, kein neuer SQL-Schritt. Geschützter Worker-only-Release auf Schema 70; keine Benutzer-/Rechte-/Secret-/Hyperdrive-/Ingressänderung; Traffic-Wechsel erst nach separatem Upload-/Binding-Readback.
+
+**ABSOLUTES RETRY-VERBOT:** Den alten T41-Workflow mit der **69→70-SQL-Migration niemals erneut starten**; auch nach einem T45-Teil-Upload oder T45-Traffic-Fail nicht blind rerunnen. Die bisherige Produktionsversion bleibt bis zum separaten GO erhalten.
+
+**Fachliche Restgrenze:** Die ursprünglichen zwei Ähnlichkeits-Verweise in XLSX (A-Skip ↔ B-Skip) wurden für den bereits erfolgten produktiven Import gezielt entfernt, da der Konverter neue Querverweise innerhalb derselben Datei noch nicht zweiphasig auflöst. Nicht als automatisch übernommen behaupten.
+
+**Verbindliche laufende Evidenz:** Issue [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716), fachliches T41-Issue [#820](https://github.com/martinirrgeher-cloud/appbasis/issues/820), Quell-Prüfnachweise in PR #828/#829. Volatile CI- und Main-HEAD-Zustände immer live aus GitHub lesen; keine stale Dokumentations-Pins als Provider-Fakten verwenden.
+
+---
+
+
+## HISTORISCH / ÜBERHOLT (Stand 07.12.2026): ULC Linz T41 – Übungskatalog vollständig abschließen
 
 **T44 aktueller Vorbereitungsschritt:** T41-Produktivkandidat wird nach dem erfolgreichen T43-Stage-Apply um den **exakten v3-Import-Preview-Clientfix** ergänzt; die geschützte T41-Read-only-Stage-Version-Prüfung erwartet künftig den erfolgreich veröffentlichten T43-Main-Build `866ec6d2e9a3505a1326dd28a7179edcdda69c8e`, statt T39. Kein Produktiv-SQL/Worker-Write, solange explizite Operator-/Backup-/Restore-Gates nicht erfüllt sind. Vollständiger Test-Export→Import-Roundtrip noch zu prüfen.
 
