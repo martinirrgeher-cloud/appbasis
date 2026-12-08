@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {
   BASE_VERSION,STAGE_BUILD,CONFIRMATION,
-  normalizedBindings,trafficVersion,providerOrigin,
+  normalizedBindings,trafficVersion,providerOrigin,parseUpload,
 } from "./ulc-linz-t45-worker-only-release.mjs";
 
 test("T45 pins the already LIVE T41 FULL Worker and separate operator GO",()=>{
@@ -43,6 +43,16 @@ test("binding parity preserves all original secrets, Hyperdrives, and variables 
   dupe.result.resources.bindings.push(dupe.result.resources.bindings[0]);
   assert.throws(()=>normalizedBindings(dupe),/duplicate/);
 });
+test("Wrangler upload metadata is accepted in JSON and NDJSON and must contain one version",()=>{
+  const entry={type:"version-upload",version_id:"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"};
+  assert.equal(parseUpload(JSON.stringify(entry)),entry.version_id);
+  assert.equal(parseUpload(JSON.stringify(entry,null,2)),entry.version_id);
+  assert.equal(parseUpload(JSON.stringify({type:"init"})+"\n"+JSON.stringify(entry)),
+    entry.version_id);
+  assert.throws(()=>parseUpload(JSON.stringify({type:"init"})),/T45 STOP/);
+  assert.throws(()=>parseUpload(JSON.stringify([entry,entry])),/unique Wrangler/);
+});
+
 test("Hyperdrive origins retain immutable target details, without credentials",()=>{
   const r={success:true,result:{id:"h",name:"live",origin:{
     scheme:"postgres",host:"ep-production.example",port:5432,
