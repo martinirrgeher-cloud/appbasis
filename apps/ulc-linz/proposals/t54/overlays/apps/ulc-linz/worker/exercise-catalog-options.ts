@@ -302,7 +302,8 @@ export class PostgresUlcExerciseOptionRepository {
           "public.appbasis_exercise_catalog_item,",
           "public.ulc_linz_exercise_parameter,",
           "public.appbasis_exercise_catalog_parameter,",
-          "public.appbasis_training_block_revision IN SHARE MODE",
+          "public.appbasis_training_block_revision,",
+          "public.appbasis_training_block_revision_item_parameter IN SHARE MODE",
         ].join(" "));
         const existing=await tx.unsafe([
           "SELECT kind,key,label,parent_key,input_type,unit,sort_order,revision,is_active",
@@ -336,7 +337,10 @@ export class PostgresUlcExerciseOptionRepository {
           " WHERE child.organization_id=$1 AND $2='category'",
           " AND child.kind='subcategory' AND child.parent_key=$3) OR",
           "EXISTS (SELECT 1 FROM public.appbasis_training_block_revision b",
-          " WHERE b.organization_id=$1 AND $2='category' AND b.category=$3)",
+          " WHERE b.organization_id=$1 AND $2='category' AND b.category=$3) OR",
+          "EXISTS (SELECT 1 FROM public.appbasis_training_block_revision_item_parameter bp",
+          " WHERE bp.organization_id=$1 AND $2='parameter'",
+          " AND bp.parameter_key=$3)",
           ") AS in_use",
         ].join(" "),[org,body.kind,body.key,body.label,current.parentKey]);
         if(references.length!==1||references[0]?.in_use!==false)
