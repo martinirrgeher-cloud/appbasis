@@ -1,4 +1,5 @@
 import test from "node:test";
+import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {spawnSync} from "node:child_process";
@@ -314,6 +315,7 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
     assert.equal(owned.databaseMigrations,0);
     assert.equal(owned.providerWrites,0);
     assert.equal(owned.deployApproved,false);
+    const canonicalHash=createHash("sha256");
     for(const file of CANDIDATE_WORKER_FILES){
       const stage=await readFile(owned.stageRoot+"/"+file,"utf8");
       const prod=await readFile(owned.productionRoot+"/"+file,"utf8");
@@ -322,7 +324,14 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
         assert.ok(stage.includes(CANDIDATE_RUNTIME_MARKER),
           "the signed revision must be visible in LIVE /app.js");
       }
+      const canonical=file.endsWith("/worker/ui.ts")
+        ?stage.replace("\n/* "+CANDIDATE_RUNTIME_MARKER+" */","")
+        :stage;
+      canonicalHash.update(file).update("\x00").update(
+        Buffer.from(canonical,"utf8")).update("\x00");
     }
+    assert.equal(owned.candidateDigest,canonicalHash.digest("hex"),
+      "feature digest must exclude the visible revision-only marker");
   }finally{
     if(owned)await cleanupUlcReleaseCandidate(owned);
     assert.deepEqual(currentWorktrees(),prior);
