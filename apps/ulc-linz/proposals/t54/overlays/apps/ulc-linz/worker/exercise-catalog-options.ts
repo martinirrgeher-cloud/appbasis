@@ -320,14 +320,14 @@ export class PostgresUlcExerciseOptionRepository {
           " ($2='subcategory' AND e.category_key=$5",
           "  AND lower(e.subcategory)=lower($4)) OR",
           " ($2='material' AND EXISTS (SELECT 1 FROM unnest(e.equipment)",
-          "  AS v(material) WHERE lower(v.material)=lower($4))))) OR"
+          "  AS v(material) WHERE lower(v.material)=lower($4))))) OR",
           "EXISTS (SELECT 1 FROM public.appbasis_exercise_catalog_item e",
           " WHERE e.organization_id=$1 AND (",
           " ($2='category' AND e.category_key=$3) OR",
           " ($2='subcategory' AND e.category_key=$5",
           "  AND lower(e.subcategory)=lower($4)) OR",
           " ($2='material' AND EXISTS (SELECT 1 FROM unnest(e.equipment)",
-          "  AS v(material) WHERE lower(v.material)=lower($4))))) OR"
+          "  AS v(material) WHERE lower(v.material)=lower($4))))) OR",
           "EXISTS (SELECT 1 FROM public.ulc_linz_exercise_parameter p",
           " WHERE p.organization_id=$1 AND $2='parameter' AND p.parameter_key=$3) OR",
           "EXISTS (SELECT 1 FROM public.appbasis_exercise_catalog_parameter p",
