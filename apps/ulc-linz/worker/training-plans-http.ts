@@ -836,6 +836,7 @@ function assertExerciseItem(
     "repetitions",
     "amount",
     "unit",
+    "setDetails",
     "comment",
   ]);
   assertExactObject(
@@ -843,6 +844,19 @@ function assertExerciseItem(
     allowed,
     requireKind ? ["kind", "name"] : ["name"],
   );
+  if (item.setDetails !== undefined && item.setDetails !== null) {
+    if (!Array.isArray(item.setDetails) ||
+        item.setDetails.length < 1 || item.setDetails.length > 30) {
+      throw new InvalidTrainingPlanRequestError();
+    }
+    const allowedSet = new Set(["repetitions", "amount", "unit"]);
+    for (const set of item.setDetails) {
+      if (!isPlainObject(set)) {
+        throw new InvalidTrainingPlanRequestError();
+      }
+      assertExactObject(set, allowedSet, []);
+    }
+  }
 }
 
 function assertExactObject(
