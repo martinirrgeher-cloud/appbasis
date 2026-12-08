@@ -164,11 +164,8 @@ for(const root of exerciseOptionRoots){
  });
  root.querySelector("[data-exercise-options-kind]")?.addEventListener("change",()=>renderExerciseOptionsPanel(root));
  root.querySelector("[data-exercise-options-existing]")?.addEventListener("change",()=>{
-   const options=exerciseOptionCaches[root.dataset.exerciseOptionsSource]||[];
-   const selected=options.find(o=>o.kind===exerciseOptionKinds(root)&&
-     o.key===root.querySelector("[data-exercise-options-existing]")?.value);
-   const input=root.querySelector("[data-exercise-options-rename-label]");
-   if(input)input.value=selected?.label||"";
+   // Sync label, mutable unit, active state and all action buttons at once.
+   renderExerciseOptionsPanel(root);
  });
  root.querySelector("[data-exercise-options-create]")?.addEventListener("submit",event=>{
    event.preventDefault();void saveExerciseOptionsPanel(root,"create");
