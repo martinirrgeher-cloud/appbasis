@@ -14,7 +14,8 @@ import {verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives,
 import {assembleUlcReleaseCandidate,cleanupUlcReleaseCandidate,
   CANDIDATE_FEATURE,CANDIDATE_REVISION} from "./ulc-linz-release-candidate.mjs";
 import {verifyReleaseSession,readLastSuccessfulRelease,
-  verifyCandidateAdvance,verifySameRunStageJob,recordSuccessfulRelease}
+  verifyCandidateAdvance,verifySameRunStageJob,recordSuccessfulRelease,
+  verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
 import {writeGeneratedProductionWranglerConfig}
   from "./generated-production-deploy-config.mjs";
@@ -172,6 +173,10 @@ async function readState(){
 }
 async function preflight(){
   operatorGuard();await mainFence();await verifySameRunStageLivePass();
+  await verifyGreenMainCI({
+    repo:requireEnv("GITHUB_REPOSITORY"),
+    sha:requireEnv("GITHUB_SHA"),token:requireEnv("GH_TOKEN"),
+  });
   const appUrl=requireEnv("ULC_LINZ_PRODUCTION_DATABASE_URL");
   const migrationUrl=requireEnv("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL");
   const auditUrl=requireEnv("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL");
@@ -239,6 +244,10 @@ async function preflight(){
 }
 async function fence(){
   await mainFence();await verifySameRunStageLivePass();
+  await verifyGreenMainCI({
+    repo:requireEnv("GITHUB_REPOSITORY"),
+    sha:requireEnv("GITHUB_SHA"),token:requireEnv("GH_TOKEN"),
+  });
   const old=await readState();
   const currentEvidence=await previousRecord();
   requireTrue(currentEvidence.deploymentId===old.previous.deploymentId&&
@@ -416,6 +425,10 @@ async function record(){
   // idempotency smokes passed. A failed record stops future releases:
   // the latest attested GitHub version will not match the live Cloudflare.
   operatorGuard();await mainFence();await verifySameRunStageLivePass();
+  await verifyGreenMainCI({
+    repo:requireEnv("GITHUB_REPOSITORY"),
+    sha:requireEnv("GITHUB_SHA"),token:requireEnv("GH_TOKEN"),
+  });
   const old=await readState();
   const published=(await readFile(path("new-version"),"utf8")).trim();
   requireTrue(await deployment(PROD)===published&&
