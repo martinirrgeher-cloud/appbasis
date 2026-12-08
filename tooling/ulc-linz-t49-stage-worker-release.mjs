@@ -98,9 +98,14 @@ async function preflight(){
     "credentials are not scoped to isolated Stage");
   const stage=await deployment(STAGE),prod=await deployment(PROD);
   must(prod===PROD_BASE_VERSION,"Production changed; STOP before Stage upload");
-  const old=await bindings(STAGE,stage);
-  must(hasBinding(old,"APPBASIS_BUILD_SHA","plain_text",PREVIOUS_STAGE_BUILD)&&
-    hasBinding(old,"APPBASIS_RUNTIME_ENVIRONMENT","plain_text",
+  const original=await cf("/workers/scripts/"+STAGE+"/versions/"+stage);
+  must(original?.success===true&&
+    original?.result?.resources?.bindings?.some(b=>
+      b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
+      b.text===PREVIOUS_STAGE_BUILD),
+    "live Stage is not the previous signed T43 build");
+  const old=normalizedBindings(original);
+  must(hasBinding(old,"APPBASIS_RUNTIME_ENVIRONMENT","plain_text",
       "generated-preview-ulc-linz")&&
     hasBinding(old,"APPBASIS_BASE_URL","plain_text",STAGE_URL)&&
     hasBinding(old,"BETTER_AUTH_SECRET","secret_text"),
