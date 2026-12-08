@@ -8,6 +8,12 @@ on:
       - "tooling/ulc-linz-t50-shared-block-categories.test.mjs"
       - "tooling/ulc-linz-t51-compact-exercises.mjs"
       - "tooling/ulc-linz-t51-compact-exercises.test.mjs"
+      - "tooling/ulc-linz-t52-individual-sets.mjs"
+      - "tooling/ulc-linz-t52-individual-sets.test.mjs"
+      - "modules/training-plans/**"
+      - "apps/ulc-linz/proposals/t52/**"
+      - "apps/ulc-linz/worker/training-plans-http.ts"
+      - "apps/ulc-linz/worker/training-plans-service.ts"
       - "tooling/ulc-linz-release-provenance.mjs"
       - "tooling/ulc-linz-permanent-stage-worker-release.mjs"
       - "tooling/ulc-linz-permanent-production-worker-release.mjs"
@@ -44,6 +50,7 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-release-candidate.mjs
           node --check tooling/ulc-linz-t51-compact-exercises.mjs
+          node --check tooling/ulc-linz-t52-individual-sets.mjs
           node --check tooling/ulc-linz-t50-shared-block-categories.mjs
           node --check tooling/ulc-linz-release-provenance.mjs
           node --check tooling/ulc-linz-permanent-stage-worker-release.mjs
@@ -54,5 +61,106 @@ jobs:
             tooling/ulc-linz-t47-catalog-filters.test.mjs \
             tooling/ulc-linz-t48-filtered-export.test.mjs \
             tooling/ulc-linz-t50-shared-block-categories.test.mjs \
-            tooling/ulc-linz-t51-compact-exercises.test.mjs
+            tooling/ulc-linz-t51-compact-exercises.test.mjs \
+            tooling/ulc-linz-t52-individual-sets.test.mjs
           test -z "$(git status --porcelain)"
+
+
+  # T52 exercises an isolated, disposable overlay only. Neither canonical
+  # migration manifests nor historical security-evidence pins are changed.
+  # No credentials or external database/proxy/provider is available to this job.
+  t52-isolated-exercise-sets:
+    name: T52 isolated types and PostgreSQL (NO PROVIDER)
+    if: github.head_ref == 'feat/ulc-linz-t52-individual-training-sets'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    env:
+      CI: true
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/appbasis_t52_e2e
+    services:
+      postgres:
+        image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        env:
+          POSTGRES_DB: appbasis_t52_e2e
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d appbasis_t52_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out source-only PR
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install pinned dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Overlay only exact reviewed T52 sources on disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="apps/ulc-linz/proposals/t52/overlays"
+          for path in \
+            apps/ulc-linz/worker/training-plans-http.ts \
+            apps/ulc-linz/worker/training-plans-service.ts \
+            apps/ulc-linz/worker/training-documentation-service.ts \
+            apps/ulc-linz/worker/training-documentation-http.ts \
+            apps/ulc-linz/test/training-documentation-service.test.ts \
+            modules/training-plans/src/in-memory-repository.ts \
+            modules/training-plans/src/index.ts \
+            modules/training-plans/src/postgres-repository.ts \
+            modules/training-plans/src/repository.ts \
+            modules/training-plans/src/service.ts \
+            modules/training-plans/src/training-plan.ts \
+            modules/training-plans/test/postgres-repository.postgres.e2e.ts \
+            modules/training-plans/test/schema.test.ts \
+            modules/training-plans/test/training-plan.test.ts
+          do
+            test -f "$path"
+            archived="$root/$path"
+            if [[ "$path" == */test/* ]]; then
+              archived="$archived.source"
+            fi
+            test -f "$archived"
+            cp -- "$archived" "$path"
+          done
+          test -f apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql
+          # Never register the proposal in an active database manifest.
+          ! grep -Fq '0002_appbasis_training_plan_individual_sets.sql' \
+            modules/training-plans/appbasis.module.json
+          ! grep -Fq 't52-training-plan-individual-sets.sql' \
+            apps/ulc-linz/appbasis.database.json
+          git diff --check
+      - name: T52 compile changed module and ULC caller
+        run: |
+          pnpm --filter @appbasis/training-plans typecheck
+          pnpm --filter @appbasis/app-ulc-linz typecheck
+      - name: T52 domain regression and real disposable PostgreSQL roundtrip
+        run: |
+          pnpm --filter @appbasis/training-plans test
+          pnpm --filter @appbasis/training-plans test:postgres
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run test/training-documentation-service.test.ts
+      - name: Preserve protected production manifest and identity
+        if: always()
+        shell: bash
+        run: |
+          git diff --exit-code -- modules/training-plans/appbasis.module.json \
+            apps/ulc-linz/appbasis.database.json \
+            modules/training-plans/appbasis.production.json \
+            tooling/ulc-linz-release-candidate.mjs
