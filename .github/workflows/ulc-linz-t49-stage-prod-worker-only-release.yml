@@ -1,0 +1,177 @@
+# ULC T49: one-time authorized stage-first and production Worker-only release.
+# Never rerun T41 69->70 migration or T45 one-time Worker release.
+name: ULC Linz T49 - Test then Production catalog UI (Manual GO)
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_head_sha:
+        description: 'Exact current main SHA (40 lowercase hexadecimal characters)'
+        type: string
+        required: true
+      stage_confirmation:
+        description: 'DEPLOY-ULC-T49-STAGE-CATALOG-UI-WORKER-ONLY'
+        type: string
+        required: true
+      stage_recovery_attestation:
+        description: 'T33-snap-holy-dawn-b1qg1v5e-br-orange-darkness-b15232kp-checked (only after independent review)'
+        type: string
+        required: true
+      production_confirmation:
+        description: 'DEPLOY-ULC-T49-PRODUCTION-CATALOG-UI-WORKER-ONLY'
+        type: string
+        required: true
+      production_recovery_attestation:
+        description: 'T41-ISOLATED-RECOVERY-REVIEWED (only after independent review)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  testversion-worker-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: generated-preview-ulc-linz
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+      CONFIRMATION: ${{ inputs.stage_confirmation }}
+      STAGE_RECOVERY_ATTESTATION: ${{ inputs.stage_recovery_attestation }}
+    steps:
+      - name: Require explicit one-time main Stage GO without provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$CONFIRMATION" = 'DEPLOY-ULC-T49-STAGE-CATALOG-UI-WORKER-ONLY'
+          test "$STAGE_RECOVERY_ATTESTATION" = 'T33-snap-holy-dawn-b1qg1v5e-br-orange-darkness-b15232kp-checked'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify T46-T49 signed source, XLSX, protected releases and auth without provider changes
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs \
+            tooling/ulc-linz-t47-catalog-filters.test.mjs \
+            tooling/ulc-linz-t48-filtered-export.test.mjs \
+            tooling/ulc-linz-t49-worker-release.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: READ-ONLY Stage and Production version/tenant/DB70/hyperdrive/rights preflight
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+        run: node tooling/ulc-linz-t49-stage-worker-release.mjs preflight
+      - name: Build signed full Stage Worker and check TypeScript/XLSX/Import/Wrangler dry-run
+        run: node tooling/ulc-linz-t49-stage-worker-release.mjs build
+      - name: Deploy reviewed T49 Worker to TESTVERSION ONLY (never SQL or Production)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-t49-stage-worker-release.mjs deploy
+      - name: Cleanup only owned temporary Stage source worktrees
+        if: always()
+        run: |
+          if test -f tooling/ulc-linz-t49-stage-worker-release.mjs; then
+            node tooling/ulc-linz-t49-stage-worker-release.mjs cleanup
+          fi
+
+  production-worker-only:
+    needs: testversion-worker-only
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: m4-dr
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+      CONFIRMATION: ${{ inputs.production_confirmation }}
+      RECOVERY_ATTESTATION: ${{ inputs.production_recovery_attestation }}
+    steps:
+      - name: Require exact current main, operator GO and initial attempt BEFORE provider access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          test "$CONFIRMATION" = 'DEPLOY-ULC-T49-PRODUCTION-CATALOG-UI-WORKER-ONLY'
+          test "$RECOVERY_ATTESTATION" = 'T41-ISOLATED-RECOVERY-REVIEWED'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify reviewed T49 Worker-only release and Excel offline without provider writes
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t48-filtered-export.test.mjs \
+            tooling/ulc-linz-t49-worker-release.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: READ-ONLY main/Production70/Stage T49/Auth/Hyperdrive/fresh encrypted backup preflight
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-t49-production-worker-release.mjs preflight
+      - name: Build full signed T46/T47/T48 Production Worker, TypeScript/XLSX and Wrangler dry-run
+        run: node tooling/ulc-linz-t49-production-worker-release.mjs build
+      - name: Upload new Production version WITHOUT traffic change; verify every old binding
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-t49-production-worker-release.mjs upload
+      - name: Fence again then move NEW version to 100-percent and verify T46/T47/T48/Auth/Privacy live
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-t49-production-worker-release.mjs deploy
+      - name: Cleanup only owned temporary Production worktrees and secrets
+        if: always()
+        run: |
+          if test -f tooling/ulc-linz-t49-production-worker-release.mjs; then
+            node tooling/ulc-linz-t49-production-worker-release.mjs cleanup
+          fi
