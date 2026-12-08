@@ -94,8 +94,8 @@ test("Known-good T49 production baseline bootstrap is immutable, only until firs
   assert.equal(BOOTSTRAP_RUN_ID,48043691908);
   assert.equal(BOOTSTRAP.productionVersion,"9d4fc3c4-2f2b-47c9-a808-9b689ad8a9f0");
   assert.equal(BOOTSTRAP.sha,"ce0e67c621a90dc542c3192c29b280a8d5ccbd87");
-  assert.equal(BOOTSTRAP.candidateRevision,CANDIDATE_REVISION,
-    "initial one-click must NOT needlessly overwrite the successful T49 Worker");
+  assert.equal(BOOTSTRAP.candidateRevision,"ulc-t48-filtered-export-20261208",
+    "T49 baseline is immutable even when future reviewed feature revisions change");
   assert.equal((await readLastSuccessfulRelease({
     repo:REPO,sha:SHA,token:"testtoken",request:fakeApi().request
   })).productionVersion,BOOTSTRAP.productionVersion);
@@ -118,7 +118,7 @@ test("Live Worker versions and deployed Stage SHA are checked against last succe
 });
 test("No new feature means no deployment; changed source digest mandatory on repeat",()=>{
   assert.throws(()=>verifyCandidateAdvance({
-    previous:BOOTSTRAP,revision:CANDIDATE_REVISION,digest:DIGEST,
+    previous:BOOTSTRAP,revision:BOOTSTRAP.candidateRevision,digest:DIGEST,
   }),/nothing to publish|no new reviewed feature revision|nothing to deploy/i);
   assert.equal(verifyCandidateAdvance({
     previous:BOOTSTRAP,revision:REVISION,digest:DIGEST,
