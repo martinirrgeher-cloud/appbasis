@@ -1,0 +1,156 @@
+# Stable #836 manual Worker-only release. No operator input fields.
+# Always verify signed candidate, fresh backup, GitHub main CI, DB70 and both
+# bound Worker versions. No database or schema migration through this action.
+name: ULC Linz - Update veroeffentlichen (Ein-Klick-Release)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  testversion-worker-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: generated-preview-ulc-linz
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require one-click manual main dispatch with no operator fields
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify current candidate, signed 70-table Stage and Production release code (offline)
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs \
+            tooling/ulc-linz-t47-catalog-filters.test.mjs \
+            tooling/ulc-linz-t48-filtered-export.test.mjs \
+            tooling/ulc-linz-t49-worker-release.test.mjs \
+            tooling/ulc-linz-permanent-release.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: READ-ONLY main-CI/provenance/Stage/Production-70/hyperdrive/ACL preflight
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+        run: node tooling/ulc-linz-permanent-stage-worker-release.mjs preflight
+      - name: Build current reviewed Stage candidate: TypeScript/XLSX/Import/Wrangler dry-run
+        run: node tooling/ulc-linz-permanent-stage-worker-release.mjs build
+      - name: Deploy reviewed candidate to TESTVERSION ONLY; verify LIVE/no SQL
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-permanent-stage-worker-release.mjs deploy
+      - name: Cleanup only owned temporary Stage source worktrees
+        if: always()
+        run: |
+          if test -f tooling/ulc-linz-permanent-stage-worker-release.mjs; then
+            node tooling/ulc-linz-permanent-stage-worker-release.mjs cleanup
+          fi
+
+  production-worker-only:
+    needs: testversion-worker-only
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: m4-dr
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require single approved main-run Stage success before any Provider mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify current signed candidate, provenance and XLSX without provider writes
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t48-filtered-export.test.mjs \
+            tooling/ulc-linz-t49-worker-release.test.mjs \
+            tooling/ulc-linz-permanent-release.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: READ-ONLY main-CI/last-release/Production70/Stage/Auth/Hyperdrive/K2 preflight
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-permanent-production-worker-release.mjs preflight
+      - name: Build matching reviewed Production Worker, TypeScript/XLSX/Wrangler dry-run
+        run: node tooling/ulc-linz-permanent-production-worker-release.mjs build
+      - name: Upload new Production version WITHOUT traffic change; verify every old binding
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-permanent-production-worker-release.mjs upload
+      - name: Fence then deploy NEW Production version to 100%; verify Auth/Privacy LIVE
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-permanent-production-worker-release.mjs deploy
+      - name: Record signed success in durable GitHub deployment evidence (no Worker write)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tooling/ulc-linz-permanent-production-worker-release.mjs record
+      - name: Cleanup only owned temporary Production source worktrees/secrets
+        if: always()
+        run: |
+          if test -f tooling/ulc-linz-permanent-production-worker-release.mjs; then
+            node tooling/ulc-linz-permanent-production-worker-release.mjs cleanup
+          fi
