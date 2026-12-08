@@ -3,6 +3,7 @@
  * NO provider writes, migrations, secrets, traffic or deployment actions.
  */
 import {readFile,writeFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {assembleT52StageCandidate} from "./ulc-linz-t52-stage-only-release.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
@@ -104,9 +105,29 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
         await writeFile(dest,patch(await readFile(dest,"utf8")),{encoding:"utf8"});
       }
     }
+    // Do NOT reuse the signed T52 digest after changing five Worker files.
+    // Bind both independently reconstructed full app trees plus each modified
+    // file into a fresh immutable T54 candidate identity for future attestation.
+    const changed=[
+      "exercise-catalog-options.ts","exercise-catalog-options-ui.ts",
+      "exercise-catalog-service.ts","exercise-catalog-ui.ts",
+      "exercise-catalog-single-sheet.ts",
+    ];
+    const hash=createHash("sha256").update("t54-stage-prod-option-lifecycle-v1\0")
+      .update(base.candidateDigest).update("\0");
+    for(const root of [base.stageRoot,base.productionRoot]){
+      for(const file of changed){
+        hash.update(file).update("\0")
+          .update(await readFile(join(root,ROOT+file))).update("\0");
+      }
+    }
+    const candidateDigest=hash.digest("hex");
+    if(candidateDigest===base.candidateDigest)stop("T54 digest failed to advance from T52");
     retain=keepBuild;
     return {
       ...base,featureId:"ulc-t54-option-lifecycle-and-units",
+      candidateRevision:"ulc-t54-option-lifecycle-unit-stage",
+      candidateDigest,
       providerWrites:0,databaseMigrations:0,
       requiresSeparateStagePermissionGo:true,requiresSeparateProductionPermissionGo:true,
       deployApproved:false,
