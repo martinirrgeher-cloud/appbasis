@@ -29,7 +29,7 @@ export function ulcRequiredOwnerSchemaSql() {
 
 /**
  * Read-only structural integrity attestation for an isolated K2 restore.
- * It never scans or returns personal rows. For the actual 69-table neondb
+ * It never scans or returns personal rows. For both the historical 69-table and current 70-table neondb
  * production layout, require all eight app owners, all five published write
  * fences and no NOT VALID constraints. Any future intentional schema change
  * must be reviewed here explicitly. Historical preview archives retain the
@@ -52,11 +52,43 @@ export function ulcRestoreIntegritySql(databaseName) {
     ["appbasis_training_documentation_revision", "appbasis_training_documentation_guard_revision", "appbasis_training_documentation_guard_revision_write"],
   ];
   const values = expected.map(row => "(" + row.map(value => "'" + value + "'").join(",") + ")").join(",\n      ");
+  // The canonical v2 manifest produces 69 public tables. T29 expanded
+  // Production to 70 with a separately approved dynamic catalog-option table.
+  // Both historic v2 backups and current T29 backups remain recoverable.
+  // Never accept a 70th arbitrary table in place of that exact object.
+  const optionalTable = "public.ulc_linz_exercise_option";
+  const optionReg = "to_regclass('" + optionalTable + "')";
+  const publicTables = "(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')";
+  // Exact PostgreSQL-18 catalog signatures of the reviewed T29 CREATE TABLE
+  // and CREATE INDEX definitions (tooling/ulc-linz-t29-exercise-options-migration.sql).
+  // Names or a matching table count alone must never attest an altered contract.
+  const optionColumns = [["created_at","timestamp with time zone",true,"now()"],["input_type","text",false,null],["is_active","boolean",true,"true"],["key","text",true,null],["kind","text",true,null],["label","text",true,null],["organization_id","text",true,null],["parent_key","text",false,null],["revision","integer",true,"1"],["sort_order","integer",true,"10"],["unit","text",true,"''::text"],["updated_at","timestamp with time zone",true,"now()"]];
+  const optionConstraints = [["ulc_linz_exercise_option_check","c","CHECK ((kind = 'subcategory'::text) = (parent_key IS NOT NULL))"],["ulc_linz_exercise_option_check1","c","CHECK ((kind = 'parameter'::text) = (input_type IS NOT NULL))"],["ulc_linz_exercise_option_check2","c","CHECK (kind = 'parameter'::text OR unit = ''::text)"],["ulc_linz_exercise_option_input_type_check","c","CHECK (input_type IS NULL OR (input_type = ANY (ARRAY['number'::text, 'text'::text])))"],["ulc_linz_exercise_option_key_check","c","CHECK (key ~ '^[a-z][a-z0-9_]{0,79}$'::text)"],["ulc_linz_exercise_option_kind_check","c","CHECK (kind = ANY (ARRAY['category'::text, 'subcategory'::text, 'material'::text, 'parameter'::text]))"],["ulc_linz_exercise_option_label_check","c","CHECK (char_length(label) >= 1 AND char_length(label) <= 100 AND label = btrim(label) AND label !~ '[[:cntrl:]]'::text)"],["ulc_linz_exercise_option_organization_id_check","c","CHECK (char_length(organization_id) >= 1 AND char_length(organization_id) <= 200 AND organization_id = btrim(organization_id))"],["ulc_linz_exercise_option_parent_key_check","c","CHECK (parent_key IS NULL OR parent_key ~ '^[a-z][a-z0-9_]{0,79}$'::text)"],["ulc_linz_exercise_option_pkey","p","PRIMARY KEY (organization_id, kind, key)"],["ulc_linz_exercise_option_revision_check","c","CHECK (revision >= 1)"],["ulc_linz_exercise_option_sort_order_check","c","CHECK (sort_order >= 0 AND sort_order <= 100000)"],["ulc_linz_exercise_option_unit_check","c","CHECK (char_length(unit) <= 20 AND unit = btrim(unit))"]];
+  const optionIndexes = [["ulc_linz_exercise_option_active_label_uq",true,true,false,"CREATE UNIQUE INDEX ulc_linz_exercise_option_active_label_uq ON public.ulc_linz_exercise_option USING btree (organization_id, kind, COALESCE(parent_key, ''::text), lower(label)) WHERE is_active"],["ulc_linz_exercise_option_pkey",true,true,true,"CREATE UNIQUE INDEX ulc_linz_exercise_option_pkey ON public.ulc_linz_exercise_option USING btree (organization_id, kind, key)"]];
+  const jsonLiteral = value => "'" + JSON.stringify(value).replaceAll("'", "''") + "'::jsonb";
+  const optionShape = [
+    optionReg + " IS NOT NULL",
+    "(SELECT count(*) FROM pg_catalog.pg_class WHERE oid=" + optionReg + " AND relkind='r')=1",
+    "(SELECT jsonb_agg(jsonb_build_array(a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod)," +
+      "a.attnotnull,pg_catalog.pg_get_expr(d.adbin,d.adrelid)) ORDER BY a.attname)" +
+      " FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d" +
+      " ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=" + optionReg +
+      " AND a.attnum>0 AND NOT a.attisdropped)=" + jsonLiteral(optionColumns),
+    "(SELECT jsonb_agg(jsonb_build_array(conname,contype,pg_catalog.pg_get_constraintdef(oid,true))" +
+      " ORDER BY conname) FROM pg_catalog.pg_constraint WHERE conrelid=" + optionReg +
+      " AND contype IN ('c','p'))=" + jsonLiteral(optionConstraints),
+    "(SELECT jsonb_agg(jsonb_build_array(idx.relname,i.indisunique,i.indisvalid,i.indisprimary," +
+      "pg_catalog.pg_get_indexdef(i.indexrelid)) ORDER BY idx.relname)" +
+      " FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid" +
+      " WHERE i.indrelid=" + optionReg + ")=" + jsonLiteral(optionIndexes),
+  ];
+  const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL) OR (" +
+    publicTables + "=70 AND " + optionShape.join(" AND ") + "))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
     ") SELECT ",
-    "  (SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')=69",
+    "  " + tableShape,
     "  AND " + owners,
     "  AND (SELECT count(*) FROM pg_catalog.pg_constraint x",
     "    JOIN pg_catalog.pg_class r ON r.oid=x.conrelid",

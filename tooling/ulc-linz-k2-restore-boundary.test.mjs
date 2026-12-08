@@ -86,7 +86,7 @@ test("K2 actual writes and verification stay explicitly apply-gated", () => {
 
 test("K2 restored production structural integrity is checked only after a successful quarantined restore", () => {
   const schema = workflow.indexOf("      - name: Check restored ULC application tables");
-  const integrity = workflow.indexOf("      - name: Attest full 69-table production restore and five write fences (metadata only)");
+  const integrity = workflow.indexOf("      - name: Attest full 69/70-table production restore and five write fences (metadata only)");
   const cleanup = workflow.indexOf("      - name: Delete confidential restore working files");
   assert.ok(schema > 0 && integrity > schema && cleanup > integrity);
   const part = workflow.slice(integrity, cleanup);
