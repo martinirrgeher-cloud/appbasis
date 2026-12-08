@@ -63,7 +63,7 @@ jobs:
           APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
           APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
         run: node tooling/ulc-linz-permanent-stage-worker-release.mjs preflight
-      - name: Build current reviewed Stage candidate: TypeScript/XLSX/Import/Wrangler dry-run
+      - name: Build current reviewed Stage candidate - TypeScript/XLSX/Import/Wrangler dry-run
         run: node tooling/ulc-linz-permanent-stage-worker-release.mjs build
       - name: Deploy reviewed candidate to TESTVERSION ONLY; verify LIVE/no SQL
         env:
