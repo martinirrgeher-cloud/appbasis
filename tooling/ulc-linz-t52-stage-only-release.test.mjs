@@ -23,6 +23,12 @@ test("T52 separate operator workflow only builds/deploys TESTVERSION (never prod
   assert.match(workflow,/t52-stage-only-release\.mjs record/);
   assert.match(workflow,/deployments: write/);
   assert.match(release,/recordT52StageOnlyEvidence/);
+  // Protect both initial read-only preflight and the last fence immediately
+  // before the single permitted Stage mutation. No second T52 publication.
+  assert.match(release,/assertNoPriorT52StageOnlyEvidence/);
+  assert.equal((release.match(/await requireNoPriorT52Publication\(\)/g)||[]).length,2);
+  assert.match(release,/async function preflight\(\)\{[\s\S]*?await requireNoPriorT52Publication\(\);/);
+  assert.match(release,/async function fence\(\)\{[\s\S]*?await requireNoPriorT52Publication\(\);/);
   assert.match(release,/assembleT52IndividualSets\(\{keepBuild:true\}\)/);
   assert.match(release,/set_details_column_count===1/);
   assert.match(release,/set_details_check_count===1/);
