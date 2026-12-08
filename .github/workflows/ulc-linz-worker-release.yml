@@ -1,7 +1,7 @@
 # Stable #836 manual Worker-only release. No operator input fields.
 # Always verify signed candidate, fresh backup, GitHub main CI, DB70 and both
 # bound Worker versions. No database or schema migration through this action.
-name: ULC Linz - Update veroeffentlichen (Ein-Klick-Release)
+name: ULC Linz – Update veröffentlichen
 
 on:
   workflow_dispatch:
