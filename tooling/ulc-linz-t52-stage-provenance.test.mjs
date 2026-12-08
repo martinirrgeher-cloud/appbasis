@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {applyStageOnlyEvidence,normalizeStageOnlyEvidence,STAGE_ONLY_ENVIRONMENT,
+import {applyStageOnlyEvidence,normalizeStageOnlyEvidence,readLatestStageOnlyEvidence,STAGE_ONLY_ENVIRONMENT,
  STAGE_ONLY_STATUS,STAGE_ONLY_WORKFLOW} from "./ulc-linz-t52-stage-provenance.mjs";
 
 const SHA="a".repeat(40),NEW_SHA="b".repeat(40),DIGEST="c".repeat(64);
@@ -52,4 +52,47 @@ test("T52 receipt is bot-created, committed and stage-only: reject false Product
  ])assert.throws(()=>normalizeStageOnlyEvidence(mutation,status),/STOP/);
  assert.throws(()=>normalizeStageOnlyEvidence(body,{...status,state:"in_progress"}),/STOP/);
  assert.throws(()=>normalizeStageOnlyEvidence(body,{...status,creator:{login:"intruder"}}),/STOP/);
+});
+
+test("real GitHub receipt reader verifies exact Stage-only workflow run, single job and successful deployment steps",async()=>{
+ const payload={schemaTables:70,trainingPlansSchemaVersion:3,runSha:NEW_SHA,
+  runId:100,baseSha:SHA,baseDeploymentId:123,
+  productionVersion:V2,previousStageVersion:V1,stageVersion:V3,
+  stageBuildSha:NEW_SHA,candidateRevision:stage.candidateRevision,
+  candidateDigest:DIGEST};
+ const body={id:456,environment:STAGE_ONLY_ENVIRONMENT,sha:NEW_SHA,
+  creator:{login:"github-actions[bot]"},payload};
+ const status={state:"success",creator:{login:"github-actions[bot]"},
+  description:STAGE_ONLY_STATUS,
+  environment_url:"https://appbasis-ulc-linz.martin-irrgeher.workers.dev"};
+ const required=[
+  "Require explicit one-click Stage-only main run, first attempt, no optional fields",
+  "READ-ONLY Stage v3 schema/role and Stage+Production versions/auth/Hyperdrive/main CI preflight",
+  "Assemble reviewed T52 full Worker; module/ULC TypeScript and real Wrangler DRY-RUN",
+  "Deploy reviewed T52 candidate to TESTVERSION ONLY; verify 100% Stage, auth and unchanged Production",
+ ];
+ let failedStep=null;
+ const api=async(url,options)=>{
+  const p=new URL(url).pathname;
+  let data;
+  if(p.endsWith("/deployments"))data=[body];
+  else if(p.endsWith("/deployments/456/statuses"))data=[status];
+  else if(p.endsWith("/actions/runs/100"))data={
+    id:100,head_sha:NEW_SHA,event:"workflow_dispatch",head_branch:"main",
+    run_attempt:1,path:STAGE_ONLY_WORKFLOW,status:"completed",conclusion:"success"};
+  else if(p.endsWith("/actions/runs/100/jobs"))data={
+    total_count:1,jobs:[{name:"t52-testversion-only",run_id:100,
+      status:"completed",conclusion:"success",
+      steps:required.map((name,i)=>({name,status:"completed",
+        conclusion:name===failedStep?"failure":"success",number:i+1}))}]};
+  else if(p.includes("/compare/"))data={status:"ahead"};
+  else throw Error("Unexpected fake GitHub request "+url);
+  assert.equal(options.method,"GET");
+  return {ok:true,status:200,json:async()=>data};
+ };
+ const args={repo:"martinirrgeher-cloud/appbasis",sha:"f".repeat(40),
+  token:"dummy",request:api};
+ assert.deepEqual(await readLatestStageOnlyEvidence(args),stage);
+ failedStep=required[3];
+ await assert.rejects(readLatestStageOnlyEvidence(args),/STOP/);
 });
