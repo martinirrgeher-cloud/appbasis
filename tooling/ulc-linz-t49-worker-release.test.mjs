@@ -100,7 +100,7 @@ test("Existing proven Wrangler parsers and binding checks still validate",()=>{
   assert.throws(()=>trafficVersion({success:true,
     result:{deployments:[{versions:[
       {percentage:50,version_id:"a"},{percentage:50,version_id:"b"},
-    ]}]}}),/T45 STOP/);
+    ]}]}}),/T49 STOP/);
   const old=normalizedBindings({success:true,result:{resources:{bindings:[
     {name:"HYPERDRIVE",type:"hyperdrive",id:"a"},
     {name:"BETTER_AUTH_SECRET",type:"secret_text"},
