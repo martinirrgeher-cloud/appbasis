@@ -15,7 +15,7 @@ import {
 import {normalizedBindings,trafficVersion,providerOrigin} from
   "./ulc-linz-t45-worker-only-release.mjs";
 import {assembleUlcReleaseCandidate,cleanupUlcReleaseCandidate,
-  CANDIDATE_REVISION,CANDIDATE_FEATURE} from "./ulc-linz-release-candidate.mjs";
+  CANDIDATE_REVISION,CANDIDATE_FEATURE,CANDIDATE_RUNTIME_MARKER} from "./ulc-linz-release-candidate.mjs";
 import {verifyReleaseSession,readLastSuccessfulRelease,
   verifyPreviousRuntime,verifyCandidateAdvance,verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
@@ -264,6 +264,7 @@ async function deploy(){
       js.includes("T46_ALPHABETISCHE_DROPDOWNS_V1")&&
       js.includes("T47_CATALOG_DEPENDENT_FILTERS_V1")&&
       js.includes("T48_FILTERED_XLSX_EXPORT_V1")&&
+      js.includes(CANDIDATE_RUNTIME_MARKER)&&
       js.includes('label.textContent = "TESTVERSION"')&&
       js.includes("appbasis.exercise-catalog.exchange/v3")){
       visible=true;break;
