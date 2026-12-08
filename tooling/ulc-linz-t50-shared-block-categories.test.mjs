@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {
-  patchT50TrainingBlocksUi,patchT50ExerciseCatalogUi,
+  patchT50TrainingBlocksUi,patchT50ExerciseCatalogUi,patchT50TrainingBlocksRouter,
 } from "./ulc-linz-t50-shared-block-categories.mjs";
 
 const BLOCK_FILE=new URL("../apps/ulc-linz/worker/training-blocks-ui.ts",import.meta.url);
@@ -28,8 +28,8 @@ test("T50 custom block categories create catalog options BEFORE a block write an
   const start=text.indexOf("async function saveTrainingBlock() {");
   const save=text.slice(start,text.indexOf("function syncTrainingBlockItemIds(",start));
   assert.ok(start>0);
-  assert.match(save,/if \(!exerciseCatalogCanEdit\)/);
-  assert.match(save,/\/api\/modules\/exercise-catalog\/options/);
+  assert.doesNotMatch(save,/if \(!exerciseCatalogCanEdit\)/);
+  assert.match(save,/\/api\/modules\/training-blocks\/categories/);
   assert.match(save,/action: "create", kind: "category", label/);
   assert.match(save,/created\.options\.every\(isExerciseCatalogOption\)/);
   assert.match(save,/resolvedPayload = \{\.\.\.payload,category:category\.key\}/);
@@ -72,4 +72,38 @@ test("T50 vocabulary refresh applies after catalog bootstrap and live option cha
   assert.match(result,/applyExerciseCatalogVocabulary\(options\) \{/);
   assert.match(result,/T50_SHARED_BLOCK_CATEGORIES_V1/);
   assert.throws(()=>patchT50ExerciseCatalogUi(result),/T50 SOURCE STOP/);
+});
+
+test("T50 shared category GET/POST uses the block module authorization, not catalog edit",async()=>{
+  const base=await readFile(new URL("../apps/ulc-linz/worker/index.ts",import.meta.url),"utf8");
+  // The actual signed T29 options code is applied in the immutable T48 builder.
+  const source=base.replace("async function trainingBlocksModuleResponse(",
+    'async function exerciseCatalogOptionsHttpResponse() {} \n'+
+    'async function trainingBlocksModuleResponse(').replace(
+    'async function trainingBlocksModuleResponse(',
+    '/* runtime.exerciseCatalogOptions */\nasync function authorizeTrainingBlocksRequest() {}\n'+
+    'async function trainingBlocksModuleResponse(');
+  const compiled=patchT50TrainingBlocksRouter(source);
+  const start=compiled.indexOf("async function trainingBlockSharedCategoriesResponse(");
+  const end=compiled.indexOf("async function trainingBlocksModuleResponse(",start);
+  const handler=compiled.slice(start,end);
+  assert.ok(start>0);
+  assert.match(handler,/authorizeTrainingBlocksRequest\(/);
+  assert.match(handler,/request.method==="GET"\?"view":"edit"/);
+  assert.match(handler,/body.action!=="create"\|\|body.kind!=="category"/);
+  assert.match(handler,/exerciseCatalogOptions.save\(access.organizationId,body\)/);
+  assert.match(handler,/UlcExerciseOptionConflictError/);
+  assert.doesNotMatch(handler,/authorizeExerciseCatalogRequest/);
+  assert.doesNotMatch(handler,/authorizeAthletesRequest/);
+  assert.ok(compiled.indexOf('url.pathname === "/api/modules/training-blocks/categories"')<
+    compiled.indexOf('url.pathname === "/api/modules/training-blocks"'));
+  assert.throws(()=>patchT50TrainingBlocksRouter(compiled),/T50 SOURCE STOP/);
+});
+
+test("T50 blocks always load the current shared vocabulary even without catalog view",async()=>{
+  const s=patchT50TrainingBlocksUi(await readFile(BLOCK_FILE,"utf8"));
+  assert.equal((s.match(/requestJson\("\/api\/modules\/training-blocks\/categories"\)/g)||[]).length,2);
+  assert.equal((s.match(/applyExerciseCatalogVocabulary\(categoriesPayload.options\)/g)||[]).length,2);
+  assert.match(s,/INVALID_SHARED_TRAINING_BLOCK_CATEGORIES/);
+  assert.match(s,/trainingBlockSessionGeneration/);
 });
