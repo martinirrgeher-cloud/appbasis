@@ -10,7 +10,8 @@
  * Importing this module never talks to GitHub or Cloudflare.
  */
 export const RELEASE_EVIDENCE_ENVIRONMENT="ulc-linz-worker-release-evidence";
-export const SIGNED_WORKFLOW_PATH=".github/workflows/ulc-linz-worker-release.yml@refs/heads/main";
+// GitHub Actions REST run.path excludes @refs/heads/main; head_branch and SHA are verified separately.
+export const SIGNED_WORKFLOW_PATH=".github/workflows/ulc-linz-worker-release.yml";
 export const RELEASE_STATUS_DESCRIPTION="Stage+Production signed Worker-only LIVE PASS";
 const RELEASE_ACTOR="github-actions[bot]";
 const RUN_CHECK_DAYS=85;
@@ -94,6 +95,69 @@ function parseReleaseEvidence(deployment,status){
     schemaTables:70,
   });
 }
+
+/**
+ * One-time, fail-closed readback of the FIRST T50 live release, not a generic
+ * allowance for failed CI or failed production steps.
+ *
+ * The 2026-12-08 manual run verified Stage LIVE and Production LIVE @100%
+ * before the final "record" step wrote a bot-authored GitHub Deployment
+ * with SUCCESS status. Its own self-readback then failed because the old
+ * source incorrectly expected run.path to include @refs/heads/main.
+ *
+ * That immutable run remains RED in GitHub. Verify the exact previously
+ * published Worker UUIDs, revision, run identity AND each job/step before
+ * accepting its already-created deployment proof as historical baseline.
+ * There is NO retry, second deployment, database write or fabricated
+ * successful GitHub Actions conclusion.
+ */
+export const T50_RECORD_ONLY_FAILURE=Object.freeze({
+  runId:48069251754,
+  sha:"a4b0ed3d5bede4fe270c0a4b40bb7e4e5fdeefc6",
+  stageVersion:"623d6a33-5f54-40e8-9171-0d26d2e80324",
+  productionVersion:"e9d22cbc-df80-455c-941d-c95f33f22578",
+  candidateRevision:"ulc-t50-shared-block-categories-20261208",
+});
+const RECORD_ONLY_JOB_STEPS=Object.freeze([
+  [2,"Require single approved main-run Stage success before any Provider mutation"],
+  [3,"Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"],
+  [4,"Run pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86"],
+  [5,"Run actions/setup-node@820762786026740c76f36085b0efc47a31fe5020"],
+  [6,"Verify current signed candidate, provenance and XLSX without provider writes"],
+  [7,"READ-ONLY main-CI/last-release/Production70/Stage/Auth/Hyperdrive/K2 preflight"],
+  [8,"Build matching reviewed Production Worker, TypeScript/XLSX/Wrangler dry-run"],
+  [9,"Upload new Production version WITHOUT traffic change; verify every old binding"],
+  [10,"Fence then deploy NEW Production version to 100%; verify Auth/Privacy LIVE"],
+  [11,"Record signed success in durable GitHub deployment evidence (no Worker write)"],
+  [12,"Cleanup only owned temporary Production source worktrees/secrets"],
+]);
+export function verifyT50RecordOnlyFailure({record,run,jobs}={}){
+  const fixed=T50_RECORD_ONLY_FAILURE;
+  if(record?.runId!==fixed.runId||record.sha!==fixed.sha||
+    record.stageVersion!==fixed.stageVersion||
+    record.productionVersion!==fixed.productionVersion||
+    record.candidateRevision!==fixed.candidateRevision||
+    run?.id!==fixed.runId||run.head_sha!==fixed.sha||
+    run.event!=="workflow_dispatch"||run.head_branch!=="main"||
+    run.run_attempt!==1||run.path!==SIGNED_WORKFLOW_PATH||
+    run.status!=="completed"||run.conclusion!=="failure"||
+    !Array.isArray(jobs)||jobs.length!==2)return false;
+  const stage=jobs.find(x=>x.name==="testversion-worker-only");
+  const prod=jobs.find(x=>x.name==="production-worker-only");
+  if(stage?.run_id!==fixed.runId||stage.status!=="completed"||
+    stage.conclusion!=="success"||prod?.run_id!==fixed.runId||
+    prod.status!=="completed"||prod.conclusion!=="failure"||
+    !Array.isArray(prod.steps))return false;
+  const actual=new Map(prod.steps.map(step=>[step.number,step]));
+  if(actual.size!==prod.steps.length)return false;
+  for(const [number,name] of RECORD_ONLY_JOB_STEPS){
+    const step=actual.get(number);
+    if(step?.name!==name||step.status!=="completed"||
+      step.conclusion!==(number===11?"failure":"success"))return false;
+  }
+  return prod.steps.filter(step=>step.conclusion==="failure").length===1;
+}
+
 async function verifyHistoricalReleaseRun({
   repo,token,request,record,allowCurrentRunId,
 }){
@@ -107,19 +171,26 @@ async function verifyHistoricalReleaseRun({
     run.run_attempt===1&&run.path===SIGNED_WORKFLOW_PATH,
     "deployment provenance does not originate from reviewed permanent workflow");
   const isCurrent=record.runId===allowCurrentRunId;
-  must(isCurrent?run.status==="in_progress"&&run.conclusion==null:
-    run.status==="completed"&&run.conclusion==="success",
-    "deployment links to a failed/unfinished unrelated release run");
+  // Always load the full same-run job and step inventory before deciding
+  // whether the narrowly pinned record-only failure qualifies for readback.
   const jobs=await requestJson(
     "/actions/runs/"+record.runId+"/jobs?per_page=100&page=1",opts);
   must(Array.isArray(jobs.jobs)&&jobs.total_count===jobs.jobs.length,
     "attested run job inventory incomplete");
+  const recordOnly=!isCurrent&&verifyT50RecordOnlyFailure({
+    record,run,jobs:jobs.jobs,
+  });
+  must(isCurrent?run.status==="in_progress"&&run.conclusion==null:
+    recordOnly||(run.status==="completed"&&run.conclusion==="success"),
+    "deployment links to a failed/unfinished unrelated release run");
   for(const name of ["testversion-worker-only","production-worker-only"]){
     const hits=jobs.jobs.filter(job=>job.name===name);
     must(hits.length===1&&hits[0].run_id===record.runId&&
       (isCurrent&&name==="production-worker-only"
         ?hits[0].status==="in_progress"
-        :hits[0].status==="completed"&&hits[0].conclusion==="success"),
+        : recordOnly&&name==="production-worker-only"
+          ?hits[0].status==="completed"&&hits[0].conclusion==="failure"
+          :hits[0].status==="completed"&&hits[0].conclusion==="success"),
       "deployment attestation not backed by successful Stage and protected Production jobs");
   }
 }
