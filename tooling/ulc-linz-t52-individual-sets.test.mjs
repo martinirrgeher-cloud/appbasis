@@ -1,0 +1,56 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {patchT51TrainingPlansUi} from "./ulc-linz-t51-compact-exercises.mjs";
+import {patchT52TrainingPlansUi} from "./ulc-linz-t52-individual-sets.mjs";
+
+const PLAN=new URL("../apps/ulc-linz/worker/training-plans-ui.ts",import.meta.url);
+async function compiled() {
+  const base=await readFile(PLAN,"utf8");
+  return patchT52TrainingPlansUi(patchT51TrainingPlansUi(base));
+}
+test("T52 preserves T51 and adds a compact, lossless individual-set editor",async()=>{
+  const text=await compiled();
+  assert.match(text,/T51_COMPACT_EXERCISE_FIELDS_V1/);
+  assert.match(text,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
+  assert.match(text,/Sätze einzeln planen/);
+  assert.match(text,/Zur einfachen Eingabe/);
+  assert.match(text,/Sätze haben verschiedene Werte/);
+  assert.match(text,/item\.setDetails\.push\(\{\.\.\.last\}\)/);
+  assert.match(text,/trainingPlanDetailedNumericParameter\(item\)/);
+  assert.match(text,/markTrainingPlanDirty\(\)/);
+  assert.match(text,/training-plan-set-row input \{ min-width: 0; width: 100%; min-height: 40px/);
+  assert.match(text,/trainingPlanCanSaveBlockTemplate\(item\)/);
+  assert.match(text,/!item\.exercises\.some\(\(exercise\) => Array\.isArray\(exercise\.setDetails\)/);
+  assert.throws(()=>patchT52TrainingPlansUi(text),/T52 SOURCE STOP/);
+});
+test("T52 serializes three different weights without rewriting legacy compact plans",async()=>{
+  const text=await compiled();
+  const start=text.indexOf("function trainingPlanExercisePayload(");
+  const end=text.indexOf("function trainingPlanApplySavedIds(",start);
+  assert.ok(start>0&&end>start,"serialized payload region exists");
+  const code=text.slice(start,end);
+  const payload=new Function(code+"return trainingPlanExercisePayload;")();
+  const legacy=payload({itemId:null,sourceExerciseId:"a",name:"Squat",
+    sets:"3",repetitions:"10",amount:"120",unit:"kg",comment:"Note"},false,true);
+  assert.deepEqual(legacy,{
+    kind:"exercise",sourceExerciseId:"a",name:"Squat",sets:"3",
+    repetitions:"10",amount:"120",unit:"kg",comment:"Note",
+  });
+  const individual=payload({itemId:null,sourceExerciseId:"a",name:"Squat",
+    sets:"3",repetitions:"",amount:"",unit:"",comment:"Note",
+    setDetails:[
+      {repetitions:"10",amount:"110",unit:"kg"},
+      {repetitions:"10",amount:"120",unit:"kg"},
+      {repetitions:"10",amount:"130",unit:"kg"},
+    ]},false,true);
+  assert.deepEqual(individual,{
+    kind:"exercise",sourceExerciseId:"a",name:"Squat",sets:"3",
+    repetitions:null,amount:null,unit:null,comment:"Note",
+    setDetails:[
+      {repetitions:"10",amount:"110",unit:"kg"},
+      {repetitions:"10",amount:"120",unit:"kg"},
+      {repetitions:"10",amount:"130",unit:"kg"},
+    ],
+  });
+});
