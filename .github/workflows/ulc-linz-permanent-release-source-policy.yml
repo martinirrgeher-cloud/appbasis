@@ -132,7 +132,6 @@ jobs:
             modules/training-plans/test/schema.test.ts \
             modules/training-plans/test/training-plan.test.ts
           do
-            test -f "$root/$path"
             test -f "$path"
             archived="$root/$path"
             if [[ "$path" == */test/* ]]; then
