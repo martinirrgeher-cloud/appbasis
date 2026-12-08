@@ -740,29 +740,105 @@ function normalizeSpreadsheetMlElementPrefixes(xml: string): string {
   const spreadsheetNs =
     "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const declared = new Map<string, string>();
-  for (const match of xml.matchAll(
-    /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g,
-  )) {
-    const prefix = match[1]!;
-    const uri = match[3]!;
-    const existing = declared.get(prefix);
-    if (existing !== undefined && existing !== uri) {
-      throw new XlsxReadError(
-        "Widersprüchliche XML-Namensräume in der XLSX-Datei.",
-      );
+  // Parse only actual XML tag attributes, never text or a quoted attribute
+  // value that happens to contain "xmlns:...".
+  const scopes: Map<string, string>[] = [new Map()];
+  const elementNames: string[] = [];
+  let cursor = 0;
+  let result = "";
+  while (cursor < xml.length) {
+    const start = xml.indexOf("<", cursor);
+    if (start < 0) return result + xml.slice(cursor);
+    result += xml.slice(cursor, start);
+    // Find the actual tag end, not a '>' embedded in an attribute value.
+    let quote: string | null = null;
+    let end = start + 1;
+    for (; end < xml.length; end += 1) {
+      const char = xml[end]!;
+      if (quote !== null) {
+        if (char === quote) quote = null;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        break;
+      }
     }
-    declared.set(prefix, uri);
+    if (end === xml.length) throw new XlsxReadError("Unvollständiges XLSX-XML-Tag.");
+    const tag = xml.slice(start, end + 1);
+    cursor = end + 1;
+    if (tag.startsWith("<!")) {
+      result += tag;
+      continue;
+    }
+    const closing = tag.startsWith("</");
+    const nameStart = start + (closing ? 2 : 1);
+    const nameMatch = /^[A-Za-z_][\w.:-]*/.exec(xml.slice(nameStart, end));
+    if (!nameMatch) {
+      result += tag;
+      continue;
+    }
+    const qualifiedName = nameMatch[0];
+    const afterName = nameStart + qualifiedName.length;
+    const tail = xml.slice(afterName, end);
+    if (closing) {
+      if (tail.trim() !== "") throw new XlsxReadError("Ungültiges XML-Endtag.");
+      if (elementNames.pop() !== qualifiedName || scopes.length < 2) {
+        throw new XlsxReadError("Nicht übereinstimmende XML-Tags in der XLSX-Datei.");
+      }
+      const currentScope = scopes.pop()!;
+      const colon = qualifiedName.indexOf(":");
+      const normalized = colon >= 0 &&
+        currentScope.get(qualifiedName.slice(0, colon)) === spreadsheetNs
+        ? qualifiedName.slice(colon + 1) : qualifiedName;
+      result += "</" + normalized + ">";
+      continue;
+    }
+    const selfClosing = /\/\s*$/.test(tail);
+    const attributes = selfClosing ? tail.replace(/\/\s*$/, "") : tail;
+    const scope = new Map(scopes[scopes.length - 1]!);
+    let pos = 0;
+    while (pos < attributes.length) {
+      while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
+      if (pos >= attributes.length) break;
+      const name = /^[A-Za-z_][\w.:-]*/.exec(attributes.slice(pos))?.[0];
+      if (!name) throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      pos += name.length;
+      while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
+      if (attributes[pos] !== "=") throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      pos += 1;
+      while (pos < attributes.length && /\s/.test(attributes[pos]!)) pos += 1;
+      const delimiter = attributes[pos];
+      if (delimiter !== '"' && delimiter !== "'") {
+        throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      }
+      pos += 1;
+      const close = attributes.indexOf(delimiter, pos);
+      if (close < 0) throw new XlsxReadError("Ungültiges XLSX-XML-Attribut.");
+      const value = attributes.slice(pos, close);
+      pos = close + 1;
+      if (name.startsWith("xmlns:")) {
+        const prefix = name.slice("xmlns:".length);
+        const previous = declared.get(prefix);
+        if (previous !== undefined && previous !== value) {
+          throw new XlsxReadError(
+            "Widersprüchliche XML-Namensräume in der XLSX-Datei.",
+          );
+        }
+        declared.set(prefix, value);
+        scope.set(prefix, value);
+      }
+    }
+    const colon = qualifiedName.indexOf(":");
+    const normalized = colon >= 0 &&
+      scope.get(qualifiedName.slice(0, colon)) === spreadsheetNs
+      ? qualifiedName.slice(colon + 1) : qualifiedName;
+    result += "<" + normalized + xml.slice(afterName, end + 1);
+    if (!selfClosing) {
+      scopes.push(scope);
+      elementNames.push(qualifiedName);
+    }
   }
-  const spreadsheetPrefixes = new Set(
-    [...declared].filter(([, uri]) => uri === spreadsheetNs)
-      .map(([prefix]) => prefix),
-  );
-  if (spreadsheetPrefixes.size === 0) return xml;
-  return xml.replace(
-    /<(\/?)([A-Za-z_][\w.-]*):([A-Za-z_][\w.-]*)(?=[\s/>])/g,
-    (tag, slash: string, prefix: string, localName: string) =>
-      spreadsheetPrefixes.has(prefix) ? "<" + slash + localName : tag,
-  );
+  return result;
 }
 
 function sanitizeXmlForRegexParsing(xml: string): string {
@@ -827,7 +903,7 @@ function sanitizeXmlForRegexParsing(xml: string): string {
     cursor = end + 2;
   }
 
-  return result;
+  return normalizeSpreadsheetMlElementPrefixes(result);
 }
 
 function parseWorkbookSheets(
