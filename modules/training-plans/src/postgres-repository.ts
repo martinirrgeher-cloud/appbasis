@@ -1191,20 +1191,25 @@ function cloneRevision(revision: TrainingPlanRevision): TrainingPlanRevision {
   });
 }
 
+function cloneExerciseWithSets(item: TrainingPlanExerciseRevision): TrainingPlanExerciseRevision {
+  return Object.freeze({
+    ...item,
+    ...(item.setDetails
+      ? {setDetails: Object.freeze(item.setDetails.map((row) => Object.freeze({...row})))}
+      : {}),
+  });
+}
+
 function cloneItems(
   items: readonly TrainingPlanItemRevision[],
 ): readonly TrainingPlanItemRevision[] {
   return Object.freeze(
     items.map((item) =>
       item.kind === "exercise"
-        ? Object.freeze({ ...item })
+        ? cloneExerciseWithSets(item)
         : Object.freeze({
             ...item,
-            exercises: Object.freeze(
-              item.exercises.map((exercise) =>
-                Object.freeze({ ...exercise }),
-              ),
-            ),
+            exercises: Object.freeze(item.exercises.map(cloneExerciseWithSets)),
           }),
     ),
   );
