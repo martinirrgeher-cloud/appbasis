@@ -121,6 +121,29 @@ async function verifyFreshExistingBackup(){
   stop("no existing fresh origin-pinned K2 encrypted EU-R2 backup; do NOT deploy");
 }
 
+async function verifySameRunStageLivePass(){
+  // No Production provider mutation unless THIS initial manual T49 run's
+  // Stage job fully completed all post-deploy binding + live auth smokes.
+  const repo=requireEnv("GITHUB_REPOSITORY");
+  const token=requireEnv("GH_TOKEN");
+  const id=requireEnv("GITHUB_RUN_ID");
+  requireTrue(/^[0-9]+$/.test(id),"invalid current T49 workflow run ID");
+  const run=await json("https://api.github.com/repos/"+repo+
+    "/actions/runs/"+id,token);
+  requireTrue(run?.id===Number(id)&&run?.head_sha===requireEnv("GITHUB_SHA")&&
+    run?.event==="workflow_dispatch"&&run?.head_branch==="main"&&
+    run?.run_attempt===1,"T49 Production is not tied to initial current Stage run");
+  const inventory=await json("https://api.github.com/repos/"+repo+
+    "/actions/runs/"+id+"/jobs?per_page=100&page=1",token);
+  const jobs=inventory?.jobs;
+  requireTrue(Array.isArray(jobs)&&inventory.total_count===jobs.length,
+    "T49 Stage job inventory incomplete");
+  const stage=jobs.filter(job=>job.name==="testversion-worker-only");
+  requireTrue(stage.length===1&&stage[0].status==="completed"&&
+    stage[0].conclusion==="success"&&stage[0].run_id===Number(id),
+    "T49 Stage job did not finish every LIVE smoke successfully in SAME run");
+}
+
 async function cfRead(route){
   const id=requireEnv("CLOUDFLARE_ACCOUNT_ID");
   return json("https://api.cloudflare.com/client/v4/accounts/"+id+route,
@@ -165,7 +188,7 @@ async function readState(){
   return JSON.parse(await readFile(path("baseline.json"),"utf8"));
 }
 async function preflight(){
-  operatorGuard();await mainFence();
+  operatorGuard();await mainFence();await verifySameRunStageLivePass();
   const appUrl=requireEnv("ULC_LINZ_PRODUCTION_DATABASE_URL");
   const migrationUrl=requireEnv("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL");
   const auditUrl=requireEnv("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL");
@@ -227,7 +250,7 @@ async function preflight(){
   console.log("T49 read-only production 70-table, auth, Hyperdrives, Stage, main and existing fresh encrypted backup: PASS (run "+backupRunId+")");
 }
 async function fence(){
-  await mainFence();
+  await mainFence();await verifySameRunStageLivePass();
   const old=await readState();
   requireTrue(await deployment(PROD)===old.prodVersion,
     "Production Worker moved after preflight");
