@@ -725,6 +725,46 @@ function assertXml10Text(value: string): void {
   }
 }
 
+/**
+ * OOXML editors may bind SpreadsheetML to an explicit element prefix (e.g.
+ * <x:sheet> / <x:row>). Our bounded reader intentionally uses regex on
+ * sanitized XML, so strip ONLY element prefixes proven to map to the
+ * SpreadsheetML namespace. Other namespaces, in particular relationship
+ * attributes (r:id), are never rewritten.
+ *
+ * Reject any conflicting redeclaration of a normalized prefix: otherwise a
+ * later nested subtree could spoof a worksheet element in another namespace.
+ * Comments, CDATA and processing instructions are handled before this step.
+ */
+function normalizeSpreadsheetMlElementPrefixes(xml: string): string {
+  const spreadsheetNs =
+    "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const declared = new Map<string, string>();
+  for (const match of xml.matchAll(
+    /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g,
+  )) {
+    const prefix = match[1]!;
+    const uri = match[3]!;
+    const existing = declared.get(prefix);
+    if (existing !== undefined && existing !== uri) {
+      throw new XlsxReadError(
+        "Widersprüchliche XML-Namensräume in der XLSX-Datei.",
+      );
+    }
+    declared.set(prefix, uri);
+  }
+  const spreadsheetPrefixes = new Set(
+    [...declared].filter(([, uri]) => uri === spreadsheetNs)
+      .map(([prefix]) => prefix),
+  );
+  if (spreadsheetPrefixes.size === 0) return xml;
+  return xml.replace(
+    /<(\/?)([A-Za-z_][\w.-]*):([A-Za-z_][\w.-]*)(?=[\s/>])/g,
+    (tag, slash: string, prefix: string, localName: string) =>
+      spreadsheetPrefixes.has(prefix) ? "<" + slash + localName : tag,
+  );
+}
+
 function sanitizeXmlForRegexParsing(xml: string): string {
   let cursor = 0;
   let result = "";
@@ -743,7 +783,7 @@ function sanitizeXmlForRegexParsing(xml: string): string {
           "Ein XML-Kommentar der XLSX-Datei ist ungültig.",
         );
       }
-      return result + xml.slice(cursor);
+      return normalizeSpreadsheetMlElementPrefixes(result + xml.slice(cursor));
     }
 
     const start = Math.min(...starts);
