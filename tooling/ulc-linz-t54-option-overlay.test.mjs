@@ -74,6 +74,8 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
  try{
   proof=await assembleT54VocabularyCandidate({keepBuild:true});
   assert.equal(proof.featureId,"ulc-t54-option-lifecycle-and-units");
+  assert.equal(proof.candidateRevision,"ulc-t54-option-lifecycle-unit-stage");
+  assert.match(proof.candidateDigest,/^[a-f0-9]{64}$/);
   assert.equal(proof.requiresTrainingPlanSchemaVersion,3);
   assert.equal(proof.databaseMigrations,0);
   assert.equal(proof.providerWrites,0);
