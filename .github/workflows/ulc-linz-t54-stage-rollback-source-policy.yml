@@ -1,0 +1,31 @@
+# This PR CI NEVER calls Cloudflare, Neon or a GitHub Deployment mutation.
+name: ULC T54 – Exact Stage Rollback source checks (NO PROVIDER)
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t54-stage-exact-rollback.yml"
+      - ".github/workflows/ulc-linz-t54-stage-rollback-source-policy.yml"
+      - "tooling/ulc-linz-t54-stage-exact-rollback.mjs"
+      - "tooling/ulc-linz-t54-stage-exact-rollback.test.mjs"
+permissions:
+  contents: read
+jobs:
+  no-provider-rollback-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Check signed incident version, anti-replay, scope and forbidden mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tooling/ulc-linz-t54-stage-exact-rollback.mjs
+          node --test tooling/ulc-linz-t54-stage-exact-rollback.test.mjs
+          test -z "$(git status --porcelain)"
+          test -z "${CLOUDFLARE_API_TOKEN:-}"
+          test -z "${APPBASIS_DATABASE_URL:-}"
