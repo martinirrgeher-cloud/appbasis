@@ -112,6 +112,19 @@ export async function readLatestStageOnlyEvidence({
     "Stage-only evidence commit is not ancestor of current main");
   return record;
 }
+/** Fail closed before any Stage Worker mutation, including when a previous
+ * T52 Stage-only receipt was superseded by a later combined release.
+ * This one-shot workflow must never roll a newer Stage Worker back to T52.
+ */
+export async function assertNoPriorT52StageOnlyEvidence({
+  repo,sha,token,request=fetch,
+}){
+  const existing=await readLatestStageOnlyEvidence({repo,sha,token,request});
+  must(existing===null,
+    "T52 Stage-only was already published; refusing a repeat/rollback before deployment");
+  return true;
+}
+
 export function applyStageOnlyEvidence(combined,stageEvidence){
   // Keep the original combined candidate identity separate from any
   // standalone Stage override. Otherwise a legacy one-click paired workflow
