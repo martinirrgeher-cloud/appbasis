@@ -97,6 +97,26 @@ test("Signed T48 source changes only bounded authenticated export while retainin
     const sortUi=await readFile(join(owned.productionRoot,
       "apps/ulc-linz/worker/ui.ts"),"utf8");
     assert.match(sortUi,/T46_ALPHABETISCHE_DROPDOWNS_V1/);
+    // Compile the actual reconstructed 70-table Worker, not only the
+    // unpatched repository. This catches TypeScript API/signature drift before
+    // any Cloudflare release or database connection.
+    const runOffline=(args)=>{
+      const p=spawnSync("pnpm",args,{
+        cwd:owned.productionRoot,encoding:"utf8",timeout:180000,
+        env:{...process.env,CLOUDFLARE_API_TOKEN:"",
+          CLOUDFLARE_API_WRITE_TOKEN:"",DATABASE_URL:""},
+      });
+      assert.ifError(p.error);
+      assert.equal(p.status,0,
+        "offline signed Worker check failed: pnpm "+args.join(" ")+"\n"+
+        (p.stdout||"").slice(-5000)+"\n"+(p.stderr||"").slice(-2500));
+    };
+    runOffline(["install","--frozen-lockfile"]);
+    runOffline(["--filter","@appbasis/app-ulc-linz","typecheck"]);
+    runOffline(["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
+      "test/exercise-catalog-single-sheet.test.ts",
+      "test/exercise-catalog-import.test.ts",
+      "test/exercise-catalog-ui.test.ts"]);
     // Inspect the final executable XLSX writer with a stub ZIP implementation
     // to assert data rows, not just text-patch markers.
     const realZip=[];
