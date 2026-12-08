@@ -63,7 +63,8 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
     assert.equal(source.requiresTrainingPlanSchemaVersion,3);
     assert.equal(source.deployApproved,false);
     assert.equal(source.providerWrites,0);
-    assert.equal(source.databaseMigrations,1);
+    assert.equal(source.databaseMigrations,0);
+    assert.equal(source.proposedDatabaseMigrations,1);
     for(const root of [source.stageRoot,source.productionRoot]){
       const {join}=await import("node:path");
       const ui=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
@@ -71,7 +72,8 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
       const manifest=JSON.parse(await readFile(join(root,"modules/training-plans/appbasis.module.json"),"utf8"));
       assert.match(ui,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
       assert.match(data,/MAX_DETAILED_SETS = 30/);
-      assert.equal(manifest.database.schemaVersion,3);
+      assert.equal(manifest.database.schemaVersion,2);
+      assert.equal(manifest.database.migrations.length,2);
     }
   }finally {
     if(source)await cleanupT52IndividualSets(source);

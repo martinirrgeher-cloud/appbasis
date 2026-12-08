@@ -15,9 +15,6 @@ const OWNED=[
   "modules/training-plans/src/service.ts",
   "modules/training-plans/src/postgres-repository.ts",
   "modules/training-plans/src/in-memory-repository.ts",
-  "modules/training-plans/appbasis.module.json",
-  "apps/ulc-linz/appbasis.database.json",
-  "modules/training-plans/migrations/0002_appbasis_training_plan_individual_sets.sql",
   "apps/ulc-linz/worker/training-plans-http.ts",
   "apps/ulc-linz/worker/training-plans-service.ts",
 ];
@@ -297,16 +294,8 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
       const overlays=[];
       for(const path of OWNED){
         const reviewed=await readFile(join(process.cwd(),path));
-        let inherited;
-        try { inherited=await readFile(join(root,path)); }
-        catch(error) {
-          if(error?.code!=="ENOENT" ||
-            !path.endsWith("0002_appbasis_training_plan_individual_sets.sql"))
-            throw error;
-          inherited=Buffer.alloc(0);
-        }
-        assert.ok(reviewed.length>0 &&
-          (inherited.length>0 || path.endsWith("0002_appbasis_training_plan_individual_sets.sql")),
+        const inherited=await readFile(join(root,path));
+        assert.ok(inherited.length>0 && reviewed.length>0,
           "T52 SOURCE STOP: missing known backend source "+path);
         await writeFile(join(root,path),reviewed,{mode:0o644});
         overlays.push(path);
@@ -321,7 +310,8 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
     const proof=Object.freeze({
       featureId:"ulc-t52-individual-training-sets",
       baseFeatureId:source.featureId,
-      databaseMigrations:1,
+      databaseMigrations:0,
+      proposedDatabaseMigrations:1,
       requiresTrainingPlanSchemaVersion:3,
       providerWrites:0,deployApproved:false,
       requiresSeparateDatabaseMigrationGo:true,

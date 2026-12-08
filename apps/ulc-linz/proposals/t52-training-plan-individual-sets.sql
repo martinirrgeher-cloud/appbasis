@@ -1,3 +1,7 @@
+-- T52 PROPOSAL ONLY: not an active module migration or release instruction.
+-- To activate, first resolve the immutable historical 48-migration attestations
+-- through an explicitly reviewed forward-compatible migration gate; obtain
+-- independent Stage and Production DB approvals, backups and schema readbacks.
 -- T52 expand-only. Existing revisions and old compact exercise columns remain untouched.
 -- Apply separately to TEST and PROD after operator approval and a verified backup.
 ALTER TABLE appbasis_training_plan_revision_item
