@@ -105,6 +105,11 @@ export function patchT50TrainingBlocksUi(input) {
       '      payload?.module?.moduleId',
     ].join("\n"),
     "safe refresh contract after matching generation");
+
+  s=once(s,
+    "  trainingBlockSaveBusy = true;\n  trainingBlockSavePending = false;\n  refreshTrainingBlockParityMetadata();",
+    "  trainingBlockSaveBusy = true;\n  trainingBlockSavePending = false;\n  // Lock category controls before any awaited shared-option or block write.\n  refreshTrainingBlockEditorLock();\n  refreshTrainingBlockParityMetadata();",
+    "lock category while saving to prevent lost writes");
   s=once(s,
     "  const creating = trainingBlockSelected === null;\n  let saveSucceeded = false;",
     "  const creating = trainingBlockSelected === null;\n  let blockWriteStarted = false;\n  let saveSucceeded = false;",
