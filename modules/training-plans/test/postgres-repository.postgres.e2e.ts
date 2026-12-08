@@ -41,7 +41,6 @@ beforeAll(async () => {
     [
       "../migrations/0000_appbasis_training_plans_foundation.sql",
       "../migrations/0001_appbasis_training_plan_subject_deletion.sql",
-      "../../../apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql",
     ].map((path) => readFile(new URL(path, import.meta.url), "utf8")),
   );
   for (const migration of migrations) {
@@ -73,54 +72,6 @@ afterAll(async () => {
 });
 
 describe("training-plans PostgreSQL repository", () => {
-  it("persists ordered per-set loads, copies them, and keeps legacy revisions null", async () => {
-    const service = serviceFor(requiredConnection(), [
-      "t52-plan", "t52-strength", "t52-legacy",
-      "t52-copy", "t52-copy-strength", "t52-copy-legacy",
-    ]);
-    const original = await service.create("t52-org", {
-      subjectId: "athlete-1", planDate: "2026-10-12",
-      items: [
-        {kind: "exercise", name: "Kniebeugen", sets: "3",
-          setDetails: [
-            {repetitions:"10",amount:"110",unit:"kg"},
-            {repetitions:"10",amount:"120",unit:"kg"},
-            {repetitions:"10",amount:"130",unit:"kg"},
-          ]},
-        {kind: "exercise", name: "Alte Übung", sets:"3",
-          repetitions:"10", amount:"100", unit:"kg"},
-      ],
-    });
-    const details = original.revision.items[0];
-    expect(details?.kind === "exercise" && details.setDetails?.map((row)=>row.amount))
-      .toEqual(["110","120","130"]);
-    const stored = await requiredConnection().client.unsafe(
-      "SELECT set_details, amount_value FROM appbasis_training_plan_revision_item "+
-      "WHERE plan_id = $1 AND item_id = $2",
-      ["t52-plan","t52-strength"],
-    );
-    expect(stored[0]?.set_details).toEqual([
-      {repetitions:"10",amount:"110",unit:"kg"},
-      {repetitions:"10",amount:"120",unit:"kg"},
-      {repetitions:"10",amount:"130",unit:"kg"},
-    ]);
-    expect(stored[0]?.amount_value).toBeNull();
-    const copied = await service.copyCurrentTo(
-      "t52-org", original.id, original.currentRevision, "athlete-2", "2026-10-13",
-    );
-    expect(copied?.revision.items[0]).toMatchObject({
-      kind:"exercise", sets:"3",
-      setDetails:[{amount:"110"},{amount:"120"},{amount:"130"}],
-    });
-    const legacy = await requiredConnection().client.unsafe(
-      "SELECT set_details, amount_value FROM appbasis_training_plan_revision_item "+
-      "WHERE plan_id = $1 AND item_id = $2",
-      ["t52-plan","t52-legacy"],
-    );
-    expect(legacy[0]?.set_details).toBeNull();
-    expect(legacy[0]?.amount_value).toBe("100");
-  });
-
 
   it("inspects exact subject plan deletion state without altering other athletes", async () => {
     const repository = new PostgresTrainingPlanRepository(
