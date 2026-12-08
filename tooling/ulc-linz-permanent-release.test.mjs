@@ -1,4 +1,5 @@
 import test from "node:test";
+import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 import {readFile,writeFile} from "node:fs/promises";
 import {spawnSync} from "node:child_process";
@@ -325,7 +326,14 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
     }
     const canonical=await canonicalUlcSourceDigest(
       owned.stageRoot,CANDIDATE_RUNTIME_MARKER);
-    assert.equal(owned.candidateDigest,canonical,
+    const productionCanonical=await canonicalUlcSourceDigest(
+      owned.productionRoot,CANDIDATE_RUNTIME_MARKER);
+    assert.equal(owned.candidateStageDigest,canonical);
+    assert.equal(owned.candidateProductionDigest,productionCanonical);
+    const combine=(stage,prod)=>createHash("sha256")
+      .update("ulc-signed-release-source-pair-v1\x00")
+      .update(stage).update("\x00").update(prod).digest("hex");
+    assert.equal(owned.candidateDigest,combine(canonical,productionCanonical),
       "revision-only marker must not count as changed Worker code");
     // All modules count, not just the exercise catalog: modifying an
     // unrelated training plan module must change the candidate digest.
@@ -337,6 +345,8 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
         owned.stageRoot,CANDIDATE_RUNTIME_MARKER);
       assert.notEqual(changed,canonical,
         "training plan/attendance changes must also trigger deployment");
+      assert.notEqual(combine(changed,productionCanonical),owned.candidateDigest,
+        "either environment must affect combined signed release provenance");
     }finally{
       await writeFile(extra,original);
     }
