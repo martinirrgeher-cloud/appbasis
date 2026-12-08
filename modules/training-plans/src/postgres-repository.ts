@@ -15,7 +15,7 @@ import {
   type TrainingPlanSubjectDeletionInspection,
   type TrainingPlanSubjectDeletionResult,
 } from "./repository";
-import { normalizeTrainingPlanIdentifier } from "./training-plan";
+import { normalizeTrainingPlanIdentifier, normalizeTrainingPlanSetDetails } from "./training-plan";
 
 export type TrainingPlanSqlParameter =
   | string
@@ -834,6 +834,7 @@ async function readRevisionItems(
             item.repetitions_value,
             item.amount_value,
             item.unit_value,
+            item.set_details,
             item.comment
      FROM appbasis_training_plan_revision_item AS item
      INNER JOIN target
@@ -997,9 +998,20 @@ function exerciseFromRow(
     ),
     amount: optionalString(row.amount_value, "exercise amount"),
     unit: optionalString(row.unit_value, "exercise unit"),
+    ...(row.set_details === null || row.set_details === undefined
+      ? {}
+      : {setDetails: requiredStoredSetDetails(row.set_details)}),
     comment: optionalString(row.comment, "exercise comment"),
     sortOrder: requiredInteger(row.sort_order, "exercise sort order"),
   });
+}
+
+function requiredStoredSetDetails(value: unknown) {
+  const normalized = normalizeTrainingPlanSetDetails(value);
+  if (normalized === null) {
+    throw new Error("Stored detailed sets cannot be empty or null.");
+  }
+  return normalized;
 }
 
 async function insertRevision(
@@ -1043,7 +1055,7 @@ async function insertRevision(
        parent_block_item_id, sort_order, name,
        source_block_id, source_block_revision, source_exercise_id,
        duration_minutes, note, sets_value, repetitions_value,
-       amount_value, unit_value, comment
+       amount_value, unit_value, set_details, comment
      )
      SELECT payload.organization_id,
             payload.plan_id,
@@ -1062,6 +1074,7 @@ async function insertRevision(
             payload.repetitions_value,
             payload.amount_value,
             payload.unit_value,
+            payload.set_details,
             payload.comment
      FROM jsonb_to_recordset($1::jsonb) AS payload(
        organization_id text,
@@ -1081,6 +1094,7 @@ async function insertRevision(
        repetitions_value text,
        amount_value text,
        unit_value text,
+       set_details jsonb,
        comment text
      )`,
     [JSON.stringify(payload)],
@@ -1090,7 +1104,7 @@ async function insertRevision(
 function blockPayload(
   revision: TrainingPlanRevision,
   block: TrainingPlanBlockRevision,
-): Record<string, string | number | null> {
+): Record<string, unknown> {
   return {
     organization_id: revision.organizationId,
     plan_id: revision.planId,
@@ -1109,6 +1123,7 @@ function blockPayload(
     repetitions_value: null,
     amount_value: null,
     unit_value: null,
+    set_details: null,
     comment: null,
   };
 }
@@ -1117,7 +1132,7 @@ function itemPayload(
   revision: TrainingPlanRevision,
   exercise: TrainingPlanExerciseRevision,
   parentBlockItemId: string | null,
-): Record<string, string | number | null> {
+): Record<string, unknown> {
   return {
     organization_id: revision.organizationId,
     plan_id: revision.planId,
@@ -1136,6 +1151,7 @@ function itemPayload(
     repetitions_value: exercise.repetitions,
     amount_value: exercise.amount,
     unit_value: exercise.unit,
+    set_details: exercise.setDetails ?? null,
     comment: exercise.comment,
   };
 }
