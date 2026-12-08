@@ -22,7 +22,9 @@ test("T54 deletion is explicitly guarded by existing and standard schema referen
   "public.appbasis_exercise_catalog_item,",
   "public.ulc_linz_exercise_parameter,",
   "public.appbasis_exercise_catalog_parameter,",
-  "public.appbasis_training_block_revision IN SHARE MODE",
+  "public.appbasis_training_block_revision,",
+  "public.appbasis_training_block_revision_item_parameter IN SHARE MODE",
+  "bp.parameter_key=$3",
   "b.category=$3",
   "lower(e.subcategory)=lower($4)",
   "lower(v.material)=lower($4)",
@@ -109,6 +111,7 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    assert.match(ui,/option\.isActive\|\|option\.label===selected/);
    assert.match(options,/AND child\.kind='subcategory'/);
    assert.match(options,/public\.appbasis_training_block_revision/);
+   assert.match(options,/public\.appbasis_training_block_revision_item_parameter/);
    assert.match(optionUi,/Einheit speichern/);
    assert.match(sheet,/const stored=catalog\.items\.find\(item=>NORMALIZE\(item\.name\)/);
    assert.match(sheet,/o\.isActive\|\|\(stored&&predicate\(o\)\)/);
