@@ -163,7 +163,7 @@ export async function recordT54StageOnlyEvidence({
     GUID.test(previous?.productionVersion||"")&&
     previous.stageVersion!==stageVersion,
     "T54 evidence request not derived from signed live T52 Stage");
-  const ctx={repo,token,request};
+  const ctx={repo,sha,token,request};
   const current=await readEffectiveStageReleaseRecord(ctx);
   must(current.stageEvidenceId===previous.stageEvidenceId&&
     current.stageVersion===previous.stageVersion&&
