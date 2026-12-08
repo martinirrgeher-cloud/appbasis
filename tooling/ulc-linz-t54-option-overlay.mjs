@@ -33,6 +33,10 @@ export function patchT54CatalogService(source){
 export function patchT54CatalogUi(source){
   let s=source;
   s=change(s,
+    "      unit: previous.unit || meta.unit,",
+    "      unit: previous.unit,",
+    "preserve explicitly empty stored parameter units on ordinary edit");
+  s=change(s,
     '  const values=exerciseCatalogActiveOptions("category");\n  return values.length?values:EXERCISE_CATEGORIES;',
     '  const selected=exerciseCatalogSelectedSnapshot?.categoryKey;\n  const values=exerciseCatalogVocabulary.filter(o=>o.kind==="category"&&\n    (o.isActive||(selected&&o.key===selected)));\n  return exerciseCatalogVocabulary.length?values:EXERCISE_CATEGORIES;',
     "new vs existing category");
@@ -48,6 +52,10 @@ export function patchT54CatalogUi(source){
     '  return exerciseCatalogParameterMeta().find((parameter) => parameter.key === key) || null;',
     '  return exerciseCatalogVocabulary.find(o=>o.kind==="parameter"&&o.key===key)||\n    (exerciseCatalogVocabulary.length?null:\n      EXERCISE_PARAMETER_META.find(o=>o.key===key)||null);',
     "historic parameter details");
+  s=change(s,
+    '  if (elements.exerciseCatalogName) elements.exerciseCatalogName.value = item.name || "";\n  if (elements.exerciseCatalogCategory) elements.exerciseCatalogCategory.value = item.categoryKey || "";',
+    '  if (elements.exerciseCatalogName) elements.exerciseCatalogName.value = item.name || "";\n  // Selected snapshot was just assigned; rebuild active+previous categories\n  // before assigning an inactive historical category to the select.\n  replaceExerciseCatalogSelectOptions(elements.exerciseCatalogCategory,\n    exerciseCatalogCategories().map(category=>({value:category.key,label:category.label})));\n  if (elements.exerciseCatalogCategory) elements.exerciseCatalogCategory.value = item.categoryKey || "";',
+    "rebuild selected inactive category after snapshot");
   s=change(s,
     '    !exerciseCatalogCategories().some((category) => category.key === item.categoryKey) ||',
     '    !(exerciseCatalogVocabulary.length\n      ? exerciseCatalogVocabulary.some(o=>o.kind==="category"&&o.key===item.categoryKey)\n      : EXERCISE_CATEGORIES.some(o=>o.key===item.categoryKey)) ||',
