@@ -51,7 +51,7 @@ test("T50 info overlay keeps all five sections in one row and safe media links",
   assert.match(actual,/grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
   assert.match(actual,/\.training-block-info-tabs button \{\n  min-width: 0;\n  white-space: nowrap;/);
   for(const tab of ["basis","hinweise","zuordnung","parameter","videos"])
-    assert.match(actual,new RegExp('data-training-block-info-tab=\\\\"'+tab+'\\\\"'));
+    assert.ok(actual.includes('data-training-block-info-tab="'+tab+'"'));
   assert.match(actual,/link\.rel = "noopener noreferrer"/);
   assert.match(actual,/video\.preload = "metadata"/);
   assert.match(actual,/trainingBlockInfoPrivateMedia/);
