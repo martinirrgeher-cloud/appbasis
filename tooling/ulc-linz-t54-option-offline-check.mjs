@@ -23,10 +23,13 @@ try{
     "tooling/ulc-linz-t30-test-fixture.mjs"),root],process.cwd());
   await cp("tooling/ulc-linz-t54-fixtures/exercise-options-lifecycle.test.ts",
     join(root,"apps/ulc-linz/test/t54-exercise-options-lifecycle.test.ts"));
+  await cp("tooling/ulc-linz-t54-fixtures/training-block-category-gate.test.ts",
+    join(root,"apps/ulc-linz/test/t54-training-block-category-gate.test.ts"));
   run("pnpm",["install","--frozen-lockfile"],root);
   run("pnpm",["--filter","@appbasis/app-ulc-linz","typecheck"],root);
   run("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
     "test/t54-exercise-options-lifecycle.test.ts",
+    "test/t54-training-block-category-gate.test.ts",
     "test/exercise-catalog-options.test.ts",
     "test/exercise-catalog-service.test.ts",
     "test/exercise-catalog-ui.test.ts"],root);
