@@ -301,7 +301,8 @@ export class PostgresUlcExerciseOptionRepository {
           "LOCK TABLE public.ulc_linz_exercise_catalog_item,",
           "public.appbasis_exercise_catalog_item,",
           "public.ulc_linz_exercise_parameter,",
-          "public.appbasis_exercise_catalog_parameter IN SHARE MODE",
+          "public.appbasis_exercise_catalog_parameter,",
+          "public.appbasis_training_block_revision IN SHARE MODE",
         ].join(" "));
         const existing=await tx.unsafe([
           "SELECT kind,key,label,parent_key,input_type,unit,sort_order,revision,is_active",
@@ -316,20 +317,26 @@ export class PostgresUlcExerciseOptionRepository {
           "EXISTS (SELECT 1 FROM public.ulc_linz_exercise_catalog_item e",
           " WHERE e.organization_id=$1 AND (",
           " ($2='category' AND e.category_key=$3) OR",
-          " ($2='subcategory' AND e.category_key=$5 AND e.subcategory=$4) OR",
-          " ($2='material' AND $4=ANY(e.equipment)))) OR",
+          " ($2='subcategory' AND e.category_key=$5",
+          "  AND lower(e.subcategory)=lower($4)) OR",
+          " ($2='material' AND EXISTS (SELECT 1 FROM unnest(e.equipment)",
+          "  AS v(material) WHERE lower(v.material)=lower($4))))) OR"
           "EXISTS (SELECT 1 FROM public.appbasis_exercise_catalog_item e",
           " WHERE e.organization_id=$1 AND (",
           " ($2='category' AND e.category_key=$3) OR",
-          " ($2='subcategory' AND e.category_key=$5 AND e.subcategory=$4) OR",
-          " ($2='material' AND $4=ANY(e.equipment)))) OR",
+          " ($2='subcategory' AND e.category_key=$5",
+          "  AND lower(e.subcategory)=lower($4)) OR",
+          " ($2='material' AND EXISTS (SELECT 1 FROM unnest(e.equipment)",
+          "  AS v(material) WHERE lower(v.material)=lower($4))))) OR"
           "EXISTS (SELECT 1 FROM public.ulc_linz_exercise_parameter p",
           " WHERE p.organization_id=$1 AND $2='parameter' AND p.parameter_key=$3) OR",
           "EXISTS (SELECT 1 FROM public.appbasis_exercise_catalog_parameter p",
           " WHERE p.organization_id=$1 AND $2='parameter' AND p.parameter_key=$3) OR",
           "EXISTS (SELECT 1 FROM public.ulc_linz_exercise_option child",
           " WHERE child.organization_id=$1 AND $2='category'",
-          " AND child.kind='subcategory' AND child.parent_key=$3)",
+          " AND child.kind='subcategory' AND child.parent_key=$3) OR",
+          "EXISTS (SELECT 1 FROM public.appbasis_training_block_revision b",
+          " WHERE b.organization_id=$1 AND $2='category' AND b.category=$3)",
           ") AS in_use",
         ].join(" "),[org,body.kind,body.key,body.label,current.parentKey]);
         if(references.length!==1||references[0]?.in_use!==false)
