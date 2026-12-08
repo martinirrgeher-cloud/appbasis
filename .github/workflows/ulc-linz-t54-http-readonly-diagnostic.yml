@@ -1,5 +1,5 @@
 # T54 forensic: after failed Stage-only release, request only status+headers.
-# No auth, no Cloudflare/Neon GitHub deployments writes, no secrets.
+# No auth, Cloudflare/Neon/GitHub deployment writes, or credentials.
 name: ULC T54 – Stage HTTP Diagnose (READ ONLY, NO DEPLOY)
 on:
   pull_request:
