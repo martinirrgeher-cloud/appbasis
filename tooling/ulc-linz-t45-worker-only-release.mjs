@@ -1,0 +1,352 @@
+/**
+ * T45 – production Worker-only release of the reviewed 70-table import fix.
+ * Executable only by a separately approved main-branch GitHub Actions job.
+ * The exported validators and the PR tests make NO provider calls.
+ */
+import {createHmac} from "node:crypto";
+import {spawnSync} from "node:child_process";
+import {mkdir,readFile,writeFile,rm,copyFile} from "node:fs/promises";
+import {join} from "node:path";
+import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
+import {verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives}
+  from "./ulc-linz-t41-production-evidence.mjs";
+import {assembleT45CatalogImportRepair,cleanupT45CatalogImportRepair}
+  from "./ulc-linz-t45-catalog-import-repair.mjs";
+import {writeGeneratedProductionWranglerConfig}
+  from "./generated-production-deploy-config.mjs";
+
+const PROD="appbasis-ulc-linz-production";
+const STAGE="appbasis-ulc-linz";
+const URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+export const BASE_VERSION="aad1f8ae-25a1-4dd6-904f-099905d66af2";
+export const STAGE_BUILD="866ec6d2e9a3505a1326dd28a7179edcdda69c8e";
+export const CONFIRMATION="DEPLOY-ULC-T45-PRODUCTION-IMPORT-WORKER-ONLY";
+const DB_ROLE="ulc_linz_application";
+const HMAC="0fc9e37061dccdfd34333d0378bdb20e55084d4455fcbc89d09ebba3eb5bd100";
+const DATA=join(process.env.RUNNER_TEMP||"/tmp","t45-worker-only-state");
+const path=name=>join(DATA,name);
+const stop=reason=>{throw Error("T45 STOP: "+reason);};
+const requireTrue=(ok,reason)=>{if(!ok)stop(reason);};
+function requireEnv(name){
+  const value=process.env[name];
+  requireTrue(typeof value==="string"&&value.length>0,"missing protected "+name);
+  return value;
+}
+export function normalizedBindings(response){
+  const bindings=response?.result?.resources?.bindings;
+  requireTrue(response?.success===true&&Array.isArray(bindings),
+    "Worker version bindings unavailable");
+  const names=new Set();
+  return bindings.map(b=>{
+    requireTrue(typeof b.name==="string"&&!names.has(b.name),
+      "missing or duplicate Worker binding");
+    names.add(b.name);
+    return {
+      name:b.name,type:b.type,
+      id:b.type==="hyperdrive"?b.id:null,
+      text:b.type==="plain_text"&&b.name!=="APPBASIS_BUILD_SHA"?b.text:null,
+    };
+  }).sort((a,b)=>a.name.localeCompare(b.name));
+}
+export function trafficVersion(response){
+  const d=response?.result?.deployments?.[0]?.versions;
+  requireTrue(response?.success===true&&Array.isArray(d)&&d.length===1&&
+    d[0]?.percentage===100&&typeof d[0]?.version_id==="string",
+    "Worker must have exactly one 100% traffic version");
+  return d[0].version_id;
+}
+export function providerOrigin(response){
+  const x=response?.result;
+  requireTrue(response?.success===true&&x?.origin&&x?.caching,
+    "Hyperdrive origin response incomplete");
+  return {
+    id:x.id,name:x.name,scheme:x.origin.scheme,
+    host:x.origin.host,port:Number(x.origin.port??5432),
+    database:x.origin.database,user:x.origin.user,cachingDisabled:x.caching.disabled,
+  };
+}
+async function json(url,token){
+  const resp=await fetch(url,{headers:{Authorization:"Bearer "+token,
+    Accept:"application/json"},signal:AbortSignal.timeout(30000)});
+  requireTrue(resp.ok,"read-only provider status "+resp.status);
+  return resp.json();
+}
+async function mainFence(){
+  const gh=requireEnv("GH_TOKEN");
+  const repo=requireEnv("GITHUB_REPOSITORY");
+  const sha=requireEnv("GITHUB_SHA");
+  const r=await json("https://api.github.com/repos/"+repo+"/branches/main",gh);
+  requireTrue(r?.commit?.sha===sha,"main changed since operator GO");
+}
+function operatorGuard(){
+  requireTrue(process.env.GITHUB_REF==="refs/heads/main"&&
+    process.env.GITHUB_RUN_ATTEMPT==="1","must be initial main dispatch");
+  requireTrue(process.env.CONFIRMATION===CONFIRMATION,"separate Worker-only GO missing");
+  const expected=requireEnv("EXPECTED_HEAD_SHA"),sha=requireEnv("GITHUB_SHA");
+  requireTrue(/^[a-f0-9]{40}$/.test(expected)&&sha===expected,
+    "operator main SHA mismatch");
+  requireTrue(process.env.GITHUB_EVENT_NAME==="workflow_dispatch",
+    "production changes blocked from pull_request and push");
+}
+async function cfRead(route){
+  const id=requireEnv("CLOUDFLARE_ACCOUNT_ID");
+  return json("https://api.cloudflare.com/client/v4/accounts/"+id+route,
+    requireEnv("CLOUDFLARE_API_TOKEN"));
+}
+async function deployment(name){
+  const worker=await cfRead("/workers/workers/"+name);
+  requireTrue(worker?.success===true&&worker?.result?.name===name&&
+    worker.result.subdomain?.enabled===true&&
+    worker.result.subdomain?.previews_enabled===false&&
+    Array.isArray(worker.result.references?.domains)&&
+    worker.result.references.domains.length===0,"Worker routes drift: "+name);
+  return trafficVersion(await cfRead("/workers/scripts/"+name+"/deployments"));
+}
+async function versionBindings(worker,version){
+  return cfRead("/workers/scripts/"+worker+"/versions/"+version);
+}
+async function hyperdrive(id){
+  return cfRead("/hyperdrive/configs/"+id);
+}
+function hyperdriveIds(bindings){
+  const find=name=>{
+    const a=bindings.filter(b=>b.name===name&&b.type==="hyperdrive"&&
+      typeof b.id==="string"&&b.id.length>0);
+    requireTrue(a.length===1,"required existing "+name+" Hyperdrive missing");
+    return a[0].id;
+  };
+  const app=find("HYPERDRIVE"),audit=find("SECURITY_LOG_HYPERDRIVE");
+  requireTrue(app!==audit,"application and audit Hyperdrive must differ");
+  return {app,audit};
+}
+function originalAuth(){
+  const secret=requireEnv("ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET");
+  requireTrue(secret.length>=32&&secret.trim()===secret,
+    "Production Better Auth secret invalid");
+  const hash=createHmac("sha256",secret)
+    .update("appbasis:ulc-linz:production:better-auth-secret:v1").digest("hex");
+  requireTrue(hash===HMAC,"Production Better Auth secret changed");
+  return secret;
+}
+async function readState(){
+  return JSON.parse(await readFile(path("baseline.json"),"utf8"));
+}
+async function preflight(){
+  operatorGuard();await mainFence();
+  const appUrl=requireEnv("ULC_LINZ_PRODUCTION_DATABASE_URL");
+  const migrationUrl=requireEnv("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL");
+  const auditUrl=requireEnv("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL");
+  requireTrue(verifyT41ExactProductionUrls({
+    applicationUrl:appUrl,migrationUrl,securityLogUrl:auditUrl,
+  }).exactProductionOriginVerified,"wrong production Neon URL");
+  originalAuth();
+  const live=await deployment(PROD),stage=await deployment(STAGE);
+  requireTrue(live===BASE_VERSION,
+    "live Production not exactly prior signed T41 FULL Worker");
+  const raw=await versionBindings(PROD,live),bindings=normalizedBindings(raw);
+  requireTrue(bindings.some(b=>b.name==="BETTER_AUTH_SECRET"&&b.type==="secret_text"),
+    "existing production auth binding missing");
+  requireTrue(bindings.some(b=>b.name==="APPBASIS_BASE_URL"&&
+    b.text===URL),"Production canonical URL binding missing");
+  const sr=await versionBindings(STAGE,stage);
+  requireTrue(sr?.result?.resources?.bindings?.some(b=>
+    b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
+    b.text===STAGE_BUILD),"Stage no longer runs signed T43 v3 import version");
+  const ids=hyperdriveIds(bindings);
+  const a=await hyperdrive(ids.app),b=await hyperdrive(ids.audit);
+  requireTrue(verifyT41BoundProductionHyperdrives({
+    applicationUrl:appUrl,securityLogUrl:auditUrl,
+    applicationHyperdriveId:ids.app,securityLogHyperdriveId:ids.audit,
+    applicationConfig:a.result,securityLogConfig:b.result,
+  }).liveT40BindingsMatchExactProductionOrigin,
+  "bound Production Hyperdrive does not match signed Neon origin");
+  const db=createPostgresDatabase(appUrl);
+  try{
+    const rows=await db.client.begin(async tx=>{
+      await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      return tx.unsafe("SELECT current_database() AS database_name,current_user AS role_name,"+
+        "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,"+
+        "to_regclass('public.ulc_linz_exercise_option') IS NOT NULL AS options_present,"+
+        "(SELECT count(*)::int FROM public.ulc_linz_exercise_option WHERE organization_id='ulc-linz') AS options_count,"+
+        "has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT') AS ins,"+
+        "has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE') AS upd,"+
+        "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS del");
+    });
+    const row=rows[0];
+    requireTrue(row?.database_name==="neondb"&&row?.role_name===DB_ROLE&&
+      row?.table_count===70&&row?.options_present===true&&
+      row?.options_count>=1&&row.ins===true&&row.upd===true&&row.del===false,
+      "Production 70-table app-role schema/ACL drift");
+  }finally{await db.client.end().catch(()=>{});}
+  await mkdir(DATA,{recursive:true});
+  await writeFile(path("baseline.json"),JSON.stringify({
+    prodVersion:live,stageVersion:stage,bindings,ids,
+    appHyperdrive:providerOrigin(a),auditHyperdrive:providerOrigin(b),
+  }),{flag:"wx",mode:0o600});
+  console.log("T45 read-only production 70-table, auth, Hyperdrives, Stage and main: PASS");
+}
+async function fence(){
+  await mainFence();
+  const old=await readState();
+  requireTrue(await deployment(PROD)===old.prodVersion,
+    "Production Worker moved after preflight");
+  requireTrue(await deployment(STAGE)===old.stageVersion,
+    "Stage Worker moved after preflight");
+  const bindings=normalizedBindings(await versionBindings(PROD,old.prodVersion));
+  requireTrue(JSON.stringify(bindings)===JSON.stringify(old.bindings),
+    "live Worker bindings differ from preflight");
+  requireTrue(JSON.stringify(providerOrigin(await hyperdrive(old.ids.app)))===
+    JSON.stringify(old.appHyperdrive),"application Hyperdrive origin changed");
+  requireTrue(JSON.stringify(providerOrigin(await hyperdrive(old.ids.audit)))===
+    JSON.stringify(old.auditHyperdrive),"audit Hyperdrive origin changed");
+  return old;
+}
+function command(cmd,args,cwd,extra={}){
+  const r=spawnSync(cmd,args,{cwd,stdio:"inherit",env:{...process.env,...extra}});
+  requireTrue(!r.error&&r.status===0,"offline command or Wrangler step failed: "+cmd);
+}
+async function build(){
+  operatorGuard();await readState();
+  const root=await assembleT45CatalogImportRepair({keepBuild:true});
+  let retained=false;
+  try{
+    const old=await readState();
+    const config=join(root.productionRoot,"apps/ulc-linz/wrangler.t45-production.generated.json");
+    await writeGeneratedProductionWranglerConfig({
+      appId:"ulc-linz",hyperdriveId:old.ids.app,
+      securityLogHyperdriveId:old.ids.audit,
+      baseURL:URL,entrypoint:"./worker/production-protected.ts",outputPath:config,
+    });
+    const cfg=JSON.parse(await readFile(config,"utf8"));
+    requireTrue(cfg.name===PROD&&cfg.keep_vars===true&&cfg.preview_urls===false&&
+      cfg.hyperdrive?.length===2&&cfg.r2_buckets===undefined,
+      "generated Production Worker config changed");
+    cfg.workers_dev=true;
+    await writeFile(config,JSON.stringify(cfg,null,2)+"\n",{mode:0o600});
+    command("node",[join(process.env.GITHUB_WORKSPACE,
+      "tooling/ulc-linz-t30-test-fixture.mjs"),root.productionRoot],
+      process.env.GITHUB_WORKSPACE);
+    await copyFile(join(process.env.GITHUB_WORKSPACE,
+      "packages/xlsx/test/namespace-prefix.test.ts"),
+      join(root.productionRoot,"packages/xlsx/test/namespace-prefix.test.ts"));
+    command("pnpm",["install","--frozen-lockfile"],root.productionRoot);
+    command("pnpm",["--filter","@appbasis/xlsx","typecheck"],root.productionRoot);
+    command("pnpm",["--filter","@appbasis/xlsx","test"],root.productionRoot);
+    command("pnpm",["--filter","@appbasis/app-ulc-linz","typecheck"],root.productionRoot);
+    command("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
+      "test/exercise-catalog-single-sheet.test.ts","test/exercise-catalog-import.test.ts",
+      "test/exercise-catalog-ui.test.ts","test/exercise-catalog-options.test.ts",
+      "test/production-protected.test.ts"],root.productionRoot);
+    command("pnpm",["exec","wrangler","deploy","--cwd","../ulc-linz",
+      "--config","wrangler.t45-production.generated.json","--dry-run",
+      "--experimental-provision=false","--experimental-auto-create=false"],
+      join(root.productionRoot,"apps/reference"),{
+        CLOUDFLARE_API_TOKEN:"",
+        CLOUDFLARE_ACCOUNT_ID:"",
+      });
+    await writeFile(path("owned.json"),JSON.stringify({
+      buildRoot:root.buildRoot,stageRoot:root.stageRoot,
+      productionRoot:root.productionRoot,
+    }),{flag:"wx",mode:0o600});
+    retained=true;
+    console.log("T45 full 70-table signed Worker: TYPECHECK/TEST/DRY-RUN PASS");
+  }finally{
+    if(!retained)await cleanupT45CatalogImportRepair(root);
+  }
+}
+function parseUpload(bytes){
+  const entries=bytes.split("\n").filter(x=>x.trim()).flatMap(line=>{
+    try{return [JSON.parse(line)];}catch{return [];}
+  });
+  const a=entries.filter(x=>x?.type==="version-upload"&&
+    typeof x.version_id==="string");
+  requireTrue(a.length===1,"unique Wrangler upload version ID not received");
+  return a[0].version_id;
+}
+async function upload(){
+  operatorGuard();
+  const old=await fence();
+  const owned=JSON.parse(await readFile(path("owned.json"),"utf8"));
+  const secret=originalAuth();
+  const authfile=path("auth.json"),output=path("upload.jsonl");
+  await writeFile(authfile,JSON.stringify({BETTER_AUTH_SECRET:secret})+"\n",
+    {flag:"wx",mode:0o600});
+  try{
+    command("pnpm",["exec","wrangler","versions","upload","--cwd","../ulc-linz",
+      "--config","wrangler.t45-production.generated.json","--name",PROD,
+      "--secrets-file",authfile,"--strict","--tag","ulc-linz-t45-import-repair",
+      "--message","T45 verified Worker-only "+process.env.GITHUB_SHA,
+      "--experimental-provision=false","--experimental-auto-create=false"],
+      join(owned.productionRoot,"apps/reference"),{
+        CLOUDFLARE_API_TOKEN:requireEnv("CLOUDFLARE_API_WRITE_TOKEN"),
+        WRANGLER_OUTPUT_FILE_PATH:output,
+      });
+    const version=parseUpload(await readFile(output,"utf8"));
+    requireTrue(version!==old.prodVersion,"new Worker version equals old baseline");
+    const bindings=normalizedBindings(await versionBindings(PROD,version));
+    requireTrue(JSON.stringify(bindings)===JSON.stringify(old.bindings),
+      "new Worker auth, Hyperdrive, routing or retained plain vars changed");
+    await writeFile(path("new-version"),version,{flag:"wx",mode:0o600});
+    console.log("T45 new version uploaded WITHOUT traffic; bindings PASS");
+  }finally{
+    await rm(authfile,{force:true});
+  }
+}
+async function deploy(){
+  operatorGuard();await fence();
+  const owned=JSON.parse(await readFile(path("owned.json"),"utf8"));
+  const version=(await readFile(path("new-version"),"utf8")).trim();
+  requireTrue(/^[a-f0-9-]{36}$/.test(version),"uploaded version ID invalid");
+  command("pnpm",["exec","wrangler","versions","deploy",version+"@100%",
+    "--name",PROD,"--message","T45 safe import Worker-only "+process.env.GITHUB_SHA,
+    "--experimental-provision=false","--experimental-auto-create=false","-y"],
+    join(owned.productionRoot,"apps/reference"),{
+      CLOUDFLARE_API_TOKEN:requireEnv("CLOUDFLARE_API_WRITE_TOKEN"),
+    });
+  const old=await readState();
+  let ready=false;
+  for(let n=0;n<16;n++){
+    const current=await deployment(PROD);
+    if(current===version){ready=true;break;}
+    await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  requireTrue(ready,"post-deploy 100% version not observed: do NOT rerun release");
+  requireTrue(await deployment(STAGE)===old.stageVersion,
+    "Stage changed during Production Worker-only release");
+  let visible=false;
+  for(let n=0;n<16;n++){
+    const r=await fetch(URL+"/app.js",{headers:{"Cache-Control":"no-cache"},
+      signal:AbortSignal.timeout(30000)});
+    const js=r.ok?await r.text():"";
+    if(js.includes("T42_STAGE_IMPORT_PREVIEW_DIAGNOSTICS_V1")&&
+      js.includes('appbasis.exercise-catalog.exchange/v3')&&
+      js.includes("data-exercise-options-source")&&
+      js.includes("banner.hidden = true;")){visible=true;break;}
+    await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  requireTrue(visible,"post-deploy XLSX UI not yet visible; do NOT rerun release");
+  for(const endpoint of ["/api/modules/exercise-catalog/options",
+    "/api/modules/training-plans","/api/modules/training-documentation"]){
+    const r=await fetch(URL+endpoint,{signal:AbortSignal.timeout(30000)});
+    requireTrue([401,403].includes(r.status),
+      "anonymous API not denied at "+endpoint);
+  }
+  const privacy=await fetch(URL+"/datenschutz",{signal:AbortSignal.timeout(30000)});
+  requireTrue(privacy.ok&&(await privacy.text()).includes("Personen ohne eigenen App-Zugang"),
+    "privacy URL changed after Worker-only deploy");
+  console.log("T45 LIVE PRODUCTION @100% import, auth, privacy PASS; no SQL");
+}
+async function cleanup(){
+  const owned=await readFile(path("owned.json"),"utf8").catch(()=>null);
+  if(owned)await cleanupT45CatalogImportRepair(JSON.parse(owned));
+  await rm(path("auth.json"),{force:true});
+}
+const modes=new Map([
+  ["preflight",preflight],["build",build],["upload",upload],
+  ["deploy",deploy],["cleanup",cleanup],
+]);
+if(process.argv[1]&&import.meta.url===new URL("file://"+process.argv[1]).href){
+  const mode=process.argv[2];
+  requireTrue(modes.has(mode),"unknown or missing protected T45 release phase");
+  await modes.get(mode)();
+}
