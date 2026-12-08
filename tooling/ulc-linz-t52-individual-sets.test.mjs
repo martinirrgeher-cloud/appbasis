@@ -83,8 +83,46 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
       assert.match(documentationHttp,/Individual planned sets cannot yet be copied into training documentation/);
       assert.equal(manifest.database.schemaVersion,2);
       assert.equal(manifest.database.migrations.length,2);
+      const candidatePath="modules/training-plans/migrations/0002_appbasis_training_plan_individual_sets.sql";
+      assert.equal(manifest.database.migrations.includes(candidatePath),false);
+      assert.match(await readFile(join(root,candidatePath),"utf8"),/ADD COLUMN set_details jsonb/);
     }
   }finally {
     if(source)await cleanupT52IndividualSets(source);
   }
+});
+
+test("T52 proposes only additive v3 migration after exactly 48 historical migrations",async()=>{
+  const read=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
+  const candidatePath="modules/training-plans/migrations/0002_appbasis_training_plan_individual_sets.sql";
+  const candidate=await read(candidatePath);
+  const proposal=await read("apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql");
+  const normalized=sql=>sql.split("\n").filter(line=>!line.trimStart().startsWith("--")).join("\n").trim();
+  assert.equal(normalized(candidate),normalized(proposal));
+  const statements=normalized(candidate).split(";").map(s=>s.trim()).filter(Boolean);
+  assert.equal(statements.length,3,"Neon cannot split on semicolons inside string literals");
+  assert.match(statements[0],/^ALTER TABLE appbasis_training_plan_revision_item\s+ADD COLUMN set_details jsonb$/);
+  assert.match(statements[1],/^ALTER TABLE appbasis_training_plan_revision_item\s+ADD CONSTRAINT appbasis_training_plan_set_details_valid\s+CHECK\s*\(/);
+  assert.match(statements[2],/^COMMENT ON COLUMN appbasis_training_plan_revision_item\.set_details\s+IS /);
+  assert.match(statements[1],/jsonb_array_length\(set_details\) BETWEEN 1 AND 30/);
+  assert.match(statements[1],/sets_value = jsonb_array_length\(set_details\)::text/);
+  assert.match(statements[1],/item_kind = 'exercise'/);
+  assert.doesNotMatch(normalized(candidate),/\b(?:DROP|TRUNCATE|DELETE|UPDATE|INSERT|GRANT|REVOKE)\b/i);
+  const app=JSON.parse(await read("apps/ulc-linz/appbasis.database.json"));
+  const module=JSON.parse(await read("modules/training-plans/appbasis.module.json"));
+  const all=app.owners.flatMap(owner=>owner.migrations);
+  assert.equal(all.length,48);
+  assert.equal(new Set(all).size,48);
+  assert.equal(all.includes(candidatePath),false);
+  const plan=app.owners.find(owner=>owner.id==="training-plans");
+  assert.equal(plan.schemaVersion,2);
+  assert.deepEqual(plan.migrations,module.database.migrations);
+  assert.equal(module.database.schemaVersion,2);
+  assert.equal(module.database.migrations.length,2);
+  const v3=structuredClone(app);
+  const future=v3.owners.find(owner=>owner.id==="training-plans");
+  future.schemaVersion=3;
+  future.migrations.push(candidatePath);
+  assert.equal(v3.owners.flatMap(owner=>owner.migrations).length,49);
+  assert.deepEqual(future.migrations,[...plan.migrations,candidatePath]);
 });

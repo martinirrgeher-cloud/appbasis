@@ -41,7 +41,7 @@ beforeAll(async () => {
     [
       "../migrations/0000_appbasis_training_plans_foundation.sql",
       "../migrations/0001_appbasis_training_plan_subject_deletion.sql",
-      "../../../apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql",
+      "../migrations/0002_appbasis_training_plan_individual_sets.sql",
     ].map((path) => readFile(new URL(path, import.meta.url), "utf8")),
   );
   for (const migration of migrations) {

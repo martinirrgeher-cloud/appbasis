@@ -25,4 +25,4 @@ ALTER TABLE appbasis_training_plan_revision_item
   );
 
 COMMENT ON COLUMN appbasis_training_plan_revision_item.set_details
-  IS 'T52 optional ordered [{repetitions,amount,unit}] plan prescription; not training actuals';
+  IS 'T52 optional ordered [{repetitions,amount,unit}] plan prescription, not training actuals';
