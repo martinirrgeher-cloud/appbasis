@@ -82,21 +82,21 @@ jobs:
             else
               echo "$label LIVE import client contract: exact signature missing; inspecting bounded public script metadata" >&2
               LABEL="$label" FILE="$file" node - <<'NODE'
-const fs=require("node:fs");
-const text=fs.readFileSync(process.env.FILE,"utf8");
-const tokens=["isExerciseCatalogImportPreview","appbasis.exercise-catalog.exchange/v2","appbasis.exercise-catalog.exchange/v3","contractVersion","import-preview"];
-for(const term of tokens) {
- const positions=[]; let offset=0;
- while(positions.length<6) { const i=text.indexOf(term,offset); if(i<0)break;positions.push(i);offset=i+term.length; }
- console.log(process.env.LABEL+" "+term+": "+positions.join(","));
- if(term==="isExerciseCatalogImportPreview"&&positions.length>0){
-  const i=positions[0];
-  const sample=text.slice(i,Math.min(text.length,i+410)).replace(/[^a-zA-Z0-9_\\.\\/'"= !?(),;{}:\[\]-]/g," ");
-  console.log(process.env.LABEL+" bounded validator public-script sample: "+sample);
- }
-}
-console.log(process.env.LABEL+" JS length "+text.length);
-NODE
+          const fs=require("node:fs");
+          const text=fs.readFileSync(process.env.FILE,"utf8");
+          const tokens=["isExerciseCatalogImportPreview","appbasis.exercise-catalog.exchange/v2","appbasis.exercise-catalog.exchange/v3","contractVersion","import-preview"];
+          for(const term of tokens) {
+           const positions=[]; let offset=0;
+           while(positions.length<6) { const i=text.indexOf(term,offset); if(i<0)break;positions.push(i);offset=i+term.length; }
+           console.log(process.env.LABEL+" "+term+": "+positions.join(","));
+           if(term==="isExerciseCatalogImportPreview"&&positions.length>0){
+            const i=positions[0];
+            const sample=text.slice(i,Math.min(text.length,i+410)).replace(/[^a-zA-Z0-9_\\.\\/'"= !?(),;{}:\[\]-]/g," ");
+            console.log(process.env.LABEL+" bounded validator public-script sample: "+sample);
+           }
+          }
+          console.log(process.env.LABEL+" JS length "+text.length);
+          NODE
               exit 1
             fi
             if ! grep -Fq 'isExerciseCatalogImportApplyEnvelope(payload?.apply)' "$file"; then
