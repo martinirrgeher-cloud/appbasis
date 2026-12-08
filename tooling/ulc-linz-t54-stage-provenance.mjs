@@ -58,6 +58,8 @@ export function normalizeT54StageEvidence(deployment,status){
     Number.isSafeInteger(payload?.t52StageEvidenceId)&&
       payload.t52StageEvidenceId>0&&
     GUID.test(payload?.productionVersion||"")&&
+    payload.productionVersion!==payload.previousStageVersion&&
+    payload.productionVersion!==payload.stageVersion&&
     GUID.test(payload?.previousStageVersion||"")&&
     payload.previousStageVersion!==payload.stageVersion&&
     GUID.test(payload?.stageVersion||"")&&
