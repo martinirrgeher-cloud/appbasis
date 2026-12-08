@@ -55,6 +55,10 @@ test("Initial manual dispatch, exact main, no automatic retries and distinct env
 test("Provider preflight checks versions, rights and bindings BEFORE uploads",()=>{
   assert.match(stage,/PROD_BASE_VERSION/);
   assert.match(stage,/PREVIOUS_STAGE_BUILD/);
+  assert.match(stage,/original\?\.result\?\.resources\?\.bindings\?\.some/);
+  assert.match(stage,/b\.text===PREVIOUS_STAGE_BUILD/);
+  assert.doesNotMatch(stage,/hasBinding\(old,"APPBASIS_BUILD_SHA"/,
+    "signed previous build must be checked on raw Cloudflare metadata");
   assert.match(stage,/hasBinding\(old,"BETTER_AUTH_SECRET","secret_text"\)/);
   assert.match(stage,/resolveUlcLinzD4PreviewHyperdrives/);
   assert.match(stage,/REPEATABLE READ, READ ONLY/);
