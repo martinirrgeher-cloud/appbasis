@@ -1,7 +1,6 @@
 import test from "node:test";
-import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {readFile,writeFile} from "node:fs/promises";
 import {spawnSync} from "node:child_process";
 import {
   BOOTSTRAP,BOOTSTRAP_RUN_ID,RELEASE_EVIDENCE_ENVIRONMENT,
@@ -12,7 +11,7 @@ import {
 } from "./ulc-linz-release-provenance.mjs";
 import {
   CANDIDATE_REVISION,CANDIDATE_FEATURE,CANDIDATE_RUNTIME_MARKER,
-  assembleUlcReleaseCandidate,
+  canonicalUlcSourceDigest,assembleUlcReleaseCandidate,
   cleanupUlcReleaseCandidate,CANDIDATE_WORKER_FILES,
 } from "./ulc-linz-release-candidate.mjs";
 
@@ -315,7 +314,6 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
     assert.equal(owned.databaseMigrations,0);
     assert.equal(owned.providerWrites,0);
     assert.equal(owned.deployApproved,false);
-    const canonicalHash=createHash("sha256");
     for(const file of CANDIDATE_WORKER_FILES){
       const stage=await readFile(owned.stageRoot+"/"+file,"utf8");
       const prod=await readFile(owned.productionRoot+"/"+file,"utf8");
@@ -324,14 +322,24 @@ test("Candidate adapter composes exact same signed Stage/Production Worker witho
         assert.ok(stage.includes(CANDIDATE_RUNTIME_MARKER),
           "the signed revision must be visible in LIVE /app.js");
       }
-      const canonical=file.endsWith("/worker/ui.ts")
-        ?stage.replace("\n/* "+CANDIDATE_RUNTIME_MARKER+" */","")
-        :stage;
-      canonicalHash.update(file).update("\x00").update(
-        Buffer.from(canonical,"utf8")).update("\x00");
     }
-    assert.equal(owned.candidateDigest,canonicalHash.digest("hex"),
-      "feature digest must exclude the visible revision-only marker");
+    const canonical=await canonicalUlcSourceDigest(
+      owned.stageRoot,CANDIDATE_RUNTIME_MARKER);
+    assert.equal(owned.candidateDigest,canonical,
+      "revision-only marker must not count as changed Worker code");
+    // All modules count, not just the exercise catalog: modifying an
+    // unrelated training plan module must change the candidate digest.
+    const extra=owned.stageRoot+"/apps/ulc-linz/worker/training-plans-ui.ts";
+    const original=await readFile(extra,"utf8");
+    try{
+      await writeFile(extra,original+"\n// noncatalog release digest test\n");
+      const changed=await canonicalUlcSourceDigest(
+        owned.stageRoot,CANDIDATE_RUNTIME_MARKER);
+      assert.notEqual(changed,canonical,
+        "training plan/attendance changes must also trigger deployment");
+    }finally{
+      await writeFile(extra,original);
+    }
   }finally{
     if(owned)await cleanupUlcReleaseCandidate(owned);
     assert.deepEqual(currentWorktrees(),prior);
