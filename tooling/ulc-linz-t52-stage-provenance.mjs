@@ -113,19 +113,43 @@ export async function readLatestStageOnlyEvidence({
   return record;
 }
 export function applyStageOnlyEvidence(combined,stageEvidence){
-  if(stageEvidence===null)return Object.freeze({...combined,stageEvidenceId:null});
+  // Keep the original combined candidate identity separate from any
+  // standalone Stage override. Otherwise a legacy one-click paired workflow
+  // can mistake an already-live T51 candidate for a new T52 successor,
+  // roll the Stage Worker back, and fail only later in the Production job.
+  const baseline={
+    ...combined,
+    combinedCandidateRevision:combined.candidateRevision,
+    combinedCandidateDigest:combined.candidateDigest,
+  };
+  if(stageEvidence===null)return Object.freeze({...baseline,stageEvidenceId:null});
   must(combined.schemaTables===70&&
     stageEvidence.baseSha===combined.sha&&
     stageEvidence.baseDeploymentId===combined.deploymentId&&
     stageEvidence.productionVersion===combined.productionVersion&&
     stageEvidence.previousStageVersion===combined.stageVersion,
     "Stage-only receipt is not chained to last signed Production release");
-  return Object.freeze({...combined,
+  return Object.freeze({...baseline,
     stageVersion:stageEvidence.stageVersion,
     stageBuildSha:stageEvidence.stageBuildSha,
     candidateRevision:stageEvidence.candidateRevision,
     candidateDigest:stageEvidence.candidateDigest,
     stageEvidenceId:stageEvidence.evidenceId});
+}
+export function verifyCombinedCandidateAfterStageOnly(previous,revision,digest=null){
+  // A full Stage+Production release can advance only when its *original*
+  // combined baseline ALSO advances. The effective Stage-only revision
+  // alone is insufficient proof that the combined candidate is new.
+  must(previous?.stageEvidenceId===null||
+    (Number.isSafeInteger(previous.stageEvidenceId)&&
+      previous.stageEvidenceId>0&&
+      typeof previous.combinedCandidateRevision==="string"&&
+      revision!==previous.combinedCandidateRevision&&
+      revision!==previous.candidateRevision&&
+      (digest===null||previous.combinedCandidateDigest===null||
+        (DIGEST.test(digest)&&digest!==previous.combinedCandidateDigest))),
+    "combined release candidate is unchanged from the signed Production baseline or T52 Stage");
+  return true;
 }
 export async function readEffectiveStageReleaseRecord({
   repo,sha,token,request=fetch,

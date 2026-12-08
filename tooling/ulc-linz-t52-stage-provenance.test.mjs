@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {applyStageOnlyEvidence,normalizeStageOnlyEvidence,readLatestStageOnlyEvidence,STAGE_ONLY_ENVIRONMENT,
+import {applyStageOnlyEvidence,normalizeStageOnlyEvidence,readLatestStageOnlyEvidence,verifyCombinedCandidateAfterStageOnly,STAGE_ONLY_ENVIRONMENT,
  STAGE_ONLY_STATUS,STAGE_ONLY_WORKFLOW} from "./ulc-linz-t52-stage-provenance.mjs";
 
 const SHA="a".repeat(40),NEW_SHA="b".repeat(40),DIGEST="c".repeat(64);
@@ -22,7 +22,12 @@ test("T52 evidence preserves signed Production while upgrading ONLY expected Sta
  assert.equal(effective.stageBuildSha,NEW_SHA);
  assert.equal(effective.stageEvidenceId,456);
  assert.equal(effective.candidateRevision,stage.candidateRevision);
- assert.deepEqual(applyStageOnlyEvidence(previous,null),{...previous,stageEvidenceId:null});
+ assert.equal(effective.combinedCandidateRevision,previous.candidateRevision);
+ assert.equal(effective.combinedCandidateDigest,previous.candidateDigest);
+ assert.deepEqual(applyStageOnlyEvidence(previous,null),{
+  ...previous,combinedCandidateRevision:previous.candidateRevision,
+  combinedCandidateDigest:previous.candidateDigest,stageEvidenceId:null,
+ });
  for(const mutation of [
   {...stage,baseSha:NEW_SHA},{...stage,baseDeploymentId:2},
   {...stage,productionVersion:V3},{...stage,previousStageVersion:V3},
@@ -95,4 +100,22 @@ test("real GitHub receipt reader verifies exact Stage-only workflow run, single 
  assert.deepEqual(await readLatestStageOnlyEvidence(args),stage);
  failedStep=required[3];
  await assert.rejects(readLatestStageOnlyEvidence(args),/STOP/);
+});
+
+test("combined Stage+Production candidate must advance over original combined ledger, not just Stage-only override",()=>{
+ const effective=applyStageOnlyEvidence(previous,stage);
+ const oldCandidate=previous.candidateRevision;
+ const oldDigest=previous.candidateDigest;
+ assert.throws(()=>verifyCombinedCandidateAfterStageOnly(effective,oldCandidate,oldDigest),/STOP/);
+ assert.throws(()=>verifyCombinedCandidateAfterStageOnly(effective,oldCandidate),/STOP/);
+ assert.throws(()=>verifyCombinedCandidateAfterStageOnly(effective,"next-candidate",oldDigest),/STOP/);
+ assert.throws(()=>verifyCombinedCandidateAfterStageOnly(effective,stage.candidateRevision,DIGEST),/STOP/);
+ assert.equal(verifyCombinedCandidateAfterStageOnly(effective,"genuine-next-candidate","e".repeat(64)),true);
+ // Ordinary paired release without a standalone Stage receipt remains
+ // subject to its existing verifyCandidateAdvance guard.
+ assert.equal(verifyCombinedCandidateAfterStageOnly(
+  applyStageOnlyEvidence(previous,null),oldCandidate,oldDigest),true);
+ assert.throws(()=>verifyCombinedCandidateAfterStageOnly({
+  ...effective,combinedCandidateRevision:undefined
+ },"new","e".repeat(64)),/STOP/);
 });

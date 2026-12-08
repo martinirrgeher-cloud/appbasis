@@ -19,7 +19,7 @@ import {assembleUlcReleaseCandidate,cleanupUlcReleaseCandidate,
 import {verifyReleaseSession,
   verifyPreviousRuntime,verifyCandidateAdvance,verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
-import {readEffectiveStageReleaseRecord}
+import {readEffectiveStageReleaseRecord,verifyCombinedCandidateAfterStageOnly}
   from "./ulc-linz-t52-stage-provenance.mjs";
 
 const STAGE="appbasis-ulc-linz";
@@ -97,12 +97,9 @@ async function preflight(){
     parsed.securityLog.user==="appbasis_ulc_linz_preview_security_log",
     "credentials are not scoped to isolated Stage");
   const previous=await previousRecord();
-  // Until the regular release candidate itself includes T52, a manual click
-  // on the old combined workflow must NOT silently roll back a successful
-  // isolated T52 Stage-only release to the older T51 planning UI.
-  must(previous.stageEvidenceId===null||
-    !CANDIDATE_REVISION.startsWith("ulc-t51-"),
-    "obsolete T51 combined candidate cannot overwrite live T52 Stage-only");
+  // A standalone Stage release must NOT make the original already-published
+  // combined candidate look new. This guard runs before Stage provider access.
+  verifyCombinedCandidateAfterStageOnly(previous,CANDIDATE_REVISION);
   const stage=await deployment(STAGE),prod=await deployment(PROD);
   const original=await cf("/workers/scripts/"+STAGE+"/versions/"+stage);
   const stageBuild=original?.result?.resources?.bindings?.find(b=>
@@ -190,6 +187,8 @@ async function build(){
       root.requires70TableSchema===true&&root.databaseMigrations===0&&
       root.providerWrites===0&&root.deployApproved===false,
       "reviewed 70-table Stage candidate missing or unsigned");
+    verifyCombinedCandidateAfterStageOnly(
+      old.previous,root.candidateRevision,root.candidateDigest);
     verifyCandidateAdvance({
       previous:old.previous,revision:root.candidateRevision,
       digest:root.candidateDigest,
