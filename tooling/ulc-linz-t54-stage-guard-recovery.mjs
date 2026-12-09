@@ -171,7 +171,8 @@ async function preflight(){
         "(SELECT count(*)::int FROM public.ulc_linz_exercise_option WHERE organization_id<>'ulc-linz-preview') AS foreign_options,"+
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT') AS ins,"+
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE') AS upd,"+
-        "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS del");
+        "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS del,"+
+         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE') AS trunc");
     });
     const row=rows[0];
     must(row?.database_name==="appbasis_ulc_linz_preview"&&
@@ -181,8 +182,9 @@ async function preflight(){
       row?.set_details_check_count===1&&
       row?.set_read===true&&row?.set_insert===true&&row?.set_update===true&&
       row?.option_count>=1&&
-      row?.foreign_options===0&&row.ins===true&&row.upd===true&&row.del===true,
-      "Stage database schema / tenant / DELETE permission drift");
+      row?.foreign_options===0&&row.ins===true&&row.upd===true&&
+      row.del===true&&row.trunc===false,
+      "Stage database schema / tenant / DELETE-TRUNCATE permission drift");
   }finally{await db.client.end().catch(()=>{});}
   await mkdir(DATA,{recursive:true});
   await writeFile(path("baseline.json"),JSON.stringify({
@@ -348,6 +350,18 @@ async function deploy(){
     must([401,403].includes(r.status),
       "unauthenticated Stage API not denied at "+endpoint);
   }
+  // Persist an exact, single-use marker ONLY after all three live HTTP probes
+  // and the production-version fence succeeded. record() must attest this
+  // exact version, not a later unrelated version with the same build SHA.
+  must(await deployment(STAGE)===version&&
+    await deployment(PROD)===old.prod,
+    "Stage/Production changed after API postflight; no receipt permitted");
+  await writeFile(path("postflight.json"),JSON.stringify({
+    stageVersion:version,productionVersion:old.prod,
+    buildSha:env("GITHUB_SHA"),candidateDigest:owned.candidateDigest,
+    endpoints:["/api/modules/exercise-catalog/options",
+      "/api/modules/training-plans","/api/modules/training-documentation"],
+  }),{flag:"wx",mode:0o600});
   console.log("ULC T54 STAGE LIVE @100% option lifecycle and T52 sets, auth/ACL checked, PRODUCTION preserved; no SQL");
 }
 
@@ -361,8 +375,16 @@ async function record(){
   must(/^[a-f0-9]{64}$/.test(owned.candidateDigest||""),
     "signed T54 source digest missing");
   const stage=await deployment(STAGE),prod=await deployment(PROD);
-  must(stage!==old.stage&&prod===old.prod,
-    "Stage-only LIVE not confirmed or Production Worker drifted");
+  const verified=JSON.parse(await readFile(path("postflight.json"),"utf8"));
+  must(stage!==old.stage&&prod===old.prod&&
+    verified.stageVersion===stage&&verified.productionVersion===old.prod&&
+    verified.buildSha===env("GITHUB_SHA")&&
+    verified.candidateDigest===owned.candidateDigest&&
+    JSON.stringify(verified.endpoints)===JSON.stringify([
+      "/api/modules/exercise-catalog/options",
+      "/api/modules/training-plans","/api/modules/training-documentation",
+    ]),
+    "Recovery postflight proof does not match exact live Worker version");
   const raw=await cf("/workers/scripts/"+STAGE+"/versions/"+stage);
   must(raw?.result?.resources?.bindings?.some(b=>
     b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
@@ -370,6 +392,10 @@ async function record(){
     "T52 new Stage version missing exact main build SHA");
   must(JSON.stringify(normalizedBindings(raw))===JSON.stringify(old.old),
     "Stage auth, Hyperdrive or non-build bindings changed before receipt");
+  // Final check immediately before the independent signed evidence write.
+  must(await deployment(STAGE)===verified.stageVersion&&
+    await deployment(PROD)===verified.productionVersion,
+    "Worker traffic changed since the verified HTTP postflight");
   const recorded=await recordT54StageGuardRecoveryEvidence({
     repo:env("GITHUB_REPOSITORY"),sha:env("GITHUB_SHA"),
     runId:Number(env("GITHUB_RUN_ID")),token:env("GH_TOKEN"),
