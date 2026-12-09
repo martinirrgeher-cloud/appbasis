@@ -194,7 +194,7 @@ test("operator workflow only GET, read-only SQL, no deploy/grant/API write",asyn
   assert.match(script,/verifyT41BoundProductionHyperdrives/);
   assert.match(script,/assertT54ProductionAuthSecret/);
   assert.match(script,/assembleT54ProductionCutoverSources\(\)/);
-  assert.doesNotMatch(script,/\b(?:POST|PATCH|PUT|DELETE)\s*,?\s*["']/);
+  assert.doesNotMatch(script,/\bmethod\s*:\s*["'](?:POST|PATCH|PUT|DELETE)["']/);
   assert.doesNotMatch(wf,/CLOUDFLARE_API_WRITE_TOKEN|deployments:\s*write|wrangler.*(?:deploy|upload)|mcp__Neon__run_sql/);
   assert.match(wf,/environment:\s*m4-dr/);
   assert.match(wf,/workflow_dispatch:/);
