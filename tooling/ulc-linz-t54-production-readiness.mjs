@@ -116,6 +116,28 @@ export function assertT54ProtectedBindings({
   }
   return Object.freeze({bindingsVerified:true,providerWrites:0});
 }
+
+/** Verify that the STAGE Worker still points to its own isolated Neon project. */
+export function assertT54StageHyperdriveOrigins({
+  application,securityLog,productionApplication,
+}={}){
+  must(application?.name==="appbasis-ulc-linz-preview"&&
+    securityLog?.name==="appbasis-ulc-linz-preview-security-log"&&
+    application?.database==="appbasis_ulc_linz_preview"&&
+    securityLog?.database==="appbasis_ulc_linz_preview"&&
+    application?.user==="appbasis_ulc_linz_preview_application"&&
+    securityLog?.user==="appbasis_ulc_linz_preview_security_log"&&
+    application?.cachingDisabled===true&&
+    securityLog?.cachingDisabled===true&&
+    typeof application.host==="string"&&application.host.length>0&&
+    application.host===securityLog.host&&
+    application.port===securityLog.port&&
+    typeof productionApplication?.host==="string"&&
+    application.host!==productionApplication.host,
+    "Stage Hyperdrives are no longer isolated to the protected Preview Neon origin");
+  return true;
+}
+
 export function assertT54AnonymousProbe({worker,endpoint,status}){
   must([T54_STAGE_WORKER,T54_PROD_WORKER].includes(worker)&&
     ["/api/modules/exercise-catalog/options",
@@ -299,6 +321,16 @@ async function run(){
   const originA=providerOrigin(appConfig),originB=providerOrigin(auditConfig);
   must(JSON.stringify(originA)!==JSON.stringify(originB),
     "Production app and audit origin unexpectedly coincide");
+  const stageId=extract(stage.bindings);
+  const [stageAppConfig,stageAuditConfig]=await Promise.all([
+    cf("/hyperdrive/configs/"+stageId("HYPERDRIVE")),
+    cf("/hyperdrive/configs/"+stageId("SECURITY_LOG_HYPERDRIVE")),
+  ]);
+  assertT54StageHyperdriveOrigins({
+    application:providerOrigin(stageAppConfig),
+    securityLog:providerOrigin(stageAuditConfig),
+    productionApplication:originA,
+  });
   const row=await productionDatabaseInventory(applicationUrl);
   const state=classifyT54ReadOnlyBaseline(row,{
     workerPhase:"legacy",stageEvidenceValid:true,backupValid:true,
