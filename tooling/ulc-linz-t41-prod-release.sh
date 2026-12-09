@@ -125,7 +125,9 @@ check_credential_contract(){
   for key in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_WRITE_TOKEN \
     ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET ULC_LINZ_PRODUCTION_DATABASE_URL \
     ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL; do
-    value="$(printenv "$key")"
+    # Under set -e, a failing printenv in command substitution exits silently
+    # before the explicit STOP below. Use safe indirect expansion instead.
+    value="${!key-}"
     test -n "$value" || stop "missing protected environment credential $key"
     echo "::add-mask::$value"
   done
