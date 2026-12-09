@@ -1,0 +1,132 @@
+# T52/T54 Production: exactly ONE separate explicit operator GO.
+# Pull-request runs are source-only. No push deployments, no auto replay.
+# STOP on every mismatch. Never roll back v3 writers to T51.
+name: ULC Linz T54 – Geschützter T52/T54 Produktiv-Cutover (OPERATOR GO)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t54-production-cutover.yml"
+      - "tooling/ulc-linz-t54-production-release.mjs"
+      - "tooling/ulc-linz-t54-production-release.test.mjs"
+      - "tooling/ulc-linz-t54-production-readiness.mjs"
+      - "tooling/ulc-linz-t54-production-cutover.mjs"
+      - "tooling/ulc-linz-release-provenance.mjs"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Exact operator GO: RELEASE-ULC-T52-T54-PRODUCTION"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  t54-cutover-source-only:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: SOURCE-ONLY policy, cutover, rollback and Stage safety contracts
+        run: |
+          set -euo pipefail
+          node --check tooling/ulc-linz-t54-production-release.mjs
+          node --check tooling/ulc-linz-t54-production-readiness.mjs
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t54-production-release.test.mjs \
+            tooling/ulc-linz-t54-production-cutover.test.mjs \
+            tooling/ulc-linz-t54-production-readiness.test.mjs
+
+  t54-production-cutover:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: m4-dr
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+      ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+      ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+      ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+    steps:
+      - name: Require independent explicit first attempt on exact main and approved input
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$CONFIRMATION" = "RELEASE-ULC-T52-T54-PRODUCTION"
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-t54-production-cutover.yml@refs/heads/main" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Independent source contracts and all T52/T54 regressions, no provider write
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-t54-production-release.mjs
+          node --test --test-concurrency=1 \
+            tooling/ulc-linz-t54-production-release.test.mjs \
+            tooling/ulc-linz-t54-production-cutover.test.mjs \
+            tooling/ulc-linz-t54-production-readiness.test.mjs \
+            tooling/ulc-linz-t52-individual-sets.test.mjs \
+            tooling/ulc-linz-t54-option-overlay.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: FULL READ ONLY signed Stage T54, Production T51/v2, Origin, Backup and Auth preflight
+        run: node tooling/ulc-linz-t54-production-release.mjs preflight
+      - name: Independently reconstruct, typecheck, test and dry-run BOTH protected Workers
+        run: node tooling/ulc-linz-t54-production-release.mjs build
+      - name: Upload BOTH approved Workers without moving traffic; verify unchanged bindings
+        env:
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-t54-production-release.mjs upload
+      - name: Expand ONLY pinned T52 v3 nullable column and CHECK in protected Neon Production transaction
+        run: node tooling/ulc-linz-t54-production-release.mjs schema
+      - name: Deploy backward-compatible T51 Bridge LIVE 100 percent; Stage untouched
+        env:
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-t54-production-release.mjs bridge
+      - name: Grant ONLY option DELETE after Bridge 100 percent and protected API smoke
+        run: node tooling/ulc-linz-t54-production-release.mjs grant
+      - name: Deploy final full T52/T54 Worker LIVE 100 percent and verify schema/auth/privacy
+        env:
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-t54-production-release.mjs final
+      - name: Write signed immutable Production receipt after verified final LIVE PASS
+        run: node tooling/ulc-linz-t54-production-release.mjs record
+      - name: Clean up only owned temporary source trees and secrets; no automatic rollback
+        if: always()
+        run: node tooling/ulc-linz-t54-production-release.mjs cleanup
