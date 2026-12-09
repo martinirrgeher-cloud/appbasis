@@ -30,7 +30,7 @@ test("T54 release accepts only the new operator dispatch and separate receipt",a
   'root.requiresTrainingPlanSchemaVersion===3',
   'root.requiresSeparateStagePermissionGo===true',
   'root.requiresSeparateProductionPermissionGo===true',
-  'row.del===true',
+  'assertT54StageDeletePrivileges(row)',
   'data-exercise-options-toggle',
   'data-exercise-options-delete',
   'data-exercise-options-edit-unit-submit',
@@ -76,7 +76,8 @@ test("T54 workflow has exactly one guarded Stage Worker mutation, never Producti
  assert.match(code,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
  assert.match(code,/verifyPreviousRuntime/);
  assert.match(code,/productionVersion:prod/);
- assert.match(code,/prod===old.prod/);
+ assert.match(code,/assertT54RecoveryVerifiedPostflight\(/);
+ assert.match(code,/await deployment\(PROD\)===verified\.productionVersion/);
  assert.match(code,/normalizedBindings\(raw\)/);
  assert.match(code,/no SQL/);
  assert.match(wf,/deployments: write/);
