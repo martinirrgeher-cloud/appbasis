@@ -1,7 +1,7 @@
 /**
  * Source-only T54 Production cutover safety contract.
  *
- * Prod is live on the signed T49/T48 Worker, 70 tables, schema-v2
+ * Prod is live on the signed T51 Worker, 70 tables, schema-v2
  * (no set_details) and no option DELETE. Stage already runs signed T54/v3.
  *
  * NEVER apply the DELETE grant while a no-DELETE startup guard is live:
@@ -16,8 +16,8 @@ import {createHash} from "node:crypto";
 import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {
-  assembleT48FilteredCatalogExport,cleanupT48FilteredCatalogExport,
-} from "./ulc-linz-t48-filtered-export.mjs";
+  assembleT51CompactExercises,cleanupT51CompactExercises,
+} from "./ulc-linz-t51-compact-exercises.mjs";
 import {assembleT54VocabularyCandidate}
   from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets}
@@ -90,7 +90,7 @@ export const T54_PRODUCTION_NEXT=Object.freeze({
 /**
  * Read-only inventory from the actual Production application role.
  * Strict ordering makes it impossible to authorize a DELETE grant on the
- * historical no-DELETE T49 Production Worker.
+ * historical no-DELETE T51 Production Worker.
  *
  * stageEvidenceValid / backupValid MUST come from independently verified
  * signed GitHub/Cloudflare/K2 evidence. Caller must not fabricate them.
@@ -138,7 +138,7 @@ export function classifyT54ProductionCutover(row,{
 
 /**
  * Builds two independent, disposable production candidates. The bridge
- * is the T48 live feature set with a tolerant no-TRUNCATE-only startup gate;
+ * is the T51 live feature set with a tolerant no-TRUNCATE-only startup gate;
  * the final source is the exact reviewed T54 stage feature set plus a
  * Production-specific strict DELETE/no-TRUNCATE readiness guard.
  *
@@ -149,11 +149,11 @@ export async function assembleT54ProductionCutoverSources({keepBuild=false}={}){
   must(typeof keepBuild==="boolean","invalid build mode");
   let bridge=null,final=null,retained=false;
   try{
-    bridge=await assembleT48FilteredCatalogExport({keepBuild:true});
-    must(bridge.featureId==="ulc-t48-filtered-catalog-export"&&
+    bridge=await assembleT51CompactExercises({keepBuild:true});
+    must(bridge.featureId==="ulc-t51-compact-plan-block-parameters"&&
       bridge.databaseMigrations===0&&bridge.providerWrites===0&&
       bridge.requires70TableSchema===true&&bridge.deployApproved===false,
-      "bridge must start from signed T49/T48 Production source");
+      "bridge must start from signed T51 Production source");
     final=await assembleT54VocabularyCandidate({keepBuild:true});
     must(final.featureId==="ulc-t54-option-lifecycle-and-units"&&
       final.requiresTrainingPlanSchemaVersion===3&&
@@ -183,7 +183,7 @@ export async function assembleT54ProductionCutoverSources({keepBuild=false}={}){
     must(bridgeDigest!==finalDigest&&/^[a-f0-9]{64}$/.test(releaseDigest),
       "bridge and final source must differ, or unsigned");
     const proof=Object.freeze({
-      featureId:"ulc-t54-production-transition-from-signed-t49",
+      featureId:"ulc-t54-production-transition-from-signed-t51",
       candidateRevision:"ulc-t54-prod-two-phase-bridge-final-v1",
       t54SignedStageCandidateDigest,
       stageOriginalSourceDigest,bridgeDigest,finalDigest,releaseDigest,
@@ -198,7 +198,7 @@ export async function assembleT54ProductionCutoverSources({keepBuild=false}={}){
   }finally{
     if(!retained){
       if(final)await cleanupT52IndividualSets(final);
-      if(bridge)await cleanupT48FilteredCatalogExport(bridge);
+      if(bridge)await cleanupT51CompactExercises(bridge);
     }
   }
 }
@@ -208,5 +208,5 @@ export async function cleanupT54ProductionCutoverSources(result){
     result.bridge.buildRoot!==result.final.buildRoot,
     "only independently owned T54 cutover worktrees may be cleaned");
   await cleanupT52IndividualSets(result.final);
-  await cleanupT48FilteredCatalogExport(result.bridge);
+  await cleanupT51CompactExercises(result.bridge);
 }
