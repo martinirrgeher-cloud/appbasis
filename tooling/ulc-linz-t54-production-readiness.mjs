@@ -72,7 +72,11 @@ export function assertT54SignedReleaseSnapshot({
     receipt?.sha===stageBuildSha&&
     stageVersion!==previous.stageVersion&&
     productionVersion===previous.productionVersion&&
-    productionBuildSha===previous.sha&&
+    // Existing T49–T51 Production Worker-only uploads preserve old non-secret
+    // APPBASIS_BUILD_SHA through keep_vars=true. It is not authoritative for
+    // these releases. The exact live 100%-version must match the signed
+    // immutable GitHub Production receipt instead.
+    SHA.test(productionBuildSha||"")&&
     ID.test(stageVersion||"")&&
     candidate?.candidateRevision==="ulc-t54-prod-two-phase-bridge-final-v1"&&
     DIGEST.test(candidate.releaseDigest||"")&&
@@ -101,6 +105,8 @@ export function assertT54ProtectedBindings({
   };
   one(production,"APPBASIS_BASE_URL","plain_text",T54_PROD_URL);
   one(production,"BETTER_AUTH_SECRET","secret_text");
+  must(SHA.test(productionBuildSha||""),
+    "existing Production retained build SHA invalid");
   one(production,"APPBASIS_BUILD_SHA","plain_text",productionBuildSha);
   one(stage,"APPBASIS_BASE_URL","plain_text",T54_STAGE_URL);
   one(stage,"APPBASIS_RUNTIME_ENVIRONMENT","plain_text",
