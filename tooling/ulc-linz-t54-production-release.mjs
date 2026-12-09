@@ -474,6 +474,14 @@ async function final(){
   await deployVersion(s.finalVersion,owned.final.productionRoot,"final");
   await fence(s.finalVersion);
   expectState(await inventory(),"final",T54_PRODUCTION_NEXT.DONE);
+  const productionJs=await fetch(PROD_URL+"/app.js",{
+    headers:{"Cache-Control":"no-cache"},
+    signal:AbortSignal.timeout(30000),
+  });
+  const js=productionJs.status===200?await productionJs.text():"";
+  must(js.includes("X-ULC-Training-Plan-Contract")&&
+    js.includes("T52_INDIVIDUAL_TRAINING_SETS_V1"),
+    "Final Production browser bundle lacks the v3 client-version guard; STOP");
   const stageHtml=await fetch(STAGE_URL+"/app.js",{signal:AbortSignal.timeout(30000)});
   must(stageHtml.status===200&&
     (await stageHtml.text()).includes('label.textContent = "TESTVERSION"'),
