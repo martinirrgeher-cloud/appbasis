@@ -36,8 +36,8 @@ Der historisch produktive T51-Worker besitzt eine Startprüfung, die **fehlendes
 - **Vor dem Schema-Expand**: keine Mutationen, die vorhandene T51-Produktion bleibt unberührt.
 - **Nach Schema-Expand, vor Bridge**: T51 kann die zusätzliche optionale Spalte weiterhin ignorieren; kein Schema-Downmigration/kein DROP.
 - **Bridge fehlgeschlagen**: kein `GRANT DELETE`; ursprüngliche T51-Bindings/Traffic nur nach echtem Readback kontrolliert wiederherstellen, kein blindes Re-Run.
-- **Nach `GRANT DELETE`**: **NIEMALS auf die alte T51-Worker-Version zurückrollen**, solange `DELETE=true` ist. Der geprüfte Bridge-Worker bleibt als sichere kompatible Rückfallversion verfügbar. Ein notwendiges `REVOKE DELETE` ist eine **eigene explizit freizugebende** produktive Sicherheitsänderung und darf nicht stillschweigend durchgeführt werden.
-- **Finaler T54-Worker schlägt fehl**: Traffic kontrolliert auf die *geprüfte* Bridge-Version zurückstellen (nur mit erneuter ausdrücklicher Freigabe und Provider-Readback), Daten und v3-Spalte unverändert lassen. Vor Wiederaufnahme genaue Ursachen- und Folgepfadanalyse.
+- **Nach `GRANT DELETE`, aber VOR erster T54-Final-Aktivierung**: **NIEMALS auf den alten T51-Worker zurückrollen**, solange `DELETE=true` ist. Die geprüfte Bridge kann in dieser kurzen Phase nur nach gesondertem GO und Version-/Traffic-/Auth-Readback verwendet werden. Ein etwaiges `REVOKE DELETE` bleibt gesondert freigabepflichtig.
+- **Sobald der finale T54-Worker einmal aktiv war:** **KEIN Rückwechsel auf die T51-basierte Bridge**. Bereits angelegte individuelle `set_details`-Sätze würden vom T51-Revisions-Reader nicht geladen und könnten beim Bearbeiten/Duplizieren verloren gehen. Auch eine momentane DB-Zählung von 0 ist wegen konkurrierender Schreibzugriffe kein ausreichender Nachweis. Stattdessen geschützten Vorwärtsfix auf Basis des vollständigen T54/v3-Lese-/Schreibvertrags entwickeln, bei Bedarf Schreiboperationen gezielt sperren und separat freigeben. Altwerte/-revisionen nie überschreiben oder herabmigrieren.
 - **Kein signierter Provider-Receipt**: keinen „PASS“ behaupten, Providerzustand und Workflow-Log nur lesend untersuchen; keine Wiederholung von One-shot-Workflows.
 - **Die permanente Standard-Update-Pipeline** nach diesem Sondercutover so auf neue signierte Stage-/Prod-Ledger umstellen, dass zukünftige rein workerseitige Änderungen denselben Workflow `ULC Linz – Update veröffentlichen` ohne neue Eingabewerte nutzen. **Migrationen bleiben getrennte, gesondert genehmigungspflichtige Änderungen.**
 
@@ -46,7 +46,7 @@ Der historisch produktive T51-Worker besitzt eine Startprüfung, die **fehlendes
 `tooling/ulc-linz-t54-production-cutover.mjs` implementiert **rein providerfrei**:
 - produktive Zustandsklassifizierung mit strikt getrennten Phasen `legacy → bridge → final`;
 - `APPROVE_PRODUCTION_SCHEMA_EXPAND → APPROVE_PRODUCTION_BRIDGE_WORKER → APPROVE_PRODUCTION_OPTION_DELETE → APPROVE_FINAL_T54_PRODUCTION_WORKER → PRODUCTION_T54_COMPLETE`;
-- den signierten T51/T48-Bridge- und T54-Final-Quellkandidaten mit unabhängigem Source-Digest, Stage-Bytes unverändert;
+- den signierten T51-Bridge- und T54-Final-Quellkandidaten mit unabhängigem Source-Digest, Stage-Bytes unverändert;
 - negative Tests für DELETE vor Bridge, TRUNCATE, falschen DB-/Rollen-/Schema-Stand, fehlenden Backup- oder Stage-Signaturnachweis.
 
 Der exakte historische T51-Produktiv-Nachweis: Workflow `#48086219264` auf SHA `6b39facc2a8ae5f49d7d634144510c78fef4a0c9` hat beide Stage-/Prod-Jobs erfolgreich abgeschlossen; Prod-Version `004603d4-ffaa-4a4f-a9df-39a0224451dd` wurde laut Job-Log am 08.12. um 14:54:56 UTC auf 100 % veröffentlicht. Vor einer tatsächlichen Produktionsänderung ist **die aktuell noch live gebundene Version** zusätzlich direkt mit Cloudflare und GitHub-Evidence zu prüfen; der historische Lauf allein beweist keinen aktuellen Trafficzustand. Die Stage-T54-Fachabnahme ersetzt keine Produktiv-Releasefreigabe.
