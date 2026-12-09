@@ -11,6 +11,7 @@ on:
       - "tooling/ulc-linz-t54-production-release.test.mjs"
       - "tooling/ulc-linz-t54-production-provenance.mjs"
       - "tooling/ulc-linz-t54-production-provenance.test.mjs"
+      - "tooling/ulc-linz-t54-production-offline-check.mjs"
       - "tooling/ulc-linz-t54-production-readiness.mjs"
       - "tooling/ulc-linz-t54-production-cutover.mjs"
       - "tooling/ulc-linz-release-provenance.mjs"
@@ -59,6 +60,8 @@ jobs:
             tooling/ulc-linz-t54-production-release.test.mjs \
             tooling/ulc-linz-t54-production-cutover.test.mjs \
             tooling/ulc-linz-t54-production-readiness.test.mjs
+      - name: SOURCE-ONLY compile exact Production Bridge and Final and test stale browser v3 guard
+        run: node tooling/ulc-linz-t54-production-offline-check.mjs verify
 
   t54-production-cutover:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
