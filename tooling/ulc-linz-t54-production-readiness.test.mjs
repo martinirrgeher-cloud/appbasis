@@ -46,6 +46,7 @@ const stage=[
 const baseRow={
   database_name:"neondb",role_name:"ulc_linz_application",table_count:70,
   options_count:14,plan_item_count:55,
+  set_details_any_count:0,set_check_any_count:0,
   set_details_column_count:0,set_details_check_count:0,
   sel:true,ins:true,upd:true,del:false,trunc:false,
   set_read:false,set_insert:false,set_update:false,
@@ -185,7 +186,13 @@ test("Prod v2 legacy baseline requires strict option DELETE=false, TRUNCATE=fals
   assert.equal(b.writesApproved,false);
   for(const change of [
     {del:true},{trunc:true},{table_count:69},{set_details_column_count:1},
-    {set_details_check_count:1},{plan_item_count:-1},
+    {set_details_check_count:1},
+    // Both malformed definitions must stop even when the existing
+    // "well-formed" definition counts still misleadingly equal zero.
+    {set_details_any_count:1},{set_check_any_count:1},
+    {set_details_any_count:1,set_details_column_count:0},
+    {set_check_any_count:1,set_details_check_count:0},
+    {plan_item_count:-1},
     {options_count:0},{role_name:"neondb_owner"},{database_name:"appbasis_ulc_linz_preview"},
   ])stop(()=>classifyT54ReadOnlyBaseline({...baseRow,...change},{
     workerPhase:"legacy",stageEvidenceValid:true,backupValid:true,
