@@ -8,6 +8,7 @@ import {spawnSync} from "node:child_process";
 import {mkdir,readFile,writeFile,rm} from "node:fs/promises";
 import {join} from "node:path";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
+import {overlaySignedT30Tests} from "./ulc-linz-t30-test-fixture.mjs";
 import {readLastSuccessfulRelease} from "./ulc-linz-release-provenance.mjs";
 import {readLatestT54StageGuardRecoveryEvidence}
   from "./ulc-linz-t54-stage-guard-recovery-provenance.mjs";
@@ -322,6 +323,8 @@ async function build(){
         cfg.r2_buckets===undefined,"generated production config unsafe");
       cfg.workers_dev=true;
       await writeFile(config,JSON.stringify(cfg,null,2)+"\n",{mode:0o600});
+      // Exact SHA-pinned T30 mock repair modifies TEST FILES ONLY.
+      await overlaySignedT30Tests(root);
       command("pnpm",["install","--frozen-lockfile"],root);
       for(const module of ["@appbasis/training-plans","@appbasis/app-ulc-linz"]){
         command("pnpm",["--filter",module,"typecheck"],root);
