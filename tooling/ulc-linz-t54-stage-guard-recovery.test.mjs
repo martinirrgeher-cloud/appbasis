@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {
   RELEASE_WORKFLOW,CANDIDATE_REVISION,CANDIDATE_FEATURE,
+  assertT54StageDeletePrivileges,assertT54RecoveryVerifiedPostflight,
 } from "./ulc-linz-t54-stage-guard-recovery.mjs";
 import {
   T54_STAGE_WORKFLOW,T54_STAGE_REVISION,
@@ -119,4 +120,57 @@ test("T54 Stage API privacy and unchanged Worker secrets checked after deploymen
  assert.match(code,/SECURITY_LOG_HYPERDRIVE/);
  assert.match(code,/APPBASIS_RUNTIME_ENVIRONMENT/);
  assert.match(code,/T54 STAGE LIVE @100% option lifecycle and T52 sets/);
+});
+
+
+test("T54 Stage permission preflight rejects TRUNCATE, no DELETE or unknown values",async()=>{
+ const code=await script();
+ assert.match(code,/"has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','TRUNCATE'\) AS trunc"/);
+ assert.match(code,/assertT54StageDeletePrivileges\(row\)/);
+ assert.doesNotThrow(()=>assertT54StageDeletePrivileges({del:true,trunc:false}));
+ for(const row of [
+   null,{}, {del:false,trunc:false},{del:true,trunc:true},
+   {del:true,trunc:"false"},{del:"true",trunc:false},
+   {del:true,trunc:undefined},
+ ]){
+   assert.throws(()=>assertT54StageDeletePrivileges(row),
+     /T54 STAGE RECOVERY STOP/,JSON.stringify(row));
+ }
+});
+
+test("T54 signed recovery receipt must use the exact Worker version that passed all three HTTP checks",async()=>{
+ const code=await script();
+ assert.match(code,/writeFile\(path\("postflight\.json"\)/);
+ assert.match(code, /\{flag:"wx",mode:0o600\}/);
+ assert.match(code,/JSON\.parse\(await readFile\(path\("postflight\.json"\),"utf8"\)\)/);
+ assert.match(code,/await deployment\(STAGE\)===verified\.stageVersion/);
+ assert.match(code,/assertT54RecoveryVerifiedPostflight\(/);
+ const checked={
+   stageVersion:"11111111-1111-4111-8111-111111111111",
+   productionVersion:"33333333-3333-4333-8333-333333333333",
+   buildSha:"a".repeat(40),candidateDigest:"c".repeat(64),
+   endpoints:["/api/modules/exercise-catalog/options",
+     "/api/modules/training-plans","/api/modules/training-documentation"],
+ };
+ const context={
+   proof:checked,stage:checked.stageVersion,prod:checked.productionVersion,
+   previousStage:"22222222-2222-4222-8222-222222222222",
+   expectedProd:checked.productionVersion,buildSha:checked.buildSha,
+   candidateDigest:checked.candidateDigest,
+ };
+ assert.doesNotThrow(()=>assertT54RecoveryVerifiedPostflight(context));
+ for(const changed of [
+   {stage:"44444444-4444-4444-8444-444444444444"},
+   {prod:"44444444-4444-4444-8444-444444444444"},
+   {previousStage:checked.stageVersion},
+   {buildSha:"d".repeat(40)},
+   {candidateDigest:"e".repeat(64)},
+   {proof:{...checked,stageVersion:"44444444-4444-4444-8444-444444444444"}},
+   {proof:{...checked,endpoints:checked.endpoints.slice(1)}},
+   {proof:{...checked,buildSha:"d".repeat(40)}},
+   {proof:null},
+ ]){
+   assert.throws(()=>assertT54RecoveryVerifiedPostflight({...context,...changed}),
+     /Recovery postflight proof does not match exact live Worker version/);
+ }
 });
