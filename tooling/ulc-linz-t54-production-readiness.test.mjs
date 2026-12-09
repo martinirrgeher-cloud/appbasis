@@ -79,6 +79,9 @@ test("signed T51 Prod + T54 Stage provenance must chain to same real version",()
   assert.equal(assertT54SignedReleaseSnapshot({
     ...proven,productionBuildSha:SHA2,
   }).sourceEvidenceVerified,true);
+  assert.equal(assertT54SignedReleaseSnapshot({
+    ...proven,productionBuildSha:null,
+  }).sourceEvidenceVerified,true);
   const candidates=[
     {previous:{...proven.previous,productionVersion:V2}},
     {previous:{...proven.previous,candidateRevision:"ulc-t48-filtered-export"}},
@@ -99,6 +102,12 @@ test("signed T51 Prod + T54 Stage provenance must chain to same real version",()
 test("binding, origin, secret-type and Stage isolation checks fail closed",()=>{
   assert.equal(assertT54ProtectedBindings({
     production:prod,stage,productionBuildSha:SHA1,stageBuildSha:SHA2,
+  }).bindingsVerified,true);
+  // T41/T49/T51 production proof did not require a separate build-SHA binding;
+  // the immutable signed 100%-Worker version remains authoritative.
+  assert.equal(assertT54ProtectedBindings({
+    production:prod.filter(x=>x.name!=="APPBASIS_BUILD_SHA"),
+    stage,productionBuildSha:null,stageBuildSha:SHA2,
   }).bindingsVerified,true);
   const variants=[
     {production:prod.filter(x=>x.name!=="BETTER_AUTH_SECRET")},
