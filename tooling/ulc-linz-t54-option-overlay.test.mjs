@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {assembleT54VocabularyCandidate,patchT54CatalogService,
   patchT54CatalogUi,patchT54CatalogRuntime,patchT54SingleSheet,patchT54TrainingBlocksUi,patchT54TrainingBlocksService,
-  patchT54PostgresWiring} from "./ulc-linz-t54-option-overlay.mjs";
+  patchT54PostgresWiring,patchT54StageDeleteReadiness} from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
 const source=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
@@ -80,6 +80,45 @@ test("T54 refuses unexpected patch context; never silently drop T47/T52 behavior
  assert.throws(()=>patchT54TrainingBlocksUi("invalid block UI"),/STOP/);
  assert.throws(()=>patchT54PostgresWiring("invalid DB wiring"),/STOP/);
 });
+
+test("T54 Stage-only DELETE grant does not make all T29/T52 runtime readiness checks fail",()=>{
+ const before="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
+ const afterDelete="AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE')";
+ const afterTruncate="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')";
+ const t29="row?.public_tables === 70 && row?.t29_option_schema_ready === true";
+ for(const [name,marker] of [
+  ["exercise-catalog-protected-runtime-readiness.ts",
+   'return assertProtectedCatalogReadiness(applicationSql, "preview");'],
+  ["training-block-verified-runtime-readiness.ts",
+   'return assertVerifiedBlockUsageReadiness(applicationSql, "preview");'],
+ ]){
+  const stage=marker+"\n"+t29+"\n"+before;
+  const patched=patchT54StageDeleteReadiness(stage,name);
+  assert.ok(patched.includes(afterDelete),name);
+  assert.ok(patched.includes(afterTruncate),name);
+  assert.ok(!patched.includes(before),name);
+  assert.throws(()=>patchT54StageDeleteReadiness(
+   stage.replace('"preview"','"production"'),name),/STOP/);
+  assert.throws(()=>patchT54StageDeleteReadiness(
+   patched,name),/STOP/,"patch must not silently apply twice");
+ }
+ const documentation=[
+  'row?.database_name !== "appbasis_ulc_linz_preview"',
+  'row?.principal_name !== "appbasis_ulc_linz_preview_application"',
+  t29,
+  '"  '+before+'",',
+ ].join("\n");
+ const patched=patchT54StageDeleteReadiness(
+  documentation,"training-documentation-production-readiness.ts");
+ assert.ok(patched.includes('"  '+afterDelete+'",'));
+ assert.ok(patched.includes('"  '+afterTruncate+'",'));
+ assert.throws(()=>patchT54StageDeleteReadiness(
+  documentation.replace("appbasis_ulc_linz_preview_application","ulc_linz_application"),
+  "training-documentation-production-readiness.ts"),/STOP/);
+ assert.throws(()=>patchT54StageDeleteReadiness(
+  documentation,"unrecognized-stage-guard.ts"),/STOP/);
+});
+
 test("T54 reconstructs both T52 full sources and safely preserves all existing features",async()=>{
  let proof;
  try{
@@ -125,6 +164,27 @@ test("T54 reconstructs both T52 full sources and safely preserves all existing f
    assert.match(sheet,/const stored=catalog\.items\.find\(item=>NORMALIZE\(item\.name\)/);
    assert.match(sheet,/o\.isActive\|\|\(stored&&predicate\(o\)\)/);
    assert.match(plan,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
+
+   // The T54 operator-approved Stage option DELETE permission must be
+   // accepted by all three runtime-start guards. Production remains pinned
+   // to the old non-DELETE contract until a separate production approval.
+   for(const name of [
+    "exercise-catalog-protected-runtime-readiness.ts",
+    "training-block-verified-runtime-readiness.ts",
+    "training-documentation-production-readiness.ts",
+   ]){
+    const guard=await readFile(join(root,"apps/ulc-linz/worker/"+name),"utf8");
+    const legacy="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
+    if(root===proof.stageRoot){
+     assert.doesNotMatch(guard,/has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','DELETE,TRUNCATE'\)/);
+     assert.match(guard,/AND has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','DELETE'\)/);
+     assert.match(guard,/AND NOT has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','TRUNCATE'\)/);
+     assert.match(guard,/t29_option_schema_ready/);
+    }else{
+     assert.ok(guard.includes(legacy),"Production guard must retain no-DELETE policy: "+name);
+     assert.doesNotMatch(guard,/AND has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','DELETE'\)/);
+    }
+   }
   }
  }finally{if(proof)await cleanupT52IndividualSets(proof);}
 });

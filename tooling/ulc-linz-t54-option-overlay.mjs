@@ -156,6 +156,45 @@ export function patchT54SingleSheet(source){
  return s;
 }
 
+
+/**
+ * T54 Stage alone has an explicitly approved DELETE grant on the option table.
+ * The signed T29/52 70-table guard still DENIES DELETE. Leaving that guard
+ * unchanged makes EVERY protected Stage API return HTTP 500 at startup.
+ *
+ * Patch only the disposable, independently reconstructed Stage source.
+ * Production keeps its old, strict non-DELETE admission until a separate GO.
+ * Both paths continue to reject TRUNCATE and keep all other guard checks.
+ */
+export function patchT54StageDeleteReadiness(source,name){
+  const legacy="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
+  if(name==="exercise-catalog-protected-runtime-readiness.ts" ||
+     name==="training-block-verified-runtime-readiness.ts"){
+    const preview=name.startsWith("exercise-catalog-")
+      ? 'return assertProtectedCatalogReadiness(applicationSql, "preview");'
+      : 'return assertVerifiedBlockUsageReadiness(applicationSql, "preview");';
+    if(!source.includes(preview) ||
+       !source.includes("row?.public_tables === 70 && row?.t29_option_schema_ready === true"))
+      stop("Stage-only 70-table guard missing: "+name);
+    return change(source,legacy,
+      "AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE')\n"+
+      "            AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')",
+      "T54 Stage-only DELETE privilege, never TRUNCATE: "+name);
+  }
+  if(name==="training-documentation-production-readiness.ts"){
+    if(!source.includes('row?.database_name !== "appbasis_ulc_linz_preview"')||
+       !source.includes('row?.principal_name !== "appbasis_ulc_linz_preview_application"')||
+       !source.includes("row?.public_tables === 70 && row?.t29_option_schema_ready === true"))
+      stop("Stage-only documentation guard missing");
+    return change(source,
+      '"'+"  "+legacy+'",',
+      '"  AND has_table_privilege(current_user,\'public.ulc_linz_exercise_option\',\'DELETE\')",\n'+
+      '        "  AND NOT has_table_privilege(current_user,\'public.ulc_linz_exercise_option\',\'TRUNCATE\')",',
+      "T54 Stage-only documentation DELETE privilege, never TRUNCATE");
+  }
+  stop("unknown Stage readiness guard "+name);
+}
+
 export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
   if(typeof keepBuild!=="boolean")stop("keepBuild invalid");
   const base=await assembleT52StageCandidate();
@@ -186,7 +225,19 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
         await writeFile(dest,patch(await readFile(dest,"utf8")),{encoding:"utf8"});
       }
     }
-    // Do NOT reuse the signed T52 digest after changing five Worker files.
+    // The historical T19 Stage-only and T29 70-table guards must be retained.
+    // Apply T54's additional DELETE requirement only to isolated Stage, never
+    // to the independently reconstructed production candidate.
+    for(const name of [
+      "exercise-catalog-protected-runtime-readiness.ts",
+      "training-block-verified-runtime-readiness.ts",
+      "training-documentation-production-readiness.ts",
+    ]){
+      const target=join(base.stageRoot,ROOT+name);
+      await writeFile(target,patchT54StageDeleteReadiness(
+        await readFile(target,"utf8"),name),{encoding:"utf8"});
+    }
+    // Do NOT reuse the signed T52 digest after changing Worker files.
     // Bind both independently reconstructed full app trees plus each modified
     // file into a fresh immutable T54 candidate identity for future attestation.
     const changed=[
@@ -195,8 +246,12 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
       "exercise-catalog-runtime.ts",
       "exercise-catalog-single-sheet.ts","training-blocks-service.ts",
       "training-blocks-ui.ts","postgres.ts",
+      // Security-admission bytes are part of the signed candidate identity.
+      "exercise-catalog-protected-runtime-readiness.ts",
+      "training-block-verified-runtime-readiness.ts",
+      "training-documentation-production-readiness.ts",
     ];
-    const hash=createHash("sha256").update("t54-stage-prod-option-lifecycle-v1\0")
+    const hash=createHash("sha256").update("t54-stage-prod-option-lifecycle-v2-guard-fix\0")
       .update(base.candidateDigest).update("\0");
     for(const root of [base.stageRoot,base.productionRoot]){
       for(const file of changed){
