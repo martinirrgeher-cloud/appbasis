@@ -6,6 +6,7 @@ import {
   assertT54ProtectedBindings,assertT54AnonymousProbe,
   classifyT54ReadOnlyBaseline,T54_PROD_URL,T54_STAGE_URL,
   assertT54StageHyperdriveOrigins,
+  unwrapT54HyperdriveConfig,assertT54ProductionHyperdriveReadback,
 } from "./ulc-linz-t54-production-readiness.mjs";
 import {T54_PRODUCTION_NEXT} from "./ulc-linz-t54-production-cutover.mjs";
 
@@ -127,6 +128,72 @@ test("binding, origin, secret-type and Stage isolation checks fail closed",()=>{
   }));
 });
 
+test("Cloudflare Hyperdrive GET envelope MUST be unwrapped before T41 production validation",()=>{
+  // Synthetic metadata with no actual provider credentials. This reproduces
+  // the failed manual preflight #48413137661, where CF returns
+  // {success,result}, but the legacy validator needs raw {id,origin,...}.
+  const host="ep-crimson-boat-b1aqfjwf.c-5.eu-central-1.aws.neon.tech";
+  const applicationUrl="postgresql://ulc_linz_application:fake-test-only@"+
+    host+"/neondb?sslmode=require";
+  const securityLogUrl="postgresql://ulc_linz_security_log_ingest:fake-test-only@"+
+    host+"/neondb?sslmode=require";
+  const mk=(id,name,user)=>({
+    success:true,
+    result:{
+      id,name,
+      origin:{scheme:"postgres",host,port:5432,database:"neondb",user},
+      caching:{disabled:true},
+    },
+  });
+  const applicationResponse=mk("prod-app","appbasis-ulc-linz-production-db",
+    "ulc_linz_application");
+  const securityLogResponse=mk("prod-audit",
+    "appbasis-ulc-linz-production-security-log",
+    "ulc_linz_security_log_ingest");
+  const proof=assertT54ProductionHyperdriveReadback({
+    applicationResponse,securityLogResponse,
+    applicationUrl,securityLogUrl,
+    applicationId:"prod-app",securityLogId:"prod-audit",
+  });
+  assert.equal(proof.verified,true);
+  assert.equal(proof.providerWrites,0);
+  assert.strictEqual(unwrapT54HyperdriveConfig(applicationResponse),
+    applicationResponse.result);
+  assert.equal(unwrapT54HyperdriveConfig(applicationResponse).origin.host,host);
+  // Negative: sending the wrapper to the old raw-config validator was the
+  // reproducible false FAIL, not evidence that the actual Hyperdrive is bad.
+  const tests=[
+    {applicationResponse:{...applicationResponse,success:false}},
+    {applicationResponse:{success:true,result:null}},
+    {applicationResponse:{success:true,result:{}}},
+    {applicationResponse:{success:true,result:{...applicationResponse.result,
+      caching:{disabled:false}}}},
+    {applicationResponse:{...applicationResponse,
+      result:{...applicationResponse.result,origin:{...applicationResponse.result.origin,
+        database:"wrong_db"}}}},
+    {securityLogResponse:{...securityLogResponse,
+      result:{...securityLogResponse.result,origin:{...securityLogResponse.result.origin,
+        user:"ulc_linz_application"}}}},
+    {securityLogResponse:{...securityLogResponse,
+      result:{...securityLogResponse.result,name:"appbasis-ulc-linz-preview-security-log"}}},
+    {applicationId:"wrong-app-binding"},
+    {securityLogId:"wrong-audit-binding"},
+    {applicationId:"prod-audit"},
+    {securityLogId:"prod-app"},
+    {applicationUrl:securityLogUrl},
+    {securityLogUrl:applicationUrl},
+  ];
+  for(const delta of tests){
+    assert.throws(()=>assertT54ProductionHyperdriveReadback({
+      applicationResponse,securityLogResponse,
+      applicationUrl,securityLogUrl,
+      applicationId:"prod-app",securityLogId:"prod-audit",
+      ...delta,
+    }),/ULC T54 PROD READ-ONLY STOP:|Dedicated generated preview|T41 production evidence STOP:/);
+  }
+  stop(()=>unwrapT54HyperdriveConfig(applicationResponse.result));
+});
+
 test("Stage Hyperdrives must stay on the separate preview Neon origin",()=>{
   const input={
     application:{
@@ -217,6 +284,9 @@ test("operator workflow only GET, read-only SQL, no deploy/grant/API write",asyn
   assert.match(script,/readLastSuccessfulRelease/);
   assert.match(script,/verifyGreenMainCI/);
   assert.match(script,/verifyT41BoundProductionHyperdrives/);
+  assert.match(script,/applicationConfig:unwrapT54HyperdriveConfig\(applicationResponse\)/);
+  assert.match(script,/securityLogConfig:unwrapT54HyperdriveConfig\(securityLogResponse\)/);
+  assert.match(script,/assertT54ProductionHyperdriveReadback\(/);
   assert.match(script,/assertT54ProductionAuthSecret/);
   assert.match(script,/assembleT54ProductionCutoverSources\(\)/);
   assert.doesNotMatch(script,/\bmethod\s*:\s*["'](?:POST|PATCH|PUT|DELETE)["']/);
