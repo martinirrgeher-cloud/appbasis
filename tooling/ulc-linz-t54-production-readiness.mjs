@@ -44,14 +44,14 @@ function env(name){
   return v;
 }
 /** Strictly restrict source to the protected manual preflight workflow. */
-export function assertT54ReadinessSession(github){
+export function assertT54ReadinessSession(github,workflow=T54_PROD_READINESS_WORKFLOW){
   must(github?.GITHUB_EVENT_NAME==="workflow_dispatch"&&
     github?.GITHUB_REF==="refs/heads/main"&&
     github?.GITHUB_RUN_ATTEMPT==="1"&&
     github?.GITHUB_REPOSITORY===REPO&&
     typeof github?.GITHUB_WORKFLOW_REF==="string"&&
     github.GITHUB_WORKFLOW_REF.endsWith(
-      "/"+T54_PROD_READINESS_WORKFLOW+"@refs/heads/main")&&
+      "/"+workflow+"@refs/heads/main")&&
     SHA.test(github?.GITHUB_SHA||""),
     "read-only session must be manual first attempt on exact main workflow");
   return github.GITHUB_SHA;
@@ -326,8 +326,8 @@ async function productionDatabaseInventory(dbUrl){
     return rows[0];
   }finally{await db.client.end().catch(()=>{});}
 }
-async function run(){
-  const sha=assertT54ReadinessSession(process.env);
+export async function verifyT54ProductionReadiness({workflow=T54_PROD_READINESS_WORKFLOW}={}){
+  const sha=assertT54ReadinessSession(process.env,workflow);
   const repo=env("GITHUB_REPOSITORY");
   const token=env("GH_TOKEN");
   const main=await requestJson(
@@ -451,10 +451,11 @@ async function run(){
   });
   console.log("ULC T54 PRODUCTION READ-ONLY PREFLIGHT PASS "+JSON.stringify(summary));
   console.log("NO PROD GO: no SQL/schema/role/Worker/secret/deployment changes made.");
+  return summary;
 }
 if(process.argv[1]&&
   import.meta.url===new URL("file://"+process.argv[1]).href){
   if(process.argv.length!==3||process.argv[2]!=="check")
     stop("only read-only 'check' mode allowed");
-  await run();
+  await verifyT54ProductionReadiness();
 }
