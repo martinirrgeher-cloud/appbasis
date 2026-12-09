@@ -9,6 +9,8 @@
  *
  * Importing this module never talks to GitHub or Cloudflare.
  */
+import {readT54ProductionEvidence}
+  from "./ulc-linz-t54-production-provenance.mjs";
 export const RELEASE_EVIDENCE_ENVIRONMENT="ulc-linz-worker-release-evidence";
 // GitHub Actions REST run.path excludes @refs/heads/main; head_branch and SHA are verified separately.
 export const SIGNED_WORKFLOW_PATH=".github/workflows/ulc-linz-worker-release.yml";
@@ -232,6 +234,28 @@ export async function readLastSuccessfulRelease({
     "/compare/"+previous.sha+"..."+sha,opts);
   must(["ahead","identical"].includes(comparison.status),
     "current main does not descend from last successful release");
+  // T54 Production changes ONLY Production; the Stage worker/build SHA remain
+  // signed by the earlier T54 Stage-only receipt. Never forge a combined
+  // Worker release record with stageBuildSha=current Production main SHA.
+  // Read the independently bot-attested, full-cutover receipt, if present.
+  const prodOnly=await readT54ProductionEvidence({
+    repo,sha,token,request,allowCurrentRunId,
+  });
+  if(prodOnly!==null){
+    const t54Time=Date.parse(prodOnly.createdAt);
+    const combinedTime=Date.parse(latest.created_at);
+    must(Number.isFinite(t54Time)&&Number.isFinite(combinedTime),
+      "T54 versus combined release chronology invalid");
+    if(t54Time>combinedTime){
+      must(prodOnly.baseSha===previous.sha&&
+        prodOnly.baseDeploymentId===previous.deploymentId&&
+        prodOnly.previousProductionVersion===previous.productionVersion&&
+        prodOnly.stageVersion!==previous.stageVersion&&
+        prodOnly.stageBuildSha!==prodOnly.sha,
+        "Production-only receipt does not descend from signed combined baseline");
+      return prodOnly;
+    }
+  }
   return previous;
 }
 export function verifyPreviousRuntime({previous,stageVersion,stageBuildSha,
@@ -248,6 +272,12 @@ export function verifyPreviousRuntime({previous,stageVersion,stageBuildSha,
   return true;
 }
 export function verifyCandidateAdvance({previous,revision,digest}){
+  // The permanent Worker-only candidate generator is still based on the
+  // historical pre-T54 feature chain. Publishing it after real v3 writes
+  // could silently lose ordered individual sets. Never mistake a different
+  // candidate revision label for a v3-aware code/data compatibility proof.
+  must(previous?.source!=="t54-production-deployment",
+    "T54/v3 Production is live: generic legacy Worker-only release is STOP until a separately reviewed v3-aware release path is implemented");
   must(typeof revision==="string"&&/^[\w.-]{5,128}$/.test(revision)&&
     /^[a-f0-9]{64}$/.test(digest||""),
     "invalid unsigned candidate revision/digest");

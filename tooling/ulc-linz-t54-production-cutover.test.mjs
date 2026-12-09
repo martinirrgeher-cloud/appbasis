@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
+import {join} from "node:path";
 import {
   T54_PRODUCTION_NEXT,patchT54ProductionReadiness,
+  patchT54ProductionClientV3Contract,
   classifyT54ProductionCutover,assembleT54ProductionCutoverSources,
-  assertT54RollbackTarget,
+  cleanupT54ProductionCutoverSources,assertT54RollbackTarget,
 } from "./ulc-linz-t54-production-cutover.mjs";
 
 const LEGACY="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
@@ -123,7 +125,25 @@ test("the only existing v3 proposal is expand-only and T54 grant is separate",as
   ])assert.ok(doc.includes(term),"missing cutover rationale "+term);
 });
 test("full signed T51 bridge + T54 final sources build in independent disposable trees; Stage unchanged",async()=>{
-  const result=await assembleT54ProductionCutoverSources();
+  const result=await assembleT54ProductionCutoverSources({keepBuild:true});
+  try {
+    const rel="apps/ulc-linz/worker/";
+    const read=async(root,name)=>readFile(join(root,rel+name),"utf8");
+    const finalHttp=await read(result.final.productionRoot,"training-plans-http.ts");
+    const finalUi=await read(result.final.productionRoot,"training-plans-ui.ts");
+    const stageHttp=await read(result.final.stageRoot,"training-plans-http.ts");
+    const bridgeHttp=await read(result.bridge.productionRoot,"training-plans-http.ts");
+    const bridgeUi=await read(result.bridge.productionRoot,"training-plans-ui.ts");
+    assert.match(finalHttp,/ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1/);
+    assert.match(finalHttp,/item\.exercises\.some/);
+    assert.match(finalHttp,/ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED/);
+    assert.match(finalHttp,/headers\.get\("X-ULC-Training-Plan-Contract"\)/);
+    assert.match(finalUi,/headers: \{ "X-ULC-Training-Plan-Contract": "t52-v3" \}/);
+    for(const old of [stageHttp,bridgeHttp,bridgeUi]){
+      assert.doesNotMatch(old,/ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1|X-ULC-Training-Plan-Contract/,
+        "never patch previously signed Stage or compatible T51 Bridge source");
+    }
+  }finally{await cleanupT54ProductionCutoverSources(result);}
   assert.equal(result.featureId,
     "ulc-t54-production-transition-from-signed-t51");
   assert.match(result.t54SignedStageCandidateDigest,/^[a-f0-9]{64}$/);
@@ -139,6 +159,41 @@ test("full signed T51 bridge + T54 final sources build in independent disposable
   assert.equal(result.requiresProductionWorkerGo,true);
 });
 
+
+test("stale T51 open-tab update is rejected before v3 details can be erased",()=>{
+  const http=[
+    "async function trainingPlanUpdateBody() {}",
+    "    const plan = await runtime.trainingPlans.update(",
+  ].join("\n");
+  const ui=[
+    "/* T52_INDIVIDUAL_TRAINING_SETS_V1 */",
+    '              "/update",',
+    "            {",
+    '              method: "POST",',
+    "              body: JSON.stringify({",
+  ].join("\n");
+  const proof=patchT54ProductionClientV3Contract(http,ui);
+  assert.match(proof.httpSource,/current\.revision\.items\.some/);
+  assert.match(proof.httpSource,/item\.kind === "exercise"/);
+  assert.match(proof.httpSource,/Array\.isArray\(item\.setDetails\)/);
+  assert.match(proof.httpSource,/item\.exercises\.some/);
+  assert.match(proof.httpSource,/Array\.isArray\(exercise\.setDetails\)/);
+  assert.match(proof.httpSource,/request\.headers\.get\("X-ULC-Training-Plan-Contract"\) !== "t52-v3"/);
+  assert.match(proof.httpSource,/ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED/);
+  assert.match(proof.httpSource,/\{ status: 409 \}/);
+  assert.match(proof.uiSource,/headers: \{ "X-ULC-Training-Plan-Contract": "t52-v3" \}/);
+  expectStop(()=>patchT54ProductionClientV3Contract(proof.httpSource,proof.uiSource),
+    "do not double-patch");
+  expectStop(()=>patchT54ProductionClientV3Contract(
+    http.replace("trainingPlanUpdateBody","unknown"),ui),
+    "refuse unrelated handler");
+  expectStop(()=>patchT54ProductionClientV3Contract(
+    http,ui.replace("T52_INDIVIDUAL_TRAINING_SETS_V1","T51")),
+    "refuse legacy client without ordered sets");
+  expectStop(()=>patchT54ProductionClientV3Contract(
+    http,ui.replace('              "/update",','              "/copy",')),
+    "must guard only the exact existing plan update");
+});
 
 test("never roll a v3 final Worker back to a T51-derived bridge; preserve set_details",()=>{
   for(const fromPhase of ["final","legacy"]){

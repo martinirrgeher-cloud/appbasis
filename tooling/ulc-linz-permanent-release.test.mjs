@@ -33,6 +33,9 @@ function fakeApi(initial=[]){
   const request=async(url,options)=>{
     const u=new URL(url),p=u.pathname,method=options.method;
     calls.push({p,method,body:options.body?JSON.parse(options.body):null});
+    if(method==="GET"&&p.endsWith("/deployments")&&
+      u.searchParams.get("environment")==="ulc-linz-t54-production-cutover-evidence")
+      return success([]);
     if(method==="GET"&&p.endsWith("/deployments"))return success(deployments);
     if(method==="GET"&&/\/deployments\/\d+\/statuses$/.test(p)){
       const id=Number(p.split("/").at(-2));
@@ -141,6 +144,14 @@ test("Live Worker versions and deployed Stage SHA are checked against last succe
   ];
   for(const variant of variants)
     assert.throws(()=>verifyPreviousRuntime({previous,...variant}),/STOP/);
+});
+test("Never republish legacy Worker-only code after T54 Production writes individual sets",()=>{
+  assert.throws(()=>verifyCandidateAdvance({
+    previous:{...BOOTSTRAP,source:"t54-production-deployment",
+      candidateRevision:"ulc-t54-prod-two-phase-bridge-final-v1"},
+    revision:"ulc-t51-compact-plan-block-parameters-20261208",
+    digest:"f".repeat(64),
+  }),/T54\/v3 Production is live.*STOP/);
 });
 test("No new feature means no deployment; changed source digest mandatory on repeat",()=>{
   assert.throws(()=>verifyCandidateAdvance({
