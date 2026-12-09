@@ -254,9 +254,13 @@ async function productionDatabaseInventory(dbUrl){
         " WHERE organization_id='ulc-linz') AS options_count,",
         "(SELECT count(*)::int FROM public.appbasis_training_plan_revision_item)",
         " AS plan_item_count,",
-        "(SELECT count(*)::int FROM information_schema.columns",
-        " WHERE table_schema='public' AND table_name='appbasis_training_plan_revision_item'",
-        " AND column_name='set_details') AS set_details_any_count,",
+        // System catalog visibility cannot be reduced by application-role
+        // column grants. information_schema could hide an existing column
+        // with no SELECT rights, falsely making it appear absent.
+        "(SELECT count(*)::int FROM pg_catalog.pg_attribute",
+        " WHERE attrelid='public.appbasis_training_plan_revision_item'::regclass",
+        " AND attname='set_details' AND attnum>0 AND NOT attisdropped)",
+        " AS set_details_any_count,",
         "(SELECT count(*)::int FROM pg_constraint",
         " WHERE conrelid='public.appbasis_training_plan_revision_item'::regclass",
         " AND conname='appbasis_training_plan_set_details_valid')",
