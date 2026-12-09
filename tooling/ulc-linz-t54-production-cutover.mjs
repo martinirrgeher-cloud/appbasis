@@ -6,7 +6,7 @@
  *
  * NEVER apply the DELETE grant while a no-DELETE startup guard is live:
  * that would make every protected Production API return HTTP 500, exactly
- * as observed in the T54 Stage incident. A T48-compatible bridge Worker
+ * as observed in the T54 Stage incident. A T51-compatible bridge Worker
  * accepts either DELETE state (but NEVER TRUNCATE), before the GRANT.
  *
  * This module performs ZERO provider requests, SQL or deployment writes.
@@ -39,7 +39,7 @@ const must=(ok,why)=>{if(!ok)fail(why);};
 export const T54_PRODUCTION_GUARD_FILES=NAMES;
 
 /**
- * For the pre-grant bridge, retain the exact T48 (current production)
+ * For the pre-grant bridge, retain the exact T51 (current production)
  * feature surface and remove ONLY the historical no-DELETE admission.
  * Keep TRUNCATE denied both before and after the GRANT.
  *
