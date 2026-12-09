@@ -74,6 +74,11 @@ test("signed T51 Prod + T54 Stage provenance must chain to same real version",()
   assert.equal(p.productionVersion,V1);
   assert.equal(p.stageVersion,V3);
   assert.equal(p.releaseDigest,"d".repeat(64));
+  // Wrangler production keep_vars may retain an older non-secret build SHA;
+  // the signed live Worker version, not that retained variable, is the pin.
+  assert.equal(assertT54SignedReleaseSnapshot({
+    ...proven,productionBuildSha:SHA2,
+  }).sourceEvidenceVerified,true);
   const candidates=[
     {previous:{...proven.previous,productionVersion:V2}},
     {previous:{...proven.previous,candidateRevision:"ulc-t48-filtered-export"}},
@@ -82,7 +87,7 @@ test("signed T51 Prod + T54 Stage provenance must chain to same real version",()
     {receipt:{...proven.receipt,baseDeploymentId:111}},
     {receipt:{...proven.receipt,stageVersion:V1}},
     {stageBuildSha:SHA1},{productionVersion:V2},
-    {productionBuildSha:SHA2},
+    {productionBuildSha:"not-a-sha"},
     {candidate:{...proven.candidate,deployApproved:true}},
     {candidate:{...proven.candidate,providerWrites:1}},
     {candidate:{...proven.candidate,databaseMigrations:1}},
