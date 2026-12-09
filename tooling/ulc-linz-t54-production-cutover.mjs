@@ -91,12 +91,15 @@ export function patchT54ProductionReadiness(source,name,phase){
  * cannot reliably prove no in-flight writer exists. Use a forward-fix that
  * remains v3-aware after any final T54 activation.
  */
-export function assertT54RollbackTarget({fromPhase,targetPhase}={}){
+export function assertT54RollbackTarget({
+  fromPhase,targetPhase,optionDeleteAllowed,finalEverActivated,
+}={}){
   must(["legacy","bridge","final"].includes(fromPhase)&&
     ["legacy","bridge","final"].includes(targetPhase),
     "rollback identity/phase must be explicit");
-  must(fromPhase==="bridge"&&targetPhase==="legacy",
-    "T54 final-v3 cannot roll back to T51 bridge/legacy; preserve individual sets");
+  must(fromPhase==="bridge"&&targetPhase==="legacy"&&
+    optionDeleteAllowed===false&&finalEverActivated===false,
+    "T54 final-v3 or DELETE grant cannot roll back to T51 legacy; preserve individual sets");
   // This is only a source-contract admission, not permission to move
   // Production traffic. A signed manual operator GO remains mandatory.
   return Object.freeze({allowedOnlyAfterIndependentReadback:true,writesApproved:false});
