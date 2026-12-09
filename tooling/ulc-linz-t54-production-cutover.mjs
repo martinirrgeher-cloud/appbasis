@@ -54,10 +54,11 @@ export function patchT54ProductionReadiness(source,name,phase){
     :name==="training-block-verified-runtime-readiness.ts"
       ? 'return assertVerifiedBlockUsageReadiness(applicationSql, "production");'
       : 'row?.database_name !== "neondb"';
-  must(source.includes(marker)&&
-    !source.includes('return assertProtectedCatalogReadiness(applicationSql, "preview");')&&
-    !source.includes('return assertVerifiedBlockUsageReadiness(applicationSql, "preview");'),
-    "the source is not the independently reconstructed Production guard: "+name);
+  // Worker modules legitimately export both Preview and Production checks.
+  // Their Preview functions must remain intact; require only the Production
+  // function to exist, then replace exactly ONE signed shared SQL predicate.
+  must(source.includes(marker),
+    "the source lacks the independently reconstructed Production guard: "+name);
   const old=name==="training-documentation-production-readiness.ts"
     ? '"  '+LEGACY+'",'
     : LEGACY;
