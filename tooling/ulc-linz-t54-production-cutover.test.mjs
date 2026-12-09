@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import {
   T54_PRODUCTION_NEXT,patchT54ProductionReadiness,
   classifyT54ProductionCutover,assembleT54ProductionCutoverSources,
+  assertT54RollbackTarget,
 } from "./ulc-linz-t54-production-cutover.mjs";
 
 const LEGACY="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
@@ -136,4 +137,21 @@ test("full signed T51 bridge + T54 final sources build in independent disposable
   assert.equal(result.requiresProductionSchemaGo,true);
   assert.equal(result.requiresProductionPermissionGo,true);
   assert.equal(result.requiresProductionWorkerGo,true);
+});
+
+
+test("never roll a v3 final Worker back to a T51-derived bridge; preserve set_details",()=>{
+  for(const fromPhase of ["final","legacy"]){
+    for(const targetPhase of ["legacy","bridge","final"]){
+      expectStop(()=>assertT54RollbackTarget({fromPhase,targetPhase}),
+        "bridge cannot interpret T52 individual sets");
+    }
+  }
+  expectStop(()=>assertT54RollbackTarget({fromPhase:"final",targetPhase:"bridge",
+    historicalIndividualSets:0}),"row count is not a write-fence");
+  expectStop(()=>assertT54RollbackTarget({fromPhase:"bridge",targetPhase:"unknown"}),
+    "unrecognized rollback target");
+  const limited=assertT54RollbackTarget({fromPhase:"bridge",targetPhase:"legacy"});
+  assert.equal(limited.allowedOnlyAfterIndependentReadback,true);
+  assert.equal(limited.writesApproved,false);
 });
