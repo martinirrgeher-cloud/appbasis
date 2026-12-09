@@ -79,6 +79,29 @@ export function patchT54ProductionReadiness(source,name,phase){
   return updated;
 }
 
+
+/**
+ * The compatibility bridge deliberately preserves current T51 features.
+ * It cannot read/write T52 set_details; therefore it is eligible only
+ * BEFORE the final T54 Production version has been live. A rollback from
+ * a T54/v3 writer to any T51-derived bridge risks silent loss of individual
+ * sets on subsequent edit/duplicate, even though old rows remain.
+ *
+ * This gate is deliberately stricter than a row count: a read-only count
+ * cannot reliably prove no in-flight writer exists. Use a forward-fix that
+ * remains v3-aware after any final T54 activation.
+ */
+export function assertT54RollbackTarget({fromPhase,targetPhase}={}){
+  must(["legacy","bridge","final"].includes(fromPhase)&&
+    ["legacy","bridge","final"].includes(targetPhase),
+    "rollback identity/phase must be explicit");
+  must(fromPhase==="bridge"&&targetPhase==="legacy",
+    "T54 final-v3 cannot roll back to T51 bridge/legacy; preserve individual sets");
+  // This is only a source-contract admission, not permission to move
+  // Production traffic. A signed manual operator GO remains mandatory.
+  return Object.freeze({allowedOnlyAfterIndependentReadback:true,writesApproved:false});
+}
+
 export const T54_PRODUCTION_NEXT=Object.freeze({
   EXPAND_SCHEMA:"APPROVE_PRODUCTION_SCHEMA_EXPAND",
   DEPLOY_BRIDGE:"APPROVE_PRODUCTION_BRIDGE_WORKER",
