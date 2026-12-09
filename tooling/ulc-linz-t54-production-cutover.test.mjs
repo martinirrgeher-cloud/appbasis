@@ -151,7 +151,16 @@ test("never roll a v3 final Worker back to a T51-derived bridge; preserve set_de
     historicalIndividualSets:0}),"row count is not a write-fence");
   expectStop(()=>assertT54RollbackTarget({fromPhase:"bridge",targetPhase:"unknown"}),
     "unrecognized rollback target");
-  const limited=assertT54RollbackTarget({fromPhase:"bridge",targetPhase:"legacy"});
+  for(const opt of [
+    {optionDeleteAllowed:true,finalEverActivated:false},
+    {optionDeleteAllowed:false,finalEverActivated:true},
+    {optionDeleteAllowed:false,finalEverActivated:undefined},
+    {optionDeleteAllowed:undefined,finalEverActivated:false},
+  ])expectStop(()=>assertT54RollbackTarget({
+    fromPhase:"bridge",targetPhase:"legacy",...opt,
+  }),"do not return to legacy after grant or final activation");
+  const limited=assertT54RollbackTarget({fromPhase:"bridge",targetPhase:"legacy",
+    optionDeleteAllowed:false,finalEverActivated:false});
   assert.equal(limited.allowedOnlyAfterIndependentReadback,true);
   assert.equal(limited.writesApproved,false);
 });
