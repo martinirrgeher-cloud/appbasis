@@ -76,7 +76,7 @@ export function assertT54SignedReleaseSnapshot({
     // APPBASIS_BUILD_SHA through keep_vars=true. It is not authoritative for
     // these releases. The exact live 100%-version must match the signed
     // immutable GitHub Production receipt instead.
-    SHA.test(productionBuildSha||"")&&
+    (productionBuildSha===null||SHA.test(productionBuildSha||""))&&
     ID.test(stageVersion||"")&&
     candidate?.candidateRevision==="ulc-t54-prod-two-phase-bridge-final-v1"&&
     DIGEST.test(candidate.releaseDigest||"")&&
@@ -105,9 +105,16 @@ export function assertT54ProtectedBindings({
   };
   one(production,"APPBASIS_BASE_URL","plain_text",T54_PROD_URL);
   one(production,"BETTER_AUTH_SECRET","secret_text");
-  must(SHA.test(productionBuildSha||""),
+  // The actual T41/T49/T51 Production release guards did not require a
+  // Production APPBASIS_BUILD_SHA binding. Preserve that existing contract:
+  // if present, its retained value must be well-formed; if absent, the
+  // signed live 100%-version receipt remains the sole Production proof.
+  must(productionBuildSha===null||SHA.test(productionBuildSha||""),
     "existing Production retained build SHA invalid");
-  one(production,"APPBASIS_BUILD_SHA","plain_text",productionBuildSha);
+  if(productionBuildSha===null)
+    must(!production.some(b=>b.name==="APPBASIS_BUILD_SHA"),
+      "ambiguous Production build SHA");
+  else one(production,"APPBASIS_BUILD_SHA","plain_text",productionBuildSha);
   one(stage,"APPBASIS_BASE_URL","plain_text",T54_STAGE_URL);
   one(stage,"APPBASIS_RUNTIME_ENVIRONMENT","plain_text",
     "generated-preview-ulc-linz");
@@ -196,15 +203,18 @@ async function validateWorkerMetadata(cf,name){
 }
 function getWorkerBindings(raw){
   const stripped=normalizedBindings(raw);
-  const build=raw?.result?.resources?.bindings?.filter(b=>
-    b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text");
-  must(build?.length===1&&SHA.test(build[0].text||""),
-    "missing/ambiguous signed APPBASIS_BUILD_SHA");
-  // For signed binding tests, rehydrate ONLY the non-secret build SHA
-  // excluded by the general retained-binding fingerprint.
+  const found=raw?.result?.resources?.bindings?.filter(b=>
+    b.name==="APPBASIS_BUILD_SHA");
+  must(Array.isArray(found)&&found.length<=1&&
+    (found.length===0||(found[0]?.type==="plain_text"&&
+      SHA.test(found[0].text||""))),
+    "malformed or duplicate retained APPBASIS_BUILD_SHA");
+  // Do not infer the current Production build from a missing/stale retained
+  // variable. The immutable Worker UUID and signed GitHub ledger are the pin.
+  const sha=found.length===1?found[0].text:null;
   const bindings=stripped.map(b=>b.name==="APPBASIS_BUILD_SHA"
-    ?{...b,text:build[0].text}:b);
-  return {bindings,sha:build[0].text};
+    ?{...b,text:sha}:b);
+  return {bindings,sha};
 }
 async function latestBackup({repo,token}){
   const runs=await requestJson(
@@ -301,6 +311,8 @@ async function run(){
   ]);
   const production=getWorkerBindings(rawProd),
     stage=getWorkerBindings(rawStage);
+  must(SHA.test(stage.sha||""),
+    "T54 Stage must carry its exact signed build SHA");
   assertT54ProtectedBindings({
     production:production.bindings,stage:stage.bindings,
     productionBuildSha:production.sha,stageBuildSha:stage.sha,
