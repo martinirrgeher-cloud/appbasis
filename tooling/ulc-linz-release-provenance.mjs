@@ -272,6 +272,12 @@ export function verifyPreviousRuntime({previous,stageVersion,stageBuildSha,
   return true;
 }
 export function verifyCandidateAdvance({previous,revision,digest}){
+  // The permanent Worker-only candidate generator is still based on the
+  // historical pre-T54 feature chain. Publishing it after real v3 writes
+  // could silently lose ordered individual sets. Never mistake a different
+  // candidate revision label for a v3-aware code/data compatibility proof.
+  must(previous?.source!=="t54-production-deployment",
+    "T54/v3 Production is live: generic legacy Worker-only release is STOP until a separately reviewed v3-aware release path is implemented");
   must(typeof revision==="string"&&/^[\w.-]{5,128}$/.test(revision)&&
     /^[a-f0-9]{64}$/.test(digest||""),
     "invalid unsigned candidate revision/digest");
