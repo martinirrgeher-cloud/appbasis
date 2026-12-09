@@ -55,7 +55,7 @@ test("every Production inventory or evidence drift fails closed",()=>{
     ["sel",false],["ins",false],["upd",false],
     ["trunc",true],["del","false"],
     ["set_details_column_count",2],["set_details_check_count",1],
-    ["set_details_column_count",1],["set_details_check_count",0],
+    ["set_details_column_count",1],["set_details_check_count",2],
   ]){
     expectStop(()=>select({...base,[field]:value},"legacy"),field);
   }
