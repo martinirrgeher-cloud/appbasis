@@ -87,16 +87,21 @@ export function verifyT54ProductionEvidenceRun(record,run,jobs,{allowCurrentRunI
       ?run.status==="in_progress"&&run.conclusion===null
       :run.status==="completed"&&run.conclusion==="success"),
     "receipt not from successful protected first-attempt main workflow");
-  must(Array.isArray(jobs)&&jobs.length===1&&
-    jobs[0]?.run_id===record.runId&&
-    jobs[0].name==="t54-production-cutover"&&
+  // GitHub includes the PR-only source job in a manual run as SKIPPED.
+  // It must never be treated as a second authorized Production job.
+  must(Array.isArray(jobs)&&jobs.length===2,
+    "signed Production run must contain exactly two declared jobs");
+  const source=jobs.find(j=>j.name==="t54-cutover-source-only");
+  const prod=jobs.find(j=>j.name==="t54-production-cutover");
+  must(source?.run_id===record.runId&&source.status==="completed"&&
+    source.conclusion==="skipped"&&prod?.run_id===record.runId&&
     (current
-      ?jobs[0].status==="in_progress"&&jobs[0].conclusion===null
-      :jobs[0].status==="completed"&&jobs[0].conclusion==="success")&&
-    Array.isArray(jobs[0].steps),
-    "receipt lacks single protected Production job");
+      ?prod.status==="in_progress"&&prod.conclusion===null
+      :prod.status==="completed"&&prod.conclusion==="success")&&
+    Array.isArray(prod.steps),
+    "receipt lacks protected Production job or source-only job was not skipped");
   for(const name of REQUIRED_STEPS){
-    must(jobs[0].steps.filter(s=>s.name===name&&
+    must(prod.steps.filter(s=>s.name===name&&
       s.status==="completed"&&s.conclusion==="success").length===1,
       "receipt misses successful mandatory protected step: "+name);
   }
@@ -119,7 +124,8 @@ export async function readT54ProductionEvidence({
   const run=await github("/actions/runs/"+record.runId,ctx);
   const jobs=await github("/actions/runs/"+record.runId+
     "/jobs?per_page=100&page=1",ctx);
-  must(jobs?.total_count===1,"T54 Production receipt job inventory incomplete");
+  must(jobs?.total_count===2&&jobs.jobs?.length===2,
+    "T54 Production receipt job inventory incomplete");
   verifyT54ProductionEvidenceRun(record,run,jobs.jobs,{allowCurrentRunId});
   const ancestry=await github("/compare/"+record.sha+"..."+sha,ctx);
   must(["ahead","identical"].includes(ancestry?.status),
