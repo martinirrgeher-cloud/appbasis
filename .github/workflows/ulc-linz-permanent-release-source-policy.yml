@@ -6,6 +6,9 @@ on:
       - "tooling/ulc-linz-release-candidate.mjs"
       - "tooling/ulc-linz-t54-production-cutover.mjs"
       - "tooling/ulc-linz-t54-production-cutover.test.mjs"
+      - "tooling/ulc-linz-t54-production-readiness.mjs"
+      - "tooling/ulc-linz-t54-production-readiness.test.mjs"
+      - ".github/workflows/ulc-linz-t54-production-readiness.yml"
       - "docs/ULC-LINZ-T54-PRODUCTION-CUTOVER.md"
       - "tooling/ulc-linz-t50-shared-block-categories.mjs"
       - "tooling/ulc-linz-t50-shared-block-categories.test.mjs"
@@ -53,15 +56,18 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-release-candidate.mjs
           node --check tooling/ulc-linz-t54-production-cutover.mjs
+          node --check tooling/ulc-linz-t54-production-readiness.mjs
           node --check tooling/ulc-linz-t51-compact-exercises.mjs
           node --check tooling/ulc-linz-t52-individual-sets.mjs
           node --check tooling/ulc-linz-t50-shared-block-categories.mjs
           node --check tooling/ulc-linz-release-provenance.mjs
           node --check tooling/ulc-linz-permanent-stage-worker-release.mjs
           node --check tooling/ulc-linz-permanent-production-worker-release.mjs
+          ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-t54-production-readiness.yml
           node --test --test-concurrency=1 \
             tooling/ulc-linz-permanent-release.test.mjs \
             tooling/ulc-linz-t54-production-cutover.test.mjs \
+            tooling/ulc-linz-t54-production-readiness.test.mjs \
             tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs \
             tooling/ulc-linz-t47-catalog-filters.test.mjs \
             tooling/ulc-linz-t48-filtered-export.test.mjs \
