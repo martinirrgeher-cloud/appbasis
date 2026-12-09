@@ -5,6 +5,7 @@ import {
   assertT54ReadinessSession,assertT54SignedReleaseSnapshot,
   assertT54ProtectedBindings,assertT54AnonymousProbe,
   classifyT54ReadOnlyBaseline,T54_PROD_URL,T54_STAGE_URL,
+  assertT54StageHyperdriveOrigins,
 } from "./ulc-linz-t54-production-readiness.mjs";
 import {T54_PRODUCTION_NEXT} from "./ulc-linz-t54-production-cutover.mjs";
 
@@ -110,6 +111,41 @@ test("binding, origin, secret-type and Stage isolation checks fail closed",()=>{
     production:prod,stage,productionBuildSha:SHA1,stageBuildSha:SHA2,...v,
   }));
 });
+
+test("Stage Hyperdrives must stay on the separate preview Neon origin",()=>{
+  const input={
+    application:{
+      name:"appbasis-ulc-linz-preview",
+      database:"appbasis_ulc_linz_preview",
+      user:"appbasis_ulc_linz_preview_application",
+      host:"ep-stage.eu-central-1.aws.neon.tech",port:5432,cachingDisabled:true,
+    },
+    securityLog:{
+      name:"appbasis-ulc-linz-preview-security-log",
+      database:"appbasis_ulc_linz_preview",
+      user:"appbasis_ulc_linz_preview_security_log",
+      host:"ep-stage.eu-central-1.aws.neon.tech",port:5432,cachingDisabled:true,
+    },
+    productionApplication:{
+      host:"ep-prod.eu-central-1.aws.neon.tech",database:"neondb",
+    },
+  };
+  assert.equal(assertT54StageHyperdriveOrigins(input),true);
+  const variants=[
+    {application:{...input.application,host:input.productionApplication.host}},
+    {securityLog:{...input.securityLog,host:input.productionApplication.host}},
+    {application:{...input.application,cachingDisabled:false}},
+    {securityLog:{...input.securityLog,cachingDisabled:false}},
+    {application:{...input.application,user:"ulc_linz_application"}},
+    {securityLog:{...input.securityLog,database:"neondb"}},
+    {productionApplication:{...input.productionApplication,host:input.application.host}},
+    {securityLog:{...input.securityLog,name:"appbasis-ulc-linz-production"}},
+  ];
+  for(const delta of variants)stop(()=>assertT54StageHyperdriveOrigins({
+    ...input,...delta,
+  }));
+});
+
 test("anonymous protected API must be denied, not 500 and not 200",()=>{
   for(const worker of ["appbasis-ulc-linz-production","appbasis-ulc-linz"]){
     for(const endpoint of [
