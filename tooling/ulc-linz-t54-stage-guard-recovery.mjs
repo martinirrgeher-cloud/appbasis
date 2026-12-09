@@ -112,6 +112,26 @@ function hasBinding(list,name,type,text){
   return list.some(x=>x.name===name&&x.type===type&&
     (text===undefined||x.text===text));
 }
+
+// Security-critical gates are pure and are unit-tested against negative cases.
+export function assertT54StageDeletePrivileges(row){
+  must(row?.del===true&&row?.trunc===false,
+    "T54 Stage DELETE must be enabled and TRUNCATE must be denied");
+}
+export function assertT54RecoveryVerifiedPostflight({
+  proof,stage,prod,previousStage,expectedProd,buildSha,candidateDigest,
+}){
+  const endpoints=[
+    "/api/modules/exercise-catalog/options",
+    "/api/modules/training-plans","/api/modules/training-documentation",
+  ];
+  must(stage!==previousStage&&prod===expectedProd&&
+    proof?.stageVersion===stage&&proof?.productionVersion===expectedProd&&
+    proof?.buildSha===buildSha&&proof?.candidateDigest===candidateDigest&&
+    JSON.stringify(proof?.endpoints)===JSON.stringify(endpoints),
+    "Recovery postflight proof does not match exact live Worker version");
+}
+
 async function baseline(){return JSON.parse(await readFile(path("baseline.json"),"utf8"));}
 
 async function preflight(){
@@ -175,6 +195,7 @@ async function preflight(){
          "has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE') AS trunc");
     });
     const row=rows[0];
+    assertT54StageDeletePrivileges(row);
     must(row?.database_name==="appbasis_ulc_linz_preview"&&
       row?.role_name===EXPECTED_STAGE_ROLE&&
       row?.table_count===70&&row?.plan_item_count>=48&&
@@ -182,8 +203,7 @@ async function preflight(){
       row?.set_details_check_count===1&&
       row?.set_read===true&&row?.set_insert===true&&row?.set_update===true&&
       row?.option_count>=1&&
-      row?.foreign_options===0&&row.ins===true&&row.upd===true&&
-      row.del===true&&row.trunc===false,
+      row?.foreign_options===0&&row.ins===true&&row.upd===true,
       "Stage database schema / tenant / DELETE-TRUNCATE permission drift");
   }finally{await db.client.end().catch(()=>{});}
   await mkdir(DATA,{recursive:true});
@@ -376,15 +396,11 @@ async function record(){
     "signed T54 source digest missing");
   const stage=await deployment(STAGE),prod=await deployment(PROD);
   const verified=JSON.parse(await readFile(path("postflight.json"),"utf8"));
-  must(stage!==old.stage&&prod===old.prod&&
-    verified.stageVersion===stage&&verified.productionVersion===old.prod&&
-    verified.buildSha===env("GITHUB_SHA")&&
-    verified.candidateDigest===owned.candidateDigest&&
-    JSON.stringify(verified.endpoints)===JSON.stringify([
-      "/api/modules/exercise-catalog/options",
-      "/api/modules/training-plans","/api/modules/training-documentation",
-    ]),
-    "Recovery postflight proof does not match exact live Worker version");
+  assertT54RecoveryVerifiedPostflight({
+    proof:verified,stage,prod,previousStage:old.stage,
+    expectedProd:old.prod,buildSha:env("GITHUB_SHA"),
+    candidateDigest:owned.candidateDigest,
+  });
   const raw=await cf("/workers/scripts/"+STAGE+"/versions/"+stage);
   must(raw?.result?.resources?.bindings?.some(b=>
     b.name==="APPBASIS_BUILD_SHA"&&b.type==="plain_text"&&
