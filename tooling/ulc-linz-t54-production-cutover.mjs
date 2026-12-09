@@ -39,6 +39,67 @@ const must=(ok,why)=>{if(!ok)fail(why);};
 export const T54_PRODUCTION_GUARD_FILES=NAMES;
 
 /**
+ * Existing open T51 browser tabs do not retain the new setDetails property.
+ * On a post-cutover update they could replace a v3 plan with a legacy payload
+ * and silently erase ordered sets even when expectedRevision is current.
+ *
+ * Patch ONLY the final Production full Worker. The already signed T54 Stage
+ * version and the compatible T51 Bridge must retain their exact prior bytes.
+ * An old browser may still edit an all-legacy plan; it MUST be rejected if
+ * the current plan has ANY ordered sets, including nested block exercises.
+ * New Production UI supplies the explicit v3 client contract header.
+ */
+export function patchT54ProductionClientV3Contract(httpSource,uiSource){
+  must(typeof httpSource==="string"&&typeof uiSource==="string",
+    "full Production plan client/HTTP sources absent");
+  must(httpSource.includes("async function trainingPlanUpdateBody(")&&
+    uiSource.includes("T52_INDIVIDUAL_TRAINING_SETS_V1"),
+    "not the reviewed T52/v3 backend and UI");
+  const oldServer="    const plan = await runtime.trainingPlans.update(";
+  const oldUi=[
+    '              "/update",',
+    "            {",
+    '              method: "POST",',
+    "              body: JSON.stringify({",
+  ].join("\n");
+  must(httpSource.split(oldServer).length===2&&
+    uiSource.split(oldUi).length===2&&
+    !httpSource.includes("ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1")&&
+    !uiSource.includes("X-ULC-Training-Plan-Contract"),
+    "v3 client guard anchor missing, duplicate or previously patched");
+  const guardedServer=[
+    "    /* ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1 */",
+    "    const hasDetailedSets = current.revision.items.some((item) =>",
+    '      item.kind === "exercise"',
+    "        ? Array.isArray(item.setDetails) && item.setDetails.length > 0",
+    "        : item.exercises.some((exercise) =>",
+    "            Array.isArray(exercise.setDetails) && exercise.setDetails.length > 0,",
+    "          ),",
+    "    );",
+    '    if (hasDetailedSets && request.headers.get("X-ULC-Training-Plan-Contract") !== "t52-v3") {',
+    "      return privateJson({",
+    "        error: {",
+    '          code: "ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED",',
+    '          message: "Diese App-Version ist veraltet. Bitte die Seite neu laden, bevor du den Plan speicherst.",',
+    "        },",
+    "      }, { status: 409 });",
+    "    }",
+    oldServer,
+  ].join("\n");
+  const guardedUi=[
+    '              "/update",',
+    "            {",
+    '              method: "POST",',
+    '              headers: { "X-ULC-Training-Plan-Contract": "t52-v3" },',
+    "              body: JSON.stringify({",
+  ].join("\n");
+  return Object.freeze({
+    httpSource:httpSource.replace(oldServer,guardedServer),
+    uiSource:uiSource.replace(oldUi,guardedUi),
+  });
+}
+
+/**
  * For the pre-grant bridge, retain the exact T51 (current production)
  * feature surface and remove ONLY the historical no-DELETE admission.
  * Keep TRUNCATE denied both before and after the GRANT.
@@ -196,6 +257,13 @@ export async function assembleT54ProductionCutoverSources({keepBuild=false}={}){
           await readFile(target,"utf8"),name,phase),{mode:0o644});
       }
     }
+    // Production-only stale-browser protection, never touch signed Stage.
+    const finalHttp=join(final.productionRoot,PATH+"training-plans-http.ts");
+    const finalUi=join(final.productionRoot,PATH+"training-plans-ui.ts");
+    const v3=patchT54ProductionClientV3Contract(
+      await readFile(finalHttp,"utf8"),await readFile(finalUi,"utf8"));
+    await writeFile(finalHttp,v3.httpSource,{mode:0o644});
+    await writeFile(finalUi,v3.uiSource,{mode:0o644});
     const bridgeDigest=await canonicalUlcSourceDigest(
       bridge.productionRoot,"");
     const finalDigest=await canonicalUlcSourceDigest(
