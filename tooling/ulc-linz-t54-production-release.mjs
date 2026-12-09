@@ -8,6 +8,11 @@ import {spawnSync} from "node:child_process";
 import {mkdir,readFile,writeFile,rm} from "node:fs/promises";
 import {join} from "node:path";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
+import {readLastSuccessfulRelease} from "./ulc-linz-release-provenance.mjs";
+import {readLatestT54StageGuardRecoveryEvidence}
+  from "./ulc-linz-t54-stage-guard-recovery-provenance.mjs";
+import {readT54ProductionEvidence}
+  from "./ulc-linz-t54-production-provenance.mjs";
 import {writeGeneratedProductionWranglerConfig} from "./generated-production-deploy-config.mjs";
 import {normalizedBindings,trafficVersion,providerOrigin} from
   "./ulc-linz-t49-production-worker-release.mjs";
@@ -235,6 +240,20 @@ async function preflight(){
     UUID.test(result.stageVersion)&&UUID.test(result.productionVersion)&&
     result.productionDatabaseWrites===0&&result.workerUploads===0,
     "full independent read-only Production source, K2, Stage and Cloudflare preflight failed");
+  const previous=await readLastSuccessfulRelease({
+    repo:REPO,sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
+  });
+  const stageReceipt=await readLatestT54StageGuardRecoveryEvidence({
+    repo:REPO,sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
+  });
+  must(previous?.candidateRevision===
+    "ulc-t51-compact-plan-block-parameters-20261208"&&
+    previous.productionVersion===result.productionVersion&&
+    stageReceipt?.stageVersion===result.stageVersion&&
+    stageReceipt.productionVersion===previous.productionVersion&&
+    SHA.test(stageReceipt.stageBuildSha||"")&&
+    stageReceipt.stageBuildSha!==env("GITHUB_SHA"),
+    "combined T51 and Stage T54 provenance mismatch");
   const version=await cloudflare("/workers/scripts/"+PROD+
     "/versions/"+result.productionVersion);
   const bindings=normalizeWorkerBindingProof(version),ids=idsOf(bindings);
@@ -248,6 +267,9 @@ async function preflight(){
     backupRunId:result.backupRunId,digest:result.digest,ids,bindings,
     appOrigin:providerOrigin(app),auditOrigin:providerOrigin(audit),
     planCount:result.planRevisions,optionsCount:result.catalogOptions,
+    baseSha:previous.sha,baseDeploymentId:previous.deploymentId,
+    stageBuildSha:stageReceipt.stageBuildSha,
+    stageEvidenceId:stageReceipt.evidenceId,
     phase:"preflight"});
   console.log("T54 CUTOVER PREPARED: signed read-only baseline, no provider write");
 }
@@ -443,6 +465,9 @@ async function record(){
   const payload={
     schemaTables:70,trainingPlansSchemaVersion:3,runSha:env("GITHUB_SHA"),
     runId:Number(env("GITHUB_RUN_ID")),stageVersion:s.stageVersion,
+    stageBuildSha:s.stageBuildSha,
+    baseSha:s.baseSha,baseDeploymentId:s.baseDeploymentId,
+    stageEvidenceId:s.stageEvidenceId,
     previousProductionVersion:s.prodOriginal,productionVersion:s.finalVersion,
     bridgeVersion:s.bridgeVersion,backupRunId:s.backupRunId,
     candidateRevision:owned.candidateRevision,
@@ -464,11 +489,22 @@ async function record(){
     state:"success",auto_inactive:false,description:T54_PRODUCTION_STATUS,
     environment_url:PROD_URL,
   }});
-  const found=await github("/deployments/"+saved.id);
-  const statuses=await github("/deployments/"+saved.id+"/statuses?per_page=1");
-  must(found?.id===saved.id&&statuses?.[0]?.state==="success"&&
-    statuses[0]?.description===T54_PRODUCTION_STATUS,
+  const signed=await readT54ProductionEvidence({
+    repo:REPO,sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
+    allowCurrentRunId:Number(env("GITHUB_RUN_ID")),
+  });
+  must(signed?.deploymentId===saved.id&&
+    signed.productionVersion===s.finalVersion&&
+    signed.stageVersion===s.stageVersion,
     "signed Production evidence readback failed");
+  const effective=await readLastSuccessfulRelease({
+    repo:REPO,sha:env("GITHUB_SHA"),token:env("GH_TOKEN"),
+    allowCurrentRunId:Number(env("GITHUB_RUN_ID")),
+  });
+  must(effective.source==="t54-production-deployment"&&
+    effective.deploymentId===saved.id&&
+    effective.stageBuildSha===s.stageBuildSha,
+    "durable combined + Production-only release ledger did not advance");
   console.log("T54 PRODUCTION CUTOVER PASS "+JSON.stringify({
     status:"PASS_PRODUCTION_T52_T54",runId:payload.runId,
     stageVersion:payload.stageVersion,productionVersion:payload.productionVersion,
