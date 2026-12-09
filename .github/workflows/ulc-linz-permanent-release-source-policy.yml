@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "tooling/ulc-linz-release-candidate.mjs"
+      - "tooling/ulc-linz-t54-production-cutover.mjs"
+      - "tooling/ulc-linz-t54-production-cutover.test.mjs"
+      - "docs/ULC-LINZ-T54-PRODUCTION-CUTOVER.md"
       - "tooling/ulc-linz-t50-shared-block-categories.mjs"
       - "tooling/ulc-linz-t50-shared-block-categories.test.mjs"
       - "tooling/ulc-linz-t51-compact-exercises.mjs"
@@ -49,6 +52,7 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-release-candidate.mjs
+          node --check tooling/ulc-linz-t54-production-cutover.mjs
           node --check tooling/ulc-linz-t51-compact-exercises.mjs
           node --check tooling/ulc-linz-t52-individual-sets.mjs
           node --check tooling/ulc-linz-t50-shared-block-categories.mjs
@@ -57,6 +61,7 @@ jobs:
           node --check tooling/ulc-linz-permanent-production-worker-release.mjs
           node --test --test-concurrency=1 \
             tooling/ulc-linz-permanent-release.test.mjs \
+            tooling/ulc-linz-t54-production-cutover.test.mjs \
             tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs \
             tooling/ulc-linz-t47-catalog-filters.test.mjs \
             tooling/ulc-linz-t48-filtered-export.test.mjs \
