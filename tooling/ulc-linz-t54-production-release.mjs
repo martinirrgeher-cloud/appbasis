@@ -330,7 +330,7 @@ async function build(){
         "test/production-protected.test.ts",
         "test/training-plans-ui.test.ts",
         "test/exercise-catalog-options.test.ts",
-        "test/training-documentation-http.test.ts"],root);
+        "test/training-documentation-http-validation.test.ts"],root);
       command("pnpm",["exec","wrangler","versions","upload","--cwd","../ulc-linz",
         "--config","wrangler.t54-production.generated.json","--name",PROD,
         "--strict","--dry-run","--experimental-provision=false",
