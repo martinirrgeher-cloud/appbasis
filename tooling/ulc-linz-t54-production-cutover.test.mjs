@@ -135,10 +135,10 @@ test("full signed T51 bridge + T54 final sources build in independent disposable
     const bridgeHttp=await read(result.bridge.productionRoot,"training-plans-http.ts");
     const bridgeUi=await read(result.bridge.productionRoot,"training-plans-ui.ts");
     assert.match(finalHttp,/ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1/);
-    assert.match(finalHttp,/item\\.exercises\\.some/);
+    assert.match(finalHttp,/item\.exercises\.some/);
     assert.match(finalHttp,/ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED/);
-    assert.match(finalHttp,/headers\\.get\\("X-ULC-Training-Plan-Contract"\\)/);
-    assert.match(finalUi,/headers: \\{ "X-ULC-Training-Plan-Contract": "t52-v3" \\}/);
+    assert.match(finalHttp,/headers\.get\("X-ULC-Training-Plan-Contract"\)/);
+    assert.match(finalUi,/headers: \{ "X-ULC-Training-Plan-Contract": "t52-v3" \}/);
     for(const old of [stageHttp,bridgeHttp,bridgeUi]){
       assert.doesNotMatch(old,/ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1|X-ULC-Training-Plan-Contract/,
         "never patch previously signed Stage or compatible T51 Bridge source");
