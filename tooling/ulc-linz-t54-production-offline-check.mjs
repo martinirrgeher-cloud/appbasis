@@ -4,6 +4,7 @@
  * No Cloudflare, Neon, migrations, GRANT or deploy.
  */
 import {spawnSync} from "node:child_process";
+import {overlaySignedT30Tests} from "./ulc-linz-t30-test-fixture.mjs";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {assembleT54ProductionCutoverSources,
@@ -38,6 +39,7 @@ async function run(){
       final.includes("ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1"),
       "v3 browser contract not isolated to Production Final");
     for(const root of [source.bridge.productionRoot,source.final.productionRoot]){
+      await overlaySignedT30Tests(root); // pinned and test-only
       exec(["install","--frozen-lockfile"],root);
       exec(["--filter","@appbasis/training-plans","typecheck"],root);
       exec(["--filter","@appbasis/app-ulc-linz","typecheck"],root);
