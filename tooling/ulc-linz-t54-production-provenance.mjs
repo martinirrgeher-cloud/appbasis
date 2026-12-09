@@ -20,6 +20,7 @@ async function github(path,{repo,token,request=fetch}){
   must(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo||"")&&
     typeof token==="string"&&token.length>0,"invalid repository or GitHub token");
   const response=await request("https://api.github.com/repos/"+repo+path,{
+    method:"GET",
     headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json",
       "X-GitHub-Api-Version":"2022-11-28"},
     signal:AbortSignal.timeout(30000),
