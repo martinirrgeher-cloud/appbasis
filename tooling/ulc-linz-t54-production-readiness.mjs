@@ -131,6 +131,45 @@ export function assertT54ProtectedBindings({
 }
 
 /** Verify that the STAGE Worker still points to its own isolated Neon project. */
+/**
+ * Cloudflare GET /hyperdrive/configs/{id} returns {success,result}.
+ * The historical T41 validator requires the unwrapped configuration
+ * ({id,name,origin,caching}) while providerOrigin() deliberately consumes
+ * the complete API envelope. Never pass the envelope to the raw validator.
+ */
+export function unwrapT54HyperdriveConfig(response){
+  const value=response?.result;
+  must(response?.success===true&&
+    value&&typeof value==="object"&&!Array.isArray(value)&&
+    typeof value.id==="string"&&value.id.length>0&&
+    typeof value.name==="string"&&value.name.length>0&&
+    value.origin&&typeof value.origin==="object"&&
+    value.caching&&typeof value.caching==="object"&&
+    value.caching.disabled===true,
+    "Cloudflare Hyperdrive GET envelope is missing a raw, uncached configuration");
+  return value;
+}
+
+/**
+ * Verify the exact production application and security-log Hyperdrive
+ * resources against their live bindings and separately pinned Neon URLs.
+ */
+export function assertT54ProductionHyperdriveReadback({
+  applicationResponse,securityLogResponse,
+  applicationUrl,securityLogUrl,applicationId,securityLogId,
+}={}){
+  const proof=verifyT41BoundProductionHyperdrives({
+    applicationUrl,securityLogUrl,
+    applicationHyperdriveId:applicationId,
+    securityLogHyperdriveId:securityLogId,
+    applicationConfig:unwrapT54HyperdriveConfig(applicationResponse),
+    securityLogConfig:unwrapT54HyperdriveConfig(securityLogResponse),
+  });
+  must(proof?.liveT40BindingsMatchExactProductionOrigin===true,
+    "Production Hyperdrive raw configs differ from the pinned Neon origins");
+  return Object.freeze({verified:true,providerWrites:0});
+}
+
 export function assertT54StageHyperdriveOrigins({
   application,securityLog,productionApplication,
 }={}){
@@ -346,12 +385,11 @@ async function run(){
     cf("/hyperdrive/configs/"+appId),
     cf("/hyperdrive/configs/"+auditId),
   ]);
-  must(verifyT41BoundProductionHyperdrives({
+  assertT54ProductionHyperdriveReadback({
+    applicationResponse:appConfig,securityLogResponse:auditConfig,
     applicationUrl,securityLogUrl,
-    applicationHyperdriveId:appId,securityLogHyperdriveId:auditId,
-    applicationConfig:appConfig,securityLogConfig:auditConfig,
-  }).liveT40BindingsMatchExactProductionOrigin===true,
-    "Production Worker Hyperdrive origin does not match signed Neon");
+    applicationId:appId,securityLogId:auditId,
+  });
   const originA=providerOrigin(appConfig),originB=providerOrigin(auditConfig);
   must(JSON.stringify(originA)!==JSON.stringify(originB),
     "Production app and audit origin unexpectedly coincide");
