@@ -161,6 +161,11 @@ export function assertT54AnonymousProbe({worker,endpoint,status}){
   return true;
 }
 export function classifyT54ReadOnlyBaseline(row,options){
+  // Detect ANY definition of the named column/constraint. Merely counting
+  // correctly-shaped definitions as zero would misclassify a malformed v3
+  // object as v2 and make the later unconditionally additive DDL fail.
+  must(row?.set_details_any_count===0&&row?.set_check_any_count===0,
+    "Production contains unexpected set_details column or constraint definition");
   const result=classifyT54ProductionCutover(row,options);
   must(result.next===T54_PRODUCTION_NEXT.EXPAND_SCHEMA&&
     result.schema==="v2"&&result.optionDeleteAllowed===false,
@@ -249,6 +254,13 @@ async function productionDatabaseInventory(dbUrl){
         " WHERE organization_id='ulc-linz') AS options_count,",
         "(SELECT count(*)::int FROM public.appbasis_training_plan_revision_item)",
         " AS plan_item_count,",
+        "(SELECT count(*)::int FROM information_schema.columns",
+        " WHERE table_schema='public' AND table_name='appbasis_training_plan_revision_item'",
+        " AND column_name='set_details') AS set_details_any_count,",
+        "(SELECT count(*)::int FROM pg_constraint",
+        " WHERE conrelid='public.appbasis_training_plan_revision_item'::regclass",
+        " AND conname='appbasis_training_plan_set_details_valid')",
+        " AS set_check_any_count,",
         "(SELECT count(*)::int FROM information_schema.columns",
         " WHERE table_schema='public' AND table_name='appbasis_training_plan_revision_item'",
         " AND column_name='set_details' AND data_type='jsonb'",
