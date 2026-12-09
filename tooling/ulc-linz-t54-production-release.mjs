@@ -150,6 +150,19 @@ async function fence(expectedProd){
   must(JSON.stringify(providerOrigin(a))===JSON.stringify(s.appOrigin)&&
     JSON.stringify(providerOrigin(b))===JSON.stringify(s.auditOrigin),
     "Production Hyperdrive changed after preflight");
+  const [stageApp,stageAudit]=await Promise.all([
+    cloudflare("/hyperdrive/configs/"+s.stageIds.app),
+    cloudflare("/hyperdrive/configs/"+s.stageIds.audit),
+  ]);
+  const stageAppOrigin=providerOrigin(stageApp),
+    stageAuditOrigin=providerOrigin(stageAudit);
+  must(JSON.stringify(stageAppOrigin)===JSON.stringify(s.stageAppOrigin)&&
+    JSON.stringify(stageAuditOrigin)===JSON.stringify(s.stageAuditOrigin),
+    "Preview Neon Hyperdrive origin mutated while Worker UUID stayed unchanged");
+  assertT54StageHyperdriveOrigins({
+    application:stageAppOrigin,securityLog:stageAuditOrigin,
+    productionApplication:providerOrigin(a),
+  });
   return s;
 }
 async function inventory(){
@@ -257,14 +270,26 @@ async function preflight(){
   const version=await cloudflare("/workers/scripts/"+PROD+
     "/versions/"+result.productionVersion);
   const bindings=normalizeWorkerBindingProof(version),ids=idsOf(bindings);
-  const [app,audit]=await Promise.all([
+  const stageWorker=await cloudflare("/workers/scripts/"+STAGE+
+    "/versions/"+result.stageVersion);
+  const stageIds=idsOf(normalizeWorkerBindingProof(stageWorker));
+  const [app,audit,stageApp,stageAudit]=await Promise.all([
     cloudflare("/hyperdrive/configs/"+ids.app),
     cloudflare("/hyperdrive/configs/"+ids.audit),
+    cloudflare("/hyperdrive/configs/"+stageIds.app),
+    cloudflare("/hyperdrive/configs/"+stageIds.audit),
   ]);
+  assertT54StageHyperdriveOrigins({
+    application:providerOrigin(stageApp),
+    securityLog:providerOrigin(stageAudit),
+    productionApplication:providerOrigin(app),
+  });
   await mkdir(DIR,{recursive:true,mode:0o700});
   await saveState({mainSha:env("GITHUB_SHA"),
     stageVersion:result.stageVersion,prodOriginal:result.productionVersion,
     backupRunId:result.backupRunId,digest:result.digest,ids,bindings,
+    stageIds,stageAppOrigin:providerOrigin(stageApp),
+    stageAuditOrigin:providerOrigin(stageAudit),
     appOrigin:providerOrigin(app),auditOrigin:providerOrigin(audit),
     planCount:result.planRevisions,optionsCount:result.catalogOptions,
     baseSha:previous.sha,baseDeploymentId:previous.deploymentId,
