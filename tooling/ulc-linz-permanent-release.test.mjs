@@ -145,6 +145,14 @@ test("Live Worker versions and deployed Stage SHA are checked against last succe
   for(const variant of variants)
     assert.throws(()=>verifyPreviousRuntime({previous,...variant}),/STOP/);
 });
+test("Never republish legacy Worker-only code after T54 Production writes individual sets",()=>{
+  assert.throws(()=>verifyCandidateAdvance({
+    previous:{...BOOTSTRAP,source:"t54-production-deployment",
+      candidateRevision:"ulc-t54-prod-two-phase-bridge-final-v1"},
+    revision:"ulc-t51-compact-plan-block-parameters-20261208",
+    digest:"f".repeat(64),
+  }),/T54\/v3 Production is live.*STOP/);
+});
 test("No new feature means no deployment; changed source digest mandatory on repeat",()=>{
   assert.throws(()=>verifyCandidateAdvance({
     previous:BOOTSTRAP,revision:BOOTSTRAP.candidateRevision,digest:DIGEST,
