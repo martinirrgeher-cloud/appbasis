@@ -86,6 +86,14 @@ test("Operator workflow has one protected manual gate; source branch can never d
   assert.match(y,/if: always\(\)/);
   assert.doesNotMatch(y,/rerun|rollback\.yml|revert-prod/);
 });
+test("Production owner SQL uses pinned public schema and bounded database locks",async()=>{
+  const x=await readFile("tooling/ulc-linz-t54-production-release.mjs","utf8");
+  assert.match(x,/PGOPTIONS:"-c statement_timeout=60000 -c lock_timeout=5000 -c search_path=public,pg_catalog"/);
+  assert.match(x,/check\.stdout\.trim\(\)==="neondb:neondb_owner"/);
+  assert.match(x,/command\("git",\["hash-object",SQL\]\)/);
+  assert.match(x,/ownerSql\(\["-1","--file",SQL\]\)/);
+  assert.match(x,/GRANT DELETE ON TABLE public\.ulc_linz_exercise_option TO ulc_linz_application/);
+});
 test("No legacy rollback is authorized once individual sets may be written",async()=>{
   const x=await readFile("tooling/ulc-linz-t54-production-cutover.mjs","utf8");
   assert.match(x,/finalEverActivated===false/);
