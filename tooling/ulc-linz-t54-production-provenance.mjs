@@ -121,12 +121,19 @@ export async function readT54ProductionEvidence({
   must(Array.isArray(statuses)&&statuses.length===1,
     "latest T54 Production evidence status absent");
   const record=normalizeT54ProductionEvidence(item,statuses[0]);
-  const run=await github("/actions/runs/"+record.runId,ctx);
-  const jobs=await github("/actions/runs/"+record.runId+
-    "/jobs?per_page=100&page=1",ctx);
-  must(jobs?.total_count===2&&jobs.jobs?.length===2,
-    "T54 Production receipt job inventory incomplete");
-  verifyT54ProductionEvidenceRun(record,run,jobs.jobs,{allowCurrentRunId});
+  // Actions logs expire, but the bot-signed immutable Deployment and
+  // success status persist. For recent runs verify exact workflow/job steps.
+  const ageDays=(Date.now()-Date.parse(item.created_at))/(24*3600*1000);
+  must(Number.isFinite(ageDays)&&ageDays>=0,
+    "T54 Production receipt creation time invalid");
+  if(ageDays<=85){
+    const run=await github("/actions/runs/"+record.runId,ctx);
+    const jobs=await github("/actions/runs/"+record.runId+
+      "/jobs?per_page=100&page=1",ctx);
+    must(jobs?.total_count===2&&jobs.jobs?.length===2,
+      "T54 Production receipt job inventory incomplete");
+    verifyT54ProductionEvidenceRun(record,run,jobs.jobs,{allowCurrentRunId});
+  }
   const ancestry=await github("/compare/"+record.sha+"..."+sha,ctx);
   must(["ahead","identical"].includes(ancestry?.status),
     "T54 Production receipt is not an ancestor of current main");
