@@ -1,0 +1,109 @@
+name: ULC Linz T41 - LIVE post-cutover HTTP audit (READ ONLY)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t41-post-cutover-readonly-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-t41-readonly-postcheck-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  public-live-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Read public Prod HTML/JS and unauthenticated API, never modify providers
+        shell: bash
+        run: |
+          set -euo pipefail
+          prod="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          success=0
+          for n in 1 2 3 4 5 6 7 8; do
+            code="$(curl --silent --show-error --connect-timeout 10 --max-time 25 -H 'Cache-Control: no-cache' -o "$tmp/app.js" -w '%{http_code}' "$prod/app.js" || true)"
+            if test "$code" = 200 &&
+              grep -Fq 'data-exercise-options-source' "$tmp/app.js" &&
+              grep -Fq 'Importvorlage' "$tmp/app.js" &&
+              grep -Fq 'banner.hidden = true;' "$tmp/app.js" &&
+              ! grep -Fq 'label.textContent = "PRODUKTIV"' "$tmp/app.js"; then
+                success=1
+                echo "Attempt $n: new options JS, import template and quiet Production banner are LIVE"
+                break
+            fi
+            printf 'Attempt %s: JS HTTP %s, options=%s, import=%s, quiet_banner=%s\n' \
+              "$n" "$code" \
+              "$(grep -Fq 'data-exercise-options-source' "$tmp/app.js" && echo yes || echo no)" \
+              "$(grep -Fq 'Importvorlage' "$tmp/app.js" && echo yes || echo no)" \
+              "$(grep -Fq 'banner.hidden = true;' "$tmp/app.js" && echo yes || echo no)"
+            if test "$n" != 8; then sleep 3; fi
+          done
+          if test "$success" != 1; then
+            echo "T41 LIVE READ-ONLY FAIL: new options/client JS missing after eight independent requests" >&2
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 25 \
+            -H 'Cache-Control: no-cache' "$prod/" -o "$tmp/index.html"
+          grep -Fq 'id="login-form"' "$tmp/index.html" || {
+            echo "T41 LIVE READ-ONLY FAIL: login form missing" >&2
+            exit 1
+          }
+          for path in /api/modules/exercise-catalog/options /api/modules/training-plans /api/modules/training-documentation; do
+            code="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
+              -o /dev/null -w '%{http_code}' "$prod$path")"
+            case "$code" in 401|403) echo "Unauthenticated $path DENIED ($code)";;
+              *) echo "T41 LIVE READ-ONLY FAIL: $path returned $code" >&2; exit 1;;
+            esac
+          done
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 25 \
+            "$prod/datenschutz" -o "$tmp/privacy.html"
+          grep -Fq 'Personen ohne eigenen App-Zugang' "$tmp/privacy.html" || {
+            echo "T41 LIVE READ-ONLY FAIL: privacy text missing" >&2
+            exit 1
+          }
+          # Stage-proven T43 preview contract must also be in the actual LIVE
+          # Production JS, not just in the offline signed production candidate.
+          stage="https://appbasis-ulc-linz.martin-irrgeher.workers.dev"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 25 \
+            -H 'Cache-Control: no-cache' "$stage/app.js" -o "$tmp/stage.js"
+          for label in stage prod; do
+            file="$tmp/$([ "$label" = prod ] && echo app || echo stage).js"
+            if grep -Fq 'value.contractVersion !== "appbasis.exercise-catalog.exchange/v3"' "$file"; then
+              echo "$label LIVE import client contract: exchange/v3"
+            elif grep -Fq 'value.contractVersion !== "appbasis.exercise-catalog.exchange/v2"' "$file"; then
+              echo "$label LIVE import client contract: exchange/v2 (INCOMPATIBLE)" >&2
+              exit 1
+            else
+              echo "$label LIVE import client contract: exact signature missing; inspecting bounded public script metadata" >&2
+              LABEL="$label" FILE="$file" node - <<'NODE'
+          const fs=require("node:fs");
+          const text=fs.readFileSync(process.env.FILE,"utf8");
+          const tokens=["isExerciseCatalogImportPreview","appbasis.exercise-catalog.exchange/v2","appbasis.exercise-catalog.exchange/v3","contractVersion","import-preview"];
+          for(const term of tokens) {
+           const positions=[]; let offset=0;
+           while(positions.length<6) { const i=text.indexOf(term,offset); if(i<0)break;positions.push(i);offset=i+term.length; }
+           console.log(process.env.LABEL+" "+term+": "+positions.join(","));
+           if(term==="isExerciseCatalogImportPreview"&&positions.length>0){
+            const i=positions[0];
+            const sample=text.slice(i,Math.min(text.length,i+410)).replace(/[^a-zA-Z0-9_\\.\\/'"= !?(),;{}:\[\]-]/g," ");
+            console.log(process.env.LABEL+" bounded validator public-script sample: "+sample);
+           }
+          }
+          console.log(process.env.LABEL+" JS length "+text.length);
+          NODE
+              exit 1
+            fi
+            if ! grep -Fq 'isExerciseCatalogImportApplyEnvelope(payload?.apply)' "$file"; then
+              echo "$label LIVE import apply envelope validator missing" >&2
+              exit 1
+            fi
+            echo "$label public script sha256: $(sha256sum "$file" | awk '{print $1}')"
+          done
+          echo "T41 LIVE READ-ONLY HTTP AUDIT PASS: JS options/import/banner; login; three 401/403; privacy."
+          echo "No credentials, no database connections, no Provider API writes, no deploy." >> "$GITHUB_STEP_SUMMARY"
