@@ -9,6 +9,8 @@ on:
       - ".github/workflows/ulc-linz-t54-production-cutover.yml"
       - "tooling/ulc-linz-t54-production-release.mjs"
       - "tooling/ulc-linz-t54-production-release.test.mjs"
+      - "tooling/ulc-linz-t54-production-provenance.mjs"
+      - "tooling/ulc-linz-t54-production-provenance.test.mjs"
       - "tooling/ulc-linz-t54-production-readiness.mjs"
       - "tooling/ulc-linz-t54-production-cutover.mjs"
       - "tooling/ulc-linz-release-provenance.mjs"
@@ -51,7 +53,9 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-t54-production-release.mjs
           node --check tooling/ulc-linz-t54-production-readiness.mjs
+          node --check tooling/ulc-linz-t54-production-provenance.mjs
           node --test --test-concurrency=1 \
+            tooling/ulc-linz-t54-production-provenance.test.mjs \
             tooling/ulc-linz-t54-production-release.test.mjs \
             tooling/ulc-linz-t54-production-cutover.test.mjs \
             tooling/ulc-linz-t54-production-readiness.test.mjs
@@ -105,6 +109,7 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-t54-production-release.mjs
           node --test --test-concurrency=1 \
+            tooling/ulc-linz-t54-production-provenance.test.mjs \
             tooling/ulc-linz-t54-production-release.test.mjs \
             tooling/ulc-linz-t54-production-cutover.test.mjs \
             tooling/ulc-linz-t54-production-readiness.test.mjs \
