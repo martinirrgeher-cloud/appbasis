@@ -31,7 +31,7 @@ test("actual Production 70-table/v2, no DELETE -> expand schema first",()=>{
   assert.equal(result.writesApproved,false);
   assert.equal(result.providerMutations,0);
 });
-test("after the expand-only T52 migration, deploy a T48 compatibility Worker before DELETE",()=>{
+test("after the expand-only T52 migration, deploy a T51 compatibility Worker before DELETE",()=>{
   const expanded={...base,set_details_column_count:1,
     set_details_check_count:1,set_read:true,set_insert:true,set_update:true};
   assert.equal(select(expanded,"legacy").next,
@@ -117,14 +117,14 @@ test("the only existing v3 proposal is expand-only and T54 grant is separate",as
   }
   const doc=await readFile("docs/ULC-LINZ-T54-PRODUCTION-CUTOVER.md","utf8");
   for(const term of [
-    "T49", "T52", "T54", "Schema-Expand", "Kompatibilitäts-Worker",
+    "T51", "T52", "T54", "Schema-Expand", "Kompatibilitäts-Worker",
     "DELETE", "TRUNCATE", "Backup", "Rollback", "GO",
   ])assert.ok(doc.includes(term),"missing cutover rationale "+term);
 });
-test("full signed T48 bridge + T54 final sources build in independent disposable trees; Stage unchanged",async()=>{
+test("full signed T51 bridge + T54 final sources build in independent disposable trees; Stage unchanged",async()=>{
   const result=await assembleT54ProductionCutoverSources();
   assert.equal(result.featureId,
-    "ulc-t54-production-transition-from-signed-t49");
+    "ulc-t54-production-transition-from-signed-t51");
   assert.match(result.t54SignedStageCandidateDigest,/^[a-f0-9]{64}$/);
   assert.match(result.bridgeDigest,/^[a-f0-9]{64}$/);
   assert.match(result.finalDigest,/^[a-f0-9]{64}$/);
