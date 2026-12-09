@@ -207,6 +207,10 @@ test("operator workflow only GET, read-only SQL, no deploy/grant/API write",asyn
   const script=await readFile("tooling/ulc-linz-t54-production-readiness.mjs","utf8");
   const wf=await readFile(".github/workflows/ulc-linz-t54-production-readiness.yml","utf8");
   assert.match(script,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
+  assert.match(script,/FROM pg_catalog.pg_attribute/);
+  assert.match(script,/AND NOT attisdropped/);
+  assert.match(script,/AS set_details_any_count/);
+  assert.match(script,/AS set_check_any_count/);
   assert.match(script,/method:"GET"/);
   assert.match(script,/verifyT41EncryptedBackupJobs/);
   assert.match(script,/readLatestT54StageGuardRecoveryEvidence/);
