@@ -389,7 +389,7 @@ async function upload(){
 function ownerSql(args){
   const owner=env("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL");
   const e={...process.env,PGCONNECT_TIMEOUT:"10",
-    PGOPTIONS:"-c statement_timeout=60000 -c lock_timeout=5000"};
+    PGOPTIONS:"-c statement_timeout=60000 -c lock_timeout=5000 -c search_path=public,pg_catalog"};
   for(const n of ["PGHOST","PGHOSTADDR","PGPORT","PGUSER","PGDATABASE",
     "PGSERVICE","PGSERVICEFILE","PGPASSWORD","PGPASSFILE"])delete e[n];
   const check=spawnSync("psql",["-X","-v","ON_ERROR_STOP=1",
