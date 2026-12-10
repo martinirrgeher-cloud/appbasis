@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import {
   verifyStageUpdateSession,normalizeStageUpdateEvidence,
   STAGE_WORKFLOW,STAGE_ENV,STAGE_STATUS,
+  waitForStageWorkerReadback,waitForStageBundle,verifyStageUpdateReceiptTarget,
 } from "./ulc-linz-stage-worker-update.mjs";
 
 const SHA="a".repeat(40);
@@ -102,8 +103,86 @@ test("stable Stage release never contains a Production job, SQL write or push tr
   assert.match(code,/source.stageRoot/);
   assert.match(code,/APPBASIS_BUILD_SHA/);
   assert.match(code,/STAGE P01 LIVE PASS/);
+  assert.match(code,/verifiedStageVersion:updated/);
+  assert.match(code,/verifiedStageBuildSha:actualBuildSha/);
+  assert.match(code,/stage===own\.verifiedStageVersion/);
+  assert.match(code,/actualBuildSha===own\.verifiedStageBuildSha/);
+  assert.match(code,/waitForStageWorkerReadback/);
+  assert.match(code,/waitForStageBundle/);
   assert.doesNotMatch(code,/ALTER TABLE|DROP TABLE|TRUNCATE TABLE|GRANT DELETE|REVOKE DELETE/);
   assert.doesNotMatch(code,/wrangler[\s\S]{0,80}--name",PROD/);
   assert.match(source,/deployApproved:false/);
   assert.match(source,/requiresSeparateStageWorkerGo:true/);
+});
+
+
+test("read-only Stage polling handles previous version and transient version 404 without redeploy",async()=>{
+  let reads=0,opens=0,sleeps=0;
+  const result=await waitForStageWorkerReadback({
+    previousVersion:PREVIOUS,
+    readVersion:async()=>++reads===1?PREVIOUS:NEXT,
+    readWorker:async version=>{
+      assert.equal(version,NEXT);
+      if(++opens===1)throw Error("ULC STAGE WORKER STOP: Cloudflare GET /workers/scripts/appbasis-ulc-linz/versions/"+version+" HTTP 404");
+      return {success:true,result:{resources:{bindings:[]}}};
+    },
+    maxAttempts:5,sleep:async()=>{sleeps++;},
+  });
+  assert.equal(result.version,NEXT);
+  assert.equal(reads,3);
+  assert.equal(opens,2);
+  assert.equal(sleeps,2);
+  await assert.rejects(()=>waitForStageWorkerReadback({
+    previousVersion:PREVIOUS,readVersion:async()=>PREVIOUS,
+    readWorker:async()=>{throw Error("should not be called");},
+    maxAttempts:2,sleep:async()=>{},
+  }),/DO NOT RETRY deploy/);
+  let attempts=0;
+  await assert.rejects(()=>waitForStageWorkerReadback({
+    previousVersion:PREVIOUS,readVersion:async()=>NEXT,
+    readWorker:async()=>{attempts++;throw Error("Cloudflare GET HTTP 403");},
+    maxAttempts:5,sleep:async()=>{throw Error("no repeat expected");},
+  }),/HTTP 403/);
+  assert.equal(attempts,1);
+});
+test("Stage JS propagation waits for all P01/T52/T54 markers, not merely HTTP 200",async()=>{
+  const markers=["P01","T52","T54"];
+  let seen=0,slept=0;
+  assert.equal(await waitForStageBundle({
+    requiredMarkers:markers,maxAttempts:4,
+    fetchBundle:async()=>{
+      const index=seen++;
+      return index===0
+        ?{ok:false,status:404}
+        :{ok:true,status:200,text:async()=>index===1?"P01 T52":"P01 T52 T54"};
+    },sleep:async()=>{slept++;},
+  }),true);
+  assert.equal(seen,3);
+  assert.equal(slept,2);
+  await assert.rejects(()=>waitForStageBundle({
+    requiredMarkers:markers,maxAttempts:2,
+    fetchBundle:async()=>({ok:true,status:200,text:async()=>"P01 only"}),
+    sleep:async()=>{},
+  }),/DO NOT RETRY deploy/);
+  await assert.rejects(()=>waitForStageBundle({
+    requiredMarkers:markers,maxAttempts:2,
+    fetchBundle:async()=>({ok:false,status:401}),
+    sleep:async()=>{throw Error("unexpected retry");},
+  }),/unexpected HTTP 401/);
+});
+test("receipt refuses any drift from exact Stage version and actual live build SHA",()=>{
+  const valid={
+    previousStageVersion:PREVIOUS,verifiedStageVersion:NEXT,
+    actualStageVersion:NEXT,expectedBuildSha:SHA,actualBuildSha:SHA,
+  };
+  assert.equal(verifyStageUpdateReceiptTarget(valid),true);
+  for(const delta of [
+    {verifiedStageVersion:PREVIOUS},
+    {actualStageVersion:PROD},
+    {actualBuildSha:"b".repeat(40)},
+    {actualBuildSha:null},
+    {expectedBuildSha:"invalid"},
+  ]){
+    assert.throws(()=>verifyStageUpdateReceiptTarget({...valid,...delta}),/STOP/);
+  }
 });
