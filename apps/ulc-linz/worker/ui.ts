@@ -44,6 +44,7 @@ import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
 import { ULC_ENVIRONMENT_HTML, ULC_ENVIRONMENT_CSS, ULC_ENVIRONMENT_SCRIPT } from "./environment-indicator-ui";
 import { ULC_DESIGN_SYSTEM_CSS, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
 import { ULC_REGISTRATION_CALENDAR_CSS, ULC_REGISTRATION_CALENDAR_SCRIPT } from "./registration-calendar-ui";
+import { ULC_PERFORMANCE_SCRIPT } from "./performance-metrics";
 
 export const ULC_LINZ_APP_HTML = `<!doctype html>
 <html lang="de">
@@ -2310,7 +2311,8 @@ ${ULC_REGISTRATION_CALENDAR_CSS}
 ${ULC_ENVIRONMENT_CSS}
 `;
 
-export const ULC_LINZ_APP_SCRIPT = `const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
+export const ULC_LINZ_APP_SCRIPT = `${ULC_PERFORMANCE_SCRIPT}
+const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
 const PREPARATION_SECONDS = 3;
 
 const elements = {
@@ -3042,6 +3044,7 @@ function backgroundFlushAttendanceOnLeave(section, dirty, failed, flush) {
 }
 
 async function navigateAppSection(section) {
+  const navStartedAt = ulcPerf.now();
   const current = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection || "home";
   if (current === "u12" && section !== "u12") {
     backgroundFlushAttendanceOnLeave("u12",
@@ -3075,6 +3078,7 @@ async function navigateAppSection(section) {
     if (!closed) return false;
   }
   showAppSection(section);
+  ulcPerf.record(ulcPerf.navigationLabel(section), ulcPerf.now() - navStartedAt);
   return true;
 }
 
@@ -3452,6 +3456,7 @@ async function handleSignOut() {
   showMessage(elements.passwordMessage, "");
   try {
     await requestJson("/api/auth/sign-out", { method: "POST" });
+    ulcPerf.reset();
     resetCountdown();
     setTrainingPlanSessionIdentity("");
     resetAttendanceSessionState();
@@ -3496,6 +3501,7 @@ async function acceptSession(next) {
     const name = next?.identity?.displayName || next?.identity?.username || "Benutzer";
     elements.welcomeEyebrow.textContent = "Guten Tag, " + name;
   }
+  const bootstrapStartedAt = ulcPerf.now();
   await Promise.all([
     bootstrapCountdown(),
     bootstrapMasterdata(),
@@ -3511,6 +3517,7 @@ async function acceptSession(next) {
     bootstrapTrainingDocumentation(),
   ]);
   refreshTrainingBlockCatalogDependency();
+  ulcPerf.record("startup.modules", ulcPerf.now() - bootstrapStartedAt);
 }
 
 async function bootstrapSelfRegistration() {
@@ -8930,6 +8937,8 @@ function showMessage(element, message) {
 }
 
 async function requestJson(path, init = {}) {
+  const requestStartedAt = ulcPerf.now();
+  const metricLabel = ulcPerf.apiLabel(path, init.method);
   const headers = new Headers(init.headers);
   headers.set("accept", "application/json");
   if (init.body !== undefined) headers.set("content-type", "application/json");
@@ -8942,6 +8951,7 @@ async function requestJson(path, init = {}) {
       credentials: "same-origin",
     });
   } catch {
+    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true);
     const error = new Error("NETWORK_ERROR");
     error.status = 0;
     throw error;
@@ -8957,6 +8967,7 @@ async function requestJson(path, init = {}) {
   }
 
   if (!response.ok) {
+    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true);
     const error = new Error(payload?.error?.message || "HTTP_ERROR");
     error.status = response.status;
     error.code = payload?.error?.code || "HTTP_ERROR";
@@ -8969,6 +8980,7 @@ async function requestJson(path, init = {}) {
     }
     throw error;
   }
+  ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt);
   return payload;
 }
 // Browser installation: no offline or user-data caching.
