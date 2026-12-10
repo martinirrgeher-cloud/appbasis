@@ -61,7 +61,8 @@ jobs:
           node --check tooling/ulc-linz-p01-stage-candidate.mjs
           node --check tooling/ulc-linz-p02-stage-candidate.mjs
           node --check tooling/ulc-linz-p03-stage-candidate.mjs
-          node --test --test-concurrency=1 tooling/ulc-linz-stage-worker-update.test.mjs tooling/ulc-linz-p01-stage-candidate.test.mjs tooling/ulc-linz-p02-stage-candidate.test.mjs tooling/ulc-linz-p03-stage-candidate.test.mjs
+          node --check tooling/ulc-linz-p04-stage-candidate.mjs
+          node --test --test-concurrency=1 tooling/ulc-linz-stage-worker-update.test.mjs tooling/ulc-linz-p01-stage-candidate.test.mjs tooling/ulc-linz-p02-stage-candidate.test.mjs tooling/ulc-linz-p03-stage-candidate.test.mjs tooling/ulc-linz-p04-stage-candidate.test.mjs
           test -z "$(git status --porcelain)"
       - name: READ-ONLY main CI, signed T54 Stage and Production, preview DB and bindings preflight
         env:
@@ -70,7 +71,7 @@ jobs:
           APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
           APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
         run: node tooling/ulc-linz-stage-worker-update.mjs preflight
-      - name: Compile T54+P01+P02+P03 full Stage Worker, run regressions and Wrangler dry-run
+      - name: Compile T54+P01+P02+P03+P04 full Stage Worker, run regressions and Wrangler dry-run
         run: node tooling/ulc-linz-stage-worker-update.mjs build
       - name: Deploy exactly one Stage-only Worker and smoke it; verify Production unchanged
         env:
