@@ -18,8 +18,9 @@ import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {readT54ProductionEvidence} from "./ulc-linz-t54-production-provenance.mjs";
 import {P01_STAGE_MARKER,P01_REVISION} from "./ulc-linz-p01-stage-candidate.mjs";
 import {P02_STAGE_MARKER,P02_REVISION} from "./ulc-linz-p02-stage-candidate.mjs";
-import {assembleP03StageCandidate,cleanupP03StageCandidate,
-  P03_STAGE_MARKER,P03_REVISION} from "./ulc-linz-p03-stage-candidate.mjs";
+import {P03_STAGE_MARKER,P03_REVISION} from "./ulc-linz-p03-stage-candidate.mjs";
+import {assembleP04StageCandidate,cleanupP04StageCandidate,
+  P04_STAGE_MARKER,P04_REVISION} from "./ulc-linz-p04-stage-candidate.mjs";
 
 export const STAGE_WORKFLOW="ulc-linz-stage-worker-update.yml";
 export const STAGE_ENV="ulc-linz-stage-update-evidence";
@@ -168,13 +169,26 @@ export function requireP03SignedP02Parent(prior,prod){
   return true;
 }
 
+/** P04a can deploy only after exact independently signed successful P03 LIVE Stage.
+ * Never skip P03 via an older P02/T54-only receipt. */
+export function requireP04SignedP03Parent(prior,prod){
+  must(prior!==null&&typeof prior==="object"&&
+    prior.candidateRevision===P03_REVISION&&
+    GUID.test(prior.stageVersion||"")&&
+    SHA.test(prior.stageBuildSha||"")&&
+    Number.isSafeInteger(prior.evidenceId)&&prior.evidenceId>0&&
+    prior.productionVersion===prod?.productionVersion&&
+    GUID.test(prod.productionVersion||""),
+    "signed successful P03 Stage predecessor receipt required; no direct P02/T54-to-P04 deploy");
+  return true;
+}
 async function signedBaseline(){
   const prod=await readT54ProductionEvidence({
     repo:REPO,sha:env("GITHUB_SHA"),token:env("GH_TOKEN")});
   must(prod&&GUID.test(prod.productionVersion)&&GUID.test(prod.stageVersion),
     "signed T54 Stage and Production baseline absent");
   const prior=await readLatestStageUpdateEvidence();
-  requireP03SignedP02Parent(prior,prod);
+  requireP04SignedP03Parent(prior,prod);
   return {
     prodEvidenceId:prod.deploymentId,
     expectedStage:prior.stageVersion,
@@ -269,11 +283,11 @@ function exec(cmd,args,cwd,extra={}){
 }
 async function build(){
   guard();const b=await state();
-  const source=await assembleP03StageCandidate({keepBuild:true});
+  const source=await assembleP04StageCandidate({keepBuild:true});
   let retained=false;
   try{
-    must(source.featureId==="ulc-p03-stage-api-lifecycle-breakdown"&&
-      source.candidateRevision===P03_REVISION&&
+    must(source.featureId==="ulc-p04a-kindertraining-week-batch"&&
+      source.candidateRevision===P04_REVISION&&
       DIGEST.test(source.candidateDigest)&&
       source.requiresTrainingPlanSchemaVersion===3&&
       source.databaseMigrations===0&&source.providerWrites===0&&
@@ -293,7 +307,7 @@ async function build(){
       must(bound(name,b.old,"plain_text",String(value)),
         "Stage variable would be modified: "+name);
     }
-    const filename="wrangler.ulc-p03-stage.generated.json";
+    const filename="wrangler.ulc-p04-stage.generated.json";
     await writeFile(join(source.stageRoot,"apps/ulc-linz",filename),
       JSON.stringify(cfg,null,2)+"\n",{flag:"wx",mode:0o600});
     exec("pnpm",["install","--frozen-lockfile"],source.stageRoot);
@@ -303,6 +317,7 @@ async function build(){
       "test/p02-deferred-bootstraps.test.ts",
       "test/p02-versioned-assets.test.ts",
       "test/p03-stage-timing.test.ts",
+      "test/p04-stage-week-batch.test.ts",
       "test/training-documentation-service.test.ts"],source.stageRoot);
     exec("pnpm",["exec","wrangler","deploy","--cwd","../ulc-linz",
       "--config",filename,"--dry-run",
@@ -316,8 +331,8 @@ async function build(){
       candidateDigest:source.candidateDigest,
     }),{flag:"wx",mode:0o600});
     retained=true;
-    console.log("STAGE FULL Worker offline TypeScript, P01/P02/P03/T54 regressions and Wrangler dry-run PASS");
-  }finally{if(!retained)await cleanupP03StageCandidate(source);}
+    console.log("STAGE FULL Worker offline TypeScript, P01/P02/P03/P04/T54 regressions and Wrangler dry-run PASS");
+  }finally{if(!retained)await cleanupP04StageCandidate(source);}
 }
 
 /** Bounded, read-only Cloudflare propagation check. A successful mutating
@@ -439,11 +454,11 @@ export function verifyStageUpdateReceiptTarget({
 async function deploy(){
   guard();const b=await fence();
   const own=JSON.parse(await readFile(OWNED,"utf8"));
-  must(own.candidateRevision===P03_REVISION&&DIGEST.test(own.candidateDigest),
+  must(own.candidateRevision===P04_REVISION&&DIGEST.test(own.candidateDigest),
     "wrong candidate to deploy");
   // Single explicit Stage-only mutation, never retry on ambiguous failure.
   exec("pnpm",["exec","wrangler","deploy","--cwd","../ulc-linz",
-    "--config","wrangler.ulc-p03-stage.generated.json",
+    "--config","wrangler.ulc-p04-stage.generated.json",
     "--name",STAGE,"--experimental-provision=false",
     "--experimental-auto-create=false"],
     join(own.stageRoot,"apps/reference"),{
@@ -468,11 +483,12 @@ async function deploy(){
   await waitForStageBundle({
     fetchBundle:()=>fetch(STAGE_URL+"/app.js",{
       headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)}),
-    requiredMarkers:[P01_STAGE_MARKER,P02_STAGE_MARKER,P03_STAGE_MARKER,"T52_INDIVIDUAL_TRAINING_SETS_V1",
+    requiredMarkers:[P01_STAGE_MARKER,P02_STAGE_MARKER,P03_STAGE_MARKER,P04_STAGE_MARKER,"T52_INDIVIDUAL_TRAINING_SETS_V1",
       "T46_ALPHABETISCHE_DROPDOWNS_V1",
       "data-exercise-options-edit-unit-submit",
       "data-exercise-options-delete","ulcPerformanceReport",
-      "recordStageTiming(path, response.headers.get"],
+      "recordStageTiming(path, response.headers.get",
+      "const legacyDailyRead = () => Promise.allSettled("],
   });
   await waitForP02LiveAssets({
     get:path=>fetch(STAGE_URL+path,{
@@ -480,7 +496,8 @@ async function deploy(){
   });
   for(const route of ["/api/modules/training-plans",
     "/api/modules/training-documentation",
-    "/api/modules/exercise-catalog/options"]){
+    "/api/modules/exercise-catalog/options",
+    "/api/modules/kindertraining/sessions?groupId=unused&weekStart=2026-12-07&sessionDates=2026-12-07"]){
     const response=await fetch(STAGE_URL+route,{
       signal:AbortSignal.timeout(30000)});
     must([401,403].includes(response.status),
@@ -498,7 +515,7 @@ async function deploy(){
     ...own,verifiedStageVersion:updated,
     verifiedStageBuildSha:actualBuildSha,
   }),{mode:0o600});
-  console.log("STAGE P03 LIVE PASS: P01/P02/T52/T54 preserved, segmented Stage API timings visible, Production version and grants untouched; no SQL");
+  console.log("STAGE P04 LIVE PASS: P01/P02/P03/T52/T54 preserved, calendar-scoped weekly GET and Stage API timings visible, Production version and grants untouched; no SQL");
 }
 async function record(){
   guard();const b=await fenceAfterDeploy();
@@ -543,7 +560,7 @@ async function fenceAfterDeploy(){
   guard();await mainFence();
   const b=await state();
   const own=JSON.parse(await readFile(OWNED,"utf8"));
-  must(own.candidateRevision===P03_REVISION&&DIGEST.test(own.candidateDigest),
+  must(own.candidateRevision===P04_REVISION&&DIGEST.test(own.candidateDigest),
     "unknown signed Stage candidate");
   const stage=await deployed(STAGE);
   const production=await deployed(PROD);
@@ -573,7 +590,7 @@ async function fenceAfterDeploy(){
 async function cleanup(){
   try{
     const own=JSON.parse(await readFile(OWNED,"utf8"));
-    await cleanupP03StageCandidate(own);
+    await cleanupP04StageCandidate(own);
   }catch(error){if(error?.code!=="ENOENT")throw error;}
 }
 const actions=Object.freeze({preflight,build,deploy,record,cleanup});
