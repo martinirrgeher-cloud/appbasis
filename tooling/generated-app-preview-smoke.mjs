@@ -43,8 +43,36 @@ export async function verifyGeneratedAppPreviewUi({
       throw new Error("Generated app preview UI security headers are incomplete.");
     }
     const body = await response.text();
-    if (!body.includes('src="/app.js"') || !body.includes('href="/app.css"')) {
+    const legacy = body.includes('src="/app.js"') && body.includes('href="/app.css"');
+    // Match ONLY canonical same-origin code paths; never follow arbitrary
+    // HTML-supplied URLs into a connected operator's preview-smoke network.
+    const js = body.match(/<script\\s+type="module"\\s+src="([^"]+)"\\s*>/)?.[1];
+    const css = body.match(/<link\\s+rel="stylesheet"\\s+href="([^"]+)"\\s*\\/?>/)?.[1];
+    const versioned =
+      /^\\/assets\\/ulc-app-[a-z0-9-]+\\.js$/.test(js || "") &&
+      /^\\/assets\\/ulc-app-[a-z0-9-]+\\.css$/.test(css || "");
+    if (!legacy && !versioned) {
       throw new Error("Generated app preview UI is missing generated assets.");
+    }
+    if (versioned) {
+      for (const [assetPath, type] of [
+        [css, "text/css"], [js, "text/javascript"],
+      ]) {
+        const asset = await fetchImpl(normalizedBaseURL + assetPath, {
+          method: "GET",
+          headers: { accept: type },
+          redirect: "error",
+          signal: controller.signal,
+        });
+        if (!(asset instanceof Response) || asset.status !== 200 ||
+            asset.headers.has("set-cookie") ||
+            !String(asset.headers.get("content-type") || "").startsWith(type) ||
+            asset.headers.get("cache-control") !==
+              "public, max-age=31536000, immutable" ||
+            (await asset.text()).length === 0) {
+          throw new Error("Generated app preview versioned asset failed integrity/availability checks.");
+        }
+      }
     }
     return Object.freeze({ status: "ui-reachable" });
   } finally {
