@@ -47,6 +47,20 @@ describe("ULC P02 code-only browser cache: immutable assets and no-store privacy
     expect(await head?.text()).toBe("");
   });
 
+  it("resolves exactly the JS and CSS referenced by the delivered HTML, with no redirects", async () => {
+    const html = await serve("/")!.text();
+    const css = html.match(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/)?.[1];
+    const js = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)?.[1];
+    expect(css).toBe(ULC_LINZ_STATIC_ASSETS.css);
+    expect(js).toBe(ULC_LINZ_STATIC_ASSETS.js);
+    for (const asset of [css!, js!]) {
+      const fetched = serve(asset);
+      expect(fetched?.status).toBe(200);
+      expect(fetched?.headers.get("location")).toBeNull();
+      expect(fetched?.headers.get("cache-control")).toContain("immutable");
+    }
+  });
+
   it("keeps all legacy paths, legal pages, and API routes out of long-lived caching", async () => {
     for (const path of ["/app.js", "/app.css", "/", "/datenschutz", "/datenschutz/"]) {
       expect(serve(path)?.headers.get("cache-control"), path).toBe("no-store");
