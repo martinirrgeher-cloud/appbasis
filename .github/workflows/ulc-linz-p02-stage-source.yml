@@ -9,8 +9,8 @@ on:
       - 'tooling/ulc-linz-stage-worker-update.mjs'
       - 'tooling/ulc-linz-stage-worker-update.test.mjs'
       - '.github/workflows/ulc-linz-stage-worker-update.yml'
-      - 'apps/ulc-linz/test/p02-versioned-assets.test.ts'
-      - 'apps/ulc-linz/test/p02-deferred-bootstraps.test.ts'
+      - 'tooling/fixtures/ulc-linz-p02/p02-versioned-assets.test.ts'
+      - 'tooling/fixtures/ulc-linz-p02/p02-deferred-bootstraps.test.ts'
       - '.github/workflows/ulc-linz-p02-stage-source.yml'
 
 permissions:
