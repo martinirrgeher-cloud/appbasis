@@ -15,6 +15,7 @@ import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 import {T46_BROWSER_SCRIPT} from "./ulc-linz-t46-alphabetic-dropdowns.mjs";
 
 export const P01_BASE_MAIN="04d7feb85f733d4ce1c486d145d11afe0ba7d9db";
+export const P01_REVIEWED_SHA="b3a6479c812f1a435be76800439399b2f2821a9c";
 export const P01_FEATURE="ulc-p01-local-performance-metrics";
 export const P01_REVISION="ulc-p01-t54-stage-baseline-20261210";
 export const P01_STAGE_MARKER="ULC_LINZ_P01_STAGE_CANDIDATE:"+P01_REVISION;
@@ -109,11 +110,21 @@ export async function assembleP01StageCandidate({keepBuild=false}={}){
       {encoding:"utf8",maxBuffer:2_000_000});
     must(!gitSource.error&&gitSource.status===0,"pinned base UI unavailable");
     const latest=await readFile(UI,"utf8");
+    const reviewedUi=spawnSync("git",["show",P01_REVIEWED_SHA+":"+UI],
+      {encoding:"utf8",maxBuffer:2_000_000});
+    must(!reviewedUi.error&&reviewedUi.status===0&&
+      latest===reviewedUi.stdout,
+      "P01 UI changed since reviewed SHA; never include P02 or unreviewed code");
     // Ensures that P01 really is precisely the set of transformations being
     // inserted; updates to ui.ts require an intentional new reviewed diff.
     assert.equal(replayExactUiHunks(gitSource.stdout,patch),latest,
       "P01 diff does not reproduce reviewed feature source");
     const metricsSource=await readFile(METRICS);
+    const reviewedMetrics=spawnSync("git",["show",P01_REVIEWED_SHA+":"+METRICS],
+      {encoding:null,maxBuffer:2_000_000});
+    must(!reviewedMetrics.error&&reviewedMetrics.status===0&&
+      metricsSource.equals(reviewedMetrics.stdout),
+      "P01 metrics changed since reviewed SHA");
     must(metricsSource.includes("ulcPerformanceReport")&&
       metricsSource.includes("SAMPLE_LIMIT = 96")&&
       !metricsSource.includes("localStorage.setItem")&&
