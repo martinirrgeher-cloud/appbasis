@@ -4,7 +4,8 @@ import {readFile} from "node:fs/promises";
 import {
   verifyStageUpdateSession,normalizeStageUpdateEvidence,
   STAGE_WORKFLOW,STAGE_ENV,STAGE_STATUS,
-  waitForStageWorkerReadback,waitForStageBundle,verifyStageUpdateReceiptTarget,
+  waitForStageWorkerReadback,waitForStageBundle,waitForP02LiveAssets,
+  verifyStageUpdateReceiptTarget,requireP02SignedP01Parent,
 } from "./ulc-linz-stage-worker-update.mjs";
 
 const SHA="a".repeat(40);
@@ -102,7 +103,13 @@ test("stable Stage release never contains a Production job, SQL write or push tr
   assert.match(code,/--dry-run/);
   assert.match(code,/source.stageRoot/);
   assert.match(code,/APPBASIS_BUILD_SHA/);
-  assert.match(code,/STAGE P01 LIVE PASS/);
+  assert.match(code,/STAGE P02 LIVE PASS/);
+  assert.match(code,/assembleP02StageCandidate/);
+  assert.match(code,/requireP02SignedP01Parent\(prior,prod\)/);
+  assert.doesNotMatch(code,/prior\?\.stageVersion\|\|prod\.stageVersion/);
+  assert.doesNotMatch(code,/prior\?\.evidenceId\|\|null/);
+  assert.match(code,/candidateRevision===P02_REVISION/);
+  assert.match(code,/waitForP02LiveAssets/);
   assert.match(code,/verifiedStageVersion:updated/);
   assert.match(code,/verifiedStageBuildSha:actualBuildSha/);
   assert.match(code,/stage===own\.verifiedStageVersion/);
@@ -185,4 +192,78 @@ test("receipt refuses any drift from exact Stage version and actual live build S
   ]){
     assert.throws(()=>verifyStageUpdateReceiptTarget({...valid,...delta}),/STOP/);
   }
+});
+
+
+test("P02 read-only live public-asset smoke waits for propagation and no private cache",async()=>{
+  const css="/assets/ulc-app-abc-1.css",js="/assets/ulc-app-def-2.js";
+  const old="<html><script type=\"module\" src=\"/app.js\"></script></html>";
+  const html='<html><link rel="stylesheet" href="'+css+'"><script type="module" src="'+js+'"></script></html>';
+  const safe=(data,type,immutable)=>new Response(data,{
+    status:200,headers:{
+      "cache-control":immutable?"public, max-age=31536000, immutable":"no-store",
+      "content-type":type,"x-content-type-options":"nosniff",
+    },
+  });
+  let pages=0,sleeps=0;
+  const result=await waitForP02LiveAssets({
+    maxAttempts:5,sleep:async()=>{sleeps++;},
+    get:async path=>{
+      if(path==="/")return safe(++pages===1?old:html,"text/html",false);
+      if(pages===2)return new Response(null,{status:404});
+      if(path===js)return safe(
+        "/* ULC_LINZ_P02_STAGE_CANDIDATE:ulc-p02a-p02b-stage-faststart-20261210 */"+
+        "/* ULC_LINZ_P01_STAGE_CANDIDATE:ulc-p01-t54-stage-baseline-20261210 */",
+        "text/javascript",true);
+      if(path===css)return safe("body{}","text/css",true);
+      throw Error("untrusted path");
+    },
+  });
+  assert.equal(result.js,js);
+  assert.equal(result.css,css);
+  assert.equal(pages,3);
+  assert.equal(sleeps,2);
+  await assert.rejects(()=>waitForP02LiveAssets({
+    maxAttempts:2,sleep:async()=>{},
+    get:async path=>path==="/"?safe(html,"text/html",false):
+      new Response("sensitive",{status:200,headers:{
+        "cache-control":"private", "content-type":"text/javascript",
+        "x-content-type-options":"nosniff",
+      }}),
+  }),/unsafe static asset headers/);
+  await assert.rejects(()=>waitForP02LiveAssets({
+    maxAttempts:2,sleep:async()=>{},
+    get:async path=>path==="/"?safe(old,"text/html",false):
+      new Response(null,{status:404}),
+  }),/DO NOT RETRY deploy/);
+  await assert.rejects(()=>waitForP02LiveAssets({
+    maxAttempts:2,sleep:async()=>{},
+    get:async path=>path==="/"?safe(html,"text/html",true):
+      safe("irrelevant","text/javascript",true),
+  }),/Stage HTML must remain no-store/);
+});
+
+
+test("P02 must have exact signed P01 predecessor; no T54-only or forged source",()=>{
+  const actual={
+    stageVersion:NEXT,stageBuildSha:SHA,evidenceId:8453789304,
+    productionVersion:PROD,candidateRevision:"ulc-p01-t54-stage-baseline-20261210",
+  };
+  const expected={productionVersion:PROD};
+  assert.equal(requireP02SignedP01Parent(actual,expected),true);
+  for(const candidate of [
+    null,undefined,{},
+    {...actual,candidateRevision:"ulc-t54-option-lifecycle-stage"},
+    {...actual,candidateRevision:"ulc-p02a-p02b-stage-faststart-20261210"},
+    {...actual,productionVersion:PREVIOUS},
+    {...actual,evidenceId:null},
+    {...actual,stageVersion:"untrusted"},
+    {...actual,stageBuildSha:"wrong"},
+  ]){
+    assert.throws(()=>requireP02SignedP01Parent(candidate,expected),
+      /signed successful P01 Stage predecessor receipt required/,
+      "must not permit a P02 deploy without signed P01 receipt");
+  }
+  assert.throws(()=>requireP02SignedP01Parent(actual,
+    {productionVersion:PREVIOUS}),/signed successful P01 Stage predecessor receipt required/);
 });
