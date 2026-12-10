@@ -44,6 +44,7 @@ import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
 import { ULC_ENVIRONMENT_HTML, ULC_ENVIRONMENT_CSS, ULC_ENVIRONMENT_SCRIPT } from "./environment-indicator-ui";
 import { ULC_DESIGN_SYSTEM_CSS, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
 import { ULC_REGISTRATION_CALENDAR_CSS, ULC_REGISTRATION_CALENDAR_SCRIPT } from "./registration-calendar-ui";
+import { ULC_PERFORMANCE_SCRIPT } from "./performance-metrics";
 
 export const ULC_LINZ_APP_HTML = `<!doctype html>
 <html lang="de">
@@ -152,11 +153,22 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
             <button class="app-nav__link" type="button" data-nav-view="useful" data-nav-priority="8" hidden disabled>Nützliches</button>
             <div class="app-nav__overflow-footer">
               <a class="app-nav__link" href="/datenschutz">Datenschutzinformation</a>
+              <button class="app-nav__link" id="app-performance-open" type="button">Ladezeiten anzeigen</button>
               <button class="app-nav__link app-nav__signout" id="app-sign-out" type="button">Abmelden / Benutzer wechseln</button>
             </div>
           </div>
         </nav>
 
+        <dialog id="app-performance-dialog" aria-labelledby="app-performance-heading">
+          <h2 id="app-performance-heading">Ladezeiten (lokale Diagnose)</h2>
+          <p>Nur gruppierte Zeiten und Aufrufzahlen dieser Sitzung, keine Namen, IDs oder Trainingsinhalte. Bei Bedarf die Werte kopieren und an die Entwicklung weitergeben.</p>
+          <label for="app-performance-output">Messwerte (Millisekunden)</label>
+          <textarea id="app-performance-output" rows="12" readonly spellcheck="false"></textarea>
+          <div class="masterdata-form-actions">
+            <button type="button" class="button button--secondary" id="app-performance-copy">Werte kopieren</button>
+            <button type="button" class="button button--primary" id="app-performance-close">Schließen</button>
+          </div>
+        </dialog>
 ${ULC_NETWORK_STATUS_HTML}
         <main class="content">
           <section class="app-section" data-app-section="home" id="start">
@@ -906,6 +918,12 @@ body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--page); 
 button, input, select, textarea { font: inherit; }
 [hidden] { display: none !important; }
 .app-shell { min-height: 100vh; }
+#app-performance-dialog { width: min(94vw, 42rem); max-height: 85dvh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; background: var(--card); color: var(--text); }
+#app-performance-dialog::backdrop { background: rgb(15 23 42 / 45%); }
+#app-performance-dialog h2 { margin: 0 0 8px; }
+#app-performance-dialog p { font-size: .85rem; color: var(--secondary); }
+#app-performance-dialog label { display: block; margin: 10px 0 6px; font-size: .82rem; }
+#app-performance-output { display: block; width: 100%; min-height: 15rem; margin-bottom: 12px; font: .78rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
 .app-header {
   position: sticky;
   top: 0;
@@ -2310,7 +2328,8 @@ ${ULC_REGISTRATION_CALENDAR_CSS}
 ${ULC_ENVIRONMENT_CSS}
 `;
 
-export const ULC_LINZ_APP_SCRIPT = `const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
+export const ULC_LINZ_APP_SCRIPT = `${ULC_PERFORMANCE_SCRIPT}
+const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
 const PREPARATION_SECONDS = 3;
 
 const elements = {
@@ -3452,6 +3471,7 @@ async function handleSignOut() {
   showMessage(elements.passwordMessage, "");
   try {
     await requestJson("/api/auth/sign-out", { method: "POST" });
+    ulcPerf.reset();
     resetCountdown();
     setTrainingPlanSessionIdentity("");
     resetAttendanceSessionState();
@@ -3496,6 +3516,7 @@ async function acceptSession(next) {
     const name = next?.identity?.displayName || next?.identity?.username || "Benutzer";
     elements.welcomeEyebrow.textContent = "Guten Tag, " + name;
   }
+  const bootstrapStartedAt = ulcPerf.now();
   await Promise.all([
     bootstrapCountdown(),
     bootstrapMasterdata(),
@@ -3511,6 +3532,7 @@ async function acceptSession(next) {
     bootstrapTrainingDocumentation(),
   ]);
   refreshTrainingBlockCatalogDependency();
+  ulcPerf.record("startup.modules", ulcPerf.now() - bootstrapStartedAt);
 }
 
 async function bootstrapSelfRegistration() {
@@ -5544,6 +5566,12 @@ function showAppSection(section) {
     (section === "training-plans" && trainingPlansReady) ||
     (section === "training-documentation" && trainingDocumentationReady);
   const target = allowed ? section : "home";
+  // Measure only the actual DOM/scroll section switch after ALL async leave
+  // guards have finished. The common showAppSection path also covers
+  // "Planung → Dokumentation" shortcuts that bypass navigateAppSection.
+  const previous = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection;
+  const navStartedAt = typeof ulcPerf !== "undefined" && previous !== target
+    ? ulcPerf.now() : null;
   if (target !== "countdown") closeCountdownSettings();
   document.body.classList.toggle("countdown-screen-active", target === "countdown");
   if (target === "countdown") syncCountdownViewportInsets();
@@ -5559,6 +5587,9 @@ function showAppSection(section) {
     document.querySelector("[data-app-section='" + target + "']")?.scrollIntoView({ block: "start" });
   } else {
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  if (navStartedAt !== null) {
+    ulcPerf.record(ulcPerf.navigationLabel(target), ulcPerf.now() - navStartedAt);
   }
   if (target === "masterdata") void loadMasterdata();
   if (target === "users") void prepareUserAdminView();
@@ -8930,6 +8961,9 @@ function showMessage(element, message) {
 }
 
 async function requestJson(path, init = {}) {
+  const requestStartedAt = ulcPerf.now();
+  const metricGeneration = ulcPerf.epoch();
+  const metricLabel = ulcPerf.apiLabel(path, init.method);
   const headers = new Headers(init.headers);
   headers.set("accept", "application/json");
   if (init.body !== undefined) headers.set("content-type", "application/json");
@@ -8942,6 +8976,7 @@ async function requestJson(path, init = {}) {
       credentials: "same-origin",
     });
   } catch {
+    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true, metricGeneration);
     const error = new Error("NETWORK_ERROR");
     error.status = 0;
     throw error;
@@ -8957,6 +8992,7 @@ async function requestJson(path, init = {}) {
   }
 
   if (!response.ok) {
+    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true, metricGeneration);
     const error = new Error(payload?.error?.message || "HTTP_ERROR");
     error.status = response.status;
     error.code = payload?.error?.code || "HTTP_ERROR";
@@ -8969,8 +9005,31 @@ async function requestJson(path, init = {}) {
     }
     throw error;
   }
+  ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, false, metricGeneration);
   return payload;
 }
+// Local, read-only operator diagnostics; opened only by an authenticated user.
+const ulcPerfDialog = document.querySelector("#app-performance-dialog");
+const ulcPerfOutput = document.querySelector("#app-performance-output");
+document.querySelector("#app-performance-open")?.addEventListener("click", () => {
+  if (!ulcPerfDialog || !ulcPerfOutput ||
+      document.querySelector("#app-view")?.hidden !== false) return;
+  ulcPerfOutput.value = JSON.stringify(window.ulcPerformanceReport(), null, 2);
+  ulcPerfDialog.showModal();
+});
+document.querySelector("#app-performance-close")?.addEventListener("click", () => {
+  ulcPerfDialog?.close();
+});
+document.querySelector("#app-performance-copy")?.addEventListener("click", async () => {
+  if (!ulcPerfOutput || !ulcPerfDialog?.open) return;
+  try {
+    await navigator.clipboard.writeText(ulcPerfOutput.value);
+  } catch {
+    // Older Android browsers: keep the sanitized report selectable for manual copy.
+    ulcPerfOutput.focus();
+    ulcPerfOutput.select();
+  }
+});
 // Browser installation: no offline or user-data caching.
 const ulcInstallButton = document.querySelector("#app-install");
 let ulcDeferredInstallPrompt = null;
