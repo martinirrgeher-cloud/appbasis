@@ -9,6 +9,9 @@ on:
       - "apps/ulc-linz/test/p01-performance-measurement.test.ts"
       - "tooling/ulc-linz-p01-stage-candidate.mjs"
       - "tooling/ulc-linz-p01-stage-candidate.test.mjs"
+      - "tooling/ulc-linz-stage-worker-update.mjs"
+      - "tooling/ulc-linz-stage-worker-update.test.mjs"
+      - ".github/workflows/ulc-linz-stage-worker-update.yml"
       - ".github/workflows/ulc-linz-p01-stage-source.yml"
 
 permissions:
@@ -46,9 +49,12 @@ jobs:
           test -z "${CLOUDFLARE_API_TOKEN:-}"
           test -z "${APPBASIS_DATABASE_URL:-}"
           ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-p01-stage-source.yml
+          ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-stage-worker-update.yml
           node --check tooling/ulc-linz-p01-stage-candidate.mjs
+          node --check tooling/ulc-linz-stage-worker-update.mjs
+          node --check tooling/ulc-linz-stage-worker-update.test.mjs
           node --check tooling/ulc-linz-p01-stage-candidate.test.mjs
           pnpm install --frozen-lockfile
-          node --test --test-concurrency=1 tooling/ulc-linz-p01-stage-candidate.test.mjs
+          node --test --test-concurrency=1 tooling/ulc-linz-p01-stage-candidate.test.mjs tooling/ulc-linz-stage-worker-update.test.mjs
           git diff --check
           test -z "$(git status --porcelain)"
