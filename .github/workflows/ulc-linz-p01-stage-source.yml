@@ -1,0 +1,54 @@
+# P01 stage composition: source-only; absolutely no Provider credentials, deploy or SQL.
+name: ULC P01 T54 Stage candidate source checks (NO DEPLOY)
+
+on:
+  pull_request:
+    paths:
+      - "apps/ulc-linz/worker/ui.ts"
+      - "apps/ulc-linz/worker/performance-metrics.ts"
+      - "apps/ulc-linz/test/p01-performance-measurement.test.ts"
+      - "tooling/ulc-linz-p01-stage-candidate.mjs"
+      - "tooling/ulc-linz-p01-stage-candidate.test.mjs"
+      - ".github/workflows/ulc-linz-p01-stage-source.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-p01-stage-source-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact review source with pinned P01 ancestor
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Setup pinned pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - name: Setup Node 24
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify source runner, YAML syntax, tests and no credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${CLOUDFLARE_API_TOKEN:-}"
+          test -z "${APPBASIS_DATABASE_URL:-}"
+          ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-p01-stage-source.yml
+          node --check tooling/ulc-linz-p01-stage-candidate.mjs
+          node --check tooling/ulc-linz-p01-stage-candidate.test.mjs
+          pnpm install --frozen-lockfile
+          node --test --test-concurrency=1 tooling/ulc-linz-p01-stage-candidate.test.mjs
+          git diff --check
+          test -z "$(git status --porcelain)"
