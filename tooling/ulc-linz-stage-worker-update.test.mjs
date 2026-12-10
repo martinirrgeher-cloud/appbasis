@@ -5,7 +5,7 @@ import {
   verifyStageUpdateSession,normalizeStageUpdateEvidence,
   STAGE_WORKFLOW,STAGE_ENV,STAGE_STATUS,
   waitForStageWorkerReadback,waitForStageBundle,waitForP02LiveAssets,
-  verifyStageUpdateReceiptTarget,requireP02SignedP01Parent,
+  verifyStageUpdateReceiptTarget,requireP02SignedP01Parent,requireP03SignedP02Parent,
 } from "./ulc-linz-stage-worker-update.mjs";
 
 const SHA="a".repeat(40);
@@ -103,13 +103,16 @@ test("stable Stage release never contains a Production job, SQL write or push tr
   assert.match(code,/--dry-run/);
   assert.match(code,/source.stageRoot/);
   assert.match(code,/APPBASIS_BUILD_SHA/);
-  assert.match(code,/STAGE P02 LIVE PASS/);
-  assert.match(code,/assembleP02StageCandidate/);
-  assert.match(code,/requireP02SignedP01Parent\(prior,prod\)/);
+  assert.match(code,/STAGE P03 LIVE PASS/);
+  assert.match(code,/assembleP03StageCandidate/);
+  assert.match(code,/requireP03SignedP02Parent\(prior,prod\)/);
   assert.doesNotMatch(code,/prior\?\.stageVersion\|\|prod\.stageVersion/);
   assert.doesNotMatch(code,/prior\?\.evidenceId\|\|null/);
-  assert.match(code,/candidateRevision===P02_REVISION/);
+  assert.match(code,/candidateRevision===P03_REVISION/);
   assert.match(code,/waitForP02LiveAssets/);
+  assert.match(code,/P03_STAGE_MARKER/);
+  assert.match(code,/server-timing/);
+  assert.match(code,/private|no-store/);
   assert.match(code,/verifiedStageVersion:updated/);
   assert.match(code,/verifiedStageBuildSha:actualBuildSha/);
   assert.match(code,/stage===own\.verifiedStageVersion/);
@@ -266,4 +269,28 @@ test("P02 must have exact signed P01 predecessor; no T54-only or forged source",
   }
   assert.throws(()=>requireP02SignedP01Parent(actual,
     {productionVersion:PREVIOUS}),/signed successful P01 Stage predecessor receipt required/);
+});
+
+
+test("P03 must chain to signed successful P02 Stage, never direct to T54/P01",()=>{
+  const existing={
+    stageVersion:NEXT,stageBuildSha:SHA,evidenceId:8454856169,
+    productionVersion:PROD,
+    candidateRevision:"ulc-p02a-p02b-stage-faststart-20261210",
+  };
+  const expected={productionVersion:PROD};
+  assert.equal(requireP03SignedP02Parent(existing,expected),true);
+  for(const candidate of [
+    null,undefined,{}, {...existing,candidateRevision:"ulc-t54-option-lifecycle-stage"},
+    {...existing,candidateRevision:"ulc-p01-t54-stage-baseline-20261210"},
+    {...existing,candidateRevision:"ulc-p03-stage-request-breakdown-20261210"},
+    {...existing,productionVersion:PREVIOUS},
+    {...existing,evidenceId:null},{...existing,stageVersion:"bad"},
+    {...existing,stageBuildSha:"bad"},
+  ]){
+    assert.throws(()=>requireP03SignedP02Parent(candidate,expected),
+      /signed successful P02 Stage predecessor receipt required/);
+  }
+  assert.throws(()=>requireP03SignedP02Parent(existing,
+    {productionVersion:PREVIOUS}),/signed successful P02 Stage predecessor receipt required/);
 });
