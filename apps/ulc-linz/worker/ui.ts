@@ -9062,6 +9062,34 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 ${ULC_REGISTRATION_CALENDAR_SCRIPT}
 `;
 
+/**
+ * P02: Versioned, PUBLIC code-only assets. Use separate deterministic fingerprints
+ * (not a security signature) so a new deployment never reuses a stale JS/CSS
+ * cache entry. Neither the HTML nor authenticated API responses are cacheable.
+ *
+ * The fingerprints are generated once per isolated Worker startup. The old
+ * /app.js and /app.css paths remain no-store for legacy references.
+ */
+function ulcStaticAssetFingerprint(source: string): string {
+  let left = 0x811c9dc5;
+  let right = 0x7dc4e1f3;
+  for (let i = 0; i < source.length; i++) {
+    const code = source.charCodeAt(i);
+    left = Math.imul(left ^ code, 0x01000193);
+    right = Math.imul(right ^ code, 0x5bd1e995);
+  }
+  return (left >>> 0).toString(36) + "-" +
+    (right >>> 0).toString(36) + "-" + source.length.toString(36);
+}
+
+export const ULC_LINZ_STATIC_ASSETS = Object.freeze({
+  css: "/assets/ulc-app-" + ulcStaticAssetFingerprint(ULC_LINZ_APP_CSS) + ".css",
+  js: "/assets/ulc-app-" + ulcStaticAssetFingerprint(ULC_LINZ_APP_SCRIPT) + ".js",
+});
+const ULC_LINZ_VERSIONED_HTML = ULC_LINZ_APP_HTML
+  .replace('href="/app.css"', 'href="' + ULC_LINZ_STATIC_ASSETS.css + '"')
+  .replace('src="/app.js"', 'src="' + ULC_LINZ_STATIC_ASSETS.js + '"');
+
 export function generatedUiResponse(request: Request): Response | null {
   const pathname = new URL(request.url).pathname;
   if (request.method !== "GET" && request.method !== "HEAD") return null;
@@ -9070,7 +9098,7 @@ export function generatedUiResponse(request: Request): Response | null {
 
   if (pathname === "/") {
     return staticResponse(
-      ULC_LINZ_APP_HTML,
+      ULC_LINZ_VERSIONED_HTML,
       "text/html; charset=utf-8",
       request.method === "HEAD",
       true,
@@ -9084,6 +9112,25 @@ export function generatedUiResponse(request: Request): Response | null {
       true,
     );
   }
+  if (pathname === ULC_LINZ_STATIC_ASSETS.css) {
+    return staticResponse(
+      ULC_LINZ_APP_CSS,
+      "text/css; charset=utf-8",
+      request.method === "HEAD",
+      false,
+      true,
+    );
+  }
+  if (pathname === ULC_LINZ_STATIC_ASSETS.js) {
+    return staticResponse(
+      ULC_LINZ_APP_SCRIPT,
+      "text/javascript; charset=utf-8",
+      request.method === "HEAD",
+      false,
+      true,
+    );
+  }
+  // Old, non-versioned aliases remain uncached to prevent stale responses.
   if (pathname === "/app.css") {
     return staticResponse(
       ULC_LINZ_APP_CSS,
@@ -9106,9 +9153,10 @@ function staticResponse(
   contentType: string,
   headOnly: boolean,
   html = false,
+  immutable = false,
 ): Response {
   const headers = new Headers({
-    "cache-control": "no-store",
+    "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-store",
     "content-type": contentType,
     "x-content-type-options": "nosniff",
   });
