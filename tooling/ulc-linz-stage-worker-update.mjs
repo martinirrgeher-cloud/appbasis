@@ -138,22 +138,36 @@ export async function readLatestStageUpdateEvidence(){
     "Stage evidence source not ancestor of current main");
   return e;
 }
+/** Fail closed: P02 is an incremental upgrade from *signed P01 Stage*, never
+ * directly from the older T54 Stage. The success receipt is independently
+ * authenticated by readLatestStageUpdateEvidence() and its run proof.
+ */
+export function requireP02SignedP01Parent(prior,prod){
+  must(prior!==null&&typeof prior==="object"&&
+    prior.candidateRevision===P01_REVISION&&
+    GUID.test(prior.stageVersion||"")&&
+    SHA.test(prior.stageBuildSha||"")&&
+    Number.isSafeInteger(prior.evidenceId)&&prior.evidenceId>0&&
+    prior.productionVersion===prod?.productionVersion&&
+    GUID.test(prod.productionVersion||""),
+    "signed successful P01 Stage predecessor receipt required; no direct T54-to-P02 deploy");
+  return true;
+}
+
 async function signedBaseline(){
   const prod=await readT54ProductionEvidence({
     repo:REPO,sha:env("GITHUB_SHA"),token:env("GH_TOKEN")});
   must(prod&&GUID.test(prod.productionVersion)&&GUID.test(prod.stageVersion),
     "signed T54 Stage and Production baseline absent");
   const prior=await readLatestStageUpdateEvidence();
-  if(prior)must(prior.productionVersion===prod.productionVersion&&
-    prior.candidateRevision===P01_REVISION,
-    "newer Stage evidence drift or exact candidate already released");
+  requireP02SignedP01Parent(prior,prod);
   return {
     prodEvidenceId:prod.deploymentId,
-    expectedStage:prior?.stageVersion||prod.stageVersion,
-    expectedStageBuild:prior?.stageBuildSha||prod.stageBuildSha,
+    expectedStage:prior.stageVersion,
+    expectedStageBuild:prior.stageBuildSha,
     expectedProduction:prod.productionVersion,
-    priorEvidenceId:prior?.evidenceId||null,
-    previousCandidateRevision:prior?.candidateRevision||null,
+    priorEvidenceId:prior.evidenceId,
+    previousCandidateRevision:prior.candidateRevision,
   };
 }
 async function preflight(){
