@@ -210,7 +210,7 @@ test("P02 read-only live public-asset smoke waits for propagation and no private
       if(pages===2)return new Response(null,{status:404});
       if(path===js)return safe(
         "/* ULC_LINZ_P02_STAGE_CANDIDATE:ulc-p02a-p02b-stage-faststart-20261210 */"+
-        "/* ULC_LINZ_P01_STAGE_CANDIDATE */",
+        "/* ULC_LINZ_P01_STAGE_CANDIDATE:ulc-p01-t54-stage-baseline-20261210 */",
         "text/javascript",true);
       if(path===css)return safe("body{}","text/css",true);
       throw Error("untrusted path");
