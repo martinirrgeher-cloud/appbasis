@@ -1,0 +1,112 @@
+/**
+ * P01: local, privacy-preserving ULC latency sampling.
+ *
+ * Kept inside the existing browser bundle; it has no network sender, persistent
+ * storage, cookies, user IDs, query strings, request bodies or raw URLs.
+ * All timings are approximate browser wall-clock measurements, NOT server SQL time.
+ * P50/P95 use a bounded window of the last 96 samples for each fixed group.
+ */
+export const ULC_PERFORMANCE_SCRIPT = `
+const ulcPerf = (() => {
+  const SAMPLE_LIMIT = 96;
+  const buckets = new Map();
+  const moduleNames = new Set([
+    "home", "countdown", "masterdata", "users", "registration",
+    "kindertraining", "u12", "u14", "kids", "exercise-catalog",
+    "training-blocks", "training-plans", "training-documentation",
+    "auth", "other",
+  ]);
+
+  function now() {
+    return performance.now();
+  }
+
+  function groupForRequest(path) {
+    // All dynamic IDs and query strings are discarded before aggregation.
+    const route = String(path || "").split("?", 1)[0];
+    if (route.startsWith("/api/auth/")) return "auth";
+    if (route.startsWith("/api/admin/")) return "users";
+    for (const [prefix, group] of [
+      ["/api/modules/training-documentation", "training-documentation"],
+      ["/api/modules/training-plans", "training-plans"],
+      ["/api/modules/training-blocks", "training-blocks"],
+      ["/api/modules/exercise-catalog", "exercise-catalog"],
+      ["/api/modules/kindertraining", "kindertraining"],
+      ["/api/modules/athletes", "masterdata"],
+      ["/api/modules/countdown", "countdown"],
+      ["/api/modules/u12", "u12"],
+      ["/api/modules/u14", "u14"],
+      ["/api/modules/kids", "kids"],
+      ["/api/modules/youth-categories", "kids"],
+    ]) {
+      if (route === prefix || route.startsWith(prefix + "/")) return group;
+    }
+    return "other";
+  }
+
+  function apiLabel(path, method) {
+    const operation = String(method || "GET").toUpperCase() === "GET"
+      ? "get" : "write";
+    return "api." + operation + "." + groupForRequest(path);
+  }
+
+  function navigationLabel(section) {
+    return moduleNames.has(section) ? "nav." + section : "nav.other";
+  }
+
+  function isAllowedLabel(label) {
+    if (label === "startup.modules") return true;
+    const match = /^(nav|api\\.get|api\\.write)\\.([a-z0-9-]+)$/.exec(label);
+    return !!match && moduleNames.has(match[2]);
+  }
+
+  function record(label, durationMs, failed = false) {
+    if (typeof label !== "string" || !isAllowedLabel(label) ||
+        !Number.isFinite(durationMs) || durationMs < 0) return;
+    let bucket = buckets.get(label);
+    if (!bucket) {
+      bucket = { calls: 0, errors: 0, totalMs: 0, samples: [] };
+      buckets.set(label, bucket);
+    }
+    bucket.calls += 1;
+    bucket.errors += failed === true ? 1 : 0;
+    bucket.totalMs += durationMs;
+    if (bucket.samples.length >= SAMPLE_LIMIT) bucket.samples.shift();
+    bucket.samples.push(durationMs);
+  }
+
+  function percentile(samples, ratio) {
+    if (samples.length === 0) return 0;
+    const sorted = samples.slice().sort((a, b) => a - b);
+    return sorted[Math.max(0, Math.ceil(sorted.length * ratio) - 1)];
+  }
+
+  function report() {
+    const round = (value) => Math.round(value * 10) / 10;
+    return Object.freeze({
+      version: 1,
+      scope: "Browser timings only; no server or database attribution",
+      metrics: Object.freeze([...buckets.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([group, bucket]) => Object.freeze({
+          group,
+          calls: bucket.calls,
+          errors: bucket.errors,
+          meanMs: round(bucket.totalMs / bucket.calls),
+          p50Ms: round(percentile(bucket.samples, 0.5)),
+          p95Ms: round(percentile(bucket.samples, 0.95)),
+        }))),
+    });
+  }
+
+  // Read only. The only exported browser surface contains fixed aggregate
+  // groups and counts; it cannot enumerate URLs, IDs or response bodies.
+  Object.defineProperty(window, "ulcPerformanceReport", {
+    configurable: false, enumerable: false, writable: false, value: report,
+  });
+  return Object.freeze({
+    now, apiLabel, navigationLabel, record,
+    reset: () => { buckets.clear(); },
+  });
+})();
+`;
