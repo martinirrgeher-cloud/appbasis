@@ -46,11 +46,11 @@ export async function verifyGeneratedAppPreviewUi({
     const legacy = body.includes('src="/app.js"') && body.includes('href="/app.css"');
     // Match ONLY canonical same-origin code paths; never follow arbitrary
     // HTML-supplied URLs into a connected operator's preview-smoke network.
-    const js = body.match(/<script\\s+type="module"\\s+src="([^"]+)"\\s*>/)?.[1];
-    const css = body.match(/<link\\s+rel="stylesheet"\\s+href="([^"]+)"\\s*\\/?>/)?.[1];
+    const js = body.match(/<script\s+type="module"\s+src="([^"]+)"\s*>/)?.[1];
+    const css = body.match(/<link\s+rel="stylesheet"\s+href="([^"]+)"\s*\/?>/)?.[1];
     const versioned =
-      /^\\/assets\\/ulc-app-[a-z0-9-]+\\.js$/.test(js || "") &&
-      /^\\/assets\\/ulc-app-[a-z0-9-]+\\.css$/.test(css || "");
+      /^\/assets\/ulc-app-[a-z0-9-]+\.js$/.test(js || "") &&
+      /^\/assets\/ulc-app-[a-z0-9-]+\.css$/.test(css || "");
     if (!legacy && !versioned) {
       throw new Error("Generated app preview UI is missing generated assets.");
     }
