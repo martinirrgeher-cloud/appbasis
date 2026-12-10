@@ -3061,8 +3061,6 @@ function backgroundFlushAttendanceOnLeave(section, dirty, failed, flush) {
 }
 
 async function navigateAppSection(section) {
-  // This navigation handler is also exercised in isolated P07 save/CAS harnesses.
-  const navStartedAt = typeof ulcPerf === "undefined" ? null : ulcPerf.now();
   const current = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection || "home";
   if (current === "u12" && section !== "u12") {
     backgroundFlushAttendanceOnLeave("u12",
@@ -3096,9 +3094,6 @@ async function navigateAppSection(section) {
     if (!closed) return false;
   }
   showAppSection(section);
-  if (navStartedAt !== null) {
-    ulcPerf.record(ulcPerf.navigationLabel(section), ulcPerf.now() - navStartedAt);
-  }
   return true;
 }
 
@@ -5571,6 +5566,12 @@ function showAppSection(section) {
     (section === "training-plans" && trainingPlansReady) ||
     (section === "training-documentation" && trainingDocumentationReady);
   const target = allowed ? section : "home";
+  // Measure only the actual DOM/scroll section switch after ALL async leave
+  // guards have finished. The common showAppSection path also covers
+  // "Planung → Dokumentation" shortcuts that bypass navigateAppSection.
+  const previous = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection;
+  const navStartedAt = typeof ulcPerf !== "undefined" && previous !== target
+    ? ulcPerf.now() : null;
   if (target !== "countdown") closeCountdownSettings();
   document.body.classList.toggle("countdown-screen-active", target === "countdown");
   if (target === "countdown") syncCountdownViewportInsets();
@@ -5586,6 +5587,9 @@ function showAppSection(section) {
     document.querySelector("[data-app-section='" + target + "']")?.scrollIntoView({ block: "start" });
   } else {
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  if (navStartedAt !== null) {
+    ulcPerf.record(ulcPerf.navigationLabel(target), ulcPerf.now() - navStartedAt);
   }
   if (target === "masterdata") void loadMasterdata();
   if (target === "users") void prepareUserAdminView();
@@ -8958,6 +8962,7 @@ function showMessage(element, message) {
 
 async function requestJson(path, init = {}) {
   const requestStartedAt = ulcPerf.now();
+  const metricGeneration = ulcPerf.epoch();
   const metricLabel = ulcPerf.apiLabel(path, init.method);
   const headers = new Headers(init.headers);
   headers.set("accept", "application/json");
@@ -8971,7 +8976,7 @@ async function requestJson(path, init = {}) {
       credentials: "same-origin",
     });
   } catch {
-    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true);
+    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true, metricGeneration);
     const error = new Error("NETWORK_ERROR");
     error.status = 0;
     throw error;
@@ -8987,7 +8992,7 @@ async function requestJson(path, init = {}) {
   }
 
   if (!response.ok) {
-    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true);
+    ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true, metricGeneration);
     const error = new Error(payload?.error?.message || "HTTP_ERROR");
     error.status = response.status;
     error.code = payload?.error?.code || "HTTP_ERROR";
@@ -9000,7 +9005,7 @@ async function requestJson(path, init = {}) {
     }
     throw error;
   }
-  ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt);
+  ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, false, metricGeneration);
   return payload;
 }
 // Local, read-only operator diagnostics; opened only by an authenticated user.
