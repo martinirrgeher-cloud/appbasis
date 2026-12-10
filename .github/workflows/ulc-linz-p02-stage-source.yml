@@ -6,6 +6,9 @@ on:
     paths:
       - 'tooling/ulc-linz-p02-stage-candidate.mjs'
       - 'tooling/ulc-linz-p02-stage-candidate.test.mjs'
+      - 'tooling/ulc-linz-stage-worker-update.mjs'
+      - 'tooling/ulc-linz-stage-worker-update.test.mjs'
+      - '.github/workflows/ulc-linz-stage-worker-update.yml'
       - 'apps/ulc-linz/test/p02-versioned-assets.test.ts'
       - 'apps/ulc-linz/test/p02-deferred-bootstraps.test.ts'
       - '.github/workflows/ulc-linz-p02-stage-source.yml'
@@ -47,6 +50,7 @@ jobs:
           test "$GITHUB_EVENT_NAME" = "pull_request"
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-p02-stage-candidate.mjs
+          node --check tooling/ulc-linz-stage-worker-update.mjs
           node --check tooling/ulc-linz-p02-stage-candidate.test.mjs
-          node --test --test-concurrency=1 tooling/ulc-linz-p02-stage-candidate.test.mjs
+          node --test --test-concurrency=1 tooling/ulc-linz-p02-stage-candidate.test.mjs tooling/ulc-linz-stage-worker-update.test.mjs
           test -z "$(git status --porcelain)"
