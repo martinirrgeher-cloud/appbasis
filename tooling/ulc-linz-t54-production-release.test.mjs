@@ -104,6 +104,26 @@ test("Uploaded Cloudflare version: legacy 404 then modern GET 200, no re-upload"
   assert.ok(seen.every(x=>x.init.headers.Authorization==="Bearer test-read-only"));
   assert.ok(seen.every(x=>x.init.method===undefined));
 });
+test("Uploaded Worker: bounded 404 propagation delay eventually resolves without another upload",async()=>{
+  const uuid="2e727c43-f73e-4cc8-962d-d5f8dab9200c";
+  let calls=0;
+  const delays=[];
+  const bindings=[{name:"HYPERDRIVE",type:"hyperdrive",id:"prod-app"}];
+  const found=await readT54UploadedVersion({
+    accountId:"a".repeat(32),version:uuid,token:"read-only",
+    request:async url=>{
+      calls++;
+      if(calls<=4)return new Response("",{status:404});
+      assert.ok(url.includes("/workers/scripts/"));
+      return Response.json({success:true,result:{id:uuid,resources:{bindings}}});
+    },
+    delay:async ms=>delays.push(ms),
+  });
+  assert.equal(found[0].id,"prod-app");
+  assert.equal(calls,5);
+  assert.deepEqual(delays,[1000,2000]);
+});
+
 test("Uploaded Cloudflare version: 404-only retries bounded; all other failures fail closed",async()=>{
   const uuid="2e727c43-f73e-4cc8-962d-d5f8dab9200c";
   const params={accountId:"a".repeat(32),version:uuid,token:"read-only"};
