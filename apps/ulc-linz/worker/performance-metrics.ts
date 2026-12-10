@@ -10,6 +10,7 @@ export const ULC_PERFORMANCE_SCRIPT = `
 const ulcPerf = (() => {
   const SAMPLE_LIMIT = 96;
   const buckets = new Map();
+  let generation = 0;
   const moduleNames = new Set([
     "home", "countdown", "masterdata", "users", "registration",
     "kindertraining", "u12", "u14", "kids", "exercise-catalog",
@@ -60,7 +61,9 @@ const ulcPerf = (() => {
     return !!match && moduleNames.has(match[2]);
   }
 
-  function record(label, durationMs, failed = false) {
+  function record(label, durationMs, failed = false, startedInGeneration = generation) {
+    // Drop completions from requests begun before sign-out/session-reset.
+    if (startedInGeneration !== generation) return;
     if (typeof label !== "string" || !isAllowedLabel(label) ||
         !Number.isFinite(durationMs) || durationMs < 0) return;
     let bucket = buckets.get(label);
@@ -105,8 +108,8 @@ const ulcPerf = (() => {
     configurable: false, enumerable: false, writable: false, value: report,
   });
   return Object.freeze({
-    now, apiLabel, navigationLabel, record,
-    reset: () => { buckets.clear(); },
+    now, apiLabel, navigationLabel, record, epoch: () => generation,
+    reset: () => { generation++; buckets.clear(); },
   });
 })();
 `;
