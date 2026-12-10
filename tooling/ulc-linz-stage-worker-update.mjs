@@ -287,6 +287,70 @@ async function build(){
     console.log("STAGE FULL Worker offline TypeScript, P01/T54 regressions and Wrangler dry-run PASS");
   }finally{if(!retained)await cleanupP01StageCandidate(source);}
 }
+
+/** Bounded, read-only Cloudflare propagation check. A successful mutating
+ * Wrangler deploy is NEVER retried, even when provider readback is delayed.
+ * Only the known transient version-GET HTTP 404 is retriable.
+ */
+export async function waitForStageWorkerReadback({
+  previousVersion,readVersion,readWorker,
+  maxAttempts=16,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+}){
+  must(GUID.test(previousVersion||"")&&
+    typeof readVersion==="function"&&typeof readWorker==="function"&&
+    Number.isInteger(maxAttempts)&&maxAttempts>=1&&maxAttempts<=30&&
+    typeof sleep==="function","invalid read-only Stage polling contract");
+  for(let n=0;n<maxAttempts;n++){
+    const version=await readVersion();
+    must(GUID.test(version||""),"untrusted Stage deployment version");
+    if(version!==previousVersion){
+      try{
+        const worker=await readWorker(version);
+        return Object.freeze({version,worker});
+      }catch(error){
+        if(!/\bHTTP 404$/.test(String(error?.message||"")))throw error;
+      }
+    }
+    if(n+1<maxAttempts)await sleep(2000);
+  }
+  fail("new Stage version not confirmed after bounded read-only polling; DO NOT RETRY deploy");
+}
+export async function waitForStageBundle({
+  fetchBundle,requiredMarkers,
+  maxAttempts=16,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+}){
+  must(typeof fetchBundle==="function"&&Array.isArray(requiredMarkers)&&
+    requiredMarkers.length>=1&&requiredMarkers.every(m=>typeof m==="string"&&m.length>0)&&
+    Number.isInteger(maxAttempts)&&maxAttempts>=1&&maxAttempts<=30&&
+    typeof sleep==="function","invalid Stage browser bundle polling contract");
+  for(let n=0;n<maxAttempts;n++){
+    const response=await fetchBundle();
+    must(typeof response?.status==="number"&&typeof response?.ok==="boolean",
+      "untrusted Stage browser response");
+    if(response.ok){
+      const code=await response.text();
+      if(requiredMarkers.every(marker=>code.includes(marker)))return true;
+    }else{
+      must([404,502,503,504].includes(response.status),
+        "Stage browser bundle unexpected HTTP "+response.status);
+    }
+    if(n+1<maxAttempts)await sleep(2000);
+  }
+  fail("P01/T52/T54 Stage browser bundle not visible after bounded read-only polling; DO NOT RETRY deploy");
+}
+export function verifyStageUpdateReceiptTarget({
+  previousStageVersion,verifiedStageVersion,actualStageVersion,
+  expectedBuildSha,actualBuildSha,
+}){
+  must(GUID.test(previousStageVersion||"")&&
+    GUID.test(verifiedStageVersion||"")&&GUID.test(actualStageVersion||"")&&
+    verifiedStageVersion!==previousStageVersion&&
+    actualStageVersion===verifiedStageVersion&&
+    SHA.test(expectedBuildSha||"")&&actualBuildSha===expectedBuildSha,
+    "signed Stage version/build drifted since successful LIVE smoke; no evidence write");
+  return true;
+}
+
 async function deploy(){
   guard();const b=await fence();
   const own=JSON.parse(await readFile(OWNED,"utf8"));
@@ -300,26 +364,30 @@ async function deploy(){
     join(own.stageRoot,"apps/reference"),{
       CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_TOKEN"),
     });
-  const updated=await deployed(STAGE);
-  must(updated!==b.stage&&await deployed(PROD)===b.prod,
-    "Stage update not verified or Production changed: DO NOT RETRY");
-  const live=await cloudflare("/workers/scripts/"+STAGE+"/versions/"+updated);
+  const {version:updated,worker:live}=await waitForStageWorkerReadback({
+    previousVersion:b.stage,
+    readVersion:()=>deployed(STAGE),
+    readWorker:version=>cloudflare("/workers/scripts/"+STAGE+"/versions/"+version),
+  });
+  must(await deployed(PROD)===b.prod,
+    "Production changed during Stage update: DO NOT RETRY");
   must(JSON.stringify(normalizedBindings(live))===JSON.stringify(b.old),
     "Stage bindings, credentials or origin changed after update");
-  must(live.result.resources.bindings.some(x=>
-    x.name==="APPBASIS_BUILD_SHA"&&x.type==="plain_text"&&
-    x.text===env("GITHUB_SHA")),
-    "new Stage build source marker does not match approved main");
-  const js=await fetch(STAGE_URL+"/app.js",{
-    headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
-  must(js.ok,"Stage code not visible");
-  const text=await js.text();
-  for(const marker of [P01_STAGE_MARKER,"T52_INDIVIDUAL_TRAINING_SETS_V1",
-    "T46_ALPHABETISCHE_DROPDOWNS_V1",
-    "data-exercise-options-edit-unit-submit",
-    "data-exercise-options-delete","ulcPerformanceReport"]){
-    must(text.includes(marker),"live Stage regression or P01 feature missing: "+marker);
-  }
+  const actualBuildSha=live?.result?.resources?.bindings?.find(x=>
+    x.name==="APPBASIS_BUILD_SHA"&&x.type==="plain_text")?.text;
+  verifyStageUpdateReceiptTarget({
+    previousStageVersion:b.stage,verifiedStageVersion:updated,
+    actualStageVersion:updated,expectedBuildSha:env("GITHUB_SHA"),
+    actualBuildSha,
+  });
+  await waitForStageBundle({
+    fetchBundle:()=>fetch(STAGE_URL+"/app.js",{
+      headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)}),
+    requiredMarkers:[P01_STAGE_MARKER,"T52_INDIVIDUAL_TRAINING_SETS_V1",
+      "T46_ALPHABETISCHE_DROPDOWNS_V1",
+      "data-exercise-options-edit-unit-submit",
+      "data-exercise-options-delete","ulcPerformanceReport"],
+  });
   for(const route of ["/api/modules/training-plans",
     "/api/modules/training-documentation",
     "/api/modules/exercise-catalog/options"]){
@@ -328,13 +396,22 @@ async function deploy(){
     must([401,403].includes(response.status),
       "unauthenticated Stage API not denied at "+route);
   }
+  // Durable only inside THIS job; prevents recording a different version
+  // if another actor changes Stage after the successful browser smoke.
+  await writeFile(OWNED,JSON.stringify({
+    ...own,verifiedStageVersion:updated,
+    verifiedStageBuildSha:actualBuildSha,
+  }),{mode:0o600});
   console.log("STAGE P01 LIVE PASS: T52/T54 preserved, Production version and grants untouched; no SQL");
 }
 async function record(){
   guard();const b=await fenceAfterDeploy();
   const own=JSON.parse(await readFile(OWNED,"utf8"));
-  const stage=await deployed(STAGE),prod=await deployed(PROD);
-  must(stage!==b.stage&&prod===b.prod,"no successful isolated Stage publication");
+  const stage=own.verifiedStageVersion;
+  must(GUID.test(stage||"")&&stage!==b.stage&&
+    own.verifiedStageBuildSha===env("GITHUB_SHA")&&
+    await deployed(PROD)===b.prod,
+    "verified isolated Stage version/build missing or Production drifted");
   const items=await github("/deployments?environment="+encodeURIComponent(STAGE_ENV)+"&per_page=1");
   must(Array.isArray(items)&&
     (items[0]?.id||null)===b.priorEvidenceId,
@@ -346,6 +423,8 @@ async function record(){
     job?.steps?.some(x=>x.name==="Deploy exactly one Stage-only Worker and smoke it; verify Production unchanged"&&
       x.status==="completed"&&x.conclusion==="success"),
     "required exact manual Stage deploy job not verified");
+  // Final immediate read-only fence before the irreversible receipt write.
+  await fenceAfterDeploy();
   const saved=await github("/deployments",{
     method:"POST",body:{
       ref:env("GITHUB_SHA"),auto_merge:false,required_contexts:[],
@@ -367,8 +446,30 @@ async function record(){
 async function fenceAfterDeploy(){
   guard();await mainFence();
   const b=await state();
-  must(await deployed(PROD)===b.prod,"Production changed during Stage update");
-  const current=await cloudflare("/workers/scripts/"+STAGE+"/versions/"+await deployed(STAGE));
+  const own=JSON.parse(await readFile(OWNED,"utf8"));
+  must(own.candidateRevision===P01_REVISION&&DIGEST.test(own.candidateDigest),
+    "unknown signed Stage candidate");
+  const stage=await deployed(STAGE);
+  const production=await deployed(PROD);
+  must(production===b.prod,"Production changed during Stage update");
+  // No stale-version or matching-bindings-only loophole: the exact tested
+  // Stage version and live APPBASIS_BUILD_SHA must both match.
+  must(GUID.test(own.verifiedStageVersion||"")&&
+    own.verifiedStageVersion!==b.stage,
+    "Stage smoke did not persist the verified version");
+  must(stage===own.verifiedStageVersion,
+    "Stage changed since successful smoke; no release receipt");
+  const current=await cloudflare("/workers/scripts/"+STAGE+"/versions/"+stage);
+  const actualBuildSha=current?.result?.resources?.bindings?.find(x=>
+    x.name==="APPBASIS_BUILD_SHA"&&x.type==="plain_text")?.text;
+  verifyStageUpdateReceiptTarget({
+    previousStageVersion:b.stage,
+    verifiedStageVersion:own.verifiedStageVersion,
+    actualStageVersion:stage,
+    expectedBuildSha:env("GITHUB_SHA"),actualBuildSha,
+  });
+  must(actualBuildSha===own.verifiedStageBuildSha,
+    "Stage build changed since successful smoke");
   must(JSON.stringify(normalizedBindings(current))===JSON.stringify(b.old),
     "Stage bindings drift since deploy");
   return b;
