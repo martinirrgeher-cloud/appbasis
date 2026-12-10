@@ -66,5 +66,20 @@ test("P01 candidate is an additive T52/T54 Stage build, no SQL or provider write
         assert.match(readiness,/AND NOT has_table_privilege\(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE'\)/);
       }
     }
+    // Compile and run the actual reconstructed T54+P01 Worker source,
+    // not merely the canonical main branch's P01 module.
+    for(const args of [
+      ["install","--frozen-lockfile"],
+      ["--filter","@appbasis/app-ulc-linz","typecheck"],
+      ["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
+        "test/p01-performance-measurement.test.ts"],
+    ]){
+      const run=spawnSync("pnpm",args,{
+        cwd:proof.stageRoot,stdio:"inherit",timeout:900_000,
+        env:{...process.env,CLOUDFLARE_API_TOKEN:"",
+          APPBASIS_DATABASE_URL:"",APPBASIS_SECURITY_LOG_DATABASE_URL:""},
+      });
+      assert.equal(run.status,0,"Stage candidate pnpm "+args.join(" ")+" failed");
+    }
   }finally{if(proof)await cleanupP01StageCandidate(proof);}
 });
