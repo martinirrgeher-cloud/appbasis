@@ -143,6 +143,31 @@ export async function assembleP01StageCandidate({keepBuild=false}={}){
         "P01 Stage-only runtime marker"),"utf8");
       await copyFile(METRICS,join(root,METRICS));
       await copyFile(TEST,join(root,TEST));
+      // The signed T29 exercise-catalog HTTP contract added a consistent
+      // item+vocabulary read. The older canonical worker.test mock omits
+      // the required member, causing a TypeScript error in the disposable
+      // T54 reconstruction. Adapt ONLY that isolated test double: no app,
+      // runtime, permissions, production or persisted source is changed.
+      const legacyWorkerTest=join(root,"apps/ulc-linz/test/worker.test.ts");
+      const workerTest=await readFile(legacyWorkerTest,"utf8");
+      const oldMock=[
+        "      async read() {",
+        "        return null;",
+        "      },",
+        "      async create(",
+      ].join("\n");
+      const newMock=[
+        "      async read() {",
+        "        return null;",
+        "      },",
+        "      async readWithVocabulary() {",
+        "        return { item: null };",
+        "      },",
+        "      async create(",
+      ].join("\n");
+      await writeFile(legacyWorkerTest,
+        uniqueReplace(workerTest,oldMock,newMock,
+          "T29 readWithVocabulary isolated worker test mock"),"utf8");
       const compiled=await readFile(target);
       must(compiled.includes(Buffer.from(marker)),
         "P01 candidate marker missing after copy");
