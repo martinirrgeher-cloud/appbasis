@@ -15,7 +15,7 @@ type MetricsClient = {
   now(): number;
   apiLabel(path: string, method?: string): string;
   navigationLabel(section: string): string;
-  record(label: string, durationMs: number, failed?: boolean): void;
+  record(label: string, durationMs: number, failed?: boolean, startedInGeneration?: number): void;
   reset(): void;
   epoch(): number;
 };
