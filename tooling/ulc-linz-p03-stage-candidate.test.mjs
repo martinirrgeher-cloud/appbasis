@@ -36,10 +36,12 @@ test("P03 is Stage-only: full signed T54/P01/P02 Worker builds, Prod unaffected"
       const perf=await readFile(join(root,"apps/ulc-linz/worker/performance-metrics.ts"),"utf8");
       const plan=await readFile(join(root,
         "apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
+      const options=await readFile(join(root,
+        "apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
       assert.ok(ui.includes("ULC_LINZ_P02_STAGE_CANDIDATE"));
       assert.ok(ui.includes("ULC_LINZ_P01_STAGE_CANDIDATE"));
       assert.ok(ui.includes("ULC_LINZ_CANDIDATE_REVISION:ulc-t52-individual-sets-stage-20261208"));
-      assert.ok(ui.includes("data-exercise-options-edit-unit-submit"));
+      assert.ok(options.includes("data-exercise-options-edit-unit-submit"));
       assert.ok(plan.includes("cancelTrainingPlanAutoSave"));
       assert.ok(plan.includes("T52_INDIVIDUAL_TRAINING_SETS_V1"));
       assert.ok(index.includes("await flushSecurityEventsSafely(runtime);"));
