@@ -366,9 +366,13 @@ export function normalizeT54UploadedVersionReadback(response,version){
     "uploaded Worker readback missing or version UUID differs");
   const raw=response.result.resources?.bindings??response.result.bindings;
   must(Array.isArray(raw),"uploaded Worker readback has no complete bindings");
-  return normalizeWorkerBindingProof({
-    success:true,result:{resources:{bindings:raw}},
-  });
+  try{
+    return normalizeWorkerBindingProof({
+      success:true,result:{resources:{bindings:raw}},
+    });
+  }catch{
+    stop("uploaded Worker readback includes invalid or duplicate bindings");
+  }
 }
 export async function readT54UploadedVersion({
   accountId,version,token,request=fetch,
