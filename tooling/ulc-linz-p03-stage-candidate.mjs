@@ -67,7 +67,7 @@ export function ulcP03ServerTimingResponse(
       let ulcP03InitEnd = ulcP03Start;
       let ulcP03Ready = false;
       let runtime: GeneratedPostgresApplicationRuntime | null = null;
-      let response: Response;\`,
+      let response: Response;`,
     "Stage request stopwatch");
   result=replaceExact(result,
     "        runtime = await runtimeFactory(runtimeOptions);\n        if (url.pathname === ",
@@ -76,7 +76,7 @@ export function ulcP03ServerTimingResponse(
           ulcP03Ready = true;
           ulcP03InitEnd = performance.now();
         }
-        if (url.pathname === \`,
+        if (url.pathname === `,
     "runtime initialization time");
   result=replaceExact(result,
     '      } catch {\n        logWorkerError("generated_worker_request_failed", "UNEXPECTED_RUNTIME_ERROR");',
@@ -84,7 +84,7 @@ export function ulcP03ServerTimingResponse(
         if (ulcP03TimingEnabled && !ulcP03Ready) {
           ulcP03InitEnd = performance.now();
         }
-        logWorkerError("generated_worker_request_failed", "UNEXPECTED_RUNTIME_ERROR");\`,
+        logWorkerError("generated_worker_request_failed", "UNEXPECTED_RUNTIME_ERROR");`,
     "failed initialization response remains unchanged");
   result=replaceExact(result,
     "      if (runtime !== null) {\n        await flushSecurityEventsSafely(runtime);\n        await closeRuntimeSafely(runtime);\n      }\n      return response;",
@@ -102,7 +102,7 @@ export function ulcP03ServerTimingResponse(
           totalMs: finished - ulcP03Start,
         });
       }
-      return response;\`,
+      return response;`,
     "auth/security-flush/cleanup unchanged, append read-only Stage timing");
   must(result.includes("ulcP03ServerTimingResponse(response")&&
     result.includes("await flushSecurityEventsSafely(runtime)")&&
@@ -119,7 +119,7 @@ export function graftP03StageMetrics(metrics){
     '    const match = /^(nav|api\\\\.get|api\\\\.write)\\\\.([a-z0-9-]+)$/.exec(label);',
     String.raw`    const stage = /^(server\\.(?:init|handler|finalize|total)|status\\.(?:401|403|404|409|429|5xx|network|other))\\.([a-z0-9-]+)$/.exec(label);
     if (stage) return moduleNames.has(stage[2]);
-    const match = /^(nav|api\\.get|api\\.write)\\.([a-z0-9-]+)$/.exec(label);\`,
+    const match = /^(nav|api\\.get|api\\.write)\\.([a-z0-9-]+)$/.exec(label);`,
     "fixed stage metrics whitelist");
   const addon=String.raw`
   /** Parse only four fixed Server-Timing names and finite numbers.
