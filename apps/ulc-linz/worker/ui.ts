@@ -3061,7 +3061,8 @@ function backgroundFlushAttendanceOnLeave(section, dirty, failed, flush) {
 }
 
 async function navigateAppSection(section) {
-  const navStartedAt = ulcPerf.now();
+  // This navigation handler is also exercised in isolated P07 save/CAS harnesses.
+  const navStartedAt = typeof ulcPerf === "undefined" ? null : ulcPerf.now();
   const current = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection || "home";
   if (current === "u12" && section !== "u12") {
     backgroundFlushAttendanceOnLeave("u12",
@@ -3095,7 +3096,9 @@ async function navigateAppSection(section) {
     if (!closed) return false;
   }
   showAppSection(section);
-  ulcPerf.record(ulcPerf.navigationLabel(section), ulcPerf.now() - navStartedAt);
+  if (navStartedAt !== null) {
+    ulcPerf.record(ulcPerf.navigationLabel(section), ulcPerf.now() - navStartedAt);
+  }
   return true;
 }
 
