@@ -16,10 +16,12 @@ export const P02_REVISION="ulc-p02a-p02b-stage-faststart-20261210";
 export const P02_STAGE_MARKER="ULC_LINZ_P02_STAGE_CANDIDATE:"+P02_REVISION;
 const UI="apps/ulc-linz/worker/ui.ts";
 const PLAN="apps/ulc-linz/worker/training-plans-ui.ts";
-const TESTS=[
-  "apps/ulc-linz/test/p02-versioned-assets.test.ts",
-  "apps/ulc-linz/test/p02-deferred-bootstraps.test.ts",
-];
+const TESTS=Object.freeze([
+  ["tooling/fixtures/ulc-linz-p02/p02-versioned-assets.test.ts",
+   "apps/ulc-linz/test/p02-versioned-assets.test.ts"],
+  ["tooling/fixtures/ulc-linz-p02/p02-deferred-bootstraps.test.ts",
+   "apps/ulc-linz/test/p02-deferred-bootstraps.test.ts"],
+]);
 const stop=reason=>{throw Error("ULC P02 STAGE SOURCE STOP: "+reason);};
 const must=(condition,reason)=>{if(!condition)stop(reason);};
 function uniqueReplace(source,from,to,label){
@@ -148,7 +150,7 @@ export async function assembleP02StageCandidate({keepBuild=false}={}){
       const newPlan=graftP02Plan(oldPlan);
       await writeFile(uiPath,newUi,"utf8");
       await writeFile(planPath,newPlan,"utf8");
-      for(const path of TESTS)await copyFile(path,join(root,path));
+      for(const [fixture,target] of TESTS)await copyFile(fixture,join(root,target));
       digest.update(root===source.stageRoot?"stage\0":"production\0")
         .update(newUi).update("\0").update(newPlan).update("\0");
     }
