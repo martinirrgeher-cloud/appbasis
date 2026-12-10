@@ -45,6 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = "pull_request"
+          pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-p02-stage-candidate.mjs
           node --check tooling/ulc-linz-p02-stage-candidate.test.mjs
           node --test --test-concurrency=1 tooling/ulc-linz-p02-stage-candidate.test.mjs
