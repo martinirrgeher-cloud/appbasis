@@ -5,7 +5,7 @@ import {
   verifyStageUpdateSession,normalizeStageUpdateEvidence,
   STAGE_WORKFLOW,STAGE_ENV,STAGE_STATUS,
   waitForStageWorkerReadback,waitForStageBundle,waitForP02LiveAssets,
-  verifyStageUpdateReceiptTarget,
+  verifyStageUpdateReceiptTarget,requireP02SignedP01Parent,
 } from "./ulc-linz-stage-worker-update.mjs";
 
 const SHA="a".repeat(40);
@@ -105,6 +105,9 @@ test("stable Stage release never contains a Production job, SQL write or push tr
   assert.match(code,/APPBASIS_BUILD_SHA/);
   assert.match(code,/STAGE P02 LIVE PASS/);
   assert.match(code,/assembleP02StageCandidate/);
+  assert.match(code,/requireP02SignedP01Parent\(prior,prod\)/);
+  assert.doesNotMatch(code,/prior\?\.stageVersion\|\|prod\.stageVersion/);
+  assert.doesNotMatch(code,/prior\?\.evidenceId\|\|null/);
   assert.match(code,/candidateRevision===P02_REVISION/);
   assert.match(code,/waitForP02LiveAssets/);
   assert.match(code,/verifiedStageVersion:updated/);
@@ -238,4 +241,29 @@ test("P02 read-only live public-asset smoke waits for propagation and no private
     get:async path=>path==="/"?safe(html,"text/html",true):
       safe("irrelevant","text/javascript",true),
   }),/Stage HTML must remain no-store/);
+});
+
+
+test("P02 must have exact signed P01 predecessor; no T54-only or forged source",()=>{
+  const actual={
+    stageVersion:NEXT,stageBuildSha:SHA,evidenceId:8453789304,
+    productionVersion:PROD,candidateRevision:"ulc-p01-t54-stage-baseline-20261210",
+  };
+  const expected={productionVersion:PROD};
+  assert.equal(requireP02SignedP01Parent(actual,expected),true);
+  for(const candidate of [
+    null,undefined,{},
+    {...actual,candidateRevision:"ulc-t54-option-lifecycle-stage"},
+    {...actual,candidateRevision:"ulc-p02a-p02b-stage-faststart-20261210"},
+    {...actual,productionVersion:PREVIOUS},
+    {...actual,evidenceId:null},
+    {...actual,stageVersion:"untrusted"},
+    {...actual,stageBuildSha:"wrong"},
+  ]){
+    assert.throws(()=>requireP02SignedP01Parent(candidate,expected),
+      /signed successful P01 Stage predecessor receipt required/,
+      "must not permit a P02 deploy without signed P01 receipt");
+  }
+  assert.throws(()=>requireP02SignedP01Parent(actual,
+    {productionVersion:PREVIOUS}),/signed successful P01 Stage predecessor receipt required/);
 });
