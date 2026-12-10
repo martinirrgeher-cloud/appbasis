@@ -17,6 +17,7 @@ type MetricsClient = {
   navigationLabel(section: string): string;
   record(label: string, durationMs: number, failed?: boolean): void;
   reset(): void;
+  epoch(): number;
 };
 function mount() {
   let time = 0;
@@ -34,8 +35,17 @@ describe("ULC P01 browser latency baseline", () => {
   it("measures startup, navigation and request durations without changing the app workflow", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain(ULC_PERFORMANCE_SCRIPT);
     expect(ULC_LINZ_APP_SCRIPT).toContain('ulcPerf.record("startup.modules"');
-    expect(ULC_LINZ_APP_SCRIPT).toContain("ulcPerf.navigationLabel(section)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("ulcPerf.navigationLabel(target)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("const navStartedAt = typeof ulcPerf !==");
+    const nav = ULC_LINZ_APP_SCRIPT.slice(
+      ULC_LINZ_APP_SCRIPT.indexOf("async function navigateAppSection("),
+      ULC_LINZ_APP_SCRIPT.indexOf("for (const control of document.querySelectorAll", ULC_LINZ_APP_SCRIPT.indexOf("async function navigateAppSection(")),
+    );
+    expect(nav).not.toContain("ulcPerf.now()");
+    expect(ULC_LINZ_APP_SCRIPT).toContain('showAppSection("training-documentation")');
     expect(ULC_LINZ_APP_SCRIPT).toContain("ulcPerf.apiLabel(path, init.method)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("const metricGeneration = ulcPerf.epoch()");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("false, metricGeneration");
     expect(ULC_LINZ_APP_SCRIPT).toContain('ulcPerf.reset();\n    resetCountdown();');
     expect(() => new Function(ULC_LINZ_APP_SCRIPT)).not.toThrow();
   });
@@ -133,6 +143,24 @@ describe("ULC P01 browser latency baseline", () => {
     expect(copyCalls).toEqual([output.value]);
     events.get("close:click")?.();
     expect(dialog.open).toBe(false);
+  });
+
+  it("does not revive an old request's measurements across logout or session change", () => {
+    const { api, browser, tick } = mount();
+    const previousEpoch = api.epoch();
+    const started = api.now();
+    tick(10);
+    api.record("api.get.auth", 10, false, previousEpoch);
+    api.reset();
+    tick(30);
+    api.record("api.get.training-plans", api.now() - started, false, previousEpoch);
+    api.record("api.write.training-documentation", api.now() - started, true, previousEpoch);
+    expect(browser.ulcPerformanceReport().metrics).toEqual([]);
+    expect(api.epoch()).toBe(previousEpoch + 1);
+    api.record("api.get.training-plans", 7, false, api.epoch());
+    expect(browser.ulcPerformanceReport().metrics).toEqual([
+      { group: "api.get.training-plans", calls: 1, errors: 0, meanMs: 7, p50Ms: 7, p95Ms: 7 },
+    ]);
   });
 
   it("bounds its sample window and can clear all counters after sign-out", () => {
