@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {
   assertT54CutoverSession,normalizeWorkerBindingProof,
+  normalizeT54UploadedVersionReadback,readT54UploadedVersion,
   T54_RELEASE_WORKFLOW,T54_RELEASE_APPROVAL,
   T54_PRODUCTION_EVIDENCE,T54_PRODUCTION_STATUS,
 } from "./ulc-linz-t54-production-release.mjs";
@@ -58,6 +59,107 @@ test("Worker version proof never considers a different Hyperdrive or unexpected 
     ...baseline,baseline[0],
   ])));
 });
+test("Cloudflare legacy and modern GET receipts prove SAME uploaded UUID and bindings",()=>{
+  const uuid="2e727c43-f73e-4cc8-962d-d5f8dab9200c";
+  const bindings=[
+    {name:"HYPERDRIVE",type:"hyperdrive",id:"prod-app"},
+    {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:"prod-audit"},
+    {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+    {name:"APPBASIS_BASE_URL",type:"plain_text",text:"https://production.example"},
+  ];
+  const old=normalizeT54UploadedVersionReadback({
+    success:true,result:{id:uuid,resources:{bindings}},
+  },uuid);
+  const modern=normalizeT54UploadedVersionReadback({
+    success:true,result:{id:uuid,bindings},
+  },uuid);
+  assert.deepEqual(old,modern);
+  for(const payload of [
+    {success:false,result:{id:uuid,bindings}},
+    {success:true,result:{id:"10000000-0000-4000-8000-000000000001",bindings}},
+    {success:true,result:{id:uuid}},
+    {success:true,result:{id:uuid,bindings:[bindings[0],bindings[0]]}},
+  ])assert.throws(()=>normalizeT54UploadedVersionReadback(payload,uuid),
+    /CUTOVER STOP/);
+});
+test("Uploaded Cloudflare version: legacy 404 then modern GET 200, no re-upload",async()=>{
+  const uuid="2e727c43-f73e-4cc8-962d-d5f8dab9200c";
+  const accountId="a".repeat(32);
+  const seen=[];
+  const bindings=[{name:"HYPERDRIVE",type:"hyperdrive",id:"prod-app"}];
+  const proof=await readT54UploadedVersion({
+    accountId,version:uuid,token:"test-read-only",
+    request:async(url,init)=>{
+      seen.push({url,init});
+      if(url.includes("/workers/scripts/"))return new Response("",{status:404});
+      return Response.json({success:true,result:{id:uuid,bindings}});
+    },
+    delay:async()=>assert.fail("no retry required if modern endpoint works"),
+  });
+  assert.equal(proof.length,1);
+  assert.equal(proof[0].id,"prod-app");
+  assert.equal(seen.length,2);
+  assert.ok(seen[0].url.endsWith("/workers/scripts/appbasis-ulc-linz-production/versions/"+uuid));
+  assert.ok(seen[1].url.endsWith("/workers/workers/appbasis-ulc-linz-production/versions/"+uuid));
+  assert.ok(seen.every(x=>x.init.headers.Authorization==="Bearer test-read-only"));
+  assert.ok(seen.every(x=>x.init.method===undefined));
+});
+test("Uploaded Worker: bounded 404 propagation delay eventually resolves without another upload",async()=>{
+  const uuid="2e727c43-f73e-4cc8-962d-d5f8dab9200c";
+  let calls=0;
+  const delays=[];
+  const bindings=[{name:"HYPERDRIVE",type:"hyperdrive",id:"prod-app"}];
+  const found=await readT54UploadedVersion({
+    accountId:"a".repeat(32),version:uuid,token:"read-only",
+    request:async url=>{
+      calls++;
+      if(calls<=4)return new Response("",{status:404});
+      assert.ok(url.includes("/workers/scripts/"));
+      return Response.json({success:true,result:{id:uuid,resources:{bindings}}});
+    },
+    delay:async ms=>delays.push(ms),
+  });
+  assert.equal(found[0].id,"prod-app");
+  assert.equal(calls,5);
+  assert.deepEqual(delays,[1000,2000]);
+});
+
+test("Uploaded Cloudflare version: 404-only retries bounded; all other failures fail closed",async()=>{
+  const uuid="2e727c43-f73e-4cc8-962d-d5f8dab9200c";
+  const params={accountId:"a".repeat(32),version:uuid,token:"read-only"};
+  const seen=[],delays=[];
+  await assert.rejects(readT54UploadedVersion({
+    ...params,
+    request:async url=>{seen.push(url);return new Response("",{status:404});},
+    delay:async ms=>delays.push(ms),
+  }),/invisible on both GET endpoints/);
+  assert.equal(seen.length,10);
+  assert.deepEqual(delays,[1000,2000,4000,8000]);
+  let called=0;
+  await assert.rejects(readT54UploadedVersion({
+    ...params,
+    request:async()=>{called++;return new Response("",{status:403});},
+    delay:async()=>assert.fail("403 must not be retried"),
+  }),/unexpected HTTP 403/);
+  assert.equal(called,1);
+  await assert.rejects(readT54UploadedVersion({
+    ...params,
+    request:async()=>Response.json({success:true,result:{
+      id:"10000000-0000-4000-8000-000000000001",bindings:[],
+    }}),
+    delay:async()=>assert.fail("unmatched id must not be retried"),
+  }),/version UUID differs/);
+});
+test("Upload proof fences Production traffic before AND after readback and never retries upload",async()=>{
+  const source=await readFile("tooling/ulc-linz-t54-production-release.mjs","utf8");
+  const block=source.split("async function upload(){")[1].split("function ownerSql(")[0];
+  assert.match(block,/const version=parseUpload\(await readFile\(output,"utf8"\)\)/);
+  assert.match(block,/await fence\(s\.prodOriginal\);\s+const uploadedBindings=await readT54UploadedVersion/);
+  assert.match(block,/uploaded Worker modified bindings/);
+  assert.match(block,/await fence\(s\.prodOriginal\);\s+s\[kind\+"Version"\]=version/);
+  assert.equal(block.match(/"versions","upload"/g)?.length,1);
+});
+
 test("Reviewed candidate SQL is the only pinned v3 expansion and keeps existing rows",async()=>{
   const path="apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql";
   const sql=await readFile(path,"utf8");

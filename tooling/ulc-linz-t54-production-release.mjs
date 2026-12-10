@@ -350,6 +350,68 @@ async function build(){
   }finally{if(!saved)await cleanupT54ProductionCutoverSources(b);}
   console.log("T54 independent Bridge and Final builds, tests, dry-runs PASS");
 }
+/**
+ * Cloudflare may return 404 on the legacy scripts/version GET immediately
+ * after Wrangler confirmed upload. Before ANY SQL or traffic write, check the
+ * two documented *read-only* version endpoints with a bounded 404-only delay.
+ *
+ * The modern Worker version endpoint exposes result.bindings, while the
+ * legacy script version readback uses result.resources.bindings. Both MUST
+ * identify the exact uploaded UUID and match the signed deployed bindings.
+ * Never repeat a version upload after an ambiguous version readback.
+ */
+export function normalizeT54UploadedVersionReadback(response,version){
+  must(UUID.test(version),"uploaded Worker readback version must be exact UUID");
+  must(response?.success===true&&response.result?.id===version,
+    "uploaded Worker readback missing or version UUID differs");
+  const raw=response.result.resources?.bindings??response.result.bindings;
+  must(Array.isArray(raw),"uploaded Worker readback has no complete bindings");
+  try{
+    return normalizeWorkerBindingProof({
+      success:true,result:{resources:{bindings:raw}},
+    });
+  }catch{
+    stop("uploaded Worker readback includes invalid or duplicate bindings");
+  }
+}
+export async function readT54UploadedVersion({
+  accountId,version,token,request=fetch,
+  delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+}={}){
+  must(/^[a-f0-9]{32}$/.test(accountId||"")&&UUID.test(version||"")&&
+    typeof token==="string"&&token.length>0,
+    "uploaded Worker readback request identity/token missing");
+  const base="https://api.cloudflare.com/client/v4/accounts/"+accountId;
+  const script=encodeURIComponent(PROD);
+  const routes=[
+    "/workers/scripts/"+script+"/versions/"+version,
+    "/workers/workers/"+script+"/versions/"+version,
+  ];
+  for(let attempt=0;attempt<5;attempt++){
+    for(const route of routes){
+      let response;
+      try{
+        response=await request(base+route,{
+          headers:{Authorization:"Bearer "+token,Accept:"application/json"},
+          signal:AbortSignal.timeout(30000),
+        });
+      }catch{
+        stop("uploaded Worker readback GET network error; no further writes");
+      }
+      if(response.status===404)continue;
+      must(response.ok,
+        "uploaded Worker readback unexpected HTTP "+response.status+
+        "; no further provider writes");
+      let data;
+      try{data=await response.json();}catch{
+        stop("uploaded Worker readback non-JSON success response");
+      }
+      return normalizeT54UploadedVersionReadback(data,version);
+    }
+    if(attempt<4)await delay(1000*2**attempt);
+  }
+  stop("uploaded Worker version invisible on both GET endpoints after bounded 404 retry; no further writes");
+}
 async function upload(){
   guard();
   let s=await fence((await readState()).prodOriginal);
@@ -378,9 +440,16 @@ async function upload(){
       const version=parseUpload(await readFile(output,"utf8"));
       must(UUID.test(version)&&version!==s.prodOriginal,
         "new "+kind+" version invalid or same as baseline");
-      const uploaded=await cloudflare("/workers/scripts/"+PROD+"/versions/"+version);
-      must(JSON.stringify(normalizeWorkerBindingProof(uploaded))===
-        JSON.stringify(s.bindings),"uploaded Worker modified bindings");
+      // Upload has succeeded; check original traffic before and after readback.
+      // Never re-upload merely because a GET is temporarily invisible.
+      await fence(s.prodOriginal);
+      const uploadedBindings=await readT54UploadedVersion({
+        accountId:env("CLOUDFLARE_ACCOUNT_ID"),version,
+        token:env("CLOUDFLARE_API_TOKEN"),
+      });
+      must(JSON.stringify(uploadedBindings)===JSON.stringify(s.bindings),
+        "uploaded Worker modified bindings");
+      await fence(s.prodOriginal);
       s[kind+"Version"]=version;
       await saveState(s);
       await fence(s.prodOriginal);
