@@ -16,8 +16,9 @@ import {normalizedBindings,trafficVersion,providerOrigin}
   from "./ulc-linz-t45-worker-only-release.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {readT54ProductionEvidence} from "./ulc-linz-t54-production-provenance.mjs";
-import {assembleP01StageCandidate,cleanupP01StageCandidate,
-  P01_STAGE_MARKER,P01_REVISION} from "./ulc-linz-p01-stage-candidate.mjs";
+import {P01_STAGE_MARKER,P01_REVISION} from "./ulc-linz-p01-stage-candidate.mjs";
+import {assembleP02StageCandidate,cleanupP02StageCandidate,
+  P02_STAGE_MARKER,P02_REVISION} from "./ulc-linz-p02-stage-candidate.mjs";
 
 export const STAGE_WORKFLOW="ulc-linz-stage-worker-update.yml";
 export const STAGE_ENV="ulc-linz-stage-update-evidence";
@@ -144,7 +145,7 @@ async function signedBaseline(){
     "signed T54 Stage and Production baseline absent");
   const prior=await readLatestStageUpdateEvidence();
   if(prior)must(prior.productionVersion===prod.productionVersion&&
-    prior.candidateRevision!==P01_REVISION,
+    prior.candidateRevision===P01_REVISION,
     "newer Stage evidence drift or exact candidate already released");
   return {
     prodEvidenceId:prod.deploymentId,
@@ -240,11 +241,11 @@ function exec(cmd,args,cwd,extra={}){
 }
 async function build(){
   guard();const b=await state();
-  const source=await assembleP01StageCandidate({keepBuild:true});
+  const source=await assembleP02StageCandidate({keepBuild:true});
   let retained=false;
   try{
-    must(source.featureId==="ulc-p01-local-performance-metrics"&&
-      source.candidateRevision===P01_REVISION&&
+    must(source.featureId==="ulc-p02-fast-start-static-assets"&&
+      source.candidateRevision===P02_REVISION&&
       DIGEST.test(source.candidateDigest)&&
       source.requiresTrainingPlanSchemaVersion===3&&
       source.databaseMigrations===0&&source.providerWrites===0&&
@@ -264,13 +265,15 @@ async function build(){
       must(bound(name,b.old,"plain_text",String(value)),
         "Stage variable would be modified: "+name);
     }
-    const filename="wrangler.ulc-p01-stage.generated.json";
+    const filename="wrangler.ulc-p02-stage.generated.json";
     await writeFile(join(source.stageRoot,"apps/ulc-linz",filename),
       JSON.stringify(cfg,null,2)+"\n",{flag:"wx",mode:0o600});
     exec("pnpm",["install","--frozen-lockfile"],source.stageRoot);
     exec("pnpm",["--filter","@appbasis/app-ulc-linz","typecheck"],source.stageRoot);
     exec("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
       "test/p01-performance-measurement.test.ts",
+      "test/p02-deferred-bootstraps.test.ts",
+      "test/p02-versioned-assets.test.ts",
       "test/training-documentation-service.test.ts"],source.stageRoot);
     exec("pnpm",["exec","wrangler","deploy","--cwd","../ulc-linz",
       "--config",filename,"--dry-run",
@@ -284,8 +287,8 @@ async function build(){
       candidateDigest:source.candidateDigest,
     }),{flag:"wx",mode:0o600});
     retained=true;
-    console.log("STAGE FULL Worker offline TypeScript, P01/T54 regressions and Wrangler dry-run PASS");
-  }finally{if(!retained)await cleanupP01StageCandidate(source);}
+    console.log("STAGE FULL Worker offline TypeScript, P01/P02/T54 regressions and Wrangler dry-run PASS");
+  }finally{if(!retained)await cleanupP02StageCandidate(source);}
 }
 
 /** Bounded, read-only Cloudflare propagation check. A successful mutating
@@ -338,6 +341,59 @@ export async function waitForStageBundle({
   }
   fail("P01/T52/T54 Stage browser bundle not visible after bounded read-only polling; DO NOT RETRY deploy");
 }
+
+/** Verify that the *live* HTML and its linked public assets have settled on
+ * the newly published P02 Worker. Only bounded read-only GETs are retried.
+ * Exact path patterns prevent fetching arbitrary domains or private endpoints.
+ */
+export async function waitForP02LiveAssets({
+  get,maxAttempts=16,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+}){
+  must(typeof get==="function"&&
+    Number.isInteger(maxAttempts)&&maxAttempts>=1&&maxAttempts<=30&&
+    typeof sleep==="function","invalid P02 public asset smoke contract");
+  const assetPath=/^\/assets\/ulc-app-[a-z0-9-]+\.(?:js|css)$/;
+  for(let n=0;n<maxAttempts;n++){
+    const home=await get("/");
+    must([200,404,502,503,504].includes(home.status),
+      "unexpected Stage HTML HTTP "+home.status);
+    if(home.status===200){
+      must(home.headers?.get?.("cache-control")==="no-store",
+        "Stage HTML must remain no-store");
+      const html=await home.text();
+      const css=html.match(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/)?.[1];
+      const js=html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)?.[1];
+      if(assetPath.test(css||"")&&assetPath.test(js||"")&&css!==js){
+        const paths=[css,js];
+        let available=true;
+        for(const path of paths){
+          const response=await get(path);
+          must([200,404,502,503,504].includes(response.status),
+            "unexpected public asset HTTP "+response.status);
+          if(response.status!==200){available=false;break;}
+          must(response.headers?.get?.("cache-control")===
+            "public, max-age=31536000, immutable"&&
+            response.headers.get("set-cookie")===null&&
+            response.headers.get("x-content-type-options")==="nosniff"&&
+            response.headers.get("content-type")?.includes(
+              path.endsWith(".js")?"text/javascript":"text/css"),
+            "private/unsafe static asset headers");
+          if(path.endsWith(".js")){
+            const source=await response.text();
+            if(!source.includes(P02_STAGE_MARKER)||
+                !source.includes(P01_STAGE_MARKER)){
+              available=false;break;
+            }
+          }
+        }
+        if(available)return Object.freeze({js,css});
+      }
+    }
+    if(n+1<maxAttempts)await sleep(2000);
+  }
+  fail("new P02 static assets not visible after bounded read-only polling; DO NOT RETRY deploy");
+}
+
 export function verifyStageUpdateReceiptTarget({
   previousStageVersion,verifiedStageVersion,actualStageVersion,
   expectedBuildSha,actualBuildSha,
@@ -354,11 +410,11 @@ export function verifyStageUpdateReceiptTarget({
 async function deploy(){
   guard();const b=await fence();
   const own=JSON.parse(await readFile(OWNED,"utf8"));
-  must(own.candidateRevision===P01_REVISION&&DIGEST.test(own.candidateDigest),
+  must(own.candidateRevision===P02_REVISION&&DIGEST.test(own.candidateDigest),
     "wrong candidate to deploy");
   // Single explicit Stage-only mutation, never retry on ambiguous failure.
   exec("pnpm",["exec","wrangler","deploy","--cwd","../ulc-linz",
-    "--config","wrangler.ulc-p01-stage.generated.json",
+    "--config","wrangler.ulc-p02-stage.generated.json",
     "--name",STAGE,"--experimental-provision=false",
     "--experimental-auto-create=false"],
     join(own.stageRoot,"apps/reference"),{
@@ -383,10 +439,14 @@ async function deploy(){
   await waitForStageBundle({
     fetchBundle:()=>fetch(STAGE_URL+"/app.js",{
       headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)}),
-    requiredMarkers:[P01_STAGE_MARKER,"T52_INDIVIDUAL_TRAINING_SETS_V1",
+    requiredMarkers:[P01_STAGE_MARKER,P02_STAGE_MARKER,"T52_INDIVIDUAL_TRAINING_SETS_V1",
       "T46_ALPHABETISCHE_DROPDOWNS_V1",
       "data-exercise-options-edit-unit-submit",
       "data-exercise-options-delete","ulcPerformanceReport"],
+  });
+  await waitForP02LiveAssets({
+    get:path=>fetch(STAGE_URL+path,{
+      headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)}),
   });
   for(const route of ["/api/modules/training-plans",
     "/api/modules/training-documentation",
@@ -402,7 +462,7 @@ async function deploy(){
     ...own,verifiedStageVersion:updated,
     verifiedStageBuildSha:actualBuildSha,
   }),{mode:0o600});
-  console.log("STAGE P01 LIVE PASS: T52/T54 preserved, Production version and grants untouched; no SQL");
+  console.log("STAGE P02 LIVE PASS: P01/T52/T54 and public assets preserved, Production version and grants untouched; no SQL");
 }
 async function record(){
   guard();const b=await fenceAfterDeploy();
@@ -447,7 +507,7 @@ async function fenceAfterDeploy(){
   guard();await mainFence();
   const b=await state();
   const own=JSON.parse(await readFile(OWNED,"utf8"));
-  must(own.candidateRevision===P01_REVISION&&DIGEST.test(own.candidateDigest),
+  must(own.candidateRevision===P02_REVISION&&DIGEST.test(own.candidateDigest),
     "unknown signed Stage candidate");
   const stage=await deployed(STAGE);
   const production=await deployed(PROD);
@@ -477,7 +537,7 @@ async function fenceAfterDeploy(){
 async function cleanup(){
   try{
     const own=JSON.parse(await readFile(OWNED,"utf8"));
-    await cleanupP01StageCandidate(own);
+    await cleanupP02StageCandidate(own);
   }catch(error){if(error?.code!=="ENOENT")throw error;}
 }
 const actions=Object.freeze({preflight,build,deploy,record,cleanup});
