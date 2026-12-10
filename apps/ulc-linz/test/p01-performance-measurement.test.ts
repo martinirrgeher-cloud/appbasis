@@ -86,6 +86,55 @@ describe("ULC P01 browser latency baseline", () => {
     );
   });
 
+  it("shows a read-only mobile report only in the authenticated app and copies safe aggregates", async () => {
+    const { ULC_LINZ_APP_HTML, ULC_LINZ_APP_CSS } = await import("../worker/ui");
+    const app = ULC_LINZ_APP_HTML.slice(ULC_LINZ_APP_HTML.indexOf('id="app-view"'));
+    expect(app).toContain('id="app-performance-open"');
+    expect(app).toContain('id="app-performance-dialog"');
+    expect(app).toContain('id="app-performance-output" rows="12" readonly');
+    expect(ULC_LINZ_APP_CSS).toContain("#app-performance-dialog { width: min(94vw, 42rem)");
+
+    const start = ULC_LINZ_APP_SCRIPT.indexOf("// Local, read-only operator diagnostics");
+    const end = ULC_LINZ_APP_SCRIPT.indexOf("// Browser installation:", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const script = ULC_LINZ_APP_SCRIPT.slice(start, end);
+    expect(script).not.toMatch(/fetch\(|localStorage|sessionStorage|sendBeacon|method: "POST"/);
+
+    const events = new Map<string, () => void | Promise<void>>();
+    const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+    const output = { value: "", focus() {}, select() {} };
+    const button = (key: string) => ({
+      addEventListener: (type: string, handler: () => void | Promise<void>) =>
+        events.set(key + ":" + type, handler),
+    });
+    const report = () => ({
+      version: 1, metrics: [{ group: "api.get.training-plans", calls: 2, p95Ms: 99 }],
+    });
+    const copyCalls: string[] = [];
+    const document = {
+      querySelector: (selector: string) => ({
+        "#app-performance-dialog": dialog,
+        "#app-performance-output": output,
+        "#app-view": { hidden: false },
+        "#app-performance-open": button("open"),
+        "#app-performance-close": button("close"),
+        "#app-performance-copy": button("copy"),
+      } as Record<string, unknown>)[selector],
+    };
+    new Function("document", "window", "navigator", script)(
+      document, { ulcPerformanceReport: report },
+      { clipboard: { writeText: async (value: string) => { copyCalls.push(value); } } },
+    );
+    events.get("open:click")?.();
+    expect(dialog.open).toBe(true);
+    expect(JSON.parse(output.value)).toEqual(report());
+    await events.get("copy:click")?.();
+    expect(copyCalls).toEqual([output.value]);
+    events.get("close:click")?.();
+    expect(dialog.open).toBe(false);
+  });
+
   it("bounds its sample window and can clear all counters after sign-out", () => {
     const { api, browser } = mount();
     for (let i = 1; i <= 100; i++) api.record("api.get.u12", i);
