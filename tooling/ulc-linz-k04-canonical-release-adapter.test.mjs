@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   assertK04OperatorSession,assertK04SignedLiveBaseline,
-  assertK04V3Database,assertK04ProtectedBindings,
+  assertK04V3Database,assertK04V3SetDetailsConstraint,assertK04ProtectedBindings,
   normalizeK04LiveWorkerBindings,buildK04SignedLiveSnapshot,
   renderK04CanonicalWorkerConfigs,assertK04ProductionStageFence,
   assertK04OfflineCandidate,K04_STAGE_URL,K04_PRODUCTION_URL,
@@ -232,4 +232,22 @@ test("K04 actual Cloudflare v3 baseline retains Stage Build-SHA and passes signe
     productionEvidence:receipts.productionEvidence,
     v3BrowserContractVerified:true,...patch,
   }),/STOP/);
+});
+
+test("K04 reads validated and semantically complete v3 CHECK metadata, not just its name",()=>{
+  const valid="CHECK (CASE WHEN set_details IS NULL THEN true "+
+    "WHEN jsonb_typeof(set_details) <> 'array' THEN false "+
+    "ELSE (item_kind = 'exercise' AND "+
+    "jsonb_array_length(set_details) <= 30 AND "+
+    "sets_value = jsonb_array_length(set_details) AND "+
+    "repetitions_value IS NULL AND amount_value IS NULL "+
+    "AND unit_value IS NULL) END)";
+  assert.equal(assertK04V3SetDetailsConstraint({validated:true,definition:valid}),true);
+  for(const candidate of [
+    {validated:false,definition:valid},
+    {validated:true,definition:"CHECK (true)"},
+    {validated:true,definition:valid.replaceAll("jsonb_array_length(set_details)","1")},
+    {validated:true,definition:valid.replace("jsonb_typeof(set_details)","jsonb_typeof(other)")},
+    {validated:true,definition:valid.replace("unit_value IS NULL","unit_value IS NOT NULL")},
+  ]) assert.throws(()=>assertK04V3SetDetailsConstraint(candidate),/STOP/);
 });
