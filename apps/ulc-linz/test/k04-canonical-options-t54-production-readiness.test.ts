@@ -106,7 +106,7 @@ describe("K04 independently protected T54 Production 70-table option role",()=>{
         await expect(readiness(sqlClient(rowBad,[]))).rejects.toThrow();
       }
       const originalSql:string[]=[];
-      await expect(legacy(sqlClient(row,originalSql))).resolves.toBeUndefined();
+      await expect(legacy(sqlClient({...row,public_tables:69,t29_option_schema_ready:false},originalSql))).resolves.toBeUndefined();
       expect(originalSql[1]).toContain(
         "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')",
       );
