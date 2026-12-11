@@ -228,7 +228,7 @@ test("K03c negative controls reject deleted canonical or signed safety requireme
     /K03c parity drift/);
   const unwired = new Map(canonical);
   unwired.set("postgres.ts",
-    unwired.get("postgres.ts").replace(
+    unwired.get("postgres.ts").replaceAll(
       '"t54-verified-isolated-preview"', '"unreviewed-toggle"'));
   assert.throws(()=>assertK03cAdmissionBoundaries({
     ...normal,canonical:unwired,
