@@ -7,6 +7,9 @@ on:
       - "tooling/ulc-linz-k03c-canonical-offline-build.mjs"
       - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
       - "tooling/ulc-linz-k04-canonical-release-adapter.test.mjs"
+      - "tooling/ulc-linz-k04-canonical-stage-release.mjs"
+      - "tooling/ulc-linz-k04-canonical-stage-release.test.mjs"
+      - ".github/workflows/ulc-linz-k04-canonical-stage-release.yml"
       - "tooling/ulc-linz-t19-stage-config.mjs"
       - "tooling/generated-production-deploy-config.mjs"
       - "tooling/generated-preview-deploy-config.mjs"
@@ -61,7 +64,9 @@ jobs:
           set -euo pipefail
           node --check tooling/ulc-linz-k03c-canonical-offline-build.mjs
           node --check tooling/ulc-linz-k04-canonical-release-adapter.mjs
-          node --test tooling/ulc-linz-k04-canonical-release-adapter.test.mjs
+          node --check tooling/ulc-linz-k04-canonical-stage-release.mjs
+          ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-k04-canonical-stage-release.yml
+          node --test tooling/ulc-linz-k04-canonical-release-adapter.test.mjs tooling/ulc-linz-k04-canonical-stage-release.test.mjs
           node tooling/ulc-linz-k03c-canonical-offline-build.mjs verify
       - name: Verify clean Git source and no provider credentials
         shell: bash
