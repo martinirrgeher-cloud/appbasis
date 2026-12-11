@@ -40,10 +40,11 @@ async function historicalT11BlobSha(path: string): Promise<string> {
     !part || part === "." || part === ".." ||
     !/^[a-zA-Z0-9._-]+$/.test(part)
   )) throw new Error("Untrusted historical evidence path");
-  let location = root;
-  for (const [index, segment] of segments.entries()) {
+  for (const [index] of segments.entries()) {
     const last = index === segments.length - 1;
-    location = new URL(segment + (last ? "" : "/"), location);
+    // Do NOT pass a trailing slash to lstat: POSIX dereferences directory
+    // symlinks in paths ending with '/', defeating an ancestor-symlink check.
+    const location = new URL(segments.slice(0, index + 1).join("/"), root);
     const stat = await lstat(location);
     if (stat.isSymbolicLink() || !(last ? stat.isFile() : stat.isDirectory()))
       throw new Error("Missing or redirected historical evidence path");
