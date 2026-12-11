@@ -8,12 +8,19 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleT54VocabularyCandidate } from "./ulc-linz-t54-option-overlay.mjs";
 import { cleanupT52IndividualSets } from "./ulc-linz-t52-individual-sets.mjs";
 
 const WORKER = "apps/ulc-linz/worker/";
+// Immutable reviewed K04 merge, before the first canonical Stage cutover.
+// Reconstruct *historical* T54 in its own worktree so T15's old exact blob
+// attestation stays active instead of blocking every new canonical code fix.
+const SIGNED_REPLAY_BASE = "774b3c575e0729c79e34dc605db5544c90fab35d";
+const SIGNED_OLD_ENTRYPOINT = "ce613073a9f1f89bb80f6111c276aded88a02b83";
 const CONTRACTS = Object.freeze([
   {
     name: "option lifecycle, stable revision/CAS, reference-protected deletion",
@@ -231,8 +238,16 @@ export function assertK03cAdmissionBoundaries(trees) {
       source.includes(TRUNCATE_DENIED),
       "canonical Preview DELETE conditions missing: " + file);
   }
-  assert.ok(!trees.canonical.get("training-documentation-production-readiness.ts")
-    .includes(DELETE_ALLOWED), "Production documentation unexpectedly allows option DELETE");
+  const canonicalDoc=trees.canonical.get("training-documentation-production-readiness.ts");
+  // The canonical JS now contains BOTH mutually exclusive admission clauses.
+  // Never confuse Stage-only DELETE with an unconditional Production grant.
+  assert.ok(canonicalDoc.includes('target==="stage" ? [') &&
+      canonicalDoc.includes(DELETE_ALLOWED) &&
+      canonicalDoc.includes(TRUNCATE_DENIED) &&
+      canonicalDoc.includes(LEGACY_DENIAL) &&
+      canonicalDoc.includes('row?.database_name !== (target==="stage" ?') &&
+      canonicalDoc.includes('assertUlcTrainingDocumentationT54StageReadiness'),
+    "canonical Stage/Production documentation guards are not isolated");
 }
 
 async function workerFiles(root) {
@@ -279,9 +294,25 @@ test("K03c canonical Worker and both signed T54 source trees share guarded featu
     "ULC_LINZ_PRODUCTION_DATABASE_URL"]) {
     assert.ok(!process.env[name],name+" forbidden in parity test environment");
   }
-  let proof;
+  const root=process.cwd();
+  const temp=await mkdtemp(join(tmpdir(),"ulc-k03c-signed-replay-"));
+  const old=join(temp,"approved-k04-baseline");
+  let proof,attached=false;
+  const git=(...args)=>{
+    const x=spawnSync("git",args,{cwd:root,encoding:"utf8",timeout:120000});
+    assert.equal(x.status,0,"immutable git replay failed: "+String(x.stderr).slice(-600));
+    return x.stdout.trim();
+  };
   try {
+    assert.equal(git("rev-parse",SIGNED_REPLAY_BASE+":"+WORKER+"production-protected.ts"),
+      SIGNED_OLD_ENTRYPOINT,
+      "historical entrypoint no longer matches pinned signed replay source");
+    git("worktree","add","--detach",old,SIGNED_REPLAY_BASE);
+    attached=true;
+    // The historical builders read HEAD from cwd. Never alter the PR source.
+    process.chdir(old);
     proof = await assembleT54VocabularyCandidate({keepBuild:true});
+    process.chdir(root);
     assert.equal(proof.providerWrites,0);
     assert.equal(proof.databaseMigrations,0);
     assert.equal(proof.deployApproved,false);
@@ -299,6 +330,12 @@ test("K03c canonical Worker and both signed T54 source trees share guarded featu
       common.length+" shared feature contracts, legacy opt-in/auth, "+
       "Stage DELETE but never TRUNCATE, strict Production default");
   } finally {
-    if(proof) await cleanupT52IndividualSets(proof);
+    process.chdir(root);
+    try {
+      if(proof) await cleanupT52IndividualSets(proof);
+    } finally {
+      if(attached) git("worktree","remove","--force",old);
+      await rm(temp,{recursive:true,force:true});
+    }
   }
 });
