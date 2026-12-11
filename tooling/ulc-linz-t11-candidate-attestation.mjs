@@ -17,6 +17,7 @@ const MIGRATION = "modules/training-documentation/migrations/0002_unplanned_trai
 // K03b: this is an OLD T11 release attestation. The newer canonical runtime
 // may evolve, but T11 must still attest its original, exactly reviewed blob.
 // Never accept a newly supplied blob ID or silently re-pin this evidence.
+const T11_REVIEWED_COMMIT="39e2be22c5340dc01519404d17a3987274f938c1";
 const T11_ORIGINAL_POSTGRES = Object.freeze({
   path:"apps/ulc-linz/worker/postgres.ts",
   gitBlobSha:"bc5e22aaef1305d0cbae0820aacacf70c57d46a1",
@@ -51,7 +52,7 @@ async function pinnedFile(root, ref) {
      ref.gitBlobSha===T11_ORIGINAL_POSTGRES.gitBlobSha) {
     // Read ONLY the original reviewed Git object. Do not mix the later
     // main/postgres.ts with the old T11 production release attestation.
-    const original=spawnSync("git",["cat-file","blob",ref.gitBlobSha],
+    const original=spawnSync("git",["show",T11_REVIEWED_COMMIT+":"+ref.path],
       {cwd:resolve(root),encoding:null,maxBuffer:4_000_000});
     if(original.error||original.status!==0||
        !Buffer.isBuffer(original.stdout)) deny("historical T11 Git blob unavailable");
