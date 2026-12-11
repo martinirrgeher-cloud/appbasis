@@ -52,10 +52,22 @@ test("K03b keeps every originally signed T11 source and test SHA bound to the re
     const source=spawnSync("git",["show",reviewed+":"+entry.path],
       {cwd:root,encoding:null,maxBuffer:4_000_000});
     assert.equal(source.status,0,entry.path);
-    const bytes=source.stdout;
-    const hash=createHash("sha1")
-      .update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
-    assert.equal(hash,entry.gitBlobSha,entry.path);
+    const original=source.stdout;
+    const sha=bytes=>createHash("sha1")
+      .update("blob "+bytes.length+"\\0","utf8").update(bytes).digest("hex");
+    if(entry.path==="apps/ulc-linz/test/t10-scoped-lifecycle-evidence.test.ts"){
+      // The signed 2026-12-04 follow-up changes the T10 scope regression
+      // and its manifest together. Prove BOTH immutable Git objects.
+      assert.equal(sha(original),"dbaee8f7de735b78978a9654b66dddada984025e");
+      const followup=spawnSync("git",["show",
+        "f1c80017bbd93f3766cfc6c3cc9037affc339b06:"+entry.path],
+        {cwd:root,encoding:null,maxBuffer:4_000_000});
+      assert.equal(followup.status,0,entry.path);
+      assert.equal(sha(followup.stdout),entry.gitBlobSha,entry.path);
+      assert.equal(entry.gitBlobSha,"ea3db8ef1527a5bab7bb689f8efdfbb8871d980e");
+    }else{
+      assert.equal(sha(original),entry.gitBlobSha,entry.path);
+    }
   }
   const result=await verifyUlcT11DocumentationCandidate(root);
   assert.equal(result.verifiedSourceCount,16);
