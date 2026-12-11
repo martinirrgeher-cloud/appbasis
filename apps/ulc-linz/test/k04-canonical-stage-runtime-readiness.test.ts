@@ -2,6 +2,7 @@ import {describe,expect,it} from "vitest";
 import {
   assertUlcTrainingDocumentationProductionReadiness,
   assertUlcTrainingDocumentationT54StageReadiness,
+  assertUlcTrainingDocumentationT54ProductionReadiness,
   type UlcTrainingDocumentationProductionReadinessClient,
 } from "../worker/training-documentation-production-readiness";
 
@@ -70,7 +71,7 @@ describe("K04 shared Worker – isolated documented runtime admission",()=>{
     }
   });
 
-  it("retains unchanged strict Production role and denies Stage-only DELETE",async()=>{
+  it("retains unchanged original Production admission and denies cross-target roles",async()=>{
     const statements:string[]=[];
     await expect(assertUlcTrainingDocumentationProductionReadiness(
       client(production,statements),
@@ -84,5 +85,35 @@ describe("K04 shared Worker – isolated documented runtime admission",()=>{
     await expect(assertUlcTrainingDocumentationT54StageReadiness(
       client(production,[]),
     )).rejects.toThrow("ULC production documentation writer is not authorized");
+  });
+
+  it("requires 70-table exact T54 Production DELETE-but-no-TRUNCATE admission",async()=>{
+    const statements:string[]=[];
+    await expect(assertUlcTrainingDocumentationT54ProductionReadiness(
+      client(production,statements),
+    )).resolves.toBeUndefined();
+    expect(statements[0]).toContain("READ ONLY");
+    expect(statements[1]).toContain(
+      "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE')",
+    );
+    expect(statements[1]).toContain(
+      "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')",
+    );
+    expect(statements[1]).not.toContain(
+      "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')",
+    );
+    for(const damaged of [
+      {...production,public_tables:69},
+      {...production,t29_option_schema_ready:false},
+      {...production,database_name:"appbasis_ulc_linz_preview"},
+      {...production,principal_name:"appbasis_ulc_linz_preview_application"},
+      {...production,enabled_documentation_guards:1},
+      {...production,exposed_guard_functions:1},
+      {...production,app_can_access_training_subject_deletion:true},
+    ]){
+      await expect(assertUlcTrainingDocumentationT54ProductionReadiness(
+        client(damaged,[]),
+      )).rejects.toThrow("ULC production documentation writer is not authorized");
+    }
   });
 });
