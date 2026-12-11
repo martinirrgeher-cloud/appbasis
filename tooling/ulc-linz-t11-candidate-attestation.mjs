@@ -23,6 +23,17 @@ const T11_ORIGINAL_POSTGRES = Object.freeze({
   gitBlobSha:"bc5e22aaef1305d0cbae0820aacacf70c57d46a1",
 });
 const HISTORICAL_T11_SOURCE_PATHS=new Set([...SOURCE_PATHS,...TEST_PATHS]);
+// T11's T10 scope regression was corrected in the explicitly versioned
+// 2026-12-04 follow-up, which atomically updated its attestation manifest.
+// Keep BOTH immutable Git provenances: original T11 test and reviewed follow-up.
+// Do not treat this as a permission to update any other historical pin.
+const T11_T10_FOLLOWUP=Object.freeze({
+  path:"apps/ulc-linz/test/t10-scoped-lifecycle-evidence.test.ts",
+  commit:"f1c80017bbd93f3766cfc6c3cc9037affc339b06",
+  originalBlobSha:"dbaee8f7de735b78978a9654b66dddada984025e",
+  reviewedBlobSha:"ea3db8ef1527a5bab7bb689f8efdfbb8871d980e",
+});
+
 const deny = message => {throw new Error("ULC T11 candidate review denied: "+message);};
 const isRecord = value => Boolean(value) && typeof value==="object" && !Array.isArray(value);
 const keys = (value, names) => isRecord(value) &&
@@ -61,6 +72,19 @@ async function pinnedFile(root, ref) {
     if(ref.path===T11_ORIGINAL_POSTGRES.path &&
        blobSha(bytes)!==T11_ORIGINAL_POSTGRES.gitBlobSha)
       deny("historical T11 Postgres code drift");
+    if(ref.path===T11_T10_FOLLOWUP.path){
+      if(blobSha(bytes)!==T11_T10_FOLLOWUP.originalBlobSha)
+        deny("original T11 T10 regression provenance drift");
+      const followup=spawnSync("git",
+        ["show",T11_T10_FOLLOWUP.commit+":"+ref.path],
+        {cwd:resolve(root),encoding:null,maxBuffer:4_000_000});
+      if(followup.error||followup.status!==0||
+         !Buffer.isBuffer(followup.stdout))
+        deny("reviewed T11 T10 follow-up unavailable");
+      bytes=followup.stdout;
+      if(blobSha(bytes)!==T11_T10_FOLLOWUP.reviewedBlobSha)
+        deny("reviewed T11 T10 follow-up drift");
+    }
   }
   if(blobSha(bytes)!==ref.gitBlobSha) deny("pinned file drift: "+ref.path);
   return bytes.toString("utf8");
