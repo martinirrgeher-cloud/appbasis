@@ -1128,6 +1128,14 @@ let exerciseCatalogVocabulary = [];
 function exerciseCatalogActiveOptions(kind) {
   return exerciseCatalogVocabulary.filter(option=>option.kind===kind&&option.isActive===true);
 }
+function exerciseCatalogOptionManagementEnabled() {
+  return exerciseCatalogFeatures.optionManagement === true;
+}
+function currentExerciseCatalogSubcategory() {
+  return (exerciseCatalogOptionManagementEnabled()
+    ? elements.exerciseCatalogSubcategory?.value
+    : elements.exerciseCatalogSubcategoryLegacy?.value) || "";
+}
 function exerciseCatalogCategories() {
   const selected=exerciseCatalogSelectedSnapshot?.categoryKey;
   const values=exerciseCatalogVocabulary.filter(o=>o.kind==="category"&&
@@ -1166,7 +1174,7 @@ function applyExerciseCatalogVocabulary(options) {
     [...(elements.exerciseCatalogGroups?.querySelectorAll('input[type="checkbox"]:checked')||[])]
       .map(input=>input.value):[];
   const oldMaterials=editorOpen?parseExerciseEquipment():[];
-  const oldSub=editorOpen?elements.exerciseCatalogSubcategory?.value||"":"";
+  const oldSub=editorOpen?currentExerciseCatalogSubcategory():"";
   const category=elements.exerciseCatalogCategory?.value||"";
   if(editorOpen)syncExerciseCatalogParameterDraftsFromDom();
   // Category/parameter IDs are immutable, subcategory/material legacy fields
@@ -1212,7 +1220,15 @@ function applyExerciseCatalogVocabulary(options) {
 }
 function renderExerciseCatalogSubcategoryOptions(selected="") {
   const select=elements.exerciseCatalogSubcategory;
+  const legacy=elements.exerciseCatalogSubcategoryLegacy;
   if(!select)return;
+  const active=exerciseCatalogOptionManagementEnabled();
+  select.hidden=!active;
+  if(legacy){
+    legacy.hidden=active;
+    legacy.value=active?"":String(selected||"");
+  }
+  if(!active)return;
   const category=elements.exerciseCatalogCategory?.value||"";
   const values=exerciseCatalogVocabulary
     .filter(option=>option.kind==="subcategory"&&option.parentKey===category&&
@@ -1227,7 +1243,15 @@ function renderExerciseCatalogSubcategoryOptions(selected="") {
 }
 function renderExerciseCatalogEquipmentChoices(selected=[]) {
   const box=elements.exerciseCatalogEquipment;
+  const legacy=elements.exerciseCatalogEquipmentLegacy;
   if(!box)return;
+  const active=exerciseCatalogOptionManagementEnabled();
+  box.hidden=!active;
+  if(legacy){
+    legacy.hidden=active;
+    legacy.value=active?"":selected.join(", ");
+  }
+  if(!active){ box.replaceChildren(); return; }
   const preserved=new Set(selected);
   box.replaceChildren();
   const values=exerciseCatalogVocabulary.filter(o=>o.kind==="material"&&
@@ -2555,6 +2579,19 @@ function numericInputValue(input) {
 }
 
 function parseExerciseEquipment() {
+  if(!exerciseCatalogOptionManagementEnabled()){
+    // Preserve the full legacy free-text editor contract, including
+    // punctuation separators and case-insensitive duplicate prevention.
+    const input=elements.exerciseCatalogEquipmentLegacy?.value||"";
+    const parts=input.split(/[;,\\n]/).map(value=>value.trim()).filter(Boolean);
+    const result=[];
+    const seen=new Set();
+    for(const value of parts){
+      const folded=value.toLocaleLowerCase("de");
+      if(!seen.has(folded)){ seen.add(folded); result.push(value); }
+    }
+    return result;
+  }
   return [...(elements.exerciseCatalogEquipment?.querySelectorAll('input[type="checkbox"]:checked')||[])]
     .map(input=>input.value);
 }
@@ -2573,7 +2610,7 @@ function exerciseCatalogFormPayload() {
   return {
     name: elements.exerciseCatalogName?.value || "",
     categoryKey: elements.exerciseCatalogCategory?.value || "",
-    subcategory: elements.exerciseCatalogSubcategory?.value || null,
+    subcategory: currentExerciseCatalogSubcategory() || null,
     difficultyKey: elements.exerciseCatalogDifficulty?.value || null,
     goal: elements.exerciseCatalogGoal?.value || null,
     description: elements.exerciseCatalogDescription?.value || null,
