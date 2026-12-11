@@ -18,7 +18,7 @@ export const K04_STAGE_WORKER="appbasis-ulc-linz";
 export const K04_PRODUCTION_WORKER="appbasis-ulc-linz-production";
 export const K04_STAGE_URL="https://appbasis-ulc-linz.martin-irrgeher.workers.dev";
 export const K04_PRODUCTION_URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
-export const K04_ENTRYPOINT="./worker/production-protected.ts";
+export const K04_ENTRYPOINT="./worker/canonical-protected.ts";
 export const K04_PRODUCTION_V3_REVISION="ulc-t54-prod-two-phase-bridge-final-v1";
 export const K04_STAGE_GO="ULC-K04-CANONICAL-STAGE-ONLY";
 export const K04_PRODUCTION_GO="ULC-K04-CANONICAL-PRODUCTION-ONLY";
@@ -233,11 +233,16 @@ export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,producti
   must(SHA.test(buildSha||""),"reviewed main SHA missing");
   const stageIds=assertK04ProtectedBindings("stage",stageBindings);
   const productionIds=assertK04ProtectedBindings("production",productionBindings);
-  const stage=renderUlcT19StageConfig({
+  const historicStage=renderUlcT19StageConfig({
     applicationHyperdriveId:stageIds.applicationHyperdriveId,
     securityHyperdriveId:stageIds.securityHyperdriveId,
     buildSha,
   });
+  // Reuse every proven T19 Stage binding/route rule, not its historical
+  // production-only entrypoint. This is config selection, not a source overlay.
+  must(historicStage.main==="./worker/production-protected.ts",
+    "original protected Stage renderer no longer matches pinned source");
+  const stage=Object.freeze({...historicStage,main:K04_ENTRYPOINT});
   const production=renderGeneratedProductionWranglerConfig({
     appId:"ulc-linz",
     hyperdriveId:productionIds.applicationHyperdriveId,
