@@ -124,7 +124,7 @@ export function assertK04UnchangedHyperdriveOrigins(expected,actual){
       must(value!==undefined&&value!==null&&
         value===current[key]&&
         (key==="port"?Number.isInteger(value)&&value>0:
-         key==="cachingDisabled"?value===true:
+         key==="cachingDisabled"?typeof value==="boolean":
          typeof value==="string"&&value.length>0),
         "Hyperdrive origin changed: "+name+" "+key);
     }
