@@ -20,6 +20,9 @@ import {fileURLToPath} from "node:url";
 import {assembleP05StageCandidate,cleanupP05StageCandidate,
   P05_REVISION} from "./ulc-linz-p05-stage-candidate.mjs";
 
+// SHA-256 candidateDigest from the previously signed-equivalent P05 offline run.
+// A historical assembler may not silently change as the canonical source evolves.
+const EXPECTED_P05_CANDIDATE_DIGEST="2a125e7078132b06203c2222c8a8064f36466497bf66441ed05d841ce9dcafeb";
 const SOURCE_DIRS=Object.freeze([
   "apps/ulc-linz/worker",
   "apps/ulc-linz/test",
@@ -127,6 +130,7 @@ const options=argsFrom(process.argv.slice(2));
 const candidate=await assembleP05StageCandidate({keepBuild:true});
 try{
   if(candidate.candidateRevision!==P05_REVISION ||
+    candidate.candidateDigest!==EXPECTED_P05_CANDIDATE_DIGEST ||
     candidate.providerWrites!==0 || candidate.databaseMigrations!==0 ||
     candidate.deployApproved!==false ||
     candidate.requiresSeparateStageWorkerGo!==true ||
