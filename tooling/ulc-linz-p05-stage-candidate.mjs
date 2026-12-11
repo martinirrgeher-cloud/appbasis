@@ -17,6 +17,8 @@ export const P05_STAGE_MARKER="ULC_LINZ_P05_STAGE_CANDIDATE:"+P05_REVISION;
 const U12="apps/ulc-linz/worker/u12-ui.ts";
 const UI="apps/ulc-linz/worker/ui.ts";
 const METRICS="apps/ulc-linz/worker/performance-metrics.ts";
+const P01TEST="apps/ulc-linz/test/p01-performance-measurement.test.ts";
+const P03TEST="apps/ulc-linz/test/p03-stage-timing.test.ts";
 const FIXTURE="tooling/fixtures/ulc-linz-p05/p05-lazy-youth.test.ts";
 const TARGET="apps/ulc-linz/test/p05-lazy-youth.test.ts";
 const must=(condition,why)=>{if(!condition)throw Error("ULC P05 STAGE SOURCE STOP: "+why);};
@@ -147,15 +149,35 @@ export async function assembleP05StageCandidate({keepBuild=false}={}){
     const newYouth=graftP05YouthUi(oldYouth);
     const newUi=graftP05UiMarker(oldUi);
     const newMetrics=graftP05StageMetrics(oldMetrics);
+    // Historical P01/P03 tests asserted the old aggregate-only route name.
+    // Update their Stage-only expectation to the *more precise* fixed name;
+    // all error handling and browser/Worker contracts remain tested.
+    const p01Path=join(root,P01TEST),p03Path=join(root,P03TEST);
+    const oldP01Test=await readFile(p01Path,"utf8");
+    const oldP03Test=await readFile(p03Path,"utf8");
+    const newP01Test=unique(oldP01Test,
+      '      .toBe("api.get.kindertraining");',
+      '      .toBe("api.get.kindertraining-session");',
+      "original P01 exact session route mapping");
+    const newP03Test=unique(unique(oldP03Test,
+      '"server."+phase+".kindertraining"',
+      '"server."+phase+".kindertraining-registration"',
+      "original P03 registration server split"),
+      '"status.403.kindertraining"',
+      '"status.403.kindertraining-registration"',
+      "original P03 registration status split");
     await writeFile(u12Path,newYouth,"utf8");
     await writeFile(uiPath,newUi,"utf8");
     await writeFile(metricsPath,newMetrics,"utf8");
+    await writeFile(p01Path,newP01Test,"utf8");
+    await writeFile(p03Path,newP03Test,"utf8");
     await copyFile(FIXTURE,join(root,TARGET));
     const candidateDigest=createHash("sha256")
       .update("ulc-p05-youth-lazy-and-endpoint-timings-v1\0")
       .update(source.candidateDigest).update("\0")
       .update(newYouth).update("\0").update(newUi).update("\0")
-      .update(newMetrics).digest("hex");
+      .update(newMetrics).update("\0")
+      .update(newP01Test).update("\0").update(newP03Test).digest("hex");
     must(/^[0-9a-f]{64}$/.test(candidateDigest),"invalid P05 digest");
     retain=keepBuild;
     return Object.freeze({...source,
