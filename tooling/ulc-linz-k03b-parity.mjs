@@ -1,33 +1,45 @@
 #!/usr/bin/env node
 /**
- * K03b: read-only, deterministic manifest for the assembled P05 source tree.
- * No deployments, provider calls, DB migrations or changes to main.
+ * K03b: offline reconstruction and byte parity of the signed P05 source.
  *
  * node tooling/ulc-linz-k03b-parity.mjs
  * node tooling/ulc-linz-k03b-parity.mjs --compare /path/to/canonical/root
+ * node tooling/ulc-linz-k03b-parity.mjs --export /new/temporary/output/root
  *
- * --compare exits nonzero unless *all* selected canonical files are byte equal.
- * The output intentionally excludes source text, secrets and environment values.
+ * --compare fails on any changed, missing or extra source file.
+ * --export creates a new, non-existing temporary tree containing only
+ * ULC Worker and test source files. It does not modify the repository.
+ *
+ * This never deploys, makes provider calls, reads DB secrets, or changes
+ * Stage or Production. The signed P05 assembler is used read-only.
  */
 import {createHash} from "node:crypto";
-import {readFile} from "node:fs/promises";
-import {resolve,join} from "node:path";
+import {access,copyFile,mkdir,readFile,readdir} from "node:fs/promises";
+import {dirname,join,relative,resolve,sep} from "node:path";
 import {assembleP05StageCandidate,cleanupP05StageCandidate,
   P05_REVISION} from "./ulc-linz-p05-stage-candidate.mjs";
 
-const paths=Object.freeze([
-  "apps/ulc-linz/worker/index.ts",
-  "apps/ulc-linz/worker/ui.ts",
-  "apps/ulc-linz/worker/u12-ui.ts",
-  "apps/ulc-linz/worker/youth-attendance-ui.ts",
-  "apps/ulc-linz/worker/performance-metrics.ts",
-  "apps/ulc-linz/worker/exercise-catalog-ui.ts",
-  "apps/ulc-linz/worker/training-blocks-ui.ts",
-  "apps/ulc-linz/worker/training-plans-ui.ts",
-  "apps/ulc-linz/worker/training-documentation-ui.ts",
+const SOURCE_DIRS=Object.freeze([
+  "apps/ulc-linz/worker",
+  "apps/ulc-linz/test",
 ]);
-function sha256(bytes){return createHash("sha256").update(bytes).digest("hex");}
-async function digestTree(root){
+const sha256=bytes=>createHash("sha256").update(bytes).digest("hex");
+
+async function sourcePaths(root){
+  const paths=[];
+  async function visit(name){
+    for(const entry of (await readdir(join(root,name),{withFileTypes:true}))
+      .sort((a,b)=>a.name.localeCompare(b.name,"en"))){
+      const path=name+"/"+entry.name;
+      if(entry.isDirectory())await visit(path);
+      else if(entry.isFile())paths.push(path);
+      else throw Error("K03b STOP: unsupported source entry: "+path);
+    }
+  }
+  for(const name of SOURCE_DIRS)await visit(name);
+  return paths.sort();
+}
+async function digestTree(root,paths){
   const entries=[];
   for(const path of paths){
     const bytes=await readFile(join(root,path));
@@ -35,31 +47,72 @@ async function digestTree(root){
   }
   return entries;
 }
-const args=process.argv.slice(2);
-if(args.length!==0 && !(args.length===2 && args[0]==="--compare" && args[1])){
-  throw Error("usage: node tooling/ulc-linz-k03b-parity.mjs [--compare CANONICAL_ROOT]");
+function argsFrom(argv){
+  if(argv.length===0)return {mode:"manifest"};
+  if(argv.length===2 && argv[1] && ["--compare","--export"].includes(argv[0]))
+    return {mode:argv[0].slice(2),root:resolve(argv[1])};
+  throw Error("usage: node tooling/ulc-linz-k03b-parity.mjs [--compare|--export ABSOLUTE_ROOT]");
 }
+async function assertFreshDirectory(path){
+  try{await access(path);throw Error("K03b STOP: output already exists: "+path);}
+  catch(error){if(error.code!=="ENOENT")throw error;}
+  await mkdir(path,{recursive:true});
+}
+async function exportTree(from,to,files){
+  if(relative(resolve(from),resolve(to))==="" ||
+    !relative(resolve(from),resolve(to)).startsWith(".."+sep) &&
+     relative(resolve(from),resolve(to))!==".."){
+    throw Error("K03b STOP: output must be outside assembled source");
+  }
+  await assertFreshDirectory(to);
+  for(const path of files){
+    await mkdir(dirname(join(to,path)),{recursive:true});
+    await copyFile(join(from,path),join(to,path));
+  }
+}
+const options=argsFrom(process.argv.slice(2));
 const candidate=await assembleP05StageCandidate({keepBuild:true});
-try {
+try{
   if(candidate.candidateRevision!==P05_REVISION ||
-      candidate.providerWrites!==0 || candidate.databaseMigrations!==0 ||
-      candidate.deployApproved!==false) {
-    throw Error("K03b STOP: reconstructed Stage contract differs");
+    candidate.providerWrites!==0 || candidate.databaseMigrations!==0 ||
+    candidate.deployApproved!==false ||
+    candidate.requiresSeparateStageWorkerGo!==true ||
+    candidate.requiresSeparateProductionPermissionGo!==true){
+    throw Error("K03b STOP: reconstructed P05 Stage safety contract differs");
   }
-  const stage=await digestTree(candidate.stageRoot);
-  const manifest={schemaVersion:1,source:"P05 assembled offline",
+  const paths=await sourcePaths(candidate.stageRoot);
+  if(paths.length<9)throw Error("K03b STOP: incomplete ULC source tree");
+  const stage=await digestTree(candidate.stageRoot,paths);
+  const manifest={
+    schemaVersion:2,source:"P05 assembled offline",
     revision:candidate.candidateRevision,candidateDigest:candidate.candidateDigest,
-    productionModified:false,files:stage};
-  if(args.length){
-    const canonical=await digestTree(resolve(args[1]));
-    const mismatch=stage.filter((entry,i)=>entry.sha256!==canonical[i].sha256);
-    manifest.comparison={comparedFiles:paths.length,byteIdentical:mismatch.length===0,
-      mismatchedPaths:mismatch.map(x=>x.path)};
-    process.stdout.write(JSON.stringify(manifest,null,2)+"\n");
-    if(mismatch.length)process.exitCode=1;
-  }else{
-    process.stdout.write(JSON.stringify(manifest,null,2)+"\n");
+    productionModified:false,
+    sourceDirectories:SOURCE_DIRS,
+    files:stage,
+  };
+  if(options.mode==="compare"){
+    const otherPaths=await sourcePaths(options.root);
+    const missing=paths.filter(path=>!otherPaths.includes(path));
+    const extra=otherPaths.filter(path=>!paths.includes(path));
+    const shared=paths.filter(path=>otherPaths.includes(path));
+    const other=await digestTree(options.root,shared);
+    const otherByPath=new Map(other.map(file=>[file.path,file]));
+    const mismatch=stage.filter(entry=>otherByPath.has(entry.path) &&
+      otherByPath.get(entry.path).sha256!==entry.sha256)
+      .map(entry=>entry.path);
+    manifest.comparison={sourceFiles:paths.length,byteIdentical:
+      missing.length===0&&extra.length===0&&mismatch.length===0,
+      missingPaths:missing,extraPaths:extra,mismatchedPaths:mismatch};
+    if(!manifest.comparison.byteIdentical)process.exitCode=1;
+  }else if(options.mode==="export"){
+    await exportTree(candidate.stageRoot,options.root,paths);
+    const exported=await digestTree(options.root,paths);
+    if(stage.some((entry,i)=>entry.sha256!==exported[i].sha256))
+      throw Error("K03b STOP: exported source digest mismatch");
+    manifest.exportedFiles=paths.length;
+    manifest.exportVerified=true;
   }
+  process.stdout.write(JSON.stringify(manifest,null,2)+"\n");
 }finally{
   await cleanupP05StageCandidate(candidate);
 }
