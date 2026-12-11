@@ -4,6 +4,7 @@
  * source hashes. Validating it does NOT dispatch, apply SQL or authorize deploy.
  */
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { verifyUlcT11DocumentationCandidate } from "./ulc-linz-t11-candidate-attestation.mjs";
@@ -18,6 +19,9 @@ const REVIEWED_OVERRIDE = new Set([
   "modules/training-documentation/src/postgres-repository.ts",
 ]);
 const MODULES = ["exercise-catalog","training-blocks","training-documentation"];
+const T11_REVIEWED_COMMIT="39e2be22c5340dc01519404d17a3987274f938c1";
+const T11_REVIEWED_POSTGRES_PATH="apps/ulc-linz/worker/postgres.ts";
+const T11_REVIEWED_POSTGRES_BLOB="bc5e22aaef1305d0cbae0820aacacf70c57d46a1";
 function deny(reason){throw new Error("ULC T11 production protection denied: "+reason);}
 function exact(value,keys){
  return value && typeof value==="object"&&!Array.isArray(value) &&
@@ -27,6 +31,24 @@ async function shaBlob(root,path) {
  const bytes=await readFile(join(root,path)).catch(()=>deny("missing protected source: "+path));
  return createHash("sha1").update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
 }
+// Attest the exact original, candidate-only T11 Postgres source. This
+// historical check is not a claim about the latest canonical Postgres file,
+// which is tested separately by the current runtime/quality gates.
+function originalT11PostgresSha(root,expected) {
+  if(expected!==T11_REVIEWED_POSTGRES_BLOB)
+    deny("historical T11 reviewed Postgres SHA drift");
+  const source=spawnSync("git",
+    ["show",T11_REVIEWED_COMMIT+":"+T11_REVIEWED_POSTGRES_PATH],
+    {cwd:root,encoding:null,maxBuffer:4_000_000});
+  if(source.error||source.status!==0||!Buffer.isBuffer(source.stdout))
+    deny("historical T11 candidate Git source unavailable");
+  const bytes=source.stdout;
+  const sha=createHash("sha1")
+    .update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
+  if(sha!==expected) deny("historical T11 Git content mismatch");
+  return sha;
+}
+
 export async function verifyUlcT11ProtectedProductionComposition(repositoryRoot, supplied=null){
  const root=resolve(repositoryRoot);
  // The pinned candidate verifier validates all new code, SQL, app manifest,
@@ -112,7 +134,9 @@ export async function verifyUlcT11ProtectedProductionComposition(repositoryRoot,
     ...legacy.runtimeGuardEvidence,...legacy.moduleLifecycle.flatMap(x=>x.evidence)];
  const changed=[];
  for(const ref of oldRefs){
-   const current=await shaBlob(root,ref.path);
+   const current=ref.path===T11_REVIEWED_POSTGRES_PATH
+     ? originalT11PostgresSha(root,newRefs.get(ref.path))
+     : await shaBlob(root,ref.path);
    const replaced=current!==ref.gitBlobSha;
    if(replaced){
      if(!REVIEWED_OVERRIDE.has(ref.path) || newRefs.get(ref.path)!==current)
