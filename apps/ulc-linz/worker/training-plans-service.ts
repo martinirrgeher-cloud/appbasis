@@ -1177,6 +1177,14 @@ function trainingBlockExerciseFromPlan(
   exercise: TrainingPlanExerciseRevision,
   catalogById: ReadonlyMap<string, ExerciseCatalogItem>,
 ): NonNullable<CreateTrainingBlockDraftInput["exercises"]>[number] {
+  // A block template has one weight/repetition prescription per exercise.
+  // Never collapse distinct planned sets or quietly discard their values.
+  if (exercise.setDetails?.length) {
+    throw new UlcTrainingPlanTemplateSaveError(
+      "parameter-ambiguous",
+      exercise.itemId,
+    );
+  }
   if (exercise.sourceExerciseId === null) {
     throw new UlcTrainingPlanTemplateSaveError(
       "manual-exercise",
@@ -1301,6 +1309,7 @@ function blockDraftMatchesTemplate(
       exercise.repetitions === (expected.repetitions ?? null) &&
       exercise.amount === (expected.amount ?? null) &&
       exercise.unit === (expected.unit ?? null) &&
+      !exercise.setDetails?.length &&
       exercise.comment === (expected.comment ?? null);
   });
 }

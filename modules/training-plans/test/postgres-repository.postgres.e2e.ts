@@ -41,11 +41,35 @@ beforeAll(async () => {
     [
       "../migrations/0000_appbasis_training_plans_foundation.sql",
       "../migrations/0001_appbasis_training_plan_subject_deletion.sql",
+      "../../../apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql",
     ].map((path) => readFile(new URL(path, import.meta.url), "utf8")),
   );
-  for (const migration of migrations) {
-    await requiredConnection().client.unsafe(migration);
+  const [foundation, subjectDeletion, individualSets] = migrations;
+  if (!foundation || !subjectDeletion || !individualSets) {
+    throw new Error("T52 isolated PostgreSQL migrations are incomplete.");
   }
+  // Rehearse the REAL v2 -> v3 transition with an existing legacy plan
+  // before the new nullable column/constraint exists. This fixture is in a
+  // disposable localhost PG18 database, never on a Neon branch.
+  await requiredConnection().client.unsafe(foundation);
+  await requiredConnection().client.unsafe(subjectDeletion);
+  await requiredConnection().client.begin(async (sql) => {
+    await sql.unsafe("INSERT INTO appbasis_training_plan (id,organization_id,subject_id,plan_date) VALUES ('t52-preexisting','legacy-org','legacy-athlete','2026-10-12')");
+    await sql.unsafe("INSERT INTO appbasis_training_plan_revision (organization_id,plan_id,revision) VALUES ('legacy-org','t52-preexisting',1)");
+    await sql.unsafe("INSERT INTO appbasis_training_plan_revision_item (organization_id,plan_id,revision,item_id,item_kind,sort_order,name,sets_value,repetitions_value,amount_value,unit_value) VALUES ('legacy-org','t52-preexisting',1,'old-strength','exercise',0,'Legacy squat','3','10','120','kg')");
+  });
+  const oldRows=await requiredConnection().client.unsafe(
+    "SELECT sets_value,repetitions_value,amount_value,unit_value FROM appbasis_training_plan_revision_item WHERE item_id='old-strength'",
+  );
+  expect(oldRows).toHaveLength(1);
+  await requiredConnection().client.unsafe(individualSets);
+  const afterUpgrade=await requiredConnection().client.unsafe(
+    "SELECT sets_value,repetitions_value,amount_value,unit_value,set_details FROM appbasis_training_plan_revision_item WHERE item_id='old-strength'",
+  );
+  expect(afterUpgrade).toEqual([{
+    sets_value:"3",repetitions_value:"10",amount_value:"120",unit_value:"kg",
+    set_details:null,
+  }]);
 });
 
 beforeEach(async () => {
@@ -72,6 +96,54 @@ afterAll(async () => {
 });
 
 describe("training-plans PostgreSQL repository", () => {
+  it("persists ordered per-set loads, copies them, and keeps legacy revisions null", async () => {
+    const service = serviceFor(requiredConnection(), [
+      "t52-plan", "t52-strength", "t52-legacy",
+      "t52-copy", "t52-copy-strength", "t52-copy-legacy",
+    ]);
+    const original = await service.create("t52-org", {
+      subjectId: "athlete-1", planDate: "2026-10-12",
+      items: [
+        {kind: "exercise", name: "Kniebeugen", sets: "3",
+          setDetails: [
+            {repetitions:"10",amount:"110",unit:"kg"},
+            {repetitions:"10",amount:"120",unit:"kg"},
+            {repetitions:"10",amount:"130",unit:"kg"},
+          ]},
+        {kind: "exercise", name: "Alte Übung", sets:"3",
+          repetitions:"10", amount:"100", unit:"kg"},
+      ],
+    });
+    const details = original.revision.items[0];
+    expect(details?.kind === "exercise" && details.setDetails?.map((row)=>row.amount))
+      .toEqual(["110","120","130"]);
+    const stored = await requiredConnection().client.unsafe(
+      "SELECT set_details, amount_value FROM appbasis_training_plan_revision_item "+
+      "WHERE plan_id = $1 AND item_id = $2",
+      ["t52-plan","t52-strength"],
+    );
+    expect(stored[0]?.set_details).toEqual([
+      {repetitions:"10",amount:"110",unit:"kg"},
+      {repetitions:"10",amount:"120",unit:"kg"},
+      {repetitions:"10",amount:"130",unit:"kg"},
+    ]);
+    expect(stored[0]?.amount_value).toBeNull();
+    const copied = await service.copyCurrentTo(
+      "t52-org", original.id, original.currentRevision, "athlete-2", "2026-10-13",
+    );
+    expect(copied?.revision.items[0]).toMatchObject({
+      kind:"exercise", sets:"3",
+      setDetails:[{amount:"110"},{amount:"120"},{amount:"130"}],
+    });
+    const legacy = await requiredConnection().client.unsafe(
+      "SELECT set_details, amount_value FROM appbasis_training_plan_revision_item "+
+      "WHERE plan_id = $1 AND item_id = $2",
+      ["t52-plan","t52-legacy"],
+    );
+    expect(legacy[0]?.set_details).toBeNull();
+    expect(legacy[0]?.amount_value).toBe("100");
+  });
+
 
   it("inspects exact subject plan deletion state without altering other athletes", async () => {
     const repository = new PostgresTrainingPlanRepository(

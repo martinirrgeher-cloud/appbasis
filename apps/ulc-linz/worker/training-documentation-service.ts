@@ -30,6 +30,15 @@ export class UlcTrainingDocumentationSubjectNotFoundError extends Error {
   }
 }
 
+/** T52 fail-closed fence until documentation supports every individual set. */
+export class UlcTrainingDocumentationDetailedSetsUnsupportedError extends Error {
+  readonly code = "ULC_TRAINING_DOCUMENTATION_DETAILED_SETS_UNSUPPORTED";
+  constructor() {
+    super("A training plan with individual sets cannot be documented until per-set documentation is supported.");
+    this.name = "UlcTrainingDocumentationDetailedSetsUnsupportedError";
+  }
+}
+
 export interface UlcTrainingDocumentationDay {
   readonly subject: UlcTrainingPlanSubject;
   readonly plan: TrainingPlanSnapshot | null;
@@ -124,6 +133,15 @@ export function createUlcTrainingDocumentationService({
         ),
         attendance(organizationId, subjectId, sessionDate),
       ]);
+      if (plan && hasDetailedSets(plan)) {
+        // Preserve an already created document; do not silently create a
+        // new one by flattening heterogeneous planned repetitions and loads.
+        const existing = await documentation.findCurrentBySubjectDate(
+          organizationId, subjectId, sessionDate,
+        );
+        if (existing !== undefined) return existing;
+        throw new UlcTrainingDocumentationDetailedSetsUnsupportedError();
+      }
       try {
         return await documentation.create(organizationId, {
           subjectId,
@@ -234,6 +252,14 @@ export function createUlcTrainingDocumentationService({
       );
     },
   });
+}
+
+function hasDetailedSets(plan: TrainingPlanSnapshot): boolean {
+  return plan.revision.items.some((item) =>
+    item.kind === "exercise"
+      ? Boolean(item.setDetails?.length)
+      : item.exercises.some((exercise) => Boolean(exercise.setDetails?.length)),
+  );
 }
 
 function documentationItemsFromPlan(

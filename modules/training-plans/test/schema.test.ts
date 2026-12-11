@@ -18,7 +18,19 @@ const lifecycleMigration = readFileSync(
   "utf8",
 );
 
+const individualSetsMigration = readFileSync(
+  new URL("../../../apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql", import.meta.url),
+  "utf8",
+);
+
 describe("training-plans schema", () => {
+  it("adds optional ordered set details without removing legacy values", () => {
+    expect(individualSetsMigration).toContain("ADD COLUMN set_details jsonb");
+    expect(individualSetsMigration).toContain("BETWEEN 1 AND 30");
+    expect(individualSetsMigration).toContain("item_kind = 'exercise'");
+    expect(individualSetsMigration).not.toContain("DROP COLUMN");
+    expect(individualSetsMigration).not.toContain("DELETE FROM");
+  });
   it("pins one plan per subject and day with revision-ready history", () => {
     expect(migration).toContain(
       "UNIQUE (organization_id, subject_id, plan_date)",

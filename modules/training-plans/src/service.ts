@@ -840,6 +840,7 @@ function copyItemInput(
       repetitions: item.repetitions,
       amount: item.amount,
       unit: item.unit,
+      ...(item.setDetails ? {setDetails: item.setDetails} : {}),
       comment: item.comment,
     };
   }
@@ -857,6 +858,7 @@ function copyItemInput(
       repetitions: exercise.repetitions,
       amount: exercise.amount,
       unit: exercise.unit,
+      ...(exercise.setDetails ? {setDetails: exercise.setDetails} : {}),
       comment: exercise.comment,
     })),
   };
@@ -874,6 +876,7 @@ function repositoryDomainShape(
       repetitions: item.repetitions,
       amount: item.amount,
       unit: item.unit,
+      ...(item.setDetails ? {setDetails: item.setDetails} : {}),
       comment: item.comment,
       sortOrder: item.sortOrder,
     };
@@ -893,11 +896,21 @@ function repositoryDomainShape(
       repetitions: exercise.repetitions,
       amount: exercise.amount,
       unit: exercise.unit,
+      ...(exercise.setDetails ? {setDetails: exercise.setDetails} : {}),
       comment: exercise.comment,
       sortOrder: exercise.sortOrder,
     })),
     sortOrder: item.sortOrder,
   };
+}
+
+function cloneExercise(item: TrainingPlanExerciseRevision): TrainingPlanExerciseRevision {
+  return Object.freeze({
+    ...item,
+    ...(item.setDetails
+      ? {setDetails: Object.freeze(item.setDetails.map((row) => Object.freeze({...row})))}
+      : {}),
+  });
 }
 
 function cloneItems(
@@ -906,14 +919,10 @@ function cloneItems(
   return Object.freeze(
     items.map((item) =>
       item.kind === "exercise"
-        ? Object.freeze({ ...item })
+        ? cloneExercise(item)
         : Object.freeze({
             ...item,
-            exercises: Object.freeze(
-              item.exercises.map((exercise) =>
-                Object.freeze({ ...exercise }),
-              ),
-            ),
+            exercises: Object.freeze(item.exercises.map(cloneExercise)),
           }),
     ),
   );

@@ -20,6 +20,7 @@ import {
   createUlcTrainingDocumentationService,
   UlcTrainingDocumentationPlanNotFoundError,
   UlcTrainingDocumentationSubjectNotFoundError,
+  UlcTrainingDocumentationDetailedSetsUnsupportedError,
 } from "./training-documentation-service";
 import { recordUlcLinzSecurityEvent } from "./security-events";
 import { ulcWriteLockConflictHttpResponse } from "./write-lock-conflict-http";
@@ -589,6 +590,14 @@ function errorResponse(error: unknown): Response {
       },
       { status: 409 },
     );
+  }
+  if (error instanceof UlcTrainingDocumentationDetailedSetsUnsupportedError) {
+    return Response.json({
+      error: {
+        code: error.code,
+        message: "Individual planned sets cannot yet be copied into training documentation.",
+      },
+    }, { status: 409, headers: { "cache-control": "private, no-store" } });
   }
   if (
     error instanceof UlcTrainingDocumentationPlanNotFoundError ||
