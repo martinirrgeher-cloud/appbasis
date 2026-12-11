@@ -108,6 +108,9 @@ async function assertUlcProtectedTrainingDocumentationReadiness(
         row?.database_name !== (target==="stage" ? "appbasis_ulc_linz_preview" : "neondb") ||
         row?.principal_name !== (target==="stage" ?
           "appbasis_ulc_linz_preview_application" : "ulc_linz_application") ||
+        // Canonical Stage T54 may NEVER inherit historical 69-table admission.
+        // Production retains its independently signed original 69/70 gate.
+        (target==="stage" && row?.public_tables!==70) ||
         !(row?.public_tables === 69 ||
           (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) ||
         row?.documentation_exists !== true ||
