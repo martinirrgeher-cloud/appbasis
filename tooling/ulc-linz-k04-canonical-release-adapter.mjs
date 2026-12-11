@@ -277,14 +277,16 @@ export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,producti
  * Source-only comparison does NOT authorize production. Require a signed,
  * successful canonical Stage LIVE receipt on the exact candidate first.
  */
-export function assertK04ProductionStageFence({mainSha,sourceDigest,
+export function assertK04ProductionStageFence({mainSha,sourceDigest,bundleDigest,
   stage,canonicalStageReceipt}={}){
-  must(SHA.test(mainSha||"")&&DIGEST.test(sourceDigest||""),
-    "exact reviewed production candidate missing");
+  must(SHA.test(mainSha||"")&&DIGEST.test(sourceDigest||"")&&
+    DIGEST.test(bundleDigest||""),
+    "exact reviewed production source and full compiled bundle missing");
   must(object(stage)&&object(canonicalStageReceipt)&&
     canonicalStageReceipt.kind==="k04-canonical-stage-live"&&
     canonicalStageReceipt.mainSha===mainSha&&
     canonicalStageReceipt.sourceDigest===sourceDigest&&
+    canonicalStageReceipt.bundleDigest===bundleDigest&&
     canonicalStageReceipt.stageVersion===stage.version&&
     canonicalStageReceipt.stageBuildSha===stage.buildSha&&
     canonicalStageReceipt.productionUnchanged===true&&
