@@ -43,10 +43,22 @@ export async function assertUlcProtectedCatalogProductionReadiness(
   return assertProtectedCatalogReadiness(applicationSql, "production");
 }
 
+/** T54 Stage candidate ONLY: same protections, but the reviewed option
+ * delete operation needs DELETE (never TRUNCATE) on the isolated Preview
+ * database. Production and the old Preview mode keep the original denial. */
+export async function assertUlcProtectedCatalogT54PreviewReadiness(
+  applicationSql: UlcProtectedCatalogPreviewReadinessClient,
+): Promise<void> {
+  return assertProtectedCatalogReadiness(applicationSql, "preview", true);
+}
+
 async function assertProtectedCatalogReadiness(
   applicationSql: UlcProtectedCatalogPreviewReadinessClient,
   environment: "preview" | "production",
+  t54PreviewDelete = false,
 ): Promise<void> {
+  if(t54PreviewDelete && environment !== "preview")
+    throw new UlcProtectedCatalogUnavailableError();
   if (!applicationSql || typeof applicationSql.begin !== "function") {
     throw new UlcProtectedCatalogUnavailableError();
   }
@@ -61,6 +73,22 @@ async function assertProtectedCatalogReadiness(
           current_user AS principal_name,
           (SELECT count(*)::int FROM pg_catalog.pg_tables
             WHERE schemaname = 'public') AS public_tables,
+          -- Exact 70-table T29 requires the new options schema and DML rights;
+          -- historical 68/69-table admissions stay unchanged.
+          CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
+            OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
+            OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL
+            OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL
+          THEN false ELSE
+            has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
+            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
+            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
+            AND ${t54PreviewDelete
+              ? "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')"
+              : "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')"}
+            AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
+            AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')
+          END AS t29_option_schema_ready,
           to_regclass('public.appbasis_exercise_catalog_item') IS NOT NULL AS item_exists,
           to_regclass('public.appbasis_exercise_catalog_favorite') IS NOT NULL AS favorite_exists,
           to_regclass('public.appbasis_exercise_catalog_favorite_deletion') IS NOT NULL AS marker_exists,
@@ -137,6 +165,7 @@ async function assertProtectedCatalogReadiness(
       const row = rows?.[0];
       if (
         rows?.length !== 1 ||
+        (t54PreviewDelete && row?.public_tables !== 70) ||
         row?.database_name !== (environment === "production" ? "neondb" : "appbasis_ulc_linz_preview") ||
         row?.principal_name !== (environment === "production" ? "ulc_linz_application" : "appbasis_ulc_linz_preview_application") ||
         !(
@@ -147,7 +176,8 @@ async function assertProtectedCatalogReadiness(
             row?.training_subject_marker_exists === false &&
             row?.training_subject_fence_triggers === 0 &&
             row?.may_access_training_subject_marker === false) ||
-          (row?.public_tables === 69 &&
+          ((row?.public_tables === 69 ||
+            (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) &&
             row?.training_subject_marker_exists === true &&
             row?.training_subject_fence_triggers === 3 &&
             row?.may_access_training_subject_marker === false)

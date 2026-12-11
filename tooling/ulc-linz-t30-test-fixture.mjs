@@ -4,9 +4,11 @@
  * The pinned T19 tests predate the new T29 detail interface and option tests.
  */
 import {createHash} from "node:crypto";
+import {spawnSync} from "node:child_process";
 import {readFile,writeFile,lstat,realpath} from "node:fs/promises";
 import {basename,dirname,join,resolve} from "node:path";
 import {tmpdir} from "node:os";
+import {fileURLToPath} from "node:url";
 
 const OLD_WORKER_TEST="316c4e7b298eaefc2d44e8cbd87fc716beaf8028";
 const NEW_WORKER_TEST="2ba454e50ee3e5da2b2e1f76004e93b5a3de5598";
@@ -52,8 +54,22 @@ export async function overlaySignedT30Tests(root){
   const replacement=text.replace(original,()=>updated);
   ensure(hash(replacement)===NEW_WORKER_TEST,
     "test-only detail-interface overlay not pinned");
-  const options=await readFile(new URL(
-    "../apps/ulc-linz/test/exercise-catalog-options.test.ts",import.meta.url));
+  // This is a signed T29 *historical* test overlay, not the current
+  // canonical test file. Its original Git blob must never change when
+  // K03b extends the live regression with stronger inactive-label checks.
+  const currentPath=new URL(
+    "../apps/ulc-linz/test/exercise-catalog-options.test.ts",import.meta.url);
+  const currentStat=await lstat(currentPath);
+  ensure(currentStat.isFile()&&!currentStat.isSymbolicLink(),
+    "canonical options regression test is missing or redirected");
+  const originalTest=spawnSync("git",["cat-file","blob",T29_OPTIONS_TEST],{
+    cwd:resolve(dirname(fileURLToPath(import.meta.url)),".."),
+    encoding:null,maxBuffer:4_000_000,
+  });
+  ensure(!originalTest.error&&originalTest.status===0&&
+    Buffer.isBuffer(originalTest.stdout),
+    "immutable T29 options regression blob unavailable");
+  const options=originalTest.stdout;
   ensure(hash(options)===T29_OPTIONS_TEST,
     "T29 options regression source pin drift");
   const optionsPath=join(folder,"exercise-catalog-options.test.ts");

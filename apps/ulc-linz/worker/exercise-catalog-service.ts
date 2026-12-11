@@ -16,6 +16,10 @@ import {
 import type {
   UlcExerciseCatalogRecord,
 } from "./exercise-catalog-postgres";
+import {
+  assertUlcExerciseItemVocabulary,
+  type UlcExerciseOption,
+} from "./exercise-catalog-options";
 
 export interface UlcExerciseCatalogRepository {
   list(
@@ -86,6 +90,8 @@ export interface UlcExerciseCatalogTrainingGroup {
 export interface UlcExerciseCatalogOverview {
   readonly items: readonly UlcExerciseCatalogRecord[];
   readonly trainingGroups: readonly UlcExerciseCatalogTrainingGroup[];
+  /** Absent only in legacy isolated tests; production always has a DB vocabulary. */
+  readonly vocabulary?: readonly UlcExerciseOption[];
 }
 
 export class UlcExerciseCatalogGroupNotFoundError extends Error {
@@ -101,8 +107,14 @@ export function createUlcExerciseCatalogService({
   repository,
   masterdata,
   createId = () => crypto.randomUUID(),
+  options,
 }: {
   repository: UlcExerciseCatalogRepository;
+  options?: {
+    list(organizationId: string): Promise<readonly UlcExerciseOption[]>;
+    withReadLock<T>(organizationId: string, callback:()=>Promise<T>):PromiseLike<T>;
+    withWriteLock<T>(organizationId: string, callback:()=>Promise<T>):PromiseLike<T>;
+  };
   masterdata: Pick<
     {
       readOrganizationSnapshot(
@@ -147,10 +159,18 @@ export function createUlcExerciseCatalogService({
     organizationId: string,
     exerciseId: string,
     input: CreateUlcExerciseCatalogItemInput,
+    previous?: UlcExerciseCatalogRecord | null,
   ): Promise<UlcExerciseCatalogItem> {
+    const allowed = options === undefined ? undefined : await options.list(organizationId);
+    if (allowed !== undefined) assertUlcExerciseItemVocabulary(input,allowed,previous??undefined);
     const item = createUlcExerciseCatalogItem(
       { ...input, isActive: true },
-      { id: exerciseId, organizationId },
+      { id: exerciseId, organizationId,
+        ...(allowed===undefined?{}:{
+          allowedCategoryKeys:allowed.filter(x=>x.kind==="category").map(x=>x.key),
+          allowedParameterKeys:allowed.filter(x=>x.kind==="parameter").map(x=>x.key),
+        }),
+      },
     );
     const groups = await activeGroups(organizationId);
     const activeGroupIds = new Set(groups.map((group) => group.id));
@@ -165,14 +185,25 @@ export function createUlcExerciseCatalogService({
       organizationId: string,
       identityId: string,
     ): Promise<UlcExerciseCatalogOverview> {
-      const [items, trainingGroups] = await Promise.all([
-        repository.list(organizationId, identityId),
-        activeGroups(organizationId),
-      ]);
-      return Object.freeze({
-        items,
-        trainingGroups,
-      });
+      // The material and subcategory fields on exercises are stored as text.
+      // A concurrent rename updates both the item rows and the vocabulary.
+      // Hold the SAME per-organization advisory key in SHARED mode throughout
+      // both independent queries, so no client can receive a mixed snapshot.
+      // Legacy isolated tests without options retain the original behavior.
+      const loadOverview=async():Promise<UlcExerciseCatalogOverview>=>{
+        const [items, trainingGroups, vocabulary] = await Promise.all([
+          repository.list(organizationId, identityId),
+          activeGroups(organizationId),
+          options===undefined?Promise.resolve(undefined):options.list(organizationId),
+        ]);
+        return Object.freeze({
+          items,
+          trainingGroups,
+          ...(vocabulary===undefined?{}:{vocabulary}),
+        });
+      };
+      return options===undefined?loadOverview():
+        await options.withReadLock(organizationId,loadOverview);
     },
 
     async read(
@@ -183,17 +214,48 @@ export function createUlcExerciseCatalogService({
       return repository.read(organizationId, identityId, exerciseId);
     },
 
+    /** A detail editor must never combine a freshly loaded item with
+     * an older browser vocabulary (or vice versa). Hold the same shared
+     * per-organization advisory lock as the full overview throughout both
+     * independently pooled reads; an option rename takes the exclusive lock.
+     */
+    async readWithVocabulary(
+      organizationId: string,
+      identityId: string,
+      exerciseId: string,
+    ): Promise<{
+      readonly item: UlcExerciseCatalogRecord | null;
+      readonly vocabulary?: readonly UlcExerciseOption[];
+    }> {
+      const load=async()=>{
+        const [item,vocabulary]=await Promise.all([
+          repository.read(organizationId,identityId,exerciseId),
+          options===undefined?Promise.resolve(undefined):options.list(organizationId),
+        ]);
+        return Object.freeze({
+          item,
+          ...(vocabulary===undefined?{}:{vocabulary}),
+        });
+      };
+      return options===undefined?load():
+        await options.withReadLock(organizationId,load);
+    },
+
     async create(
       organizationId: string,
       identityId: string,
       input: CreateUlcExerciseCatalogItemInput,
     ): Promise<UlcExerciseCatalogRecord> {
-      const id = requiredGeneratedId(createId());
-      const item = await normalizedForWrite(organizationId, id, input);
-      await repository.create(item);
-      const created = await repository.read(organizationId, identityId, id);
-      if (created === null) throw new Error("Created exercise catalog item is unavailable.");
-      return created;
+      const createWithCheckedOptionLock=async()=>{
+        const id = requiredGeneratedId(createId());
+        const item = await normalizedForWrite(organizationId, id, input);
+        await repository.create(item);
+        const created = await repository.read(organizationId, identityId, id);
+        if (created === null) throw new Error("Created exercise catalog item is unavailable.");
+        return created;
+      };
+      return options===undefined?createWithCheckedOptionLock():
+        await options.withWriteLock(organizationId,createWithCheckedOptionLock);
     },
 
     async update(
@@ -202,19 +264,17 @@ export function createUlcExerciseCatalogService({
       exerciseId: string,
       input: CreateUlcExerciseCatalogItemInput,
     ): Promise<UlcExerciseCatalogRecord> {
-      const item = await normalizedForWrite(
-        organizationId,
-        exerciseId,
-        input,
-      );
-      await repository.update(item);
-      const updated = await repository.read(
-        organizationId,
-        identityId,
-        exerciseId,
-      );
-      if (updated === null) throw new Error("Updated exercise catalog item is unavailable.");
-      return updated;
+      const updateWithCheckedOptionLock=async()=>{
+        // Read under the same org lock; no new inactive assignment allowed.
+        const previous=await repository.read(organizationId,identityId,exerciseId);
+        const item = await normalizedForWrite(organizationId,exerciseId,input,previous);
+        await repository.update(item);
+        const updated=await repository.read(organizationId,identityId,exerciseId);
+        if (updated===null)throw new Error("Updated exercise catalog item is unavailable.");
+        return updated;
+      };
+      return options===undefined?updateWithCheckedOptionLock():
+        await options.withWriteLock(organizationId,updateWithCheckedOptionLock);
     },
 
     deactivate(

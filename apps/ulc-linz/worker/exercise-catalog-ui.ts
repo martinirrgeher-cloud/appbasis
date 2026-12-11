@@ -1,3 +1,5 @@
+import { ULC_EXERCISE_OPTIONS_CATALOG_HTML } from "./exercise-catalog-options-ui";
+
 export const ULC_EXERCISE_CATALOG_HTML = `
           <section class="app-section" data-app-section="exercise-catalog" id="exercise-catalog" hidden>
             <section class="hero exercise-catalog-hero ab-training-page-header">
@@ -17,6 +19,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
 
             <p class="message message--error" id="exercise-catalog-message" role="alert" hidden></p>
             <p class="message message--success" id="exercise-catalog-success" role="status" hidden></p>
+            ${ULC_EXERCISE_OPTIONS_CATALOG_HTML}
 
             <section class="card exercise-catalog-commandbar" aria-label="Übungskatalog durchsuchen">
               <label class="exercise-catalog-search">Suche
@@ -153,7 +156,8 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                           <select id="exercise-catalog-category" required></select>
                         </label>
                         <label>Unterkategorie
-                          <input id="exercise-catalog-subcategory" maxlength="100" />
+                          <select id="exercise-catalog-subcategory" hidden><option value="">Keine Unterkategorie</option></select>
+                          <input id="exercise-catalog-subcategory-legacy" maxlength="100" />
                         </label>
                         <label>Schwierigkeit
                           <select id="exercise-catalog-difficulty">
@@ -166,9 +170,11 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                         <label class="exercise-catalog-wide">Trainingsziel
                           <input id="exercise-catalog-goal" maxlength="240" />
                         </label>
-                        <label class="exercise-catalog-wide">Material
-                          <input id="exercise-catalog-equipment" maxlength="2000" placeholder="Kommagetrennt, z. B. Hütchen, Minihürden" />
-                        </label>
+                        <fieldset class="exercise-catalog-wide exercise-catalog-fieldset">
+                          <legend>Material (Mehrfachauswahl)</legend>
+                          <div id="exercise-catalog-equipment" class="exercise-catalog-equipment-choices" role="group" aria-label="Material auswählen" hidden></div>
+                          <input id="exercise-catalog-equipment-legacy" maxlength="2000" placeholder="Kommagetrennt, z. B. Hütchen, Minihürden" aria-label="Material als Freitext" />
+                        </fieldset>
                       </div>
                     </section>
 
@@ -1058,12 +1064,15 @@ Object.assign(elements, {
   exerciseCatalogName: document.querySelector("#exercise-catalog-name"),
   exerciseCatalogCategory: document.querySelector("#exercise-catalog-category"),
   exerciseCatalogSubcategory: document.querySelector("#exercise-catalog-subcategory"),
+  exerciseCatalogSubcategoryLegacy: document.querySelector("#exercise-catalog-subcategory-legacy"),
+  exerciseCatalogOptionsManager: document.querySelector('[data-exercise-options-source="catalog"]'),
   exerciseCatalogDifficulty: document.querySelector("#exercise-catalog-difficulty"),
   exerciseCatalogGoal: document.querySelector("#exercise-catalog-goal"),
   exerciseCatalogDescription: document.querySelector("#exercise-catalog-description"),
   exerciseCatalogCues: document.querySelector("#exercise-catalog-cues"),
   exerciseCatalogMistakes: document.querySelector("#exercise-catalog-mistakes"),
   exerciseCatalogEquipment: document.querySelector("#exercise-catalog-equipment"),
+  exerciseCatalogEquipmentLegacy: document.querySelector("#exercise-catalog-equipment-legacy"),
   exerciseCatalogVideoUrl: document.querySelector("#exercise-catalog-video-url"),
   exerciseCatalogVideoUrls: document.querySelector("#exercise-catalog-video-urls"),
   exerciseCatalogGroups: document.querySelector("#exercise-catalog-groups"),
@@ -1114,13 +1123,158 @@ let exerciseCatalogImportPreviewToken = null;
 let exerciseCatalogImportFileDraft = null;
 let exerciseCatalogImportResultData = null;
 let exerciseCatalogEditorReviewMode = false;
+let exerciseCatalogVocabulary = [];
 
-function categoryLabel(key) {
-  return EXERCISE_CATEGORIES.find((category) => category.key === key)?.label || key;
+function exerciseCatalogActiveOptions(kind) {
+  return exerciseCatalogVocabulary.filter(option=>option.kind===kind&&option.isActive===true);
 }
-
+function exerciseCatalogOptionManagementEnabled() {
+  return exerciseCatalogFeatures.optionManagement === true;
+}
+function currentExerciseCatalogSubcategory() {
+  return (exerciseCatalogOptionManagementEnabled()
+    ? elements.exerciseCatalogSubcategory?.value
+    : elements.exerciseCatalogSubcategoryLegacy?.value) || "";
+}
+function exerciseCatalogCategories() {
+  const selected=exerciseCatalogSelectedSnapshot?.categoryKey;
+  const values=exerciseCatalogVocabulary.filter(o=>o.kind==="category"&&
+    (o.isActive||(selected&&o.key===selected)));
+  return exerciseCatalogOptionManagementEnabled()?values:EXERCISE_CATEGORIES;
+}
+function exerciseCatalogParameterMeta() {
+  const values=exerciseCatalogActiveOptions("parameter");
+  return exerciseCatalogOptionManagementEnabled()?values:EXERCISE_PARAMETER_META;
+}
+function categoryLabel(key) {
+  return exerciseCatalogVocabulary.find(o=>o.kind==="category"&&o.key===key)?.label||
+    EXERCISE_CATEGORIES.find(o=>o.key===key)?.label||key;
+}
 function parameterMeta(key) {
-  return EXERCISE_PARAMETER_META.find((parameter) => parameter.key === key) || null;
+  return exerciseCatalogVocabulary.find(o=>o.kind==="parameter"&&o.key===key)||
+    (exerciseCatalogOptionManagementEnabled()?null:
+      EXERCISE_PARAMETER_META.find(o=>o.key===key)||null);
+}
+function isExerciseCatalogOption(option) {
+  return option!==null&&typeof option==="object"&&
+    ["category","subcategory","material","parameter"].includes(option.kind)&&
+    typeof option.key==="string"&&/^[a-z][a-z0-9_]{0,79}$/.test(option.key)&&
+    typeof option.label==="string"&&option.label.length>0&&
+    (option.parentKey===null||typeof option.parentKey==="string")&&
+    (option.inputType===null||["text","number"].includes(option.inputType))&&
+    typeof option.unit==="string"&&Number.isSafeInteger(option.revision)&&
+    typeof option.isActive==="boolean";
+}
+function applyExerciseCatalogVocabulary(options) {
+  if(!Array.isArray(options)||!options.every(isExerciseCatalogOption))
+    throw new Error("INVALID_EXERCISE_VOCABULARY");
+  const previous=exerciseCatalogVocabulary;
+  const editorOpen=exerciseCatalogReady&&!elements.exerciseCatalogEditor?.hidden;
+  const groups=editorOpen?
+    [...(elements.exerciseCatalogGroups?.querySelectorAll('input[type="checkbox"]:checked')||[])]
+      .map(input=>input.value):[];
+  const oldMaterials=editorOpen?parseExerciseEquipment():[];
+  const oldSub=editorOpen?currentExerciseCatalogSubcategory():"";
+  const category=elements.exerciseCatalogCategory?.value||"";
+  if(editorOpen)syncExerciseCatalogParameterDraftsFromDom();
+  // Category/parameter IDs are immutable, subcategory/material legacy fields
+  // are text-valued and are atomically renamed by SQL. Update the in-memory
+  // read model BEFORE an editor is reopened, otherwise saving drops values.
+  const mapValue=(kind,parent,value)=>{
+    if(!value)return value;
+    const former=previous.find(o=>o.kind===kind&&o.isActive&&
+      (kind!=="subcategory"||o.parentKey===parent)&&
+      o.label.toLocaleLowerCase("de")===String(value).toLocaleLowerCase("de"));
+    if(!former)return value;
+    const now=options.find(o=>o.kind===kind&&o.key===former.key);
+    return now?.label||value;
+  };
+  const mapItem=item=>({
+    ...item,
+    subcategory:mapValue("subcategory",item.categoryKey,item.subcategory),
+    equipment:item.equipment.map(value=>mapValue("material",null,value)),
+    parameters:item.parameters.map(param=>{
+      const option=options.find(o=>o.kind==="parameter"&&o.key===param.key);
+      return option?{...param,label:option.label}:param;
+    }),
+  });
+  exerciseCatalogItems=exerciseCatalogItems.map(mapItem);
+  if(exerciseCatalogSelectedSnapshot)
+    exerciseCatalogSelectedSnapshot=mapItem(exerciseCatalogSelectedSnapshot);
+  exerciseCatalogVocabulary=options.slice();
+  if(exerciseCatalogReady){
+    initializeExerciseCatalogFilters();
+    if(editorOpen){
+      renderExerciseCatalogGroupChecks(groups);
+      renderExerciseCatalogSubcategoryOptions(mapValue("subcategory",category,oldSub));
+      renderExerciseCatalogEquipmentChoices(
+        oldMaterials.map(value=>mapValue("material",null,value)));
+      exerciseCatalogParameterDrafts=exerciseCatalogParameterDrafts.map(param=>{
+        const option=options.find(o=>o.kind==="parameter"&&o.key===param.key);
+        return option?{...param,label:option.label}:param;
+      });
+      renderExerciseCatalogParameters();
+    }
+    renderExerciseCatalogList();
+  }
+}
+function renderExerciseCatalogSubcategoryOptions(selected="") {
+  const select=elements.exerciseCatalogSubcategory;
+  const legacy=elements.exerciseCatalogSubcategoryLegacy;
+  if(!select)return;
+  const active=exerciseCatalogOptionManagementEnabled();
+  select.hidden=!active;
+  if(legacy){
+    legacy.hidden=active;
+    legacy.value=active?"":String(selected||"");
+  }
+  if(!active)return;
+  const category=elements.exerciseCatalogCategory?.value||"";
+  const values=exerciseCatalogVocabulary
+    .filter(option=>option.kind==="subcategory"&&option.parentKey===category&&
+      (option.isActive||option.label===selected))
+    .map(option=>({value:option.label,
+      label:option.label+(option.isActive?"":" (inaktiv)")}));
+  replaceExerciseCatalogSelectOptions(select,
+    [{value:"",label:"Keine Unterkategorie"}].concat(values));
+  const current=values.find(option=>option.value.toLocaleLowerCase("de")===
+    String(selected).toLocaleLowerCase("de"));
+  select.value=current?.value||"";
+}
+function renderExerciseCatalogEquipmentChoices(selected=[]) {
+  const box=elements.exerciseCatalogEquipment;
+  const legacy=elements.exerciseCatalogEquipmentLegacy;
+  if(!box)return;
+  const active=exerciseCatalogOptionManagementEnabled();
+  box.hidden=!active;
+  if(legacy){
+    legacy.hidden=active;
+    legacy.value=active?"":selected.join(", ");
+  }
+  if(!active){ box.replaceChildren(); return; }
+  const preserved=new Set(selected);
+  box.replaceChildren();
+  const values=exerciseCatalogVocabulary.filter(o=>o.kind==="material"&&
+    (o.isActive||preserved.has(o.label)));
+  if(values.length===0){
+    const text=document.createElement("small");
+    text.textContent="Noch kein Material hinterlegt. Über Auswahllisten verwalten ergänzen.";
+    box.append(text);
+    return;
+  }
+  for(const item of values){
+    const label=document.createElement("label");
+    const input=document.createElement("input");
+    input.type="checkbox";
+    input.value=item.label;
+    input.checked=[...preserved].some(value=>
+      value.toLocaleLowerCase("de")===item.label.toLocaleLowerCase("de"));
+    input.disabled=exerciseCatalogEditorReviewMode||!exerciseCatalogCanEdit;
+    const caption=document.createElement("span");
+    caption.textContent=item.label+(item.isActive?"":" (inaktiv)");
+    label.append(input,caption);
+    box.append(label);
+  }
 }
 
 function isExerciseCatalogItem(item) {
@@ -1131,7 +1285,9 @@ function isExerciseCatalogItem(item) {
     item.id.length === 0 ||
     typeof item.name !== "string" ||
     item.name.length < 2 ||
-    !EXERCISE_CATEGORIES.some((category) => category.key === item.categoryKey) ||
+    !(exerciseCatalogVocabulary.length
+      ? exerciseCatalogVocabulary.some(o=>o.kind==="category"&&o.key===item.categoryKey)
+      : EXERCISE_CATEGORIES.some(o=>o.key===item.categoryKey)) ||
     (item.difficultyKey !== null &&
       !EXERCISE_DIFFICULTIES.some(
         (difficulty) => difficulty.key === item.difficultyKey,
@@ -1190,6 +1346,8 @@ async function bootstrapExerciseCatalog() {
   const generation = exerciseCatalogSessionGeneration;
   exerciseCatalogReady = false;
   exerciseCatalogCanEdit = false;
+  if(elements.exerciseCatalogOptionsManager)
+    elements.exerciseCatalogOptionsManager.hidden=true;
   exerciseCatalogItems = [];
   exerciseCatalogGroups = [];
   exerciseCatalogSelectedId = null;
@@ -1207,6 +1365,16 @@ async function bootstrapExerciseCatalog() {
     const groups = payload?.catalog?.trainingGroups;
     const features = payload?.module?.features;
     const edit = payload?.access?.edit;
+    const vocabulary=payload?.catalog?.vocabulary;
+    const management=features?.optionManagement===true;
+    // The existing production catalog has no options runtime or vocabulary.
+    // Keep the full free-text editor contract until T54 is actually enabled.
+    if(management
+      ? (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+      : (vocabulary!==undefined&&
+        (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))))
+      throw new Error("INVALID_EXERCISE_VOCABULARY");
+    exerciseCatalogVocabulary=management?vocabulary.slice():[];
     if (
       payload?.module?.moduleId !== "exercise_catalog" ||
       features === null ||
@@ -1231,7 +1399,9 @@ async function bootstrapExerciseCatalog() {
 
     exerciseCatalogReady = true;
     exerciseCatalogCanEdit = edit;
-    exerciseCatalogFeatures = { ...features };
+    exerciseCatalogFeatures = { ...features, optionManagement: management };
+    if(elements.exerciseCatalogOptionsManager)
+      elements.exerciseCatalogOptionsManager.hidden=!management;
     exerciseCatalogItems = items.slice();
     exerciseCatalogGroups = groups.slice();
     initializeExerciseCatalogFilters();
@@ -1254,7 +1424,7 @@ function initializeExerciseCatalogFilters() {
   replaceExerciseCatalogSelectOptions(
     elements.exerciseCatalogCategoryFilter,
     [{ value: "", label: "Alle Kategorien" }].concat(
-      EXERCISE_CATEGORIES.map((category) => ({
+      exerciseCatalogCategories().map((category) => ({
         value: category.key,
         label: category.label,
       })),
@@ -1262,7 +1432,7 @@ function initializeExerciseCatalogFilters() {
   );
   replaceExerciseCatalogSelectOptions(
     elements.exerciseCatalogCategory,
-    EXERCISE_CATEGORIES.map((category) => ({
+    exerciseCatalogCategories().map((category) => ({
       value: category.key,
       label: category.label,
     })),
@@ -1289,6 +1459,8 @@ function initializeExerciseCatalogFilters() {
   );
   renderExerciseCatalogGroupChecks([]);
   renderExerciseCatalogParameterSelect();
+  renderExerciseCatalogSubcategoryOptions();
+  renderExerciseCatalogEquipmentChoices([]);
 }
 
 function replaceExerciseCatalogSelectOptions(select, options) {
@@ -1584,6 +1756,14 @@ async function openExerciseCatalogItem(id) {
       "/api/modules/exercise-catalog/" + encodeURIComponent(id),
     );
     if (generation !== exerciseCatalogSessionGeneration) return;
+    // Only the verified T54 mode returns a rename-safe vocabulary snapshot.
+    // Legacy Production returns { item } and must remain fully editable.
+    if (exerciseCatalogOptionManagementEnabled()) {
+      const vocabulary = payload?.vocabulary;
+      if (!Array.isArray(vocabulary) || !vocabulary.every(isExerciseCatalogOption))
+        throw new Error("INVALID_EXERCISE_VOCABULARY");
+      applyExerciseCatalogVocabulary(vocabulary);
+    }
     if (!isExerciseCatalogItem(payload?.item)) {
       throw new Error("INVALID_EXERCISE_CATALOG_ITEM");
     }
@@ -1726,18 +1906,18 @@ function populateExerciseCatalogEditor(item, options = {}) {
   );
 
   if (elements.exerciseCatalogName) elements.exerciseCatalogName.value = item.name || "";
+  // Selected snapshot was just assigned; rebuild active+previous categories
+  // before assigning an inactive historical category to the select.
+  replaceExerciseCatalogSelectOptions(elements.exerciseCatalogCategory,
+    exerciseCatalogCategories().map(category=>({value:category.key,label:category.label})));
   if (elements.exerciseCatalogCategory) elements.exerciseCatalogCategory.value = item.categoryKey || "";
-  if (elements.exerciseCatalogSubcategory) elements.exerciseCatalogSubcategory.value = item.subcategory || "";
+  renderExerciseCatalogSubcategoryOptions(item.subcategory||"");
   if (elements.exerciseCatalogDifficulty) elements.exerciseCatalogDifficulty.value = item.difficultyKey || "";
   if (elements.exerciseCatalogGoal) elements.exerciseCatalogGoal.value = item.goal || "";
   if (elements.exerciseCatalogDescription) elements.exerciseCatalogDescription.value = item.description || "";
   if (elements.exerciseCatalogCues) elements.exerciseCatalogCues.value = item.coachingCues || "";
   if (elements.exerciseCatalogMistakes) elements.exerciseCatalogMistakes.value = item.commonMistakes || "";
-  if (elements.exerciseCatalogEquipment) {
-    elements.exerciseCatalogEquipment.value = Array.isArray(item.equipment)
-      ? item.equipment.join(", ")
-      : "";
-  }
+  renderExerciseCatalogEquipmentChoices(Array.isArray(item.equipment)?item.equipment:[]);
   if (elements.exerciseCatalogVideoUrl) elements.exerciseCatalogVideoUrl.value = item.videoUrl || "";
   if (elements.exerciseCatalogVideoUrls) {
     elements.exerciseCatalogVideoUrls.value = Array.isArray(item.videoUrls)
@@ -1869,6 +2049,9 @@ function resetExerciseCatalogSessionState() {
   exerciseCatalogSessionGeneration += 1;
   exerciseCatalogReady = false;
   exerciseCatalogCanEdit = false;
+  exerciseCatalogVocabulary=[];
+  if(elements.exerciseCatalogOptionsManager)
+    elements.exerciseCatalogOptionsManager.hidden=true;
   exerciseCatalogItems = [];
   exerciseCatalogGroups = [];
   exerciseCatalogFeatures = {
@@ -1878,6 +2061,7 @@ function resetExerciseCatalogSessionState() {
     usageHistory: false,
     multipleExternalVideos: false,
     privateVideoUpload: false,
+    optionManagement: false,
   };
   exerciseCatalogBusy = false;
   closeExerciseCatalogEditor(true);
@@ -2252,7 +2436,7 @@ function renderExerciseCatalogParameterSelect() {
   if (!select) return;
   const selected = select.value;
   const used = new Set(exerciseCatalogParameterDrafts.map((parameter) => parameter.key));
-  const available = EXERCISE_PARAMETER_META.filter((parameter) => !used.has(parameter.key));
+  const available = exerciseCatalogParameterMeta().filter((parameter) => !used.has(parameter.key));
   replaceExerciseCatalogSelectOptions(
     select,
     available.length === 0
@@ -2410,20 +2594,21 @@ function numericInputValue(input) {
 }
 
 function parseExerciseEquipment() {
-  const parts = (elements.exerciseCatalogEquipment?.value || "")
-    .split(/[;,\n]/)
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const result = [];
-  const seen = new Set();
-  for (const value of parts) {
-    const folded = value.toLocaleLowerCase("de");
-    if (!seen.has(folded)) {
-      seen.add(folded);
-      result.push(value);
+  if(!exerciseCatalogOptionManagementEnabled()){
+    // Preserve the full legacy free-text editor contract, including
+    // punctuation separators and case-insensitive duplicate prevention.
+    const input=elements.exerciseCatalogEquipmentLegacy?.value||"";
+    const parts=input.split(/[;,\n]/).map(value=>value.trim()).filter(Boolean);
+    const result=[];
+    const seen=new Set();
+    for(const value of parts){
+      const folded=value.toLocaleLowerCase("de");
+      if(!seen.has(folded)){ seen.add(folded); result.push(value); }
     }
+    return result;
   }
-  return result;
+  return [...(elements.exerciseCatalogEquipment?.querySelectorAll('input[type="checkbox"]:checked')||[])]
+    .map(input=>input.value);
 }
 
 function exerciseCatalogFormPayload() {
@@ -2440,7 +2625,7 @@ function exerciseCatalogFormPayload() {
   return {
     name: elements.exerciseCatalogName?.value || "",
     categoryKey: elements.exerciseCatalogCategory?.value || "",
-    subcategory: elements.exerciseCatalogSubcategory?.value || null,
+    subcategory: currentExerciseCatalogSubcategory() || null,
     difficultyKey: elements.exerciseCatalogDifficulty?.value || null,
     goal: elements.exerciseCatalogGoal?.value || null,
     description: elements.exerciseCatalogDescription?.value || null,
@@ -3151,6 +3336,14 @@ async function refreshExerciseCatalogAfterImport() {
   const groups = payload?.catalog?.trainingGroups;
   const features = payload?.module?.features;
   const edit = payload?.access?.edit;
+  const vocabulary=payload?.catalog?.vocabulary;
+  const management=features?.optionManagement===true;
+  if(management
+    ? (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+    : (vocabulary!==undefined&&
+      (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))))
+    throw new Error("INVALID_EXERCISE_VOCABULARY");
+  exerciseCatalogVocabulary=management?vocabulary.slice():[];
   if (
     payload?.module?.moduleId !== "exercise_catalog" ||
     features === null ||
@@ -3174,7 +3367,9 @@ async function refreshExerciseCatalogAfterImport() {
   }
   exerciseCatalogReady = true;
   exerciseCatalogCanEdit = edit;
-  exerciseCatalogFeatures = { ...features };
+  exerciseCatalogFeatures = { ...features, optionManagement: management };
+  if(elements.exerciseCatalogOptionsManager)
+    elements.exerciseCatalogOptionsManager.hidden=!management;
   exerciseCatalogItems = items.slice();
   exerciseCatalogGroups = groups.slice();
   initializeExerciseCatalogFilters();
@@ -3595,6 +3790,7 @@ for (const control of document.querySelectorAll("[data-exercise-catalog-tab]")) 
   });
 }
 elements.exerciseCatalogCategory?.addEventListener("change", () => {
+  renderExerciseCatalogSubcategoryOptions();
   const selected = [
     ...(elements.exerciseCatalogSimilar?.querySelectorAll(
       "input[type='checkbox']:checked",

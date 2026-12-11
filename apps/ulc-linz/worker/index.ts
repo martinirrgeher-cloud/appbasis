@@ -69,6 +69,7 @@ import {
   UlcExerciseCatalogNotFoundError,
 } from "./exercise-catalog-postgres";
 import { UlcExerciseCatalogWriteQuiescedError } from "./exercise-catalog-runtime";
+import { UlcExerciseOptionConflictError } from "./exercise-catalog-options";
 import { UlcExerciseCatalogGroupNotFoundError } from "./exercise-catalog-service";
 import type { UlcLinzKindertrainingAccessScope } from "./kindertraining-access";
 import {
@@ -254,6 +255,8 @@ export function createGeneratedWorker(
           );
         } else if (url.pathname === "/api/modules/exercise-catalog") {
           response = await exerciseCatalogModuleResponse(request, runtime, url);
+        } else if (url.pathname === "/api/modules/exercise-catalog/options") {
+          response = await exerciseCatalogOptionsHttpResponse(request,runtime,url,"catalog");
         } else if (
           url.pathname === "/api/modules/exercise-catalog/export.xlsx" ||
           url.pathname === "/api/modules/exercise-catalog/template.xlsx"
@@ -388,6 +391,8 @@ export function createGeneratedWorker(
           );
         } else if (url.pathname === "/api/modules/athletes/masterdata") {
           response = await athletesMasterdataResponse(request, runtime, url);
+        } else if (url.pathname === "/api/modules/athletes/masterdata/exercise-options") {
+          response = await exerciseCatalogOptionsHttpResponse(request,runtime,url,"masterdata");
         } else if (
           url.pathname.startsWith("/api/modules/athletes/masterdata/")
         ) {
@@ -3500,6 +3505,59 @@ function validRequestIdentifier(value: unknown): value is string {
   );
 }
 
+/**
+ * T54 canonical endpoint: distinct catalog versus masterdata authorization.
+ * Options are unavailable until an independently approved runtime binding
+ * has passed its own database role/schema readiness attestation.
+ */
+async function exerciseCatalogOptionsHttpResponse(
+  request:Request,
+  runtime:GeneratedPostgresApplicationRuntime,
+  url:URL,
+  location:"catalog"|"masterdata",
+):Promise<Response>{
+  if(request.method!=="GET"&&request.method!=="POST")
+    return methodNotAllowedFor("GET, POST","exercise catalog options");
+  if([...url.searchParams.keys()].length!==0)return invalidExerciseCatalogInput();
+  // Never authorize via an OR of another module's permissions.
+  const access=location==="catalog"
+    ? await authorizeExerciseCatalogRequest(
+       request,runtime,url,request.method==="GET"?"view":"edit")
+    : await authorizeAthletesRequest(
+       request,runtime,url,request.method==="GET"?"view":"edit");
+  if(access instanceof Response)return access;
+  if(!runtime.exerciseCatalogOptions)return Response.json(
+    {error:{code:"EXERCISE_OPTIONS_UNAVAILABLE"}},
+    {status:503,headers:{"cache-control":"private, no-store"}});
+  try {
+    if(request.method==="GET")return Response.json({
+      options:await runtime.exerciseCatalogOptions.list(access.organizationId),
+      access:{view:true,edit:access.canEdit},
+    },{headers:{"cache-control":"private, no-store"}});
+    if(Number(request.headers.get("content-length")||"0")>4096)
+      return invalidExerciseCatalogInput();
+    const body=await exerciseCatalogJsonBody(
+      request,["action","kind","key","label","parentKey","inputType","unit","expectedRevision"],
+      ["action","kind","label"]);
+    const option=await runtime.exerciseCatalogOptions.save(access.organizationId,body);
+    return Response.json({
+      option,
+      options:await runtime.exerciseCatalogOptions.list(access.organizationId),
+    },{status:body.action==="create"?201:200,
+       headers:{"cache-control":"private, no-store"}});
+  }catch(error){
+    const conflict=ulcWriteLockConflictHttpResponse(error);
+    if(conflict!==null)return conflict;
+    if(error instanceof UlcExerciseOptionConflictError)
+      return Response.json({error:{code:error.code}},
+        {status:409,headers:{"cache-control":"private, no-store"}});
+    if(error instanceof UlcExerciseCatalogValidationError||
+       error instanceof InvalidExerciseCatalogRequestError)
+      return invalidExerciseCatalogInput();
+    throw error;
+  }
+}
+
 async function exerciseCatalogModuleResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
@@ -3544,6 +3602,8 @@ async function exerciseCatalogModuleResponse(
             privateVideoUpload:
               runtime.exerciseCatalogRuntimeMode === "standard-module" &&
               runtime.exerciseCatalogMediaStore !== null,
+            // Optional extension; older and Production runtimes remain usable.
+            optionManagement: runtime.exerciseCatalogOptions !== undefined,
           },
         },
         access: { view: true, edit: access.canEdit },
@@ -4025,6 +4085,20 @@ async function exerciseCatalogItemResponse(
   try {
     if (detail !== null) {
       const id = decodeExerciseCatalogPathIdentifier(detail[1]);
+      // Vocabulary and exercise item must be read in one rename-safe
+      // snapshot once the explicitly reviewed T54 runtime is activated.
+      // Keep the existing response for all legacy/production modes.
+      if (runtime.exerciseCatalogOptions) {
+        const snapshot = await runtime.exerciseCatalog.readWithVocabulary(
+          access.organizationId,
+          access.actorPrincipalId,
+          id,
+        );
+        if (snapshot.item === null) return exerciseCatalogNotFound();
+        return Response.json(snapshot, {
+          headers: { "cache-control": "private, no-store" },
+        });
+      }
       const item = await runtime.exerciseCatalog.read(
         access.organizationId,
         access.actorPrincipalId,
@@ -4675,6 +4749,7 @@ async function athletesModuleResponse(
     module: {
       moduleId: "athletes",
       capabilities: ATHLETE_CAPABILITIES,
+      optionsEnabled: runtime.exerciseCatalogOptions !== undefined,
     },
     access: {
       view: true,

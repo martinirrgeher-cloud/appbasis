@@ -4,7 +4,8 @@
  * source hashes. Validating it does NOT dispatch, apply SQL or authorize deploy.
  */
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { readFile, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { verifyUlcT11DocumentationCandidate } from "./ulc-linz-t11-candidate-attestation.mjs";
 
@@ -18,6 +19,9 @@ const REVIEWED_OVERRIDE = new Set([
   "modules/training-documentation/src/postgres-repository.ts",
 ]);
 const MODULES = ["exercise-catalog","training-blocks","training-documentation"];
+const T11_REVIEWED_COMMIT="39e2be22c5340dc01519404d17a3987274f938c1";
+const T11_REVIEWED_POSTGRES_PATH="apps/ulc-linz/worker/postgres.ts";
+const T11_REVIEWED_POSTGRES_BLOB="bc5e22aaef1305d0cbae0820aacacf70c57d46a1";
 function deny(reason){throw new Error("ULC T11 production protection denied: "+reason);}
 function exact(value,keys){
  return value && typeof value==="object"&&!Array.isArray(value) &&
@@ -27,6 +31,27 @@ async function shaBlob(root,path) {
  const bytes=await readFile(join(root,path)).catch(()=>deny("missing protected source: "+path));
  return createHash("sha1").update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
 }
+// Historical T10→T11 review: reconstruct all previous release evidence from
+// the SAME reviewed T11 commit, not mutable main. Retain the exact old T10
+// Git blobs and allow ONLY the three explicitly reviewed T11 replacements.
+// These hashes make no claim about current runtime readiness or deployment.
+function reviewedT11SourceSha(root,path) {
+  if(typeof path!=="string"||!/^[-a-zA-Z0-9._/]+$/.test(path)||
+     path.split("/").some(part=>!part||part==="."||part===".."))
+    deny("invalid historical evidence path");
+  const source=spawnSync("git",
+    ["show",T11_REVIEWED_COMMIT+":"+path],
+    {cwd:root,encoding:null,maxBuffer:4_000_000});
+  if(source.error||source.status!==0||!Buffer.isBuffer(source.stdout))
+    deny("historical T11 reviewed source unavailable: "+path);
+  const bytes=source.stdout;
+  const sha=createHash("sha1")
+    .update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
+  if(path===T11_REVIEWED_POSTGRES_PATH&&sha!==T11_REVIEWED_POSTGRES_BLOB)
+    deny("historical T11 reviewed Postgres SHA drift");
+  return sha;
+}
+
 export async function verifyUlcT11ProtectedProductionComposition(repositoryRoot, supplied=null){
  const root=resolve(repositoryRoot);
  // The pinned candidate verifier validates all new code, SQL, app manifest,
@@ -112,10 +137,17 @@ export async function verifyUlcT11ProtectedProductionComposition(repositoryRoot,
     ...legacy.runtimeGuardEvidence,...legacy.moduleLifecycle.flatMap(x=>x.evidence)];
  const changed=[];
  for(const ref of oldRefs){
-   const current=await shaBlob(root,ref.path);
-   const replaced=current!==ref.gitBlobSha;
+   // The current canonical file may evolve; it must still exist as a
+   // regular source, but historical T10/T11 provenance is from the exact
+   // reviewed T11 commit. Missing or symlinked live files fail closed.
+   const live=await lstat(join(root,ref.path)).catch(()=>
+      deny("historical source path missing: "+ref.path));
+   if(!live.isFile()||live.isSymbolicLink())
+     deny("historical source path is not a regular file: "+ref.path);
+   const reviewed=reviewedT11SourceSha(root,ref.path);
+   const replaced=reviewed!==ref.gitBlobSha;
    if(replaced){
-     if(!REVIEWED_OVERRIDE.has(ref.path) || newRefs.get(ref.path)!==current)
+     if(!REVIEWED_OVERRIDE.has(ref.path) || newRefs.get(ref.path)!==reviewed)
        deny("legacy T10 source changed outside explicitly reviewed T11 code: "+ref.path);
      changed.push(ref.path);
    }

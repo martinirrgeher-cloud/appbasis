@@ -276,10 +276,8 @@ function convertRows(
   const gr:Row[]=[{rowNumber:1,cells:[...ULC_EXERCISE_CATALOG_GROUP_HEADERS]}];
   const pa:Row[]=[{rowNumber:1,cells:[...ULC_EXERCISE_CATALOG_PARAMETER_HEADERS]}];
   const ext:Row[]=[{rowNumber:1,cells:[...ULC_EXERCISE_CATALOG_EXTENSION_HEADERS]}];
-  const cats=active(catalog,"category");
-  const subs=active(catalog,"subcategory");
-  const mats=active(catalog,"material");
-  const pars=active(catalog,"parameter");
+  // Inactive choices remain valid only on the SAME stored exercise row.
+  // The spreadsheet dropdowns remain active-only; old exports can roundtrip.
   const normalizedNames=new Set<string>();
   for(const row of rows.slice(1)){
     const cs=row.cells.slice(0,width).map(s=>(s??"").trim());
@@ -289,6 +287,13 @@ function convertRows(
     if(normalizedNames.has(NORMALIZE(name)))
       fail("Doppelter Übungsname in der Datei: "+name+".");
     normalizedNames.add(NORMALIZE(name));
+    const stored=catalog.items.find(item=>NORMALIZE(item.name)===NORMALIZE(name));
+    const retained=(kind:UlcExerciseOption["kind"],predicate:(o:UlcExerciseOption)=>boolean)=>
+      options(catalog).filter(o=>o.kind===kind&&(o.isActive||(stored&&predicate(o))));
+    const cats=retained("category",o=>stored?.categoryKey===o.key);
+    const subs=retained("subcategory",o=>stored?.categoryKey===o.parentKey&&stored?.subcategory===o.label);
+    const mats=retained("material",o=>stored?.equipment.includes(o.label)===true);
+    const pars=retained("parameter",o=>stored?.parameters.some(p=>p.key===o.key)===true);
     const category=byLabel(cats,cell(cs,1),"Kategorie");
     const sub=cell(cs,2);
     if(sub){

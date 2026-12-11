@@ -4,6 +4,7 @@
  * All evidence sources are exact Git blobs; an unreviewed code change fails.
  */
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { readFile, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -13,6 +14,26 @@ const HISTORIC = Object.freeze({path:"apps/ulc-linz/production-scoped-module-lif
   gitBlobSha:"8a6519a3241496f2a70162b3074e95de7c378cdb"});
 const SCOPE = "private-members-only-six-module-pilot-no-private-minor-media";
 const MIGRATION = "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
+// K03b: this is an OLD T11 release attestation. The newer canonical runtime
+// may evolve, but T11 must still attest its original, exactly reviewed blob.
+// Never accept a newly supplied blob ID or silently re-pin this evidence.
+const T11_REVIEWED_COMMIT="39e2be22c5340dc01519404d17a3987274f938c1";
+const T11_ORIGINAL_POSTGRES = Object.freeze({
+  path:"apps/ulc-linz/worker/postgres.ts",
+  gitBlobSha:"bc5e22aaef1305d0cbae0820aacacf70c57d46a1",
+});
+const HISTORICAL_T11_SOURCE_PATHS=new Set([...SOURCE_PATHS,...TEST_PATHS]);
+// T11's T10 scope regression was corrected in the explicitly versioned
+// 2026-12-04 follow-up, which atomically updated its attestation manifest.
+// Keep BOTH immutable Git provenances: original T11 test and reviewed follow-up.
+// Do not treat this as a permission to update any other historical pin.
+const T11_T10_FOLLOWUP=Object.freeze({
+  path:"apps/ulc-linz/test/t10-scoped-lifecycle-evidence.test.ts",
+  commit:"f1c80017bbd93f3766cfc6c3cc9037affc339b06",
+  originalBlobSha:"dbaee8f7de735b78978a9654b66dddada984025e",
+  reviewedBlobSha:"ea3db8ef1527a5bab7bb689f8efdfbb8871d980e",
+});
+
 const deny = message => {throw new Error("ULC T11 candidate review denied: "+message);};
 const isRecord = value => Boolean(value) && typeof value==="object" && !Array.isArray(value);
 const keys = (value, names) => isRecord(value) &&
@@ -35,9 +56,37 @@ async function pinnedFile(root, ref) {
     if(st.isSymbolicLink()) deny("symlink evidence forbidden");
     if(part===ref.path.split("/").at(-1) && !st.isFile()) deny("evidence is not a file");
   }
-  const bytes=await readFile(absolute);
-  const sha=createHash("sha1").update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
-  if(sha!==ref.gitBlobSha) deny("pinned file drift: "+ref.path);
+  let bytes=await readFile(absolute);
+  const blobSha=value=>createHash("sha1")
+    .update("blob "+value.length+"\0","utf8").update(value).digest("hex");
+  if(HISTORICAL_T11_SOURCE_PATHS.has(ref.path)) {
+    // Review the COMPLETE historical T11 file set from the immutable,
+    // reviewed candidate commit. The current canonical modules may evolve
+    // without re-signing old T11 evidence. Keep current-path regular-file
+    // and no-symlink checks above for all 25 source/test files.
+    const original=spawnSync("git",["show",T11_REVIEWED_COMMIT+":"+ref.path],
+      {cwd:resolve(root),encoding:null,maxBuffer:4_000_000});
+    if(original.error||original.status!==0||
+       !Buffer.isBuffer(original.stdout)) deny("historical T11 Git blob unavailable");
+    bytes=original.stdout;
+    if(ref.path===T11_ORIGINAL_POSTGRES.path &&
+       blobSha(bytes)!==T11_ORIGINAL_POSTGRES.gitBlobSha)
+      deny("historical T11 Postgres code drift");
+    if(ref.path===T11_T10_FOLLOWUP.path){
+      if(blobSha(bytes)!==T11_T10_FOLLOWUP.originalBlobSha)
+        deny("original T11 T10 regression provenance drift");
+      const followup=spawnSync("git",
+        ["show",T11_T10_FOLLOWUP.commit+":"+ref.path],
+        {cwd:resolve(root),encoding:null,maxBuffer:4_000_000});
+      if(followup.error||followup.status!==0||
+         !Buffer.isBuffer(followup.stdout))
+        deny("reviewed T11 T10 follow-up unavailable");
+      bytes=followup.stdout;
+      if(blobSha(bytes)!==T11_T10_FOLLOWUP.reviewedBlobSha)
+        deny("reviewed T11 T10 follow-up drift");
+    }
+  }
+  if(blobSha(bytes)!==ref.gitBlobSha) deny("pinned file drift: "+ref.path);
   return bytes.toString("utf8");
 }
 

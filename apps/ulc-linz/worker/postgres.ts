@@ -54,8 +54,10 @@ import {
 import {
   assertUlcProtectedCatalogPreviewReadiness,
   assertUlcProtectedCatalogProductionReadiness,
+  assertUlcProtectedCatalogT54PreviewReadiness,
 } from "./exercise-catalog-protected-runtime-readiness";
 import { createUlcExerciseCatalogService } from "./exercise-catalog-service";
+import { PostgresUlcExerciseOptionRepository } from "./exercise-catalog-options";
 import {
   createUlcLinzKindertrainingAccessService,
   type UlcLinzKindertrainingAccessService,
@@ -105,6 +107,7 @@ import { createUlcTrainingPlanVerifiedUsageBooking } from "./training-plan-verif
 import {
   assertUlcVerifiedBlockUsagePreviewReadiness,
   assertUlcVerifiedBlockUsageProductionReadiness,
+  assertUlcVerifiedBlockUsageT54PreviewReadiness,
 } from "./training-block-verified-runtime-readiness";
 import { PostgresUlcLinzScopePersistence } from "./scope-persistence";
 import { PostgresUlcTrainingSessionRepository } from "./training-session-postgres";
@@ -211,6 +214,8 @@ export interface GeneratedPostgresApplicationRuntime {
   kidsStatistics?: Pick<PostgresUlcU12StatisticsRepository, "read">;
   youthCategories: Pick<PostgresUlcYouthCategoryRepository, "list" | "create" | "update">;
   exerciseCatalog: ReturnType<typeof createUlcExerciseCatalogService>;
+  /** Separate T54 preview-only wiring; absent = fail-closed 503 endpoint. */
+  exerciseCatalogOptions?: Pick<PostgresUlcExerciseOptionRepository,"list"|"save">;
   trainingBlocks: UlcTrainingBlockService;
   trainingPlans: UlcTrainingPlanService;
   trainingDocumentation: TrainingDocumentationService;
@@ -234,6 +239,9 @@ export interface GeneratedPostgresApplicationRuntimeOptions {
   baseURL: string;
   secret: string;
   exerciseCatalogRuntimeMode?: UlcExerciseCatalogRuntimeMode;
+  /** Not wired to any Worker env/default; requires a separate T54 Stage GO
+   * and the exact database role/schema/DELETE (not TRUNCATE) attestation. */
+  exerciseOptionsPreviewActivation?: "t54-verified-isolated-preview";
   /**
    * Explicit protected-writing admission. Preview and production paths are
    * separate, not mapped from a Worker environment variable, and OFF by default.
@@ -638,20 +646,37 @@ export async function createGeneratedPostgresApplicationRuntime(
     });
     const u14Statistics = new PostgresUlcU12StatisticsRepository(applicationSql, "u14");
     const kidsStatistics = new PostgresUlcU12StatisticsRepository(applicationSql, "kindertraining");
-    // Both opt-in protected writers require a read-only, exact-role and
-    // versioned-schema admission. Existing Preview and production defaults
-    // remain unchanged until a separate operator/lifecycle approval.
+    // The T54 option lifecycle remains OFF unless explicitly supplied by a
+    // separate, reviewed isolated-Preview runtime configuration. This branch
+    // does not expose a production or Cloudflare environment toggle for it.
+    const t54Preview = options.exerciseOptionsPreviewActivation ===
+      "t54-verified-isolated-preview";
+    if (options.exerciseOptionsPreviewActivation !== undefined && !t54Preview)
+      throw new Error("Unreviewed T54 options activation.");
+    if (t54Preview && (
+      options.exerciseCatalogRuntimeMode !== "standard-module-protected-preview" ||
+      options.trainingBlockUsageMode !== "isolated-preview-verified-subject"))
+      throw new Error("T54 options require isolated protected Preview catalog and blocks.");
+    // Old Preview/Production admission remains unchanged by default.
     if (options.exerciseCatalogRuntimeMode === "standard-module-protected-preview") {
-      await assertUlcProtectedCatalogPreviewReadiness(applicationSql);
+      if (t54Preview)
+        await assertUlcProtectedCatalogT54PreviewReadiness(applicationSql);
+      else
+        await assertUlcProtectedCatalogPreviewReadiness(applicationSql);
     } else if (options.exerciseCatalogRuntimeMode === "standard-module-protected-production") {
       await assertUlcProtectedCatalogProductionReadiness(applicationSql);
     }
+    const exerciseCatalogOptions=t54Preview
+      ? new PostgresUlcExerciseOptionRepository(applicationSql)
+      : undefined;
     const exerciseCatalog = createUlcExerciseCatalogService({
       repository: createUlcExerciseCatalogRuntimeRepository({
         mode: options.exerciseCatalogRuntimeMode ?? "legacy",
         sql: applicationSql,
+        ...(exerciseCatalogOptions===undefined?{}:{vocabulary:exerciseCatalogOptions}),
       }),
       masterdata: athleteMasterdata,
+      ...(exerciseCatalogOptions===undefined?{}:{options:exerciseCatalogOptions}),
     });
     // The experimental block usage writer is not deployed by default.
     // Both opt-in paths fail closed on wrong SQL role, schema or privileges.
@@ -663,7 +688,10 @@ export async function createGeneratedPostgresApplicationRuntime(
       throw new Error("Unsupported training block usage mode.");
     }
     if (options.trainingBlockUsageMode === "isolated-preview-verified-subject") {
-      await assertUlcVerifiedBlockUsagePreviewReadiness(applicationSql);
+      if (t54Preview)
+        await assertUlcVerifiedBlockUsageT54PreviewReadiness(applicationSql);
+      else
+        await assertUlcVerifiedBlockUsagePreviewReadiness(applicationSql);
     } else if (options.trainingBlockUsageMode === "protected-production-verified-subject") {
       await assertUlcVerifiedBlockUsageProductionReadiness(applicationSql);
     }
@@ -675,6 +703,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       }),
       masterdata: athleteMasterdata,
       exerciseCatalog: new PostgresExerciseCatalogRepository(applicationSql),
+      ...(exerciseCatalogOptions===undefined?{}:{vocabulary:exerciseCatalogOptions}),
       ...(verifiedBlockUsageMode
         ? { usageWriteMode: "verified-subject-only" as const }
         : {}),
@@ -744,6 +773,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       u14Statistics, kidsStatistics,
       youthCategories,
       exerciseCatalog,
+      ...(exerciseCatalogOptions===undefined?{}:{exerciseCatalogOptions}),
       trainingBlocks,
       trainingPlans,
       trainingDocumentation,

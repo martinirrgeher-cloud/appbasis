@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {spawnSync} from "node:child_process";
-import {cp,mkdtemp,readFile,readdir,realpath,rm,writeFile,lstat} from "node:fs/promises";
+import {cp,mkdtemp,readFile,readdir,realpath,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,relative,resolve,sep} from "node:path";
 import {assembleUlcT23Source} from "./ulc-linz-t23-production-release.mjs";
@@ -230,11 +230,15 @@ export async function assembleUlcT29DualFeature({keepBuild=false}={}){
       assert.equal(stageText,expected,"T29 Stage safety guard was weakened: "+guard.path);
     }
     for(const file of manifest.newFiles){
-      const original=ownedPath(process.cwd(),file.path);
-      const st=await lstat(original);
-      ensure(st.isFile()&&!st.isSymbolicLink(),"candidate new source must be a regular file");
-      const bytes=await readFile(original);
-      ensure(blob(bytes)===file.afterBlob,"new source file drift: "+file.path);
+      // K03b: this signed T29 stage reconstruction uses the exact immutable
+      // Git blob named by its reviewed manifest, not mutable canonical files.
+      const pinned=spawnSync("git",["cat-file","blob",file.afterBlob],
+        {encoding:null,maxBuffer:4*1024*1024});
+      ensure(!pinned.error&&pinned.status===0&&Buffer.isBuffer(pinned.stdout),
+        "historical T29 new source blob unavailable: "+file.path);
+      const bytes=pinned.stdout;
+      ensure(blob(bytes)===file.afterBlob,
+        "historical T29 new source blob mismatch: "+file.path);
       for(const folder of [stageRoot,productionRoot]){
         const dest=ownedPath(folder,file.path);
         await writeFile(dest,bytes,{flag:"wx",mode:0o644});

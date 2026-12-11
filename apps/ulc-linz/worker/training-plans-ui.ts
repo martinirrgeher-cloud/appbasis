@@ -3171,14 +3171,29 @@ async function openTrainingPlanPicker(mode) {
       const payload = await requestJson("/api/modules/exercise-catalog");
       if (generation !== trainingPlanSessionGeneration) return;
       const items = payload?.catalog?.items;
+      const vocabulary = payload?.catalog?.vocabulary;
       if (
         payload?.module?.moduleId !== "exercise_catalog" ||
         payload?.access?.view !== true ||
         !Array.isArray(items) ||
-        !items.every(isExerciseCatalogItem)
+        !Array.isArray(vocabulary) ||
+        !vocabulary.every(isExerciseCatalogOption)
       ) {
         throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
       }
+      // A second trainer can add options after our last catalog load. Always
+      // validate this response's items against its OWN vocabulary, then apply
+      // the new options without losing an open editor's local selections.
+      const priorVocabulary = exerciseCatalogVocabulary;
+      let validItems = false;
+      try {
+        exerciseCatalogVocabulary = vocabulary.slice();
+        validItems = items.every(isExerciseCatalogItem);
+      } finally {
+        exerciseCatalogVocabulary = priorVocabulary;
+      }
+      if (!validItems) throw new Error("INVALID_TRAINING_PLAN_EXERCISE_PICKER");
+      applyExerciseCatalogVocabulary(vocabulary);
       exerciseCatalogItems = items.slice();
       renderTrainingPlanPickerCategories();
     } catch {
