@@ -22,6 +22,7 @@ const T11_ORIGINAL_POSTGRES = Object.freeze({
   path:"apps/ulc-linz/worker/postgres.ts",
   gitBlobSha:"bc5e22aaef1305d0cbae0820aacacf70c57d46a1",
 });
+const HISTORICAL_T11_SOURCE_PATHS=new Set([...SOURCE_PATHS,...TEST_PATHS]);
 const deny = message => {throw new Error("ULC T11 candidate review denied: "+message);};
 const isRecord = value => Boolean(value) && typeof value==="object" && !Array.isArray(value);
 const keys = (value, names) => isRecord(value) &&
@@ -47,16 +48,19 @@ async function pinnedFile(root, ref) {
   let bytes=await readFile(absolute);
   const blobSha=value=>createHash("sha1")
     .update("blob "+value.length+"\0","utf8").update(value).digest("hex");
-  if(blobSha(bytes)!==ref.gitBlobSha &&
-     ref.path===T11_ORIGINAL_POSTGRES.path &&
-     ref.gitBlobSha===T11_ORIGINAL_POSTGRES.gitBlobSha) {
-    // Read ONLY the original reviewed Git object. Do not mix the later
-    // main/postgres.ts with the old T11 production release attestation.
+  if(HISTORICAL_T11_SOURCE_PATHS.has(ref.path)) {
+    // Review the COMPLETE historical T11 file set from the immutable,
+    // reviewed candidate commit. The current canonical modules may evolve
+    // without re-signing old T11 evidence. Keep current-path regular-file
+    // and no-symlink checks above for all 25 source/test files.
     const original=spawnSync("git",["show",T11_REVIEWED_COMMIT+":"+ref.path],
       {cwd:resolve(root),encoding:null,maxBuffer:4_000_000});
     if(original.error||original.status!==0||
        !Buffer.isBuffer(original.stdout)) deny("historical T11 Git blob unavailable");
     bytes=original.stdout;
+    if(ref.path===T11_ORIGINAL_POSTGRES.path &&
+       blobSha(bytes)!==T11_ORIGINAL_POSTGRES.gitBlobSha)
+      deny("historical T11 Postgres code drift");
   }
   if(blobSha(bytes)!==ref.gitBlobSha) deny("pinned file drift: "+ref.path);
   return bytes.toString("utf8");
