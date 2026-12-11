@@ -10,6 +10,14 @@ import {
 } from "../worker/ui";
 
 describe("ULC E6C exercise catalog UI", () => {
+  it("preserves an explicitly blank stored parameter unit on ordinary edit", () => {
+    // T54 signed behavior: an empty saved unit must not silently revert
+    // to the catalog default during an unrelated exercise edit.
+    expect(ULC_LINZ_APP_SCRIPT).toContain("unit: previous.unit,");
+    expect(ULC_LINZ_APP_SCRIPT).not.toContain("unit: previous.unit || meta.unit,");
+  });
+
+
   it("keeps catalog actions compact and accessible on phones", () => {
     expect(ULC_LINZ_APP_CSS).toContain(
       ".exercise-catalog-hero-actions .button {",
