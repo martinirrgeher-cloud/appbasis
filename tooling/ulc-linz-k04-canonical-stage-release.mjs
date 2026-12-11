@@ -100,6 +100,67 @@ async function bindings(name,version){
   return normalizeK04LiveWorkerBindings(await cloudflare(
     "/workers/scripts/"+name+"/versions/"+version));
 }
+/**
+ * Compare the exact read-only, secret-free Cloudflare origin identities.
+ * Hyperdrive IDs alone are not sufficient: the provider can retarget an
+ * existing ID between preflight and Stage deploy without changing Worker
+ * version or bindings. Re-read all three origins at each mutation fence.
+ */
+export function assertK04UnchangedHyperdriveOrigins(expected,actual){
+  const names=["stageApplication","stageSecurityLog","productionApplication"];
+  const fields=["id","name","scheme","host","port","database","user","cachingDisabled"];
+  must(expected&&actual&&typeof expected==="object"&&typeof actual==="object",
+    "signed preflight Hyperdrive origin snapshot absent");
+  must(Object.keys(expected).sort().join(",")===names.slice().sort().join(",")&&
+    Object.keys(actual).sort().join(",")===names.slice().sort().join(","),
+    "Hyperdrive origin snapshot incomplete/extra field");
+  for(const name of names){
+    const original=expected[name],current=actual[name];
+    must(original&&current&&typeof original==="object"&&
+      typeof current==="object"&&!Array.isArray(original)&&
+      !Array.isArray(current),"Hyperdrive origin missing "+name);
+    for(const key of fields){
+      const value=original[key];
+      must(value!==undefined&&value!==null&&
+        value===current[key]&&
+        (key==="port"?Number.isInteger(value)&&value>0:
+         key==="cachingDisabled"?value===true:
+         typeof value==="string"&&value.length>0),
+        "Hyperdrive origin changed: "+name+" "+key);
+    }
+    must(Object.keys(original).sort().join(",")===fields.slice().sort().join(",")&&
+      Object.keys(current).sort().join(",")===fields.slice().sort().join(","),
+      "unreviewed Hyperdrive origin metadata");
+  }
+  assertT54StageHyperdriveOrigins({
+    application:actual.stageApplication,
+    securityLog:actual.stageSecurityLog,
+    productionApplication:actual.productionApplication,
+  });
+  return true;
+}
+async function liveHyperdriveOrigins(s){
+  const stageIds=s.stageConfig?.hyperdrive;
+  const productionIds=s.productionConfig?.hyperdrive;
+  must(stageIds?.length===2&&productionIds?.length===2,
+    "signed Stage and Production Hyperdrive identities not present");
+  const [app,audit,production]=await Promise.all([
+    cloudflare("/hyperdrive/configs/"+stageIds[0].id),
+    cloudflare("/hyperdrive/configs/"+stageIds[1].id),
+    cloudflare("/hyperdrive/configs/"+productionIds[0].id),
+  ]);
+  return Object.freeze({
+    stageApplication:providerOrigin(app),
+    stageSecurityLog:providerOrigin(audit),
+    productionApplication:providerOrigin(production),
+  });
+}
+async function originFence(s){
+  must(s?.originSnapshot,"no stored read-only Hyperdrive snapshot");
+  const current=await liveHyperdriveOrigins(s);
+  assertK04UnchangedHyperdriveOrigins(s.originSnapshot,current);
+  return true;
+}
 async function mainFence(){
   const head=await github("/branches/main");
   must(head?.commit?.sha===env("GITHUB_SHA")&&SHA.test(head.commit.sha),
@@ -235,16 +296,8 @@ async function preflight(){
   must(expected.application.id===stIds[0].id&&
     expected.securityLog.id===stIds[1].id,
     "Stage Hyperdrives differ from bound verified Neon origins");
-  const prodIds=baseline.productionConfig.hyperdrive;
-  const [stApp,stAudit,prodApp]=await Promise.all([
-    cloudflare("/hyperdrive/configs/"+stIds[0].id),
-    cloudflare("/hyperdrive/configs/"+stIds[1].id),
-    cloudflare("/hyperdrive/configs/"+prodIds[0].id),
-  ]);
-  assertT54StageHyperdriveOrigins({
-    application:providerOrigin(stApp),securityLog:providerOrigin(stAudit),
-    productionApplication:providerOrigin(prodApp),
-  });
+  const originSnapshot=await liveHyperdriveOrigins(baseline);
+  assertK04UnchangedHyperdriveOrigins(originSnapshot,originSnapshot);
   await readOnlyV3Database(appUrl);
   await Promise.all([protectedHttp(K04_STAGE_URL),protectedHttp(K04_PRODUCTION_URL)]);
   await mainFence();
@@ -252,8 +305,9 @@ async function preflight(){
     await deployed(K04_PRODUCTION_WORKER)===baseline.productionVersion,
     "Worker version drift during read-only preflight");
   await mkdir(DIR,{recursive:true,mode:0o700});
-  await writeFile(STATE,JSON.stringify({...baseline,sha:env("GITHUB_SHA"),
-    phase:"preflight"})+"\n",{flag:"wx",mode:0o600});
+  await writeFile(STATE,JSON.stringify({...baseline,originSnapshot,
+    sha:env("GITHUB_SHA"),phase:"preflight"})+"\n",
+    {flag:"wx",mode:0o600});
   console.log("K04 STAGE preflight PASS: signed P05/T54, v3/DB70, bindings, origins and protected HTTP READ ONLY");
 }
 async function fence(){
@@ -269,6 +323,8 @@ async function fence(){
   must(JSON.stringify(st)===JSON.stringify(s.stageBindings)&&
     JSON.stringify(prod)===JSON.stringify(s.productionBindings),
     "live Worker bindings differ from signed read-only baseline");
+  // Check real DB origins, not merely Hyperdrive IDs copied in Worker bindings.
+  await originFence(s);
   await productionV3Browser();
   return s;
 }
@@ -387,6 +443,10 @@ async function deploy(){
   must(JSON.stringify(parsed)===JSON.stringify(s.stageConfig),
     "Stage config changed after canonical dry-run");
   await latestStageEvidenceCount();
+  // The final origin/version fence runs immediately before the only Worker
+  // mutation; a retargeted same-ID Hyperdrive must fail closed here.
+  s=await fence();
+  must(s.phase==="built","Stage candidate phase changed during final fence");
   // Only here is an actual provider write allowed, under the separately
   // protected STAGE-only GitHub Environment and operator consent.
   command("pnpm",["exec","wrangler","deploy",
@@ -413,6 +473,7 @@ async function deploy(){
   const production=await bindings(K04_PRODUCTION_WORKER,s.productionVersion);
   must(JSON.stringify(production)===JSON.stringify(s.productionBindings),
     "Production binding drift after Stage update");
+  await originFence(s);
   s={...s,phase:"deployed",newStageVersion:verified.version};
   await saveState(s);
   console.log("K04 canonical Stage LIVE smoke PASS; Production version/bindings unchanged; no SQL");
@@ -428,6 +489,7 @@ async function record(){
     await deployed(K04_PRODUCTION_WORKER)===s.productionVersion,
     "Stage/Production drift before immutable receipt");
   await stageSmoke(env("GITHUB_SHA"));
+  await originFence(s);
   const runId=Number(env("GITHUB_RUN_ID"));
   const body={
     ref:env("GITHUB_SHA"),auto_merge:false,required_contexts:[],
