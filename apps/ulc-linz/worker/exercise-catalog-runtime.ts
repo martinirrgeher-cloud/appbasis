@@ -29,6 +29,7 @@ import {
   type UlcExerciseCatalogSqlClient,
 } from "./exercise-catalog-postgres";
 import type { UlcExerciseCatalogRepository } from "./exercise-catalog-service";
+import type { UlcExerciseOption } from "./exercise-catalog-options";
 
 export type UlcExerciseCatalogRuntimeMode =
   | "legacy"
@@ -49,9 +50,11 @@ export class UlcExerciseCatalogWriteQuiescedError extends Error {
 export function createUlcExerciseCatalogRuntimeRepository({
   mode,
   sql,
+  vocabulary,
 }: {
   readonly mode: UlcExerciseCatalogRuntimeMode;
   readonly sql: UlcExerciseCatalogSqlClient & ExerciseCatalogPostgresClient;
+  readonly vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>};
 }): UlcExerciseCatalogRepository {
   if (mode === "legacy") {
     return new PostgresUlcExerciseCatalogRepository(sql);
@@ -64,6 +67,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
   if (mode === "standard-module") {
     return new StandardModuleUlcExerciseCatalogRepository(
       new PostgresExerciseCatalogRepository(sql),
+      vocabulary,
     );
   }
   if (mode === "standard-module-protected-preview" ||
@@ -75,6 +79,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
         favoriteFenceMode: "require-catalog-erasure-marker",
         usageWriteMode: "require-explicit-subject",
       }),
+      vocabulary,
     );
   }
   return unsupportedMode(mode);
@@ -206,9 +211,12 @@ export class StandardModuleUlcExerciseCatalogRepository
 {
   readonly #standard: ExerciseCatalogRepository;
   readonly #service: ExerciseCatalogService;
+  readonly #vocabulary: {list(org:string):Promise<readonly UlcExerciseOption[]>} | undefined;
 
-  constructor(standard: ExerciseCatalogRepository) {
+  constructor(standard: ExerciseCatalogRepository,
+    vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>}) {
     this.#standard = standard;
+    this.#vocabulary=vocabulary;
     this.#service = new ExerciseCatalogService({
       repository: standard,
       definition: createExerciseCatalogDefinition({
@@ -312,77 +320,90 @@ export class StandardModuleUlcExerciseCatalogRepository
     if (updated === undefined) throw new UlcExerciseCatalogNotFoundError();
   }
 
-  findDuplicateCandidates(
+  async #serviceFor(organizationId:string):Promise<ExerciseCatalogService>{
+    if(this.#vocabulary===undefined)return this.#service;
+    const selected=(await this.#vocabulary.list(organizationId))
+      .filter(option=>option.isActive);
+    return new ExerciseCatalogService({
+      repository:this.#standard,
+      definition:createExerciseCatalogDefinition({
+        categories:selected.filter(option=>option.kind==="category")
+          .map(option=>({key:option.key,label:option.label})),
+        difficulties:ULC_EXERCISE_DIFFICULTIES,
+        parameterKeys:selected.filter(option=>option.kind==="parameter")
+          .map(option=>option.key),
+      }),
+    });
+  }
+
+  async findDuplicateCandidates(
     organizationId: string,
     input: CreateUlcExerciseCatalogItemInput,
     excludeExerciseId?: string | null,
   ): Promise<readonly ExerciseCatalogDuplicateCandidate[]> {
-    return this.#service.findDuplicateCandidates(
-      organizationId,
-      ulcInputToStandardInput(input),
-      excludeExerciseId,
-    );
+    return (await this.#serviceFor(organizationId)).findDuplicateCandidates(
+      organizationId,ulcInputToStandardInput(input),excludeExerciseId);
   }
 
-  listUsageSummaries(
+  async listUsageSummaries(
     organizationId: string,
   ): Promise<readonly ExerciseCatalogUsageSummary[]> {
-    return this.#service.listUsageSummaries(organizationId);
+    return (await this.#serviceFor(organizationId)).listUsageSummaries(organizationId);
   }
 
-  listUsage(
+  async listUsage(
     organizationId: string,
     exerciseId: string,
     limit?: number,
   ): Promise<readonly ExerciseCatalogUsageEvent[]> {
-    return this.#service.listUsage(organizationId, exerciseId, limit);
+    return (await this.#serviceFor(organizationId)).listUsage(organizationId, exerciseId, limit);
   }
 
-  recordUsage(
+  async recordUsage(
     organizationId: string,
     exerciseId: string,
     input: RecordExerciseCatalogUsageInput,
   ): Promise<ExerciseCatalogUsageEvent | undefined> {
-    return this.#service.recordUsage(organizationId, exerciseId, input);
+    return (await this.#serviceFor(organizationId)).recordUsage(organizationId, exerciseId, input);
   }
 
-  listPrivateMedia(
+  async listPrivateMedia(
     organizationId: string,
     exerciseId: string,
   ): Promise<readonly ExerciseCatalogPrivateMedia[]> {
-    return this.#service.listPrivateMedia(organizationId, exerciseId);
+    return (await this.#serviceFor(organizationId)).listPrivateMedia(organizationId, exerciseId);
   }
 
-  registerPrivateMedia(
+  async registerPrivateMedia(
     organizationId: string,
     exerciseId: string,
     input: RegisterExerciseCatalogPrivateMediaInput,
   ): Promise<ExerciseCatalogPrivateMedia | undefined> {
-    return this.#service.registerPrivateMedia(
+    return (await this.#serviceFor(organizationId)).registerPrivateMedia(
       organizationId,
       exerciseId,
       input,
     );
   }
 
-  requestPrivateMediaDeletion(
+  async requestPrivateMediaDeletion(
     organizationId: string,
     exerciseId: string,
     mediaId: string,
   ): Promise<ExerciseCatalogPrivateMedia | undefined> {
-    return this.#service.requestPrivateMediaDeletion(
+    return (await this.#serviceFor(organizationId)).requestPrivateMediaDeletion(
       organizationId,
       exerciseId,
       mediaId,
     );
   }
 
-  completePrivateMediaDeletion(
+  async completePrivateMediaDeletion(
     organizationId: string,
     exerciseId: string,
     mediaId: string,
   ): Promise<boolean> {
-    return this.#service.completePrivateMediaDeletion(
+    return (await this.#serviceFor(organizationId)).completePrivateMediaDeletion(
       organizationId,
       exerciseId,
       mediaId,
@@ -504,6 +525,7 @@ function standardItemToUlcRecord(
     {
       id: item.id,
       organizationId: item.organizationId,
+      allowStoredDynamicOptions:true,
     },
   );
   return Object.freeze({ ...normalized, isFavorite });
