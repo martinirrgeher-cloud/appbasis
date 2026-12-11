@@ -1,6 +1,8 @@
 # ULC K03a – verifizierter Routen- und Quellenvertrag
 
-Stand: 11.12.2026 · Commit `bb737fd5a5853ff50021f708acf4628185ae57ca` · Analyse ohne Deployment
+Stand K03a-Baseline: 11.12.2026 · Commit `bb737fd5a5853ff50021f708acf4628185ae57ca` · Analyse ohne Deployment.
+
+Die nachfolgenden historischen Beschreibungen von Stage-Overlays gelten für diesen **K03a-Baseline-Snapshot**. Den neueren K03b-Quellstand dokumentiert das Fortschrittsprotokoll am Ende.
 
 ## Warum dieser Schritt erforderlich ist
 
@@ -89,3 +91,30 @@ Daher kein Entfernen dieser Oberfläche, des geteilten Kalenders
 oder der 403-Berechtigungsprobe ohne Test.
 
 Querverweise: Issue #864, #509, #716, PR #862 (P04), PR #863 (P05).
+
+
+## K03b Fortschrittsprotokoll (11.12.2026)
+
+- **#867–#871 gemergt (Source-only):** P05-Quelleninventur, gruppierte anonyme
+  Endpunktmetriken, bedarfsgerechtes Laden des gemeinsamen U12-/U14-/Kids-
+  Controllers und P03-Workerphasenmessung in regulären Quellmodulen. Der
+  historische P01-/T14-Assembler liest seine ursprünglichen geprüften Inhalte
+  aus unveränderlichen Git-Commits statt aktuellem `main`.
+- **#872 bis zur vollständigen CI offen:** versionierte öffentliche CSS/JS und
+  verzögertes Nachladen von Registrierung und Trainingsplanung. Die signierten
+  P02-Regressionen bleiben erhalten, ebenso neue Schutztests.
+- **#873 (Draft, nicht gemergt):** bisher nur im Stage-Assembler existierender
+  P04-Wochenbatch wird als eigenständige GET-Route der gemeinsamen Workerquelle
+  implementiert. Die Testabdeckung umfasst ISO-Wochenbegrenzung, gruppen-
+  und rollenbezogene Freigabe, unveränderliches Tagesleseverhalten,
+  No-Store-Header sowie den Einzelabfrage-Fallback ohne 401/403-Bypass.
+- **Kritische Grenze:** Weder der Merge nach `main` noch das Bestehen von CI
+  veröffentlicht die Änderungen automatisch in Test oder Produktion. Die
+  Rückbau-Freigabe für historische Assembler steht aus. Die frühere Messung
+  von null P04-Aufrufen betrifft nur den damaligen Einzeldurchlauf; sie
+  beweist keine generelle Nichtverwendung.
+
+Die Hauptquelle ist `apps/ulc-linz/worker/`, aber signierte historische
+Releases und ihre SHA-/Berechtigungsprüfungen müssen bis zum vollständigen
+Migrationsnachweis erhalten bleiben. Für Entscheidungen und PASS/FAIL siehe
+[Issue #864](https://github.com/martinirrgeher-cloud/appbasis/issues/864).

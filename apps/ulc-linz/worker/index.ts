@@ -316,6 +316,8 @@ export function createGeneratedWorker(
           response = await kindertrainingModuleResponse(request, runtime, url);
         } else if (url.pathname === "/api/modules/kindertraining/calendar") {
           response = await kindertrainingCalendarResponse(request, runtime, url);
+        } else if (url.pathname === "/api/modules/kindertraining/sessions") {
+          response = await kindertrainingWeekSessionsResponse(request,runtime,url);
         } else if (url.pathname === "/api/modules/kindertraining/session") {
           response = await kindertrainingSessionResponse(request, runtime, url);
         } else if (
@@ -1716,6 +1718,76 @@ async function kindertrainingScheduleAllowsDate(
 function kindertrainingUnscheduledDayResponse(): Response {
   return Response.json({ error: { code: "TRAINING_DAY_NOT_SCHEDULED" } }, {
     status: 422, headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+/** P04a: exact, bounded, ordered weekdays of one ISO-Monday week.
+ * The caller still fetches the authoritative calendar separately.
+ * This pure parser does not grant access or query any data. */
+export function parseP04WeekSessionsQuery(url: URL): {
+  groupId: string; weekStart: string; dates: string[];
+} {
+  const keys=[...url.searchParams.keys()];
+  if (keys.length!==3 ||
+    new Set(keys).size!==3 ||
+    keys.some(key=>!["groupId","weekStart","sessionDates"].includes(key))) {
+    throw new InvalidKindertrainingRequestError();
+  }
+  const groupId=url.searchParams.get("groupId")||"";
+  const weekStart=url.searchParams.get("weekStart")||"";
+  const raw=url.searchParams.get("sessionDates")||"";
+  if (!groupId || groupId.length>200 || groupId.trim()!==groupId ||
+    !raw || raw.length>76) throw new InvalidKindertrainingRequestError();
+  let allowed: readonly string[];
+  try { allowed=attendanceWeekDates(weekStart); }
+  catch { throw new InvalidKindertrainingRequestError(); }
+  const dates=raw.split(",");
+  if (dates.length<1 || dates.length>7 ||
+      dates.some(day=>day.length!==10)) {
+    throw new InvalidKindertrainingRequestError();
+  }
+  let last=-1;
+  for (const date of dates) {
+    const index=allowed.indexOf(date);
+    if (index<=last) throw new InvalidKindertrainingRequestError();
+    last=index;
+  }
+  return {groupId,weekStart,dates};
+}
+
+/** One identity/permission check and one runtime for <=7 authorized
+ * read-only daily snapshots. Individual failures stay individual; never
+ * expose errors, unauthorized group IDs or partial response outside scope. */
+async function kindertrainingWeekSessionsResponse(
+  request: Request, runtime: GeneratedPostgresApplicationRuntime,
+  url: URL,
+): Promise<Response> {
+  if (request.method!=="GET") {
+    return methodNotAllowedFor("GET","Kindertraining week sessions");
+  }
+  const access=await authorizeKindertrainingRequest(request,runtime,url,"view");
+  if (access instanceof Response) return access;
+  let query: ReturnType<typeof parseP04WeekSessionsQuery>;
+  try { query=parseP04WeekSessionsQuery(url); }
+  catch { return invalidKindertrainingSession(); }
+  if (!kindertrainingGroupAllowed(access,query.groupId)) {
+    return kindertrainingGroupScopeDenied(runtime,access,"view");
+  }
+  const available=await runtime.kindertraining.listGroups(access.organizationId);
+  if (!available.some(group=>group.id===query.groupId)) {
+    return kindertrainingGroupNotFound();
+  }
+  const settled=await Promise.allSettled(query.dates.map(sessionDate=>
+    runtime.kindertraining.readSnapshot(access.organizationId,
+      query.groupId,sessionDate)));
+  const days=settled.map((result,index)=>({
+    sessionDate:query.dates[index],
+    status:result.status==="fulfilled" ? "ok" : "unavailable",
+    snapshot:result.status==="fulfilled" ? result.value : null,
+  }));
+  return Response.json({groupId:query.groupId,
+    weekStart:query.weekStart,days},{
+    headers:{"cache-control":"private, no-store"},
   });
 }
 

@@ -59,7 +59,20 @@ describe("ULC Kindertraining weekly attendance UI", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       "const dates = calendar.dates;",
     );
-    expect(ULC_LINZ_APP_SCRIPT).toContain("const responses = await Promise.allSettled(");
+    // K03b: the signed P04 single-read weekly batch replaces seven startup
+    // calls, while the exact protected daily reads remain a safe fallback.
+    expect(ULC_LINZ_APP_SCRIPT).toContain(
+      '"/api/modules/kindertraining/sessions?groupId=" +',
+    );
+    expect(ULC_LINZ_APP_SCRIPT).toContain(
+      "const legacyDailyRead = () => Promise.allSettled(",
+    );
+    expect(ULC_LINZ_APP_SCRIPT).toContain(
+      "const responses = dates.length === 0 ? [] : await (async () => {",
+    );
+    expect(ULC_LINZ_APP_SCRIPT).toContain(
+      "if (error?.status === 401 || error?.status === 403) throw error;",
+    );
     expect(ULC_LINZ_APP_SCRIPT).toContain("kindertrainingWeekFailedDates = failedDates;");
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       "for (const sessionDate of kindertrainingWeekCalendarDates)",
