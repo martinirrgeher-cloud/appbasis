@@ -31,9 +31,17 @@ export async function assertUlcTrainingDocumentationT54StageReadiness(
   return assertUlcProtectedTrainingDocumentationReadiness(applicationSql,"stage");
 }
 
+/** Separate T54 Production opt-in: the verified production role has DELETE on
+ * option rows, but never TRUNCATE. Preserve all original documentation guards. */
+export async function assertUlcTrainingDocumentationT54ProductionReadiness(
+  applicationSql: UlcTrainingDocumentationProductionReadinessClient,
+): Promise<void> {
+  return assertUlcProtectedTrainingDocumentationReadiness(applicationSql,"production-t54");
+}
+
 async function assertUlcProtectedTrainingDocumentationReadiness(
   applicationSql: UlcTrainingDocumentationProductionReadinessClient,
-  target: "stage" | "production",
+  target: "stage" | "production" | "production-t54",
 ): Promise<void> {
   if (!applicationSql || typeof applicationSql.begin !== "function") {
     throw new UlcTrainingDocumentationProductionUnavailableError();
@@ -53,7 +61,7 @@ async function assertUlcProtectedTrainingDocumentationReadiness(
         "  has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')",
         "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')",
         "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')",
-        ...(target==="stage" ? [
+        ...(target!=="production" ? [
           "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE')",
           "  AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')",
         ] : [
@@ -110,7 +118,7 @@ async function assertUlcProtectedTrainingDocumentationReadiness(
           "appbasis_ulc_linz_preview_application" : "ulc_linz_application") ||
         // Canonical Stage T54 may NEVER inherit historical 69-table admission.
         // Production retains its independently signed original 69/70 gate.
-        (target==="stage" && row?.public_tables!==70) ||
+        (target!=="production" && row?.public_tables!==70) ||
         !(row?.public_tables === 69 ||
           (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) ||
         row?.documentation_exists !== true ||
