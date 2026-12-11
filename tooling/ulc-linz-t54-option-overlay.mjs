@@ -4,6 +4,7 @@
  */
 import {readFile,writeFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
+import {spawnSync} from "node:child_process";
 import {join} from "node:path";
 import {assembleT52StageCandidate} from "./ulc-linz-t52-stage-only-release.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
@@ -208,8 +209,21 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
       for(const name of ["exercise-catalog-options.ts","exercise-catalog-options-ui.ts"]){
         const relative=ROOT+name;
         const old=await readFile(join(root,relative));
-        const pinned=await readFile(relative);
-        if(!old.equals(pinned))stop("T29 signed option baseline drift "+name);
+        // Historical T29 source is the original reviewed Git blob, NOT the
+        // evolving canonical options file. Never let a new main revision
+        // modify the SHA-bound T54 Stage/Production replay.
+        const pinnedId=name==="exercise-catalog-options.ts"
+          ?"097ef138b0b428343e56e0f425e4f4bd77ff7a33"
+          :"944a49524710bc98e47e8b7f19cbabd5b3d1c275";
+        const pinned=spawnSync("git",["cat-file","blob",pinnedId],
+          {encoding:null,maxBuffer:4*1024*1024});
+        if(pinned.error||pinned.status!==0||!Buffer.isBuffer(pinned.stdout))
+          stop("historical T29 option Git blob unavailable "+name);
+        const bytes=pinned.stdout;
+        const actual=createHash("sha1")
+          .update("blob "+bytes.length+"\\0").update(bytes).digest("hex");
+        if(actual!==pinnedId||!old.equals(bytes))
+          stop("T29 signed option baseline drift "+name);
         await writeFile(join(root,relative),await readFile(OVERLAY+name));
       }
       for(const [name,patch] of [
