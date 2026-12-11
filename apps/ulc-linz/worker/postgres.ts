@@ -27,6 +27,7 @@ import {
 } from "@appbasis/training-documentation";
 import {
   assertUlcTrainingDocumentationProductionReadiness,
+  assertUlcTrainingDocumentationT54StageReadiness,
 } from "./training-documentation-production-readiness";
 import { assertUlcLiveTrainingDocumentationActor } from "./training-documentation-write-actor";
 import {
@@ -251,7 +252,7 @@ export interface GeneratedPostgresApplicationRuntimeOptions {
     | "protected-production-verified-subject";
   exerciseCatalogMediaStore?: UlcExerciseCatalogObjectStore | null;
   /** Explicit opt-in; never implicitly turns on production writing. */
-  trainingDocumentationRuntimeMode?: "protected-production";
+  trainingDocumentationRuntimeMode?: "protected-production" | "protected-stage";
 }
 
 export async function createGeneratedPostgresApplicationRuntime(
@@ -727,16 +728,19 @@ export async function createGeneratedPostgresApplicationRuntime(
         : {}),
     });
     if (options.trainingDocumentationRuntimeMode !== undefined &&
-        options.trainingDocumentationRuntimeMode !== "protected-production") {
-      throw new Error("Unsupported production training documentation mode.");
+        options.trainingDocumentationRuntimeMode !== "protected-production" &&
+        options.trainingDocumentationRuntimeMode !== "protected-stage") {
+      throw new Error("Unsupported protected training documentation mode.");
     }
     if (options.trainingDocumentationRuntimeMode === "protected-production") {
       await assertUlcTrainingDocumentationProductionReadiness(applicationSql);
+    } else if (options.trainingDocumentationRuntimeMode === "protected-stage") {
+      await assertUlcTrainingDocumentationT54StageReadiness(applicationSql);
     }
     const trainingDocumentation = new TrainingDocumentationService({
       repository: new PostgresTrainingDocumentationRepository(
         applicationSql,
-        options.trainingDocumentationRuntimeMode === "protected-production"
+        options.trainingDocumentationRuntimeMode !== undefined
           ? { writeGuard: assertUlcLiveTrainingDocumentationActor }
           : {},
       ),
