@@ -65,8 +65,17 @@ jobs:
           node --check tooling/ulc-linz-p05-stage-candidate.mjs
           node --test tooling/ulc-linz-k03-route-contract.test.mjs
           node --check tooling/ulc-linz-k03b-parity.mjs
-          node tooling/ulc-linz-k03b-parity.mjs > "$RUNNER_TEMP/k03b-parity.json"
-          node -e 'const p=require(process.argv[1]); if(p.files.length!==9 || !p.files.every(x=>/^[a-f0-9]{64}$/.test(x.sha256))) process.exit(1)' "$RUNNER_TEMP/k03b-parity.json"
+          node tooling/ulc-linz-k03b-parity.mjs --export "$RUNNER_TEMP/k03b-source" > "$RUNNER_TEMP/k03b-parity.json"
+          node tooling/ulc-linz-k03b-parity.mjs --compare "$RUNNER_TEMP/k03b-source" > "$RUNNER_TEMP/k03b-compare.json"
+          node -e 'const p=require(process.argv[1]); if(p.exportVerified!==true || p.files.length<9 || !p.files.every(x=>/^[a-f0-9]{64}$/.test(x.sha256))) process.exit(1)' "$RUNNER_TEMP/k03b-parity.json"
+          node -e 'const p=require(process.argv[1]); if(p.comparison.byteIdentical!==true) process.exit(1)' "$RUNNER_TEMP/k03b-compare.json"
           node --check tooling/ulc-linz-stage-worker-update.mjs
           node --test --test-concurrency=1 tooling/ulc-linz-p05-stage-candidate.test.mjs tooling/ulc-linz-stage-worker-update.test.mjs
           test -z "$(git status --porcelain)"
+      - name: Save assembled P05 sources for controlled K03b consolidation (NO DEPLOY)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ulc-k03b-p05-worker-source
+          path: ${{ runner.temp }}/k03b-source
+          if-no-files-found: error
+          retention-days: 1
