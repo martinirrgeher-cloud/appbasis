@@ -51,9 +51,21 @@ test("K03a: backend routes preserve separate kids sessions and shared calendars"
   assert.ok(index.includes('const area = pieces[3] === "u14" ? "u14" : "kids"'));
   assert.ok(index.includes("async function kindertrainingCalendarResponse("));
   assert.ok(index.includes('async function kindertrainingSessionResponse('));
-  // P04 was inserted by Stage-only overlay, never in the base runtime:
-  assert.ok(!index.includes('url.pathname === "/api/modules/kindertraining/sessions"'),
-    "source baseline unexpectedly changed: reconcile signed Stage parity first");
+  // K03b: the previously Stage-only, reviewed P04 weekly GET is now
+  // canonical. Keep the old daily route and all tenant/authorization fences.
+  assert.ok(index.includes('url.pathname === "/api/modules/kindertraining/sessions"'),
+    "signed P04 week GET missing from canonical source");
+  assert.ok(index.includes("async function kindertrainingWeekSessionsResponse("));
+  assert.ok(index.includes('authorizeKindertrainingRequest(request,runtime,url,"view")'),
+    "missing weekly view authorization");
+  assert.ok(index.includes('kindertrainingGroupAllowed(access,query.groupId)'),
+    "weekly batch must enforce group scope");
+  assert.ok(index.includes('if (request.method!=="GET")'),
+    "weekly batch must reject all write methods");
+  assert.ok(index.includes('await Promise.allSettled(query.dates.map'),
+    "weekly read must preserve independent per-day failures");
+  assert.ok(index.includes('headers:{"cache-control":"private, no-store"}'),
+    "protected weekly data must never be cached");
 });
 
 test("K03a: signed T54 -> P01 -> P02 -> P03 -> P04 -> P05 chain and manual release are inventoried",async()=>{
