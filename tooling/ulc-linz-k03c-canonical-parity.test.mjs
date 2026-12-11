@@ -115,6 +115,36 @@ const TRUNCATE_DENIED =
 const LEGACY_DENIAL =
   "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
 
+// Do not mistake the presence of a DELETE statement for *protected* deletion.
+// The exact reference scan and conflict abort must precede the delete while
+// holding the shared catalog/block targets locked for the whole transaction.
+export function assertK03cProtectedOptionDeletion(source,mode) {
+  const lock=source.indexOf("LOCK TABLE public.ulc_linz_exercise_catalog_item,");
+  const refs=source.indexOf("const references=await tx.unsafe([");
+  const guard=source.indexOf("if(references.length!==1||references[0]?.in_use!==false)");
+  const abort=source.indexOf("throw new UlcExerciseOptionConflictError();",guard);
+  const remove=source.indexOf("DELETE FROM public.ulc_linz_exercise_option",refs);
+  assert.ok(lock>=0&&refs>lock&&guard>refs&&abort>guard&&remove>abort,
+    "K03c reference-protected DELETE guard/lock ordering drift: "+mode);
+  const query=source.slice(refs,guard);
+  for(const reference of [
+    "public.ulc_linz_exercise_catalog_item",
+    "public.appbasis_exercise_catalog_item",
+    "public.ulc_linz_exercise_parameter",
+    "public.appbasis_exercise_catalog_parameter",
+    "public.ulc_linz_exercise_option child",
+    "public.appbasis_training_block_revision b",
+    "public.appbasis_training_block_revision_item_parameter bp",
+    ") AS in_use",
+  ])assert.ok(query.includes(reference),
+    "K03c option reference scan missing in "+mode+": "+reference);
+  // A conditional alone is not enough: it must reject the reference in-use
+  // result and conflict, never succeed on a missing or true use indicator.
+  assert.match(source.slice(guard,remove),
+    /if\(references\.length!==1\|\|references\[0\]\?\.in_use!==false\)\s*throw new UlcExerciseOptionConflictError\(\);/,
+    "K03c fail-closed option reference abort missing: "+mode);
+}
+
 export function assertK03cSharedFeatureContracts(trees) {
   assert.deepEqual(Object.keys(trees).sort(), ["canonical","production","stage"]);
   const verified = [];
@@ -130,6 +160,7 @@ export function assertK03cSharedFeatureContracts(trees) {
     verified.push(contract.name);
   }
   for(const [mode, files] of Object.entries(trees)) {
+    assertK03cProtectedOptionDeletion(files.get("exercise-catalog-options.ts"),mode);
     assert.match(files.get("postgres.ts"), /vocabulary:\s*exerciseCatalogOptions/,
       mode + " must wire the option vocabulary into block writes");
   }
@@ -226,6 +257,14 @@ test("K03c negative controls reject deleted canonical or signed safety requireme
       "DELETE FROM public.ulc_linz_exercise_option","DELETE_DISABLED"));
   assert.throws(()=>assertK03cSharedFeatureContracts({...normal,stage:missing}),
     /K03c parity drift/);
+  const unguarded = new Map(canonical);
+  unguarded.set("exercise-catalog-options.ts",
+    unguarded.get("exercise-catalog-options.ts").replace(
+      "if(references.length!==1||references[0]?.in_use!==false)",
+      "if(false)"));
+  assert.throws(()=>assertK03cSharedFeatureContracts({
+    ...normal,canonical:unguarded,
+  }),/K03c (reference-protected DELETE|fail-closed option reference)/);
   const unwired = new Map(canonical);
   unwired.set("postgres.ts",
     unwired.get("postgres.ts").replaceAll(
