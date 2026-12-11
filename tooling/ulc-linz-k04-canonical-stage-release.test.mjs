@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
+import {resolve} from "node:path";
+import {K04_STAGE_EVIDENCE,K04_STAGE_SUCCESS}
+  from "./ulc-linz-k04-canonical-stage-release.mjs";
+
+const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
+const read=path=>readFile(resolve(ROOT,path),"utf8");
+const SCRIPT="tooling/ulc-linz-k04-canonical-stage-release.mjs";
+const WORKFLOW=".github/workflows/ulc-linz-k04-canonical-stage-release.yml";
+
+test("K04 Stage is isolated from Production, cannot be called on PR/push, and requires operator confirmation",async()=>{
+  const workflow=await read(WORKFLOW);
+  assert.match(workflow,/^on:\n  workflow_dispatch:\n    inputs:\n      confirmation:/m);
+  assert.doesNotMatch(workflow,/^  push:|^  pull_request:|^  schedule:/m);
+  assert.match(workflow,/inputs\.confirmation == 'ULC-K04-CANONICAL-STAGE-ONLY'/);
+  assert.match(workflow,/CANONICAL_RELEASE_GO: \$\{\{ inputs\.confirmation \}\}/);
+  assert.match(workflow,/GITHUB_RUN_ATTEMPT" = "1"/);
+  assert.match(workflow,/environment: generated-preview-ulc-linz/);
+  assert.match(workflow,/group: m6-ulc-production-runtime-config/);
+  assert.match(workflow,/cancel-in-progress: false/);
+  assert.doesNotMatch(workflow,/environment: m4-dr/);
+  assert.doesNotMatch(workflow,/secrets\.ULC_LINZ_PRODUCTION_DATABASE_URL/);
+  assert.doesNotMatch(workflow,/secrets\.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL/);
+  assert.doesNotMatch(workflow,/CLOUDFLARE_API_WRITE_TOKEN/);
+  assert.doesNotMatch(workflow,/wrangler .*deploy|psql |GRANT DELETE|TRUNCATE|ALTER TABLE/i);
+});
+
+test("K04 Stage keeps critical first-attempt, offline-build, read-only and postflight ordering",async()=>{
+  const workflow=await read(WORKFLOW);
+  const steps=[
+    "Require independent, exact first-attempt approved STAGE-only dispatch",
+    "Verify K04 contracts and canonical source without Provider mutation",
+    "READ-ONLY exact main CI, signed P05/T54, Cloudflare, Neon70-v3, Hyperdrive and 401/403 preflight",
+    "Build SAME canonical JS for Stage and Production with approved live bindings (DRY RUN ONLY)",
+    "Deploy exact canonical Stage Worker ONLY; verify unchanged Production and protected API",
+    "Record verified STAGE-only K04 canonical success; no Production ledger update",
+    "Cleanup only K04-owned generated config files",
+  ];
+  let index=-1;
+  for(const name of steps){
+    const at=workflow.indexOf(name);
+    assert.ok(at>index&&at>=0,"wrong or missing Stage release step: "+name);
+    index=at;
+  }
+  assert.match(workflow,/if: always\(\)/);
+  assert.match(workflow,/permissions:\n      contents: read\n      actions: read\n      deployments: write/);
+});
+
+test("K04 Stage runner compiles from ONE existing canonical source; old executable overlays never run",async()=>{
+  const source=await read(SCRIPT);
+  assert.match(source,/const ROOT=resolve/);
+  assert.match(source,/const APP=join\(ROOT,"apps\/ulc-linz"\)/);
+  assert.match(source,/function sourceDigest\(\)/);
+  assert.match(source,/modules\/training-plans/);
+  assert.match(source,/renderK04CanonicalWorkerConfigs\(/);
+  assert.match(source,/--dry-run/);
+  assert.match(source,/same JS bundle|bundles differ|canonical Worker JavaScript bundles differ/);
+  assert.match(source,/assertK04SignedLiveBaseline\(snapshot\)/);
+  assert.match(source,/assertK04V3Database\("stage",rows\[0\]\)/);
+  assert.match(source,/readT54ProductionEvidence/);
+  assert.match(source,/readLatestStageUpdateEvidence/);
+  assert.match(source,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
+  assert.match(source,/await mainFence\(\)/);
+  assert.doesNotMatch(source,/assembleP05StageCandidate\(|assembleT54ProductionCutoverSources\(/);
+  assert.doesNotMatch(source,/assembleUlcReleaseCandidate\(/);
+  assert.doesNotMatch(source,/ownerSql\(|run_sql_transaction|psql |GRANT DELETE ON|REVOKE DELETE ON/);
+  assert.doesNotMatch(source,/ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL/);
+});
+
+test("K04 Stage only writes one Stage Worker after read-only gates; receipt is separate",async()=>{
+  const source=await read(SCRIPT);
+  const preflight=source.indexOf("async function preflight(){");
+  const build=source.indexOf("async function build(){");
+  const deploy=source.indexOf("async function deploy(){");
+  const record=source.indexOf("async function record(){");
+  assert.ok(preflight>0&&build>preflight&&deploy>build&&record>deploy);
+  const deploySource=source.slice(deploy,record);
+  assert.match(deploySource,/--name",K04_STAGE_WORKER/);
+  assert.match(deploySource,/await latestStageEvidenceCount\(\)/);
+  assert.match(deploySource,/await deployed\(K04_PRODUCTION_WORKER\)===s.productionVersion/);
+  assert.match(deploySource,/stageSmoke\(env\("GITHUB_SHA"\)\)/);
+  assert.doesNotMatch(deploySource,/--name",K04_PRODUCTION_WORKER/);
+  const recordSource=source.slice(record);
+  assert.match(recordSource,/K04_STAGE_EVIDENCE/);
+  assert.match(recordSource,/productionUnchanged:true/);
+  assert.equal(K04_STAGE_EVIDENCE,"ulc-linz-k04-canonical-stage-evidence");
+  assert.equal(K04_STAGE_SUCCESS,
+    "ULC K04 canonical Stage worker-only LIVE PASS; Production unchanged");
+});
+
+test("K04 Stage cannot run provider phases from import, tests or a wrong CLI mode",async()=>{
+  const script=await read(SCRIPT);
+  assert.match(script,/if\(process\.argv\[1\]&&resolve\(process\.argv\[1\]\)===fileURLToPath\(import\.meta\.url\)\)/);
+  assert.match(script,/if\(name!=="cleanup"\)guard\(\)/);
+  assert.match(script,/must\(Object\.hasOwn\(modes,name\),"unknown Stage release command"\)/);
+  assert.match(script,/const modes=Object\.freeze\(\{preflight,build,deploy,record,cleanup\}\)/);
+});
