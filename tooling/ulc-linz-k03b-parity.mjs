@@ -31,7 +31,7 @@ function containedBy(target,base){
 }
 /** Reject symlinks in every *existing* directory component, including
  * start directories and parents of not-yet-created export roots. */
-async function assertDirectoryAncestors(path,{allowMissing=false}={}){
+export async function assertDirectoryAncestors(path,{allowMissing=false}={}){
   const absolute=resolve(path),root=parse(absolute).root;
   let next=root,missing=false;
   for(const segment of absolute.slice(root.length).split(sep).filter(Boolean)){
@@ -49,7 +49,7 @@ async function assertDirectoryAncestors(path,{allowMissing=false}={}){
 }
 /** Resolve the longest existing ancestor without ever traversing a symlink.
  * The remainder is a new path and is not dereferenced. */
-async function projectedPhysicalDirectory(path){
+export async function projectedPhysicalDirectory(path){
   let existing=resolve(path);
   const suffix=[];
   while(true){
@@ -65,7 +65,7 @@ async function projectedPhysicalDirectory(path){
 }
 
 
-async function sourcePaths(root){
+export async function sourcePaths(root){
   await assertDirectoryAncestors(root);
   const paths=[];
   async function visit(name){
@@ -102,7 +102,7 @@ async function assertFreshDirectory(path){
   catch(error){if(error.code!=="ENOENT")throw error;}
   await mkdir(path,{recursive:true});
 }
-async function exportTree(from,to,files){
+export async function exportTree(from,to,files){
   // Validate *before* any filesystem mutation: a lexical test alone is
   // bypassable when a parent of the export directory is a symlink.
   await assertDirectoryAncestors(from);
@@ -122,6 +122,7 @@ async function exportTree(from,to,files){
   }
 }
 
+async function main(){
 const options=argsFrom(process.argv.slice(2));
 const candidate=await assembleP05StageCandidate({keepBuild:true});
 try{
@@ -183,3 +184,6 @@ try{
 }finally{
   await cleanupP05StageCandidate(candidate);
 }
+}
+if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
+  await main();
