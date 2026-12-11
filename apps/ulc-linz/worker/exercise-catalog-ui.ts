@@ -1140,11 +1140,11 @@ function exerciseCatalogCategories() {
   const selected=exerciseCatalogSelectedSnapshot?.categoryKey;
   const values=exerciseCatalogVocabulary.filter(o=>o.kind==="category"&&
     (o.isActive||(selected&&o.key===selected)));
-  return exerciseCatalogVocabulary.length?values:EXERCISE_CATEGORIES;
+  return exerciseCatalogOptionManagementEnabled()?values:EXERCISE_CATEGORIES;
 }
 function exerciseCatalogParameterMeta() {
   const values=exerciseCatalogActiveOptions("parameter");
-  return exerciseCatalogVocabulary.length?values:EXERCISE_PARAMETER_META;
+  return exerciseCatalogOptionManagementEnabled()?values:EXERCISE_PARAMETER_META;
 }
 function categoryLabel(key) {
   return exerciseCatalogVocabulary.find(o=>o.kind==="category"&&o.key===key)?.label||
@@ -1152,7 +1152,7 @@ function categoryLabel(key) {
 }
 function parameterMeta(key) {
   return exerciseCatalogVocabulary.find(o=>o.kind==="parameter"&&o.key===key)||
-    (exerciseCatalogVocabulary.length?null:
+    (exerciseCatalogOptionManagementEnabled()?null:
       EXERCISE_PARAMETER_META.find(o=>o.key===key)||null);
 }
 function isExerciseCatalogOption(option) {
@@ -1346,6 +1346,8 @@ async function bootstrapExerciseCatalog() {
   const generation = exerciseCatalogSessionGeneration;
   exerciseCatalogReady = false;
   exerciseCatalogCanEdit = false;
+  if(elements.exerciseCatalogOptionsManager)
+    elements.exerciseCatalogOptionsManager.hidden=true;
   exerciseCatalogItems = [];
   exerciseCatalogGroups = [];
   exerciseCatalogSelectedId = null;
@@ -1364,9 +1366,15 @@ async function bootstrapExerciseCatalog() {
     const features = payload?.module?.features;
     const edit = payload?.access?.edit;
     const vocabulary=payload?.catalog?.vocabulary;
-    if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+    const management=features?.optionManagement===true;
+    // The existing production catalog has no options runtime or vocabulary.
+    // Keep the full free-text editor contract until T54 is actually enabled.
+    if(management
+      ? (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+      : (vocabulary!==undefined&&
+        (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))))
       throw new Error("INVALID_EXERCISE_VOCABULARY");
-    exerciseCatalogVocabulary=vocabulary.slice();
+    exerciseCatalogVocabulary=management?vocabulary.slice():[];
     if (
       payload?.module?.moduleId !== "exercise_catalog" ||
       features === null ||
@@ -1391,7 +1399,9 @@ async function bootstrapExerciseCatalog() {
 
     exerciseCatalogReady = true;
     exerciseCatalogCanEdit = edit;
-    exerciseCatalogFeatures = { ...features };
+    exerciseCatalogFeatures = { ...features, optionManagement: management };
+    if(elements.exerciseCatalogOptionsManager)
+      elements.exerciseCatalogOptionsManager.hidden=!management;
     exerciseCatalogItems = items.slice();
     exerciseCatalogGroups = groups.slice();
     initializeExerciseCatalogFilters();
@@ -2038,6 +2048,9 @@ function resetExerciseCatalogSessionState() {
   exerciseCatalogSessionGeneration += 1;
   exerciseCatalogReady = false;
   exerciseCatalogCanEdit = false;
+  exerciseCatalogVocabulary=[];
+  if(elements.exerciseCatalogOptionsManager)
+    elements.exerciseCatalogOptionsManager.hidden=true;
   exerciseCatalogItems = [];
   exerciseCatalogGroups = [];
   exerciseCatalogFeatures = {
@@ -2047,6 +2060,7 @@ function resetExerciseCatalogSessionState() {
     usageHistory: false,
     multipleExternalVideos: false,
     privateVideoUpload: false,
+    optionManagement: false,
   };
   exerciseCatalogBusy = false;
   closeExerciseCatalogEditor(true);
@@ -3322,9 +3336,13 @@ async function refreshExerciseCatalogAfterImport() {
   const features = payload?.module?.features;
   const edit = payload?.access?.edit;
   const vocabulary=payload?.catalog?.vocabulary;
-  if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+  const management=features?.optionManagement===true;
+  if(management
+    ? (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+    : (vocabulary!==undefined&&
+      (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))))
     throw new Error("INVALID_EXERCISE_VOCABULARY");
-  exerciseCatalogVocabulary=vocabulary.slice();
+  exerciseCatalogVocabulary=management?vocabulary.slice():[];
   if (
     payload?.module?.moduleId !== "exercise_catalog" ||
     features === null ||
@@ -3348,7 +3366,9 @@ async function refreshExerciseCatalogAfterImport() {
   }
   exerciseCatalogReady = true;
   exerciseCatalogCanEdit = edit;
-  exerciseCatalogFeatures = { ...features };
+  exerciseCatalogFeatures = { ...features, optionManagement: management };
+  if(elements.exerciseCatalogOptionsManager)
+    elements.exerciseCatalogOptionsManager.hidden=!management;
   exerciseCatalogItems = items.slice();
   exerciseCatalogGroups = groups.slice();
   initializeExerciseCatalogFilters();
