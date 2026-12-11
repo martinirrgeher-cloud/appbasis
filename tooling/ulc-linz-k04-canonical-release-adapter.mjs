@@ -175,7 +175,9 @@ export function assertK04V3Database(target,db){
     :{database:"neondb",role:"ulc_linz_application"};
   must(object(db)&&db.database===expected.database&&db.role===expected.role&&
     db.publicTables===70&&db.setDetailsJsonb===true&&
-    db.setDetailsCheck===true&&
+    db.setDetailsDefaultNull===true&&db.setDetailsCheck===true&&
+    db.setDetailsSelect===true&&db.setDetailsInsert===true&&
+    db.setDetailsUpdate===true&&
     db.optionTableExists===true&&db.optionSelect===true&&
     db.optionInsert===true&&db.optionUpdate===true&&
     db.optionDelete===true&&db.optionTruncate===false,
