@@ -297,7 +297,7 @@ ${ULC_START_HELP_HTML}
               <button class="masterdata-tab is-active" type="button" role="tab" aria-selected="true" data-masterdata-tab="athletes">Athleten</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="trainers">Trainer</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="groups">Gruppen</button>
-              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="options">Auswahllisten</button>
+              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="options" hidden>Auswahllisten</button>
             </div>
 
             <section class="masterdata-panel" data-masterdata-panel="options" hidden>
@@ -1317,6 +1317,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   cursor: pointer;
   font-weight: 800;
 }
+[data-masterdata-tab="options"][hidden] { display: none !important; }
 .masterdata-tab.is-active {
   border-color: var(--accent);
   background: var(--ab-brand-soft);
@@ -2691,6 +2692,7 @@ let busy = false;
 let countdownReady = false;
 let masterdataReady = false;
 let masterdataCanEdit = false;
+let masterdataOptionsEnabled = false;
 let masterdataCalendarAvailable = false;
 let attendanceSessionGeneration = 0;
 let selfRegistrationReady = false;
@@ -3323,6 +3325,7 @@ function resetMasterdataSessionState() {
   masterdataSessionGeneration += 1;
   masterdataReady = false;
   masterdataCanEdit = false;
+  setMasterdataOptionsEnabled(false);
   masterdataCalendarAvailable = false;
   masterdataLoading = false;
   masterdataExchangeBusy = false;
@@ -5312,6 +5315,7 @@ async function bootstrapCountdown() {
 async function bootstrapMasterdata() {
   masterdataReady = false;
   masterdataCanEdit = false;
+  setMasterdataOptionsEnabled(false);
   refreshAppAvailability();
   showMessage(elements.masterdataMessage, "");
   try {
@@ -5323,9 +5327,12 @@ async function bootstrapMasterdata() {
       payload?.access?.view === true;
     masterdataCanEdit = masterdataReady && payload?.access?.edit === true;
     if (!masterdataReady) throw new Error("INVALID_MASTERDATA_CONTRACT");
+    // Capability arrives with existing auth bootstrap; no extra login GET.
+    setMasterdataOptionsEnabled(payload?.module?.optionsEnabled===true);
   } catch (error) {
     masterdataReady = false;
     masterdataCanEdit = false;
+    setMasterdataOptionsEnabled(false);
     showMessage(
       elements.masterdataMessage,
       error?.status === 403
@@ -6107,8 +6114,19 @@ function germanDate(value) {
     : String(value);
 }
 
+function setMasterdataOptionsEnabled(enabled) {
+  masterdataOptionsEnabled=enabled===true;
+  const control=document.querySelector('[data-masterdata-tab="options"]');
+  if(control)control.hidden=!masterdataOptionsEnabled;
+  if(!masterdataOptionsEnabled &&
+     document.querySelector('[data-masterdata-tab="options"].is-active'))
+    showMasterdataTab("athletes");
+}
 function showMasterdataTab(tab) {
-  const target = ["athletes", "trainers", "groups", "options"].includes(tab) ? tab : "athletes";
+  const available=masterdataOptionsEnabled
+    ? ["athletes","trainers","groups","options"]
+    : ["athletes","trainers","groups"];
+  const target = available.includes(tab) ? tab : "athletes";
   for (const control of document.querySelectorAll("[data-masterdata-tab]")) {
     const selected = control.dataset.masterdataTab === target;
     control.classList.toggle("is-active", selected);
@@ -6143,7 +6161,9 @@ function bindMasterdataSwipe() {
     const dy = touch.clientY - masterdataSwipeStart.y;
     masterdataSwipeStart = null;
     if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
-    const order = ["athletes", "trainers", "groups", "options"];
+    const order = masterdataOptionsEnabled
+      ? ["athletes","trainers","groups","options"]
+      : ["athletes","trainers","groups"];
     const active = document.querySelector("[data-masterdata-tab].is-active")?.dataset.masterdataTab || "athletes";
     const index = order.indexOf(active);
     const target = dx < 0
