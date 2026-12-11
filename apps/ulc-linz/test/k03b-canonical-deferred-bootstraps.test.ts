@@ -61,6 +61,16 @@ describe("K03b canonical P02b: registration and planning load on demand",()=>{
     expect(ULC_LINZ_APP_SCRIPT).toContain('await requestJson("/api/auth/sign-out"');
     expect(ULC_LINZ_APP_SCRIPT).toContain("resetAttendanceSessionState();");
   });
+  it("keeps both generated scripts parseable and refuses registration writes during login",()=>{
+    expect(()=>new Function(ULC_LINZ_APP_SCRIPT)).not.toThrow();
+    expect(()=>new Function(ULC_TRAINING_PLANS_SCRIPT)).not.toThrow();
+    const login=segment(ULC_LINZ_APP_SCRIPT,
+      "async function bootstrapSelfRegistration() {",
+      "async function loadSelfRegistration(");
+    expect(login).not.toContain('method: "POST"');
+    expect(login).toContain("isSelfRegistrationOption(option, probeDate)");
+    expect(login).toContain("selfRegistrationReady = true;");
+  });
   it("defers planning overview until planning is opened without bypassing role or CAS checks",()=>{
     const bootstrap=segment(ULC_TRAINING_PLANS_SCRIPT,
       "async function bootstrapTrainingPlans() {",
