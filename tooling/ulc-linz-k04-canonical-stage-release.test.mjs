@@ -58,7 +58,10 @@ test("K04 Stage runner compiles from ONE existing canonical source; old executab
   assert.match(source,/renderK04CanonicalWorkerConfigs\(/);
   assert.match(source,/--dry-run/);
   assert.match(source,/same JS bundle|bundles differ|canonical Worker JavaScript bundles differ/);
-  assert.match(source,/assertK04SignedLiveBaseline\(snapshot\)/);
+  assert.match(source,/buildK04SignedLiveSnapshot\(\{/);
+  assert.match(source,/productionEvidence:prodEvidence/);
+  assert.match(source,/normalizeK04LiveWorkerBindings\(/);
+  assert.doesNotMatch(source,/\bnormalizedBindings\(/);
   assert.match(source,/assertK04V3Database\("stage",rows\[0\]\)/);
   assert.match(source,/readT54ProductionEvidence/);
   assert.match(source,/readLatestStageUpdateEvidence/);
