@@ -381,7 +381,7 @@ async function deploy(){
   // protected STAGE-only GitHub Environment and operator consent.
   command("pnpm",["exec","wrangler","deploy",
     "--cwd","../ulc-linz","--config",config.split("/").at(-1),
-    "--name",K04_STAGE_WORKER,"--strict",
+    "--name",K04_STAGE_WORKER,
     "--experimental-provision=false","--experimental-auto-create=false"],
     {cwd:REFERENCE,extras:{CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_TOKEN")}});
   let deployedVersion=null;
