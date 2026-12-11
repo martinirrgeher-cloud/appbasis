@@ -4,7 +4,8 @@
  */
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {lstat,readFile,writeFile} from "node:fs/promises";
+import {readFile,writeFile} from "node:fs/promises";
+import {spawnSync} from "node:child_process";
 import {join,resolve,sep} from "node:path";
 import {
   assembleUlcT29DualFeature,cleanupUlcT29DualBuild,
@@ -114,10 +115,18 @@ export async function assembleUlcT38Source({keepBuild=false}={}){
     {source:ROOT+NEW,target:ROOT+NEW,blob:pinned.module},
     {source:"tooling/ulc-linz-t38-fixtures/exercise-catalog-single-sheet.test.ts",target:"apps/ulc-linz/test/exercise-catalog-single-sheet.test.ts",blob:pinned.singleSheetTest},
   ];
+  // K03b: the signed T38 source is reconstructed from immutable, already
+  // reviewed blob IDs, not the evolving canonical file in this checkout.
+  // Never weaken the reviewed SHA-1/manifest checks or broaden filenames.
+  const reviewedNewFiles=new Map();
   for(const entry of newFiles){
-    const st=await lstat(entry.source);
-    ensure(st.isFile()&&!st.isSymbolicLink()&&sha(await readFile(entry.source))===entry.blob,
-      "new T38 module/test differs from pinned reviewed source: "+entry.source);
+    ensure(/^[a-f0-9]{40}$/.test(entry.blob),"invalid pinned T38 Git blob");
+    const saved=spawnSync("git",["cat-file","blob",entry.blob],
+      {encoding:null,maxBuffer:4*1024*1024});
+    ensure(!saved.error&&saved.status===0&&Buffer.isBuffer(saved.stdout)&&
+      sha(saved.stdout)===entry.blob,
+      "reviewed T38 module/test Git blob unavailable: "+entry.source);
+    reviewedNewFiles.set(entry.source,saved.stdout);
   }
   const p=await assembleUlcT29DualFeature({keepBuild:true});
   let keep=false;
@@ -141,7 +150,7 @@ export async function assembleUlcT38Source({keepBuild=false}={}){
       for(const entry of newFiles){
         const copied=join(root,entry.target);
         ensure(resolve(copied).startsWith(resolve(root)+sep),"copy escape attempt");
-        await writeFile(copied,await readFile(entry.source),{flag:"wx",mode:0o644});
+        await writeFile(copied,reviewedNewFiles.get(entry.source),{flag:"wx",mode:0o644});
         ensure(sha(await readFile(copied))===entry.blob,
           "T38 copy drift for "+entry.target);
       }
