@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { protectedUlcProductionRuntimeOptions } from "../worker/production-protected";
 
@@ -26,6 +28,34 @@ async function matchesExactBlob(entry: { path: string; gitBlobSha: string }) {
   const value = await file(entry.path);
   return createHash("sha1").update("blob " + Buffer.byteLength(value) + "\0")
     .update(value).digest("hex") === entry.gitBlobSha;
+}
+
+// Historical T10→T11 release evidence must remain bound to the exact
+// reviewed Git commit, not the current canonical runtime source.  Verify
+// every live path still exists and cannot redirect through a symlink.
+const T11_REVIEWED_COMMIT = "39e2be22c5340dc01519404d17a3987274f938c1";
+async function historicalT11BlobSha(path: string): Promise<string> {
+  const segments = path.split("/");
+  if (!segments.length || segments.some(part =>
+    !part || part === "." || part === ".." ||
+    !/^[a-zA-Z0-9._-]+$/.test(part)
+  )) throw new Error("Untrusted historical evidence path");
+  let location = root;
+  for (const [index, segment] of segments.entries()) {
+    const last = index === segments.length - 1;
+    location = new URL(segment + (last ? "" : "/"), location);
+    const stat = await lstat(location);
+    if (stat.isSymbolicLink() || !(last ? stat.isFile() : stat.isDirectory()))
+      throw new Error("Missing or redirected historical evidence path");
+  }
+  const old = spawnSync("git", ["show", T11_REVIEWED_COMMIT + ":" + path], {
+    cwd: fileURLToPath(root), encoding: null, maxBuffer: 4_000_000,
+  });
+  if (old.error || old.status !== 0 || !Buffer.isBuffer(old.stdout))
+    throw new Error("Original T11 reviewed evidence not available");
+  const bytes = old.stdout;
+  return createHash("sha1").update("blob " + bytes.length + "\0", "utf8")
+    .update(bytes).digest("hex");
 }
 
 describe("T10 protected six-module pilot – lifecycle and privacy boundaries", () => {
@@ -81,7 +111,7 @@ describe("T10 protected six-module pilot – lifecycle and privacy boundaries", 
         expect(approvedReplacements.has(ref.path), ref.path).toBe(true);
         replacements.push(ref.path);
       }
-      expect(await matchesExactBlob({path:ref.path,gitBlobSha:currentSha}),ref.path).toBe(true);
+      expect(await historicalT11BlobSha(ref.path), ref.path).toBe(currentSha);
     }
     expect(new Set(replacements)).toEqual(approvedReplacements);
     const scoped = new Set(pilot.moduleLifecycle.map(x=>x.moduleId));
