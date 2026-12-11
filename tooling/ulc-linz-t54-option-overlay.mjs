@@ -221,7 +221,7 @@ export async function assembleT54VocabularyCandidate({keepBuild=false}={}){
           stop("historical T29 option Git blob unavailable "+name);
         const bytes=pinned.stdout;
         const actual=createHash("sha1")
-          .update("blob "+bytes.length+"\\0").update(bytes).digest("hex");
+          .update("blob "+bytes.length+"\0").update(bytes).digest("hex");
         if(actual!==pinnedId||!old.equals(bytes))
           stop("T29 signed option baseline drift "+name);
         await writeFile(join(root,relative),await readFile(OVERLAY+name));
