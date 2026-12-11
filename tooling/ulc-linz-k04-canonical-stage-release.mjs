@@ -10,7 +10,7 @@
 import {createHash} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
-import {join,resolve} from "node:path";
+import {join,relative,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {validateUlcLinzD4PreviewDatabaseUrls,
@@ -344,7 +344,8 @@ function sourceDigest(){
   }
   return hash.digest("hex");
 }
-async function bundledJavascript(dir){
+/** The bundle digest binds filename, length AND bytes, not just a set of hashes. */
+export async function inspectK04WorkerBundles(dir){
   const found=[];
   async function visit(root){
     for(const entry of await readdir(root,{withFileTypes:true})){
@@ -354,14 +355,19 @@ async function bundledJavascript(dir){
       else if(entry.isFile()&&/\.(?:m?js)$/.test(entry.name)){
         const buf=await readFile(file);
         must(buf.length>1000,"empty/incomplete Worker bundle");
-        found.push(createHash("sha256").update(buf).digest("hex"));
+        const name=relative(dir,file).split("\\").join("/");
+        must(name.length>0&&!name.startsWith("../"),
+          "unexpected compiled Worker artifact path");
+        found.push(Object.freeze({path:name,bytes:buf.length,
+          sha256:createHash("sha256").update(buf).digest("hex")}));
       }
     }
   }
   await visit(dir);
-  found.sort();
-  must(found.length>0,"no compiled Worker JS");
-  return found;
+  found.sort((a,b)=>a.path.localeCompare(b.path,"en"));
+  must(found.length>0&&new Set(found.map(x=>x.path)).size===found.length,
+    "no compiled Worker JS or ambiguous artifact paths");
+  return Object.freeze(found);
 }
 async function build(){
   guard();const s=await fence();
@@ -391,7 +397,7 @@ async function build(){
       must(p.status===0&&!p.error&&/dry.run|dry run/i.test(
         String(p.stdout)+"\n"+String(p.stderr)),
         name+" Wrangler compilation/DRY-RUN not confirmed");
-      artifacts.push(await bundledJavascript(out));
+      artifacts.push(await inspectK04WorkerBundles(out));
     }
     must(JSON.stringify(artifacts[0])===JSON.stringify(artifacts[1]),
       "Stage/Production canonical Worker JavaScript bundles differ");
@@ -399,7 +405,7 @@ async function build(){
     // lexicographically first file. Equality above compares complete lists.
     const allBundleDigest=createHash("sha256")
       .update("ulc-k04-canonical-js-bundles-v1\0")
-      .update(artifacts[0].join("\0")).digest("hex");
+      .update(JSON.stringify(artifacts[0])).digest("hex");
     const result={...s,phase:"built",sourceDigest:sourceDigest(),
       bundleDigest:allBundleDigest,bundleFiles:artifacts[0].length};
     must(HEX64.test(result.sourceDigest)&&HEX64.test(result.bundleDigest),
