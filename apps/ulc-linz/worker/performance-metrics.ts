@@ -16,6 +16,9 @@ const ulcPerf = (() => {
     "kindertraining", "u12", "u14", "kids", "exercise-catalog",
     "training-blocks", "training-plans", "training-documentation",
     "auth", "other",
+    "kids-session", "youth-categories",
+    "kindertraining-calendar", "kindertraining-session",
+    "kindertraining-week", "kindertraining-registration",
   ]);
 
   function now() {
@@ -25,6 +28,21 @@ const ulcPerf = (() => {
   function groupForRequest(path) {
     // All dynamic IDs and query strings are discarded before aggregation.
     const route = String(path || "").split("?", 1)[0];
+    // K03b: P05's exact, privacy-preserving endpoint labels are canonical.
+    // These are static group names, never path parameters, dates, or IDs.
+    // Keep the broader legacy module grouping below for other endpoints.
+    if (route === "/api/modules/kindertraining/sessions")
+      return "kindertraining-week";
+    if (route === "/api/modules/kindertraining/session")
+      return "kindertraining-session";
+    if (route === "/api/modules/kindertraining/calendar")
+      return "kindertraining-calendar";
+    if (route === "/api/modules/kindertraining/registration" ||
+        route === "/api/modules/kindertraining/registration/proxy")
+      return "kindertraining-registration";
+    if (route === "/api/modules/kids/session") return "kids-session";
+    if (route === "/api/modules/youth-categories")
+      return "youth-categories";
     if (route.startsWith("/api/auth/")) return "auth";
     if (route.startsWith("/api/admin/")) return "users";
     for (const [prefix, group] of [
