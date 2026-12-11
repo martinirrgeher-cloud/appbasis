@@ -271,9 +271,9 @@ export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,producti
       !JSON.stringify(runtime).includes("BETTER_AUTH_SECRET"),
       "secret value or unreviewed auth binding in config");
   }
-  must(stage.hyperdrive[0].id!==production.hyperdrive[0].id&&
-    stage.hyperdrive[1].id!==production.hyperdrive[1].id,
-    "Stage and Production must not share Hyperdrive identities");
+  const origins=[...stage.hyperdrive,...production.hyperdrive].map(x=>x.id);
+  must(new Set(origins).size===4,
+    "Stage and Production must use FOUR distinct application/audit Hyperdrives");
   // A metadata-only 'secrets' field (if a renderer supplies one) must not
   // be written to Wrangler config; the existing renderer's output is preserved
   // for validation, but executable configs omit that metadata.
