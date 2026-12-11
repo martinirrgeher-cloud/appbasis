@@ -354,7 +354,20 @@ test("P02-G: actual in-place synthetic 51→64→66→68→69 upgrade retains ex
       const start = source.indexOf(prefix);
       const end = source.indexOf(tick + ");", start + prefix.length);
       assert.ok(start >= 0 && end > start, "P02-I startup SQL is required");
-      probes.push(source.slice(start + prefix.length, end));
+      // P02-I is the historical no-DELETE, 69-table readiness check. The
+      // canonical T54 Preview query now contains an explicit compile-time
+      // DELETE/NO-DELETE choice. Resolve only that exact known expression;
+      // never pass template source or an unreviewed admission to PostgreSQL.
+      const rawSql = source.slice(start + prefix.length, end);
+      const gate = rawSql.match(/\$\{t54PreviewDelete\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"\s*\}/);
+      const isolatedDelete = "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')";
+      const noDelete = "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
+      assert.equal((rawSql.match(/\$\{/g) ?? []).length,1,
+        "P02-I must recognize exactly one T54 SQL expression");
+      assert.ok(gate,"P02-I must identify the T54 admission branch");
+      assert.equal(gate[1],isolatedDelete);
+      assert.equal(gate[2],noDelete);
+      probes.push(rawSql.replace(gate[0],noDelete));
     }
     const readAsApp = sql => db.client.begin(async tx => {
       await tx.unsafe("SET LOCAL ROLE " + testRole);
