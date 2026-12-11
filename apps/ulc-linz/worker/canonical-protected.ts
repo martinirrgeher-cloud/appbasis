@@ -52,13 +52,41 @@ export function protectedUlcCanonicalRuntimeOptions(
 }
 
 
+/**
+ * A version-bound canary: the first K04 Stage cutover passed a transient
+ * old-version HTTP smoke. The old Worker has NO such route, and a response
+ * from this new route proves the edge ran the reviewed canonical entrypoint.
+ * Public Git commit hashes are not secrets. Never expose DB/secret bindings.
+ */
 export function createCanonicalUlcWorker() {
-  return createGeneratedWorker(
+  const delegate=createGeneratedWorker(
     (options: GeneratedPostgresApplicationRuntimeOptions) =>
       createGeneratedPostgresApplicationRuntime(
         protectedUlcCanonicalRuntimeOptions(options),
       ),
   );
+  return Object.freeze({
+    async fetch(request:Request,env:unknown):Promise<Response> {
+      const url=new URL(request.url);
+      if(url.pathname!=="/api/health/canonical-build")
+        return delegate.fetch(request,env);
+      if(request.method!=="GET")
+        return new Response(null,{status:405,headers:{"allow":"GET",
+          "cache-control":"no-store"}});
+      const vars=env!==null&&typeof env==="object"&&!Array.isArray(env)
+        ? env as Record<string,unknown>:null;
+      const sha=vars?.APPBASIS_BUILD_SHA;
+      const origin=vars?.APPBASIS_BASE_URL;
+      if(typeof sha!=="string"||!/^[a-f0-9]{40}$/.test(sha)||
+        (origin!=="https://appbasis-ulc-linz.martin-irrgeher.workers.dev"&&
+          origin!=="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev"))
+        return Response.json({error:{code:"CANONICAL_BUILD_NOT_CONFIGURED"}},
+          {status:503,headers:{"cache-control":"no-store"}});
+      return Response.json({kind:"ulc-linz-k04-canonical",gitSha:sha},
+        {headers:{"cache-control":"no-store",
+          "x-content-type-options":"nosniff"}});
+    },
+  });
 }
 
 export default createCanonicalUlcWorker();
