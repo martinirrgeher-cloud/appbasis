@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   assertK04OperatorSession,assertK04SignedLiveBaseline,
   assertK04V3Database,assertK04ProtectedBindings,
+  normalizeK04LiveWorkerBindings,buildK04SignedLiveSnapshot,
   renderK04CanonicalWorkerConfigs,assertK04ProductionStageFence,
   assertK04OfflineCandidate,K04_STAGE_URL,K04_PRODUCTION_URL,
   K04_STAGE_GO,K04_PRODUCTION_GO,K04_PRODUCTION_V3_REVISION,
@@ -168,4 +169,67 @@ test("K04 source-only bundles cannot authorize a production update without a sep
     stage,canonicalStageReceipt:{...receipt,...changes}}),/STOP/);
   assert.throws(()=>assertK04ProductionStageFence({
     mainSha:SHA,sourceDigest:SOURCE,stage,canonicalStageReceipt:null}),/STOP/);
+});
+
+test("K04 actual Cloudflare v3 baseline retains Stage Build-SHA and passes signed receipt verification",()=>{
+  // Actual /workers/scripts/{name}/versions/{uuid} envelope, not hand-made
+  // normalizedBindings. Secret values must never escape into receipt state.
+  const realStage=[
+    ...stageBindings.map(x=>x.type==="secret_text"
+      ?{...x,text:"MUST_NOT_LEAK_AUTH_SECRET"}:x),
+    {name:"APPBASIS_BUILD_SHA",type:"plain_text",text:SHA},
+  ];
+  const provider={success:true,result:{
+    id:STAGE_VERSION,resources:{bindings:realStage},
+  }};
+  const safe=normalizeK04LiveWorkerBindings(provider);
+  assert.equal(safe.find(x=>x.name==="APPBASIS_BUILD_SHA")?.text,SHA);
+  assert.equal(safe.find(x=>x.name==="BETTER_AUTH_SECRET")?.text,null);
+  assert.equal(JSON.stringify(safe).includes("MUST_NOT_LEAK_AUTH_SECRET"),false);
+  const receipts=baseline();
+  const result=buildK04SignedLiveSnapshot({
+    stageVersion:STAGE_VERSION,productionVersion:PROD_VERSION,
+    stageBindings:safe,stageEvidence:receipts.stageEvidence,
+    productionEvidence:receipts.productionEvidence,
+    v3BrowserContractVerified:true,
+  });
+  assert.equal(result.stageBuildSha,SHA);
+  assert.equal(result.snapshot.productionEvidence.deploymentId,9);
+  assert.equal(result.snapshot.stageEvidence.stageVersion,STAGE_VERSION);
+  assert.equal(result.snapshot.stage.buildSha,SHA);
+
+  const unsafe=[
+    {success:false,result:provider.result},
+    {success:true,result:{resources:{bindings:[]}}},
+    {success:true,result:{resources:{bindings:realStage},
+      bindings:realStage}},
+    {success:true,result:{resources:{bindings:[
+      ...realStage,realStage[0],
+    ]}}},
+    {success:true,result:{resources:{bindings:realStage.map(x=>
+      x.name==="HYPERDRIVE"?{...x,id:""}:x)}}},
+    {success:true,result:{resources:{bindings:realStage.map(x=>
+      x.name==="APPBASIS_BUILD_SHA"?{...x,text:99}:x)}}},
+  ];
+  for(const candidate of unsafe)
+    assert.throws(()=>normalizeK04LiveWorkerBindings(candidate),/STOP/);
+  const withMissingBuild=normalizeK04LiveWorkerBindings({
+    success:true,result:{resources:{bindings:stageBindings}},
+  });
+  assert.throws(()=>buildK04SignedLiveSnapshot({
+    stageVersion:STAGE_VERSION,productionVersion:PROD_VERSION,
+    stageBindings:withMissingBuild,stageEvidence:receipts.stageEvidence,
+    productionEvidence:receipts.productionEvidence,
+    v3BrowserContractVerified:true,
+  }),/STOP/);
+  for(const patch of [
+    {productionEvidence:undefined},{productionEvidence:null},
+    {v3BrowserContractVerified:false},
+    {stageEvidence:{...receipts.stageEvidence,stageBuildSha:"d".repeat(40)}},
+  ])assert.throws(()=>buildK04SignedLiveSnapshot({
+    stageVersion:STAGE_VERSION,productionVersion:PROD_VERSION,
+    stageBindings:safe,stageEvidence:receipts.stageEvidence,
+    productionEvidence:receipts.productionEvidence,
+    v3BrowserContractVerified:true,...patch,
+  }),/STOP/);
 });
