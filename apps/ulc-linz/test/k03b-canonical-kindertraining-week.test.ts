@@ -27,6 +27,14 @@ describe("K03b canonical P04: bounded, authorized and uncached weekly reads",()=
     expect(parseP04WeekSessionsQuery(query("my-group",monday,mondayDates)))
       .toMatchObject({dates:mondayDates});
   });
+  it("keeps a bounded calendar week correct across an ISO year boundary",()=>{
+    const weekStart="2026-12-28";
+    const dates=["2026-12-28","2026-12-31","2027-01-03"];
+    expect(parseP04WeekSessionsQuery(query("my-group",weekStart,dates)))
+      .toEqual({groupId:"my-group",weekStart,dates});
+    expect(()=>parseP04WeekSessionsQuery(query("my-group",weekStart,
+      ["2027-01-04"]))).toThrow();
+  });
   it("fails closed on duplicate, unsorted, out-of-week and invalid dates",()=>{
     const invalid=[
       query("my-group",monday,[mondayDates[0]!,mondayDates[0]!]),
