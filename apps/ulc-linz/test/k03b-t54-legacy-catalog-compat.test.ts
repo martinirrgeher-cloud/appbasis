@@ -26,6 +26,38 @@ describe("K03b T54: disabled-by-default catalog keeps full legacy edit contracts
     expect(()=>new Function(script)).not.toThrow();
   });
 
+  it("round-trips free-text material without loss or duplicate writes",()=>{
+    const script=ULC_EXERCISE_CATALOG_SCRIPT;
+    const start=script.indexOf("function parseExerciseEquipment() {");
+    const end=script.indexOf("\nfunction exerciseCatalogFormPayload() {",start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const run=new Function("elements","exerciseCatalogOptionManagementEnabled",
+      script.slice(start,end)+"\nreturn parseExerciseEquipment();") as
+        (elements:Record<string,unknown>,enabled:()=>boolean)=>string[];
+    expect(run({exerciseCatalogEquipmentLegacy:{
+      value:" Hütchen; Minihürden\nHÜTCHEN,  Band "
+    }},()=>false)).toEqual(["Hütchen","Minihürden","Band"]);
+    expect(run({exerciseCatalogEquipment:{
+      querySelectorAll:()=>[{value:"Minihürden"},{value:"Band"}],
+    }},()=>true)).toEqual(["Minihürden","Band"]);
+  });
+
+  it("never substitutes a select value for legacy subcategory text",()=>{
+    const script=ULC_EXERCISE_CATALOG_SCRIPT;
+    const start=script.indexOf("function currentExerciseCatalogSubcategory() {");
+    const end=script.indexOf("\nfunction exerciseCatalogCategories()",start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const run=new Function("elements","exerciseCatalogOptionManagementEnabled",
+      script.slice(start,end)+"\nreturn currentExerciseCatalogSubcategory();") as
+        (elements:Record<string,unknown>,enabled:()=>boolean)=>string;
+    const fields={exerciseCatalogSubcategory:{value:"Auswahl"},
+      exerciseCatalogSubcategoryLegacy:{value:"Eigene Unterkategorie"}};
+    expect(run(fields,()=>false)).toBe("Eigene Unterkategorie");
+    expect(run(fields,()=>true)).toBe("Auswahl");
+  });
+
   it("keeps both bootstrap and post-import GET compatible with old contracts",()=>{
     const script=ULC_EXERCISE_CATALOG_SCRIPT;
     expect(script.match(/const management=features\?\.optionManagement===true;/g))
