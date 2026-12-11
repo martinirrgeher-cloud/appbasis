@@ -59,6 +59,47 @@ describe("K03b T54 option lifecycle without permission bypass", () => {
     })).toThrow();
   });
 
+  it.each(["material","subcategory"] as const)(
+    "reserves inactive %s labels across create and rename", async kind => {
+      const statements: string[] = [];
+      const sql: UlcExerciseOptionSqlClient = {
+        unsafe: async () => [],
+        begin: async work => work({unsafe: async (statement) => {
+          statements.push(statement);
+          if(statement.includes("pg_advisory_xact_lock(")) return [];
+          if(statement.includes("INSERT INTO public.ulc_linz_exercise_option"))
+            return [];
+          if(statement.includes("WITH old AS MATERIALIZED")) return [];
+          throw Error("Unexpected SQL for label reservation");
+        }}),
+      };
+      const repository = new PostgresUlcExerciseOptionRepository(sql);
+      const label = kind === "material" ? "Loopband" : "Sprung-ABC";
+      const fields = kind === "subcategory" ? {parentKey:"strength"} : {};
+      await expect(repository.save("ulc-linz-preview",{
+        action:"create",kind,label,...fields,
+      })).rejects.toBeInstanceOf(UlcExerciseOptionConflictError);
+      expect(statements[0]).toContain("pg_advisory_xact_lock(");
+      const insert = statements[1];
+      expect(insert).toContain("reserved.organization_id=$1");
+      expect(insert).toContain("lower(reserved.label)=lower($4)");
+      expect(insert).toContain("reserved.parent_key IS NOT DISTINCT FROM $5");
+      // The guard must reserve labels irrespective of whether the old
+      // option is active: otherwise a future rename rewrites old text refs.
+      expect(insert).not.toContain("reserved.is_active");
+
+      statements.length=0;
+      await expect(repository.save("ulc-linz-preview",{
+        action:"rename",kind,key:"x_new",label,expectedRevision:2,
+      })).rejects.toBeInstanceOf(UlcExerciseOptionConflictError);
+      const rename = statements[1];
+      expect(rename).toContain("reserved.key<>origin.key");
+      expect(rename).toContain("lower(reserved.label)=lower($4)");
+      expect(rename).toContain("reserved.parent_key IS NOT DISTINCT FROM origin.parent_key");
+      expect(rename).not.toContain("reserved.is_active");
+    },
+  );
+
   it("uses the original org advisory write lock for activation and unit update", async () => {
     const queries: Array<{ sql: string; args: unknown }> = [];
     const client: UlcExerciseOptionSqlClient = {
