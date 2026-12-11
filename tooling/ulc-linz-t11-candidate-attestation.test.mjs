@@ -54,7 +54,7 @@ test("K03b keeps every originally signed T11 source and test SHA bound to the re
     assert.equal(source.status,0,entry.path);
     const original=source.stdout;
     const sha=bytes=>createHash("sha1")
-      .update("blob "+bytes.length+"\\0","utf8").update(bytes).digest("hex");
+      .update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
     if(entry.path==="apps/ulc-linz/test/t10-scoped-lifecycle-evidence.test.ts"){
       // The signed 2026-12-04 follow-up changes the T10 scope regression
       // and its manifest together. Prove BOTH immutable Git objects.
