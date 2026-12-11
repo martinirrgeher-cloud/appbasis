@@ -334,8 +334,13 @@ async function build(){
     }
     must(JSON.stringify(artifacts[0])===JSON.stringify(artifacts[1]),
       "Stage/Production canonical Worker JavaScript bundles differ");
+    // The signed receipt covers ALL compiled JS chunks, not merely the
+    // lexicographically first file. Equality above compares complete lists.
+    const allBundleDigest=createHash("sha256")
+      .update("ulc-k04-canonical-js-bundles-v1\\0")
+      .update(artifacts[0].join("\\0")).digest("hex");
     const result={...s,phase:"built",sourceDigest:sourceDigest(),
-      bundleDigest:artifacts[0][0],bundleFiles:artifacts[0].length};
+      bundleDigest:allBundleDigest,bundleFiles:artifacts[0].length};
     must(HEX64.test(result.sourceDigest)&&HEX64.test(result.bundleDigest),
       "missing signed canonical artifact proof");
     await saveState(result);
