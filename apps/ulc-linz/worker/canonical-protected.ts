@@ -13,7 +13,18 @@ export function protectedUlcCanonicalRuntimeOptions(
 ): GeneratedPostgresApplicationRuntimeOptions {
   if (options.baseURL ===
     "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev") {
-    return protectedUlcProductionRuntimeOptions(options);
+    const {
+      exerciseOptionsPreviewActivation: _unreviewedStageOptions,
+      exerciseOptionsProductionActivation: _unreviewedProductionOptions,
+      ...production
+    } = protectedUlcProductionRuntimeOptions(options);
+    // M6's historical Production entrypoint/69-table policy is untouched.
+    // Only this separate canonical entrypoint activates the signed T54 70-
+    // table role/DELETE-no-TRUNCATE admission for all protected modules.
+    return Object.freeze({
+      ...production,
+      exerciseOptionsProductionActivation: "t54-verified-protected-production" as const,
+    });
   }
   if (options.baseURL !==
     "https://appbasis-ulc-linz.martin-irrgeher.workers.dev") {
@@ -21,6 +32,7 @@ export function protectedUlcCanonicalRuntimeOptions(
   }
   const {
     exerciseCatalogMediaStore: _unapprovedMediaStore,
+    exerciseOptionsProductionActivation: _unreviewedProductionOptions,
     registrationCalendarActivation: _previewCalendar,
     trainingSessionWriteGuardMode: _requestedWriteMode,
     ...stageOptions
