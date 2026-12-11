@@ -818,6 +818,11 @@ function runtime(
       async read() {
         return null;
       },
+      // The verification-only T54 detail route uses the same service shape
+      // as production. This fixture has no option-management activation.
+      async readWithVocabulary() {
+        return { item: null };
+      },
       async create(organizationId, _identityId, input) {
         return {
           id: "exercise-worker-1",
