@@ -1756,13 +1756,14 @@ async function openExerciseCatalogItem(id) {
       "/api/modules/exercise-catalog/" + encodeURIComponent(id),
     );
     if (generation !== exerciseCatalogSessionGeneration) return;
-    // The item GET includes a vocabulary from the SAME server-side
-    // advisory-locked read. Applying it before validation/editor rendering
-    // preserves material and subcategory checkbox selections after renames.
-    const vocabulary=payload?.vocabulary;
-    if(!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
-      throw new Error("INVALID_EXERCISE_VOCABULARY");
-    applyExerciseCatalogVocabulary(vocabulary);
+    // Only the verified T54 mode returns a rename-safe vocabulary snapshot.
+    // Legacy Production returns { item } and must remain fully editable.
+    if (exerciseCatalogOptionManagementEnabled()) {
+      const vocabulary = payload?.vocabulary;
+      if (!Array.isArray(vocabulary) || !vocabulary.every(isExerciseCatalogOption))
+        throw new Error("INVALID_EXERCISE_VOCABULARY");
+      applyExerciseCatalogVocabulary(vocabulary);
+    }
     if (!isExerciseCatalogItem(payload?.item)) {
       throw new Error("INVALID_EXERCISE_CATALOG_ITEM");
     }
