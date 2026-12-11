@@ -104,8 +104,14 @@ async function mainFence(){
     "main changed after operator GO");
   await verifyGreenMainCI({repo:REPO,sha:env("GITHUB_SHA"),
     token:env("GH_TOKEN")});
+  // The only permitted non-Git file after a successful offline build is
+  // OUR own generated Stage Wrangler config. Its bytes are independently
+  // matched to the reviewed state before the only permitted Stage deploy.
+  const porcelain=git("status","--porcelain").split("\n").filter(Boolean);
   must(git("rev-parse","HEAD")===env("GITHUB_SHA")&&
-    git("status","--porcelain")==="",
+    (porcelain.length===0||
+      (porcelain.length===1&&porcelain[0]===
+        "?? apps/ulc-linz/wrangler.k04-stage.generated.json")),
     "local checkout or source tree differs from approved main");
 }
 async function state(){
