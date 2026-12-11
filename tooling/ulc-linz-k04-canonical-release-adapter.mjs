@@ -69,7 +69,7 @@ export function assertK04StageRecoveryOperatorSession(env){
     env?.GITHUB_REF==="refs/heads/main"&&
     env?.GITHUB_RUN_ATTEMPT==="1"&&
     SHA.test(env?.GITHUB_SHA||"")&&
-    /^[1-9]\\d*$/.test(env?.GITHUB_RUN_ID||"")&&
+    /^[1-9]\d*$/.test(env?.GITHUB_RUN_ID||"")&&
     env?.GITHUB_WORKFLOW_REF?.endsWith(
       "/ulc-linz-k04-canonical-stage-recovery.yml@refs/heads/main")&&
     env?.CANONICAL_RELEASE_GO===K04_STAGE_RECOVERY_GO,
