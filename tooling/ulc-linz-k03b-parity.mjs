@@ -16,6 +16,7 @@
 import {createHash} from "node:crypto";
 import {access,copyFile,mkdir,readFile,readdir} from "node:fs/promises";
 import {dirname,join,relative,resolve,sep} from "node:path";
+import {fileURLToPath} from "node:url";
 import {assembleP05StageCandidate,cleanupP05StageCandidate,
   P05_REVISION} from "./ulc-linz-p05-stage-candidate.mjs";
 
@@ -111,6 +112,21 @@ try{
       throw Error("K03b STOP: exported source digest mismatch");
     manifest.exportedFiles=paths.length;
     manifest.exportVerified=true;
+    // Audit the entire assembled source against the actual tracked source
+    // checkout. This inventories precisely what still needs consolidation.
+    const checkoutRoot=resolve(dirname(fileURLToPath(import.meta.url)),"..");
+    const checkoutPaths=await sourcePaths(checkoutRoot);
+    const checkout=await digestTree(checkoutRoot,checkoutPaths);
+    const checkoutByPath=new Map(checkout.map(file=>[file.path,file]));
+    const assembledByPath=new Map(stage.map(file=>[file.path,file]));
+    const addedInStage=paths.filter(path=>!checkoutByPath.has(path));
+    const missingFromStage=checkoutPaths.filter(path=>!assembledByPath.has(path));
+    const modifiedInStage=stage.filter(file=>checkoutByPath.has(file.path) &&
+      checkoutByPath.get(file.path).sha256!==file.sha256).map(file=>file.path);
+    manifest.checkoutDelta={checkoutSourceFiles:checkoutPaths.length,
+      assembledSourceFiles:paths.length,addedInStage,missingFromStage,
+      modifiedInStage,allByteIdentical:addedInStage.length===0 &&
+        missingFromStage.length===0 && modifiedInStage.length===0};
   }
   process.stdout.write(JSON.stringify(manifest,null,2)+"\n");
 }finally{
