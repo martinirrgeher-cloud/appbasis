@@ -258,7 +258,15 @@ describe("ULC weekly self-registration and account switching", () => {
       "const dates = registrationWeekDates(weekStart);",
     );
     expect(ULC_LINZ_APP_SCRIPT).toContain("Promise.all(");
-    expect(ULC_LINZ_APP_SCRIPT).toContain("new Map([[probeDate, probe]])");
+    // Bootstrap keeps a single rights/format probe; the seven-day week is
+    // fetched only after the authorized registration view is opened.
+    const bootstrap = ULC_LINZ_APP_SCRIPT.slice(
+      ULC_LINZ_APP_SCRIPT.indexOf("async function bootstrapSelfRegistration() {"),
+      ULC_LINZ_APP_SCRIPT.indexOf("async function loadSelfRegistration("),
+    );
+    expect(bootstrap).toContain("isSelfRegistrationOption(option, probeDate)");
+    expect(bootstrap).not.toContain("await loadSelfRegistration(");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("selfRegistrationWeekLoaded = true;");
     expect(ULC_LINZ_APP_SCRIPT).toContain("prefetched.has(sessionDate)");
     expect(ULC_LINZ_APP_SCRIPT).toContain("Array.from({ length: 7 }");
     expect(ULC_LINZ_APP_SCRIPT).toContain("offset * 7");
