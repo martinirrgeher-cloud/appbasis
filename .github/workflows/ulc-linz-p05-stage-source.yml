@@ -87,6 +87,16 @@ jobs:
           node -e 'const p=require(process.argv[1]); if(p.exportVerified!==true || p.files.length<9 || !p.files.every(x=>/^[a-f0-9]{64}$/.test(x.sha256))) process.exit(1)' "$RUNNER_TEMP/k03b-parity.json"
           node -e 'const p=require(process.argv[1]); if(p.comparison.byteIdentical!==true) process.exit(1)' "$RUNNER_TEMP/k03b-compare.json"
           cp "$RUNNER_TEMP/k03b-parity.json" "$RUNNER_TEMP/k03b-source/k03b-manifest.json"
+          # Read-only audit of signed P05 vs current Worker source. A source
+          # mismatch (diff status 1) is expected; failures >=2 stop CI.
+          difference_status=0
+          git diff --no-index -- "$RUNNER_TEMP/k03b-source/apps/ulc-linz/worker" "apps/ulc-linz/worker" > "$RUNNER_TEMP/k03b-source/k03b-worker-delta.patch" || difference_status=$?
+          test "$difference_status" -le 1
+          test -s "$RUNNER_TEMP/k03b-source/k03b-worker-delta.patch"
+          # Fail closed on anomalous patch output; a large/unbounded artifact
+          # must not silently be archived as part of this source-only gate.
+          test "$(wc -c < "$RUNNER_TEMP/k03b-source/k03b-worker-delta.patch")" -le 8388608
+          grep -q '^diff --git ' "$RUNNER_TEMP/k03b-source/k03b-worker-delta.patch"
           node --check tooling/ulc-linz-stage-worker-update.mjs
           node --test --test-concurrency=1 tooling/ulc-linz-p05-stage-candidate.test.mjs tooling/ulc-linz-stage-worker-update.test.mjs
           test -z "$(git status --porcelain)"
