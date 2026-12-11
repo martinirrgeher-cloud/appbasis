@@ -575,7 +575,7 @@ body.training-plan-picker-open { overflow: hidden; }
   min-height: 40px;
   padding-inline: 8px;
 }
-.training-plan-exercise-grid textarea { min-height: 58px; }
+.training-plan-exercise-grid textarea { min-height: 40px; }
 .training-plan-child-list {
   display: grid;
   gap: 8px;
@@ -855,6 +855,34 @@ body.training-plan-picker-open { overflow: hidden; }
   .training-plan-grid { grid-template-columns: 1fr; }
   .training-plan-grid .training-plan-wide { grid-column: auto; }
 }
+/* T52: independent loads and reps per set; existing layouts untouched. */
+.training-plan-sets-wrapper { display: grid; gap: 7px; min-width: 0; }
+.training-plan-sets-switch { justify-self: start; font-size: .79rem; padding: 6px 9px; }
+.training-plan-set-list { display: grid; gap: 6px; min-width: 0; }
+.training-plan-set-row {
+  display: grid; grid-template-columns: minmax(48px,.7fr) minmax(58px,1fr)
+    minmax(96px,1.5fr) auto; align-items: end; gap: 5px; min-width: 0;
+  padding: 6px; border: 1px solid var(--border); border-radius: 7px;
+}
+.training-plan-set-row strong { align-self: center; font-size: .77rem; }
+.training-plan-set-row label { display: grid; gap: 2px; min-width: 0; font-size: .72rem; }
+.training-plan-set-row input { min-width: 0; width: 100%; min-height: 40px; padding: 6px; }
+.training-plan-set-row .training-plan-mini { min-width: 32px; min-height: 40px; }
+@media (max-width: 480px) {
+  .training-plan-set-row { grid-template-columns: 35px minmax(50px,.8fr) minmax(84px,1.3fr) auto; gap: 4px; padding: 4px; }
+  .training-plan-set-row:has(label:nth-of-type(3)) { grid-template-columns: 35px repeat(3,minmax(0,1fr)) auto; }
+}
+/* T51: compact exercise editor only; all legacy values and controls stay. */
+@media (max-width: 480px) {
+  .training-plan-item { padding: 7px; gap: 5px; }
+  .training-plan-item__header { gap: 5px; }
+  .training-plan-child-list { gap: 5px; padding-left: 0; border-left: 0; }
+  .training-plan-child { gap: 5px; padding: 6px; }
+  .training-plan-exercise-grid { gap: 5px; }
+  .training-plan-exercise-grid input,
+  .training-plan-exercise-grid textarea { min-height: 40px; padding: 6px 8px; }
+  .training-plan-item-editor { min-width: 0; }
+}
 /* Narrow-day editor: retain all six actions without horizontal overflow. */
 @media (max-width: 480px) {
   .training-plan-header {
@@ -1022,8 +1050,12 @@ let trainingPlanLeaveResolver = null;
 let trainingPlanWeekRequestId = 0;
 let trainingPlanDayRequestId = 0;
 let trainingPlanSessionIdentityId = "";
-const TRAINING_PLAN_LEAVE_BACKUP_KEY =
+// Old T51 tabs can ONLY read the legacy key. Never expose a T52 individual-set
+// draft to those tabs: their clone function drops setDetails irreversibly.
+const TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY =
   "appbasis.training-plan.leave-backup.v1";
+const TRAINING_PLAN_LEAVE_BACKUP_KEY =
+  "appbasis.training-plan.leave-backup.v3";
 
 function isTrainingPlanSubject(value) {
   return value !== null &&
@@ -1172,6 +1204,16 @@ function isTrainingPlanSavedBlockTemplate(value) {
     value.exerciseCount >= 0;
 }
 
+/* T52_INDIVIDUAL_TRAINING_SETS_V1 */
+function isTrainingPlanDetailedSetRows(value) {
+  return Array.isArray(value) && value.length >= 1 && value.length <= 30 &&
+    value.every((row) => row !== null && typeof row === "object" &&
+      !Array.isArray(row) &&
+      (row.repetitions === null || typeof row.repetitions === "string") &&
+      (row.amount === null || typeof row.amount === "string") &&
+      (row.unit === null || typeof row.unit === "string") &&
+      (row.amount !== null || row.unit === null));
+}
 function isTrainingPlanExercise(value) {
   return value !== null &&
     typeof value === "object" &&
@@ -1186,6 +1228,7 @@ function isTrainingPlanExercise(value) {
     (value.repetitions === null || typeof value.repetitions === "string") &&
     (value.amount === null || typeof value.amount === "string") &&
     (value.unit === null || typeof value.unit === "string") &&
+    (value.setDetails === undefined || isTrainingPlanDetailedSetRows(value.setDetails)) &&
     (value.comment === null || typeof value.comment === "string");
 }
 
@@ -2393,6 +2436,7 @@ function trainingPlanCloneItem(item) {
       repetitions: item.repetitions || "",
       amount: item.amount || "",
       unit: item.unit || "",
+      setDetails: Array.isArray(item.setDetails) ? item.setDetails.map((row) => ({...row})) : null,
       comment: item.comment || "",
     };
   }
@@ -2412,6 +2456,7 @@ function trainingPlanCloneItem(item) {
       repetitions: exercise.repetitions || "",
       amount: exercise.amount || "",
       unit: exercise.unit || "",
+      setDetails: Array.isArray(exercise.setDetails) ? exercise.setDetails.map((row) => ({...row})) : null,
       comment: exercise.comment || "",
     })),
   };
@@ -2529,6 +2574,14 @@ function trainingPlanItemCompactSummary(item) {
       exerciseSummary,
       item.note || null,
     ].filter(Boolean).join(" · ") || "Block";
+  }
+  if (Array.isArray(item.setDetails) && item.setDetails.length > 0) {
+    const compact = item.setDetails.slice(0, 3).map((row, index) =>
+      String(index + 1) + ": " + (row.repetitions || "–") + " Wdh." +
+      (row.amount ? " × " + row.amount + (row.unit ? " " + row.unit : "") : ""));
+    return [compact.join(" / ") +
+      (item.setDetails.length > 3 ? " / +" + String(item.setDetails.length - 3) : ""),
+      item.comment || null].filter(Boolean).join(" · ");
   }
   const prescription = [
     item.sets && item.repetitions
@@ -2657,7 +2710,7 @@ function trainingPlanBlockFields(
     const header = document.createElement("div");
     header.className = "training-plan-item__header";
     const label = document.createElement("strong");
-    label.textContent = "Übung " + String(childIndex + 1) + " bearbeiten";
+    label.textContent = "Übung " + String(childIndex + 1);
     const actions = trainingPlanActionButtons(
       childIndex,
       item.exercises.length,
@@ -2682,6 +2735,43 @@ function trainingPlanBlockFields(
   return wrapper;
 }
 
+/* T51_COMPACT_EXERCISE_FIELDS_V1 */
+// A plan stores just ONE numeric amount/unit pair. Only name this
+// field after the catalog when a single numeric option can be bound
+// without ambiguity. Never invent or discard other catalog values.
+function trainingPlanNumericCatalogParameter(item) {
+  if (!item?.sourceExerciseId || !Array.isArray(exerciseCatalogItems))
+    return null;
+  const catalog = exerciseCatalogItems.find(
+    (entry) => entry.id === item.sourceExerciseId,
+  );
+  if (!catalog || !Array.isArray(catalog.parameters)) return null;
+  const numeric = catalog.parameters.filter((parameter) =>
+    parameter.inputType === "number" &&
+    parameter.key !== "sets" && parameter.key !== "repetitions");
+  // Legacy amount/unit are independent free-text fields. Only infer
+  // a numeric parameter for a completely blank amount AND unit.
+  // Never reinterpret a filled unitless value such as "10 m" as kg.
+  if (item.unit) {
+    if (!item.amount) return null;
+    const matches = numeric.filter((parameter) =>
+      parameter.unit === item.unit);
+    return matches.length === 1 ? matches[0] : null;
+  }
+  if (item.amount) return null;
+  return numeric.length === 1 ? numeric[0] : null;
+}
+function trainingPlanDetailedNumericParameter(item) {
+  const rows = Array.isArray(item.setDetails) ? item.setDetails : [];
+  // Legacy unitless amounts must NOT silently become kilograms.
+  if (rows.some((row) => (row.amount && !row.unit) || (!row.amount && row.unit))) return null;
+  const valued = rows.find((row) => row.amount && row.unit);
+  const inferred = trainingPlanNumericCatalogParameter({
+    ...item, amount: valued?.amount || "", unit: valued?.unit || "",
+  });
+  return inferred && rows.every((row) => !row.unit || row.unit === inferred.unit)
+    ? inferred : null;
+}
 function trainingPlanExerciseFields(item, editable, refreshSummary) {
   const grid = document.createElement("div");
   grid.className = "training-plan-grid training-plan-exercise-grid";
@@ -2709,16 +2799,26 @@ function trainingPlanExerciseFields(item, editable, refreshSummary) {
       markTrainingPlanDirty();
     },
   );
-  const amount = trainingPlanTextField("Menge", item.amount, 80, editable, (value) => {
+  const numericParameter = trainingPlanNumericCatalogParameter(item);
+  const amountLabel = numericParameter
+    ? numericParameter.label +
+      (numericParameter.unit ? " (" + numericParameter.unit + ")" : "")
+    : "Menge";
+  const amount = trainingPlanTextField(amountLabel, item.amount, 80, editable, (value) => {
     item.amount = value;
+    // A blank optional planned weight is NOT an execution measurement.
+    // Keep unit NULL when empty so converting back to a template works.
+    if (numericParameter) item.unit = value.trim() ? numericParameter.unit : "";
     refreshSummary();
     markTrainingPlanDirty();
   });
-  const unit = trainingPlanTextField("Einheit", item.unit, 80, editable, (value) => {
-    item.unit = value;
-    refreshSummary();
-    markTrainingPlanDirty();
-  });
+  amount.classList.add("training-plan-field--amount");
+  const unit = numericParameter ? null : trainingPlanTextField(
+    "Einheit", item.unit, 80, editable, (value) => {
+      item.unit = value;
+      refreshSummary();
+      markTrainingPlanDirty();
+    });
   const comment = trainingPlanTextField(
     "Kommentar",
     item.comment,
@@ -2733,8 +2833,130 @@ function trainingPlanExerciseFields(item, editable, refreshSummary) {
   );
   comment.classList.add("training-plan-field--comment");
 
-  grid.append(name, sets, repetitions, amount, unit, comment);
-  return grid;
+  // Preserve multiline comments but use one row until expanded.
+  const commentArea = comment.querySelector("textarea");
+  if (commentArea) commentArea.rows = 1;
+  grid.append(name, sets, repetitions, amount);
+  if (unit) grid.append(unit);
+  grid.append(comment);
+  const wrapper = document.createElement("div");
+  wrapper.className = "training-plan-sets-wrapper";
+  const switchButton = document.createElement("button");
+  switchButton.type = "button";
+  switchButton.className = "button button--secondary training-plan-sets-switch";
+  switchButton.disabled = !editable;
+  const rowsContainer = document.createElement("div");
+  rowsContainer.className = "training-plan-set-list";
+  const showError = (message) => showMessage(trainingPlanElements.editorMessage, message);
+  const update = () => {
+    const active = Array.isArray(item.setDetails) && item.setDetails.length > 0;
+    for (const field of [sets, repetitions, amount, unit].filter(Boolean)) {
+      field.style.display = active ? "none" : "";
+    }
+    switchButton.textContent = active ? "Zur einfachen Eingabe" : "Sätze einzeln planen";
+    switchButton.hidden = !editable && !active;
+    rowsContainer.replaceChildren();
+    rowsContainer.hidden = !active;
+    if (!active) return;
+    const numericParameter = trainingPlanDetailedNumericParameter(item);
+    item.setDetails.forEach((set, index) => {
+      const row = document.createElement("div");
+      row.className = "training-plan-set-row";
+      const number = document.createElement("strong");
+      number.textContent = "Satz " + String(index + 1);
+      const rep = trainingPlanTextField("Wdh.", set.repetitions || "", 80, editable, (value) => {
+        set.repetitions = value;
+        refreshSummary(); markTrainingPlanDirty();
+      });
+      const loadLabel = numericParameter
+        ? numericParameter.label + (numericParameter.unit ? " (" + numericParameter.unit + ")" : "")
+        : "Menge";
+      let unitControl = null;
+      const load = trainingPlanTextField(loadLabel, set.amount || "", 80, editable, (value) => {
+        set.amount = value;
+        if (numericParameter) set.unit = value.trim() ? numericParameter.unit : "";
+        if (!value.trim()) {
+          set.unit = "";
+          if (unitControl) unitControl.value = "";
+        }
+        refreshSummary(); markTrainingPlanDirty();
+      });
+      rep.querySelector("input")?.setAttribute("inputmode", "numeric");
+      load.querySelector("input")?.setAttribute("inputmode", "decimal");
+      row.append(number, rep, load);
+      if (!numericParameter) {
+        const unitField = trainingPlanTextField("Einheit", set.unit || "", 80, editable, (value) => {
+          set.unit = set.amount?.trim() ? value : "";
+          if (!set.amount?.trim()) {
+            const input = unitField.querySelector("input");
+            if (input) input.value = "";
+          }
+          refreshSummary(); markTrainingPlanDirty();
+        });
+        unitControl = unitField.querySelector("input");
+        row.append(unitField);
+      }
+      const remove = trainingPlanMiniButton("×", "Satz " + String(index + 1) + " entfernen", () => {
+        if (!editable || item.setDetails.length <= 1) return;
+        item.setDetails.splice(index, 1);
+        item.sets = String(item.setDetails.length);
+        refreshSummary(); markTrainingPlanDirty(); update();
+      });
+      remove.disabled = !editable || item.setDetails.length <= 1;
+      row.append(remove);
+      rowsContainer.append(row);
+    });
+    if (editable && item.setDetails.length < 30) {
+      const add = document.createElement("button");
+      add.type = "button"; add.className = "button button--secondary";
+      add.textContent = "+ Satz hinzufügen";
+      add.addEventListener("click", () => {
+        const last = item.setDetails[item.setDetails.length - 1];
+        item.setDetails.push({...last});
+        item.sets = String(item.setDetails.length);
+        refreshSummary(); markTrainingPlanDirty(); update();
+      });
+      rowsContainer.append(add);
+    }
+  };
+  switchButton.addEventListener("click", () => {
+    if (!editable) return;
+    if (Array.isArray(item.setDetails) && item.setDetails.length > 0) {
+      const [first] = item.setDetails;
+      const same = item.setDetails.every((row) =>
+        row.repetitions === first.repetitions && row.amount === first.amount && row.unit === first.unit);
+      if (!same) {
+        showError("Die Sätze haben verschiedene Werte. Eine einfache Eingabe würde Daten verlieren.");
+        return;
+      }
+      item.sets = String(item.setDetails.length);
+      item.repetitions = first.repetitions || "";
+      item.amount = first.amount || "";
+      item.unit = first.unit || "";
+      item.setDetails = null;
+      // Re-create the inherited T51 widgets so their unit labels and
+      // captured callbacks match the converted prescription exactly.
+      // Reassigning input.value alone keeps a stale kg binding alive.
+    } else {
+      const count = item.sets.trim() === "" ? 1 : Number(item.sets);
+      if (!Number.isSafeInteger(count) || count < 1 || count > 30) {
+        showError("Für Einzelsätze bitte 1 bis 30 Sätze festlegen.");
+        return;
+      }
+      item.setDetails = Array.from({length:count}, () => ({
+        repetitions:item.repetitions || "",
+        amount:item.amount || "",
+        unit:item.amount?.trim() ? item.unit || "" : "",
+      }));
+      item.sets = String(count);
+      item.repetitions = ""; item.amount = ""; item.unit = "";
+    }
+    showError(""); refreshSummary(); markTrainingPlanDirty();
+    wrapper.replaceWith(trainingPlanExerciseFields(item, editable, refreshSummary));
+  });
+  wrapper.append(grid, switchButton, rowsContainer);
+  update();
+  return wrapper;
 }
 
 function trainingPlanTextField(label, value, maxLength, editable, onInput, wide) {
@@ -2783,6 +3005,7 @@ function trainingPlanCanSaveBlockTemplate(item) {
     !trainingPlanSaveBackBusy &&
     trainingPlanSelected !== null &&
     item?.kind === "block" &&
+    !item.exercises.some((exercise) => Array.isArray(exercise.setDetails) && exercise.setDetails.length) &&
     typeof item.itemId === "string" &&
     item.itemId.length > 0;
 }
@@ -3404,13 +3627,14 @@ function trainingPlanExerciseDraftFromCatalog(item) {
   );
   const sets = defaults.get("sets") || "";
   const repetitions = defaults.get("repetitions") || "";
-  const primary = (item.parameters || []).find(
-    (parameter) =>
-      parameter.key !== "sets" &&
-      parameter.key !== "repetitions" &&
-      parameter.inputType === "number" &&
-      defaults.has(parameter.key),
-  );
+  const numeric = (item.parameters || []).filter((parameter) =>
+    parameter.key !== "sets" &&
+    parameter.key !== "repetitions" &&
+    parameter.inputType === "number");
+  const withDefault = numeric.filter((parameter) =>
+    defaults.has(parameter.key));
+  const primary = withDefault[0] ||
+    (numeric.length === 1 ? numeric[0] : null);
   const additional = (item.parameters || [])
     .filter(
       (parameter) =>
@@ -3433,7 +3657,7 @@ function trainingPlanExerciseDraftFromCatalog(item) {
     sets,
     repetitions,
     amount: primary ? defaults.get(primary.key) || "" : "",
-    unit: primary?.unit || "",
+    unit: primary && defaults.get(primary.key) ? primary.unit : "",
     comment: additional ? "Planwerte: " + additional : "",
   };
 }
@@ -3819,6 +4043,7 @@ async function performTrainingPlanSave() {
               "/update",
             {
               method: "POST",
+              headers: { "X-ULC-Training-Plan-Contract": "t52-v3" },
               body: JSON.stringify({
                 expectedRevision: existing.currentRevision,
                 ...draftPayload,
@@ -3946,10 +4171,17 @@ function trainingPlanExercisePayload(item, includeIds, includeKind) {
     ...(includeIds && item.itemId ? { itemId: item.itemId } : {}),
     sourceExerciseId: item.sourceExerciseId,
     name: item.name,
-    sets: trainingPlanOptionalText(item.sets),
-    repetitions: trainingPlanOptionalText(item.repetitions),
-    amount: trainingPlanOptionalText(item.amount),
-    unit: trainingPlanOptionalText(item.unit),
+    sets: Array.isArray(item.setDetails) ? String(item.setDetails.length) : trainingPlanOptionalText(item.sets),
+    repetitions: Array.isArray(item.setDetails) ? null : trainingPlanOptionalText(item.repetitions),
+    amount: Array.isArray(item.setDetails) ? null : trainingPlanOptionalText(item.amount),
+    unit: Array.isArray(item.setDetails) ? null : trainingPlanOptionalText(item.unit),
+    ...(Array.isArray(item.setDetails) ? {
+      setDetails: item.setDetails.map((row) => ({
+        repetitions: trainingPlanOptionalText(row.repetitions),
+        amount: trainingPlanOptionalText(row.amount),
+        unit: row.amount?.trim() ? trainingPlanOptionalText(row.unit) : null,
+      })),
+    } : {}),
     comment: trainingPlanOptionalText(item.comment),
   };
 }
@@ -4415,34 +4647,60 @@ function setTrainingPlanSessionIdentity(identityId) {
   if (next === trainingPlanSessionIdentityId) return;
   trainingPlanSessionIdentityId = next;
 
-  try {
-    const raw = localStorage.getItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    if (!raw) return;
-    const value = JSON.parse(raw);
-    if (
-      next.length === 0 ||
-      value === null ||
-      typeof value !== "object" ||
-      value.identityId !== next
-    ) {
-      localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    }
-  } catch {
+  // Reject backups from other sessions in BOTH generations. An old T51 tab
+  // may still be open, but can never read the new T52/v3 backup key.
+  for (const key of [
+    TRAINING_PLAN_LEAVE_BACKUP_KEY,
+    TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY,
+  ]) {
     try {
-      localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    } catch {}
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const value = JSON.parse(raw);
+      if (
+        next.length === 0 ||
+        value === null ||
+        typeof value !== "object" ||
+        value.identityId !== next
+      ) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      try { localStorage.removeItem(key); } catch {}
+    }
   }
 }
 
+function trainingPlanLegacyBackupHasIndividualSets(items) {
+  return items.some((item) => {
+    if (!item || typeof item !== "object") return true;
+    if (item.kind === "exercise") {
+      return Object.prototype.hasOwnProperty.call(item, "setDetails");
+    }
+    if (item.kind !== "block" || !Array.isArray(item.exercises)) return true;
+    return item.exercises.some((exercise) =>
+      !exercise || typeof exercise !== "object" ||
+      Object.prototype.hasOwnProperty.call(exercise, "setDetails"));
+  });
+}
+
 function trainingPlanReadLeaveBackup() {
+  let selectedKey = TRAINING_PLAN_LEAVE_BACKUP_KEY;
   try {
-    const raw = localStorage.getItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
+    let raw = localStorage.getItem(selectedKey);
+    // Migrate only if no v3 draft already exists. Never allow the obsolete
+    // T51 backup to overwrite a newer T52/v3 draft for the same day.
+    const fromLegacy = !raw;
+    if (fromLegacy) {
+      selectedKey = TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY;
+      raw = localStorage.getItem(selectedKey);
+    }
     if (!raw) return null;
     const value = JSON.parse(raw);
     if (
       value === null ||
       typeof value !== "object" ||
-      value.version !== 2 ||
+      value.version !== (fromLegacy ? 2 : 3) ||
       typeof value.identityId !== "string" ||
       value.identityId.length === 0 ||
       value.identityId !== trainingPlanSessionIdentityId ||
@@ -4465,11 +4723,25 @@ function trainingPlanReadLeaveBackup() {
     ) {
       throw new Error("INVALID_TRAINING_PLAN_LEAVE_BACKUP");
     }
-    return value;
-  } catch {
+    if (!fromLegacy) return value;
+    if (trainingPlanLegacyBackupHasIndividualSets(value.draft.items)) {
+      throw new Error("INVALID_LEGACY_TRAINING_PLAN_SET_DETAILS");
+    }
+
+    // Only the v3 client understands setDetails. A validated T51 draft may
+    // be moved forward, never back. Commit before removing the old key.
+    const upgraded = {...value, version: 3};
     try {
-      localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    } catch {}
+      localStorage.setItem(TRAINING_PLAN_LEAVE_BACKUP_KEY, JSON.stringify(upgraded));
+    } catch {
+      // Quota/Storage denial must not destroy the only recoverable T51 copy.
+      return null;
+    }
+    try { localStorage.removeItem(TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY); } catch {}
+    return upgraded;
+  } catch {
+    // Deleting an invalid old backup must NEVER remove an unrelated v3 draft.
+    try { localStorage.removeItem(selectedKey); } catch {}
     return null;
   }
 }
@@ -4517,7 +4789,7 @@ function trainingPlanWriteLeaveBackup(existing) {
     localStorage.setItem(
       TRAINING_PLAN_LEAVE_BACKUP_KEY,
       JSON.stringify({
-        version: 2,
+        version: 3,
         identityId: trainingPlanSessionIdentityId,
         subjectId: trainingPlanSelectedSubjectId,
         planDate: trainingPlanEditorDate,
@@ -4532,15 +4804,32 @@ function trainingPlanWriteLeaveBackup(existing) {
 }
 
 function trainingPlanClearLeaveBackup(subjectId, planDate) {
-  const backup = trainingPlanReadLeaveBackup();
-  if (
-    !backup ||
-    backup.subjectId !== subjectId ||
-    backup.planDate !== planDate
-  ) return;
-  try {
-    localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-  } catch {}
+  // Discard both generations for THIS authenticated user, subject and day.
+  // Never rely on trainingPlanReadLeaveBackup here: it chooses v3 first and
+  // would leave a stale T51 copy to be silently replayed next time.
+  if (!trainingPlanSessionIdentityId || !subjectId || !planDate) return;
+  for (const key of [
+    TRAINING_PLAN_LEAVE_BACKUP_KEY,
+    TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY,
+  ]) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const backup = JSON.parse(raw);
+      if (
+        backup &&
+        typeof backup === "object" &&
+        backup.identityId === trainingPlanSessionIdentityId &&
+        backup.subjectId === subjectId &&
+        backup.planDate === planDate
+      ) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Storage denial must not touch a different identity/date or discard
+      // an unreadable backup that the caller did not explicitly identify.
+    }
+  }
 }
 
 function persistTrainingPlanOnPageHide() {

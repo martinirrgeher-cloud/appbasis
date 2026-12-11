@@ -6,6 +6,55 @@ import {
 } from "../src/training-plan";
 
 describe("training-plans domain", () => {
+  it("normalizes independently planned repetitions and weights without changing old formats", () => {
+    const draft = normalizeTrainingPlanDraft({
+      subjectId: "athlete-1", planDate: "2026-10-12",
+      items: [
+        {kind: "exercise", name: "Kniebeugen", sets: "3",
+          setDetails: [
+            {repetitions: " 10 ", amount: " 110 ", unit: " kg "},
+            {repetitions: "10", amount: "120", unit: "kg"},
+            {repetitions: "10", amount: "130", unit: "kg"},
+          ]},
+        {kind: "exercise", name: "Alte Übung", sets: "3",
+          repetitions: "10", amount: "120", unit: "kg"},
+      ],
+    });
+    const [detailed, legacy] = draft.items;
+    expect(detailed?.kind).toBe("exercise");
+    if (detailed?.kind !== "exercise") throw new Error("Missing detailed plan");
+    expect(detailed.setDetails).toEqual([
+      {repetitions: "10", amount: "110", unit: "kg"},
+      {repetitions: "10", amount: "120", unit: "kg"},
+      {repetitions: "10", amount: "130", unit: "kg"},
+    ]);
+    expect(detailed.repetitions).toBeNull();
+    expect(detailed.amount).toBeNull();
+    expect(Object.isFrozen(detailed.setDetails)).toBe(true);
+    expect(legacy?.kind === "exercise" && "setDetails" in legacy).toBe(false);
+  });
+
+  it("rejects malformed, oversized or mixed detailed/legacy prescriptions", () => {
+    const exercise = (details: unknown, fields: Record<string, unknown> = {}) =>
+      normalizeTrainingPlanDraft({
+        subjectId: "athlete-1", planDate: "2026-10-12",
+        items: [{kind: "exercise", name: "Kniebeugen", sets: "1",
+          setDetails: details as readonly {repetitions?: string|null;amount?: string|null;unit?: string|null}[],
+          ...fields}],
+      });
+    expect(() => exercise([{repetitions:"10",amount:"110",unit:"kg"}],
+      {repetitions:"10"})).toThrow(TrainingPlanValidationError);
+    expect(() => exercise([{repetitions:"10",amount:"110",unit:"kg"}],
+      {sets:"2"})).toThrow(TrainingPlanValidationError);
+    expect(() => exercise([])).toThrow(TrainingPlanValidationError);
+    expect(() => exercise(Array.from({length:31},()=>({repetitions:"10"})),
+      {sets:"31"})).toThrow(TrainingPlanValidationError);
+    expect(() => exercise([{repetitions:"10",amount:null,unit:"kg"}])).toThrow(TrainingPlanValidationError);
+    expect(() => exercise([{repetitions:"10",amount:"110",unit:"kg",extra:"bad"}]))
+      .toThrow(TrainingPlanValidationError);
+    expect(() => exercise(["not an object"])).toThrow(TrainingPlanValidationError);
+  });
+
   it("normalizes one athlete/day plan with blocks and standalone exercises", () => {
     expect(
       normalizeTrainingPlanDraft({

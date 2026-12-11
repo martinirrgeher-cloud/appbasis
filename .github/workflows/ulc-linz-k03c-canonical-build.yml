@@ -1,0 +1,70 @@
+# K03c: disposable Wrangler compile checks; no deploy, no provider credentials.
+name: ULC K03c canonical dual-target bundle dry-run (NO DEPLOY)
+
+on:
+  pull_request:
+    paths:
+      - "tooling/ulc-linz-k03c-canonical-offline-build.mjs"
+      - "tooling/ulc-linz-t19-stage-config.mjs"
+      - "tooling/generated-production-deploy-config.mjs"
+      - "tooling/generated-preview-deploy-config.mjs"
+      - "apps/ulc-linz/worker/**"
+      - ".github/workflows/ulc-linz-k03c-canonical-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-k03c-canonical-build
+  cancel-in-progress: false
+
+jobs:
+  offline-build-only:
+    name: Canonical Stage/Production Wrangler bundles (NO PROVIDER)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: "true"
+      CLOUDFLARE_API_TOKEN: ""
+      CLOUDFLARE_ACCOUNT_ID: ""
+      CLOUDFLARE_API_WRITE_TOKEN: ""
+      APPBASIS_DATABASE_URL: ""
+      DATABASE_URL: ""
+      NEON_API_KEY: ""
+      ULC_LINZ_PRODUCTION_DATABASE_URL: ""
+      ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ""
+      ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ""
+      K03C_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout exact, verified PR source without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install checked-in lockfile, no credentials
+        run: pnpm install --frozen-lockfile
+      - name: Exact canonical Stage and Production full bundles, synthetic bindings only
+        run: |
+          set -euo pipefail
+          node --check tooling/ulc-linz-k03c-canonical-offline-build.mjs
+          node tooling/ulc-linz-k03c-canonical-offline-build.mjs verify
+      - name: Verify clean Git source and no provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          test -z "$CLOUDFLARE_API_TOKEN"
+          test -z "$CLOUDFLARE_ACCOUNT_ID"
+          test -z "$DATABASE_URL"
+          test -z "$APPBASIS_DATABASE_URL"

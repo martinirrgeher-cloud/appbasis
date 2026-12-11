@@ -1,6 +1,20 @@
 const MAX_TOP_LEVEL_ITEMS = 200;
 const MAX_BLOCK_EXERCISES = 200;
 const MAX_TOTAL_EXERCISES = 500;
+const MAX_DETAILED_SETS = 30;
+
+/** A planned, ordered set. The execution values belong to training documentation. */
+export interface TrainingPlanExerciseSetInput {
+  readonly repetitions?: string | null;
+  readonly amount?: string | null;
+  readonly unit?: string | null;
+}
+
+export interface TrainingPlanExerciseSet {
+  readonly repetitions: string | null;
+  readonly amount: string | null;
+  readonly unit: string | null;
+}
 
 export interface TrainingPlanExerciseInput {
   readonly kind: "exercise";
@@ -10,6 +24,8 @@ export interface TrainingPlanExerciseInput {
   readonly repetitions?: string | null;
   readonly amount?: string | null;
   readonly unit?: string | null;
+  /** Optional per-set prescription; absent means the legacy compact model. */
+  readonly setDetails?: readonly TrainingPlanExerciseSetInput[] | null;
   readonly comment?: string | null;
 }
 
@@ -42,6 +58,7 @@ export interface TrainingPlanExerciseDraft {
   readonly repetitions: string | null;
   readonly amount: string | null;
   readonly unit: string | null;
+  readonly setDetails?: readonly TrainingPlanExerciseSet[];
   readonly comment: string | null;
   readonly sortOrder: number;
 }
@@ -184,6 +201,19 @@ function normalizeExercise(
   input: TrainingPlanExerciseInput,
   sortOrder: number,
 ): TrainingPlanExerciseDraft {
+  const sets = optionalText(input.sets, "Training plan exercise sets", 80);
+  const repetitions = optionalText(input.repetitions, "Training plan exercise repetitions", 80);
+  const amount = optionalText(input.amount, "Training plan exercise amount", 80);
+  const unit = optionalText(input.unit, "Training plan exercise unit", 80);
+  const details = normalizeTrainingPlanSetDetails(input.setDetails);
+  if (details !== null && (
+    sets !== String(details.length) || repetitions !== null ||
+    amount !== null || unit !== null
+  )) {
+    throw new TrainingPlanValidationError(
+      "Detailed training plan sets must have matching set count and no legacy repetition or amount.",
+    );
+  }
   return Object.freeze({
     kind: "exercise",
     sourceExerciseId: optionalIdentifier(
@@ -191,14 +221,11 @@ function normalizeExercise(
       "Training plan source exercise",
     ),
     name: requiredText(input.name, "Training plan exercise name", 160),
-    sets: optionalText(input.sets, "Training plan exercise sets", 80),
-    repetitions: optionalText(
-      input.repetitions,
-      "Training plan exercise repetitions",
-      80,
-    ),
-    amount: optionalText(input.amount, "Training plan exercise amount", 80),
-    unit: optionalText(input.unit, "Training plan exercise unit", 80),
+    sets,
+    repetitions,
+    amount,
+    unit,
+    ...(details === null ? {} : {setDetails: details}),
     comment: optionalText(
       input.comment,
       "Training plan exercise comment",
@@ -206,6 +233,39 @@ function normalizeExercise(
     ),
     sortOrder,
   });
+}
+
+/** Fail-closed validation; no comments or magic-string serialization. */
+export function normalizeTrainingPlanSetDetails(
+  value: unknown,
+): readonly TrainingPlanExerciseSet[] | null {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value) || value.length < 1 ||
+      value.length > MAX_DETAILED_SETS) {
+    throw new TrainingPlanValidationError(
+      "Detailed training plan sets must contain between 1 and 30 rows.",
+    );
+  }
+  return Object.freeze(value.map((row, index) => {
+    if (!isRecord(row) ||
+        Object.keys(row).some((key) =>
+          key !== "repetitions" && key !== "amount" && key !== "unit")) {
+      throw new TrainingPlanValidationError(
+        "Detailed training plan set " + String(index + 1) + " is invalid.",
+      );
+    }
+    const repetitions = optionalText(
+      row.repetitions, "Detailed set repetitions", 80,
+    );
+    const amount = optionalText(row.amount, "Detailed set amount", 80);
+    const unit = optionalText(row.unit, "Detailed set unit", 80);
+    if (amount === null && unit !== null) {
+      throw new TrainingPlanValidationError(
+        "A detailed set unit requires a planned amount.",
+      );
+    }
+    return Object.freeze({repetitions, amount, unit});
+  }));
 }
 
 export function normalizeTrainingPlanIdentifier(

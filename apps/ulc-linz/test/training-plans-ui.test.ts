@@ -233,9 +233,31 @@ describe("ULC E7B6 training plan block template UI", () => {
     expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
       "identityId: trainingPlanSessionIdentityId,",
     );
-    expect(ULC_TRAINING_PLANS_SCRIPT).toContain("version: 2,");
+    // v3 recovery is deliberately unreadable by stale T51 tabs.
     expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
-      "localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);",
+      '"appbasis.training-plan.leave-backup.v3"',
+    );
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
+      '"appbasis.training-plan.leave-backup.v1"',
+    );
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain("version: 3,");
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
+      "trainingPlanLegacyBackupHasIndividualSets(value.draft.items)",
+    );
+    // Deletion now covers BOTH v3 and legacy storage keys; precise
+    // identity/subject/date scoping is also exercised by the v3 recovery
+    // behavior tests rather than assuming an obsolete single-key command.
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
+      "localStorage.removeItem(key);",
+    );
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
+      "backup.identityId === trainingPlanSessionIdentityId",
+    );
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
+      "backup.subjectId === subjectId",
+    );
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
+      "backup.planDate === planDate",
     );
   });
 

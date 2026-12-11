@@ -1,3 +1,5 @@
+import type { TrainingPlanExerciseSet } from "./training-plan";
+
 export interface TrainingPlanExerciseRevision {
   readonly kind: "exercise";
   readonly itemId: string;
@@ -7,6 +9,7 @@ export interface TrainingPlanExerciseRevision {
   readonly repetitions: string | null;
   readonly amount: string | null;
   readonly unit: string | null;
+  readonly setDetails?: readonly TrainingPlanExerciseSet[];
   readonly comment: string | null;
   readonly sortOrder: number;
 }

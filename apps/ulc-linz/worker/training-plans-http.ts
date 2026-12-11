@@ -186,6 +186,22 @@ export async function trainingPlansHttpResponse(
         current.currentRevision,
       );
     }
+    /* ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1 */
+    const hasDetailedSets = current.revision.items.some((item) =>
+      item.kind === "exercise"
+        ? Array.isArray(item.setDetails) && item.setDetails.length > 0
+        : item.exercises.some((exercise) =>
+            Array.isArray(exercise.setDetails) && exercise.setDetails.length > 0,
+          ),
+    );
+    if (hasDetailedSets && request.headers.get("X-ULC-Training-Plan-Contract") !== "t52-v3") {
+      return privateJson({
+        error: {
+          code: "ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED",
+          message: "Diese App-Version ist veraltet. Bitte die Seite neu laden, bevor du den Plan speicherst.",
+        },
+      }, { status: 409 });
+    }
     const plan = await runtime.trainingPlans.update(
       access.organizationId,
       planId,
@@ -836,6 +852,7 @@ function assertExerciseItem(
     "repetitions",
     "amount",
     "unit",
+    "setDetails",
     "comment",
   ]);
   assertExactObject(
@@ -843,6 +860,19 @@ function assertExerciseItem(
     allowed,
     requireKind ? ["kind", "name"] : ["name"],
   );
+  if (item.setDetails !== undefined && item.setDetails !== null) {
+    if (!Array.isArray(item.setDetails) ||
+        item.setDetails.length < 1 || item.setDetails.length > 30) {
+      throw new InvalidTrainingPlanRequestError();
+    }
+    const allowedSet = new Set(["repetitions", "amount", "unit"]);
+    for (const set of item.setDetails) {
+      if (!isPlainObject(set)) {
+        throw new InvalidTrainingPlanRequestError();
+      }
+      assertExactObject(set, allowedSet, []);
+    }
+  }
 }
 
 function assertExactObject(

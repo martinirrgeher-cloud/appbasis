@@ -10,6 +10,7 @@ import type {
 
 import {
   createUlcTrainingDocumentationService,
+  UlcTrainingDocumentationDetailedSetsUnsupportedError,
 } from "../worker/training-documentation-service";
 import type { UlcTrainingPlanService } from "../worker/training-plans-service";
 
@@ -92,6 +93,78 @@ function documentationService() {
 }
 
 describe("ULC training documentation adapter", () => {
+  it("fails closed before any documentation write for standalone or nested T52 sets", async () => {
+    const source = PLAN.revision.items.find((item) => item.kind === "exercise");
+    const block = PLAN.revision.items.find((item) => item.kind === "block");
+    if (!source || !block) throw new Error("Missing documented fixtures");
+    const detailed = Object.freeze({
+      ...source,
+      sets: "3",
+      repetitions: null,
+      amount: null,
+      unit: null,
+      setDetails: Object.freeze([
+        {repetitions: "10", amount: "110", unit: "kg"},
+        {repetitions: "10", amount: "120", unit: "kg"},
+        {repetitions: "10", amount: "130", unit: "kg"},
+      ]),
+    });
+    const standalone = Object.freeze({
+      ...PLAN,
+      revision: Object.freeze({...PLAN.revision, items: Object.freeze([detailed])}),
+    });
+    const nested = Object.freeze({
+      ...PLAN,
+      revision: Object.freeze({
+        ...PLAN.revision,
+        items: Object.freeze([
+          Object.freeze({...block, exercises: Object.freeze([detailed])}),
+        ]),
+      }),
+    });
+    for (const plan of [standalone, nested]) {
+      const documentation = documentationService();
+      const service = createUlcTrainingDocumentationService({
+        documentation,
+        plans: planService(plan),
+      });
+      await expect(service.start("org-1", "athlete-1", "2026-10-26"))
+        .rejects.toBeInstanceOf(UlcTrainingDocumentationDetailedSetsUnsupportedError);
+      await expect(documentation.findCurrentBySubjectDate(
+        "org-1", "athlete-1", "2026-10-26",
+      )).resolves.toBeUndefined();
+    }
+  });
+
+  it("still returns an existing document after a plan gains individual sets", async () => {
+    const documentation = documentationService();
+    const existing = createUlcTrainingDocumentationService({
+      documentation, plans: planService(),
+    });
+    const started = await existing.start("org-1", "athlete-1", "2026-10-26");
+    const source = PLAN.revision.items.find((item) => item.kind === "exercise");
+    if (!source) throw new Error("Missing documented fixture");
+    const detailed = Object.freeze({
+      ...PLAN,
+      revision: Object.freeze({
+        ...PLAN.revision,
+        items: Object.freeze([Object.freeze({
+          ...source,
+          sets: "1",
+          repetitions: null,
+          amount: null,
+          unit: null,
+          setDetails: Object.freeze([{repetitions: "10", amount: "120", unit: "kg"}]),
+        })]),
+      }),
+    });
+    const again = createUlcTrainingDocumentationService({
+      documentation, plans: planService(detailed),
+    });
+    const result = await again.start("org-1", "athlete-1", "2026-10-26");
+    expect(result.id).toBe(started.id);
+  });
+
   it("starts from the exact plan revision and copies actual defaults", async () => {
     const service = createUlcTrainingDocumentationService({
       documentation: documentationService(),
