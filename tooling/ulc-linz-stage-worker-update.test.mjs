@@ -5,7 +5,7 @@ import {
   verifyStageUpdateSession,normalizeStageUpdateEvidence,
   STAGE_WORKFLOW,STAGE_ENV,STAGE_STATUS,
   waitForStageWorkerReadback,waitForStageBundle,waitForP02LiveAssets,
-  verifyStageUpdateReceiptTarget,requireP02SignedP01Parent,requireP03SignedP02Parent,requireP04SignedP03Parent,
+  verifyStageUpdateReceiptTarget,requireP02SignedP01Parent,requireP03SignedP02Parent,requireP04SignedP03Parent,requireP05SignedP04Parent,
 } from "./ulc-linz-stage-worker-update.mjs";
 
 const SHA="a".repeat(40);
@@ -103,15 +103,19 @@ test("stable Stage release never contains a Production job, SQL write or push tr
   assert.match(code,/--dry-run/);
   assert.match(code,/source.stageRoot/);
   assert.match(code,/APPBASIS_BUILD_SHA/);
-  assert.match(code,/STAGE P04 LIVE PASS/);
-  assert.match(code,/assembleP04StageCandidate/);
-  assert.match(code,/requireP04SignedP03Parent\(prior,prod\)/);
+  assert.match(code,/STAGE P05 LIVE PASS/);
+  assert.match(code,/assembleP05StageCandidate/);
+  assert.match(code,/requireP05SignedP04Parent\(prior,prod\)/);
   assert.doesNotMatch(code,/prior\?\.stageVersion\|\|prod\.stageVersion/);
   assert.doesNotMatch(code,/prior\?\.evidenceId\|\|null/);
-  assert.match(code,/candidateRevision===P04_REVISION/);
+  assert.match(code,/candidateRevision===P05_REVISION/);
   assert.match(code,/waitForP02LiveAssets/);
   assert.match(code,/P03_STAGE_MARKER/);
   assert.match(code,/P04_STAGE_MARKER/);
+  assert.match(code,/P05_STAGE_MARKER/);
+  assert.match(code,/P05_SESSION_LAZY_BOOT/);
+  assert.match(code,/kindertraining-week/);
+  assert.match(code,/kids-session/);
   assert.match(code,/kindertraining\/sessions/);
   assert.match(code,/server-timing/);
   assert.match(code,/private|no-store/);
@@ -319,4 +323,28 @@ test("P04 must require signed P03 LIVE Stage; P02/T54 direct jumps fail closed",
   }
   assert.throws(()=>requireP04SignedP03Parent(existing,
     {productionVersion:PREVIOUS}),/signed successful P03 Stage predecessor receipt required/);
+});
+
+
+test("P05 requires signed P04 Stage LIVE; P03/T54 direct jumps fail closed",()=>{
+  const existing={
+    stageVersion:NEXT,stageBuildSha:SHA,evidenceId:8463105322,
+    productionVersion:PROD,
+    candidateRevision:"ulc-p04a-stage-kindertraining-week-read-20261210",
+  };
+  const expected={productionVersion:PROD};
+  assert.equal(requireP05SignedP04Parent(existing,expected),true);
+  for(const candidate of [
+    null,undefined,{}, {...existing,candidateRevision:"ulc-p03-stage-request-breakdown-20261210"},
+    {...existing,candidateRevision:"ulc-p02a-p02b-stage-faststart-20261210"},
+    {...existing,candidateRevision:"ulc-p05-stage-youth-lazy-session-endpoint-metrics-20261211"},
+    {...existing,productionVersion:PREVIOUS},
+    {...existing,evidenceId:null},{...existing,stageVersion:"bad"},
+    {...existing,stageBuildSha:"bad"},
+  ]){
+    assert.throws(()=>requireP05SignedP04Parent(candidate,expected),
+      /signed successful P04 Stage predecessor receipt required/);
+  }
+  assert.throws(()=>requireP05SignedP04Parent(existing,
+    {productionVersion:PREVIOUS}),/signed successful P04 Stage predecessor receipt required/);
 });
