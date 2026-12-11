@@ -48,10 +48,21 @@ export async function assertUlcVerifiedBlockUsageProductionReadiness(
   return assertVerifiedBlockUsageReadiness(applicationSql, "production");
 }
 
+/** T54 Stage candidate ONLY, with explicit DELETE on options but never
+ * TRUNCATE, while retaining every existing block usage subject/marker gate. */
+export async function assertUlcVerifiedBlockUsageT54PreviewReadiness(
+  applicationSql: UlcVerifiedBlockUsagePreviewReadinessClient,
+): Promise<void> {
+  return assertVerifiedBlockUsageReadiness(applicationSql, "preview", true);
+}
+
 async function assertVerifiedBlockUsageReadiness(
   applicationSql: UlcVerifiedBlockUsagePreviewReadinessClient,
   environment: "preview" | "production",
+  t54PreviewDelete = false,
 ): Promise<void> {
+  if(t54PreviewDelete && environment !== "preview")
+    throw new UlcVerifiedBlockUsageUnavailableError();
   if (!applicationSql || typeof applicationSql.begin !== "function") {
     throw new UlcVerifiedBlockUsageUnavailableError();
   }
@@ -75,7 +86,9 @@ async function assertVerifiedBlockUsageReadiness(
             has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
             AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
             AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
-            AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')
+            AND ${t54PreviewDelete
+              ? "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')"
+              : "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')"}
             AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
             AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')
           END AS t29_option_schema_ready,
@@ -175,6 +188,7 @@ async function assertVerifiedBlockUsageReadiness(
       const row = rows?.[0];
       if (
         rows.length !== 1 ||
+        (t54PreviewDelete && row?.public_tables !== 70) ||
         row?.database_name !== (environment === "production" ? "neondb" : "appbasis_ulc_linz_preview") ||
         row?.principal_name !== (environment === "production" ? "ulc_linz_application" : "appbasis_ulc_linz_preview_application") ||
         !(
