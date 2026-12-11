@@ -8976,12 +8976,14 @@ async function requestJson(path, init = {}) {
       credentials: "same-origin",
     });
   } catch {
+    ulcPerf.recordStageStatus(path, "network", metricGeneration);
     ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true, metricGeneration);
     const error = new Error("NETWORK_ERROR");
     error.status = 0;
     throw error;
   }
 
+  ulcPerf.recordStageTiming(path, response.headers.get("server-timing"), metricGeneration);
   let payload = null;
   try {
     if (response.headers.get("content-type")?.includes("application/json")) {
@@ -8992,6 +8994,7 @@ async function requestJson(path, init = {}) {
   }
 
   if (!response.ok) {
+    ulcPerf.recordStageStatus(path, response.status, metricGeneration);
     ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true, metricGeneration);
     const error = new Error(payload?.error?.message || "HTTP_ERROR");
     error.status = response.status;
