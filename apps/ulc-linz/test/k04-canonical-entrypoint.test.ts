@@ -11,9 +11,18 @@ describe("K04 canonical Stage/Production runtime admission",()=>{
       secret: "s".repeat(32),
       registrationCalendarActivation: "isolated-preview-v17" as const,
     };
-    expect(protectedUlcCanonicalRuntimeOptions(source)).toEqual(
-      protectedUlcProductionRuntimeOptions(source),
-    );
+    const candidate=protectedUlcCanonicalRuntimeOptions(source);
+    expect(candidate).toMatchObject({
+      exerciseOptionsProductionActivation:"t54-verified-protected-production",
+      exerciseCatalogRuntimeMode:"standard-module-protected-production",
+      trainingBlockUsageMode:"protected-production-verified-subject",
+      trainingDocumentationRuntimeMode:"protected-production",
+      trainingSessionWriteGuardMode:"require-live-training-actor-transaction",
+    });
+    const {exerciseOptionsProductionActivation: _k04Only,...original}=candidate;
+    expect(original).toEqual(protectedUlcProductionRuntimeOptions(source));
+    expect(candidate).not.toHaveProperty("exerciseOptionsPreviewActivation");
+    expect(Object.isFrozen(candidate)).toBe(true);
     expect(() => protectedUlcCanonicalRuntimeOptions({
       ...source,baseURL:"https://other.example.test",
     })).toThrow(/Unreviewed canonical ULC runtime target/);
@@ -47,6 +56,7 @@ describe("K04 canonical Stage/Production runtime admission",()=>{
       exerciseCatalogMediaStore:null,
     });
     expect(stage).not.toHaveProperty("registrationCalendarActivation");
+    expect(stage).not.toHaveProperty("exerciseOptionsProductionActivation");
     expect(Object.isFrozen(stage)).toBe(true);
     expect(input.exerciseCatalogRuntimeMode).toBe("legacy");
   });
