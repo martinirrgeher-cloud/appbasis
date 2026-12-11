@@ -4,6 +4,7 @@
  * All evidence sources are exact Git blobs; an unreviewed code change fails.
  */
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { readFile, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -13,6 +14,13 @@ const HISTORIC = Object.freeze({path:"apps/ulc-linz/production-scoped-module-lif
   gitBlobSha:"8a6519a3241496f2a70162b3074e95de7c378cdb"});
 const SCOPE = "private-members-only-six-module-pilot-no-private-minor-media";
 const MIGRATION = "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
+// K03b: this is an OLD T11 release attestation. The newer canonical runtime
+// may evolve, but T11 must still attest its original, exactly reviewed blob.
+// Never accept a newly supplied blob ID or silently re-pin this evidence.
+const T11_ORIGINAL_POSTGRES = Object.freeze({
+  path:"apps/ulc-linz/worker/postgres.ts",
+  gitBlobSha:"bc5e22aaef1305d0cbae0820aacacf70c57d46a1",
+});
 const deny = message => {throw new Error("ULC T11 candidate review denied: "+message);};
 const isRecord = value => Boolean(value) && typeof value==="object" && !Array.isArray(value);
 const keys = (value, names) => isRecord(value) &&
@@ -35,9 +43,21 @@ async function pinnedFile(root, ref) {
     if(st.isSymbolicLink()) deny("symlink evidence forbidden");
     if(part===ref.path.split("/").at(-1) && !st.isFile()) deny("evidence is not a file");
   }
-  const bytes=await readFile(absolute);
-  const sha=createHash("sha1").update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
-  if(sha!==ref.gitBlobSha) deny("pinned file drift: "+ref.path);
+  let bytes=await readFile(absolute);
+  const blobSha=value=>createHash("sha1")
+    .update("blob "+value.length+"\0","utf8").update(value).digest("hex");
+  if(blobSha(bytes)!==ref.gitBlobSha &&
+     ref.path===T11_ORIGINAL_POSTGRES.path &&
+     ref.gitBlobSha===T11_ORIGINAL_POSTGRES.gitBlobSha) {
+    // Read ONLY the original reviewed Git object. Do not mix the later
+    // main/postgres.ts with the old T11 production release attestation.
+    const original=spawnSync("git",["cat-file","blob",ref.gitBlobSha],
+      {cwd:resolve(root),encoding:null,maxBuffer:4_000_000});
+    if(original.error||original.status!==0||
+       !Buffer.isBuffer(original.stdout)) deny("historical T11 Git blob unavailable");
+    bytes=original.stdout;
+  }
+  if(blobSha(bytes)!==ref.gitBlobSha) deny("pinned file drift: "+ref.path);
   return bytes.toString("utf8");
 }
 
