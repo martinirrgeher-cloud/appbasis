@@ -8,6 +8,7 @@ on:
       - 'tooling/ulc-linz-p05-stage-candidate.test.mjs'
       - 'tooling/fixtures/ulc-linz-p05/**'
       - 'tooling/ulc-linz-k03-route-contract.test.mjs'
+      - 'tooling/ulc-linz-k03b-parity.mjs'
       - 'docs/ulc-linz/K03-CANONICAL-SOURCE-CONTRACT.md'
       # K03: check every source that the canonical route contract reads.
       # Otherwise a source-only refactor could silently bypass this gate.
@@ -63,6 +64,9 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-p05-stage-candidate.mjs
           node --test tooling/ulc-linz-k03-route-contract.test.mjs
+          node --check tooling/ulc-linz-k03b-parity.mjs
+          node tooling/ulc-linz-k03b-parity.mjs > "$RUNNER_TEMP/k03b-parity.json"
+          node -e 'const p=require(process.argv[1]); if(p.files.length!==9 || !p.files.every(x=>/^[a-f0-9]{64}$/.test(x.sha256))) process.exit(1)' "$RUNNER_TEMP/k03b-parity.json"
           node --check tooling/ulc-linz-stage-worker-update.mjs
           node --test --test-concurrency=1 tooling/ulc-linz-p05-stage-candidate.test.mjs tooling/ulc-linz-stage-worker-update.test.mjs
           test -z "$(git status --porcelain)"
