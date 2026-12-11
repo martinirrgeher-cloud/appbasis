@@ -139,6 +139,31 @@ const AUDIT_CORRELATION_PROOF_HEADER = "x-appbasis-audit-proof";
 const AUDIT_CORRELATION_PATTERN = /^[a-f0-9]{32}$/;
 const AUDIT_CORRELATION_PROOF_PATTERN = /^[a-f0-9]{64}$/;
 
+
+/** K03b: Preview-only request lifecycle timing. Fixed phase names and
+ * bounded durations; no SQL, identities, paths, cookies or payload values. */
+export function ulcP03ServerTimingResponse(
+  response: Response,
+  values: { initMs: number; handlerMs: number; finalizeMs: number; totalMs: number },
+): Response {
+  const valuesToPublish=[values.initMs,values.handlerMs,
+    values.finalizeMs,values.totalMs];
+  if(valuesToPublish.some(v=>!Number.isFinite(v)||v<0))return response;
+  const duration=(v:number)=>String(Math.max(0,
+    Math.min(120000,Math.round(v*10)/10)));
+  const headers=new Headers(response.headers);
+  headers.set("server-timing",
+    ["ulc_init","ulc_handler","ulc_finalize","ulc_total"]
+      .map((key,i)=>key+";dur="+duration(valuesToPublish[i]!))
+      .join(", "));
+  // P03 verified contract: preserve status, body, cookies/security headers;
+  // never cache a protected Preview API response.
+  headers.set("cache-control","private, no-store");
+  return new Response(response.body,{
+    status:response.status,statusText:response.statusText,headers,
+  });
+}
+
 export function createGeneratedWorker(
   runtimeFactory: GeneratedRuntimeFactory =
     createGeneratedPostgresApplicationRuntime,
@@ -195,10 +220,24 @@ export function createGeneratedWorker(
         );
       }
 
+      // Only the dedicated ULC Stage Worker exposes phase headers.
+      // Production and unrelated generated applications remain unchanged.
+      const ulcP03TimingEnabled = isRecord(env) &&
+        env.APPBASIS_RUNTIME_ENVIRONMENT === "generated-preview-ulc-linz" &&
+        env.APPBASIS_GENERATED_APP_ID === "ulc-linz" &&
+        url.pathname.startsWith("/api/") &&
+        !url.pathname.startsWith("/api/health");
+      const ulcP03Start = ulcP03TimingEnabled ? performance.now() : 0;
+      let ulcP03InitEnd = ulcP03Start;
+      let ulcP03Ready = false;
       let runtime: GeneratedPostgresApplicationRuntime | null = null;
       let response: Response;
       try {
         runtime = await runtimeFactory(runtimeOptions);
+        if (ulcP03TimingEnabled) {
+          ulcP03Ready = true;
+          ulcP03InitEnd = performance.now();
+        }
         if (url.pathname === "/api/modules/countdown") {
           response = await countdownModuleResponse(
             request,
@@ -364,6 +403,9 @@ export function createGeneratedWorker(
           response = await app.fetch(request);
         }
       } catch {
+        if (ulcP03TimingEnabled && !ulcP03Ready) {
+          ulcP03InitEnd = performance.now();
+        }
         logWorkerError("generated_worker_request_failed", "UNEXPECTED_RUNTIME_ERROR");
         response = Response.json(
           {
@@ -376,9 +418,19 @@ export function createGeneratedWorker(
         );
       }
 
+      const ulcP03HandlerEnd = ulcP03TimingEnabled ? performance.now() : 0;
       if (runtime !== null) {
         await flushSecurityEventsSafely(runtime);
         await closeRuntimeSafely(runtime);
+      }
+      if (ulcP03TimingEnabled) {
+        const finished=performance.now();
+        response=ulcP03ServerTimingResponse(response,{
+          initMs:ulcP03InitEnd-ulcP03Start,
+          handlerMs:ulcP03Ready?ulcP03HandlerEnd-ulcP03InitEnd:0,
+          finalizeMs:finished-ulcP03HandlerEnd,
+          totalMs:finished-ulcP03Start,
+        });
       }
       return response;
     },
