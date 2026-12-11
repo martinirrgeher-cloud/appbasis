@@ -4884,7 +4884,10 @@ async function loadKindertrainingWeek({ preserveExpansion = false } = {}) {
       throw new Error("Invalid authorized attendance calendar.");
     }
     const dates = calendar.dates;
-    const responses = await Promise.allSettled(
+    // P04a: one authorization/runtime round-trip for the known calendar
+    // dates. Never cache snapshots: fresh GETs preserve revision/CAS edits.
+    // The existing seven-per-day path remains the safe fallback.
+    const legacyDailyRead = () => Promise.allSettled(
       dates.map((sessionDate) =>
         requestJson(
           "/api/modules/kindertraining/session?groupId=" +
@@ -4894,6 +4897,32 @@ async function loadKindertrainingWeek({ preserveExpansion = false } = {}) {
         ),
       ),
     );
+    const responses = dates.length === 0 ? [] : await (async () => {
+      try {
+        const batch = await requestJson(
+          "/api/modules/kindertraining/sessions?groupId=" +
+            encodeURIComponent(groupId) +
+            "&weekStart=" + encodeURIComponent(weekStart) +
+            "&sessionDates=" + encodeURIComponent(dates.join(",")),
+        );
+        if (batch?.groupId !== groupId || batch?.weekStart !== weekStart ||
+            !Array.isArray(batch.days) || batch.days.length !== dates.length ||
+            !batch.days.every((entry,index)=>
+              entry?.sessionDate === dates[index] &&
+              (entry?.status === "unavailable" && entry.snapshot === null ||
+               entry?.status === "ok" && entry.snapshot &&
+                 typeof entry.snapshot === "object"))) {
+          throw new Error("INVALID_KINDERTRAINING_BATCH");
+        }
+        return batch.days.map(entry=>entry.status === "ok"
+          ? { status:"fulfilled", value:{snapshot:entry.snapshot} }
+          : { status:"rejected", reason:null });
+      } catch (error) {
+        // Never reinterpret denied data access as a transport failure.
+        if (error?.status === 401 || error?.status === 403) throw error;
+        return legacyDailyRead();
+      }
+    })();
     if (
       generation !== attendanceSessionGeneration ||
       loadId !== kindertrainingWeekLoadId
