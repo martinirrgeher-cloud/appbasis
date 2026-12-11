@@ -44,7 +44,9 @@ const baseline=()=>({
 const db=target=>({
   database:target==="stage"?"appbasis_ulc_linz_preview":"neondb",
   role:target==="stage"?"appbasis_ulc_linz_preview_application":"ulc_linz_application",
-  publicTables:70,setDetailsJsonb:true,setDetailsCheck:true,
+  publicTables:70,setDetailsJsonb:true,setDetailsDefaultNull:true,
+  setDetailsCheck:true,setDetailsSelect:true,setDetailsInsert:true,
+  setDetailsUpdate:true,
   optionTableExists:true,optionSelect:true,optionInsert:true,
   optionUpdate:true,optionDelete:true,optionTruncate:false,
 });
@@ -99,7 +101,9 @@ test("K04 never accepts v2 schema, incomplete CHECK, old DELETE-deny or TRUNCATE
   for(const target of ["stage","production"]){
     assert.equal(assertK04V3Database(target,db(target)),true);
     for(const change of [
-      {publicTables:69},{setDetailsJsonb:false},{setDetailsCheck:false},
+      {publicTables:69},{setDetailsJsonb:false},
+      {setDetailsDefaultNull:false},{setDetailsCheck:false},
+      {setDetailsSelect:false},{setDetailsInsert:false},{setDetailsUpdate:false},
       {optionTableExists:false},{optionSelect:false},{optionInsert:false},
       {optionUpdate:false},{optionDelete:false},{optionTruncate:true},
       {database:"neondb-clone"},{role:"neondb_owner"},
