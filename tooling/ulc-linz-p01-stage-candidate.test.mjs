@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {
-  P01_BASE_MAIN,P01_REVISION,P01_STAGE_MARKER,
+  P01_BASE_MAIN,P01_REVIEWED_SHA,P01_REVISION,P01_STAGE_MARKER,
   readP01UiPatch,replayExactUiHunks,graftP01Ui,
   assembleP01StageCandidate,cleanupP01StageCandidate,
 } from "./ulc-linz-p01-stage-candidate.mjs";
@@ -11,6 +11,7 @@ import {spawnSync} from "node:child_process";
 
 const UI="apps/ulc-linz/worker/ui.ts";
 const METRICS="apps/ulc-linz/worker/performance-metrics.ts";
+const REVIEWED_TEST="apps/ulc-linz/test/p01-performance-measurement.test.ts";
 
 test("P01 patch exactly reproduces reviewed UI, not an approximate merge",async()=>{
   const base=spawnSync("git",["show",P01_BASE_MAIN+":"+UI],
@@ -35,6 +36,14 @@ test("P01 candidate is an additive T52/T54 Stage build, no SQL or provider write
     assert.equal(proof.deployApproved,false);
     assert.equal(proof.requiresTrainingPlanSchemaVersion,3);
     assert.equal(proof.requiresSeparateStageWorkerGo,true);
+    // The historical build must use original reviewed P01 source, regardless
+    // of later changes in the normal canonical checkout.
+    const committedMetrics=spawnSync("git",["show",P01_REVIEWED_SHA+":"+METRICS],
+      {encoding:"utf8",maxBuffer:2_000_000});
+    const committedTest=spawnSync("git",["show",P01_REVIEWED_SHA+":"+REVIEWED_TEST],
+      {encoding:"utf8",maxBuffer:2_000_000});
+    assert.equal(committedMetrics.status,0);
+    assert.equal(committedTest.status,0);
     for(const root of [proof.stageRoot,proof.productionRoot]){
       const ui=await readFile(join(root,UI),"utf8");
       const metrics=await readFile(join(root,METRICS),"utf8");
@@ -50,6 +59,8 @@ test("P01 candidate is an additive T52/T54 Stage build, no SQL or provider write
       assert.match(ui,/ulcPerf.reset/);
       assert.match(ui,/metricGeneration/);
       assert.match(ui,/ULC_PERFORMANCE_SCRIPT/);
+      assert.equal(metrics,committedMetrics.stdout);
+      assert.equal(await readFile(join(root,REVIEWED_TEST),"utf8"),committedTest.stdout);
       assert.match(metrics,/SAMPLE_LIMIT = 96/);
       assert.match(metrics,/ulcPerformanceReport/);
       assert.match(plan,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
