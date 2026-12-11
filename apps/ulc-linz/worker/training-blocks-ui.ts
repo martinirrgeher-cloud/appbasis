@@ -1122,7 +1122,8 @@ function renderTrainingBlockCategoryEditor() {
     select.append(option);
   }
   const existing = [...new Set([
-    ...trainingBlocks.map((block) => block.revision.category?.trim()),
+    // Only the opened historical block retains a legacy category.
+    // Never reoffer obsolete categories from unrelated blocks.
     current,
   ].filter((value) => value &&
     !EXERCISE_CATEGORIES.some((category) => category.key === value) &&

@@ -2391,7 +2391,7 @@ function syncExerciseCatalogParameterDraftsFromDom() {
     return {
       ...previous,
       label: previous.label || meta.label,
-      unit: previous.unit || meta.unit,
+      unit: previous.unit,
       inputType: previous.inputType || meta.inputType,
       defaultValue: defaultInput?.value.trim() || null,
       minValue: numericInputValue(minInput),

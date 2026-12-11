@@ -7,6 +7,20 @@ import {
 } from "../worker/training-blocks-ui";
 
 describe("ULC training block planning-aligned UI", () => {
+  it("does not offer categories from unrelated historical blocks", () => {
+    // T54 signed contract: only this opened block may retain its previous
+    // custom category; inactive/deleted values from other blocks stay hidden.
+    const script = ULC_TRAINING_BLOCKS_SCRIPT;
+    const start = script.indexOf("const existing = [...new Set([");
+    const end = script.indexOf("existing.sort(", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const options = script.slice(start, end);
+    expect(options).toContain("current,");
+    expect(options).not.toContain("...trainingBlocks.map((block) => block.revision.category?.trim()),");
+  });
+
+
   it("filters by independent, persisted block category and preserves the group filter", () => {
     expect(ULC_TRAINING_BLOCKS_HTML).toContain('id="training-block-category-filter"');
     expect(ULC_TRAINING_BLOCKS_HTML).toContain('id="training-block-audience-filter"');
