@@ -210,9 +210,19 @@ export class PostgresUlcExerciseOptionRepository {
           "SELECT $1,$2,$3,$4,$5,$6,$7,COALESCE((",
           " SELECT max(sort_order)+10 FROM public.ulc_linz_exercise_option",
           " WHERE organization_id=$1 AND kind=$2),10)",
-          "WHERE $2 <> 'subcategory' OR EXISTS (SELECT 1 FROM",
+          "WHERE ($2 <> 'subcategory' OR EXISTS (SELECT 1 FROM",
           " public.ulc_linz_exercise_option WHERE organization_id=$1",
-          " AND kind='category' AND key=$5 AND is_active=true)",
+          " AND kind='category' AND key=$5 AND is_active=true))",
+          // Old catalog items store text-based material/subcategory labels.
+          // Reusing a *deactivated* label would make its historical refs
+          // indistinguishable and a future rename could rewrite them.
+          // Advisory org lock serializes this check with concurrent option writes.
+          "AND ($2 NOT IN ('material','subcategory') OR NOT EXISTS (",
+          " SELECT 1 FROM public.ulc_linz_exercise_option AS reserved",
+          " WHERE reserved.organization_id=$1 AND reserved.kind=$2",
+          " AND lower(reserved.label)=lower($4)",
+          " AND ($2 <> 'subcategory' OR",
+          "   reserved.parent_key IS NOT DISTINCT FROM $5)))",
           "RETURNING kind,key,label,parent_key,input_type,unit,sort_order,revision,is_active",
         ].join(" "),[
           org,body.kind,key,body.label,
@@ -223,9 +233,18 @@ export class PostgresUlcExerciseOptionRepository {
       } else if(body.action==="rename"){
         rows=await tx.unsafe([
           "WITH old AS MATERIALIZED (",
-          " SELECT kind,key,label,parent_key FROM public.ulc_linz_exercise_option",
-          " WHERE organization_id=$1 AND kind=$2 AND key=$3",
-          "   AND revision=$5 AND is_active=true FOR UPDATE",
+          " SELECT origin.kind,origin.key,origin.label,origin.parent_key",
+          " FROM public.ulc_linz_exercise_option AS origin",
+          " WHERE origin.organization_id=$1 AND origin.kind=$2",
+          "   AND origin.key=$3 AND origin.revision=$5 AND origin.is_active=true",
+          "   AND ($2 NOT IN ('material','subcategory') OR NOT EXISTS (",
+          "     SELECT 1 FROM public.ulc_linz_exercise_option AS reserved",
+          "     WHERE reserved.organization_id=$1 AND reserved.kind=$2",
+          "       AND reserved.key<>origin.key",
+          "       AND lower(reserved.label)=lower($4)",
+          "       AND ($2 <> 'subcategory' OR",
+          "          reserved.parent_key IS NOT DISTINCT FROM origin.parent_key)))",
+          " FOR UPDATE",
           "), updated AS (",
           " UPDATE public.ulc_linz_exercise_option AS item",
           " SET label=$4,revision=item.revision+1,updated_at=now() FROM old",
