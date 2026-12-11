@@ -28,7 +28,8 @@ import {verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
 import {
   assertK04OperatorSession,assertK04SignedLiveBaseline,
-  assertK04V3Database,renderK04CanonicalWorkerConfigs,
+  assertK04V3Database,assertK04V3SetDetailsConstraint,
+  renderK04CanonicalWorkerConfigs,
   normalizeK04LiveWorkerBindings,buildK04SignedLiveSnapshot,
   K04_STAGE_WORKER,K04_PRODUCTION_WORKER,
   K04_STAGE_URL,K04_PRODUCTION_URL,
@@ -143,9 +144,12 @@ async function readOnlyV3Database(appUrl){
         "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'",
         "AND table_name='appbasis_training_plan_revision_item' AND column_name='set_details'",
         "AND data_type='jsonb' AND is_nullable='YES') AS \"setDetailsJsonb\",",
-        "EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=",
+        "(SELECT convalidated FROM pg_constraint WHERE conrelid=",
         "'public.appbasis_training_plan_revision_item'::regclass",
-        "AND conname='appbasis_training_plan_set_details_valid') AS \"setDetailsCheck\",",
+        "AND conname='appbasis_training_plan_set_details_valid') AS \"setDetailsConstraintValidated\",",
+        "(SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=",
+        "'public.appbasis_training_plan_revision_item'::regclass",
+        "AND conname='appbasis_training_plan_set_details_valid') AS \"setDetailsConstraintDefinition\",",
         "(to_regclass('public.ulc_linz_exercise_option') IS NOT NULL) AS \"optionTableExists\",",
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT') AS \"optionSelect\",",
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT') AS \"optionInsert\",",
@@ -155,8 +159,13 @@ async function readOnlyV3Database(appUrl){
       ].join(" "));
     });
     must(rows.length===1,"Stage v3 row absent or duplicated");
-    assertK04V3Database("stage",rows[0]);
-    return rows[0];
+    const validated=assertK04V3SetDetailsConstraint({
+      validated:rows[0].setDetailsConstraintValidated,
+      definition:rows[0].setDetailsConstraintDefinition,
+    });
+    const checked={...rows[0],setDetailsCheck:validated};
+    assertK04V3Database("stage",checked);
+    return checked;
   }finally{await db.client.end().catch(()=>{});}
 }
 async function productionV3Browser(){
