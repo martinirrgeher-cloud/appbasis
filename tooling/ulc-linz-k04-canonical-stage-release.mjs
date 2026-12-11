@@ -28,6 +28,9 @@ import {verifyGreenMainCI}
   from "./ulc-linz-release-provenance.mjs";
 import {
   assertK04OperatorSession,assertK04SignedLiveBaseline,
+  assertK04StageRecoveryOperatorSession,assertK04FailedStageReleaseHistory,
+  assertK04FailedStageLiveBindings,K04_STAGE_RECOVERY_GO,
+  K04_FAILED_STAGE_RUN_ID,K04_FAILED_STAGE_MAIN_SHA,
   assertK04V3Database,assertK04V3SetDetailsConstraint,
   renderK04CanonicalWorkerConfigs,
   normalizeK04LiveWorkerBindings,buildK04SignedLiveSnapshot,
@@ -54,7 +57,11 @@ function env(name){
   must(typeof value==="string"&&value.length>0,"missing protected "+name);
   return value;
 }
-function guard(){assertK04OperatorSession(process.env,"stage");}
+function isRecovery(){return process.env.CANONICAL_RELEASE_GO===K04_STAGE_RECOVERY_GO;}
+function guard(){
+  if(isRecovery())assertK04StageRecoveryOperatorSession(process.env);
+  else assertK04OperatorSession(process.env,"stage");
+}
 function command(cmd,args,{cwd=ROOT,extras={},timeout=180000}={}){
   const p=spawnSync(cmd,args,{cwd,encoding:"utf8",timeout,maxBuffer:12*1024*1024,
     env:{...process.env,...extras},stdio:["ignore","pipe","pipe"]});
@@ -262,6 +269,34 @@ async function protectedHttp(origin){
       "unauthenticated route drift / startup failure "+path+" HTTP "+res.status);
   }
 }
+/**
+ * The original first K04 Stage worker has already been uploaded. A normal
+ * signed-P05 preflight must therefore NEVER be replayed. Recovery demands
+ * exact immutable failed-run history plus the same old P05 bindings and
+ * the *currently* failing Build-SHA, before any provider mutation.
+ */
+async function verifyFailedStageRunHistory(){
+  const run=await github("/actions/runs/"+K04_FAILED_STAGE_RUN_ID);
+  const response=await github("/actions/runs/"+K04_FAILED_STAGE_RUN_ID+
+    "/jobs?per_page=100");
+  must(response.total_count===1&&Array.isArray(response.jobs),
+    "original failed Stage job list is not complete");
+  assertK04FailedStageReleaseHistory({run,jobs:response.jobs});
+}
+async function knownBrokenStageHttp(){
+  const [health,failed]=await Promise.all([
+    fetch(K04_STAGE_URL+"/api/health",{signal:AbortSignal.timeout(30000)}),
+    fetch(K04_STAGE_URL+"/api/modules/exercise-catalog/options",{
+      signal:AbortSignal.timeout(30000)}),
+  ]);
+  must(health.status===200&&failed.status===500,
+    "Stage no longer matches original K04 incomplete-live failure");
+  const content=await failed.json().catch(()=>null);
+  must(content?.error?.code==="INTERNAL_ERROR"&&
+    content.error.message==="The generated application request failed.",
+    "Stage failure identity does not match signed K04 recovery scope");
+}
+
 async function signedBaseline(){
   const [prodEvidence,stageEvidence]=await Promise.all([
     readT54ProductionEvidence({repo:REPO,sha:env("GITHUB_SHA"),token:env("GH_TOKEN")}),
@@ -275,15 +310,36 @@ async function signedBaseline(){
     bindings(K04_STAGE_WORKER,stageVersion),
     bindings(K04_PRODUCTION_WORKER,productionVersion),
   ]);
-  const {stageBuildSha:stageBuild}=buildK04SignedLiveSnapshot({
-    stageVersion,productionVersion,stageBindings,stageEvidence,
-    productionEvidence:prodEvidence,v3BrowserContractVerified:v3Marker,
-  });
+  if(isRecovery()){
+    await verifyFailedStageRunHistory();
+    must(stageVersion!==stageEvidence.stageVersion,
+      "old signed P05 Stage still deployed: Recovery not permitted");
+    const originalBindings=await bindings(K04_STAGE_WORKER,stageEvidence.stageVersion);
+    // Verify the exact P05 immutable baseline against the CURRENT signed
+    // Production release, not against the known failed Stage version.
+    buildK04SignedLiveSnapshot({
+      stageVersion:stageEvidence.stageVersion,productionVersion,
+      stageBindings:originalBindings,stageEvidence,
+      productionEvidence:prodEvidence,v3BrowserContractVerified:v3Marker,
+    });
+    assertK04FailedStageLiveBindings({
+      originalVersion:stageEvidence.stageVersion,
+      currentVersion:stageVersion,originalBindings,
+      currentBindings:stageBindings,
+    });
+  }
+  const stageBuild=isRecovery()?K04_FAILED_STAGE_MAIN_SHA:
+    buildK04SignedLiveSnapshot({
+      stageVersion,productionVersion,stageBindings,stageEvidence,
+      productionEvidence:prodEvidence,v3BrowserContractVerified:v3Marker,
+    }).stageBuildSha;
   const configs=renderK04CanonicalWorkerConfigs({
     buildSha:env("GITHUB_SHA"),stageBindings,productionBindings});
   return {stageVersion,productionVersion,stageBuild,stageBindings,
     productionBindings,stageEvidenceId:stageEvidence.evidenceId,
     productionEvidenceId:prodEvidence.deploymentId,
+    ...(isRecovery()?{recoveredFailedRunId:K04_FAILED_STAGE_RUN_ID,
+      signedP05StageVersion:stageEvidence.stageVersion}:{}),
     stageConfig:configs.stage,productionConfig:configs.production};
 }
 async function preflight(){
@@ -309,7 +365,10 @@ async function preflight(){
   const originSnapshot=await liveHyperdriveOrigins(baseline);
   assertK04UnchangedHyperdriveOrigins(originSnapshot,originSnapshot);
   await readOnlyV3Database(appUrl);
-  await Promise.all([protectedHttp(K04_STAGE_URL),protectedHttp(K04_PRODUCTION_URL)]);
+  await Promise.all([
+    isRecovery()?knownBrokenStageHttp():protectedHttp(K04_STAGE_URL),
+    protectedHttp(K04_PRODUCTION_URL),
+  ]);
   await mainFence();
   must(await deployed(K04_STAGE_WORKER)===baseline.stageVersion&&
     await deployed(K04_PRODUCTION_WORKER)===baseline.productionVersion,
@@ -335,6 +394,14 @@ async function fence(){
     "live Worker bindings differ from signed read-only baseline");
   // Check real DB origins, not merely Hyperdrive IDs copied in Worker bindings.
   await originFence(s);
+  if(isRecovery()){
+    must(s.recoveredFailedRunId===K04_FAILED_STAGE_RUN_ID&&
+      s.stageBuild===K04_FAILED_STAGE_MAIN_SHA&&
+      UUID.test(s.signedP05StageVersion||"")&&
+      s.signedP05StageVersion!==s.stageVersion,
+      "unsigned, stale or wrong failed Stage recovery state");
+    await knownBrokenStageHttp();
+  }
   await productionV3Browser();
   return s;
 }
@@ -518,7 +585,12 @@ async function record(){
       stageBuildSha:env("GITHUB_SHA"),
       previousStageVersion:s.stageVersion,productionVersion:s.productionVersion,
       productionUnchanged:true,baselineStageEvidenceId:s.stageEvidenceId,
-      baselineProductionEvidenceId:s.productionEvidenceId},
+      baselineProductionEvidenceId:s.productionEvidenceId,
+      ...(isRecovery()?{
+        recoveryOfFailedRunId:s.recoveredFailedRunId,
+        originallySignedP05StageVersion:s.signedP05StageVersion,
+      }:{}),
+    },
   };
   const saved=await github("/deployments",{method:"POST",body});
   must(Number.isSafeInteger(saved?.id)&&saved.id>0&&
