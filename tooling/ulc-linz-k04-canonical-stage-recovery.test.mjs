@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
+import {stableStageSmoke} from "./ulc-linz-k04-canonical-stage-release.mjs";
 import {
   assertK04StageRecoveryOperatorSession,
   assertK04FailedStageReleaseHistory,
@@ -138,7 +139,31 @@ test("separate recovery workflow is manual, STAGE-only, no SQL/prod write, no re
   assert.match(runner,/health\.status===200&&failed\.status===500/);
   assert.match(runner,/if\(isRecovery\(\)\)\{/);
   assert.match(runner,/await originFence\(s\)/);
-  assert.match(runner,/await stageSmoke\(env\("GITHUB_SHA"\)\)/);
+  assert.match(runner,/await stableStageSmoke\(env\("GITHUB_SHA"\)\)/);
   assert.match(runner,/recoveryOfFailedRunId:s\.recoveredFailedRunId/);
   assert.doesNotMatch(runner,/GRANT DELETE ON|REVOKE DELETE ON|ALTER ROLE|psql\s/);
+});
+
+test("K04 never signs a lone green Stage smoke; requires 4 consecutive healthy versions",async()=>{
+  const ready={version:failedVersion,bindings:failed};
+  const calls=[];
+  const pause=async()=>{};
+  const intermittent=async()=>{
+    calls.push(calls.length);
+    if(calls.length===1)return ready;
+    if(calls.length===2)throw new Error("propagation: INTERNAL_ERROR");
+    return ready;
+  };
+  assert.deepEqual(await stableStageSmoke("a".repeat(40),
+    {probe:intermittent,pause}),ready);
+  assert.equal(calls.length,6,"one success + one error + four fresh PASS");
+  let bad=0;
+  await assert.rejects(stableStageSmoke("a".repeat(40),{
+    probe:async()=>{bad++;return bad%3===0?ready:Promise.reject(Error("HTTP500"));},
+    pause,
+  }),/STOP/,"isolated green response cannot be signed");
+  assert.equal(bad,20);
+  await assert.rejects(stableStageSmoke("not-a-sha",{
+    probe:async()=>ready,pause,
+  }),/STOP/);
 });
