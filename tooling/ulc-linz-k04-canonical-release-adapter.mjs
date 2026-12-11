@@ -1,0 +1,317 @@
+/**
+ * K04a: contracts for ONE canonical ULC Worker release source.
+ *
+ * Pure, provider-free adapter. Existing signed P05 Stage and T52/T54-v3
+ * Production releases are the baseline. This module NEVER runs SQL, uploads a
+ * Worker, changes traffic, creates a deployment, or authorizes a release.
+ *
+ * A future operator-only runner MUST supply authenticated GitHub/Cloudflare
+ * readbacks and READ ONLY database inventory; these functions do not
+ * authenticate a caller-provided snapshot by themselves.
+ */
+import {renderUlcT19StageConfig} from "./ulc-linz-t19-stage-config.mjs";
+import {renderGeneratedProductionWranglerConfig} from
+  "./generated-production-deploy-config.mjs";
+import {P05_REVISION} from "./ulc-linz-p05-stage-candidate.mjs";
+
+export const K04_STAGE_WORKER="appbasis-ulc-linz";
+export const K04_PRODUCTION_WORKER="appbasis-ulc-linz-production";
+export const K04_STAGE_URL="https://appbasis-ulc-linz.martin-irrgeher.workers.dev";
+export const K04_PRODUCTION_URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+export const K04_ENTRYPOINT="./worker/production-protected.ts";
+export const K04_PRODUCTION_V3_REVISION="ulc-t54-prod-two-phase-bridge-final-v1";
+export const K04_STAGE_GO="ULC-K04-CANONICAL-STAGE-ONLY";
+export const K04_PRODUCTION_GO="ULC-K04-CANONICAL-PRODUCTION-ONLY";
+const REPOSITORY="martinirrgeher-cloud/appbasis";
+const SHA=/^[a-f0-9]{40}$/;
+const DIGEST=/^[a-f0-9]{64}$/;
+const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function stop(message){throw Error("ULC K04 CANONICAL RELEASE STOP: "+message);}
+function must(ok,message){if(!ok)stop(message);}
+function object(value){return value&&typeof value==="object"&&!Array.isArray(value);}
+function onlyOne(rows,name,type){
+  must(Array.isArray(rows),"missing authenticated Worker binding inventory");
+  const matches=rows.filter(x=>x?.name===name&&x.type===type);
+  must(matches.length===1,"missing/duplicate "+name+" "+type+" binding");
+  return matches[0];
+}
+
+/** No action is possible from PR, push, retry, or an old release workflow. */
+export function assertK04OperatorSession(env,target){
+  must(["stage","production"].includes(target),"unknown deployment target");
+  const file=target==="stage"?"ulc-linz-k04-canonical-stage-release.yml":
+    "ulc-linz-k04-canonical-production-release.yml";
+  const go=target==="stage"?K04_STAGE_GO:K04_PRODUCTION_GO;
+  must(env?.GITHUB_EVENT_NAME==="workflow_dispatch"&&
+    env?.GITHUB_REPOSITORY===REPOSITORY&&
+    env?.GITHUB_REF==="refs/heads/main"&&
+    env?.GITHUB_RUN_ATTEMPT==="1"&&
+    SHA.test(env?.GITHUB_SHA||"")&&
+    /^[1-9]\d*$/.test(env?.GITHUB_RUN_ID||"")&&
+    env?.GITHUB_WORKFLOW_REF?.endsWith("/"+file+"@refs/heads/main")&&
+    env?.CANONICAL_RELEASE_GO===go,
+    "only distinct explicitly approved first-attempt protected operator workflow on main");
+  return true;
+}
+
+/**
+ * Use with read-only snapshots obtained from authenticated provider calls.
+ * Never equate K03c synthetic-bundle parity with actual live provenance.
+ */
+export function assertK04SignedLiveBaseline({stage,production,stageEvidence,productionEvidence}={}){
+  must(object(stage)&&object(production)&&
+    object(stageEvidence)&&object(productionEvidence),
+    "live Worker or signed evidence unavailable");
+  must(stage.worker===K04_STAGE_WORKER&&
+    production.worker===K04_PRODUCTION_WORKER&&
+    UUID.test(stage.version||"")&&UUID.test(production.version||"")&&
+    stage.version!==production.version,"unexpected Worker names or versions");
+  must(stageEvidence.candidateRevision===P05_REVISION&&
+    Number.isSafeInteger(stageEvidence.evidenceId)&&stageEvidence.evidenceId>0&&
+    stageEvidence.stageVersion===stage.version&&
+    SHA.test(stageEvidence.stageBuildSha||"")&&
+    stageEvidence.stageBuildSha===stage.buildSha&&
+    stageEvidence.productionVersion===production.version,
+    "current Stage differs from independently signed P05 release");
+  must(productionEvidence.source==="t54-production-deployment"&&
+    productionEvidence.candidateRevision===K04_PRODUCTION_V3_REVISION&&
+    Number.isSafeInteger(productionEvidence.deploymentId)&&
+    productionEvidence.deploymentId>0&&
+    productionEvidence.schemaTables===70&&
+    productionEvidence.productionVersion===production.version,
+    "current Production differs from completed signed T52/T54-v3 release");
+  // The signed one-shot T54 final cutover used keep_vars and did not set a
+  // new APPBASIS_BUILD_SHA in its Wrangler config. Its old carried value
+  // must NOT be confused with the signed release run SHA. Match the exact
+  // deployed version to the immutable receipt and independently check the
+  // live browser's v3 marker before considering a Worker-only update.
+  must(production.v3BrowserContractVerified===true,
+    "current Production browser v3 contract not independently read back");
+  return true;
+}
+
+/**
+ * Cloudflare Worker version readbacks: do NOT reuse T45 normalizedBindings().
+ * T45 intentionally replaces APPBASIS_BUILD_SHA with null for generic drift
+ * comparison, but K04 MUST attest the exact signed P05/canonical SHA.
+ * Return ONLY public binding identity/type and text vars; never secret values.
+ */
+export function normalizeK04LiveWorkerBindings(response){
+  const legacy=response?.result?.resources?.bindings;
+  const modern=response?.result?.bindings;
+  must(response?.success===true&&!(Array.isArray(legacy)&&Array.isArray(modern)),
+    "Cloudflare version readback absent or ambiguous");
+  const rows=Array.isArray(legacy)?legacy:modern;
+  must(Array.isArray(rows)&&rows.length>=4,
+    "Cloudflare Worker bindings missing");
+  const names=new Set();
+  return rows.map(row=>{
+    must(object(row)&&typeof row.name==="string"&&row.name.length>0&&
+      !names.has(row.name)&&["plain_text","hyperdrive","secret_text"].includes(row.type),
+      "missing/duplicate/unknown Cloudflare binding");
+    names.add(row.name);
+    if(row.type==="hyperdrive")
+      must(typeof row.id==="string"&&row.id.length>0,
+        "empty Hyperdrive binding");
+    if(row.type==="plain_text")
+      must(typeof row.text==="string",
+        "Cloudflare plain-text variable missing");
+    // DO NOT copy any secret_text value from the provider response into state.
+    return Object.freeze({name:row.name,type:row.type,
+      id:row.type==="hyperdrive"?row.id:null,
+      text:row.type==="plain_text"?row.text:null});
+  }).sort((a,b)=>a.name.localeCompare(b.name));
+}
+
+/** Exercised by both the production-safe preflight and provider mock tests. */
+export function buildK04SignedLiveSnapshot({
+  stageVersion,productionVersion,stageBindings,
+  stageEvidence,productionEvidence,v3BrowserContractVerified,
+}={}){
+  const build=onlyOne(stageBindings,"APPBASIS_BUILD_SHA","plain_text");
+  must(SHA.test(build.text||""),
+    "signed Stage Build-SHA not present in the raw Cloudflare readback");
+  const snapshot={
+    stage:{worker:K04_STAGE_WORKER,version:stageVersion,buildSha:build.text},
+    production:{worker:K04_PRODUCTION_WORKER,version:productionVersion,
+      v3BrowserContractVerified},
+    stageEvidence,productionEvidence,
+  };
+  assertK04SignedLiveBaseline(snapshot);
+  return Object.freeze({snapshot,stageBuildSha:build.text});
+}
+
+/**
+ * Verify the ACTUAL PostgreSQL CHECK definition and its validated state.
+ * A same-named NOT VALID or weakened constraint must never be treated as v3.
+ */
+// Pin the WHOLE pg_get_constraintdef() from the independently read-only
+// verified Stage T52/T54-v3 PostgreSQL schema. Token-only checks can be
+// bypassed by weakened expressions such as "... OR TRUE".
+const K04_V3_SET_DETAILS_CHECK=[
+  "CHECK ( CASE WHEN (set_details IS NULL) THEN true",
+  "WHEN (jsonb_typeof(set_details) <> 'array'::text) THEN false",
+  "ELSE ((item_kind = 'exercise'::text) AND",
+  "((jsonb_array_length(set_details) >= 1) AND",
+  "(jsonb_array_length(set_details) <= 30))",
+  "AND (sets_value = (jsonb_array_length(set_details))::text)",
+  "AND (repetitions_value IS NULL) AND (amount_value IS NULL)",
+  "AND (unit_value IS NULL)) END)",
+].join(" ");
+export function assertK04V3SetDetailsConstraint({validated,definition}={}){
+  const normalize=x=>typeof x==="string"?x.replace(/\s+/g," ").trim():null;
+  must(validated===true&&normalize(definition)===K04_V3_SET_DETAILS_CHECK,
+    "v3 set_details CHECK missing, not validated or full contract altered");
+  return true;
+}
+
+/** Stage and Production remain separate, 70-table, v3 and least-privilege. */
+export function assertK04V3Database(target,db){
+  must(["stage","production"].includes(target),"unknown database target");
+  const expected=target==="stage"
+    ?{database:"appbasis_ulc_linz_preview",
+      role:"appbasis_ulc_linz_preview_application"}
+    :{database:"neondb",role:"ulc_linz_application"};
+  must(object(db)&&db.database===expected.database&&db.role===expected.role&&
+    db.publicTables===70&&db.setDetailsJsonb===true&&
+    db.setDetailsDefaultNull===true&&db.setDetailsCheck===true&&
+    db.setDetailsSelect===true&&db.setDetailsInsert===true&&
+    db.setDetailsUpdate===true&&
+    db.optionTableExists===true&&db.optionSelect===true&&
+    db.optionInsert===true&&db.optionUpdate===true&&
+    db.optionDelete===true&&db.optionTruncate===false,
+    target+" not on approved v3 70-table schema/ACL (no SQL fix permitted)");
+  return true;
+}
+
+/**
+ * All IDs MUST originate in verified live Cloudflare readbacks. Configs are
+ * generated by the EXISTING canonical renderers, not by an overlay builder.
+ */
+export function assertK04ProtectedBindings(target,rows){
+  const stage=target==="stage";
+  must(stage||target==="production","unknown binding target");
+  // A second binding with the same name but another type is still an
+  // ambiguous provider contract, even if the required typed binding exists.
+  must(rows.every(x=>object(x)&&typeof x.name==="string"&&x.name.length>0&&
+    typeof x.type==="string"&&x.type.length>0)&&
+    new Set(rows.map(x=>x.name)).size===rows.length,
+    "duplicate, missing or malformed Worker binding name");
+  const app=onlyOne(rows,"HYPERDRIVE","hyperdrive").id;
+  const audit=onlyOne(rows,"SECURITY_LOG_HYPERDRIVE","hyperdrive").id;
+  must(typeof app==="string"&&app.length>0&&
+    typeof audit==="string"&&audit.length>0&&app!==audit,
+    "application and security-log Hyperdrive must be distinct");
+  must(rows.filter(x=>x.type==="hyperdrive").length===2,
+    "unreviewed extra Hyperdrive binding");
+  must(onlyOne(rows,"BETTER_AUTH_SECRET","secret_text").name==="BETTER_AUTH_SECRET",
+    "existing authentication secret must be preserved");
+  const origin=onlyOne(rows,"APPBASIS_BASE_URL","plain_text");
+  must(origin.text===(stage?K04_STAGE_URL:K04_PRODUCTION_URL),
+    "Worker base URL/tenant boundary drift");
+  if(stage){
+    must(onlyOne(rows,"APPBASIS_RUNTIME_ENVIRONMENT","plain_text").text===
+      "generated-preview-ulc-linz"&&
+      onlyOne(rows,"APPBASIS_REGISTRATION_CALENDAR_V17","plain_text").text===
+      "t19-stage-protected"&&
+      onlyOne(rows,"APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD","plain_text").text===
+      "disabled","Stage runtime/security flags drift");
+  }else{
+    must(!rows.some(x=>x.name==="APPBASIS_RUNTIME_ENVIRONMENT"||
+      x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"),
+      "Stage-only flags must never enter Production");
+  }
+  must(!rows.some(x=>x.name==="DATABASE_URL"||
+    x.name==="ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL"),
+    "direct database/migration URL binding is forbidden");
+  return Object.freeze({applicationHyperdriveId:app,securityHyperdriveId:audit});
+}
+
+/** Same checked-out source, two isolated configs; NO credentials or deploy. */
+export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,productionBindings}={}){
+  must(SHA.test(buildSha||""),"reviewed main SHA missing");
+  const stageIds=assertK04ProtectedBindings("stage",stageBindings);
+  const productionIds=assertK04ProtectedBindings("production",productionBindings);
+  const stage=renderUlcT19StageConfig({
+    applicationHyperdriveId:stageIds.applicationHyperdriveId,
+    securityHyperdriveId:stageIds.securityHyperdriveId,
+    buildSha,
+  });
+  const production=renderGeneratedProductionWranglerConfig({
+    appId:"ulc-linz",
+    hyperdriveId:productionIds.applicationHyperdriveId,
+    securityLogHyperdriveId:productionIds.securityHyperdriveId,
+    baseURL:K04_PRODUCTION_URL,
+    buildSha,
+    entrypoint:K04_ENTRYPOINT,
+  });
+  for(const [kind,cfg] of [["stage",stage],["production",production]]){
+    const isStage=kind==="stage";
+    must(cfg.main===K04_ENTRYPOINT&&cfg.keep_vars===true&&
+      cfg.preview_urls===false&&
+      cfg.workers_dev===isStage&&
+      cfg.name===(isStage?K04_STAGE_WORKER:K04_PRODUCTION_WORKER)&&
+      cfg.vars?.APPBASIS_BASE_URL===(isStage?K04_STAGE_URL:K04_PRODUCTION_URL)&&
+      cfg.vars?.APPBASIS_BUILD_SHA===buildSha&&
+      cfg.hyperdrive?.length===2&&
+      cfg.routes===undefined&&cfg.route===undefined&&
+      cfg.r2_buckets===undefined&&cfg.unsafe===undefined,
+      kind+" canonical source config is not protected");
+    // Wrangler receives secret material exclusively from an approved, scoped
+    // release job. Never persist or synthesize the auth secret in this config.
+    // Existing Wrangler renderer exposes metadata only:
+    // secrets: {required:["BETTER_AUTH_SECRET"]}; no secret VALUE exists.
+    // Validate this exact metadata shape, then OMIT it from the config.
+    const {secrets:metadata,...runtime}=cfg;
+    must((metadata===undefined||
+        (object(metadata)&&Object.keys(metadata).length===1&&
+          Array.isArray(metadata.required)&&metadata.required.length===1&&
+          metadata.required[0]==="BETTER_AUTH_SECRET"))&&
+      !JSON.stringify(runtime).includes("BETTER_AUTH_SECRET"),
+      "secret value or unreviewed auth binding in config");
+  }
+  const origins=[...stage.hyperdrive,...production.hyperdrive].map(x=>x.id);
+  must(new Set(origins).size===4,
+    "Stage and Production must use FOUR distinct application/audit Hyperdrives");
+  // A metadata-only 'secrets' field (if a renderer supplies one) must not
+  // be written to Wrangler config; the existing renderer's output is preserved
+  // for validation, but executable configs omit that metadata.
+  const strip=cfg=>{const {secrets:_metadata,...runtime}=cfg;return runtime;};
+  return Object.freeze({stage:Object.freeze(strip(stage)),
+    production:Object.freeze(strip(production))});
+}
+
+/**
+ * Source-only comparison does NOT authorize production. Require a signed,
+ * successful canonical Stage LIVE receipt on the exact candidate first.
+ */
+export function assertK04ProductionStageFence({mainSha,sourceDigest,bundleDigest,
+  stage,canonicalStageReceipt}={}){
+  must(SHA.test(mainSha||"")&&DIGEST.test(sourceDigest||"")&&
+    DIGEST.test(bundleDigest||""),
+    "exact reviewed production source and full compiled bundle missing");
+  must(object(stage)&&object(canonicalStageReceipt)&&
+    canonicalStageReceipt.kind==="k04-canonical-stage-live"&&
+    canonicalStageReceipt.mainSha===mainSha&&
+    canonicalStageReceipt.sourceDigest===sourceDigest&&
+    canonicalStageReceipt.bundleDigest===bundleDigest&&
+    canonicalStageReceipt.stageVersion===stage.version&&
+    canonicalStageReceipt.stageBuildSha===stage.buildSha&&
+    canonicalStageReceipt.productionUnchanged===true&&
+    Number.isSafeInteger(canonicalStageReceipt.evidenceId)&&
+    canonicalStageReceipt.evidenceId>0,
+    "no independently signed LIVE canonical Stage acceptance for production");
+  return true;
+}
+
+/** This can only acknowledge CONTRACT parity, NEVER deployment readiness. */
+export function assertK04OfflineCandidate({mainSha,sourceDigest,
+  stageBundleDigest,productionBundleDigest}={}){
+  must(SHA.test(mainSha||"")&&DIGEST.test(sourceDigest||"")&&
+    DIGEST.test(stageBundleDigest||"")&&
+    stageBundleDigest===productionBundleDigest,
+    "canonical source or identical Wrangler bundle digests unverified");
+  return Object.freeze({status:"OFFLINE_CONTRACT_PASS_NO_DEPLOY_APPROVAL",
+    mainSha,sourceDigest,stageBundleDigest,providerWrites:0,databaseWrites:0});
+}
