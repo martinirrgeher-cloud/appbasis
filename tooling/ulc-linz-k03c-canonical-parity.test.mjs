@@ -130,7 +130,7 @@ export function assertK03cSharedFeatureContracts(trees) {
     verified.push(contract.name);
   }
   for(const [mode, files] of Object.entries(trees)) {
-    assert.match(files.get("postgres.ts"), /vocabulary:\\s*exerciseCatalogOptions/,
+    assert.match(files.get("postgres.ts"), /vocabulary:\s*exerciseCatalogOptions/,
       mode + " must wire the option vocabulary into block writes");
   }
   return verified;
