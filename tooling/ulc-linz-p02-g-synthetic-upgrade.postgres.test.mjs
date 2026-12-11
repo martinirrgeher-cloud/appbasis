@@ -359,7 +359,7 @@ test("P02-G: actual in-place synthetic 51→64→66→68→69 upgrade retains ex
       // DELETE/NO-DELETE choice. Resolve only that exact known expression;
       // never pass template source or an unreviewed admission to PostgreSQL.
       const rawSql = source.slice(start + prefix.length, end);
-      const gate = rawSql.match(/\$\{t54PreviewDelete\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"\s*\}/);
+      const gate = rawSql.match(/\$\{(?:t54PreviewDelete|t54Delete)\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"\s*\}/);
       const isolatedDelete = "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')";
       const noDelete = "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
       assert.equal((rawSql.match(/\$\{/g) ?? []).length,1,
