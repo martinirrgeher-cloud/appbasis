@@ -115,6 +115,12 @@ export function assertK04V3Database(target,db){
 export function assertK04ProtectedBindings(target,rows){
   const stage=target==="stage";
   must(stage||target==="production","unknown binding target");
+  // A second binding with the same name but another type is still an
+  // ambiguous provider contract, even if the required typed binding exists.
+  must(rows.every(x=>object(x)&&typeof x.name==="string"&&x.name.length>0&&
+    typeof x.type==="string"&&x.type.length>0)&&
+    new Set(rows.map(x=>x.name)).size===rows.length,
+    "duplicate, missing or malformed Worker binding name");
   const app=onlyOne(rows,"HYPERDRIVE","hyperdrive").id;
   const audit=onlyOne(rows,"SECURITY_LOG_HYPERDRIVE","hyperdrive").id;
   must(typeof app==="string"&&app.length>0&&
