@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {copyFile,readFile,writeFile} from "node:fs/promises";
+import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {assembleT54VocabularyCandidate} from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
@@ -119,12 +119,20 @@ export async function assembleP01StageCandidate({keepBuild=false}={}){
     // inserted; updates to ui.ts require an intentional new reviewed diff.
     assert.equal(replayExactUiHunks(gitSource.stdout,patch),latest,
       "P01 diff does not reproduce reviewed feature source");
-    const metricsSource=await readFile(METRICS);
+    // K03b: the canonical metrics and test source may evolve; this signed
+    // historical P01→P05 builder must continue to use exactly the immutable,
+    // reviewed P01 content, never the latest checkout or an unreviewed patch.
     const reviewedMetrics=spawnSync("git",["show",P01_REVIEWED_SHA+":"+METRICS],
       {encoding:null,maxBuffer:2_000_000});
     must(!reviewedMetrics.error&&reviewedMetrics.status===0&&
-      metricsSource.equals(reviewedMetrics.stdout),
-      "P01 metrics changed since reviewed SHA");
+      Buffer.isBuffer(reviewedMetrics.stdout),
+      "pinned reviewed P01 metrics unavailable");
+    const metricsSource=reviewedMetrics.stdout;
+    const reviewedTest=spawnSync("git",["show",P01_REVIEWED_SHA+":"+TEST],
+      {encoding:null,maxBuffer:2_000_000});
+    must(!reviewedTest.error&&reviewedTest.status===0&&
+      Buffer.isBuffer(reviewedTest.stdout),
+      "pinned reviewed P01 test unavailable");
     must(metricsSource.includes("ulcPerformanceReport")&&
       metricsSource.includes("SAMPLE_LIMIT = 96")&&
       !metricsSource.includes("localStorage.setItem")&&
@@ -141,8 +149,8 @@ export async function assembleP01StageCandidate({keepBuild=false}={}){
       must(!next.includes(marker),"P01 marker duplicated");
       await writeFile(target,uniqueReplace(next,SETTINGS,SETTINGS+"\n"+marker,
         "P01 Stage-only runtime marker"),"utf8");
-      await copyFile(METRICS,join(root,METRICS));
-      await copyFile(TEST,join(root,TEST));
+      await writeFile(join(root,METRICS),metricsSource);
+      await writeFile(join(root,TEST),reviewedTest.stdout);
       // The signed T29 exercise-catalog HTTP contract added a consistent
       // item+vocabulary read. The older canonical worker.test mock omits
       // the required member, causing a TypeScript error in the disposable
