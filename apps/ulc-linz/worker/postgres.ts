@@ -28,6 +28,7 @@ import {
 import {
   assertUlcTrainingDocumentationProductionReadiness,
   assertUlcTrainingDocumentationT54StageReadiness,
+  assertUlcTrainingDocumentationT54ProductionReadiness,
 } from "./training-documentation-production-readiness";
 import { assertUlcLiveTrainingDocumentationActor } from "./training-documentation-write-actor";
 import {
@@ -56,6 +57,7 @@ import {
   assertUlcProtectedCatalogPreviewReadiness,
   assertUlcProtectedCatalogProductionReadiness,
   assertUlcProtectedCatalogT54PreviewReadiness,
+  assertUlcProtectedCatalogT54ProductionReadiness,
 } from "./exercise-catalog-protected-runtime-readiness";
 import { createUlcExerciseCatalogService } from "./exercise-catalog-service";
 import { PostgresUlcExerciseOptionRepository } from "./exercise-catalog-options";
@@ -109,6 +111,7 @@ import {
   assertUlcVerifiedBlockUsagePreviewReadiness,
   assertUlcVerifiedBlockUsageProductionReadiness,
   assertUlcVerifiedBlockUsageT54PreviewReadiness,
+  assertUlcVerifiedBlockUsageT54ProductionReadiness,
 } from "./training-block-verified-runtime-readiness";
 import { PostgresUlcLinzScopePersistence } from "./scope-persistence";
 import { PostgresUlcTrainingSessionRepository } from "./training-session-postgres";
@@ -243,6 +246,9 @@ export interface GeneratedPostgresApplicationRuntimeOptions {
   /** Not wired to any Worker env/default; requires a separate T54 Stage GO
    * and the exact database role/schema/DELETE (not TRUNCATE) attestation. */
   exerciseOptionsPreviewActivation?: "t54-verified-isolated-preview";
+  /** Canonical K04 only, exact signed T54 70-table Production contract.
+   * Not derived from Cloudflare variables or inherited by M6 worker. */
+  exerciseOptionsProductionActivation?: "t54-verified-protected-production";
   /**
    * Explicit protected-writing admission. Preview and production paths are
    * separate, not mapped from a Worker environment variable, and OFF by default.
@@ -658,6 +664,15 @@ export async function createGeneratedPostgresApplicationRuntime(
       options.exerciseCatalogRuntimeMode !== "standard-module-protected-preview" ||
       options.trainingBlockUsageMode !== "isolated-preview-verified-subject"))
       throw new Error("T54 options require isolated protected Preview catalog and blocks.");
+    const t54Production = options.exerciseOptionsProductionActivation ===
+      "t54-verified-protected-production";
+    if(options.exerciseOptionsProductionActivation !== undefined && !t54Production)
+      throw new Error("Unreviewed production T54 options activation.");
+    if(t54Production && (t54Preview ||
+      options.exerciseCatalogRuntimeMode !== "standard-module-protected-production" ||
+      options.trainingBlockUsageMode !== "protected-production-verified-subject" ||
+      options.trainingDocumentationRuntimeMode !== "protected-production"))
+      throw new Error("T54 Production requires all three protected production modes.");
     // Old Preview/Production admission remains unchanged by default.
     if (options.exerciseCatalogRuntimeMode === "standard-module-protected-preview") {
       if (t54Preview)
@@ -665,9 +680,12 @@ export async function createGeneratedPostgresApplicationRuntime(
       else
         await assertUlcProtectedCatalogPreviewReadiness(applicationSql);
     } else if (options.exerciseCatalogRuntimeMode === "standard-module-protected-production") {
-      await assertUlcProtectedCatalogProductionReadiness(applicationSql);
+      if(t54Production)
+        await assertUlcProtectedCatalogT54ProductionReadiness(applicationSql);
+      else
+        await assertUlcProtectedCatalogProductionReadiness(applicationSql);
     }
-    const exerciseCatalogOptions=t54Preview
+    const exerciseCatalogOptions=t54Preview||t54Production
       ? new PostgresUlcExerciseOptionRepository(applicationSql)
       : undefined;
     const exerciseCatalog = createUlcExerciseCatalogService({
@@ -694,7 +712,10 @@ export async function createGeneratedPostgresApplicationRuntime(
       else
         await assertUlcVerifiedBlockUsagePreviewReadiness(applicationSql);
     } else if (options.trainingBlockUsageMode === "protected-production-verified-subject") {
-      await assertUlcVerifiedBlockUsageProductionReadiness(applicationSql);
+      if(t54Production)
+        await assertUlcVerifiedBlockUsageT54ProductionReadiness(applicationSql);
+      else
+        await assertUlcVerifiedBlockUsageProductionReadiness(applicationSql);
     }
     const blockRepository = new PostgresTrainingBlockRepository(applicationSql);
     const planRepository = new PostgresTrainingPlanRepository(applicationSql);
@@ -733,7 +754,10 @@ export async function createGeneratedPostgresApplicationRuntime(
       throw new Error("Unsupported protected training documentation mode.");
     }
     if (options.trainingDocumentationRuntimeMode === "protected-production") {
-      await assertUlcTrainingDocumentationProductionReadiness(applicationSql);
+      if(t54Production)
+        await assertUlcTrainingDocumentationT54ProductionReadiness(applicationSql);
+      else
+        await assertUlcTrainingDocumentationProductionReadiness(applicationSql);
     } else if (options.trainingDocumentationRuntimeMode === "protected-stage") {
       await assertUlcTrainingDocumentationT54StageReadiness(applicationSql);
     }
