@@ -56,6 +56,7 @@ import {
   assertUlcProtectedCatalogProductionReadiness,
 } from "./exercise-catalog-protected-runtime-readiness";
 import { createUlcExerciseCatalogService } from "./exercise-catalog-service";
+import type { PostgresUlcExerciseOptionRepository } from "./exercise-catalog-options";
 import {
   createUlcLinzKindertrainingAccessService,
   type UlcLinzKindertrainingAccessService,
@@ -211,6 +212,8 @@ export interface GeneratedPostgresApplicationRuntime {
   kidsStatistics?: Pick<PostgresUlcU12StatisticsRepository, "read">;
   youthCategories: Pick<PostgresUlcYouthCategoryRepository, "list" | "create" | "update">;
   exerciseCatalog: ReturnType<typeof createUlcExerciseCatalogService>;
+  /** Separate T54 preview-only wiring; absent = fail-closed 503 endpoint. */
+  exerciseCatalogOptions?: Pick<PostgresUlcExerciseOptionRepository,"list"|"save">;
   trainingBlocks: UlcTrainingBlockService;
   trainingPlans: UlcTrainingPlanService;
   trainingDocumentation: TrainingDocumentationService;
