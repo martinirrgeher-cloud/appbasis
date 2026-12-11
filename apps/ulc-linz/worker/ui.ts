@@ -2688,6 +2688,8 @@ const APP_NAV_FIXED = Object.freeze([
 
 let appNavMoreOpen = false;
 let appNavAttendanceOpen = false;
+// One authorized, on-demand menu recovery per signed-in session.
+let kidsAttendanceMenuRecheckUsed = false;
 let busy = false;
 let countdownReady = false;
 let masterdataReady = false;
@@ -3117,7 +3119,9 @@ for (const control of document.querySelectorAll("[data-nav-view]")) {
   control.addEventListener("click", () => {
     if (control.disabled) return;
     if (control.dataset.navView === "attendance") {
-      setAppNavAttendanceOpen(!appNavAttendanceOpen);
+      const opening = !appNavAttendanceOpen;
+      setAppNavAttendanceOpen(opening);
+      if (opening) retryKidsAttendanceFromMenu();
       return;
     }
     setAppNavMoreOpen(false);
@@ -3129,6 +3133,7 @@ for (const control of document.querySelectorAll("[data-open-attendance-menu]")) 
   control.addEventListener("click", () => {
     if (control.disabled) return;
     setAppNavAttendanceOpen(true);
+    retryKidsAttendanceFromMenu();
     elements.appNavAttendance?.focus();
   });
 }
@@ -3264,6 +3269,7 @@ async function handlePasswordChange(event) {
 
 function resetAttendanceSessionState() {
   attendanceSessionGeneration += 1;
+  kidsAttendanceMenuRecheckUsed = false;
   backgroundAttendanceSaves.clear();
   failedBackgroundAttendanceSaves.clear();
   refreshBackgroundAttendanceSaveStatus();
@@ -5425,6 +5431,17 @@ function setAppNavAttendanceOpen(open) {
   if (elements.appNavAttendanceMenu) {
     elements.appNavAttendanceMenu.hidden = !appNavAttendanceOpen;
   }
+}
+
+function retryKidsAttendanceFromMenu() {
+  // P05 bootstraps modules concurrently; a single transient Kids GET error
+  // must not permanently hide an otherwise permitted attendance destination.
+  // Repeat only on explicit menu opening and only once per signed-in session.
+  // bootstrapKids reuses the authenticated GET, exact response-contract check,
+  // session-generation guard and server-scoped access; never unhide by fiat.
+  if (kidsAttendanceMenuRecheckUsed || kidsReady) return;
+  kidsAttendanceMenuRecheckUsed = true;
+  void bootstrapKids();
 }
 
 async function navigateToAttendanceGroup(kind) {
