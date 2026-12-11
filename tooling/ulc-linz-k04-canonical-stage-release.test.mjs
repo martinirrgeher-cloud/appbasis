@@ -89,7 +89,7 @@ test("K04 Stage only writes one Stage Worker after read-only gates; receipt is s
   assert.match(deploySource,/--name",K04_STAGE_WORKER/);
   assert.match(deploySource,/await latestStageEvidenceCount\(\)/);
   assert.match(deploySource,/await deployed\(K04_PRODUCTION_WORKER\)===s.productionVersion/);
-  assert.match(deploySource,/stageSmoke\(env\("GITHUB_SHA"\)\)/);
+  assert.match(deploySource,/stableStageSmoke\(env\("GITHUB_SHA"\)\)/);
   assert.doesNotMatch(deploySource,/--name",K04_PRODUCTION_WORKER/);
   const recordSource=source.slice(record);
   assert.match(recordSource,/K04_STAGE_EVIDENCE/);
