@@ -15,6 +15,8 @@ on:
       # Otherwise a source-only refactor could silently bypass this gate.
       - 'apps/ulc-linz/worker/ui.ts'
       - 'apps/ulc-linz/worker/index.ts'
+      - 'apps/ulc-linz/worker/performance-metrics.ts'
+      - 'apps/ulc-linz/test/p01-performance-measurement.test.ts'
       - 'apps/ulc-linz/worker/u12-ui.ts'
       - 'apps/ulc-linz/test/k03b-canonical-lazy-youth.test.ts'
       - 'apps/ulc-linz/worker/youth-attendance-ui.ts'
@@ -66,6 +68,7 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-p05-stage-candidate.mjs
           node --test tooling/ulc-linz-k03-route-contract.test.mjs
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/p01-performance-measurement.test.ts
           pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/k03b-canonical-lazy-youth.test.ts
           node --check tooling/ulc-linz-k03b-parity.mjs
           node --test tooling/ulc-linz-k03b-parity.test.mjs
