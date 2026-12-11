@@ -81,9 +81,13 @@ export function assertK04SignedLiveBaseline({stage,production,stageEvidence,prod
     productionEvidence.schemaTables===70&&
     productionEvidence.productionVersion===production.version,
     "current Production differs from completed signed T52/T54-v3 release");
-  must(SHA.test(production.buildSha||"")&&
-    production.buildSha===productionEvidence.sha,
-    "production version build SHA does not match signed T54 cutover");
+  // The signed one-shot T54 final cutover used keep_vars and did not set a
+  // new APPBASIS_BUILD_SHA in its Wrangler config. Its old carried value
+  // must NOT be confused with the signed release run SHA. Match the exact
+  // deployed version to the immutable receipt and independently check the
+  // live browser's v3 marker before considering a Worker-only update.
+  must(production.v3BrowserContractVerified===true,
+    "current Production browser v3 contract not independently read back");
   return true;
 }
 
