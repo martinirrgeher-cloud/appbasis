@@ -62,7 +62,10 @@ test("K04 Stage runner compiles from ONE existing canonical source; old executab
   assert.match(source,/productionEvidence:prodEvidence/);
   assert.match(source,/normalizeK04LiveWorkerBindings\(/);
   assert.doesNotMatch(source,/\bnormalizedBindings\(/);
-  assert.match(source,/assertK04V3Database\("stage",rows\[0\]\)/);
+  assert.match(source,/assertK04V3SetDetailsConstraint\(\{/);
+  assert.match(source,/setDetailsConstraintValidated/);
+  assert.match(source,/pg_get_constraintdef\(oid\)/);
+  assert.match(source,/assertK04V3Database\("stage",checked\)/);
   assert.match(source,/readT54ProductionEvidence/);
   assert.match(source,/readLatestStageUpdateEvidence/);
   assert.match(source,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
