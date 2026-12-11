@@ -75,6 +75,8 @@ const ulcPerf = (() => {
 
   function isAllowedLabel(label) {
     if (label === "startup.modules") return true;
+    const stage = /^(server\\.(?:init|handler|finalize|total)|status\\.(?:401|403|404|409|429|5xx|network|other))\\.([a-z0-9-]+)$/.exec(label);
+    if (stage) return moduleNames.has(stage[2]);
     const match = /^(nav|api\\.get|api\\.write)\\.([a-z0-9-]+)$/.exec(label);
     return !!match && moduleNames.has(match[2]);
   }
@@ -96,6 +98,36 @@ const ulcPerf = (() => {
     bucket.samples.push(durationMs);
   }
 
+  /** K03b: only four fixed lifecycle phases; dynamic IDs, arbitrary timing
+   * names/descriptions and pathological values are discarded. */
+  function recordStageTiming(path, header, startedInGeneration = generation) {
+    if (typeof header !== "string" || header.length > 200) return;
+    const group = groupForRequest(path);
+    const seen = new Set();
+    for (const component of header.split(",")) {
+      const match = /^\\s*(ulc_init|ulc_handler|ulc_finalize|ulc_total);dur=(\\d{1,6}(?:\\.\\d)?)\\s*$/.exec(component);
+      if (!match || seen.has(match[1])) continue;
+      seen.add(match[1]);
+      const n = Number(match[2]);
+      if (!Number.isFinite(n) || n < 0 || n > 120000) continue;
+      const phase = {
+        ulc_init: "init", ulc_handler: "handler",
+        ulc_finalize: "finalize", ulc_total: "total",
+      }[match[1]];
+      if (phase) record("server." + phase + "." + group,
+        n, false, startedInGeneration);
+    }
+  }
+
+  function recordStageStatus(path, status, startedInGeneration = generation) {
+    const category = status === "network" ? "network"
+      : status === 401 || status === 403 || status === 404 ||
+        status === 409 || status === 429 ? String(status)
+      : status >= 500 && status <= 599 ? "5xx" : "other";
+    record("status." + category + "." + groupForRequest(path),
+      0, false, startedInGeneration);
+  }
+
   function percentile(samples, ratio) {
     if (samples.length === 0) return 0;
     const sorted = samples.slice().sort((a, b) => a - b);
@@ -106,7 +138,7 @@ const ulcPerf = (() => {
     const round = (value) => Math.round(value * 10) / 10;
     return Object.freeze({
       version: 1,
-      scope: "Browser timings only; no server or database attribution",
+      scope: "Browser and Stage Worker lifecycle timings; no SQL or database attribution",
       metrics: Object.freeze([...buckets.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([group, bucket]) => Object.freeze({
@@ -126,7 +158,8 @@ const ulcPerf = (() => {
     configurable: false, enumerable: false, writable: false, value: report,
   });
   return Object.freeze({
-    now, apiLabel, navigationLabel, record, epoch: () => generation,
+    now, apiLabel, navigationLabel, record, recordStageTiming, recordStageStatus,
+    epoch: () => generation,
     reset: () => { generation++; buckets.clear(); },
   });
 })();

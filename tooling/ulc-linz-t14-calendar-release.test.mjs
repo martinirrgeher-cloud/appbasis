@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { PINNED_CALENDAR_PATCHES } from "./ulc-linz-t14-calendar-patches.mjs";
 import {
   verifyUlcT14ProviderState,verifyUlcT14SourceHead,RELEASE_ID,
-  CALENDAR_FILES,T13_LIVE_SOURCE_SHA,T14_REVIEWED_SOURCE_SHA
+  CALENDAR_FILES,T13_LIVE_SOURCE_SHA,T14_REVIEWED_SOURCE_SHA,
+  K03B_HISTORICAL_T14_MAIN_SHA
 } from "./ulc-linz-t14-calendar-release.mjs";
 const plan=JSON.parse(readFileSync(new URL("../releases/ulc-linz/bc-live/t11-documentation-20261204.json",import.meta.url),"utf8"));
 const live=JSON.parse(readFileSync(new URL("../releases/ulc-linz/current-live.json",import.meta.url),"utf8"));
@@ -41,6 +43,18 @@ test("exact immutable T13 production baseline plus only three calendar runtime f
  assert.equal(x.runtimeCount,3);
  assert.equal(x.testCount,1);
  assert.equal(CALENDAR_FILES.length,4);
+ // K03b: historic protected Worker sources remain immutable even when
+ // the current canonical index.ts evolves. No unreviewed blob is accepted.
+ const pin=(name)=>spawnSync("git",["rev-parse",
+   K03B_HISTORICAL_T14_MAIN_SHA+":apps/ulc-linz/worker/"+name],
+ {encoding:"utf8"});
+ const originalIndex=pin("index.ts");
+ assert.equal(originalIndex.status,0);
+ assert.equal(originalIndex.stdout.trim(),"5e228ac39fc8b1bc3b3dce7275a73d89de6742a4");
+ const originalDb=pin("postgres.ts");
+ assert.equal(originalDb.status,0);
+ assert.equal(originalDb.stdout.trim(),"bc5e22aaef1305d0cbae0820aacacf70c57d46a1");
+
  assert.deepEqual(PINNED_CALENDAR_PATCHES.map(p=>[p.path,p.beforeHash,p.afterHash]),[
   ["apps/ulc-linz/worker/index.ts","5e228ac39fc8b1bc3b3dce7275a73d89de6742a4","d6759991b53a4aa5a9392571d91c8102d0b09724"],
   ["apps/ulc-linz/worker/postgres.ts","bc5e22aaef1305d0cbae0820aacacf70c57d46a1","7adc5da50e9f5aadd2f90ea471c7f67fc86d4c63"],

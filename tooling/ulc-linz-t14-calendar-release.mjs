@@ -13,6 +13,9 @@ import { requireCurrentUlcLinzCloudflareDeployment } from "./ulc-linz-cloudflare
 
 export const T13_LIVE_SOURCE_SHA = "64f1a1358cbbf651e174f0068ba36d96fda5fab4";
 export const T14_REVIEWED_SOURCE_SHA = "cc9e163d190c39ec5093bde943e76a3decf669b6";
+// K03b: immutable pre-canonical-Worker snapshot; historical T14 inputs remain
+// byte-pinned even while normal index.ts evolves. NOT a new release identity.
+export const K03B_HISTORICAL_T14_MAIN_SHA = "22096d783a50587cd2d06ac0815978cc3c8924e6";
 export const T11_UPLOADED_SOURCE_SHA = "79532a782c2b5898c5f85336c7b09bf38d0b95c8";
 export const RELEASE_ID = "t14-calendar-production-20261205";
 const WORKER = "appbasis-ulc-linz-production";
@@ -27,9 +30,9 @@ export const CALENDAR_FILES = Object.freeze([
   Object.freeze({path:"apps/ulc-linz/worker/registration-calendar-activation.ts",hash:"dee64ddf08e46530796c5196a7edbbc402d39555",kind:"runtime"}),
   Object.freeze({path:"apps/ulc-linz/test/registration-calendar-activation.test.ts",hash:"c13559471ba1359203f9c5c47f77d2e915e002b0",kind:"test"}),
 ]);
-// The long-standing T11 release attestations must continue to see their
-// EXACT immutable historical runtime blobs in the normal branch HEAD.
-// Patched calendar runtime bytes are injected ONLY into the isolated T14 build.
+// T11/T14 historical source must remain EXACT; unlike the canonical main
+// runtime, its original inputs are addressed by an immutable commit SHA.
+// Reviewed T14 calendar patches still apply ONLY in an isolated build.
 const ORIGINAL_PINNED_RUNTIME = new Map([
   ["apps/ulc-linz/worker/index.ts","5e228ac39fc8b1bc3b3dce7275a73d89de6742a4"],
   ["apps/ulc-linz/worker/postgres.ts","bc5e22aaef1305d0cbae0820aacacf70c57d46a1"],
@@ -54,11 +57,17 @@ export function verifyUlcT14SourceHead(head=git(["rev-parse","HEAD"])) {
   // the permanent reviewed source; the original T13 SHA is in main history.
   git(["cat-file","-e",T13_LIVE_SOURCE_SHA+"^{commit}"]);
   git(["merge-base","--is-ancestor",T13_LIVE_SOURCE_SHA,head]);
+  // New canonical Worker code is allowed only after the immutable historical
+  // source is proved present in the current ancestry and byte-identical.
+  git(["cat-file","-e",K03B_HISTORICAL_T14_MAIN_SHA+"^{commit}"]);
+  git(["merge-base","--is-ancestor",K03B_HISTORICAL_T14_MAIN_SHA,head]);
   must(PINNED_CALENDAR_PATCHES.length===2,"reviewed patch file set changed");
   for(const entry of CALENDAR_FILES) {
     const expectedMainHash=ORIGINAL_PINNED_RUNTIME.get(entry.path)??entry.hash;
-    must(git(["rev-parse",head+":"+entry.path])===expectedMainHash,
-      "pinned HEAD drift outside exact isolated T14 overlay: "+entry.path);
+    const sourceHead=ORIGINAL_PINNED_RUNTIME.has(entry.path)
+      ?K03B_HISTORICAL_T14_MAIN_SHA:head;
+    must(git(["rev-parse",sourceHead+":"+entry.path])===expectedMainHash,
+      "pinned historical T14 source drift: "+entry.path);
     const patch=PINNED_CALENDAR_PATCHES.find(p=>p.path===entry.path);
     if(ORIGINAL_PINNED_RUNTIME.has(entry.path)) {
       must(patch?.beforeHash===expectedMainHash&&patch?.afterHash===entry.hash,

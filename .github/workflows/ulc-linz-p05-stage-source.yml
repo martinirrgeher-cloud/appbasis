@@ -19,6 +19,7 @@ on:
       - 'apps/ulc-linz/test/p01-performance-measurement.test.ts'
       - 'apps/ulc-linz/worker/u12-ui.ts'
       - 'apps/ulc-linz/test/k03b-canonical-lazy-youth.test.ts'
+      - 'apps/ulc-linz/test/k03b-canonical-stage-timing.test.ts'
       - 'apps/ulc-linz/worker/youth-attendance-ui.ts'
       - 'tooling/ulc-linz-p01-stage-candidate.mjs'
       - 'tooling/ulc-linz-p02-stage-candidate.mjs'
@@ -70,6 +71,7 @@ jobs:
           node --test tooling/ulc-linz-k03-route-contract.test.mjs
           pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/p01-performance-measurement.test.ts
           pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/k03b-canonical-lazy-youth.test.ts
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run ./test/k03b-canonical-stage-timing.test.ts
           node --check tooling/ulc-linz-k03b-parity.mjs
           node --test tooling/ulc-linz-k03b-parity.test.mjs
           node tooling/ulc-linz-k03b-parity.mjs --export "$RUNNER_TEMP/k03b-source" > "$RUNNER_TEMP/k03b-parity.json"

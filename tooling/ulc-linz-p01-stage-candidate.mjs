@@ -38,8 +38,10 @@ function uniqueReplace(source,from,to,description){
  * New lines cannot silently overwrite the T46/T52/T54 extensions.
  */
 export function readP01UiPatch(){
+  // Never diff pinned P01 against mutable HEAD: that would silently mix
+  // newer canonical UI with the signed historical reconstruction.
   const result=spawnSync("git",[
-    "diff","--no-ext-diff","--unified=3",P01_BASE_MAIN,"--",UI,
+    "diff","--no-ext-diff","--unified=3",P01_BASE_MAIN,P01_REVIEWED_SHA,"--",UI,
   ],{encoding:"utf8",maxBuffer:2_000_000});
   must(!result.error&&result.status===0&&
     result.stdout.startsWith("diff --git a/"+UI+" b/"+UI+"\n"),
