@@ -21,6 +21,9 @@ export const K04_PRODUCTION_URL="https://appbasis-ulc-linz-production.martin-irr
 export const K04_ENTRYPOINT="./worker/canonical-protected.ts";
 export const K04_PRODUCTION_V3_REVISION="ulc-t54-prod-two-phase-bridge-final-v1";
 export const K04_STAGE_GO="ULC-K04-CANONICAL-STAGE-ONLY";
+export const K04_STAGE_RECOVERY_GO="ULC-K04-CANONICAL-STAGE-RECOVERY-ONLY";
+export const K04_FAILED_STAGE_RUN_ID=48876816148;
+export const K04_FAILED_STAGE_MAIN_SHA="774b3c575e0729c79e34dc605db5544c90fab35d";
 export const K04_PRODUCTION_GO="ULC-K04-CANONICAL-PRODUCTION-ONLY";
 const REPOSITORY="martinirrgeher-cloud/appbasis";
 const SHA=/^[a-f0-9]{40}$/;
@@ -52,6 +55,82 @@ export function assertK04OperatorSession(env,target){
     env?.GITHUB_WORKFLOW_REF?.endsWith("/"+file+"@refs/heads/main")&&
     env?.CANONICAL_RELEASE_GO===go,
     "only distinct explicitly approved first-attempt protected operator workflow on main");
+  return true;
+}
+
+/**
+ * Recovery is not a rerun of the original Stage gate: the old signed P05
+ * version is no longer live. Accept exactly the operator-approved first
+ * attempt, a separate Stage environment and a single known failed run.
+ */
+export function assertK04StageRecoveryOperatorSession(env){
+  must(env?.GITHUB_EVENT_NAME==="workflow_dispatch"&&
+    env?.GITHUB_REPOSITORY===REPOSITORY&&
+    env?.GITHUB_REF==="refs/heads/main"&&
+    env?.GITHUB_RUN_ATTEMPT==="1"&&
+    SHA.test(env?.GITHUB_SHA||"")&&
+    /^[1-9]\\d*$/.test(env?.GITHUB_RUN_ID||"")&&
+    env?.GITHUB_WORKFLOW_REF?.endsWith(
+      "/ulc-linz-k04-canonical-stage-recovery.yml@refs/heads/main")&&
+    env?.CANONICAL_RELEASE_GO===K04_STAGE_RECOVERY_GO,
+    "only distinct Stage-only recovery workflow with explicit first-attempt operator approval");
+  return true;
+}
+
+/**
+ * Independent GitHub history proof, NOT caller screenshots or a local file.
+ * No successful receipt was issued; require the exact verified original
+ * deployment followed by a failed 'record' step.
+ */
+export function assertK04FailedStageReleaseHistory({run,jobs}={}){
+  must(object(run)&&run.id===K04_FAILED_STAGE_RUN_ID&&
+    run.workflow_id===450367283&&
+    run.path===".github/workflows/ulc-linz-k04-canonical-stage-release.yml"&&
+    run.event==="workflow_dispatch"&&
+    run.head_sha===K04_FAILED_STAGE_MAIN_SHA&&
+    run.status==="completed"&&run.conclusion==="failure"&&
+    run.run_attempt===1&&Array.isArray(jobs)&&jobs.length===1,
+    "original failed K04 Stage run is not exact/immutable");
+  const job=jobs[0];
+  const steps=job?.steps;
+  must(job?.name==="canonical-stage-only"&&job.conclusion==="failure"&&
+    Array.isArray(steps),"original failed K04 job not proven");
+  const requirements=[
+    ["READ-ONLY exact main CI, signed P05/T54, Cloudflare, Neon70-v3, Hyperdrive and 401/403 preflight","success"],
+    ["Build SAME canonical JS for Stage and Production with approved live bindings (DRY RUN ONLY)","success"],
+    ["Deploy exact canonical Stage Worker ONLY; verify unchanged Production and protected API","success"],
+    ["Record verified STAGE-only K04 canonical success; no Production ledger update","failure"],
+    ["Cleanup only K04-owned generated config files","success"],
+  ];
+  for(const [name,conclusion] of requirements){
+    const same=steps.filter(s=>s?.name===name);
+    must(same.length===1&&same[0].conclusion===conclusion,
+      "original failed K04 step history changed or not proven: "+name);
+  }
+  return true;
+}
+
+/**
+ * Recover only a failed Stage version with the previous P05-proven binding
+ * identities. Distinct currently live SHA is a necessary (not sufficient)
+ * condition; the runner additionally checks failed run, worker version,
+ * runtime HTTP error, Cloudflare origins and no previous K04 evidence.
+ */
+export function assertK04FailedStageLiveBindings({
+  originalVersion,currentVersion,originalBindings,currentBindings,
+}={}){
+  must(UUID.test(originalVersion||"")&&UUID.test(currentVersion||"")&&
+    originalVersion!==currentVersion&&
+    Array.isArray(originalBindings)&&Array.isArray(currentBindings),
+    "original P05 Stage no longer distinguishable from failed K04 version");
+  const sourceSha=onlyOne(originalBindings,"APPBASIS_BUILD_SHA","plain_text");
+  const failedSha=onlyOne(currentBindings,"APPBASIS_BUILD_SHA","plain_text");
+  must(SHA.test(sourceSha.text||"")&&
+    failedSha.text===K04_FAILED_STAGE_MAIN_SHA&&
+    JSON.stringify(originalBindings.filter(x=>x.name!=="APPBASIS_BUILD_SHA"))===
+    JSON.stringify(currentBindings.filter(x=>x.name!=="APPBASIS_BUILD_SHA")),
+    "failed Stage Worker bindings differ from signed original P05 except verified Build-SHA");
+  assertK04ProtectedBindings("stage",currentBindings);
   return true;
 }
 
