@@ -2583,7 +2583,7 @@ function parseExerciseEquipment() {
     // Preserve the full legacy free-text editor contract, including
     // punctuation separators and case-insensitive duplicate prevention.
     const input=elements.exerciseCatalogEquipmentLegacy?.value||"";
-    const parts=input.split(/[;,\\n]/).map(value=>value.trim()).filter(Boolean);
+    const parts=input.split(/[;,\n]/).map(value=>value.trim()).filter(Boolean);
     const result=[];
     const seen=new Set();
     for(const value of parts){
