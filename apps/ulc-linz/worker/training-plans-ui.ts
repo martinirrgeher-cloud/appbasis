@@ -4804,15 +4804,32 @@ function trainingPlanWriteLeaveBackup(existing) {
 }
 
 function trainingPlanClearLeaveBackup(subjectId, planDate) {
-  const backup = trainingPlanReadLeaveBackup();
-  if (
-    !backup ||
-    backup.subjectId !== subjectId ||
-    backup.planDate !== planDate
-  ) return;
-  try {
-    localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-  } catch {}
+  // Discard both generations for THIS authenticated user, subject and day.
+  // Never rely on trainingPlanReadLeaveBackup here: it chooses v3 first and
+  // would leave a stale T51 copy to be silently replayed next time.
+  if (!trainingPlanSessionIdentityId || !subjectId || !planDate) return;
+  for (const key of [
+    TRAINING_PLAN_LEAVE_BACKUP_KEY,
+    TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY,
+  ]) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const backup = JSON.parse(raw);
+      if (
+        backup &&
+        typeof backup === "object" &&
+        backup.identityId === trainingPlanSessionIdentityId &&
+        backup.subjectId === subjectId &&
+        backup.planDate === planDate
+      ) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Storage denial must not touch a different identity/date or discard
+      // an unreadable backup that the caller did not explicitly identify.
+    }
+  }
 }
 
 function persistTrainingPlanOnPageHide() {
