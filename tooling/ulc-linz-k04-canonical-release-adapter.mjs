@@ -142,6 +142,23 @@ export function buildK04SignedLiveSnapshot({
   return Object.freeze({snapshot,stageBuildSha:build.text});
 }
 
+/**
+ * Verify the ACTUAL PostgreSQL CHECK definition and its validated state.
+ * A same-named NOT VALID or weakened constraint must never be treated as v3.
+ */
+export function assertK04V3SetDetailsConstraint({validated,definition}={}){
+  must(validated===true&&typeof definition==="string"&&
+    /jsonb_array_length\s*\(\s*set_details\s*\)/i.test(definition)&&
+    /jsonb_typeof\s*\(\s*set_details\s*\)/i.test(definition)&&
+    /\bitem_kind\b/i.test(definition)&&
+    /\bsets_value\b/i.test(definition)&&
+    /\brepetitions_value\s+IS\s+NULL\b/i.test(definition)&&
+    /\bamount_value\s+IS\s+NULL\b/i.test(definition)&&
+    /\bunit_value\s+IS\s+NULL\b/i.test(definition),
+    "v3 set_details CHECK missing, not validated or semantically weakened");
+  return true;
+}
+
 /** Stage and Production remain separate, 70-table, v3 and least-privilege. */
 export function assertK04V3Database(target,db){
   must(["stage","production"].includes(target),"unknown database target");
