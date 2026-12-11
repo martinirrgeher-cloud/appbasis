@@ -91,6 +91,57 @@ export function assertK04SignedLiveBaseline({stage,production,stageEvidence,prod
   return true;
 }
 
+/**
+ * Cloudflare Worker version readbacks: do NOT reuse T45 normalizedBindings().
+ * T45 intentionally replaces APPBASIS_BUILD_SHA with null for generic drift
+ * comparison, but K04 MUST attest the exact signed P05/canonical SHA.
+ * Return ONLY public binding identity/type and text vars; never secret values.
+ */
+export function normalizeK04LiveWorkerBindings(response){
+  const legacy=response?.result?.resources?.bindings;
+  const modern=response?.result?.bindings;
+  must(response?.success===true&&!(Array.isArray(legacy)&&Array.isArray(modern)),
+    "Cloudflare version readback absent or ambiguous");
+  const rows=Array.isArray(legacy)?legacy:modern;
+  must(Array.isArray(rows)&&rows.length>=4,
+    "Cloudflare Worker bindings missing");
+  const names=new Set();
+  return rows.map(row=>{
+    must(object(row)&&typeof row.name==="string"&&row.name.length>0&&
+      !names.has(row.name)&&["plain_text","hyperdrive","secret_text"].includes(row.type),
+      "missing/duplicate/unknown Cloudflare binding");
+    names.add(row.name);
+    if(row.type==="hyperdrive")
+      must(typeof row.id==="string"&&row.id.length>0,
+        "empty Hyperdrive binding");
+    if(row.type==="plain_text")
+      must(typeof row.text==="string",
+        "Cloudflare plain-text variable missing");
+    // DO NOT copy any secret_text value from the provider response into state.
+    return Object.freeze({name:row.name,type:row.type,
+      id:row.type==="hyperdrive"?row.id:null,
+      text:row.type==="plain_text"?row.text:null});
+  }).sort((a,b)=>a.name.localeCompare(b.name));
+}
+
+/** Exercised by both the production-safe preflight and provider mock tests. */
+export function buildK04SignedLiveSnapshot({
+  stageVersion,productionVersion,stageBindings,
+  stageEvidence,productionEvidence,v3BrowserContractVerified,
+}={}){
+  const build=onlyOne(stageBindings,"APPBASIS_BUILD_SHA","plain_text");
+  must(SHA.test(build.text||""),
+    "signed Stage Build-SHA not present in the raw Cloudflare readback");
+  const snapshot={
+    stage:{worker:K04_STAGE_WORKER,version:stageVersion,buildSha:build.text},
+    production:{worker:K04_PRODUCTION_WORKER,version:productionVersion,
+      v3BrowserContractVerified},
+    stageEvidence,productionEvidence,
+  };
+  assertK04SignedLiveBaseline(snapshot);
+  return Object.freeze({snapshot,stageBuildSha:build.text});
+}
+
 /** Stage and Production remain separate, 70-table, v3 and least-privilege. */
 export function assertK04V3Database(target,db){
   must(["stage","production"].includes(target),"unknown database target");
