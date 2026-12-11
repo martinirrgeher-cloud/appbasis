@@ -523,11 +523,17 @@ async function stageSmoke(expectedSha){
  * independent live HTTP/JS/version checks, with bounded settling time.
  * This only retries GET checks, NEVER a Worker upload or SQL operation.
  */
-async function stableStageSmoke(expectedSha){
+export async function stableStageSmoke(expectedSha,{
+  probe=stageSmoke,
+  pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+}={}){
+  must(SHA.test(expectedSha||""),"unreviewed Stage smoke SHA");
   let consecutive=0,last=null;
   for(let attempt=0;attempt<20;attempt++){
     try{
-      const current=await stageSmoke(expectedSha);
+      const current=await probe(expectedSha);
+      must(UUID.test(current?.version||"")&&Array.isArray(current?.bindings),
+        "invalid Stage LIVE smoke result");
       if(last!==null&&current.version!==last.version)
         consecutive=0;
       last=current;
@@ -536,7 +542,7 @@ async function stableStageSmoke(expectedSha){
     }catch{
       consecutive=0;last=null;
     }
-    await new Promise(resolve=>setTimeout(resolve,2000));
+    await pause(2000);
   }
   stop("Stage never reached four consecutive protected LIVE 401/403/browser/version PASS probes; no receipt");
 }
