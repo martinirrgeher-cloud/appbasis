@@ -81,7 +81,7 @@ describe("K04 Kids attendance recovery – no authorization or performance regre
       "function retryKidsAttendanceFromMenu() {",
       "\nasync function navigateToAttendanceGroup(kind) {",
     );
-    expect(helper).not.toMatch(/\\.hidden\\s*=|\\.disabled\\s*=|fetch\\s*\\(/);
+    expect(helper).not.toMatch(/\.hidden\s*=|\.disabled\s*=|fetch\s*\(/);
     expect(helper).toContain("void bootstrapKids();");
     expect(ULC_LINZ_APP_HTML).toContain('data-attendance-target="kids"');
     expect(ULC_LINZ_APP_SCRIPT).toContain('target === "kids" ? kidsReady');
@@ -95,7 +95,7 @@ describe("K04 Kids attendance recovery – no authorization or performance regre
       "async function acceptSession(next) {",
       "\nasync function bootstrapSelfRegistration() {",
     );
-    expect(signin.match(/bootstrapKids\\(\\)/g)).toHaveLength(1);
+    expect(signin.match(/bootstrapKids\(\)/g)).toHaveLength(1);
     expect(signin).not.toContain("retryKidsAttendanceFromMenu");
     expect(() => new Function(ULC_LINZ_APP_SCRIPT)).not.toThrow();
   });
