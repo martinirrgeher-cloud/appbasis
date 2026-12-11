@@ -8,6 +8,8 @@ on:
       - 'tooling/ulc-linz-p05-stage-candidate.test.mjs'
       - 'tooling/fixtures/ulc-linz-p05/**'
       - 'tooling/ulc-linz-k03-route-contract.test.mjs'
+      - 'tooling/ulc-linz-k03b-source-inventory.mjs'
+      - 'tooling/ulc-linz-k03b-source-inventory.test.mjs'
       - 'docs/ulc-linz/K03-CANONICAL-SOURCE-CONTRACT.md'
       # K03: check every source that the canonical route contract reads.
       # Otherwise a source-only refactor could silently bypass this gate.
@@ -65,4 +67,9 @@ jobs:
           node --test tooling/ulc-linz-k03-route-contract.test.mjs
           node --check tooling/ulc-linz-stage-worker-update.mjs
           node --test --test-concurrency=1 tooling/ulc-linz-p05-stage-candidate.test.mjs tooling/ulc-linz-stage-worker-update.test.mjs
+          node --test tooling/ulc-linz-k03b-source-inventory.test.mjs
+          # Offline-only: reconstruct candidate and compare every Worker byte with main
+          # and the distinct Production candidate. No deployment, SQL, or provider call.
+          node tooling/ulc-linz-k03b-source-inventory.mjs > "$RUNNER_TEMP/ulc-k03b-source-inventory.json"
+          node -e 'const x=require(process.argv[1]); console.log("K03b SOURCE DIFF",JSON.stringify(x.summary)); for(const f of x.files.filter(f=>f.classification!=="shared-unchanged")) console.log(f.classification+" "+f.path);' "$RUNNER_TEMP/ulc-k03b-source-inventory.json"
           test -z "$(git status --porcelain)"
