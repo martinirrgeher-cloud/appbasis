@@ -64,7 +64,13 @@ describe("ULC T29 standalone option repository and validation",()=>{
       action:"create",kind:"material",label:"Miniband",
     });
     expect(seen[0]?.sql).toContain("pg_advisory_xact_lock");
-    expect(seen[1]?.sql).toContain("WHERE $2 <> 'subcategory' OR EXISTS");
+    // T54 reserves labels of active AND inactive options within the same
+    // organization and subcategory parent; the historical SQL also required
+    // the parent category to be active for a new subcategory.
+    expect(seen[1]?.sql).toContain("WHERE ($2 <> 'subcategory' OR EXISTS");
+    expect(seen[1]?.sql).toContain("lower(reserved.label)=lower($4)");
+    expect(seen[1]?.sql).toContain("reserved.parent_key IS NOT DISTINCT FROM $5");
+    expect(seen[1]?.sql).not.toContain("reserved.is_active=true");
     expect((seen[1]?.params as unknown[])[0]).toBe("ulc-linz-preview");
     seen.length=0;
     await repository.save("ulc-linz",{
