@@ -1050,8 +1050,12 @@ let trainingPlanLeaveResolver = null;
 let trainingPlanWeekRequestId = 0;
 let trainingPlanDayRequestId = 0;
 let trainingPlanSessionIdentityId = "";
-const TRAINING_PLAN_LEAVE_BACKUP_KEY =
+// Old T51 tabs can ONLY read the legacy key. Never expose a T52 individual-set
+// draft to those tabs: their clone function drops setDetails irreversibly.
+const TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY =
   "appbasis.training-plan.leave-backup.v1";
+const TRAINING_PLAN_LEAVE_BACKUP_KEY =
+  "appbasis.training-plan.leave-backup.v3";
 
 function isTrainingPlanSubject(value) {
   return value !== null &&
@@ -4643,34 +4647,60 @@ function setTrainingPlanSessionIdentity(identityId) {
   if (next === trainingPlanSessionIdentityId) return;
   trainingPlanSessionIdentityId = next;
 
-  try {
-    const raw = localStorage.getItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    if (!raw) return;
-    const value = JSON.parse(raw);
-    if (
-      next.length === 0 ||
-      value === null ||
-      typeof value !== "object" ||
-      value.identityId !== next
-    ) {
-      localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    }
-  } catch {
+  // Reject backups from other sessions in BOTH generations. An old T51 tab
+  // may still be open, but can never read the new T52/v3 backup key.
+  for (const key of [
+    TRAINING_PLAN_LEAVE_BACKUP_KEY,
+    TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY,
+  ]) {
     try {
-      localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    } catch {}
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const value = JSON.parse(raw);
+      if (
+        next.length === 0 ||
+        value === null ||
+        typeof value !== "object" ||
+        value.identityId !== next
+      ) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      try { localStorage.removeItem(key); } catch {}
+    }
   }
 }
 
+function trainingPlanLegacyBackupHasIndividualSets(items) {
+  return items.some((item) => {
+    if (!item || typeof item !== "object") return true;
+    if (item.kind === "exercise") {
+      return Object.prototype.hasOwnProperty.call(item, "setDetails");
+    }
+    if (item.kind !== "block" || !Array.isArray(item.exercises)) return true;
+    return item.exercises.some((exercise) =>
+      !exercise || typeof exercise !== "object" ||
+      Object.prototype.hasOwnProperty.call(exercise, "setDetails"));
+  });
+}
+
 function trainingPlanReadLeaveBackup() {
+  let selectedKey = TRAINING_PLAN_LEAVE_BACKUP_KEY;
   try {
-    const raw = localStorage.getItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
+    let raw = localStorage.getItem(selectedKey);
+    // Migrate only if no v3 draft already exists. Never allow the obsolete
+    // T51 backup to overwrite a newer T52/v3 draft for the same day.
+    const fromLegacy = !raw;
+    if (fromLegacy) {
+      selectedKey = TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY;
+      raw = localStorage.getItem(selectedKey);
+    }
     if (!raw) return null;
     const value = JSON.parse(raw);
     if (
       value === null ||
       typeof value !== "object" ||
-      value.version !== 2 ||
+      value.version !== (fromLegacy ? 2 : 3) ||
       typeof value.identityId !== "string" ||
       value.identityId.length === 0 ||
       value.identityId !== trainingPlanSessionIdentityId ||
@@ -4693,11 +4723,20 @@ function trainingPlanReadLeaveBackup() {
     ) {
       throw new Error("INVALID_TRAINING_PLAN_LEAVE_BACKUP");
     }
-    return value;
+    if (!fromLegacy) return value;
+    if (trainingPlanLegacyBackupHasIndividualSets(value.draft.items)) {
+      throw new Error("INVALID_LEGACY_TRAINING_PLAN_SET_DETAILS");
+    }
+
+    // Only the v3 client understands setDetails. A validated T51 draft may
+    // be moved forward, never back. Commit before removing the old key.
+    const upgraded = {...value, version: 3};
+    localStorage.setItem(TRAINING_PLAN_LEAVE_BACKUP_KEY, JSON.stringify(upgraded));
+    localStorage.removeItem(TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY);
+    return upgraded;
   } catch {
-    try {
-      localStorage.removeItem(TRAINING_PLAN_LEAVE_BACKUP_KEY);
-    } catch {}
+    // Deleting an invalid old backup must NEVER remove an unrelated v3 draft.
+    try { localStorage.removeItem(selectedKey); } catch {}
     return null;
   }
 }
@@ -4745,7 +4784,7 @@ function trainingPlanWriteLeaveBackup(existing) {
     localStorage.setItem(
       TRAINING_PLAN_LEAVE_BACKUP_KEY,
       JSON.stringify({
-        version: 2,
+        version: 3,
         identityId: trainingPlanSessionIdentityId,
         subjectId: trainingPlanSelectedSubjectId,
         planDate: trainingPlanEditorDate,
