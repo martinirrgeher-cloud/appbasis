@@ -109,16 +109,19 @@ export async function assembleP01StageCandidate({keepBuild=false}={}){
     const gitSource=spawnSync("git",["show",P01_BASE_MAIN+":"+UI],
       {encoding:"utf8",maxBuffer:2_000_000});
     must(!gitSource.error&&gitSource.status===0,"pinned base UI unavailable");
-    const latest=await readFile(UI,"utf8");
+    // K03b: isolate the historical signed P01→P05 build from mutable
+    // canonical ui.ts. The old UI must be read from its reviewed commit,
+    // just like the historical metrics and P01 test. Never copy a newer
+    // checkout UI into the signed historical Stage candidate.
     const reviewedUi=spawnSync("git",["show",P01_REVIEWED_SHA+":"+UI],
       {encoding:"utf8",maxBuffer:2_000_000});
     must(!reviewedUi.error&&reviewedUi.status===0&&
-      latest===reviewedUi.stdout,
-      "P01 UI changed since reviewed SHA; never include P02 or unreviewed code");
-    // Ensures that P01 really is precisely the set of transformations being
-    // inserted; updates to ui.ts require an intentional new reviewed diff.
-    assert.equal(replayExactUiHunks(gitSource.stdout,patch),latest,
-      "P01 diff does not reproduce reviewed feature source");
+      typeof reviewedUi.stdout==="string"&&reviewedUi.stdout.length>0,
+      "pinned reviewed P01 UI unavailable");
+    // A corrupted/replaced pinned commit must not become a new 'baseline'.
+    // The pinned P01 feature diff must reconstruct the reviewed UI exactly.
+    assert.equal(replayExactUiHunks(gitSource.stdout,patch),reviewedUi.stdout,
+      "P01 diff does not reproduce immutable reviewed feature source");
     // K03b: the canonical metrics and test source may evolve; this signed
     // historical P01→P05 builder must continue to use exactly the immutable,
     // reviewed P01 content, never the latest checkout or an unreviewed patch.
