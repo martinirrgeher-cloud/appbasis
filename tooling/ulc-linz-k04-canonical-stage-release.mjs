@@ -499,6 +499,17 @@ async function build(){
   }
 }
 async function stageSmoke(expectedSha){
+  // This route does not exist on the original P05/T54 Worker. Never accept
+  // a stale old-edge 401/403 as proof of the newly uploaded canonical JS.
+  const canary=await fetch(K04_STAGE_URL+"/api/health/canonical-build",{
+    headers:{"Cache-Control":"no-cache"},
+    signal:AbortSignal.timeout(30000)});
+  must(canary.status===200,
+    "new canonical Worker canary absent; stale old-edge or failed deploy");
+  const marker=await canary.json().catch(()=>null);
+  must(marker?.kind==="ulc-linz-k04-canonical"&&
+    marker.gitSha===expectedSha,
+    "live edge did not serve exact reviewed canonical source");
   await protectedHttp(K04_STAGE_URL);
   const response=await fetch(K04_STAGE_URL+"/app.js",{
     headers:{"Cache-Control":"no-cache"},
