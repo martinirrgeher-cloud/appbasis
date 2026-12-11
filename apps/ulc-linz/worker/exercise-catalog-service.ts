@@ -159,9 +159,10 @@ export function createUlcExerciseCatalogService({
     organizationId: string,
     exerciseId: string,
     input: CreateUlcExerciseCatalogItemInput,
+    previous?: UlcExerciseCatalogRecord | null,
   ): Promise<UlcExerciseCatalogItem> {
     const allowed = options === undefined ? undefined : await options.list(organizationId);
-    if (allowed !== undefined) assertUlcExerciseItemVocabulary(input,allowed);
+    if (allowed !== undefined) assertUlcExerciseItemVocabulary(input,allowed,previous??undefined);
     const item = createUlcExerciseCatalogItem(
       { ...input, isActive: true },
       { id: exerciseId, organizationId,
@@ -264,7 +265,9 @@ export function createUlcExerciseCatalogService({
       input: CreateUlcExerciseCatalogItemInput,
     ): Promise<UlcExerciseCatalogRecord> {
       const updateWithCheckedOptionLock=async()=>{
-        const item = await normalizedForWrite(organizationId,exerciseId,input);
+        // Read under the same org lock; no new inactive assignment allowed.
+        const previous=await repository.read(organizationId,identityId,exerciseId);
+        const item = await normalizedForWrite(organizationId,exerciseId,input,previous);
         await repository.update(item);
         const updated=await repository.read(organizationId,identityId,exerciseId);
         if (updated===null)throw new Error("Updated exercise catalog item is unavailable.");
