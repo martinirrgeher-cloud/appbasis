@@ -241,11 +241,13 @@ export function assertK03cAdmissionBoundaries(trees) {
   const canonicalDoc=trees.canonical.get("training-documentation-production-readiness.ts");
   // The canonical JS now contains BOTH mutually exclusive admission clauses.
   // Never confuse Stage-only DELETE with an unconditional Production grant.
-  assert.ok(canonicalDoc.includes('target==="stage" ? [') &&
+  assert.ok(canonicalDoc.includes('target!=="production" ? [') &&
+      canonicalDoc.includes('assertUlcTrainingDocumentationT54ProductionReadiness') &&
       canonicalDoc.includes(DELETE_ALLOWED) &&
       canonicalDoc.includes(TRUNCATE_DENIED) &&
       canonicalDoc.includes(LEGACY_DENIAL) &&
       canonicalDoc.includes('row?.database_name !== (target==="stage" ?') &&
+      canonicalDoc.includes('target!=="production" && row?.public_tables!==70') &&
       canonicalDoc.includes('assertUlcTrainingDocumentationT54StageReadiness'),
     "canonical Stage/Production documentation guards are not isolated");
 }
