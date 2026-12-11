@@ -45,11 +45,47 @@ export function protectedUlcProductionRuntimeOptions(
   });
 }
 
+/**
+ * One compiled canonical Worker serves two strictly isolated bindings.
+ * Runtime admission is target-specific; production's strict original policy
+ * remains unchanged. Stage must never be treated as a Production database.
+ */
+export function protectedUlcCanonicalRuntimeOptions(
+  options: GeneratedPostgresApplicationRuntimeOptions,
+): GeneratedPostgresApplicationRuntimeOptions {
+  if (options.baseURL ===
+    "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev") {
+    return protectedUlcProductionRuntimeOptions(options);
+  }
+  if (options.baseURL !==
+    "https://appbasis-ulc-linz.martin-irrgeher.workers.dev") {
+    throw new Error("Unreviewed canonical ULC runtime target.");
+  }
+  const {
+    exerciseCatalogMediaStore: _unapprovedMediaStore,
+    registrationCalendarActivation: _previewCalendar,
+    trainingSessionWriteGuardMode: _requestedWriteMode,
+    ...stageOptions
+  } = options;
+  return Object.freeze({
+    ...stageOptions,
+    exerciseCatalogMediaStore: null,
+    exerciseCatalogRuntimeMode: "standard-module-protected-preview" as const,
+    // Requires the actual 70-table Preview role, DELETE-but-not-TRUNCATE,
+    // validated DB rights and all existing subject/erasure protections.
+    exerciseOptionsPreviewActivation: "t54-verified-isolated-preview" as const,
+    trainingBlockUsageMode: "isolated-preview-verified-subject" as const,
+    // Same live actor guard as Production, different READ-ONLY Stage readiness.
+    trainingDocumentationRuntimeMode: "protected-stage" as const,
+    trainingSessionWriteGuardMode: "require-live-training-actor-transaction" as const,
+  });
+}
+
 export function createProtectedUlcProductionWorker() {
   return createGeneratedWorker(
     (options: GeneratedPostgresApplicationRuntimeOptions) =>
       createGeneratedPostgresApplicationRuntime(
-        protectedUlcProductionRuntimeOptions(options),
+        protectedUlcCanonicalRuntimeOptions(options),
       ),
   );
 }
