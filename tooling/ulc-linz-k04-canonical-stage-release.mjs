@@ -16,7 +16,7 @@ import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs"
 import {validateUlcLinzD4PreviewDatabaseUrls,
   resolveUlcLinzD4PreviewHyperdrives}
   from "./ulc-linz-d4-preview-hyperdrive.mjs";
-import {normalizedBindings,trafficVersion,providerOrigin}
+import {trafficVersion,providerOrigin}
   from "./ulc-linz-t45-worker-only-release.mjs";
 import {assertT54StageHyperdriveOrigins}
   from "./ulc-linz-t54-production-readiness.mjs";
@@ -29,6 +29,7 @@ import {verifyGreenMainCI}
 import {
   assertK04OperatorSession,assertK04SignedLiveBaseline,
   assertK04V3Database,renderK04CanonicalWorkerConfigs,
+  normalizeK04LiveWorkerBindings,buildK04SignedLiveSnapshot,
   K04_STAGE_WORKER,K04_PRODUCTION_WORKER,
   K04_STAGE_URL,K04_PRODUCTION_URL,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
@@ -95,7 +96,7 @@ async function deployed(name){
   return trafficVersion(await cloudflare("/workers/scripts/"+name+"/deployments"));
 }
 async function bindings(name,version){
-  return normalizedBindings(await cloudflare(
+  return normalizeK04LiveWorkerBindings(await cloudflare(
     "/workers/scripts/"+name+"/versions/"+version));
 }
 async function mainFence(){
@@ -194,15 +195,10 @@ async function signedBaseline(){
     bindings(K04_STAGE_WORKER,stageVersion),
     bindings(K04_PRODUCTION_WORKER,productionVersion),
   ]);
-  const stageBuild=stageBindings.find(x=>x.name==="APPBASIS_BUILD_SHA"&&
-    x.type==="plain_text")?.text;
-  const snapshot={
-    stage:{worker:K04_STAGE_WORKER,version:stageVersion,buildSha:stageBuild},
-    production:{worker:K04_PRODUCTION_WORKER,version:productionVersion,
-      v3BrowserContractVerified:v3Marker},
-    stageEvidence,productionEvidence,
-  };
-  assertK04SignedLiveBaseline(snapshot);
+  const {stageBuildSha:stageBuild}=buildK04SignedLiveSnapshot({
+    stageVersion,productionVersion,stageBindings,stageEvidence,
+    productionEvidence:prodEvidence,v3BrowserContractVerified:v3Marker,
+  });
   const configs=renderK04CanonicalWorkerConfigs({
     buildSha:env("GITHUB_SHA"),stageBindings,productionBindings});
   return {stageVersion,productionVersion,stageBuild,stageBindings,
