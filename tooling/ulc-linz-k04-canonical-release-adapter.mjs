@@ -183,9 +183,15 @@ export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,producti
       kind+" canonical source config is not protected");
     // Wrangler receives secret material exclusively from an approved, scoped
     // release job. Never persist or synthesize the auth secret in this config.
-    must(!JSON.stringify(cfg).includes("BETTER_AUTH_SECRET")||
-      (Array.isArray(cfg.secrets)&&
-        !JSON.stringify({...cfg,secrets:undefined}).includes("BETTER_AUTH_SECRET")),
+    // Existing Wrangler renderer exposes metadata only:
+    // secrets: {required:["BETTER_AUTH_SECRET"]}; no secret VALUE exists.
+    // Validate this exact metadata shape, then OMIT it from the config.
+    const {secrets:metadata,...runtime}=cfg;
+    must((metadata===undefined||
+        (object(metadata)&&Object.keys(metadata).length===1&&
+          Array.isArray(metadata.required)&&metadata.required.length===1&&
+          metadata.required[0]==="BETTER_AUTH_SECRET"))&&
+      !JSON.stringify(runtime).includes("BETTER_AUTH_SECRET"),
       "secret value or unreviewed auth binding in config");
   }
   must(stage.hyperdrive[0].id!==production.hyperdrive[0].id&&
