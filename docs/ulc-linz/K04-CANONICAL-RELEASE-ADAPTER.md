@@ -56,11 +56,13 @@ Wiederholungsprüfung unmittelbar vor und nach jedem Release-Schritt.
 
 ## Geplante eng begrenzte Ausführungsfolge K04b
 
-**K04a (dieser Draft):** Reine Sicherheits-/Quelladapter, Negativtests im
-bestehenden K03c Offline-Doppel-Build-Workflow. Keine neue Deploy-Action,
-kein Workflow-Dispatch, kein Provider-Schlüssel.
+**K04a:** Reine Sicherheits-/Quelladapter und Negativtests im bestehenden
+K03c Offline-Doppel-Build-Workflow. **K04b Stage liegt zusätzlich in diesem
+Draft-PR**: getrennte manuelle Action mit exakter GO-Eingabe und
+Stage-Environment. Sie ist auf dem Branch und **nicht nach `main` übernommen**,
+somit noch nicht ausführbar und nicht gestartet.
 
-**K04b Stage (separat zu implementieren und zu prüfen):**
+**K04b Stage (im Draft implementiert, NICHT ausgeführt):**
 - Ein einziger kontrollierter neuer `workflow_dispatch`, Branch `main`, Stage
   Environment, zuerst vollständiger lesender P05-T54-Neon/K2-/Cloudflare-Preflight.
 - `pnpm` Typecheck/Vitest/Chromium, zwei Wrangler Dry-Runs aus dem regulären
@@ -90,11 +92,12 @@ kein Workflow-Dispatch, kein Provider-Schlüssel.
 
 ## Aktuelle STOP-Grenze
 
-K04a erstellt weder einen Release-Workflow noch eine deploybare Version.
-Es ist ein **notwendiger, aber nicht ausreichender** Sicherheitsteil des
-Release-Adapters. Keine GO-Anfrage für Stage/Produktion vor abgeschlossener
-K04b-Implementierung, voller CI, unabhängigem Review und lesender
-Provider-/Backup-Preflight-Prüfung. Das alte
+K04a stellt die providerfreien Verträge bereit, K04b Stage stellt den
+**noch nicht freigegebenen** separat geschützten Stage-only-Workflow bereit.
+Dieser ist ausschließlich ein Draft. Kein Merge oder manuelles Dispatch ohne
+separate Betreiberfreigabe. Vollständige CI, unabhängiger Review und
+Provider-/Backup-Preflight bleiben vor dem echten Stage-LIVE zwingend.
+Für Production fehlt weiterhin ein eigener kanonischer Worker-only Runner. Das alte
 `ulc-linz-worker-release.yml` (T51-Quelle) und
 `ulc-linz-t54-production-cutover.yml` (einmalige Migration) nicht starten.
 
