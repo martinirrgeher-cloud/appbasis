@@ -1324,7 +1324,10 @@ async function bootstrapTrainingPlans() {
     renderTrainingPlanOverviewGroups();
     renderTrainingPlanBlockTemplates();
     renderTrainingPlanMode();
-    await loadTrainingPlanOverview();
+    // The screen is still permission-gated by this bootstrap, while its
+    // expensive group overview is fetched only by prepareTrainingPlansView
+    // via the existing loadTrainingPlanActiveView/GET guards.
+    renderTrainingPlanOverview();
   } catch (error) {
     if (generation !== trainingPlanSessionGeneration) return;
     trainingPlansReady = false;
