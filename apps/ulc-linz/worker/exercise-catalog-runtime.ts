@@ -322,8 +322,7 @@ export class StandardModuleUlcExerciseCatalogRepository
 
   async #serviceFor(organizationId:string):Promise<ExerciseCatalogService>{
     if(this.#vocabulary===undefined)return this.#service;
-    const selected=(await this.#vocabulary.list(organizationId))
-      .filter(option=>option.isActive);
+    const selected=await this.#vocabulary.list(organizationId);
     return new ExerciseCatalogService({
       repository:this.#standard,
       definition:createExerciseCatalogDefinition({
