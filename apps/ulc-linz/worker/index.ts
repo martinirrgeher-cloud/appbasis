@@ -4083,6 +4083,20 @@ async function exerciseCatalogItemResponse(
   try {
     if (detail !== null) {
       const id = decodeExerciseCatalogPathIdentifier(detail[1]);
+      // Vocabulary and exercise item must be read in one rename-safe
+      // snapshot once the explicitly reviewed T54 runtime is activated.
+      // Keep the existing response for all legacy/production modes.
+      if (runtime.exerciseCatalogOptions) {
+        const snapshot = await runtime.exerciseCatalog.readWithVocabulary(
+          access.organizationId,
+          access.actorPrincipalId,
+          id,
+        );
+        if (snapshot.item === null) return exerciseCatalogNotFound();
+        return Response.json(snapshot, {
+          headers: { "cache-control": "private, no-store" },
+        });
+      }
       const item = await runtime.exerciseCatalog.read(
         access.organizationId,
         access.actorPrincipalId,
