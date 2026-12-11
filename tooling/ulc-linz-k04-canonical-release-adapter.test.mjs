@@ -114,7 +114,7 @@ test("K04 never accepts v2 schema, incomplete CHECK, old DELETE-deny or TRUNCATE
 test("K04 accepts ONLY original isolated live Hyperdrives, auth secret and binding flags",()=>{
   const args={buildSha:SHA,stageBindings,productionBindings};
   const result=renderK04CanonicalWorkerConfigs(args);
-  assert.equal(result.stage.main,"./worker/production-protected.ts");
+  assert.equal(result.stage.main,"./worker/canonical-protected.ts");
   assert.equal(result.production.main,result.stage.main);
   assert.equal(result.stage.keep_vars,true);
   assert.equal(result.production.keep_vars,true);
