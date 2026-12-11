@@ -157,18 +157,24 @@ test("K04 source-only bundles cannot authorize a production update without a sep
     stageBundleDigest:BUNDLE,productionBundleDigest:"f".repeat(64)}),/STOP/);
   const stage={version:NEXT_STAGE_VERSION,buildSha:SHA};
   const receipt={kind:"k04-canonical-stage-live",evidenceId:10,
-    mainSha:SHA,sourceDigest:SOURCE,stageVersion:NEXT_STAGE_VERSION,
+    mainSha:SHA,sourceDigest:SOURCE,bundleDigest:BUNDLE,
+    stageVersion:NEXT_STAGE_VERSION,
     stageBuildSha:SHA,productionUnchanged:true};
   assert.equal(assertK04ProductionStageFence({
-    mainSha:SHA,sourceDigest:SOURCE,stage,canonicalStageReceipt:receipt}),true);
+    mainSha:SHA,sourceDigest:SOURCE,bundleDigest:BUNDLE,
+    stage,canonicalStageReceipt:receipt}),true);
   for(const changes of [
-    {sourceDigest:"e".repeat(64)},{mainSha:"f".repeat(40)},
+    {sourceDigest:"e".repeat(64)},{bundleDigest:"d".repeat(64)},
+    {mainSha:"f".repeat(40)},
     {stageVersion:STAGE_VERSION},{productionUnchanged:false},
     {evidenceId:null},{kind:"p05-stage-live"},
   ])assert.throws(()=>assertK04ProductionStageFence({mainSha:SHA,sourceDigest:SOURCE,
-    stage,canonicalStageReceipt:{...receipt,...changes}}),/STOP/);
+    bundleDigest:BUNDLE,stage,canonicalStageReceipt:{...receipt,...changes}}),/STOP/);
   assert.throws(()=>assertK04ProductionStageFence({
-    mainSha:SHA,sourceDigest:SOURCE,stage,canonicalStageReceipt:null}),/STOP/);
+    mainSha:SHA,sourceDigest:SOURCE,bundleDigest:BUNDLE,
+    stage,canonicalStageReceipt:null}),/STOP/);
+  assert.throws(()=>assertK04ProductionStageFence({
+    mainSha:SHA,sourceDigest:SOURCE,stage,canonicalStageReceipt:receipt}),/STOP/);
 });
 
 test("K04 actual Cloudflare v3 baseline retains Stage Build-SHA and passes signed receipt verification",()=>{
