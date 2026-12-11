@@ -1124,18 +1124,23 @@ function exerciseCatalogActiveOptions(kind) {
   return exerciseCatalogVocabulary.filter(option=>option.kind===kind&&option.isActive===true);
 }
 function exerciseCatalogCategories() {
-  const values=exerciseCatalogActiveOptions("category");
-  return values.length?values:EXERCISE_CATEGORIES;
+  const selected=exerciseCatalogSelectedSnapshot?.categoryKey;
+  const values=exerciseCatalogVocabulary.filter(o=>o.kind==="category"&&
+    (o.isActive||(selected&&o.key===selected)));
+  return exerciseCatalogVocabulary.length?values:EXERCISE_CATEGORIES;
 }
 function exerciseCatalogParameterMeta() {
   const values=exerciseCatalogActiveOptions("parameter");
-  return values.length?values:EXERCISE_PARAMETER_META;
+  return exerciseCatalogVocabulary.length?values:EXERCISE_PARAMETER_META;
 }
 function categoryLabel(key) {
-  return exerciseCatalogCategories().find((category) => category.key === key)?.label || key;
+  return exerciseCatalogVocabulary.find(o=>o.kind==="category"&&o.key===key)?.label||
+    EXERCISE_CATEGORIES.find(o=>o.key===key)?.label||key;
 }
 function parameterMeta(key) {
-  return exerciseCatalogParameterMeta().find((parameter) => parameter.key === key) || null;
+  return exerciseCatalogVocabulary.find(o=>o.kind==="parameter"&&o.key===key)||
+    (exerciseCatalogVocabulary.length?null:
+      EXERCISE_PARAMETER_META.find(o=>o.key===key)||null);
 }
 function isExerciseCatalogOption(option) {
   return option!==null&&typeof option==="object"&&
@@ -1204,9 +1209,11 @@ function renderExerciseCatalogSubcategoryOptions(selected="") {
   const select=elements.exerciseCatalogSubcategory;
   if(!select)return;
   const category=elements.exerciseCatalogCategory?.value||"";
-  const values=exerciseCatalogActiveOptions("subcategory")
-    .filter(option=>option.parentKey===category)
-    .map(option=>({value:option.label,label:option.label}));
+  const values=exerciseCatalogVocabulary
+    .filter(option=>option.kind==="subcategory"&&option.parentKey===category&&
+      (option.isActive||option.label===selected))
+    .map(option=>({value:option.label,
+      label:option.label+(option.isActive?"":" (inaktiv)")}));
   replaceExerciseCatalogSelectOptions(select,
     [{value:"",label:"Keine Unterkategorie"}].concat(values));
   const current=values.find(option=>option.value.toLocaleLowerCase("de")===
@@ -1218,7 +1225,8 @@ function renderExerciseCatalogEquipmentChoices(selected=[]) {
   if(!box)return;
   const preserved=new Set(selected);
   box.replaceChildren();
-  const values=exerciseCatalogActiveOptions("material");
+  const values=exerciseCatalogVocabulary.filter(o=>o.kind==="material"&&
+    (o.isActive||preserved.has(o.label)));
   if(values.length===0){
     const text=document.createElement("small");
     text.textContent="Noch kein Material hinterlegt. Über Auswahllisten verwalten ergänzen.";
@@ -1234,7 +1242,7 @@ function renderExerciseCatalogEquipmentChoices(selected=[]) {
       value.toLocaleLowerCase("de")===item.label.toLocaleLowerCase("de"));
     input.disabled=exerciseCatalogEditorReviewMode||!exerciseCatalogCanEdit;
     const caption=document.createElement("span");
-    caption.textContent=item.label;
+    caption.textContent=item.label+(item.isActive?"":" (inaktiv)");
     label.append(input,caption);
     box.append(label);
   }
@@ -1248,7 +1256,9 @@ function isExerciseCatalogItem(item) {
     item.id.length === 0 ||
     typeof item.name !== "string" ||
     item.name.length < 2 ||
-    !exerciseCatalogCategories().some((category) => category.key === item.categoryKey) ||
+    !(exerciseCatalogVocabulary.length
+      ? exerciseCatalogVocabulary.some(o=>o.kind==="category"&&o.key===item.categoryKey)
+      : EXERCISE_CATEGORIES.some(o=>o.key===item.categoryKey)) ||
     (item.difficultyKey !== null &&
       !EXERCISE_DIFFICULTIES.some(
         (difficulty) => difficulty.key === item.difficultyKey,
@@ -1856,6 +1866,10 @@ function populateExerciseCatalogEditor(item, options = {}) {
   );
 
   if (elements.exerciseCatalogName) elements.exerciseCatalogName.value = item.name || "";
+  // Selected snapshot was just assigned; rebuild active+previous categories
+  // before assigning an inactive historical category to the select.
+  replaceExerciseCatalogSelectOptions(elements.exerciseCatalogCategory,
+    exerciseCatalogCategories().map(category=>({value:category.key,label:category.label})));
   if (elements.exerciseCatalogCategory) elements.exerciseCatalogCategory.value = item.categoryKey || "";
   renderExerciseCatalogSubcategoryOptions(item.subcategory||"");
   if (elements.exerciseCatalogDifficulty) elements.exerciseCatalogDifficulty.value = item.difficultyKey || "";
@@ -2517,7 +2531,7 @@ function syncExerciseCatalogParameterDraftsFromDom() {
     return {
       ...previous,
       label: previous.label || meta.label,
-      unit: previous.unit || meta.unit,
+      unit: previous.unit,
       inputType: previous.inputType || meta.inputType,
       defaultValue: defaultInput?.value.trim() || null,
       minValue: numericInputValue(minInput),
