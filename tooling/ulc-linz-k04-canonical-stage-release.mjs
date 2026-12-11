@@ -516,6 +516,31 @@ async function stageSmoke(expectedSha){
     "Stage current deployed version not pinned to reviewed main SHA");
   return {version,bindings:current};
 }
+/**
+ * Cloudflare deployment readback can precede global Worker propagation.
+ * The first K04 failure passed one transient smoke before an HTTP500 in
+ * record. Never sign a single green probe: require multiple consecutive
+ * independent live HTTP/JS/version checks, with bounded settling time.
+ * This only retries GET checks, NEVER a Worker upload or SQL operation.
+ */
+async function stableStageSmoke(expectedSha){
+  let consecutive=0,last=null;
+  for(let attempt=0;attempt<20;attempt++){
+    try{
+      const current=await stageSmoke(expectedSha);
+      if(last!==null&&current.version!==last.version)
+        consecutive=0;
+      last=current;
+      consecutive++;
+      if(consecutive===4)return current;
+    }catch{
+      consecutive=0;last=null;
+    }
+    await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  stop("Stage never reached four consecutive protected LIVE 401/403/browser/version PASS probes; no receipt");
+}
+
 async function deploy(){
   guard();
   let s=await fence();
@@ -548,7 +573,7 @@ async function deploy(){
   await mainFence();
   must(await deployed(K04_PRODUCTION_WORKER)===s.productionVersion,
     "Production traffic changed during Stage-only update");
-  const verified=await stageSmoke(env("GITHUB_SHA"));
+  const verified=await stableStageSmoke(env("GITHUB_SHA"));
   const expectedOld=s.stageBindings.filter(x=>x.name!=="APPBASIS_BUILD_SHA");
   const expectedNew=verified.bindings.filter(x=>x.name!=="APPBASIS_BUILD_SHA");
   must(JSON.stringify(expectedOld)===JSON.stringify(expectedNew),
@@ -571,7 +596,7 @@ async function record(){
   must(await deployed(K04_STAGE_WORKER)===s.newStageVersion&&
     await deployed(K04_PRODUCTION_WORKER)===s.productionVersion,
     "Stage/Production drift before immutable receipt");
-  await stageSmoke(env("GITHUB_SHA"));
+  await stableStageSmoke(env("GITHUB_SHA"));
   await originFence(s);
   const runId=Number(env("GITHUB_RUN_ID"));
   const body={
