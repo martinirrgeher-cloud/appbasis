@@ -62,7 +62,7 @@ describe("ULC Kindertraining weekly attendance UI", () => {
     // K03b: the signed P04 single-read weekly batch replaces seven startup
     // calls, while the exact protected daily reads remain a safe fallback.
     expect(ULC_LINZ_APP_SCRIPT).toContain(
-      '"\/api/modules/kindertraining/sessions?groupId=" +',
+      '"/api/modules/kindertraining/sessions?groupId=" +',
     );
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       "const legacyDailyRead = () => Promise.allSettled(",
