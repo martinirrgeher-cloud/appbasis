@@ -241,13 +241,21 @@ test("K04 actual Cloudflare v3 baseline retains Stage Build-SHA and passes signe
 });
 
 test("K04 reads validated and semantically complete v3 CHECK metadata, not just its name",()=>{
-  const valid="CHECK (CASE WHEN set_details IS NULL THEN true "+
-    "WHEN jsonb_typeof(set_details) <> 'array' THEN false "+
-    "ELSE (item_kind = 'exercise' AND "+
-    "jsonb_array_length(set_details) <= 30 AND "+
-    "sets_value = jsonb_array_length(set_details) AND "+
-    "repetitions_value IS NULL AND amount_value IS NULL "+
-    "AND unit_value IS NULL) END)";
+  // Actual live read-only pg_get_constraintdef() from isolated Stage Neon.
+  // Normalization permits whitespace only, not weakening the SQL contract.
+  const valid=[
+    "CHECK (",
+    "CASE",
+    "WHEN (set_details IS NULL) THEN true",
+    "WHEN (jsonb_typeof(set_details) <> 'array'::text) THEN false",
+    "ELSE ((item_kind = 'exercise'::text) AND",
+    "((jsonb_array_length(set_details) >= 1) AND",
+    "(jsonb_array_length(set_details) <= 30))",
+    "AND (sets_value = (jsonb_array_length(set_details))::text)",
+    "AND (repetitions_value IS NULL) AND (amount_value IS NULL)",
+    "AND (unit_value IS NULL))",
+    "END)",
+  ].join("\n");
   assert.equal(assertK04V3SetDetailsConstraint({validated:true,definition:valid}),true);
   for(const candidate of [
     {validated:false,definition:valid},
@@ -255,5 +263,8 @@ test("K04 reads validated and semantically complete v3 CHECK metadata, not just 
     {validated:true,definition:valid.replaceAll("jsonb_array_length(set_details)","1")},
     {validated:true,definition:valid.replace("jsonb_typeof(set_details)","jsonb_typeof(other)")},
     {validated:true,definition:valid.replace("unit_value IS NULL","unit_value IS NOT NULL")},
+    {validated:true,definition:valid.replace("<= 30","<= 300")},
+    {validated:true,definition:valid.replace("END)","OR true END)")},
+    {validated:true,definition:valid.replace("THEN false","THEN true")},
   ]) assert.throws(()=>assertK04V3SetDetailsConstraint(candidate),/STOP/);
 });
