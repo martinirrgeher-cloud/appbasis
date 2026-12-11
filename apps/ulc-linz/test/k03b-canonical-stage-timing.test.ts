@@ -107,12 +107,16 @@ describe("K03b canonical Stage-gated API timing and confidentiality",()=>{
     expect(report().metrics).toEqual([]);
   });
 
-  it(canonical client handles successful/failed responses while Worker timing stays Preview-gated,()=>{
+  it("canonical client handles successful/failed responses while Worker timing stays Preview-gated",async()=>{
     // Canonical source must not adopt a historical Stage-only release marker.
     // The existing environment gate is retained: never emit Server-Timing
     // phase headers from the Production or other generated Workers.
     const {createGeneratedWorker}=await import("../worker/index");
     expect(typeof createGeneratedWorker).toBe("function");
+    const workerSource=createGeneratedWorker.toString();
+    expect(workerSource).toContain("generated-preview-ulc-linz");
+    expect(workerSource).toContain("APPBASIS_GENERATED_APP_ID");
+    expect(workerSource).toContain("ulcP03ServerTimingResponse");
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       'ulcPerf.recordStageTiming(path, response.headers.get("server-timing"), metricGeneration)');
     expect(ULC_LINZ_APP_SCRIPT).toContain(
