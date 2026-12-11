@@ -4731,8 +4731,13 @@ function trainingPlanReadLeaveBackup() {
     // Only the v3 client understands setDetails. A validated T51 draft may
     // be moved forward, never back. Commit before removing the old key.
     const upgraded = {...value, version: 3};
-    localStorage.setItem(TRAINING_PLAN_LEAVE_BACKUP_KEY, JSON.stringify(upgraded));
-    localStorage.removeItem(TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY);
+    try {
+      localStorage.setItem(TRAINING_PLAN_LEAVE_BACKUP_KEY, JSON.stringify(upgraded));
+    } catch {
+      // Quota/Storage denial must not destroy the only recoverable T51 copy.
+      return null;
+    }
+    try { localStorage.removeItem(TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY); } catch {}
     return upgraded;
   } catch {
     // Deleting an invalid old backup must NEVER remove an unrelated v3 draft.
