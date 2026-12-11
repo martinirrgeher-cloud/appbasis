@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { ULC_EXERCISE_CATALOG_CSS, ULC_EXERCISE_CATALOG_HTML } from "../worker/exercise-catalog-ui";
+import { ULC_EXERCISE_CATALOG_CSS, ULC_EXERCISE_CATALOG_HTML, ULC_EXERCISE_CATALOG_SCRIPT } from "../worker/exercise-catalog-ui";
 
 import { describe, expect, it } from "vitest";
 
@@ -10,6 +10,14 @@ import {
 } from "../worker/ui";
 
 describe("ULC E6C exercise catalog UI", () => {
+  it("preserves an explicitly blank stored parameter unit on ordinary edit", () => {
+    // T54 signed behavior: an empty saved unit must not silently revert
+    // to the catalog default during an unrelated exercise edit.
+    expect(ULC_EXERCISE_CATALOG_SCRIPT).toContain("unit: previous.unit,");
+    expect(ULC_EXERCISE_CATALOG_SCRIPT).not.toContain("unit: previous.unit || meta.unit,");
+  });
+
+
   it("keeps catalog actions compact and accessible on phones", () => {
     expect(ULC_LINZ_APP_CSS).toContain(
       ".exercise-catalog-hero-actions .button {",
