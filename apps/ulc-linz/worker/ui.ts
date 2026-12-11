@@ -2685,6 +2685,7 @@ let selfRegistrationLoading = false;
 let selfRegistrationSavingKeys = new Set();
 let selfRegistrationConflictReloadPending = false;
 let selfRegistrationWeekStart = "";
+let selfRegistrationWeekLoaded = false;
 let selfRegistrationOptions = [];
 let selfRegistrationNoteDrafts = new Map();
 let selfRegistrationProxy = null;
@@ -3256,6 +3257,7 @@ function resetAttendanceSessionState() {
   selfRegistrationSavingKeys = new Set();
   selfRegistrationConflictReloadPending = false;
   selfRegistrationWeekStart = "";
+  selfRegistrationWeekLoaded = false;
   selfRegistrationOptions = [];
   selfRegistrationNoteDrafts.clear();
   closeSelfRegistrationProxy();
@@ -3541,6 +3543,7 @@ async function bootstrapSelfRegistration() {
   selfRegistrationLoading = false;
   selfRegistrationSavingKeys = new Set();
   selfRegistrationWeekStart = localWeekStart(new Date());
+  selfRegistrationWeekLoaded = false;
   selfRegistrationOptions = [];
   selfRegistrationNoteDrafts.clear();
   closeSelfRegistrationProxy();
@@ -3564,8 +3567,12 @@ async function bootstrapSelfRegistration() {
     ) {
       throw new Error("INVALID_SELF_REGISTRATION_CONTRACT");
     }
+    // The single day GET proves access and contract. The other six
+    // weekday GETs are deferred until the registration screen is opened.
     selfRegistrationReady = true;
-    await loadSelfRegistration(true, new Map([[probeDate, probe]]));
+    selfRegistrationWeekLoaded = false;
+    renderSelfRegistration();
+    refreshAppAvailability();
   } catch (error) {
     if (generation !== attendanceSessionGeneration) return;
     selfRegistrationReady = false;
@@ -3627,10 +3634,12 @@ async function loadSelfRegistration(
     }
     selfRegistrationWeekStart = weekStart;
     selfRegistrationOptions = options;
+    selfRegistrationWeekLoaded = true;
     selfRegistrationReady = true;
   } catch (error) {
     if (generation !== attendanceSessionGeneration) return;
     selfRegistrationOptions = [];
+    selfRegistrationWeekLoaded = false;
     if (!wasReady || error?.status === 403) {
       selfRegistrationReady = false;
     }
@@ -4280,6 +4289,11 @@ function prepareSelfRegistrationView() {
     selfRegistrationWeekStart = localWeekStart(new Date());
   }
   renderSelfRegistrationWeekLabel();
+  // No speculative data loading: only an authenticated, already
+  // authorized screen enters here. Existing request-generation and
+  // in-flight guards prevent stale writes and duplicate weekly reads.
+  if (selfRegistrationReady && !selfRegistrationLoading &&
+      !selfRegistrationWeekLoaded) void loadSelfRegistration();
 }
 
 function localWeekStart(date) {
