@@ -14,8 +14,8 @@
  * Stage or Production. The signed P05 assembler is used read-only.
  */
 import {createHash} from "node:crypto";
-import {access,copyFile,mkdir,readFile,readdir} from "node:fs/promises";
-import {dirname,join,relative,resolve,sep} from "node:path";
+import {access,copyFile,lstat,mkdir,readFile,readdir,realpath} from "node:fs/promises";
+import {basename,dirname,join,parse,relative,resolve,sep} from "node:path";
 import {fileURLToPath} from "node:url";
 import {assembleP05StageCandidate,cleanupP05StageCandidate,
   P05_REVISION} from "./ulc-linz-p05-stage-candidate.mjs";
@@ -25,8 +25,48 @@ const SOURCE_DIRS=Object.freeze([
   "apps/ulc-linz/test",
 ]);
 const sha256=bytes=>createHash("sha256").update(bytes).digest("hex");
+function containedBy(target,base){
+  const rel=relative(base,target);
+  return rel==="" || (rel!==".." && !rel.startsWith(".."+sep));
+}
+/** Reject symlinks in every *existing* directory component, including
+ * start directories and parents of not-yet-created export roots. */
+async function assertDirectoryAncestors(path,{allowMissing=false}={}){
+  const absolute=resolve(path),root=parse(absolute).root;
+  let next=root,missing=false;
+  for(const segment of absolute.slice(root.length).split(sep).filter(Boolean)){
+    next=join(next,segment);
+    if(missing)continue;
+    try{
+      const meta=await lstat(next);
+      if(meta.isSymbolicLink() || !meta.isDirectory())
+        throw Error("K03b STOP: symlink or non-directory in path: "+next);
+    }catch(error){
+      if(allowMissing && error.code==="ENOENT"){missing=true;continue;}
+      throw error;
+    }
+  }
+}
+/** Resolve the longest existing ancestor without ever traversing a symlink.
+ * The remainder is a new path and is not dereferenced. */
+async function projectedPhysicalDirectory(path){
+  let existing=resolve(path);
+  const suffix=[];
+  while(true){
+    try{return resolve(await realpath(existing),...suffix.reverse());}
+    catch(error){
+      if(error.code!=="ENOENT")throw error;
+      const parent=dirname(existing);
+      if(parent===existing)throw Error("K03b STOP: no existing output ancestor");
+      suffix.push(basename(existing));
+      existing=parent;
+    }
+  }
+}
+
 
 async function sourcePaths(root){
+  await assertDirectoryAncestors(root);
   const paths=[];
   async function visit(name){
     for(const entry of (await readdir(join(root,name),{withFileTypes:true}))
@@ -37,7 +77,10 @@ async function sourcePaths(root){
       else throw Error("K03b STOP: unsupported source entry: "+path);
     }
   }
-  for(const name of SOURCE_DIRS)await visit(name);
+  for(const name of SOURCE_DIRS){
+    await assertDirectoryAncestors(join(root,name));
+    await visit(name);
+  }
   return paths.sort();
 }
 async function digestTree(root,paths){
@@ -60,17 +103,25 @@ async function assertFreshDirectory(path){
   await mkdir(path,{recursive:true});
 }
 async function exportTree(from,to,files){
-  if(relative(resolve(from),resolve(to))==="" ||
-    !relative(resolve(from),resolve(to)).startsWith(".."+sep) &&
-     relative(resolve(from),resolve(to))!==".."){
-    throw Error("K03b STOP: output must be outside assembled source");
-  }
+  // Validate *before* any filesystem mutation: a lexical test alone is
+  // bypassable when a parent of the export directory is a symlink.
+  await assertDirectoryAncestors(from);
+  await assertDirectoryAncestors(to,{allowMissing:true});
+  const physicalSource=await realpath(from);
+  const physicalTarget=await projectedPhysicalDirectory(to);
+  if(containedBy(resolve(to),resolve(from)) ||
+     containedBy(physicalTarget,physicalSource))
+    throw Error("K03b STOP: export target inside assembled source");
   await assertFreshDirectory(to);
+  await assertDirectoryAncestors(to);
+  if((await realpath(to))!==physicalTarget)
+    throw Error("K03b STOP: export root changed during validation");
   for(const path of files){
     await mkdir(dirname(join(to,path)),{recursive:true});
     await copyFile(join(from,path),join(to,path));
   }
 }
+
 const options=argsFrom(process.argv.slice(2));
 const candidate=await assembleP05StageCandidate({keepBuild:true});
 try{
