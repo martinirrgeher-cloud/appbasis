@@ -1,0 +1,94 @@
+# K04b CANONICAL Stage Worker-only release. No push/PR deploys, no SQL,
+# no migration, no Production write; requires separate explicit operator GO.
+name: ULC K04 – kanonische Testversion aktualisieren (STAGE ONLY)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Exact Stage-only GO: ULC-K04-CANONICAL-STAGE-ONLY"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  canonical-stage-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'ULC-K04-CANONICAL-STAGE-ONLY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: generated-preview-ulc-linz
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANONICAL_RELEASE_GO: ${{ inputs.confirmation }}
+    steps:
+      - name: Require independent, exact first-attempt approved STAGE-only dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$CANONICAL_RELEASE_GO" = "ULC-K04-CANONICAL-STAGE-ONLY"
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-k04-canonical-stage-release.yml@refs/heads/main" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify K04 contracts and canonical source without Provider mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-k04-canonical-release-adapter.mjs
+          node --check tooling/ulc-linz-k04-canonical-stage-release.mjs
+          node --test tooling/ulc-linz-k04-canonical-release-adapter.test.mjs \
+            tooling/ulc-linz-k04-canonical-stage-release.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: READ-ONLY exact main CI, signed P05/T54, Cloudflare, Neon70-v3, Hyperdrive and 401/403 preflight
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+        run: node tooling/ulc-linz-k04-canonical-stage-release.mjs preflight
+      - name: Build SAME canonical JS for Stage and Production with approved live bindings (DRY RUN ONLY)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-k04-canonical-stage-release.mjs build
+      - name: Deploy exact canonical Stage Worker ONLY; verify unchanged Production and protected API
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-k04-canonical-stage-release.mjs deploy
+      - name: Record verified STAGE-only K04 canonical success; no Production ledger update
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-k04-canonical-stage-release.mjs record
+      - name: Cleanup only K04-owned generated config files
+        if: always()
+        run: node tooling/ulc-linz-k04-canonical-stage-release.mjs cleanup
