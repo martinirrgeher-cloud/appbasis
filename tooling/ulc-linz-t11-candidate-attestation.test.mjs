@@ -43,6 +43,25 @@ test("K03b keeps original T11 Postgres provenance without repinning canonical so
     /ULC T11 candidate review denied/);
 });
 
+test("K03b keeps every originally signed T11 source and test SHA bound to the reviewed commit",async()=>{
+  const evidence=await load();
+  const reviewed="39e2be22c5340dc01519404d17a3987274f938c1";
+  assert.equal(evidence.reviewedSource.length,16);
+  assert.equal(evidence.reviewedTests.length,9);
+  for(const entry of [...evidence.reviewedSource,...evidence.reviewedTests]) {
+    const source=spawnSync("git",["show",reviewed+":"+entry.path],
+      {cwd:root,encoding:null,maxBuffer:4_000_000});
+    assert.equal(source.status,0,entry.path);
+    const bytes=source.stdout;
+    const hash=createHash("sha1")
+      .update("blob "+bytes.length+"\0","utf8").update(bytes).digest("hex");
+    assert.equal(hash,entry.gitBlobSha,entry.path);
+  }
+  const result=await verifyUlcT11DocumentationCandidate(root);
+  assert.equal(result.verifiedSourceCount,16);
+  assert.equal(result.verifiedTestCount,9);
+});
+
 test("T11 candidate fails closed on tampering, missing security scope or attempted authorization",async()=>{
   const valid=await load();
   const cases=[
