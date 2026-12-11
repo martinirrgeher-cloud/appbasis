@@ -52,13 +52,25 @@ export async function assertUlcProtectedCatalogT54PreviewReadiness(
   return assertProtectedCatalogReadiness(applicationSql, "preview", true);
 }
 
+/** K04 canonical 70-table T54 Production ONLY: DELETE option, never
+ * TRUNCATE; original 69/70 historical Production guard stays unchanged. */
+export async function assertUlcProtectedCatalogT54ProductionReadiness(
+  applicationSql: UlcProtectedCatalogPreviewReadinessClient,
+): Promise<void> {
+  return assertProtectedCatalogReadiness(applicationSql, "production", false, true);
+}
+
 async function assertProtectedCatalogReadiness(
   applicationSql: UlcProtectedCatalogPreviewReadinessClient,
   environment: "preview" | "production",
   t54PreviewDelete = false,
+  t54ProductionDelete = false,
 ): Promise<void> {
   if(t54PreviewDelete && environment !== "preview")
     throw new UlcProtectedCatalogUnavailableError();
+  if(t54ProductionDelete && environment !== "production")
+    throw new UlcProtectedCatalogUnavailableError();
+  const t54Delete = t54PreviewDelete || t54ProductionDelete;
   if (!applicationSql || typeof applicationSql.begin !== "function") {
     throw new UlcProtectedCatalogUnavailableError();
   }
@@ -83,7 +95,7 @@ async function assertProtectedCatalogReadiness(
             has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
             AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
             AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
-            AND ${t54PreviewDelete
+            AND ${t54Delete
               ? "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')"
               : "NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')"}
             AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
@@ -165,7 +177,7 @@ async function assertProtectedCatalogReadiness(
       const row = rows?.[0];
       if (
         rows?.length !== 1 ||
-        (t54PreviewDelete && row?.public_tables !== 70) ||
+        (t54Delete && row?.public_tables !== 70) ||
         row?.database_name !== (environment === "production" ? "neondb" : "appbasis_ulc_linz_preview") ||
         row?.principal_name !== (environment === "production" ? "ulc_linz_application" : "appbasis_ulc_linz_preview_application") ||
         !(
