@@ -91,7 +91,7 @@ const CONTRACTS = Object.freeze([
     markers: [
       "const existing = [...new Set([",
       "    current,",
-      '![ "all", "uncategorized"',
+      '"uncategorized", "__new__"',
     ],
   },
   {
@@ -99,14 +99,9 @@ const CONTRACTS = Object.freeze([
     file: "postgres.ts",
     markers: [
       "exerciseCatalogOptions",
-      "vocabulary:exerciseCatalogOptions",
     ],
   },
 ]);
-
-// A regular ASCII space inside the original category filter is NOT part
-// of the API contract; use precise non-whitespace tokens for that check.
-CONTRACTS[7].markers[2] = '"uncategorized", "__new__"';
 
 const READINESS = Object.freeze([
   "exercise-catalog-protected-runtime-readiness.ts",
@@ -133,6 +128,10 @@ export function assertK03cSharedFeatureContracts(trees) {
           " (" + contract.name + "): " + marker);
     }
     verified.push(contract.name);
+  }
+  for(const [mode, files] of Object.entries(trees)) {
+    assert.match(files.get("postgres.ts"), /vocabulary:\\s*exerciseCatalogOptions/,
+      mode + " must wire the option vocabulary into block writes");
   }
   return verified;
 }
