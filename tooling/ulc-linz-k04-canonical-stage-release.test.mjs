@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {readFile,mkdtemp,mkdir,writeFile,rm,symlink} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
-import {resolve} from "node:path";
+import {resolve,join} from "node:path";
+import {tmpdir} from "node:os";
 import {K04_STAGE_EVIDENCE,K04_STAGE_SUCCESS,
-  assertK04UnchangedHyperdriveOrigins}
+  assertK04UnchangedHyperdriveOrigins,inspectK04WorkerBundles}
   from "./ulc-linz-k04-canonical-stage-release.mjs";
 
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
@@ -166,4 +167,29 @@ test("K04 preflight pins real secret-free Hyperdrive origins; final deployment f
   assert.match(deploy,/await originFence\(s\)/);
   const record=source.slice(source.indexOf("async function record(){"));
   assert.match(record,/await originFence\(s\)/);
+});
+
+test("K04 signs exact Worker JS paths, lengths and hashes, rejecting rename/swap and symlinks",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"ulc-k04-bundle-test-"));
+  const left=join(root,"stage"),right=join(root,"production");
+  const fileA="a".repeat(1500),fileB="b".repeat(1800);
+  try{
+    await mkdir(left,{recursive:true});
+    await mkdir(right,{recursive:true});
+    await writeFile(join(left,"index.js"),fileA);
+    await writeFile(join(left,"chunk.js"),fileB);
+    await writeFile(join(right,"index.js"),fileA);
+    await writeFile(join(right,"chunk.js"),fileB);
+    const first=await inspectK04WorkerBundles(left);
+    assert.deepEqual(first,await inspectK04WorkerBundles(right));
+    assert.deepEqual(first.map(x=>x.path),["chunk.js","index.js"]);
+    assert.equal(first.find(x=>x.path==="index.js").bytes,1500);
+    assert.equal(first.find(x=>x.path==="chunk.js").bytes,1800);
+    // A sorted array of raw hashes would be identical after this swap.
+    await writeFile(join(right,"index.js"),fileB);
+    await writeFile(join(right,"chunk.js"),fileA);
+    assert.notDeepEqual(first,await inspectK04WorkerBundles(right));
+    await symlink(join(left,"index.js"),join(right,"linked.js"));
+    await assert.rejects(inspectK04WorkerBundles(right),/STOP/);
+  }finally{await rm(root,{recursive:true,force:true});}
 });
