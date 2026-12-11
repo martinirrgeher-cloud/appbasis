@@ -66,6 +66,19 @@ async function assertVerifiedBlockUsageReadiness(
           current_user AS principal_name,
           (SELECT count(*)::int FROM pg_catalog.pg_tables
             WHERE schemaname = 'public') AS public_tables,
+          -- Exact 70-table T29 admission with option rights and UPDATE fences.
+          CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
+            OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
+            OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL
+            OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL
+          THEN false ELSE
+            has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')
+            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')
+            AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')
+            AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')
+            AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')
+            AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')
+          END AS t29_option_schema_ready,
           -- 66 legacy tables are valid for the independent protected block
           -- writer; a future 68-table schema is valid ONLY with both separately
           -- reviewed protected catalog relations present.
@@ -177,7 +190,8 @@ async function assertVerifiedBlockUsageReadiness(
             row?.training_subject_marker_exists === false &&
             row?.training_subject_fence_triggers === 0 &&
             row?.may_access_training_subject_marker === false) ||
-          (row?.public_tables === 69 &&
+          ((row?.public_tables === 69 ||
+            (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) &&
             row?.catalog_favorite_guard_exists === true &&
             row?.catalog_subject_guard_exists === true &&
             row?.training_subject_marker_exists === true &&

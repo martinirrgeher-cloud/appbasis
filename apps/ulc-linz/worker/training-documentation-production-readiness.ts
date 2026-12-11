@@ -29,6 +29,19 @@ export async function assertUlcTrainingDocumentationProductionReadiness(
       const rows = await transaction.unsafe([
         "SELECT current_database() AS database_name, current_user AS principal_name,",
         "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS public_tables,",
+        // T29: only exact 70-table source with options ACL and parameter UPDATE.
+        "CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL",
+        "  OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL",
+        "  OR to_regclass('public.appbasis_exercise_catalog_parameter') IS NULL",
+        "  OR to_regclass('public.ulc_linz_exercise_parameter') IS NULL",
+        "THEN false ELSE",
+        "  has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')",
+        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')",
+        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')",
+        "  AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')",
+        "  AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')",
+        "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')",
+        "END AS t29_option_schema_ready,",
         "to_regclass('public.appbasis_training_documentation') IS NOT NULL AS documentation_exists,",
         "to_regclass('public.appbasis_training_documentation_revision') IS NOT NULL AS revision_exists,",
         "to_regclass('public.appbasis_training_documentation_subject_deletion') IS NOT NULL AS marker_exists,",
@@ -74,7 +87,8 @@ export async function assertUlcTrainingDocumentationProductionReadiness(
         rows?.length !== 1 ||
         row?.database_name !== "neondb" ||
         row?.principal_name !== "ulc_linz_application" ||
-        row?.public_tables !== 69 ||
+        !(row?.public_tables === 69 ||
+          (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) ||
         row?.documentation_exists !== true ||
         row?.revision_exists !== true ||
         row?.marker_exists !== true ||
