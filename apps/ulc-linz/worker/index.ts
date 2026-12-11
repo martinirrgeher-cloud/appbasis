@@ -3602,6 +3602,8 @@ async function exerciseCatalogModuleResponse(
             privateVideoUpload:
               runtime.exerciseCatalogRuntimeMode === "standard-module" &&
               runtime.exerciseCatalogMediaStore !== null,
+            // Optional extension; older and Production runtimes remain usable.
+            optionManagement: runtime.exerciseCatalogOptions !== undefined,
           },
         },
         access: { view: true, edit: access.canEdit },
@@ -4747,6 +4749,7 @@ async function athletesModuleResponse(
     module: {
       moduleId: "athletes",
       capabilities: ATHLETE_CAPABILITIES,
+      optionsEnabled: runtime.exerciseCatalogOptions !== undefined,
     },
     access: {
       view: true,
