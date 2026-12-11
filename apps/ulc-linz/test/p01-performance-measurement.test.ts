@@ -56,23 +56,57 @@ describe("ULC P01 browser latency baseline", () => {
     tick(42);
     api.record("startup.modules", api.now() - before);
     expect(api.apiLabel("/api/modules/kindertraining/session?sessionDate=2026-12-10&groupId=secret", "GET"))
-      .toBe("api.get.kindertraining");
+      .toBe("api.get.kindertraining-session");
     expect(api.apiLabel("/api/modules/training-plans/abc?athleteId=private", "POST"))
       .toBe("api.write.training-plans");
     expect(api.navigationLabel("training-documentation")).toBe("nav.training-documentation");
     expect(api.navigationLabel("PRIVATE_ACCOUNT_IDENTIFIER")).toBe("nav.other");
 
     [12, 18, 30, 70].forEach((value, i) => {
-      api.record("api.get.kindertraining", value, i === 3);
+      api.record("api.get.kindertraining-session", value, i === 3);
     });
     const report = browser.ulcPerformanceReport();
     expect(report.version).toBe(1);
     expect(report.metrics.find((row) => row.group === "startup.modules"))
       .toMatchObject({ calls: 1, p50Ms: 42, p95Ms: 42 });
-    expect(report.metrics.find((row) => row.group === "api.get.kindertraining"))
+    expect(report.metrics.find((row) => row.group === "api.get.kindertraining-session"))
       .toMatchObject({ calls: 4, errors: 1, meanMs: 32.5, p50Ms: 18, p95Ms: 70 });
     expect(Object.isFrozen(report)).toBe(true);
     expect(Object.isFrozen(report.metrics)).toBe(true);
+  });
+
+  it("uses P05's six distinct and anonymous exact endpoint labels without leaking IDs", () => {
+    const { api, browser } = mount();
+    const routes: [string, string][] = [
+      ["/api/modules/kids/session", "kids-session"],
+      ["/api/modules/youth-categories", "youth-categories"],
+      ["/api/modules/kindertraining/calendar", "kindertraining-calendar"],
+      ["/api/modules/kindertraining/session", "kindertraining-session"],
+      ["/api/modules/kindertraining/sessions", "kindertraining-week"],
+      ["/api/modules/kindertraining/registration", "kindertraining-registration"],
+      ["/api/modules/kindertraining/registration/proxy", "kindertraining-registration"],
+    ];
+    routes.forEach(([path, label], index) => {
+      const decorated = path + "?groupId=private-athlete-" + index + "&token=hidden";
+      expect(api.apiLabel(decorated, "GET")).toBe("api.get." + label);
+      api.record(api.apiLabel(decorated, "GET"), index + 10, index === 6);
+    });
+    // Unknown suffixes are still grouped by the existing module fallback.
+    expect(api.apiLabel("/api/modules/kindertraining/unknown?key=private", "GET"))
+      .toBe("api.get.kindertraining");
+    expect(api.apiLabel("/api/modules/kids/session/unknown?key=private", "GET"))
+      .toBe("api.get.kids");
+    expect(api.apiLabel("/api/modules/kindertraining/session?groupId=private", "POST"))
+      .toBe("api.write.kindertraining-session");
+    const report = browser.ulcPerformanceReport();
+    expect(report.metrics.find(row => row.group === "api.get.kindertraining-registration"))
+      .toMatchObject({ calls: 2, errors: 1 });
+    expect(report.metrics).toHaveLength(6);
+    for (const forbidden of ["private-athlete", "token", "hidden", "groupId", "?"]) {
+      expect(JSON.stringify(report)).not.toContain(forbidden);
+    }
+    api.record("api.get.private-athlete", 20);
+    expect(browser.ulcPerformanceReport().metrics).toEqual(report.metrics);
   });
 
   it("drops user identifiers and never stores raw URLs, query strings, tokens or responses", () => {
