@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { protectedUlcProductionRuntimeOptions,
-  protectedUlcCanonicalRuntimeOptions } from "../worker/production-protected";
+import { protectedUlcProductionRuntimeOptions } from "../worker/production-protected";
+import { protectedUlcCanonicalRuntimeOptions } from "../worker/canonical-protected";
 
 describe("ULC production private protected entrypoint", () => {
   it("forces four production guards, retains credentials and stays immutable", () => {
