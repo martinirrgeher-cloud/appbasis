@@ -70,6 +70,49 @@ describe("K03b T54: disabled-by-default catalog keeps full legacy edit contracts
       .toContain(".exercise-options-manager[hidden]");
   });
 
+  it("opens legacy {item} detail without vocabulary and validates T54 detail snapshots",async()=>{
+    const script=ULC_EXERCISE_CATALOG_SCRIPT;
+    const start=script.indexOf("async function openExerciseCatalogItem(id) {");
+    const end=script.indexOf("\nfunction newExerciseCatalogItem()",start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const run=new Function("payload","enabled","effects",[
+      "let exerciseCatalogReady=true,exerciseCatalogBusy=false,exerciseCatalogSessionGeneration=1;",
+      "let exerciseCatalogSelectedId=null;",
+      "const elements={exerciseCatalogMessage:{},exerciseCatalogSuccess:{}};",
+      "function setExerciseCatalogBusy(value){exerciseCatalogBusy=value;}",
+      "function showMessage(_element,message){if(message)effects.error=message;}",
+      "async function requestJson(){return payload;}",
+      "function exerciseCatalogOptionManagementEnabled(){return enabled;}",
+      "function isExerciseCatalogOption(value){return value?.kind==='category'&&value.key==='strength';}",
+      "function applyExerciseCatalogVocabulary(values){effects.vocabulary=values;}",
+      "function isExerciseCatalogItem(value){return value?.id==='exercise-a';}",
+      "function populateExerciseCatalogEditor(item){effects.item=item;}",
+      script.slice(start,end),
+      "return openExerciseCatalogItem('exercise-a').then(()=>({id:exerciseCatalogSelectedId,busy:exerciseCatalogBusy}));",
+    ].join("\n")) as (payload:unknown,enabled:boolean,effects:Record<string,unknown>)=>
+      Promise<{id:string|null,busy:boolean}>;
+    const item={id:"exercise-a",name:"Historische Übung"};
+    const legacy:Record<string,unknown>={};
+    expect(await run({item},false,legacy)).toEqual({id:item.id,busy:false});
+    expect(legacy.item).toEqual(item);
+    expect(legacy.vocabulary).toBeUndefined();
+    expect(legacy.error).toBeUndefined();
+    const ignored:Record<string,unknown>={};
+    await run({item,vocabulary:[{kind:"invalid"}]},false,ignored);
+    expect(ignored.item).toEqual(item);
+    expect(ignored.error).toBeUndefined();
+    const vocabulary=[{kind:"category",key:"strength"}];
+    const verified:Record<string,unknown>={};
+    expect(await run({item,vocabulary},true,verified)).toEqual({id:item.id,busy:false});
+    expect(verified.vocabulary).toEqual(vocabulary);
+    expect(verified.item).toEqual(item);
+    const invalid:Record<string,unknown>={};
+    expect(await run({item},true,invalid)).toEqual({id:null,busy:false});
+    expect(invalid.item).toBeUndefined();
+    expect(invalid.error).toBe("Die Übung konnte nicht geladen werden.");
+  });
+
   it("hides central masterdata options until existing auth bootstrap says enabled",()=>{
     const html=ULC_LINZ_APP_HTML;
     const script=ULC_LINZ_APP_SCRIPT;
