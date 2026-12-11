@@ -18,8 +18,11 @@ test("P01 patch exactly reproduces reviewed UI, not an approximate merge",async(
     {encoding:"utf8",maxBuffer:2_000_000});
   assert.equal(base.status,0);
   const patch=readP01UiPatch();
-  const actual=await readFile(UI,"utf8");
-  assert.equal(replayExactUiHunks(base.stdout,patch),actual);
+  const reviewed=spawnSync("git",["show",P01_REVIEWED_SHA+":"+UI],
+    {encoding:"utf8",maxBuffer:2_000_000});
+  assert.equal(reviewed.status,0);
+  assert.ok(reviewed.stdout.length>0);
+  assert.equal(replayExactUiHunks(base.stdout,patch),reviewed.stdout);
   assert.throws(()=>replayExactUiHunks("unrelated",patch),/source drift/);
   assert.throws(()=>graftP01Ui("unrelated",patch),/T52\/T46/);
 });
@@ -38,6 +41,9 @@ test("P01 candidate is an additive T52/T54 Stage build, no SQL or provider write
     assert.equal(proof.requiresSeparateStageWorkerGo,true);
     // The historical build must use original reviewed P01 source, regardless
     // of later changes in the normal canonical checkout.
+    const committedUi=spawnSync("git",["show",P01_REVIEWED_SHA+":"+UI],
+      {encoding:"utf8",maxBuffer:2_000_000});
+    assert.equal(committedUi.status,0);
     const committedMetrics=spawnSync("git",["show",P01_REVIEWED_SHA+":"+METRICS],
       {encoding:"utf8",maxBuffer:2_000_000});
     const committedTest=spawnSync("git",["show",P01_REVIEWED_SHA+":"+REVIEWED_TEST],
@@ -51,6 +57,9 @@ test("P01 candidate is an additive T52/T54 Stage build, no SQL or provider write
       const optionUi=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
       const catalog=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-ui.ts"),"utf8");
       const blocks=await readFile(join(root,"apps/ulc-linz/worker/training-blocks-service.ts"),"utf8");
+      // The Stage UI must remain composed from the pinned reviewed P01
+      // feature and prior signed overlays, never mutable canonical ui.ts.
+      assert.ok(committedUi.stdout.includes("ULC_PERFORMANCE_SCRIPT"));
       assert.ok(ui.includes(P01_STAGE_MARKER));
       assert.match(ui,/T46_ALPHABETISCHE_DROPDOWNS_V1/);
       assert.match(ui,/ULC_LINZ_CANDIDATE_REVISION:ulc-t52-individual-sets-stage-20261208/);
