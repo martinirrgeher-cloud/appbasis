@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
-import {K04_STAGE_EVIDENCE,K04_STAGE_SUCCESS}
+import {K04_STAGE_EVIDENCE,K04_STAGE_SUCCESS,
+  assertK04UnchangedHyperdriveOrigins}
   from "./ulc-linz-k04-canonical-stage-release.mjs";
 
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
@@ -103,4 +104,66 @@ test("K04 Stage cannot run provider phases from import, tests or a wrong CLI mod
   assert.match(script,/if\(name!=="cleanup"\)guard\(\)/);
   assert.match(script,/must\(Object\.hasOwn\(modes,name\),"unknown Stage release command"\)/);
   assert.match(script,/const modes=Object\.freeze\(\{preflight,build,deploy,record,cleanup\}\)/);
+});
+
+test("K04 preflight pins real secret-free Hyperdrive origins; final deployment fence compares IDs AND targets",async()=>{
+  const base={
+    stageApplication:{
+      id:"00000000-0000-4000-8000-000000000001",
+      name:"appbasis-ulc-linz-preview",scheme:"postgresql",
+      host:"ep-stage.abc.eu-central-1.aws.neon.tech",port:5432,
+      database:"appbasis_ulc_linz_preview",
+      user:"appbasis_ulc_linz_preview_application",cachingDisabled:true,
+    },
+    stageSecurityLog:{
+      id:"00000000-0000-4000-8000-000000000002",
+      name:"appbasis-ulc-linz-preview-security-log",scheme:"postgresql",
+      host:"ep-stage.abc.eu-central-1.aws.neon.tech",port:5432,
+      database:"appbasis_ulc_linz_preview",
+      user:"appbasis_ulc_linz_preview_security_log",cachingDisabled:true,
+    },
+    productionApplication:{
+      id:"00000000-0000-4000-8000-000000000003",
+      name:"appbasis-ulc-linz-production",scheme:"postgresql",
+      host:"ep-prod.def.eu-central-1.aws.neon.tech",port:5432,
+      database:"neondb",user:"ulc_linz_application",cachingDisabled:false,
+    },
+  };
+  const cloned=()=>structuredClone(base);
+  assert.equal(assertK04UnchangedHyperdriveOrigins(base,cloned()),true);
+  for(const name of Object.keys(base)){
+    for(const [field,value] of [
+      ["id","00000000-0000-4000-8000-000000000099"],
+      ["host","retargeted-neon.example"],
+      ["database","neondb-clone"],["user","wrong_user"],
+      ["port",5433],["scheme","invalid"],["cachingDisabled",!base[name].cachingDisabled],
+    ]){
+      const changed=cloned();changed[name][field]=value;
+      assert.throws(()=>assertK04UnchangedHyperdriveOrigins(base,changed),
+        /STOP/,"same-ID origin drift must be rejected: "+name+" "+field);
+    }
+  }
+  assert.throws(()=>assertK04UnchangedHyperdriveOrigins(null,base),/STOP/);
+  const missing=cloned();delete missing.stageSecurityLog;
+  assert.throws(()=>assertK04UnchangedHyperdriveOrigins(base,missing),/STOP/);
+  const unexpected=cloned();unexpected.stageApplication.password="SECRET";
+  assert.throws(()=>assertK04UnchangedHyperdriveOrigins(base,unexpected),/STOP/);
+  const alteredBase=cloned();alteredBase.stageApplication.host="other.example";
+  assert.throws(()=>assertK04UnchangedHyperdriveOrigins(alteredBase,cloned()),/STOP/);
+
+  const source=await read(SCRIPT);
+  assert.match(source,/const originSnapshot=await liveHyperdriveOrigins\(baseline\)/);
+  assert.match(source,/JSON.stringify\(\{\.\.\.baseline,originSnapshot/);
+  assert.match(source,/async function originFence\(s\)\{/);
+  assert.match(source,/assertK04UnchangedHyperdriveOrigins\(s.originSnapshot,current\)/);
+  const fence=source.slice(source.indexOf("async function fence(){"),source.indexOf("function sourceDigest(){"));
+  assert.match(fence,/await originFence\(s\)/);
+  const deploy=source.slice(source.indexOf("async function deploy(){"),source.indexOf("async function record(){"));
+  const lastFence=deploy.lastIndexOf("s=await fence()");
+  const wrangler=deploy.indexOf('command("pnpm",["exec","wrangler","deploy"');
+  assert.ok(lastFence>0&&wrangler>lastFence,
+    "fresh origin fence must immediately precede only Stage Worker write");
+  assert.match(deploy,/await originFence\(s\)/);
+  const record=source.slice(source.indexOf("async function record(){"));
+  assert.match(record,/await originFence\(s\)/);
 });
