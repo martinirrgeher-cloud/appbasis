@@ -1834,6 +1834,7 @@ describe("generated identity+permissions Worker entrypoint", () => {
           usageHistory: true,
           multipleExternalVideos: true,
           privateVideoUpload: false,
+          optionManagement: false,
         },
       },
       access: { view: true, edit: true },
