@@ -21,6 +21,10 @@ const writer = section(
   "function trainingPlanWriteLeaveBackup(existing) {",
   "\nfunction trainingPlanClearLeaveBackup(",
 );
+const clearing = section(
+  "function trainingPlanClearLeaveBackup(subjectId, planDate) {",
+  "\nfunction persistTrainingPlanOnPageHide()",
+);
 if (!keys.includes("appbasis.training-plan.leave-backup.v1") ||
     !keys.includes("appbasis.training-plan.leave-backup.v3") ||
     !writer.includes("version: 3,")) {
@@ -74,16 +78,18 @@ function harness() {
     'let trainingPlanSelectedSubjectId = "athlete-1";\n' +
     'let trainingPlanEditorDate = "2026-11-10";\n' +
     'let trainingPlanDraft = null;\n' +
-    reader + "\n" + writer + "\n" +
+    reader + "\n" + writer + "\n" + clearing + "\n" +
     "return {setSession: setTrainingPlanSessionIdentity, " +
     "read: trainingPlanReadLeaveBackup, " +
     "write: trainingPlanWriteLeaveBackup, " +
+    "clear: trainingPlanClearLeaveBackup, " +
     "setDraft: value => { trainingPlanDraft = value; }};",
   );
   const app = make(store) as {
     setSession: (id: string) => void;
     read: () => {version: number; draft: {items: unknown[]}} | null;
     write: (existing: {id: string; currentRevision: number}) => void;
+    clear: (subjectId: string, planDate: string) => void;
     setDraft: (draft: unknown) => void;
   };
   return {
@@ -134,6 +140,45 @@ describe("K03d T52 recovery isolation against stale T51 tabs", () => {
     expect(app.read()).toBeNull();
     expect(app.data.get(LEGACY_KEY)).toBe(old);
     expect(app.data.has(V3_KEY)).toBe(false);
+  });
+
+  it("discards BOTH v3 and matching v2 drafts so a stale backup cannot reappear", () => {
+    const app = harness();
+    app.setSession("user-1");
+    app.data.set(V3_KEY, JSON.stringify(snapshot(3, DETAILED)));
+    app.data.set(LEGACY_KEY, JSON.stringify(snapshot(2, LEGACY)));
+    app.clear("athlete-1", "2026-11-10");
+    expect(app.data.has(V3_KEY)).toBe(false);
+    expect(app.data.has(LEGACY_KEY)).toBe(false);
+    expect(app.read()).toBeNull();
+  });
+
+  it("never clears a backup for a different date, subject or identity", () => {
+    for (const change of [
+      {planDate: "2026-11-11"}, {subjectId: "athlete-2"},
+      {identityId: "user-2"},
+    ]) {
+      const app = harness();
+      app.setSession("user-1");
+      const v3 = JSON.stringify({...snapshot(3, DETAILED), ...change});
+      const v2 = JSON.stringify({...snapshot(2, LEGACY), ...change});
+      app.data.set(V3_KEY, v3);
+      app.data.set(LEGACY_KEY, v2);
+      app.clear("athlete-1", "2026-11-10");
+      expect(app.data.get(V3_KEY)).toBe(v3);
+      expect(app.data.get(LEGACY_KEY)).toBe(v2);
+    }
+  });
+
+  it("clears the matching v2 backup even when a different v3 day is present", () => {
+    const app = harness();
+    app.setSession("user-1");
+    const v3 = JSON.stringify({...snapshot(3, DETAILED),planDate: "2026-11-11"});
+    app.data.set(V3_KEY, v3);
+    app.data.set(LEGACY_KEY, JSON.stringify(snapshot(2, LEGACY)));
+    app.clear("athlete-1", "2026-11-10");
+    expect(app.data.get(V3_KEY)).toBe(v3);
+    expect(app.data.has(LEGACY_KEY)).toBe(false);
   });
 
   it("rejects forged v2 setDetails and clears backups of a previous identity", () => {
