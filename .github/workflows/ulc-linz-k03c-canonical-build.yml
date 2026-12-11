@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - "tooling/ulc-linz-k03c-canonical-offline-build.mjs"
+      - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
+      - "tooling/ulc-linz-k04-canonical-release-adapter.test.mjs"
       - "tooling/ulc-linz-t19-stage-config.mjs"
       - "tooling/generated-production-deploy-config.mjs"
       - "tooling/generated-preview-deploy-config.mjs"
@@ -58,6 +60,8 @@ jobs:
         run: |
           set -euo pipefail
           node --check tooling/ulc-linz-k03c-canonical-offline-build.mjs
+          node --check tooling/ulc-linz-k04-canonical-release-adapter.mjs
+          node --test tooling/ulc-linz-k04-canonical-release-adapter.test.mjs
           node tooling/ulc-linz-k03c-canonical-offline-build.mjs verify
       - name: Verify clean Git source and no provider credentials
         shell: bash
