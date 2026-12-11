@@ -156,7 +156,8 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                           <select id="exercise-catalog-category" required></select>
                         </label>
                         <label>Unterkategorie
-                          <select id="exercise-catalog-subcategory"><option value="">Keine Unterkategorie</option></select>
+                          <select id="exercise-catalog-subcategory" hidden><option value="">Keine Unterkategorie</option></select>
+                          <input id="exercise-catalog-subcategory-legacy" maxlength="100" />
                         </label>
                         <label>Schwierigkeit
                           <select id="exercise-catalog-difficulty">
@@ -171,7 +172,8 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                         </label>
                         <fieldset class="exercise-catalog-wide exercise-catalog-fieldset">
                           <legend>Material (Mehrfachauswahl)</legend>
-                          <div id="exercise-catalog-equipment" class="exercise-catalog-equipment-choices" role="group" aria-label="Material auswählen"></div>
+                          <div id="exercise-catalog-equipment" class="exercise-catalog-equipment-choices" role="group" aria-label="Material auswählen" hidden></div>
+                          <input id="exercise-catalog-equipment-legacy" maxlength="2000" placeholder="Kommagetrennt, z. B. Hütchen, Minihürden" aria-label="Material als Freitext" />
                         </fieldset>
                       </div>
                     </section>
@@ -1062,12 +1064,15 @@ Object.assign(elements, {
   exerciseCatalogName: document.querySelector("#exercise-catalog-name"),
   exerciseCatalogCategory: document.querySelector("#exercise-catalog-category"),
   exerciseCatalogSubcategory: document.querySelector("#exercise-catalog-subcategory"),
+  exerciseCatalogSubcategoryLegacy: document.querySelector("#exercise-catalog-subcategory-legacy"),
+  exerciseCatalogOptionsManager: document.querySelector('[data-exercise-options-source="catalog"]'),
   exerciseCatalogDifficulty: document.querySelector("#exercise-catalog-difficulty"),
   exerciseCatalogGoal: document.querySelector("#exercise-catalog-goal"),
   exerciseCatalogDescription: document.querySelector("#exercise-catalog-description"),
   exerciseCatalogCues: document.querySelector("#exercise-catalog-cues"),
   exerciseCatalogMistakes: document.querySelector("#exercise-catalog-mistakes"),
   exerciseCatalogEquipment: document.querySelector("#exercise-catalog-equipment"),
+  exerciseCatalogEquipmentLegacy: document.querySelector("#exercise-catalog-equipment-legacy"),
   exerciseCatalogVideoUrl: document.querySelector("#exercise-catalog-video-url"),
   exerciseCatalogVideoUrls: document.querySelector("#exercise-catalog-video-urls"),
   exerciseCatalogGroups: document.querySelector("#exercise-catalog-groups"),
