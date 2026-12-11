@@ -660,7 +660,7 @@ async function bootstrapU12() {
       // P05_SESSION_LAZY_BOOT: metadata and module access have been checked;
       // fetch full attendance only for a currently visible section.
       // Existing prepareU12View handles navigation, without caching or prefetch.
-      if (document.querySelector("[data-app-section=\'u12\']:not([hidden])")) {
+      if (document.querySelector("[data-app-section='u12']:not([hidden])")) {
         await loadU12Attendance();
       }
     }
