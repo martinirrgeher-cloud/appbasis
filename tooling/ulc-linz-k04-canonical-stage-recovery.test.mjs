@@ -140,6 +140,9 @@ test("separate recovery workflow is manual, STAGE-only, no SQL/prod write, no re
   assert.match(runner,/if\(isRecovery\(\)\)\{/);
   assert.match(runner,/await originFence\(s\)/);
   assert.match(runner,/await stableStageSmoke\(env\("GITHUB_SHA"\)\)/);
+  assert.match(runner,/\/api\/health\/canonical-build/);
+  assert.match(runner,/marker\.gitSha===expectedSha/);
+  assert.match(runner,/live edge did not serve exact reviewed canonical source/);
   assert.match(runner,/recoveryOfFailedRunId:s\.recoveredFailedRunId/);
   assert.doesNotMatch(runner,/GRANT DELETE ON|REVOKE DELETE ON|ALTER ROLE|psql\s/);
 });
