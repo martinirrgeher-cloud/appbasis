@@ -149,6 +149,16 @@ test("K04 accepts ONLY original isolated live Hyperdrives, auth secret and bindi
   ])assert.throws(()=>assertK04ProtectedBindings("production",list),/STOP/);
   assert.throws(()=>renderK04CanonicalWorkerConfigs({
     ...args,productionBindings:stageBindings}),/STOP/);
+  // Cross-pair collisions (Stage app = Production audit or the reverse)
+  // are dangerous even when within each Worker the two IDs still differ.
+  for(const [name,id] of [
+    ["SECURITY_LOG_HYPERDRIVE",stageBindings[0].id],
+    ["HYPERDRIVE",stageBindings[1].id],
+  ]){
+    const crossed=productionBindings.map(x=>x.name===name?{...x,id}:x);
+    assert.throws(()=>renderK04CanonicalWorkerConfigs({
+      ...args,productionBindings:crossed}),/STOP/);
+  }
 });
 
 test("K04 source-only bundles cannot authorize a production update without a separate canonical Stage LIVE receipt",()=>{
