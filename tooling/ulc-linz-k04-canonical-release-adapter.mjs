@@ -146,16 +146,23 @@ export function buildK04SignedLiveSnapshot({
  * Verify the ACTUAL PostgreSQL CHECK definition and its validated state.
  * A same-named NOT VALID or weakened constraint must never be treated as v3.
  */
+// Pin the WHOLE pg_get_constraintdef() from the independently read-only
+// verified Stage T52/T54-v3 PostgreSQL schema. Token-only checks can be
+// bypassed by weakened expressions such as "... OR TRUE".
+const K04_V3_SET_DETAILS_CHECK=[
+  "CHECK ( CASE WHEN (set_details IS NULL) THEN true",
+  "WHEN (jsonb_typeof(set_details) <> 'array'::text) THEN false",
+  "ELSE ((item_kind = 'exercise'::text) AND",
+  "((jsonb_array_length(set_details) >= 1) AND",
+  "(jsonb_array_length(set_details) <= 30))",
+  "AND (sets_value = (jsonb_array_length(set_details))::text)",
+  "AND (repetitions_value IS NULL) AND (amount_value IS NULL)",
+  "AND (unit_value IS NULL)) END)",
+].join(" ");
 export function assertK04V3SetDetailsConstraint({validated,definition}={}){
-  must(validated===true&&typeof definition==="string"&&
-    /jsonb_array_length\s*\(\s*set_details\s*\)/i.test(definition)&&
-    /jsonb_typeof\s*\(\s*set_details\s*\)/i.test(definition)&&
-    /\bitem_kind\b/i.test(definition)&&
-    /\bsets_value\b/i.test(definition)&&
-    /\brepetitions_value\s+IS\s+NULL\b/i.test(definition)&&
-    /\bamount_value\s+IS\s+NULL\b/i.test(definition)&&
-    /\bunit_value\s+IS\s+NULL\b/i.test(definition),
-    "v3 set_details CHECK missing, not validated or semantically weakened");
+  const normalize=x=>typeof x==="string"?x.replace(/\s+/g," ").trim():null;
+  must(validated===true&&normalize(definition)===K04_V3_SET_DETAILS_CHECK,
+    "v3 set_details CHECK missing, not validated or full contract altered");
   return true;
 }
 
