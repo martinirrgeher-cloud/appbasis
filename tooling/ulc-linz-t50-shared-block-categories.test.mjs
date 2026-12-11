@@ -16,7 +16,7 @@ test("T50 shared exercise categories preserve historical block records and indep
   assert.equal((actual.match(/exerciseCatalogCategories\(\)\.some\(/g)||[]).length,2);
   assert.doesNotMatch(actual,/for \(const category of EXERCISE_CATEGORIES\)/);
   assert.match(actual,/const existing = \[\.\.\.new Set\(\[/);
-  assert.match(actual,/trainingBlocks\.map\(\(block\) => block\.revision\.category/);
+  assert.match(actual,/\.map\(\(block\) => block\.revision\.category\?\.trim\(\)/);
   assert.match(actual,/block\.revision\.category !== category/);
   assert.match(actual,/const create = document\.createElement\("option"\)/);
   assert.match(actual,/Gemeinsame Kategorie anlegen/);

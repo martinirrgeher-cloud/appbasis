@@ -6,8 +6,16 @@ import {
 } from "./ulc-linz-t51-compact-exercises.mjs";
 const PLAN=new URL("../apps/ulc-linz/worker/training-plans-ui.ts",import.meta.url);
 const BLOCK=new URL("../apps/ulc-linz/worker/training-blocks-ui.ts",import.meta.url);
+async function signedOrCanonicalT51Plan() {
+  const current=await readFile(PLAN,"utf8");
+  if (current.includes("T51_COMPACT_EXERCISE_FIELDS_V1")) {
+    assert.throws(()=>patchT51TrainingPlansUi(current),/T51 SOURCE STOP/);
+    return current;
+  }
+  return patchT51TrainingPlansUi(current);
+}
 test("T51 names the sole numeric planning field by its catalog label and unit, even without a default",async()=>{
-  const text=patchT51TrainingPlansUi(await readFile(PLAN,"utf8"));
+  const text=await signedOrCanonicalT51Plan();
   assert.match(text,/T51_COMPACT_EXERCISE_FIELDS_V1/);
   assert.match(text,/function trainingPlanNumericCatalogParameter\(item\)/);
   assert.match(text,/if \(item.amount\) return null/);
@@ -21,7 +29,7 @@ test("T51 names the sole numeric planning field by its catalog label and unit, e
   assert.throws(()=>patchT51TrainingPlansUi(text),/T51 SOURCE STOP/);
 });
 test("T51 never guesses among multiple numeric parameters or overwrites legacy units",async()=>{
-  const text=patchT51TrainingPlansUi(await readFile(PLAN,"utf8"));
+  const text=await signedOrCanonicalT51Plan();
   const begin=text.indexOf("function trainingPlanNumericCatalogParameter(item) {");
   const end=text.indexOf("function trainingPlanExerciseFields(",begin);
   const resolver=text.slice(begin,end);
@@ -35,13 +43,13 @@ test("T51 never guesses among multiple numeric parameters or overwrites legacy u
   assert.match(text,/unit: primary && defaults.get\(primary.key\) \? primary.unit : ""/);
   assert.doesNotMatch(text,/unit: primary\?\.unit \|\| ""/);
   assert.match(text,/function trainingPlanExercisePayload\(/);
-  assert.match(text,/amount: trainingPlanOptionalText\(item.amount\)/);
-  assert.match(text,/unit: trainingPlanOptionalText\(item.unit\)/);
+  assert.match(text,/amount: Array\.isArray\(item\.setDetails\) \? null : trainingPlanOptionalText\(item\.amount\)/);
+  assert.match(text,/unit: Array\.isArray\(item\.setDetails\) \? null : trainingPlanOptionalText\(item\.unit\)/);
   assert.match(text,/function trainingPlanDraftFromSnapshot\(/);
   assert.match(text,/function trainingPlanCloneItem\(/);
 });
 test("T51 mobile exercise UI is compact without discarding editor or video and info actions",async()=>{
-  const plans=patchT51TrainingPlansUi(await readFile(PLAN,"utf8"));
+  const plans=await signedOrCanonicalT51Plan();
   const blocks=patchT51TrainingBlocksUi(await readFile(BLOCK,"utf8"));
   assert.match(plans,/\.training-plan-child-list \{ gap: 5px; padding-left: 0; border-left: 0; \}/);
   assert.match(plans,/\.training-plan-exercise-grid textarea \{ min-height: 40px; \}/);
@@ -58,7 +66,7 @@ test("T51 mobile exercise UI is compact without discarding editor or video and i
 });
 
 test("T51 dynamic numeric parameter binding preserves filled unitted and unitless legacy amounts",async()=>{
-  const text=patchT51TrainingPlansUi(await readFile(PLAN,"utf8"));
+  const text=await signedOrCanonicalT51Plan();
   const start=text.indexOf("function trainingPlanNumericCatalogParameter(item) {");
   const end=text.indexOf("function trainingPlanExerciseFields(",start);
   assert.ok(start>0&&end>start);

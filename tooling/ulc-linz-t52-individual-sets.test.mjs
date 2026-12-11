@@ -7,6 +7,14 @@ import {patchT52TrainingPlansUi,assembleT52IndividualSets,cleanupT52IndividualSe
 const PLAN=new URL("../apps/ulc-linz/worker/training-plans-ui.ts",import.meta.url);
 async function compiled() {
   const base=await readFile(PLAN,"utf8");
+  // For the canonical v3 runtime, exercise the actual compiled UI.
+  // Immutable T52 Stage/Production replay still patches signed old sources.
+  if(base.includes("T52_INDIVIDUAL_TRAINING_SETS_V1")) {
+    assert.match(base,/T51_COMPACT_EXERCISE_FIELDS_V1/);
+    assert.throws(()=>patchT51TrainingPlansUi(base),/T51 SOURCE STOP/);
+    assert.throws(()=>patchT52TrainingPlansUi(base),/T52 SOURCE STOP/);
+    return base;
+  }
   return patchT52TrainingPlansUi(patchT51TrainingPlansUi(base));
 }
 test("T52 preserves T51 and adds a compact, lossless individual-set editor",async()=>{
