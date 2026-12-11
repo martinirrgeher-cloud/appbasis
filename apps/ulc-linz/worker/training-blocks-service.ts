@@ -23,6 +23,7 @@ import {
   type TrainingBlockSnapshot,
   type UpdateTrainingBlockDraftInput,
 } from "@appbasis/training-blocks";
+import type {PostgresUlcExerciseOptionRepository} from "./exercise-catalog-options";
 
 export interface UlcTrainingBlockAudience {
   readonly id: string;
@@ -176,10 +177,12 @@ export function createUlcTrainingBlockService({
   masterdata,
   exerciseCatalog,
   usageWriteMode = "legacy",
+  vocabulary,
 }: {
   blocks: TrainingBlockService;
   masterdata: UlcTrainingBlockMasterdataReader;
   exerciseCatalog: UlcTrainingBlockExerciseReader;
+  vocabulary?:Pick<PostgresUlcExerciseOptionRepository,"list"|"withWriteLock">;
   /**
    * Opt-in P02-C: refuse every legacy/unattributed usage write.
    * Only the separate, owner-verified plan booking boundary can write.
@@ -233,11 +236,23 @@ export function createUlcTrainingBlockService({
     return true;
   }
 
+  async function withCategoryWriteLock<T>(org:string,operation:()=>Promise<T>):Promise<T>{
+    return vocabulary ? await vocabulary.withWriteLock(org,async()=>operation()) : operation();
+  }
   async function assertReferences(
     organizationId: string,
     input: CreateTrainingBlockDraftInput | UpdateTrainingBlockDraftInput,
+    retainedCategory:string|null=null,
   ): Promise<void> {
     const draft = normalizeTrainingBlockDraft(input);
+    if(vocabulary&&draft.category!==null){
+      const categories=await vocabulary.list(organizationId);
+      const match=categories.find(o=>o.kind==="category"&&o.key===draft.category);
+      // UPDATE may retain the exact historical category, never choose
+      // another inactive/deleted one or duplicate an inactive category.
+      if((!match||!match.isActive)&&retainedCategory!==draft.category)
+        throw new TrainingBlockValidationError("Training block category is unavailable.");
+    }
 
     const [snapshot, catalogItems] = await Promise.all([
       masterdata.readOrganizationSnapshot(organizationId),
@@ -333,14 +348,17 @@ export function createUlcTrainingBlockService({
       organizationId: string,
       input: CreateTrainingBlockDraftInput,
     ) {
-      await assertReferences(organizationId, input);
-      return blocks.create(organizationId, input);
+      return withCategoryWriteLock(organizationId,async()=>{
+        await assertReferences(organizationId, input);
+        return blocks.create(organizationId, input);
+      });
     },
     async duplicate(
       organizationId: string,
       blockId: string,
       input: DuplicateTrainingBlockInput = {},
     ) {
+      return withCategoryWriteLock(organizationId,async()=>{
       const source = await blocks.findCurrent(organizationId, blockId);
       if (source === undefined) return undefined;
       await assertReferences(organizationId, {
@@ -359,6 +377,7 @@ export function createUlcTrainingBlockService({
         })),
       });
       return blocks.duplicate(organizationId, blockId, input);
+      });
     },
     async update(
       organizationId: string,
@@ -366,19 +385,22 @@ export function createUlcTrainingBlockService({
       expectedRevision: number,
       input: UpdateTrainingBlockDraftInput,
     ) {
+      return withCategoryWriteLock(organizationId,async()=>{
       const exists = await assertUpdatePrecondition(
         organizationId,
         blockId,
         expectedRevision,
       );
       if (!exists) return undefined;
-      await assertReferences(organizationId, input);
+      const previous=await blocks.findCurrent(organizationId,blockId);
+      await assertReferences(organizationId, input,previous?.revision.category??null);
       return blocks.update(
         organizationId,
         blockId,
         expectedRevision,
         input,
       );
+      });
     },
     deactivate(
       organizationId: string,
