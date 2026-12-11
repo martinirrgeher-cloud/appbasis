@@ -15,8 +15,7 @@ import {mkdtemp,mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {renderUlcT19StageConfig} from "./ulc-linz-t19-stage-config.mjs";
-import {renderGeneratedProductionWranglerConfig} from "./generated-production-deploy-config.mjs";
+import {renderK04CanonicalWorkerConfigs} from "./ulc-linz-k04-canonical-release-adapter.mjs";
 
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
 const APP=join(ROOT,"apps/ulc-linz");
@@ -25,7 +24,7 @@ const STAGE="appbasis-ulc-linz";
 const PROD="appbasis-ulc-linz-production";
 const STAGE_URL="https://appbasis-ulc-linz.martin-irrgeher.workers.dev";
 const PROD_URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
-const ENTRY="./worker/production-protected.ts";
+const ENTRY="./worker/canonical-protected.ts";
 const SHA=/^[a-f0-9]{40}$/;
 const SYNTHETIC=Object.freeze({
   stageApp:"00000000-0000-4000-8000-000000000001",
@@ -152,16 +151,31 @@ async function verify(){
     join(APP,"wrangler.k03c-production.OFFLINE.generated.json"),
   ];
   try{
-    const stage=validateConfig(renderUlcT19StageConfig({
-      applicationHyperdriveId:SYNTHETIC.stageApp,
-      securityHyperdriveId:SYNTHETIC.stageAudit,
+    const pair=renderK04CanonicalWorkerConfigs({
       buildSha:head,
-    }),"stage",head);
-    const prod=validateConfig(renderGeneratedProductionWranglerConfig({
-      appId:"ulc-linz",hyperdriveId:SYNTHETIC.prodApp,
-      securityLogHyperdriveId:SYNTHETIC.prodAudit,
-      baseURL:PROD_URL,buildSha:head,entrypoint:ENTRY,
-    }),"production",head);
+      stageBindings:[
+        {name:"HYPERDRIVE",type:"hyperdrive",id:SYNTHETIC.stageApp},
+        {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:SYNTHETIC.stageAudit},
+        {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+        {name:"APPBASIS_BASE_URL",type:"plain_text",text:STAGE_URL},
+        {name:"APPBASIS_RUNTIME_ENVIRONMENT",type:"plain_text",
+          text:"generated-preview-ulc-linz"},
+        {name:"APPBASIS_GENERATED_APP_ID",type:"plain_text",text:"ulc-linz"},
+        {name:"APPBASIS_REGISTRATION_CALENDAR_V17",type:"plain_text",
+          text:"t19-stage-protected"},
+        {name:"APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD",type:"plain_text",
+          text:"disabled"},
+      ],
+      productionBindings:[
+        {name:"HYPERDRIVE",type:"hyperdrive",id:SYNTHETIC.prodApp},
+        {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:SYNTHETIC.prodAudit},
+        {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+        {name:"APPBASIS_BASE_URL",type:"plain_text",text:PROD_URL},
+        {name:"APPBASIS_GENERATED_APP_ID",type:"plain_text",text:"ulc-linz"},
+      ],
+    });
+    const stage=validateConfig(pair.stage,"stage",head);
+    const prod=validateConfig(pair.production,"production",head);
     for(let i=0;i<configs.length;i++)
       await writeFile(configs[i],JSON.stringify(i===0?stage:prod,null,2)+"\n",
         {flag:"wx",mode:0o600});

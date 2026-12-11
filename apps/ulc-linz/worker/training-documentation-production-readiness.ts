@@ -20,6 +20,29 @@ export class UlcTrainingDocumentationProductionUnavailableError extends Error {
 export async function assertUlcTrainingDocumentationProductionReadiness(
   applicationSql: UlcTrainingDocumentationProductionReadinessClient,
 ): Promise<void> {
+  return assertUlcProtectedTrainingDocumentationReadiness(applicationSql,"production");
+}
+
+/** K04 canonical Stage: identical protected actor writer, but exact Preview
+ * role/database and the signed T54 DELETE-without-TRUNCATE option permission. */
+export async function assertUlcTrainingDocumentationT54StageReadiness(
+  applicationSql: UlcTrainingDocumentationProductionReadinessClient,
+): Promise<void> {
+  return assertUlcProtectedTrainingDocumentationReadiness(applicationSql,"stage");
+}
+
+/** Separate T54 Production opt-in: the verified production role has DELETE on
+ * option rows, but never TRUNCATE. Preserve all original documentation guards. */
+export async function assertUlcTrainingDocumentationT54ProductionReadiness(
+  applicationSql: UlcTrainingDocumentationProductionReadinessClient,
+): Promise<void> {
+  return assertUlcProtectedTrainingDocumentationReadiness(applicationSql,"production-t54");
+}
+
+async function assertUlcProtectedTrainingDocumentationReadiness(
+  applicationSql: UlcTrainingDocumentationProductionReadinessClient,
+  target: "stage" | "production" | "production-t54",
+): Promise<void> {
   if (!applicationSql || typeof applicationSql.begin !== "function") {
     throw new UlcTrainingDocumentationProductionUnavailableError();
   }
@@ -38,7 +61,12 @@ export async function assertUlcTrainingDocumentationProductionReadiness(
         "  has_table_privilege(current_user,'public.ulc_linz_exercise_option','SELECT')",
         "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT')",
         "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','UPDATE')",
-        "  AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')",
+        ...(target!=="production" ? [
+          "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE')",
+          "  AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')",
+        ] : [
+          "  AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')",
+        ]),
         "  AND has_table_privilege(current_user,'public.appbasis_exercise_catalog_parameter','UPDATE')",
         "  AND has_table_privilege(current_user,'public.ulc_linz_exercise_parameter','UPDATE')",
         "END AS t29_option_schema_ready,",
@@ -85,8 +113,12 @@ export async function assertUlcTrainingDocumentationProductionReadiness(
       const row=rows?.[0];
       if (
         rows?.length !== 1 ||
-        row?.database_name !== "neondb" ||
-        row?.principal_name !== "ulc_linz_application" ||
+        row?.database_name !== (target==="stage" ? "appbasis_ulc_linz_preview" : "neondb") ||
+        row?.principal_name !== (target==="stage" ?
+          "appbasis_ulc_linz_preview_application" : "ulc_linz_application") ||
+        // Canonical Stage T54 may NEVER inherit historical 69-table admission.
+        // Production retains its independently signed original 69/70 gate.
+        (target!=="production" && row?.public_tables!==70) ||
         !(row?.public_tables === 69 ||
           (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) ||
         row?.documentation_exists !== true ||
