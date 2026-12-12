@@ -12,8 +12,8 @@ import {
 describe("ULC E6C exercise catalog UI", () => {
   it("uses shared catalog overview validation for login and post-import refresh", () => {
     const script = ULC_EXERCISE_CATALOG_SCRIPT;
-    expect(script.match(/function applyExerciseCatalogOverviewPayload\\(payload\\)/g)).toHaveLength(1);
-    expect(script.match(/applyExerciseCatalogOverviewPayload\\(payload\\);/g)).toHaveLength(2);
+    expect(script.split("function applyExerciseCatalogOverviewPayload(payload)")).toHaveLength(2);
+    expect(script.split("applyExerciseCatalogOverviewPayload(payload);")).toHaveLength(3);
     expect(script.match(/INVALID_EXERCISE_CATALOG_CONTRACT/g)).toHaveLength(1);
     expect(script.match(/INVALID_EXERCISE_VOCABULARY/g)).toHaveLength(2);
     expect(script).toContain("vocabulary.every(isExerciseCatalogOption)");
@@ -22,12 +22,12 @@ describe("ULC E6C exercise catalog UI", () => {
 
   it("shares import summary cards and blob lifecycle while preserving formats", () => {
     const script = ULC_EXERCISE_CATALOG_SCRIPT;
-    expect(script.match(/function renderExerciseCatalogImportSummaryCards\\(entries\\)/g)).toHaveLength(1);
-    expect(script.match(/renderExerciseCatalogImportSummaryCards\\(\\[/g)).toHaveLength(2);
+    expect(script.split("function renderExerciseCatalogImportSummaryCards(entries)")).toHaveLength(2);
+    expect(script.split("renderExerciseCatalogImportSummaryCards([")).toHaveLength(3);
     expect(script).toContain('["Warnungen", preview.summary.warnings]');
     expect(script).toContain('["Fehler", result.summary.failed]');
-    expect(script.match(/function downloadExerciseCatalogBlob\\(blob, filename\\)/g)).toHaveLength(1);
-    expect(script.match(/downloadExerciseCatalogBlob\\(/g)).toHaveLength(3);
+    expect(script.split("function downloadExerciseCatalogBlob(blob, filename)")).toHaveLength(2);
+    expect(script.split("downloadExerciseCatalogBlob(")).toHaveLength(4);
     expect(script).toContain("URL.revokeObjectURL(href)");
     expect(script).toContain("const blob = await response.blob();");
   });
