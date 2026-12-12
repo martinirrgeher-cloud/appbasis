@@ -4717,6 +4717,11 @@ function showMessage(element, message) {
   element.textContent = message;
 }
 
+// B13: coalesce *only* identical, simultaneously pending, plain module GETs.
+// Every caller still independently parses its own Response clone. No response
+// is cached, no auth endpoint/POST/custom headers/AbortSignal can be shared.
+// The in-memory key is session-epoch scoped and removed on fetch settlement.
+const ulcPendingModuleGetRequests = new Map();
 async function requestJson(path, init = {}) {
   const requestStartedAt = ulcPerf.now();
   const metricGeneration = ulcPerf.epoch();
@@ -4724,14 +4729,36 @@ async function requestJson(path, init = {}) {
   const headers = new Headers(init.headers);
   headers.set("accept", "application/json");
   if (init.body !== undefined) headers.set("content-type", "application/json");
+  const simpleModuleGet =
+    typeof path === "string" && path.startsWith("/api/modules/") &&
+    (init.method === undefined || String(init.method).toUpperCase() === "GET") &&
+    init.body === undefined &&
+    Object.keys(init).every((key) => key === "method");
 
   let response;
   try {
-    response = await fetch(path, {
-      ...init,
-      headers,
-      credentials: "same-origin",
-    });
+    if (simpleModuleGet) {
+      const key = String(metricGeneration) + "\\n" + path;
+      let pending = ulcPendingModuleGetRequests.get(key);
+      if (!pending) {
+        pending = fetch(path, { ...init, headers, credentials: "same-origin" });
+        ulcPendingModuleGetRequests.set(key, pending);
+        const remove = () => {
+          if (ulcPendingModuleGetRequests.get(key) === pending)
+            ulcPendingModuleGetRequests.delete(key);
+        };
+        // Both handlers resolve; rejected fetches cannot leave an unhandled
+        // detached promise or prevent the next independent retry.
+        void pending.then(remove, remove);
+      }
+      response = (await pending).clone();
+    } else {
+      response = await fetch(path, {
+        ...init,
+        headers,
+        credentials: "same-origin",
+      });
+    }
   } catch {
     ulcPerf.recordStageStatus(path, "network", metricGeneration);
     ulcPerf.record(metricLabel, ulcPerf.now() - requestStartedAt, true, metricGeneration);
