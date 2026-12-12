@@ -9,6 +9,7 @@ on:
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
+      - "tooling/fixtures/ulc-linz-production-only-first-release.json"
   push:
     branches: [main]
     paths:
@@ -16,6 +17,7 @@ on:
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
+      - "tooling/fixtures/ulc-linz-production-only-first-release.json"
 
 permissions:
   contents: read
