@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {admitV2Release,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES} from
+import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -69,7 +69,9 @@ test("exact-head bot state or independent approval required, no inline findings"
       '"has_unresolved_findings":true')}]});
   fail({...good,reviews:[{state:"CHANGES_REQUESTED",commit_id:HEAD,
     user:{login:"reviewer"}}]});
-  fail({...good,comments:[{id:1,body:"security problem"}]});
+  fail({...good,comments:[{id:1,commit_id:HEAD,body:"security problem"}]});
+  assert.equal(admitV2Release({...good,comments:[{id:1,commit_id:PREVIOUS,
+    body:"corrected in new reviewed commit"}]}).version,2);
   fail({...good,issueComments:Array(100).fill(summary(HEAD))});
   const untrustedApproval=[{state:"APPROVED",commit_id:HEAD,
     user:{login:"random-public-reviewer"}}];
@@ -99,4 +101,74 @@ test("ordinary single-source-PR UI and tested module changes are supported",()=>
 test("read-only docs/tests never authorize needless Worker deployment",()=>{
   fail({...good,baseline:{...baseline,sourceSha:PREVIOUS},
     changes:[{path:"docs/ulc-linz/notes.md",status:"M"}]});
+});
+
+const prForChecks={...pr,head:{...pr.head,ref:"test-b15-v2"}};
+const checkedRun=(kind,id)=>({
+  id,event:"pull_request",status:"completed",conclusion:"success",
+  run_attempt:1,head_sha:HEAD,head_branch:"test-b15-v2",
+  path:{
+    ci:".github/workflows/ci.yml",
+    risk:".github/workflows/appbasis-release-v2-policy.yml",
+    policy:".github/workflows/ulc-linz-production-only-source-policy.yml",
+  }[kind],
+  pull_requests:[{number:912,head:{sha:HEAD}}],
+});
+const checkedJobs=(kind,id)=>{
+  const names={
+    ci:["PR scope","Quality gate","Identity PostgreSQL E2E"],
+    risk:["Classify actual Git diff, verify tests (NO PROVIDER WRITE)"],
+    policy:["source-policy-no-provider"],
+  }[kind];
+  return {total_count:names.length,jobs:names.map((name,index)=>({
+    id:id*100+index,name,run_id:id,status:"completed",conclusion:"success",
+    run_attempt:1,
+  }))};
+};
+const checkFixture=()=>Object.fromEntries(
+  ["ci","risk","policy"].map((kind,i)=>{
+    const id=400+i,run=checkedRun(kind,id);
+    return [kind,{inventory:{total_count:1,workflow_runs:[run]},
+      jobs:checkedJobs(kind,id)}];
+  }));
+test("every exact final-HEAD PR CI, PostgreSQL, risk and policy gate is mandatory",()=>{
+  const checks=checkFixture();
+  assert.equal(verifyV2PRGates({pr:prForChecks,checks,requirePolicy:true}),true);
+  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,ci:{...checks.ci,inventory:{
+      total_count:0,workflow_runs:[]}}},requirePolicy:true}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,risk:{...checks.risk,inventory:{
+      total_count:0,workflow_runs:[]}}},requirePolicy:true}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,policy:{...checks.policy,inventory:{
+      total_count:0,workflow_runs:[]}}},requirePolicy:true}),/STOP/);
+  assert.equal(verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,policy:{inventory:{total_count:0,workflow_runs:[]},
+      jobs:{total_count:0,jobs:[]}}},requirePolicy:false}),true);
+});
+test("wrong head/PR, failed/unfinished/rerun checks or missing jobs block release",()=>{
+  const cases=[
+    ["ci",x=>{x.inventory.workflow_runs[0].head_sha=PREVIOUS;}],
+    ["ci",x=>{x.inventory.workflow_runs[0].pull_requests[0].number=913;}],
+    ["ci",x=>{x.inventory.workflow_runs[0].pull_requests[0].head.sha=PREVIOUS;}],
+    ["ci",x=>{x.inventory.workflow_runs[0].event="push";}],
+    ["ci",x=>{x.inventory.workflow_runs[0].conclusion="failure";}],
+    ["ci",x=>{x.inventory.workflow_runs[0].status="in_progress";}],
+    ["ci",x=>{x.inventory.workflow_runs[0].run_attempt=2;}],
+    ["ci",x=>{x.jobs.jobs[1].conclusion="skipped";}],
+    ["ci",x=>{x.jobs.jobs.pop();x.jobs.total_count--;}],
+    ["ci",x=>{x.jobs.jobs[0].run_attempt=2;}],
+    ["risk",x=>{x.inventory.workflow_runs[0].conclusion="cancelled";}],
+    ["policy",x=>{x.inventory.workflow_runs[0].conclusion="failure";}],
+    ["ci",x=>{x.inventory.total_count=101;}],
+    ["ci",x=>{x.inventory.workflow_runs.push({...x.inventory.workflow_runs[0]});
+      x.inventory.total_count=2;}],
+  ];
+  for(const [kind,mutate] of cases){
+    const checks=checkFixture();
+    mutate(checks[kind]);
+    assert.throws(()=>verifyV2PRGates({pr:prForChecks,checks,
+      requirePolicy:true}),/ULC RELEASE V2 STOP/,"case "+kind);
+  }
 });
