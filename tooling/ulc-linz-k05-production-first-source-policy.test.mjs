@@ -91,6 +91,8 @@ test("K05 route, auth and reviewer/CI/DB fences MUST precede deploy",async()=>{
   assert.match(code.slice(deploy,record),/assertK05AfterDeploy/);
   assert.match(code.slice(record),/assertK05AfterDeploy/);
   assert.match(code,/prodWorker\.result\.subdomain\.previews_enabled===false/);
+  assert.match(code,/stageWorker\.result\.subdomain\.previews_enabled===false/);
+  assert.match(code,/\/api\/modules\/kids\/session/);
   assert.match(code,/prodWorker\.result\.references\.domains\.length===0/);
   assert.match(code,/0 writes/);
   assert.match(code,/K05_RELEASE_EVIDENCE/);
