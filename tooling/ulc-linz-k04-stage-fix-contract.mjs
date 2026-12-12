@@ -122,7 +122,7 @@ export function assertK04FixWorkerIsolation({stage,production}={}) {
     stage.main==="./worker/canonical-protected.ts"&&
     production.main===stage.main&&
     stage.keep_vars===true&&production.keep_vars===true&&
-    stage.workers_dev===true&&production.workers_dev===false&&
+    stage.workers_dev===true&&production.workers_dev===true&&
     !Object.hasOwn(production.vars,"APPBASIS_REGISTRATION_CALENDAR_V17")&&
     !Object.hasOwn(production.vars,"APPBASIS_RUNTIME_ENVIRONMENT")&&
     !Object.hasOwn(production.vars,"APPBASIS_GENERATED_APP_ID")&&
