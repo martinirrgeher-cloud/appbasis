@@ -26,6 +26,31 @@ export const V2_BOOTSTRAP_RECOVERY_FILES=Object.freeze([
   "tooling/ulc-linz-release-v2-admission.mjs",
   "tooling/ulc-linz-release-v2-admission.test.mjs",
 ].sort());
+// One reviewed security-critical B16 source-retirement PR may remove exactly
+// these two permanently disabled K04 workflows and replace their stale tests.
+// This is NOT a generic protected-path bypass or permission to delete backups,
+// recovery code, any other workflow, or executable application code.
+export const B16_SIGNED_BASE="e323f86a276e83315c9121f21a00b2e4b5635b47";
+export const B16_RETIRED_SOURCE_FILES=Object.freeze([
+  {path:".github/workflows/ci.yml",status:"M"},
+  {path:"docs/ulc-linz/B16-CI-HISTORICAL-BRANCH-JOBS.md",status:"A"},
+  {path:"tooling/ci-exact-head-contract.test.mjs",status:"M"},
+  {path:".github/workflows/ulc-linz-k04-canonical-production-recovery.yml",status:"D"},
+  {path:".github/workflows/ulc-linz-k04-canonical-production-release.yml",status:"D"},
+  {path:"docs/ulc-linz/B16-LEGACY-WORKFLOW-RETIREMENT.md",status:"A"},
+  {path:"tooling/ulc-linz-k04-production-source-policy.test.mjs",status:"M"},
+  {path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"},
+  {path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"},
+].sort((a,b)=>a.path.localeCompare(b.path)));
+const exactB16Retirement=(pr,changes)=>pr?.number===915&&
+  Array.isArray(changes)&&changes.length===B16_RETIRED_SOURCE_FILES.length&&
+  changes.every(x=>typeof x?.path==="string"&&typeof x?.status==="string")&&
+  // The actual runner creates {status,path}; object key order is not a
+  // security property. Normalize to the exact permitted path/status shape.
+  JSON.stringify(changes.map(({path,status})=>({path,status}))
+    .sort((a,b)=>a.path.localeCompare(b.path)))===
+    JSON.stringify(B16_RETIRED_SOURCE_FILES);
+
 // Pinned B14.2 source PR #914 and the first, strictly pre-provider failed
 // Production run. A single reviewed corrective PR #916 may recover ONLY
 // these exact app/test/docs files plus the exact four source-policy files.
@@ -229,7 +254,13 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     exactPathStatuses(changes,[...B142_ORIGINAL_FILES,...B142_RECOVERY_FILES]
       .sort((a,b)=>a.path.localeCompare(b.path))),
     "B14.2 recovery changes must match exactly 11 reviewed files and four corrective files");
-  if(!bootstrap&&!b142Recovery){
+  // B16 Welle 1: the already signed B14.2 source, exactly PR #915 and
+  // exactly two disabled K04 workflows + four reviewed proof files.
+  // Never authorize a generic workflow or security code deletion.
+  const b16Retirement=!bootstrap&&!b142Recovery&&
+    baseline.sourceSha===B16_SIGNED_BASE&&
+    exactB16Retirement(pr,changes);
+  if(!bootstrap&&!b142Recovery&&!b16Retirement){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -243,6 +274,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   }).risk;
   must(!b142Recovery||risk==="CRITICAL",
     "B14.2 recovery remains CRITICAL and never downgrades protected paths");
+  must(!b16Retirement||risk==="CRITICAL",
+    "B16 workflow retirement must remain security-critical");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
@@ -254,7 +287,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     sourceMode:b15Recovery?"one-time-reviewed-v2-preprovider-recovery":
       b142Recovery?"one-time-reviewed-b14-2-preprovider-recovery":
-      bootstrap?"one-time-reviewed-v2-bootstrap":"reviewed-app-only",
+      bootstrap?"one-time-reviewed-v2-bootstrap":
+      b16Retirement?"one-time-reviewed-b16-retirement":"reviewed-app-only",
   });
 }
 
@@ -342,6 +376,7 @@ export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs}={}){
     "PR evidence or policy applicability missing");
   verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci});
   verifyV2Run({pr,kind:"risk",required:true,branchPrs,...checks.risk});
-  verifyV2Run({pr,kind:"policy",required:requirePolicy,branchPrs,...checks.policy});
+  verifyV2Run({pr,kind:"policy",required:requirePolicy||pr.number===915,
+    branchPrs,...checks.policy});
   return true;
 }

@@ -4,7 +4,7 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_BOOTSTRAP_MERGE_SHA,V2_BOOTSTRAP_RECOVERY_FILES,
   B142_SIGNED_BASE,B142_SOURCE_MERGE,B142_REVIEW_HEAD,
   B142_RECOVERY_PR,B142_FAILED_RUN_ID,B142_ORIGINAL_FILES,
-  B142_RECOVERY_FILES} from
+  B142_RECOVERY_FILES,B16_SIGNED_BASE,B16_RETIRED_SOURCE_FILES} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -229,6 +229,36 @@ test("B14.2 pre-provider recovery: exact 11 source files and four policy files",
   fail({...exact,mainCiPassed:false});
   fail({...exact,issueComments:[]});
 });
+test("B16 retired K04 workflow exception is one-time, exact, critical and reviewed",()=>{
+  // Match the actual Production runner's {status,path} construction order.
+  const changes=B16_RETIRED_SOURCE_FILES.map(x=>({status:x.status,path:x.path}));
+  const exact={...good,baseline:{...baseline,sourceSha:B16_SIGNED_BASE},
+    pr:{...pr,number:915},changes};
+  const admitted=admitV2Release(exact);
+  assert.equal(admitted.sourceMode,"one-time-reviewed-b16-retirement");
+  assert.equal(admitted.risk,"CRITICAL");
+  assert.deepEqual(admitted.sourceDiffPaths,
+    B16_RETIRED_SOURCE_FILES.map(x=>x.path).sort());
+  // Prior V2 bootstrap, wrong PR, extra/missing files or changed delete
+  // semantics must all fail before a provider token is consumed.
+  fail({...exact,pr:{...exact.pr,number:916}});
+  fail({...exact,baseline});
+  fail({...exact,changes:changes.slice(0,-1)});
+  fail({...exact,changes:[...changes,{path:"apps/ulc-linz/worker/ui.ts",status:"M"}]});
+  fail({...exact,changes:changes.map(x=>x.status==="D"
+    ?{...x,status:"M"}:x)});
+  fail({...exact,changes:changes.map(x=>x.path.includes("source-policy")
+    ?{...x,path:"tooling/ulc-linz-k2-encrypted-backup.mjs"}:x)});
+  fail({...exact,changes:changes.map(x=>x.path.endsWith("admission.mjs")
+    ?{...x,status:"D"}:x)});
+  fail({...exact,compare:{status:"ahead",total_commits:2,
+    commits:[{sha:PREVIOUS},{sha:SHA}]}});
+  fail({...exact,pr:{...exact.pr,merge_commit_sha:PREVIOUS}});
+  fail({...exact,mainCiPassed:false});
+  fail({...exact,issueComments:[]});
+  fail({...exact,comments:[{original_commit_id:HEAD,body:"unresolved P1"}]});
+});
+
 test("read-only docs/tests never authorize needless Worker deployment",()=>{
   fail({...good,baseline:{...baseline,sourceSha:PREVIOUS},
     changes:[{path:"docs/ulc-linz/notes.md",status:"M"}]});
@@ -244,7 +274,7 @@ const checkedBranchPr={
     owner:{login:"martinirrgeher-cloud"}}},
   base:{ref:"main"},
 };
-const checkedRun=(kind,id)=>({
+const checkedRun=(kind,id,prNumber=912)=>({
   id,event:"pull_request",status:"completed",conclusion:"success",
   run_attempt:1,head_sha:HEAD,head_branch:"test-b15-v2",
   created_at:"2026-12-12T19:49:08Z",
@@ -253,7 +283,7 @@ const checkedRun=(kind,id)=>({
     risk:".github/workflows/appbasis-release-v2-policy.yml",
     policy:".github/workflows/ulc-linz-production-only-source-policy.yml",
   }[kind],
-  pull_requests:[{number:912,head:{sha:HEAD}}],
+  pull_requests:[{number:prNumber,head:{sha:HEAD}}],
 });
 const checkedJobs=(kind,id)=>{
   const names={
@@ -266,12 +296,25 @@ const checkedJobs=(kind,id)=>{
     run_attempt:1,
   }))};
 };
-const checkFixture=()=>Object.fromEntries(
+const checkFixture=(prNumber=912)=>Object.fromEntries(
   ["ci","risk","policy"].map((kind,i)=>{
-    const id=400+i,run=checkedRun(kind,id);
+    const id=400+i,run=checkedRun(kind,id,prNumber);
     return [kind,{inventory:{total_count:1,workflow_runs:[run]},
       jobs:checkedJobs(kind,id)}];
   }));
+test("B16 PR number 915 must have an exact completed source-policy run",()=>{
+  const required={...prForChecks,number:915};
+  const complete=checkFixture(915);
+  assert.equal(verifyV2PRGates({pr:required,checks:complete,
+    requirePolicy:false}),true);
+  const missing=checkFixture(915);
+  missing.policy={inventory:{total_count:0,workflow_runs:[]},
+    jobs:{total_count:0,jobs:[]}};
+  assert.throws(()=>verifyV2PRGates({
+    pr:required,checks:missing,requirePolicy:false,
+  }),/ULC RELEASE V2 STOP/);
+});
+
 test("every exact final-HEAD PR CI, PostgreSQL, risk and policy gate is mandatory",()=>{
   const checks=checkFixture();
   assert.equal(verifyV2PRGates({pr:prForChecks,checks,requirePolicy:true}),true);
