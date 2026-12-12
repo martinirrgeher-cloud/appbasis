@@ -31,9 +31,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install pinned dependencies BEFORE import-chain tests
+        run: pnpm install --frozen-lockfile
       - name: Parse EXACT workflow YAML without executing it
         run: ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-k05-production-first-release.yml
       - name: Test provider-free operator, source, route, saved-state and deployment fences
