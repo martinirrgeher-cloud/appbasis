@@ -4,7 +4,7 @@ import {
   K05_GO,K05_WORKFLOW,K05_SOURCE_PATHS,K05_K04_SOURCE_BASE,
   K05_REVIEWED_SOURCE_SHA,K05_K04_RECOVERY_RUN,K05_K04_RECOVERY_SHA,
   assertK05K04RecoveryVersionAttestation,assertK05Operator,assertK05SourceScope,
-  assertK05LiveBaseline,assertK05Candidate,assertK05ImmutableLive,
+  assertK05LiveBaseline,assertK05StageOriginIsolation,assertK05Candidate,assertK05ImmutableLive,
   assertK05NewBindings,assertK05AfterDeploy,classifyK05PostDeployCanary,
   createK05RecoveryJournal,
 } from "./ulc-linz-k05-production-first-contract.mjs";
@@ -168,6 +168,68 @@ test("K05 reads actual K04 Production ingress and four isolated Hyperdrives",()=
   stop(()=>assertK05LiveBaseline({...baseline,stageBindings:stageBindings.map(
     b=>b.name==="APPBASIS_BUILD_SHA"?{...b,text:SHA}:b)}));
   stop(()=>assertK05LiveBaseline({...baseline,productionVersion:V1}));
+});
+
+test("K05 attests exact Stage Preview Neon database, roles and every Hyperdrive origin",()=>{
+  const stageApp={
+    id:H1,name:"appbasis-ulc-linz-preview",scheme:"postgres",
+    host:"preview.neon.example.invalid",port:5432,
+    database:"appbasis_ulc_linz_preview",
+    user:"appbasis_ulc_linz_preview_application",cachingDisabled:true,
+  };
+  const stageAudit={
+    id:H2,name:"appbasis-ulc-linz-preview-security-log",
+    scheme:"postgres",host:stageApp.host,port:5432,
+    database:stageApp.database,
+    user:"appbasis_ulc_linz_preview_security_log",cachingDisabled:true,
+  };
+  const prodApp={
+    id:H3,name:"appbasis-ulc-linz-prod",scheme:"postgres",
+    host:"production.neon.example.invalid",port:5432,
+    database:"neondb",user:"ulc_linz_application",cachingDisabled:true,
+  };
+  const prodAudit={
+    id:H4,name:"appbasis-ulc-linz-prod-security-log",
+    scheme:"postgres",host:prodApp.host,port:5432,
+    database:"neondb",user:"ulc_linz_security_log",cachingDisabled:true,
+  };
+  const base={
+    stageBindings,productionBindings,
+    stageOrigins:[stageApp,stageAudit],
+    productionOrigins:[prodApp,prodAudit],
+  };
+  assert.equal(assertK05StageOriginIsolation(base),true);
+  // Matching distinct Hyperdrive IDs is NOT evidence of a separate DB.
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[{...stageApp,host:prodApp.host},
+      {...stageAudit,host:prodApp.host}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[{...stageApp,host:prodApp.host},stageAudit]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    productionOrigins:[prodApp,{...prodAudit,host:stageApp.host}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[{...stageApp,database:"neondb"},
+      {...stageAudit,database:"neondb"}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[{...stageApp,user:"ulc_linz_application"},stageAudit]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[stageApp,{...stageAudit,
+      user:"ulc_linz_security_log"}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[stageApp,{...stageAudit,
+      name:"appbasis-ulc-linz-production-security-log"}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[stageApp,{...stageAudit,cachingDisabled:false}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[stageApp,{...stageAudit,host:"different-neon.invalid"}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[{...stageApp,id:H2},{...stageAudit,id:H1}]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    productionOrigins:[{...prodApp,id:H1},prodAudit]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageOrigins:[stageApp]}));
+  stop(()=>assertK05StageOriginIsolation({...base,
+    stageBindings:stageBindings.filter(b=>b.name!=="SECURITY_LOG_HYPERDRIVE")}));
 });
 
 test("K05 recovery journal is whitelisted, immutable, secret- and PII-free",()=>{
