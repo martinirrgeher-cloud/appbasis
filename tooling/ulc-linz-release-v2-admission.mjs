@@ -21,7 +21,15 @@ const fail=reason=>{throw Error("ULC RELEASE V2 STOP: "+reason);};
 const must=(condition,reason)=>{if(!condition)fail(reason);};
 const uniqueSorted=values=>Array.isArray(values)&&values.length>0&&
   JSON.stringify(values)===JSON.stringify([...new Set(values)].sort());
+// Central request routing, SQL connection and bootstrap are authorization-
+// sensitive even when their filenames contain no auth/security keyword.
+const PROTECTED_RUNTIME=Object.freeze(new Set([
+  "apps/ulc-linz/worker/index.ts",
+  "apps/ulc-linz/worker/postgres.ts",
+  "apps/ulc-linz/worker/ui.ts",
+]));
 const safePath=path=>typeof path==="string"&&
+  !PROTECTED_RUNTIME.has(path)&&
   !/(^|\/)(?:migrations?|secrets?|proposals?|private)(\/|$)/i.test(path)&&
   !/(^|\/)\.env(?:\.|$)/i.test(path)&&
   !/\.(?:sql|key|pem|p12|toml|jsonc?)$/i.test(path)&&
