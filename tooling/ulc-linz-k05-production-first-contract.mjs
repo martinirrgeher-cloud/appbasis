@@ -190,6 +190,38 @@ export function assertK05LiveBaseline({stageWorker,productionWorker,
     productionSecurityHyperdriveId:prod.securityHyperdriveId});
 }
 
+/** Immutable *sanitized* recovery journal, never a copy of release state.
+ * Whitelist only non-sensitive version IDs and provenance; ignore all extra
+ * objects including credentials, PII, provider bindings and DB URLs. */
+export function createK05RecoveryJournal({
+  phase,runId,sourceSha,previousVersion,stageVersion,
+  newVersion=null,bundleDigest=null,backupRunId=null,
+  receiptId=null,observedAt,
+}={}) {
+  const validPhase=new Set([
+    "preflight","built","upload-started","upload-command-returned",
+    "upload-version-observed","uploaded","traffic-switch-started",
+    "traffic-command-returned","live-verified","receipt-signed",
+  ]);
+  must(validPhase.has(phase)&&
+    Number.isSafeInteger(runId)&&runId>0&&SHA.test(sourceSha||"")&&
+    UUID.test(previousVersion||"")&&UUID.test(stageVersion||"")&&
+    (newVersion===null||UUID.test(newVersion))&&
+    (bundleDigest===null||DIGEST.test(bundleDigest))&&
+    (backupRunId===null||(Number.isSafeInteger(backupRunId)&&backupRunId>0))&&
+    (receiptId===null||(Number.isSafeInteger(receiptId)&&receiptId>0))&&
+    typeof observedAt==="string"&&Number.isFinite(Date.parse(observedAt)),
+    "scrubbed recovery journal metadata invalid");
+  return Object.freeze({
+    version:1,kind:"ulc-k05-production-first-recovery",
+    worker:K04_PRODUCTION_WORKER,
+    phase,runId,sourceSha,
+    previousProductionVersion:previousVersion,
+    stageVersion,newProductionVersion:newVersion,
+    bundleDigest,backupRunId,receiptId,observedAt,
+  });
+}
+
 export function assertK05Candidate({mainSha,stage,production,
   stageDigest,productionDigest}={}) {
   must(SHA.test(mainSha||"")&&DIGEST.test(stageDigest||"")&&
