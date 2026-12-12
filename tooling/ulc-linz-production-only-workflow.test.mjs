@@ -69,6 +69,10 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
 
 test("B14.1 source fence independently verifies the exact policy-only PR and manifest diff",()=>{
   assert.match(runner,/plan\.policyUpgrade!==undefined/);
+  assert.match(runner,/github\("\/pulls\/909"\)/);
+  assert.match(runner,/originalPolicyPr\.merge_commit_sha===/);
+  assert.match(runner,/141e9a6999ffa626d6681fb1ee5b8d6ba4f9f0f2/);
+  assert.match(runner,/7ef65de7a454d807f69ad70de35e1432a93ead61/);
   assert.match(runner,/git\("merge-base","--is-ancestor",plan\.reviewed\.sourceSha,upgrade\.sourceSha\)/);
   assert.match(runner,/git\("merge-base","--is-ancestor",upgrade\.sourceSha,sha\)/);
   assert.match(runner,/JSON\.stringify\(policyDiff\)===JSON\.stringify\(B14_MASTERDATA_POLICY_FILES\)/);
