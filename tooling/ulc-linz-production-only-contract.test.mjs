@@ -117,6 +117,8 @@ test("B12 requires successful signed previous LIVE version, not a canary alone",
   stop(()=>assertPreviousProductionReceipt({...good,receipt:{
     ...receipt,payload:{...receipt.payload,productionVersion:V3}}}));
   stop(()=>assertPreviousProductionReceipt({...good,statuses:[{state:"failure"}]}));
+  stop(()=>assertPreviousProductionReceipt({...good,statuses:[
+    {state:"failure"},{state:"success"}]}));
   stop(()=>assertPreviousProductionReceipt({...good,run:{...run,run_attempt:2}}));
   stop(()=>assertPreviousProductionReceipt({...good,receipt:{
     ...receipt,payload:{...receipt.payload,databaseWrites:1}}}));
