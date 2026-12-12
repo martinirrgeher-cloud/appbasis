@@ -1709,13 +1709,28 @@ async function kindertrainingCalendarResponse(
       !kindertrainingGroupAllowed(access, groupId)) {
     return kindertrainingGroupScopeDenied(runtime, access, "view");
   }
-  // A scoped identity can see only an existing authorized training group.
-  const groups = await runtime.kindertraining.listGroups(access.organizationId);
+  // The caller's DB-backed permissions and group-scope checks have already
+  // passed. Start the remaining independent read-only queries together; the
+  // group-existence fence still runs before exposing any calendar payload.
+  // Never reuse a previous user's group/calendar snapshot across requests.
+  const calendar = runtime.registrationCalendar;
+  const [groups, calendarSnapshot] = await Promise.all([
+    runtime.kindertraining.listGroups(access.organizationId),
+    calendar
+      ? Promise.all([
+          calendar.readRule(access.organizationId, groupId),
+          // Preserve the original single-week contract; only the eight-week
+          // dropdown can use the existing bounded range read.
+          batched
+            ? calendar.readRangeExceptions(access.organizationId, groupId, weekStart, weekCount)
+            : calendar.readWeekExceptions(access.organizationId, groupId, weekStart),
+        ])
+      : Promise.resolve(null),
+  ]);
   if (!groups.some(group => group.id === groupId)) {
     return kindertrainingGroupNotFound();
   }
-  const calendar = runtime.registrationCalendar;
-  if (!calendar) {
+  if (calendarSnapshot === null) {
     return Response.json({
       groupId, weekStart, dates: weekDates, calendarEnabled: false, weekdays: null,
       ...(batched ? { weekCount } : {}),
@@ -1723,14 +1738,7 @@ async function kindertrainingCalendarResponse(
       headers: { "Cache-Control": "private, no-store" },
     });
   }
-  const [rule, exceptions] = await Promise.all([
-    calendar.readRule(access.organizationId, groupId),
-    // Preserve the existing single-week API contract and its read path.
-    // Only the dropdown's 8-week request uses the bounded range query.
-    batched
-      ? calendar.readRangeExceptions(access.organizationId, groupId, weekStart, weekCount)
-      : calendar.readWeekExceptions(access.organizationId, groupId, weekStart),
-  ]);
+  const [rule, exceptions] = calendarSnapshot;
   const dates = weekStarts.flatMap((monday) =>
     selectAttendanceCalendarDates({
       weekStart: monday,
