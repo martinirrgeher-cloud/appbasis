@@ -108,8 +108,10 @@ describe("B09 one stateless helper core shared by distinct U12/U14/Kids controll
     ];
     for (const record of invalid) expect(validate(record)).toBe(false);
     const draft = snapshot();
-    draft.participants[0].status = "excused";
-    draft.participants[0].contentSlots = [];
+    const firstParticipant = draft.participants[0];
+    if (!firstParticipant) throw new Error("Missing required test fixture athlete");
+    firstParticipant.status = "excused";
+    firstParticipant.contentSlots = [];
     expect(validate(draft)).toBe(true);
     expect(validateSnapshot(snapshot(), SESSION_DATE, GROUP.id, validateGroup, ["open"]))
       .toBe(false);
