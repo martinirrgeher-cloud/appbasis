@@ -4,8 +4,7 @@
  * existing state, CAS/autosave and event handlers keep their exact behavior.
  * Do not turn this into an independently loaded script without a scope audit.
  */
-export const ULC_IRG_WEEKLY_CONTROLLER_SCRIPT = `
-async function bootstrapKindertraining() {
+export const ULC_IRG_WEEKLY_CONTROLLER_SCRIPT = `async function bootstrapKindertraining() {
   const generation = attendanceSessionGeneration;
   kindertrainingReady = false;
   clearKindertrainingWeekAutosave();
