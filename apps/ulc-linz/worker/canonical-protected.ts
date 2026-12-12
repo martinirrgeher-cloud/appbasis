@@ -13,6 +13,12 @@ export function protectedUlcCanonicalRuntimeOptions(
 ): GeneratedPostgresApplicationRuntimeOptions {
   if (options.baseURL ===
     "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev") {
+    // The historical T15 production-protected.ts blob must remain immutable.
+    // Keep its Preview stripping, and add ONLY its already signed production
+    // calendar option here in the single canonical target-specific adapter.
+    // index.ts admits that option solely for the exact existing production
+    // origin/bindings; Postgres independently verifies production role/guard.
+    const requestedProductionCalendar = options.registrationCalendarActivation;
     const {
       exerciseOptionsPreviewActivation: _unreviewedStageOptions,
       exerciseOptionsProductionActivation: _unreviewedProductionOptions,
@@ -23,6 +29,9 @@ export function protectedUlcCanonicalRuntimeOptions(
     // table role/DELETE-no-TRUNCATE admission for all protected modules.
     return Object.freeze({
       ...production,
+      ...(requestedProductionCalendar === "protected-production-v17"
+        ? { registrationCalendarActivation: "protected-production-v17" as const }
+        : {}),
       exerciseOptionsProductionActivation: "t54-verified-protected-production" as const,
     });
   }
