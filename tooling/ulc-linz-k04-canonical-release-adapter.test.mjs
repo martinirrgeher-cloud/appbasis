@@ -4,7 +4,8 @@ import {
   assertK04OperatorSession,assertK04SignedLiveBaseline,
   assertK04V3Database,assertK04V3SetDetailsConstraint,assertK04ProtectedBindings,
   normalizeK04LiveWorkerBindings,buildK04SignedLiveSnapshot,
-  renderK04CanonicalWorkerConfigs,assertK04ProductionStageFence,
+  renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,
+  K04_STAGE_CALENDAR_RESTORE_GO,assertK04ProductionStageFence,
   assertK04OfflineCandidate,K04_STAGE_URL,K04_PRODUCTION_URL,
   K04_STAGE_GO,K04_PRODUCTION_GO,K04_PRODUCTION_V3_REVISION,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
@@ -159,6 +160,50 @@ test("K04 accepts ONLY original isolated live Hyperdrives, auth secret and bindi
     assert.throws(()=>renderK04CanonicalWorkerConfigs({
       ...args,productionBindings:crossed}),/STOP/);
   }
+});
+
+test("K04 Stage calendar opt-in is a separately approved one-var change only; Production identical",()=>{
+  const baseline=renderK04CanonicalWorkerConfigs({
+    buildSha:SHA,stageBindings,productionBindings,
+  });
+  const restored=renderK04StageCalendarRestoreConfig({
+    configs:baseline,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO,
+  });
+  assert.equal(restored.stage.vars.APPBASIS_REGISTRATION_CALENDAR_V17,"enabled");
+  assert.equal(baseline.stage.vars.APPBASIS_REGISTRATION_CALENDAR_V17,
+    "t19-stage-protected");
+  assert.equal(restored.production,baseline.production);
+  assert.deepEqual(restored.production,baseline.production);
+  assert.deepEqual(restored.stage,{
+    ...baseline.stage,
+    vars:{...baseline.stage.vars,APPBASIS_REGISTRATION_CALENDAR_V17:"enabled"},
+  });
+  assert.equal(Object.isFrozen(restored),true);
+  assert.equal(Object.isFrozen(restored.stage),true);
+  assert.equal(Object.isFrozen(restored.stage.vars),true);
+  for(const candidate of [
+    undefined,null,"",K04_STAGE_GO,K04_PRODUCTION_GO,"enabled",
+  ]) assert.throws(()=>renderK04StageCalendarRestoreConfig({
+    configs:baseline,operatorGo:candidate,
+  }),/STOP/);
+  for(const mutate of [
+    {stage:{...baseline.stage,name:K04_PRODUCTION_WORKER}},
+    {stage:{...baseline.stage,vars:{...baseline.stage.vars,
+      APPBASIS_REGISTRATION_CALENDAR_V17:"enabled"}}},
+    {stage:{...baseline.stage,vars:{...baseline.stage.vars,
+      APPBASIS_BASE_URL:K04_PRODUCTION_URL}}},
+    {stage:{...baseline.stage,vars:{...baseline.stage.vars,
+      APPBASIS_GENERATED_APP_ID:"another"}}},
+    {stage:{...baseline.stage,vars:{...baseline.stage.vars,
+      APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD:"enabled"}}},
+    {production:{...baseline.production,vars:{...baseline.production.vars,
+      APPBASIS_REGISTRATION_CALENDAR_V17:"enabled"}}},
+    {production:{...baseline.production,name:K04_STAGE_WORKER}},
+    {stage:{...baseline.stage,keep_vars:false}},
+    {stage:{...baseline.stage,routes:[{pattern:"*" }]}},
+  ]) assert.throws(()=>renderK04StageCalendarRestoreConfig({
+    configs:{...baseline,...mutate},operatorGo:K04_STAGE_CALENDAR_RESTORE_GO,
+  }),/STOP/);
 });
 
 test("K04 source-only bundles cannot authorize a production update without a separate canonical Stage LIVE receipt",()=>{
