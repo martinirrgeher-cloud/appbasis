@@ -183,7 +183,7 @@ const WORKFLOW_RUNS=Object.freeze({
   policy:{path:".github/workflows/ulc-linz-production-only-source-policy.yml",
     names:["source-policy-no-provider"]},
 });
-function verifyV2Run({pr,inventory,jobs,kind,required}){
+function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
   const cfg=WORKFLOW_RUNS[kind];
   must(cfg&&inventory&&Number.isSafeInteger(inventory.total_count)&&
     Array.isArray(inventory.workflow_runs)&&
@@ -209,8 +209,40 @@ function verifyV2Run({pr,inventory,jobs,kind,required}){
       : run.pull_requests.length===0&&
         pr.merged===true&&
         Number.isFinite(Date.parse(run.created_at||""))&&
+        Number.isFinite(Date.parse(pr.created_at||""))&&
         Number.isFinite(Date.parse(pr.merged_at||""))&&
-        Date.parse(run.created_at)<Date.parse(pr.merged_at)),
+        Date.parse(pr.created_at)<=Date.parse(run.created_at)&&
+        Date.parse(run.created_at)<Date.parse(pr.merged_at)&&
+        // The Actions association becomes [] after a squash merge. Bind
+        // the run to its exact historical PR through a second independent
+        // GitHub GET /pulls?state=all&head=OWNER:BRANCH inventory.
+        // Another PR from the same head, branch or source bytes is NOT enough.
+        Array.isArray(branchPrs)&&branchPrs.length>0&&
+        branchPrs.length<100&&
+        branchPrs.filter(candidate=>
+          candidate.head?.ref===pr.head.ref&&
+          candidate.head?.sha===pr.head.sha&&
+          candidate.head?.repo?.full_name===
+            "martinirrgeher-cloud/appbasis"&&
+          candidate.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+          candidate.base?.ref==="main"&&
+          Number.isFinite(Date.parse(candidate.created_at||""))&&
+          Date.parse(candidate.created_at)<=Date.parse(run.created_at)&&
+          (candidate.closed_at===null||
+            (Number.isFinite(Date.parse(candidate.closed_at||""))&&
+              Date.parse(candidate.closed_at)>=Date.parse(run.created_at))))
+          .length===1&&
+        branchPrs.some(candidate=>
+          candidate.number===pr.number&&
+          candidate.head?.sha===pr.head.sha&&
+          candidate.head?.ref===pr.head.ref&&
+          candidate.head?.repo?.full_name===
+            "martinirrgeher-cloud/appbasis"&&
+          candidate.base?.ref==="main"&&
+          Number.isFinite(Date.parse(candidate.created_at||""))&&
+          Date.parse(candidate.created_at)<=Date.parse(run.created_at)&&
+          (candidate.closed_at===null||
+            Date.parse(candidate.closed_at)>=Date.parse(run.created_at)))),
     "required PR workflow not completed/success on reviewed HEAD: "+kind);
   must(jobs&&Array.isArray(jobs.jobs)&&
     jobs.total_count===jobs.jobs.length&&jobs.total_count<100,
@@ -227,14 +259,14 @@ function verifyV2Run({pr,inventory,jobs,kind,required}){
     "PR workflow contains failed or pending jobs: "+kind);
   return true;
 }
-export function verifyV2PRGates({pr,checks,requirePolicy}={}){
+export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs}={}){
   must(pr&&SHA.test(pr.head?.sha||"")&&
     typeof pr.head.ref==="string"&&pr.head.ref.length>0&&
     checks&&typeof checks==="object"&&
     typeof requirePolicy==="boolean",
     "PR evidence or policy applicability missing");
-  verifyV2Run({pr,kind:"ci",required:true,...checks.ci});
-  verifyV2Run({pr,kind:"risk",required:true,...checks.risk});
-  verifyV2Run({pr,kind:"policy",required:requirePolicy,...checks.policy});
+  verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci});
+  verifyV2Run({pr,kind:"risk",required:true,branchPrs,...checks.risk});
+  verifyV2Run({pr,kind:"policy",required:requirePolicy,branchPrs,...checks.policy});
   return true;
 }

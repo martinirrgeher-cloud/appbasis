@@ -150,7 +150,16 @@ test("read-only docs/tests never authorize needless Worker deployment",()=>{
     changes:[{path:"docs/ulc-linz/notes.md",status:"M"}]});
 });
 
-const prForChecks={...pr,head:{...pr.head,ref:"test-b15-v2"}};
+const prForChecks={...pr,created_at:"2026-12-12T19:31:52Z",
+  head:{...pr.head,ref:"test-b15-v2"}};
+const checkedBranchPr={
+  number:912,created_at:prForChecks.created_at,
+  closed_at:prForChecks.merged_at,merged_at:prForChecks.merged_at,
+  head:{ref:"test-b15-v2",sha:HEAD,repo:{
+    full_name:"martinirrgeher-cloud/appbasis",
+    owner:{login:"martinirrgeher-cloud"}}},
+  base:{ref:"main"},
+};
 const checkedRun=(kind,id)=>({
   id,event:"pull_request",status:"completed",conclusion:"success",
   run_attempt:1,head_sha:HEAD,head_branch:"test-b15-v2",
@@ -195,23 +204,38 @@ test("every exact final-HEAD PR CI, PostgreSQL, risk and policy gate is mandator
     checks:{...checks,policy:{inventory:{total_count:0,workflow_runs:[]},
       jobs:{total_count:0,jobs:[]}}},requirePolicy:false}),true);
 });
-test("GitHub removes PR association from completed runs after squash merge",()=>{
+test("empty post-merge PR association requires UNIQUE historical PR evidence",()=>{
   const checks=checkFixture();
   for(const entry of Object.values(checks))
     entry.inventory.workflow_runs[0].pull_requests=[];
-  assert.equal(verifyV2PRGates({pr:prForChecks,checks,requirePolicy:true}),true);
-  assert.throws(()=>verifyV2PRGates({pr:{...prForChecks,merged:false},
-    checks,requirePolicy:true}),/STOP/);
+  const verified={pr:prForChecks,checks,requirePolicy:true,
+    branchPrs:[checkedBranchPr]};
+  assert.equal(verifyV2PRGates(verified),true);
+  // A second PR with the same SHA/branch must not reuse PR #912's CI.
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,number:913}}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[
+    {...checkedBranchPr,number:913}]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[
+    checkedBranchPr,{...checkedBranchPr,number:913}]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:undefined}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[
+    {...checkedBranchPr,head:{...checkedBranchPr.head,sha:PREVIOUS}}]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,merged:false}}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,created_at:"2026-12-12T19:55:00Z"}}),/STOP/);
   const postMerge=checkFixture();
   postMerge.ci.inventory.workflow_runs[0].pull_requests=[];
   postMerge.ci.inventory.workflow_runs[0].created_at=
     "2026-12-12T20:01:00Z";
-  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
-    checks:postMerge,requirePolicy:true}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,
+    checks:postMerge}),/STOP/);
   const malformed=checkFixture();
   malformed.ci.inventory.workflow_runs[0].pull_requests=null;
-  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
-    checks:malformed,requirePolicy:true}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,
+    checks:malformed}),/STOP/);
 });
 test("wrong head/PR, failed/unfinished/rerun checks or missing jobs block release",()=>{
   const cases=[

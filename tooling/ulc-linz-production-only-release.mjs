@@ -193,7 +193,19 @@ async function automaticV2Plan(){
         :{jobs:[],total_count:0};
       return [key,{inventory,jobs}];
     })));
-  verifyV2PRGates({pr,checks,requirePolicy});
+  // This independent PR inventory survives Github's post-squash clearing
+  // of workflow_runs[].pull_requests. Require the exact owner/repo, branch,
+  // full head SHA, base main and unique PR lifetime across each checked run.
+  must(pr.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
+    pr.head?.repo?.owner?.login==="martinirrgeher-cloud",
+    "V2 reviewed source PR must come from the trusted repository");
+  const branchPrs=await github("/pulls?state=all&head="+
+    encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+
+    "&per_page=100&page=1");
+  must(Array.isArray(branchPrs)&&branchPrs.length>0&&
+    branchPrs.length<100,
+    "V2 historical PR identity inventory empty or truncated");
+  verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
