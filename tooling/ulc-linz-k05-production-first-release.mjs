@@ -34,6 +34,7 @@ import {
   K05_K04_RECOVERY_RUN,assertK05K04RecoveryVersionAttestation,
   createK05RecoveryJournal,
   assertK05Operator,assertK05SourceScope,assertK05LiveBaseline,
+  assertK05StageOriginIsolation,
   assertK05Candidate,assertK05ImmutableLive,assertK05NewBindings,
   assertK05AfterDeploy,classifyK05PostDeployCanary,
 } from "./ulc-linz-k05-production-first-contract.mjs";
@@ -277,6 +278,11 @@ async function liveSnapshot(){
   const [a,b,c,d]=await Promise.all([...stageIds,...prodIds].map(id=>
     cf("/hyperdrive/configs/"+id).then(providerOrigin)));
   const stageOrigins=[a,b],productionOrigins=[c,d];
+  // P1: the K04/T54 preview database, roles and host are attested from
+  // Cloudflare GET /hyperdrive/configs, not presumed from distinct IDs.
+  // Never save an unsafe origin snapshot as the authoritative K05 baseline.
+  assertK05StageOriginIsolation({stageBindings,productionBindings,
+    stageOrigins,productionOrigins});
   return {stageVersion,productionVersion,stageBindings,productionBindings,
     stageOrigins,productionOrigins,prodCanary};
 }
@@ -315,6 +321,12 @@ async function assertOriginsStillBound(s) {
     "one of four verified Hyperdrive identities changed");
   const actual=await Promise.all(identities.map(id=>
     cf("/hyperdrive/configs/"+id).then(providerOrigin)));
+  // Re-validate exact T54 Preview DB/roles/origins on every pre-upload
+  // and pre-traffic fence, even if the earlier snapshot is unchanged.
+  assertK05StageOriginIsolation({
+    stageBindings:s.stageBindings,productionBindings:s.productionBindings,
+    stageOrigins:actual.slice(0,2),productionOrigins:actual.slice(2),
+  });
   must(JSON.stringify(actual.slice(0,2))===
       JSON.stringify(s.stageOrigins)&&
     JSON.stringify(actual.slice(2))===
