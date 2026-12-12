@@ -44,6 +44,16 @@ export function protectedUlcCanonicalRuntimeOptions(
     // Requires the actual 70-table Preview role, DELETE-but-not-TRUNCATE,
     // validated DB rights and all existing subject/erasure protections.
     exerciseOptionsPreviewActivation: "t54-verified-isolated-preview" as const,
+    // Preserve ONLY the explicitly requested v17 Preview calendar activation
+    // for the reviewed Stage origin. The HTTP env resolver requires the exact
+    // Preview/app ID and the separate "enabled" flag, while Postgres validates
+    // the Preview application role, tables, trigger and DML rights READ ONLY.
+    // The historical T19 "t19-stage-protected" marker does NOT activate v17.
+    // Production goes through protectedUlcProductionRuntimeOptions and always
+    // strips this Preview-only option; no implicit defaults or fallback.
+    ...(_previewCalendar === "isolated-preview-v17"
+      ? { registrationCalendarActivation: "isolated-preview-v17" as const }
+      : {}),
     trainingBlockUsageMode: "isolated-preview-verified-subject" as const,
     // Same live actor guard as Production, different READ-ONLY Stage readiness.
     trainingDocumentationRuntimeMode: "protected-stage" as const,
