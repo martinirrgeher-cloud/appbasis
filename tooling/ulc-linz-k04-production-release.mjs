@@ -192,8 +192,8 @@ async function httpProtected(origin,{canonical=false}={}){
   must(js.status===200,"UI bundle unavailable");
   const text=await js.text();
   must(text.includes("T52_INDIVIDUAL_TRAINING_SETS_V1")&&
-    text.includes("P05_SESSION_LAZY_BOOT"),
-    "UI missing signed v3/K04 browser contracts");
+    (!canonical||text.includes("P05_SESSION_LAZY_BOOT")),
+    "UI missing signed T54-v3 or new canonical K04 browser contracts");
 }
 async function stageCanary(){
   const r=await fetch(K04_STAGE_URL+"/api/health/canonical-build",{
