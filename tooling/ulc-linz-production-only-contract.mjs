@@ -99,11 +99,33 @@ export function assertPermanentPlan(plan,{mainSha,changedSourcePaths,releasePath
 
 /** Signed receipt must come from the already deployed previous release,
  * not a local statement, a canary alone, or a proposed new GitHub deployment. */
-export function assertPreviousProductionReceipt({plan,receipt,statuses,run}={}){
+export function assertPreviousProductionReceipt({plan,receipt,statuses,run,jobs}={}){
   const b=plan?.baseline,details=receipt?.payload;
+  const isK05=b?.environment==="ulc-linz-k05-production-first-evidence";
+  const expectedWorkflow=".github/workflows/"+(isK05
+    ?"ulc-linz-k05-production-first-release.yml":PERMANENT_WORKFLOW);
+  const expectedJob=isK05?"k05-production-first-worker-only":"production-only-worker";
+  const expectedKind=isK05?"ulc-k05-production-first-worker-live":
+    "ulc-permanent-production-worker-live";
+  const expectedSignName=isK05
+    ?"Sign independent K05 Production LIVE receipt":
+    "Sign independent Permanent Production-only LIVE receipt";
+  const first=statuses?.[0];
+  const job=jobs?.jobs?.[0];
+  const steps=job?.steps||[];
+  const required=[
+    "Upload single NEW Production Worker version",
+    "Immutable pre-deploy source/live fence; deploy ONLY checked Production version",
+    expectedSignName,
+  ];
+  const passed=required.map(needle=>steps.findIndex(s=>
+    s?.name?.startsWith(needle)&&s.status==="completed"&&
+    s.conclusion==="success"));
   must(object(b)&&receipt?.id===b.deploymentReceiptId&&
     receipt.environment===b.environment&&receipt.sha===b.sourceSha&&
-    object(details)&&details.mainSha===b.sourceSha&&
+    receipt.creator?.login==="github-actions[bot]"&&
+    object(details)&&details.kind===expectedKind&&
+    details.mainSha===b.sourceSha&&
     details.productionVersion===b.productionVersion&&
     details.stageUnchanged===true&&
     details.databaseWrites===0&&
@@ -112,12 +134,20 @@ export function assertPreviousProductionReceipt({plan,receipt,statuses,run}={}){
     (details.prodIngressWorkersDev===undefined||
       details.prodIngressWorkersDev===true)&&
     details.runId===b.runId&&
-    Array.isArray(statuses)&&
-    statuses.length>0&&statuses[0].state==="success"&&
+    Number.isSafeInteger(details.existingBackupRunId)&&
+    details.existingBackupRunId>0&&
+    Array.isArray(statuses)&&statuses.length>0&&
+    first.state==="success"&&first.creator?.login==="github-actions[bot]"&&
     run?.id===b.runId&&run.head_sha===b.sourceSha&&
+    run.head_branch==="main"&&run.path===expectedWorkflow&&
+    run.actor?.login==="martinirrgeher-cloud"&&
     run.status==="completed"&&run.conclusion==="success"&&
-    run.run_attempt===1&&run.event==="workflow_dispatch",
-    "previous LIVE production version not linked to signed successful release receipt");
+    run.run_attempt===1&&run.event==="workflow_dispatch"&&
+    Array.isArray(jobs?.jobs)&&jobs.jobs.length===1&&
+    job.name===expectedJob&&job.conclusion==="success"&&
+    job.run_attempt===1&&
+    passed.every(i=>i>=0)&&passed[0]<passed[1]&&passed[1]<passed[2],
+    "previous release was not signed by protected GitHub Actions workflow on main");
   return true;
 }
 
