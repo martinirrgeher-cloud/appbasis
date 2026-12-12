@@ -68,6 +68,24 @@ test("K05 validates both target configs but can mutate Production Worker ONLY",a
   assert.match(code,/verifyT41EncryptedBackupJobs/);
   assert.match(code,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
   assert.match(code,/assertT54ProductionHyperdriveReadback/);
+  assert.match(code,/assertK05StageOriginIsolation/);
+  // P1: exact T54 origin check is required *before* the first snapshot,
+  // not merely after keeping a potentially contaminated baseline.
+  const beforeFirstSnapshot=code.slice(
+    code.indexOf("async function liveSnapshot()"),
+    code.indexOf("async function readState()"),
+  );
+  assert.match(beforeFirstSnapshot,/assertK05StageOriginIsolation/);
+  assert.ok(beforeFirstSnapshot.indexOf("assertK05StageOriginIsolation") <
+    beforeFirstSnapshot.indexOf("return {stageVersion"));
+  const recheckOrigins=code.slice(
+    code.indexOf("async function assertOriginsStillBound("),
+    code.indexOf("async function liveFence("),
+  );
+  assert.match(recheckOrigins,/assertK05StageOriginIsolation/);
+  const contract=await read("tooling/ulc-linz-k05-production-first-contract.mjs");
+  assert.match(contract,/assertT54StageHyperdriveOrigins/);
+  assert.match(contract,/stageOrigins\.every/);
   assert.match(code,/SOURCE_PATHS|K05_SOURCE_PATHS/);
   assert.match(code,/K05_APPROVED_SOURCE_BLOBS/);
   assert.match(code,/--dry-run/);
