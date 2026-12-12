@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { aggregateU12Statistics } from "../worker/u12-statistics-postgres";
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 import { ULC_U12_HTML, ULC_U12_CSS, ULC_U12_SCRIPT } from "../worker/u12-ui";
 import {
   ULC_U14_HTML, ULC_U14_CSS, ULC_U14_SCRIPT,
@@ -27,7 +28,8 @@ describe("G-01 clarified youth attendance statuses", () => {
     expect(begin).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(begin);
     const decide = new Function(
-      ULC_U12_SCRIPT.slice(begin, end) + "\nreturn u12DisplayedAttendanceStatus;",
+      ULC_YOUTH_SHARED_SCRIPT + "\n" + ULC_U12_SCRIPT.slice(begin, end) +
+        "\nreturn u12DisplayedAttendanceStatus;",
     )() as (person: { status: string }, checked: boolean, touched: boolean) => string;
     for (const state of ["open", "present", "absent", "excused"]) {
       expect(decide({ status: state }, state === "present", false)).toBe(state);
