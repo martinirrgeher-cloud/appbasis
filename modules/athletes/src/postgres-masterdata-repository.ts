@@ -1056,69 +1056,82 @@ export class PostgresAthleteMasterdataRepository {
       'Organization id',
     );
 
-    const trainingGroups = (
-      await this.#client.unsafe(
-        `SELECT id, organization_id, name, short_name, description,
-                attendance_mode, is_active, sort_order
-         FROM appbasis_training_group
-         WHERE organization_id = $1
-         ORDER BY sort_order ASC, name ASC, id ASC`,
-        [normalizedOrganizationId],
-      )
-    ).map((row) => trainingGroupFromRow(row, normalizedOrganizationId));
-
-    const athletes = (
-      await this.#client.unsafe(
-        `SELECT id, organization_id, first_name, last_name, birth_year, notes, is_active
-         FROM appbasis_athlete
-         WHERE organization_id = $1
-         ORDER BY last_name ASC, first_name ASC, id ASC`,
-        [normalizedOrganizationId],
-      )
-    ).map((row) => athleteFromRow(row, normalizedOrganizationId));
-
-    const trainers = (
-      await this.#client.unsafe(
-        `SELECT id, organization_id, first_name, last_name, phone, email, notes, is_active
-         FROM appbasis_trainer
-         WHERE organization_id = $1
-         ORDER BY last_name ASC, first_name ASC, id ASC`,
-        [normalizedOrganizationId],
-      )
-    ).map((row) => trainerFromRow(row, normalizedOrganizationId));
-
-    const athleteGroupMemberships = (
-      await this.#client.unsafe(
-        `SELECT organization_id, athlete_id, group_id,
-                started_on::text AS started_on,
-                ended_on::text AS ended_on
-         FROM appbasis_athlete_group_membership
-         WHERE organization_id = $1
-         ORDER BY athlete_id ASC, started_on ASC, group_id ASC`,
-        [normalizedOrganizationId],
-      )
-    ).map((row) => athleteGroupMembershipFromRow(row, normalizedOrganizationId));
-
-    const trainerGroupMemberships = (
-      await this.#client.unsafe(
-        `SELECT organization_id, trainer_id, group_id
-         FROM appbasis_trainer_group_membership
-         WHERE organization_id = $1
-         ORDER BY trainer_id ASC, group_id ASC`,
-        [normalizedOrganizationId],
-      )
-    ).map((row) => trainerGroupMembershipFromRow(row, normalizedOrganizationId));
-
-    const athleteContacts = (
-      await this.#client.unsafe(
-        `SELECT id, organization_id, athlete_id, contact_name, relationship,
-                phone, is_emergency, priority, notes
-         FROM appbasis_athlete_contact
-         WHERE organization_id = $1
-         ORDER BY athlete_id ASC, priority ASC, contact_name ASC, id ASC`,
-        [normalizedOrganizationId],
-      )
-    ).map((row) => athleteContactFromRow(row, normalizedOrganizationId));
+    // B14.1: one statement (and one PostgreSQL MVCC snapshot) for all six
+    // tenant-bound collections. Avoid six serial Hyperdrive round trips
+    // without widening the tenant scope or opening parallel connections.
+    const snapshotRows = await this.#client.unsafe(
+      `SELECT
+         COALESCE((
+           SELECT jsonb_agg(to_jsonb(g) ORDER BY g.sort_order, g.name, g.id)
+           FROM (
+             SELECT id, organization_id, name, short_name, description,
+                    attendance_mode, is_active, sort_order
+             FROM appbasis_training_group
+             WHERE organization_id = $1
+           ) AS g
+         ), '[]'::jsonb) AS training_groups,
+         COALESCE((
+           SELECT jsonb_agg(to_jsonb(a) ORDER BY a.last_name, a.first_name, a.id)
+           FROM (
+             SELECT id, organization_id, first_name, last_name,
+                    birth_year, notes, is_active
+             FROM appbasis_athlete
+             WHERE organization_id = $1
+           ) AS a
+         ), '[]'::jsonb) AS athletes,
+         COALESCE((
+           SELECT jsonb_agg(to_jsonb(t) ORDER BY t.last_name, t.first_name, t.id)
+           FROM (
+             SELECT id, organization_id, first_name, last_name,
+                    phone, email, notes, is_active
+             FROM appbasis_trainer
+             WHERE organization_id = $1
+           ) AS t
+         ), '[]'::jsonb) AS trainers,
+         COALESCE((
+           SELECT jsonb_agg(to_jsonb(am) ORDER BY am.athlete_id, am.started_on, am.group_id)
+           FROM (
+             SELECT organization_id, athlete_id, group_id,
+                    started_on::text AS started_on, ended_on::text AS ended_on
+             FROM appbasis_athlete_group_membership
+             WHERE organization_id = $1
+           ) AS am
+         ), '[]'::jsonb) AS athlete_group_memberships,
+         COALESCE((
+           SELECT jsonb_agg(to_jsonb(tm) ORDER BY tm.trainer_id, tm.group_id)
+           FROM (
+             SELECT organization_id, trainer_id, group_id
+             FROM appbasis_trainer_group_membership
+             WHERE organization_id = $1
+           ) AS tm
+         ), '[]'::jsonb) AS trainer_group_memberships,
+         COALESCE((
+           SELECT jsonb_agg(to_jsonb(ac) ORDER BY ac.athlete_id, ac.priority, ac.contact_name, ac.id)
+           FROM (
+             SELECT id, organization_id, athlete_id, contact_name,
+                    relationship, phone, is_emergency, priority, notes
+             FROM appbasis_athlete_contact
+             WHERE organization_id = $1
+           ) AS ac
+         ), '[]'::jsonb) AS athlete_contacts`,
+      [normalizedOrganizationId],
+    );
+    if (snapshotRows.length !== 1) invalidRow();
+    const snapshot = snapshotRows[0]!;
+    // Keep every original strict row parser, including the independent
+    // organization assertion. A malformed JSONB aggregate fails closed.
+    const trainingGroups = requiredSnapshotRows(snapshot['training_groups'])
+      .map((row) => trainingGroupFromRow(row, normalizedOrganizationId));
+    const athletes = requiredSnapshotRows(snapshot['athletes'])
+      .map((row) => athleteFromRow(row, normalizedOrganizationId));
+    const trainers = requiredSnapshotRows(snapshot['trainers'])
+      .map((row) => trainerFromRow(row, normalizedOrganizationId));
+    const athleteGroupMemberships = requiredSnapshotRows(snapshot['athlete_group_memberships'])
+      .map((row) => athleteGroupMembershipFromRow(row, normalizedOrganizationId));
+    const trainerGroupMemberships = requiredSnapshotRows(snapshot['trainer_group_memberships'])
+      .map((row) => trainerGroupMembershipFromRow(row, normalizedOrganizationId));
+    const athleteContacts = requiredSnapshotRows(snapshot['athlete_contacts'])
+      .map((row) => athleteContactFromRow(row, normalizedOrganizationId));
 
     return Object.freeze({
       trainingGroups: Object.freeze(trainingGroups),
@@ -1129,6 +1142,13 @@ export class PostgresAthleteMasterdataRepository {
       trainerGroupMemberships: Object.freeze(trainerGroupMemberships),
     });
   }
+}
+
+/** PostgreSQL jsonb arrays must contain only row-shaped objects. */
+function requiredSnapshotRows(value: unknown): readonly Record<string, unknown>[] {
+  if (!Array.isArray(value) || !value.every((row) =>
+    row !== null && typeof row === 'object' && !Array.isArray(row))) invalidRow();
+  return value as readonly Record<string, unknown>[];
 }
 
 function deletionMarkerFromRow(
