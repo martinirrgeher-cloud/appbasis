@@ -12,6 +12,7 @@ import {
   type UlcLinzU12AccessSqlClient,
 } from "../worker/u12-access";
 import { createUlcLinzU14AccessService, type UlcLinzU14AccessSqlClient } from "../worker/u14-access";
+import type { UlcLinzSecurityEventLogger } from "../worker/security-events";
 import {
   UlcLinzAuthorizationDeniedError,
   type UlcLinzCurrentIdentity,
@@ -50,6 +51,7 @@ function serviceForModule(moduleId: "u12" | "u14", input: {
   linkedTrainerId?: string | null;
   trainerActive?: boolean;
   groupIds?: readonly string[];
+  securityEvents?: UlcLinzSecurityEventLogger;
 }) {
   const sourceRole = input.sourceRole ?? "trainer";
   const runtimeRoleId = roleId(`ulc-linz:${sourceRole}`);
@@ -122,6 +124,7 @@ function serviceForModule(moduleId: "u12" | "u14", input: {
         return false;
       },
     },
+    ...(input.securityEvents === undefined ? {} : { securityEvents: input.securityEvents }),
   };
   return moduleId === "u12"
     ? createUlcLinzU12AccessService(dependencies)
@@ -215,6 +218,57 @@ for (const moduleId of ["u12", "u14"] as const) {
       ),
     ).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
   });
+  it("rejects duplicated or malformed trainer group identifiers and logs the correct module", async () => {
+    const view = capabilityId(`ulc-linz:module:${moduleId}:view`);
+    for (const groupIds of [
+      ["group-1", "group-1"],
+      [" group-1"],
+    ]) {
+      const events: Array<{ targetId: string | null; reasonCode: string }> = [];
+      const securityEvents: UlcLinzSecurityEventLogger = {
+        record(event) {
+          if (event.eventType === "authorization.denied") {
+            events.push({ targetId: event.targetId, reasonCode: event.reasonCode });
+          }
+        },
+      };
+      await expect(
+        service({ grants: [view], groupIds, securityEvents })
+          .assertViewAccess(currentIdentity()),
+      ).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
+      expect(events).toEqual([{ targetId: moduleId, reasonCode: "scope-denied" }]);
+    }
+  });
+
+  it("preserves module-specific audit targets on inactive membership and missing identity", async () => {
+    const view = capabilityId(`ulc-linz:module:${moduleId}:view`);
+    const events: Array<{ targetId: string | null; reasonCode: string }> = [];
+    const securityEvents: UlcLinzSecurityEventLogger = {
+      record(event) {
+        if (event.eventType === "authorization.denied") {
+          events.push({ targetId: event.targetId, reasonCode: event.reasonCode });
+        }
+      },
+    };
+    await expect(
+      service({ grants: [view], active: false, securityEvents })
+        .assertViewAccess(currentIdentity()),
+    ).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
+    const validIdentity = currentIdentity();
+    const invalidIdentity = {
+      ...validIdentity,
+      identity: { ...validIdentity.identity, identityId: "" },
+    };
+    await expect(
+      service({ grants: [view], securityEvents })
+        .assertViewAccess(invalidIdentity),
+    ).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
+    expect(events).toEqual([
+      { targetId: moduleId, reasonCode: "membership-denied" },
+      { targetId: moduleId, reasonCode: "identity-access-denied" },
+    ]);
+  });
+
   it("keeps grants for the other youth module isolated", async () => {
     const otherModule = moduleId === "u12" ? "u14" : "u12";
     const otherView = capabilityId(`ulc-linz:module:${otherModule}:view`);
