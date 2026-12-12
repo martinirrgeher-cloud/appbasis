@@ -51,6 +51,8 @@ test("K05 validates both target configs but can mutate Production Worker ONLY",a
   assert.match(code,/assertK05Candidate/);
   assert.match(code,/assertK05ImmutableLive/);
   assert.match(code,/assertK05AfterDeploy/);
+  assert.match(code,/classifyK05PostDeployCanary/);
+  assert.match(code,/stablePasses===2/);
   assert.match(code,/assertK05NewBindings/);
   assert.match(code,/verifyGreenMainCI/);
   assert.match(code,/verifyT41EncryptedBackupJobs/);
