@@ -56,7 +56,11 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
   // HEAD findings block here; the current bot state must separately attest
   // that NO unresolved findings remain on the exact final commit.
   const head=pr.head.sha;
-  must(!comments.some(x=>x.commit_id===head),
+  // GitHub may update "commit_id" when an old comment's diff is remapped
+  // onto a newer PR commit. "original_commit_id" identifies the immutable
+  // source HEAD on which the finding was actually submitted.
+  must(comments.every(x=>SHA.test(x.original_commit_id||""))&&
+    !comments.some(x=>x.original_commit_id===head),
     "inline review findings on final HEAD require correction");
   // Codex can report NO findings via a bot-authored issue-comment summary
   // without posting a GitHub PullRequestReview object (as in B14.1 PR #908).
