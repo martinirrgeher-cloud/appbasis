@@ -104,12 +104,18 @@ export function assertK05LiveBaseline({stageWorker,productionWorker,
   must(Array.isArray(stageBindings)&&Array.isArray(productionBindings),
     "live bindings not provided");
   const prod=assertK04ProtectedBindings("production",productionBindings);
-  const stageNames=new Set(stageBindings.map(b=>b.name));
-  must(stageNames.size===stageBindings.length&&
-    stageBindings.find(b=>b.name==="APPBASIS_REGISTRATION_CALENDAR_V17")?.text==="enabled"&&
-    stageBindings.find(b=>b.name==="APPBASIS_BASE_URL")?.text!==
-      K04_PRODUCTION_URL,
-    "current Stage security/tenant isolation drift");
+  // Stage G04 requires an approved *enabled* override, but every other
+  // binding must satisfy the exact existing signed Stage tenant/auth contract.
+  // Never weaken Stage-only auth/URL/role checks to make Production-first work.
+  must(stageBindings.find(b=>b.name==="APPBASIS_REGISTRATION_CALENDAR_V17")?.text===
+    "enabled"&&
+    stageBindings.find(b=>b.name==="APPBASIS_BUILD_SHA")?.text===
+    K04_ACCEPTED_STAGE_SHA,
+    "current signed Stage build SHA or active calendar drift");
+  const stageApproved=stageBindings.map(b=>
+    b.name==="APPBASIS_REGISTRATION_CALENDAR_V17"
+      ?{...b,text:"t19-stage-protected"}:b);
+  assertK04ProtectedBindings("stage",stageApproved);
   const stageHyper=stageBindings.filter(b=>b.type==="hyperdrive").map(b=>b.id);
   must(stageHyper.length===2&&new Set([
     ...stageHyper,prod.applicationHyperdriveId,prod.securityHyperdriveId,
