@@ -13,6 +13,7 @@ import {
   K04_PRODUCTION_URL,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
 import {K04_ACCEPTED_STAGE_SHA} from "./ulc-linz-k04-production-contract.mjs";
+import {assertT54StageHyperdriveOrigins} from "./ulc-linz-t54-production-readiness.mjs";
 
 export const K05_K04_SOURCE_BASE="6943d2861d2ae0d483308e91d2ba53f2e364f181";
 export const K05_REVIEWED_SOURCE_SHA="a2129979780f31410564b37cff89de2c96091552";
@@ -220,6 +221,45 @@ export function createK05RecoveryJournal({
     stageVersion,newProductionVersion:newVersion,
     bundleDigest,backupRunId,receiptId,observedAt,
   });
+}
+
+/**
+ * T54's signed Stage/Preview Neon-origin fence MUST be checked on the actual
+ * Cloudflare provider response, *before* storing a baseline or uploading.
+ * Different Hyperdrive resource IDs alone do not prove DB separation.
+ * Also bind each origin to the exact live Worker binding ID.
+ */
+export function assertK05StageOriginIsolation({
+  stageBindings,productionBindings,stageOrigins,productionOrigins,
+}={}) {
+  must(Array.isArray(stageBindings)&&Array.isArray(productionBindings)&&
+    Array.isArray(stageOrigins)&&stageOrigins.length===2&&
+    Array.isArray(productionOrigins)&&productionOrigins.length===2,
+    "actual Stage/Production origin records missing");
+  const bound=(rows,name,origin)=>{
+    const matching=rows.filter(b=>b?.type==="hyperdrive"&&b.name===name);
+    must(matching.length===1&&typeof matching[0].id==="string"&&
+      matching[0].id.length>0&&origin?.id===matching[0].id,
+      "Hyperdrive origin does not match exact live Worker binding: "+name);
+  };
+  bound(stageBindings,"HYPERDRIVE",stageOrigins[0]);
+  bound(stageBindings,"SECURITY_LOG_HYPERDRIVE",stageOrigins[1]);
+  bound(productionBindings,"HYPERDRIVE",productionOrigins[0]);
+  bound(productionBindings,"SECURITY_LOG_HYPERDRIVE",productionOrigins[1]);
+  try {
+    assertT54StageHyperdriveOrigins({
+      application:stageOrigins[0],
+      securityLog:stageOrigins[1],
+      productionApplication:productionOrigins[0],
+    });
+  } catch {
+    stop("exact T54 protected Stage Preview Neon database/role/host/caching isolation failed");
+  }
+  must(stageOrigins.every(s=>
+    productionOrigins.every(p=>s.host!==p.host))&&
+    new Set([...stageOrigins,...productionOrigins].map(x=>x.id)).size===4,
+    "one of Stage application/audit origins aliases any Production Neon origin");
+  return true;
 }
 
 export function assertK05Candidate({mainSha,stage,production,
