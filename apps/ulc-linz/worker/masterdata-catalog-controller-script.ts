@@ -4,8 +4,7 @@
  * and intentionally retains the current authorization, CAS and form behavior.
  * Do not turn into a separate browser JS module without a shared-state audit.
  */
-export const ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT = `
-function setMasterdataOptionsEnabled(enabled) {
+export const ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT = `function setMasterdataOptionsEnabled(enabled) {
   masterdataOptionsEnabled=enabled===true;
   const control=document.querySelector('[data-masterdata-tab="options"]');
   if(control)control.hidden=!masterdataOptionsEnabled;
