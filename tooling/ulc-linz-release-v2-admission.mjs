@@ -9,6 +9,7 @@ export const V2_BOOTSTRAP_BASE =
   "c30ffade8835b1406abddc499a5c17aa908b9cc2";
 export const V2_BOOTSTRAP_FILES=Object.freeze([
   ".github/workflows/ulc-linz-production-only-release.yml",
+  ".github/workflows/ulc-linz-production-only-source-policy.yml",
   "docs/ulc-linz/B15-RELEASE-V2.md",
   "tooling/ulc-linz-production-only-release.mjs",
   "tooling/ulc-linz-release-v2-admission.mjs",
