@@ -1769,13 +1769,14 @@ async function u12NavigateCalendarDate(anchor, direction, includeAnchor = false,
     let selectedAnchor = anchor;
     let includeSelectedAnchor = includeAnchor;
     let onlyWeekday = null;
+    let currentRange = null;
     if (resolveMoveMode) {
       // A calendar rule can change in another session since the dropdown
       // was loaded. Decide the arrow semantics only after a fresh API read.
       // One fresh eight-week server read verifies both the current and
       // adjacent training weeks, including cancellations and newly added days.
       // The short-lived map is discarded before every new navigation.
-      const currentRange = await u12ReadCalendarRange(
+      currentRange = await u12ReadCalendarRange(
         groupId, shiftIsoDate(u12CalendarWeekStart(anchor), -3 * 7),
         () => generation === attendanceSessionGeneration &&
           u12Ui.group?.value === groupId && u12LoadId === loadId);
@@ -1820,9 +1821,18 @@ async function u12NavigateCalendarDate(anchor, direction, includeAnchor = false,
       optionValues.includes(chosen) &&
       displayedWeeksMatch;
     if (!choicesStillCurrent) {
-      await u12PopulateCalendarChoices(groupId, chosen, () =>
-        generation === attendanceSessionGeneration &&
-        u12Ui.group?.value === groupId && u12LoadId === loadId);
+      if (currentRange?.includes(chosen)) {
+        // The freshly validated range already contains every authorized day
+        // needed for this selector. A shifted eight-week boundary is not a
+        // reason for another serial network read (Codex P2, #889).
+        u12SetCalendarChoices(chosen, currentRange);
+      } else {
+        // Only a target outside the fresh range requires another guarded
+        // server read (including the >8-week fallback).
+        await u12PopulateCalendarChoices(groupId, chosen, () =>
+          generation === attendanceSessionGeneration &&
+          u12Ui.group?.value === groupId && u12LoadId === loadId);
+      }
     }
     if (generation !== attendanceSessionGeneration || u12Ui.group?.value !== groupId ||
         u12LoadId !== loadId) return;
