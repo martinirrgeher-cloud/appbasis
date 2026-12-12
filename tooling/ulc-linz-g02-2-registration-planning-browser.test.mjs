@@ -6,7 +6,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-const registrationSource = readFileSync(new URL("../apps/ulc-linz/worker/ui.ts", import.meta.url), "utf8");
+// Test the real production function after B07's byte-exact source composition.
+const registrationSource = [
+  readFileSync(new URL("../apps/ulc-linz/worker/ui.ts", import.meta.url), "utf8"),
+  readFileSync(new URL("../apps/ulc-linz/worker/self-registration-controller-script.ts", import.meta.url), "utf8"),
+].join("\n");
 const planSource = readFileSync(new URL("../apps/ulc-linz/worker/training-plans-ui.ts", import.meta.url), "utf8");
 
 // Execute actual production functions in a browser component smoke; this does
