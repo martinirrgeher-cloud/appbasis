@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as ts from "typescript";
+import { ULC_LINZ_APP_SCRIPT } from "../worker/ui";
 
 /**
  * B05 is a conservative SOURCE-ONLY reference gate, not a dead-code detector.
@@ -100,7 +101,8 @@ const CONTRACTS: readonly Contract[] = [
 
 function loadSources(): Sources {
   return {
-    ui: read(WORKER + "/ui.ts"),
+    // Verify both the TS entrypoint and the actual composed browser script.
+    ui: read(WORKER + "/ui.ts") + "\n" + ULC_LINZ_APP_SCRIPT,
     index: read(WORKER + "/index.ts"),
     youth: read(WORKER + "/youth-attendance-ui.ts"),
     canonical: read(WORKER + "/canonical-protected.ts"),
@@ -139,6 +141,8 @@ describe("B05 conservative source / reference and deletion guard", () => {
     for (const file of [
       "index.ts", "ui.ts", "postgres.ts", "production-protected.ts",
       "u12-access.ts", "u14-access.ts", "youth-area-service.ts",
+      "self-registration-controller-script.ts",
+      "irrgeher-weekly-controller-script.ts",
     ]) {
       expect(graph.has(WORKER + "/" + file), "active import missing: " + file).toBe(true);
     }
