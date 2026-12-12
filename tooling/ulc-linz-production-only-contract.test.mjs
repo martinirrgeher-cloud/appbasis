@@ -100,6 +100,12 @@ test("B12 accepts ONLY independently reviewed B01–B11 source and plan metadata
     ...checkedPlan.sourceDiffPaths,"apps/ulc-linz/migrations/071.sql"]},valid));
   stop(()=>assertPermanentPlan({...checkedPlan,baseline:{
     ...checkedPlan.baseline,environment:"stage"}},valid));
+  const malicious="tooling/ulc-linz-production-release.mjs";
+  const badFiles=[...checkedPlan.sourceDiffPaths,malicious].sort();
+  const badBlobs={...blobs,[malicious]:SHA};
+  stop(()=>assertPermanentPlan({...checkedPlan,sourceDiffPaths:badFiles},{
+    ...valid,changedSourcePaths:badFiles,
+    actualSourceBlobs:badBlobs,reviewedSourceBlobs:badBlobs}));
 });
 
 test("B12 requires successful signed previous LIVE version, not a canary alone",()=>{
