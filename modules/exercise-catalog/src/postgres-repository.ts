@@ -150,6 +150,37 @@ export class PostgresExerciseCatalogRepository
     return items[0];
   }
 
+  async findItemByIdWithFavorite(
+    organizationId: string,
+    principalId: string,
+    exerciseId: string,
+  ) {
+    return this.#client.begin(async (transaction) => {
+      // Preserve the overview's item/favorite consistency without reading
+      // any other exercise or principal's favorite entries.
+      await transaction.unsafe(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+      );
+      const item = (await readItems(transaction, organizationId, exerciseId))[0];
+      if (item === undefined) {
+        return Object.freeze({ item: undefined, isFavorite: false });
+      }
+      const rows = await transaction.unsafe(
+        `SELECT favorite.exercise_id
+         FROM appbasis_exercise_catalog_favorite AS favorite
+         INNER JOIN appbasis_exercise_catalog_item AS catalog_item
+           ON catalog_item.organization_id = favorite.organization_id
+          AND catalog_item.id = favorite.exercise_id
+         WHERE favorite.organization_id = $1
+           AND favorite.principal_id = $2
+           AND favorite.exercise_id = $3
+         LIMIT 1`,
+        [organizationId, principalId, exerciseId],
+      );
+      return Object.freeze({ item, isFavorite: rows.length === 1 });
+    });
+  }
+
   async createItem(item: ExerciseCatalogItem): Promise<ExerciseCatalogItem> {
     await this.#client.begin(async (transaction) => {
       const rows = await transaction.unsafe(

@@ -10,6 +10,11 @@ export interface ExerciseCatalogListSnapshot {
   readonly favoriteExerciseIds: readonly string[];
 }
 
+export interface ExerciseCatalogDetailSnapshot {
+  readonly item: ExerciseCatalogItem | undefined;
+  readonly isFavorite: boolean;
+}
+
 export interface ExerciseCatalogRepository {
   listItems(organizationId: string): Promise<readonly ExerciseCatalogItem[]>;
   listItemsWithFavorites(
@@ -20,6 +25,12 @@ export interface ExerciseCatalogRepository {
     organizationId: string,
     exerciseId: string,
   ): Promise<ExerciseCatalogItem | undefined>;
+  /** Narrow detail and current principal's favorite in one consistent read. */
+  findItemByIdWithFavorite(
+    organizationId: string,
+    principalId: string,
+    exerciseId: string,
+  ): Promise<ExerciseCatalogDetailSnapshot>;
   createItem(item: ExerciseCatalogItem): Promise<ExerciseCatalogItem>;
   updateItemFromCurrent(
     organizationId: string,

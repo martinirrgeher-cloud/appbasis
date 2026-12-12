@@ -137,12 +137,15 @@ describe("ULC exercise catalog cutover runtime repositories", () => {
       favorite?: readonly unknown[];
     } = {};
     let current = STANDARD_ITEM;
+    let overviewReads = 0;
+    let detailReads = 0;
 
     const standard: ExerciseCatalogRepository = {
       async listItems() {
         return [current];
       },
       async listItemsWithFavorites(organizationId, principalId) {
+        overviewReads += 1;
         expect(organizationId).toBe("org-1");
         expect(principalId).toBe("identity-1");
         return Object.freeze({
@@ -152,6 +155,14 @@ describe("ULC exercise catalog cutover runtime repositories", () => {
       },
       async findItemById() {
         return current;
+      },
+      async findItemByIdWithFavorite(organizationId, principalId, exerciseId) {
+        detailReads += 1;
+        expect([organizationId,principalId]).toEqual(["org-1","identity-1"]);
+        return Object.freeze({
+          item: exerciseId === current.id ? current : undefined,
+          isFavorite: exerciseId === current.id,
+        });
       },
       async createItem(item) {
         calls.created = item;
@@ -196,6 +207,12 @@ describe("ULC exercise catalog cutover runtime repositories", () => {
       groupIds: ["group-1"],
       isFavorite: true,
     });
+    const detail = await repository.read("org-1","identity-1","exercise-1");
+    expect(detail).toMatchObject({id:"exercise-1",isFavorite:true});
+    await expect(repository.read("org-1","identity-1","missing"))
+      .resolves.toBeNull();
+    expect(overviewReads).toBe(1);
+    expect(detailReads).toBe(2);
 
     const created = ulcRecord({ id: "exercise-2", isFavorite: false });
     await repository.create(created);

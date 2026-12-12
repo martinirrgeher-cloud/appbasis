@@ -56,6 +56,19 @@ export class InMemoryExerciseCatalogRepository
     return item === undefined ? undefined : cloneItem(item);
   }
 
+  async findItemByIdWithFavorite(
+    organizationId: string,
+    principalId: string,
+    exerciseId: string,
+  ) {
+    const item = this.#items.get(itemKey(organizationId, exerciseId));
+    return Object.freeze({
+      item: item === undefined ? undefined : cloneItem(item),
+      isFavorite: item !== undefined &&
+        this.#favorites.has(favoriteKey(organizationId, principalId, exerciseId)),
+    });
+  }
+
   async createItem(item: ExerciseCatalogItem): Promise<ExerciseCatalogItem> {
     const stored = cloneItem(item);
     const key = itemKey(stored.organizationId, stored.id);
