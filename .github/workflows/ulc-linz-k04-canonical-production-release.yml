@@ -67,7 +67,7 @@ jobs:
           node --test \
             tooling/ulc-linz-k04-production-contract.test.mjs \
             tooling/ulc-linz-k04-production-source-policy.test.mjs \
-            tooling/ulc-linz-k04-canonical-entrypoint.test.mjs \
+            tooling/ulc-linz-k04-canonical-release-adapter.test.mjs \
             tooling/ulc-linz-k04-stage-fix-contract.test.mjs
           test -z "$(git status --porcelain)"
       - name: Verify signed Stage FIX, T54 Production, exact four Hyperdrives, active calendar guard and v3 role (SQL READ ONLY)
