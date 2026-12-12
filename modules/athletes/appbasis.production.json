@@ -35,7 +35,7 @@
     "lifecycle": [
       {
         "path": "modules/athletes/src/postgres-masterdata-repository.ts",
-        "gitBlobSha": "3f09f87c88bdf51c040239b38e7e6f305fcf7072"
+        "gitBlobSha": "017de3ec34f841a16dcd5c9db487b052d91737ca"
       },
       {
         "path": "modules/athletes/test/postgres-masterdata-repository.test.ts",
