@@ -22,6 +22,7 @@ describe("K04 canonical Stage/Production runtime admission",()=>{
     const {exerciseOptionsProductionActivation: _k04Only,...original}=candidate;
     expect(original).toEqual(protectedUlcProductionRuntimeOptions(source));
     expect(candidate).not.toHaveProperty("exerciseOptionsPreviewActivation");
+    expect(candidate).not.toHaveProperty("registrationCalendarActivation");
     expect(Object.isFrozen(candidate)).toBe(true);
     expect(() => protectedUlcCanonicalRuntimeOptions({
       ...source,baseURL:"https://other.example.test",
@@ -77,12 +78,19 @@ describe("K04 canonical Stage/Production runtime admission",()=>{
       secret:input.secret,
       exerciseCatalogRuntimeMode:"standard-module-protected-preview",
       exerciseOptionsPreviewActivation:"t54-verified-isolated-preview",
+      registrationCalendarActivation:"isolated-preview-v17",
       trainingBlockUsageMode:"isolated-preview-verified-subject",
       trainingDocumentationRuntimeMode:"protected-stage",
       trainingSessionWriteGuardMode:"require-live-training-actor-transaction",
       exerciseCatalogMediaStore:null,
     });
-    expect(stage).not.toHaveProperty("registrationCalendarActivation");
+    // Restore only the existing explicit v17 Preview opt-in; NEVER invent it.
+    // The protected Stage T19 marker stays disabled until separate operator GO.
+    const {registrationCalendarActivation: _stageCalendar, ...withoutCalendarInput}=input;
+    const noCalendar=protectedUlcCanonicalRuntimeOptions(withoutCalendarInput);
+    expect(noCalendar).not.toHaveProperty("registrationCalendarActivation");
+    expect(noCalendar.exerciseOptionsPreviewActivation)
+      .toBe("t54-verified-isolated-preview");
     expect(stage).not.toHaveProperty("exerciseOptionsProductionActivation");
     expect(Object.isFrozen(stage)).toBe(true);
     expect(input.exerciseCatalogRuntimeMode).toBe("legacy");
