@@ -238,7 +238,9 @@ describe("P02-C runtime composition remains explicitly opt-in", () => {
     expect(code).toContain(
       'options.trainingBlockUsageMode === "isolated-preview-verified-subject"',
     );
-    expect(code).toContain("await assertUlcVerifiedBlockUsagePreviewReadiness(applicationSql)");
+    expect(code).toContain("assertUlcVerifiedBlockUsagePreviewReadiness(applicationSql)");
+    expect(code).toContain("await assertUlcProtectedReadinessInPairs(readinessChecks);");
+    expect(code).toContain("readinessChecks.push(() => t54Preview");
     expect(code).toContain("const blockRepository = new PostgresTrainingBlockRepository(applicationSql)");
     expect(code).toContain("const planRepository = new PostgresTrainingPlanRepository(applicationSql)");
     expect(code).toContain("verifiedUsageBooking: createUlcTrainingPlanVerifiedUsageBooking({");
