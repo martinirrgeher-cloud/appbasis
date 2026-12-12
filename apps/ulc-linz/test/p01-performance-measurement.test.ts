@@ -75,6 +75,18 @@ describe("ULC P01 browser latency baseline", () => {
     expect(Object.isFrozen(report.metrics)).toBe(true);
   });
 
+  it("measures complete Kids day interactions with an anonymous fixed label", () => {
+    const { api, browser, tick } = mount();
+    const started = api.now();
+    tick(2500);
+    api.record("interaction.kids-day-visible", api.now() - started);
+    api.record("interaction.private-group-identifier", 100);
+    expect(browser.ulcPerformanceReport().metrics).toEqual([
+      { group: "interaction.kids-day-visible", calls: 1, errors: 0,
+        meanMs: 2500, p50Ms: 2500, p95Ms: 2500 },
+    ]);
+  });
+
   it("uses P05's six distinct and anonymous exact endpoint labels without leaking IDs", () => {
     const { api, browser } = mount();
     const routes: [string, string][] = [

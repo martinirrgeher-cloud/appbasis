@@ -16,7 +16,7 @@ const ulcPerf = (() => {
     "kindertraining", "u12", "u14", "kids", "exercise-catalog",
     "training-blocks", "training-plans", "training-documentation",
     "auth", "other",
-    "kids-session", "youth-categories",
+    "kids-session", "youth-categories", "kids-day-visible",
     "kindertraining-calendar", "kindertraining-session",
     "kindertraining-week", "kindertraining-registration",
   ]);
@@ -77,7 +77,7 @@ const ulcPerf = (() => {
     if (label === "startup.modules") return true;
     const stage = /^(server\\.(?:init|handler|finalize|total)|status\\.(?:401|403|404|409|429|5xx|network|other))\\.([a-z0-9-]+)$/.exec(label);
     if (stage) return moduleNames.has(stage[2]);
-    const match = /^(nav|api\\.get|api\\.write)\\.([a-z0-9-]+)$/.exec(label);
+    const match = /^(nav|interaction|api\\.get|api\\.write)\\.([a-z0-9-]+)$/.exec(label);
     return !!match && moduleNames.has(match[2]);
   }
 

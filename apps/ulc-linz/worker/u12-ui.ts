@@ -1644,24 +1644,20 @@ function u12HasVerifiedCalendarDateForLoad(groupId, date, calendarDateVerified) 
   return Array.isArray(dates) && dates.includes(date);
 }
 
-// An accessible, native select contains only verified training days, unlike
-// a browser date picker which cannot disable individual weekdays reliably.
-async function u12PopulateCalendarChoices(groupId, selected, isCurrent) {
-  if (!u12FollowGroupCalendar || !u12Ui.date) return;
-  const weekStart = u12CalendarWeekStart(selected);
-  const firstWeek = shiftIsoDate(weekStart, -3 * 7);
+// One authoritative, bounded range read per arrow operation. Reuse the
+// existing eight-week endpoint and its validation for both navigation and
+// dropdown updates; do not introduce a second cache or background prefetch.
+async function u12ReadCalendarRange(groupId, firstWeek, isCurrent, requiredDate = null) {
   const weekStarts = Array.from({ length: 8 }, (_, i) =>
     shiftIsoDate(firstWeek, i * 7));
   const validDates = weekStarts.flatMap((monday) => registrationWeekDates(monday));
   const cache = u12CalendarWeekCache;
   const generation = attendanceSessionGeneration;
-  // Exactly one server-authorized response for the dropdown, instead of
-  // eight concurrent calendar HTTP requests and their repeated DB lookups.
   const result = await u12RequestCalendarJson(
     "/api/modules/kindertraining/calendar?groupId=" + encodeURIComponent(groupId) +
     "&weekStart=" + encodeURIComponent(firstWeek) + "&weeks=8");
   if (generation !== attendanceSessionGeneration ||
-      cache !== u12CalendarWeekCache || !isCurrent()) return;
+      cache !== u12CalendarWeekCache || !isCurrent()) return null;
   const positions = result?.dates?.map((date) => validDates.indexOf(date));
   if (result?.groupId !== groupId || result?.weekStart !== firstWeek ||
       result?.weekCount !== 8 || !Array.isArray(result.dates) ||
@@ -1675,22 +1671,37 @@ async function u12PopulateCalendarChoices(groupId, selected, isCurrent) {
       (!result.calendarEnabled && result.weekdays !== null) ||
       !positions.every((index, i) => index >= 0 &&
         (i === 0 || index > positions[i - 1])) ||
-      !result.dates.includes(selected)) {
+      (requiredDate !== null && !result.dates.includes(requiredDate))) {
     throw new Error("INVALID_CALENDAR_RANGE");
   }
   u12CalendarEnabled = result.calendarEnabled;
   u12CalendarRuleWeekdays = result.weekdays;
   refreshU12CalendarHint();
-  // Reuse this freshly verified, bounded response only within the current
-  // view. Navigating or reopening clears the cache before any fresh check.
+  // Only for this guarded navigation/view. Independent reload and subsequent
+  // arrows clear the map before obtaining their own fresh server response.
   for (const monday of weekStarts) {
     const lastDay = shiftIsoDate(monday, 6);
     cache.set(groupId + "|" + monday, result.dates.filter((date) =>
       date >= monday && date <= lastDay));
   }
+  return result.dates;
+}
+
+// An accessible, native select contains only authorized training days.
+async function u12PopulateCalendarChoices(groupId, selected, isCurrent) {
+  if (!u12FollowGroupCalendar || !u12Ui.date) return;
+  const firstWeek = shiftIsoDate(u12CalendarWeekStart(selected), -3 * 7);
+  const dates = await u12ReadCalendarRange(groupId, firstWeek, isCurrent, selected);
+  if (dates === null) return;
+  if (!dates.includes(selected)) throw new Error("INVALID_CALENDAR_RANGE");
+  u12SetCalendarChoices(selected, dates);
+}
+
+function u12SetCalendarChoices(selected, dates) {
   const select = u12Ui.date;
+  if (!select) return;
   select.replaceChildren();
-  for (const day of result.dates) {
+  for (const day of dates) {
     const option = document.createElement("option");
     option.value = day;
     option.textContent = germanWeekday(day).slice(0, 2) + " · " + germanDate(day);
@@ -1716,6 +1727,21 @@ async function u12FindCalendarDate(groupId, anchor, direction, includeAnchor,
   throw new Error("NO_CALENDAR_TRAINING_DAY");
 }
 
+// End-to-end user-perceived Kids day change, measured only after the new
+// authorized attendance snapshot has actually been rendered. No group IDs,
+// dates or athlete data enter the bounded in-memory performance report.
+function u12DayMetricStart() {
+  return typeof ulcPerf === "undefined" ? null :
+    { startedAt: ulcPerf.now(), generation: ulcPerf.epoch() };
+}
+function u12DayMetricComplete(mark, groupId, date) {
+  if (!mark || typeof ulcPerf === "undefined" ||
+      u12LoadedGroupId !== groupId || u12LoadedDate !== date ||
+      u12Snapshot?.sessionDate !== date) return;
+  ulcPerf.record("interaction.kids-day-visible",
+    ulcPerf.now() - mark.startedAt, false, mark.generation);
+}
+
 async function u12NavigateCalendarDate(anchor, direction, includeAnchor = false,
     resolveMoveMode = false) {
   if (!u12Ui.date || !u12Ready || u12CalendarBusy || u12Loading || u12Saving) return;
@@ -1723,10 +1749,14 @@ async function u12NavigateCalendarDate(anchor, direction, includeAnchor = false,
   if (!groupId) return;
   const generation = attendanceSessionGeneration;
   const loadId = u12LoadId;
+  const dayMetric = u12DayMetricStart();
   // Lock all draft inputs *before* the potentially asynchronous CAS flush.
   // saveU12Attendance must remain callable by this explicit flush.
   u12CalendarBusy = true;
   refreshU12Controls();
+  // Give immediate visible feedback while the authorized calendar and the
+  // destination attendance snapshot are loading. Never unlock stale edits.
+  showMessage(u12Ui.message, "Trainingstag wird geladen …");
   try {
     if (!(await u12FlushChanges())) return;
     if (generation !== attendanceSessionGeneration || u12Ui.group?.value !== groupId ||
@@ -1742,7 +1772,14 @@ async function u12NavigateCalendarDate(anchor, direction, includeAnchor = false,
     if (resolveMoveMode) {
       // A calendar rule can change in another session since the dropdown
       // was loaded. Decide the arrow semantics only after a fresh API read.
-      await u12FetchCalendarDates(groupId, u12CalendarWeekStart(anchor));
+      // One fresh eight-week server read verifies both the current and
+      // adjacent training weeks, including cancellations and newly added days.
+      // The short-lived map is discarded before every new navigation.
+      const currentRange = await u12ReadCalendarRange(
+        groupId, shiftIsoDate(u12CalendarWeekStart(anchor), -3 * 7),
+        () => generation === attendanceSessionGeneration &&
+          u12Ui.group?.value === groupId && u12LoadId === loadId);
+      if (currentRange === null) return;
       if (u12CalendarRuleWeekdays === null) {
         // Without a saved weekly rule the seven-day API fallback must not
         // make the trainer click through seven calendar days.
@@ -1795,6 +1832,7 @@ async function u12NavigateCalendarDate(anchor, direction, includeAnchor = false,
     await loadU12Attendance({
       calendarChoicesReady: true, calendarDateVerified: true,
     });
+    u12DayMetricComplete(dayMetric, groupId, chosen);
   } catch {
     if (generation === attendanceSessionGeneration && u12Ui.group?.value === groupId) {
       showMessage(u12Ui.message,
@@ -2092,6 +2130,7 @@ async function u12ChangeDate() {
     const selected = u12Ui.date.value;
     const generation = attendanceSessionGeneration;
     const loadId = u12LoadId;
+    const dayMetric = u12DayMetricStart();
     // Select change already altered the visible value; lock draft editing
     // before flushing the old date to prevent late unsaved modifications.
     u12CalendarBusy = true;
@@ -2104,8 +2143,13 @@ async function u12ChangeDate() {
       if (generation !== attendanceSessionGeneration ||
           u12Ui.group?.value !== groupId || loadId !== u12LoadId) return;
       u12CalendarWeekCache = new Map();
-      const dates = await u12FetchCalendarDates(
-        groupId, u12CalendarWeekStart(selected));
+      // One fresh range GET both authorizes the chosen day and refreshes the
+      // dropdown. Avoid a second serial calendar GET inside loadU12Attendance.
+      const dates = await u12ReadCalendarRange(
+        groupId, shiftIsoDate(u12CalendarWeekStart(selected), -3 * 7),
+        () => generation === attendanceSessionGeneration &&
+          u12Ui.group?.value === groupId && loadId === u12LoadId);
+      if (dates === null) return;
       if (generation !== attendanceSessionGeneration ||
           u12Ui.group?.value !== groupId || loadId !== u12LoadId) return;
       if (!dates.includes(selected)) {
@@ -2114,7 +2158,11 @@ async function u12ChangeDate() {
           "Dieser Tag ist kein geplanter Trainingstag. Bitte einen Trainingstag wählen.");
         return;
       }
-      await loadU12Attendance({ calendarDateVerified: true });
+      u12SetCalendarChoices(selected, dates);
+      await loadU12Attendance({
+        calendarChoicesReady: true, calendarDateVerified: true,
+      });
+      u12DayMetricComplete(dayMetric, groupId, selected);
     } catch {
       if (generation === attendanceSessionGeneration && u12Ui.group?.value === groupId) {
         u12Ui.date.value = u12LoadedDate || localIsoDate(new Date());
