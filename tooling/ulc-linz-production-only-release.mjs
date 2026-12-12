@@ -16,6 +16,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
+import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -105,7 +106,64 @@ function authSecret(){
     "signed Production Better Auth secret fingerprint changed");
   return s;
 }
+async function automaticV2Plan(){
+  // No handwritten follow-up manifest: derive the source and release baseline
+  // only from the latest GitHub bot-signed successful live deployment.
+  const sha=env("GITHUB_SHA");
+  must(SHA.test(sha),"V2 main SHA missing");
+  const history=await github("/deployments?environment="+
+    encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
+  must(Array.isArray(history)&&history.length===1,
+    "V2 previous signed Production receipt not found");
+  const receipt=history[0];
+  const payload=typeof receipt.payload==="string"
+    ?JSON.parse(receipt.payload):receipt.payload;
+  must(receipt.creator?.login==="github-actions[bot]"&&
+    receipt.environment===PERMANENT_EVIDENCE&&
+    SHA.test(receipt.sha||"")&&UUID.test(payload?.productionVersion||"")&&
+    Number.isSafeInteger(receipt.id)&&receipt.id>0&&
+    Number.isSafeInteger(payload?.runId)&&payload.runId>0,
+    "V2 last Production receipt lacks signed identity");
+  const baseline={sourceSha:receipt.sha,
+    productionVersion:payload.productionVersion,
+    deploymentReceiptId:receipt.id,runId:payload.runId,
+    environment:PERMANENT_EVIDENCE};
+  const [statuses,run,jobs,compare,associated]=await Promise.all([
+    github("/deployments/"+receipt.id+"/statuses?per_page=100"),
+    github("/actions/runs/"+payload.runId),
+    github("/actions/runs/"+payload.runId+"/jobs?per_page=100&page=1"),
+    github("/compare/"+receipt.sha+"..."+sha),
+    github("/commits/"+sha+"/pulls?per_page=100"),
+  ]);
+  assertPreviousProductionReceipt({plan:{baseline},receipt,statuses,run,jobs});
+  must(Array.isArray(associated)&&associated.length<100,
+    "V2 merged PR inventory unavailable or truncated");
+  const matches=associated.filter(x=>x.merge_commit_sha===sha&&
+    x.merged_at!==null);
+  must(matches.length===1,"V2 HEAD is not exactly one merged source PR");
+  const pr=await github("/pulls/"+matches[0].number);
+  const [reviews,comments]=await Promise.all([
+    github("/pulls/"+pr.number+"/reviews?per_page=100"),
+    github("/pulls/"+pr.number+"/comments?per_page=100"),
+  ]);
+  must(Array.isArray(reviews)&&reviews.length<100&&
+    Array.isArray(comments)&&comments.length<100,
+    "V2 independent review evidence incomplete");
+  const raw=git("diff","--name-status","--no-renames",
+    baseline.sourceSha+".."+sha);
+  const changes=raw.split("\n").filter(Boolean).map(line=>{
+    const cells=line.split("\t");
+    must(cells.length===2,"V2 changed-file diff ambiguous");
+    return {status:cells[0],path:cells[1]};
+  });
+  const mainCiPassed=Boolean(await verifyGreenMainCI({
+    repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
+  }));
+  return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
+    reviews,comments,mainCiPassed});
+}
 async function readPlan(){
+  if(process.env.ULC_RELEASE_V2_PLAN==="1")return automaticV2Plan();
   const p=JSON.parse(await readFile(join(ROOT,PERMANENT_PLAN),"utf8"));
   must(p?.version===1&&typeof p.releaseId==="string",
     "signed reviewed Production-only plan is absent");
@@ -118,6 +176,23 @@ async function sourceAndMainFence(allowGenerated=false){
   const branch=await github("/branches/main");
   must(branch?.commit?.sha===sha,"main drifted since approval");
   const plan=await readPlan();
+  if(plan.version===2){
+    // All V2 PR/receipt/review/source checks run in automaticV2Plan on
+    // EVERY preflight/build/upload/deploy/record invocation.
+    must(plan.reviewed.sourceSha===sha&&
+      plan.baseline.sourceSha!==sha&&plan.sourceDiffPaths.length>0,
+      "V2 exact new main and signed baseline required");
+    const actual=git("diff","--name-only",plan.baseline.sourceSha+
+      ".."+sha).split("\n").filter(Boolean).sort();
+    must(JSON.stringify(actual)===JSON.stringify(plan.sourceDiffPaths),
+      "V2 reviewed source drift");
+    const dirty=git("status","--porcelain").split("\n").filter(Boolean);
+    const expected="?? apps/ulc-linz/"+PROD_CONFIG;
+    must(dirty.length===0||(allowGenerated&&dirty.length===1&&
+      dirty[0]===expected),
+      "V2 source was modified after independent review");
+    return;
+  }
   git("merge-base","--is-ancestor",plan.baseline.sourceSha,
     plan.reviewed.sourceSha);
   git("merge-base","--is-ancestor",plan.reviewed.sourceSha,sha);
