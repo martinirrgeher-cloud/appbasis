@@ -367,6 +367,51 @@ export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,producti
 }
 
 /**
+ * K04 Stage calendar restoration: pure, provider-free rendering only.
+ * This function is not release authorization. Its output can only be used by a
+ * separately reviewed, authenticated Stage-only operator workflow with live
+ * K04 recovery receipt, G04-v17 DB/role/trigger attestation and Production
+ * unchanged checks. Never call it in the historical recovery/production run.
+ * The source adapter continues to default to the protected T19 (OFF) marker.
+ */
+export const K04_STAGE_CALENDAR_RESTORE_GO="ULC-K04-CALENDAR-STAGE-RESTORE-ONLY";
+export function renderK04StageCalendarRestoreConfig({configs,operatorGo}={}){
+  must(operatorGo===K04_STAGE_CALENDAR_RESTORE_GO,
+    "no independently approved Stage calendar restoration intent");
+  const stage=configs?.stage,production=configs?.production;
+  must(object(stage)&&object(production)&&object(stage.vars)&&
+    object(production.vars)&&stage.main===K04_ENTRYPOINT&&
+    production.main===K04_ENTRYPOINT&&
+    stage.name===K04_STAGE_WORKER&&
+    production.name===K04_PRODUCTION_WORKER&&
+    stage.vars.APPBASIS_BASE_URL===K04_STAGE_URL&&
+    production.vars.APPBASIS_BASE_URL===K04_PRODUCTION_URL&&
+    stage.vars.APPBASIS_RUNTIME_ENVIRONMENT==="generated-preview-ulc-linz"&&
+    stage.vars.APPBASIS_GENERATED_APP_ID==="ulc-linz"&&
+    stage.vars.APPBASIS_REGISTRATION_CALENDAR_V17==="t19-stage-protected"&&
+    stage.vars.APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD==="disabled"&&
+    !Object.hasOwn(production.vars,"APPBASIS_REGISTRATION_CALENDAR_V17")&&
+    !Object.hasOwn(production.vars,"APPBASIS_RUNTIME_ENVIRONMENT")&&
+    stage.keep_vars===true&&production.keep_vars===true&&
+    stage.workers_dev===true&&production.workers_dev===false&&
+    stage.preview_urls===false&&production.preview_urls===false&&
+    stage.routes===undefined&&production.routes===undefined&&
+    stage.route===undefined&&production.route===undefined&&
+    stage.r2_buckets===undefined&&production.r2_buckets===undefined,
+    "wrong canonical Stage/Production calendar restoration baseline");
+  const restoredStage=Object.freeze({
+    ...stage,
+    vars:Object.freeze({
+      ...stage.vars,
+      APPBASIS_REGISTRATION_CALENDAR_V17:"enabled",
+    }),
+  });
+  // Production config must be exactly the SAME reference and bytes; no
+  // production-specific calendar pathway, secret, route or binding mutation.
+  return Object.freeze({stage:restoredStage,production});
+}
+
+/**
  * Source-only comparison does NOT authorize production. Require a signed,
  * successful canonical Stage LIVE receipt on the exact candidate first.
  */
