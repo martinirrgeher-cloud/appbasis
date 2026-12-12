@@ -6,6 +6,7 @@ import {
   assertK05K04RecoveryVersionAttestation,assertK05Operator,assertK05SourceScope,
   assertK05LiveBaseline,assertK05Candidate,assertK05ImmutableLive,
   assertK05NewBindings,assertK05AfterDeploy,classifyK05PostDeployCanary,
+  createK05RecoveryJournal,
 } from "./ulc-linz-k05-production-first-contract.mjs";
 import {
   renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,
@@ -167,6 +168,29 @@ test("K05 reads actual K04 Production ingress and four isolated Hyperdrives",()=
   stop(()=>assertK05LiveBaseline({...baseline,stageBindings:stageBindings.map(
     b=>b.name==="APPBASIS_BUILD_SHA"?{...b,text:SHA}:b)}));
   stop(()=>assertK05LiveBaseline({...baseline,productionVersion:V1}));
+});
+
+test("K05 recovery journal is whitelisted, immutable, secret- and PII-free",()=>{
+  const journal=createK05RecoveryJournal({
+    phase:"upload-version-observed",runId:123,sourceSha:SHA,
+    previousVersion:V2,stageVersion:V1,newVersion:V3,
+    bundleDigest:DIGEST,backupRunId:456,observedAt:"2026-12-12T09:00:00Z",
+    authSecret:"super-private",productionDatabaseUrl:"postgres://SECRET",
+    athlete:{name:"PRIVATE CHILD"},rawBindings:[{type:"secret_text"}],
+  });
+  assert.equal(journal.newProductionVersion,V3);
+  assert.equal(journal.phase,"upload-version-observed");
+  assert.equal(journal.worker,"appbasis-ulc-linz-production");
+  assert.equal(Object.keys(journal).length,12);
+  for(const secret of ["super-private","postgres://SECRET","PRIVATE CHILD",
+    "rawBindings","authSecret","productionDatabaseUrl"]){
+    assert.ok(!JSON.stringify(journal).includes(secret));
+  }
+  assert.ok(Object.isFrozen(journal));
+  stop(()=>createK05RecoveryJournal({
+    phase:"secret-dump",runId:123,sourceSha:SHA,
+    previousVersion:V2,stageVersion:V1,observedAt:"2026-12-12T09:00:00Z",
+  }));
 });
 
 test("K05 production build uses canonical identical JS with workers.dev route ON",()=>{
