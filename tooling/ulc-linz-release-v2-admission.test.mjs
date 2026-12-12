@@ -71,9 +71,9 @@ test("exact-head bot state or independent approval required, no inline findings"
     user:{login:"reviewer"}}]});
   fail({...good,comments:[{id:1,body:"security problem"}]});
   fail({...good,issueComments:Array(100).fill(summary(HEAD))});
-  const approval=[{state:"APPROVED",commit_id:HEAD,
-    user:{login:"independent-reviewer"}}];
-  assert.equal(admitV2Release({...good,issueComments:[],reviews:approval}).risk,"BOOTSTRAP");
+  const untrustedApproval=[{state:"APPROVED",commit_id:HEAD,
+    user:{login:"random-public-reviewer"}}];
+  fail({...good,issueComments:[],reviews:untrustedApproval});
 });
 test("ordinary single-source-PR UI and tested module changes are supported",()=>{
   const input={...good,baseline:{...baseline,sourceSha:PREVIOUS},
