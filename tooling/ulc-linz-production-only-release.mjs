@@ -16,7 +16,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
+import {admitV2Release,verifyV2PRGates} from "./ulc-linz-release-v2-admission.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -158,6 +158,35 @@ async function automaticV2Plan(){
     must(cells.length===2,"V2 changed-file diff ambiguous");
     return {status:cells[0],path:cells[1]};
   });
+  // Mandatory PR checks MUST pass on the final reviewed PR HEAD. A clean
+  // main push CI does not prove a failing PR was ever safe to merge.
+  // Source-policy is path-filtered, so it is mandatory only for the exact
+  // initial V2 installation or changes to that protected source surface.
+  const requirePolicy=changes.some(x=>
+    x.path.startsWith("tooling/ulc-linz-production-only-")||
+    x.path.startsWith(".github/workflows/ulc-linz-production-only-")||
+    x.path==="releases/ulc-linz/production-only/current.json");
+  const checkConfigs={
+    ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
+    policy:"ulc-linz-production-only-source-policy.yml",
+  };
+  const inventories=await Promise.all(Object.values(checkConfigs).map(
+    filename=>github("/actions/workflows/"+filename+
+      "/runs?event=pull_request&head_sha="+pr.head.sha+"&per_page=100&page=1")));
+  const checks=Object.fromEntries(await Promise.all(
+    Object.keys(checkConfigs).map(async (key,i)=>{
+      const inventory=inventories[i];
+      must(inventory&&Array.isArray(inventory.workflow_runs)&&
+        inventory.total_count===inventory.workflow_runs.length&&
+        inventory.total_count<100,
+        "V2 PR workflow inventory not complete: "+key);
+      const run=inventory.workflow_runs[0];
+      const jobs=run
+        ?await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1")
+        :{jobs:[],total_count:0};
+      return [key,{inventory,jobs}];
+    })));
+  verifyV2PRGates({pr,checks,requirePolicy});
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
