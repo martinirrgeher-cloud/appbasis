@@ -182,12 +182,14 @@ describe("P3 production protected-writing admission is opt-in and fail-closed",(
       readFile(new URL("../../../modules/exercise-catalog/appbasis.production.json",import.meta.url),"utf8"),
     ]);
     expect(runtime).toContain('options.exerciseCatalogRuntimeMode === "standard-module-protected-production"');
-    expect(runtime).toContain("await assertUlcProtectedCatalogProductionReadiness(applicationSql)");
+    expect(runtime).toContain("assertUlcProtectedCatalogProductionReadiness(applicationSql)");
     expect(runtime).toContain('options.trainingBlockUsageMode === "protected-production-verified-subject"');
-    expect(runtime).toContain("await assertUlcVerifiedBlockUsageProductionReadiness(applicationSql)");
+    expect(runtime).toContain("assertUlcVerifiedBlockUsageProductionReadiness(applicationSql)");
     expect(runtime).toContain('options.exerciseCatalogRuntimeMode ?? "legacy"');
     expect(runtime).toContain('options.trainingDocumentationRuntimeMode === "protected-production"');
-    expect(runtime).toContain("await assertUlcTrainingDocumentationProductionReadiness(applicationSql)");
+    expect(runtime).toContain("assertUlcTrainingDocumentationProductionReadiness(applicationSql)");
+    expect(runtime).toContain("await assertUlcProtectedReadinessInPairs(readinessChecks);");
+    expect(runtime).toContain("readinessChecks.push(() => t54Production");
     expect(catalogMode).toContain('mode === "standard-module-protected-production"');
     expect(deployedOptions).toContain('exerciseCatalogRuntimeMode: "standard-module"');
     expect(JSON.parse(productionContract).status).toBe("blocked");
