@@ -142,12 +142,14 @@ async function automaticV2Plan(){
     x.merged_at!==null);
   must(matches.length===1,"V2 HEAD is not exactly one merged source PR");
   const pr=await github("/pulls/"+matches[0].number);
-  const [reviews,comments]=await Promise.all([
+  const [reviews,comments,issueComments]=await Promise.all([
     github("/pulls/"+pr.number+"/reviews?per_page=100"),
     github("/pulls/"+pr.number+"/comments?per_page=100"),
+    github("/issues/"+pr.number+"/comments?per_page=100"),
   ]);
   must(Array.isArray(reviews)&&reviews.length<100&&
-    Array.isArray(comments)&&comments.length<100,
+    Array.isArray(comments)&&comments.length<100&&
+    Array.isArray(issueComments)&&issueComments.length<100,
     "V2 independent review evidence incomplete");
   const raw=git("diff","--name-status","--no-renames",
     baseline.sourceSha+".."+sha);
@@ -160,7 +162,7 @@ async function automaticV2Plan(){
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
   return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
-    reviews,comments,mainCiPassed});
+    reviews,comments,issueComments,mainCiPassed});
 }
 async function readPlan(){
   if(process.env.ULC_RELEASE_V2_PLAN==="1")return automaticV2Plan();
