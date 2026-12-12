@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   K05_GO,K05_WORKFLOW,K05_SOURCE_PATHS,K05_K04_SOURCE_BASE,
-  K05_REVIEWED_SOURCE_SHA,assertK05Operator,assertK05SourceScope,
+  K05_REVIEWED_SOURCE_SHA,K05_K04_RECOVERY_RUN,K05_K04_RECOVERY_SHA,
+  assertK05K04RecoveryVersionAttestation,assertK05Operator,assertK05SourceScope,
   assertK05LiveBaseline,assertK05Candidate,assertK05ImmutableLive,
   assertK05NewBindings,assertK05AfterDeploy,classifyK05PostDeployCanary,
 } from "./ulc-linz-k05-production-first-contract.mjs";
@@ -98,6 +99,54 @@ test("K05 accepts only exact reviewed four file blobs plus isolated release tool
     good.changedPaths[0]]}));
   stop(()=>assertK05SourceScope({...good,currentBlobs:{
     ...blobs,[K05_SOURCE_PATHS[0]]:"f".repeat(40)}}));
+});
+
+test("K05 rejects unproven Production version despite matching old Build SHA and Canary",()=>{
+  const run={
+    id:K05_K04_RECOVERY_RUN,head_sha:K05_K04_RECOVERY_SHA,
+    event:"workflow_dispatch",run_attempt:1,
+    status:"completed",conclusion:"failure",
+    path:".github/workflows/ulc-linz-k04-canonical-production-recovery.yml",
+  };
+  const jobs={jobs:[{
+    name:"ulc-k04-production-recovery-only",
+    conclusion:"failure",run_attempt:1,steps:[
+      {name:"Verify original failed one-shot produced no writes",
+        conclusion:"success"},
+      {name:"Dry-run BOTH canonical Workers",
+        conclusion:"success"},
+      {name:"Publish ONLY Production Worker",
+        conclusion:"failure",started_at:"2026-12-12T08:27:04Z",
+        completed_at:"2026-12-12T08:27:55Z"},
+      {name:"Sign independent K04 Production-only LIVE receipt",
+        conclusion:"skipped"},
+      {name:"Remove ONLY generated Production release configs",
+        conclusion:"success"},
+    ],
+  }]};
+  const versionResponse={success:true,result:{
+    id:V2,created_on:"2026-12-12T08:27:14Z",
+  }};
+  const baseline={run,jobs,versionResponse,liveVersion:V2};
+  assert.equal(assertK05K04RecoveryVersionAttestation(baseline).version,V2);
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,liveVersion:V3}));
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,
+    versionResponse:{success:true,result:{...versionResponse.result,id:V3}}}));
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,
+    versionResponse:{success:true,result:{...versionResponse.result,
+      created_on:"2026-12-12T10:27:14Z"}}}));
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,
+    versionResponse:{success:true,result:{...versionResponse.result,
+      created_on:null}}}));
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,
+    run:{...run,head_sha:SHA}}));
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,
+    run:{...run,run_attempt:2}}));
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,
+    jobs:{jobs:[{...jobs.jobs[0],steps:jobs.jobs[0].steps.map(x=>
+      x.name.startsWith("Dry-run")?{...x,conclusion:"failure"}:x)}]}}));
+  stop(()=>assertK05K04RecoveryVersionAttestation({...baseline,
+    jobs:{jobs:[...jobs.jobs, jobs.jobs[0]]}}));
 });
 
 test("K05 reads actual K04 Production ingress and four isolated Hyperdrives",()=>{
