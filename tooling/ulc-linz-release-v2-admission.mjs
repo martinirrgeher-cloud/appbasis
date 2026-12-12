@@ -30,27 +30,37 @@ const safePath=path=>typeof path==="string"&&
    /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/(?:src|test)\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|mjs)$/.test(path)||
    /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(path))&&
   !path.includes("//")&&!path.split("/").includes("..");
-const reviewOk=({pr,reviews,comments})=>{
-  must(Array.isArray(reviews)&&reviews.length>0&&reviews.length<=100,
-    "independent PR review inventory absent or truncated");
-  must(Array.isArray(comments)&&comments.length<=100,
-    "PR review comment inventory incomplete");
+const reviewOk=({pr,reviews,comments,issueComments})=>{
+  must(Array.isArray(reviews)&&reviews.length<100&&
+    Array.isArray(comments)&&comments.length<100&&
+    Array.isArray(issueComments)&&issueComments.length<100,
+    "independent PR review/comment inventory unavailable or truncated");
   must(!reviews.some(r=>r.state==="CHANGES_REQUESTED"),
     "unresolved review changes requested");
   must(comments.length===0,
     "inline review findings require separate resolution and fresh review");
-  // A distinct GitHub actor must review the exact final PR HEAD, not a prior revision.
+  // An unrelated user COMMENTED review is not an approval.
   const head=pr.head.sha,author=pr.user?.login;
-  return reviews.some(r=>r.commit_id===head&&
-    r.user?.login!==author&&
-    (r.state==="APPROVED"||
-      (r.state==="COMMENTED"&&
-        r.user?.login==="chatgpt-codex-connector[bot]"&&
-        typeof r.body==="string"&&
-        r.body.includes("<!-- codex-review-receipt:v1 -->"))));
+  const approved=reviews.some(r=>r.commit_id===head&&
+    r.user?.login!==author&&r.state==="APPROVED");
+  // Codex can report NO findings via a bot-authored issue-comment summary
+  // without posting a GitHub PullRequestReview object (as in B14.1 PR #908).
+  const botReports=issueComments.filter(x=>
+    x.user?.login==="chatgpt-codex-connector[bot]"&&
+    typeof x.body==="string"&&x.body.includes("<!-- codex-review-state:v1 "));
+  const reviewed=botReports.some(x=>{
+    const token=x.body.match(/<!-- codex-review-state:v1 ([^\n]*?) -->/);
+    if(!token)return false;
+    try{
+      const data=JSON.parse(token[1]),s=data?.code_review;
+      return s?.commit_sha===head&&s.status==="completed"&&
+        s.has_any_findings===false&&s.has_unresolved_findings===false;
+    }catch{return false;}
+  });
+  return approved||reviewed;
 };
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,mainCiPassed}={}){
+  reviews,comments,issueComments,mainCiPassed}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -69,7 +79,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     SHA.test(pr.head?.sha||"")&&
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
-  must(reviewOk({pr,reviews,comments}),
+  must(reviewOk({pr,reviews,comments,issueComments}),
     "missing independent review of exact merged PR head");
   must(Array.isArray(changes)&&changes.length>0&&changes.length<=150,
     "missing or excessive release diff");
