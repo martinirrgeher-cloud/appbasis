@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ULC_LINZ_APP_SCRIPT } from "../worker/ui";
+import { controllerScriptFingerprint } from "./helpers/controller-script-fingerprint";
 import { ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT } from "../worker/self-registration-controller-script";
 import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "../worker/irrgeher-weekly-controller-script";
 
@@ -10,16 +11,6 @@ import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "../worker/irrgeher-weekly-cont
  * escaped string literals and exact whitespace. Neither an AST diff nor
  * the source character count alone proves generated string parity.
  */
-function textFingerprint(value: string): string {
-  const hash = (seed: number) => {
-    let result = seed;
-    for (let index = 0; index < value.length; index += 1) {
-      result = Math.imul(result ^ value.charCodeAt(index), 0x01000193);
-    }
-    return (result >>> 0).toString(16).padStart(8, "0");
-  };
-  return hash(0x811c9dc5) + hash(0x7dc4e1f3);
-}
 
 describe("B07 canonical controller separation, no emitted JS change", () => {
   it.each([
@@ -27,7 +18,7 @@ describe("B07 canonical controller separation, no emitted JS change", () => {
     ["Irrgeher-Wochenanwesenheit", ULC_IRG_WEEKLY_CONTROLLER_SCRIPT, 35697, "1e2a62fe707041b8"],
   ] as const)("preserves exact pre-extraction bytes for %s", (_name, script, count, hash) => {
     expect(script.length).toBe(count);
-    expect(textFingerprint(script)).toBe(hash);
+    expect(controllerScriptFingerprint(script)).toBe(hash);
     expect(ULC_LINZ_APP_SCRIPT.split(script)).toHaveLength(2);
   });
 
