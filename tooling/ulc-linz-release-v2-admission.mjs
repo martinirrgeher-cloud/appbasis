@@ -40,10 +40,8 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
     "unresolved review changes requested");
   must(comments.length===0,
     "inline review findings require separate resolution and fresh review");
-  // An unrelated user COMMENTED review is not an approval.
-  const head=pr.head.sha,author=pr.user?.login;
-  const approved=reviews.some(r=>r.commit_id===head&&
-    r.user?.login!==author&&r.state==="APPROVED");
+  // A random public-repository APPROVED review is not a trusted security gate.
+  const head=pr.head.sha;
   // Codex can report NO findings via a bot-authored issue-comment summary
   // without posting a GitHub PullRequestReview object (as in B14.1 PR #908).
   const botReports=issueComments.filter(x=>
@@ -58,7 +56,7 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
         s.has_any_findings===false&&s.has_unresolved_findings===false;
     }catch{return false;}
   });
-  return approved||reviewed;
+  return reviewed;
 };
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
   reviews,comments,issueComments,mainCiPassed}={}){
