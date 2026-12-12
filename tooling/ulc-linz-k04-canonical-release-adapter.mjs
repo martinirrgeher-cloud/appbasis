@@ -322,7 +322,11 @@ export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,producti
   must(historicStage.main==="./worker/production-protected.ts",
     "original protected Stage renderer no longer matches pinned source");
   const stage=Object.freeze({...historicStage,main:K04_ENTRYPOINT});
-  const production=renderGeneratedProductionWranglerConfig({
+  // This K04 Production Worker is served ONLY on its workers.dev URL.
+  // The generic production renderer disables workers.dev because other apps
+  // have custom routes. For ULC K04 that would remove the ONLY public ingress.
+  // Override exactly this route flag, never the generic renderer or bindings.
+  const productionBase=renderGeneratedProductionWranglerConfig({
     appId:"ulc-linz",
     hyperdriveId:productionIds.applicationHyperdriveId,
     securityLogHyperdriveId:productionIds.securityHyperdriveId,
@@ -330,11 +334,17 @@ export function renderK04CanonicalWorkerConfigs({buildSha,stageBindings,producti
     buildSha,
     entrypoint:K04_ENTRYPOINT,
   });
+  must(productionBase.workers_dev===false&&
+    productionBase.preview_urls===false&&
+    productionBase.keep_vars===true&&
+    productionBase.route===undefined&&productionBase.routes===undefined,
+    "generic Production renderer route baseline changed");
+  const production=Object.freeze({...productionBase,workers_dev:true});
   for(const [kind,cfg] of [["stage",stage],["production",production]]){
     const isStage=kind==="stage";
     must(cfg.main===K04_ENTRYPOINT&&cfg.keep_vars===true&&
       cfg.preview_urls===false&&
-      cfg.workers_dev===isStage&&
+      cfg.workers_dev===true&&
       cfg.name===(isStage?K04_STAGE_WORKER:K04_PRODUCTION_WORKER)&&
       cfg.vars?.APPBASIS_BASE_URL===(isStage?K04_STAGE_URL:K04_PRODUCTION_URL)&&
       cfg.vars?.APPBASIS_BUILD_SHA===buildSha&&
@@ -393,7 +403,7 @@ export function renderK04StageCalendarRestoreConfig({configs,operatorGo}={}){
     !Object.hasOwn(production.vars,"APPBASIS_REGISTRATION_CALENDAR_V17")&&
     !Object.hasOwn(production.vars,"APPBASIS_RUNTIME_ENVIRONMENT")&&
     stage.keep_vars===true&&production.keep_vars===true&&
-    stage.workers_dev===true&&production.workers_dev===false&&
+    stage.workers_dev===true&&production.workers_dev===true&&
     stage.preview_urls===false&&production.preview_urls===false&&
     stage.routes===undefined&&production.routes===undefined&&
     stage.route===undefined&&production.route===undefined&&
