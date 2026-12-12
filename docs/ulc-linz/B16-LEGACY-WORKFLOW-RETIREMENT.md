@@ -1,4 +1,4 @@
-# B16 – kontrollierter Rückbau alter Release-Workflows (Welle 1)
+# B16 – kontrollierter Rückbau alter Release-Workflows und CI-Altjobs (Welle 1+2)
 
 **Datum:** 12.12.2026 · **Basis:** `e323f86a276e83315c9121f21a00b2e4b5635b47` (B14.2 signiert LIVE in #49033551224, Production Worker `e30ae303-8662-45bc-9c2d-ed3415186e24`, Receipt #8503017707).
 **Status:** Source-PR zur Prüfung – weder nach `main` gemergt noch deployed.
@@ -33,8 +33,8 @@ referenzieren, werden nicht nachträglich umgeschrieben.
 
 `tooling/ulc-linz-release-v2-admission.mjs` erhält eine **einzige** streng
 geprüfte Ausnahmeregel für den bereits vorhandenen **PR #915**: nur exakt
-diese beiden `D`-Workflow-Pfade, diese eine `A`-Dokumentation und die drei
-`M`-Test-/Admission-Dateien. Der signierte V2-Produktivstand muss exakt `e323f86a276e83315c9121f21a00b2e4b5635b47` sein;
+**neun Pfade**: zwei `D`-K04-Workflows, eine `M`-CI-Workflow-Datei,
+zwei `A`-Dokumentationen und vier `M`-Test-/Admission-Dateien. Der signierte V2-Produktivstand muss exakt `e323f86a276e83315c9121f21a00b2e4b5635b47` sein;
 genau ein geprüfter Squash-Commit seit diesem Stand,
 vollständige MAIN- und PR-CI, unabhängiger No-Findings-Review, und speziell
 auch eine erfolgreiche Production-only-Source-Policy bleiben Pflicht.
@@ -75,3 +75,16 @@ das 665-Zeilen-Legacy-Katalog-Repository und alte generische Defaults.
 Wiederherstellungsdaten werden nur nach explizitem Nachweis, dass sie
 von aktuellen Restore-Anweisungen nicht gebraucht werden, und unter
 Beachtung der bestehenden Retention gelöscht.
+
+## Welle 2 im selben PR: nicht mehr erreichbare branchgebundene CI-Jobs
+
+Die bisherige CI enthielt acht T11/T13–T19-Build-Jobs ausschließlich für
+historische exakte PR-Branch-Namen sowie drei T11-Kandidatenschritte mit
+denselben alten Branch-Filtern. Die aktuellen offenen PRs verwenden diese
+Branch-Namen nicht. Die zusätzliche CI-Quelle wurde im selben Paket
+854 → 464 Zeilen verkleinert; die beiden weiterhin aktiven Checkout-Jobs,
+alle allgemeinen Quality-/PostgreSQL-Testjobs und der vollständige
+PR-HEAD-Checkout-Vertrag bleiben bestehen.
+
+Der ausführliche Quell-/Negativnachweis steht in
+`docs/ulc-linz/B16-CI-HISTORICAL-BRANCH-JOBS.md`.

@@ -32,6 +32,9 @@ export const V2_BOOTSTRAP_RECOVERY_FILES=Object.freeze([
 // recovery code, any other workflow, or executable application code.
 export const B16_SIGNED_BASE="e323f86a276e83315c9121f21a00b2e4b5635b47";
 export const B16_RETIRED_SOURCE_FILES=Object.freeze([
+  {path:".github/workflows/ci.yml",status:"M"},
+  {path:"docs/ulc-linz/B16-CI-HISTORICAL-BRANCH-JOBS.md",status:"A"},
+  {path:"tooling/ci-exact-head-contract.test.mjs",status:"M"},
   {path:".github/workflows/ulc-linz-k04-canonical-production-recovery.yml",status:"D"},
   {path:".github/workflows/ulc-linz-k04-canonical-production-release.yml",status:"D"},
   {path:"docs/ulc-linz/B16-LEGACY-WORKFLOW-RETIREMENT.md",status:"A"},
