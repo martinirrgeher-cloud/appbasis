@@ -26,6 +26,38 @@ export const V2_BOOTSTRAP_RECOVERY_FILES=Object.freeze([
   "tooling/ulc-linz-release-v2-admission.mjs",
   "tooling/ulc-linz-release-v2-admission.test.mjs",
 ].sort());
+// Pinned B14.2 source PR #914 and the first, strictly pre-provider failed
+// Production run. A single reviewed corrective PR #916 may recover ONLY
+// these exact app/test/docs files plus the exact four source-policy files.
+export const B142_SIGNED_BASE="80b26750d4aaf0eba0eeb6f9edff28f4129b8a37";
+export const B142_SOURCE_MERGE="29e42cca154d4ebf15be72258e46d67ed8cd9947";
+export const B142_REVIEW_HEAD="2e34debe06e8b3fd8c66ee830e68b0e9c47d2c2b";
+export const B142_FAILED_RUN_ID=49031743533;
+export const B142_RECOVERY_PR=916;
+export const B142_ORIGINAL_FILES=Object.freeze([
+  {path:"apps/ulc-linz/test/exercise-catalog-callgraph-audit.test.ts",status:"A"},
+  {path:"apps/ulc-linz/test/exercise-catalog-narrow-detail-read.test.ts",status:"A"},
+  {path:"apps/ulc-linz/test/exercise-catalog-runtime.test.ts",status:"M"},
+  {path:"apps/ulc-linz/test/exercise-catalog-ui.test.ts",status:"M"},
+  {path:"apps/ulc-linz/test/k03b-t54-legacy-catalog-compat.test.ts",status:"M"},
+  {path:"apps/ulc-linz/worker/exercise-catalog-runtime.ts",status:"M"},
+  {path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"},
+  {path:"docs/ulc-linz/B14.2-CALLGRAPH-AUDIT.md",status:"A"},
+  {path:"modules/exercise-catalog/src/in-memory-repository.ts",status:"M"},
+  {path:"modules/exercise-catalog/src/postgres-repository.ts",status:"M"},
+  {path:"modules/exercise-catalog/src/repository.ts",status:"M"},
+].sort((a,b)=>a.path.localeCompare(b.path)));
+export const B142_RECOVERY_FILES=Object.freeze([
+  {path:"docs/ulc-linz/B14.2-PRODUCTION-RECOVERY.md",status:"A"},
+  {path:"tooling/ulc-linz-production-only-release.mjs",status:"M"},
+  {path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"},
+  {path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"},
+].sort((a,b)=>a.path.localeCompare(b.path)));
+const exactPathStatuses=(actual,expected)=>Array.isArray(actual)&&
+  actual.length===expected.length&&
+  actual.every(x=>typeof x?.path==="string"&&typeof x?.status==="string")&&
+  JSON.stringify(actual.map(({path,status})=>({path,status}))
+    .sort((a,b)=>a.path.localeCompare(b.path)))===JSON.stringify(expected);
 const SHA=/^[a-f0-9]{40}$/;
 const VERSION=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail=reason=>{throw Error("ULC RELEASE V2 STOP: "+reason);};
@@ -97,7 +129,8 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
   return reviewed;
 };
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,recoveryChanges}={}){
+  reviews,comments,issueComments,mainCiPassed,recoveryChanges,
+  b142Evidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -125,8 +158,15 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       JSON.stringify(V2_BOOTSTRAP_RECOVERY_FILES)&&
     recoveryChanges.length===V2_BOOTSTRAP_RECOVERY_FILES.length&&
     recoveryChanges.every(x=>x.status==="M");
-  must(oneSquash||b15Recovery,
-    "exact one squash commit since signed Production; only pinned B15 pre-provider recovery may have a second reviewed squash");
+  const b142Recovery=baseline.sourceSha===B142_SIGNED_BASE&&
+    compare?.status==="ahead"&&compare.total_commits===2&&
+    Array.isArray(compare.commits)&&compare.commits.length===2&&
+    compare.commits[0]?.sha===B142_SOURCE_MERGE&&
+    compare.commits[1]?.sha===mainSha&&
+    pr?.number===B142_RECOVERY_PR&&
+    exactPathStatuses(recoveryChanges,B142_RECOVERY_FILES);
+  must(oneSquash||b15Recovery||b142Recovery,
+    "exact one squash since signed Production; only pinned B15/B14.2 pre-provider recoveries may have a second reviewed squash");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&
@@ -135,6 +175,44 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     "merged single-source PR and complete main CI required");
   must(reviewOk({pr,reviews,comments,issueComments}),
     "missing independent review of exact merged PR head");
+  if(b142Recovery){
+    const evidence=b142Evidence;
+    const original=evidence?.originalPr;
+    must(original?.number===914&&original.merged===true&&
+      original.merge_commit_sha===B142_SOURCE_MERGE&&
+      original.head?.sha===B142_REVIEW_HEAD&&
+      original.base?.ref==="main"&&
+      original.user?.login==="martinirrgeher-cloud"&&
+      evidence.originalCiVerified===true,
+      "B14.2 original PR #914 and full reviewed CI evidence required");
+    must(reviewOk({pr:original,reviews:evidence.reviews,
+      comments:evidence.comments,issueComments:evidence.issueComments}),
+      "B14.2 original final-head independent review missing");
+    const run=evidence.failedRun;
+    const jobs=evidence.failedJobs?.jobs;
+    must(run?.id===B142_FAILED_RUN_ID&&
+      run.head_sha===B142_SOURCE_MERGE&&run.head_branch==="main"&&
+      run.event==="workflow_dispatch"&&run.run_attempt===1&&
+      run.status==="completed"&&run.conclusion==="failure"&&
+      Array.isArray(jobs)&&jobs.length===1&&
+      jobs[0]?.run_id===B142_FAILED_RUN_ID&&
+      jobs[0]?.conclusion==="failure"&&
+      Array.isArray(jobs[0]?.steps),
+      "B14.2 signed first-attempt failed run evidence unavailable");
+    const steps=jobs[0].steps;
+    const resultFor=fragment=>{
+      const hits=steps.filter(s=>typeof s.name==="string"&&
+        s.name.includes(fragment));
+      return hits.length===1?hits[0].conclusion:null;
+    };
+    must(resultFor("Offline Admission, source pins")==="success"&&
+      resultFor("READ-ONLY live Production latest signed")==="failure"&&
+      resultFor("OFFLINE build reviewed permanent")==="skipped"&&
+      resultFor("Upload single NEW Production Worker")==="skipped"&&
+      resultFor("Immutable pre-deploy source/live fence")==="skipped"&&
+      resultFor("Sign independent Permanent Production-only LIVE receipt")==="skipped",
+      "B14.2 failed run did not stop strictly before all provider writes");
+  }
   must(Array.isArray(changes)&&changes.length>0&&changes.length<=150,
     "missing or excessive release diff");
   const paths=changes.map(x=>x.path).sort();
@@ -147,7 +225,11 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     changes.every(x=>x.status==="A"||x.status==="M");
   must(!b15Recovery||bootstrap,
     "B15 recovery changed the exact original six-file bootstrap diff");
-  if(!bootstrap){
+  must(!b142Recovery||
+    exactPathStatuses(changes,[...B142_ORIGINAL_FILES,...B142_RECOVERY_FILES]
+      .sort((a,b)=>a.path.localeCompare(b.path))),
+    "B14.2 recovery changes must match exactly 11 reviewed files and four corrective files");
+  if(!bootstrap&&!b142Recovery){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -159,6 +241,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=bootstrap?"BOOTSTRAP":classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!b142Recovery||risk==="CRITICAL",
+    "B14.2 recovery remains CRITICAL and never downgrades protected paths");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
@@ -169,6 +253,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
     sourceMode:b15Recovery?"one-time-reviewed-v2-preprovider-recovery":
+      b142Recovery?"one-time-reviewed-b14-2-preprovider-recovery":
       bootstrap?"one-time-reviewed-v2-bootstrap":"reviewed-app-only",
   });
 }
