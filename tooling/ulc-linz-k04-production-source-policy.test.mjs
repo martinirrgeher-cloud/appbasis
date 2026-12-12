@@ -41,6 +41,10 @@ test("K04 Production runner uploads only named Production Worker exactly once",a
   assert.equal(calls.length,1);
   assert.match(code,/--name",K04_PRODUCTION_WORKER/);
   assert.doesNotMatch(code,/--name",K04_STAGE_WORKER/);
+  assert.match(code,/prodIds\.securityHyperdriveId/);
+  assert.doesNotMatch(code,/prodIds\.securityLogHyperdriveId/);
+  assert.match(code,/assertK04PriorProductionPreflightOnlyFailure/);
+  assert.match(code,/K04_FAILED_PRODUCTION_RUN/);
   assert.match(code,/extras:\{CLOUDFLARE_API_TOKEN:env\("CLOUDFLARE_API_WRITE_TOKEN"\)\}/);
   const yaml=await read(".github/workflows/"+K04_PROD_WORKFLOW);
   const writeToken=(yaml.match(/secrets\.CLOUDFLARE_API_WRITE_TOKEN/g)||[]);
@@ -89,4 +93,26 @@ test("K04 Production receipt is separately signed after protected Production and
   assert.match(code,/roleChanges:0,secretChanges:0/);
   assert.match(code,/noPriorProductionRun\(\)/);
   assert.match(code,/assertOrigins\(/);
+});
+
+test("original failed Production workflow is permanently disabled, no rerun",async()=>{
+  const yaml=await read(".github/workflows/ulc-linz-k04-canonical-production-release.yml");
+  assert.match(yaml,/ulc-k04-production-only:\n\s+# Obsolete first attempt/);
+  assert.match(yaml,/if: \$\{\{ false \}\}/);
+  const rescue=await read(".github/workflows/"+K04_PROD_WORKFLOW);
+  assert.equal(K04_PROD_WORKFLOW,
+    "ulc-linz-k04-canonical-production-recovery.yml");
+  assert.ok(K04_PROD_GO.includes("PRODUCTION-RECOVERY-ONLY"));
+  assert.match(rescue,/GITHUB_RUN_ATTEMPT" = "1"/);
+  assert.match(rescue,/m6-ulc-production-runtime-config/);
+  assert.doesNotMatch(rescue,/environment:\s*generated-preview-ulc-linz/);
+});
+test("Recovery independently reads prior FAIL before any Provider upload",async()=>{
+  const code=await read("tooling/ulc-linz-k04-production-release.mjs");
+  const fail=code.indexOf("assertK04PriorProductionPreflightOnlyFailure({run:originalRun,jobs:originalJobs})");
+  const prior=code.indexOf('const prior=await github("/actions/workflows/"+K04_PROD_WORKFLOW+');
+  assert.ok(fail>=0&&prior>fail);
+  assert.ok(code.includes('"/actions/runs/"+K04_FAILED_PRODUCTION_RUN'));
+  const deploy=code.indexOf('command("pnpm",["exec","wrangler","deploy"');
+  assert.ok(deploy>prior,"deploy is after original FAIL and new one-shot proofs");
 });

@@ -4,16 +4,18 @@
  * No SQL change, no application source change, no Production auth/ACL change.
  */
 import {
-  K04_PRODUCTION_GO,K04_PRODUCTION_WORKER,K04_STAGE_WORKER,
+  K04_PRODUCTION_WORKER,K04_STAGE_WORKER,
   K04_PRODUCTION_URL,K04_STAGE_URL,K04_ENTRYPOINT,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
 import {
   K04_FIX_EVIDENCE,K04_RECOVERY_DEPLOYMENT,
 } from "./ulc-linz-k04-stage-fix-contract.mjs";
 
-export const K04_PROD_WORKFLOW="ulc-linz-k04-canonical-production-release.yml";
+export const K04_PROD_WORKFLOW="ulc-linz-k04-canonical-production-recovery.yml";
 export const K04_PROD_SOURCE_WORKFLOW="ulc-linz-k04-production-source-policy.yml";
-export const K04_PROD_GO=K04_PRODUCTION_GO;
+export const K04_PROD_GO="ULC-K04-CANONICAL-PRODUCTION-RECOVERY-ONLY";
+export const K04_FAILED_PRODUCTION_RUN=48950315553;
+export const K04_FAILED_PRODUCTION_SHA="146b68da5ccce59a95f13e420d65e0bd9027507a";
 export const K04_PROD_EVIDENCE="ulc-linz-k04-canonical-production-evidence";
 export const K04_ACCEPTED_STAGE_SHA="eb355c3cfabe5ae65920cd1d50abcd428817614f";
 export const K04_ACCEPTED_STAGE_VERSION="8df35efa-7853-4da7-8b4e-13c62faa5308";
@@ -96,6 +98,43 @@ export function assertK04SignedStageFix({deployment,status,run,jobs,
     evidenceId:deployment.id,runId:run.id});
 }
 
+/**
+ * The 12 December first Production attempt FAIL was exclusively in a READ
+ * ONLY preflight; it MUST have skipped build, deploy and signed receipt.
+ * This is a new, separately approved recovery workflow, never a rerun.
+ * Source: immutable GitHub Actions run 48950315553 + jobs/steps readback.
+ */
+export function assertK04PriorProductionPreflightOnlyFailure({run,jobs}={}) {
+  must(object(run)&&run.id===K04_FAILED_PRODUCTION_RUN&&
+    run.head_sha===K04_FAILED_PRODUCTION_SHA&&
+    run.head_branch==="main"&&
+    run.path===".github/workflows/ulc-linz-k04-canonical-production-release.yml"&&
+    run.event==="workflow_dispatch"&&run.run_attempt===1&&
+    run.status==="completed"&&run.conclusion==="failure"&&
+    object(jobs)&&jobs.total_count===1&&
+    Array.isArray(jobs.jobs)&&jobs.jobs.length===1,
+    "original Production failure is not the exact signed first-attempt preflight STOP");
+  const j=jobs.jobs[0];
+  const steps=j.steps;
+  must(j.name==="ulc-k04-production-only"&&j.status==="completed"&&
+    j.conclusion==="failure"&&Array.isArray(steps),
+    "original Production job is not the accepted first-attempt FAIL");
+  const one=(name,status)=>{
+    const matches=steps.filter(x=>x.name===name);
+    must(matches.length===1&&matches[0].status==="completed"&&
+      matches[0].conclusion===status,
+      "old Production job could have modified a Worker: "+name);
+  };
+  one("Require independent first-attempt exact main PRODUCTION GO","success");
+  one("Independent Production source, signed Stage and one-shot STOP contract (OFFLINE ONLY)","success");
+  one("Verify signed Stage FIX, T54 Production, exact four Hyperdrives, active calendar guard and v3 role (SQL READ ONLY)","failure");
+  one("Dry-run BOTH canonical Workers and compare exact JS digest to signed LIVE Stage (NO PROVIDER WRITE)","skipped");
+  one("Publish ONLY Production Worker, preserve Stage, verify 4 LIVE origin auth binding and calendar probes","skipped");
+  one("Sign independent K04 Production-only LIVE receipt, Production user Fachabnahme separate","skipped");
+  one("Remove ONLY generated Production release configs","success");
+  return Object.freeze({failedRunId:K04_FAILED_PRODUCTION_RUN,providerWrites:0});
+}
+
 /** All Worker source is pinned to accepted Stage commit, even if main moves
  * only by this release tooling PR. Refuse ANY unrelated application/tooling
  * changes after the signed Stage acceptance.
@@ -104,7 +143,7 @@ export function assertK04OnlyProductionReleaseFiles(changedPaths) {
   must(Array.isArray(changedPaths)&&changedPaths.length>=1&&
     changedPaths.every(x=>typeof x==="string"&&(
       /^tooling\/ulc-linz-k04-production-(?:contract|release|source-policy|.*test)\.mjs$/.test(x)||
-      /^\.github\/workflows\/ulc-linz-k04-(?:canonical-production-release|production-source-policy)\.yml$/.test(x)
+      /^\.github\/workflows\/ulc-linz-k04-(?:canonical-production-release|canonical-production-recovery|production-source-policy)\.yml$/.test(x)
     )),"main changed outside signed Stage: update/retest Stage before PRODUCTION");
   return true;
 }

@@ -2,15 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   assertK04ProductionOperator,assertK04SignedStageFix,
+  assertK04PriorProductionPreflightOnlyFailure,
   assertK04OnlyProductionReleaseFiles,assertK04ProdRuntimeBindings,
   assertK04ProdStageFrozen,assertK04ProdTargetConfig,
   K04_PROD_GO,K04_PROD_WORKFLOW,K04_ACCEPTED_STAGE_SHA,
   K04_ACCEPTED_STAGE_VERSION,K04_ACCEPTED_STAGE_RUN,
   K04_ACCEPTED_STAGE_DEPLOYMENT,
+  K04_FAILED_PRODUCTION_RUN,K04_FAILED_PRODUCTION_SHA,
 } from "./ulc-linz-k04-production-contract.mjs";
 import {
   renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,
   K04_STAGE_CALENDAR_RESTORE_GO,K04_STAGE_URL,K04_PRODUCTION_URL,
+  assertK04ProtectedBindings,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
 const PROD="22222222-2222-4222-8222-222222222222";
 const SHA=K04_ACCEPTED_STAGE_SHA;
@@ -118,6 +121,7 @@ test("main changed ONLY by separate reviewed Production release code since signe
     "tooling/ulc-linz-k04-production-release.mjs",
     "tooling/ulc-linz-k04-production-source-policy.test.mjs",
     ".github/workflows/ulc-linz-k04-canonical-production-release.yml",
+    ".github/workflows/ulc-linz-k04-canonical-production-recovery.yml",
     ".github/workflows/ulc-linz-k04-production-source-policy.yml",
   ];
   assert.equal(assertK04OnlyProductionReleaseFiles(names),true);
@@ -130,6 +134,59 @@ test("main changed ONLY by separate reviewed Production release code since signe
   ])assert.throws(()=>assertK04OnlyProductionReleaseFiles([...names,...bad]),/STOP/);
   assert.throws(()=>assertK04OnlyProductionReleaseFiles([]),/STOP/);
 });
+
+function originalPreflightOnlyFailure(){
+  const steps=[
+    ["Require independent first-attempt exact main PRODUCTION GO","success"],
+    ["Independent Production source, signed Stage and one-shot STOP contract (OFFLINE ONLY)","success"],
+    ["Verify signed Stage FIX, T54 Production, exact four Hyperdrives, active calendar guard and v3 role (SQL READ ONLY)","failure"],
+    ["Dry-run BOTH canonical Workers and compare exact JS digest to signed LIVE Stage (NO PROVIDER WRITE)","skipped"],
+    ["Publish ONLY Production Worker, preserve Stage, verify 4 LIVE origin auth binding and calendar probes","skipped"],
+    ["Sign independent K04 Production-only LIVE receipt, Production user Fachabnahme separate","skipped"],
+    ["Remove ONLY generated Production release configs","success"],
+  ];
+  return {
+    run:{id:K04_FAILED_PRODUCTION_RUN,head_sha:K04_FAILED_PRODUCTION_SHA,
+      head_branch:"main",event:"workflow_dispatch",run_attempt:1,
+      path:".github/workflows/ulc-linz-k04-canonical-production-release.yml",
+      status:"completed",conclusion:"failure"},
+    jobs:{total_count:1,jobs:[{name:"ulc-k04-production-only",
+      status:"completed",conclusion:"failure",
+      steps:steps.map(([name,conclusion])=>({name,status:"completed",conclusion}))}]},
+  };
+}
+test("K04 Recovery only after exact first Production FAIL BEFORE any upload or receipt",()=>{
+  assert.equal(assertK04PriorProductionPreflightOnlyFailure(originalPreflightOnlyFailure()).providerWrites,0);
+  const mutations=[
+    x=>x.run.id=1,
+    x=>x.run.head_sha="f".repeat(40),
+    x=>x.run.run_attempt=2,
+    x=>x.run.event="push",
+    x=>x.run.path=".github/workflows/ulc-linz-k04-canonical-production-recovery.yml",
+    x=>x.run.conclusion="success",
+    x=>x.jobs.total_count=2,
+    x=>x.jobs.jobs[0].conclusion="success",
+    x=>x.jobs.jobs[0].steps.find(s=>s.name.startsWith("Verify signed")).conclusion="success",
+    x=>x.jobs.jobs[0].steps.find(s=>s.name.startsWith("Dry-run BOTH")).conclusion="success",
+    x=>x.jobs.jobs[0].steps.find(s=>s.name.startsWith("Publish ONLY")).conclusion="success",
+    x=>x.jobs.jobs[0].steps.find(s=>s.name.startsWith("Sign independent")).conclusion="success",
+    x=>x.jobs.jobs[0].steps.splice(4,1),
+  ];
+  for(const mutate of mutations){
+    const sample=structuredClone(originalPreflightOnlyFailure());
+    mutate(sample);
+    assert.throws(()=>assertK04PriorProductionPreflightOnlyFailure(sample),/STOP/);
+  }
+});
+test("K04 Prod Cloudflare ID proof uses canonical securityHyperdriveId, never unbound name",()=>{
+  const ids=assertK04ProtectedBindings("production",prodBindings);
+  assert.deepEqual(Object.keys(ids).sort(),
+    ["applicationHyperdriveId","securityHyperdriveId"]);
+  assert.equal(ids.securityHyperdriveId,
+    prodBindings.find(x=>x.name==="SECURITY_LOG_HYPERDRIVE").id);
+  assert.ok(ids.securityHyperdriveId!==undefined);
+});
+
 test("Production binding must preserve existing secret/HYPERDRIVE identity; only Build SHA changes",()=>{
   const after=prodBindings.map(x=>x.name==="APPBASIS_BUILD_SHA"?{...x,text:SHA}:x);
   assert.equal(assertK04ProdRuntimeBindings({before:prodBindings,after,buildSha:SHA}),true);
