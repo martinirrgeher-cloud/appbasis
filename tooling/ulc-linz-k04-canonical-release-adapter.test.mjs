@@ -7,6 +7,7 @@ import {
   renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,
   K04_STAGE_CALENDAR_RESTORE_GO,assertK04ProductionStageFence,
   assertK04OfflineCandidate,K04_STAGE_URL,K04_PRODUCTION_URL,
+  K04_STAGE_WORKER,K04_PRODUCTION_WORKER,
   K04_STAGE_GO,K04_PRODUCTION_GO,K04_PRODUCTION_V3_REVISION,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
 import {P05_REVISION} from "./ulc-linz-p05-stage-candidate.mjs";
