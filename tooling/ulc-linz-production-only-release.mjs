@@ -16,7 +16,8 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_MERGE_SHA} from
+import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_MERGE_SHA,
+  B142_SOURCE_MERGE,B142_SIGNED_BASE,B142_FAILED_RUN_ID} from
   "./ulc-linz-release-v2-admission.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
@@ -161,10 +162,13 @@ async function automaticV2Plan(){
     });
   };
   const changes=readChangedPaths(baseline.sourceSha+".."+sha);
-  const recoveryChanges=Array.isArray(compare.commits)&&
+  const recoveryFirstSha=Array.isArray(compare.commits)&&
     compare.commits.length===2&&
-    compare.commits[0]?.sha===V2_BOOTSTRAP_MERGE_SHA
-    ?readChangedPaths(V2_BOOTSTRAP_MERGE_SHA+".."+sha):undefined;
+    [V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE]
+      .includes(compare.commits[0]?.sha)
+    ?compare.commits[0].sha:null;
+  const recoveryChanges=recoveryFirstSha===null?undefined:
+    readChangedPaths(recoveryFirstSha+".."+sha);
   // Mandatory PR checks MUST pass on the final reviewed PR HEAD. A clean
   // main push CI does not prove a failing PR was ever safe to merge.
   // Source-policy is path-filtered, so it is mandatory only for the exact
@@ -206,11 +210,60 @@ async function automaticV2Plan(){
     branchPrs.length<100,
     "V2 historical PR identity inventory empty or truncated");
   verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
+  // B14.2 first attempt #49031743533 failed exclusively in the
+  // READ-ONLY admission step, before build/upload/deploy. A second reviewed
+  // squash can be admitted only with independent provenance for BOTH PRs.
+  let b142Evidence;
+  if(recoveryFirstSha===B142_SOURCE_MERGE&&
+     baseline.sourceSha===B142_SIGNED_BASE){
+    const originalPr=await github("/pulls/914");
+    must(originalPr?.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
+      originalPr.head.repo.owner?.login==="martinirrgeher-cloud",
+      "B14.2 original PR repository identity mismatch");
+    const [priorReviews,priorComments,priorIssueComments,
+      failedRun,failedJobs,priorInventories,priorBranchPrs]=await Promise.all([
+      github("/pulls/914/reviews?per_page=100"),
+      github("/pulls/914/comments?per_page=100"),
+      github("/issues/914/comments?per_page=100"),
+      github("/actions/runs/"+B142_FAILED_RUN_ID),
+      github("/actions/runs/"+B142_FAILED_RUN_ID+"/jobs?per_page=100&page=1"),
+      Promise.all(Object.values(checkConfigs).map(filename=>
+        github("/actions/workflows/"+filename+
+          "/runs?event=pull_request&head_sha="+originalPr.head.sha+
+          "&per_page=100&page=1"))),
+      github("/pulls?state=all&head="+
+        encodeURIComponent("martinirrgeher-cloud:"+originalPr.head.ref)+
+        "&per_page=100&page=1"),
+    ]);
+    const priorChecks=Object.fromEntries(await Promise.all(
+      Object.keys(checkConfigs).map(async (key,i)=>{
+        const inventory=priorInventories[i];
+        must(inventory&&Array.isArray(inventory.workflow_runs)&&
+          inventory.total_count===inventory.workflow_runs.length&&
+          inventory.total_count<100,
+          "B14.2 original PR workflow inventory incomplete: "+key);
+        const run=inventory.workflow_runs[0];
+        const jobs=run
+          ?await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1")
+          :{jobs:[],total_count:0};
+        return [key,{inventory,jobs}];
+      })));
+    must(Array.isArray(priorBranchPrs)&&priorBranchPrs.length>0&&
+      priorBranchPrs.length<100,
+      "B14.2 original branch identity incomplete");
+    const originalCiVerified=verifyV2PRGates({
+      pr:originalPr,checks:priorChecks,
+      requirePolicy:false,branchPrs:priorBranchPrs,
+    });
+    b142Evidence={originalPr,reviews:priorReviews,comments:priorComments,
+      issueComments:priorIssueComments,originalCiVerified,failedRun,failedJobs};
+  }
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
   return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
-    reviews,comments,issueComments,mainCiPassed,recoveryChanges});
+    reviews,comments,issueComments,mainCiPassed,recoveryChanges,
+    b142Evidence});
 }
 async function readPlan(){
   if(process.env.ULC_RELEASE_V2_PLAN==="1")return automaticV2Plan();

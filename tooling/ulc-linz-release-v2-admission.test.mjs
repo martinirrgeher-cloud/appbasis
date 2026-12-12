@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
-  V2_BOOTSTRAP_MERGE_SHA,V2_BOOTSTRAP_RECOVERY_FILES} from
+  V2_BOOTSTRAP_MERGE_SHA,V2_BOOTSTRAP_RECOVERY_FILES,
+  B142_SIGNED_BASE,B142_SOURCE_MERGE,B142_REVIEW_HEAD,
+  B142_RECOVERY_PR,B142_FAILED_RUN_ID,B142_ORIGINAL_FILES,
+  B142_RECOVERY_FILES} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -144,6 +147,87 @@ test("ordinary single-source-PR UI and tested module changes are supported",()=>
   fail({...input,changes:[{path:"apps/ulc-linz/worker/removed.ts",status:"D"}]});
   fail({...input,changes:[{path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"},
     {path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"}]});
+});
+
+test("B14.2 pre-provider recovery: exact 11 source files and four policy files",()=>{
+  // The actual runner creates {status,path}; compare path/status values, not
+  // JS object key insertion order.
+  const entries=[...B142_ORIGINAL_FILES,...B142_RECOVERY_FILES]
+    .map(x=>({status:x.status,path:x.path}));
+  const recoveryChanges=B142_RECOVERY_FILES
+    .map(x=>({status:x.status,path:x.path}));
+  const prior={number:914,merged:true,
+    merged_at:"2026-12-12T21:40:00Z",
+    merge_commit_sha:B142_SOURCE_MERGE,
+    base:{ref:"main"},head:{sha:B142_REVIEW_HEAD},
+    user:{login:"martinirrgeher-cloud"}};
+  const failedSteps=[
+    ["Offline Admission, source pins, exact permanent tests and Wrangler CLI syntax","success"],
+    ["READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup","failure"],
+    ["OFFLINE build reviewed permanent canonical JS for both Stage and Production","skipped"],
+    ["Upload single NEW Production Worker version WITHOUT changing traffic","skipped"],
+    ["Immutable pre-deploy source/live fence; deploy ONLY checked Production version","skipped"],
+    ["Sign independent Permanent Production-only LIVE receipt","skipped"],
+  ].map(([name,conclusion])=>({name,conclusion}));
+  const evidence={originalPr:prior,reviews:[],comments:[],
+    issueComments:[summary(B142_REVIEW_HEAD)],originalCiVerified:true,
+    failedRun:{id:B142_FAILED_RUN_ID,
+      head_sha:B142_SOURCE_MERGE,head_branch:"main",
+      event:"workflow_dispatch",run_attempt:1,
+      status:"completed",conclusion:"failure"},
+    failedJobs:{jobs:[{run_id:B142_FAILED_RUN_ID,
+      conclusion:"failure",steps:failedSteps}]}};
+  const exact={...good,
+    baseline:{...baseline,sourceSha:B142_SIGNED_BASE},
+    pr:{...pr,number:B142_RECOVERY_PR},
+    compare:{status:"ahead",total_commits:2,
+      commits:[{sha:B142_SOURCE_MERGE},{sha:SHA}]},
+    changes:entries,recoveryChanges,b142Evidence:evidence};
+  const accepted=admitV2Release(exact);
+  assert.equal(accepted.sourceMode,
+    "one-time-reviewed-b14-2-preprovider-recovery");
+  assert.equal(accepted.risk,"CRITICAL");
+  assert.deepEqual(accepted.sourceDiffPaths,
+    entries.map(x=>x.path).sort());
+  // Negative controls include exact origin SHA, corrective PR, all file
+  // statuses, no new protected path and proven absence of provider writes.
+  fail({...exact,baseline:{...baseline,sourceSha:PREVIOUS}});
+  fail({...exact,pr:{...exact.pr,number:915}});
+  fail({...exact,compare:{...exact.compare,
+    commits:[{sha:PREVIOUS},{sha:SHA}]}});
+  fail({...exact,compare:{...exact.compare,total_commits:3}});
+  fail({...exact,changes:entries.slice(1)});
+  fail({...exact,changes:[...entries,
+    {status:"M",path:"apps/ulc-linz/worker/index.ts"}]});
+  fail({...exact,changes:entries.map(x=>
+    x.path==="docs/ulc-linz/B14.2-CALLGRAPH-AUDIT.md"
+      ?{...x,status:"M"}:x)});
+  fail({...exact,recoveryChanges:recoveryChanges.slice(1)});
+  fail({...exact,recoveryChanges:recoveryChanges.map(x=>
+    x.path.includes("admission.mjs")?{...x,status:"D"}:x)});
+  fail({...exact,b142Evidence:undefined});
+  fail({...exact,b142Evidence:{...evidence,originalCiVerified:false}});
+  fail({...exact,b142Evidence:{...evidence,
+    originalPr:{...prior,merge_commit_sha:PREVIOUS}}});
+  fail({...exact,b142Evidence:{...evidence,
+    originalPr:{...prior,head:{sha:PREVIOUS}}}});
+  fail({...exact,b142Evidence:{...evidence,issueComments:[]}});
+  fail({...exact,b142Evidence:{...evidence,failedRun:{
+    ...evidence.failedRun,run_attempt:2}}});
+  fail({...exact,b142Evidence:{...evidence,failedRun:{
+    ...evidence.failedRun,head_sha:PREVIOUS}}});
+  fail({...exact,b142Evidence:{...evidence,failedJobs:{jobs:[{
+    ...evidence.failedJobs.jobs[0],
+    steps:failedSteps.map(s=>s.name.startsWith("Upload single NEW")
+      ?{...s,conclusion:"success"}:s),
+  }]}}});
+  fail({...exact,b142Evidence:{...evidence,failedJobs:{jobs:[{
+    ...evidence.failedJobs.jobs[0],
+    steps:failedSteps.map(s=>s.name.startsWith("READ-ONLY")
+      ?{...s,conclusion:"success"}:s),
+  }]}}});
+  fail({...exact,mainCiPassed:false});
+  fail({...exact,issueComments:[]});
 });
 test("read-only docs/tests never authorize needless Worker deployment",()=>{
   fail({...good,baseline:{...baseline,sourceSha:PREVIOUS},
