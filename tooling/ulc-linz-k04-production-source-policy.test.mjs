@@ -41,6 +41,12 @@ test("K04 Production runner uploads only named Production Worker exactly once",a
   assert.equal(calls.length,1);
   assert.match(code,/--name",K04_PRODUCTION_WORKER/);
   assert.doesNotMatch(code,/--name",K04_STAGE_WORKER/);
+  assert.match(code,/extras:\{CLOUDFLARE_API_TOKEN:env\("CLOUDFLARE_API_WRITE_TOKEN"\)\}/);
+  const yaml=await read(".github/workflows/"+K04_PROD_WORKFLOW);
+  const writeToken=(yaml.match(/secrets\.CLOUDFLARE_API_WRITE_TOKEN/g)||[]);
+  assert.equal(writeToken.length,1,"Production write token must enter exactly one deploy step");
+  assert.ok(yaml.indexOf("secrets.CLOUDFLARE_API_WRITE_TOKEN")>
+    yaml.indexOf("name: Publish ONLY Production Worker"));
   assert.match(code,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
   assert.match(code,/assertK04V3Database\("production"/);
   assert.match(code,/assertK04SignedStageFix\(/);
