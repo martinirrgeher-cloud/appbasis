@@ -15,6 +15,17 @@ export const V2_BOOTSTRAP_FILES=Object.freeze([
   "tooling/ulc-linz-release-v2-admission.mjs",
   "tooling/ulc-linz-release-v2-admission.test.mjs",
 ].sort());
+export const V2_BOOTSTRAP_MERGE_SHA =
+  "070f051eff3787e3bea1a2bf8170b18e015cc637";
+// Exactly one source-only corrective PR after the reviewed B15 bootstrap;
+// no new runtime, SQL, secrets, or release workflow changes are admissible.
+export const V2_BOOTSTRAP_RECOVERY_FILES=Object.freeze([
+  ".github/workflows/ulc-linz-production-only-source-policy.yml",
+  "docs/ulc-linz/B15-RELEASE-V2.md",
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-release-v2-admission.mjs",
+  "tooling/ulc-linz-release-v2-admission.test.mjs",
+].sort());
 const SHA=/^[a-f0-9]{40}$/;
 const VERSION=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail=reason=>{throw Error("ULC RELEASE V2 STOP: "+reason);};
@@ -86,7 +97,7 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
   return reviewed;
 };
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed}={}){
+  reviews,comments,issueComments,mainCiPassed,recoveryChanges}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -95,10 +106,27 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     baseline.environment==="ulc-linz-production-only-evidence"&&
     baseline.sourceSha!==mainSha,
     "signed previous release and new main must be distinct");
-  must(compare?.status==="ahead"&&compare.total_commits===1&&
+  const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     Array.isArray(compare.commits)&&compare.commits.length===1&&
-    compare.commits[0]?.sha===mainSha,
-    "exactly one squash commit since signed Production; no direct pushes or hidden PRs");
+    compare.commits[0]?.sha===mainSha;
+  // B15's first Production dispatch failed BEFORE provider access because
+  // GitHub removes run.pull_requests after a squash merge. The only possible
+  // correction is one additional independently reviewed source PR, restricted
+  // to these five policy/runner/test/documentation paths. No generic two-PR
+  // release exception exists; the first merge SHA is immutable and pinned.
+  const recoveryPaths=Array.isArray(recoveryChanges)
+    ?recoveryChanges.map(x=>x.path).sort():[];
+  const b15Recovery=baseline.sourceSha===V2_BOOTSTRAP_BASE&&
+    compare?.status==="ahead"&&compare.total_commits===2&&
+    Array.isArray(compare.commits)&&compare.commits.length===2&&
+    compare.commits[0]?.sha===V2_BOOTSTRAP_MERGE_SHA&&
+    compare.commits[1]?.sha===mainSha&&
+    JSON.stringify(recoveryPaths)===
+      JSON.stringify(V2_BOOTSTRAP_RECOVERY_FILES)&&
+    recoveryChanges.length===V2_BOOTSTRAP_RECOVERY_FILES.length&&
+    recoveryChanges.every(x=>x.status==="M");
+  must(oneSquash||b15Recovery,
+    "exact one squash commit since signed Production; only pinned B15 pre-provider recovery may have a second reviewed squash");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&
@@ -117,6 +145,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const bootstrap=baseline.sourceSha===V2_BOOTSTRAP_BASE&&
     JSON.stringify(paths)===JSON.stringify(V2_BOOTSTRAP_FILES)&&
     changes.every(x=>x.status==="A"||x.status==="M");
+  must(!b15Recovery||bootstrap,
+    "B15 recovery changed the exact original six-file bootstrap diff");
   if(!bootstrap){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
@@ -138,7 +168,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
-    sourceMode:bootstrap?"one-time-reviewed-v2-bootstrap":"reviewed-app-only",
+    sourceMode:b15Recovery?"one-time-reviewed-v2-preprovider-recovery":
+      bootstrap?"one-time-reviewed-v2-bootstrap":"reviewed-app-only",
   });
 }
 
@@ -167,10 +198,19 @@ function verifyV2Run({pr,inventory,jobs,kind,required}){
     run.head_branch===pr.head.ref&&
     run.status==="completed"&&run.conclusion==="success"&&
     run.run_attempt===1&&Number.isSafeInteger(run.id)&&run.id>0&&
+    // After a squash merge GitHub's GET /actions/runs/:id can return
+    // pull_requests: [] even though the same successful run previously had
+    // the exact PR association. Do not equate this mutable field with the
+    // immutable reviewed head SHA, source branch, workflow and completion.
     Array.isArray(run.pull_requests)&&
-    run.pull_requests.length===1&&
-    run.pull_requests[0]?.number===pr.number&&
-    run.pull_requests[0]?.head?.sha===pr.head.sha,
+    (run.pull_requests.length===1
+      ? run.pull_requests[0]?.number===pr.number&&
+        run.pull_requests[0]?.head?.sha===pr.head.sha
+      : run.pull_requests.length===0&&
+        pr.merged===true&&
+        Number.isFinite(Date.parse(run.created_at||""))&&
+        Number.isFinite(Date.parse(pr.merged_at||""))&&
+        Date.parse(run.created_at)<Date.parse(pr.merged_at)),
     "required PR workflow not completed/success on reviewed HEAD: "+kind);
   must(jobs&&Array.isArray(jobs.jobs)&&
     jobs.total_count===jobs.jobs.length&&jobs.total_count<100,

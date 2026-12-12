@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "tooling/ulc-linz-production-only-*.mjs"
+      - "tooling/ulc-linz-release-v2-admission*.mjs"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - "tooling/ulc-linz-production-only-*.mjs"
+      - "tooling/ulc-linz-release-v2-admission*.mjs"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
