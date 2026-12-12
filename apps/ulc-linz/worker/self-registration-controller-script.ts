@@ -4,8 +4,7 @@
  * existing state, CAS/autosave and event handlers keep their exact behavior.
  * Do not turn this into an independently loaded script without a scope audit.
  */
-export const ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT = `
-async function bootstrapSelfRegistration() {
+export const ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT = `async function bootstrapSelfRegistration() {
   const generation = attendanceSessionGeneration;
   selfRegistrationReady = false;
   selfRegistrationLoading = false;
