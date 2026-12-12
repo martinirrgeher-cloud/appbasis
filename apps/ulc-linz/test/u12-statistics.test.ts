@@ -6,6 +6,7 @@ import {
 } from "../worker/u12-statistics-postgres";
 import { UlcTrainingValidationError } from "../worker/training-session-domain";
 import { ULC_U12_HTML, ULC_U12_CSS, ULC_U12_SCRIPT } from "../worker/u12-ui";
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 import { ULC_LINZ_APP_HTML, ULC_LINZ_APP_SCRIPT } from "../worker/ui";
 
 const roster = [
@@ -118,6 +119,23 @@ describe("U12 attendance statistics aggregation", () => {
   });
 });
 
+it("keeps the original three-month default, including end-of-month clamping", () => {
+  // Execute the same shared helper that the adapter calls in production.
+  const FixedDate = class extends Date {
+    constructor(year?: number, month?: number, day?: number) {
+      super(year ?? 2026, month ?? 4, day ?? 31);
+    }
+  };
+  const makeRange = new Function("Date", "localIsoDate",
+    ULC_YOUTH_SHARED_SCRIPT + "\\nreturn youthSharedStatisticsDefaultRange();");
+  const iso = (date: Date) => [
+    String(date.getFullYear()),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+  expect(makeRange(FixedDate, iso)).toEqual({ from: "2026-02-28", to: "2026-05-31" });
+});
+
 describe("U12 statistics and mobile navigation", () => {
   it("removes all gear icons from group choices and keeps U14 category management accessible", () => {
     const nav = ULC_LINZ_APP_HTML.slice(
@@ -152,7 +170,9 @@ describe("U12 statistics and mobile navigation", () => {
     expect(ULC_U12_HTML).toContain('data-u12-stats-tab="trainings"');
     expect(ULC_U12_HTML).toContain('data-u12-stats-tab="athletes"');
     expect(ULC_U12_HTML).toContain('data-u12-stats-tab="categories"');
-    expect(ULC_U12_SCRIPT).toContain("today.getMonth() - 3");
+    expect(ULC_U12_SCRIPT).toContain("function u12StatisticsDefaultRange() {");
+    expect(ULC_U12_SCRIPT).toContain("return youthSharedStatisticsDefaultRange();");
+    expect(ULC_YOUTH_SHARED_SCRIPT).toContain("today.getMonth() - 3");
     expect(ULC_U12_SCRIPT).toContain('requestJson("/api/modules/u12/statistics?groupId="');
     expect(ULC_U12_SCRIPT).toContain('germanDate(training.date)');
     expect(ULC_U12_SCRIPT).toContain('athlete.lastName + " " + athlete.firstName');
