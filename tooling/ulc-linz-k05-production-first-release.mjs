@@ -33,7 +33,7 @@ import {
   K05_REVIEWED_SOURCE_SHA,K05_APPROVED_SOURCE_BLOBS,K05_RELEASE_EVIDENCE,
   assertK05Operator,assertK05SourceScope,assertK05LiveBaseline,
   assertK05Candidate,assertK05ImmutableLive,assertK05NewBindings,
-  assertK05AfterDeploy,
+  assertK05AfterDeploy,classifyK05PostDeployCanary,
 } from "./ulc-linz-k05-production-first-contract.mjs";
 
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
@@ -182,9 +182,12 @@ async function protectedHttp(url,{expectNew=false}={}){
   must(appJs.status===200,"Production app.js missing");
   const js=await appJs.text();
   must(js.includes("T52_INDIVIDUAL_TRAINING_SETS_V1")&&
-    js.includes("P05_SESSION_LAZY_BOOT")&&
-    (!expectNew||js.includes("interaction.kids-day-visible")),
+    js.includes("P05_SESSION_LAZY_BOOT"),
     "canonical Production browser source missing accepted functionality");
+  // A globally propagated Worker can serve the previously accepted HTML/JS
+  // briefly after the deployment API shows 100%. Never accept it as PASS,
+  // but do not cause an unnecessary permanent one-shot failure either.
+  return !expectNew||js.includes("interaction.kids-day-visible");
 }
 async function dbReadOnly(){
   const app=env("ULC_LINZ_PRODUCTION_DATABASE_URL");
@@ -447,9 +450,14 @@ async function deploy(){
     "--experimental-provision=false","--experimental-auto-create=false","-y"],{
       cwd:REFERENCE,extras:{CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_WRITE_TOKEN")},
     });
-  let verified=null;
+  let stablePasses=0;
+  // A 100%-version readback can precede edge/browser-code propagation.
+  // Require TWO consecutive fully verified read-only snapshots, while a
+  // transient, KNOWN old K04 canary/JS is never mistaken for K05 success.
   for(let n=0;n<16;n++){
     const prod=await version(K04_PRODUCTION_WORKER);
+    must(prod===s.newVersion||prod===s.productionVersion,
+      "unexpected Production traffic version during rollout");
     if(prod===s.newVersion){
       const [stageVersion,stageBindings,prodBindings,
         stageWorker,prodWorker]=await Promise.all([
@@ -460,22 +468,28 @@ async function deploy(){
       must(stageWorker?.result?.subdomain?.enabled===true&&
         prodWorker?.result?.subdomain?.enabled===true&&
         prodWorker.result.subdomain.previews_enabled===false&&
+        Array.isArray(prodWorker.result.references?.domains)&&
         prodWorker.result.references.domains.length===0,
         "production workers.dev route unexpectedly disabled");
       const snapshot={stageVersion,productionVersion:prod,
         stageBindings,productionBindings:prodBindings};
       const verifiedCanary=await canary(K04_PRODUCTION_URL);
-      assertK05AfterDeploy({before:s,after:snapshot,
-        version:s.newVersion,mainSha:env("GITHUB_SHA"),
-        canary:verifiedCanary});
-      verified=snapshot;break;
-    }
+      const visibility=classifyK05PostDeployCanary({
+        canary:verifiedCanary,mainSha:env("GITHUB_SHA")});
+      if(visibility==="new"){
+        assertK05AfterDeploy({before:s,after:snapshot,
+          version:s.newVersion,mainSha:env("GITHUB_SHA"),
+          canary:verifiedCanary});
+        await assertOriginsStillBound(s);
+        const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{expectNew:true});
+        stablePasses=browserVisible?stablePasses+1:0;
+        if(stablePasses>=2)break;
+      }else stablePasses=0;
+    }else stablePasses=0;
     await new Promise(resolve=>setTimeout(resolve,2000));
   }
-  must(verified!==null,
-    "new Production traffic not verified at 100%; DO NOT rerun/auto-rollback");
-  await assertOriginsStillBound(s);
-  await protectedHttp(K04_PRODUCTION_URL,{expectNew:true});
+  must(stablePasses===2,
+    "two stable Production LIVE source/auth/route checks not proven; DO NOT rerun");
   await save({...s,phase:"deployed"});
   console.log("K05 PROD technical LIVE PASS: canonical canary, P05/Kids JS, "+
     "protected APIs, route ON, source and binding freeze, Stage unchanged; "+
