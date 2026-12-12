@@ -15,6 +15,17 @@ export const V2_BOOTSTRAP_FILES=Object.freeze([
   "tooling/ulc-linz-release-v2-admission.mjs",
   "tooling/ulc-linz-release-v2-admission.test.mjs",
 ].sort());
+export const V2_BOOTSTRAP_MERGE_SHA =
+  "070f051eff3787e3bea1a2bf8170b18e015cc637";
+// Exactly one source-only corrective PR after the reviewed B15 bootstrap;
+// no new runtime, SQL, secrets, or release workflow changes are admissible.
+export const V2_BOOTSTRAP_RECOVERY_FILES=Object.freeze([
+  ".github/workflows/ulc-linz-production-only-source-policy.yml",
+  "docs/ulc-linz/B15-RELEASE-V2.md",
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-release-v2-admission.mjs",
+  "tooling/ulc-linz-release-v2-admission.test.mjs",
+].sort());
 const SHA=/^[a-f0-9]{40}$/;
 const VERSION=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail=reason=>{throw Error("ULC RELEASE V2 STOP: "+reason);};
@@ -86,7 +97,7 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
   return reviewed;
 };
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed}={}){
+  reviews,comments,issueComments,mainCiPassed,recoveryChanges}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -95,10 +106,27 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     baseline.environment==="ulc-linz-production-only-evidence"&&
     baseline.sourceSha!==mainSha,
     "signed previous release and new main must be distinct");
-  must(compare?.status==="ahead"&&compare.total_commits===1&&
+  const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     Array.isArray(compare.commits)&&compare.commits.length===1&&
-    compare.commits[0]?.sha===mainSha,
-    "exactly one squash commit since signed Production; no direct pushes or hidden PRs");
+    compare.commits[0]?.sha===mainSha;
+  // B15's first Production dispatch failed BEFORE provider access because
+  // GitHub removes run.pull_requests after a squash merge. The only possible
+  // correction is one additional independently reviewed source PR, restricted
+  // to these five policy/runner/test/documentation paths. No generic two-PR
+  // release exception exists; the first merge SHA is immutable and pinned.
+  const recoveryPaths=Array.isArray(recoveryChanges)
+    ?recoveryChanges.map(x=>x.path).sort():[];
+  const b15Recovery=baseline.sourceSha===V2_BOOTSTRAP_BASE&&
+    compare?.status==="ahead"&&compare.total_commits===2&&
+    Array.isArray(compare.commits)&&compare.commits.length===2&&
+    compare.commits[0]?.sha===V2_BOOTSTRAP_MERGE_SHA&&
+    compare.commits[1]?.sha===mainSha&&
+    JSON.stringify(recoveryPaths)===
+      JSON.stringify(V2_BOOTSTRAP_RECOVERY_FILES)&&
+    recoveryChanges.length===V2_BOOTSTRAP_RECOVERY_FILES.length&&
+    recoveryChanges.every(x=>x.status==="M");
+  must(oneSquash||b15Recovery,
+    "exact one squash commit since signed Production; only pinned B15 pre-provider recovery may have a second reviewed squash");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&
@@ -117,6 +145,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const bootstrap=baseline.sourceSha===V2_BOOTSTRAP_BASE&&
     JSON.stringify(paths)===JSON.stringify(V2_BOOTSTRAP_FILES)&&
     changes.every(x=>x.status==="A"||x.status==="M");
+  must(!b15Recovery||bootstrap,
+    "B15 recovery changed the exact original six-file bootstrap diff");
   if(!bootstrap){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
@@ -138,7 +168,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
-    sourceMode:bootstrap?"one-time-reviewed-v2-bootstrap":"reviewed-app-only",
+    sourceMode:b15Recovery?"one-time-reviewed-v2-preprovider-recovery":
+      bootstrap?"one-time-reviewed-v2-bootstrap":"reviewed-app-only",
   });
 }
 
@@ -152,7 +183,7 @@ const WORKFLOW_RUNS=Object.freeze({
   policy:{path:".github/workflows/ulc-linz-production-only-source-policy.yml",
     names:["source-policy-no-provider"]},
 });
-function verifyV2Run({pr,inventory,jobs,kind,required}){
+function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
   const cfg=WORKFLOW_RUNS[kind];
   must(cfg&&inventory&&Number.isSafeInteger(inventory.total_count)&&
     Array.isArray(inventory.workflow_runs)&&
@@ -162,15 +193,46 @@ function verifyV2Run({pr,inventory,jobs,kind,required}){
   if(!required&&inventory.total_count===0)return true;
   must(inventory.total_count===1,"PR workflow missing or repeated: "+kind);
   const run=inventory.workflow_runs[0];
+  // Run.pull_requests is mutable and can become [] AFTER squash merge.
+  // Independently identify exactly ONE historical PR that owned this
+  // repository/branch/SHA at the moment this particular run was created.
+  // Do not separately search for the number in the full inventory: the
+  // numbered PR must itself be the unique eligible historical candidate.
+  const atRun=Date.parse(run?.created_at||"");
+  const historic=Array.isArray(branchPrs)&&branchPrs.length>0&&
+    branchPrs.length<100
+    ?branchPrs.filter(candidate=>
+      candidate.head?.ref===pr.head.ref&&
+      candidate.head?.sha===pr.head.sha&&
+      candidate.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      candidate.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+      candidate.base?.ref==="main"&&
+      Number.isFinite(Date.parse(candidate.created_at||""))&&
+      Date.parse(candidate.created_at)<=atRun&&
+      (candidate.closed_at===null||
+        (Number.isFinite(Date.parse(candidate.closed_at||""))&&
+          Date.parse(candidate.closed_at)>=atRun)))
+    :[];
+  const linkedToExactPr=historic.length===1&&
+    historic[0]?.number===pr.number&&
+    historic[0]?.created_at===pr.created_at;
   must(run?.event==="pull_request"&&
     run.path===cfg.path&&run.head_sha===pr.head.sha&&
     run.head_branch===pr.head.ref&&
     run.status==="completed"&&run.conclusion==="success"&&
     run.run_attempt===1&&Number.isSafeInteger(run.id)&&run.id>0&&
     Array.isArray(run.pull_requests)&&
-    run.pull_requests.length===1&&
-    run.pull_requests[0]?.number===pr.number&&
-    run.pull_requests[0]?.head?.sha===pr.head.sha,
+    (run.pull_requests.length===1
+      ? run.pull_requests[0]?.number===pr.number&&
+        run.pull_requests[0]?.head?.sha===pr.head.sha
+      : run.pull_requests.length===0&&
+        pr.merged===true&&
+        Number.isFinite(atRun)&&
+        Number.isFinite(Date.parse(pr.created_at||""))&&
+        Number.isFinite(Date.parse(pr.merged_at||""))&&
+        Date.parse(pr.created_at)<=atRun&&
+        atRun<Date.parse(pr.merged_at)&&
+        linkedToExactPr),
     "required PR workflow not completed/success on reviewed HEAD: "+kind);
   must(jobs&&Array.isArray(jobs.jobs)&&
     jobs.total_count===jobs.jobs.length&&jobs.total_count<100,
@@ -187,14 +249,14 @@ function verifyV2Run({pr,inventory,jobs,kind,required}){
     "PR workflow contains failed or pending jobs: "+kind);
   return true;
 }
-export function verifyV2PRGates({pr,checks,requirePolicy}={}){
+export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs}={}){
   must(pr&&SHA.test(pr.head?.sha||"")&&
     typeof pr.head.ref==="string"&&pr.head.ref.length>0&&
     checks&&typeof checks==="object"&&
     typeof requirePolicy==="boolean",
     "PR evidence or policy applicability missing");
-  verifyV2Run({pr,kind:"ci",required:true,...checks.ci});
-  verifyV2Run({pr,kind:"risk",required:true,...checks.risk});
-  verifyV2Run({pr,kind:"policy",required:requirePolicy,...checks.policy});
+  verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci});
+  verifyV2Run({pr,kind:"risk",required:true,branchPrs,...checks.risk});
+  verifyV2Run({pr,kind:"policy",required:requirePolicy,branchPrs,...checks.policy});
   return true;
 }

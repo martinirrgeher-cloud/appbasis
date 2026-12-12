@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES} from
+import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
+  V2_BOOTSTRAP_MERGE_SHA,V2_BOOTSTRAP_RECOVERY_FILES} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -40,6 +41,28 @@ test("one-time V2 bootstrap requires EXACT reviewed infrastructure diff",()=>{
     path:"tooling/rogue.mjs",status:"A"}]});
   fail({...good,changes:bootstrapChanges.map((x,i)=>
     i===0?{...x,status:"D"}:x)});
+});
+test("one-time B15 pre-provider recovery requires PINNED first commit and five exact files",()=>{
+  const recoveryChanges=V2_BOOTSTRAP_RECOVERY_FILES.map(path=>({path,status:"M"}));
+  const compareTwo={status:"ahead",total_commits:2,
+    commits:[{sha:V2_BOOTSTRAP_MERGE_SHA},{sha:SHA}]};
+  const recovery={...good,compare:compareTwo,recoveryChanges};
+  const result=admitV2Release(recovery);
+  assert.equal(result.risk,"BOOTSTRAP");
+  assert.equal(result.sourceMode,"one-time-reviewed-v2-preprovider-recovery");
+  fail({...recovery,recoveryChanges:undefined});
+  fail({...recovery,recoveryChanges:recoveryChanges.slice(1)});
+  fail({...recovery,recoveryChanges:[...recoveryChanges,
+    {path:"apps/ulc-linz/worker/index.ts",status:"M"}]});
+  fail({...recovery,recoveryChanges:recoveryChanges.map((x,i)=>
+    i===0?{...x,status:"D"}:x)});
+  fail({...recovery,compare:{...compareTwo,
+    commits:[{sha:PREVIOUS},{sha:SHA}]}});
+  fail({...recovery,compare:{...compareTwo,total_commits:3,
+    commits:[{sha:V2_BOOTSTRAP_MERGE_SHA},{sha:PREVIOUS},{sha:SHA}]}});
+  fail({...recovery,baseline:{...baseline,sourceSha:PREVIOUS}});
+  fail({...recovery,changes:bootstrapChanges.slice(0,-1)});
+  fail({...recovery,pr:{...pr,merged:false}});
 });
 test("no direct pushes, extra commits, wrong source PR or stale main CI",()=>{
   fail({...good,compare:{...compare,total_commits:2}});
@@ -127,10 +150,20 @@ test("read-only docs/tests never authorize needless Worker deployment",()=>{
     changes:[{path:"docs/ulc-linz/notes.md",status:"M"}]});
 });
 
-const prForChecks={...pr,head:{...pr.head,ref:"test-b15-v2"}};
+const prForChecks={...pr,created_at:"2026-12-12T19:31:52Z",
+  head:{...pr.head,ref:"test-b15-v2"}};
+const checkedBranchPr={
+  number:912,created_at:prForChecks.created_at,
+  closed_at:prForChecks.merged_at,merged_at:prForChecks.merged_at,
+  head:{ref:"test-b15-v2",sha:HEAD,repo:{
+    full_name:"martinirrgeher-cloud/appbasis",
+    owner:{login:"martinirrgeher-cloud"}}},
+  base:{ref:"main"},
+};
 const checkedRun=(kind,id)=>({
   id,event:"pull_request",status:"completed",conclusion:"success",
   run_attempt:1,head_sha:HEAD,head_branch:"test-b15-v2",
+  created_at:"2026-12-12T19:49:08Z",
   path:{
     ci:".github/workflows/ci.yml",
     risk:".github/workflows/appbasis-release-v2-policy.yml",
@@ -170,6 +203,48 @@ test("every exact final-HEAD PR CI, PostgreSQL, risk and policy gate is mandator
   assert.equal(verifyV2PRGates({pr:prForChecks,
     checks:{...checks,policy:{inventory:{total_count:0,workflow_runs:[]},
       jobs:{total_count:0,jobs:[]}}},requirePolicy:false}),true);
+});
+test("empty post-merge PR association requires UNIQUE historical PR evidence",()=>{
+  const checks=checkFixture();
+  for(const entry of Object.values(checks))
+    entry.inventory.workflow_runs[0].pull_requests=[];
+  const verified={pr:prForChecks,checks,requirePolicy:true,
+    branchPrs:[checkedBranchPr]};
+  assert.equal(verifyV2PRGates(verified),true);
+  // A second PR with the same SHA/branch must not reuse PR #912's CI.
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,number:913}}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[
+    {...checkedBranchPr,number:913}]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[
+    checkedBranchPr,{...checkedBranchPr,number:913}]}),/STOP/);
+  // Earlier PR #912 is valid at run time, but the purported PR #913 was
+  // closed before the run. Only #912 is eligible, so #913 must not reuse it.
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,number:913},
+    branchPrs:[checkedBranchPr,{
+      ...checkedBranchPr,number:913,
+      created_at:"2026-12-12T19:31:53Z",
+      closed_at:"2026-12-12T19:45:00Z",
+    }]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:undefined}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[
+    {...checkedBranchPr,head:{...checkedBranchPr.head,sha:PREVIOUS}}]}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,merged:false}}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,created_at:"2026-12-12T19:55:00Z"}}),/STOP/);
+  const postMerge=checkFixture();
+  postMerge.ci.inventory.workflow_runs[0].pull_requests=[];
+  postMerge.ci.inventory.workflow_runs[0].created_at=
+    "2026-12-12T20:01:00Z";
+  assert.throws(()=>verifyV2PRGates({...verified,
+    checks:postMerge}),/STOP/);
+  const malformed=checkFixture();
+  malformed.ci.inventory.workflow_runs[0].pull_requests=null;
+  assert.throws(()=>verifyV2PRGates({...verified,
+    checks:malformed}),/STOP/);
 });
 test("wrong head/PR, failed/unfinished/rerun checks or missing jobs block release",()=>{
   const cases=[

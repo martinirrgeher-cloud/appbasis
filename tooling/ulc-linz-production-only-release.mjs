@@ -16,7 +16,8 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates} from "./ulc-linz-release-v2-admission.mjs";
+import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_MERGE_SHA} from
+  "./ulc-linz-release-v2-admission.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -151,13 +152,19 @@ async function automaticV2Plan(){
     Array.isArray(comments)&&comments.length<100&&
     Array.isArray(issueComments)&&issueComments.length<100,
     "V2 independent review evidence incomplete");
-  const raw=git("diff","--name-status","--no-renames",
-    baseline.sourceSha+".."+sha);
-  const changes=raw.split("\n").filter(Boolean).map(line=>{
-    const cells=line.split("\t");
-    must(cells.length===2,"V2 changed-file diff ambiguous");
-    return {status:cells[0],path:cells[1]};
-  });
+  const readChangedPaths=range=>{
+    const raw=git("diff","--name-status","--no-renames",range);
+    return raw.split("\n").filter(Boolean).map(line=>{
+      const cells=line.split("\t");
+      must(cells.length===2,"V2 changed-file diff ambiguous");
+      return {status:cells[0],path:cells[1]};
+    });
+  };
+  const changes=readChangedPaths(baseline.sourceSha+".."+sha);
+  const recoveryChanges=Array.isArray(compare.commits)&&
+    compare.commits.length===2&&
+    compare.commits[0]?.sha===V2_BOOTSTRAP_MERGE_SHA
+    ?readChangedPaths(V2_BOOTSTRAP_MERGE_SHA+".."+sha):undefined;
   // Mandatory PR checks MUST pass on the final reviewed PR HEAD. A clean
   // main push CI does not prove a failing PR was ever safe to merge.
   // Source-policy is path-filtered, so it is mandatory only for the exact
@@ -186,12 +193,24 @@ async function automaticV2Plan(){
         :{jobs:[],total_count:0};
       return [key,{inventory,jobs}];
     })));
-  verifyV2PRGates({pr,checks,requirePolicy});
+  // This independent PR inventory survives Github's post-squash clearing
+  // of workflow_runs[].pull_requests. Require the exact owner/repo, branch,
+  // full head SHA, base main and unique PR lifetime across each checked run.
+  must(pr.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
+    pr.head?.repo?.owner?.login==="martinirrgeher-cloud",
+    "V2 reviewed source PR must come from the trusted repository");
+  const branchPrs=await github("/pulls?state=all&head="+
+    encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+
+    "&per_page=100&page=1");
+  must(Array.isArray(branchPrs)&&branchPrs.length>0&&
+    branchPrs.length<100,
+    "V2 historical PR identity inventory empty or truncated");
+  verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
   return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
-    reviews,comments,issueComments,mainCiPassed});
+    reviews,comments,issueComments,mainCiPassed,recoveryChanges});
 }
 async function readPlan(){
   if(process.env.ULC_RELEASE_V2_PLAN==="1")return automaticV2Plan();
