@@ -295,7 +295,7 @@ async function v3AndCalendarReadOnly(url){
         "AND g.organization_id=c.organization_id",
         "WHERE c.organization_id='ulc-linz-preview'",
         "AND g.name='Kindertraining' AND g.is_active=TRUE",
-        "AND c.weekdays_mask=2) AS kidsTuesday",
+        "AND c.weekdays_mask=2) AS \"kidsTuesday\"",
       ].join(" "));
       must(cal.length===1&&cal[0].rules>=4&&cal[0].exceptions>=2&&
         cal[0].kidsTuesday===true,

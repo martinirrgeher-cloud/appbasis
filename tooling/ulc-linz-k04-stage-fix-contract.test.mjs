@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
 import {
   assertK04FixOperator,assertK04SignedRecovery,
   assertK04FixStageBindingDelta,assertK04FixProductionUnchanged,
@@ -132,4 +134,20 @@ test("generate the same canonical source, but Stage-only exact OFF→ON config",
     {stage:{...result.stage,vars:{...result.stage.vars,
       APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD:"enabled"}}},
   ])assert.throws(()=>assertK04FixWorkerIsolation({...result,...patch}),/STOP/);
+});
+
+test("K04 Stage live SQL keeps PostgreSQL camelCase calendar alias quoted",async()=>{
+  // The actual failed Stage run #48944393303 returned a false calendar drift:
+  // PostgreSQL folds unquoted AS kidsTuesday to the key "kidstuesday".
+  // Preserve the strict guard AND the expected camelCase row property.
+  const source=await readFile(fileURLToPath(new URL(
+    "./ulc-linz-k04-stage-fix-release.mjs",import.meta.url)),"utf8");
+  assert.ok(source.includes(String.raw`AS \"kidsTuesday\"`),
+    "SQL alias must be quoted to preserve the camelCase object key");
+  assert.ok(!source.includes("AS kidsTuesday"),
+    "unquoted PostgreSQL identifier silently lowercases the result key");
+  assert.ok(source.includes("cal[0].kidsTuesday===true"));
+  assert.ok(source.includes("cal[0].rules>=4"));
+  assert.ok(source.includes("cal[0].exceptions>=2"));
+  assert.match(source,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
 });
