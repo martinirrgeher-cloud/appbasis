@@ -8,10 +8,12 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const read=path=>readFile(join(root,path),"utf8");
 
 test("K03a: active U12/U14/Kids and legacy Kindertraining are distinct UI contracts",async()=>{
-  const [ui,youth,u12]=await Promise.all([
+  const [ui,youth,u12,registration,weekly]=await Promise.all([
     read("apps/ulc-linz/worker/ui.ts"),
     read("apps/ulc-linz/worker/youth-attendance-ui.ts"),
     read("apps/ulc-linz/worker/u12-ui.ts"),
+    read("apps/ulc-linz/worker/self-registration-controller-script.ts"),
+    read("apps/ulc-linz/worker/irrgeher-weekly-controller-script.ts"),
   ]);
   for(const name of ["U12","U14","KIDS"]){
     assert.ok(ui.includes("$"+"{ULC_"+name+"_HTML}"),"missing "+name+" active view");
@@ -19,9 +21,13 @@ test("K03a: active U12/U14/Kids and legacy Kindertraining are distinct UI contra
   }
   assert.ok(ui.includes('data-app-section="kindertraining"'),
     "old Kindertraining weekly view must not vanish without verified migration");
-  assert.ok(ui.includes("async function loadKindertrainingWeek("));
-  assert.ok(ui.includes("async function bootstrapSelfRegistration()"));
-  assert.ok(ui.includes("/api/modules/kindertraining/registration"),
+  assert.ok(ui.includes("$"+"{ULC_IRG_WEEKLY_CONTROLLER_SCRIPT}"),
+    "legacy weekly controller must remain composed into the runtime");
+  assert.ok(ui.includes("$"+"{ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT}"),
+    "self registration controller must remain composed into the runtime");
+  assert.ok(weekly.includes("async function loadKindertrainingWeek("));
+  assert.ok(registration.includes("async function bootstrapSelfRegistration()"));
+  assert.ok(registration.includes("/api/modules/kindertraining/registration"),
     "independent self registration must remain");
   assert.ok(youth.includes('areaUi(ULC_U12_SCRIPT, "u14", "u14")'));
   assert.ok(youth.includes('areaUi(ULC_U12_SCRIPT, "kids", "kindertraining")'));
