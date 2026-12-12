@@ -75,6 +75,26 @@ describe("ULC P01 browser latency baseline", () => {
     expect(Object.isFrozen(report.metrics)).toBe(true);
   });
 
+  it("separates Stammdaten permission probes from full tenant snapshots without personal labels", () => {
+    const { api, browser } = mount();
+    const access = "/api/modules/athletes?session=hidden-identity";
+    const snapshot = "/api/modules/athletes/masterdata?athleteId=private-athlete";
+    expect(api.apiLabel(access, "GET")).toBe("api.get.masterdata-access");
+    expect(api.apiLabel(snapshot, "GET")).toBe("api.get.masterdata-snapshot");
+    expect(api.apiLabel("/api/modules/athletes/masterdata/contacts/private-id", "POST"))
+      .toBe("api.write.masterdata");
+    api.record(api.apiLabel(access, "GET"), 50);
+    api.record(api.apiLabel(snapshot, "GET"), 350);
+    const report = browser.ulcPerformanceReport();
+    expect(report.metrics).toEqual([
+      { group: "api.get.masterdata-access", calls: 1, errors: 0,
+        meanMs: 50, p50Ms: 50, p95Ms: 50 },
+      { group: "api.get.masterdata-snapshot", calls: 1, errors: 0,
+        meanMs: 350, p50Ms: 350, p95Ms: 350 },
+    ]);
+    expect(JSON.stringify(report)).not.toMatch(/hidden-identity|private-athlete|private-id/);
+  });
+
   it("measures complete Kids day interactions with an anonymous fixed label", () => {
     const { api, browser, tick } = mount();
     const started = api.now();
