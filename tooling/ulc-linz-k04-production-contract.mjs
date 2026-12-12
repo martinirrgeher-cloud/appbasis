@@ -192,7 +192,7 @@ export function assertK04ProdTargetConfig({stage,production,buildSha}={}) {
     production.vars?.APPBASIS_GENERATED_APP_ID===undefined&&
     production.vars?.APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD===undefined&&
     stage.keep_vars===true&&production.keep_vars===true&&
-    stage.workers_dev===true&&production.workers_dev===false&&
+    stage.workers_dev===true&&production.workers_dev===true&&
     stage.preview_urls===false&&production.preview_urls===false&&
     stage.route===undefined&&production.route===undefined&&
     stage.routes===undefined&&production.routes===undefined&&
