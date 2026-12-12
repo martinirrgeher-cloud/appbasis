@@ -26,11 +26,13 @@ import {stableStageSmoke,assertK04UnchangedHyperdriveOrigins} from
   "./ulc-linz-k04-canonical-stage-release.mjs";
 import {
   assertK04ProductionOperator,assertK04SignedStageFix,
+  assertK04PriorProductionPreflightOnlyFailure,
   assertK04OnlyProductionReleaseFiles,assertK04ProdRuntimeBindings,
   assertK04ProdStageFrozen,assertK04ProdTargetConfig,
   K04_ACCEPTED_STAGE_SHA,K04_ACCEPTED_STAGE_VERSION,
   K04_ACCEPTED_STAGE_DEPLOYMENT,K04_ACCEPTED_STAGE_RUN,
   K04_PROD_EVIDENCE,K04_PROD_WORKFLOW,K04_PROD_GO,
+  K04_FAILED_PRODUCTION_RUN,
 } from "./ulc-linz-k04-production-contract.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis";
@@ -118,6 +120,11 @@ async function mainFence(allowedConfig=false){
     "unreviewed or modified checkout/generated release config");
 }
 async function noPriorProductionRun(){
+  const [originalRun,originalJobs]=await Promise.all([
+    github("/actions/runs/"+K04_FAILED_PRODUCTION_RUN),
+    github("/actions/runs/"+K04_FAILED_PRODUCTION_RUN+"/jobs?per_page=100&page=1"),
+  ]);
+  assertK04PriorProductionPreflightOnlyFailure({run:originalRun,jobs:originalJobs});
   const prior=await github("/actions/workflows/"+K04_PROD_WORKFLOW+
     "/runs?event=workflow_dispatch&per_page=30");
   must(Array.isArray(prior?.workflow_runs)&&
@@ -373,7 +380,7 @@ async function preflight(){
   // This is a read-only Cloudflare+URL comparison, not a DB/ACL operation.
   const [prodAppConfig,prodAuditConfig]=await Promise.all([
     cloudflare("/hyperdrive/configs/"+prodIds.applicationHyperdriveId),
-    cloudflare("/hyperdrive/configs/"+prodIds.securityLogHyperdriveId),
+    cloudflare("/hyperdrive/configs/"+prodIds.securityHyperdriveId),
   ]);
   assertT54ProductionHyperdriveReadback({
     applicationResponse:prodAppConfig,
@@ -381,7 +388,7 @@ async function preflight(){
     applicationUrl:env("ULC_LINZ_PRODUCTION_DATABASE_URL"),
     securityLogUrl:env("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"),
     applicationId:prodIds.applicationHyperdriveId,
-    securityLogId:prodIds.securityLogHyperdriveId,
+    securityLogId:prodIds.securityHyperdriveId,
   });
   const db=await v3AndProductionCalendarReadOnly(
     env("ULC_LINZ_PRODUCTION_DATABASE_URL"));
