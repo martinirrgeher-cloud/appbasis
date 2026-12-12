@@ -72,9 +72,8 @@ interface Reference {
 }
 
 function referenceLedger(files: readonly string[]) {
-  const ledger = new Map<string, Reference[]>(
-    SYMBOLS.map((symbol) => [symbol, []]),
-  );
+  const ledger = new Map<string, Reference[]>();
+  for (const symbol of SYMBOLS) ledger.set(symbol, []);
   for (const path of files) {
     // The test itself contains the searched strings; excluding it avoids
     // counting evidence instrumentation as a product reference.
