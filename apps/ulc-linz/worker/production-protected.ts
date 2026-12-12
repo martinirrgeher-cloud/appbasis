@@ -22,20 +22,15 @@ export function protectedUlcProductionRuntimeOptions(
   // regular HTTP routes remain unavailable until provider-level erasure and
   // privacy evidence have been explicitly approved in a separate change.
   //
-  // Preview-only activation flags must never be inherited by Production.
-  // Preserve ONLY the explicitly attested T15 protected-production-v17 mode;
-  // the exact production origin and current production DB guard still apply.
+  // Preview-only activation flags must never be inherited by production.
   const {
     exerciseCatalogMediaStore: _unapprovedMediaStore,
-    registrationCalendarActivation: requestedCalendarMode,
+    registrationCalendarActivation: _previewCalendar,
     trainingSessionWriteGuardMode: _previewTrainingWriteGuard,
     ...productionOptions
   } = options;
   return Object.freeze({
     ...productionOptions,
-    ...(requestedCalendarMode === "protected-production-v17"
-      ? { registrationCalendarActivation: "protected-production-v17" as const }
-      : {}),
     exerciseCatalogMediaStore: null,
     exerciseCatalogRuntimeMode: "standard-module-protected-production" as const,
     trainingBlockUsageMode: "protected-production-verified-subject" as const,
