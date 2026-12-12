@@ -1,0 +1,46 @@
+# Automatic offline proof for K05 Production-FIRST release. NO PROVIDER access.
+name: ULC K05 Production First source policy (NO DEPLOY)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tooling/ulc-linz-k05-production-first-*.mjs"
+      - ".github/workflows/ulc-linz-k05-production-first-*.yml"
+      - "docs/ulc-linz/K05-PRODUCTION-FIRST-RELEASE.md"
+  push:
+    branches: [main]
+    paths:
+      - "tooling/ulc-linz-k05-production-first-*.mjs"
+      - ".github/workflows/ulc-linz-k05-production-first-*.yml"
+      - "docs/ulc-linz/K05-PRODUCTION-FIRST-RELEASE.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-k05-production-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-policy-no-provider:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Parse EXACT workflow YAML without executing it
+        run: ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-k05-production-first-release.yml
+      - name: Test provider-free operator, source, route, saved-state and deployment fences
+        run: |
+          set -euo pipefail
+          node --check tooling/ulc-linz-k05-production-first-contract.mjs
+          node --check tooling/ulc-linz-k05-production-first-release.mjs
+          node --test tooling/ulc-linz-k05-production-first-contract.test.mjs \
+            tooling/ulc-linz-k05-production-first-source-policy.test.mjs
+          test -z "$(git status --porcelain)"
