@@ -331,6 +331,116 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       )).toHaveLength(1);
     });
 
+    it("benchmarks six historic SQL reads versus one snapshot read on isolated PostgreSQL", async () => {
+      // Read-only timings from disposable PostgreSQL 18, NOT live latency or
+      // Hyperdrive latency. Both versions use the SAME authenticated-tenant
+      // fixture and the same database connection; no benchmark assertion on
+      // wall-clock speed (runner contention makes that flaky).
+      const tenant = "verein-b14-isolated-benchmark";
+      const client = requiredConnection().client;
+      const repository = new PostgresAthleteMasterdataRepository(client);
+      const groups = [];
+      for (let i = 0; i < 3; i += 1) {
+        groups.push(await repository.createTrainingGroup(tenant, {
+          name: "Synthetic " + i, sortOrder: i + 1,
+        }));
+        const trainer = await repository.createTrainer(tenant, {
+          firstName: "Synthetic", lastName: "Trainer" + i,
+        });
+        await repository.createTrainerGroupMembership(tenant, {
+          trainerId: trainer.id, groupId: groups[i]!.id,
+        });
+      }
+      for (let i = 0; i < 18; i += 1) {
+        const athlete = await repository.createAthlete(tenant, {
+          firstName: "Synthetic", lastName: "Athlete" + i, birthYear: 2011,
+        });
+        await repository.createAthleteContact(tenant, athlete.id, {
+          contactName: "Synthetic contact", phone: "06640000000", priority: 1,
+        });
+        await repository.createAthleteGroupMembership(tenant, {
+          athleteId: athlete.id, groupId: groups[i % groups.length]!.id,
+          startedOn: "2026-09-01",
+        });
+      }
+
+      // Exact historic six SELECT shapes / field lists, retained only INSIDE
+      // the isolated E2E test; production repository has ONE canonical read.
+      const legacySql = [
+        "SELECT id, organization_id, name, short_name, description, attendance_mode, is_active, sort_order FROM appbasis_training_group WHERE organization_id = $1 ORDER BY sort_order ASC, name ASC, id ASC",
+        "SELECT id, organization_id, first_name, last_name, birth_year, notes, is_active FROM appbasis_athlete WHERE organization_id = $1 ORDER BY last_name ASC, first_name ASC, id ASC",
+        "SELECT id, organization_id, first_name, last_name, phone, email, notes, is_active FROM appbasis_trainer WHERE organization_id = $1 ORDER BY last_name ASC, first_name ASC, id ASC",
+        "SELECT organization_id, athlete_id, group_id, started_on::text AS started_on, ended_on::text AS ended_on FROM appbasis_athlete_group_membership WHERE organization_id = $1 ORDER BY athlete_id ASC, started_on ASC, group_id ASC",
+        "SELECT organization_id, trainer_id, group_id FROM appbasis_trainer_group_membership WHERE organization_id = $1 ORDER BY trainer_id ASC, group_id ASC",
+        "SELECT id, organization_id, athlete_id, contact_name, relationship, phone, is_emergency, priority, notes FROM appbasis_athlete_contact WHERE organization_id = $1 ORDER BY athlete_id ASC, priority ASC, contact_name ASC, id ASC",
+      ];
+      const legacyRead = async () => {
+        const collections = [];
+        for (const query of legacySql) collections.push(
+          await client.unsafe(query, [tenant]),
+        );
+        return collections;
+      };
+      const consolidatedRead = () => repository.readOrganizationSnapshot(tenant);
+      expect((await legacyRead()).map((rows) => rows.length))
+        .toEqual([3, 18, 3, 18, 3, 18]);
+      const snapshot = await consolidatedRead();
+      expect([
+        snapshot.trainingGroups.length, snapshot.athletes.length,
+        snapshot.trainers.length, snapshot.athleteGroupMemberships.length,
+        snapshot.trainerGroupMemberships.length, snapshot.athleteContacts.length,
+      ]).toEqual([3, 18, 3, 18, 3, 18]);
+      const measure = async (fn: () => Promise<unknown>) => {
+        const started = performance.now();
+        await fn();
+        return performance.now() - started;
+      };
+      // Warmup prevents connection/JIT setup from dominating samples.
+      for (let i = 0; i < 5; i += 1) {
+        await legacyRead();
+        await consolidatedRead();
+      }
+      const sequentialMs: number[] = [];
+      const consolidatedMs: number[] = [];
+      for (let i = 0; i < 30; i += 1) {
+        // Alternate ordering to reduce systematic server/client warm-cache bias.
+        if (i % 2 === 0) {
+          sequentialMs.push(await measure(legacyRead));
+          consolidatedMs.push(await measure(consolidatedRead));
+        } else {
+          consolidatedMs.push(await measure(consolidatedRead));
+          sequentialMs.push(await measure(legacyRead));
+        }
+      }
+      const percentile = (values: number[], p: number) => {
+        const sorted = [...values].sort((a, b) => a - b);
+        return sorted[Math.ceil(p * sorted.length) - 1]!;
+      };
+      const round = (value: number) => Math.round(value * 1000) / 1000;
+      const oldP50 = percentile(sequentialMs, 0.5);
+      const newP50 = percentile(consolidatedMs, 0.5);
+      // Log ONLY aggregated timings and request counts, never personal data,
+      // snapshot rows, tenant IDs, SQL text or connection information.
+      console.info("B14_MASTERDATA_PG_BENCHMARK " + JSON.stringify({
+        version: 1,
+        environment: "isolated-ci-postgresql",
+        sampleCountPerVariant: 30,
+        fixture: { trainingGroups: 3, athletes: 18, trainers: 3, contacts: 18 },
+        legacy: {
+          sqlCallsPerSnapshot: 6,
+          p50Ms: round(oldP50),
+          p95Ms: round(percentile(sequentialMs, 0.95)),
+        },
+        candidate: {
+          sqlCallsPerSnapshot: 1,
+          p50Ms: round(newP50),
+          p95Ms: round(percentile(consolidatedMs, 0.95)),
+        },
+        p50ReductionPercent: round((1 - newP50 / oldP50) * 100),
+        caveat: "CI/local PostgreSQL, not production or Hyperdrive; legacy raw SQL vs new parsed snapshot",
+      }));
+    }, 60_000);
+
     function requiredConnection() {
       if (isolatedConnection === null) {
         throw new Error("The isolated ULC Stammdaten PostgreSQL database is not ready.");
