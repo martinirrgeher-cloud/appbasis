@@ -11,7 +11,10 @@ Kein Nachbauen historischer K04-/K05-One-shot-Workflows je Funktion. Keine gleic
 
 Pro fachlichem Release wird allein das Manifest unter
 releases/ulc-linz/production-only/current.json
-nach gesonderter Quellprüfung aktualisiert. Der Workflow ist unverändert. Damit gehören einzelne neue Release-Workflows und veraltete festverdrahtete Source-Pins der Vergangenheit an.
+nach gesonderter Quellprüfung aktualisiert.
+Die unveränderliche Erstrelease-Testreferenz liegt separat unter
+tooling/fixtures/ulc-linz-production-only-first-release.json und wird bei späteren App-Updates niemals ersetzt. Die Tests
+validieren aktuelle Releasepläne zusätzlich anhand allgemeiner Verträge. Der Workflow ist unverändert. Damit gehören einzelne neue Release-Workflows und veraltete festverdrahtete Source-Pins der Vergangenheit an.
 
 ## B01–B11 – erster Releaseplan
 

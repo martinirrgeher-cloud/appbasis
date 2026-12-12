@@ -24,6 +24,10 @@ const H2="00000000-0000-4000-8000-000000000002";
 const H3="00000000-0000-4000-8000-000000000003";
 const H4="00000000-0000-4000-8000-000000000004";
 const checkedPlan=JSON.parse(readFileSync(new URL(
+  "./fixtures/ulc-linz-production-only-first-release.json",
+  import.meta.url),"utf8"));
+// The permanently retained historical fixture must never change with a later rollout.
+const currentPlan=JSON.parse(readFileSync(new URL(
   "../releases/ulc-linz/production-only/current.json",
   import.meta.url),"utf8"));
 const worker=name=>({success:true,result:{name,
@@ -114,6 +118,22 @@ test("B12 accepts ONLY independently reviewed B01–B11 source and plan metadata
   stop(()=>assertPermanentPlan({...checkedPlan,sourceDiffPaths:badFiles},{
     ...valid,changedSourcePaths:badFiles,
     actualSourceBlobs:badBlobs,reviewedSourceBlobs:badBlobs}));
+});
+
+test("Current release manifest is independent of historical B01–B11 fixture",()=>{
+  assert.equal(currentPlan.version,1);
+  assert.match(currentPlan.releaseId,/^[a-z0-9][a-z0-9-]{4,80}$/);
+  assert.match(currentPlan.baseline.sourceSha,/^[a-f0-9]{40}$/);
+  assert.match(currentPlan.reviewed.sourceSha,/^[a-f0-9]{40}$/);
+  assert.ok(currentPlan.sourceDiffPaths.length>0);
+  const blobs=Object.fromEntries(currentPlan.sourceDiffPaths.map(x=>[x,SHA]));
+  const initial=currentPlan.baseline.environment===
+    "ulc-linz-k05-production-first-evidence";
+  const releasePaths=initial?PERMANENT_RELEASE_FILES:[PERMANENT_PLAN];
+  assert.equal(assertPermanentPlan(currentPlan,{mainSha:NEW,
+    changedSourcePaths:currentPlan.sourceDiffPaths,releasePaths,
+    actualSourceBlobs:blobs,reviewedSourceBlobs:blobs}).sourceFiles,
+    currentPlan.sourceDiffPaths.length);
 });
 
 test("B12 requires successful signed previous LIVE version, not a canary alone",()=>{

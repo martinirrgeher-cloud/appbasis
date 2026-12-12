@@ -24,6 +24,7 @@ export const PERMANENT_RELEASE_FILES=Object.freeze([
   "tooling/ulc-linz-production-only-contract.test.mjs",
   "tooling/ulc-linz-production-only-release.mjs",
   "tooling/ulc-linz-production-only-workflow.test.mjs",
+  "tooling/fixtures/ulc-linz-production-only-first-release.json",
   "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md",
   PERMANENT_PLAN,
 ].sort());

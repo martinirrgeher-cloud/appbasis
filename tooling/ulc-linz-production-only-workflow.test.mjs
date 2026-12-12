@@ -12,6 +12,7 @@ const workflow=text(".github/workflows/"+PERMANENT_WORKFLOW);
 const runner=text("tooling/ulc-linz-production-only-release.mjs");
 const policy=text(".github/workflows/ulc-linz-production-only-source-policy.yml");
 const plan=JSON.parse(text(PERMANENT_PLAN));
+const initialFixture=JSON.parse(text("tooling/fixtures/ulc-linz-production-only-first-release.json"));
 
 test("B12 permanent release is ONLY manual, on protected main, never PR/push",()=>{
   assert.match(workflow,/^on:\n  workflow_dispatch:/m);
@@ -63,7 +64,7 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
   assert.ok(runner.includes('await firstAttemptOnly()'));
   assert.ok(runner.includes('readPlan()'));
   assert.ok(runner.includes("releaseSha:env("));
-  assert.equal(plan.reviewed.pullRequest,902);
+  assert.match(plan.reviewed.sourceSha,/^[a-f0-9]{40}$/);
 });
 
 test("B12 Production-only upload and 100% switch never target Stage",()=>{
@@ -82,16 +83,25 @@ test("B12 Production-only upload and 100% switch never target Stage",()=>{
   assert.doesNotMatch(workflow,/\brun:.*(?:k04-canonical-production-recovery|k05-production-first-release)/);
 });
 
-test("B12 durable manifest changes per release, not its workflow",()=>{
-  assert.equal(plan.version,1);
-  assert.equal(plan.sourceDiffPaths.length,47);
-  assert.equal(plan.reviewed.sourceSha,
+test("B12 historical K05/B01–B11 fixture never pins subsequent manifests",()=>{
+  assert.equal(initialFixture.version,1);
+  assert.equal(initialFixture.sourceDiffPaths.length,47);
+  assert.equal(initialFixture.reviewed.pullRequest,902);
+  assert.equal(initialFixture.reviewed.sourceSha,
     "b64eff8ba4d9a92797e7862432b55397f47c68c1");
-  assert.equal(plan.baseline.sourceSha,
+  assert.equal(initialFixture.baseline.sourceSha,
     "d2ed4e2a3210c2caeeb55e18f1c047c2c5ebcfb7");
-  assert.equal(plan.baseline.deploymentReceiptId,8493427173);
-  assert.equal(plan.baseline.runId,48960206345);
-  assert.equal(plan.baseline.environment,"ulc-linz-k05-production-first-evidence");
+  assert.equal(initialFixture.baseline.deploymentReceiptId,8493427173);
+  assert.equal(initialFixture.baseline.runId,48960206345);
+  assert.equal(initialFixture.baseline.environment,"ulc-linz-k05-production-first-evidence");
+  // Only release-independent shape is asserted against the active plan.
+  assert.equal(plan.version,1);
+  assert.match(plan.releaseId,/^[a-z0-9][a-z0-9-]{4,80}$/);
+  assert.match(plan.reviewed.sourceSha,/^[a-f0-9]{40}$/);
+  assert.match(plan.baseline.sourceSha,/^[a-f0-9]{40}$/);
+  assert.ok(Array.isArray(plan.sourceDiffPaths)&&plan.sourceDiffPaths.length>0);
+  assert.deepEqual(plan.sourceDiffPaths,
+    [...new Set(plan.sourceDiffPaths)].sort());
   assert.ok(workflow.includes("workflow_dispatch"));
   assert.ok(!workflow.includes("ULC-K05-PRODUCTION-FIRST-WORKER-ONLY"));
   assert.ok(policy.includes(PERMANENT_PLAN));
