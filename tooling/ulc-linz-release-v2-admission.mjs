@@ -24,7 +24,7 @@ const safePath=path=>typeof path==="string"&&
   !/(^|\/)(?:migrations?|secrets?|proposals?|private)(\/|$)/i.test(path)&&
   !/(^|\/)\.env(?:\.|$)/i.test(path)&&
   !/\.(?:sql|key|pem|p12|toml|jsonc?)$/i.test(path)&&
-  !/(^|\/)(?:auth|identity|permissions?|roles?|acl|rls|secrets?|security)(?:[./_-]|$)/i.test(path)&&
+  !/(^|\/)(?:auth(?:entication|orization|orize)?|login|sessions?|identity|permissions?|roles?|acl|rls|secrets?|security|access|credentials?)(?:[./_-]|$)/i.test(path)&&
   !/wrangler/i.test(path)&&
   (/^apps\/ulc-linz\/(?:worker|test)\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|mjs)$/.test(path)||
    /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/(?:src|test)\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|mjs)$/.test(path)||
