@@ -22,7 +22,9 @@ concurrency:
 
 jobs:
   ulc-k04-production-recovery-only:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'ULC-K04-CANONICAL-PRODUCTION-RECOVERY-ONLY'
+    # Recovery #48952200037 already uploaded Production Worker before LIVE smoke FAIL.
+    # Permanent STOP: never re-dispatch/re-run this consumed one-shot release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: m4-dr
