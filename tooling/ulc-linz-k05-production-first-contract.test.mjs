@@ -4,7 +4,7 @@ import {
   K05_GO,K05_WORKFLOW,K05_SOURCE_PATHS,K05_K04_SOURCE_BASE,
   K05_REVIEWED_SOURCE_SHA,assertK05Operator,assertK05SourceScope,
   assertK05LiveBaseline,assertK05Candidate,assertK05ImmutableLive,
-  assertK05NewBindings,assertK05AfterDeploy,
+  assertK05NewBindings,assertK05AfterDeploy,classifyK05PostDeployCanary,
 } from "./ulc-linz-k05-production-first-contract.mjs";
 import {
   renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,
@@ -151,6 +151,20 @@ test("K05 permits only the new source marker, not changed secrets or DB bindings
   stop(()=>assertK05NewBindings({before:productionBindings,after:after.map(
     x=>x.name==="APPBASIS_BASE_URL"?{...x,text:K04_STAGE_URL}:x),buildSha:SHA}));
   stop(()=>assertK05NewBindings({before:productionBindings,after,buildSha:"bad"}));
+});
+
+test("K05 bounded two-pass rollout tolerates only the KNOWN old K04 Canary",()=>{
+  assert.equal(classifyK05PostDeployCanary({canary:{
+    kind:"ulc-linz-k04-canonical",gitSha:K04_ACCEPTED_STAGE_SHA},
+    mainSha:SHA}),"previous");
+  assert.equal(classifyK05PostDeployCanary({canary:{
+    kind:"ulc-linz-k04-canonical",gitSha:SHA},
+    mainSha:SHA}),"new");
+  stop(()=>classifyK05PostDeployCanary({canary:{
+    kind:"ulc-linz-k04-canonical",gitSha:"f".repeat(40)},
+    mainSha:SHA}));
+  stop(()=>classifyK05PostDeployCanary({canary:{
+    kind:"untrusted",gitSha:SHA},mainSha:SHA}));
 });
 
 test("K05 final checks accept new PROD traffic, preserve Stage, and validate canary",()=>{
