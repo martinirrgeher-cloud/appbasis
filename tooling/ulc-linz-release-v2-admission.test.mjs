@@ -218,6 +218,15 @@ test("empty post-merge PR association requires UNIQUE historical PR evidence",()
     {...checkedBranchPr,number:913}]}),/STOP/);
   assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[
     checkedBranchPr,{...checkedBranchPr,number:913}]}),/STOP/);
+  // Earlier PR #912 is valid at run time, but the purported PR #913 was
+  // closed before the run. Only #912 is eligible, so #913 must not reuse it.
+  assert.throws(()=>verifyV2PRGates({...verified,
+    pr:{...prForChecks,number:913},
+    branchPrs:[checkedBranchPr,{
+      ...checkedBranchPr,number:913,
+      created_at:"2026-12-12T19:31:53Z",
+      closed_at:"2026-12-12T19:45:00Z",
+    }]}),/STOP/);
   assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[]}),/STOP/);
   assert.throws(()=>verifyV2PRGates({...verified,branchPrs:undefined}),/STOP/);
   assert.throws(()=>verifyV2PRGates({...verified,branchPrs:[

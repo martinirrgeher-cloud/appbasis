@@ -193,56 +193,46 @@ function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
   if(!required&&inventory.total_count===0)return true;
   must(inventory.total_count===1,"PR workflow missing or repeated: "+kind);
   const run=inventory.workflow_runs[0];
+  // Run.pull_requests is mutable and can become [] AFTER squash merge.
+  // Independently identify exactly ONE historical PR that owned this
+  // repository/branch/SHA at the moment this particular run was created.
+  // Do not separately search for the number in the full inventory: the
+  // numbered PR must itself be the unique eligible historical candidate.
+  const atRun=Date.parse(run?.created_at||"");
+  const historic=Array.isArray(branchPrs)&&branchPrs.length>0&&
+    branchPrs.length<100
+    ?branchPrs.filter(candidate=>
+      candidate.head?.ref===pr.head.ref&&
+      candidate.head?.sha===pr.head.sha&&
+      candidate.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      candidate.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+      candidate.base?.ref==="main"&&
+      Number.isFinite(Date.parse(candidate.created_at||""))&&
+      Date.parse(candidate.created_at)<=atRun&&
+      (candidate.closed_at===null||
+        (Number.isFinite(Date.parse(candidate.closed_at||""))&&
+          Date.parse(candidate.closed_at)>=atRun)))
+    :[];
+  const linkedToExactPr=historic.length===1&&
+    historic[0]?.number===pr.number&&
+    historic[0]?.created_at===pr.created_at;
   must(run?.event==="pull_request"&&
     run.path===cfg.path&&run.head_sha===pr.head.sha&&
     run.head_branch===pr.head.ref&&
     run.status==="completed"&&run.conclusion==="success"&&
     run.run_attempt===1&&Number.isSafeInteger(run.id)&&run.id>0&&
-    // After a squash merge GitHub's GET /actions/runs/:id can return
-    // pull_requests: [] even though the same successful run previously had
-    // the exact PR association. Do not equate this mutable field with the
-    // immutable reviewed head SHA, source branch, workflow and completion.
     Array.isArray(run.pull_requests)&&
     (run.pull_requests.length===1
       ? run.pull_requests[0]?.number===pr.number&&
         run.pull_requests[0]?.head?.sha===pr.head.sha
       : run.pull_requests.length===0&&
         pr.merged===true&&
-        Number.isFinite(Date.parse(run.created_at||""))&&
+        Number.isFinite(atRun)&&
         Number.isFinite(Date.parse(pr.created_at||""))&&
         Number.isFinite(Date.parse(pr.merged_at||""))&&
-        Date.parse(pr.created_at)<=Date.parse(run.created_at)&&
-        Date.parse(run.created_at)<Date.parse(pr.merged_at)&&
-        // The Actions association becomes [] after a squash merge. Bind
-        // the run to its exact historical PR through a second independent
-        // GitHub GET /pulls?state=all&head=OWNER:BRANCH inventory.
-        // Another PR from the same head, branch or source bytes is NOT enough.
-        Array.isArray(branchPrs)&&branchPrs.length>0&&
-        branchPrs.length<100&&
-        branchPrs.filter(candidate=>
-          candidate.head?.ref===pr.head.ref&&
-          candidate.head?.sha===pr.head.sha&&
-          candidate.head?.repo?.full_name===
-            "martinirrgeher-cloud/appbasis"&&
-          candidate.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
-          candidate.base?.ref==="main"&&
-          Number.isFinite(Date.parse(candidate.created_at||""))&&
-          Date.parse(candidate.created_at)<=Date.parse(run.created_at)&&
-          (candidate.closed_at===null||
-            (Number.isFinite(Date.parse(candidate.closed_at||""))&&
-              Date.parse(candidate.closed_at)>=Date.parse(run.created_at))))
-          .length===1&&
-        branchPrs.some(candidate=>
-          candidate.number===pr.number&&
-          candidate.head?.sha===pr.head.sha&&
-          candidate.head?.ref===pr.head.ref&&
-          candidate.head?.repo?.full_name===
-            "martinirrgeher-cloud/appbasis"&&
-          candidate.base?.ref==="main"&&
-          Number.isFinite(Date.parse(candidate.created_at||""))&&
-          Date.parse(candidate.created_at)<=Date.parse(run.created_at)&&
-          (candidate.closed_at===null||
-            Date.parse(candidate.closed_at)>=Date.parse(run.created_at)))),
+        Date.parse(pr.created_at)<=atRun&&
+        atRun<Date.parse(pr.merged_at)&&
+        linkedToExactPr),
     "required PR workflow not completed/success on reviewed HEAD: "+kind);
   must(jobs&&Array.isArray(jobs.jobs)&&
     jobs.total_count===jobs.jobs.length&&jobs.total_count<100,
