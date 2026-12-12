@@ -175,11 +175,17 @@ describe('PostgresAthleteMasterdataRepository', () => {
         },
       ],
     ];
-    let index = 0;
     const repository = new PostgresAthleteMasterdataRepository({
       async unsafe(query, parameters) {
         calls.push({ query, parameters });
-        return rows[index++] ?? [];
+        return [{
+          training_groups: rows[0],
+          athletes: rows[1],
+          trainers: rows[2],
+          athlete_group_memberships: rows[3],
+          trainer_group_memberships: rows[4],
+          athlete_contacts: [],
+        }];
       },
     });
 
@@ -191,11 +197,16 @@ describe('PostgresAthleteMasterdataRepository', () => {
     expect(snapshot.trainers[0]?.email).toBe('max@example.test');
     expect(snapshot.athleteGroupMemberships[0]?.startedOn).toBe('2026-09-01');
     expect(snapshot.trainerGroupMemberships).toHaveLength(1);
-    expect(calls).toHaveLength(6);
-    for (const call of calls) {
-      expect(call.query).toContain('WHERE organization_id = $1');
-      expect(call.parameters).toEqual(['verein-1']);
-    }
+    // Six tenant guards are executed in ONE PostgreSQL statement/round trip,
+    // with an identical MVCC snapshot and no additional database connections.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.parameters).toEqual(['verein-1']);
+    expect(calls[0]?.query.match(/WHERE organization_id = \$1/g)).toHaveLength(6);
+    for (const table of [
+      'appbasis_training_group', 'appbasis_athlete', 'appbasis_trainer',
+      'appbasis_athlete_group_membership', 'appbasis_trainer_group_membership',
+      'appbasis_athlete_contact',
+    ]) expect(calls[0]?.query).toContain('FROM ' + table);
   });
 
   it('rejects an invalid organization before issuing SQL', async () => {
@@ -216,8 +227,8 @@ describe('PostgresAthleteMasterdataRepository', () => {
   it('fails closed on malformed database rows', async () => {
     const repository = new PostgresAthleteMasterdataRepository({
       async unsafe() {
-        return [
-          {
+        return [{
+          training_groups: [{
             id: 'group-1',
             organization_id: 'verein-1',
             name: 'U14',
@@ -225,8 +236,10 @@ describe('PostgresAthleteMasterdataRepository', () => {
             description: null,
             is_active: 'yes',
             sort_order: 10,
-          },
-        ];
+          }],
+          athletes: [], trainers: [], athlete_group_memberships: [],
+          trainer_group_memberships: [], athlete_contacts: [],
+        }];
       },
     });
 
@@ -235,6 +248,37 @@ describe('PostgresAthleteMasterdataRepository', () => {
     );
   });
 
+
+  it('accepts empty tenant snapshots without additional SQL requests', async () => {
+    let calls = 0;
+    const repository = new PostgresAthleteMasterdataRepository({
+      async unsafe(_query, params) {
+        calls += 1;
+        expect(params).toEqual(['verein-1']);
+        return [{
+          training_groups: [], athletes: [], trainers: [],
+          athlete_group_memberships: [], trainer_group_memberships: [],
+          athlete_contacts: [],
+        }];
+      },
+    });
+    const snapshot = await repository.readOrganizationSnapshot('verein-1');
+    expect(Object.values(snapshot).every((collection) => collection.length === 0)).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  it('rejects missing or malformed JSONB collections rather than returning partial masterdata', async () => {
+    for (const broken of [
+      { training_groups: [], athletes: [], trainers: [], athlete_group_memberships: [], trainer_group_memberships: [] },
+      { training_groups: '[]', athletes: [], trainers: [], athlete_group_memberships: [], trainer_group_memberships: [], athlete_contacts: [] },
+      { training_groups: [null], athletes: [], trainers: [], athlete_group_memberships: [], trainer_group_memberships: [], athlete_contacts: [] },
+    ]) {
+      const repository = new PostgresAthleteMasterdataRepository({
+        async unsafe() { return [broken]; },
+      });
+      await expect(repository.readOrganizationSnapshot('verein-1')).rejects.toThrow(/invalid shape/);
+    }
+  });
 
   it('creates athletes with a server-generated id and server-provided organization', async () => {
     const calls: Array<{ query: string; parameters: readonly unknown[] | undefined }> = [];
@@ -627,8 +671,8 @@ describe('PostgresAthleteMasterdataRepository', () => {
   it('rejects cross-organization rows even if a SQL adapter returns them', async () => {
     const repository = new PostgresAthleteMasterdataRepository({
       async unsafe() {
-        return [
-          {
+        return [{
+          training_groups: [{
             id: 'group-1',
             organization_id: 'verein-2',
             name: 'U14',
@@ -636,8 +680,10 @@ describe('PostgresAthleteMasterdataRepository', () => {
             description: null,
             is_active: true,
             sort_order: 10,
-          },
-        ];
+          }],
+          athletes: [], trainers: [], athlete_group_memberships: [],
+          trainer_group_memberships: [], athlete_contacts: [],
+        }];
       },
     });
 
