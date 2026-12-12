@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ULC_LINZ_APP_CORE_CSS, ULC_LINZ_APP_CSS, ULC_LINZ_APP_SCRIPT,
-  ULC_LINZ_DEFERRED_CSS, ULC_LINZ_DEFERRED_CSS_ASSETS,
+  ULC_LINZ_DEFERRED_CSS, ULC_LINZ_DEFERRED_CSS_CHUNKS, ULC_LINZ_DEFERRED_CSS_ASSETS,
   ULC_LINZ_STATIC_ASSETS, generatedUiResponse,
 } from "../worker/ui";
+import { ULC_TRAINING_PAGE_HEADER_CSS } from "../worker/design-system";
 import { ULC_U12_CSS } from "../worker/u12-ui";
 import { ULC_U14_CSS, ULC_KIDS_CSS } from "../worker/youth-attendance-ui";
 
@@ -87,7 +88,7 @@ describe("B06 modular CSS without feature loss", () => {
       expect(response?.headers.get("cache-control")).toContain("immutable");
       expect(response?.headers.get("x-content-type-options")).toBe("nosniff");
       expect(response?.headers.get("set-cookie")).toBeNull();
-      expect(await response?.text()).toBe(ULC_LINZ_DEFERRED_CSS[key]);
+      expect(await response?.text()).toBe(ULC_LINZ_DEFERRED_CSS_CHUNKS[key]);
       expect((await fetchAsset(path, "HEAD")?.text())).toBe("");
       expect(fetchAsset(path, "POST")).toBeNull();
       expect(fetchAsset(path + "-wrong")).toBeNull();
@@ -138,6 +139,35 @@ describe("B06 modular CSS without feature loss", () => {
     expect(app.links).toHaveLength(3);
   });
 
+  it("preserves original mobile page-header precedence after loading heavy feature CSS", () => {
+    for (const key of ["catalog", "training"] as const) {
+      expect(ULC_LINZ_DEFERRED_CSS_CHUNKS[key].endsWith(ULC_TRAINING_PAGE_HEADER_CSS))
+        .toBe(true);
+      expect(ULC_LINZ_DEFERRED_CSS_CHUNKS[key]).toContain(".ab-training-page-header");
+    }
+    // The full old stylesheet contains the shared override once in its original place.
+    expect(ULC_LINZ_APP_CSS.split(ULC_TRAINING_PAGE_HEADER_CSS)).toHaveLength(2);
+  });
+
+  it("clears a stale pending view after double failure once shared CSS is later available", async () => {
+    const app = makeViewStyleLoader();
+    app.ulcPrepareViewStyles("kids");
+    expect(app.links).toHaveLength(1);
+    app.links[0]?.listeners.error?.();
+    await vi.waitFor(() => expect(app.links).toHaveLength(2));
+    expect(app.links[1]?.href).toBe("/app.css");
+    app.links[1]?.listeners.error?.();
+    await vi.waitFor(() => expect(app.showMessage).toHaveBeenCalledOnce());
+    expect(app.targets.get("kids")?.removeAttribute).not.toHaveBeenCalledWith("data-css-pending");
+    app.ulcPrepareViewStyles("u12");
+    expect(app.links).toHaveLength(3);
+    app.links[2]?.listeners.load?.();
+    await vi.waitFor(() => expect(app.targets.get("u12")?.removeAttribute)
+      .toHaveBeenCalledWith("data-css-pending"));
+    app.ulcPrepareViewStyles("kids");
+    expect(app.targets.get("kids")?.removeAttribute).toHaveBeenCalledWith("data-css-pending");
+    expect(app.links).toHaveLength(3);
+  });
   it("retains synchronous P07 navigation and all existing module JS/HTML", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       'if (typeof ulcPrepareViewStyles === "function") ulcPrepareViewStyles(section);');
