@@ -31,6 +31,7 @@ import {
 import {
   K05_GO,K05_WORKFLOW,K05_SOURCE_PATHS,K05_K04_SOURCE_BASE,
   K05_REVIEWED_SOURCE_SHA,K05_APPROVED_SOURCE_BLOBS,K05_RELEASE_EVIDENCE,
+  K05_K04_RECOVERY_RUN,assertK05K04RecoveryVersionAttestation,
   assertK05Operator,assertK05SourceScope,assertK05LiveBaseline,
   assertK05Candidate,assertK05ImmutableLive,assertK05NewBindings,
   assertK05AfterDeploy,classifyK05PostDeployCanary,
@@ -230,6 +231,29 @@ async function dbReadOnly(){
     });
   }finally{await db.client.end().catch(()=>{});}
 }
+async function assertAttestedK04PartialProductionVersion(liveVersion){
+  // K04 Recovery 48952200037 performed its one Wrangler upload but the
+  // workers.dev route-off incident prevented a signed Production receipt.
+  // Never treat a spoofable APPBASIS_BUILD_SHA/canary alone as provenance.
+  const [run,jobs,versionResponse,receipts,attempts]=await Promise.all([
+    github("/actions/runs/"+K05_K04_RECOVERY_RUN),
+    github("/actions/runs/"+K05_K04_RECOVERY_RUN+"/jobs?per_page=100&page=1"),
+    cf("/workers/workers/"+K04_PRODUCTION_WORKER+"/versions/"+liveVersion),
+    github("/deployments?environment="+
+      encodeURIComponent("ulc-linz-k04-canonical-production-evidence")+"&per_page=1"),
+    github("/actions/workflows/ulc-linz-k04-canonical-production-recovery.yml"+
+      "/runs?event=workflow_dispatch&per_page=20"),
+  ]);
+  must(Array.isArray(receipts)&&receipts.length===0&&
+    Array.isArray(attempts?.workflow_runs)&&
+    attempts.workflow_runs.length===1&&
+    attempts.workflow_runs[0].id===K05_K04_RECOVERY_RUN&&
+    attempts.workflow_runs[0].run_attempt===1,
+    "signed K04 Production receipt unexpectedly exists or Recovery replayed");
+  return assertK05K04RecoveryVersionAttestation({
+    run,jobs,versionResponse,liveVersion,
+  });
+}
 async function liveSnapshot(){
   const [stageWorker,productionWorker,stageVersion,productionVersion,
     prodCanary]=await Promise.all([
@@ -243,6 +267,9 @@ async function liveSnapshot(){
   ]);
   assertK05LiveBaseline({stageWorker,productionWorker,stageVersion,
     productionVersion,stageBindings,productionBindings,prodCanary});
+  // Independent GitHub failed-release step timestamps PLUS exact Cloudflare
+  // version creation-time are required for every frozen pre-traffic readback.
+  await assertAttestedK04PartialProductionVersion(productionVersion);
   const getIds=rows=>rows.filter(x=>x.type==="hyperdrive").map(x=>x.id);
   const stageIds=getIds(stageBindings),prodIds=getIds(productionBindings);
   const [a,b,c,d]=await Promise.all([...stageIds,...prodIds].map(id=>
