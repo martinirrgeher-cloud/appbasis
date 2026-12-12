@@ -29,6 +29,7 @@ const stageBindings=[
   {name:"APPBASIS_GENERATED_APP_ID",type:"plain_text",text:"ulc-linz"},
   {name:"APPBASIS_REGISTRATION_CALENDAR_V17",type:"plain_text",text:"enabled"},
   {name:"APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD",type:"plain_text",text:"disabled"},
+  {name:"APPBASIS_BUILD_SHA",type:"plain_text",text:K04_ACCEPTED_STAGE_SHA},
 ];
 const productionBindings=[
   {name:"HYPERDRIVE",type:"hyperdrive",id:H3},
@@ -112,6 +113,10 @@ test("K05 reads actual K04 Production ingress and four isolated Hyperdrives",()=
     b=>b.name==="APPBASIS_REGISTRATION_CALENDAR_V17"?{...b,text:"disabled"}:b)}));
   stop(()=>assertK05LiveBaseline({...baseline,stageBindings:stageBindings.map(
     b=>b.name==="HYPERDRIVE"?{...b,id:H3}:b)}));
+  stop(()=>assertK05LiveBaseline({...baseline,stageBindings:stageBindings.map(
+    b=>b.name==="APPBASIS_BASE_URL"?{...b,text:K04_PRODUCTION_URL}:b)}));
+  stop(()=>assertK05LiveBaseline({...baseline,stageBindings:stageBindings.map(
+    b=>b.name==="APPBASIS_BUILD_SHA"?{...b,text:SHA}:b)}));
   stop(()=>assertK05LiveBaseline({...baseline,productionVersion:V1}));
 });
 
