@@ -5,14 +5,15 @@ import { ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT } from "../worker/masterdata-c
 import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-editor-controller-script";
 
 /**
- * Exact fingerprints of evaluated Masterdata controller JS from prior B07
- * HEAD ba6eed97a9b1ed3dc7732a63c52227f7298a6f26 (before B08).
- * Extraction may change source-file organization but NOT runtime behavior.
+ * Exact fingerprints of evaluated B14.1 Masterdata controller JS.
+ * The B08 assembly order and authenticated module boundaries are preserved.
+ * Only unreachable list actions and repeated successful-write refresh logic
+ * were refactored; source changes require independent behavior review.
  */
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
-    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45572, "ec479905e2d1c343"],
-    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 44964, "9fb1161e42aac064"],
+    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45100, "89eb72e54826d9bf"],
+    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 44888, "90552f2eda5283a4"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(checksum);
@@ -27,6 +28,25 @@ describe("B08 Masterdata controllers preserve original app script", () => {
     expect(editingStart).toBe(catalogStart + ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT.length);
     expect(countdownStart).toBe(editingStart + ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT.length);
     expect(() => new Function(ULC_LINZ_APP_SCRIPT)).not.toThrow();
+  });
+
+  it("removes unreachable inline list actions, retaining overlays and committed-write reloads", () => {
+    const list = ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT.slice(
+      ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT.indexOf("function renderMasterdataList("),
+    );
+    expect(list).toContain("openMasterdataEntityOverlay(description.open)");
+    expect(list).not.toContain("description.edit");
+    expect(list).not.toContain("description.deactivate");
+    expect(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT)
+      .toContain("async function refreshMasterdataAfterMutation()");
+    expect(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT.match(/refreshMasterdataAfterMutation\(\)/g))
+      .toHaveLength(3); // declaration + Import apply + Contact deletion
+    expect(ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT.match(/refreshMasterdataAfterMutation\(\)/g))
+      .toHaveLength(4); // quick create, reactivate, deactivate, generic form submit
+    expect(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT)
+      .toContain('ulcPerf.record("interaction.masterdata-cold-visible"');
+    expect(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT)
+      .toContain('ulcPerf.record("interaction.masterdata-warm-visible"');
   });
 
   it("retains all independently permissioned Masterdata/Trainer interfaces", () => {
