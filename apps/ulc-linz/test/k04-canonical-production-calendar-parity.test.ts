@@ -21,7 +21,11 @@ describe("K04 single source must retain signed T15 production calendar independe
     const source={...base,registrationCalendarActivation:"protected-production-v17" as const};
     const expected=protectedUlcProductionRuntimeOptions(source);
     const canonical=protectedUlcCanonicalRuntimeOptions(source);
-    expect(expected.registrationCalendarActivation).toBe("protected-production-v17");
+    // Historical T15 source is SHA-pinned in main. Only its separately
+    // assembled, signed production release had the reviewed T15 override.
+    // The new canonical adapter restores that mode without changing the
+    // protected legacy file, preserving historical offline source checks.
+    expect(expected).not.toHaveProperty("registrationCalendarActivation");
     expect(canonical.registrationCalendarActivation).toBe("protected-production-v17");
     expect(canonical.exerciseOptionsProductionActivation).toBe("t54-verified-protected-production");
     expect(canonical.trainingSessionWriteGuardMode).toBe("require-live-training-actor-transaction");
