@@ -56,6 +56,44 @@ Alle folgenden Pfade sind **in der geprüften Quelle vorhanden und verdrahtet**.
 - `exercise-catalog-single-sheet.ts` enthält Excel-Converter/Workbook-Helfer. Nicht direkt aus den sieben Wurzeln importiert; kann für historischen T39/T41/T54-Dateivertrag weiterhin gebraucht werden.
 - `registration-schedule-policy.ts`, `training-session-write-actor.ts`, `training-session-write-scope.ts`, `training-block-usage-ownership.ts` und `user-admin-permission-profiles.ts` sind **über die aktiven Kalender-/Anmelde-, Session-/Schreibschutz-, Plan- und Benutzer-Access-Dateien nachgewiesen transitiv referenziert**; **BEHALTEN**.
 
+### Die 32 außerhalb der sieben Standard-Root-Importgraphen – vollständige Datei-Liste
+
+**5 mögliche Alt-/Sonderentrypoints bzw. Importhelfer, Einstufung NOCH PRÜFEN (nicht löschen):**
+`exercise-catalog-single-sheet.ts`, `preview-exercise-catalog-quiesced.ts`, `preview-exercise-catalog-runtime.ts`, `preview-exercise-catalog-standard.ts`, `production-exercise-catalog-standard.ts`.
+Bei diesen ist vor einer Entfernung insbesondere nachzusehen, ob ein Build-/Releaseskript, ein früher signierter Blob, eine Rückfallversion oder ein Excel-Vertrag sie verwendet.
+
+**27 Operator-/Sicherheits-/Privacy-/Migrations-/Recovery-Bausteine, Einstufung BEHALTEN (auch wenn sie nicht im Standard-HTTP-Bundle liegen):**
+`athlete-subject-deletion-recovery.ts`,
+`data-export-postgres.ts`,
+`data-export-service.ts`,
+`data-export.ts`,
+`lifecycle-service.ts`,
+`lifecycle.ts`,
+`p3-cross-owner-restore-admission.ts`,
+`protected-athlete-erasure-credential-operation.ts`,
+`protected-athlete-erasure-operation.ts`,
+`protected-lifecycle-credential-operation.ts`,
+`protected-lifecycle-operations.ts`,
+`restore-reconciliation.ts`,
+`retention.ts`,
+`t07-catalog-owner-follow-up.ts`,
+`t07-eight-owner-reconciliation.ts`,
+`t07-exact-owner-text-redaction.ts`,
+`t07-exact-session-note-redaction.ts`,
+`t07-identity-owner-follow-up.ts`,
+`t07-protected-operator-harness.ts`,
+`t07-protected-residual-inspector.ts`,
+`training-block-erasure-role-readiness.ts`,
+`training-block-legacy-rights-cutover.ts`,
+`training-subject-history-deletion-postgres.ts`,
+`training-subject-history-protected-postgres.ts`,
+`training-subject-marked-history-rehearsal.ts`,
+`training-subject-privacy-postgres.ts`,
+`unstructured-history-readonly.ts`.
+Die Einstufung BEHALTEN bedeutet **keine Feststellung aktiver Cloudflare-Nutzung**, sondern konservativen Erhalt expliziter Betriebs- und Schutzverträge gemäß Betreiberweisung.
+
+**Gesamt:** 5 + 27 = **32**. Nicht zu verwechseln mit den sechs nachträglich als transitiv aktiv nachgewiesenen Dateien; diese gehören zu den **89** erreichten Worker-Dateien.
+
 ## 4. Kandidatenliste: ENTFERNEN / BEHALTEN / NOCH PRÜFEN
 
 | Kandidat | Einstufung B01/B02 | Verbindliche Begründung / Bedingung |
