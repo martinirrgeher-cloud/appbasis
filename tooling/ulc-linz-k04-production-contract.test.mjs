@@ -231,10 +231,11 @@ test("same canonical Worker bundle for Stage and Prod, Stage calendar stays ON, 
   });
   assert.equal(assertK04ProdTargetConfig({...result,buildSha:SHA}),true);
   assert.equal(result.production.vars.APPBASIS_BUILD_SHA,SHA);
+  assert.equal(result.production.workers_dev,true);
   assert.equal(result.production.vars.APPBASIS_REGISTRATION_CALENDAR_V17,undefined);
   assert.equal(result.stage.vars.APPBASIS_REGISTRATION_CALENDAR_V17,"enabled");
   for(const patch of [
-    {production:{...result.production,workers_dev:true}},
+    {production:{...result.production,workers_dev:false}},
     {production:{...result.production,vars:{...result.production.vars,
       APPBASIS_REGISTRATION_CALENDAR_V17:"enabled"}}},
     {stage:{...result.stage,vars:{...result.stage.vars,
