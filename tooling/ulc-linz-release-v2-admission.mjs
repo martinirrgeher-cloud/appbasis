@@ -34,7 +34,13 @@ const PROTECTED_RUNTIME=Object.freeze(new Set([
   "apps/ulc-linz/worker/canonical-protected.ts",
   "apps/ulc-linz/worker/production-protected.ts",
 ]));
+// A component filename can hide identity/ACL or high-privacy logic even
+// when it lives under /worker or a functional module source directory.
+// Keep these security boundaries on the separately reviewed critical path.
+const SENSITIVE_COMPONENT=/(^|[\\/._-])(?:admin|provisioning|provision|protected|private|privacy|erasure|delete|deletion|recovery|restore|retention|policy|scope|security|session|auth|access|login|credentials?|identity|rls|acl|roles?|permissions?|backup|guard|owner|operator|actor|preview|production|release|deploy|audit)([\\/._-]|$)/i;
 const safePath=path=>typeof path==="string"&&
+  !SENSITIVE_COMPONENT.test(path)&&
+  !path.includes("data-export")&&
   !PROTECTED_RUNTIME.has(path)&&
   !/(^|\/)(?:migrations?|secrets?|proposals?|private)(\/|$)/i.test(path)&&
   !/(^|\/)\.env(?:\.|$)/i.test(path)&&
