@@ -13,8 +13,6 @@ import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
-import {verifyUlcG04PreviewCalendarReadiness} from
-  "../apps/ulc-linz/worker/registration-calendar-activation.js";
 import {
   validateUlcLinzD4PreviewDatabaseUrls,resolveUlcLinzD4PreviewHyperdrives,
 } from "./ulc-linz-d4-preview-hyperdrive.mjs";
@@ -229,9 +227,55 @@ async function v3AndCalendarReadOnly(url){
       assertK04V3Database("stage",{...x,setDetailsCheck:check});
       must(x.role==="appbasis_ulc_linz_preview_application",
         "preview calendar caller not application role");
-      // Shared runtime function performs the full G04 READ-ONLY readiness:
-      // current DB/principal, 2 tables, active SQL guard and 6 DML rights.
-      await verifyUlcG04PreviewCalendarReadiness(tx);
+      // Mirror the runtime's G-04 readiness in the same READ ONLY snapshot.
+      // The TypeScript runtime also performs these checks independently
+      // before constructing the calendar repository on every new request.
+      const calendarChecks=await tx.unsafe([
+        "SELECT current_database() AS database_name, current_user AS principal_name,",
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=current_user",
+        "AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb",
+        "AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls)",
+        "AS least_privilege_role,",
+        "(to_regclass('public.ulc_linz_registration_calendar_rule') IS NOT NULL)",
+        "AS rule_table,",
+        "(to_regclass('public.ulc_linz_registration_calendar_exception') IS NOT NULL)",
+        "AS exception_table,",
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_proc p",
+        "JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace",
+        "WHERE n.nspname='public' AND p.proname='ulc_linz_registration_calendar_guard'",
+        "AND p.prorettype='pg_catalog.trigger'::regtype) AS guard_function,",
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t",
+        "JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid",
+        "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace",
+        "JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid",
+        "JOIN pg_catalog.pg_namespace fn ON fn.oid=p.pronamespace",
+        "WHERE n.nspname='public' AND fn.nspname='public'",
+        "AND c.relname='ulc_linz_training_registration'",
+        "AND t.tgname='ulc_linz_registration_calendar_guard_trg'",
+        "AND t.tgenabled='O' AND NOT t.tgisinternal",
+        "AND p.proname='ulc_linz_registration_calendar_guard') AS guard_trigger,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_rule'),'SELECT') AS rule_read,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_rule'),'INSERT') AS rule_insert,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_rule'),'UPDATE') AS rule_update,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_exception'),'SELECT') AS exception_read,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_exception'),'INSERT') AS exception_insert,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_exception'),'UPDATE') AS exception_update",
+      ].join(" "));
+      const g04=calendarChecks?.[0];
+      must(calendarChecks.length===1&&
+        g04.database_name==="appbasis_ulc_linz_preview"&&
+        g04.principal_name==="appbasis_ulc_linz_preview_application"&&
+        ["least_privilege_role","rule_table","exception_table",
+         "guard_function","guard_trigger","rule_read","rule_insert",
+         "rule_update","exception_read","exception_insert",
+         "exception_update"].every(key=>g04[key]===true),
+        "current Stage G04 SQL role/guard/privilege readiness failed");
       const cal=await tx.unsafe([
         "SELECT",
         "(SELECT count(*)::int FROM public.ulc_linz_registration_calendar_rule",
