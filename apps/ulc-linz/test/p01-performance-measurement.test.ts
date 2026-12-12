@@ -231,7 +231,7 @@ describe("ULC P01 browser latency baseline", () => {
       inFlight.push({ path, resolve, reject });
     });
     const requestJson = new Function("ulcPerf", "fetch", "Headers",
-      requestSource + "\\nreturn requestJson;",
+      requestSource + "\nreturn requestJson;",
     )(api, mockFetch, Headers) as (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
     const path = "/api/modules/kindertraining/calendar?weekStart=2026-12-07";
     const a = requestJson(path);
@@ -264,7 +264,7 @@ describe("ULC P01 browser latency baseline", () => {
     const inFlight: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
     const mockFetch = () => new Promise<Response>((resolve, reject) => inFlight.push({ resolve, reject }));
     const requestJson = new Function("ulcPerf", "fetch", "Headers",
-      source.slice(begin, end) + "\\nreturn requestJson;",
+      source.slice(begin, end) + "\nreturn requestJson;",
     )(api, mockFetch, Headers) as (path: string, init?: RequestInit) => Promise<unknown>;
     const path = "/api/modules/training-plans";
     const a = requestJson(path);
