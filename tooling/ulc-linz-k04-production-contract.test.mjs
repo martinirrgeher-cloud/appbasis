@@ -120,8 +120,8 @@ test("main changed ONLY by separate reviewed Production release code since signe
     ["packages/database/src/node-runtime.mjs"],
     [".github/workflows/ulc-linz-k04-stage-fix-release.yml"],
     ["tooling/ulc-linz-k04-stage-fix-release.mjs"],
-    [],
   ])assert.throws(()=>assertK04OnlyProductionReleaseFiles([...names,...bad]),/STOP/);
+  assert.throws(()=>assertK04OnlyProductionReleaseFiles([]),/STOP/);
 });
 test("Production binding must preserve existing secret/HYPERDRIVE identity; only Build SHA changes",()=>{
   const after=prodBindings.map(x=>x.name==="APPBASIS_BUILD_SHA"?{...x,text:SHA}:x);
