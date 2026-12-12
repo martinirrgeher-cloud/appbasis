@@ -19,6 +19,8 @@ export const K05_REVIEWED_SOURCE_SHA="a2129979780f31410564b37cff89de2c96091552";
 export const K05_GO="ULC-K05-PRODUCTION-FIRST-WORKER-ONLY";
 export const K05_WORKFLOW="ulc-linz-k05-production-first-release.yml";
 export const K05_RELEASE_EVIDENCE="ulc-linz-k05-production-first-evidence";
+export const K05_K04_RECOVERY_RUN=48952200037;
+export const K05_K04_RECOVERY_SHA="175667620b29c14ddff12f39fca7394676c5ff06";
 export const K05_SOURCE_PATHS=Object.freeze([
   "apps/ulc-linz/worker/u12-ui.ts",
   "apps/ulc-linz/worker/performance-metrics.ts",
@@ -84,6 +86,60 @@ export function assertK05SourceScope({mainSha,changedPaths,approvedBlobs,current
   return Object.freeze({mainSha,sourceFiles:K05_SOURCE_PATHS.length});
 }
 
+/** The one K04 Production Recovery that actually uploaded a Worker failed ONLY
+ * after the Wrangler mutation when its workers.dev route was disabled. Because
+ * it has NO signed Prod receipt, prove the live Cloudflare version was created
+ * during the exact independently recorded GitHub deploy step, not merely that
+ * its user-controlled APPBASIS_BUILD_SHA/canary resembles Stage.
+ * Missing Cloudflare created_on metadata or a changed GitHub run = STOP.
+ * Pure validation; the runtime fetches all inputs read-only. */
+export function assertK05K04RecoveryVersionAttestation({
+  run,jobs,versionResponse,liveVersion,
+}={}) {
+  must(UUID.test(liveVersion||"")&&
+    run?.id===K05_K04_RECOVERY_RUN&&
+    run.head_sha===K05_K04_RECOVERY_SHA&&
+    run.event==="workflow_dispatch"&&run.run_attempt===1&&
+    run.status==="completed"&&run.conclusion==="failure"&&
+    run.path===".github/workflows/ulc-linz-k04-canonical-production-recovery.yml",
+    "K04 exceptional Production Recovery run not immutable");
+  must(Array.isArray(jobs?.jobs)&&jobs.jobs.length===1&&
+    jobs.jobs[0]?.name==="ulc-k04-production-recovery-only"&&
+    jobs.jobs[0]?.conclusion==="failure"&&
+    jobs.jobs[0]?.run_attempt===1,
+    "K04 Recovery job proof missing or ambiguous");
+  const steps=jobs.jobs[0].steps;
+  must(Array.isArray(steps),"K04 step-level signed execution evidence missing");
+  const one=prefix=>{
+    const found=steps.filter(x=>x.name?.startsWith(prefix));
+    must(found.length===1,"K04 Recovery step missing or duplicated: "+prefix);
+    return found[0];
+  };
+  must(one("Verify original failed one-shot produced no writes").conclusion===
+    "success"&&
+    one("Dry-run BOTH canonical Workers").conclusion==="success"&&
+    one("Publish ONLY Production Worker").conclusion==="failure"&&
+    one("Sign independent K04 Production-only LIVE receipt").conclusion==="skipped"&&
+    one("Remove ONLY generated Production release configs").conclusion==="success",
+    "K04 partial-apply evidence does not match the known ingress failure");
+  const uploadStep=one("Publish ONLY Production Worker");
+  const started=Date.parse(uploadStep.started_at);
+  const completed=Date.parse(uploadStep.completed_at);
+  const meta=versionResponse?.result;
+  const created=Date.parse(meta?.created_on||"");
+  must(versionResponse?.success===true&&
+    meta?.id===liveVersion&&
+    Number.isFinite(started)&&Number.isFinite(completed)&&
+    Number.isFinite(created)&&
+    started<completed&&
+    created>=started-2000&&created<=completed+2000,
+    "Production version ID was NOT independently created in exact K04 upload window");
+  return Object.freeze({version:liveVersion,
+    recoveryRunId:K05_K04_RECOVERY_RUN,
+    recoverySha:K05_K04_RECOVERY_SHA,
+    uploadedDuringRun:true});
+}
+
 function assertIngress(worker,expectedName) {
   const x=worker?.result;
   must(worker?.success===true&&x?.name===expectedName&&
@@ -103,7 +159,10 @@ export function assertK05LiveBaseline({stageWorker,productionWorker,
     "Stage/Production must each have one distinct 100% live version");
   must(Array.isArray(stageBindings)&&Array.isArray(productionBindings),
     "live bindings not provided");
-  const prod=assertK04ProtectedBindings("production",productionBindings);
+  let prod;
+  try {
+    prod=assertK04ProtectedBindings("production",productionBindings);
+  }catch{stop("current Production protected tenant/auth binding contract drift");}
   // Stage G04 requires an approved *enabled* override, but every other
   // binding must satisfy the exact existing signed Stage tenant/auth contract.
   // Never weaken Stage-only auth/URL/role checks to make Production-first work.
@@ -115,7 +174,9 @@ export function assertK05LiveBaseline({stageWorker,productionWorker,
   const stageApproved=stageBindings.map(b=>
     b.name==="APPBASIS_REGISTRATION_CALENDAR_V17"
       ?{...b,text:"t19-stage-protected"}:b);
-  assertK04ProtectedBindings("stage",stageApproved);
+  try {
+    assertK04ProtectedBindings("stage",stageApproved);
+  }catch{stop("current Stage protected tenant/auth binding contract drift");}
   const stageHyper=stageBindings.filter(b=>b.type==="hyperdrive").map(b=>b.id);
   must(stageHyper.length===2&&new Set([
     ...stageHyper,prod.applicationHyperdriveId,prod.securityHyperdriveId,
