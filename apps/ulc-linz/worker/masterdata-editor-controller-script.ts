@@ -4,8 +4,7 @@
  * and intentionally retains the current authorization, CAS and form behavior.
  * Do not turn into a separate browser JS module without a shared-state audit.
  */
-export const ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT = `
-function openMasterdataEntityOverlay(action) {
+export const ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT = `function openMasterdataEntityOverlay(action) {
   if (action?.type === "athlete") {
     openMasterdataAthleteOverlay(action.id);
     return;
