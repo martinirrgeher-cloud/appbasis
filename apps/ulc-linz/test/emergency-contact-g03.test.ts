@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ULC_U12_SCRIPT, ULC_U12_CSS } from "../worker/u12-ui";
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 import {
   ULC_U14_SCRIPT, ULC_U14_CSS,
   ULC_KIDS_SCRIPT, ULC_KIDS_CSS,
@@ -18,7 +19,8 @@ function dialer(script: string, prefix: string): (input: unknown) => string | nu
   expect(begin).toBeGreaterThanOrEqual(0);
   expect(next).toBeGreaterThan(begin);
   return new Function(
-    script.slice(begin, next) + "\nreturn " + prefix + "DialablePhone;",
+    ULC_YOUTH_SHARED_SCRIPT + "\n" + script.slice(begin, next) +
+      "\nreturn " + prefix + "DialablePhone;",
   )() as (input: unknown) => string | null;
 }
 

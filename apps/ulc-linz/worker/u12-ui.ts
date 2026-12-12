@@ -426,9 +426,8 @@ const U12_ATTENDANCE_STATUS_TEXT = Object.freeze({
 // Display only: saved open/excused states remain untouched unless the trainer
 // explicitly operates the existing binary Ja/Nein checkbox.
 function u12DisplayedAttendanceStatus(person, checked, touched) {
-  return touched ? (checked ? "present" : "absent") : person.status;
-}
-function updateU12AttendanceStatus(mark, person) {
+  return youthSharedDisplayedAttendanceStatus(person, checked, touched);
+}function updateU12AttendanceStatus(mark, person) {
   const athleteId = person.athleteId;
   const status = u12DisplayedAttendanceStatus(
     person, u12Present.get(athleteId) === true, u12TouchedAthletes.has(athleteId),
@@ -546,68 +545,11 @@ function resetU12SessionState() {
 }
 
 function u12ValidGroup(group) {
-  return !!group && typeof group === "object" &&
-    typeof group.id === "string" && group.id.length > 0 &&
-    typeof group.name === "string" && group.name.length > 0 &&
-    (group.shortName === null || typeof group.shortName === "string");
+  return youthSharedValidGroup(group);
 }
-
 function u12ValidSnapshot(snapshot, date, groupId) {
-  if (!snapshot || typeof snapshot !== "object" ||
-      snapshot.sessionDate !== date || !u12ValidGroup(snapshot.group) ||
-      snapshot.group.id !== groupId || !Array.isArray(snapshot.participants) ||
-      !Array.isArray(snapshot.contentTitles) || snapshot.contentTitles.length > 5 ||
-      !snapshot.contentTitles.every((title) =>
-        typeof title === "string" && title.length > 0 &&
-        title.length <= 120 && title.trim() === title) ||
-      !Array.isArray(snapshot.contentItems) ||
-      snapshot.contentItems.length !== snapshot.contentTitles.length ||
-      !snapshot.contentItems.every((meta, i) =>
-        meta && typeof meta === "object" &&
-        typeof meta.code === "string" && typeof meta.detail === "string" &&
-        meta.detail.length <= 200 && meta.detail.trim() === meta.detail &&
-        (meta.code === "" || /^[a-z][a-z0-9_]{0,79}$/.test(meta.code)))) return false;
-  if (snapshot.trainers !== undefined && (!Array.isArray(snapshot.trainers) ||
-      snapshot.trainers.length > 100 ||
-      new Set(snapshot.trainers.map((trainer) => trainer?.trainerId)).size !== snapshot.trainers.length ||
-      !snapshot.trainers.every((trainer) => trainer &&
-        typeof trainer.trainerId === "string" && trainer.trainerId.length > 0 &&
-        typeof trainer.firstName === "string" && typeof trainer.lastName === "string" &&
-        typeof trainer.present === "boolean"))) return false;
-  if (snapshot.session !== null && (
-      typeof snapshot.session !== "object" ||
-      typeof snapshot.session.revision !== "string" ||
-      !["scheduled", "cancelled"].includes(snapshot.session.state) ||
-      (snapshot.session.note !== null && (typeof snapshot.session.note !== "string" || snapshot.session.note.length > 3000)))) return false;
-  const ids = new Set();
-  for (const person of snapshot.participants) {
-    if (!person || typeof person.athleteId !== "string" || !person.athleteId ||
-        typeof person.firstName !== "string" || typeof person.lastName !== "string" ||
-        !U12_SERVER_STATUSES.includes(person.status) ||
-        !Array.isArray(person.contentSlots) ||
-        person.contentSlots.length > snapshot.contentTitles.length ||
-        new Set(person.contentSlots).size !== person.contentSlots.length ||
-        !person.contentSlots.every((slot) => Number.isInteger(slot) &&
-          slot >= 1 && slot <= snapshot.contentTitles.length) ||
-        (person.status !== "present" && person.contentSlots.length > 0) ||
-        (person.notes !== null && typeof person.notes !== "string") ||
-        !Array.isArray(person.contacts) ||
-        !person.contacts.every((contact) =>
-          contact && typeof contact.id === "string" &&
-          typeof contact.contactName === "string" &&
-          typeof contact.phone === "string" &&
-          typeof contact.isEmergency === "boolean" &&
-          (contact.priority === undefined ||
-            (Number.isSafeInteger(contact.priority) && contact.priority >= 1 &&
-             contact.priority <= 1000)) &&
-          (contact.relationship === null || typeof contact.relationship === "string") &&
-          (contact.notes === null || typeof contact.notes === "string")) ||
-        ids.has(person.athleteId)) return false;
-    ids.add(person.athleteId);
-  }
-  return true;
+  return youthSharedValidSnapshot(snapshot, date, groupId, u12ValidGroup, U12_SERVER_STATUSES);
 }
-
 function u12GroupOptions() {
   if (!u12Ui.group) return;
   const selected = u12Ui.group.value;
@@ -1141,14 +1083,8 @@ function changeU12MatrixColumn(slot, checked) {
 }
 
 function u12StatisticsDefaultRange() {
-  const today = new Date();
-  const day = today.getDate();
-  const start = new Date(today.getFullYear(), today.getMonth() - 3, 1);
-  const endOfMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
-  start.setDate(Math.min(day, endOfMonth));
-  return { from: localIsoDate(start), to: localIsoDate(today) };
+  return youthSharedStatisticsDefaultRange();
 }
-
 function selectU12StatisticsTab(tab) {
   if (!["trainings", "athletes", "categories", "trainers"].includes(tab)) return;
   for (const button of u12Ui.statsDialog?.querySelectorAll("[data-u12-stats-tab]") ?? []) {
@@ -1177,12 +1113,8 @@ function appendU12StatisticsLine(container, left, right, helper = "") {
 }
 
 function u12StatisticsCsvValue(value) {
-  const text = String(value ?? "");
-  // Protect spreadsheet consumers against formula injection in names and labels.
-  const safe = /^[\\s]*[=+@\\-\\t\\r]/.test(text) ? "'" + text : text;
-  return '"' + safe.replace(/"/g, '""') + '"';
+  return youthSharedStatisticsCsvValue(value);
 }
-
 function exportU12StatisticsCsv() {
   const saved = u12StatisticsExport;
   if (!saved || !u12Ui.statsDialog?.open || saved.groupId !== u12Ui.group?.value ||
@@ -2250,29 +2182,8 @@ async function u12ReloadAttendance() {
 // Dial through the device only after strict validation. Never put arbitrary
 // contact text, extensions or URI syntax into a clickable tel: destination.
 function u12DialablePhone(rawPhone) {
-  if (typeof rawPhone !== "string") return null;
-  const phone = rawPhone.trim();
-  // The domestic trunk prefix in +43 (0)664 must not be dialed as +430664.
-  // Only strip the documented optional (0) pattern for known country codes
-  // that drop the leading zero internationally. For others, fail closed:
-  // some countries (e.g. Italy) use a significant domestic zero.
-  const optionalTrunk = /^\\+(43|49|41|44)\\s*\\(0\\)\\s*/.exec(phone);
-  let dial = phone;
-  if (optionalTrunk) {
-    const localNumber = phone.slice(optionalTrunk[0].length);
-    if (!/^[1-9]/.test(localNumber)) return null;
-    dial = "+" + optionalTrunk[1] + localNumber;
-  } else if (phone.includes("(0)")) {
-    return null; // Never guess whether a parenthesized zero is significant.
-  }
-  if (!dial || !dial.split("").every((char, index) =>
-      (char >= "0" && char <= "9") ||
-      " ()/.-".includes(char) || (index === 0 && char === "+"))) return null;
-  const digits = dial.split("").filter((char) => char >= "0" && char <= "9").join("");
-  if (digits.length < 3 || digits.length > 15) return null;
-  return "tel:" + (dial.startsWith("+") ? "+" : "") + digits;
+  return youthSharedDialablePhone(rawPhone);
 }
-
 function openU12AthleteDetails(athleteId) {
   const person = u12Snapshot?.participants.find(
     (item) => item.athleteId === athleteId,

@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { ULC_U12_SCRIPT, ULC_U12_CSS } from "../apps/ulc-linz/worker/u12-ui.ts";
+import { ULC_YOUTH_SHARED_SCRIPT } from "../apps/ulc-linz/worker/youth-shared-script.ts";
 
 // Execute the emitted production JavaScript, not the raw TypeScript template
 // source: literal regex backslashes are escaped one extra time in that source.
@@ -20,6 +21,9 @@ function productionFunction(signature) {
 }
 const css = ULC_U12_CSS;
 const production = [
+  // B09: match the real browser composition: shared stateless helpers precede
+  // the module adapter. Retain the actual emergency-call Chromium assertions.
+  ULC_YOUTH_SHARED_SCRIPT,
   productionFunction("function u12DialablePhone(rawPhone) {"),
   productionFunction("function openU12AthleteDetails(athleteId) {"),
 ].join("\n");

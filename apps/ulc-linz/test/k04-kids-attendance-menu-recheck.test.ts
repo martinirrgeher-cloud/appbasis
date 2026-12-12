@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ULC_LINZ_APP_HTML, ULC_LINZ_APP_SCRIPT } from "../worker/ui";
 import { ULC_KIDS_SCRIPT } from "../worker/youth-attendance-ui";
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 
 function sourceBetween(source: string, before: string, after: string): string {
   const start = source.indexOf(before);
@@ -31,7 +32,7 @@ describe("K04 Kids attendance recovery – no authorization or performance regre
       "\nfunction kidsValidSnapshot(",
     );
     const isValid = new Function(
-      validation + "\nreturn kidsValidGroup;",
+      ULC_YOUTH_SHARED_SCRIPT + "\n" + validation + "\nreturn kidsValidGroup;",
     )() as (group: unknown) => boolean;
     const stageReply = {
       module: { moduleId: "kids" },
