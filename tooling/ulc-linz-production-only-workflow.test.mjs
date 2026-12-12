@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {join,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_PLAN} from
+  "./ulc-linz-production-only-contract.mjs";
+
+const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
+const text=path=>readFileSync(join(ROOT,path),"utf8");
+const workflow=text(".github/workflows/"+PERMANENT_WORKFLOW);
+const runner=text("tooling/ulc-linz-production-only-release.mjs");
+const policy=text(".github/workflows/ulc-linz-production-only-source-policy.yml");
+const plan=JSON.parse(text(PERMANENT_PLAN));
+
+test("B12 permanent release is ONLY manual, on protected main, never PR/push",()=>{
+  assert.match(workflow,/^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(workflow,/^\s{2}(push|pull_request|workflow_run|schedule):/m);
+  assert.match(workflow,/environment: m4-dr/);
+  assert.match(workflow,/cancel-in-progress: false/);
+  assert.match(workflow,/GITHUB_RUN_ATTEMPT" = "1"/);
+  assert.match(workflow,/GITHUB_REF" = "refs\/heads\/main"/);
+  assert.match(workflow,/EXPECTED_MAIN_SHA/);
+  assert.match(workflow,/PRODUCTION_OPERATOR_GO/);
+  assert.ok(workflow.includes(PERMANENT_GO));
+  const inputs=workflow.slice(workflow.indexOf("  workflow_dispatch:"),
+    workflow.indexOf("\npermissions:"));
+  assert.match(inputs,/confirmation:/);
+  assert.equal((inputs.match(/^\s{6}[a-z_]+:/gm)||[]).length,1);
+});
+
+test("B12 has mandatory ordered go/preflight/build/upload/deploy/record",()=>{
+  const steps=["preflight","build","upload","deploy","record"];
+  const offsets=steps.map(x=>workflow.indexOf(
+    "run: node tooling/ulc-linz-production-only-release.mjs "+x));
+  assert.ok(offsets.every(x=>x>=0));
+  assert.deepEqual(offsets,[...offsets].sort((a,b)=>a-b));
+  assert.ok(workflow.includes("pnpm --filter @appbasis/app-ulc-linz typecheck"));
+  assert.ok(workflow.includes("node --test tooling/ulc-linz-production-only-contract.test.mjs"));
+  assert.ok(workflow.includes("tooling/ulc-linz-production-only-workflow.test.mjs"));
+  assert.ok(workflow.includes("secrets.CLOUDFLARE_API_WRITE_TOKEN"));
+  const writeAccess=workflow.indexOf("deployments: write");
+  assert.ok(writeAccess>workflow.indexOf("environment: m4-dr"));
+  assert.match(policy,/^on:\n  pull_request:/m);
+  assert.match(policy,/NO PROVIDER access/);
+});
+
+test("B12 runner guards exact main, SHA-reviewed source and signed last release",()=>{
+  for(const guard of [
+    "assertPermanentOperator","assertPermanentPlan",
+    "verifyGreenMainCI","assertPreviousProductionReceipt",
+    "assertPermanentLiveBaseline","assertPermanentStageOriginIsolation",
+    "assertPermanentImmutableLive","assertPermanentNewBindings",
+    "assertPermanentAfterDeploy","classifyPermanentCanary",
+    "assertT54ProductionHyperdriveReadback",
+    "verifyT41EncryptedBackupJobs","assertOriginsStillBound",
+    "firstAttemptOnly()","GITHUB_RUN_ID","GITHUB_SHA","main moved since",
+  ]) assert.ok(runner.includes(guard),"missing "+guard);
+  assert.ok(runner.includes('git("diff","--name-only",plan.baseline.sourceSha+'));
+  assert.ok(runner.includes('sourcePr')===false); // use named immutable PR readback variable
+  assert.ok(runner.includes('github("/pulls/"+plan.reviewed.pullRequest)'));
+  assert.ok(runner.includes('assertSignedPreviousProductionVersion'));
+  assert.ok(runner.includes('await firstAttemptOnly()'));
+  assert.ok(runner.includes('readPlan()'));
+  assert.ok(runner.includes("releaseSha:env("));
+  assert.equal(plan.reviewed.pullRequest,902);
+});
+
+test("B12 Production-only upload and 100% switch never target Stage",()=>{
+  assert.match(runner,/\"--name\",K04_PRODUCTION_WORKER/);
+  assert.doesNotMatch(runner,/\"--name\",K04_STAGE_WORKER/);
+  assert.match(runner,/\"versions\",\"upload\"/);
+  assert.match(runner,/\"versions\",\"deploy\"/);
+  assert.match(runner,/s\.newVersion\+\"@100%\"/);
+  assert.match(runner,/\"--dry-run\"/);
+  assert.match(runner,/\"stage\",stageFile/);
+  assert.match(runner,/\"production\",prodFile/);
+  assert.match(runner,/stablePasses>=2/);
+  assert.match(runner,/assertOriginsStillBound\(s\)/);
+  assert.match(runner,/js\.includes\(\"youthSharedStatisticsDefaultRange\"\)/);
+  assert.match(runner,/!js\.includes\(\"function resetKindertrainingSelection\(\"/);
+  assert.doesNotMatch(workflow,/\brun:.*(?:k04-canonical-production-recovery|k05-production-first-release)/);
+});
+
+test("B12 durable manifest changes per release, not its workflow",()=>{
+  assert.equal(plan.version,1);
+  assert.equal(plan.sourceDiffPaths.length,47);
+  assert.equal(plan.reviewed.sourceSha,
+    "b64eff8ba4d9a92797e7862432b55397f47c68c1");
+  assert.equal(plan.baseline.sourceSha,
+    "d2ed4e2a3210c2caeeb55e18f1c047c2c5ebcfb7");
+  assert.equal(plan.baseline.deploymentReceiptId,8493427173);
+  assert.equal(plan.baseline.runId,48960206345);
+  assert.equal(plan.baseline.environment,"ulc-linz-k05-production-first-evidence");
+  assert.ok(workflow.includes("workflow_dispatch"));
+  assert.ok(!workflow.includes("ULC-K05-PRODUCTION-FIRST-WORKER-ONLY"));
+  assert.ok(policy.includes(PERMANENT_PLAN));
+});
+
+test("B12 recovery artifact is sanitized, always retained before cleanup",()=>{
+  const i=workflow.indexOf("name: ulc-permanent-production-recovery-");
+  const cleanup=workflow.indexOf("Cleanup ONLY");
+  assert.ok(i>0&&cleanup>i);
+  assert.match(workflow,/retention-days: 30/);
+  assert.match(workflow,/if: always\(\)/);
+  assert.match(runner,/createPermanentRecoveryJournal/);
+  assert.ok(!runner.includes("K05_RECOVERY_JOURNAL "));
+  assert.match(runner,/await rm\(secretFile,\{force:true\}\)/);
+  assert.match(runner,/\"mode\".*cleanup|cleanup\(\)/s);
+});

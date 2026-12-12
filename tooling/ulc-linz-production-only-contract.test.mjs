@@ -1,0 +1,200 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {
+  PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_EVIDENCE,PERMANENT_PLAN,
+  assertPermanentOperator,assertPermanentPlan,assertPreviousProductionReceipt,
+  assertPermanentLiveBaseline,assertPermanentCanonicalCandidate,
+  assertPermanentImmutableLive,assertPermanentNewBindings,
+  assertPermanentAfterDeploy,classifyPermanentCanary,
+  createPermanentRecoveryJournal,
+} from "./ulc-linz-production-only-contract.mjs";
+import {
+  K04_PRODUCTION_URL,K04_STAGE_URL,renderK04CanonicalWorkerConfigs,
+  renderK04StageCalendarRestoreConfig,K04_STAGE_CALENDAR_RESTORE_GO,
+} from "./ulc-linz-k04-canonical-release-adapter.mjs";
+
+const SHA="a".repeat(40),NEW="b".repeat(40),HASH="f".repeat(64);
+const V1="11111111-1111-4111-8111-111111111111";
+const V2="22222222-2222-4222-8222-222222222222";
+const V3="33333333-3333-4333-8333-333333333333";
+const H1="00000000-0000-4000-8000-000000000001";
+const H2="00000000-0000-4000-8000-000000000002";
+const H3="00000000-0000-4000-8000-000000000003";
+const H4="00000000-0000-4000-8000-000000000004";
+const checkedPlan=JSON.parse(readFileSync(new URL(
+  "../releases/ulc-linz/plans/current-production-only.json",
+  import.meta.url),"utf8"));
+const worker=name=>({success:true,result:{name,
+  subdomain:{enabled:true,previews_enabled:false},references:{domains:[]}}});
+const stageBindings=[
+  {name:"HYPERDRIVE",type:"hyperdrive",id:H1},
+  {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:H2},
+  {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+  {name:"APPBASIS_BASE_URL",type:"plain_text",text:K04_STAGE_URL},
+  {name:"APPBASIS_RUNTIME_ENVIRONMENT",type:"plain_text",text:"generated-preview-ulc-linz"},
+  {name:"APPBASIS_GENERATED_APP_ID",type:"plain_text",text:"ulc-linz"},
+  {name:"APPBASIS_REGISTRATION_CALENDAR_V17",type:"plain_text",text:"enabled"},
+  {name:"APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD",type:"plain_text",text:"disabled"},
+  {name:"APPBASIS_BUILD_SHA",type:"plain_text",text:SHA},
+];
+const prodBindings=[
+  {name:"HYPERDRIVE",type:"hyperdrive",id:H3},
+  {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:H4},
+  {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+  {name:"APPBASIS_BASE_URL",type:"plain_text",text:K04_PRODUCTION_URL},
+  {name:"APPBASIS_GENERATED_APP_ID",type:"plain_text",text:"ulc-linz"},
+  {name:"APPBASIS_BUILD_SHA",type:"plain_text",text:checkedPlan.baseline.sourceSha},
+];
+const baseline={
+  plan:checkedPlan,
+  stageWorker:worker("appbasis-ulc-linz"),
+  productionWorker:worker("appbasis-ulc-linz-production"),
+  stageVersion:V1,productionVersion:checkedPlan.baseline.productionVersion,
+  stageBindings,productionBindings:prodBindings,
+  prodCanary:{kind:"ulc-linz-k04-canonical",gitSha:checkedPlan.baseline.sourceSha},
+};
+const live={stageVersion:V1,productionVersion:checkedPlan.baseline.productionVersion,
+  stageBindings,productionBindings:prodBindings,
+  stageOrigins:[{id:H1,host:"preview"},{id:H2,host:"preview-audit"}],
+  productionOrigins:[{id:H3,host:"prod"},{id:H4,host:"prod-audit"}]};
+const stop=f=>assert.throws(f,/ULC PERMANENT PRODUCTION STOP|K05 PROD FIRST STOP|ULC K04 CANONICAL RELEASE STOP/);
+
+test("B12 is single-input, exact-main, first-attempt, Production-only",()=>{
+  const env={GITHUB_REPOSITORY:"martinirrgeher-cloud/appbasis",
+    GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REF:"refs/heads/main",
+    GITHUB_RUN_ATTEMPT:"1",GITHUB_RUN_ID:"200",
+    GITHUB_SHA:SHA,EXPECTED_MAIN_SHA:SHA,
+    GITHUB_WORKFLOW_REF:"martinirrgeher-cloud/appbasis/.github/workflows/"+
+      PERMANENT_WORKFLOW+"@refs/heads/main",PRODUCTION_OPERATOR_GO:PERMANENT_GO};
+  assert.equal(assertPermanentOperator(env),true);
+  for(const key of ["GITHUB_REPOSITORY","GITHUB_EVENT_NAME",
+    "GITHUB_REF","GITHUB_RUN_ATTEMPT","GITHUB_RUN_ID",
+    "GITHUB_SHA","EXPECTED_MAIN_SHA","GITHUB_WORKFLOW_REF",
+    "PRODUCTION_OPERATOR_GO"]){
+    stop(()=>assertPermanentOperator({...env,[key]:"INVALID"}));
+  }
+  stop(()=>assertPermanentOperator({...env,GITHUB_RUN_ATTEMPT:"2"}));
+});
+
+test("B12 accepts ONLY independently reviewed B01–B11 source and plan metadata",()=>{
+  assert.equal(checkedPlan.version,1);
+  assert.equal(checkedPlan.reviewed.pullRequest,902);
+  assert.equal(checkedPlan.sourceDiffPaths.length,47);
+  assert.equal(checkedPlan.baseline.productionVersion,
+    "c55e2b67-f1a8-4ce2-a4be-bc958f46cfcc");
+  const blobs=Object.fromEntries(checkedPlan.sourceDiffPaths.map(x=>[x,SHA]));
+  const valid={mainSha:NEW,changedSourcePaths:checkedPlan.sourceDiffPaths,
+    releasePaths:[PERMANENT_PLAN],actualSourceBlobs:blobs,
+    reviewedSourceBlobs:blobs};
+  assert.equal(assertPermanentPlan(checkedPlan,valid).sourceFiles,47);
+  stop(()=>assertPermanentPlan(checkedPlan,{...valid,
+    changedSourcePaths:[...valid.changedSourcePaths,"apps/ulc-linz/worker/surprise.ts"]}));
+  stop(()=>assertPermanentPlan(checkedPlan,{...valid,
+    releasePaths:[PERMANENT_PLAN,".github/workflows/old-recovery.yml"]}));
+  stop(()=>assertPermanentPlan(checkedPlan,{...valid,
+    releasePaths:["tooling/ulc-linz-production-only-contract.mjs"]}));
+  stop(()=>assertPermanentPlan(checkedPlan,{...valid,
+    actualSourceBlobs:{...blobs,[valid.changedSourcePaths[0]]:NEW}}));
+  stop(()=>assertPermanentPlan({...checkedPlan,sourceDiffPaths:[
+    ...checkedPlan.sourceDiffPaths,"apps/ulc-linz/migrations/071.sql"]},valid));
+  stop(()=>assertPermanentPlan({...checkedPlan,baseline:{
+    ...checkedPlan.baseline,environment:"stage"}},valid));
+});
+
+test("B12 requires successful signed previous LIVE version, not a canary alone",()=>{
+  const b=checkedPlan.baseline;
+  const receipt={id:b.deploymentReceiptId,environment:b.environment,
+    sha:b.sourceSha,payload:{mainSha:b.sourceSha,
+      productionVersion:b.productionVersion,stageUnchanged:true,
+      databaseWrites:0,roleChanges:0,secretChanges:0,
+      stageTrafficChanges:0,prodIngressWorkersDev:true,runId:b.runId}};
+  const statuses=[{state:"success"}];
+  const run={id:b.runId,head_sha:b.sourceSha,status:"completed",
+    conclusion:"success",run_attempt:1,event:"workflow_dispatch"};
+  const good={plan:checkedPlan,receipt,statuses,run};
+  assert.equal(assertPreviousProductionReceipt(good),true);
+  stop(()=>assertPreviousProductionReceipt({...good,receipt:{
+    ...receipt,payload:{...receipt.payload,productionVersion:V3}}}));
+  stop(()=>assertPreviousProductionReceipt({...good,statuses:[{state:"failure"}]}));
+  stop(()=>assertPreviousProductionReceipt({...good,run:{...run,run_attempt:2}}));
+  stop(()=>assertPreviousProductionReceipt({...good,receipt:{
+    ...receipt,payload:{...receipt.payload,databaseWrites:1}}}));
+});
+
+test("B12 retains K04 protected Worker ingress and four distinct DB bindings",()=>{
+  assert.equal(assertPermanentLiveBaseline(baseline).productionVersion,
+    checkedPlan.baseline.productionVersion);
+  stop(()=>assertPermanentLiveBaseline({...baseline,
+    productionWorker:worker("other")}));
+  stop(()=>assertPermanentLiveBaseline({...baseline,
+    productionWorker:{...baseline.productionWorker,result:{
+      ...baseline.productionWorker.result,
+      subdomain:{enabled:false,previews_enabled:false}}}}));
+  stop(()=>assertPermanentLiveBaseline({...baseline,prodCanary:{
+    kind:"ulc-linz-k04-canonical",gitSha:NEW}}));
+  stop(()=>assertPermanentLiveBaseline({...baseline,productionVersion:V3}));
+  stop(()=>assertPermanentLiveBaseline({...baseline,stageBindings:
+    stageBindings.map(x=>x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"
+      ?{...x,text:"disabled"}:x)}));
+  stop(()=>assertPermanentLiveBaseline({...baseline,stageBindings:
+    stageBindings.map(x=>x.name==="HYPERDRIVE"?{...x,id:H3}:x)}));
+});
+
+test("B12 uses canonical protected Stage/Production dry-run, never Stage upload",()=>{
+  const base=renderK04CanonicalWorkerConfigs({buildSha:NEW,
+    stageBindings:stageBindings.map(x=>
+      x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"
+        ?{...x,text:"t19-stage-protected"}:x),
+    productionBindings:prodBindings});
+  const configs=renderK04StageCalendarRestoreConfig({
+    configs:base,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO});
+  assert.equal(assertPermanentCanonicalCandidate({
+    mainSha:NEW,stage:configs.stage,production:configs.production,
+    stageDigest:HASH,productionDigest:HASH}),true);
+  stop(()=>assertPermanentCanonicalCandidate({
+    mainSha:NEW,stage:configs.stage,production:configs.production,
+    stageDigest:HASH,productionDigest:"0".repeat(64)}));
+});
+
+test("B12 accepts only new BUILD_SHA and stable Stage/Production/Origins",()=>{
+  assert.equal(assertPermanentImmutableLive({before:live,after:structuredClone(live)}),true);
+  stop(()=>assertPermanentImmutableLive({before:live,after:{
+    ...live,stageVersion:V2}}));
+  const next=prodBindings.map(x=>x.name==="APPBASIS_BUILD_SHA"
+    ?{...x,text:NEW}:x);
+  assert.equal(assertPermanentNewBindings({
+    before:prodBindings,after:next,buildSha:NEW}),true);
+  stop(()=>assertPermanentNewBindings({before:prodBindings,
+    after:next.filter(x=>x.name!=="BETTER_AUTH_SECRET"),buildSha:NEW}));
+  const after={...live,productionVersion:V3,productionBindings:next};
+  assert.equal(assertPermanentAfterDeploy({
+    before:live,after,version:V3,mainSha:NEW,
+    canary:{kind:"ulc-linz-k04-canonical",gitSha:NEW}}),true);
+  stop(()=>assertPermanentAfterDeploy({before:live,after:{
+    ...after,stageVersion:V2},version:V3,mainSha:NEW,
+    canary:{kind:"ulc-linz-k04-canonical",gitSha:NEW}}));
+});
+
+test("B12 propagates only signed OLD or NEW source, not a third Canary",()=>{
+  assert.equal(classifyPermanentCanary({targetSha:NEW,
+    oldSha:SHA,canary:{kind:"ulc-linz-k04-canonical",gitSha:SHA}}),"old");
+  assert.equal(classifyPermanentCanary({targetSha:NEW,
+    oldSha:SHA,canary:{kind:"ulc-linz-k04-canonical",gitSha:NEW}}),"new");
+  stop(()=>classifyPermanentCanary({targetSha:NEW,
+    oldSha:SHA,canary:{kind:"ulc-linz-k04-canonical",gitSha:"c".repeat(40)}}));
+  stop(()=>classifyPermanentCanary({targetSha:NEW,
+    oldSha:SHA,canary:{kind:"wrong",gitSha:SHA}}));
+});
+
+test("B12 writes only scrubbed irreversible-recovery metadata",()=>{
+  const data={phase:"preflight",runId:123,sourceSha:NEW,
+    previousVersion:V2,stageVersion:V1,observedAt:"2026-12-12T13:32:00Z"};
+  const journal=createPermanentRecoveryJournal(data);
+  assert.equal(journal.kind,"ulc-permanent-production-recovery");
+  assert.equal(Object.keys(journal).includes("secret"),false);
+  assert.equal(Object.keys(journal).includes("bindings"),false);
+  stop(()=>createPermanentRecoveryJournal({...data,newVersion:"invalid"}));
+  stop(()=>createPermanentRecoveryJournal({...data,phase:"force-retry"}));
+  stop(()=>createPermanentRecoveryJournal({...data,sourceSha:"invalid"}));
+});
