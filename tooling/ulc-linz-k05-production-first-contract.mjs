@@ -173,6 +173,17 @@ export function assertK05NewBindings({before,after,buildSha}={}) {
   return true;
 }
 
+/** Only two known canary generations are acceptable while global Worker
+ * traffic propagates. A valid old K04 SHA can be observed transiently;
+ * arbitrary/unverified origins or wrong SHAs must STOP, not be retried. */
+export function classifyK05PostDeployCanary({canary,mainSha}={}) {
+  must(SHA.test(mainSha||"")&&canary?.kind==="ulc-linz-k04-canonical",
+    "invalid production deployment canary");
+  if(canary.gitSha===mainSha)return "new";
+  if(canary.gitSha===K04_ACCEPTED_STAGE_SHA)return "previous";
+  stop("unexpected production Canary SHA during rollout");
+}
+
 export function assertK05AfterDeploy({before,after,version,mainSha,canary}={}) {
   must(object(before)&&object(after)&&UUID.test(version||"")&&
     version!==before.productionVersion&&
