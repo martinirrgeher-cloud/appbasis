@@ -10,7 +10,7 @@ Die Folgearbeit reduziert historische Tests, Skripte und Workflows, **ohne benut
 
 ## Benutzung / CI-Verhalten
 
-Der bestehende Root-Befehl `pnpm run verify:repo` ruft nun zusätzlich `pnpm run audit:legacy` auf. Dieser führt sieben gezielte Offline-Tests durch und schreibt eine begrenzte JSON-Zusammenfassung einschließlich statischer Prüfkandidaten in den CI-Log. Zusätzlich klassifiziert er bei GitHub-CI-Läufen den exakten PR-/Push-Event-Diff auf dem geprüften HEAD (nur diagnostisch, niemals als Freigabe). Es entsteht **kein neuer Workflow**, kein GitHub-Deployment und kein Datenbank-/Providerzugriff.
+Der bestehende Root-Befehl `pnpm run verify:repo` ruft nun zusätzlich `pnpm run audit:legacy` auf. Dieser führt elf gezielte Offline-Tests durch und schreibt eine begrenzte JSON-Zusammenfassung einschließlich statischer Prüfkandidaten in den CI-Log. Zusätzlich klassifiziert er bei GitHub-CI-Läufen den exakten PR-/Push-Event-Diff auf dem geprüften HEAD (nur diagnostisch, niemals als Freigabe). Es entsteht **kein neuer Workflow**, kein GitHub-Deployment und kein Datenbank-/Providerzugriff.
 
 Für den vollständigen JSON-Auszug: `node tooling/ulc-linz-callgraph-audit.mjs`. Für einen beschränkten Auszug: `pnpm run audit:legacy`. Testdateien werden dadurch nicht aus CI entfernt.
 
@@ -35,3 +35,5 @@ Vor dem nächsten echten App-Worker-Release ist ein separat geprüfter **Proof-o
 ## Rückbauregel / Abnahme
 
 Pro künftiger Löschwelle: Aufrufnachweise von YAML + root/workspace-Scripts + statischem Importgraph; dynamische und manuelle Einstiege prüfen; zugehörige Tests anpassen (nicht pauschal deaktivieren); CI/PG/Browser/Security-PASS und unabhängigen Review; Nettozeilen, CI-Laufzeit und unveränderte Worker-Funktion belegen. Backup-/Restore-Artefakte, signierte History und Echtdaten werden dabei nicht gelöscht.
+
+**Negativnachweise:** Git-Renames werden mit `--find-renames` erkannt und auch bei niedrigem Ähnlichkeitsgrad durch den Ausschluss kombinierter `D`+`A`-Diffs abgefangen. Manuelle Backup-/Restore-/Scheduled-Workflows ohne PR-/Push-Event überspringen ausschließlich die optionale Diff-Diagnose; die bestehenden eigentlichen `verify:repo`-Tests laufen weiterhin. Beide Fälle werden einschließlich realem Git-Rename und gestartetem Node-CLI eigenständig getestet.

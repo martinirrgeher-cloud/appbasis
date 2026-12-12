@@ -21,6 +21,11 @@ export function classifySourceOnly({changes,baseSha,headSha}={}){
     !NO_TRAVERSAL(x.path)||!/^[AMD]$/.test(x.status||""))){
     return Object.freeze({classification:"BLOCKED",reason:"unsafe or ambiguous path/status"});
   }
+  // A low-similarity rename may appear as deletion plus addition.
+  // Never treat that combination as automatically source-only.
+  if(changes.some(x=>x.status==="A")&&changes.some(x=>x.status==="D")){
+    return Object.freeze({classification:"PROTECTED_REVIEW",reason:"mixed add/delete could be an undetected rename"});
+  }
   const prohibited=changes.filter(x=>BLOCKED.test(x.path));
   if(prohibited.length>0)return Object.freeze({classification:"PROTECTED_REVIEW",reason:"privacy, retention, backup or production source needs its own security gate",count:prohibited.length});
   const executable=changes.filter(x=>!(DOC.test(x.path)||TEST.test(x.path)||SOURCE_SAFE.test(x.path)));
@@ -35,6 +40,7 @@ export function classifySourceOnly({changes,baseSha,headSha}={}){
     description:"Only a source review candidate. No production attestation or Worker release, and no bypass of next V2 release source-chain admission."
   });
 }
+export const supportedEventName=name=>name==="pull_request"||name==="push";
 export function eventRange(event,checkedOutSha){
   const baseSha=event?.pull_request?.base?.sha||event?.before;
   const headSha=event?.pull_request?.head?.sha||event?.after;
@@ -42,21 +48,28 @@ export function eventRange(event,checkedOutSha){
     headSha!==checkedOutSha)throw Error("GitHub event SHA is missing or checkout differs");
   return {baseSha,headSha};
 }
-export function gitDiff(baseSha,headSha){
-  if(!SHA.test(baseSha||"")||!SHA.test(headSha||""))throw Error("exact two SHA required");
-  const stdout=execFileSync("git",["diff","--name-status","--no-renames",baseSha+".."+headSha],
-    {cwd:ROOT,encoding:"utf8",maxBuffer:8*1024*1024});
+export function parseNameStatus(stdout){
   return stdout.split("\n").filter(Boolean).map(line=>{
     const cells=line.split("\t");
-    if(cells.length!==2)throw Error("unsupported status or rename");
+    if(cells.length!==2||!/^[AMD]$/.test(cells[0])){
+      throw Error("renamed, copied or unsupported Git status; protected review required");
+    }
     return {status:cells[0],path:cells[1]};
   });
+}
+export function gitDiff(baseSha,headSha,cwd=ROOT){
+  if(!SHA.test(baseSha||"")||!SHA.test(headSha||""))throw Error("exact two SHA required");
+  const stdout=execFileSync("git",["diff","--name-status","--find-renames",baseSha+".."+headSha],
+    {cwd,encoding:"utf8",maxBuffer:8*1024*1024});
+  return parseNameStatus(stdout);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   let baseSha,headSha;
   if(process.argv.includes("--event")){
-    if(!process.env.GITHUB_EVENT_PATH){
-      console.log("Source-only advisory: no GitHub event available outside CI");
+    if(!supportedEventName(process.env.GITHUB_EVENT_NAME)){
+      console.log("Source-only advisory: unsupported event skipped (no PR/push diff)");
+    }else if(!process.env.GITHUB_EVENT_PATH){
+      throw Error("GitHub PR/push event payload missing");
     }else{
       const event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,"utf8"));
       const checkedOutSha=execFileSync("git",["rev-parse","HEAD"],

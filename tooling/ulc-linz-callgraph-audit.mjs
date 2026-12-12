@@ -6,7 +6,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
 const CODE=/\.(?:[cm]?js|[cm]?ts|tsx|jsx|json|jsonc|yml|yaml|md|sql|html|sh)$/i;
 const TEXT_LIMIT=1024*1024;
-const TRACKED=/(?:\.github\/workflows|tooling|apps|modules|packages|docs|releases)\/[A-Za-z0-9._/-]+\.(?:mjs|cjs|js|ts|tsx|jsx|json|jsonc|yml|yaml|md|sql|sh)/g;
+const TRACKED=/(?:\.github\/workflows|tooling|apps|modules|packages|docs|releases)\/[A-Za-z0-9._/-]+\.(?:tsx|mjs|cjs|jsx|jsonc|yaml|json|yml|sql|md|ts|js|sh)(?=$|[^A-Za-z0-9._/-])/g;
 const RELATIVE=/["'](\.{1,2}\/[^"'\n\s]+)["']/g;
 const EXTENSIONS=["",".mjs",".cjs",".js",".ts",".tsx",".json",".jsonc",".yml",".yaml","/index.ts","/index.mjs"];
 
