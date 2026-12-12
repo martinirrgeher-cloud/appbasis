@@ -202,7 +202,11 @@ test("Current release manifest is independent of historical B01–B11 fixture",(
   const blobs=Object.fromEntries(currentPlan.sourceDiffPaths.map(x=>[x,SHA]));
   const initial=currentPlan.baseline.environment===
     "ulc-linz-k05-production-first-evidence";
-  const releasePaths=initial?PERMANENT_RELEASE_FILES:[PERMANENT_PLAN];
+  // Production-ready B14.1 is the one reviewed exception to manifest-only.
+  // Normal subsequent releases remain limited to the single manifest file.
+  const releasePaths=initial?PERMANENT_RELEASE_FILES:
+    currentPlan.policyUpgrade!==undefined?B14_MASTERDATA_RELEASE_PLAN_FILES:
+    [PERMANENT_PLAN];
   assert.equal(assertPermanentPlan(currentPlan,{mainSha:NEW,
     changedSourcePaths:currentPlan.sourceDiffPaths,releasePaths,
     actualSourceBlobs:blobs,reviewedSourceBlobs:blobs}).sourceFiles,
