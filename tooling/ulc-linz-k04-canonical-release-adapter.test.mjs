@@ -121,7 +121,7 @@ test("K04 accepts ONLY original isolated live Hyperdrives, auth secret and bindi
   assert.equal(result.stage.keep_vars,true);
   assert.equal(result.production.keep_vars,true);
   assert.equal(result.stage.workers_dev,true);
-  assert.equal(result.production.workers_dev,false);
+  assert.equal(result.production.workers_dev,true);
   assert.equal(result.stage.vars.APPBASIS_BUILD_SHA,SHA);
   assert.equal(result.production.vars.APPBASIS_BUILD_SHA,SHA);
   assert.equal(result.stage.vars.APPBASIS_RUNTIME_ENVIRONMENT,"generated-preview-ulc-linz");
