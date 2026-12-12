@@ -1,0 +1,56 @@
+# SOURCE ONLY: automated checks of new manual K04 FIX release policy.
+# NEVER deploy, call live providers, migrate or change database contents.
+name: ULC K04 Stage FIX release-source policy (NO DEPLOY)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/ulc-linz-k04-stage-fix-*.yml"
+      - "tooling/ulc-linz-k04-stage-fix-*.mjs"
+      - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ulc-linz-k04-stage-fix-*.yml"
+      - "tooling/ulc-linz-k04-stage-fix-*.mjs"
+      - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-k04-fix-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-policy-no-provider:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Check JS syntax and exact manual Stage release gates OFFLINE
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-k04-stage-fix-contract.mjs
+          node --check tooling/ulc-linz-k04-stage-fix-release.mjs
+          node --check tooling/ulc-linz-k04-stage-fix-contract.test.mjs
+          node --check tooling/ulc-linz-k04-stage-fix-workflow.test.mjs
+          node --test \
+            tooling/ulc-linz-k04-stage-fix-contract.test.mjs \
+            tooling/ulc-linz-k04-stage-fix-workflow.test.mjs \
+            tooling/ulc-linz-k04-canonical-release-adapter.test.mjs
+          test -z "$(git status --porcelain)"
