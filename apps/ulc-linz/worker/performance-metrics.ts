@@ -12,7 +12,8 @@ const ulcPerf = (() => {
   const buckets = new Map();
   let generation = 0;
   const moduleNames = new Set([
-    "home", "countdown", "masterdata", "masterdata-access", "masterdata-snapshot", "users", "registration",
+    "home", "countdown", "masterdata", "masterdata-access", "masterdata-snapshot",
+    "masterdata-cold-visible", "masterdata-warm-visible", "users", "registration",
     "kindertraining", "u12", "u14", "kids", "exercise-catalog",
     "training-blocks", "training-plans", "training-documentation",
     "auth", "other",
