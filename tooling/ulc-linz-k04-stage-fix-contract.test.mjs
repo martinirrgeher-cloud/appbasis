@@ -144,9 +144,10 @@ test("K04 Stage live SQL keeps PostgreSQL camelCase calendar alias quoted",async
     "./ulc-linz-k04-stage-fix-release.mjs",import.meta.url)),"utf8");
   assert.ok(source.includes(String.raw`AS \"kidsTuesday\"`),
     "SQL alias must be quoted to preserve the camelCase object key");
-  assert.doesNotMatch(source,/AS kidsTuesday(?:["\\s]|$)/);
-  assert.match(source,/cal\\[0\\]\\.kidsTuesday===true/);
-  assert.match(source,/cal\\[0\\]\\.rules>=4/);
-  assert.match(source,/cal\\[0\\]\\.exceptions>=2/);
+  assert.ok(!source.includes("AS kidsTuesday"),
+    "unquoted PostgreSQL identifier silently lowercases the result key");
+  assert.ok(source.includes("cal[0].kidsTuesday===true"));
+  assert.ok(source.includes("cal[0].rules>=4"));
+  assert.ok(source.includes("cal[0].exceptions>=2"));
   assert.match(source,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
 });
