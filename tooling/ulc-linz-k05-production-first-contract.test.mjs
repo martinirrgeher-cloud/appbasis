@@ -181,7 +181,7 @@ test("K05 recovery journal is whitelisted, immutable, secret- and PII-free",()=>
   assert.equal(journal.newProductionVersion,V3);
   assert.equal(journal.phase,"upload-version-observed");
   assert.equal(journal.worker,"appbasis-ulc-linz-production");
-  assert.equal(Object.keys(journal).length,12);
+  assert.equal(Object.keys(journal).length,13);
   for(const secret of ["super-private","postgres://SECRET","PRIVATE CHILD",
     "rawBindings","authSecret","productionDatabaseUrl"]){
     assert.ok(!JSON.stringify(journal).includes(secret));
