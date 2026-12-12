@@ -613,20 +613,74 @@ export async function createGeneratedPostgresApplicationRuntime(
       undefined,
       options.trainingSessionWriteGuardMode ?? "legacy",
     );
-    // Never infer calendar access from existing tables. The explicitly selected
-    // Preview/Production mode must pass its own current DB, app-role, privilege
-    // and enabled-trigger attestation before exposing any calendar API/writes.
+    // B13: validate every protected mode first, then execute EVERY existing
+    // DB/role/trigger/ACL readiness proof for this request. Independent
+    // READ-ONLY checks overlap in pairs to reduce init latency without a
+    // cross-request cache, loosening privileges, or skipping any proof.
     const calendarMode = options.registrationCalendarActivation;
+    const t54Preview = options.exerciseOptionsPreviewActivation ===
+      "t54-verified-isolated-preview";
+    if (options.exerciseOptionsPreviewActivation !== undefined && !t54Preview)
+      throw new Error("Unreviewed T54 options activation.");
+    if (t54Preview && (
+      options.exerciseCatalogRuntimeMode !== "standard-module-protected-preview" ||
+      options.trainingBlockUsageMode !== "isolated-preview-verified-subject"))
+      throw new Error("T54 options require isolated protected Preview catalog and blocks.");
+    const t54Production = options.exerciseOptionsProductionActivation ===
+      "t54-verified-protected-production";
+    if (options.exerciseOptionsProductionActivation !== undefined && !t54Production)
+      throw new Error("Unreviewed production T54 options activation.");
+    if (t54Production && (t54Preview ||
+      options.exerciseCatalogRuntimeMode !== "standard-module-protected-production" ||
+      options.trainingBlockUsageMode !== "protected-production-verified-subject" ||
+      options.trainingDocumentationRuntimeMode !== "protected-production"))
+      throw new Error("T54 Production requires all three protected production modes.");
+    const verifiedBlockUsageMode =
+      options.trainingBlockUsageMode === "isolated-preview-verified-subject" ||
+      options.trainingBlockUsageMode === "protected-production-verified-subject";
+    if (options.trainingBlockUsageMode !== undefined && !verifiedBlockUsageMode)
+      throw new Error("Unsupported training block usage mode.");
+    if (options.trainingDocumentationRuntimeMode !== undefined &&
+        options.trainingDocumentationRuntimeMode !== "protected-production" &&
+        options.trainingDocumentationRuntimeMode !== "protected-stage")
+      throw new Error("Unsupported protected training documentation mode.");
+
+    const readinessChecks: Array<() => Promise<void>> = [];
+    // G04 always attests the exact calendar role, guard trigger and ACLs.
+    if (calendarMode === "isolated-preview-v17")
+      readinessChecks.push(() => verifyUlcG04PreviewCalendarReadiness(applicationSql));
+    else if (calendarMode === "protected-production-v17")
+      readinessChecks.push(() => verifyUlcG04ProductionCalendarReadiness(applicationSql));
+    // The catalog, block-usage, and documentation admission queries remain
+    // independently authoritative; no successful result is memoized.
+    if (options.exerciseCatalogRuntimeMode === "standard-module-protected-preview")
+      readinessChecks.push(() => t54Preview
+        ? assertUlcProtectedCatalogT54PreviewReadiness(applicationSql)
+        : assertUlcProtectedCatalogPreviewReadiness(applicationSql));
+    else if (options.exerciseCatalogRuntimeMode === "standard-module-protected-production")
+      readinessChecks.push(() => t54Production
+        ? assertUlcProtectedCatalogT54ProductionReadiness(applicationSql)
+        : assertUlcProtectedCatalogProductionReadiness(applicationSql));
+    if (options.trainingBlockUsageMode === "isolated-preview-verified-subject")
+      readinessChecks.push(() => t54Preview
+        ? assertUlcVerifiedBlockUsageT54PreviewReadiness(applicationSql)
+        : assertUlcVerifiedBlockUsagePreviewReadiness(applicationSql));
+    else if (options.trainingBlockUsageMode === "protected-production-verified-subject")
+      readinessChecks.push(() => t54Production
+        ? assertUlcVerifiedBlockUsageT54ProductionReadiness(applicationSql)
+        : assertUlcVerifiedBlockUsageProductionReadiness(applicationSql));
+    if (options.trainingDocumentationRuntimeMode === "protected-production")
+      readinessChecks.push(() => t54Production
+        ? assertUlcTrainingDocumentationT54ProductionReadiness(applicationSql)
+        : assertUlcTrainingDocumentationProductionReadiness(applicationSql));
+    else if (options.trainingDocumentationRuntimeMode === "protected-stage")
+      readinessChecks.push(() => assertUlcTrainingDocumentationT54StageReadiness(applicationSql));
+    await assertUlcProtectedReadinessInPairs(readinessChecks);
+
     const registrationCalendar =
-      calendarMode === "isolated-preview-v17" || calendarMode === "protected-production-v17"
-        ? await (async () => {
-            if (calendarMode === "isolated-preview-v17") {
-              await verifyUlcG04PreviewCalendarReadiness(applicationSql);
-            } else {
-              await verifyUlcG04ProductionCalendarReadiness(applicationSql);
-            }
-            return new PostgresUlcRegistrationCalendarRepository(applicationSql);
-          })()
+      calendarMode === "isolated-preview-v17" ||
+      calendarMode === "protected-production-v17"
+        ? new PostgresUlcRegistrationCalendarRepository(applicationSql)
         : null;
     const trainingModuleGroups =
       new PostgresUlcLinzTrainingModuleGroupReader(applicationSql);
@@ -659,38 +713,8 @@ export async function createGeneratedPostgresApplicationRuntime(
     });
     const u14Statistics = new PostgresUlcU12StatisticsRepository(applicationSql, "u14");
     const kidsStatistics = new PostgresUlcU12StatisticsRepository(applicationSql, "kindertraining");
-    // The T54 option lifecycle remains OFF unless explicitly supplied by a
-    // separate, reviewed isolated-Preview runtime configuration. This branch
-    // does not expose a production or Cloudflare environment toggle for it.
-    const t54Preview = options.exerciseOptionsPreviewActivation ===
-      "t54-verified-isolated-preview";
-    if (options.exerciseOptionsPreviewActivation !== undefined && !t54Preview)
-      throw new Error("Unreviewed T54 options activation.");
-    if (t54Preview && (
-      options.exerciseCatalogRuntimeMode !== "standard-module-protected-preview" ||
-      options.trainingBlockUsageMode !== "isolated-preview-verified-subject"))
-      throw new Error("T54 options require isolated protected Preview catalog and blocks.");
-    const t54Production = options.exerciseOptionsProductionActivation ===
-      "t54-verified-protected-production";
-    if(options.exerciseOptionsProductionActivation !== undefined && !t54Production)
-      throw new Error("Unreviewed production T54 options activation.");
-    if(t54Production && (t54Preview ||
-      options.exerciseCatalogRuntimeMode !== "standard-module-protected-production" ||
-      options.trainingBlockUsageMode !== "protected-production-verified-subject" ||
-      options.trainingDocumentationRuntimeMode !== "protected-production"))
-      throw new Error("T54 Production requires all three protected production modes.");
-    // Old Preview/Production admission remains unchanged by default.
-    if (options.exerciseCatalogRuntimeMode === "standard-module-protected-preview") {
-      if (t54Preview)
-        await assertUlcProtectedCatalogT54PreviewReadiness(applicationSql);
-      else
-        await assertUlcProtectedCatalogPreviewReadiness(applicationSql);
-    } else if (options.exerciseCatalogRuntimeMode === "standard-module-protected-production") {
-      if(t54Production)
-        await assertUlcProtectedCatalogT54ProductionReadiness(applicationSql);
-      else
-        await assertUlcProtectedCatalogProductionReadiness(applicationSql);
-    }
+    // Protected catalog mode was validated and its exact T54 or legacy
+    // readiness proof completed above, before any catalog service is exposed.
     const exerciseCatalogOptions=t54Preview||t54Production
       ? new PostgresUlcExerciseOptionRepository(applicationSql)
       : undefined;
@@ -703,26 +727,8 @@ export async function createGeneratedPostgresApplicationRuntime(
       masterdata: athleteMasterdata,
       ...(exerciseCatalogOptions===undefined?{}:{options:exerciseCatalogOptions}),
     });
-    // The experimental block usage writer is not deployed by default.
-    // Both opt-in paths fail closed on wrong SQL role, schema or privileges.
-    const verifiedBlockUsageMode =
-      options.trainingBlockUsageMode === "isolated-preview-verified-subject" ||
-      options.trainingBlockUsageMode === "protected-production-verified-subject";
-    if (options.trainingBlockUsageMode !== undefined &&
-        !verifiedBlockUsageMode) {
-      throw new Error("Unsupported training block usage mode.");
-    }
-    if (options.trainingBlockUsageMode === "isolated-preview-verified-subject") {
-      if (t54Preview)
-        await assertUlcVerifiedBlockUsageT54PreviewReadiness(applicationSql);
-      else
-        await assertUlcVerifiedBlockUsagePreviewReadiness(applicationSql);
-    } else if (options.trainingBlockUsageMode === "protected-production-verified-subject") {
-      if(t54Production)
-        await assertUlcVerifiedBlockUsageT54ProductionReadiness(applicationSql);
-      else
-        await assertUlcVerifiedBlockUsageProductionReadiness(applicationSql);
-    }
+    // Verified block usage remains OFF by default and is admitted only after
+    // its original role/privilege/guard proof completed above.
     const blockRepository = new PostgresTrainingBlockRepository(applicationSql);
     const planRepository = new PostgresTrainingPlanRepository(applicationSql);
     const trainingBlocks = createUlcTrainingBlockService({
@@ -754,19 +760,8 @@ export async function createGeneratedPostgresApplicationRuntime(
           }
         : {}),
     });
-    if (options.trainingDocumentationRuntimeMode !== undefined &&
-        options.trainingDocumentationRuntimeMode !== "protected-production" &&
-        options.trainingDocumentationRuntimeMode !== "protected-stage") {
-      throw new Error("Unsupported protected training documentation mode.");
-    }
-    if (options.trainingDocumentationRuntimeMode === "protected-production") {
-      if(t54Production)
-        await assertUlcTrainingDocumentationT54ProductionReadiness(applicationSql);
-      else
-        await assertUlcTrainingDocumentationProductionReadiness(applicationSql);
-    } else if (options.trainingDocumentationRuntimeMode === "protected-stage") {
-      await assertUlcTrainingDocumentationT54StageReadiness(applicationSql);
-    }
+    // Documentation remains guarded by its original strict production or
+    // Stage check, completed before the service is returned to the request.
     const trainingDocumentation = new TrainingDocumentationService({
       repository: new PostgresTrainingDocumentationRepository(
         applicationSql,
@@ -844,6 +839,26 @@ export async function createGeneratedPostgresApplicationRuntime(
       // Preserve the construction failure; cleanup errors must not replace it.
     }
     throw error;
+  }
+}
+
+/**
+ * Run independent per-request protected DB readiness proofs with a bounded
+ * concurrency of two. Wait for BOTH checks to settle before throwing, so
+ * runtime cleanup never closes an active proof's SQL connection.
+ *
+ * Every proof is executed on every runtime creation; no cache, no bypass.
+ */
+export async function assertUlcProtectedReadinessInPairs(
+  checks: readonly (() => Promise<void>)[],
+): Promise<void> {
+  for (let i = 0; i < checks.length; i += 2) {
+    const results = await Promise.allSettled(
+      checks.slice(i, i + 2).map((check) => check()),
+    );
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
   }
 }
 
