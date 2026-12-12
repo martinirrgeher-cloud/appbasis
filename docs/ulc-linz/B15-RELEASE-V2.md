@@ -1,0 +1,34 @@
+# B15 – ULC Linz Release V2 (ein Source-PR, ein geschützter Produktionsstart)
+
+**Status: SOURCE ONLY / REVIEW ERFORDERLICH.** Die Einführung dieses Updates verändert bis zum gesonderten Betreiber-Merge-GO weder main noch Stage, Production, Neon, R2, ACL oder Secrets. Ein Merge ist keine Berechtigung zur Produktion.
+
+## Ausgangspunkt
+
+B14.1 benötigte Source-PR #908, Policy-PRs #909/#911, Manifest-PR #910 und eine separate geschützte Produktionsfreigabe. Der letzte erfolgreiche technische Produktionsrelease ist #49014600557, GitHub-Receipt #8500628294 auf main c30ffade8835b1406abddc499a5c17aa908b9cc2. Die fachliche Abnahme war PASS. Ein eigener Folge-Manifest-PR pro normales UI-/Modul-Update ist unnötige Bürokratie.
+
+## Dauerhafter Ablauf
+
+1. **Ein einziger fachlicher Source-PR:** inkl. Regression/Typecheck, unabhängiger Review auf exakt finalem PR-HEAD; kontrolliert als **ein** Squash-Commit auf main mergen. Eine direkte Push-/Mehr-PR-Sammeländerung seit letztem signierten Release ist nicht zulässig. Keine automatischen Deploys durch Merge.
+2. **Automatischer Kandidat:** der unveränderte Pfad \`.github/workflows/ulc-linz-production-only-release.yml\` aktiviert \`ULC_RELEASE_V2_PLAN=1\`. Der Runner liest **ausschließlich** GitHub-bot-signierte letzte Production-Deployment-Evidence im Environment \`ulc-linz-production-only-evidence\`, zugehörigen einmaligen erfolgreichen Run/Job, die aktuelle main-SHA, genau einen gemergten PR und seinen exakten finalen Review-HEAD. Der Git-Diff wird aus den beiden unveränderlichen SHAs ermittelt; **kein manuelles current.json, kein zusätzliches Manifest-PR**.
+3. **Prüfung ohne Provider-Write:** vor jedem Schritt aktueller Main-SHA, genau ein Squash-Commit seit letzter signierter Produktion, kein direkt gepushter Commit, Codex-Review-Receipt oder unabhängiges APPROVED auf exakt PR-HEAD, null offene Inline-Befunde, vollständige Main-CI. Risikoermittlung basiert auf dem tatsächlichen Git-Diff, nicht auf vom Betreiber ausgefüllten Klassifizierungen.
+4. **Eine separate Produktionsfreigabe:** bestehender Workflow auf main, Environment \`m4-dr\`, einziges Eingabefeld \`confirmation=ULC-PRODUCTION-ONLY-APPROVED\`. Operator-GO ist nicht durch PR-Merge ersetzt. Offline-Tests, bestehende K04-/B12-Build-/Cloudflare-/Neon70-/4-Hyperdrive-/R2-/Auth-/Backup-/Stage-Isolations-Gates, 100%-Readbacks und signierter Receipt bleiben. **Kein Rerun nach Upload/Teilerfolg.**
+5. **Technischer Smoke automatisch, Funktionstest beim Betreiber:** gleicher Workflow prüft zwei stabile Live-Readbacks und 401/403; es folgt die fachliche Abnahme. Stage wird nicht verändert. Ein Stage-Sync braucht eigene Freigabe.
+
+## Zulässige Änderungen und Stopps
+
+Normale V2-Updates erlauben ausschließlich ULC-Worker-/Test-Quellcode, ausgewählte \`modules/{exercise-catalog,athletes,training-blocks,training-plans}/{src,test}\`-Dateien und ULC-Fachdokumentation. Keine SQL-/Migrationsdateien, neue Auth-/Rollen-/Rechte-/ACL-/Secrets-/Workflow-/Release-Dateien, keine Infrastruktur-Bindings. Die konservative V2-Risikoklassifizierung darf bei **CRITICAL** nicht automatisch veröffentlichen. UI-Änderungen sind FAST, Modullogik STANDARD; alle Produktionsreleases behalten das Pflichtbackup innerhalb von 48 Stunden und die bestehenden Readiness-Gates. Gelöschte Dateien klassifiziert die bestehende Risikoanalyse vorsorglich CRITICAL; das Entfernen alter *Funktionen innerhalb vorhandener Dateien* bleibt möglich.
+
+**Einmalige Installation:** Genau auf dem signierten B14.1-Live-Baseline-SHA c30ffade8835b1406abddc499a5c17aa908b9cc2 und nur mit exakt fünf zusammen geprüften Source-/Test-/Dokudateien darf sich V2 einmalig selbst installieren (\`risk=BOOTSTRAP\`). Dies ist **keine generelle Berechtigung** zu künftigem \`.github/\`- oder \`tooling/\`-Drift; PR-CI, unabhängiger Review, geschütztes m4-dr-GO, alle bestehenden Sicherheits- und Live-Gates sind weiterhin Pflicht. Der Bootstrap darf weder Datenbank noch Stage oder Secrets verändern.
+
+**STOP** bei Main-Drift, mehreren Commits seit der signierten Produktivversion, nicht signiertem oder fehlgeschlagenem letztem Deployment, fehlendem/stalem Review, Findings, neuen kritischen Pfaden, Backup >48 h, fehlender Stage-/Neon-/Hyperdrive-/Rollenparität, abweichendem Worker oder unvollständiger CI. Kein automatischer Recovery-Rerun und keine Freigabe via reine PR-Beschreibung.
+
+**Grenze:** Der GitHub-Branch \`main\` ist aktuell nicht GitHub-seitig geschützt; der Release-Runner prüft daher den PR-Bezug, das eine Merge-Commit, Review, Main-CI und das geschützte Environment eigenständig. Branch-Protection ist zusätzlich empfohlen, aber nicht heimlich aktiviert.
+
+## Einführung / Abnahme
+
+- V2-PR nur SOURCE ONLY bis vollständige CI und unabhängiger Sicherheitsreview auf exaktem HEAD.
+- Separates **B15 SOURCE MERGE GO** erforderlich; main-CI erneut PASS.
+- Erst danach ein gesondertes **B15 PRODUCTION GO** für den schon existierenden geschützten Workflow. Kein alter B14-Rerun.
+- Smoke + Fachabnahme PASS; Status in #716/#907. Anschließend B14.2 Übungskatalog.
+
+**Keine neuen dauerhaften Workflow-Kopien, keine alten Release-Manifeste löschen; historische Belege bleiben lesbar.**
