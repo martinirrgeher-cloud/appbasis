@@ -1,27 +1,32 @@
 {
   "version": 1,
-  "releaseId": "ulc-b13-banner-performance-20261212",
+  "releaseId": "ulc-b14-1-masterdata-20261212",
   "baseline": {
-    "sourceSha": "c97fab016834855a7f99536d3313c35c306409e4",
-    "productionVersion": "6fb815cf-ea30-4943-bf06-161156538bd6",
-    "deploymentReceiptId": 8496899413,
-    "runId": 48986144605,
+    "sourceSha": "864d38b391c55f0478bb61971ec81dfc8ca9aff7",
+    "productionVersion": "61b352b1-2bb0-4706-a513-13926c7b29b7",
+    "deploymentReceiptId": 8498140926,
+    "runId": 48995724598,
     "environment": "ulc-linz-production-only-evidence"
   },
   "reviewed": {
-    "sourceSha": "ce9b9d054038e8de417b9a88761aee2042dfa283",
-    "pullRequest": 905,
-    "reviewHeadSha": "33f3ae02d90c06c712e94e9f36125cd714288774"
+    "sourceSha": "5b7cb2131dd0bde8893c0c9e164b786429ec0063",
+    "pullRequest": 908,
+    "reviewHeadSha": "5f6995bb5afe174e110df184075dc6bea6112ce1"
+  },
+  "policyUpgrade": {
+    "sourceSha": "141e9a6999ffa626d6681fb1ee5b8d6ba4f9f0f2",
+    "pullRequest": 909,
+    "reviewHeadSha": "7ef65de7a454d807f69ad70de35e1432a93ead61"
   },
   "sourceDiffPaths": [
-    "apps/ulc-linz/test/environment-indicator-ui.test.ts",
-    "apps/ulc-linz/test/n17-calendar-performance.test.ts",
+    "apps/ulc-linz/test/athletes-masterdata.postgres.e2e.test.ts",
+    "apps/ulc-linz/test/b08-masterdata-controller-parity.test.ts",
     "apps/ulc-linz/test/p01-performance-measurement.test.ts",
-    "apps/ulc-linz/test/p3-protected-production-role-admission.test.ts",
-    "apps/ulc-linz/test/training-block-verified-runtime-readiness.test.ts",
-    "apps/ulc-linz/worker/environment-indicator-ui.ts",
-    "apps/ulc-linz/worker/index.ts",
-    "apps/ulc-linz/worker/postgres.ts",
-    "apps/ulc-linz/worker/ui.ts"
+    "apps/ulc-linz/worker/masterdata-catalog-controller-script.ts",
+    "apps/ulc-linz/worker/masterdata-editor-controller-script.ts",
+    "apps/ulc-linz/worker/performance-metrics.ts",
+    "modules/athletes/appbasis.production.json",
+    "modules/athletes/src/postgres-masterdata-repository.ts",
+    "modules/athletes/test/postgres-masterdata-repository.test.ts"
   ]
 }
