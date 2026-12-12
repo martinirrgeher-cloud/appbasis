@@ -62,8 +62,8 @@ describe("K04 Kids attendance recovery – no authorization or performance regre
       'for (const control of document.querySelectorAll("[data-nav-view]")) {',
       'for (const control of document.querySelectorAll("[data-open-attendance-menu]")) {',
     );
-    expect(mainMenu).toContain("if (opening) retryKidsAttendanceFromMenu();");
-    expect(mainMenu).toContain("setAppNavAttendanceOpen(opening);");
+    expect(mainMenu).toContain("setAppNavAttendanceOpen(!appNavAttendanceOpen);");
+    expect(mainMenu).toContain("if (appNavAttendanceOpen) retryKidsAttendanceFromMenu();");
     const quickMenu = sourceBetween(
       ULC_LINZ_APP_SCRIPT,
       'for (const control of document.querySelectorAll("[data-open-attendance-menu]")) {',
