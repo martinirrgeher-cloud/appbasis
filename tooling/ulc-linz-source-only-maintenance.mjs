@@ -1,4 +1,5 @@
 import {execFileSync} from "node:child_process";
+import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 
@@ -34,6 +35,13 @@ export function classifySourceOnly({changes,baseSha,headSha}={}){
     description:"Only a source review candidate. No production attestation or Worker release, and no bypass of next V2 release source-chain admission."
   });
 }
+export function eventRange(event,checkedOutSha){
+  const baseSha=event?.pull_request?.base?.sha||event?.before;
+  const headSha=event?.pull_request?.head?.sha||event?.after;
+  if(!SHA.test(baseSha||"")||!SHA.test(headSha||"")||
+    headSha!==checkedOutSha)throw Error("GitHub event SHA is missing or checkout differs");
+  return {baseSha,headSha};
+}
 export function gitDiff(baseSha,headSha){
   if(!SHA.test(baseSha||"")||!SHA.test(headSha||""))throw Error("exact two SHA required");
   const stdout=execFileSync("git",["diff","--name-status","--no-renames",baseSha+".."+headSha],
@@ -45,14 +53,24 @@ export function gitDiff(baseSha,headSha){
   });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  const [baseSha,headSha]=process.argv.slice(2);
-  if(!baseSha||!headSha){
-    console.error("Usage: node tooling/ulc-linz-source-only-maintenance.mjs BASE_SHA HEAD_SHA");
-    process.exitCode=2;
-  }else{
+  let baseSha,headSha;
+  if(process.argv.includes("--event")){
+    if(!process.env.GITHUB_EVENT_PATH){
+      console.log("Source-only advisory: no GitHub event available outside CI");
+    }else{
+      const event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,"utf8"));
+      const checkedOutSha=execFileSync("git",["rev-parse","HEAD"],
+        {cwd:ROOT,encoding:"utf8"}).trim();
+      ({baseSha,headSha}=eventRange(event,checkedOutSha));
+    }
+  }else [baseSha,headSha]=process.argv.slice(2);
+  if(baseSha&&headSha){
     const result=classifySourceOnly({changes:gitDiff(baseSha,headSha),baseSha,headSha});
     console.log(JSON.stringify(result,null,2));
     // Advisory by default: classification never skips CI or changes deployment rights.
     if(process.argv.includes("--require-source-only")&&result.classification!=="SOURCE_ONLY_CANDIDATE")process.exitCode=1;
+  }else if(!process.argv.includes("--event")){
+    console.error("Usage: node tooling/ulc-linz-source-only-maintenance.mjs BASE_SHA HEAD_SHA [--require-source-only]");
+    process.exitCode=2;
   }
 }

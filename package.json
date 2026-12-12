@@ -36,6 +36,6 @@
     "verify:modules": "node --test ./tooling/module-definition.test.mjs ./tooling/create-module.test.mjs ./tooling/countdown-module-generation.test.mjs && node ./tooling/verify-module-definitions.mjs",
     "verify:adoption-contracts": "node --test ./tooling/ulc-linz-exercise-catalog-adoption-plan.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-adoption-readiness.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-adoption-apply.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-adoption-workflow.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-cutover.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-quiescence.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-cutover-workflow.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-runtime-smoke.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-parity.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-media-smoke.test.mjs",
     "test:adoption:postgres": "node --test ./tooling/ulc-linz-exercise-catalog-adoption-copy.postgres.test.mjs ./tooling/ulc-linz-exercise-catalog-preview-adoption-apply.postgres.test.mjs",
-    "audit:legacy": "node --test ./tooling/ulc-linz-callgraph-audit.test.mjs ./tooling/ulc-linz-source-only-maintenance.test.mjs && node ./tooling/ulc-linz-callgraph-audit.mjs --summary"
+    "audit:legacy": "node --test ./tooling/ulc-linz-callgraph-audit.test.mjs ./tooling/ulc-linz-source-only-maintenance.test.mjs && node ./tooling/ulc-linz-callgraph-audit.mjs --summary && node ./tooling/ulc-linz-source-only-maintenance.mjs --event"
   }
 }

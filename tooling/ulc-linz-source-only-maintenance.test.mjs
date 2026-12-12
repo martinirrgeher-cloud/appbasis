@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {classifySourceOnly} from "./ulc-linz-source-only-maintenance.mjs";
+import {classifySourceOnly,eventRange} from "./ulc-linz-source-only-maintenance.mjs";
 const baseSha="a".repeat(40),headSha="b".repeat(40);
 const check=changes=>classifySourceOnly({changes,baseSha,headSha});
 test("docs and tests are only candidates; CI and independent review always required",()=>{
@@ -37,4 +37,13 @@ test("missing proof, duplicate paths, unsafe traversal, renames, untrusted statu
   }
   assert.equal(classifySourceOnly({changes:[{path:"docs/a.md",status:"M"}],
     baseSha:"bad",headSha}).classification,"BLOCKED");
+});
+test("GitHub PR/push event range requires literal checked-out head and immutable SHA",()=>{
+  const pr={pull_request:{base:{sha:baseSha},head:{sha:headSha}}};
+  assert.deepEqual(eventRange(pr,headSha),{baseSha,headSha});
+  const push={before:baseSha,after:headSha};
+  assert.deepEqual(eventRange(push,headSha),{baseSha,headSha});
+  assert.throws(()=>eventRange(pr,baseSha));
+  assert.throws(()=>eventRange({pull_request:{base:{sha:"bad"},head:{sha:headSha}}},headSha));
+  assert.throws(()=>eventRange({before:baseSha,after:"bad"},headSha));
 });
