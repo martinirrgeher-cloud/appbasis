@@ -30,6 +30,7 @@ import {
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
 import {
   PERMANENT_WORKFLOW,PERMANENT_EVIDENCE,PERMANENT_PLAN,
+  B14_MASTERDATA_POLICY_FILES,
   assertPermanentOperator,assertPermanentPlan,assertPreviousProductionReceipt,
   assertPermanentLiveBaseline,assertPermanentCanonicalCandidate,
   assertPermanentImmutableLive,assertPermanentStageOriginIsolation,
@@ -136,6 +137,26 @@ async function sourceAndMainFence(allowGenerated=false){
     pr.merge_commit_sha===plan.reviewed.sourceSha&&
     pr.head?.sha===plan.reviewed.reviewHeadSha,
     "reviewed source PR/squash/head does not match signed release plan");
+  if(plan.policyUpgrade!==undefined){
+    // Exception cannot be self-certified by a manifest field: verify the
+    // separate policy-only PR, its exact commit and its actual Git diff.
+    const upgrade=plan.policyUpgrade;
+    git("merge-base","--is-ancestor",plan.reviewed.sourceSha,upgrade.sourceSha);
+    git("merge-base","--is-ancestor",upgrade.sourceSha,sha);
+    const policyDiff=git("diff","--name-only",plan.reviewed.sourceSha+
+      ".."+upgrade.sourceSha).split("\n").filter(Boolean).sort();
+    must(JSON.stringify(policyDiff)===JSON.stringify(B14_MASTERDATA_POLICY_FILES),
+      "B14.1 security policy PR contains unreviewed files");
+    const subsequentDiff=git("diff","--name-only",upgrade.sourceSha+
+      ".."+sha).split("\n").filter(Boolean).sort();
+    must(JSON.stringify(subsequentDiff)===JSON.stringify([PERMANENT_PLAN]),
+      "B14.1 policy upgrade must be followed by only the approved release manifest");
+    const reviewedPolicyPr=await github("/pulls/"+upgrade.pullRequest);
+    must(reviewedPolicyPr?.merged===true&&
+      reviewedPolicyPr.merge_commit_sha===upgrade.sourceSha&&
+      reviewedPolicyPr.head?.sha===upgrade.reviewHeadSha,
+      "B14.1 policy upgrade lacks independently reviewed PR and exact squash commit");
+  }
   await verifyGreenMainCI({repo,sha,token:env("GH_TOKEN")});
   const dirty=git("status","--porcelain").split("\n").filter(Boolean);
   const expected="?? apps/ulc-linz/"+PROD_CONFIG;
