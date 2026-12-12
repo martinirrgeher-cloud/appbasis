@@ -77,7 +77,9 @@ function validateConfig(config,kind,sha){
     "invalid "+kind+" config");
   must(config.name===(stage?STAGE:PROD)&&config.main===ENTRY&&
     config.keep_vars===true&&config.preview_urls===false&&
-    config.workers_dev===(stage?true:false) &&
+    // ULC has NO custom Production domain: BOTH workers require workers.dev.
+    // The historical 'Production OFF' assumption caused the 12 Dec outage.
+    config.workers_dev===true &&
     config.vars?.APPBASIS_BASE_URL===(stage?STAGE_URL:PROD_URL)&&
     config.vars?.APPBASIS_BUILD_SHA===sha,
     kind+" entrypoint, target, URL or immutable marker drift");
