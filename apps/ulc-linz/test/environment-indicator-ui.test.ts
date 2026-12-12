@@ -22,12 +22,15 @@ function render(hostname:string) {
  };
 }
 describe("ULC canonical production versus separate test Worker indicator",()=>{
- it("shows a clear production marker only for the exact canonical host",()=>{
+ it("keeps the canonical production app entirely free of an environment banner",()=>{
   const x=render(ULC_PRODUCTION_HOST);
-  expect(x.banner.hidden).toBe(false);
-  expect(x.banner.dataset.mode).toBe("production");
-  expect(x.label.textContent).toBe("PRODUKTIV");
+  expect(x.banner.hidden).toBe(true);
+  expect(x.label.textContent).toBe("");
+  expect(x.message.textContent).toBe("");
   expect(x.link.hidden).toBe(true);
+  // Repeated evaluation must not revive the previously removed production badge.
+  expect(ULC_ENVIRONMENT_SCRIPT).not.toContain('label.textContent = "PRODUKTIV"');
+  expect(ULC_ENVIRONMENT_CSS).not.toContain('data-mode="production"');
  });
  it("shows TESTVERSION and a direct production link on the old workers.dev hostname",()=>{
   const x=render(ULC_TEST_HOST);
