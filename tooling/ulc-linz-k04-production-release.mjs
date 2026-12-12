@@ -13,6 +13,8 @@ import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs"
 import {trafficVersion,providerOrigin} from "./ulc-linz-t45-worker-only-release.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {readT54ProductionEvidence} from "./ulc-linz-t54-production-provenance.mjs";
+import {assertT54ProductionHyperdriveReadback} from
+  "./ulc-linz-t54-production-readiness.mjs";
 import {
   assertK04ProtectedBindings,assertK04V3Database,
   assertK04V3SetDetailsConstraint,normalizeK04LiveWorkerBindings,
@@ -163,17 +165,6 @@ function assertOrigins(expected,actual){
     expected.productionSecurityLog?.id!==expected.productionApplication?.id,
     "Production security-log Hyperdrive origin changed");
   return true;
-}
-function assertDatabaseUrl(url,origin,user,dbname){
-  const parsed=new URL(url);
-  must(["postgres:","postgresql:"].includes(parsed.protocol)&&
-    decodeURIComponent(parsed.username)===user&&
-    decodeURIComponent(parsed.pathname.slice(1))===dbname&&
-    parsed.hostname===origin.host&&
-    (parsed.port===""?5432:Number(parsed.port))===origin.port&&
-    origin.user===user&&origin.database===dbname&&
-    origin.scheme==="postgresql"&&origin.cachingDisabled===true,
-    "Production application/security-log URL differs from live Hyperdrive");
 }
 async function httpProtected(origin,{canonical=false}={}){
   const check=async route=>fetch(origin+route,{headers:{"Cache-Control":"no-cache"},
@@ -377,17 +368,21 @@ async function preflight(){
   assertK04ProdTargetConfig({...configs,buildSha:K04_ACCEPTED_STAGE_SHA});
   const checkedOrigins=await origins(configs);
   assertOrigins(checkedOrigins,checkedOrigins);
-  assertDatabaseUrl(env("ULC_LINZ_PRODUCTION_DATABASE_URL"),
-    checkedOrigins.productionApplication,"ulc_linz_application","neondb");
-  // Existing isolated production security log is NOT a calendar write target.
-  // Its current origin and role must not change.
-  const auditURL=new URL(env("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"));
-  must(auditURL.hostname===checkedOrigins.productionSecurityLog.host&&
-    decodeURIComponent(auditURL.username)===
-      checkedOrigins.productionSecurityLog.user&&
-    decodeURIComponent(auditURL.pathname.slice(1))===
-      checkedOrigins.productionSecurityLog.database,
-    "Production security-log Hyperdrive target changed");
+  // Reuse the already audited T41/T54 EXACT production Neon URL, role,
+  // Hyperdrive origin, caching and immutable provider-ID contract.
+  // This is a read-only Cloudflare+URL comparison, not a DB/ACL operation.
+  const [prodAppConfig,prodAuditConfig]=await Promise.all([
+    cloudflare("/hyperdrive/configs/"+prodIds.applicationHyperdriveId),
+    cloudflare("/hyperdrive/configs/"+prodIds.securityLogHyperdriveId),
+  ]);
+  assertT54ProductionHyperdriveReadback({
+    applicationResponse:prodAppConfig,
+    securityLogResponse:prodAuditConfig,
+    applicationUrl:env("ULC_LINZ_PRODUCTION_DATABASE_URL"),
+    securityLogUrl:env("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"),
+    applicationId:prodIds.applicationHyperdriveId,
+    securityLogId:prodIds.securityLogHyperdriveId,
+  });
   const db=await v3AndProductionCalendarReadOnly(
     env("ULC_LINZ_PRODUCTION_DATABASE_URL"));
   await Promise.all([stageCanary(),httpProtected(K04_STAGE_URL,{canonical:true}),
