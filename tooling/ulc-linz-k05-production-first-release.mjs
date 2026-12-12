@@ -32,6 +32,7 @@ import {
   K05_GO,K05_WORKFLOW,K05_SOURCE_PATHS,K05_K04_SOURCE_BASE,
   K05_REVIEWED_SOURCE_SHA,K05_APPROVED_SOURCE_BLOBS,K05_RELEASE_EVIDENCE,
   K05_K04_RECOVERY_RUN,assertK05K04RecoveryVersionAttestation,
+  createK05RecoveryJournal,
   assertK05Operator,assertK05SourceScope,assertK05LiveBaseline,
   assertK05Candidate,assertK05ImmutableLive,assertK05NewBindings,
   assertK05AfterDeploy,classifyK05PostDeployCanary,
@@ -42,6 +43,7 @@ const APP=join(ROOT,"apps/ulc-linz");
 const REFERENCE=join(ROOT,"apps/reference");
 const DIR=join(process.env.RUNNER_TEMP||"/tmp","ulc-k05-production-first");
 const STATE=join(DIR,"state.json");
+const JOURNAL=join(DIR,"recovery-journal.json");
 const STAGE_CONFIG="wrangler.k05-prod-first-stage.OFFLINE.generated.json";
 const PROD_CONFIG="wrangler.k05-prod-first-production.generated.json";
 const SHA=/^[a-f0-9]{40}$/;
@@ -286,6 +288,21 @@ async function readState(){
   return s;
 }
 async function save(s){await writeFile(STATE,JSON.stringify(s)+"\n",{mode:0o600});}
+/** Retain ONLY whitelisted operational metadata in Actions logs/artifact.
+ * Never persist Worker bindings, access tokens, DB URLs, auth secrets, PII
+ * or complete serialized private state. This survives partial upload/deploy
+ * failure because the workflow uploads it BEFORE private cleanup. */
+async function journal(s,phase){
+  const scrubbed=createK05RecoveryJournal({
+    phase,runId:Number(env("GITHUB_RUN_ID")),sourceSha:env("GITHUB_SHA"),
+    previousVersion:s.productionVersion,stageVersion:s.stageVersion,
+    newVersion:s.newVersion||null,bundleDigest:s.bundleDigest||null,
+    backupRunId:s.backupRunId||null,receiptId:s.receiptId||null,
+    observedAt:new Date().toISOString(),
+  });
+  await writeFile(JOURNAL,JSON.stringify(scrubbed)+"\n",{mode:0o600});
+  console.log("K05_RECOVERY_JOURNAL "+JSON.stringify(scrubbed));
+}
 async function assertOriginsStillBound(s) {
   const identities=[
     s.stageBindings.find(x=>x.name==="HYPERDRIVE")?.id,
@@ -342,10 +359,12 @@ async function preflight(){
   const checked=renderK04StageCalendarRestoreConfig({
     configs,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO});
   await mkdir(DIR,{recursive:true,mode:0o700});
-  await writeFile(STATE,JSON.stringify({...live,releaseSha:env("GITHUB_SHA"),
+  const preflightState={...live,releaseSha:env("GITHUB_SHA"),
     backupRunId,stageConfig:checked.stage,
-    productionConfig:checked.production,phase:"preflight"})+"\n",
+    productionConfig:checked.production,phase:"preflight"};
+  await writeFile(STATE,JSON.stringify(preflightState)+"\n",
     {flag:"wx",mode:0o600});
+  await journal(preflightState,"preflight");
   console.log("K05 Production FIRST: source/CI, canonical PROD K04 baseline, "+
     "Stage isolation, fresh K2 backup, Neon70/G04, Hyperdrives, auth, "+
     "live ingress/protected browser preflight READ-ONLY PASS; 0 writes");
@@ -419,6 +438,7 @@ async function build(){
       stage:s.stageConfig,production:s.productionConfig,
       stageDigest:hashes[0],productionDigest:hashes[1]});
     await save({...s,bundleDigest:hashes[0],phase:"built"});
+    await journal({...s,bundleDigest:hashes[0]},"built");
     console.log("K05 Production FIRST canonical dual JS byte parity PASS, "+
       "no Stage deploy, no provider write");
   }finally{
@@ -438,6 +458,7 @@ async function upload(){
   const secretFile=join(DIR,"auth.json"),output=join(DIR,"upload.jsonl");
   await writeFile(secretFile,JSON.stringify({
     BETTER_AUTH_SECRET:authSecret()})+"\n",{flag:"wx",mode:0o600});
+  await journal(s,"upload-started");
   try{
     run("pnpm",["exec","wrangler","versions","upload",
       "--cwd","../ulc-linz","--config",PROD_CONFIG,
@@ -449,7 +470,9 @@ async function upload(){
         extras:{CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_WRITE_TOKEN"),
           WRANGLER_OUTPUT_FILE_PATH:output},
       });
+    await journal(s,"upload-command-returned");
     const newVersion=parseUpload(await readFile(output,"utf8"));
+    await journal({...s,newVersion},"upload-version-observed");
     must(UUID.test(newVersion)&&newVersion!==s.productionVersion,
       "new uploaded Production Worker version invalid");
     const current=await liveSnapshot();
@@ -460,6 +483,7 @@ async function upload(){
     await writeFile(join(DIR,"new-version"),newVersion,
       {flag:"wx",mode:0o600});
     await save({...s,newVersion,phase:"uploaded"});
+    await journal({...s,newVersion},"uploaded");
     console.log("K05 Production new Worker version UPLOADED only, "+
       "live traffic/Stage/ingress unchanged, auth/bindings PASS");
   }finally{await rm(secretFile,{force:true});}
@@ -472,12 +496,14 @@ async function deploy(){
   const newBindings=await bindings(K04_PRODUCTION_WORKER,s.newVersion);
   assertK05NewBindings({before:s.productionBindings,
     after:newBindings,buildSha:env("GITHUB_SHA")});
+  await journal(s,"traffic-switch-started");
   run("pnpm",["exec","wrangler","versions","deploy",
     s.newVersion+"@100%","--name",K04_PRODUCTION_WORKER,
     "--message","K05 Production-first "+env("GITHUB_SHA"),
     "--experimental-provision=false","--experimental-auto-create=false","-y"],{
       cwd:REFERENCE,extras:{CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_WRITE_TOKEN")},
     });
+  await journal(s,"traffic-command-returned");
   let stablePasses=0;
   // A 100%-version readback can precede edge/browser-code propagation.
   // Require TWO consecutive fully verified read-only snapshots, while a
@@ -524,6 +550,7 @@ async function deploy(){
   must(stablePasses===2,
     "two stable Production LIVE source/auth/route checks not proven; DO NOT rerun");
   await save({...s,phase:"deployed"});
+  await journal(s,"live-verified");
   console.log("K05 PROD technical LIVE PASS: canonical canary, P05/Kids JS, "+
     "protected APIs, route ON, source and binding freeze, Stage unchanged; "+
     "operator functional acceptance remains outstanding");
@@ -572,6 +599,7 @@ async function record(){
       description:"K05 Production-only technical LIVE PASS; awaiting Fachabnahme",
       environment_url:K04_PRODUCTION_URL},
   });
+  await journal({...s,receiptId:receipt.id},"receipt-signed");
   console.log("K05 PRODUKTION WORKER VERIFIED "+JSON.stringify({
     newProductionVersion:s.newVersion,
     priorProductionVersion:s.productionVersion,
