@@ -86,9 +86,8 @@ describe("K04 canonical Stage/Production runtime admission",()=>{
     });
     // Restore only the existing explicit v17 Preview opt-in; NEVER invent it.
     // The protected Stage T19 marker stays disabled until separate operator GO.
-    const noCalendar=protectedUlcCanonicalRuntimeOptions({
-      ...input,registrationCalendarActivation:undefined,
-    });
+    const {registrationCalendarActivation: _stageCalendar, ...withoutCalendarInput}=input;
+    const noCalendar=protectedUlcCanonicalRuntimeOptions(withoutCalendarInput);
     expect(noCalendar).not.toHaveProperty("registrationCalendarActivation");
     expect(noCalendar.exerciseOptionsPreviewActivation)
       .toBe("t54-verified-isolated-preview");
