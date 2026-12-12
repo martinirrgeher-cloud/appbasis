@@ -138,7 +138,7 @@ const ulcPerf = (() => {
     const round = (value) => Math.round(value * 10) / 10;
     return Object.freeze({
       version: 1,
-      scope: "Browser and Stage Worker lifecycle timings; no SQL or database attribution",
+      scope: "Browser and Stage Worker lifecycle timings, plus protected Production GET phases when released; no SQL or database attribution",
       metrics: Object.freeze([...buckets.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([group, bucket]) => Object.freeze({
