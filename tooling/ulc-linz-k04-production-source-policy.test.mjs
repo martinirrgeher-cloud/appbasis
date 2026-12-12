@@ -1,0 +1,92 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
+import {resolve} from "node:path";
+import {K04_PROD_GO,K04_PROD_WORKFLOW,K04_ACCEPTED_STAGE_SHA} from
+  "./ulc-linz-k04-production-contract.mjs";
+const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
+const read=path=>readFile(resolve(ROOT,path),"utf8");
+
+test("K04 Production is separate manual first-attempt only with locked PROD environment",async()=>{
+  const yaml=await read(".github/workflows/"+K04_PROD_WORKFLOW);
+  assert.match(yaml,/^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(yaml,/^  (push|schedule|pull_request|workflow_run):/m);
+  assert.match(yaml,/github\.event_name == 'workflow_dispatch'/);
+  assert.match(yaml,/github\.ref == 'refs\/heads\/main'/);
+  assert.match(yaml,/GITHUB_RUN_ATTEMPT" = "1"/);
+  assert.match(yaml,/environment: m4-dr/);
+  assert.match(yaml,/group: m6-ulc-production-runtime-config/);
+  assert.match(yaml,/cancel-in-progress: false/);
+  assert.ok(yaml.includes(K04_PROD_GO));
+  assert.doesNotMatch(yaml,/environment:\s*generated-preview-ulc-linz/);
+});
+test("K04 Production explicitly separates source preflight, OFFLINE build, one Prod upload, receipt",async()=>{
+  const yaml=await read(".github/workflows/"+K04_PROD_WORKFLOW);
+  const tool="node tooling/ulc-linz-k04-production-release.mjs ";
+  const phases=["preflight","build","deploy","record","cleanup"];
+  const offsets=phases.map(x=>yaml.indexOf(tool+x));
+  assert.ok(offsets.every(x=>x>=0));
+  assert.deepEqual(offsets,offsets.slice().sort((a,b)=>a-b));
+  assert.match(yaml,/if: always\(\)/);
+  assert.match(yaml,/--check tooling\/ulc-linz-k04-production-release\.mjs/);
+  assert.match(yaml,/ulc-linz-k04-production-contract\.test\.mjs/);
+  assert.match(yaml,/ulc-linz-k04-production-source-policy\.test\.mjs/);
+  assert.doesNotMatch(yaml,/node tooling\/.*(?:migrate|grant|backup).*\.mjs/);
+  assert.doesNotMatch(yaml,/ulc-linz-t(?:14|15|52|54)-production.*\.mjs (?:deploy|release|apply)/);
+});
+test("K04 Production runner uploads only named Production Worker exactly once",async()=>{
+  const code=await read("tooling/ulc-linz-k04-production-release.mjs");
+  const calls=code.match(/command\("pnpm",\["exec","wrangler","deploy"/g)||[];
+  assert.equal(calls.length,1);
+  assert.match(code,/--name",K04_PRODUCTION_WORKER/);
+  assert.doesNotMatch(code,/--name",K04_STAGE_WORKER/);
+  assert.match(code,/extras:\{CLOUDFLARE_API_TOKEN:env\("CLOUDFLARE_API_WRITE_TOKEN"\)\}/);
+  const yaml=await read(".github/workflows/"+K04_PROD_WORKFLOW);
+  const writeToken=(yaml.match(/secrets\.CLOUDFLARE_API_WRITE_TOKEN/g)||[]);
+  assert.equal(writeToken.length,1,"Production write token must enter exactly one deploy step");
+  assert.ok(yaml.indexOf("secrets.CLOUDFLARE_API_WRITE_TOKEN")>
+    yaml.indexOf("name: Publish ONLY Production Worker"));
+  assert.match(code,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
+  assert.match(code,/assertK04V3Database\("production"/);
+  assert.match(code,/assertK04SignedStageFix\(/);
+  assert.match(code,/readT54ProductionEvidence\(/);
+  assert.match(code,/assertK04OnlyProductionReleaseFiles\(/);
+  assert.match(code,/assertK04ProdRuntimeBindings\(/);
+  assert.match(code,/assertK04ProdStageFrozen\(/);
+  assert.match(code,/stableStageSmoke\(/);
+  assert.match(code,/noPriorProductionRun\(\)/);
+});
+test("K04 Production bundle must be BYTE IDENTICAL to signed LIVE Stage, not PR current commit",async()=>{
+  const code=await read("tooling/ulc-linz-k04-production-release.mjs");
+  assert.ok(code.includes("buildSha:K04_ACCEPTED_STAGE_SHA"));
+  assert.ok(code.includes("bundleDigest"));
+  assert.ok(code.includes("hashes[0]===s.stageReceipt.bundleDigest"));
+  assert.ok(code.includes("git(\"diff\",\"--name-only\""));
+  assert.ok(code.includes("K04_ACCEPTED_STAGE_SHA"));
+  assert.equal(K04_ACCEPTED_STAGE_SHA,"eb355c3cfabe5ae65920cd1d50abcd428817614f");
+  assert.doesNotMatch(code,/buildSha:env\("GITHUB_SHA"\)/);
+  assert.match(code,/stageVersion===s\.stageVersion/);
+  assert.match(code,/productionVersion===s\.productionVersion/);
+});
+test("K04 Production must NOT accidentally mix Stage organization or copy Stage calendar rules",async()=>{
+  const code=await read("tooling/ulc-linz-k04-production-release.mjs");
+  assert.match(code,/database_name==="neondb"/);
+  assert.match(code,/principal_name==="ulc_linz_application"/);
+  assert.match(code,/cal\[0\]\.rules>=1/);
+  assert.match(code,/cal\[0\]\.kidsTuesday===true/);
+  assert.match(code,/AS \\"kidsTuesday\\"/);
+  assert.ok(!code.includes("WHERE organization_id='ulc-linz-preview'"));
+  assert.doesNotMatch(code,/INSERT INTO public\.ulc_linz_registration_calendar_rule/i);
+  assert.doesNotMatch(code,/UPDATE public\.ulc_linz_registration_calendar_rule/i);
+  assert.doesNotMatch(code,/DELETE FROM public\.ulc_linz_registration_calendar_rule/i);
+});
+test("K04 Production receipt is separately signed after protected Production and Stage LIVE fence",async()=>{
+  const code=await read("tooling/ulc-linz-k04-production-release.mjs");
+  assert.match(code,/environment:K04_PROD_EVIDENCE/);
+  assert.match(code,/stageUnchanged:true/);
+  assert.match(code,/productionDatabaseWrites:0/);
+  assert.match(code,/roleChanges:0,secretChanges:0/);
+  assert.match(code,/noPriorProductionRun\(\)/);
+  assert.match(code,/assertOrigins\(/);
+});

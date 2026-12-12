@@ -1,0 +1,98 @@
+# K04 Production: NEW, separately approved one-shot canonical Worker update.
+# No historical T14/T15/T52/T54 workflows, DB changes, ACL or secret writes.
+name: ULC K04 canonical Production Worker ONLY (MANUAL GO)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Independent Production approval: ULC-K04-CANONICAL-PRODUCTION-ONLY"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  ulc-k04-production-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'ULC-K04-CANONICAL-PRODUCTION-ONLY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: m4-dr
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANONICAL_PRODUCTION_GO: ${{ inputs.confirmation }}
+    steps:
+      - name: Require independent first-attempt exact main PRODUCTION GO
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$CANONICAL_PRODUCTION_GO" = "ULC-K04-CANONICAL-PRODUCTION-ONLY"
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-k04-canonical-production-release.yml@refs/heads/main" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Independent Production source, signed Stage and one-shot STOP contract (OFFLINE ONLY)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-k04-production-contract.mjs
+          node --check tooling/ulc-linz-k04-production-release.mjs
+          node --test \
+            tooling/ulc-linz-k04-production-contract.test.mjs \
+            tooling/ulc-linz-k04-production-source-policy.test.mjs \
+            tooling/ulc-linz-k04-canonical-release-adapter.test.mjs \
+            tooling/ulc-linz-k04-stage-fix-contract.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: Verify signed Stage FIX, T54 Production, exact four Hyperdrives, active calendar guard and v3 role (SQL READ ONLY)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+        run: node tooling/ulc-linz-k04-production-release.mjs preflight
+      - name: Dry-run BOTH canonical Workers and compare exact JS digest to signed LIVE Stage (NO PROVIDER WRITE)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-k04-production-release.mjs build
+      - name: Publish ONLY Production Worker, preserve Stage, verify 4 LIVE origin auth binding and calendar probes
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-k04-production-release.mjs deploy
+      - name: Sign independent K04 Production-only LIVE receipt, Production user Fachabnahme separate
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-k04-production-release.mjs record
+      - name: Remove ONLY generated Production release configs
+        if: always()
+        run: node tooling/ulc-linz-k04-production-release.mjs cleanup
