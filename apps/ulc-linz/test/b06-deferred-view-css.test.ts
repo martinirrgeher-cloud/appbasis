@@ -59,6 +59,12 @@ describe("B06 modular CSS without feature loss", () => {
     expect(saved).toBeGreaterThan(100_000);
     expect(saved).toBeGreaterThan(ULC_LINZ_APP_CSS.length * 0.4);
     expect(saved).toBeLessThan(deferred);
+    for (const key of ["catalog", "training", "users", "youth"] as const) {
+      const marker = "/* ulc-b06-css-slot-" + key + "-do-not-remove */";
+      expect(ULC_LINZ_APP_CORE_CSS.split(marker)).toHaveLength(2);
+      expect(ULC_LINZ_APP_CSS).not.toContain(marker);
+      expect(ULC_LINZ_DEFERRED_CSS[key].length).toBeGreaterThan(1000);
+    }
     expect(ULC_LINZ_APP_CSS).toContain(ULC_U12_CSS);
     expect(ULC_LINZ_APP_CSS).toContain(ULC_U14_CSS);
     expect(ULC_LINZ_APP_CSS).toContain(ULC_KIDS_CSS);
