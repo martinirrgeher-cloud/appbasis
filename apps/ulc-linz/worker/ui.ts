@@ -898,7 +898,25 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
 </html>
 `;
 
-export const ULC_LINZ_APP_CSS = `${ULC_DESIGN_SYSTEM_CSS}
+/** B06: CSS required only by an opened view. All original rules stay in the legacy /app.css contract. */
+const ULC_LINZ_DEFERRED_CSS_MARKERS = Object.freeze({
+  catalog: "/* ulc-b06-css-slot-catalog-do-not-remove */",
+  training: "/* ulc-b06-css-slot-training-do-not-remove */",
+  users: "/* ulc-b06-css-slot-users-do-not-remove */",
+  youth: "/* ulc-b06-css-slot-youth-do-not-remove */",
+});
+export const ULC_LINZ_DEFERRED_CSS = Object.freeze({
+  catalog: `${ULC_EXERCISE_CATALOG_CSS}
+${ULC_EXERCISE_OPTIONS_CSS}`,
+  training: `${ULC_TRAINING_BLOCKS_CSS}
+${ULC_TRAINING_PLANS_CSS}
+${ULC_TRAINING_DOCUMENTATION_CSS}`,
+  users: `${ULC_USER_ADMIN_CSS}`,
+  youth: `${ULC_U12_CSS}
+${ULC_U14_CSS}
+${ULC_KIDS_CSS}`,
+});
+export const ULC_LINZ_APP_CORE_CSS = `${ULC_DESIGN_SYSTEM_CSS}
 :root {
   --accent: var(--ab-brand-primary);
   --accent-foreground: var(--ab-brand-contrast);
@@ -1942,11 +1960,8 @@ body.countdown-screen-active #countdown .timer-actions .button {
   .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-panel { padding: 20px; }
 }
-${ULC_EXERCISE_CATALOG_CSS}
-${ULC_EXERCISE_OPTIONS_CSS}
-${ULC_TRAINING_BLOCKS_CSS}
-${ULC_TRAINING_PLANS_CSS}
-${ULC_TRAINING_DOCUMENTATION_CSS}
+${ULC_LINZ_DEFERRED_CSS_MARKERS.catalog}
+${ULC_LINZ_DEFERRED_CSS_MARKERS.training}
 ${ULC_TRAINING_PAGE_HEADER_CSS}
 ${ULC_NETWORK_STATUS_CSS}
 ${ULC_START_HELP_CSS}
@@ -2285,7 +2300,7 @@ ${ULC_START_HELP_CSS}
 }
 .masterdata-icon-action__label { display: none; }
 
-${ULC_USER_ADMIN_CSS}
+${ULC_LINZ_DEFERRED_CSS_MARKERS.users}
 
 /* Athletes: multi-field create is one overlay, not a sequence of forms. */
 .athlete-create-extras { margin: 16px 0 4px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
@@ -2334,17 +2349,66 @@ ${ULC_USER_ADMIN_CSS}
 @media (max-width:375px) { .kindertraining-week-actions button { font-size:.75rem; padding:4px 6px; } }
 
 #app-nav-attendance[aria-expanded="true"] { background: var(--ab-brand-soft); color: var(--ab-brand-primary); }
-${ULC_U12_CSS}
-${ULC_U14_CSS}
-${ULC_KIDS_CSS}
+${ULC_LINZ_DEFERRED_CSS_MARKERS.youth}
 ${ULC_YOUTH_CATEGORY_CSS}
 ${ULC_REGISTRATION_CALENDAR_CSS}
-${ULC_ENVIRONMENT_CSS}
-`;
-
+${ULC_ENVIRONMENT_CSS}`;
+// Historical unversioned /app.css always preserves every rule in the original order.
+export const ULC_LINZ_APP_CSS = (
+  Object.keys(ULC_LINZ_DEFERRED_CSS) as Array<keyof typeof ULC_LINZ_DEFERRED_CSS>
+).reduce((css, key) => css.replace(
+  ULC_LINZ_DEFERRED_CSS_MARKERS[key], ULC_LINZ_DEFERRED_CSS[key]),
+  ULC_LINZ_APP_CORE_CSS,
+);
+// A separate immutable fingerprint per CSS area avoids re-downloading unrelated views.
+export const ULC_LINZ_DEFERRED_CSS_ASSETS = Object.freeze({
+  catalog: "/assets/ulc-css-catalog-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.catalog) + ".css",
+  training: "/assets/ulc-css-training-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.training) + ".css",
+  users: "/assets/ulc-css-users-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.users) + ".css",
+  youth: "/assets/ulc-css-youth-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.youth) + ".css",
+});
 export const ULC_LINZ_APP_SCRIPT = `${ULC_PERFORMANCE_SCRIPT}
 const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
 const PREPARATION_SECONDS = 3;
+
+// B06: keep feature CSS off the login/home critical path and fetch once on first use.
+const ulcDeferredStylePaths = ${JSON.stringify(ULC_LINZ_DEFERRED_CSS_ASSETS)};
+const ulcDeferredStyleSections = Object.freeze({
+  "masterdata": ["catalog"],
+  "exercise-catalog": ["catalog"],
+  "training-blocks": ["catalog", "training"],
+  "training-plans": ["catalog", "training"],
+  "training-documentation": ["catalog", "training"],
+  "users": ["users"],
+  "u12": ["youth"],
+  "u14": ["youth"],
+  "kids": ["youth"],
+});
+const ulcDeferredStyles = new Map();
+function ulcLoadDeferredStyle(key) {
+  const existing = ulcDeferredStyles.get(key);
+  if (existing) return existing;
+  const href = ulcDeferredStylePaths[key];
+  if (!href) return Promise.reject(new Error('Unknown view style'));
+  const promise = new Promise((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    link.addEventListener('load', () => resolve(), { once: true });
+    link.addEventListener('error', () => {
+      link.remove();
+      ulcDeferredStyles.delete(key);
+      reject(new Error('View stylesheet unavailable'));
+    }, { once: true });
+    document.head.appendChild(link);
+  });
+  ulcDeferredStyles.set(key, promise);
+  return promise;
+}
+async function ulcEnsureViewStyles(section) {
+  await Promise.all((ulcDeferredStyleSections[section] || []).map(ulcLoadDeferredStyle));
+}
+let ulcLatestNavigationRequest = 0;
 
 const elements = {
   loginView: document.querySelector("#login-view"),
@@ -3079,6 +3143,7 @@ function backgroundFlushAttendanceOnLeave(section, dirty, failed, flush) {
 }
 
 async function navigateAppSection(section) {
+  const navigationRequestId = ++ulcLatestNavigationRequest;
   const current = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection || "home";
   if (current === "u12" && section !== "u12") {
     backgroundFlushAttendanceOnLeave("u12",
@@ -3111,6 +3176,15 @@ async function navigateAppSection(section) {
     const closed = await prepareTrainingDocumentationForLeave();
     if (!closed) return false;
   }
+  // The user may navigate elsewhere while a stylesheet is downloading; last request wins.
+  if (navigationRequestId !== ulcLatestNavigationRequest) return false;
+  try {
+    await ulcEnsureViewStyles(section);
+  } catch {
+    showMessage(elements.appSessionMessage, "Die Ansicht konnte nicht geladen werden. Bitte erneut versuchen.");
+    return false;
+  }
+  if (navigationRequestId !== ulcLatestNavigationRequest) return false;
   showAppSection(section);
   return true;
 }
@@ -9183,7 +9257,7 @@ function ulcStaticAssetFingerprint(source: string): string {
 }
 
 export const ULC_LINZ_STATIC_ASSETS = Object.freeze({
-  css: "/assets/ulc-app-" + ulcStaticAssetFingerprint(ULC_LINZ_APP_CSS) + ".css",
+  css: "/assets/ulc-app-" + ulcStaticAssetFingerprint(ULC_LINZ_APP_CORE_CSS) + ".css",
   js: "/assets/ulc-app-" + ulcStaticAssetFingerprint(ULC_LINZ_APP_SCRIPT) + ".js",
 });
 const ULC_LINZ_VERSIONED_HTML = ULC_LINZ_APP_HTML
@@ -9214,12 +9288,23 @@ export function generatedUiResponse(request: Request): Response | null {
   }
   if (pathname === ULC_LINZ_STATIC_ASSETS.css) {
     return staticResponse(
-      ULC_LINZ_APP_CSS,
+      ULC_LINZ_APP_CORE_CSS,
       "text/css; charset=utf-8",
       request.method === "HEAD",
       false,
       true,
     );
+  }
+  for (const key of ["catalog", "training", "users", "youth"] as const) {
+    if (pathname === ULC_LINZ_DEFERRED_CSS_ASSETS[key]) {
+      return staticResponse(
+        ULC_LINZ_DEFERRED_CSS[key],
+        "text/css; charset=utf-8",
+        request.method === "HEAD",
+        false,
+        true,
+      );
+    }
   }
   if (pathname === ULC_LINZ_STATIC_ASSETS.js) {
     return staticResponse(
