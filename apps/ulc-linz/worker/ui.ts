@@ -3119,9 +3119,8 @@ for (const control of document.querySelectorAll("[data-nav-view]")) {
   control.addEventListener("click", () => {
     if (control.disabled) return;
     if (control.dataset.navView === "attendance") {
-      const opening = !appNavAttendanceOpen;
-      setAppNavAttendanceOpen(opening);
-      if (opening) retryKidsAttendanceFromMenu();
+      setAppNavAttendanceOpen(!appNavAttendanceOpen);
+      if (appNavAttendanceOpen) retryKidsAttendanceFromMenu();
       return;
     }
     setAppNavMoreOpen(false);
