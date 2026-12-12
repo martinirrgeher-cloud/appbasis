@@ -906,8 +906,7 @@ async function createMasterdataAthlete(event) {
     // Refresh failure must not prompt a second create (duplicate risk).
     const createdId = result?.athlete?.id;
     closeMasterdataAthleteOverlay();
-    masterdataSnapshot = null;
-    const refreshed = await loadMasterdata(true);
+    const refreshed = await refreshMasterdataAfterMutation();
     if (generation !== masterdataSessionGeneration) return;
     if (youthSource) {
       if (context.source === "u14") {
@@ -1056,8 +1055,7 @@ async function reactivateMasterdataEntity(action) {
       "/api/modules/athletes/masterdata/" + type + "/" + encodeURIComponent(id) + "/reactivate",
       { method: "POST" },
     );
-    masterdataSnapshot = null;
-    await loadMasterdata(true);
+    await refreshMasterdataAfterMutation();
   } catch (error) {
     showMessage(elements.masterdataMessage,
       error?.status === 403
@@ -1084,8 +1082,7 @@ async function deactivateMasterdataEntity(action) {
       "/api/modules/athletes/masterdata/" + type + "/" + encodeURIComponent(id) + "/deactivate",
       { method: "POST" },
     );
-    masterdataSnapshot = null;
-    await loadMasterdata(true);
+    await refreshMasterdataAfterMutation();
   } catch (error) {
     showMessage(
       elements.masterdataMessage,
@@ -1135,8 +1132,7 @@ async function submitMasterdataForm(path, body, form) {
     if (form === elements.athleteGroupForm && elements.athleteGroupStartedOn) {
       elements.athleteGroupStartedOn.value = localDateValue(new Date());
     }
-    masterdataSnapshot = null;
-    const refreshed = await loadMasterdata(true);
+    const refreshed = await refreshMasterdataAfterMutation();
     if (refreshed) {
       showMessage(elements.masterdataSuccess, "Stammdaten wurden gespeichert.");
     } else {
