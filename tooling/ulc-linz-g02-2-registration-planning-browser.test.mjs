@@ -6,8 +6,30 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-const registrationSource = readFileSync(new URL("../apps/ulc-linz/worker/ui.ts", import.meta.url), "utf8");
-const planSource = readFileSync(new URL("../apps/ulc-linz/worker/training-plans-ui.ts", import.meta.url), "utf8");
+// Test the real production function after B07's byte-exact source composition.
+const registrationSource = [
+  readFileSync(new URL("../apps/ulc-linz/worker/ui.ts", import.meta.url), "utf8"),
+  readFileSync(new URL("../apps/ulc-linz/worker/self-registration-controller-script.ts", import.meta.url), "utf8"),
+].join("\n");
+// B10: read the actual emitted Browser-JS from every ordered source fragment.
+// A source-only wrapper in training-plans-ui.ts no longer contains function bodies.
+const planFragments = [
+  "model", "overview", "editor", "picker", "persistence",
+];
+const planSource = planFragments.map((part) => {
+  const source = readFileSync(new URL(
+    "../apps/ulc-linz/worker/training-plan-" + part + "-controller-script.ts",
+    import.meta.url,
+  ), "utf8");
+  const marker = " = \`";
+  const begin = source.indexOf(marker);
+  const end = source.lastIndexOf("\`;");
+  assert.ok(begin >= 0 && end > begin, "Missing active planning script fragment: " + part);
+  // Evaluate the source-owned template string only, not the controller code.
+  const emitted = new Function("return \`" + source.slice(begin + marker.length, end) + "\`;")();
+  assert.equal(typeof emitted, "string", "Invalid planning JS fragment: " + part);
+  return emitted;
+}).join("");
 
 // Execute actual production functions in a browser component smoke; this does
 // not claim to be a logged-in app E2E or use any personal/preview data.

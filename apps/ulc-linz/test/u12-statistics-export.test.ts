@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ULC_LINZ_APP_HTML, ULC_LINZ_APP_SCRIPT } from "../worker/ui";
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 
 describe("ULC Nachwuchsstatistik CSV-Export", () => {
   it("exposes a disabled export until the requested report is loaded", () => {
@@ -47,7 +48,8 @@ describe("ULC Nachwuchsstatistik CSV-Export", () => {
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
     const csvValue = new Function(
-      ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn u12StatisticsCsvValue;",
+      ULC_YOUTH_SHARED_SCRIPT + "\n" + ULC_LINZ_APP_SCRIPT.slice(start, end) +
+        "\nreturn u12StatisticsCsvValue;",
     )() as (value: unknown) => string;
     for (const input of ["=1+1", "+SUM(A1)", "-1+2", "@cmd", " \t=1+1", "\r+1"]) {
       expect(csvValue(input)).toBe('"' + "'" + input + '"');
