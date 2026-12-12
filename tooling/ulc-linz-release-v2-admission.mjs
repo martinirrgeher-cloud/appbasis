@@ -38,16 +38,19 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
     "independent PR review/comment inventory unavailable or truncated");
   must(!reviews.some(r=>r.state==="CHANGES_REQUESTED"),
     "unresolved review changes requested");
-  must(comments.length===0,
-    "inline review findings require separate resolution and fresh review");
-  // A random public-repository APPROVED review is not a trusted security gate.
+  // Findings on a superseded PR commit stay in GitHub history. Only active
+  // HEAD findings block here; the current bot state must separately attest
+  // that NO unresolved findings remain on the exact final commit.
   const head=pr.head.sha;
+  must(!comments.some(x=>x.commit_id===head),
+    "inline review findings on final HEAD require correction");
   // Codex can report NO findings via a bot-authored issue-comment summary
   // without posting a GitHub PullRequestReview object (as in B14.1 PR #908).
   const botReports=issueComments.filter(x=>
     x.user?.login==="chatgpt-codex-connector[bot]"&&
     typeof x.body==="string"&&x.body.includes("<!-- codex-review-state:v1 "));
-  const reviewed=botReports.some(x=>{
+  const latest=botReports.at(-1);
+  const reviewed=latest!==undefined&&[latest].some(x=>{
     const token=x.body.match(/<!-- codex-review-state:v1 ([^\n]*?) -->/);
     if(!token)return false;
     try{
@@ -113,4 +116,61 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     sourceMode:bootstrap?"one-time-reviewed-v2-bootstrap":"reviewed-app-only",
   });
+}
+
+/** Verify exact PR-head GitHub Actions; successful MAIN CI is not a
+ * substitute for failed, skipped or incomplete pull_request checks. */
+const WORKFLOW_RUNS=Object.freeze({
+  ci:{path:".github/workflows/ci.yml",
+    names:["PR scope","Quality gate","Identity PostgreSQL E2E"]},
+  risk:{path:".github/workflows/appbasis-release-v2-policy.yml",
+    names:["Classify actual Git diff, verify tests (NO PROVIDER WRITE)"]},
+  policy:{path:".github/workflows/ulc-linz-production-only-source-policy.yml",
+    names:["source-policy-no-provider"]},
+});
+function verifyV2Run({pr,inventory,jobs,kind,required}){
+  const cfg=WORKFLOW_RUNS[kind];
+  must(cfg&&inventory&&Number.isSafeInteger(inventory.total_count)&&
+    Array.isArray(inventory.workflow_runs)&&
+    inventory.total_count===inventory.workflow_runs.length&&
+    inventory.total_count<100,
+    "PR workflow history not exact or truncated: "+kind);
+  if(!required&&inventory.total_count===0)return true;
+  must(inventory.total_count===1,"PR workflow missing or repeated: "+kind);
+  const run=inventory.workflow_runs[0];
+  must(run?.event==="pull_request"&&
+    run.path===cfg.path&&run.head_sha===pr.head.sha&&
+    run.head_branch===pr.head.ref&&
+    run.status==="completed"&&run.conclusion==="success"&&
+    run.run_attempt===1&&Number.isSafeInteger(run.id)&&run.id>0&&
+    Array.isArray(run.pull_requests)&&
+    run.pull_requests.length===1&&
+    run.pull_requests[0]?.number===pr.number&&
+    run.pull_requests[0]?.head?.sha===pr.head.sha,
+    "required PR workflow not completed/success on reviewed HEAD: "+kind);
+  must(jobs&&Array.isArray(jobs.jobs)&&
+    jobs.total_count===jobs.jobs.length&&jobs.total_count<100,
+    "PR workflow jobs not complete: "+kind);
+  for(const name of cfg.names){
+    const hits=jobs.jobs.filter(x=>x.name===name);
+    must(hits.length===1&&hits[0].run_id===run.id&&
+      hits[0].status==="completed"&&hits[0].conclusion==="success"&&
+      hits[0].run_attempt===1,
+      "mandatory PR test failed/skipped/incomplete: "+name);
+  }
+  must(jobs.jobs.every(x=>x.conclusion==="success"||
+    x.conclusion==="skipped"),
+    "PR workflow contains failed or pending jobs: "+kind);
+  return true;
+}
+export function verifyV2PRGates({pr,checks,requirePolicy}={}){
+  must(pr&&SHA.test(pr.head?.sha||"")&&
+    typeof pr.head.ref==="string"&&pr.head.ref.length>0&&
+    checks&&typeof checks==="object"&&
+    typeof requirePolicy==="boolean",
+    "PR evidence or policy applicability missing");
+  verifyV2Run({pr,kind:"ci",required:true,...checks.ci});
+  verifyV2Run({pr,kind:"risk",required:true,...checks.risk});
+  verifyV2Run({pr,kind:"policy",required:requirePolicy,...checks.policy});
+  return true;
 }
