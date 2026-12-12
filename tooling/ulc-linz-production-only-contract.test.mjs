@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {
   PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_EVIDENCE,PERMANENT_PLAN,
+  B14_MASTERDATA_LIVE_BASE_SHA,B14_MASTERDATA_REVIEWED_SHA,
+  B14_MASTERDATA_REVIEW_HEAD,B14_MASTERDATA_SHARED_FILES,
+  B14_MASTERDATA_SOURCE_FILES,B14_MASTERDATA_POLICY_FILES,
+  B14_MASTERDATA_RELEASE_PLAN_FILES,
   PERMANENT_RELEASE_FILES,
   assertPermanentOperator,assertPermanentPlan,assertPreviousProductionReceipt,
   assertPermanentLiveBaseline,assertPermanentCanonicalCandidate,
@@ -118,6 +122,75 @@ test("B12 accepts ONLY independently reviewed B01–B11 source and plan metadata
   stop(()=>assertPermanentPlan({...checkedPlan,sourceDiffPaths:badFiles},{
     ...valid,changedSourcePaths:badFiles,
     actualSourceBlobs:badBlobs,reviewedSourceBlobs:badBlobs}));
+});
+
+test("B14.1 permits exactly nine reviewed source files and one independently reviewed policy upgrade",()=>{
+  assert.equal(B14_MASTERDATA_SHARED_FILES.length,3);
+  assert.equal(B14_MASTERDATA_SOURCE_FILES.length,9);
+  assert.equal(B14_MASTERDATA_POLICY_FILES.length,5);
+  assert.deepEqual(B14_MASTERDATA_RELEASE_PLAN_FILES,
+    [...B14_MASTERDATA_POLICY_FILES,PERMANENT_PLAN].sort());
+
+  const upgrade={sourceSha:"c".repeat(40),
+    pullRequest:909,reviewHeadSha:"d".repeat(40)};
+  const plan={...currentPlan,releaseId:"ulc-b14-1-masterdata-20261212",
+    baseline:{...currentPlan.baseline,sourceSha:B14_MASTERDATA_LIVE_BASE_SHA,
+      environment:PERMANENT_EVIDENCE},
+    reviewed:{sourceSha:B14_MASTERDATA_REVIEWED_SHA,
+      reviewHeadSha:B14_MASTERDATA_REVIEW_HEAD,pullRequest:908},
+    sourceDiffPaths:[...B14_MASTERDATA_SOURCE_FILES],
+    policyUpgrade:upgrade};
+  const blobs=Object.fromEntries(plan.sourceDiffPaths.map(x=>[x,SHA]));
+  const valid={mainSha:NEW,changedSourcePaths:plan.sourceDiffPaths,
+    releasePaths:B14_MASTERDATA_RELEASE_PLAN_FILES,
+    actualSourceBlobs:blobs,reviewedSourceBlobs:blobs};
+  assert.equal(assertPermanentPlan(plan,valid).sourceFiles,9);
+  // A normal manifest-only release cannot smuggle an unreviewed policy change,
+  // and a one-time exception cannot accept a different source/review/baseline.
+  stop(()=>assertPermanentPlan({...plan,policyUpgrade:undefined},valid));
+  stop(()=>assertPermanentPlan({...plan,releaseId:"ulc-b14-1-fake"},valid));
+  stop(()=>assertPermanentPlan({...plan,baseline:{...plan.baseline,
+    sourceSha:NEW}},valid));
+  stop(()=>assertPermanentPlan({...plan,reviewed:{...plan.reviewed,
+    sourceSha:NEW}},valid));
+  stop(()=>assertPermanentPlan({...plan,reviewed:{...plan.reviewed,
+    reviewHeadSha:NEW}},valid));
+  stop(()=>assertPermanentPlan({...plan,reviewed:{...plan.reviewed,
+    pullRequest:907}},valid));
+  stop(()=>assertPermanentPlan({...plan,policyUpgrade:{...upgrade,
+    sourceSha:"invalid"}},valid));
+  stop(()=>assertPermanentPlan({...plan,policyUpgrade:{...upgrade,
+    reviewHeadSha:"invalid"}},valid));
+  stop(()=>assertPermanentPlan({...plan,policyUpgrade:{...upgrade,
+    pullRequest:0}},valid));
+  stop(()=>assertPermanentPlan({...plan,policyUpgrade:{...upgrade,
+    unreviewed:true}},valid));
+  stop(()=>assertPermanentPlan({...plan,policyUpgrade:{...upgrade,
+    sourceSha:B14_MASTERDATA_REVIEWED_SHA}},valid));
+  stop(()=>assertPermanentPlan(plan,{...valid,releasePaths:[PERMANENT_PLAN]}));
+  stop(()=>assertPermanentPlan(plan,{...valid,releasePaths:[
+    ...B14_MASTERDATA_RELEASE_PLAN_FILES,"tooling/ulc-linz-release.mjs"].sort()}));
+  stop(()=>assertPermanentPlan(plan,{...valid,releasePaths:[
+    ...B14_MASTERDATA_RELEASE_PLAN_FILES,
+    ".github/workflows/ulc-linz-production-only-release.yml"].sort()}));
+  stop(()=>assertPermanentPlan(plan,{...valid,
+    actualSourceBlobs:{...blobs,[B14_MASTERDATA_SHARED_FILES[0]]:NEW}}));
+
+  // Also reject attempts to extend the source allowlist beyond the exact
+  // separately reviewed B14.1 SQL/test/evidence three-file scope.
+  for(const path of ["modules/athletes/src/rogue.ts",
+    "modules/exercise-catalog/src/postgres-repository.ts",
+    "modules/athletes/migrations/next.sql",
+    "tooling/ulc-linz-production-only-release.mjs",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    "apps/ulc-linz/migrations/new.sql"]){
+    const files=[...plan.sourceDiffPaths,path].sort();
+    const modified={...plan,sourceDiffPaths:files};
+    const values={...blobs,[path]:SHA};
+    stop(()=>assertPermanentPlan(modified,{...valid,
+      changedSourcePaths:files,actualSourceBlobs:values,
+      reviewedSourceBlobs:values}));
+  }
 });
 
 test("Current release manifest is independent of historical B01–B11 fixture",()=>{

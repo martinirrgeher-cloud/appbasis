@@ -67,6 +67,20 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
   assert.match(plan.reviewed.sourceSha,/^[a-f0-9]{40}$/);
 });
 
+test("B14.1 source fence independently verifies the exact policy-only PR and manifest diff",()=>{
+  assert.match(runner,/plan\.policyUpgrade!==undefined/);
+  assert.match(runner,/git\("merge-base","--is-ancestor",plan\.reviewed\.sourceSha,upgrade\.sourceSha\)/);
+  assert.match(runner,/git\("merge-base","--is-ancestor",upgrade\.sourceSha,sha\)/);
+  assert.match(runner,/JSON\.stringify\(policyDiff\)===JSON\.stringify\(B14_MASTERDATA_POLICY_FILES\)/);
+  assert.match(runner,/JSON\.stringify\(subsequentDiff\)===JSON\.stringify\(\[PERMANENT_PLAN\]\)/);
+  assert.match(runner,/github\("\/pulls\/"\+upgrade\.pullRequest\)/);
+  assert.match(runner,/reviewedPolicyPr\.merge_commit_sha===upgrade\.sourceSha/);
+  assert.match(runner,/reviewedPolicyPr\.head\?\.sha===upgrade\.reviewHeadSha/);
+  assert.ok(runner.indexOf('github("/pulls/"+upgrade.pullRequest)')<
+    runner.indexOf('await verifyGreenMainCI({repo,sha,token:env("GH_TOKEN")}'));
+  assert.doesNotMatch(workflow,/^(?:  )?(?:push|pull_request|schedule|workflow_run):/m);
+});
+
 test("B12 Production-only upload and 100% switch never target Stage",()=>{
   assert.match(runner,/\"--name\",K04_PRODUCTION_WORKER/);
   assert.doesNotMatch(runner,/\"--name\",K04_STAGE_WORKER/);

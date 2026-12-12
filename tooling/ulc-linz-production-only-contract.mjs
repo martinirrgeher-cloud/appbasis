@@ -28,6 +28,39 @@ export const PERMANENT_RELEASE_FILES=Object.freeze([
   "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md",
   PERMANENT_PLAN,
 ].sort());
+// One explicitly reviewed B14.1 source update. No general modules/** wildcard.
+export const B14_MASTERDATA_LIVE_BASE_SHA=
+  "864d38b391c55f0478bb61971ec81dfc8ca9aff7";
+export const B14_MASTERDATA_REVIEWED_SHA=
+  "5b7cb2131dd0bde8893c0c9e164b786429ec0063";
+export const B14_MASTERDATA_REVIEW_HEAD=
+  "5f6995bb5afe174e110df184075dc6bea6112ce1";
+export const B14_MASTERDATA_SHARED_FILES=Object.freeze([
+  "modules/athletes/appbasis.production.json",
+  "modules/athletes/src/postgres-masterdata-repository.ts",
+  "modules/athletes/test/postgres-masterdata-repository.test.ts",
+].sort());
+export const B14_MASTERDATA_SOURCE_FILES=Object.freeze([
+  "apps/ulc-linz/test/athletes-masterdata.postgres.e2e.test.ts",
+  "apps/ulc-linz/test/b08-masterdata-controller-parity.test.ts",
+  "apps/ulc-linz/test/p01-performance-measurement.test.ts",
+  "apps/ulc-linz/worker/masterdata-catalog-controller-script.ts",
+  "apps/ulc-linz/worker/masterdata-editor-controller-script.ts",
+  "apps/ulc-linz/worker/performance-metrics.ts",
+  ...B14_MASTERDATA_SHARED_FILES,
+].sort());
+// Exactly these files may change ONCE between B14.1 source and the
+// separately reviewed policy-upgrade commit. No workflow/source wildcard.
+export const B14_MASTERDATA_POLICY_FILES=Object.freeze([
+  "docs/ulc-linz/B14.1-RELEASE-POLICY-EXCEPTION.md",
+  "tooling/ulc-linz-production-only-contract.mjs",
+  "tooling/ulc-linz-production-only-contract.test.mjs",
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-production-only-workflow.test.mjs",
+].sort());
+export const B14_MASTERDATA_RELEASE_PLAN_FILES=Object.freeze([
+  ...B14_MASTERDATA_POLICY_FILES,PERMANENT_PLAN,
+].sort());
 const SHA=/^[a-f0-9]{40}$/;
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const DIGEST=/^[a-f0-9]{64}$/;
@@ -37,13 +70,33 @@ const must=(yes,why)=>{if(!yes)stop(why);};
 const orderedUnique=xs=>Array.isArray(xs)&&xs.length>0&&
   xs.every(x=>typeof x==="string"&&x.length>0)&&
   JSON.stringify(xs)===JSON.stringify([...new Set(xs)].sort());
-const safeSourcePath=x=>!x.startsWith(".github/")&&
+const isExactB14ReviewedSource=plan=>
+  plan?.baseline?.sourceSha===B14_MASTERDATA_LIVE_BASE_SHA&&
+  plan?.baseline?.environment===PERMANENT_EVIDENCE&&
+  plan?.reviewed?.sourceSha===B14_MASTERDATA_REVIEWED_SHA&&
+  plan?.reviewed?.reviewHeadSha===B14_MASTERDATA_REVIEW_HEAD&&
+  plan?.reviewed?.pullRequest===908;
+const safeSourcePath=(x,plan)=>typeof x==="string"&&!x.startsWith(".github/")&&
   (!x.startsWith("tooling/")||x.endsWith(".test.mjs"))&&
   !/(^|\/)(?:migrations?|proposals?|secrets?)(\/|$)/i.test(x)&&
   !/(^|\/)\.env(?:\.|$)/i.test(x)&&
   !/\.(?:sql|pem|key|p12)$/i.test(x)&&
   !/wrangler\./i.test(x)&&
-  /^(?:apps\/ulc-linz\/(?:worker|test)\/|docs\/ulc-linz\/|tooling\/)/.test(x);
+  (/^(?:apps\/ulc-linz\/(?:worker|test)\/|docs\/ulc-linz\/|tooling\/)/.test(x)||
+    (isExactB14ReviewedSource(plan)&&B14_MASTERDATA_SHARED_FILES.includes(x)));
+const isOneTimeB14PolicyUpgrade=plan=>
+  isExactB14ReviewedSource(plan)&&
+  plan?.releaseId==="ulc-b14-1-masterdata-20261212"&&
+  JSON.stringify(plan.sourceDiffPaths)===
+    JSON.stringify(B14_MASTERDATA_SOURCE_FILES)&&
+  object(plan.policyUpgrade)&&
+  JSON.stringify(Object.keys(plan.policyUpgrade).sort())===
+    JSON.stringify(["pullRequest","reviewHeadSha","sourceSha"])&&
+  SHA.test(plan.policyUpgrade.sourceSha)&&
+  SHA.test(plan.policyUpgrade.reviewHeadSha)&&
+  Number.isSafeInteger(plan.policyUpgrade.pullRequest)&&
+  plan.policyUpgrade.pullRequest>0&&
+  plan.policyUpgrade.sourceSha!==plan.reviewed.sourceSha;
 
 export function assertPermanentOperator(env){
   must(env?.GITHUB_REPOSITORY==="martinirrgeher-cloud/appbasis"&&
@@ -80,7 +133,7 @@ export function assertPermanentPlan(plan,{mainSha,changedSourcePaths,releasePath
     SHA.test(mainSha||""),
     "reviewed release plan fields/immutable source identities invalid");
   must(orderedUnique(plan.sourceDiffPaths)&&
-    plan.sourceDiffPaths.every(safeSourcePath)&&
+    plan.sourceDiffPaths.every(path=>safeSourcePath(path,plan))&&
     orderedUnique(changedSourcePaths)&&
     JSON.stringify(changedSourcePaths)===JSON.stringify(plan.sourceDiffPaths),
     "live source change list not exactly the approved reviewed diff");
@@ -89,8 +142,13 @@ export function assertPermanentPlan(plan,{mainSha,changedSourcePaths,releasePath
   // must never drift silently together with an ordinary app update.
   const installation=plan.baseline.environment===
     "ulc-linz-k05-production-first-evidence";
+  // A single, independently reviewed policy upgrade may accompany the B14.1
+  // manifest. All subsequent releases remain manifest-only.
+  const special=plan.policyUpgrade!==undefined;
+  if(special)must(isOneTimeB14PolicyUpgrade(plan),
+    "B14.1 policy exception lacks exact source, PR, review and upgrade identity");
   const expectedReleasePaths=installation?PERMANENT_RELEASE_FILES:
-    [PERMANENT_PLAN];
+    special?B14_MASTERDATA_RELEASE_PLAN_FILES:[PERMANENT_PLAN];
   must(orderedUnique(releasePaths)&&
     JSON.stringify(releasePaths)===JSON.stringify(expectedReleasePaths),
     "release tooling must be installed once; later updates edit only reviewed manifest");
