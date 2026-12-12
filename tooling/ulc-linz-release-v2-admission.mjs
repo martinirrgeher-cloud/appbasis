@@ -24,9 +24,15 @@ const uniqueSorted=values=>Array.isArray(values)&&values.length>0&&
 // Central request routing, SQL connection and bootstrap are authorization-
 // sensitive even when their filenames contain no auth/security keyword.
 const PROTECTED_RUNTIME=Object.freeze(new Set([
+  "apps/ulc-linz/worker/app.ts",
   "apps/ulc-linz/worker/index.ts",
   "apps/ulc-linz/worker/postgres.ts",
   "apps/ulc-linz/worker/ui.ts",
+  "apps/ulc-linz/worker/preview.ts",
+  "apps/ulc-linz/worker/lifecycle.ts",
+  "apps/ulc-linz/worker/retention.ts",
+  "apps/ulc-linz/worker/canonical-protected.ts",
+  "apps/ulc-linz/worker/production-protected.ts",
 ]));
 const safePath=path=>typeof path==="string"&&
   !PROTECTED_RUNTIME.has(path)&&
