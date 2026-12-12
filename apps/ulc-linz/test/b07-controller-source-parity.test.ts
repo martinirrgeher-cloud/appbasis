@@ -46,7 +46,7 @@ describe("B07 canonical controller separation, no emitted JS change", () => {
   it("preserves weekly group membership, guarded save, navigation and write boundaries", () => {
     for (const token of [
       "async function bootstrapSelfRegistration()",
-      "async function loadSelfRegistration()",
+      "async function loadSelfRegistration(",
       "async function saveSelfRegistrationProxy(",
       "function prepareSelfRegistrationView()",
       "function shiftIsoDate(",
@@ -54,7 +54,7 @@ describe("B07 canonical controller separation, no emitted JS change", () => {
     ]) expect(ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT).toContain(token);
     for (const token of [
       "async function bootstrapKindertraining()",
-      "async function loadKindertrainingWeek()",
+      "async function loadKindertrainingWeek(",
       "async function saveKindertrainingWeek()",
       "function markKindertrainingWeekDirty(",
       "function refreshKindertrainingWeekControls(",
