@@ -11,7 +11,7 @@
 - **Request-Dispatcher:** `worker/index.ts`, `createGeneratedWorker().fetch` (Zeilen 169–448). Statische Antworten werden zuerst über `generatedUiResponse()` bedient; Backend-Requests nutzen `runtimeConfiguration` und `createGeneratedPostgresApplicationRuntime`. `/api/health` ist direkt abgefangen; Fallback-Identity-Routen laufen über `createGeneratedApp` in `worker/app.ts`.
 - **UI-Container:** `worker/ui.ts` (9.272 Zeilen) bindet HTML, CSS und Script-Strings von fachlichen UI-Modulen in **eine** `ULC_LINZ_APP_SCRIPT`-Vorlage ein. `generatedUiResponse()` (ab Zeile 9193) liefert HTML, Datenschutz, versionierte JS/CSS-Dateien und ungecachte `/app.js`-/`/app.css`-Aliasdateien. Ein im Menü verstecktes Modul ist deshalb nicht automatisch aus dem JS-Bundle ausgeschlossen.
 - **Runtime-/DB-Dienste:** `worker/postgres.ts` (1.031 Zeilen) erzeugt unter anderem Identity, Permissions, Stammdaten, Katalog, Blöcke, Pläne, Dokumentation, Kindertraining, Anmeldung, Kalender, U12/U14/Kids, Statistik, Benutzerverwaltung sowie Audit-/Security-Logging. Schema- und Role-Readiness-Guards sind Teil des Laufzeitvertrags.
-- **Offline-Buildvertrag:** `tooling/ulc-linz-k03c-canonical-offline-build.mjs` baut mit `wrangler --dry-run` denselben kanonischen Entrypoint für beide Ziele und vergleicht JS-Bundle-Digests; `tooling/ulc-linz-k04-canonical-release-adapter.mjs` fixiert Worker-Identitäten, getrennte Hyperdrives, Origins und Schutzbedingungen. **Dies ist Quellvertrags-Evidenz, kein in B01/B02 neu durchgeführter Bundle-Test.**
+- **Offline-Buildvertrag:** `tooling/ulc-linz-k03c-canonical-offline-build.mjs` baut mit `wrangler --dry-run` denselben kanonischen Entrypoint für beide Ziele und vergleicht JS-Bundle-Digests; `tooling/ulc-linz-k04-canonical-release-adapter.mjs` fixiert Worker-Identitäten, getrennte Hyperdrives, Origins und Schutzbedingungen. **Dieser Adapter importiert außerdem `P05_REVISION` aus `ulc-linz-p05-stage-candidate.mjs` (Zeile 15): nicht den gesamten P01–P05-Provenienzpfad blind löschen.** Dies ist Quellvertrags-Evidenz, kein in B01/B02 neu durchgeführter Bundle-Test.
 - **K05 Production-first:** `tooling/ulc-linz-k05-production-first-contract.mjs` gestattet für den dafür vorgesehenen einmaligen Release nur ausdrücklich freigegebene Git-Dateien nach K04-Basispunkt. Ein neuer B01/B02-Dokumentationsmerge auf `main` könnte diesen Source-Scope verletzen. Deshalb dieses Paket ausschließlich **als nicht gemergter Dokumentations-PR** bis zum Ende des getrennten K05-Gates behandeln.
 
 ## 2. B01 – UI-/API-/Worker-Funktionspfade
@@ -53,16 +53,17 @@ Alle folgenden Pfade sind **in der geprüften Quelle vorhanden und verdrahtet**.
 - `production-exercise-catalog-standard.ts` ist ein weiterer historischer Entrypoint mit eigenen Production-Optionen. Nicht vom kanonischen Entrypoint direkt importiert; Referenzen aus historischen Workflows/Tests gesondert prüfen.
 - `data-export.ts`, `data-export-service.ts`, `data-export-postgres.ts`: Datenschutz-/Export-Verträge, keine aus dem zentralen HTTP-Router unmittelbar sichtbare Export-Route. Kein Löschkandidat ohne Operator- und M5-Vertragsprüfung.
 - `training-documentation-service.ts` ist **aktiv transitiv**: `training-documentation-http.ts` importiert den Dienst, dieser `training-plans-service.ts`. Es ist **kein** freier Löschkandidat. Den gemeinsamen `@appbasis/training-documentation`-Pfad daneben nur mit Vertrags-/Regressionstest konsolidieren.
-- `exercise-catalog-single-sheet.ts` enthält Excel-Converter/Workbook-Helfer. Nicht direkt aus den sieben Wurzeln importiert; kann für historischen T39/T41/T54-Dateivertrag weiterhin gebraucht werden.
+- `exercise-catalog-single-sheet.ts` enthält Excel-Converter/Workbook-Helfer. **Tatsächliche historische Quellverwendung nachgewiesen**: `tooling/ulc-linz-t41-prod-catalog-candidate.mjs:80` liest die Datei und T45/T54 enthalten `exercise-catalog-single-sheet.test.ts` in den Prüfpfaden. Daher **BEHALTEN**; kein freier Löschkandidat.
 - `registration-schedule-policy.ts`, `training-session-write-actor.ts`, `training-session-write-scope.ts`, `training-block-usage-ownership.ts` und `user-admin-permission-profiles.ts` sind **über die aktiven Kalender-/Anmelde-, Session-/Schreibschutz-, Plan- und Benutzer-Access-Dateien nachgewiesen transitiv referenziert**; **BEHALTEN**.
 
 ### Die 32 außerhalb der sieben Standard-Root-Importgraphen – vollständige Datei-Liste
 
-**5 mögliche Alt-/Sonderentrypoints bzw. Importhelfer, Einstufung NOCH PRÜFEN (nicht löschen):**
-`exercise-catalog-single-sheet.ts`, `preview-exercise-catalog-quiesced.ts`, `preview-exercise-catalog-runtime.ts`, `preview-exercise-catalog-standard.ts`, `production-exercise-catalog-standard.ts`.
+**4 mögliche alternative Worker-Entrypoints, Einstufung NOCH PRÜFEN (nicht löschen):**
+`preview-exercise-catalog-quiesced.ts`, `preview-exercise-catalog-runtime.ts`, `preview-exercise-catalog-standard.ts`, `production-exercise-catalog-standard.ts`.
 Bei diesen ist vor einer Entfernung insbesondere nachzusehen, ob ein Build-/Releaseskript, ein früher signierter Blob, eine Rückfallversion oder ein Excel-Vertrag sie verwendet.
 
-**27 Operator-/Sicherheits-/Privacy-/Migrations-/Recovery-Bausteine, Einstufung BEHALTEN (auch wenn sie nicht im Standard-HTTP-Bundle liegen):**
+**28 Dateien mit ausdrücklicher Erhaltspflicht, Einstufung BEHALTEN (auch wenn sie nicht im Standard-HTTP-Bundle liegen):**
+`exercise-catalog-single-sheet.ts` (**historischer T41-XLSX-Quellvertrag**: `tooling/ulc-linz-t41-prod-catalog-candidate.mjs`, Zeile 80; sowie T45/T54-Testpfade),
 `athlete-subject-deletion-recovery.ts`,
 `data-export-postgres.ts`,
 `data-export-service.ts`,
@@ -90,9 +91,9 @@ Bei diesen ist vor einer Entfernung insbesondere nachzusehen, ob ein Build-/Rele
 `training-subject-marked-history-rehearsal.ts`,
 `training-subject-privacy-postgres.ts`,
 `unstructured-history-readonly.ts`.
-Die Einstufung BEHALTEN bedeutet **keine Feststellung aktiver Cloudflare-Nutzung**, sondern konservativen Erhalt expliziter Betriebs- und Schutzverträge gemäß Betreiberweisung.
+Die Einstufung BEHALTEN bedeutet **keine Feststellung aktiver Cloudflare-Nutzung**, sondern konservativen Erhalt expliziter Betriebs-, Quellprovenienz- und Schutzverträge gemäß Betreiberweisung.
 
-**Gesamt:** 5 + 27 = **32**. Nicht zu verwechseln mit den sechs nachträglich als transitiv aktiv nachgewiesenen Dateien; diese gehören zu den **89** erreichten Worker-Dateien.
+**Gesamt:** 4 + 28 = **32**. Nicht zu verwechseln mit den sechs nachträglich als transitiv aktiv nachgewiesenen Dateien; diese gehören zu den **89** erreichten Worker-Dateien.
 
 ## 4. Kandidatenliste: ENTFERNEN / BEHALTEN / NOCH PRÜFEN
 
@@ -106,7 +107,7 @@ Die Einstufung BEHALTEN bedeutet **keine Feststellung aktiver Cloudflare-Nutzung
 | `/app.js`, `/app.css` unversionierte Aliase | **NOCH PRÜFEN** | Aktuell weiterhin im HTTP-Server; nur nach Client-, Service-Worker-, Cache- und Ref-Test entfernen |
 | `app.ts` zweite `/api/health`-Route | **NOCH PRÜFEN** | `index.ts` fängt die normale Root-Route vorher ab; Hono-Modul kann aber separat getestet/benutzt werden |
 | `preview-exercise-catalog-*.ts`, `production-exercise-catalog-standard.ts` | **NOCH PRÜFEN** | Alternative historische Worker-Einstiege; zuerst alle Release-/Rollback-/Testreferenzen inventarisieren |
-| `exercise-catalog-single-sheet.ts` | **NOCH PRÜFEN** | Nicht direkt aus Root importiert; XLSX-Transformations-/Altformatvertrag möglicherweise erforderlich |
+| `exercise-catalog-single-sheet.ts` | **BEHALTEN** | T41-Candidate liest den Source ausdrücklich (`tooling/ulc-linz-t41-prod-catalog-candidate.mjs:80`); T45/T54-Regressionsprüfungen nennen den XLSX-Test |
 | `training-documentation-service.ts`, `registration-schedule-policy.ts`, `training-session-write-(actor|scope).ts`, `training-block-usage-ownership.ts`, `user-admin-permission-profiles.ts` | **BEHALTEN** | Über Doku-HTTP, Kalender/Anmeldung, Session-Schreibschutz, Plan-Usage und Benutzer-Access transitiv im Laufzeitgraph nachgewiesen |
 | `data-export-*.ts` | **NOCH PRÜFEN** | Nicht vom aktiven Standard-HTTP-Root erreichbar; Privacy-/Operator-/M5-Kontrakte erhalten |
 | Alte `tooling/ulc-linz-p01..p05-stage-candidate.mjs` | **NOCH PRÜFEN** | In aktuellen K04-/K05-Guards und signierter Provenienz teils ausdrücklich referenziert; historisch ≠ entbehrlich |
