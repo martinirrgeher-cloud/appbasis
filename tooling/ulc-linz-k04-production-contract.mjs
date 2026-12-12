@@ -50,6 +50,7 @@ export function assertK04SignedStageFix({deployment,status,run,jobs,
   must(object(deployment)&&deployment.id===K04_ACCEPTED_STAGE_DEPLOYMENT&&
     deployment.environment===K04_FIX_EVIDENCE&&
     deployment.sha===K04_ACCEPTED_STAGE_SHA&&
+    deployment.creator?.login==="github-actions[bot]"&&
     object(x)&&x.kind==="k04-stage-fix-live"&&
     x.mainSha===K04_ACCEPTED_STAGE_SHA&&
     x.runId===K04_ACCEPTED_STAGE_RUN&&
@@ -61,7 +62,12 @@ export function assertK04SignedStageFix({deployment,status,run,jobs,
     x.databaseWrites===0&&x.permissionChanges===0&&
     x.recoveryEvidenceId===K04_RECOVERY_DEPLOYMENT&&
     HEX64.test(x.bundleDigest||"")&&
-    Array.isArray(status)&&status.length===1&&status[0].state==="success"&&
+    Array.isArray(status)&&status.length===1&&
+    status[0].state==="success"&&
+    status[0].creator?.login==="github-actions[bot]"&&
+    status[0].environment_url===K04_STAGE_URL&&
+    status[0].description===
+      "K04 Stage FIX technical LIVE PASS; awaiting group-calendar user test"&&
     object(run)&&run.id===K04_ACCEPTED_STAGE_RUN&&
     run.event==="workflow_dispatch"&&
     run.head_branch==="main"&&
