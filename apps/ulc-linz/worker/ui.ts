@@ -54,6 +54,7 @@ import { ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT } from "./self-registration-con
 import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "./irrgeher-weekly-controller-script";
 import { ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT } from "./masterdata-catalog-controller-script";
 import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "./masterdata-editor-controller-script";
+import { ULC_YOUTH_SHARED_SCRIPT } from "./youth-shared-script";
 
 export const ULC_LINZ_APP_HTML = `<!doctype html>
 <html lang="de">
@@ -3287,6 +3288,7 @@ ${ULC_USER_ADMIN_SCRIPT}
 
 ${ULC_YOUTH_CATEGORY_SCRIPT}
 
+${ULC_YOUTH_SHARED_SCRIPT}
 ${ULC_U12_SCRIPT}
 ${ULC_U14_SCRIPT}
 ${ULC_KIDS_SCRIPT}
