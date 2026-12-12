@@ -33,6 +33,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PRODUCTION_OPERATOR_GO: ${{ inputs.confirmation }}
       EXPECTED_MAIN_SHA: ${{ github.sha }}
+      ULC_RELEASE_V2_PLAN: "1"
     steps:
       - name: Require independent Production GO and exact new-main-only main runner BEFORE provider access
         shell: bash
@@ -66,8 +67,10 @@ jobs:
           pnpm install --frozen-lockfile
           node --check tooling/ulc-linz-production-only-contract.mjs
           node --check tooling/ulc-linz-production-only-release.mjs
+          node --check tooling/ulc-linz-release-v2-admission.mjs
           node --test tooling/ulc-linz-production-only-contract.test.mjs \
             tooling/ulc-linz-production-only-workflow.test.mjs \
+            tooling/ulc-linz-release-v2-admission.test.mjs \
             tooling/ulc-linz-k04-production-source-policy.test.mjs
           pnpm --filter @appbasis/app-ulc-linz typecheck
           test -z "$(git status --porcelain)"
