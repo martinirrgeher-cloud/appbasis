@@ -1063,56 +1063,36 @@ export class PostgresAthleteMasterdataRepository {
       `SELECT
          COALESCE((
            SELECT jsonb_agg(to_jsonb(g) ORDER BY g.sort_order, g.name, g.id)
-           FROM (
-             SELECT id, organization_id, name, short_name, description,
-                    attendance_mode, is_active, sort_order
-             FROM appbasis_training_group
-             WHERE organization_id = $1
-           ) AS g
+           FROM (SELECT id, organization_id, name, short_name, description,
+                        attendance_mode, is_active, sort_order
+                 FROM appbasis_training_group WHERE organization_id = $1) AS g
          ), '[]'::jsonb) AS training_groups,
          COALESCE((
            SELECT jsonb_agg(to_jsonb(a) ORDER BY a.last_name, a.first_name, a.id)
-           FROM (
-             SELECT id, organization_id, first_name, last_name,
-                    birth_year, notes, is_active
-             FROM appbasis_athlete
-             WHERE organization_id = $1
-           ) AS a
+           FROM (SELECT id, organization_id, first_name, last_name, birth_year, notes, is_active
+                 FROM appbasis_athlete WHERE organization_id = $1) AS a
          ), '[]'::jsonb) AS athletes,
          COALESCE((
            SELECT jsonb_agg(to_jsonb(t) ORDER BY t.last_name, t.first_name, t.id)
-           FROM (
-             SELECT id, organization_id, first_name, last_name,
-                    phone, email, notes, is_active
-             FROM appbasis_trainer
-             WHERE organization_id = $1
-           ) AS t
+           FROM (SELECT id, organization_id, first_name, last_name, phone, email, notes, is_active
+                 FROM appbasis_trainer WHERE organization_id = $1) AS t
          ), '[]'::jsonb) AS trainers,
          COALESCE((
            SELECT jsonb_agg(to_jsonb(am) ORDER BY am.athlete_id, am.started_on, am.group_id)
-           FROM (
-             SELECT organization_id, athlete_id, group_id,
-                    started_on::text AS started_on, ended_on::text AS ended_on
-             FROM appbasis_athlete_group_membership
-             WHERE organization_id = $1
-           ) AS am
+           FROM (SELECT organization_id, athlete_id, group_id,
+                        started_on::text AS started_on, ended_on::text AS ended_on
+                 FROM appbasis_athlete_group_membership WHERE organization_id = $1) AS am
          ), '[]'::jsonb) AS athlete_group_memberships,
          COALESCE((
            SELECT jsonb_agg(to_jsonb(tm) ORDER BY tm.trainer_id, tm.group_id)
-           FROM (
-             SELECT organization_id, trainer_id, group_id
-             FROM appbasis_trainer_group_membership
-             WHERE organization_id = $1
-           ) AS tm
+           FROM (SELECT organization_id, trainer_id, group_id
+                 FROM appbasis_trainer_group_membership WHERE organization_id = $1) AS tm
          ), '[]'::jsonb) AS trainer_group_memberships,
          COALESCE((
            SELECT jsonb_agg(to_jsonb(ac) ORDER BY ac.athlete_id, ac.priority, ac.contact_name, ac.id)
-           FROM (
-             SELECT id, organization_id, athlete_id, contact_name,
-                    relationship, phone, is_emergency, priority, notes
-             FROM appbasis_athlete_contact
-             WHERE organization_id = $1
-           ) AS ac
+           FROM (SELECT id, organization_id, athlete_id, contact_name,
+                        relationship, phone, is_emergency, priority, notes
+                 FROM appbasis_athlete_contact WHERE organization_id = $1) AS ac
          ), '[]'::jsonb) AS athlete_contacts`,
       [normalizedOrganizationId],
     );
