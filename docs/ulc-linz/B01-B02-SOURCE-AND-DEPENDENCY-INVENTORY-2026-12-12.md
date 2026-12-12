@@ -40,11 +40,11 @@ Alle folgenden Pfade sind **in der geprüften Quelle vorhanden und verdrahtet**.
 
 ## 3. B02 – Abhängigkeits-/Direktreferenz-Inventur
 
-**Mechanisch aus den 7 Einstiegspunkten** `index.ts`, `ui.ts`, `postgres.ts`, `canonical-protected.ts`, `production-protected.ts`, `preview.ts`, `app.ts` und deren expliziten relativen Imports ermittelt:
+**Mechanisch aus den 7 Einstiegspunkten und anschließend mit den relativen Import-Verweisen sämtlicher 121 Worker-TypeScript-Dateien abgeglichen** `index.ts`, `ui.ts`, `postgres.ts`, `canonical-protected.ts`, `production-protected.ts`, `preview.ts`, `app.ts` und deren expliziten relativen Imports ermittelt:
 
 - 121 `.ts`-Dateien unter `apps/ulc-linz/worker/` (Quelle: GitHub-Dateiliste zum Basispunkt).
 - 83 unterschiedliche Dateien sind Einstiegspunkte oder **direkt** von diesen importiert.
-- 38 Dateien werden von diesen sieben Dateien **nicht direkt** importiert. Diese 38 sind **keine Totcode-Menge**: Es gibt transitive, Operator-, Test-, historische und Sicherungsreferenzen. Eine vollständige Reachability aller Chunks ist damit **nicht** bewiesen.
+- 38 Dateien werden von diesen sieben Dateien **nicht direkt** importiert. **6 davon sind nachweislich transitiv im aktiven Laufzeitgraph eingebunden**: `registration-schedule-policy.ts` (Kalender/Anmeldung), `training-block-usage-ownership.ts` (Plan-Usage), `training-documentation-service.ts` (Doku-HTTP), `training-session-write-actor.ts` und `training-session-write-scope.ts` (Session-Repository/HTTP-Fehler) sowie `user-admin-permission-profiles.ts` (User-Access). **Damit 89 der 121 Worker-TS-Dateien direkt oder transitiv über die sieben untersuchten Wurzeln erreichbar; 32 nicht über diese Wurzeln.** Diese 32 sind **keine Totcode-Menge**: andere Worker-Entrypoints, Operator-/Testpfade, historische und Sicherungsreferenzen bleiben vor B03 zu prüfen. Dynamische Imports, Bundler-Effekte und externe GitHub-Referenzen sind durch diese statische Analyse nicht vollständig belegt.
 
 **Bereits konkret untersuchte indirekte/alternative Gruppen:**
 - `lifecycle-service.ts` → `lifecycle.ts`, `scope-persistence.ts`, Training-Subject-History- und Datenschutzpfade; `retention.ts` und `restore-reconciliation.ts` sind geschützte Operator-/Recovery-Bausteine.
@@ -52,9 +52,9 @@ Alle folgenden Pfade sind **in der geprüften Quelle vorhanden und verdrahtet**.
 - `preview-exercise-catalog-runtime.ts` → `preview.ts`, `index.ts`, `postgres.ts` und `exercise-catalog-runtime.ts`; `preview-exercise-catalog-quiesced.ts` und `preview-exercise-catalog-standard.ts` sind alternative Entrypoints, keine Beweise für aktuelle Produktionsnutzung.
 - `production-exercise-catalog-standard.ts` ist ein weiterer historischer Entrypoint mit eigenen Production-Optionen. Nicht vom kanonischen Entrypoint direkt importiert; Referenzen aus historischen Workflows/Tests gesondert prüfen.
 - `data-export.ts`, `data-export-service.ts`, `data-export-postgres.ts`: Datenschutz-/Export-Verträge, keine aus dem zentralen HTTP-Router unmittelbar sichtbare Export-Route. Kein Löschkandidat ohne Operator- und M5-Vertragsprüfung.
-- `training-documentation-service.ts` importiert `training-plans-service.ts`; neben `@appbasis/training-documentation` existiert somit ein älterer projektspezifischer Dienst. Tatsächliche externe Test-/Operator-Verwendung vor Umbau prüfen.
+- `training-documentation-service.ts` ist **aktiv transitiv**: `training-documentation-http.ts` importiert den Dienst, dieser `training-plans-service.ts`. Es ist **kein** freier Löschkandidat. Den gemeinsamen `@appbasis/training-documentation`-Pfad daneben nur mit Vertrags-/Regressionstest konsolidieren.
 - `exercise-catalog-single-sheet.ts` enthält Excel-Converter/Workbook-Helfer. Nicht direkt aus den sieben Wurzeln importiert; kann für historischen T39/T41/T54-Dateivertrag weiterhin gebraucht werden.
-- `registration-schedule-policy.ts`, `training-session-write-actor.ts`, `training-session-write-scope.ts`, `training-block-usage-ownership.ts`, `user-admin-permission-profiles.ts`: nicht direkt aus den sieben Einstiegspunkten importiert; mögliche transitive Fachreferenzen, **nicht** einfach als ungenutzt markieren.
+- `registration-schedule-policy.ts`, `training-session-write-actor.ts`, `training-session-write-scope.ts`, `training-block-usage-ownership.ts` und `user-admin-permission-profiles.ts` sind **über die aktiven Kalender-/Anmelde-, Session-/Schreibschutz-, Plan- und Benutzer-Access-Dateien nachgewiesen transitiv referenziert**; **BEHALTEN**.
 
 ## 4. Kandidatenliste: ENTFERNEN / BEHALTEN / NOCH PRÜFEN
 
@@ -69,7 +69,8 @@ Alle folgenden Pfade sind **in der geprüften Quelle vorhanden und verdrahtet**.
 | `app.ts` zweite `/api/health`-Route | **NOCH PRÜFEN** | `index.ts` fängt die normale Root-Route vorher ab; Hono-Modul kann aber separat getestet/benutzt werden |
 | `preview-exercise-catalog-*.ts`, `production-exercise-catalog-standard.ts` | **NOCH PRÜFEN** | Alternative historische Worker-Einstiege; zuerst alle Release-/Rollback-/Testreferenzen inventarisieren |
 | `exercise-catalog-single-sheet.ts` | **NOCH PRÜFEN** | Nicht direkt aus Root importiert; XLSX-Transformations-/Altformatvertrag möglicherweise erforderlich |
-| `training-documentation-service.ts`, `data-export-*.ts` | **NOCH PRÜFEN** | Nicht direkt aus Root; mögliche ältere Fach-/Privacy-/Operator-Verträge |
+| `training-documentation-service.ts`, `registration-schedule-policy.ts`, `training-session-write-(actor|scope).ts`, `training-block-usage-ownership.ts`, `user-admin-permission-profiles.ts` | **BEHALTEN** | Über Doku-HTTP, Kalender/Anmeldung, Session-Schreibschutz, Plan-Usage und Benutzer-Access transitiv im Laufzeitgraph nachgewiesen |
+| `data-export-*.ts` | **NOCH PRÜFEN** | Nicht vom aktiven Standard-HTTP-Root erreichbar; Privacy-/Operator-/M5-Kontrakte erhalten |
 | Alte `tooling/ulc-linz-p01..p05-stage-candidate.mjs` | **NOCH PRÜFEN** | In aktuellen K04-/K05-Guards und signierter Provenienz teils ausdrücklich referenziert; historisch ≠ entbehrlich |
 | Alte einmalige Actions-/T41-/T52-/T54-/K04-Workflows | **BEHALTEN, alte mutierende Pfade gesperrt lassen** | Historischer signierter Security-/Migration-/Release-Nachweis; niemals blind re-dispatchen |
 | `worker/lifecycle*.ts`, `retention.ts`, `restore-reconciliation.ts`, `protected-*erasure*.ts`, `t07-*.ts`, `training-subject-*.ts` | **BEHALTEN** | Löschschutz, Datenschutz, Restore/Re-Deletion, Audit-Herkunft; nicht mit Fachdatenschutz verwechseln |
@@ -79,10 +80,10 @@ Alle folgenden Pfade sind **in der geprüften Quelle vorhanden und verdrahtet**.
 
 ## 5. Nachzuweisende Punkte und B03-Handoff
 
-1. **B02 offener Endbeleg:** kompletter transitiver Import-/Referenzgraph über Worker, `tooling/`, `.github/workflows/`, Tests, Beleg- und Migrationsdateien; insbesondere alternative Worker-Einstiege und `Txx/Pxx`-Source-Referenzen. Direkte 83/38-Klassifikation allein reicht nicht für eine Löschfreigabe.
+1. **B02 offener Endbeleg:** Der *relative statische Importgraph aller 121 Worker-TS-Dateien* wurde gelesen und 83 direkte plus 6 transitive Runtime-Verbindungen ermittelt. **Nicht vollständig** sind externe Referenzen aus `tooling/`, `.github/workflows/`, Tests, Operator-/Recovery-Einstiegen und die tatsächliche Bundler-Reachability (B05). Die übrigen 32 sind deshalb noch keine Löschfreigabe.
 2. **B05 erforderlich:** referenzbasierte Negativtests (kein genutzter Import, API, Operator-Rollback, Test oder signierter Blob nutzt den Kandidaten), produktive Bundle-/Routen-/Berechtigungs-Regression und Nachweis, dass alter Browser-/PWA-Cache nicht von entfernten Aliases abhängt.
 3. **Konsolidierungsziel B03:** `ui.ts`-/`index.ts`-Monolithen in klare Fach-Owner zerlegen, `youth-attendance-ui.ts`-Stringtransformationen nur kontrolliert ersetzen, aktive U12/U14/Kids-Verträge unverändert erhalten. Den alten Wochencontroller nur nach belegter Funktionsablösung und getrennten Gruppenmodellen entfernen.
 4. **Release-Fence:** B01/B02-Dokumentation nicht auf `main` mergen, bevor K05 Production-first Source-Allowlist, einmaliger GO und mögliche parallele B04/B05-Branches abgeglichen sind. Kein CI-/Review-PASS allein autorisiert einen Worker-Upload.
-5. **Status:** B01 Funktionspfade **quellseitig aufgenommen**; B02 Direktreferenzen und Kandidaten **quellseitig aufgenommen**; komplette Reachability und echte Bundle-Nichtnutzung **noch offen**; B03 und jeder Codeabtrag **STOP**.
+5. **Status:** B01 Funktionspfade **quellseitig aufgenommen**; B02 **121 lokale Worker-TS-Dateien und statische Imports geprüft** (89 in sieben Root-Graphen, 32 außerhalb). Externe Tooling-/Workflow-/Testverwendung und echte Bundle-Nichtnutzung **noch offen**; B03 und jeder Codeabtrag **STOP**.
 
 **Fundstellen:** [worker/index.ts](../../apps/ulc-linz/worker/index.ts), [worker/ui.ts](../../apps/ulc-linz/worker/ui.ts), [worker/postgres.ts](../../apps/ulc-linz/worker/postgres.ts), [worker/youth-area-service.ts](../../apps/ulc-linz/worker/youth-area-service.ts), [worker/youth-attendance-ui.ts](../../apps/ulc-linz/worker/youth-attendance-ui.ts), [K05-Releasevertrag](../../tooling/ulc-linz-k05-production-first-contract.mjs), [Bereinigungs-Issue #864](https://github.com/martinirrgeher-cloud/appbasis/issues/864), [K05-Issue #890](https://github.com/martinirrgeher-cloud/appbasis/issues/890).
