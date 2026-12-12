@@ -219,4 +219,82 @@ describe("ULC P01 browser latency baseline", () => {
     api.reset();
     expect(browser.ulcPerformanceReport().metrics).toEqual([]);
   });
+  it("B13 coalesces only simultaneously pending identical plain module GETs", async () => {
+    const { api, browser } = mount();
+    const begin = ULC_LINZ_APP_SCRIPT.indexOf("const ulcPendingModuleGetRequests = new Map();");
+    const end = ULC_LINZ_APP_SCRIPT.indexOf("// Local, read-only operator diagnostics", begin);
+    expect(begin).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(begin);
+    const requestSource = ULC_LINZ_APP_SCRIPT.slice(begin, end);
+    const inFlight: Array<{ path: string; resolve: (value: Response) => void; reject: (error: Error) => void }> = [];
+    const mockFetch = (path: string) => new Promise<Response>((resolve, reject) => {
+      inFlight.push({ path, resolve, reject });
+    });
+    const requestJson = new Function("ulcPerf", "fetch", "Headers",
+      requestSource + "\\nreturn requestJson;",
+    )(api, mockFetch, Headers) as (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
+    const path = "/api/modules/kindertraining/calendar?weekStart=2026-12-07";
+    const a = requestJson(path);
+    const b = requestJson(path, { method: "GET" });
+    expect(inFlight).toHaveLength(1);
+    inFlight[0]!.resolve(new Response(JSON.stringify({ entries: [1, 2] }), {
+      headers: { "content-type": "application/json" },
+    }));
+    const [first, second] = await Promise.all([a, b]);
+    expect(first).toEqual({ entries: [1, 2] });
+    expect(second).toEqual(first);
+    expect(second).not.toBe(first); // clone+parse must not share a mutable object
+    expect(browser.ulcPerformanceReport().metrics.find(x => x.group === "api.get.kindertraining-calendar")?.calls).toBe(2);
+
+    // Re-opening the same URL after settlement is a NEW authenticated request,
+    // never a persisted response cache.
+    const reloaded = requestJson(path);
+    expect(inFlight).toHaveLength(2);
+    inFlight[1]!.resolve(new Response(JSON.stringify({ entries: [3] }), {
+      headers: { "content-type": "application/json" },
+    }));
+    expect(await reloaded).toEqual({ entries: [3] });
+  });
+
+  it("B13 never shares writes, custom GETs, auth calls or another session epoch", async () => {
+    const { api } = mount();
+    const source = ULC_LINZ_APP_SCRIPT;
+    const begin = source.indexOf("const ulcPendingModuleGetRequests = new Map();");
+    const end = source.indexOf("// Local, read-only operator diagnostics", begin);
+    const inFlight: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
+    const mockFetch = () => new Promise<Response>((resolve, reject) => inFlight.push({ resolve, reject }));
+    const requestJson = new Function("ulcPerf", "fetch", "Headers",
+      source.slice(begin, end) + "\\nreturn requestJson;",
+    )(api, mockFetch, Headers) as (path: string, init?: RequestInit) => Promise<unknown>;
+    const path = "/api/modules/training-plans";
+    const a = requestJson(path);
+    api.reset(); // end of authenticated session; old in-flight read must not carry over
+    const b = requestJson(path);
+    const c = requestJson(path, { headers: { "x-test": "private" } });
+    const d = requestJson(path, { method: "POST", body: "{}" });
+    const e = requestJson(path, { method: "POST", body: "{}" });
+    const f = requestJson("/api/auth/session");
+    const g = requestJson("/api/auth/session");
+    expect(inFlight).toHaveLength(7);
+    for (const pending of inFlight) {
+      pending.resolve(new Response(JSON.stringify({ ok: true }), {
+        headers: { "content-type": "application/json" },
+      }));
+    }
+    await Promise.all([a, b, c, d, e, f, g]);
+
+    const failing = requestJson(path);
+    const identicalFailing = requestJson(path);
+    expect(inFlight).toHaveLength(8);
+    inFlight[7]!.reject(new Error("temporary network error"));
+    await expect(failing).rejects.toMatchObject({ status: 0 });
+    await expect(identicalFailing).rejects.toMatchObject({ status: 0 });
+    const retry = requestJson(path);
+    expect(inFlight).toHaveLength(9);
+    inFlight[8]!.resolve(new Response(JSON.stringify({ retried: true }), {
+      headers: { "content-type": "application/json" },
+    }));
+    expect(await retry).toEqual({ retried: true });
+  });
+
 });
