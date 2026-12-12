@@ -41,6 +41,13 @@ test("K05 has no provider write until independent read-only admission and offlin
   assert.match(yaml,/run: node tooling\/ulc-linz-k05-production-first-release\.mjs deploy/);
   assert.match(yaml,/run: node tooling\/ulc-linz-k05-production-first-release\.mjs record/);
   assert.match(yaml,/if: always\(\)/);
+  const proof=yaml.indexOf("Preserve scrubbed K05 recovery journal");
+  const cleanup=yaml.indexOf("Cleanup ONLY K05 generated");
+  assert.ok(proof>receipt&&cleanup>proof,
+    "signed sanitized recovery artifact MUST survive upload/traffic failure");
+  assert.match(yaml,/actions\/upload-artifact@[a-f0-9]{40}/);
+  assert.match(yaml,/recovery-journal\.json/);
+  assert.match(yaml,/retention-days: 30/);
 });
 
 test("K05 validates both target configs but can mutate Production Worker ONLY",async()=>{
@@ -52,6 +59,9 @@ test("K05 validates both target configs but can mutate Production Worker ONLY",a
   assert.match(code,/assertK05ImmutableLive/);
   assert.match(code,/assertK05AfterDeploy/);
   assert.match(code,/classifyK05PostDeployCanary/);
+  assert.match(code,/assertK05K04RecoveryVersionAttestation/);
+  assert.match(code,/createK05RecoveryJournal/);
+  assert.match(code,/K05_RECOVERY_JOURNAL/);
   assert.match(code,/stablePasses===2/);
   assert.match(code,/assertK05NewBindings/);
   assert.match(code,/verifyGreenMainCI/);
