@@ -54,7 +54,7 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
     "assertPermanentAfterDeploy","classifyPermanentCanary",
     "assertT54ProductionHyperdriveReadback",
     "verifyT41EncryptedBackupJobs","assertOriginsStillBound",
-    "firstAttemptOnly()","GITHUB_RUN_ID","GITHUB_SHA","main moved since",
+    "firstAttemptOnly()","GITHUB_RUN_ID","GITHUB_SHA","main drifted since",
   ]) assert.ok(runner.includes(guard),"missing "+guard);
   assert.ok(runner.includes('git("diff","--name-only",plan.baseline.sourceSha+'));
   assert.ok(runner.includes('sourcePr')===false); // use named immutable PR readback variable
