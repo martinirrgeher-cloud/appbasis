@@ -1,0 +1,810 @@
+/**
+ * B07: Controller extracted from worker/ui.ts without altering its runtime JS.
+ * The app still concatenates this script into the same shared scope, so
+ * existing state, CAS/autosave and event handlers keep their exact behavior.
+ * Do not turn this into an independently loaded script without a scope audit.
+ */
+export const ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT = `
+async function bootstrapSelfRegistration() {
+  const generation = attendanceSessionGeneration;
+  selfRegistrationReady = false;
+  selfRegistrationLoading = false;
+  selfRegistrationSavingKeys = new Set();
+  selfRegistrationWeekStart = localWeekStart(new Date());
+  selfRegistrationWeekLoaded = false;
+  selfRegistrationOptions = [];
+  selfRegistrationNoteDrafts.clear();
+  closeSelfRegistrationProxy();
+  renderSelfRegistrationWeekLabel();
+  renderSelfRegistration();
+  refreshAppAvailability();
+
+  const probeDate = localIsoDate(new Date());
+  try {
+    const probe = await requestJson(
+      "/api/modules/kindertraining/registration?sessionDate=" +
+        encodeURIComponent(probeDate),
+    );
+    if (generation !== attendanceSessionGeneration) return;
+    if (
+      probe?.sessionDate !== probeDate ||
+      !Array.isArray(probe?.options) ||
+      !probe.options.every((option) =>
+        isSelfRegistrationOption(option, probeDate),
+      )
+    ) {
+      throw new Error("INVALID_SELF_REGISTRATION_CONTRACT");
+    }
+    // The single day GET proves access and contract. The other six
+    // weekday GETs are deferred until the registration screen is opened.
+    selfRegistrationReady = true;
+    selfRegistrationWeekLoaded = false;
+    renderSelfRegistration();
+    refreshAppAvailability();
+  } catch (error) {
+    if (generation !== attendanceSessionGeneration) return;
+    selfRegistrationReady = false;
+    selfRegistrationOptions = [];
+    if (error?.status !== 403) {
+      showMessage(
+        elements.registrationMessage,
+        "Die Trainingsanmeldung konnte nicht geladen werden.",
+      );
+    }
+    renderSelfRegistration();
+    refreshAppAvailability();
+  }
+}
+
+async function loadSelfRegistration(
+  bootstrap = false,
+  prefetched = new Map(),
+) {
+  if (selfRegistrationLoading || (!selfRegistrationReady && !bootstrap)) return;
+  const generation = attendanceSessionGeneration;
+  const weekStart =
+    selfRegistrationWeekStart || localWeekStart(new Date());
+  const dates = registrationWeekDates(weekStart);
+  const wasReady = selfRegistrationReady;
+  selfRegistrationLoading = true;
+  showMessage(elements.registrationMessage, "");
+  showMessage(elements.registrationSuccess, "");
+  renderSelfRegistrationWeekLabel();
+  renderSelfRegistration();
+  refreshAppAvailability();
+
+  try {
+    const payloads = await Promise.all(
+      dates.map((sessionDate) =>
+        prefetched.has(sessionDate)
+          ? Promise.resolve(prefetched.get(sessionDate))
+          : requestJson(
+              "/api/modules/kindertraining/registration?sessionDate=" +
+                encodeURIComponent(sessionDate),
+            ),
+      ),
+    );
+    if (generation !== attendanceSessionGeneration) return;
+    const options = [];
+    for (let index = 0; index < dates.length; index += 1) {
+      const sessionDate = dates[index];
+      const payload = payloads[index];
+      if (
+        payload?.sessionDate !== sessionDate ||
+        !Array.isArray(payload?.options) ||
+        !payload.options.every((option) =>
+          isSelfRegistrationOption(option, sessionDate),
+        )
+      ) {
+        throw new Error("INVALID_SELF_REGISTRATION_CONTRACT");
+      }
+      options.push(...payload.options);
+    }
+    selfRegistrationWeekStart = weekStart;
+    selfRegistrationOptions = options;
+    selfRegistrationWeekLoaded = true;
+    selfRegistrationReady = true;
+  } catch (error) {
+    if (generation !== attendanceSessionGeneration) return;
+    selfRegistrationOptions = [];
+    selfRegistrationWeekLoaded = false;
+    if (!wasReady || error?.status === 403) {
+      selfRegistrationReady = false;
+    }
+    if (error?.status !== 403) {
+      showMessage(
+        elements.registrationMessage,
+        "Die Trainingsanmeldung für diese Woche konnte nicht geladen werden.",
+      );
+    }
+  } finally {
+    if (generation === attendanceSessionGeneration) {
+      selfRegistrationLoading = false;
+      renderSelfRegistrationWeekLabel();
+      renderSelfRegistration();
+      refreshAppAvailability();
+    }
+  }
+}
+
+function isSelfRegistrationOption(option, sessionDate) {
+  return (
+    option !== null &&
+    typeof option === "object" &&
+    option?.sessionDate === sessionDate &&
+    option?.group !== null &&
+    typeof option?.group === "object" &&
+    typeof option.group.id === "string" &&
+    option.group.id.length > 0 &&
+    typeof option.group.name === "string" &&
+    option.group.name.length > 0 &&
+    (option.group.shortName === null ||
+      typeof option.group.shortName === "string") &&
+    (option.sessionState === null ||
+      option.sessionState === "scheduled" ||
+      option.sessionState === "cancelled") &&
+    ["unknown", "attending", "not_attending", "maybe"].includes(
+      option.intention,
+    ) &&
+    (option.revision === null ||
+      (Number.isSafeInteger(option.revision) && option.revision >= 1)) &&
+    (!("note" in option) || option.note === null ||
+      (typeof option.note === "string" && option.note.length <= 160 &&
+        !/[\x00-\x1f\x7f]/.test(option.note))) &&
+    (!("registrationWindow" in option) ||
+      isRegistrationWindowContract(option.registrationWindow))
+  );
+}
+
+function isRegistrationWindowContract(window) {
+  return window !== null && typeof window === "object" &&
+    typeof window.visible === "boolean" &&
+    typeof window.scheduledWeekday === "boolean" &&
+    typeof window.exceptionalTrainingDay === "boolean" &&
+    typeof window.isLate === "boolean" &&
+    typeof window.mayEdit === "boolean" &&
+    ["open", "non-training-day", "too-far-ahead",
+     "cancelled", "deadline-passed", "past-training-day"].includes(window.reason) &&
+    (window.deadlineLocal === null ||
+      (typeof window.deadlineLocal === "string" &&
+       /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$/.test(window.deadlineLocal)));
+}
+
+function registrationWindowExplanation(window) {
+  const messages = {
+    "non-training-day": "Kein regulärer Trainingstag.",
+    "too-far-ahead": "Anmeldung für diesen Tag noch nicht freigegeben.",
+    "past-training-day": "Der Trainingstag liegt in der Vergangenheit.",
+    "deadline-passed": "Der Anmeldeschluss ist abgelaufen.",
+    "cancelled": "Dieses Training wurde abgesagt.",
+  };
+  const deadline = window.deadlineLocal
+    ? "Anmeldeschluss: " + germanDate(window.deadlineLocal.slice(0, 10)) +
+      " um " + window.deadlineLocal.slice(11) + " Uhr."
+    : "";
+  const late = window.isLate && window.mayEdit ? "Nachmeldung möglich." : "";
+  return [messages[window.reason], deadline, late].filter(Boolean).join(" ");
+}
+
+function selfRegistrationLabel(intention) {
+  return {
+    unknown: "Noch offen",
+    attending: "Ich komme",
+    not_attending: "Abgesagt",
+    maybe: "Vielleicht",
+  }[intention] || "Noch offen";
+}
+
+// A week is still queried in full to handle exceptions and stored records,
+// but days without any authorized registration option are not training days.
+function visibleSelfRegistrationDates(dates, options) {
+  const visible = new Set(options.map((option) => option.sessionDate));
+  return dates.filter((date) => visible.has(date));
+}
+
+function renderSelfRegistration() {
+  const container = elements.registrationList;
+  if (!container) return;
+  container.replaceChildren();
+
+  if (selfRegistrationLoading) {
+    const loading = document.createElement("div");
+    loading.className = "card registration-empty";
+    loading.textContent = "Trainingsanmeldung wird geladen …";
+    container.append(loading);
+    return;
+  }
+
+  if (!selfRegistrationReady) return;
+  const dates = registrationWeekDates(
+    selfRegistrationWeekStart || localWeekStart(new Date()),
+  );
+  if (selfRegistrationOptions.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "registration-empty";
+    empty.textContent =
+      "Für diese Woche ist keine Gruppe mit Selbstanmeldung verfügbar.";
+    container.append(empty);
+    return;
+  }
+
+  for (const sessionDate of visibleSelfRegistrationDates(dates, selfRegistrationOptions)) {
+    const day = document.createElement("section");
+    day.className = "registration-day";
+
+    const dayHead = document.createElement("div");
+    dayHead.className = "registration-day__head";
+    const dayName = document.createElement("strong");
+    dayName.textContent = germanWeekday(sessionDate);
+    const dayDate = document.createElement("span");
+    dayDate.textContent = germanDate(sessionDate);
+    dayHead.append(dayName, dayDate);
+    day.append(dayHead);
+
+    const dayOptions = selfRegistrationOptions.filter(
+      (option) => option.sessionDate === sessionDate,
+    );
+    for (const option of dayOptions) {
+      const card = document.createElement("article");
+      card.className = "card registration-card";
+
+      const head = document.createElement("div");
+      head.className = "registration-card__head";
+      const identity = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = option.group.name;
+      const meta = document.createElement("small");
+      meta.textContent = option.group.shortName || germanWeekday(option.sessionDate);
+      identity.append(title, meta);
+
+      const current = document.createElement("span");
+      current.className = "registration-current";
+      current.dataset.intention = option.intention;
+      const optionKey = option.group.id + "|" + option.sessionDate;
+      const optionSaving = selfRegistrationSavingKeys.has(optionKey);
+      current.dataset.saving = optionSaving ? "true" : "false";
+      current.textContent = selfRegistrationLabel(option.intention);
+      current.setAttribute(
+        "aria-label",
+        optionSaving
+          ? selfRegistrationLabel(option.intention) + " – wird gespeichert"
+          : selfRegistrationLabel(option.intention),
+      );
+      head.append(identity, current);
+      card.append(head);
+      const registrationWindow = option.registrationWindow;
+      const canEditRegistration = registrationWindow?.mayEdit !== false;
+      if (registrationWindow) {
+        const hint = document.createElement("p");
+        hint.className = "settings-note";
+        hint.textContent = registrationWindowExplanation(registrationWindow);
+        if (hint.textContent) card.append(hint);
+      }
+
+      if (option.sessionState === "cancelled" ||
+          registrationWindow?.reason === "cancelled") {
+        const cancelled = document.createElement("p");
+        cancelled.className = "registration-cancelled";
+        cancelled.textContent = "Dieses Training wurde abgesagt.";
+        card.append(cancelled);
+        day.append(card);
+        continue;
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "registration-actions";
+      for (const action of [
+        { intention: "attending", label: "Komme" },
+        { intention: "maybe", label: "Vielleicht" },
+        { intention: "not_attending", label: "Absage" },
+        { intention: "unknown", label: "Offen" },
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "button button--secondary registration-action";
+        button.dataset.registrationGroup = option.group.id;
+        button.dataset.registrationDate = option.sessionDate;
+        button.dataset.intention = action.intention;
+        button.textContent = action.label;
+        button.setAttribute(
+          "aria-pressed",
+          option.intention === action.intention ? "true" : "false",
+        );
+        button.disabled =
+          optionSaving ||
+          selfRegistrationLoading ||
+          !canEditRegistration;
+        actions.append(button);
+      }
+      card.append(actions);
+      const noteBox = document.createElement("div");
+      noteBox.className = "registration-note-editor";
+      const noteLabel = document.createElement("label");
+      noteLabel.textContent = "Hinweis für diesen Trainingstag (optional)";
+      const noteInput = document.createElement("input");
+      noteInput.type = "text";
+      noteInput.maxLength = 160;
+      noteInput.placeholder = "z. B. komme 15 Minuten später";
+      noteInput.dataset.registrationNoteInput = "true";
+      noteInput.value = selfRegistrationNoteDrafts.has(optionKey)
+        ? selfRegistrationNoteDrafts.get(optionKey)
+        : option.note || "";
+      noteInput.disabled = optionSaving || selfRegistrationLoading ||
+        !canEditRegistration;
+      const noteSave = document.createElement("button");
+      noteSave.type = "button";
+      noteSave.className = "button button--secondary";
+      noteSave.textContent = "Hinweis speichern";
+      noteSave.dataset.registrationGroup = option.group.id;
+      noteSave.dataset.registrationDate = option.sessionDate;
+      noteSave.dataset.registrationNoteSave = "true";
+      noteSave.disabled = optionSaving || !canEditRegistration ||
+        noteInput.value.trim() === (option.note || "");
+      noteInput.addEventListener("input", () => {
+        if (noteInput.value.trim() === (option.note || "")) {
+          selfRegistrationNoteDrafts.delete(optionKey);
+        } else {
+          selfRegistrationNoteDrafts.set(optionKey, noteInput.value);
+        }
+        noteSave.disabled = noteInput.disabled ||
+          !selfRegistrationNoteDrafts.has(optionKey);
+      });
+      noteLabel.append(noteInput);
+      const noteHelp = document.createElement("small");
+      noteHelp.textContent = "Max. 160 Zeichen. Für Gruppenmitglieder mit Stellvertretungszugang und Trainer sichtbar; keine Gesundheitsdaten eingeben.";
+      noteBox.append(noteLabel, noteSave, noteHelp);
+      card.append(noteBox);
+      const proxy = document.createElement("button");
+      proxy.type = "button";
+      proxy.className = "button button--secondary registration-proxy-open";
+      proxy.dataset.registrationProxyGroup = option.group.id;
+      proxy.dataset.registrationProxyDate = option.sessionDate;
+      proxy.textContent = "Für Kollegen anmelden";
+      proxy.disabled = optionSaving || selfRegistrationLoading ||
+        !canEditRegistration;
+      card.append(proxy);
+      day.append(card);
+    }
+    container.append(day);
+  }
+}
+
+function requestCloseSelfRegistrationProxy() {
+  if (selfRegistrationProxy?.saving) {
+    showMessage(elements.registrationProxyError,
+      "Die stellvertretende Anmeldung wird noch gespeichert.");
+    return;
+  }
+  if (selfRegistrationProxy?.noteDrafts?.size > 0 &&
+      !window.confirm("Ungespeicherte stellvertretende Hinweise verwerfen?")) {
+    return;
+  }
+  closeSelfRegistrationProxy();
+}
+
+function closeSelfRegistrationProxy() {
+  selfRegistrationProxyRequestId += 1;
+  selfRegistrationProxy = null;
+  if (elements.registrationProxyDialog?.open) {
+    elements.registrationProxyDialog.close();
+  }
+  elements.registrationProxyAthlete?.replaceChildren();
+  if (elements.registrationProxyNote) elements.registrationProxyNote.value = "";
+  showMessage(elements.registrationProxyError, "");
+}
+
+function isSelfRegistrationProxyRoster(roster, groupId, sessionDate) {
+  if (!roster || roster.group?.id !== groupId ||
+      roster.sessionDate !== sessionDate ||
+      !["scheduled", "cancelled", null].includes(roster.sessionState) ||
+      !Array.isArray(roster.options) ||
+      ("registrationWindow" in roster &&
+       !isRegistrationWindowContract(roster.registrationWindow))) return false;
+  const seen = new Set();
+  for (const entry of roster.options) {
+    const athlete = entry?.athlete;
+    if (typeof athlete?.id !== "string" || !athlete.id ||
+        typeof athlete.firstName !== "string" ||
+        typeof athlete.lastName !== "string" ||
+        seen.has(athlete.id) ||
+        !["unknown", "attending", "not_attending", "maybe"].includes(entry.intention) ||
+        !(entry.revision === null ||
+          (Number.isSafeInteger(entry.revision) && entry.revision >= 1)) ||
+        !(!("note" in entry) || entry.note === null ||
+          (typeof entry.note === "string" && entry.note.length <= 160 &&
+            !/[\x00-\x1f\x7f]/.test(entry.note)))) {
+      return false;
+    }
+    seen.add(athlete.id);
+  }
+  return true;
+}
+
+function renderSelfRegistrationProxy() {
+  const state = selfRegistrationProxy;
+  const selector = elements.registrationProxyAthlete;
+  if (!state || !selector) return;
+  const options = state.roster?.options || [];
+  const previousId = selector.value;
+  selector.replaceChildren();
+  for (const option of options) {
+    const item = document.createElement("option");
+    item.value = option.athlete.id;
+    item.textContent = option.athlete.lastName + ", " + option.athlete.firstName;
+    selector.append(item);
+  }
+  if (options.some((option) => option.athlete.id === previousId)) {
+    selector.value = previousId;
+  }
+  const selected = options.find((option) => option.athlete.id === selector.value);
+  const policyLocked = state.roster?.registrationWindow?.mayEdit === false;
+  selector.disabled = state.loading || state.saving || options.length === 0;
+  const noteInput = elements.registrationProxyNote;
+  const noteSave = elements.registrationProxyNoteSave;
+  if (noteInput) {
+    noteInput.value = selected
+      ? (state.noteDrafts.has(selected.athlete.id)
+          ? state.noteDrafts.get(selected.athlete.id) : selected.note || "")
+      : "";
+    noteInput.disabled = state.loading || state.saving || !selected ||
+      state.roster?.sessionState === "cancelled" || policyLocked;
+  }
+  if (noteSave) {
+    noteSave.disabled = state.loading || state.saving || !selected ||
+      state.roster?.sessionState === "cancelled" || policyLocked ||
+      !state.noteDrafts.has(selected?.athlete.id);
+  }
+  if (elements.registrationProxyContext) {
+    elements.registrationProxyContext.textContent =
+      state.groupName + " · " + germanDate(state.sessionDate) +
+      (state.roster?.registrationWindow
+        ? " · " + registrationWindowExplanation(state.roster.registrationWindow)
+        : "");
+  }
+  if (elements.registrationProxyCurrent) {
+    elements.registrationProxyCurrent.textContent = state.loading
+      ? "Gruppenmitglieder werden geladen …"
+      : state.saving
+        ? "Anmeldung wird gespeichert …"
+        : state.roster?.sessionState === "cancelled"
+          ? "Dieses Training wurde abgesagt."
+          : selected
+            ? "Aktuell: " + selfRegistrationLabel(selected.intention)
+            : "Keine anderen berechtigten Gruppenmitglieder vorhanden.";
+  }
+  for (const button of elements.registrationProxyActions?.querySelectorAll(
+    "[data-registration-proxy-intention]",
+  ) || []) {
+    button.disabled = state.loading || state.saving || !selected ||
+      state.roster?.sessionState === "cancelled" || policyLocked;
+    button.setAttribute("aria-pressed",
+      selected?.intention === button.dataset.registrationProxyIntention ? "true" : "false");
+  }
+}
+
+async function openSelfRegistrationProxy(groupId, sessionDate) {
+  if (!selfRegistrationReady || selfRegistrationLoading ||
+      selfRegistrationSavingKeys.size > 0) return;
+  const option = selfRegistrationOptions.find((entry) =>
+    entry.group.id === groupId && entry.sessionDate === sessionDate);
+  if (!option || option.sessionState === "cancelled" ||
+      option.registrationWindow?.mayEdit === false) return;
+  const generation = attendanceSessionGeneration;
+  const requestId = ++selfRegistrationProxyRequestId;
+  selfRegistrationProxy = {
+    groupId, sessionDate, groupName: option.group.name,
+    roster: null, loading: true, saving: false, noteDrafts: new Map(),
+  };
+  showMessage(elements.registrationProxyError, "");
+  if (!elements.registrationProxyDialog?.open) {
+    elements.registrationProxyDialog?.showModal();
+  }
+  renderSelfRegistrationProxy();
+  try {
+    const payload = await requestJson(
+      "/api/modules/kindertraining/registration/proxy?groupId=" +
+        encodeURIComponent(groupId) + "&sessionDate=" + encodeURIComponent(sessionDate),
+    );
+    if (generation !== attendanceSessionGeneration ||
+        requestId !== selfRegistrationProxyRequestId) return;
+    if (!isSelfRegistrationProxyRoster(payload?.roster, groupId, sessionDate)) {
+      throw new Error("INVALID_PROXY_REGISTRATION_CONTRACT");
+    }
+    selfRegistrationProxy.roster = payload.roster;
+  } catch (error) {
+    if (generation !== attendanceSessionGeneration ||
+        requestId !== selfRegistrationProxyRequestId) return;
+    showMessage(elements.registrationProxyError,
+      error?.status === 403 ? "Keine Berechtigung für diese Anmeldung." :
+      "Gruppenmitglieder konnten nicht geladen werden.");
+  } finally {
+    if (generation === attendanceSessionGeneration &&
+        requestId === selfRegistrationProxyRequestId && selfRegistrationProxy) {
+      selfRegistrationProxy.loading = false;
+      renderSelfRegistrationProxy();
+    }
+  }
+}
+
+async function saveSelfRegistrationProxy(intention) {
+  const state = selfRegistrationProxy;
+  const id = elements.registrationProxyAthlete?.value || "";
+  if (!state || !state.roster || state.saving || state.loading ||
+      state.roster.sessionState === "cancelled" ||
+      state.roster.registrationWindow?.mayEdit === false ||
+      !["unknown", "attending", "not_attending", "maybe"].includes(intention)) return;
+  const selected = state.roster.options.find((option) => option.athlete.id === id);
+  if (!selected) return;
+  const noteDraft = state.noteDrafts.get(id);
+  const noteChanged = noteDraft !== undefined &&
+    noteDraft.trim() !== (selected.note || "");
+  if (selected.intention === intention && !noteChanged) return;
+  const generation = attendanceSessionGeneration;
+  const requestId = selfRegistrationProxyRequestId;
+  state.saving = true;
+  showMessage(elements.registrationProxyError, "");
+  renderSelfRegistrationProxy();
+  try {
+    const payload = await requestJson("/api/modules/kindertraining/registration/proxy", {
+      method: "POST",
+      body: JSON.stringify({
+        groupId: state.groupId,
+        sessionDate: state.sessionDate,
+        targetAthleteId: id,
+        intention,
+        expectedRevision: selected.revision,
+        ...(noteChanged ? { note: noteDraft } : {}),
+      }),
+    });
+    if (generation !== attendanceSessionGeneration ||
+        requestId !== selfRegistrationProxyRequestId) return;
+    const saved = payload?.option;
+    if (saved?.athlete?.id !== id ||
+        !["unknown", "attending", "not_attending", "maybe"].includes(saved.intention) ||
+        !Number.isSafeInteger(saved.revision) || saved.revision < 1 ||
+        (noteChanged && (saved.note ?? null) !== (noteDraft.trim() || null))) {
+      throw new Error("INVALID_PROXY_REGISTRATION_SAVE");
+    }
+    state.roster.options = state.roster.options.map((option) =>
+      option.athlete.id === id ? saved : option);
+    if (noteChanged) state.noteDrafts.delete(id);
+  } catch (error) {
+    if (generation !== attendanceSessionGeneration ||
+        requestId !== selfRegistrationProxyRequestId) return;
+    showMessage(elements.registrationProxyError,
+      error?.status === 409
+        ? "Anmeldung zwischenzeitlich geändert oder nicht mehr möglich. Bitte schließen und erneut öffnen."
+        : error?.status === 404 || error?.status === 403
+          ? "Keine Berechtigung mehr für diese Person oder Gruppe."
+          : "Stellvertretende Anmeldung konnte nicht gespeichert werden.");
+  } finally {
+    if (generation === attendanceSessionGeneration &&
+        requestId === selfRegistrationProxyRequestId && selfRegistrationProxy === state) {
+      state.saving = false;
+      renderSelfRegistrationProxy();
+    }
+  }
+}
+
+async function handleSelfRegistrationClick(event) {
+  const generation = attendanceSessionGeneration;
+  const control = event.target?.closest?.("[data-registration-group]");
+  if (
+    !control ||
+    !selfRegistrationReady ||
+    selfRegistrationLoading
+  ) {
+    return;
+  }
+  const groupId = control.dataset.registrationGroup || "";
+  const sessionDate = control.dataset.registrationDate || "";
+  const noteOnly = control.dataset.registrationNoteSave === "true";
+  const clickedIntention = control.dataset.intention || "";
+  if (
+    !groupId ||
+    !sessionDate ||
+    (!noteOnly && !["unknown", "attending", "not_attending", "maybe"].includes(clickedIntention))
+  ) {
+    return;
+  }
+  const optionKey = groupId + "|" + sessionDate;
+  if (selfRegistrationSavingKeys.has(optionKey)) return;
+
+  const option = selfRegistrationOptions.find(
+    (candidate) =>
+      candidate.group.id === groupId &&
+      candidate.sessionDate === sessionDate,
+  );
+  if (!option || option.sessionState === "cancelled" ||
+      option.registrationWindow?.mayEdit === false) return;
+  const intention = noteOnly ? option.intention : clickedIntention;
+  const noteDraft = selfRegistrationNoteDrafts.get(optionKey);
+  const noteChanged = noteDraft !== undefined &&
+    noteDraft.trim() !== (option.note || "");
+  if (noteOnly && !noteChanged) return;
+  if (!noteOnly && option.intention === intention && !noteChanged) return;
+
+  const previous = option;
+  selfRegistrationSavingKeys.add(optionKey);
+  selfRegistrationOptions = selfRegistrationOptions.map((candidate) =>
+    candidate.group.id === groupId &&
+    candidate.sessionDate === sessionDate
+      ? { ...candidate, intention }
+      : candidate,
+  );
+  showMessage(elements.registrationMessage, "");
+  showMessage(elements.registrationSuccess, "");
+  renderSelfRegistration();
+  refreshAppAvailability();
+
+  try {
+    const payload = await requestJson(
+      "/api/modules/kindertraining/registration",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expectedRevision: previous.revision,
+          groupId,
+          intention,
+          sessionDate,
+          ...(noteChanged ? { note: noteDraft } : {}),
+        }),
+      },
+    );
+    if (generation !== attendanceSessionGeneration) return;
+    const saved = payload?.option;
+    if (!isSelfRegistrationOption(saved, sessionDate) ||
+        (noteChanged && (saved.note ?? null) !== (noteDraft.trim() || null))) {
+      throw new Error("INVALID_SELF_REGISTRATION_SAVE");
+    }
+    selfRegistrationOptions = selfRegistrationOptions.map((candidate) =>
+      candidate.group.id === groupId &&
+      candidate.sessionDate === sessionDate
+        ? { ...saved, ...(previous.registrationWindow
+            ? { registrationWindow: previous.registrationWindow } : {}) }
+        : candidate,
+    );
+    if (noteChanged) selfRegistrationNoteDrafts.delete(optionKey);
+
+  } catch (error) {
+    if (generation !== attendanceSessionGeneration) return;
+    selfRegistrationOptions = selfRegistrationOptions.map((candidate) =>
+      candidate.group.id === groupId &&
+      candidate.sessionDate === sessionDate
+        ? previous
+        : candidate,
+    );
+    if (
+      error?.status === 409 &&
+      error?.code === "TRAINING_REGISTRATION_CONFLICT"
+    ) {
+      selfRegistrationConflictReloadPending = true;
+      showMessage(
+        elements.registrationMessage,
+        "Die Anmeldung wurde zwischenzeitlich geändert. Die aktuelle Woche wird nach den laufenden Speicherungen neu geladen.",
+      );
+      return;
+    }
+    showMessage(
+      elements.registrationMessage,
+      error?.status === 404
+        ? "Die Trainingsgruppe ist für diesen Tag nicht mehr verfügbar."
+        : error?.status === 409
+          ? "Für dieses Training ist die Selbstanmeldung nicht mehr möglich."
+          : "Die Trainingsanmeldung konnte nicht gespeichert werden.",
+    );
+  } finally {
+    if (generation === attendanceSessionGeneration) {
+      selfRegistrationSavingKeys.delete(optionKey);
+      renderSelfRegistration();
+      refreshAppAvailability();
+
+      if (
+        selfRegistrationConflictReloadPending &&
+        selfRegistrationSavingKeys.size === 0
+      ) {
+        selfRegistrationConflictReloadPending = false;
+        await loadSelfRegistration();
+      }
+    }
+  }
+}
+
+async function moveSelfRegistrationWeek(offset) {
+  if (selfRegistrationLoading || selfRegistrationSavingKeys.size > 0) return;
+  if (selfRegistrationNoteDrafts.size > 0 &&
+      !window.confirm("Ungespeicherte Anmeldehinweise verwerfen und die Woche wechseln?")) {
+    return;
+  }
+  selfRegistrationNoteDrafts.clear();
+  selfRegistrationWeekStart =
+    offset === 0
+      ? localWeekStart(new Date())
+      : shiftIsoDate(
+          selfRegistrationWeekStart || localWeekStart(new Date()),
+          offset * 7,
+        );
+  renderSelfRegistrationWeekLabel();
+  await loadSelfRegistration();
+}
+
+function isoRegistrationWeekLabel(isoDate) {
+  // The ISO week-year is the year containing Thursday of the selected week.
+  const thursday = new Date(isoDate + "T12:00:00Z");
+  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
+  const weekYear = thursday.getUTCFullYear();
+  // ISO week 1 contains January 4; compare Thursdays to avoid partial weeks.
+  const firstThursday = new Date(Date.UTC(weekYear, 0, 4, 12));
+  firstThursday.setUTCDate(
+    firstThursday.getUTCDate() + 4 - (firstThursday.getUTCDay() || 7),
+  );
+  const weekNumber =
+    1 + Math.round((thursday.getTime() - firstThursday.getTime()) / 604800000);
+  return "KW " + String(weekNumber).padStart(2, "0") + "/" + weekYear;
+}
+
+function renderSelfRegistrationWeekLabel() {
+  if (!elements.registrationWeekLabel) return;
+  const start = selfRegistrationWeekStart || localWeekStart(new Date());
+  const end = shiftIsoDate(start, 6);
+  elements.registrationWeekLabel.textContent =
+    isoRegistrationWeekLabel(start) + " · " +
+    germanDate(start) + " – " + germanDate(end);
+}
+
+function prepareSelfRegistrationView() {
+  if (!selfRegistrationWeekStart) {
+    selfRegistrationWeekStart = localWeekStart(new Date());
+  }
+  renderSelfRegistrationWeekLabel();
+  // No speculative data loading: only an authenticated, already
+  // authorized screen enters here. Existing request-generation and
+  // in-flight guards prevent stale writes and duplicate weekly reads.
+  if (selfRegistrationReady && !selfRegistrationLoading &&
+      !selfRegistrationWeekLoaded) void loadSelfRegistration();
+}
+
+function localWeekStart(date) {
+  const copy = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    12,
+    0,
+    0,
+    0,
+  );
+  const day = copy.getDay();
+  copy.setDate(copy.getDate() - (day === 0 ? 6 : day - 1));
+  return localIsoDate(copy);
+}
+
+function registrationWeekDates(weekStart) {
+  return Array.from({ length: 7 }, (_, index) =>
+    shiftIsoDate(weekStart, index),
+  );
+}
+
+function shiftIsoDate(value, days) {
+  const parts = String(value).split("-").map(Number);
+  if (
+    parts.length !== 3 ||
+    !Number.isSafeInteger(parts[0]) ||
+    !Number.isSafeInteger(parts[1]) ||
+    !Number.isSafeInteger(parts[2])
+  ) {
+    return value;
+  }
+  const date = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0, 0);
+  date.setDate(date.getDate() + days);
+  return localIsoDate(date);
+}
+
+function germanWeekday(value) {
+  const parts = String(value).split("-").map(Number);
+  if (parts.length !== 3) return "";
+  const date = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0, 0);
+  return new Intl.DateTimeFormat("de-AT", { weekday: "long" }).format(date);
+}
+
+`;
