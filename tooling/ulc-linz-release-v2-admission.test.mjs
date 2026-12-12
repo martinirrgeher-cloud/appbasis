@@ -87,7 +87,10 @@ test("ordinary single-source-PR UI and tested module changes are supported",()=>
   const result=admitV2Release(input);
   assert.equal(result.risk,"STANDARD");
   assert.equal(result.sourceMode,"reviewed-app-only");
-  for(const path of ["apps/ulc-linz/worker/authorization.ts",
+  for(const path of ["apps/ulc-linz/worker/index.ts",
+    "apps/ulc-linz/worker/postgres.ts",
+    "apps/ulc-linz/worker/ui.ts",
+    "apps/ulc-linz/worker/authorization.ts",
     "apps/ulc-linz/migrations/next.sql","modules/athletes/appbasis.production.json",
     "tooling/ulc-linz-production-only-release.mjs",
     ".github/workflows/ci.yml","apps/ulc-linz/worker/secret-key.ts",
