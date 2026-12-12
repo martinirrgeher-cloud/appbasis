@@ -20,7 +20,6 @@ export const ULC_ENVIRONMENT_HTML = `
 export const ULC_ENVIRONMENT_CSS = `
 .ulc-environment-indicator { display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding:8px 14px; border-bottom:1px solid #cad7e7; font-size:.82rem; line-height:1.35; }
 .ulc-environment-indicator[hidden], .ulc-environment-indicator a[hidden] { display:none !important; }
-.ulc-environment-indicator[data-mode="production"] { background:#e9f5ec; color:#155f36; }
 .ulc-environment-indicator[data-mode="test"] { background:#fff0d6; color:#754700; border-bottom-color:#dda641; }
 .ulc-environment-indicator[data-mode="other"] { background:#fce8e7; color:#8d2922; }
 .ulc-environment-indicator strong { letter-spacing:.03em; }
@@ -37,10 +36,11 @@ function configureUlcEnvironmentIndicator() {
   if (!banner || !label || !message || !link) return;
   const host = String(window.location.hostname || "").toLowerCase();
   if (host === "appbasis-ulc-linz-production.martin-irrgeher.workers.dev") {
-    banner.dataset.mode = "production";
-    label.textContent = "PRODUKTIV";
-    message.textContent = "ULC Linz Echtbetrieb";
+    // The canonical Production app deliberately has no environment banner.
+    // Only test or unexpected hosts need a visible warning.
+    banner.hidden = true;
     link.hidden = true;
+    return;
   } else if (host === "appbasis-ulc-linz.martin-irrgeher.workers.dev") {
     banner.dataset.mode = "test";
     label.textContent = "TESTVERSION";
