@@ -66,6 +66,7 @@ jobs:
           node --check tooling/ulc-linz-k04-stage-fix-contract.mjs
           node --check tooling/ulc-linz-k04-stage-fix-release.mjs
           node --test tooling/ulc-linz-k04-stage-fix-contract.test.mjs \
+            tooling/ulc-linz-k04-stage-fix-workflow.test.mjs \
             tooling/ulc-linz-k04-canonical-release-adapter.test.mjs \
             tooling/ulc-linz-k04-canonical-stage-release.test.mjs \
             tooling/ulc-linz-k04-canonical-stage-recovery.test.mjs
