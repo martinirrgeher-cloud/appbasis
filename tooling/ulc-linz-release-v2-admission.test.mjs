@@ -1,0 +1,198 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES} from
+  "./ulc-linz-release-v2-admission.mjs";
+
+const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
+const VERSION="11111111-2222-4333-8444-555555555555";
+const baseline={sourceSha:V2_BOOTSTRAP_BASE,
+  productionVersion:VERSION,deploymentReceiptId:8500628294,
+  runId:49014600557,environment:"ulc-linz-production-only-evidence"};
+const pr={number:912,merged:true,merged_at:"2026-12-12T20:00:00Z",
+  merge_commit_sha:SHA,base:{ref:"main"},head:{sha:HEAD},
+  user:{login:"martinirrgeher-cloud"}};
+const compare={status:"ahead",total_commits:1,commits:[{sha:SHA}]};
+const reviews=[];
+const summary=commit=>({
+  user:{login:"chatgpt-codex-connector[bot]"},
+  body:"<!-- codex-review-state:v1 "+
+    JSON.stringify({code_review:{commit_sha:commit,status:"completed",
+      has_any_findings:false,has_unresolved_findings:false}})+" -->",
+});
+const issueComments=[summary(HEAD)];
+const bootstrapChanges=V2_BOOTSTRAP_FILES.map(path=>({
+  path,status:path.includes("release-v2-admission")||
+    path.includes("B15-")?"A":"M",
+}));
+const good={baseline,mainSha:SHA,pr,compare,changes:bootstrapChanges,
+  reviews,comments:[],issueComments,mainCiPassed:true};
+const fail=x=>assert.throws(()=>admitV2Release(x),/ULC RELEASE V2 STOP/);
+
+test("one-time V2 bootstrap requires EXACT reviewed infrastructure diff",()=>{
+  const result=admitV2Release(good);
+  assert.equal(result.version,2);
+  assert.equal(result.risk,"BOOTSTRAP");
+  assert.equal(result.sourceMode,"one-time-reviewed-v2-bootstrap");
+  assert.deepEqual(result.sourceDiffPaths,V2_BOOTSTRAP_FILES);
+  fail({...good,baseline:{...baseline,sourceSha:PREVIOUS}});
+  fail({...good,changes:bootstrapChanges.slice(1)});
+  fail({...good,changes:[...bootstrapChanges,{
+    path:"tooling/rogue.mjs",status:"A"}]});
+  fail({...good,changes:bootstrapChanges.map((x,i)=>
+    i===0?{...x,status:"D"}:x)});
+});
+test("no direct pushes, extra commits, wrong source PR or stale main CI",()=>{
+  fail({...good,compare:{...compare,total_commits:2}});
+  fail({...good,compare:{...compare,commits:[{sha:PREVIOUS}]}});
+  fail({...good,compare:{...compare,status:"diverged"}});
+  fail({...good,pr:{...pr,merged:false}});
+  fail({...good,pr:{...pr,merge_commit_sha:PREVIOUS}});
+  fail({...good,pr:{...pr,base:{ref:"staging"}}});
+  fail({...good,pr:{...pr,user:{login:"untrusted"}}});
+  fail({...good,mainCiPassed:false});
+  fail({...good,baseline:{...baseline,productionVersion:"invalid"}});
+  fail({...good,baseline:{...baseline,environment:"stage"}});
+  fail({...good,baseline:{...baseline,sourceSha:SHA}});
+});
+test("exact-head bot state or independent approval required, no inline findings",()=>{
+  fail({...good,issueComments:[]});
+  fail({...good,issueComments:[summary(PREVIOUS)]});
+  fail({...good,issueComments:[{...summary(HEAD),
+    user:{login:"martinirrgeher-cloud"}}]});
+  fail({...good,issueComments:[{...summary(HEAD),
+    body:"unverified bot text"}]});
+  fail({...good,issueComments:[{...summary(HEAD),
+    body:summary(HEAD).body.replace('"has_any_findings":false',
+      '"has_any_findings":true')}]});
+  fail({...good,issueComments:[{...summary(HEAD),
+    body:summary(HEAD).body.replace('"has_unresolved_findings":false',
+      '"has_unresolved_findings":true')}]});
+  fail({...good,reviews:[{state:"CHANGES_REQUESTED",commit_id:HEAD,
+    user:{login:"reviewer"}}]});
+  fail({...good,comments:[{id:1,original_commit_id:HEAD,commit_id:HEAD,
+    body:"security problem"}]});
+  // GitHub updates commit_id to the current PR head when an old comment
+  // is remapped. Its immutable original_commit_id must determine whether
+  // a finding is on the reviewed HEAD.
+  assert.equal(admitV2Release({...good,comments:[{
+    id:1,original_commit_id:PREVIOUS,commit_id:HEAD,
+    body:"corrected historical P1 finding on old commit",
+  }]}).version,2);
+  fail({...good,comments:[{id:1,commit_id:PREVIOUS,
+    body:"missing original SHA must fail closed"}]});
+  fail({...good,issueComments:Array(100).fill(summary(HEAD))});
+  const untrustedApproval=[{state:"APPROVED",commit_id:HEAD,
+    user:{login:"random-public-reviewer"}}];
+  fail({...good,issueComments:[],reviews:untrustedApproval});
+});
+test("ordinary single-source-PR UI and tested module changes are supported",()=>{
+  const input={...good,baseline:{...baseline,sourceSha:PREVIOUS},
+    changes:[
+      {path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"},
+      {path:"apps/ulc-linz/test/exercise-catalog.test.ts",status:"M"},
+      {path:"modules/exercise-catalog/src/postgres-repository.ts",status:"M"},
+    ]};
+  const result=admitV2Release(input);
+  assert.equal(result.risk,"STANDARD");
+  assert.equal(result.sourceMode,"reviewed-app-only");
+  for(const path of ["apps/ulc-linz/worker/exercise-catalog-private-media.ts",
+    "apps/ulc-linz/worker/pilot-training-write-guard.ts",
+    "apps/ulc-linz/worker/data-export-postgres.ts",
+    "apps/ulc-linz/worker/athlete-user-provisioning.ts",
+    "apps/ulc-linz/worker/training-session-write-scope.ts",
+    "apps/ulc-linz/worker/registration-schedule-policy.ts",
+    "apps/ulc-linz/worker/training-session-write-actor.ts",
+    "apps/ulc-linz/worker/app.ts",
+    "apps/ulc-linz/worker/preview.ts",
+    "apps/ulc-linz/worker/lifecycle.ts",
+    "apps/ulc-linz/worker/retention.ts",
+    "apps/ulc-linz/worker/canonical-protected.ts",
+    "apps/ulc-linz/worker/production-protected.ts",
+    "apps/ulc-linz/worker/index.ts",
+    "apps/ulc-linz/worker/postgres.ts",
+    "apps/ulc-linz/worker/ui.ts",
+    "apps/ulc-linz/worker/authorization.ts",
+    "apps/ulc-linz/migrations/next.sql","modules/athletes/appbasis.production.json",
+    "tooling/ulc-linz-production-only-release.mjs",
+    ".github/workflows/ci.yml","apps/ulc-linz/worker/secret-key.ts",
+    "apps/ulc-linz/worker/wrangler.config.ts"]){
+    fail({...input,changes:[{path,status:"M"}]});
+  }
+  fail({...input,changes:[{path:"apps/ulc-linz/worker/removed.ts",status:"D"}]});
+  fail({...input,changes:[{path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"},
+    {path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"}]});
+});
+test("read-only docs/tests never authorize needless Worker deployment",()=>{
+  fail({...good,baseline:{...baseline,sourceSha:PREVIOUS},
+    changes:[{path:"docs/ulc-linz/notes.md",status:"M"}]});
+});
+
+const prForChecks={...pr,head:{...pr.head,ref:"test-b15-v2"}};
+const checkedRun=(kind,id)=>({
+  id,event:"pull_request",status:"completed",conclusion:"success",
+  run_attempt:1,head_sha:HEAD,head_branch:"test-b15-v2",
+  path:{
+    ci:".github/workflows/ci.yml",
+    risk:".github/workflows/appbasis-release-v2-policy.yml",
+    policy:".github/workflows/ulc-linz-production-only-source-policy.yml",
+  }[kind],
+  pull_requests:[{number:912,head:{sha:HEAD}}],
+});
+const checkedJobs=(kind,id)=>{
+  const names={
+    ci:["PR scope","Quality gate","Identity PostgreSQL E2E"],
+    risk:["Classify actual Git diff, verify tests (NO PROVIDER WRITE)"],
+    policy:["source-policy-no-provider"],
+  }[kind];
+  return {total_count:names.length,jobs:names.map((name,index)=>({
+    id:id*100+index,name,run_id:id,status:"completed",conclusion:"success",
+    run_attempt:1,
+  }))};
+};
+const checkFixture=()=>Object.fromEntries(
+  ["ci","risk","policy"].map((kind,i)=>{
+    const id=400+i,run=checkedRun(kind,id);
+    return [kind,{inventory:{total_count:1,workflow_runs:[run]},
+      jobs:checkedJobs(kind,id)}];
+  }));
+test("every exact final-HEAD PR CI, PostgreSQL, risk and policy gate is mandatory",()=>{
+  const checks=checkFixture();
+  assert.equal(verifyV2PRGates({pr:prForChecks,checks,requirePolicy:true}),true);
+  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,ci:{...checks.ci,inventory:{
+      total_count:0,workflow_runs:[]}}},requirePolicy:true}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,risk:{...checks.risk,inventory:{
+      total_count:0,workflow_runs:[]}}},requirePolicy:true}),/STOP/);
+  assert.throws(()=>verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,policy:{...checks.policy,inventory:{
+      total_count:0,workflow_runs:[]}}},requirePolicy:true}),/STOP/);
+  assert.equal(verifyV2PRGates({pr:prForChecks,
+    checks:{...checks,policy:{inventory:{total_count:0,workflow_runs:[]},
+      jobs:{total_count:0,jobs:[]}}},requirePolicy:false}),true);
+});
+test("wrong head/PR, failed/unfinished/rerun checks or missing jobs block release",()=>{
+  const cases=[
+    ["ci",x=>{x.inventory.workflow_runs[0].head_sha=PREVIOUS;}],
+    ["ci",x=>{x.inventory.workflow_runs[0].pull_requests[0].number=913;}],
+    ["ci",x=>{x.inventory.workflow_runs[0].pull_requests[0].head.sha=PREVIOUS;}],
+    ["ci",x=>{x.inventory.workflow_runs[0].event="push";}],
+    ["ci",x=>{x.inventory.workflow_runs[0].conclusion="failure";}],
+    ["ci",x=>{x.inventory.workflow_runs[0].status="in_progress";}],
+    ["ci",x=>{x.inventory.workflow_runs[0].run_attempt=2;}],
+    ["ci",x=>{x.jobs.jobs[1].conclusion="skipped";}],
+    ["ci",x=>{x.jobs.jobs.pop();x.jobs.total_count--;}],
+    ["ci",x=>{x.jobs.jobs[0].run_attempt=2;}],
+    ["risk",x=>{x.inventory.workflow_runs[0].conclusion="cancelled";}],
+    ["policy",x=>{x.inventory.workflow_runs[0].conclusion="failure";}],
+    ["ci",x=>{x.inventory.total_count=101;}],
+    ["ci",x=>{x.inventory.workflow_runs.push({...x.inventory.workflow_runs[0]});
+      x.inventory.total_count=2;}],
+  ];
+  for(const [kind,mutate] of cases){
+    const checks=checkFixture();
+    mutate(checks[kind]);
+    assert.throws(()=>verifyV2PRGates({pr:prForChecks,checks,
+      requirePolicy:true}),/ULC RELEASE V2 STOP/,"case "+kind);
+  }
+});

@@ -53,6 +53,8 @@ jobs:
           set -euo pipefail
           node --check tooling/ulc-linz-production-only-contract.mjs
           node --check tooling/ulc-linz-production-only-release.mjs
+          node --check tooling/ulc-linz-release-v2-admission.mjs
           node --test tooling/ulc-linz-production-only-contract.test.mjs \
-            tooling/ulc-linz-production-only-workflow.test.mjs
+            tooling/ulc-linz-production-only-workflow.test.mjs \
+            tooling/ulc-linz-release-v2-admission.test.mjs
           test -z "$(git status --porcelain)"
