@@ -105,14 +105,27 @@ test("B12 accepts ONLY independently reviewed B01–B11 source and plan metadata
 test("B12 requires successful signed previous LIVE version, not a canary alone",()=>{
   const b=checkedPlan.baseline;
   const receipt={id:b.deploymentReceiptId,environment:b.environment,
-    sha:b.sourceSha,payload:{mainSha:b.sourceSha,
+    sha:b.sourceSha,creator:{login:"github-actions[bot]"},
+    payload:{kind:"ulc-k05-production-first-worker-live",
+      mainSha:b.sourceSha,existingBackupRunId:48860924432,
       productionVersion:b.productionVersion,stageUnchanged:true,
       databaseWrites:0,roleChanges:0,secretChanges:0,
       stageTrafficChanges:0,prodIngressWorkersDev:true,runId:b.runId}};
-  const statuses=[{state:"success"}];
-  const run={id:b.runId,head_sha:b.sourceSha,status:"completed",
+  const statuses=[{state:"success",creator:{login:"github-actions[bot]"}}];
+  const run={id:b.runId,head_sha:b.sourceSha,head_branch:"main",
+    path:".github/workflows/ulc-linz-k05-production-first-release.yml",
+    actor:{login:"martinirrgeher-cloud"},status:"completed",
     conclusion:"success",run_attempt:1,event:"workflow_dispatch"};
-  const good={plan:checkedPlan,receipt,statuses,run};
+  const jobs={jobs:[{name:"k05-production-first-worker-only",
+    conclusion:"success",run_attempt:1,steps:[
+    {name:"Upload single NEW Production Worker version",
+      status:"completed",conclusion:"success"},
+    {name:"Immutable pre-deploy source/live fence; deploy ONLY checked Production version",
+      status:"completed",conclusion:"success"},
+    {name:"Sign independent K05 Production LIVE receipt",
+      status:"completed",conclusion:"success"},
+  ]}]};
+  const good={plan:checkedPlan,receipt,statuses,run,jobs};
   assert.equal(assertPreviousProductionReceipt(good),true);
   stop(()=>assertPreviousProductionReceipt({...good,receipt:{
     ...receipt,payload:{...receipt.payload,productionVersion:V3}}}));
@@ -120,6 +133,18 @@ test("B12 requires successful signed previous LIVE version, not a canary alone",
   stop(()=>assertPreviousProductionReceipt({...good,statuses:[
     {state:"failure"},{state:"success"}]}));
   stop(()=>assertPreviousProductionReceipt({...good,run:{...run,run_attempt:2}}));
+  stop(()=>assertPreviousProductionReceipt({...good,receipt:{
+    ...receipt,creator:{login:"human"}}}));
+  stop(()=>assertPreviousProductionReceipt({...good,statuses:[{
+    state:"success",creator:{login:"human"}}]}));
+  stop(()=>assertPreviousProductionReceipt({...good,run:{...run,
+    path:".github/workflows/unrelated.yml"}}));
+  stop(()=>assertPreviousProductionReceipt({...good,run:{...run,
+    head_branch:"unprotected"}}));
+  stop(()=>assertPreviousProductionReceipt({...good,jobs:{jobs:[{
+    ...jobs.jobs[0],steps:jobs.jobs[0].steps.map(x=>
+      x.name.startsWith("Immutable")?{...x,conclusion:"failure"}:x)}]}}));
+
   stop(()=>assertPreviousProductionReceipt({...good,receipt:{
     ...receipt,payload:{...receipt.payload,databaseWrites:1}}}));
 });
