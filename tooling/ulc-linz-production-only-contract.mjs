@@ -37,6 +37,7 @@ const orderedUnique=xs=>Array.isArray(xs)&&xs.length>0&&
   xs.every(x=>typeof x==="string"&&x.length>0)&&
   JSON.stringify(xs)===JSON.stringify([...new Set(xs)].sort());
 const safeSourcePath=x=>!x.startsWith(".github/")&&
+  (!x.startsWith("tooling/")||x.endsWith(".test.mjs"))&&
   !/(^|\/)(?:migrations?|proposals?|secrets?)(\/|$)/i.test(x)&&
   !/(^|\/)\.env(?:\.|$)/i.test(x)&&
   !/\.(?:sql|pem|key|p12)$/i.test(x)&&
