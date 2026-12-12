@@ -419,8 +419,7 @@ async function applyMasterdataImport() {
     masterdataImportFileDraft = null;
     masterdataImportPreviewData = null;
     renderMasterdataImportResult(payload.result);
-    masterdataSnapshot = null;
-    await loadMasterdata(true);
+    await refreshMasterdataAfterMutation();
     showMessage(
       elements.masterdataSuccess,
       payload.result.summary.failed === 0
@@ -522,8 +521,11 @@ async function downloadMasterdataWorkbook(path, filename, successMessage) {
 
 async function loadMasterdata(force = false) {
   if (!masterdataReady || masterdataLoading) return false;
+  const startedAt = ulcPerf.now();
+  const metricGeneration = ulcPerf.epoch();
   if (!force && masterdataSnapshot !== null) {
     renderMasterdata(masterdataSnapshot);
+    ulcPerf.record("interaction.masterdata-warm-visible", ulcPerf.now() - startedAt, false, metricGeneration);
     return true;
   }
   const generation = masterdataSessionGeneration;
@@ -546,11 +548,13 @@ async function loadMasterdata(force = false) {
     masterdataSnapshot = snapshot;
     masterdataCalendarAvailable = payload.calendarAvailable === true;
     renderMasterdata(snapshot);
+    ulcPerf.record("interaction.masterdata-cold-visible", ulcPerf.now() - startedAt, false, metricGeneration);
     return true;
   } catch (error) {
     if (generation !== masterdataSessionGeneration) return false;
     masterdataSnapshot = null;
     masterdataCalendarAvailable = false;
+    ulcPerf.record("interaction.masterdata-cold-visible", ulcPerf.now() - startedAt, true, metricGeneration);
     showMessage(
       elements.masterdataMessage,
       error?.status === 403
@@ -563,6 +567,12 @@ async function loadMasterdata(force = false) {
       masterdataLoading = false;
     }
   }
+}
+
+// A committed POST is never retried if the following snapshot GET fails.
+async function refreshMasterdataAfterMutation() {
+  masterdataSnapshot = null;
+  return loadMasterdata(true);
 }
 
 function renderMasterdata(snapshot) {
@@ -820,8 +830,7 @@ async function deleteMasterdataAthleteContact(contact) {
     if (masterdataContactEdit?.id === contact.id) {
       cancelMasterdataAthleteContactEdit();
     }
-    masterdataSnapshot = null;
-    await loadMasterdata(true);
+    await refreshMasterdataAfterMutation();
     showMessage(elements.masterdataSuccess, "Kontaktperson wurde gelöscht.");
   } catch (error) {
     showMessage(
@@ -1204,27 +1213,6 @@ function renderMasterdataList(container, items, emptyMessage, describe) {
           open();
         }
       });
-    }
-    if (description.edit?.id || description.deactivate?.id) {
-      const actions = document.createElement("div");
-      actions.className = "masterdata-row__actions";
-      if (description.edit?.id) {
-        const editButton = document.createElement("button");
-        editButton.type = "button";
-        editButton.className = "masterdata-row__action masterdata-row__action--edit";
-        editButton.textContent = "Bearbeiten";
-        editButton.addEventListener("click", () => beginMasterdataEdit(description.edit));
-        actions.append(editButton);
-      }
-      if (description.deactivate?.id) {
-        const deactivateButton = document.createElement("button");
-        deactivateButton.type = "button";
-        deactivateButton.className = "masterdata-row__action";
-        deactivateButton.textContent = "Deaktivieren";
-        deactivateButton.addEventListener("click", () => void deactivateMasterdataEntity(description.deactivate));
-        actions.append(deactivateButton);
-      }
-      row.append(actions);
     }
     container.append(row);
   }
