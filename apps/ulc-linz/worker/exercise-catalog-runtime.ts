@@ -248,16 +248,12 @@ export class StandardModuleUlcExerciseCatalogRepository
     identityId: string,
     exerciseId: string,
   ): Promise<UlcExerciseCatalogRecord | null> {
-    const snapshot = await this.#standard.listItemsWithFavorites(
+    const {item, isFavorite} = await this.#standard.findItemByIdWithFavorite(
       organizationId,
       identityId,
+      exerciseId,
     );
-    const item = snapshot.items.find((candidate) => candidate.id === exerciseId);
-    if (item === undefined) return null;
-    return standardItemToUlcRecord(
-      item,
-      snapshot.favoriteExerciseIds.includes(exerciseId),
-    );
+    return item === undefined ? null : standardItemToUlcRecord(item, isFavorite);
   }
 
   async create(item: UlcExerciseCatalogItem): Promise<void> {

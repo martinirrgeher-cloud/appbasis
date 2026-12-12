@@ -60,10 +60,42 @@ describe("K03b T54: disabled-by-default catalog keeps full legacy edit contracts
 
   it("keeps both bootstrap and post-import GET compatible with old contracts",()=>{
     const script=ULC_EXERCISE_CATALOG_SCRIPT;
-    expect(script.match(/const management=features\?\.optionManagement===true;/g))
-      .toHaveLength(2);
-    expect(script.match(/exerciseCatalogVocabulary=management\?vocabulary\.slice\(\):\[\];/g))
-      .toHaveLength(2);
+    const validatorStart = script.indexOf(
+      "function applyExerciseCatalogOverviewPayload(payload) {",
+    );
+    const bootstrapStart = script.indexOf(
+      "async function bootstrapExerciseCatalog() {", validatorStart,
+    );
+    const importRefreshStart = script.indexOf(
+      "async function refreshExerciseCatalogAfterImport() {", bootstrapStart,
+    );
+    const importApplyStart = script.indexOf(
+      "async function applyExerciseCatalogImport() {", importRefreshStart,
+    );
+    expect(validatorStart).toBeGreaterThanOrEqual(0);
+    expect(bootstrapStart).toBeGreaterThan(validatorStart);
+    expect(importRefreshStart).toBeGreaterThan(bootstrapStart);
+    expect(importApplyStart).toBeGreaterThan(importRefreshStart);
+
+    const validator = script.slice(validatorStart, bootstrapStart);
+    const bootstrap = script.slice(bootstrapStart, importRefreshStart);
+    const importRefresh = script.slice(importRefreshStart, importApplyStart);
+    // The old two validators must now both call ONE shared validator;
+    // management and free-text legacy compatibility remain guarded.
+    expect(validator).toContain("const management=features?.optionManagement===true;");
+    expect(validator).toContain(
+      "exerciseCatalogVocabulary=management?vocabulary.slice():[];",
+    );
+    expect(validator).toContain("vocabulary.every(isExerciseCatalogOption)");
+    expect(validator).toContain('throw new Error("INVALID_EXERCISE_VOCABULARY")');
+    expect(validator).toContain("exerciseCatalogReady = true;");
+    expect(validator).toContain("exerciseCatalogCanEdit = edit;");
+    expect(bootstrap).toContain("applyExerciseCatalogOverviewPayload(payload);");
+    expect(importRefresh).toContain("applyExerciseCatalogOverviewPayload(payload);");
+    expect(bootstrap).toContain(
+      "if (generation !== exerciseCatalogSessionGeneration) return;",
+    );
+    expect(importRefresh).toContain("refreshAppAvailability();");
     expect(script).toContain("elements.exerciseCatalogOptionsManager.hidden=!management");
     expect(script).toContain("elements.exerciseCatalogOptionsManager.hidden=true");
     expect(ULC_EXERCISE_OPTIONS_CSS)

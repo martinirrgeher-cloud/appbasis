@@ -1342,6 +1342,52 @@ function isExerciseCatalogGroup(group) {
   );
 }
 
+/** One contract and state update for login bootstrap AND post-import refresh.
+ * Legacy catalogs may omit vocabulary; managed catalogs must include it. */
+function applyExerciseCatalogOverviewPayload(payload) {
+  const items = payload?.catalog?.items;
+  const groups = payload?.catalog?.trainingGroups;
+  const features = payload?.module?.features;
+  const edit = payload?.access?.edit;
+  const vocabulary=payload?.catalog?.vocabulary;
+  const management=features?.optionManagement===true;
+  if(management
+    ? (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
+    : (vocabulary!==undefined&&
+      (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))))
+    throw new Error("INVALID_EXERCISE_VOCABULARY");
+  exerciseCatalogVocabulary=management?vocabulary.slice():[];
+  if (
+    payload?.module?.moduleId !== "exercise_catalog" ||
+    features === null ||
+    typeof features !== "object" ||
+    [
+      "difficulty",
+      "similarExercises",
+      "duplicateWarnings",
+      "usageHistory",
+      "multipleExternalVideos",
+      "privateVideoUpload",
+    ].some((key) => typeof features[key] !== "boolean") ||
+    payload?.access?.view !== true ||
+    typeof edit !== "boolean" ||
+    !Array.isArray(items) ||
+    !items.every(isExerciseCatalogItem) ||
+    !Array.isArray(groups) ||
+    !groups.every(isExerciseCatalogGroup)
+  ) {
+    throw new Error("INVALID_EXERCISE_CATALOG_CONTRACT");
+  }
+
+  exerciseCatalogReady = true;
+  exerciseCatalogCanEdit = edit;
+  exerciseCatalogFeatures = { ...features, optionManagement: management };
+  if(elements.exerciseCatalogOptionsManager)
+    elements.exerciseCatalogOptionsManager.hidden=!management;
+  exerciseCatalogItems = items.slice();
+  exerciseCatalogGroups = groups.slice();
+}
+
 async function bootstrapExerciseCatalog() {
   const generation = exerciseCatalogSessionGeneration;
   exerciseCatalogReady = false;
@@ -1361,49 +1407,7 @@ async function bootstrapExerciseCatalog() {
   try {
     const payload = await requestJson("/api/modules/exercise-catalog");
     if (generation !== exerciseCatalogSessionGeneration) return;
-    const items = payload?.catalog?.items;
-    const groups = payload?.catalog?.trainingGroups;
-    const features = payload?.module?.features;
-    const edit = payload?.access?.edit;
-    const vocabulary=payload?.catalog?.vocabulary;
-    const management=features?.optionManagement===true;
-    // The existing production catalog has no options runtime or vocabulary.
-    // Keep the full free-text editor contract until T54 is actually enabled.
-    if(management
-      ? (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
-      : (vocabulary!==undefined&&
-        (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))))
-      throw new Error("INVALID_EXERCISE_VOCABULARY");
-    exerciseCatalogVocabulary=management?vocabulary.slice():[];
-    if (
-      payload?.module?.moduleId !== "exercise_catalog" ||
-      features === null ||
-      typeof features !== "object" ||
-      [
-        "difficulty",
-        "similarExercises",
-        "duplicateWarnings",
-        "usageHistory",
-        "multipleExternalVideos",
-        "privateVideoUpload",
-      ].some((key) => typeof features[key] !== "boolean") ||
-      payload?.access?.view !== true ||
-      typeof edit !== "boolean" ||
-      !Array.isArray(items) ||
-      !items.every(isExerciseCatalogItem) ||
-      !Array.isArray(groups) ||
-      !groups.every(isExerciseCatalogGroup)
-    ) {
-      throw new Error("INVALID_EXERCISE_CATALOG_CONTRACT");
-    }
-
-    exerciseCatalogReady = true;
-    exerciseCatalogCanEdit = edit;
-    exerciseCatalogFeatures = { ...features, optionManagement: management };
-    if(elements.exerciseCatalogOptionsManager)
-      elements.exerciseCatalogOptionsManager.hidden=!management;
-    exerciseCatalogItems = items.slice();
-    exerciseCatalogGroups = groups.slice();
+    applyExerciseCatalogOverviewPayload(payload);
     initializeExerciseCatalogFilters();
     renderExerciseCatalogList();
   } catch (error) {
@@ -3082,26 +3086,30 @@ function renderExerciseCatalogImportIssues(container, issues, emptyMessage = "")
   }
 }
 
-function renderExerciseCatalogImportPreview(preview) {
-  if (elements.exerciseCatalogImportSummary) {
-    elements.exerciseCatalogImportSummary.replaceChildren();
-    for (const entry of [
-      ["Neu", preview.summary.create],
-      ["Ändern", preview.summary.update],
-      ["Überspringen", preview.summary.skip],
-      ["Fehler", preview.summary.errors],
-      ["Warnungen", preview.summary.warnings],
-      ["Gesamt", preview.summary.rows],
-    ]) {
-      const card = document.createElement("div");
-      const value = document.createElement("strong");
-      value.textContent = String(entry[1]);
-      const label = document.createElement("span");
-      label.textContent = entry[0];
-      card.append(value, label);
-      elements.exerciseCatalogImportSummary.append(card);
-    }
+function renderExerciseCatalogImportSummaryCards(entries) {
+  const container = elements.exerciseCatalogImportSummary;
+  if (!container) return;
+  container.replaceChildren();
+  for (const [label, count] of entries) {
+    const card = document.createElement("div");
+    const value = document.createElement("strong");
+    value.textContent = String(count);
+    const description = document.createElement("span");
+    description.textContent = label;
+    card.append(value, description);
+    container.append(card);
   }
+}
+
+function renderExerciseCatalogImportPreview(preview) {
+  renderExerciseCatalogImportSummaryCards([
+    ["Neu", preview.summary.create],
+    ["Ändern", preview.summary.update],
+    ["Überspringen", preview.summary.skip],
+    ["Fehler", preview.summary.errors],
+    ["Warnungen", preview.summary.warnings],
+    ["Gesamt", preview.summary.rows],
+  ]);
 
   renderExerciseCatalogImportIssues(
     elements.exerciseCatalogImportIssues,
@@ -3263,24 +3271,13 @@ async function previewExerciseCatalogImportFile(file) {
 }
 
 function renderExerciseCatalogImportResult(result) {
-  if (elements.exerciseCatalogImportSummary) {
-    elements.exerciseCatalogImportSummary.replaceChildren();
-    for (const entry of [
-      ["Angelegt", result.summary.created],
-      ["Aktualisiert", result.summary.updated],
-      ["Übersprungen", result.summary.skipped],
-      ["Fehler", result.summary.failed],
-      ["Gesamt", result.summary.rows],
-    ]) {
-      const card = document.createElement("div");
-      const value = document.createElement("strong");
-      value.textContent = String(entry[1]);
-      const label = document.createElement("span");
-      label.textContent = entry[0];
-      card.append(value, label);
-      elements.exerciseCatalogImportSummary.append(card);
-    }
-  }
+  renderExerciseCatalogImportSummaryCards([
+    ["Angelegt", result.summary.created],
+    ["Aktualisiert", result.summary.updated],
+    ["Übersprungen", result.summary.skipped],
+    ["Fehler", result.summary.failed],
+    ["Gesamt", result.summary.rows],
+  ]);
   if (elements.exerciseCatalogImportIssues) {
     elements.exerciseCatalogImportIssues.replaceChildren();
   }
@@ -3332,46 +3329,7 @@ function renderExerciseCatalogImportResult(result) {
 
 async function refreshExerciseCatalogAfterImport() {
   const payload = await requestJson("/api/modules/exercise-catalog");
-  const items = payload?.catalog?.items;
-  const groups = payload?.catalog?.trainingGroups;
-  const features = payload?.module?.features;
-  const edit = payload?.access?.edit;
-  const vocabulary=payload?.catalog?.vocabulary;
-  const management=features?.optionManagement===true;
-  if(management
-    ? (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))
-    : (vocabulary!==undefined&&
-      (!Array.isArray(vocabulary)||!vocabulary.every(isExerciseCatalogOption))))
-    throw new Error("INVALID_EXERCISE_VOCABULARY");
-  exerciseCatalogVocabulary=management?vocabulary.slice():[];
-  if (
-    payload?.module?.moduleId !== "exercise_catalog" ||
-    features === null ||
-    typeof features !== "object" ||
-    [
-      "difficulty",
-      "similarExercises",
-      "duplicateWarnings",
-      "usageHistory",
-      "multipleExternalVideos",
-      "privateVideoUpload",
-    ].some((key) => typeof features[key] !== "boolean") ||
-    payload?.access?.view !== true ||
-    typeof edit !== "boolean" ||
-    !Array.isArray(items) ||
-    !items.every(isExerciseCatalogItem) ||
-    !Array.isArray(groups) ||
-    !groups.every(isExerciseCatalogGroup)
-  ) {
-    throw new Error("INVALID_EXERCISE_CATALOG_CONTRACT");
-  }
-  exerciseCatalogReady = true;
-  exerciseCatalogCanEdit = edit;
-  exerciseCatalogFeatures = { ...features, optionManagement: management };
-  if(elements.exerciseCatalogOptionsManager)
-    elements.exerciseCatalogOptionsManager.hidden=!management;
-  exerciseCatalogItems = items.slice();
-  exerciseCatalogGroups = groups.slice();
+  applyExerciseCatalogOverviewPayload(payload);
   initializeExerciseCatalogFilters();
   renderExerciseCatalogList();
   refreshAppAvailability();
@@ -3473,20 +3431,12 @@ async function applyExerciseCatalogImport() {
   }
 }
 
-function downloadExerciseCatalogImportLog() {
-  if (!exerciseCatalogImportResultData?.logCsv) return;
-  const blob = new Blob(
-    [exerciseCatalogImportResultData.logCsv],
-    { type: "text/csv;charset=utf-8" },
-  );
+function downloadExerciseCatalogBlob(blob, filename) {
   const href = URL.createObjectURL(blob);
   try {
     const link = document.createElement("a");
     link.href = href;
-    link.download =
-      "ulc-uebungskatalog-importprotokoll-" +
-      exerciseCatalogImportResultData.appliedAt.slice(0, 10) +
-      ".csv";
+    link.download = filename;
     link.hidden = true;
     document.body.append(link);
     link.click();
@@ -3494,6 +3444,19 @@ function downloadExerciseCatalogImportLog() {
   } finally {
     setTimeout(() => URL.revokeObjectURL(href), 0);
   }
+}
+
+function downloadExerciseCatalogImportLog() {
+  if (!exerciseCatalogImportResultData?.logCsv) return;
+  const blob = new Blob(
+    [exerciseCatalogImportResultData.logCsv],
+    { type: "text/csv;charset=utf-8" },
+  );
+  downloadExerciseCatalogBlob(
+    blob,
+    "ulc-uebungskatalog-importprotokoll-" +
+      exerciseCatalogImportResultData.appliedAt.slice(0, 10) + ".csv",
+  );
 }
 
 async function downloadExerciseCatalogWorkbook(path, filename, successMessage) {
@@ -3516,18 +3479,7 @@ async function downloadExerciseCatalogWorkbook(path, filename, successMessage) {
     }
 
     const blob = await response.blob();
-    const href = URL.createObjectURL(blob);
-    try {
-      const link = document.createElement("a");
-      link.href = href;
-      link.download = filename;
-      link.hidden = true;
-      document.body.append(link);
-      link.click();
-      link.remove();
-    } finally {
-      setTimeout(() => URL.revokeObjectURL(href), 0);
-    }
+    downloadExerciseCatalogBlob(blob, filename);
     showMessage(elements.exerciseCatalogSuccess, successMessage);
   } catch (error) {
     showMessage(
