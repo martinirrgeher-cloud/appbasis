@@ -143,6 +143,9 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     expect(nav).toContain("calendarChoicesReady: true, calendarDateVerified: true,");
     // Existing CAS/autosave guard must still lock the old draft.
     expect(nav).toContain("if (!(await kidsFlushChanges())) return;");
+    expect(nav).toContain('showMessage(kidsUi.message, "Trainingstag wird geladen …");');
+    expect(nav).toContain("kidsDayMetricComplete(dayMetric, groupId, chosen)");
+    expect(ULC_KIDS_SCRIPT).toContain('"interaction.kids-day-visible"');
     // An arrow always checks the target week fresh in the guarded navigation.
     // The immediately following load can reuse ONLY that already checked date;
     // a stand-alone load still clears its old cache and rechecks the server.
@@ -154,6 +157,20 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     expect(load).toContain("if (!calendarChoicesReady || date !== requestedDate)");
   });
 
+
+  it("uses one fresh authorized range request for a dropdown day change", () => {
+    const source = ULC_KIDS_SCRIPT.slice(
+      ULC_KIDS_SCRIPT.indexOf("async function kidsChangeDate("),
+      ULC_KIDS_SCRIPT.indexOf("async function kidsChangeGroup("),
+    );
+    expect(source).toContain("const dates = await kidsReadCalendarRange(");
+    expect(source).toContain("kidsSetCalendarChoices(selected, dates);");
+    expect(source).toContain("calendarChoicesReady: true, calendarDateVerified: true,");
+    expect(source).not.toContain("await kidsFetchCalendarDates(");
+    // Drop-down selection is still backed by a new authenticated server read.
+    expect(source).toContain("kidsCalendarWeekCache = new Map();");
+    expect(source).toContain('if (!dates.includes(selected))');
+  });
 
   it("loads eight authorized dropdown weeks in one request, not eight", async () => {
     const { populate, requested, selectedDate } = plannedDaysHarness({
@@ -251,13 +268,36 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     await move(1);
     expect(selectedDate.value).toBe("2026-11-17");
     expect(loadState.calls).toBe(1);
-    // Navigation must re-read both selected and target calendar weeks,
-    // but must not request 8 weeks again for unchanged dropdown options.
-    expect(requested.slice(beforeMove)).toEqual(["2026-11-09", "2026-11-16"]);
+    // A single fresh, authenticated 8-week GET covers both calendar weeks,
+    // rather than two serialized 1-week requests.
+    expect(requested.slice(beforeMove)).toEqual(["2026-10-19|8"]);
     const beforeReturn = requested.length;
     await move(-1);
     expect(selectedDate.value).toBe("2026-11-10");
-    expect(requested.slice(beforeReturn)).toEqual(["2026-11-16", "2026-11-09"]);
+    expect(requested.slice(beforeReturn)).toEqual(["2026-10-26|8"]);
+    // The dropdown's previous eight-week window is shifted by one week.
+    // Previously this triggered a second GET even without a rule change.
+    const beforeSecondForward = requested.length;
+    await move(1);
+    expect(selectedDate.value).toBe("2026-11-17");
+    expect(requested.slice(beforeSecondForward)).toEqual(["2026-10-19|8"]);
+    const beforeThirdWeek = requested.length;
+    await move(1);
+    expect(selectedDate.value).toBe("2026-11-24");
+    expect(requested.slice(beforeThirdWeek)).toEqual(["2026-10-26|8"]);
+    expect(loadState.calls).toBe(4);
+  });
+
+  it("falls back to fresh one-week reads beyond the guarded eight-week range", async () => {
+    const { move, selectedDate, requested, loadState } = plannedDaysHarness({
+      "2027-01-11": ["2027-01-12"],
+    }, false, [2], [2]);
+    selectedDate.value = "2026-11-10";
+    await move(1);
+    expect(selectedDate.value).toBe("2027-01-12");
+    expect(loadState.calls).toBe(1);
+    expect(requested[0]).toBe("2026-10-19|8");
+    expect(requested).toContain("2026-12-14");
   });
 
   it("refreshes the dropdown if the server added a training day in the destination week", async () => {
@@ -273,8 +313,9 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     expect(selectedDate.value).toBe("2026-11-17");
     expect(selectedDate.options.map((option) => option.value))
       .toContain("2026-11-19");
-    // A changed target week triggers the original complete dropdown reload.
-    expect(requested.length - beforeMove).toBeGreaterThan(2);
+    // Both the rule change and the refreshed dropdown must use the SAME
+    // authoritative range; no duplicate calendar GET even for new extra days.
+    expect(requested.slice(beforeMove)).toEqual(["2026-10-19|8"]);
   });
 
   it("never trusts a stale date after group-rule change or a cancelled destination", async () => {
@@ -290,7 +331,7 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     const beforeMove = requested.length;
     await move(1);
     expect(selectedDate.value).toBe("2026-11-24");
-    expect(requested.slice(beforeMove)).toContain("2026-11-23");
+    expect(requested.slice(beforeMove)).toEqual(["2026-10-19|8"]);
     // The removed day must not survive in the freshly rebuilt dropdown.
     expect(selectedDate.options.map((option) => option.value))
       .not.toContain("2026-11-17");
