@@ -13,6 +13,12 @@ export function protectedUlcCanonicalRuntimeOptions(
 ): GeneratedPostgresApplicationRuntimeOptions {
   if (options.baseURL ===
     "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev") {
+    // The historical T15 production-protected.ts blob must remain immutable.
+    // Keep its Preview stripping, and add ONLY its already signed production
+    // calendar option here in the single canonical target-specific adapter.
+    // index.ts admits that option solely for the exact existing production
+    // origin/bindings; Postgres independently verifies production role/guard.
+    const requestedProductionCalendar = options.registrationCalendarActivation;
     const {
       exerciseOptionsPreviewActivation: _unreviewedStageOptions,
       exerciseOptionsProductionActivation: _unreviewedProductionOptions,
@@ -23,6 +29,9 @@ export function protectedUlcCanonicalRuntimeOptions(
     // table role/DELETE-no-TRUNCATE admission for all protected modules.
     return Object.freeze({
       ...production,
+      ...(requestedProductionCalendar === "protected-production-v17"
+        ? { registrationCalendarActivation: "protected-production-v17" as const }
+        : {}),
       exerciseOptionsProductionActivation: "t54-verified-protected-production" as const,
     });
   }
@@ -44,6 +53,16 @@ export function protectedUlcCanonicalRuntimeOptions(
     // Requires the actual 70-table Preview role, DELETE-but-not-TRUNCATE,
     // validated DB rights and all existing subject/erasure protections.
     exerciseOptionsPreviewActivation: "t54-verified-isolated-preview" as const,
+    // Preserve ONLY the explicitly requested v17 Preview calendar activation
+    // for the reviewed Stage origin. The HTTP env resolver requires the exact
+    // Preview/app ID and the separate "enabled" flag, while Postgres validates
+    // the Preview application role, tables, trigger and DML rights READ ONLY.
+    // The historical T19 "t19-stage-protected" marker does NOT activate v17.
+    // Production goes through protectedUlcProductionRuntimeOptions and always
+    // strips this Preview-only option; no implicit defaults or fallback.
+    ...(_previewCalendar === "isolated-preview-v17"
+      ? { registrationCalendarActivation: "isolated-preview-v17" as const }
+      : {}),
     trainingBlockUsageMode: "isolated-preview-verified-subject" as const,
     // Same live actor guard as Production, different READ-ONLY Stage readiness.
     trainingDocumentationRuntimeMode: "protected-stage" as const,
