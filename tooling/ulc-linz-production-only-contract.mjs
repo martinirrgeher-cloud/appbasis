@@ -16,7 +16,7 @@ import {
 export const PERMANENT_WORKFLOW="ulc-linz-production-only-release.yml";
 export const PERMANENT_GO="ULC-PRODUCTION-ONLY-APPROVED";
 export const PERMANENT_EVIDENCE="ulc-linz-production-only-evidence";
-export const PERMANENT_PLAN="releases/ulc-linz/plans/current-production-only.json";
+export const PERMANENT_PLAN="releases/ulc-linz/production-only/current.json";
 export const PERMANENT_RELEASE_FILES=Object.freeze([
   ".github/workflows/ulc-linz-production-only-release.yml",
   ".github/workflows/ulc-linz-production-only-source-policy.yml",

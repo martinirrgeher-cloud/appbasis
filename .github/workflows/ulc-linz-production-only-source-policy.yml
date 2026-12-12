@@ -8,14 +8,14 @@ on:
       - "tooling/ulc-linz-production-only-*.mjs"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
-      - "releases/ulc-linz/plans/current-production-only.json"
+      - "releases/ulc-linz/production-only/current.json"
   push:
     branches: [main]
     paths:
       - "tooling/ulc-linz-production-only-*.mjs"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
-      - "releases/ulc-linz/plans/current-production-only.json"
+      - "releases/ulc-linz/production-only/current.json"
 
 permissions:
   contents: read

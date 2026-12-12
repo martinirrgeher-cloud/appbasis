@@ -23,7 +23,7 @@ const H2="00000000-0000-4000-8000-000000000002";
 const H3="00000000-0000-4000-8000-000000000003";
 const H4="00000000-0000-4000-8000-000000000004";
 const checkedPlan=JSON.parse(readFileSync(new URL(
-  "../releases/ulc-linz/plans/current-production-only.json",
+  "../releases/ulc-linz/production-only/current.json",
   import.meta.url),"utf8"));
 const worker=name=>({success:true,result:{name,
   subdomain:{enabled:true,previews_enabled:false},references:{domains:[]}}});

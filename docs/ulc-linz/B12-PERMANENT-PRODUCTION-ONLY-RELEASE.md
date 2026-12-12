@@ -10,7 +10,7 @@ Ein **einziger** geschützter, dauerhafter Produktionsworkflow:
 Kein Nachbauen historischer K04-/K05-One-shot-Workflows je Funktion. Keine gleichzeitige Testveröffentlichung. Ein einziges sichtbares Eingabefeld confirmation; GitHub verwendet die aktuelle exakte Main-SHA.
 
 Pro fachlichem Release wird allein das Manifest unter
-releases/ulc-linz/plans/current-production-only.json
+releases/ulc-linz/production-only/current.json
 nach gesonderter Quellprüfung aktualisiert. Der Workflow ist unverändert. Damit gehören einzelne neue Release-Workflows und veraltete festverdrahtete Source-Pins der Vergangenheit an.
 
 ## B01–B11 – erster Releaseplan
