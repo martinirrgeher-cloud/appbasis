@@ -2370,11 +2370,22 @@ export const ULC_LINZ_APP_CSS = (
   ULC_LINZ_APP_CORE_CSS,
 );
 // A separate immutable fingerprint per CSS area avoids re-downloading unrelated views.
+/**
+ * The original complete /app.css must remain byte-identical to pre-B06 CSS.
+ * The old shared mobile page-header override appeared AFTER catalog and
+ * training CSS. Repeat that tiny override at each lazy chunk's end so
+ * previously accepted phone layouts do not change with async load order.
+ */
+export const ULC_LINZ_DEFERRED_CSS_CHUNKS = Object.freeze({
+  ...ULC_LINZ_DEFERRED_CSS,
+  catalog: ULC_LINZ_DEFERRED_CSS.catalog + "\n" + ULC_TRAINING_PAGE_HEADER_CSS,
+  training: ULC_LINZ_DEFERRED_CSS.training + "\n" + ULC_TRAINING_PAGE_HEADER_CSS,
+});
 export const ULC_LINZ_DEFERRED_CSS_ASSETS = Object.freeze({
-  catalog: "/assets/ulc-css-catalog-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.catalog) + ".css",
-  training: "/assets/ulc-css-training-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.training) + ".css",
-  users: "/assets/ulc-css-users-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.users) + ".css",
-  youth: "/assets/ulc-css-youth-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS.youth) + ".css",
+  catalog: "/assets/ulc-css-catalog-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS_CHUNKS.catalog) + ".css",
+  training: "/assets/ulc-css-training-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS_CHUNKS.training) + ".css",
+  users: "/assets/ulc-css-users-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS_CHUNKS.users) + ".css",
+  youth: "/assets/ulc-css-youth-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS_CHUNKS.youth) + ".css",
 });
 export const ULC_LINZ_APP_SCRIPT = `${ULC_PERFORMANCE_SCRIPT}
 const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
@@ -2418,9 +2429,13 @@ function ulcLoadStylesheet(key, href) {
 }
 function ulcPrepareViewStyles(section) {
   const keys = ulcDeferredStyleSections[section] || [];
-  if (!keys.length || ulcLoadedStyles.has("fallback") ||
-      keys.every(key => ulcLoadedStyles.has(key))) return;
   const target = document.querySelector('[data-app-section="' + section + '"]');
+  if (!keys.length || ulcLoadedStyles.has("fallback") ||
+      keys.every(key => ulcLoadedStyles.has(key))) {
+    // A previous double network failure may have left this view pending.
+    target?.removeAttribute("data-css-pending");
+    return;
+  }
   target?.setAttribute("data-css-pending", "true");
   void Promise.all(keys.map(key => ulcLoadStylesheet(key, ulcDeferredStylePaths[key])))
     .catch(() => ulcLoadStylesheet("fallback", "/app.css"))
@@ -9312,7 +9327,7 @@ export function generatedUiResponse(request: Request): Response | null {
   for (const key of ["catalog", "training", "users", "youth"] as const) {
     if (pathname === ULC_LINZ_DEFERRED_CSS_ASSETS[key]) {
       return staticResponse(
-        ULC_LINZ_DEFERRED_CSS[key],
+        ULC_LINZ_DEFERRED_CSS_CHUNKS[key],
         "text/css; charset=utf-8",
         request.method === "HEAD",
         false,
