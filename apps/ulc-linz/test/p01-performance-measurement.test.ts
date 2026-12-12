@@ -95,6 +95,24 @@ describe("ULC P01 browser latency baseline", () => {
     expect(JSON.stringify(report)).not.toMatch(/hidden-identity|private-athlete|private-id/);
   });
 
+  it("measures cold versus warm Stammdaten views with session-safe fixed labels", () => {
+    const { api, browser } = mount();
+    const before = api.epoch();
+    api.record("interaction.masterdata-cold-visible", 420, false, before);
+    api.record("interaction.masterdata-warm-visible", 8, false, before);
+    api.record("interaction.masterdata-cold-visible.private-athlete", 500);
+    const report = browser.ulcPerformanceReport();
+    expect(report.metrics).toEqual([
+      { group: "interaction.masterdata-cold-visible", calls: 1, errors: 0,
+        meanMs: 420, p50Ms: 420, p95Ms: 420 },
+      { group: "interaction.masterdata-warm-visible", calls: 1, errors: 0,
+        meanMs: 8, p50Ms: 8, p95Ms: 8 },
+    ]);
+    api.reset();
+    api.record("interaction.masterdata-cold-visible", 100, false, before);
+    expect(browser.ulcPerformanceReport().metrics).toEqual([]);
+  });
+
   it("measures complete Kids day interactions with an anonymous fixed label", () => {
     const { api, browser, tick } = mount();
     const started = api.now();
