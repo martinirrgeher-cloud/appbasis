@@ -12,8 +12,10 @@ test("K04 Production is separate manual first-attempt only with locked PROD envi
   const yaml=await read(".github/workflows/"+K04_PROD_WORKFLOW);
   assert.match(yaml,/^on:\n  workflow_dispatch:/m);
   assert.doesNotMatch(yaml,/^  (push|schedule|pull_request|workflow_run):/m);
-  assert.match(yaml,/github\.event_name == 'workflow_dispatch'/);
-  assert.match(yaml,/github\.ref == 'refs\/heads\/main'/);
+  // This Recovery already uploaded a Worker before its smoke test failed.
+  // Never run it a second time; future releases need a new reviewed path.
+  assert.match(yaml,/ulc-k04-production-recovery-only:\n\s+# Recovery #48952200037/);
+  assert.match(yaml,/if: \$\{\{ false \}\}/);
   assert.match(yaml,/GITHUB_RUN_ATTEMPT" = "1"/);
   assert.match(yaml,/environment: m4-dr/);
   assert.match(yaml,/group: m6-ulc-production-runtime-config/);
@@ -115,4 +117,25 @@ test("Recovery independently reads prior FAIL before any Provider upload",async(
   assert.ok(code.includes('"/actions/runs/"+K04_FAILED_PRODUCTION_RUN'));
   const deploy=code.indexOf('command("pnpm",["exec","wrangler","deploy"');
   assert.ok(deploy>prior,"deploy is after original FAIL and new one-shot proofs");
+});
+
+test("K04 ULC Production keeps workers.dev URL routable without changing global production defaults",async()=>{
+  const adapter=await read("tooling/ulc-linz-k04-canonical-release-adapter.mjs");
+  const generic=await read("tooling/generated-production-deploy-config.mjs");
+  const k04guard=await read("tooling/ulc-linz-k04-production-contract.mjs");
+  const stageguard=await read("tooling/ulc-linz-k04-stage-fix-contract.mjs");
+  assert.match(generic,/workers_dev: false/,"generic Production renderer must remain untouched");
+  assert.match(adapter,/productionBase\.workers_dev===false/);
+  assert.match(adapter,/production=Object\.freeze\(\{\.\.\.productionBase,workers_dev:true\}\)/);
+  assert.match(adapter,/cfg\.workers_dev===true/);
+  assert.match(adapter,/stage\.workers_dev===true&&production\.workers_dev===true/);
+  assert.match(k04guard,/stage\.workers_dev===true&&production\.workers_dev===true/);
+  assert.match(stageguard,/stage\.workers_dev===true&&production\.workers_dev===true/);
+  for(const path of ["tooling/ulc-linz-k04-production-release.mjs",
+    "tooling/ulc-linz-k04-stage-fix-release.mjs"]){
+    const runner=await read(path);
+    assert.doesNotMatch(runner,/workers_dev:\s*false/);
+  }
+  const rescue=await read(".github/workflows/ulc-linz-k04-canonical-production-recovery.yml");
+  assert.match(rescue,/if: \$\{\{ false \}\}/);
 });
