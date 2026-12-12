@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {
   PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_EVIDENCE,PERMANENT_PLAN,
+  PERMANENT_RELEASE_FILES,
   assertPermanentOperator,assertPermanentPlan,assertPreviousProductionReceipt,
   assertPermanentLiveBaseline,assertPermanentCanonicalCandidate,
   assertPermanentImmutableLive,assertPermanentNewBindings,
@@ -85,9 +86,16 @@ test("B12 accepts ONLY independently reviewed B01–B11 source and plan metadata
     "c55e2b67-f1a8-4ce2-a4be-bc958f46cfcc");
   const blobs=Object.fromEntries(checkedPlan.sourceDiffPaths.map(x=>[x,SHA]));
   const valid={mainSha:NEW,changedSourcePaths:checkedPlan.sourceDiffPaths,
-    releasePaths:[PERMANENT_PLAN],actualSourceBlobs:blobs,
+    releasePaths:PERMANENT_RELEASE_FILES,actualSourceBlobs:blobs,
     reviewedSourceBlobs:blobs};
   assert.equal(assertPermanentPlan(checkedPlan,valid).sourceFiles,47);
+  const laterPlan={...checkedPlan,baseline:{
+    ...checkedPlan.baseline,environment:PERMANENT_EVIDENCE}};
+  assert.equal(assertPermanentPlan(laterPlan,{
+    ...valid,releasePaths:[PERMANENT_PLAN]}).sourceFiles,47);
+  stop(()=>assertPermanentPlan(laterPlan,valid)); // future workflow-code drift forbidden
+  stop(()=>assertPermanentPlan(checkedPlan,{
+    ...valid,releasePaths:[PERMANENT_PLAN]})); // partial first-time installation forbidden
   stop(()=>assertPermanentPlan(checkedPlan,{...valid,
     changedSourcePaths:[...valid.changedSourcePaths,"apps/ulc-linz/worker/surprise.ts"]}));
   stop(()=>assertPermanentPlan(checkedPlan,{...valid,
