@@ -53,8 +53,13 @@ test("GitHub PR/push event range requires literal checked-out head and immutable
   assert.throws(()=>eventRange({before:baseSha,after:"bad"},headSha));
 });
 test("real Git rename records fail closed, even after fallback to a delete/add pair",()=>{
-  assert.throws(()=>parseNameStatus("R100\tdocs/old.md\tdocs/new.md\n"),/renamed/);
-  assert.throws(()=>parseNameStatus("C70\ttest-old\ttest-new\n"),/renamed/);
+  for(const record of ["R100\tdocs/old.md\tdocs/new.md\n",
+    "C70\ttest-old\ttest-new\n"]){
+    const parsed=parseNameStatus(record);
+    assert.equal(parsed.length,1);
+    assert.equal(check(parsed).classification,"BLOCKED");
+  }
+  assert.throws(()=>parseNameStatus("R100\tdocs/old.md\n"),/malformed/);
   const fallback=check([{path:"docs/old.md",status:"D"},
     {path:"docs/new.md",status:"A"}]);
   assert.equal(fallback.classification,"PROTECTED_REVIEW");
@@ -81,7 +86,10 @@ test("real git rename is rejected before PR may claim source-only",()=>{
     renameSync(join(dir,"docs/old.md"),join(dir,"docs/new.md"));
     git("add","-A");git("commit","-q","-m","rename");
     const head=git("rev-parse","HEAD");
-    assert.throws(()=>gitDiff(base,head,dir),/renamed/);
+    const changed=gitDiff(base,head,dir);
+    const result=classifySourceOnly({changes:changed,baseSha:base,headSha:head});
+    assert.equal(result.classification,"BLOCKED");
+    assert.equal(changed[0].status.startsWith("R"),true);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 test("real workflow_dispatch CI invocation skips classification without Git access",()=>{

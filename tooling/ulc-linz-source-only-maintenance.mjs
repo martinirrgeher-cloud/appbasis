@@ -51,10 +51,15 @@ export function eventRange(event,checkedOutSha){
 export function parseNameStatus(stdout){
   return stdout.split("\n").filter(Boolean).map(line=>{
     const cells=line.split("\t");
-    if(cells.length!==2||!/^[AMD]$/.test(cells[0])){
-      throw Error("renamed, copied or unsupported Git status; protected review required");
+    if(cells.length===3&&/^[RC][0-9]{0,3}$/.test(cells[0])){
+      return {status:cells[0],previousPath:cells[1],path:cells[2]};
     }
-    return {status:cells[0],path:cells[1]};
+    if(cells.length===2&&/^[A-Z]$/.test(cells[0])){
+      return {status:cells[0],path:cells[1]};
+    }
+    // Truly malformed Git output still fails CI. A valid rename is only
+    // advisory-blocked, not a reason to interrupt unrelated CI jobs.
+    throw Error("malformed Git name-status output");
   });
 }
 export function gitDiff(baseSha,headSha,cwd=ROOT){
