@@ -947,6 +947,15 @@ html { scroll-behavior: smooth; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--page); }
 button, input, select, textarea { font: inherit; }
 [hidden] { display: none !important; }
+/* B06: keep the target view hidden while its own CSS arrives; never block CAS navigation. */
+[data-app-section][data-css-pending] > * { visibility: hidden !important; }
+[data-app-section][data-css-pending]::before {
+  content: "Ansicht wird geladen…";
+  display: block;
+  padding: 18px;
+  color: var(--secondary);
+  font-size: .95rem;
+}
 .app-shell { min-height: 100vh; }
 #app-performance-dialog { width: min(94vw, 42rem); max-height: 85dvh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; background: var(--card); color: var(--text); }
 #app-performance-dialog::backdrop { background: rgb(15 23 42 / 45%); }
@@ -2371,7 +2380,7 @@ export const ULC_LINZ_APP_SCRIPT = `${ULC_PERFORMANCE_SCRIPT}
 const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
 const PREPARATION_SECONDS = 3;
 
-// B06: keep feature CSS off the login/home critical path and fetch once on first use.
+// B06: keep feature CSS off the login/home critical path, without blocking navigation.
 const ulcDeferredStylePaths = ${JSON.stringify(ULC_LINZ_DEFERRED_CSS_ASSETS)};
 const ulcDeferredStyleSections = Object.freeze({
   "masterdata": ["catalog"],
@@ -2385,30 +2394,43 @@ const ulcDeferredStyleSections = Object.freeze({
   "kids": ["youth"],
 });
 const ulcDeferredStyles = new Map();
-function ulcLoadDeferredStyle(key) {
+const ulcLoadedStyles = new Set();
+function ulcLoadStylesheet(key, href) {
   const existing = ulcDeferredStyles.get(key);
   if (existing) return existing;
-  const href = ulcDeferredStylePaths[key];
-  if (!href) return Promise.reject(new Error('Unknown view style'));
   const promise = new Promise((resolve, reject) => {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
     link.href = href;
-    link.addEventListener('load', () => resolve(), { once: true });
-    link.addEventListener('error', () => {
+    link.addEventListener("load", () => {
+      ulcLoadedStyles.add(key);
+      resolve();
+    }, { once: true });
+    link.addEventListener("error", () => {
       link.remove();
       ulcDeferredStyles.delete(key);
-      reject(new Error('View stylesheet unavailable'));
+      reject(new Error("View stylesheet unavailable"));
     }, { once: true });
     document.head.appendChild(link);
   });
   ulcDeferredStyles.set(key, promise);
   return promise;
 }
-async function ulcEnsureViewStyles(section) {
-  await Promise.all((ulcDeferredStyleSections[section] || []).map(ulcLoadDeferredStyle));
+function ulcPrepareViewStyles(section) {
+  const keys = ulcDeferredStyleSections[section] || [];
+  if (!keys.length || ulcLoadedStyles.has("fallback") ||
+      keys.every(key => ulcLoadedStyles.has(key))) return;
+  const target = document.querySelector('[data-app-section="' + section + '"]');
+  target?.setAttribute("data-css-pending", "true");
+  void Promise.all(keys.map(key => ulcLoadStylesheet(key, ulcDeferredStylePaths[key])))
+    .catch(() => ulcLoadStylesheet("fallback", "/app.css"))
+    .then(() => {
+      target?.removeAttribute("data-css-pending");
+    }, () => {
+      showMessage(elements.appSessionMessage,
+        "Die Darstellung konnte nicht geladen werden. Bitte Netzwerk prüfen und erneut versuchen.");
+    });
 }
-let ulcLatestNavigationRequest = 0;
 
 const elements = {
   loginView: document.querySelector("#login-view"),
@@ -3143,7 +3165,6 @@ function backgroundFlushAttendanceOnLeave(section, dirty, failed, flush) {
 }
 
 async function navigateAppSection(section) {
-  const navigationRequestId = ++ulcLatestNavigationRequest;
   const current = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection || "home";
   if (current === "u12" && section !== "u12") {
     backgroundFlushAttendanceOnLeave("u12",
@@ -3176,15 +3197,8 @@ async function navigateAppSection(section) {
     const closed = await prepareTrainingDocumentationForLeave();
     if (!closed) return false;
   }
-  // The user may navigate elsewhere while a stylesheet is downloading; last request wins.
-  if (navigationRequestId !== ulcLatestNavigationRequest) return false;
-  try {
-    await ulcEnsureViewStyles(section);
-  } catch {
-    showMessage(elements.appSessionMessage, "Die Ansicht konnte nicht geladen werden. Bitte erneut versuchen.");
-    return false;
-  }
-  if (navigationRequestId !== ulcLatestNavigationRequest) return false;
+  // Keep view transitions and background autosaves nonblocking (P07 contract).
+  if (typeof ulcPrepareViewStyles === "function") ulcPrepareViewStyles(section);
   showAppSection(section);
   return true;
 }
