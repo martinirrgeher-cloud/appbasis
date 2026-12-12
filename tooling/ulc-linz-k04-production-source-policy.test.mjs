@@ -124,6 +124,7 @@ test("K04 ULC Production keeps workers.dev URL routable without changing global 
   const generic=await read("tooling/generated-production-deploy-config.mjs");
   const k04guard=await read("tooling/ulc-linz-k04-production-contract.mjs");
   const stageguard=await read("tooling/ulc-linz-k04-stage-fix-contract.mjs");
+  const k03guard=await read("tooling/ulc-linz-k03c-canonical-offline-build.mjs");
   assert.match(generic,/workers_dev: false/,"generic Production renderer must remain untouched");
   assert.match(adapter,/productionBase\.workers_dev===false/);
   assert.match(adapter,/production=Object\.freeze\(\{\.\.\.productionBase,workers_dev:true\}\)/);
@@ -131,6 +132,8 @@ test("K04 ULC Production keeps workers.dev URL routable without changing global 
   assert.match(adapter,/stage\.workers_dev===true&&production\.workers_dev===true/);
   assert.match(k04guard,/stage\.workers_dev===true&&production\.workers_dev===true/);
   assert.match(stageguard,/stage\.workers_dev===true&&production\.workers_dev===true/);
+  assert.match(k03guard,/config\.workers_dev===true/);
+  assert.doesNotMatch(k03guard,/config\.workers_dev===\(stage\?true:false\)/);
   for(const path of ["tooling/ulc-linz-k04-production-release.mjs",
     "tooling/ulc-linz-k04-stage-fix-release.mjs"]){
     const runner=await read(path);
