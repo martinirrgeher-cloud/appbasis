@@ -83,9 +83,9 @@ test("K05 validates both target configs but can mutate Production Worker ONLY",a
     code.indexOf("async function liveFence("),
   );
   assert.match(recheckOrigins,/assertK05StageOriginIsolation/);
-  const contract=await read("tooling/ulc-linz-k05-production-first-contract.mjs");
-  assert.match(contract,/assertT54StageHyperdriveOrigins/);
-  assert.match(contract,/stageOrigins\.every/);
+  const contractBody=await read("tooling/ulc-linz-k05-production-first-contract.mjs");
+  assert.match(contractBody,/assertT54StageHyperdriveOrigins/);
+  assert.match(contractBody,/stageOrigins\.every/);
   assert.match(code,/SOURCE_PATHS|K05_SOURCE_PATHS/);
   assert.match(code,/K05_APPROVED_SOURCE_BLOBS/);
   assert.match(code,/--dry-run/);
