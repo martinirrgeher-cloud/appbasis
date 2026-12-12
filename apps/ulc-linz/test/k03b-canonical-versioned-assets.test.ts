@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   generatedUiResponse,
   ULC_LINZ_APP_CSS,
+  ULC_LINZ_APP_CORE_CSS,
   ULC_LINZ_APP_SCRIPT,
   ULC_LINZ_STATIC_ASSETS,
 } from "../worker/ui";
@@ -30,7 +31,7 @@ describe("K03b canonical P02 public assets with unchanged security and no-store 
   });
 
   it.each([
-    [ULC_LINZ_STATIC_ASSETS.css, "text/css", ULC_LINZ_APP_CSS],
+    [ULC_LINZ_STATIC_ASSETS.css, "text/css", ULC_LINZ_APP_CORE_CSS],
     [ULC_LINZ_STATIC_ASSETS.js, "text/javascript", ULC_LINZ_APP_SCRIPT],
   ])("returns exactly the public immutable code at %s, including HEAD", async (path, type, body) => {
     expect(path).toMatch(/^\/assets\/ulc-app-[a-z0-9-]+\.(?:css|js)$/);
@@ -62,6 +63,7 @@ describe("K03b canonical P02 public assets with unchanged security and no-store 
   });
 
   it("keeps all legacy paths, legal pages, and API routes out of long-lived caching", async () => {
+    expect(await serve("/app.css")?.text()).toBe(ULC_LINZ_APP_CSS);
     for (const path of ["/app.js", "/app.css", "/", "/datenschutz", "/datenschutz/"]) {
       expect(serve(path)?.headers.get("cache-control"), path).toBe("no-store");
     }

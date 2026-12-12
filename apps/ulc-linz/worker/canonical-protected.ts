@@ -83,6 +83,9 @@ export function createCanonicalUlcWorker() {
       createGeneratedPostgresApplicationRuntime(
         protectedUlcCanonicalRuntimeOptions(options),
       ),
+    // B04 is a source-only preparation. No live effect without a separately
+    // approved canonical Worker release; Stage keeps its existing phase gate.
+    { enableProtectedProductionReadTiming: true },
   );
   return Object.freeze({
     async fetch(request:Request,env:unknown):Promise<Response> {

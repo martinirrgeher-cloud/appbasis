@@ -166,9 +166,58 @@ export function ulcP03ServerTimingResponse(
   });
 }
 
+/** B04: optional protected Production GET timings, never implicit for generic Workers. */
+export interface UlcB04WorkerTimingOptions {
+  readonly enableProtectedProductionReadTiming?: boolean;
+}
+
+const ULC_B04_PRODUCTION_ORIGIN =
+  "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+const ULC_B04_PRODUCTION_READ_PATHS = new Set([
+  "/api/modules/countdown",
+  "/api/modules/kids/session",
+  "/api/modules/kindertraining/calendar",
+  "/api/modules/exercise-catalog",
+  "/api/modules/training-plans",
+]);
+
+/**
+ * Compile-time opt-in from the canonical entrypoint AND runtime origin gate.
+ * Production has no Preview APPBASIS_RUNTIME_ENVIRONMENT/APP_ID variables.
+ * Only five fixed protected GET routes qualify; query strings, cookies,
+ * parameters, identities and response content are never inspected or recorded.
+ */
+export function ulcB04ProductionTimingRequested(
+  request: Request,
+  env: unknown,
+  optedIn: boolean,
+): boolean {
+  if (!optedIn || request.method !== "GET" || !isRecord(env)) return false;
+  const url = new URL(request.url);
+  return url.origin === ULC_B04_PRODUCTION_ORIGIN &&
+    env.APPBASIS_BASE_URL === ULC_B04_PRODUCTION_ORIGIN &&
+    env.APPBASIS_RUNTIME_ENVIRONMENT === undefined &&
+    env.APPBASIS_GENERATED_APP_ID === undefined &&
+    env.APPBASIS_REGISTRATION_CALENDAR_V17 === undefined &&
+    ULC_B04_PRODUCTION_READ_PATHS.has(url.pathname);
+}
+
+/** Never reveal timings for denied/failed or cookie-setting responses. */
+export function ulcB04ProductionTimingResponse(
+  response: Response,
+  values: { initMs: number; handlerMs: number; finalizeMs: number; totalMs: number },
+): Response {
+  if (response.status !== 200 ||
+      !response.headers.get("content-type")?.includes("application/json") ||
+      response.headers.has("set-cookie") ||
+      response.headers.has("server-timing")) return response;
+  return ulcP03ServerTimingResponse(response, values);
+}
+
 export function createGeneratedWorker(
   runtimeFactory: GeneratedRuntimeFactory =
     createGeneratedPostgresApplicationRuntime,
+  timingOptions: UlcB04WorkerTimingOptions = {},
 ) {
   return Object.freeze({
     async fetch(request: Request, env: unknown): Promise<Response> {
@@ -229,14 +278,18 @@ export function createGeneratedWorker(
         env.APPBASIS_GENERATED_APP_ID === "ulc-linz" &&
         url.pathname.startsWith("/api/") &&
         !url.pathname.startsWith("/api/health");
-      const ulcP03Start = ulcP03TimingEnabled ? performance.now() : 0;
+      const ulcB04TimingEnabled = ulcB04ProductionTimingRequested(
+        request, env, timingOptions.enableProtectedProductionReadTiming === true,
+      );
+      const ulcLifecycleTimingEnabled = ulcP03TimingEnabled || ulcB04TimingEnabled;
+      const ulcP03Start = ulcLifecycleTimingEnabled ? performance.now() : 0;
       let ulcP03InitEnd = ulcP03Start;
       let ulcP03Ready = false;
       let runtime: GeneratedPostgresApplicationRuntime | null = null;
       let response: Response;
       try {
         runtime = await runtimeFactory(runtimeOptions);
-        if (ulcP03TimingEnabled) {
+        if (ulcLifecycleTimingEnabled) {
           ulcP03Ready = true;
           ulcP03InitEnd = performance.now();
         }
@@ -411,7 +464,7 @@ export function createGeneratedWorker(
           response = await app.fetch(request);
         }
       } catch {
-        if (ulcP03TimingEnabled && !ulcP03Ready) {
+        if (ulcLifecycleTimingEnabled && !ulcP03Ready) {
           ulcP03InitEnd = performance.now();
         }
         logWorkerError("generated_worker_request_failed", "UNEXPECTED_RUNTIME_ERROR");
@@ -426,19 +479,22 @@ export function createGeneratedWorker(
         );
       }
 
-      const ulcP03HandlerEnd = ulcP03TimingEnabled ? performance.now() : 0;
+      const ulcP03HandlerEnd = ulcLifecycleTimingEnabled ? performance.now() : 0;
       if (runtime !== null) {
         await flushSecurityEventsSafely(runtime);
         await closeRuntimeSafely(runtime);
       }
-      if (ulcP03TimingEnabled) {
-        const finished=performance.now();
-        response=ulcP03ServerTimingResponse(response,{
-          initMs:ulcP03InitEnd-ulcP03Start,
-          handlerMs:ulcP03Ready?ulcP03HandlerEnd-ulcP03InitEnd:0,
-          finalizeMs:finished-ulcP03HandlerEnd,
-          totalMs:finished-ulcP03Start,
-        });
+      if (ulcLifecycleTimingEnabled) {
+        const finished = performance.now();
+        const timing = {
+          initMs: ulcP03InitEnd - ulcP03Start,
+          handlerMs: ulcP03Ready ? ulcP03HandlerEnd - ulcP03InitEnd : 0,
+          finalizeMs: finished - ulcP03HandlerEnd,
+          totalMs: finished - ulcP03Start,
+        };
+        response = ulcP03TimingEnabled
+          ? ulcP03ServerTimingResponse(response, timing)
+          : ulcB04ProductionTimingResponse(response, timing);
       }
       return response;
     },
