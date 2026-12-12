@@ -127,7 +127,7 @@ it("keeps the original three-month default, including end-of-month clamping", ()
     }
   };
   const makeRange = new Function("Date", "localIsoDate",
-    ULC_YOUTH_SHARED_SCRIPT + "\\nreturn youthSharedStatisticsDefaultRange();");
+    ULC_YOUTH_SHARED_SCRIPT + "\nreturn youthSharedStatisticsDefaultRange();");
   const iso = (date: Date) => [
     String(date.getFullYear()),
     String(date.getMonth() + 1).padStart(2, "0"),
