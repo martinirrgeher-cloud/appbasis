@@ -83,10 +83,16 @@ export function assertPermanentPlan(plan,{mainSha,changedSourcePaths,releasePath
     orderedUnique(changedSourcePaths)&&
     JSON.stringify(changedSourcePaths)===JSON.stringify(plan.sourceDiffPaths),
     "live source change list not exactly the approved reviewed diff");
+  // Install workflow/runner exactly once. Every subsequent normal release
+  // is a reviewed PLAN-ONLY change; the protected release implementation
+  // must never drift silently together with an ordinary app update.
+  const installation=plan.baseline.environment===
+    "ulc-linz-k05-production-first-evidence";
+  const expectedReleasePaths=installation?PERMANENT_RELEASE_FILES:
+    [PERMANENT_PLAN];
   must(orderedUnique(releasePaths)&&
-    releasePaths.includes(PERMANENT_PLAN)&&
-    releasePaths.every(x=>PERMANENT_RELEASE_FILES.includes(x)),
-    "unreviewed post-source file or missing signed release plan");
+    JSON.stringify(releasePaths)===JSON.stringify(expectedReleasePaths),
+    "release tooling must be installed once; later updates edit only reviewed manifest");
   must(object(actualSourceBlobs)&&object(reviewedSourceBlobs)&&
     plan.sourceDiffPaths.every(path=>
       typeof actualSourceBlobs[path]==="string"&&
