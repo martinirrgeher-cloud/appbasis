@@ -159,15 +159,23 @@ async function origins(configs){
     stageSecurityLog:providerOrigin(b),
     productionApplication:providerOrigin(c)};
 }
-async function protectedHttp(origin){
+async function protectedHttp(origin,{newStage=false}={}){
   const health=await fetch(origin+"/api/health",{
     headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
   must(health.status===200,"protected health HTTP "+health.status);
-  for(const endpoint of [
-    "/api/modules/kids","/api/modules/exercise-catalog/options",
-    "/api/modules/athletes/registration-calendar",
-    "/api/modules/kindertraining/calendar",
-  ]){
+  // Do not demand recently introduced Kids/Calendar routes from the older
+  // signed Production Worker. The protected T54 endpoints are its baseline.
+  const endpoints=[
+    "/api/modules/exercise-catalog/options",
+    "/api/modules/training-plans",
+    "/api/modules/training-documentation",
+    ...(newStage?[
+      "/api/modules/kids",
+      "/api/modules/athletes/registration-calendar",
+      "/api/modules/kindertraining/calendar",
+    ]:[]),
+  ];
+  for(const endpoint of endpoints){
     const r=await fetch(origin+endpoint,{
       headers:{"Cache-Control":"no-cache"},
       signal:AbortSignal.timeout(30000)});
@@ -443,7 +451,7 @@ async function smoke(expectedSha){
   const x=await canary.json().catch(()=>null);
   must(x?.kind==="ulc-linz-k04-canonical"&&x.gitSha===expectedSha,
     "Stage canary is old/incorrect source");
-  await protectedHttp(K04_STAGE_URL);
+  await protectedHttp(K04_STAGE_URL,{newStage:true});
   const js=await fetch(K04_STAGE_URL+"/app.js",{
     headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
   must(js.status===200,"new Stage browser bundle unavailable");
