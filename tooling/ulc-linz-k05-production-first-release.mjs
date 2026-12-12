@@ -173,7 +173,8 @@ async function protectedHttp(url,{expectNew=false}={}){
   for(const path of ["/api/modules/training-plans",
     "/api/modules/training-documentation",
     "/api/modules/exercise-catalog/options",
-    "/api/modules/kindertraining/calendar"]){
+    "/api/modules/kindertraining/calendar",
+    "/api/modules/kids/session"]){
     const response=await ask(path);
     must(response.status===401||response.status===403,
       "unauthenticated protected API regression "+path+" HTTP "+response.status);
@@ -465,8 +466,13 @@ async function deploy(){
         bindings(K04_PRODUCTION_WORKER,s.newVersion),
         worker(K04_STAGE_WORKER),worker(K04_PRODUCTION_WORKER),
       ]);
-      must(stageWorker?.result?.subdomain?.enabled===true&&
-        prodWorker?.result?.subdomain?.enabled===true&&
+      must(stageWorker?.result?.name===K04_STAGE_WORKER&&
+        stageWorker.result.subdomain?.enabled===true&&
+        stageWorker.result.subdomain.previews_enabled===false&&
+        Array.isArray(stageWorker.result.references?.domains)&&
+        stageWorker.result.references.domains.length===0&&
+        prodWorker?.result?.name===K04_PRODUCTION_WORKER&&
+        prodWorker.result.subdomain?.enabled===true&&
         prodWorker.result.subdomain.previews_enabled===false&&
         Array.isArray(prodWorker.result.references?.domains)&&
         prodWorker.result.references.domains.length===0,
