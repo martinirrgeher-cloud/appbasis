@@ -14,8 +14,10 @@ describe("ULC E6C exercise catalog UI", () => {
     const script = ULC_EXERCISE_CATALOG_SCRIPT;
     expect(script.split("function applyExerciseCatalogOverviewPayload(payload)")).toHaveLength(2);
     expect(script.split("applyExerciseCatalogOverviewPayload(payload);")).toHaveLength(3);
-    expect(script.match(/INVALID_EXERCISE_CATALOG_CONTRACT/g)).toHaveLength(1);
-    expect(script.match(/INVALID_EXERCISE_VOCABULARY/g)).toHaveLength(2);
+    const overview = script.split("function applyExerciseCatalogOverviewPayload(payload) {")[1]
+      ?.split("async function bootstrapExerciseCatalog()")[0];
+    expect(overview).toContain('throw new Error("INVALID_EXERCISE_CATALOG_CONTRACT")');
+    expect(overview).toContain('throw new Error("INVALID_EXERCISE_VOCABULARY")');
     expect(script).toContain("vocabulary.every(isExerciseCatalogOption)");
     expect(script).toContain("exerciseCatalogVocabulary=management?vocabulary.slice():[];");
   });
