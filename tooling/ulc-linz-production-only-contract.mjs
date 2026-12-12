@@ -76,14 +76,13 @@ const isExactB14ReviewedSource=plan=>
   plan?.reviewed?.sourceSha===B14_MASTERDATA_REVIEWED_SHA&&
   plan?.reviewed?.reviewHeadSha===B14_MASTERDATA_REVIEW_HEAD&&
   plan?.reviewed?.pullRequest===908;
-const safeSourcePath=(x,plan)=>typeof x==="string"&&
-  !x.startsWith(".github/")&&
+const safeSourcePath=(x,plan)=>typeof x==="string"&&!x.startsWith(".github/")&&
   (!x.startsWith("tooling/")||x.endsWith(".test.mjs"))&&
-  !/(^|\\/)(?:migrations?|proposals?|secrets?)(\\/|$)/i.test(x)&&
-  !/(^|\\/)\\.env(?:\\.|$)/i.test(x)&&
-  !/\\.(?:sql|pem|key|p12)$/i.test(x)&&
-  !/wrangler\\./i.test(x)&&
-  (/^(?:apps\\/ulc-linz\\/(?:worker|test)\\/|docs\\/ulc-linz\\/|tooling\\/)/.test(x)||
+  !/(^|\/)(?:migrations?|proposals?|secrets?)(\/|$)/i.test(x)&&
+  !/(^|\/)\.env(?:\.|$)/i.test(x)&&
+  !/\.(?:sql|pem|key|p12)$/i.test(x)&&
+  !/wrangler\./i.test(x)&&
+  (/^(?:apps\/ulc-linz\/(?:worker|test)\/|docs\/ulc-linz\/|tooling\/)/.test(x)||
     (isExactB14ReviewedSource(plan)&&B14_MASTERDATA_SHARED_FILES.includes(x)));
 const isOneTimeB14PolicyUpgrade=plan=>
   isExactB14ReviewedSource(plan)&&
