@@ -1,0 +1,145 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  ULC_LINZ_APP_CORE_CSS, ULC_LINZ_APP_CSS, ULC_LINZ_APP_SCRIPT,
+  ULC_LINZ_DEFERRED_CSS, ULC_LINZ_DEFERRED_CSS_ASSETS,
+  ULC_LINZ_STATIC_ASSETS, generatedUiResponse,
+} from "../worker/ui";
+import { ULC_U12_CSS } from "../worker/u12-ui";
+import { ULC_U14_CSS, ULC_KIDS_CSS } from "../worker/youth-attendance-ui";
+
+const base = "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+const fetchAsset = (path: string, method = "GET") =>
+  generatedUiResponse(new Request(base + path, { method }));
+
+function makeViewStyleLoader() {
+  const start = ULC_LINZ_APP_SCRIPT.indexOf("const ulcDeferredStylePaths = ");
+  const end = ULC_LINZ_APP_SCRIPT.indexOf("\nconst elements = {", start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  const links: Array<{
+    rel: string; href: string; listeners: Record<string, () => void>; remove: ReturnType<typeof vi.fn>;
+  }> = [];
+  const targets = new Map<string, {
+    setAttribute: ReturnType<typeof vi.fn>; removeAttribute: ReturnType<typeof vi.fn>;
+  }>();
+  const doc = {
+    createElement() {
+      return {
+        rel: "", href: "", listeners: {} as Record<string, () => void>,
+        remove: vi.fn(),
+        addEventListener(type: string, handler: () => void) { this.listeners[type] = handler; },
+      };
+    },
+    head: { appendChild(link: (typeof links)[number]) { links.push(link); } },
+    querySelector(selector: string) {
+      const key = selector.match(/data-app-section="([^"]+)"/)?.[1];
+      if (!key) return null;
+      if (!targets.has(key)) targets.set(key, { setAttribute: vi.fn(), removeAttribute: vi.fn() });
+      return targets.get(key);
+    },
+  };
+  const showMessage = vi.fn();
+  const build = new Function("document", "elements", "showMessage",
+    ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn {ulcPrepareViewStyles};");
+  const api = build(doc, { appSessionMessage: {} }, showMessage) as {
+    ulcPrepareViewStyles(section: string): void;
+  };
+  return { ...api, links, targets, showMessage };
+}
+
+describe("B06 modular CSS without feature loss", () => {
+  it("reduces initial stylesheet bytes while preserving every original rule in the legacy alias", async () => {
+    const initial = fetchAsset(ULC_LINZ_STATIC_ASSETS.css);
+    const legacy = fetchAsset("/app.css");
+    expect(initial?.status).toBe(200);
+    expect(await initial?.text()).toBe(ULC_LINZ_APP_CORE_CSS);
+    expect(await legacy?.text()).toBe(ULC_LINZ_APP_CSS);
+    const deferred = Object.values(ULC_LINZ_DEFERRED_CSS).reduce((sum, css) => sum + css.length, 0);
+    const saved = ULC_LINZ_APP_CSS.length - ULC_LINZ_APP_CORE_CSS.length;
+    expect(saved).toBeGreaterThan(100_000);
+    expect(saved).toBeGreaterThan(ULC_LINZ_APP_CSS.length * 0.4);
+    expect(saved).toBeLessThan(deferred);
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_U12_CSS);
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_U14_CSS);
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_KIDS_CSS);
+    expect(ULC_LINZ_APP_CORE_CSS).not.toContain(ULC_U12_CSS);
+    expect(ULC_LINZ_APP_CORE_CSS).not.toContain(ULC_KIDS_CSS);
+    expect(ULC_LINZ_APP_CORE_CSS).toContain(".app-nav__link.is-active");
+    expect(ULC_LINZ_APP_CORE_CSS).toContain("data-css-pending");
+    expect(legacy?.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("serves four immutable fingerprinted style chunks with exact CSS bytes and no API impact", async () => {
+    const allPaths = Object.values(ULC_LINZ_DEFERRED_CSS_ASSETS);
+    expect(new Set(allPaths).size).toBe(4);
+    for (const key of ["catalog", "training", "users", "youth"] as const) {
+      const path = ULC_LINZ_DEFERRED_CSS_ASSETS[key];
+      expect(path).toMatch(new RegExp("^/assets/ulc-css-" + key + "-[a-z0-9-]+\\.css$"));
+      const response = fetchAsset(path);
+      expect(response?.status).toBe(200);
+      expect(response?.headers.get("content-type")).toContain("text/css");
+      expect(response?.headers.get("cache-control")).toContain("immutable");
+      expect(response?.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response?.headers.get("set-cookie")).toBeNull();
+      expect(await response?.text()).toBe(ULC_LINZ_DEFERRED_CSS[key]);
+      expect((await fetchAsset(path, "HEAD")?.text())).toBe("");
+      expect(fetchAsset(path, "POST")).toBeNull();
+      expect(fetchAsset(path + "-wrong")).toBeNull();
+    }
+    expect(fetchAsset("/api/modules/kids/session")).toBeNull();
+    const html = await fetchAsset("/")!.text();
+    expect(html).toContain(ULC_LINZ_STATIC_ASSETS.css);
+    expect(html).not.toContain(ULC_LINZ_DEFERRED_CSS_ASSETS.youth);
+    expect(html).not.toContain("/app.css");
+  });
+
+  it("loads no feature CSS on home, one shared youth chunk on demand, without duplicate requests", async () => {
+    const app = makeViewStyleLoader();
+    app.ulcPrepareViewStyles("home");
+    app.ulcPrepareViewStyles("registration");
+    expect(app.links).toHaveLength(0);
+    app.ulcPrepareViewStyles("kids");
+    app.ulcPrepareViewStyles("u12");
+    expect(app.links).toHaveLength(1);
+    expect(app.links[0]?.href).toBe(ULC_LINZ_DEFERRED_CSS_ASSETS.youth);
+    expect(app.targets.get("kids")?.setAttribute).toHaveBeenCalledWith("data-css-pending", "true");
+    app.links[0]?.listeners.load?.();
+    await vi.waitFor(() => {
+      expect(app.targets.get("kids")?.removeAttribute).toHaveBeenCalledWith("data-css-pending");
+      expect(app.targets.get("u12")?.removeAttribute).toHaveBeenCalledWith("data-css-pending");
+    });
+    app.ulcPrepareViewStyles("u14");
+    expect(app.links).toHaveLength(1);
+    expect(app.showMessage).not.toHaveBeenCalled();
+  });
+
+  it("loads catalog and training together and keeps a full no-store CSS fallback on failed chunks", async () => {
+    const app = makeViewStyleLoader();
+    app.ulcPrepareViewStyles("training-plans");
+    expect(app.links.map(x => x.href)).toEqual([
+      ULC_LINZ_DEFERRED_CSS_ASSETS.catalog,
+      ULC_LINZ_DEFERRED_CSS_ASSETS.training,
+    ]);
+    app.links[0]?.listeners.error?.();
+    app.links[1]?.listeners.load?.();
+    await vi.waitFor(() => expect(app.links).toHaveLength(3));
+    expect(app.links[2]?.href).toBe("/app.css");
+    app.links[2]?.listeners.load?.();
+    await vi.waitFor(() => expect(app.targets.get("training-plans")?.removeAttribute)
+      .toHaveBeenCalledWith("data-css-pending"));
+    expect(app.showMessage).not.toHaveBeenCalled();
+    app.ulcPrepareViewStyles("users");
+    expect(app.links).toHaveLength(3);
+  });
+
+  it("retains synchronous P07 navigation and all existing module JS/HTML", () => {
+    expect(ULC_LINZ_APP_SCRIPT).toContain(
+      'if (typeof ulcPrepareViewStyles === "function") ulcPrepareViewStyles(section);');
+    expect(ULC_LINZ_APP_SCRIPT).toContain("showAppSection(section);");
+    expect(ULC_LINZ_APP_SCRIPT).not.toContain("await ulcEnsureViewStyles(section)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("backgroundFlushAttendanceOnLeave");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("scheduleU12AutoSave");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("scheduleKidsAutoSave");
+    expect(() => new Function(ULC_LINZ_APP_SCRIPT)).not.toThrow();
+  });
+});
