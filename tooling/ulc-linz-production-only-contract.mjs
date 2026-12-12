@@ -113,7 +113,7 @@ export function assertPreviousProductionReceipt({plan,receipt,statuses,run}={}){
       details.prodIngressWorkersDev===true)&&
     details.runId===b.runId&&
     Array.isArray(statuses)&&
-    statuses.some(x=>x.state==="success")&&
+    statuses.length>0&&statuses[0].state==="success"&&
     run?.id===b.runId&&run.head_sha===b.sourceSha&&
     run.status==="completed"&&run.conclusion==="success"&&
     run.run_attempt===1&&run.event==="workflow_dispatch",
