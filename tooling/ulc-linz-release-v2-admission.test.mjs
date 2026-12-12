@@ -69,9 +69,17 @@ test("exact-head bot state or independent approval required, no inline findings"
       '"has_unresolved_findings":true')}]});
   fail({...good,reviews:[{state:"CHANGES_REQUESTED",commit_id:HEAD,
     user:{login:"reviewer"}}]});
-  fail({...good,comments:[{id:1,commit_id:HEAD,body:"security problem"}]});
-  assert.equal(admitV2Release({...good,comments:[{id:1,commit_id:PREVIOUS,
-    body:"corrected in new reviewed commit"}]}).version,2);
+  fail({...good,comments:[{id:1,original_commit_id:HEAD,commit_id:HEAD,
+    body:"security problem"}]});
+  // GitHub updates commit_id to the current PR head when an old comment
+  // is remapped. Its immutable original_commit_id must determine whether
+  // a finding is on the reviewed HEAD.
+  assert.equal(admitV2Release({...good,comments:[{
+    id:1,original_commit_id:PREVIOUS,commit_id:HEAD,
+    body:"corrected historical P1 finding on old commit",
+  }]}).version,2);
+  fail({...good,comments:[{id:1,commit_id:PREVIOUS,
+    body:"missing original SHA must fail closed"}]});
   fail({...good,issueComments:Array(100).fill(summary(HEAD))});
   const untrustedApproval=[{state:"APPROVED",commit_id:HEAD,
     user:{login:"random-public-reviewer"}}];
