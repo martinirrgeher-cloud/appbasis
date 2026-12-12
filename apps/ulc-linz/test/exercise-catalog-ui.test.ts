@@ -10,6 +10,28 @@ import {
 } from "../worker/ui";
 
 describe("ULC E6C exercise catalog UI", () => {
+  it("uses shared catalog overview validation for login and post-import refresh", () => {
+    const script = ULC_EXERCISE_CATALOG_SCRIPT;
+    expect(script.match(/function applyExerciseCatalogOverviewPayload\\(payload\\)/g)).toHaveLength(1);
+    expect(script.match(/applyExerciseCatalogOverviewPayload\\(payload\\);/g)).toHaveLength(2);
+    expect(script.match(/INVALID_EXERCISE_CATALOG_CONTRACT/g)).toHaveLength(1);
+    expect(script.match(/INVALID_EXERCISE_VOCABULARY/g)).toHaveLength(2);
+    expect(script).toContain("vocabulary.every(isExerciseCatalogOption)");
+    expect(script).toContain("exerciseCatalogVocabulary=management?vocabulary.slice():[];");
+  });
+
+  it("shares import summary cards and blob lifecycle while preserving formats", () => {
+    const script = ULC_EXERCISE_CATALOG_SCRIPT;
+    expect(script.match(/function renderExerciseCatalogImportSummaryCards\\(entries\\)/g)).toHaveLength(1);
+    expect(script.match(/renderExerciseCatalogImportSummaryCards\\(\\[/g)).toHaveLength(2);
+    expect(script).toContain('["Warnungen", preview.summary.warnings]');
+    expect(script).toContain('["Fehler", result.summary.failed]');
+    expect(script.match(/function downloadExerciseCatalogBlob\\(blob, filename\\)/g)).toHaveLength(1);
+    expect(script.match(/downloadExerciseCatalogBlob\\(/g)).toHaveLength(3);
+    expect(script).toContain("URL.revokeObjectURL(href)");
+    expect(script).toContain("const blob = await response.blob();");
+  });
+
   it("preserves an explicitly blank stored parameter unit on ordinary edit", () => {
     // T54 signed behavior: an empty saved unit must not silently revert
     // to the catalog default during an unrelated exercise edit.
