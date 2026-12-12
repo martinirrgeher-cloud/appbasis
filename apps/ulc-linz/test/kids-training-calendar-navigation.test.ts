@@ -275,6 +275,17 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     await move(-1);
     expect(selectedDate.value).toBe("2026-11-10");
     expect(requested.slice(beforeReturn)).toEqual(["2026-10-26|8"]);
+    // The dropdown's previous eight-week window is shifted by one week.
+    // Previously this triggered a second GET even without a rule change.
+    const beforeSecondForward = requested.length;
+    await move(1);
+    expect(selectedDate.value).toBe("2026-11-17");
+    expect(requested.slice(beforeSecondForward)).toEqual(["2026-10-19|8"]);
+    const beforeThirdWeek = requested.length;
+    await move(1);
+    expect(selectedDate.value).toBe("2026-11-24");
+    expect(requested.slice(beforeThirdWeek)).toEqual(["2026-10-26|8"]);
+    expect(loadState.calls).toBe(4);
   });
 
   it("falls back to fresh one-week reads beyond the guarded eight-week range", async () => {
@@ -302,9 +313,9 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     expect(selectedDate.value).toBe("2026-11-17");
     expect(selectedDate.options.map((option) => option.value))
       .toContain("2026-11-19");
-    // A changed week is discovered by the authoritative range read;
-    // refreshing a shifted dropdown is the only second calendar GET.
-    expect(requested.length - beforeMove).toBe(2);
+    // Both the rule change and the refreshed dropdown must use the SAME
+    // authoritative range; no duplicate calendar GET even for new extra days.
+    expect(requested.slice(beforeMove)).toEqual(["2026-10-19|8"]);
   });
 
   it("never trusts a stale date after group-rule change or a cancelled destination", async () => {
@@ -320,9 +331,7 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     const beforeMove = requested.length;
     await move(1);
     expect(selectedDate.value).toBe("2026-11-24");
-    expect(requested.slice(beforeMove)).toEqual([
-      "2026-10-19|8", "2026-11-02|8",
-    ]);
+    expect(requested.slice(beforeMove)).toEqual(["2026-10-19|8"]);
     // The removed day must not survive in the freshly rebuilt dropdown.
     expect(selectedDate.options.map((option) => option.value))
       .not.toContain("2026-11-17");
