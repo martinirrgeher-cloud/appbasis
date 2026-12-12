@@ -262,12 +262,13 @@ async function assertSignedPreviousProductionVersion(plan,liveVersion){
   const b=plan.baseline;
   must(liveVersion===b.productionVersion,
     "live Production does not match last approved signed version");
-  const [receipt,statuses,run]=await Promise.all([
+  const [receipt,statuses,run,jobs]=await Promise.all([
     github("/deployments/"+b.deploymentReceiptId),
     github("/deployments/"+b.deploymentReceiptId+"/statuses?per_page=100"),
     github("/actions/runs/"+b.runId),
+    github("/actions/runs/"+b.runId+"/jobs?per_page=100&page=1"),
   ]);
-  assertPreviousProductionReceipt({plan,receipt,statuses,run});
+  assertPreviousProductionReceipt({plan,receipt,statuses,run,jobs});
 }
 async function liveSnapshot(){
   const plan=await readPlan();
