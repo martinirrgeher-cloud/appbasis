@@ -537,18 +537,19 @@ async function record(){
       databaseWrites:0,permissionChanges:0,
     },
   };
-  const saved=await github("/deployments",{method:"POST",body});
-  must(Number.isSafeInteger(saved?.id)&&saved.id>0&&
-    saved.sha===env("GITHUB_SHA")&&saved.environment===K04_FIX_EVIDENCE,
+  const newEvidence=await github("/deployments",{method:"POST",body});
+  must(Number.isSafeInteger(newEvidence?.id)&&newEvidence.id>0&&
+    newEvidence.sha===env("GITHUB_SHA")&&
+    newEvidence.environment===K04_FIX_EVIDENCE,
     "K04 Stage-only evidence not created");
-  await github("/deployments/"+saved.id+"/statuses",{method:"POST",body:{
+  await github("/deployments/"+newEvidence.id+"/statuses",{method:"POST",body:{
     state:"success",auto_inactive:false,
     description:"K04 Stage FIX technical LIVE PASS; awaiting group-calendar user test",
     environment_url:K04_STAGE_URL,
   }});
   console.log("K04 FIX STAGE TECHNICAL LIVE PASS "+JSON.stringify({
     stageVersion:s.newStageVersion,productionUnchanged:true,
-    runId:body.payload.runId,evidenceId:saved.id,databaseWrites:0,
+    runId:body.payload.runId,evidenceId:newEvidence.id,databaseWrites:0,
     pending:"operator group-calendar Fachabnahme",
   }));
 }
