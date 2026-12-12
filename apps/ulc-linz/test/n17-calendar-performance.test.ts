@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { assertUlcProtectedReadinessInPairs } from "../worker/postgres";
 import {
   PostgresUlcRegistrationCalendarRepository,
   UlcRegistrationCalendarDataError,
@@ -129,4 +131,60 @@ describe("N17 calendar week batching and navigation critical path", () => {
       expect(section, area).toContain("if (generation !== attendanceSessionGeneration");
     }
   });
+  it("B13 overlaps only two per-request SQL readiness proofs and never skips subsequent checks", async () => {
+    const started: number[] = [];
+    let releaseFirst: () => void = () => { throw new Error("Missing first resolver"); };
+    const first = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const check = (number: number, promise: Promise<void> = Promise.resolve()) => () => {
+      started.push(number);
+      return promise;
+    };
+    const completion = assertUlcProtectedReadinessInPairs([
+      check(1, first), check(2), check(3), check(4),
+    ]);
+    expect(started).toEqual([1, 2]);
+    await Promise.resolve();
+    expect(started).toEqual([1, 2]); // no third proof before first pair settles
+    releaseFirst();
+    await completion;
+    expect(started).toEqual([1, 2, 3, 4]);
+  });
+
+  it("B13 fails closed, waits for sibling readiness cleanup and never starts a later pair", async () => {
+    let finishSibling: () => void = () => { throw new Error("Missing sibling resolver"); };
+    const pending = new Promise<void>((resolve) => { finishSibling = resolve; });
+    const calls: string[] = [];
+    const execution = assertUlcProtectedReadinessInPairs([
+      () => { calls.push("failed"); return Promise.reject(new Error("ACL_NOT_READY")); },
+      () => { calls.push("sibling"); return pending; },
+      () => { calls.push("forbidden-next"); return Promise.resolve(); },
+    ]);
+    expect(calls).toEqual(["failed", "sibling"]);
+    await Promise.resolve();
+    expect(calls).toEqual(["failed", "sibling"]);
+    finishSibling(); // protect DB client from cleanup while sibling check is still active
+    await expect(execution).rejects.toThrow("ACL_NOT_READY");
+    expect(calls).toEqual(["failed", "sibling"]);
+  });
+
+  it("B13 retains strict group scoping and a fresh group-existence fence before any calendar payload", () => {
+    const source = readFileSync(new URL("../worker/index.ts", import.meta.url), "utf8");
+    const start = source.indexOf("async function kindertrainingCalendarResponse(");
+    const end = source.indexOf("async function kindertrainingScheduleAllowsDate(", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const calendar = source.slice(start, end);
+    const scoped = calendar.indexOf("!kindertrainingGroupAllowed(access, groupId)");
+    const batch = calendar.indexOf("const [groups, calendarSnapshot] = await Promise.all([");
+    const check = calendar.indexOf("if (!groups.some(group => group.id === groupId))");
+    const content = calendar.indexOf("const dates = weekStarts.flatMap(");
+    expect(scoped).toBeGreaterThan(0);
+    expect(batch).toBeGreaterThan(scoped);
+    expect(check).toBeGreaterThan(batch);
+    expect(content).toBeGreaterThan(check);
+    expect(calendar).toContain("calendar.readRangeExceptions(");
+    expect(calendar).toContain("calendar.readWeekExceptions(");
+    expect(calendar).toContain('headers: { "Cache-Control": "private, no-store" }');
+  });
+
 });
