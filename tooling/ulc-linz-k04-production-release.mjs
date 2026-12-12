@@ -503,7 +503,7 @@ async function deploy(){
     "--cwd","../ulc-linz","--config",PROD_CONFIG,
     "--name",K04_PRODUCTION_WORKER,
     "--experimental-provision=false","--experimental-auto-create=false"],{
-    cwd:REFERENCE,extras:{CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_TOKEN")},
+    cwd:REFERENCE,extras:{CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_WRITE_TOKEN")},
   });
   const verified=await stableStageSmoke(K04_ACCEPTED_STAGE_SHA,{probe:prodSmoke});
   assertOrigins(s.origins,await origins({stage:s.stageConfig,
