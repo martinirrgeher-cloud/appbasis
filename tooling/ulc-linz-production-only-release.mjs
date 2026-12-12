@@ -141,6 +141,18 @@ async function sourceAndMainFence(allowGenerated=false){
     // Exception cannot be self-certified by a manifest field: verify the
     // separate policy-only PR, its exact commit and its actual Git diff.
     const upgrade=plan.policyUpgrade;
+    // The independently reviewed first policy PR remains a separate,
+    // immutable prerequisite even when a follow-up test-only correction
+    // produces the final reviewed policy upgrade SHA.
+    const originalPolicyPr=await github("/pulls/909");
+    must(originalPolicyPr?.merged===true&&
+      originalPolicyPr.merge_commit_sha===
+        "141e9a6999ffa626d6681fb1ee5b8d6ba4f9f0f2"&&
+      originalPolicyPr.head?.sha===
+        "7ef65de7a454d807f69ad70de35e1432a93ead61",
+      "original B14.1 security exception PR #909 lacks exact reviewed merge");
+    git("merge-base","--is-ancestor",
+      "141e9a6999ffa626d6681fb1ee5b8d6ba4f9f0f2",upgrade.sourceSha);
     git("merge-base","--is-ancestor",plan.reviewed.sourceSha,upgrade.sourceSha);
     git("merge-base","--is-ancestor",upgrade.sourceSha,sha);
     const policyDiff=git("diff","--name-only",plan.reviewed.sourceSha+
