@@ -505,8 +505,8 @@ test("TP-01 recovery: both V2 admission and source fence use identical no-rename
     const range=start+".."+end;
     const canonical=readChangedPaths(range,git);
     assert.deepEqual(canonical,[
-      {status:"D",path:"historic-test-old.mjs"},
       {status:"A",path:"historic-test-new.mjs"},
+      {status:"D",path:"historic-test-old.mjs"},
       {status:"A",path:"tp01-app.ts"},
     ]);
     const expected=canonical.map(x=>x.path).sort();
