@@ -5,7 +5,6 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import { parseAppDefinition } from "./app-definition.mjs";
-import { verifyUlcT11ProtectedProductionComposition } from "./ulc-linz-t11-protected-production-attestation.mjs";
 import { createGeneratedDatabaseManifest } from "./generated-database-manifest.mjs";
 import {
   assertAppModuleCompatibility,
@@ -70,22 +69,15 @@ export async function evaluateAppProductionComposition(
     (canonicalDatabaseManifest?.owners ?? []).map((owner) => [owner.id, owner]),
   );
 
-  // Module contracts are global and MUST remain blocked for other apps using
-  // their unprotected defaults. The independently SHA-pinned, fail-closed ULC
-  // M6 entrypoint permits only a narrow app-scoped pilot lifecycle overlay.
-  // Only the exact six-module ULC production app can use this overlay.
-  // Synthetic/partial app definitions (e.g. canonical manifest fixture with
-  // module "selected") use ordinary module contracts, without a sidecar.
-  // Missing or invalid sidecar for the real six-module ULC app always fails
-  // closed; neither missing evidence nor a changed app scope is tolerated.
+  // The generic module lifecycle contracts remain blocked for every other
+  // app. ULC's exact six-module private canonical Worker may prove only its
+  // narrowly scoped protected runtime, never the missing generic lifecycle.
   const protectedUlcComposition =
     appDefinition.appId === "ulc-linz" &&
-    isDeepStrictEqual(appDefinition.modules, [
-      "countdown", "athletes", "exercise-catalog",
-      "training-blocks", "training-plans", "training-documentation",
-    ]);
+    isDeepStrictEqual(appDefinition.modules, ULC_PROTECTED_MODULES);
   const scoped = protectedUlcComposition
-    ? await verifyUlcT11ProtectedProductionComposition(root) : null;
+    ? await verifyCurrentUlcProtectedModuleScope(root, appDefinition, appContract)
+    : null;
   const modules = [];
   const blockers = [...appContract.blockers];
 
@@ -109,11 +101,9 @@ export async function evaluateAppProductionComposition(
 
     // Never mutate/upgrade the canonical global module contract. Only
     // project its lifecycle as ready inside the EXACT protected ULC app.
-    const scopedReady = scoped?.verifiedModuleIds.includes(moduleId) &&
-      contract.status === "blocked" &&
-      contract.requirements.authorization === "verified" &&
-      contract.requirements.database === "verified" &&
-      contract.requirements.lifecycle === "blocked";
+    const scopedReady = scoped?.verifiedModuleIds.includes(moduleId)
+      ? requireUlcProtectedModuleContract(contract)
+      : false;
     const effective = scopedReady ? Object.freeze({
       authorization: contract.requirements.authorization,
       database: contract.requirements.database,
@@ -149,6 +139,93 @@ export async function evaluateAppProductionComposition(
     blockers,
     productionReleaseAuthorized: false,
   });
+}
+
+// Current canonical ULC production scope, not an old T10/T11 release attestation.
+// This is an app-only technical lifecycle projection, NEVER a generic module
+// promotion, new legal decision, provider change, SQL migration or deployment GO.
+const ULC_PROTECTED_MODULES = Object.freeze([
+  "countdown", "athletes", "exercise-catalog",
+  "training-blocks", "training-plans", "training-documentation",
+]);
+const ULC_LIMITED_BLOCKERS = Object.freeze({
+  "exercise-catalog": "Favorite, usage and private-media lifecycle is not yet production-verified.",
+  "training-blocks": "Training-block revisions, favorites and usage lifecycle is not yet production-verified.",
+  "training-documentation": "Training documentation subject-lifecycle still needs reviewed free-text, historical revision and cross-owner restore evidence before personal-data release.",
+});
+const ULC_CURRENT_GUARDS = Object.freeze([
+  // Current canonical target and the fail-closed options it actually delegates to.
+  ["apps/ulc-linz/worker/canonical-protected.ts",
+    "781d8e74557a93870e772e277d238422028dd8ef"],
+  ["apps/ulc-linz/worker/production-protected.ts",
+    "ce613073a9f1f89bb80f6111c276aded88a02b83"],
+  ["tooling/ulc-linz-k04-canonical-release-adapter.mjs",
+    "d70729405415bffa8d401993bde1e3d4c947bea1"],
+]);
+const ULC_SCOPE_APP_EVIDENCE = Object.freeze([
+  ["privacy", "apps/ulc-linz/worker/production-protected.ts",
+    "ce613073a9f1f89bb80f6111c276aded88a02b83"],
+  ["applicationLifecycle", "apps/ulc-linz/test/production-protected.test.ts",
+    "53615553f5eb5d9499abad864bcaef65202950be"],
+  ["privacy", "apps/ulc-linz/privacy/t10-current-production-legal-decision.json",
+    "cf823fd3e8fa8779a3e0b245158140f77d8d7a4a"],
+]);
+const ulcStop = reason => {
+  throw new Error("ULC CURRENT PROTECTED MODULE SCOPE STOP: " + reason);
+};
+async function requireCurrentGuardBlob(root, path, expected) {
+  const full = join(root, path);
+  const info = await lstat(full).catch(() => ulcStop("missing guard: " + path));
+  if (!info.isFile() || info.isSymbolicLink())
+    ulcStop("guard path is not a regular file: " + path);
+  const bytes = await readFile(full);
+  const sha = createHash("sha1")
+    .update("blob " + bytes.length + "\0", "utf8")
+    .update(bytes).digest("hex");
+  if (sha !== expected) ulcStop("reviewed canonical guard changed: " + path);
+}
+export async function verifyCurrentUlcProtectedModuleScope(root, appDefinition, appContract) {
+  if (appDefinition?.appId !== "ulc-linz" ||
+      !isDeepStrictEqual(appDefinition.modules, ULC_PROTECTED_MODULES) ||
+      !isDeepStrictEqual(appDefinition.platformServices, ["identity", "permissions"]) ||
+      appContract?.appId !== "ulc-linz" ||
+      appContract.status !== "ready" ||
+      !isDeepStrictEqual(appContract.blockers, []) ||
+      !["privacy", "dataExport", "applicationLifecycle"].every(
+        name => appContract.crossCutting?.[name] === "verified"))
+    ulcStop("exact six-module private app and verified cross-cutting scope required");
+  // The generic evaluator verifies these immutable evidence blobs before
+  // calling this routine; here we also forbid omission or re-pinning.
+  for (const [area, path, sha] of ULC_SCOPE_APP_EVIDENCE) {
+    if (!appContract.evidence?.[area]?.some(
+      item => item.path === path && item.gitBlobSha === sha))
+      ulcStop("required protected app evidence missing or repinned: " + path);
+  }
+  for (const [path, sha] of ULC_CURRENT_GUARDS)
+    await requireCurrentGuardBlob(root, path, sha);
+  return Object.freeze({
+    appId: "ulc-linz",
+    approvedPilotScope: "private-members-only-six-module-pilot-no-private-minor-media",
+    verifiedModuleIds: Object.freeze(Object.keys(ULC_LIMITED_BLOCKERS)),
+    scope: "ulc-only-protected-canonical-worker",
+    privateMediaAllowed: false,
+    oldRestorePromotionAllowed: false,
+    productionMigrationAuthorized: false,
+    deploymentAuthorized: false,
+    legalApproved: false,
+  });
+}
+export function requireUlcProtectedModuleContract(contract) {
+  const expected = ULC_LIMITED_BLOCKERS[contract?.moduleId];
+  if (!expected) return false;
+  if (contract.status !== "blocked" ||
+      contract.requirements?.authorization !== "verified" ||
+      contract.requirements?.database !== "verified" ||
+      contract.requirements?.lifecycle !== "blocked" ||
+      !isDeepStrictEqual(contract.blockers, [expected]) ||
+      !isDeepStrictEqual(contract.evidence?.lifecycle, []))
+    ulcStop("module lifecycle claim drifted: " + contract.moduleId);
+  return true;
 }
 
 export function parseModuleProductionContract(value, moduleDefinition) {

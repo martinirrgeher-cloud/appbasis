@@ -9,11 +9,98 @@ import test from "node:test";
 import { createGeneratedDatabaseManifest } from "./generated-database-manifest.mjs";
 import {
   evaluateAppProductionComposition,
+  verifyCurrentUlcProtectedModuleScope,
+  requireUlcProtectedModuleContract,
   parseAppProductionContract,
   parseModuleProductionContract,
 } from "./production-contract.mjs";
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+
+
+test("B25 current protected ULC scope preserves three restricted modules without T11 release attestation", async () => {
+  const app = JSON.parse(await readFile(join(repositoryRoot, "apps/ulc-linz/appbasis.app.json"), "utf8"));
+  const contract = JSON.parse(await readFile(join(repositoryRoot, "apps/ulc-linz/appbasis.production.json"), "utf8"));
+  const scope = await verifyCurrentUlcProtectedModuleScope(repositoryRoot, app, contract);
+  assert.deepEqual(scope.verifiedModuleIds,
+    ["exercise-catalog", "training-blocks", "training-documentation"]);
+  assert.equal(scope.scope, "ulc-only-protected-canonical-worker");
+  for (const denied of ["privateMediaAllowed", "oldRestorePromotionAllowed",
+    "productionMigrationAuthorized", "deploymentAuthorized", "legalApproved"])
+    assert.equal(scope[denied], false, denied);
+  const result = await evaluateAppProductionComposition(repositoryRoot, "ulc-linz");
+  assert.equal(result.productionReleaseAuthorized, false);
+  assert.equal(result.compositionReady, true);
+  for (const moduleId of scope.verifiedModuleIds) {
+    const module = result.modules.find(entry => entry.moduleId === moduleId);
+    assert.equal(module?.status, "ready", moduleId);
+    const original = JSON.parse(await readFile(
+      join(repositoryRoot, "modules", moduleId, "appbasis.production.json"), "utf8"));
+    assert.equal(original.status, "blocked", moduleId);
+    assert.equal(original.requirements.lifecycle, "blocked", moduleId);
+    assert.equal(requireUlcProtectedModuleContract(original), true, moduleId);
+  }
+});
+test("B25 current scope fails closed on app, privacy evidence and cross-cutting drift", async () => {
+  const app = JSON.parse(await readFile(join(repositoryRoot, "apps/ulc-linz/appbasis.app.json"), "utf8"));
+  const contract = JSON.parse(await readFile(join(repositoryRoot, "apps/ulc-linz/appbasis.production.json"), "utf8"));
+  const invalid = [
+    [{...app, appId: "other"}, contract],
+    [{...app, modules: [...app.modules, "other"]}, contract],
+    [{...app, platformServices: ["identity"]}, contract],
+    [app, {...contract, status: "blocked"}],
+    [app, {...contract, blockers: ["pending"]}],
+    [app, {...contract, crossCutting: {...contract.crossCutting, privacy: "blocked"}}],
+    [app, {...contract, evidence: {...contract.evidence,
+      privacy: contract.evidence.privacy.filter(x =>
+        x.path !== "apps/ulc-linz/worker/production-protected.ts")}}],
+    [app, {...contract, evidence: {...contract.evidence,
+      privacy: contract.evidence.privacy.map(x =>
+        x.path === "apps/ulc-linz/worker/production-protected.ts"
+          ? {...x, gitBlobSha: "f".repeat(40)} : x)}}],
+  ];
+  for (const [def, scope] of invalid)
+    await assert.rejects(
+      () => verifyCurrentUlcProtectedModuleScope(repositoryRoot, def, scope),
+      /ULC CURRENT PROTECTED MODULE SCOPE STOP/);
+});
+test("B25 protected module projection rejects broadened generic lifecycle or hidden blockers", async () => {
+  for (const moduleId of ["exercise-catalog", "training-blocks", "training-documentation"]) {
+    const c = JSON.parse(await readFile(
+      join(repositoryRoot, "modules", moduleId, "appbasis.production.json"), "utf8"));
+    for (const bad of [
+      {...c, status: "ready"},
+      {...c, blockers: []},
+      {...c, requirements: {...c.requirements, lifecycle: "verified"}},
+      {...c, requirements: {...c.requirements, authorization: "blocked"}},
+      {...c, evidence: {...c.evidence, lifecycle: [{path:"unreviewed"}]}},
+    ])assert.throws(() => requireUlcProtectedModuleContract(bad),
+      /ULC CURRENT PROTECTED MODULE SCOPE STOP/, moduleId);
+  }
+});
+test("B25 current canonical, protected runtime and K04 release adapter are byte-verified", async (t) => {
+  const app = JSON.parse(await readFile(join(repositoryRoot, "apps/ulc-linz/appbasis.app.json"), "utf8"));
+  const contract = JSON.parse(await readFile(join(repositoryRoot, "apps/ulc-linz/appbasis.production.json"), "utf8"));
+  const root = await mkdtemp(join(tmpdir(), "ulc-current-scope-"));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const current = [
+    "apps/ulc-linz/worker/canonical-protected.ts",
+    "apps/ulc-linz/worker/production-protected.ts",
+    "tooling/ulc-linz-k04-canonical-release-adapter.mjs",
+  ];
+  for (const path of current) {
+    const full = join(root, path);
+    await mkdir(dirname(full), {recursive:true});
+    await writeFile(full, await readFile(join(repositoryRoot, path)));
+  }
+  await verifyCurrentUlcProtectedModuleScope(root, app, contract);
+  const path = current[0];
+  await writeFile(join(root,path),
+    (await readFile(join(root,path), "utf8")) + "\n// unreviewed safety change\n");
+  await assert.rejects(
+    () => verifyCurrentUlcProtectedModuleScope(root, app, contract),
+    /ULC CURRENT PROTECTED MODULE SCOPE STOP: reviewed canonical guard changed/);
+});
 
 test("ULC composition permits evidenced readiness but never authorizes deployment", async () => {
   const result = await evaluateAppProductionComposition(repositoryRoot, "ulc-linz");

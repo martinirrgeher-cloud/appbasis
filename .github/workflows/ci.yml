@@ -264,16 +264,12 @@ jobs:
       - name: B19 retired one-off production releases stay absent (offline only)
         run: node --test ./tooling/ulc-linz-retired-oneoff-production-releases.test.mjs
 
-      - name: B19 preserve historical provider ancestry and source negative tests (offline only)
+      - name: B21 current Production-only/V2 release security regressions and retained T19 compatibility (NO PROVIDER)
         run: |
           node --test \
-            ./tooling/ulc-linz-t11-live-release.test.mjs \
-            ./tooling/ulc-linz-t13-ui-release.test.mjs \
-            ./tooling/ulc-linz-t14-calendar-release.test.mjs \
-            ./tooling/ulc-linz-t15-calendar-release.test.mjs \
-            ./tooling/ulc-linz-t16-mobile-ux-release.test.mjs \
-            ./tooling/ulc-linz-t17-privacy-release.test.mjs \
-            ./tooling/ulc-linz-t18-user-admin-release.test.mjs \
+            ./tooling/ulc-linz-production-only-contract.test.mjs \
+            ./tooling/ulc-linz-production-only-workflow.test.mjs \
+            ./tooling/ulc-linz-release-v2-admission.test.mjs \
             ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs
 
       - name: B19 surviving T42/T43/T52/T54 provider, SQL, auth and source regression tests (OFFLINE)
@@ -298,9 +294,6 @@ jobs:
 
       - name: T27 next release provider phase and signed-T23 provenance (OFFLINE ONLY)
         run: node --test ./tooling/ulc-linz-t27-next-production-state.test.mjs
-
-      - name: T28 independently reconstruct Stage/Prod and verify one exact next-release UI delta (OFFLINE ONLY)
-        run: node --test ./tooling/ulc-linz-t28-dual-source-candidate.test.mjs
 
       - name: Verify the one canonical ULC production hostname and GET-only dual-Worker monitor
         run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs
