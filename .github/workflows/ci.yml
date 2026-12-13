@@ -123,6 +123,9 @@ jobs:
           ROLLBACK;
           SQL
 
+      - name: Typecheck
+        run: pnpm run typecheck
+
       - name: Run real PostgreSQL identity E2E tests
         run: pnpm run test:identity:e2e
 
@@ -456,9 +459,6 @@ jobs:
 
       - name: Test G-04 staged v17 privacy and recovery evidence gates (no migration)
         run: node --test ./tooling/ulc-linz-g04-v17-activation-readiness.test.mjs
-
-      - name: Typecheck
-        run: pnpm run typecheck
 
       - name: Test
         run: pnpm run test
