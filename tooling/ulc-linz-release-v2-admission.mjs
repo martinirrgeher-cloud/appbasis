@@ -4,88 +4,8 @@
  * No new release manifest, no database or provider write.
  */
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {verifyB18ReviewedSourceChain,verifyB20PostCleanupSourceChain,
-  verifyB21AnwPreproviderRecovery,verifyAnw03ReviewedProductionBridge,
-  B18_LAST_SIGNED_SOURCE,B18_B16_MERGE,B18_B17_MERGE} from "./ulc-linz-v2-source-chain.mjs";
-
-export const V2_BOOTSTRAP_BASE =
-  "c30ffade8835b1406abddc499a5c17aa908b9cc2";
-export const V2_BOOTSTRAP_FILES=Object.freeze([
-  ".github/workflows/ulc-linz-production-only-release.yml",
-  ".github/workflows/ulc-linz-production-only-source-policy.yml",
-  "docs/ulc-linz/B15-RELEASE-V2.md",
-  "tooling/ulc-linz-production-only-release.mjs",
-  "tooling/ulc-linz-release-v2-admission.mjs",
-  "tooling/ulc-linz-release-v2-admission.test.mjs",
-].sort());
-export const V2_BOOTSTRAP_MERGE_SHA =
-  "070f051eff3787e3bea1a2bf8170b18e015cc637";
-// Exactly one source-only corrective PR after the reviewed B15 bootstrap;
-// no new runtime, SQL, secrets, or release workflow changes are admissible.
-export const V2_BOOTSTRAP_RECOVERY_FILES=Object.freeze([
-  ".github/workflows/ulc-linz-production-only-source-policy.yml",
-  "docs/ulc-linz/B15-RELEASE-V2.md",
-  "tooling/ulc-linz-production-only-release.mjs",
-  "tooling/ulc-linz-release-v2-admission.mjs",
-  "tooling/ulc-linz-release-v2-admission.test.mjs",
-].sort());
-// One reviewed security-critical B16 source-retirement PR may remove exactly
-// these two permanently disabled K04 workflows and replace their stale tests.
-// This is NOT a generic protected-path bypass or permission to delete backups,
-// recovery code, any other workflow, or executable application code.
-export const B16_SIGNED_BASE="e323f86a276e83315c9121f21a00b2e4b5635b47";
-export const B16_RETIRED_SOURCE_FILES=Object.freeze([
-  {path:".github/workflows/ci.yml",status:"M"},
-  {path:"docs/ulc-linz/B16-CI-HISTORICAL-BRANCH-JOBS.md",status:"A"},
-  {path:"tooling/ci-exact-head-contract.test.mjs",status:"M"},
-  {path:".github/workflows/ulc-linz-k04-canonical-production-recovery.yml",status:"D"},
-  {path:".github/workflows/ulc-linz-k04-canonical-production-release.yml",status:"D"},
-  {path:"docs/ulc-linz/B16-LEGACY-WORKFLOW-RETIREMENT.md",status:"A"},
-  {path:"tooling/ulc-linz-k04-production-source-policy.test.mjs",status:"M"},
-  {path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"},
-  {path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"},
-].sort((a,b)=>a.path.localeCompare(b.path)));
-const exactB16Retirement=(pr,changes)=>pr?.number===915&&
-  Array.isArray(changes)&&changes.length===B16_RETIRED_SOURCE_FILES.length&&
-  changes.every(x=>typeof x?.path==="string"&&typeof x?.status==="string")&&
-  // The actual runner creates {status,path}; object key order is not a
-  // security property. Normalize to the exact permitted path/status shape.
-  JSON.stringify(changes.map(({path,status})=>({path,status}))
-    .sort((a,b)=>a.path.localeCompare(b.path)))===
-    JSON.stringify(B16_RETIRED_SOURCE_FILES);
-
-// Pinned B14.2 source PR #914 and the first, strictly pre-provider failed
-// Production run. A single reviewed corrective PR #916 may recover ONLY
-// these exact app/test/docs files plus the exact four source-policy files.
-export const B142_SIGNED_BASE="80b26750d4aaf0eba0eeb6f9edff28f4129b8a37";
-export const B142_SOURCE_MERGE="29e42cca154d4ebf15be72258e46d67ed8cd9947";
-export const B142_REVIEW_HEAD="2e34debe06e8b3fd8c66ee830e68b0e9c47d2c2b";
-export const B142_FAILED_RUN_ID=49031743533;
-export const B142_RECOVERY_PR=916;
-export const B142_ORIGINAL_FILES=Object.freeze([
-  {path:"apps/ulc-linz/test/exercise-catalog-callgraph-audit.test.ts",status:"A"},
-  {path:"apps/ulc-linz/test/exercise-catalog-narrow-detail-read.test.ts",status:"A"},
-  {path:"apps/ulc-linz/test/exercise-catalog-runtime.test.ts",status:"M"},
-  {path:"apps/ulc-linz/test/exercise-catalog-ui.test.ts",status:"M"},
-  {path:"apps/ulc-linz/test/k03b-t54-legacy-catalog-compat.test.ts",status:"M"},
-  {path:"apps/ulc-linz/worker/exercise-catalog-runtime.ts",status:"M"},
-  {path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"},
-  {path:"docs/ulc-linz/B14.2-CALLGRAPH-AUDIT.md",status:"A"},
-  {path:"modules/exercise-catalog/src/in-memory-repository.ts",status:"M"},
-  {path:"modules/exercise-catalog/src/postgres-repository.ts",status:"M"},
-  {path:"modules/exercise-catalog/src/repository.ts",status:"M"},
-].sort((a,b)=>a.path.localeCompare(b.path)));
-export const B142_RECOVERY_FILES=Object.freeze([
-  {path:"docs/ulc-linz/B14.2-PRODUCTION-RECOVERY.md",status:"A"},
-  {path:"tooling/ulc-linz-production-only-release.mjs",status:"M"},
-  {path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"},
-  {path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"},
-].sort((a,b)=>a.path.localeCompare(b.path)));
-const exactPathStatuses=(actual,expected)=>Array.isArray(actual)&&
-  actual.length===expected.length&&
-  actual.every(x=>typeof x?.path==="string"&&typeof x?.status==="string")&&
-  JSON.stringify(actual.map(({path,status})=>({path,status}))
-    .sort((a,b)=>a.path.localeCompare(b.path)))===JSON.stringify(expected);
+// B35: historical one-off B14–B25 source-admission exceptions retired.
+// Immutable signed production receipts, reviewed PRs and V2 CI remain mandatory.
 const SHA=/^[a-f0-9]{40}$/;
 const VERSION=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail=reason=>{throw Error("ULC RELEASE V2 STOP: "+reason);};
@@ -220,8 +140,7 @@ export function verifyV2MaintenancePrefix({
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,recoveryChanges,
-  b142Evidence,sourceChainEvidence,maintenanceEvidence}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -233,50 +152,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     Array.isArray(compare.commits)&&compare.commits.length===1&&
     compare.commits[0]?.sha===mainSha;
-  // B15's first Production dispatch failed BEFORE provider access because
-  // GitHub removes run.pull_requests after a squash merge. The only possible
-  // correction is one additional independently reviewed source PR, restricted
-  // to these five policy/runner/test/documentation paths. No generic two-PR
-  // release exception exists; the first merge SHA is immutable and pinned.
-  const recoveryPaths=Array.isArray(recoveryChanges)
-    ?recoveryChanges.map(x=>x.path).sort():[];
-  const b15Recovery=baseline.sourceSha===V2_BOOTSTRAP_BASE&&
-    compare?.status==="ahead"&&compare.total_commits===2&&
-    Array.isArray(compare.commits)&&compare.commits.length===2&&
-    compare.commits[0]?.sha===V2_BOOTSTRAP_MERGE_SHA&&
-    compare.commits[1]?.sha===mainSha&&
-    JSON.stringify(recoveryPaths)===
-      JSON.stringify(V2_BOOTSTRAP_RECOVERY_FILES)&&
-    recoveryChanges.length===V2_BOOTSTRAP_RECOVERY_FILES.length&&
-    recoveryChanges.every(x=>x.status==="M");
-  const b142Recovery=baseline.sourceSha===B142_SIGNED_BASE&&
-    compare?.status==="ahead"&&compare.total_commits===2&&
-    Array.isArray(compare.commits)&&compare.commits.length===2&&
-    compare.commits[0]?.sha===B142_SOURCE_MERGE&&
-    compare.commits[1]?.sha===mainSha&&
-    pr?.number===B142_RECOVERY_PR&&
-    exactPathStatuses(recoveryChanges,B142_RECOVERY_FILES);
-  // Three independently reviewed, PINNED source-only squashes may precede
-  // one ordinary reviewed next-app PR; all earlier checks and diffs are
-  // required, so a failed/skipped or extra commit cannot cross the bridge.
-  // B21 is deliberately a separate, one-time pre-provider recovery.
-  // Never add protected Worker paths to the general safePath predicate.
-  const sourceChain=sourceChainEvidence===undefined?null:
-    (sourceChainEvidence.mode==="anw03-post-cleanup-policy-bridge"
-      ?verifyAnw03ReviewedProductionBridge
-      :sourceChainEvidence.mode==="anw-preprovider-recovery"
-        ?verifyB21AnwPreproviderRecovery
-        :sourceChainEvidence.mode==="post-b19-checkpoint"
-          ?verifyB20PostCleanupSourceChain
-          :verifyB18ReviewedSourceChain)({
-      baseline,mainSha,compare,
-      segments:sourceChainEvidence.segments,
-      finalChanges:sourceChainEvidence.finalChanges,
-      originalChanges:sourceChainEvidence.originalChanges,
-      failedRun:sourceChainEvidence.failedRun,
-      failedJobs:sourceChainEvidence.failedJobs,
-      reviewedAppSafePath:safePath,
-    });
+  // One signed-source PR, or a bounded reviewed test/docs maintenance chain.
   const maintenance=maintenanceEvidence===undefined?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
@@ -284,59 +160,16 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       finalChanges:maintenanceEvidence.finalChanges,
       reviewedAppSafePath:safePath,
     });
-  must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null||maintenance!==null,
-    "exact one squash since signed Production or reviewed source-only maintenance prefix required");
+  must(oneSquash||maintenance!==null,
+    "only one reviewed squash or bounded safe maintenance chain since signed live Production is allowed");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&
     SHA.test(pr.head?.sha||"")&&
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
-  if(sourceChainEvidence?.mode==="anw03-post-cleanup-policy-bridge"){
-    must(pr.number>926&&pr.base?.sha===
-      "d5a460cfea56c89808c8b619255b33f3f1553a3e",
-      "ANW-03 policy PR must be the one reviewed successor of #926");
-  }
   must(reviewOk({pr,reviews,comments,issueComments}),
     "missing independent review of exact merged PR head");
-  if(b142Recovery){
-    const evidence=b142Evidence;
-    const original=evidence?.originalPr;
-    must(original?.number===914&&original.merged===true&&
-      original.merge_commit_sha===B142_SOURCE_MERGE&&
-      original.head?.sha===B142_REVIEW_HEAD&&
-      original.base?.ref==="main"&&
-      original.user?.login==="martinirrgeher-cloud"&&
-      evidence.originalCiVerified===true,
-      "B14.2 original PR #914 and full reviewed CI evidence required");
-    must(reviewOk({pr:original,reviews:evidence.reviews,
-      comments:evidence.comments,issueComments:evidence.issueComments}),
-      "B14.2 original final-head independent review missing");
-    const run=evidence.failedRun;
-    const jobs=evidence.failedJobs?.jobs;
-    must(run?.id===B142_FAILED_RUN_ID&&
-      run.head_sha===B142_SOURCE_MERGE&&run.head_branch==="main"&&
-      run.event==="workflow_dispatch"&&run.run_attempt===1&&
-      run.status==="completed"&&run.conclusion==="failure"&&
-      Array.isArray(jobs)&&jobs.length===1&&
-      jobs[0]?.run_id===B142_FAILED_RUN_ID&&
-      jobs[0]?.conclusion==="failure"&&
-      Array.isArray(jobs[0]?.steps),
-      "B14.2 signed first-attempt failed run evidence unavailable");
-    const steps=jobs[0].steps;
-    const resultFor=fragment=>{
-      const hits=steps.filter(s=>typeof s.name==="string"&&
-        s.name.includes(fragment));
-      return hits.length===1?hits[0].conclusion:null;
-    };
-    must(resultFor("Offline Admission, source pins")==="success"&&
-      resultFor("READ-ONLY live Production latest signed")==="failure"&&
-      resultFor("OFFLINE build reviewed permanent")==="skipped"&&
-      resultFor("Upload single NEW Production Worker")==="skipped"&&
-      resultFor("Immutable pre-deploy source/live fence")==="skipped"&&
-      resultFor("Sign independent Permanent Production-only LIVE receipt")==="skipped",
-      "B14.2 failed run did not stop strictly before all provider writes");
-  }
   must(Array.isArray(changes)&&changes.length>0&&changes.length<=150,
     "missing or excessive release diff");
   const paths=changes.map(x=>x.path).sort();
@@ -344,22 +177,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     /^[AMD]$/.test(x.status||"")&&typeof x.path==="string"&&
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
-  const bootstrap=baseline.sourceSha===V2_BOOTSTRAP_BASE&&
-    JSON.stringify(paths)===JSON.stringify(V2_BOOTSTRAP_FILES)&&
-    changes.every(x=>x.status==="A"||x.status==="M");
-  must(!b15Recovery||bootstrap,
-    "B15 recovery changed the exact original six-file bootstrap diff");
-  must(!b142Recovery||
-    exactPathStatuses(changes,[...B142_ORIGINAL_FILES,...B142_RECOVERY_FILES]
-      .sort((a,b)=>a.path.localeCompare(b.path))),
-    "B14.2 recovery changes must match exactly 11 reviewed files and four corrective files");
-  // B16 Welle 1: the already signed B14.2 source, exactly PR #915 and
-  // exactly two disabled K04 workflows + four reviewed proof files.
-  // Never authorize a generic workflow or security code deletion.
-  const b16Retirement=!bootstrap&&!b142Recovery&&
-    baseline.sourceSha===B16_SIGNED_BASE&&
-    exactB16Retirement(pr,changes);
-  if(!bootstrap&&!b142Recovery&&!b16Retirement&&!sourceChain&&!maintenance){
+  if(!maintenance){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -368,17 +186,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     must(classification.risk!=="CRITICAL",
       "critical update requires separately reviewed security/migration release");
   }
-  const risk=bootstrap?"BOOTSTRAP":classifyReleaseChanges(changes,{
+  const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
-  must(!b142Recovery||risk==="CRITICAL",
-    "B14.2 recovery remains CRITICAL and never downgrades protected paths");
-  must(!b16Retirement||risk==="CRITICAL",
-    "B16 workflow retirement must remain security-critical");
-  must(!sourceChain||risk==="CRITICAL",
-    "reviewed source chain cannot downclassify protected historical changes");
-  must(!maintenance||(!maintenance.seed||risk==="CRITICAL"),
-    "one-time protected policy seed remains security-critical");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
@@ -388,12 +198,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
-    sourceMode:b15Recovery?"one-time-reviewed-v2-preprovider-recovery":
-      b142Recovery?"one-time-reviewed-b14-2-preprovider-recovery":
-      bootstrap?"one-time-reviewed-v2-bootstrap":
-      b16Retirement?"one-time-reviewed-b16-retirement":
-      sourceChain?sourceChain.sourceMode:
-      maintenance?maintenance.sourceMode:"reviewed-app-only",
+    sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
 }
 
@@ -484,7 +289,7 @@ export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs}={}){
     "PR evidence or policy applicability missing");
   verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci});
   verifyV2Run({pr,kind:"risk",required:true,branchPrs,...checks.risk});
-  verifyV2Run({pr,kind:"policy",required:requirePolicy||pr.number===915,
+  verifyV2Run({pr,kind:"policy",required:requirePolicy,
     branchPrs,...checks.policy});
   return true;
 }
