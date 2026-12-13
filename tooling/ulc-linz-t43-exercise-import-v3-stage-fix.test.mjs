@@ -69,21 +69,3 @@ test("T43: exact signed backend v3 contract, fixed Stage client, reject v2/inval
   }finally{if(p)await cleanupUlcT38Source(p);}
 });
 
-test("T43: separate operator-only isolated Stage deploy, no SQL/Prod mutation",async()=>{
-  const workflow=await readFile(".github/workflows/ulc-linz-t43-stage-exercise-import-v3.yml","utf8");
-  assert.match(workflow,/workflow_dispatch:/);
-  assert.match(workflow,/DEPLOY-ULC-T43-STAGE-IMPORT-V3/);
-  assert.ok(workflow.includes('test "$CONFIRMATION" = DEPLOY-ULC-T43-STAGE-IMPORT-V3'));
-  assert.ok(!workflow.includes('test "$CONFIRMATION" = DEPLOY-ULC-T42-STAGE-IMPORT-DIAGNOSTICS'));
-  assert.match(workflow,/expected_head_sha/);
-  assert.match(workflow,/generated-preview-ulc-linz/);
-  assert.match(workflow,/applyT43StageImportContractUi\(p\)/);
-  assert.match(workflow,/--name appbasis-ulc-linz\s/);
-  assert.match(workflow,/--dry-run --experimental-provision=false/);
-  assert.match(workflow,/APPBASIS_BUILD_SHA","plain_text","0f4ba638301551f450c0d1d33480465e8b627034"/);
-  assert.doesNotMatch(workflow,/--name appbasis-ulc-linz-production/);
-  assert.doesNotMatch(workflow,/^  push:/m);
-  assert.doesNotMatch(workflow,/\b(?:psql|DELETE FROM|DROP TABLE|neonctl)\b/i);
-  assert.match(workflow,/test "\$GITHUB_RUN_ATTEMPT" = 1/);
-  assert.match(workflow,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);
-});

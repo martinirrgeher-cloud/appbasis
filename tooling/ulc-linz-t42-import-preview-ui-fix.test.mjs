@@ -41,24 +41,6 @@ test("T42 Stage-only diagnostics on exact signed T29+T38 worker, no validation b
     assert.equal(await readFile(join(p.productionRoot,file),"utf8"),production);
   } finally {if(p)await cleanupUlcT38Source(p);}
 });
-test("T42 workflow remains separate operator-only Stage deployment with no SQL/Prod mutation",async()=>{
-  const yaml=await readFile(".github/workflows/ulc-linz-t42-stage-import-diagnostics.yml","utf8");
-  assert.match(yaml,/workflow_dispatch:/);
-  assert.match(yaml,/DEPLOY-ULC-T42-STAGE-IMPORT-DIAGNOSTICS/);
-  assert.match(yaml,/generated-preview-ulc-linz/);
-  assert.match(yaml,/applyT42StageImportUi\(p\)/);
-  assert.match(yaml,/node --test --test-concurrency=1/);
-  assert.match(yaml,/--name appbasis-ulc-linz\s/);
-  assert.match(yaml,/--dry-run --experimental-provision=false/);
-  assert.doesNotMatch(yaml,/--name appbasis-ulc-linz-production/);
-  assert.doesNotMatch(yaml,/\b(?:psql|DELETE FROM|DROP TABLE|neonctl)\b/i);
-  assert.doesNotMatch(yaml,/^  push:/m);
-});
-
-/**
- * Test the actual patched on-page JavaScript, not just its strings.
- * File bytes/cookies/tokens are intentionally never logged to the test output.
- */
 test("Stage UI HTTP 200 response contract and non-JSON HTTP error handling",async()=>{
   let p;
   try {

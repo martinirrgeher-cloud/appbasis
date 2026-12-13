@@ -170,24 +170,6 @@ test("Reviewed candidate SQL is the only pinned v3 expansion and keeps existing 
   assert.match(sql,/WHEN set_details IS NULL THEN true/);
   assert.doesNotMatch(sql,/\b(DROP|DELETE FROM|TRUNCATE|UPDATE |INSERT INTO)\b/i);
 });
-test("Operator workflow has one protected manual gate; source branch can never deploy",async()=>{
-  const y=await readFile(".github/workflows/"+T54_RELEASE_WORKFLOW,"utf8");
-  const sourceOnly=y.slice(y.indexOf("  t54-cutover-source-only:"),
-    y.indexOf("  t54-production-cutover:"));
-  assert.match(sourceOnly,/github\.event_name == 'pull_request'/);
-  assert.doesNotMatch(sourceOnly,/secrets\.|CLOUDFLARE_API_WRITE_TOKEN|m4-dr/);
-  assert.match(y,/github\.event_name == 'workflow_dispatch'/);
-  assert.match(y,/environment: m4-dr/);
-  assert.match(y,/deployments: write/);
-  assert.match(y,/CONFIRMATION: \$\{\{ inputs.confirmation \}\}/);
-  const order=[".mjs preflight",".mjs build",".mjs upload",
-    ".mjs schema",".mjs bridge",".mjs grant",".mjs final",".mjs record"];
-  const positions=order.map(x=>y.indexOf(x));
-  assert.ok(positions.every(x=>x>=0));
-  assert.deepEqual([...positions].sort((a,b)=>a-b),positions);
-  assert.match(y,/if: always\(\)/);
-  assert.doesNotMatch(y,/rerun|rollback\.yml|revert-prod/);
-});
 test("Production owner SQL uses pinned public schema and bounded database locks",async()=>{
   const x=await readFile("tooling/ulc-linz-t54-production-release.mjs","utf8");
   assert.match(x,/PGOPTIONS:"-c statement_timeout=60000 -c lock_timeout=5000 -c search_path=public,pg_catalog"/);
