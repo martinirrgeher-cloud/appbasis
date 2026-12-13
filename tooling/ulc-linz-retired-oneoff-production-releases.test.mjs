@@ -54,7 +54,6 @@ const removedWorkflowOnlyContracts=[
   "ulc-linz-t16-mobile-ux-workflow.test.mjs",
   "ulc-linz-t17-privacy-workflow.test.mjs",
   "ulc-linz-t18-user-admin-workflow.test.mjs",
-  "ulc-linz-t19-canonical-banner-workflow.test.mjs"
 ];
 
 test("B19: all historical provider/security source contracts remain present and are executed by CI",()=>{
