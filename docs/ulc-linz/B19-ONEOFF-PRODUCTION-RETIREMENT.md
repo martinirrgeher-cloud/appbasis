@@ -19,3 +19,14 @@ Stand der Untersuchung: 13.12.2026, `main` `fa2c33676a973a787408617fb3415be50604
 
 ## Sicherheitsgrenze / Merge-Reihenfolge
 **DRAFT – nicht nach `main` mergen, bevor die bereits geprüfte B18-Quellkette und das nächste echte reguläre App-Worker-Release ordnungsgemäß abgeschlossen und die Source-Policy für diese neue geschützte Workflow-Löschwelle gesondert geprüft ist.** PR #919 erlaubt nur seine exakt gepinnte vierteilige Source-Chain, nicht diese zusätzliche Löschwelle. Keine Änderung an Cloudflare, Neon, DB, Auth, Backup, Retention oder Produktion allein durch diese PR. Die Main-/PR-CI inklusive PostgreSQL sowie ein unabhängiger Review müssen vor dem Merge erfolgreich sein.
+
+## B19 zweite Sammelwelle: 24 weitere historische YAML-Einstiege (Quelle: main 13.12.2026)
+
+Die erste Welle mit acht alten Produktiv-Workflows und dem erhaltenen T19-/T23-Provider-Schutz ist um **24** zusätzliche historisch benannte Einmal-Workflows erweitert. **Kein neuer Workflow.** Die 24 Dateien sind bereits auf GitHub main vorhanden, aber ihr beabsichtigter Ausführungszweck wurde durch neue Releases bzw. allgemeine CI/Releasepfade abgelöst.
+
+- **14 ausschließliche PR-/Offline-Quellprüfpfade:** t30, t31, t34, beide t38, t45 Import Source, t46 Dropdown Source, t49 Source Policy, t54 Option und Stage Readiness Source sowie p01–p04 Stage Source.
+- **10 historisch gepinnte Stage-/Produktiv-Deployment-Einstiege:** t39, t40, t41, t42, t43, t45 Worker, t49 Stage/Prod, t52 Stage, t54 Stage und t54 Production Cutover.
+- **Absichtlich NICHT entfernt:** aktuelle V2 Production-only-Release/Source-Policy, kanonischer Origin-Audit, K2 tägliches Backup, isolierter/Offline-Restore, T23 Production-Rollback, T54 Stage Exact-Rollback und Guard-Recovery.
+- Produktiv-Worker-, App-UI-, Datenbank-/SQL-, Berechtigungs-, Secret-, Backup- und Restore-Quellcode unverändert. Es werden in dieser zweiten Welle keine weiteren Tooling-Tests entfernt; bestehende Tests bleiben für den getrennten echten Aufrufgraph-Nachweis erhalten.
+- Der vorhandene `tooling/ulc-linz-retired-oneoff-production-releases.test.mjs` verifiziert sämtliche 24 neuen Abwesenheiten, neun ausdrücklich geschützte Eintrittspunkte sowie keine verbleibenden YAML-Querverweise. Die bestehenden CI-/PostgreSQL-/Browserprüfungen müssen komplett PASS sein.
+- Wichtig: Dies ist ein **Entwurf und kein Freigabenachweis zur Produktivänderung**. Speziell historische Restore-Abhängigkeiten und unabhängiger Review müssen positiv bestätigt werden; bei Gegenbefund wird die Liste korrigiert, statt einen Schutztest zu deaktivieren.

@@ -73,3 +73,60 @@ test("B19: no surviving workflow silently skips a removed YAML-only contract tes
     }
   }
 });
+
+const additionalOneOffEntrypoints=Object.freeze([
+  ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml",
+  ".github/workflows/ulc-linz-t31-stage-bridge-offline.yml",
+  ".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml",
+  ".github/workflows/ulc-linz-t38-one-sheet-offline.yml",
+  ".github/workflows/ulc-linz-t38-prod-banner-only-offline.yml",
+  ".github/workflows/ulc-linz-t45-import-repair-source.yml",
+  ".github/workflows/ulc-linz-t46-alphabetic-dropdowns-source.yml",
+  ".github/workflows/ulc-linz-t49-release-source-policy.yml",
+  ".github/workflows/ulc-linz-t54-option-source-policy.yml",
+  ".github/workflows/ulc-linz-t54-stage-readiness-source-policy.yml",
+  ".github/workflows/ulc-linz-p01-stage-source.yml",
+  ".github/workflows/ulc-linz-p02-stage-source.yml",
+  ".github/workflows/ulc-linz-p03-stage-source.yml",
+  ".github/workflows/ulc-linz-p04-stage-source.yml",
+  ".github/workflows/ulc-linz-t39-excel-stage-release.yml",
+  ".github/workflows/ulc-linz-t40-prod-banner-only-release.yml",
+  ".github/workflows/ulc-linz-t41-catalog-production-release.yml",
+  ".github/workflows/ulc-linz-t42-stage-import-diagnostics.yml",
+  ".github/workflows/ulc-linz-t43-stage-exercise-import-v3.yml",
+  ".github/workflows/ulc-linz-t45-worker-only-release.yml",
+  ".github/workflows/ulc-linz-t49-stage-prod-worker-only-release.yml",
+  ".github/workflows/ulc-linz-t52-stage-only-release.yml",
+  ".github/workflows/ulc-linz-t54-stage-only-release.yml",
+  ".github/workflows/ulc-linz-t54-production-cutover.yml"
+]);
+const protectedEntryPoints=Object.freeze([
+  ".github/workflows/ulc-linz-production-only-release.yml",
+  ".github/workflows/ulc-linz-production-only-source-policy.yml",
+  ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+  ".github/workflows/ulc-linz-k2-isolated-restore.yml",
+  ".github/workflows/ulc-linz-k2-offline-restore.yml",
+  ".github/workflows/ulc-linz-t23-production-rollback.yml",
+  ".github/workflows/ulc-linz-t54-stage-exact-rollback.yml",
+  ".github/workflows/ulc-linz-t54-stage-guard-recovery.yml",
+  ".github/workflows/ulc-linz-canonical-origin-audit.yml"
+]);
+
+test("B19 bulk retirement: 24 legacy one-time entrypoints are absent, nine recovery/release guards retained",()=>{
+  for(const path of additionalOneOffEntrypoints){
+    assert.equal(existsSync(at(path)),false,"obsolete one-off workflow still present: "+path);
+  }
+  for(const path of protectedEntryPoints){
+    assert.equal(existsSync(at(path)),true,"essential current/recovery workflow missing: "+path);
+  }
+});
+test("B19 bulk retirement: no surviving workflow invokes a retired YAML entrypoint",()=>{
+  const workflowDir=at(".github/workflows");
+  for(const file of readdirSync(workflowDir).filter(x=>/\.ya?ml$/.test(x))){
+    const body=readFileSync(at(".github/workflows/"+file),"utf8");
+    for(const obsolete of additionalOneOffEntrypoints){
+      const name=basename(obsolete);
+      assert.ok(!body.includes(name),"remaining workflow "+file+" still references retired "+name);
+    }
+  }
+});
