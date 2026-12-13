@@ -46,6 +46,45 @@ export function isExactF11MainPrefix({baseline,firstParentShas,mainSha}={}){
     firstParentShas.at(-1)===mainSha;
 }
 
+
+/** A post-merge Codex review is valid ONLY for the immutable F1.1 Main merge.
+ * It must be bot-authored, newer than the merge, complete, and finding-free.
+ * The older pre-merge review on 9f51613 can never count as this evidence.
+ */
+export function verifyF11PostMergeCodexReview({
+  pr,reviews,comments,issueComments,
+}={}){
+  must(pr?.number===975&&pr.merged===true&&
+    pr.merge_commit_sha===F11_LAST_REVIEWED_MAIN&&
+    pr.head?.sha===F11_SOURCE_PREDECESSORS.at(-1).head&&
+    typeof pr.merged_at==="string",
+    "F1.1 post-merge review must refer to the exact merged Main");
+  must(Array.isArray(reviews)&&reviews.length<100&&
+    Array.isArray(comments)&&comments.length<100&&
+    Array.isArray(issueComments)&&issueComments.length<100&&
+    !reviews.some(x=>x.state==="CHANGES_REQUESTED")&&
+    comments.every(x=>SHA.test(x.original_commit_id||""))&&
+    !comments.some(x=>
+      x.original_commit_id===pr.head.sha||
+      x.original_commit_id===pr.merge_commit_sha),
+    "F1.1 unresolved code-review findings or incomplete review evidence");
+  const reports=issueComments.filter(x=>
+    x.user?.login==="chatgpt-codex-connector[bot]"&&
+    typeof x.body==="string"&&x.body.includes("<!-- codex-review-state:v1 "));
+  const latest=reports.at(-1);
+  if(!latest||!Number.isFinite(Date.parse(latest.updated_at||""))||
+      Date.parse(latest.updated_at)<=Date.parse(pr.merged_at))return false;
+  const token=latest.body.match(/<!-- codex-review-state:v1 ([^\n]*?) -->/);
+  if(!token)return false;
+  try{
+    const reviewed=JSON.parse(token[1])?.code_review;
+    return reviewed?.commit_sha===F11_LAST_REVIEWED_MAIN&&
+      reviewed.status==="completed"&&
+      reviewed.has_any_findings===false&&
+      reviewed.has_unresolved_findings===false;
+  }catch{return false;}
+}
+
 /** One formerly cancelled Main run completed all three mandatory checks.
  * Its overall status stays CANCELLED, never rewritten into CI PASS. */
 export function verifyF11CancelledMainCI({prNumber,mergeSha,run,jobs}={}){
@@ -91,7 +130,10 @@ export function verifyReviewedF11CumulativeBridge({
       p.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
       p.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
       p.user?.login==="martinirrgeher-cloud"&&
-      s.verifiedPRGates===true&&s.verifiedReview===true&&
+      s.verifiedPRGates===true&&
+      (expected.pr===975
+        ?(s.verifiedReview===true||s.verifiedMergedReview===true)
+        :s.verifiedReview===true&&s.verifiedMergedReview!==true)&&
       (F11_CANCELLED_MAIN_CI[expected.pr]
         ?s.verifiedMainCI===false&&s.verifiedCancelledCI===true
         :s.verifiedMainCI===true&&s.verifiedCancelledCI!==true)&&

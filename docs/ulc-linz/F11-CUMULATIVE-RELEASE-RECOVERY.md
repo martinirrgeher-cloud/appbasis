@@ -45,13 +45,18 @@ bleiben zwingend. Der Production-only-Workflow selbst wird nicht geändert.
 
 ## Aktuell offener Befund: PR #975
 
-Die letzte bekannte Codex-Review-Zusammenfassung im [PR #975](https://github.com/martinirrgeher-cloud/appbasis/pull/975)
-nennt `9f51613eca756837b1cc2ea6c25aad9fb8dad9e6`, die finale geprüfte und
-gemergte Feature-HEAD war aber
+Die ursprüngliche Codex-Review-Zusammenfassung in [PR #975](https://github.com/martinirrgeher-cloud/appbasis/pull/975)
+bezog sich auf `9f51613eca756837b1cc2ea6c25aad9fb8dad9e6`;
+der finale gemergte Feature-HEAD war jedoch
 `8e6a923b5dd6d1c1c89f83ac783d87304fc2b276`.
-Der automatische Quellenbeleg muss **FAIL** bleiben, bis eine belastbare,
-unabhängige Beurteilung dieses finalen F1.1-Standes nachgewiesen ist.
-Ein grünes CI oder ein älterer Review ist ausdrücklich kein Ersatz.
+Eine gezielte neue Codex-Review wurde per PR-Kommentar angefordert. GitHub/Codex
+prüft beim Nachreview des bereits gemergten PR den **exakten Merge-Commit**
+`daac1c8476eea14334e03d053736949c959211dc`. Nur wenn die neue,
+unabhängige und zeitlich nach dem Merge abgeschlossene Bot-Review ausdrücklich
+**keine Findings** meldet, wird sie als kompensierender Nachweis akzeptiert.
+Die ältere Review, bloße CI-Checks, eine laufende Review oder ein Bot-Bericht
+für einen anderen Commit bleiben **FAIL**. So wird die letzte tatsächliche
+Produktiv-Quellversion geprüft, nicht ein veralteter Featurestand.
 
 ## Sichere Reihenfolge
 

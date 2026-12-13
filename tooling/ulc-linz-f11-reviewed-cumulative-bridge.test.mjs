@@ -4,6 +4,7 @@ import {
   F11_SIGNED_LIVE_BASE,F11_LAST_REVIEWED_MAIN,F11_SOURCE_PREDECESSORS,
   F11_FINAL_POLICY_CHANGES,F11_CANCELLED_MAIN_CI,
   isExactF11MainPrefix,verifyF11CancelledMainCI,
+  verifyF11PostMergeCodexReview,
   verifyReviewedF11CumulativeBridge,
 } from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
@@ -158,4 +159,39 @@ test("V2 admission does not silently permit critical cumulative source without e
   }),/F11 CUMULATIVE RELEASE STOP/);
   assert.throws(()=>admitV2Release({...input,issueComments:[]}),
     /missing independent review/);
+});
+
+test("F11 independent post-merge Codex review must be on the exact Main merge",()=>{
+  const entry=F11_SOURCE_PREDECESSORS.at(-1);
+  const pr={number:975,merged:true,merged_at:"2026-12-13T20:39:16Z",
+    merge_commit_sha:F11_LAST_REVIEWED_MAIN,head:{sha:entry.head}};
+  const report=(commit,status="completed",findings=false)=>({
+    user:{login:"chatgpt-codex-connector[bot]"},
+    updated_at:"2026-12-13T21:02:00Z",
+    body:"<!-- codex-review-state:v1 "+
+      JSON.stringify({code_review:{commit_sha:commit,status,
+        has_any_findings:findings,has_unresolved_findings:findings}})+" -->",
+  });
+  const evidence={pr,reviews:[],comments:[],
+    issueComments:[report(F11_LAST_REVIEWED_MAIN)]};
+  assert.equal(verifyF11PostMergeCodexReview(evidence),true);
+  assert.equal(verifyF11PostMergeCodexReview({...evidence,
+    issueComments:[report(entry.head)]}),false);
+  assert.equal(verifyF11PostMergeCodexReview({...evidence,
+    issueComments:[report(F11_LAST_REVIEWED_MAIN,"running")]}),false);
+  assert.equal(verifyF11PostMergeCodexReview({...evidence,
+    issueComments:[report(F11_LAST_REVIEWED_MAIN,"completed",true)]}),false);
+  assert.equal(verifyF11PostMergeCodexReview({...evidence,
+    issueComments:[{...report(F11_LAST_REVIEWED_MAIN),
+      user:{login:"untrusted"}}]}),false);
+  assert.equal(verifyF11PostMergeCodexReview({...evidence,
+    issueComments:[{...report(F11_LAST_REVIEWED_MAIN),
+      updated_at:"2026-12-13T20:35:00Z"}]}),false);
+  assert.throws(()=>verifyF11PostMergeCodexReview({
+    ...evidence,comments:[{original_commit_id:entry.head}],
+  }),/F11 CUMULATIVE RELEASE STOP/);
+  assert.equal(verifyReviewedF11CumulativeBridge({...bridge(),
+    segments:segments.map((s,i)=>i===8?{
+      ...s,verifiedReview:false,verifiedMergedReview:true}:s),
+  }).verifiedHistoricalPRs,9);
 });

@@ -25,6 +25,7 @@ import {
 import {
   isExactF11MainPrefix,F11_LAST_REVIEWED_MAIN,F11_SOURCE_PREDECESSORS,
   F11_CANCELLED_MAIN_CI,verifyF11CancelledMainCI,
+  verifyF11PostMergeCodexReview,
 } from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
@@ -366,18 +367,27 @@ async function automaticV2Plan(){
           x.body?.includes('"commit_sha":"'+RETIREMENT_P1_RECOVERY.findingHead+'"')&&
           x.body?.includes('"has_any_findings":true')&&
           x.body?.includes('"has_unresolved_findings":true'));
-      const verifiedReview=knownP1?false:verifyV2SourceChainReview({
-        pr:prior,reviews:oldReviews,comments:oldComments,
-        issueComments:oldIssueComments,
-      });
+      const f11MergedReview=f11Candidate&&prior.number===975;
+      const verifiedMergedReview=f11MergedReview
+        ?verifyF11PostMergeCodexReview({
+          pr:prior,reviews:oldReviews,comments:oldComments,
+          issueComments:oldIssueComments,
+        }):false;
+      const verifiedReview=knownP1||f11MergedReview?false:
+        verifyV2SourceChainReview({
+          pr:prior,reviews:oldReviews,comments:oldComments,
+          issueComments:oldIssueComments,
+        });
       must(verifiedPRGates===true&&
-        (verifiedReview===true||knownP1===true)&&
+        (verifiedReview===true||verifiedMergedReview===true||
+          knownP1===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
-          " lacks exact-head independent review, PR gates or valid Main-CI");
+          " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,
-        verifiedPRGates,verifiedReview,verifiedKnownP1:knownP1,
+        verifiedPRGates,verifiedReview,verifiedMergedReview,
+        verifiedKnownP1:knownP1,
         verifiedMainCI:oldMainCi,verifiedCancelledCI});
     }
     maintenanceEvidence={
