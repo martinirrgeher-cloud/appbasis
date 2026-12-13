@@ -1458,7 +1458,9 @@ async function performTrainingDocumentationSave() {
   const generation = trainingDocumentationSessionGeneration;
   const version = trainingDocumentationChangeVersion;
   const isCurrent = () => generation === trainingDocumentationSessionGeneration &&
-    trainingDocumentationDay === day && day.documentation?.id === documentation.id;
+    trainingDocumentationDay === day && day.documentation?.id === documentation.id &&
+    day.subject?.id === documentation.subjectId &&
+    day.sessionDate === documentation.sessionDate;
   const body = JSON.stringify({
     expectedRevision: documentation.currentRevision,
     note: draft.note || null,
@@ -1474,7 +1476,9 @@ async function performTrainingDocumentationSave() {
       { method: "POST", body },
     );
     if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
-        payload.documentation?.id !== documentation.id) {
+        payload.documentation?.id !== documentation.id ||
+        payload.documentation?.subjectId !== documentation.subjectId ||
+        payload.documentation?.sessionDate !== documentation.sessionDate) {
       throw new Error("INVALID_TRAINING_DOCUMENTATION_SAVE");
     }
     if (!isCurrent()) return false;
@@ -1544,6 +1548,8 @@ async function trainingDocumentationVerifyBeforeRetry() {
         day !== trainingDocumentationDay) return false;
     if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
         payload.documentation?.id !== documentation.id ||
+        payload.documentation?.subjectId !== documentation.subjectId ||
+        payload.documentation?.sessionDate !== documentation.sessionDate ||
         payload.documentation.currentRevision !== documentation.currentRevision) {
       setTrainingDocumentationSaveState("error", "Konflikt – aktuellen Stand laden");
       showMessage(trainingDocumentationElements.message,
@@ -1758,7 +1764,10 @@ function trainingDocumentationStructureIsCurrent(reservation) {
 function trainingDocumentationStructureHasDay(reservation, day, documentationId = null) {
   return trainingDocumentationStructureIsCurrent(reservation) &&
     trainingDocumentationDay === day &&
-    (documentationId === null || day?.documentation?.id === documentationId);
+    (documentationId === null || day?.documentation?.id === documentationId) &&
+    (day?.documentation === null ||
+      (day?.documentation?.subjectId === day?.subject?.id &&
+        day?.documentation?.sessionDate === day?.sessionDate));
 }
 
 function releaseTrainingDocumentationStructure(reservation) {
