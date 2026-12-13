@@ -30,3 +30,18 @@ Baseline: [Main-CI #49148863069](https://github.com/martinirrgeher-cloud/appbasi
 - [ ] Die Datenbank-/Browser-Funktionalität erst nach einem separat genehmigten Stage-Deployment end-to-end abnehmen.
 
 Keine Wiederherstellung von obsolete B16/B19/B32-Workflows, keine temporären Release-Ausnahmen.
+
+## CI-Messung, erstes Ergebnis (PR #966)
+
+[Erster B41-PR-Lauf #49151337830](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49151337830): **PR scope, PostgreSQL E2E, Quality gate und Release-V2 read-only PASS.** Die vollständige ULC-PostgreSQL-Testliste meldet **37 Dateien / 172 Tests PASS** mit zwei Workern.
+
+| Messwert | Baseline Main vor B41 | B41 Lauf 1 |
+|---|---:|---:|
+| ULC-PostgreSQL-Paket | 43,9 s (ältere Referenz 51,5 s) | **31,9 s** |
+| gesamter Identity PostgreSQL E2E Job | ca. 157 s (ältere Referenz 182 s) | **151 s** |
+| historische T29-Rekonstruktion | 6,8 s | **entfallen** |
+| gesamter Quality gate Job | ca. 193 s | **274 s** |
+
+**Kritische Einordnung:** Der Quality gate ist in Lauf 1 **nicht schneller**. Selbst unveränderte `verify:repo`, `typecheck` und `test`-Schritte liefen 53,2/52,1/68,6 s statt zuvor 35,5/31,8/43,4 s. Das ist keine messbare Verbesserung der Gesamtlaufzeit und darf nicht als solche ausgegeben werden. Ein zweiter frischer PR-CI-Lauf soll klären, wie stark die GitHub-Runner-Streuung ist. B41 verändert die Implementierung dieser drei unveränderten Schritte nicht.
+
+Keine verpflichtenden PostgreSQL-E2E-Testdateien wurden aus dem 172-Test-App-Paket entfernt; nur die vier historischen **separaten** Migration-/Initialisierungsreplays entfallen.
