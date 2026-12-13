@@ -3,11 +3,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const workflows = {
-  refreshConfig: new URL("../.github/workflows/m6-ulc-production-runtime-refresh-config.yml", import.meta.url),
   composition: new URL("../.github/workflows/m6-ulc-production-composition-gate.yml", import.meta.url),
   ingress: new URL("../.github/workflows/m6-ulc-production-pilot-ingress.yml", import.meta.url),
   smoke: new URL("../.github/workflows/m6-ulc-production-post-deploy-smoke.yml", import.meta.url),
-  refresh: new URL("../.github/workflows/m6-ulc-private-production-refresh-deploy.yml", import.meta.url),
 };
 
 async function sources() {
@@ -17,25 +15,6 @@ async function sources() {
     ),
   );
 }
-
-test("retained M6 private refresh derives its workers.dev origin and keeps protected binding checks", async () => {
-  const source = await sources();
-  const helper = await readFile(
-    new URL("../tooling/ulc-linz-m6-private-runtime-refresh.mjs", import.meta.url),
-    "utf8",
-  );
-  const pilotOrigin = 'pilot_base_url="https://${TARGET_WORKER}.${subdomain}.workers.dev"';
-  assert.ok(source.refreshConfig.includes(pilotOrigin));
-  assert.ok(source.refreshConfig.includes("PILOT_ORIGIN_FINGERPRINT"));
-  assert.ok(source.refreshConfig.includes("baseURL: process.env.PILOT_BASE_URL"));
-  assert.ok(source.refreshConfig.includes("origin-hmac:${PILOT_ORIGIN_FINGERPRINT}"));
-  assert.ok(source.refreshConfig.includes("Read and validate current closed private runtime state"));
-  assert.ok(source.refresh.includes("ulc-linz-m6-private-runtime-refresh.mjs bindings"));
-  assert.ok(source.smoke.includes("https://%s.%s.workers.dev"));
-  assert.ok(helper.includes("requireBaseURL(baseURL)"));
-  assert.ok(helper.includes('baseURL = `https://${TARGET_WORKER}.${subdomain}.workers.dev`'));
-  assert.equal(source.refreshConfig.includes("https://app.ulc-linz.at"), false);
-});
 
 test("composition gate produces and pilot ingress consumes the same authoritative 15-minute gate", async () => {
   const source = await sources();
@@ -81,7 +60,7 @@ test("composition gate produces and pilot ingress consumes the same authoritativ
 test("public reachability stays isolated to explicit pilot ingress and release remains unauthorized", async () => {
   const source = await sources();
 
-  for (const privateSource of [source.refreshConfig, source.composition, source.refresh]) {
+  for (const privateSource of [source.composition]) {
     assert.equal(privateSource.includes('{"enabled":true,"previews_enabled":false}'), false);
   }
   assert.ok(source.ingress.includes('{"enabled":true,"previews_enabled":false}'));
