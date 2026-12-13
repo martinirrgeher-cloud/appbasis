@@ -249,44 +249,6 @@ const checkFixture=(prNumber=912)=>Object.fromEntries(
     return [kind,{inventory:{total_count:1,workflow_runs:[run]},
       jobs:checkedJobs(kind,id)}];
   }));
-const prForChecks={...pr,created_at:"2026-12-12T19:31:52Z",
-  head:{...pr.head,ref:"test-b15-v2"}};
-const checkedBranchPr={
-  number:912,created_at:prForChecks.created_at,
-  closed_at:prForChecks.merged_at,merged_at:prForChecks.merged_at,
-  head:{ref:"test-b15-v2",sha:HEAD,repo:{
-    full_name:"martinirrgeher-cloud/appbasis",
-    owner:{login:"martinirrgeher-cloud"}}},
-  base:{ref:"main"},
-};
-const checkedRun=(kind,id,prNumber=912)=>({
-  id,event:"pull_request",status:"completed",conclusion:"success",
-  run_attempt:1,head_sha:HEAD,head_branch:"test-b15-v2",
-  created_at:"2026-12-12T19:49:08Z",
-  path:{
-    ci:".github/workflows/ci.yml",
-    risk:".github/workflows/appbasis-release-v2-policy.yml",
-    policy:".github/workflows/ulc-linz-production-only-source-policy.yml",
-  }[kind],
-  pull_requests:[{number:prNumber,head:{sha:HEAD}}],
-});
-const checkedJobs=(kind,id)=>{
-  const names={
-    ci:["PR scope","Quality gate","Identity PostgreSQL E2E"],
-    risk:["Classify actual Git diff, verify tests (NO PROVIDER WRITE)"],
-    policy:["source-policy-no-provider"],
-  }[kind];
-  return {total_count:names.length,jobs:names.map((name,index)=>({
-    id:id*100+index,name,run_id:id,status:"completed",conclusion:"success",
-    run_attempt:1,
-  }))};
-};
-const checkFixture=(prNumber=912)=>Object.fromEntries(
-  ["ci","risk","policy"].map((kind,i)=>{
-    const id=400+i,run=checkedRun(kind,id,prNumber);
-    return [kind,{inventory:{total_count:1,workflow_runs:[run]},
-      jobs:checkedJobs(kind,id)}];
-  }));
 test("B35: old PR #915 has NO special source-policy exemption",()=>{
   const required={...prForChecks,number:915};
   const missing=checkFixture(915);
