@@ -1,5 +1,8 @@
 import test from "node:test";
 import "./ulc-linz-v2-source-chain.test.mjs";
+// B25 P2 recovery: the surviving T10 negative lifecycle suite must execute
+// in the existing protected release policy test command, not remain orphaned.
+import "./ulc-linz-scoped-production-lifecycle.test.mjs";
 import * as chainFixture from "./ulc-linz-v2-source-chain.mjs";
 import assert from "node:assert/strict";
 import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
