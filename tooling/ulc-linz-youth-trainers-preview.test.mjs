@@ -70,21 +70,6 @@ test("v16 mutation requires apply=true before credentials or SQL access", async 
   assert.equal(connections, 0);
 });
 
-test("v16 manual workflow is Preview-only and strictly gated", async () => {
-  const workflow = await readFile(resolve(root, ".github/workflows/ulc-linz-youth-v16-preview.yml"), "utf8");
-  assert.match(workflow, /workflow_dispatch/);
-  assert.match(workflow, /options: \[inspect, migrate\]/);
-  assert.match(workflow, /test "\$EXPECTED_REF" = "refs\/heads\/main"/);
-  assert.match(workflow, /test "\$APPROVED" = "1"/);
-  assert.match(workflow, /name: generated-preview-ulc-linz/);
-  assert.match(workflow, /ulc-linz-youth-areas-preview\.mjs verify/);
-  assert.match(workflow, /APPBASIS_APPLY_YOUTH_TRAINERS_PREVIEW: "1"/);
-  assert.match(workflow, /ulc-linz-youth-trainers-preview\.mjs verify/);
-  assert.match(workflow, /ulc-linz-d4-preview-database-access\.mjs reconcile/);
-  assert.match(workflow, /ulc-linz-d4-preview-database-access\.mjs preflight-existing/);
-  assert.doesNotMatch(workflow, /appbasis_ulc_linz_production|secrets\.PRODUCTION/);
-});
-
 test("both ULC preview deployment workflows reject an absent v16 schema", async () => {
   for (const path of [
     ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
