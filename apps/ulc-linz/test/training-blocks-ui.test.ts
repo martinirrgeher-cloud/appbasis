@@ -106,6 +106,44 @@ describe("ULC training block planning-aligned UI", () => {
     expect(ULC_TRAINING_BLOCKS_CSS).toContain("padding-bottom: max(10px, env(safe-area-inset-bottom));");
   });
 
+  it("reuses a fresh login overview only on the first opening, and refreshes stale or revisited views", () => {
+    const script = ULC_TRAINING_BLOCKS_SCRIPT;
+    const start = script.indexOf("function prepareTrainingBlocksView() {");
+    const end = script.indexOf("\nasync function refreshTrainingBlockAudienceDependency()", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const prepare = script.slice(start, end);
+    const run = new Function(
+      "now", "ready", "reuseOnce", "loadedAt",
+      `
+      let trainingBlocksReady = ready;
+      let trainingBlockReuseFreshBootstrapOnce = reuseOnce;
+      let trainingBlockOverviewLoadedAt = loadedAt;
+      const calls = [];
+      const Date = { now: () => now };
+      function renderTrainingBlocks() { calls.push("render"); }
+      function refreshTrainingBlockControls() { calls.push("controls"); }
+      function refreshTrainingBlockCatalogDependency() { calls.push("catalog"); }
+      function refreshTrainingBlockAudienceDependency() { calls.push("GET"); }
+      ${prepare}
+      prepareTrainingBlocksView();
+      return { calls, reused: trainingBlockReuseFreshBootstrapOnce };
+      `,
+    ) as (now: number, ready: boolean, reuseOnce: boolean, loadedAt: number) =>
+      { calls: string[]; reused: boolean };
+
+    expect(run(20_000, true, true, 10_000)).toEqual({
+      calls: ["render", "controls", "catalog"],
+      reused: false,
+    });
+    expect(run(20_001, true, false, 10_000).calls).toContain("GET");
+    expect(run(30_001, true, true, 10_000).calls).toContain("GET");
+    expect(run(9_000, true, true, 10_000).calls).toContain("GET");
+    expect(run(20_000, false, true, 10_000).calls).toEqual([]);
+    expect(script).toContain("trainingBlockOverviewLoadedAt = Date.now();");
+    expect(script).toContain("trainingBlockOverviewLoadedAt = 0;");
+  });
+
   it("invalidates organization-scoped block requests across account switches", () => {
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain(
       "let trainingBlockSessionGeneration = 0;",

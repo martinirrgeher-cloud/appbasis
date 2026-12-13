@@ -210,7 +210,7 @@ export function createUlcTrainingBlockService({
     organizationId: string,
     blockId: string,
     expectedRevision: number,
-  ): Promise<boolean> {
+  ): Promise<TrainingBlockSnapshot | undefined> {
     if (
       !Number.isSafeInteger(expectedRevision) ||
       expectedRevision < 1
@@ -220,7 +220,7 @@ export function createUlcTrainingBlockService({
       );
     }
     const current = await blocks.findCurrent(organizationId, blockId);
-    if (current === undefined) return false;
+    if (current === undefined) return undefined;
     if (current.currentRevision !== expectedRevision) {
       throw new TrainingBlockConflictError(
         expectedRevision,
@@ -233,7 +233,7 @@ export function createUlcTrainingBlockService({
         current.currentRevision,
       );
     }
-    return true;
+    return current;
   }
 
   async function withCategoryWriteLock<T>(org:string,operation:()=>Promise<T>):Promise<T>{
@@ -386,14 +386,17 @@ export function createUlcTrainingBlockService({
       input: UpdateTrainingBlockDraftInput,
     ) {
       return withCategoryWriteLock(organizationId,async()=>{
-      const exists = await assertUpdatePrecondition(
+      const previous = await assertUpdatePrecondition(
         organizationId,
         blockId,
         expectedRevision,
       );
-      if (!exists) return undefined;
-      const previous=await blocks.findCurrent(organizationId,blockId);
-      await assertReferences(organizationId, input,previous?.revision.category??null);
+      if (previous === undefined) return undefined;
+      await assertReferences(
+        organizationId,
+        input,
+        previous.revision.category ?? null,
+      );
       return blocks.update(
         organizationId,
         blockId,

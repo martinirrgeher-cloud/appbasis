@@ -820,6 +820,9 @@ let trainingBlocksReady = false;
 let trainingBlocksCanEdit = false;
 let trainingBlocks = [];
 let trainingBlockAudiences = [];
+// Reuse a freshly loaded, session-scoped bootstrap overview exactly once.
+let trainingBlockOverviewLoadedAt = 0;
+let trainingBlockReuseFreshBootstrapOnce = false;
 let trainingBlockSelected = null;
 let trainingBlockDraft = null;
 let trainingBlockDirty = false;
@@ -922,6 +925,8 @@ function isTrainingBlockSnapshot(value) {
 
 async function bootstrapTrainingBlocks() {
   const generation = trainingBlockSessionGeneration;
+  trainingBlockOverviewLoadedAt = 0;
+  trainingBlockReuseFreshBootstrapOnce = false;
   trainingBlocksReady = false;
   trainingBlocksCanEdit = false;
   trainingBlocks = [];
@@ -959,6 +964,8 @@ async function bootstrapTrainingBlocks() {
     trainingBlocksCanEdit = payload.access.edit;
     trainingBlocks = blocks.slice();
     trainingBlockAudiences = audiences.slice();
+    trainingBlockOverviewLoadedAt = Date.now();
+    trainingBlockReuseFreshBootstrapOnce = true;
     renderTrainingBlockAudienceFilter();
     renderTrainingBlocks();
   } catch (error) {
@@ -980,7 +987,13 @@ function prepareTrainingBlocksView() {
   renderTrainingBlocks();
   refreshTrainingBlockControls();
   refreshTrainingBlockCatalogDependency();
-  void refreshTrainingBlockAudienceDependency();
+  const bootstrapAgeMs = Date.now() - trainingBlockOverviewLoadedAt;
+  // Do not immediately repeat the same protected overview GET after login.
+  // Refresh if opening later or revisiting, so external changes remain visible.
+  const reuseBootstrap = trainingBlockReuseFreshBootstrapOnce &&
+    bootstrapAgeMs >= 0 && bootstrapAgeMs <= 15_000;
+  trainingBlockReuseFreshBootstrapOnce = false;
+  if (!reuseBootstrap) void refreshTrainingBlockAudienceDependency();
 }
 
 async function refreshTrainingBlockAudienceDependency() {
@@ -2491,6 +2504,8 @@ function resetTrainingBlockSessionState() {
   trainingBlocksCanEdit = false;
   trainingBlocks = [];
   trainingBlockAudiences = [];
+  trainingBlockOverviewLoadedAt = 0;
+  trainingBlockReuseFreshBootstrapOnce = false;
   trainingBlockInfoItem = null;
   trainingBlockInfoPrivateMedia = [];
   trainingBlockInfoPrivateMediaAvailable = false;
