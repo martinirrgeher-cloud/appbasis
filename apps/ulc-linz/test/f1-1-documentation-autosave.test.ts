@@ -108,12 +108,12 @@ describe("F1.1 background documentation autosave", () => {
     expect(writes).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(writes).toHaveLength(1);
-    expect(writes[0].payload.expectedRevision).toBe(1);
-    expect(writes[0].payload.note).toBe("erste und zweite");
+    expect(writes[0]!.payload.expectedRevision).toBe(1);
+    expect(writes[0]!.payload.note).toBe("erste und zweite");
     app.edit("während Übertragung");
     expect(app.getDraft().note).toBe("während Übertragung");
     expect(writes).toHaveLength(1);
-    writes[0].resolve({ documentation: { id: "doc-1", currentRevision: 2,
+    writes[0]!.resolve({ documentation: { id: "doc-1", currentRevision: 2,
       revision: { note: "erste und zweite", items: [] } } });
     await vi.advanceTimersByTimeAsync(0);
     expect(app.getRevision()).toBe(2);
@@ -123,9 +123,9 @@ describe("F1.1 background documentation autosave", () => {
       await vi.advanceTimersByTimeAsync(850);
     }
     expect(writes).toHaveLength(2);
-    expect(writes[1].payload.expectedRevision).toBe(2);
-    expect(writes[1].payload.note).toBe("während Übertragung");
-    writes[1].resolve({ documentation: { id: "doc-1", currentRevision: 3,
+    expect(writes[1]!.payload.expectedRevision).toBe(2);
+    expect(writes[1]!.payload.note).toBe("während Übertragung");
+    writes[1]!.resolve({ documentation: { id: "doc-1", currentRevision: 3,
       revision: { note: "während Übertragung", items: [] } } });
     await Promise.resolve();
     await Promise.resolve();
@@ -145,7 +145,7 @@ describe("F1.1 background documentation autosave", () => {
     app.edit("Notiz");
     await vi.advanceTimersByTimeAsync(850);
     expect(writes).toHaveLength(1);
-    writes[0].resolve({ documentation: { id: "doc-1", currentRevision: 2,
+    writes[0]!.resolve({ documentation: { id: "doc-1", currentRevision: 2,
       revision: { note: "Notiz", items: [{ kind: "exercise", name: "Sprint", actualComment: "Vorher" }] } } });
     await vi.advanceTimersByTimeAsync(0);
     expect(app.isDirty()).toBe(false);
@@ -153,9 +153,9 @@ describe("F1.1 background documentation autosave", () => {
     app.editCapturedItem(fieldItem, "Nach erstem Autosave");
     await vi.advanceTimersByTimeAsync(850);
     expect(writes).toHaveLength(2);
-    expect(writes[1].body.expectedRevision).toBe(2);
-    expect(writes[1].body.items[0].actualComment).toBe("Nach erstem Autosave");
-    writes[1].resolve({ documentation: { id: "doc-1", currentRevision: 3,
+    expect(writes[1]!.body.expectedRevision).toBe(2);
+    expect(writes[1]!.body.items[0]!.actualComment).toBe("Nach erstem Autosave");
+    writes[1]!.resolve({ documentation: { id: "doc-1", currentRevision: 3,
       revision: { note: "Notiz", items: [{ kind: "exercise", name: "Sprint", actualComment: "Nach erstem Autosave" }] } } });
     await vi.advanceTimersByTimeAsync(0);
     expect(app.isDirty()).toBe(false);
@@ -194,7 +194,7 @@ describe("F1.1 background documentation autosave", () => {
     app.edit("wieder online");
     await vi.advanceTimersByTimeAsync(850);
     expect(writes).toHaveLength(1);
-    writes[0].resolve({ documentation: { id: "doc-1", currentRevision: 2,
+    writes[0]!.resolve({ documentation: { id: "doc-1", currentRevision: 2,
       revision: { note: "wieder online", items: [] } } });
     await Promise.resolve();
     await Promise.resolve();
