@@ -1,25 +1,18 @@
 import test from "node:test";
-import "./ulc-linz-v2-source-chain.test.mjs";
-// B25 P2 recovery: the surviving T10 negative lifecycle suite must execute
-// in the existing protected release policy test command, not remain orphaned.
-import "./ulc-linz-scoped-production-lifecycle.test.mjs";
-import * as chainFixture from "./ulc-linz-v2-source-chain.mjs";
 import assert from "node:assert/strict";
+// The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
+// security contract; it is not part of retired B14–B25 source admission.
+import "./ulc-linz-scoped-production-lifecycle.test.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
-  V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,V2_BOOTSTRAP_MERGE_SHA,
-  V2_BOOTSTRAP_RECOVERY_FILES,
-  B142_SIGNED_BASE,B142_SOURCE_MERGE,B142_REVIEW_HEAD,
-  B142_RECOVERY_PR,B142_FAILED_RUN_ID,B142_ORIGINAL_FILES,
-  B142_RECOVERY_FILES,B16_SIGNED_BASE,B16_RETIRED_SOURCE_FILES,
 } from "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
 const VERSION="11111111-2222-4333-8444-555555555555";
-const baseline={sourceSha:V2_BOOTSTRAP_BASE,
+const baseline={sourceSha:"8b93b54a28a746dec07ba7b408f9a4355da3d146",
   productionVersion:VERSION,deploymentReceiptId:8500628294,
   runId:49014600557,environment:"ulc-linz-production-only-evidence"};
-const pr={number:912,merged:true,merged_at:"2026-12-12T20:00:00Z",
+const pr={number:1101,merged:true,merged_at:"2026-12-13T16:00:00Z",
   merge_commit_sha:SHA,base:{ref:"main"},head:{sha:HEAD},
   user:{login:"martinirrgeher-cloud"}};
 const compare={status:"ahead",total_commits:1,commits:[{sha:SHA}]};
@@ -31,11 +24,9 @@ const summary=commit=>({
       has_any_findings:false,has_unresolved_findings:false}})+" -->",
 });
 const issueComments=[summary(HEAD)];
-const bootstrapChanges=V2_BOOTSTRAP_FILES.map(path=>({
-  path,status:path.includes("release-v2-admission")||
-    path.includes("B15-")?"A":"M",
-}));
-const good={baseline,mainSha:SHA,pr,compare,changes:bootstrapChanges,
+const safeChanges=[{path:"apps/ulc-linz/worker/u12-ui.ts",status:"M"},
+  {path:"apps/ulc-linz/test/kindertraining-service.test.ts",status:"M"}];
+const good={baseline,mainSha:SHA,pr,compare,changes:safeChanges,
   reviews,comments:[],issueComments,mainCiPassed:true};
 const fail=x=>assert.throws(()=>admitV2Release(x),/ULC RELEASE V2 STOP/);
 
@@ -96,41 +87,42 @@ test("maintenance cannot be fabricated from a single app commit or unknown squas
   genericFail({segments:[{...genericSegment,pr:{...genericPr,base:{ref:"stage"}}}]});
 });
 
-test("one-time V2 bootstrap requires EXACT reviewed infrastructure diff",()=>{
-  const result=admitV2Release(good);
-  assert.equal(result.version,2);
-  assert.equal(result.risk,"BOOTSTRAP");
-  assert.equal(result.sourceMode,"one-time-reviewed-v2-bootstrap");
-  assert.deepEqual(result.sourceDiffPaths,V2_BOOTSTRAP_FILES);
-  fail({...good,baseline:{...baseline,sourceSha:PREVIOUS}});
-  fail({...good,changes:bootstrapChanges.slice(1)});
-  fail({...good,changes:[...bootstrapChanges,{
-    path:"tooling/rogue.mjs",status:"A"}]});
-  fail({...good,changes:bootstrapChanges.map((x,i)=>
-    i===0?{...x,status:"D"}:x)});
+test("B35: retired B14–B25 old-live-source replay cannot authorize protected files",()=>{
+  for(const old of [
+    "c30ffade8835b1406abddc499a5c17aa908b9cc2", // B15 V2 bootstrap
+    "80b26750d4aaf0eba0eeb6f9edff28f4129b8a37", // B14.2
+    "e323f86a276e83315c9121f21a00b2e4b5635b47", // B16/B18
+    "d4fd6e478e92878cd8133148a112390249373c68", // ANW-03
+  ]){
+    const base={...good,baseline:{...baseline,sourceSha:old}};
+    // The historical exception must no longer authorize any protected
+    // workflow, release-policy, auth or deleted source from a single PR.
+    fail({...base,pr:{...pr,number:915},changes:[
+      {path:".github/workflows/ulc-linz-k04-canonical-production-release.yml",status:"D"},
+    ]});
+    fail({...base,changes:[{path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"}]});
+    fail({...base,changes:[{path:"apps/ulc-linz/worker/index.ts",status:"M"}]});
+    fail({...base,changes:[{path:"apps/ulc-linz/worker/authorization.ts",status:"M"}]});
+    // Two squashes with no independently verified safe maintenance cannot
+    // silently reuse the superseded B14–B25 source bridge.
+    fail({...base,compare:{status:"ahead",total_commits:2,
+      commits:[{sha:PREVIOUS},{sha:SHA}]}});
+  }
 });
-test("one-time B15 pre-provider recovery requires PINNED first commit and five exact files",()=>{
-  const recoveryChanges=V2_BOOTSTRAP_RECOVERY_FILES.map(path=>({path,status:"M"}));
-  const compareTwo={status:"ahead",total_commits:2,
-    commits:[{sha:V2_BOOTSTRAP_MERGE_SHA},{sha:SHA}]};
-  const recovery={...good,compare:compareTwo,recoveryChanges};
-  const result=admitV2Release(recovery);
-  assert.equal(result.risk,"BOOTSTRAP");
-  assert.equal(result.sourceMode,"one-time-reviewed-v2-preprovider-recovery");
-  fail({...recovery,recoveryChanges:undefined});
-  fail({...recovery,recoveryChanges:recoveryChanges.slice(1)});
-  fail({...recovery,recoveryChanges:[...recoveryChanges,
-    {path:"apps/ulc-linz/worker/index.ts",status:"M"}]});
-  fail({...recovery,recoveryChanges:recoveryChanges.map((x,i)=>
-    i===0?{...x,status:"D"}:x)});
-  fail({...recovery,compare:{...compareTwo,
-    commits:[{sha:PREVIOUS},{sha:SHA}]}});
-  fail({...recovery,compare:{...compareTwo,total_commits:3,
-    commits:[{sha:V2_BOOTSTRAP_MERGE_SHA},{sha:PREVIOUS},{sha:SHA}]}});
-  fail({...recovery,baseline:{...baseline,sourceSha:PREVIOUS}});
-  fail({...recovery,changes:bootstrapChanges.slice(0,-1)});
-  fail({...recovery,pr:{...pr,merged:false}});
+
+test("B35: historical release evidence inputs cannot bypass the signed-source single-squash fence",()=>{
+  const past={mode:"anw03-post-cleanup-policy-bridge",segments:[],
+    finalChanges:[{path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"}]};
+  fail({...good,sourceChainEvidence:past,
+    compare:{status:"ahead",total_commits:3,commits:[
+      {sha:"c".repeat(40)},{sha:"e".repeat(40)},{sha:SHA}]}});
+  fail({...good,b142Evidence:{originalCiVerified:true},
+    compare:{status:"ahead",total_commits:2,commits:[
+      {sha:"29e42cca154d4ebf15be72258e46d67ed8cd9947"},{sha:SHA}]}});
+  fail({...good,maintenanceEvidence:undefined,
+    changes:[{path:".github/workflows/ci.yml",status:"M"}]});
 });
+
 test("no direct pushes, extra commits, wrong source PR or stale main CI",()=>{
   fail({...good,compare:{...compare,total_commits:2}});
   fail({...good,compare:{...compare,commits:[{sha:PREVIOUS}]}});
@@ -213,116 +205,6 @@ test("ordinary single-source-PR UI and tested module changes are supported",()=>
     {path:"apps/ulc-linz/worker/exercise-catalog-ui.ts",status:"M"}]});
 });
 
-test("B14.2 pre-provider recovery: exact 11 source files and four policy files",()=>{
-  // The actual runner creates {status,path}; compare path/status values, not
-  // JS object key insertion order.
-  const entries=[...B142_ORIGINAL_FILES,...B142_RECOVERY_FILES]
-    .map(x=>({status:x.status,path:x.path}));
-  const recoveryChanges=B142_RECOVERY_FILES
-    .map(x=>({status:x.status,path:x.path}));
-  const prior={number:914,merged:true,
-    merged_at:"2026-12-12T21:40:00Z",
-    merge_commit_sha:B142_SOURCE_MERGE,
-    base:{ref:"main"},head:{sha:B142_REVIEW_HEAD},
-    user:{login:"martinirrgeher-cloud"}};
-  const failedSteps=[
-    ["Offline Admission, source pins, exact permanent tests and Wrangler CLI syntax","success"],
-    ["READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup","failure"],
-    ["OFFLINE build reviewed permanent canonical JS for both Stage and Production","skipped"],
-    ["Upload single NEW Production Worker version WITHOUT changing traffic","skipped"],
-    ["Immutable pre-deploy source/live fence; deploy ONLY checked Production version","skipped"],
-    ["Sign independent Permanent Production-only LIVE receipt","skipped"],
-  ].map(([name,conclusion])=>({name,conclusion}));
-  const evidence={originalPr:prior,reviews:[],comments:[],
-    issueComments:[summary(B142_REVIEW_HEAD)],originalCiVerified:true,
-    failedRun:{id:B142_FAILED_RUN_ID,
-      head_sha:B142_SOURCE_MERGE,head_branch:"main",
-      event:"workflow_dispatch",run_attempt:1,
-      status:"completed",conclusion:"failure"},
-    failedJobs:{jobs:[{run_id:B142_FAILED_RUN_ID,
-      conclusion:"failure",steps:failedSteps}]}};
-  const exact={...good,
-    baseline:{...baseline,sourceSha:B142_SIGNED_BASE},
-    pr:{...pr,number:B142_RECOVERY_PR},
-    compare:{status:"ahead",total_commits:2,
-      commits:[{sha:B142_SOURCE_MERGE},{sha:SHA}]},
-    changes:entries,recoveryChanges,b142Evidence:evidence};
-  const accepted=admitV2Release(exact);
-  assert.equal(accepted.sourceMode,
-    "one-time-reviewed-b14-2-preprovider-recovery");
-  assert.equal(accepted.risk,"CRITICAL");
-  assert.deepEqual(accepted.sourceDiffPaths,
-    entries.map(x=>x.path).sort());
-  // Negative controls include exact origin SHA, corrective PR, all file
-  // statuses, no new protected path and proven absence of provider writes.
-  fail({...exact,baseline:{...baseline,sourceSha:PREVIOUS}});
-  fail({...exact,pr:{...exact.pr,number:915}});
-  fail({...exact,compare:{...exact.compare,
-    commits:[{sha:PREVIOUS},{sha:SHA}]}});
-  fail({...exact,compare:{...exact.compare,total_commits:3}});
-  fail({...exact,changes:entries.slice(1)});
-  fail({...exact,changes:[...entries,
-    {status:"M",path:"apps/ulc-linz/worker/index.ts"}]});
-  fail({...exact,changes:entries.map(x=>
-    x.path==="docs/ulc-linz/B14.2-CALLGRAPH-AUDIT.md"
-      ?{...x,status:"M"}:x)});
-  fail({...exact,recoveryChanges:recoveryChanges.slice(1)});
-  fail({...exact,recoveryChanges:recoveryChanges.map(x=>
-    x.path.includes("admission.mjs")?{...x,status:"D"}:x)});
-  fail({...exact,b142Evidence:undefined});
-  fail({...exact,b142Evidence:{...evidence,originalCiVerified:false}});
-  fail({...exact,b142Evidence:{...evidence,
-    originalPr:{...prior,merge_commit_sha:PREVIOUS}}});
-  fail({...exact,b142Evidence:{...evidence,
-    originalPr:{...prior,head:{sha:PREVIOUS}}}});
-  fail({...exact,b142Evidence:{...evidence,issueComments:[]}});
-  fail({...exact,b142Evidence:{...evidence,failedRun:{
-    ...evidence.failedRun,run_attempt:2}}});
-  fail({...exact,b142Evidence:{...evidence,failedRun:{
-    ...evidence.failedRun,head_sha:PREVIOUS}}});
-  fail({...exact,b142Evidence:{...evidence,failedJobs:{jobs:[{
-    ...evidence.failedJobs.jobs[0],
-    steps:failedSteps.map(s=>s.name.startsWith("Upload single NEW")
-      ?{...s,conclusion:"success"}:s),
-  }]}}});
-  fail({...exact,b142Evidence:{...evidence,failedJobs:{jobs:[{
-    ...evidence.failedJobs.jobs[0],
-    steps:failedSteps.map(s=>s.name.startsWith("READ-ONLY")
-      ?{...s,conclusion:"success"}:s),
-  }]}}});
-  fail({...exact,mainCiPassed:false});
-  fail({...exact,issueComments:[]});
-});
-test("B16 retired K04 workflow exception is one-time, exact, critical and reviewed",()=>{
-  // Match the actual Production runner's {status,path} construction order.
-  const changes=B16_RETIRED_SOURCE_FILES.map(x=>({status:x.status,path:x.path}));
-  const exact={...good,baseline:{...baseline,sourceSha:B16_SIGNED_BASE},
-    pr:{...pr,number:915},changes};
-  const admitted=admitV2Release(exact);
-  assert.equal(admitted.sourceMode,"one-time-reviewed-b16-retirement");
-  assert.equal(admitted.risk,"CRITICAL");
-  assert.deepEqual(admitted.sourceDiffPaths,
-    B16_RETIRED_SOURCE_FILES.map(x=>x.path).sort());
-  // Prior V2 bootstrap, wrong PR, extra/missing files or changed delete
-  // semantics must all fail before a provider token is consumed.
-  fail({...exact,pr:{...exact.pr,number:916}});
-  fail({...exact,baseline});
-  fail({...exact,changes:changes.slice(0,-1)});
-  fail({...exact,changes:[...changes,{path:"apps/ulc-linz/worker/ui.ts",status:"M"}]});
-  fail({...exact,changes:changes.map(x=>x.status==="D"
-    ?{...x,status:"M"}:x)});
-  fail({...exact,changes:changes.map(x=>x.path.includes("source-policy")
-    ?{...x,path:"tooling/ulc-linz-k2-encrypted-backup.mjs"}:x)});
-  fail({...exact,changes:changes.map(x=>x.path.endsWith("admission.mjs")
-    ?{...x,status:"D"}:x)});
-  fail({...exact,compare:{status:"ahead",total_commits:2,
-    commits:[{sha:PREVIOUS},{sha:SHA}]}});
-  fail({...exact,pr:{...exact.pr,merge_commit_sha:PREVIOUS}});
-  fail({...exact,mainCiPassed:false});
-  fail({...exact,issueComments:[]});
-  fail({...exact,comments:[{original_commit_id:HEAD,body:"unresolved P1"}]});
-});
-
 test("read-only docs/tests never authorize needless Worker deployment",()=>{
   fail({...good,baseline:{...baseline,sourceSha:PREVIOUS},
     changes:[{path:"docs/ulc-linz/notes.md",status:"M"}]});
@@ -366,16 +248,55 @@ const checkFixture=(prNumber=912)=>Object.fromEntries(
     return [kind,{inventory:{total_count:1,workflow_runs:[run]},
       jobs:checkedJobs(kind,id)}];
   }));
-test("B16 PR number 915 must have an exact completed source-policy run",()=>{
+const prForChecks={...pr,created_at:"2026-12-12T19:31:52Z",
+  head:{...pr.head,ref:"test-b15-v2"}};
+const checkedBranchPr={
+  number:912,created_at:prForChecks.created_at,
+  closed_at:prForChecks.merged_at,merged_at:prForChecks.merged_at,
+  head:{ref:"test-b15-v2",sha:HEAD,repo:{
+    full_name:"martinirrgeher-cloud/appbasis",
+    owner:{login:"martinirrgeher-cloud"}}},
+  base:{ref:"main"},
+};
+const checkedRun=(kind,id,prNumber=912)=>({
+  id,event:"pull_request",status:"completed",conclusion:"success",
+  run_attempt:1,head_sha:HEAD,head_branch:"test-b15-v2",
+  created_at:"2026-12-12T19:49:08Z",
+  path:{
+    ci:".github/workflows/ci.yml",
+    risk:".github/workflows/appbasis-release-v2-policy.yml",
+    policy:".github/workflows/ulc-linz-production-only-source-policy.yml",
+  }[kind],
+  pull_requests:[{number:prNumber,head:{sha:HEAD}}],
+});
+const checkedJobs=(kind,id)=>{
+  const names={
+    ci:["PR scope","Quality gate","Identity PostgreSQL E2E"],
+    risk:["Classify actual Git diff, verify tests (NO PROVIDER WRITE)"],
+    policy:["source-policy-no-provider"],
+  }[kind];
+  return {total_count:names.length,jobs:names.map((name,index)=>({
+    id:id*100+index,name,run_id:id,status:"completed",conclusion:"success",
+    run_attempt:1,
+  }))};
+};
+const checkFixture=(prNumber=912)=>Object.fromEntries(
+  ["ci","risk","policy"].map((kind,i)=>{
+    const id=400+i,run=checkedRun(kind,id,prNumber);
+    return [kind,{inventory:{total_count:1,workflow_runs:[run]},
+      jobs:checkedJobs(kind,id)}];
+  }));
+test("B35: old PR #915 has NO special source-policy exemption",()=>{
   const required={...prForChecks,number:915};
-  const complete=checkFixture(915);
-  assert.equal(verifyV2PRGates({pr:required,checks:complete,
-    requirePolicy:false}),true);
   const missing=checkFixture(915);
   missing.policy={inventory:{total_count:0,workflow_runs:[]},
     jobs:{total_count:0,jobs:[]}};
-  assert.throws(()=>verifyV2PRGates({
+  // Required policy depends on the protected path, never on a retired PR number.
+  assert.equal(verifyV2PRGates({
     pr:required,checks:missing,requirePolicy:false,
+  }),true);
+  assert.throws(()=>verifyV2PRGates({
+    pr:required,checks:missing,requirePolicy:true,
   }),/ULC RELEASE V2 STOP/);
 });
 
@@ -463,217 +384,3 @@ test("wrong head/PR, failed/unfinished/rerun checks or missing jobs block releas
   }
 });
 
-test("reviewed B18 bridge admits only the pinned B16/B17/bridge chain then one safe app PR",()=>{
-  const {B18_CHAIN,B18_LAST_SIGNED_SOURCE,B18_B16_MERGE,
-    B18_B17_MERGE}=chainFixture;
-  const third="c".repeat(40);
-  const sequence=[B18_B16_MERGE,B18_B17_MERGE,third,SHA];
-  const snapshots=B18_CHAIN.map((entry,i)=>({
-    pr:{number:entry.number,merged:true,merged_at:"2026-12-13T06:00:00Z",
-      merge_commit_sha:sequence[i],base:{ref:"main",
-        sha:i===0?B18_LAST_SIGNED_SOURCE:sequence[i-1]},
-      head:{sha:entry.head||"e".repeat(40),
-        repo:{full_name:"martinirrgeher-cloud/appbasis",
-          owner:{login:"martinirrgeher-cloud"}}},
-      user:{login:"martinirrgeher-cloud"}},
-    changes:entry.changed.map(x=>({...x})),
-    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
-  }));
-  const finalChanges=[{status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"}];
-  const combined=new Map(snapshots.flatMap(s=>s.changes).map(x=>[x.path,x]));
-  for(const x of finalChanges)combined.set(x.path,x);
-  const bridge={...good,
-    baseline:{...baseline,sourceSha:B18_LAST_SIGNED_SOURCE},
-    pr:{...pr,number:920},
-    compare:{status:"ahead",total_commits:4,commits:sequence.map(sha=>({sha}))},
-    changes:[...combined.values()],
-    sourceChainEvidence:{segments:snapshots,finalChanges},
-  };
-  const admitted=admitV2Release(bridge);
-  assert.equal(admitted.sourceMode,"one-time-reviewed-b18-source-chain");
-  assert.equal(admitted.risk,"CRITICAL");
-  fail({...bridge,sourceChainEvidence:undefined});
-  fail({...bridge,sourceChainEvidence:{segments:snapshots.slice(1),finalChanges}});
-  fail({...bridge,sourceChainEvidence:{segments:snapshots.map((s,i)=>
-    i===1?{...s,verifiedMainCI:false}:s),finalChanges}});
-  fail({...bridge,sourceChainEvidence:{segments:snapshots,
-    finalChanges:[{status:"M",path:"apps/ulc-linz/worker/auth.ts"}]}});
-  fail({...bridge,compare:{status:"ahead",total_commits:5,commits:[
-    ...sequence.slice(0,3).map(sha=>({sha})),{sha:PREVIOUS},{sha:SHA}]}});
-});
-
-test("post-B19 reviewed maintenance checkpoint cannot authorize empty or protected Worker changes",()=>{
-  const historic=chainFixture.B20_SOURCE_CHAIN.map((s,i)=>{
-    const commits=[
-      chainFixture.B18_B16_MERGE,chainFixture.B18_B17_MERGE,
-      chainFixture.B20_B18_MERGE,chainFixture.B20_B19_MERGE,
-      "c".repeat(40),"d".repeat(40)];
-    return {pr:{
-      number:s.number??921,merged:true,merged_at:"2026-12-13T09:00:00Z",
-      merge_commit_sha:commits[i],
-      base:{ref:"main",sha:i===0?chainFixture.B18_LAST_SIGNED_SOURCE:commits[i-1]},
-      head:{sha:s.head??"e".repeat(40),repo:{
-        full_name:"martinirrgeher-cloud/appbasis",
-        owner:{login:"martinirrgeher-cloud"}}},
-      user:{login:"martinirrgeher-cloud"}},
-      changes:s.changed===null?[{status:"D",path:".github/workflows/ulc-linz-t11-live-documentation-release.yml"}]
-        :s.changed.map(x=>({...x})),
-      verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true};
-  });
-  const futureSha="f".repeat(40),reviewHead="e".repeat(40);
-  const future={...good,mainSha:futureSha,
-    baseline:{...baseline,sourceSha:chainFixture.B18_LAST_SIGNED_SOURCE},
-    pr:{...pr,number:922,merge_commit_sha:futureSha,
-      head:{sha:reviewHead},base:{ref:"main"}},
-    issueComments:[summary(reviewHead)],
-    compare:{status:"ahead",total_commits:6,commits:[
-      {sha:chainFixture.B18_B16_MERGE},{sha:chainFixture.B18_B17_MERGE},
-      {sha:chainFixture.B20_B18_MERGE},{sha:chainFixture.B20_B19_MERGE},
-      {sha:"c".repeat(40)},{sha:futureSha},
-    ]},
-    changes:[
-      {status:"D",path:".github/workflows/ulc-linz-t11-live-documentation-release.yml"},
-      {status:"M",path:"tooling/ulc-linz-release-v2-admission.mjs"},
-      {status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"},
-    ],
-    sourceChainEvidence:{mode:"post-b19-checkpoint",segments:historic,
-      finalChanges:[{status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"}]},
-  };
-  const accepted=admitV2Release(future);
-  assert.equal(accepted.risk,"CRITICAL");
-  assert.equal(accepted.sourceMode,"one-time-reviewed-b20-post-b19-checkpoint");
-  fail({...future,sourceChainEvidence:{...future.sourceChainEvidence,
-    finalChanges:[{status:"M",path:"apps/ulc-linz/worker/auth.ts"}]}});
-  fail({...future,sourceChainEvidence:{...future.sourceChainEvidence,
-    finalChanges:[]}});
-  fail({...future,mainCiPassed:false});
-  fail({...future,issueComments:[]});
-});
-
-
-test("B21 admission accepts only exact reviewed ANW first-attempt policy recovery",()=>{
-  const {B18_LAST_SIGNED_SOURCE,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
-    B21_ANW_MERGE,B21_ANW_REVIEW_HEAD,B21_ANW_FAILED_RUN_ID,
-    B21_ANW_ORIGINAL_FILES,B21_ANW_RECOVERY_FILES}=chainFixture;
-  const recoverySha="9".repeat(40);
-  const six=[B16_SIGNED_BASE,
-    ...B21_ANW_SOURCE_CHAIN.slice(0,4).map(x=>x.sha||"c".repeat(40)),
-    "d".repeat(40),B21_ANW_MERGE];
-  const seven=Object.freeze(six.slice(1).concat(recoverySha));
-  const recoveredCompare={status:"ahead",total_commits:7,
-    commits:seven.map(sha=>({sha}))};
-  const sourceSegments=B21_ANW_SOURCE_CHAIN.map((entry,i)=>({
-    pr:{
-      number:entry.number,merged:true,merged_at:"2026-12-13T09:30:00Z",
-      merge_commit_sha:seven[i],
-      base:{ref:"main",sha:i===0?B18_LAST_SIGNED_SOURCE:seven[i-1]},
-      head:{sha:entry.head||"a".repeat(40),
-        repo:{full_name:"martinirrgeher-cloud/appbasis",
-          owner:{login:"martinirrgeher-cloud"}}},
-      user:{login:"martinirrgeher-cloud"},
-    },
-    changes:entry.changed||[{status:"D",path:"obsolete-test.yml"}],
-    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
-  }));
-  const failedRun={id:B21_ANW_FAILED_RUN_ID,workflow_id:451191301,
-    event:"workflow_dispatch",path:".github/workflows/ulc-linz-production-only-release.yml",
-    actor:{login:"martinirrgeher-cloud"},head_branch:"main",
-    head_sha:B21_ANW_MERGE,run_attempt:1,
-    status:"completed",conclusion:"failure"};
-  const failedJobs={total_count:1,jobs:[{
-    name:"production-only-worker",run_id:B21_ANW_FAILED_RUN_ID,
-    conclusion:"failure",steps:[
-      ["Require independent Production GO","success"],
-      ["Offline Admission, source pins","success"],
-      ["READ-ONLY live Production latest signed","failure"],
-      ["OFFLINE build reviewed permanent","skipped"],
-      ["Upload single NEW Production Worker","skipped"],
-      ["Immutable pre-deploy source/live fence","skipped"],
-      ["Sign independent Permanent Production-only LIVE receipt","skipped"],
-    ].map(([name,conclusion])=>({name,conclusion})),
-  }]};
-  const evidence={
-    mode:"anw-preprovider-recovery",segments:sourceSegments,
-    originalChanges:B21_ANW_ORIGINAL_FILES.map(x=>({...x})),
-    finalChanges:B21_ANW_RECOVERY_FILES.map(x=>({...x})),
-    failedRun,failedJobs,
-  };
-  const entry={
-    ...good,
-    baseline:{...baseline,sourceSha:B18_LAST_SIGNED_SOURCE},
-    pr:{...pr,number:925,merge_commit_sha:recoverySha},
-    mainSha:recoverySha,
-    compare:recoveredCompare,
-    changes:[...B21_ANW_ORIGINAL_FILES,...B21_ANW_RECOVERY_FILES],
-    sourceChainEvidence:evidence,
-  };
-  assert.equal(admitV2Release(entry).sourceMode,
-    "one-time-reviewed-b21-anw-preprovider-recovery");
-  fail({...entry,mainCiPassed:false});
-  fail({...entry,sourceChainEvidence:undefined});
-  fail({...entry,sourceChainEvidence:{...evidence,
-    mode:"post-b19-checkpoint"}});
-  fail({...entry,sourceChainEvidence:{...evidence,
-    finalChanges:[{path:"apps/ulc-linz/worker/index.ts",status:"M"}]}});
-  fail({...entry,sourceChainEvidence:{...evidence,
-    segments:sourceSegments.map((x,i)=>i===5
-      ?{...x,pr:{...x.pr,head:{...x.pr.head,sha:HEAD}}}:x)}});
-  fail({...entry,compare:{...recoveredCompare,total_commits:8}});
-});
-
-
-test("ANW-03 one-time policy-only V2 bridge keeps cumulative risk CRITICAL and requires actual main CI",()=>{
-  const {ANW03_SIGNED_PRODUCTION_SOURCE,ANW03_SOURCE_CHAIN,
-    ANW03_POLICY_FILES,ANW03_CLEANUP_MERGE,ANW03_APP_MERGE}=chainFixture;
-  const policySha="f".repeat(40);
-  const old=[ANW03_CLEANUP_MERGE,ANW03_APP_MERGE];
-  const historical=ANW03_SOURCE_CHAIN.map((entry,i)=>({
-    pr:{
-      number:entry.number,merged:true,merged_at:"2026-12-13T10:20:00Z",
-      merge_commit_sha:entry.sha,
-      base:{ref:"main",sha:i===0?ANW03_SIGNED_PRODUCTION_SOURCE:old[i-1]},
-      head:{sha:entry.head,repo:{full_name:"martinirrgeher-cloud/appbasis",
-        owner:{login:"martinirrgeher-cloud"}}},
-      user:{login:"martinirrgeher-cloud"},
-    },
-    changes:entry.changed.map(x=>({...x})),
-    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
-    ...(i===0?{reviewRecovery:"exact-b25-orphaned-t11-test-p2"}:{}),
-  }));
-  const allChanges=[
-    ...historical.flatMap(s=>s.changes),
-    ...ANW03_POLICY_FILES,
-  ];
-  const current={
-    ...good,
-    baseline:{...baseline,sourceSha:ANW03_SIGNED_PRODUCTION_SOURCE},
-    mainSha:policySha,
-    pr:{...pr,number:928,merge_commit_sha:policySha,
-      base:{ref:"main",sha:ANW03_APP_MERGE}},
-    compare:{status:"ahead",total_commits:3,commits:[
-      {sha:ANW03_CLEANUP_MERGE},{sha:ANW03_APP_MERGE},{sha:policySha},
-    ]},
-    changes:allChanges,
-    sourceChainEvidence:{
-      mode:"anw03-post-cleanup-policy-bridge",
-      segments:historical,finalChanges:ANW03_POLICY_FILES,
-    },
-  };
-  const accepted=admitV2Release(current);
-  assert.equal(accepted.risk,"CRITICAL");
-  assert.equal(accepted.sourceMode,
-    "one-time-reviewed-anw03-post-cleanup-policy-bridge");
-  assert.equal(accepted.reviewed.sourceSha,policySha);
-  fail({...current,mainCiPassed:false});
-  fail({...current,sourceChainEvidence:undefined});
-  fail({...current,sourceChainEvidence:{...current.sourceChainEvidence,
-    mode:"post-b19-checkpoint"}});
-  fail({...current,sourceChainEvidence:{...current.sourceChainEvidence,
-    segments:historical.map((s,i)=>i===1?{...s,verifiedReview:false}:s)}});
-  fail({...current,sourceChainEvidence:{...current.sourceChainEvidence,
-    finalChanges:[...ANW03_POLICY_FILES,
-      {status:"M",path:"apps/ulc-linz/worker/ui.ts"}]}});
-  fail({...current,compare:{status:"ahead",total_commits:4,commits:[
-    ...current.compare.commits,{sha:"c".repeat(40)},
-  ]}});
-});
