@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {join,resolve} from "node:path";
+import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_PLAN} from
   "./ulc-linz-production-only-contract.mjs";
@@ -152,7 +152,7 @@ test("B42 every direct Production-only/V2 admission import triggers independent 
   };
   const pathMatches=(glob,path)=>{
     const re="^"+glob.split("*")
-      .map(x=>x.replace(/[|\\{}()[\]^$+?.]/g,"\\$&")).join(".*")+"$";
+      .map(x=>x.replaceAll(".","\\.")).join(".*")+"$";
     return new RegExp(re).test(path);
   };
   const scriptFiles=[
@@ -170,7 +170,7 @@ test("B42 every direct Production-only/V2 admission import triggers independent 
   const protectedPaths=[...deps].map(x=>{
     const [name,relativeImport]=x.split("::");
     return relative(ROOT,resolve(ROOT,name,"..",relativeImport))
-      .replaceAll("\\\\","/");
+      .replaceAll(String.fromCharCode(92),"/");
   });
   assert.ok(protectedPaths.includes("tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs"));
   assert.ok(protectedPaths.includes("tooling/ulc-linz-release-provenance.mjs"));
