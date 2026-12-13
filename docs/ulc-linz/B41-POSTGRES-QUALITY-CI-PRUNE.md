@@ -45,3 +45,11 @@ Keine Wiederherstellung von obsolete B16/B19/B32-Workflows, keine temporären Re
 **Kritische Einordnung:** Der Quality gate ist in Lauf 1 **nicht schneller**. Selbst unveränderte `verify:repo`, `typecheck` und `test`-Schritte liefen 53,2/52,1/68,6 s statt zuvor 35,5/31,8/43,4 s. Das ist keine messbare Verbesserung der Gesamtlaufzeit und darf nicht als solche ausgegeben werden. Ein zweiter frischer PR-CI-Lauf soll klären, wie stark die GitHub-Runner-Streuung ist. B41 verändert die Implementierung dieser drei unveränderten Schritte nicht.
 
 Keine verpflichtenden PostgreSQL-E2E-Testdateien wurden aus dem 172-Test-App-Paket entfernt; nur die vier historischen **separaten** Migration-/Initialisierungsreplays entfallen.
+
+## CI-Messung, zweiter unabhängiger Lauf und Quality-Gate-Parallelisierung
+
+[Zweiter B41-PR-Lauf #49152046467](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49152046467): **alle drei CI-Jobs PASS**, inklusive **37 ULC-PostgreSQL-Testdateien / 172 Tests** erneut vollständig erfolgreich. ULC-PostgreSQL-Paket: **26,0 s**, gesamter PostgreSQL-Job **130 s**. Quality gate **216 s** bei deutlich veränderten Runner-Zeiten (Baseline Main 193 s). Typecheck: 39,7 s; Test: 51,8 s – beide unverändert Pflicht.
+
+**Nachträgliche, gesondert CI-abzunehmende Anpassung auf diesem PR:** Die zwei unabhängigen Quality-Schritte `pnpm run typecheck` und `pnpm run test` werden nach `verify:repo` parallel in zwei Kindprozessen ausgeführt. Beide werden vollständig abgewartet, jede Ausgabe wird ausgegeben, ein Fehler in einem der beiden führt zu FAIL des Quality-gate-Jobs. Alle Chromium-Smokes und Builds folgen weiterhin erst nach erfolgreichem Abschluss **beider** Prüfungen. Die Quality-gate-Jobidentität und dessen Status bleiben unverändert. Kein gesonderter Release- oder Provider-Workflow und keine verringerte Testabdeckung.
+
+**Messpunkt:** Nur eine neue frische CI auf diesem Parallelisierungs-Commit kann belegen, ob der parallele Typecheck/Test die Quality-gate-Wall-Clock verbessert. Kein Versprechen einer Gesamtersparnis ohne diesen Nachweis.
