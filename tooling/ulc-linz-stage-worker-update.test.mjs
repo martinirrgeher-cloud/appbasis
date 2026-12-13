@@ -20,10 +20,8 @@ test("B31 retains exactly ONE protected Stage-only manual operator",async()=>{
   assert.doesNotMatch(yaml,/ULC_LINZ_PRODUCTION_DATABASE_URL|NEON_API_KEY/);
   assert.doesNotMatch(yaml,/CLOUDFLARE_API_WRITE_TOKEN/);
   assert.match(yaml,/B31_ACTION: \$\{\{ inputs.action \}\}/);
-  assert.match(yaml,/B31_EXPECTED_MAIN_SHA: \$\{\{ inputs.expected_main_sha \}\}/);
-  assert.match(yaml,/B31_EXPECTED_STAGE_VERSION: \$\{\{ inputs.expected_stage_version \}\}/);
+  assert.match(yaml,/B31_EXPECTED_MAIN_SHA: \$\{\{ github.sha \}\}/);
   assert.match(yaml,/B31_GO: \$\{\{ inputs.approval \}\}/);
-  assert.match(yaml,/B31_TARGET_EVIDENCE_ID: \$\{\{ inputs.target_evidence_id \}\}/);
   assert.match(yaml,/ULC-B31-STAGE-RELEASE/);
   assert.match(yaml,/\bnode tooling\/ulc-linz-stage-worker-update\.mjs preflight/);
   assert.match(yaml,/\bnode tooling\/ulc-linz-stage-worker-update\.mjs record/);
