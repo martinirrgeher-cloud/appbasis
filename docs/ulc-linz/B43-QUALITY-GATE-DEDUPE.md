@@ -18,3 +18,7 @@ Pflicht: verify:repo, typecheck, pnpm run test, Chromium, Build, B36-K03-/T45–
 Exakt finaler PR-HEAD: alle drei CI-Jobs sowie V2 Risk PASS und unabhängiger Review ohne offene Findings. Danach Main-Drift abgleichen und Source-Merge nur mit gesonderter Freigabe. Kein Timeout-Verlängern zur Schönung von Tests.
 
 Lokale Vollabnahme: verify:repo UND pnpm run test ausführen; standalone verify:repo enthält die zwei doppelt entfernten App-Testaufrufe nicht mehr.
+
+## Finaler Abgleich nach B41 Source-Merge
+
+B41 wurde nach erfolgreicher vollständiger CI und unabhängiger Review unter Main-Commit `e6cb513e84325c475387b8acd0b55b76ec0c2c1c` abgeschlossen. B43 übernimmt den damit kanonischen PostgreSQL-Zwei-Worker-Lauf, die bereinigten historischen SQL-Replays und B32.6 als unveränderte Basis; B43 selbst verändert weiterhin ausschließlich zwei Root-Preview-Wiederholungen, den T45-Test und die fail-closed CI-Deckungsprüfung. Full-CI und Review müssen auf dem nach diesem Abgleich neuen exakten B43-HEAD wiederholt werden. Keine Produktiv-, Datenbank-, Provider- oder Secrets-Mutation.
