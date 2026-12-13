@@ -1372,17 +1372,18 @@ function saveTrainingDocumentation() {
   if (trainingDocumentationSaveInFlight) return trainingDocumentationSaveInFlight;
   if (!trainingDocumentationDirty) return Promise.resolve(true);
   if (trainingDocumentationAutoSavePaused) return Promise.resolve(false);
-  const attempt = performTrainingDocumentationSave();
-  trainingDocumentationSaveInFlight = attempt;
-  void attempt.finally(() => {
-    if (trainingDocumentationSaveInFlight === attempt) {
-      trainingDocumentationSaveInFlight = null;
-      if (trainingDocumentationDirty && !trainingDocumentationAutoSavePaused) {
-        scheduleTrainingDocumentationSave();
-      }
+  // Awaiters see the fully settled write *including* queue cleanup.
+  // This prevents a just-acknowledged first save from hiding the trailing
+  // revision while a later edit is already waiting.
+  const operation = performTrainingDocumentationSave().finally(() => {
+    if (trainingDocumentationSaveInFlight !== operation) return;
+    trainingDocumentationSaveInFlight = null;
+    if (trainingDocumentationDirty && !trainingDocumentationAutoSavePaused) {
+      scheduleTrainingDocumentationSave();
     }
   });
-  return attempt;
+  trainingDocumentationSaveInFlight = operation;
+  return operation;
 }
 
 async function performTrainingDocumentationSave() {
