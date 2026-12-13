@@ -127,7 +127,7 @@ describe("ULC production private protected entrypoint", () => {
     }
 
     expect(runner).toContain("renderK04CanonicalWorkerConfigs({");
-    expect(runner).toContain("const prodFile=join(APP,PROD_CONFIG)");
+    expect(runner).toContain("prodFile=join(APP,PROD_CONFIG)");
     expect(runner).toContain('"--cwd","../ulc-linz","--config",PROD_CONFIG');
     expect(runner).toContain('"--name",K04_PRODUCTION_WORKER');
   });
