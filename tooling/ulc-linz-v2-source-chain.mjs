@@ -157,7 +157,7 @@ export const B20_SOURCE_CHAIN=Object.freeze([
   ...B18_CHAIN.map((entry,i)=>i===2?Object.freeze({...entry,sha:B20_B18_MERGE}):entry),
   Object.freeze({number:B20_B19_PR,sha:B20_B19_MERGE,head:B20_B19_HEAD,
     changed:null,requiresPolicy:false}),
-  Object.freeze({number:null,sha:null,head:null,
+  Object.freeze({number:921,sha:null,head:null,
     changed:B20_TRANSITION_SOURCE_FILES,requiresPolicy:true}),
 ]);
 
@@ -184,9 +184,8 @@ export function verifyB20PostCleanupSourceChain({
       pr.head.repo.owner?.login==="martinirrgeher-cloud"&&
       pr.user?.login==="martinirrgeher-cloud"&&
       SHA.test(pr.head?.sha||"")&&
-      (expected.number===null
-        ?Number.isSafeInteger(pr.number)&&pr.number>B20_B19_PR
-        :pr.number===expected.number)&&
+      Number.isSafeInteger(expected.number)&&
+      pr.number===expected.number&&
       (expected.head===null||pr.head.sha===expected.head)&&
       segment.verifiedPRGates===true&&
       segment.verifiedReview===true&&

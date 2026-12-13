@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {verifyB18ReviewedSourceChain,B18_CHAIN,B18_LAST_SIGNED_SOURCE,
@@ -119,6 +120,7 @@ const b20Reject=(change={})=>assert.throws(
 
 test("B20 checkpoint admits exactly B16/B17/B18/B19 + one reviewed policy correction + safe real app delta",()=>{
   assert.equal(B20_SOURCE_CHAIN.length,5);
+  assert.deepEqual(B20_SOURCE_CHAIN.map(x=>x.number),[915,918,919,920,921]);
   assert.equal(B20_TRANSITION_SOURCE_FILES.length,6);
   assert.equal(B20_SOURCE_CHAIN[3].number,920);
   assert.equal(B20_SOURCE_CHAIN[3].head,B20_B19_HEAD);
@@ -164,4 +166,15 @@ test("B20 policy transition cannot add workflow, change Production security or d
     i===0?{...x,status:"D"}:x))});
   b20Reject({segments:B20_SEGMENTS.map((x,i)=>i===4
     ?{...x,pr:{...x.pr,number:920}}:x)});
+});
+
+test("runner historical PR API lookups never use a null/derived PR number",()=>{
+  // The runner obtains its source segments from B20_SOURCE_CHAIN, and always
+  // dereferences expected.number; the fifth slot MUST be pinned as PR #921.
+  assert.equal(B20_SOURCE_CHAIN[4].number,921);
+  assert.ok(B20_SOURCE_CHAIN.every(x=>Number.isSafeInteger(x.number)));
+  const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+  assert.match(runner,/const expected=sourceChainSpec\[i\]/);
+  assert.match(runner,/linked\[0\]\.number===expected\.number/);
+  assert.match(runner,/github\("\/pulls\/"\+expected\.number\)/);
 });

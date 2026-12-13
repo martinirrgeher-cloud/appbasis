@@ -24,7 +24,7 @@ Der vorhandene Production-only V2-Runner akzeptiert einmalig einen
    PR-Head `664b560f3e33f15dbd44bf9812246e9ba41a6499`;
    dieser kryptografisch fixierte Commit bindet die komplette
    bereits nach Main gemergte 47-Datei-Bereinigung.
-3. **Genau ein** separat geprüfter B20-Policy-Squash: Nur die fünf
+3. **Genau ein** separat geprüfter B20-Policy-Squash (**PR #921**, nicht dynamisch oder frei wählbar): Nur die fünf
    vorhandenen V2-Quell-/Testdateien und dieses Dokument dürfen sich
    ändern. Keine neuen oder gelöschten Workflows, SQL-Migrationen,
    App-Laufzeitlogik, Backups oder Cloudflare-Konfiguration.
