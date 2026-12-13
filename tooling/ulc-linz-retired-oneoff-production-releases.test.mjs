@@ -408,9 +408,15 @@ test("B30: superseded Stage operators stay retired; current Production and prove
   assert.match(production,/ULC-PRODUCTION-ONLY-APPROVED/);
   assert.match(production,/environment: m4-dr/);
   const stage=readFileSync(at(".github/workflows/ulc-linz-stage-worker-update.yml"),"utf8");
-  assert.match(stage,/STAGE_GO: ULC-STAGE-WORKER-ONLY/);
+  assert.match(stage,/B31_ACTION: \${{ inputs.action }}/);
+  assert.match(stage,/B31_GO: \${{ inputs.approval }}/);
+  assert.match(stage,/environment: generated-preview-ulc-linz/);
   assert.match(stage,/ulc-linz-stage-worker-update.mjs preflight/);
+  assert.doesNotMatch(stage,/production-worker-only|CLOUDFLARE_API_WRITE_TOKEN/);
   const stageSource=readFileSync(at("tooling/ulc-linz-stage-worker-update.mjs"),"utf8");
-  assert.ok(stageSource.includes("requireP05SignedP04Parent(prior,prod)"),
-    "old P05 Stage route must remain fail-closed rather than silently becoming generic release");
+  assert.ok(stageSource.includes("assertB31Session(process.env)")&&
+    stageSource.includes("assertB31RollbackTarget")&&
+    stageSource.includes("renderK04CanonicalWorkerConfigs")&&
+    !stageSource.includes("assembleP05StageCandidate("),
+    "B31 must strictly replace historical P05 release with current canonical Stage and signed rollback");
 });
