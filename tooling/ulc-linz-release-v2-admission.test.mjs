@@ -26,7 +26,7 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_TB01C_B311_SHA,V2_TB01C_B311_HEAD,
   V2_TB01C_APP_SHA,V2_TB01C_APP_HEAD,
   V2_TB01C_B31_PATHS,V2_TB01C_B311_PATHS,
-  V2_TB01C_APP_PATHS,V2_TB01C_POLICY_PATHS} from
+  V2_TB01C_APP_PATHS,V2_TB01C_POLICY_PATHS,V2_TB01C_NET_PATHS} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -496,7 +496,16 @@ test("TB-01C Production: admit ONLY exact signed B31/B31.1/TB-01C + reviewed pol
     ...entryPaths(V2_TB01C_B311_PATHS),
     ...entryPaths(V2_TB01C_APP_PATHS),...finalChanges,
   ];
-  const changes=[...new Map(allChanges.map(x=>[x.path,x])).values()];
+  const net=new Map();
+  for(const entry of allChanges){
+    const previous=net.get(entry.path);
+    net.set(entry.path,{
+      ...entry,status:previous?.status==="A"?"A":entry.status,
+    });
+  }
+  const changes=[...net.values()];
+  assert.deepEqual(changes.slice().sort((a,b)=>a.path.localeCompare(b.path)),
+    V2_TB01C_NET_PATHS);
   const input={...good,
     baseline:{...baseline,sourceSha:V2_TB01C_SIGNED_BASE},
     pr:{...maintenancePr(942,SHA,HEAD),
