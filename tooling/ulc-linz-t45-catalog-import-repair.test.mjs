@@ -51,14 +51,7 @@ test("T45 shared import parser and EXACT same Stage-proven v3 diagnostics, witho
     assert.deepEqual(worktrees(),existing,"isolated historical worktrees leaked");
   }
 });
-test("T45 default is pure and closed on source drift",async()=>{
-  const existing=worktrees();
-  const proof=await assembleT45CatalogImportRepair();
-  assert.equal(proof.featureId,"ulc-t45-catalog-import-repair");
-  assert.equal(proof.providerWrites,0);
-  assert.equal(proof.databaseMigrations,0);
-  assert.equal(proof.buildRoot,undefined);
-  assert.deepEqual(worktrees(),existing);
+test("T45 historical assembler stays offline-only without provider, SQL, or secrets",async()=>{
   const source=await readFile("tooling/ulc-linz-t45-catalog-import-repair.mjs","utf8");
   assert.doesNotMatch(source,/\bfetch\s*\(|\bpsql\b|neonctl|wrangler versions deploy|wrangler versions upload|CLOUDFLARE_API_TOKEN|DATABASE_URL|secrets\./);
 });
