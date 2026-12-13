@@ -984,7 +984,6 @@ async function bootstrapTrainingBlocks() {
 
 function prepareTrainingBlocksView() {
   if (!trainingBlocksReady) return;
-  renderTrainingBlocks();
   refreshTrainingBlockControls();
   refreshTrainingBlockCatalogDependency();
   const bootstrapAgeMs = Date.now() - trainingBlockOverviewLoadedAt;
@@ -1039,7 +1038,11 @@ async function refreshTrainingBlockAudienceDependency() {
 }
 
 function refreshTrainingBlockCatalogDependency() {
+  if (trainingBlocksReady) renderTrainingBlocks();
   if (!trainingBlockDraft) return;
+  // Do not discard a partially typed custom category when vocabulary changes.
+  if (trainingBlockElements.category?.value !== "__new__")
+    renderTrainingBlockCategoryEditor();
   renderTrainingBlockAudienceOptions();
   renderTrainingBlockExercisePicker();
   renderTrainingBlockExercises();
@@ -1116,10 +1119,20 @@ function trainingBlockCategoryLabel(value) {
   return value ? categoryLabel(value) : "Ohne Kategorie";
 }
 
+// Stable keys remain stored in block revisions; labels come from the same
+// managed catalog vocabulary as the exercise catalog, without another GET.
+function trainingBlockAvailableCategories() {
+  return exerciseCatalogOptionManagementEnabled()
+    ? exerciseCatalogVocabulary.filter((option) =>
+        option.kind === "category" && option.isActive === true)
+    : EXERCISE_CATEGORIES;
+}
+
 function renderTrainingBlockCategoryEditor() {
   const select = trainingBlockElements.category;
   if (!select) return;
   const current = trainingBlockDraft?.category || "";
+  const categories = trainingBlockAvailableCategories();
   select.replaceChildren();
   const empty = document.createElement("option");
   empty.value = "";
@@ -1128,7 +1141,7 @@ function renderTrainingBlockCategoryEditor() {
 
   // Existing block categories are independent from training-group assignments.
   // Standard exercise category keys remain available for compatibility.
-  for (const category of EXERCISE_CATEGORIES) {
+  for (const category of categories) {
     const option = document.createElement("option");
     option.value = category.key;
     option.textContent = category.label;
@@ -1139,14 +1152,15 @@ function renderTrainingBlockCategoryEditor() {
     // Never reoffer obsolete categories from unrelated blocks.
     current,
   ].filter((value) => value &&
-    !EXERCISE_CATEGORIES.some((category) => category.key === value) &&
+    !categories.some((category) => category.key === value) &&
     !["all", "uncategorized", "__new__"].includes(value)))];
   existing.sort((a, b) => a.localeCompare(b, "de", { sensitivity: "base" }));
   for (const name of existing) {
     const option = document.createElement("option");
     option.value = name;
     option.textContent = name === current
-      ? name + " (bisherige Kategorie)" : name;
+      ? trainingBlockCategoryLabel(name) + " (bisherige Kategorie)"
+      : trainingBlockCategoryLabel(name);
     select.append(option);
   }
   const create = document.createElement("option");
@@ -1176,6 +1190,7 @@ function renderTrainingBlockCategoryFilter() {
   const select = trainingBlockElements.categoryFilter;
   if (!select) return;
   const previous = select.value || "all";
+  const categories = trainingBlockAvailableCategories();
   select.replaceChildren();
   for (const [value, label] of [["all", "Alle Kategorien"], ["uncategorized", "Ohne Kategorie"]]) {
     const option = document.createElement("option");
@@ -1183,7 +1198,7 @@ function renderTrainingBlockCategoryFilter() {
     option.textContent = label;
     select.append(option);
   }
-  for (const category of EXERCISE_CATEGORIES) {
+  for (const category of categories) {
     const option = document.createElement("option");
     option.value = category.key;
     option.textContent = category.label;
@@ -1191,12 +1206,13 @@ function renderTrainingBlockCategoryFilter() {
   }
   const legacyNames = [...new Set(trainingBlocks
     .map((block) => block.revision.category?.trim())
-    .filter((value) => value && !EXERCISE_CATEGORIES.some((category) => category.key === value)))];
-  legacyNames.sort((a, b) => a.localeCompare(b, "de", { sensitivity: "base" }));
+    .filter((value) => value && !categories.some((category) => category.key === value)))];
+  legacyNames.sort((a, b) => trainingBlockCategoryLabel(a).localeCompare(
+    trainingBlockCategoryLabel(b), "de", { sensitivity: "base" }));
   for (const name of legacyNames) {
     const option = document.createElement("option");
     option.value = name;
-    option.textContent = name;
+    option.textContent = trainingBlockCategoryLabel(name);
     select.append(option);
   }
   select.value = [...select.options].some((option) => option.value === previous)

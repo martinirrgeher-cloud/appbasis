@@ -1217,6 +1217,9 @@ function applyExerciseCatalogVocabulary(options) {
     }
     renderExerciseCatalogList();
   }
+  // Names may change while the block overview is open; keep its filter in sync.
+  if (typeof refreshTrainingBlockCatalogDependency === "function")
+    refreshTrainingBlockCatalogDependency();
 }
 function renderExerciseCatalogSubcategoryOptions(selected="") {
   const select=elements.exerciseCatalogSubcategory;
@@ -1386,6 +1389,8 @@ function applyExerciseCatalogOverviewPayload(payload) {
     elements.exerciseCatalogOptionsManager.hidden=!management;
   exerciseCatalogItems = items.slice();
   exerciseCatalogGroups = groups.slice();
+  if (typeof refreshTrainingBlockCatalogDependency === "function")
+    refreshTrainingBlockCatalogDependency();
 }
 
 async function bootstrapExerciseCatalog() {

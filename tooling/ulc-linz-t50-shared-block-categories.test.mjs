@@ -1,15 +1,28 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
+import {execFileSync} from "node:child_process";
 import {
   patchT50TrainingBlocksUi,patchT50ExerciseCatalogUi,patchT50TrainingBlocksRouter,
   t50ResolveCreatedCategoryKey,
 } from "./ulc-linz-t50-shared-block-categories.mjs";
 
-const BLOCK_FILE=new URL("../apps/ulc-linz/worker/training-blocks-ui.ts",import.meta.url);
+// T50 is a historical one-time overlay. Assert its exact old source contract
+// against the immutable Git predecessor, never against the evolving live UI.
+// Both CI and the protected Source Policy check out complete Git history.
+const HISTORICAL_BLOCKS_COMMIT="56d534ef5d4d060bfdca6bdf7a35c098355a21b1";
+const HISTORICAL_BLOCKS_PATH="apps/ulc-linz/worker/training-blocks-ui.ts";
+function signedT50Input() {
+  const source=execFileSync("git",
+    ["show",HISTORICAL_BLOCKS_COMMIT+":"+HISTORICAL_BLOCKS_PATH],
+    {encoding:"utf8",maxBuffer:2*1024*1024});
+  assert.equal((source.match(/for \(const category of EXERCISE_CATEGORIES\)/g)||[]).length,2,
+    "Immutable T50 compatibility fixture must retain exactly two old category lists");
+  return source;
+}
 
 test("T50 shared exercise categories preserve historical block records and independent group filters",async()=>{
-  const base=await readFile(BLOCK_FILE,"utf8");
+  const base=signedT50Input();
   const actual=patchT50TrainingBlocksUi(base);
   assert.match(actual,/T50_SHARED_BLOCK_CATEGORIES_V1/);
   assert.equal((actual.match(/for \(const category of exerciseCatalogCategories\(\)\)/g)||[]).length,2);
@@ -25,7 +38,7 @@ test("T50 shared exercise categories preserve historical block records and indep
 });
 
 test("T50 custom block categories create catalog options BEFORE a block write and preserve failure semantics",async()=>{
-  const text=patchT50TrainingBlocksUi(await readFile(BLOCK_FILE,"utf8"));
+  const text=patchT50TrainingBlocksUi(signedT50Input());
   const start=text.indexOf("async function saveTrainingBlock() {");
   const save=text.slice(start,text.indexOf("function syncTrainingBlockItemIds(",start));
   assert.ok(start>0);
@@ -52,7 +65,7 @@ test("T50 custom block categories create catalog options BEFORE a block write an
 });
 
 test("T50 info overlay keeps all five sections in one row and safe media links",async()=>{
-  const base=await readFile(BLOCK_FILE,"utf8");
+  const base=signedT50Input();
   const actual=patchT50TrainingBlocksUi(base);
   assert.match(actual,/grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
   assert.match(actual,/\.training-block-info-tabs button \{\n  min-width: 0;\n  white-space: nowrap;/);
@@ -107,7 +120,7 @@ test("T50 shared category GET/POST uses the block module authorization, not cata
 });
 
 test("T50 blocks always load the current shared vocabulary even without catalog view",async()=>{
-  const s=patchT50TrainingBlocksUi(await readFile(BLOCK_FILE,"utf8"));
+  const s=patchT50TrainingBlocksUi(signedT50Input());
   assert.equal((s.match(/requestJson\("\/api\/modules\/training-blocks\/categories"\)/g)||[]).length,2);
   assert.equal((s.match(/applyExerciseCatalogVocabulary\(categoriesPayload.options\)/g)||[]).length,2);
   assert.match(s,/INVALID_SHARED_TRAINING_BLOCK_CATEGORIES/);
