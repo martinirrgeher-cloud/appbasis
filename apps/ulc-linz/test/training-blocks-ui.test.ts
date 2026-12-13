@@ -37,7 +37,7 @@ describe("ULC training block planning-aligned UI", () => {
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("renderTrainingBlockCategoryEditor();");
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("for (const category of categories)");
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("option.value = category.key;");
-    expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain('name + " (bisherige Kategorie)"');
+    expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain('trainingBlockCategoryLabel(name) + " (bisherige Kategorie)"');
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("trainingBlockCategoryLabel(block.revision.category)");
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain(
       'control === trainingBlockElements.category ? "change" : "input"',
@@ -178,7 +178,7 @@ describe("ULC training block planning-aligned UI", () => {
       const Date = { now: () => now };
       function renderTrainingBlocks() { calls.push("render"); }
       function refreshTrainingBlockControls() { calls.push("controls"); }
-      function refreshTrainingBlockCatalogDependency() { calls.push("catalog"); }
+      function refreshTrainingBlockCatalogDependency() { calls.push("catalog"); renderTrainingBlocks(); }
       function refreshTrainingBlockAudienceDependency() { calls.push("GET"); }
       ${prepare}
       prepareTrainingBlocksView();
@@ -188,7 +188,7 @@ describe("ULC training block planning-aligned UI", () => {
       { calls: string[]; reused: boolean };
 
     expect(run(20_000, true, true, 10_000)).toEqual({
-      calls: ["render", "controls", "catalog"],
+      calls: ["controls", "catalog", "render"],
       reused: false,
     });
     expect(run(20_001, true, false, 10_000).calls).toContain("GET");
