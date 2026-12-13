@@ -35,13 +35,39 @@ describe("ULC training block planning-aligned UI", () => {
     );
     expect(ULC_TRAINING_BLOCKS_HTML).not.toContain("training-block-category-suggestions");
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("renderTrainingBlockCategoryEditor();");
-    expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("for (const category of EXERCISE_CATEGORIES)");
+    expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("for (const category of categories)");
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("option.value = category.key;");
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain('name + " (bisherige Kategorie)"');
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain("trainingBlockCategoryLabel(block.revision.category)");
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain(
       'control === trainingBlockElements.category ? "change" : "input"',
     );
+  });
+
+  it("resolves managed category IDs to current labels in block filters and editor", () => {
+    const script = ULC_TRAINING_BLOCKS_SCRIPT;
+    const start = script.indexOf("function trainingBlockAvailableCategories() {");
+    const end = script.indexOf("\nfunction renderTrainingBlockCategoryEditor()", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const getCategories = new Function(
+      "exerciseCatalogOptionManagementEnabled", "exerciseCatalogVocabulary",
+      "EXERCISE_CATEGORIES",
+      script.slice(start, end) + "\nreturn trainingBlockAvailableCategories();",
+    );
+    const managedKey = "x_a01bf435512646558a68ea01d83ddb88";
+    const vocabulary = [
+      {kind:"category", key: managedKey, label:"Drills", isActive:true},
+      {kind:"category", key:"x_archived", label:"Archiv", isActive:false},
+      {kind:"material", key:"x_material", label:"Bänder", isActive:true},
+    ];
+    expect(getCategories(() => true, vocabulary, [])).toEqual([vocabulary[0]]);
+    expect(getCategories(() => false, vocabulary, [{key:"warmup",label:"Aufwärmen"}]))
+      .toEqual([{key:"warmup",label:"Aufwärmen"}]);
+    expect(script).toContain('option.textContent = trainingBlockCategoryLabel(name);');
+    expect(script).toContain('trainingBlockCategoryLabel(name) + " (bisherige Kategorie)"');
+    expect(script).toContain("if (trainingBlocksReady) renderTrainingBlocks();");
+    expect(script).toContain('trainingBlockElements.category?.value !== "__new__"');
   });
 
   it("creates a custom block category without altering group filters or existing keys", () => {
