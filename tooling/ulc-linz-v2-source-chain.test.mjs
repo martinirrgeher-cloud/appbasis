@@ -346,6 +346,7 @@ const ANW03_SEGMENTS=ANW03_SOURCE_CHAIN.map((entry,i)=>({
   },
   changes:entry.changed.map(x=>({...x})),
   verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  ...(i===0?{reviewRecovery:"exact-b25-orphaned-t11-test-p2"}:{}),
 }));
 const ANW03_GOOD={
   baseline:{sourceSha:ANW03_SIGNED_PRODUCTION_SOURCE},
@@ -364,7 +365,7 @@ test("ANW-03 one-time release keeps two independently reviewed squash PRs and po
   assert.deepEqual(ANW03_SOURCE_CHAIN.map(x=>x.number),[924,926]);
   assert.equal(ANW03_SOURCE_CHAIN[0].changed.length,40);
   assert.equal(ANW03_SOURCE_CHAIN[1].changed.length,5);
-  assert.equal(ANW03_POLICY_FILES.length,6);
+  assert.equal(ANW03_POLICY_FILES.length,7);
   const x=verifyAnw03ReviewedProductionBridge(ANW03_GOOD);
   assert.equal(x.risk,"CRITICAL");
   assert.equal(x.noProviderMutation,true);
@@ -391,6 +392,7 @@ test("ANW-03 independently fails if any historical PR identity/CI/review/base/di
     anw03Reject({segments:change(s=>({...s,verifiedPRGates:false}))});
     anw03Reject({segments:change(s=>({...s,verifiedMainCI:false}))});
     anw03Reject({segments:change(s=>({...s,verifiedReview:false}))});
+    anw03Reject({segments:change(s=>({...s,reviewRecovery:"wrong-recovery"}))});
     anw03Reject({segments:change(s=>({...s,pr:{...s.pr,
       merged:false}}))});
     anw03Reject({segments:change(s=>({...s,pr:{...s.pr,
@@ -417,4 +419,58 @@ test("ANW-03 rejects any additional runtime, SQL, auth, workflow, provider or de
   anw03Reject({finalChanges:ANW03_POLICY_FILES.map((x,i)=>
     i===0?{...x,status:"D"}:x)});
   anw03Reject({reviewedAppSafePath:()=>false});
+});
+
+
+import {verifyAnw03CleanupHistoricalP2} from "./ulc-linz-v2-source-chain.mjs";
+const HISTORIC_P2={
+  pr:ANW03_SEGMENTS[0].pr,
+  reviews:[{state:"COMMENTED",commit_id:ANW03_SOURCE_CHAIN[0].head,
+    user:{login:"chatgpt-codex-connector[bot]"}}],
+  comments:[{
+    id:4903494990,original_commit_id:ANW03_SOURCE_CHAIN[0].head,
+    path:"tooling/ulc-linz-t11-protected-production-attestation.mjs",
+    user:{login:"chatgpt-codex-connector[bot]"},
+    body:"P2 Badge. Migrate tooling/ulc-linz-scoped-production-lifecycle.test.mjs: "+
+      "ERR_MODULE_NOT_FOUND. <!-- codex-code-review-finding:v1 -->",
+  }],
+  issueComments:[{
+    id:7670328471,user:{login:"chatgpt-codex-connector[bot]"},
+    body:"<!-- codex-review-state:v1 "+
+      JSON.stringify({code_review:{
+        commit_sha:ANW03_SOURCE_CHAIN[0].head,status:"completed",
+        has_any_findings:true,has_unresolved_findings:true,
+      }})+" -->",
+  }],
+};
+const p2Reject=(updates={})=>assert.throws(
+  ()=>verifyAnw03CleanupHistoricalP2({...HISTORIC_P2,...updates}),
+  /ULC RELEASE V2 STOP: source chain/);
+test("ANW-03 does NOT erase #924's one real Codex P2: only its exact finding is recoverable",()=>{
+  assert.equal(verifyAnw03CleanupHistoricalP2(HISTORIC_P2),true);
+  p2Reject({comments:[]});
+  p2Reject({comments:[...HISTORIC_P2.comments,...HISTORIC_P2.comments]});
+  p2Reject({comments:HISTORIC_P2.comments.map(x=>({...x,id:4903494991}))});
+  p2Reject({comments:HISTORIC_P2.comments.map(x=>({...x,
+    path:"apps/ulc-linz/worker/index.ts"}))});
+  p2Reject({comments:HISTORIC_P2.comments.map(x=>({...x,
+    body:"P1 Badge. Another unaddressed review finding."}))});
+  p2Reject({reviews:HISTORIC_P2.reviews.map(x=>({...x,state:"CHANGES_REQUESTED"}))});
+  p2Reject({issueComments:HISTORIC_P2.issueComments.map(x=>({...x,
+    body:"<!-- codex-review-state:v1 "+
+      JSON.stringify({code_review:{
+        commit_sha:ANW03_SOURCE_CHAIN[0].head,status:"completed",
+        has_any_findings:false,has_unresolved_findings:false,
+      }})+" -->"}))});
+});
+test("B25 P2 recovery retains the historical T10 negative suite in existing mandatory V2 CI",()=>{
+  const scoped=readFileSync(new URL("./ulc-linz-scoped-production-lifecycle.test.mjs",
+    import.meta.url),"utf8");
+  const admission=readFileSync(new URL("./ulc-linz-release-v2-admission.test.mjs",
+    import.meta.url),"utf8");
+  assert.doesNotMatch(scoped,/import.*ulc-linz-t11-protected-production-attestation/);
+  assert.match(scoped,/verifyUlcScopedProductionLifecycle/);
+  assert.match(admission,/import "\.\/ulc-linz-scoped-production-lifecycle.test.mjs"/);
+  assert.ok(ANW03_POLICY_FILES.some(x=>
+    x.status==="M"&&x.path==="tooling/ulc-linz-scoped-production-lifecycle.test.mjs"));
 });
