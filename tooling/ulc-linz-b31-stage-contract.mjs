@@ -129,6 +129,8 @@ export function assertB31RollbackTarget({
     actualTargetBuildSha===target.toBuildSha&&
     target.success===true&&current.success===true&&
     ["release","rollback","legacy-p05"].includes(target.mode)&&
+    ["canonical","legacy-p05"].includes(target.workerIdentity)&&
+    (target.mode!=="release"||target.workerIdentity==="canonical")&&
     target.stageTrafficPercent===100&&
     target.productionUnchanged===true&&
     previewCompatible===true&&
@@ -141,9 +143,11 @@ export function makeB31Receipt({
   mode,runId,runSha,fromStageVersion,toStageVersion,toBuildSha,
   sourceDigest,previousEvidenceId,targetEvidenceId,productionVersion,
   stageBindingsDigest,previewCompatibilityEvidence,
-  fromStageBuildSha,fromStageBindingsDigest
+  fromStageBuildSha,fromStageBindingsDigest,workerIdentity
 }={}){
-  must(B31_ACTIONS.includes(mode)&&integer(runId)&&
+  must(B31_ACTIONS.includes(mode)&&
+    ["canonical","legacy-p05"].includes(workerIdentity)&&
+    (mode!=="release"||workerIdentity==="canonical")&&integer(runId)&&
     SHA.test(runSha||"")&&VERSION.test(fromStageVersion||"")&&
     VERSION.test(toStageVersion||"")&&toStageVersion!==fromStageVersion&&
     SHA.test(toBuildSha||"")&&DIGEST.test(sourceDigest||"")&&
@@ -156,7 +160,7 @@ export function makeB31Receipt({
     SHA.test(fromStageBuildSha||"")&&DIGEST.test(fromStageBindingsDigest||"")&&
     previewCompatibilityEvidence==="stage-v3-70-readonly",
     "invalid B31 Stage receipt claims");
-  return Object.freeze({schema:1,mode,runId,runAttempt:1,
+  return Object.freeze({schema:1,mode,workerIdentity,runId,runAttempt:1,
     runSha,headSha:runSha,fromStageVersion,toStageVersion,toBuildSha,
     sourceDigest,previousEvidenceId,targetEvidenceId,
     fromStageBuildSha,fromStageBindingsDigest,
@@ -175,7 +179,10 @@ export function normalizeB31Evidence(deployment,status){
     integer(deployment?.id)&&SHA.test(deployment?.sha||"")&&
     object(p)&&p.schema===1&&p.headSha===deployment.sha&&
     p.runSha===deployment.sha&&p.runAttempt===1&&
-    B31_ACTIONS.includes(p.mode)&&integer(p.runId)&&
+    B31_ACTIONS.includes(p.mode)&&
+    ["canonical","legacy-p05"].includes(p.workerIdentity)&&
+    (p.mode!=="release"||p.workerIdentity==="canonical")&&
+    integer(p.runId)&&
     VERSION.test(p.fromStageVersion||"")&&
     VERSION.test(p.toStageVersion||"")&&
     p.fromStageVersion!==p.toStageVersion&&
