@@ -140,6 +140,8 @@ test("success receipt requires all mandatory readbacks and cannot forge FAILED",
     targetEvidenceId:null,productionVersion:P,
     stageBindingsDigest:bindingFingerprint(base),
     previewCompatibilityEvidence:"stage-v3-70-readonly",
+    fromStageBuildSha:PREV_SHA,
+    fromStageBindingsDigest:bindingFingerprint(base),
   });
   const deployment={id:101,environment:B31_EVIDENCE,sha:SHA,
     creator:{login:"github-actions[bot]"},payload};
