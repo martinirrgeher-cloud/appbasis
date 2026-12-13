@@ -144,7 +144,8 @@ export function assertB31RollbackTarget({
 export function makeB31Receipt({
   mode,runId,runSha,fromStageVersion,toStageVersion,toBuildSha,
   sourceDigest,previousEvidenceId,targetEvidenceId,productionVersion,
-  stageBindingsDigest,previewCompatibilityEvidence
+  stageBindingsDigest,previewCompatibilityEvidence,
+  fromStageBuildSha,fromStageBindingsDigest
 }={}){
   must(B31_ACTIONS.includes(mode)&&integer(runId)&&
     SHA.test(runSha||"")&&VERSION.test(fromStageVersion||"")&&
@@ -156,11 +157,13 @@ export function makeB31Receipt({
     (mode==="release"?targetEvidenceId===null:
       integer(targetEvidenceId)&&
       targetEvidenceId!==previousEvidenceId)&&
-    SHA.test(fromStageBuildSha||"")&&DIGEST.test(fromStageBindingsDigest||"")&&\n    previewCompatibilityEvidence==="stage-v3-70-readonly",
+    SHA.test(fromStageBuildSha||"")&&DIGEST.test(fromStageBindingsDigest||"")&&
+    previewCompatibilityEvidence==="stage-v3-70-readonly",
     "invalid B31 Stage receipt claims");
   return Object.freeze({schema:1,mode,runId,runAttempt:1,
     runSha,headSha:runSha,fromStageVersion,toStageVersion,toBuildSha,
     sourceDigest,previousEvidenceId,targetEvidenceId,
+    fromStageBuildSha,fromStageBindingsDigest,
     observedProductionVersion:productionVersion,stageBindingsDigest,
     previewCompatibilityEvidence,smokePassed:true,
     stageTrafficPercent:100,productionUnchanged:true});
@@ -182,7 +185,9 @@ export function normalizeB31Evidence(deployment,status){
     p.fromStageVersion!==p.toStageVersion&&
     SHA.test(p.toBuildSha||"")&&
     DIGEST.test(p.sourceDigest||"")&&
-    DIGEST.test(p.stageBindingsDigest||"")&&\n    SHA.test(p.fromStageBuildSha||"")&&\n    DIGEST.test(p.fromStageBindingsDigest||"")&&
+    DIGEST.test(p.stageBindingsDigest||"")&&
+    SHA.test(p.fromStageBuildSha||"")&&
+    DIGEST.test(p.fromStageBindingsDigest||"")&&
     VERSION.test(p.observedProductionVersion||"")&&
     (p.previousEvidenceId===null||integer(p.previousEvidenceId))&&
     (p.mode==="release"?p.targetEvidenceId===null:
