@@ -8,6 +8,13 @@ import {readFile, writeFile, mkdir} from "node:fs/promises";
 import {join, dirname} from "node:path";
 import {assembleT51CompactExercises,cleanupT51CompactExercises} from "./ulc-linz-t51-compact-exercises.mjs";
 const PLAN="apps/ulc-linz/worker/training-plans-ui.ts";
+// TP-02: only these two T52 snapshots differ from today's canonical sources.
+// The historical candidate assembler is retained solely for offline regression;
+// its one-shot T52/T54 deployment workflows are already retired.
+const HISTORICAL_T52_ONLY=new Set([
+  "apps/ulc-linz/worker/training-plans-http.ts",
+  "apps/ulc-linz/worker/training-plans-service.ts",
+]);
 const OWNED=[
   "modules/training-plans/src/training-plan.ts",
   "modules/training-plans/src/repository.ts",
@@ -304,13 +311,17 @@ export async function assembleT52IndividualSets({keepBuild=false}={}) {
       const current=await readFile(join(root,PLAN),"utf8");
       const updated=patchT52TrainingPlansUi(current);
       await writeFile(join(root,PLAN),updated,{mode:0o644});
-      // Exact, reviewed source files from this branch replace old pinned
-      // module implementation; only this explicit allowlist may change.
+      // TP-02: current canonical files replace twelve byte-identical old
+      // copies. Preserve only two divergent historical T52 service overlays.
+      // All writes stay in disposable test roots; the live code is unchanged.
       const overlays=[];
       for(const path of OWNED){
         const archivedPath=path.includes("/test/")
           ? path+".source" : path;
-        const reviewed=await readFile(join(process.cwd(),"apps/ulc-linz/proposals/t52/overlays",archivedPath));
+        const sourcePath=HISTORICAL_T52_ONLY.has(path)
+          ? join(process.cwd(),"apps/ulc-linz/proposals/t52/overlays",archivedPath)
+          : join(process.cwd(),path);
+        const reviewed=await readFile(sourcePath,"utf8");
         const inherited=await readFile(join(root,path));
         assert.ok(inherited.length>0 && reviewed.length>0,
           "T52 SOURCE STOP: missing known backend source "+path);
