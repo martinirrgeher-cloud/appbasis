@@ -34,11 +34,12 @@ Alte manuelle T23-, K05-, Logout-/Class-A-Produktionspfade, K04/K05-Source-Polic
 
 **Basis:** erfolgreicher B32-Merge `dc00b2ca3f6f625728e280bb00565a05d0d0c199` mit Main-CI `#49130125372` (PR Scope, Quality und PostgreSQL E2E PASS). Die aktuelle Produktivversion wurde separat über den geschützten Production-only-Workflow `#49126433675` erfolgreich veröffentlicht; der B31-Stage-Release/Rollback/Restore ist technisch PASS. Der alte K05-First-, T23-Bundle-, Class-A- und Logout-Hotfix-Operator hat damit keinen aktuellen Releaseauftrag mehr. Es werden nur neue GitHub-Dispatch-Einstiegspunkte stillgelegt; signierte historische Releases und Git-Commits bleiben intakt.
 
-Die zweite Welle entfernt folgende sechs historisch gebundenen Einstiegspunkte:
+Die zweite Welle entfernt folgende sieben historisch gebundenen Einstiegspunkte:
 
 - `.github/workflows/ulc-linz-live-logout-hotfix.yml`
 - `.github/workflows/ulc-linz-production-release.yml`
 - `.github/workflows/ulc-linz-t23-bundled-production-release.yml`
+- `.github/workflows/ulc-linz-t23-production-candidate-offline.yml` (veralteter eigenständiger 46-Dateien-/T19-Rebuild in zusätzlicher PR-CI)
 - `.github/workflows/ulc-linz-k05-production-first-release.yml`
 - `.github/workflows/ulc-linz-k04-production-source-policy.yml`
 - `.github/workflows/ulc-linz-k05-production-first-source-policy.yml`
@@ -51,3 +52,5 @@ Die zweite Welle entfernt folgende sechs historisch gebundenen Einstiegspunkte:
 **Unverändert und sicherheitsrelevant:** aktueller Production-only-Release und Source-Policy, B31 Stage Release/Rollback, T23 Production-Rollback, K2 Backup/Restore, T07-Datenschutz, K04/K05-Quell- und Provenance-Funktionscode, Release-V2-Admission, historische Signaturen, Migrationen, ACL, Neon/Cloudflare-Konfiguration, Backup und Echtdaten. Auch E6H-Preview-Refresh, E7B9-Gesamtrecovery und P05-PR-Checks bleiben.
 
 **Vor Source-Merge erforderlich:** vollgrüne PR-CI inklusive PostgreSQL E2E, Release-V2-Risiko, unabhängiger Review, aktueller `main` ohne Drift und ausdrückliches `B32.2 SOURCE MERGE GO`. Kein Stage-/Produktivdeployment durch diese Quellenänderung. Bei CI-FAIL wird nicht gemergt.
+
+**B32.2 Follow-up:** Der eigenständige historische T23-Offline-Proof (separater PR-Workflow mit T19-Rebuild) wird als siebter entbehrlicher Einstiegspunkt stillgelegt. Die realen T23-Quell-, Rollback- und Stage-/Production-Paritäts-Node-Tests werden ab jetzt im bestehenden zentralen Quality Gate zusammen mit dem erhaltenen Pilot-/Status-Test ausgeführt. Damit geht keine geprüfte Sicherheitsassertion durch Wegfall der separaten CI verloren, und es entsteht kein neuer Workflow.

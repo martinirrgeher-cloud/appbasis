@@ -258,8 +258,13 @@ jobs:
       - name: Verify repository and toolchain
         run: pnpm run verify:repo
 
-      - name: Validate retained production pilot-state readback contract (OFFLINE)
-        run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs
+      - name: Validate retained T23 rollback, signed-source and Production state contracts (OFFLINE)
+        run: |
+          node --test \
+            ./tooling/ulc-linz-live-logout-hotfix.test.mjs \
+            ./tooling/ulc-linz-t23-production-release.test.mjs \
+            ./tooling/ulc-linz-t23-production-workflow.test.mjs \
+            ./tooling/ulc-linz-stage-production-parity.test.mjs
 
       - name: B19 retired one-off production releases stay absent (offline only)
         run: node --test ./tooling/ulc-linz-retired-oneoff-production-releases.test.mjs

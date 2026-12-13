@@ -182,7 +182,8 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-t54-production-cutover.yml",
   ".github/workflows/ulc-linz-t52-stage-source-policy.yml",
   ".github/workflows/ulc-linz-t54-stage-only-source-policy.yml"
-  // B32.2: older Production/Hotfix and case-specific policy entrypoints, superseded by V2.
+  // B32.2: older Production/Hotfix, offline candidate and source-policy entrypoints, superseded by V2.
+  ".github/workflows/ulc-linz-t23-production-candidate-offline.yml",
   ".github/workflows/ulc-linz-live-logout-hotfix.yml",
   ".github/workflows/ulc-linz-production-release.yml",
   ".github/workflows/ulc-linz-t23-bundled-production-release.yml",
