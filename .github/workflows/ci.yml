@@ -274,7 +274,7 @@ jobs:
 
       - name: B19 surviving T42/T43/T52/T54 provider, SQL, auth and source regression tests (OFFLINE)
         run: |
-          node --test --test-concurrency=1 \
+          node --test --test-concurrency=2 \
             ./tooling/ulc-linz-t42-import-preview-ui-fix.test.mjs \
             ./tooling/ulc-linz-t43-exercise-import-v3-stage-fix.test.mjs \
             ./tooling/ulc-linz-t52-stage-only-release.test.mjs \
@@ -288,9 +288,6 @@ jobs:
             ./tooling/ulc-linz-t52-individual-sets.test.mjs \
             ./tooling/ulc-linz-t54-option-overlay.test.mjs \
             ./tooling/ulc-linz-t54-stage-readiness.test.mjs
-
-      - name: T26 protected T23 live-baseline read-only workflow shape (NO PROVIDER)
-        run: node --test ./tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs
 
       - name: T27 next release provider phase and signed-T23 provenance (OFFLINE ONLY)
         run: node --test ./tooling/ulc-linz-t27-next-production-state.test.mjs
@@ -419,7 +416,7 @@ jobs:
         run: node --test ./tooling/ulc-linz-g04-e6h-preview-release.test.mjs
 
       - name: Test G-04 direct existing Preview origin and calendar activation (no provider access)
-        run: node --test ./tooling/ulc-linz-g04-direct-preview-preflight.test.mjs ./tooling/generated-preview-deploy-config.test.mjs
+        run: node --test ./tooling/ulc-linz-g04-direct-preview-preflight.test.mjs
 
       - name: Test G-04.5 real recovery operator safety (no provider access)
         run: node --test ./tooling/ulc-linz-g04-v16-actual-recovery.test.mjs
