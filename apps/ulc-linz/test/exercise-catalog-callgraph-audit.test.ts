@@ -148,7 +148,11 @@ describe("B14.2 full-repository catalog call-path and legacy-retirement audit", 
     expect(files).toContain("apps/ulc-linz/worker/production-protected.ts");
     expect(files).toContain("apps/ulc-linz/worker/exercise-catalog-postgres.ts");
     expect(files).toContain("apps/ulc-linz/worker/preview-exercise-catalog-quiesced.ts");
-    expect(files).toContain(".github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml");
+    // B23: the one-off 69-to-70 T37 stage cutover was retired. Audits must
+    // verify its absence rather than requiring the old deployment entrypoint.
+    expect(files).not.toContain(".github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml");
+    expect(files).toContain(".github/workflows/ulc-linz-production-only-source-policy.yml");
+    expect(files).toContain("tooling/ulc-linz-retired-oneoff-production-releases.test.mjs");
 
     const ledger = referenceLedger(files);
     for (const [symbol, expectedPath] of [
