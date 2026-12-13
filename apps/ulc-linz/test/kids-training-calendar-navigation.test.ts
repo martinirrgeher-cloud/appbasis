@@ -151,7 +151,10 @@ describe("G-04.11 Kindertraining day navigation obeys shared group calendar", ()
     // a stand-alone load still clears its old cache and rechecks the server.
     expect(load).toContain("if (!verifiedCalendarDate) kidsCalendarWeekCache = new Map();");
     expect(load).toContain("const verifiedCalendarDate = kidsHasVerifiedCalendarDateForLoad(");
-    expect(load).toContain(": await kidsFetchCalendarDates(groupId, kidsCalendarWeekStart(date));");
+    expect(load).toContain("const freshRangeDates = verifiedCalendarDate ? null :");
+    expect(load).toContain("await kidsReadCalendarRange(");
+    expect(load).toContain("kidsSetCalendarChoices(date, freshRangeDates)");
+    expect(load).not.toContain("await kidsFetchCalendarDates(");
     expect(load).toContain("if (!dates.includes(date))");
     // A removed day must rebuild choices from current server-authorized dates.
     expect(load).toContain("if (!calendarChoicesReady || date !== requestedDate)");
