@@ -33,7 +33,8 @@ function documentationHarness(write: (url: string, init?: { method?: string; bod
         currentRevision: 1, status: "draft",
         revision: { note: "", items: [], attendance: [] } }
     };
-    let trainingDocumentationDraft = { note: "", items: [] };
+    let trainingDocumentationDraft = { note: "",
+      items: [{ kind: "exercise", name: "Sprint", actualComment: "Vorher" }] };
     let trainingDocumentationDirty = false;
     let trainingDocumentationBusy = false;
     let trainingDocumentationSaveBusy = false;
@@ -62,6 +63,8 @@ function documentationHarness(write: (url: string, init?: { method?: string; bod
     ${save}
     return {
       edit(note) { trainingDocumentationDraft.note = note; markTrainingDocumentationDirty(); },
+      captureItem() { return trainingDocumentationDraft.items[0]; },
+      editCapturedItem(item, comment) { item.actualComment = comment; markTrainingDocumentationDirty(); },
       saveTrainingDocumentation, saveTrainingDocumentationUntilClean,
       getDraft: () => ({ ...trainingDocumentationDraft }),
       getRevision: () => trainingDocumentationDay.documentation.currentRevision,
@@ -75,6 +78,8 @@ function documentationHarness(write: (url: string, init?: { method?: string; bod
   const app = make(write, device, statuses);
   return app as {
     edit: (note: string) => void;
+    captureItem: () => { kind: string; name: string; actualComment: string };
+    editCapturedItem: (item: { actualComment: string }, comment: string) => void;
     saveTrainingDocumentation: () => Promise<boolean>;
     saveTrainingDocumentationUntilClean: () => Promise<boolean>;
     getDraft: () => { note: string; items: unknown[] };
@@ -127,6 +132,33 @@ describe("F1.1 background documentation autosave", () => {
     expect(app.getRevision()).toBe(3);
     expect(app.isDirty()).toBe(false);
     expect(app.getState()).toBe("Gespeichert");
+  });
+
+  it("keeps live exercise input references valid after an acknowledged autosave", async () => {
+    vi.useFakeTimers();
+    const writes: Array<{ body: { expectedRevision: number; items: Array<{ actualComment: string }> };
+      resolve: (value: unknown) => void }> = [];
+    const app = documentationHarness(async (_url, init) => new Promise(resolve => {
+      writes.push({ body: JSON.parse(init!.body!), resolve });
+    }));
+    const fieldItem = app.captureItem();
+    app.edit("Notiz");
+    await vi.advanceTimersByTimeAsync(850);
+    expect(writes).toHaveLength(1);
+    writes[0].resolve({ documentation: { id: "doc-1", currentRevision: 2,
+      revision: { note: "Notiz", items: [{ kind: "exercise", name: "Sprint", actualComment: "Vorher" }] } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.isDirty()).toBe(false);
+    expect(app.captureItem()).toBe(fieldItem);
+    app.editCapturedItem(fieldItem, "Nach erstem Autosave");
+    await vi.advanceTimersByTimeAsync(850);
+    expect(writes).toHaveLength(2);
+    expect(writes[1].body.expectedRevision).toBe(2);
+    expect(writes[1].body.items[0].actualComment).toBe("Nach erstem Autosave");
+    writes[1].resolve({ documentation: { id: "doc-1", currentRevision: 3,
+      revision: { note: "Notiz", items: [{ kind: "exercise", name: "Sprint", actualComment: "Nach erstem Autosave" }] } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.isDirty()).toBe(false);
   });
 
   it("never automatically repeats an uncertain POST after further editing", async () => {

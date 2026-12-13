@@ -1423,8 +1423,10 @@ async function performTrainingDocumentationSave() {
     if (!isCurrent()) return false;
     day.documentation = payload.documentation;
     if (trainingDocumentationChangeVersion === version) {
-      // Do not rebuild form fields: typing/cursor/focus stay intact.
-      trainingDocumentationDraft = trainingDocumentationDraftFromSnapshot(payload.documentation);
+      // Preserve the live draft and its item-object references. Editor input
+      // listeners close over those items; cloning the confirmed payload here
+      // would make subsequent exercise edits change stale, detached objects.
+      // Only the confirmed revision is updated on day.documentation.
       trainingDocumentationDirty = false;
       setTrainingDocumentationSaveState("saved", "Gespeichert");
     } else {
