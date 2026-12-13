@@ -28,9 +28,9 @@ describe("P24 temporary DB contention: mobile editor draft safety", () => {
     expect(deletion).toContain('"TRAINING_BLOCK_IN_USE"');
   });
   it("preserves documentation editor text when a transient lock prevents save", () => {
-    const save = documentation.slice(documentation.indexOf("async function saveTrainingDocumentation()"));
+    const save = documentation.slice(documentation.indexOf("async function performTrainingDocumentationSave()"));
     expect(save).toContain('error?.code === "ULC_WRITE_TEMPORARILY_BUSY"');
-    expect(save).toContain("Deine Eingaben bleiben erhalten");
+    expect(save).toContain("Dein Entwurf bleibt in dieser Ansicht erhalten");
     expect(save).toContain("TRAINING_DOCUMENTATION_CONFLICT");
     const caught = save.slice(save.indexOf("  } catch (error) {"),save.indexOf("  } finally {"));
     expect(caught).not.toContain("trainingDocumentationDraft = null");

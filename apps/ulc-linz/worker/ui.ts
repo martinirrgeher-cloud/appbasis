@@ -3567,12 +3567,17 @@ async function handleSignOut() {
     return;
   }
 
-  if (trainingDocumentationDirty && trainingDocumentationAutoSavePaused) {
+  if (typeof trainingDocumentationDirty !== "undefined" &&
+      typeof trainingDocumentationAutoSavePaused !== "undefined" &&
+      trainingDocumentationDirty && trainingDocumentationAutoSavePaused) {
     showMessage(elements.appSessionMessage,
       "Dokumentation: Speicherstand nicht bestätigt. Bitte vor dem Abmelden prüfen.");
     return;
   }
-  if (trainingPlanDirty && (trainingPlanAutoSavePaused || trainingPlanConflict)) {
+  if (typeof trainingPlanDirty !== "undefined" &&
+      typeof trainingPlanAutoSavePaused !== "undefined" &&
+      typeof trainingPlanConflict !== "undefined" &&
+      trainingPlanDirty && (trainingPlanAutoSavePaused || trainingPlanConflict)) {
     showMessage(elements.appSessionMessage,
       "Planung: Speicherstand nicht bestätigt. Bitte vor dem Abmelden prüfen.");
     return;

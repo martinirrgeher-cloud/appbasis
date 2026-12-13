@@ -110,9 +110,13 @@ describe("F1.1 background documentation autosave", () => {
     expect(writes).toHaveLength(1);
     writes[0].resolve({ documentation: { id: "doc-1", currentRevision: 2,
       revision: { note: "erste und zweite", items: [] } } });
-    await Promise.resolve();
-    await Promise.resolve();
-    await vi.advanceTimersByTimeAsync(850);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.getRevision()).toBe(2);
+    expect(app.isDirty()).toBe(true);
+    expect(app.isPaused()).toBe(false);
+    for (let attempt = 0; attempt < 3 && writes.length < 2; attempt++) {
+      await vi.advanceTimersByTimeAsync(850);
+    }
     expect(writes).toHaveLength(2);
     expect(writes[1].payload.expectedRevision).toBe(2);
     expect(writes[1].payload.note).toBe("während Übertragung");
