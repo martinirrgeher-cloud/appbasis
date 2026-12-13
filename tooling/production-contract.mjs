@@ -204,6 +204,8 @@ export async function verifyCurrentUlcProtectedModuleScope(root, appDefinition, 
   for (const [path, sha] of ULC_CURRENT_GUARDS)
     await requireCurrentGuardBlob(root, path, sha);
   return Object.freeze({
+    appId: "ulc-linz",
+    approvedPilotScope: "private-members-only-six-module-pilot-no-private-minor-media",
     verifiedModuleIds: Object.freeze(Object.keys(ULC_LIMITED_BLOCKERS)),
     scope: "ulc-only-protected-canonical-worker",
     privateMediaAllowed: false,

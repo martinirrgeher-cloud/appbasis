@@ -9,6 +9,18 @@ import {
   hasCurrentUlcProductionEvidence,
 } from "./ulc-linz-t10-pilot-decision.mjs";
 
+test("B25 T10 read-only observer consumes current protected scope, not deleted T11 attestation", async () => {
+  const script = await readFile(new URL("./ulc-linz-t10-pilot-decision.mjs", import.meta.url), "utf8");
+  assert.ok(script.includes("verifyCurrentUlcProtectedModuleScope"));
+  assert.ok(!script.includes("./ulc-linz-t11-protected-production-attestation.mjs"));
+  const outcome = await readCurrentUlcT10PilotDecision();
+  for (const id of ["exercise-catalog","training-blocks","training-documentation"])
+    assert.equal(outcome.checks.find(x=>x.id==="module:"+id)?.status,"verified-in-repository",id);
+  for (const property of ["operatorApproved","deploymentAuthorized",
+    "personalDataActivationAuthorized","historicalRestorePromotionAuthorized"])
+    assert.equal(outcome[property],false,property);
+});
+
 test("actual ULC T10 checks may become evidenced without authorizing production", async () => {
   const result = await readCurrentUlcT10PilotDecision();
   assert.equal(result.source, "git-working-tree-only");
