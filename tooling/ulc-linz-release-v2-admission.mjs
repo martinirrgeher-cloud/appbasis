@@ -222,6 +222,11 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     SHA.test(pr.head?.sha||"")&&
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
+  if(sourceChainEvidence?.mode==="anw03-post-cleanup-policy-bridge"){
+    must(pr.number>926&&pr.base?.sha===
+      "d5a460cfea56c89808c8b619255b33f3f1553a3e",
+      "ANW-03 policy PR must be the one reviewed successor of #926");
+  }
   must(reviewOk({pr,reviews,comments,issueComments}),
     "missing independent review of exact merged PR head");
   if(b142Recovery){
