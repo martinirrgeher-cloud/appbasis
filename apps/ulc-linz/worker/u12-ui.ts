@@ -444,6 +444,7 @@ function u12DisplayedAttendanceStatus(person, checked, touched) {
     "Anwesenheit " + person.firstName + " " + person.lastName + ": " + copy.long);
 }
 let U12_STANDARD_CONTENT_CATALOG = [];
+let u12CategoriesLoaded = false;
 
 function updateU12CategoryCatalog(categories) {
   U12_STANDARD_CONTENT_CATALOG = categories.filter((category) => category.isActive)
@@ -484,6 +485,9 @@ let u12CalendarEnabled = false;
 let u12CalendarRuleWeekdays = null;
 
 function resetU12SessionState() {
+  // Category options are user/session scoped; never reuse them after logout.
+  u12CategoriesLoaded = false;
+  U12_STANDARD_CONTENT_CATALOG = [];
   u12StatisticsExport = null;
   if (u12Ui.statsExport) u12Ui.statsExport.disabled = true;
   if (u12AutoSaveTimer !== null) clearTimeout(u12AutoSaveTimer);
@@ -1867,11 +1871,14 @@ async function loadU12Attendance({
   showMessage(u12Ui.success, "");
   renderU12Attendance();
   try {
-    // Both GETs are authenticated and independent. Fetch them together rather
-    // than serially adding the category API latency to every date switch.
-    // Keep their shared validation/error handling and fail closed if either fails.
+    // The catalog is shared across days of this signed-in session. Fetch it
+    // only on first attendance entry or explicit reload; category management
+    // independently refreshes the list on open/write. No persistent/offline
+    // cache: any failure still blocks the attendance load.
     const [, payload] = await Promise.all([
-      refreshYouthCategoryCatalog(),
+      u12CategoriesLoaded ? Promise.resolve() : refreshYouthCategoryCatalog().then(() => {
+        if (generation === attendanceSessionGeneration) u12CategoriesLoaded = true;
+      }),
       requestJson("/api/modules/u12/session?groupId=" +
         encodeURIComponent(groupId) + "&sessionDate=" + encodeURIComponent(date)),
     ]);
@@ -2173,6 +2180,8 @@ async function u12ReloadAttendance() {
   if (u12DirtyDates.size > 0 &&
       !window.confirm("Ungespeicherte Anwesenheit und Trainingsinhalte verwerfen und neu laden?")) return;
   if (u12FollowGroupCalendar) u12CalendarWeekCache = new Map();
+  // Explicit refresh also revalidates recent category edits from other users.
+  u12CategoriesLoaded = false;
   u12DirtyDates.clear();
   u12Conflict = false;
   await loadU12Attendance();
