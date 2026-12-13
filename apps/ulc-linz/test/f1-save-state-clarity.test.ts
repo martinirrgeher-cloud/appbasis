@@ -34,11 +34,12 @@ describe("ULC F1 save-state clarity across modules", () => {
     expect(script).toContain("Speicherstand prüfen");
   });
 
-  it("keeps manual documentation save feedback fresh after athlete/day changes", () => {
+  it("keeps autosave feedback fresh and preserves a manual retry path in documentation", () => {
     const script = ULC_TRAINING_DOCUMENTATION_SCRIPT;
-    expect(script).toContain('trainingDocumentationDirty ? "Ungespeichert – manuell speichern" : "Gespeichert"');
-    expect(script).toContain('trainingDocumentationElements.saveState.dataset.state = "saving"');
-    expect(script).toContain('trainingDocumentationElements.saveState.textContent = "Speichert …"');
+    expect(script).toContain('"Ungespeichert – Autosave ausstehend"');
+    expect(script).toContain('setTrainingDocumentationSaveState("saving", "Speichert …")');
+    expect(script).toContain('"Prüfen & speichern"');
+    expect(script).toContain("trainingDocumentationSaveInFlight");
     expect(script).toContain('error?.code === "TRAINING_DOCUMENTATION_CONFLICT"');
     expect(script).not.toContain('error?.payload?.error?.code === "TRAINING_DOCUMENTATION_CONFLICT"');
   });
