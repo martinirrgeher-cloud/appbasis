@@ -49,11 +49,15 @@ const retiredProviderTests=[
   "tooling/ulc-linz-t18-user-admin-release.test.mjs"
 ];
 const retiredStandaloneReleaseSources=Object.freeze([
+  "tooling/ulc-linz-t11-candidate-attestation.mjs",
+  "tooling/ulc-linz-t11-candidate-attestation.test.mjs",
+  "tooling/ulc-linz-t11-protected-production-attestation.mjs",
+  "tooling/ulc-linz-t11-protected-production-attestation.test.mjs",
   "tooling/ulc-linz-t28-dual-source-candidate.mjs",
   "tooling/ulc-linz-t28-dual-source-candidate.test.mjs"
 ]);
 
-test("B24/B25: obsolete T28 source builder stays retired; protected T11 production composition and V2 gates remain",()=>{
+test("B25: T11 attestation and T28 source builder stay retired; current protected ULC scope and V2 gates remain",()=>{
   const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
   for(const path of retiredStandaloneReleaseSources){
     assert.equal(existsSync(at(path)),false,"retired one-off source or test must stay absent: "+path);
@@ -61,8 +65,6 @@ test("B24/B25: obsolete T28 source builder stays retired; protected T11 producti
   }
   for(const current of [
     "tooling/ulc-linz-t11-live-release.mjs",
-    "tooling/ulc-linz-t11-candidate-attestation.mjs",
-    "tooling/ulc-linz-t11-protected-production-attestation.mjs",
     "tooling/production-contract.mjs",
     "tooling/production-contract.test.mjs",
     "tooling/ulc-linz-t27-next-production-state.mjs",
