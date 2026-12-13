@@ -301,6 +301,7 @@ async function preflight(){
     s.targetBuildSha=targetBuild;
     s.targetSourceDigest=target.sourceDigest;
     s.targetEvidenceId=target.evidenceId;
+    s.targetLegacyP05=target.mode==="legacy-p05";
   }
   await mkdir(DIR,{recursive:true,mode:0o700});
   await writeFile(STATE,JSON.stringify(s)+"\n",{flag:"wx",mode:0o600});
@@ -422,15 +423,21 @@ async function upload(){
       fresh+" with zero traffic; Production untouched");
   }finally{await rm(secretFile,{force:true});}
 }
-async function stageSmoke(expectedSha){
+async function stageSmoke(expectedSha,{legacyP05=false}={}){
   const get=path=>fetch(B31_STAGE_URL+path,{
     headers:{"Cache-Control":"no-cache"},
     signal:AbortSignal.timeout(30000)});
   const canary=await get("/api/health/canonical-build");
-  must(canary.status===200,"Stage canonical health canary not active");
-  const data=await canary.json();
-  must(data?.kind==="ulc-linz-k04-canonical"&&
-    data.gitSha===expectedSha,"Stage edge running wrong canonical source");
+  // A genuinely signed P05 predecessor predates the canonical-build route.
+  // Its exact Cloudflare version/build/bindings are checked separately; do
+  // not falsely require the newer canary when rolling back to that version.
+  if(!legacyP05||canary.status===200){
+    must(canary.status===200,"Stage canonical health canary not active");
+    const data=await canary.json();
+    must(data?.kind==="ulc-linz-k04-canonical"&&
+      data.gitSha===expectedSha,"Stage edge running wrong canonical source");
+  }else must([404,405].includes(canary.status),
+    "legacy Stage returned unexpected canary status");
   must((await get("/api/health")).status===200,
     "Stage unauthenticated health route unavailable");
   for(const path of ["/api/modules/training-plans",
@@ -483,7 +490,7 @@ async function trafficSwitch(s,version){
       must(readback.stageBuildSha===expected,
         "Stage live build SHA not exactly expected");
       try{
-        await stageSmoke(expected);
+        await stageSmoke(expected,{legacyP05:s.targetLegacyP05===true});
         stable++;
       }catch(error){
         if(!String(error?.message||"").includes("Stage edge running wrong canonical source")&&
