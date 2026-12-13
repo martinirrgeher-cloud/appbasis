@@ -659,10 +659,9 @@ test("TP-04: retired T54 one-shot release programs cannot be imported, run or re
     assert.ok(!mainPkg.includes(basename(path)),"retired script in package.json");
 });
 
-// B32.4B: first private version and first private deployment are historical,
-// while protected current release, Hyperdrive maintenance, standalone M6 refresh
-// and emergency ingress controls remain intact.
-test("B32.4B: closed-worker first-deployment dispatches stay retired without losing refresh/recovery",()=>{
+// B32.4B and B42-P3: initial private setup and obsolete refresh operators are retired;
+// current protected release, security smoke, recovery and backups stay mandatory.
+test("B32.4B/B42-P3: private setup and refresh operators retired without losing recovery",()=>{
   const scripts=Object.values(JSON.parse(readFileSync(at("package.json"),"utf8")).scripts||{}).join("\n");
   const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
   for(const path of [
@@ -670,16 +669,13 @@ test("B32.4B: closed-worker first-deployment dispatches stay retired without los
     ".github/workflows/m6-ulc-private-production-deploy.yml",
     "tooling/ulc-linz-m6-production-runtime-config-workflow.test.mjs",
     "tooling/ulc-linz-m6-private-production-deploy-workflow.test.mjs",
+    ".github/workflows/m6-ulc-production-runtime-refresh-config.yml",
+    ".github/workflows/m6-ulc-private-production-refresh-deploy.yml",
+    "tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs",
   ]){
-    assert.equal(existsSync(at(path)),false,"retired first private deployment workflow/test restored: "+path);
-    assert.ok(!scripts.includes(path),"deleted first-deployment suite still in package scripts: "+path);
+    assert.equal(existsSync(at(path)),false,"obsolete private refresh or one-off test restored: "+path);
+    assert.ok(!scripts.includes("./"+path),"obsolete refresh test still in package scripts: "+path);
   }
-  assert.ok(existsSync(at("tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs")),
-    "retained private refresh and M5 security smoke source guards missing");
-  assert.ok(scripts.includes("./tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs"),
-    "retained private refresh/M5 smoke suite not run in canonical verify:apps");
-  assert.ok(ci.includes("./tooling/ulc-linz-m6-pilot-lifecycle-contract.test.mjs"),
-    "retained pilot ingress/refresh origin contract not run in CI");
   for(const path of [
     ".github/workflows/ulc-linz-production-only-release.yml",
     ".github/workflows/ulc-linz-stage-worker-update.yml",
@@ -689,17 +685,21 @@ test("B32.4B: closed-worker first-deployment dispatches stay retired without los
     ".github/workflows/ulc-linz-canonical-origin-audit.yml",
     ".github/workflows/m6-ulc-production-db-binding.yml",
     ".github/workflows/m6-ulc-provider-state-preflight.yml",
-    ".github/workflows/m6-ulc-production-runtime-refresh-config.yml",
-    ".github/workflows/m6-ulc-private-production-refresh-deploy.yml",
+    ".github/workflows/m6-ulc-production-pilot-ingress.yml",
     ".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",
-  ])assert.ok(existsSync(at(path)),"current release/repair/recovery or retained M6 refresh operator missing: "+path);
-  const refreshTest=readFileSync(at("tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs"),"utf8");
-  assert.ok(refreshTest.includes("runtime refresh mutations use the dedicated Cloudflare write token"),
-    "M6 refresh provider token separation lost");
-  assert.ok(refreshTest.includes("M5 remote security smoke uses the dedicated write token"),
+    ".github/workflows/m5-ulc-private-security-smoke.yml",
+    "tooling/ulc-linz-m6-private-runtime-refresh.mjs",
+    "tooling/ulc-linz-m6-private-runtime-refresh.test.mjs",
+    "tooling/ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs",
+  ])assert.ok(existsSync(at(path)),"current release/repair/recovery/security check missing: "+path);
+  assert.ok(scripts.includes("./tooling/ulc-linz-m6-private-runtime-refresh.test.mjs"),
+    "retained private runtime helper suite must stay in verify:apps");
+  assert.ok(ci.includes("./tooling/ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs"),
+    "retained pilot and M5 security smoke checks must stay in CI");
+  const smokeTest=readFileSync(at("tooling/ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs"),"utf8");
+  assert.ok(smokeTest.includes("M5 remote security smoke uses the dedicated write token"),
     "M5 smoke remote write-token separation lost");
 });
-
 test("B42-P2 retired M6 refresh chain and dedicated replay tests stay absent",()=>{
   const retiredChain=[
     ".github/workflows/m6-ulc-production-refresh-chain.yml",
@@ -728,5 +728,54 @@ test("B42-P2 retired M6 refresh chain and dedicated replay tests stay absent",()
     ".github/workflows/ulc-linz-t23-production-rollback.yml",
   ]){
     assert.equal(existsSync(at(keep)),true,"protected operator missing: "+keep);
+  }
+});
+
+test("B42-P3 retired private M6 refresh operators have no remaining workflow callers",()=>{
+  const retired=[
+    "m6-ulc-production-runtime-refresh-config.yml",
+    "m6-ulc-private-production-refresh-deploy.yml",
+  ];
+  for(const name of retired)
+    assert.equal(existsSync(at(".github/workflows/"+name)),false,"retired write entrypoint restored: "+name);
+  for(const file of readdirSync(at(".github/workflows")).filter(x=>/\.ya?ml$/.test(x))){
+    const body=readFileSync(at(".github/workflows/"+file),"utf8");
+    for(const name of retired)
+      assert.ok(!body.includes(name),"current workflow references retired write operator: "+file+" -> "+name);
+  }
+  const prod=readFileSync(at(".github/workflows/ulc-linz-production-only-release.yml"),"utf8");
+  assert.ok(prod.includes("environment: m4-dr"));
+  assert.ok(prod.includes("ULC-PRODUCTION-ONLY-APPROVED"));
+  for(const phase of ["preflight","build","upload","deploy","record"])
+    assert.ok(prod.includes("node tooling/ulc-linz-production-only-release.mjs "+phase),"canonical release phase missing: "+phase);
+  const closed=readFileSync(at(".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml"),"utf8");
+  assert.ok(closed.includes("DEACTIVATE-ULC-M6-PILOT-INGRESS"));
+});
+
+
+test("B42-P3: no live code/test may load removed refresh workflow YAML",()=>{
+  const retiredNames=[
+    "m6-ulc-production-runtime-refresh-config.yml",
+    "m6-ulc-private-production-refresh-deploy.yml",
+  ];
+  const pending=["tooling","apps","modules","packages",".github/workflows"].map(at);
+  while(pending.length){
+    const dir=pending.pop();
+    for(const entry of readdirSync(dir,{withFileTypes:true})){
+      if(entry.isDirectory()){
+        if(!["node_modules","dist",".git","build",".cache","coverage"].includes(entry.name))
+          pending.push(resolve(dir,entry.name));
+        continue;
+      }
+      if(!entry.isFile()||!/\.(?:mjs|cjs|js|ts|tsx|json|ya?ml)$/.test(entry.name))
+        continue;
+      const full=resolve(dir,entry.name);
+      if(full===at("tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"))
+        continue; // This very test records the retired names in its negative guards.
+      const source=readFileSync(full,"utf8");
+      for(const retiredName of retiredNames)
+        assert.ok(!source.includes(retiredName),
+          "B42-P3 removed write-path still referenced by live source/test: "+full+" -> "+retiredName);
+    }
   }
 });
