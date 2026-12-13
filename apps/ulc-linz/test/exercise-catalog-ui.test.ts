@@ -24,6 +24,21 @@ describe("ULC E6C exercise catalog UI", () => {
     expect(script).toContain("exerciseCatalogVocabulary=management?vocabulary.slice():[];");
   });
 
+  it("B40 submits only currently visible filtered exercise IDs for export", () => {
+    const script = ULC_EXERCISE_CATALOG_SCRIPT;
+    expect(script).toContain(
+      "const itemIds = exerciseCatalogFilteredItems().map((item) => item.id);",
+    );
+    expect(script).toContain('method: filtered ? "POST" : "GET"');
+    expect(script).toContain("JSON.stringify({ itemIds })");
+    expect(script).toContain("Gefilterter Übungskatalog wurde exportiert.");
+    expect(script).toContain("function exerciseCatalogFilteredItems()");
+    expect(script).toContain('const status = elements.exerciseCatalogStatusFilter?.value || "active";');
+    // Keep an unfiltered GET for the import template, without sending item IDs.
+    expect(script).toContain('"/api/modules/exercise-catalog/template.xlsx"');
+    expect(script).toContain("async function downloadExerciseCatalogWorkbook(path, filename, successMessage, itemIds = null)");
+  });
+
   it("shares import summary cards and blob lifecycle while preserving formats", () => {
     const script = ULC_EXERCISE_CATALOG_SCRIPT;
     expect(script.split("function renderExerciseCatalogImportSummaryCards(entries)")).toHaveLength(2);
