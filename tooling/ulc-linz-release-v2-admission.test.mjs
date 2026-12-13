@@ -14,6 +14,8 @@ import {readChangedPaths} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
+// Mandatory in the protected Production preflight: run all F11 positive/negative gates.
+import "./ulc-linz-f11-reviewed-cumulative-bridge.test.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
 } from "./ulc-linz-release-v2-admission.mjs";

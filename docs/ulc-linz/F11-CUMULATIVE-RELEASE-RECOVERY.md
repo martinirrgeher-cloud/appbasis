@@ -55,8 +55,8 @@ prüft beim Nachreview des bereits gemergten PR den **exakten Merge-Commit**
 unabhängige und zeitlich nach dem Merge abgeschlossene Bot-Review ausdrücklich
 **keine Findings** meldet, wird sie als kompensierender Nachweis akzeptiert.
 Die ältere Review, bloße CI-Checks, eine laufende Review oder ein Bot-Bericht
-für einen anderen Commit bleiben **FAIL**. So wird die letzte tatsächliche
-Produktiv-Quellversion geprüft, nicht ein veralteter Featurestand.
+für einen anderen Commit bleiben **FAIL**. So wird die tatsächlich nach `main` übernommene F1.1-Quellversion geprüft,
+nicht ein veralteter Featurestand.
 
 ## Sichere Reihenfolge
 
