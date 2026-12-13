@@ -3,6 +3,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
   const generation = trainingPlanSessionGeneration;
   trainingPlansReady = false;
   trainingPlansCanEdit = false;
+  trainingPlanBootstrapDependenciesAt = 0;
   trainingPlanSubjects = [];
   trainingPlanViewMode = "group";
   trainingPlanOverviewDayIndex = trainingPlanDefaultOverviewDayIndex();
@@ -65,6 +66,8 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
         trainingPlanOverviewGroups[0]?.id || "";
     }
     trainingPlanBlockTemplates = payload.blockTemplates.slice();
+    // The full validated/authorized module response is already in memory.
+    trainingPlanBootstrapDependenciesAt = Date.now();
     if (
       !trainingPlanSubjects.some(
         (subject) => subject.id === trainingPlanSelectedSubjectId,
@@ -84,6 +87,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
     if (generation !== trainingPlanSessionGeneration) return;
     trainingPlansReady = false;
     trainingPlansCanEdit = false;
+    trainingPlanBootstrapDependenciesAt = 0;
     trainingPlanOverviewGroups = [];
     trainingPlanSelectedOverviewGroupId = "";
     trainingPlanOverview = null;
@@ -110,6 +114,15 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
   }
 }
 
+// Consume the bootstrap snapshot at most once, only while fresh. Re-opening
+// planning later still refreshes permissions, subjects and templates as before.
+function consumeTrainingPlanBootstrapDependencies(now = Date.now()) {
+  const loadedAt = trainingPlanBootstrapDependenciesAt;
+  trainingPlanBootstrapDependenciesAt = 0;
+  return loadedAt > 0 && now >= loadedAt &&
+    now - loadedAt <= TRAINING_PLAN_BOOTSTRAP_REUSE_MS;
+}
+
 function prepareTrainingPlansView() {
   if (!trainingPlansReady) return;
   renderTrainingPlanSubjects();
@@ -118,7 +131,9 @@ function prepareTrainingPlansView() {
   renderTrainingPlanMode();
   renderTrainingPlanWeek();
   renderTrainingPlanOverview();
-  void refreshTrainingPlanDependencies();
+  if (!consumeTrainingPlanBootstrapDependencies()) {
+    void refreshTrainingPlanDependencies();
+  }
   void loadTrainingPlanActiveView();
 }
 
