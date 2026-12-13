@@ -5,40 +5,15 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { verifyUlcScopedProductionLifecycle } from "./ulc-linz-scoped-production-lifecycle.mjs";
-import { verifyUlcT11ProtectedProductionComposition } from "./ulc-linz-t11-protected-production-attestation.mjs";
-import { evaluateAppProductionComposition } from "./production-contract.mjs";
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const load=async()=>JSON.parse(await readFile(join(root,
   "apps/ulc-linz/production-scoped-module-lifecycle.json"),"utf8"));
 
-test("ULC exact T11 operator-approved scoped release keeps standard module contracts blocked",async()=>{
-  const scope=await verifyUlcT11ProtectedProductionComposition(root);
-  assert.equal(scope.historicalT10Preserved,true);
-  assert.equal(scope.version,"T11-protected-20261204");
-  assert.deepEqual(scope.verifiedModuleIds,[
-    "exercise-catalog","training-blocks","training-documentation"
-  ]);
-  assert.equal(scope.deploymentAuthorized,false);
-  assert.equal(scope.legalApproved,false);
-  assert.equal(scope.privateMediaAllowed,false);
-  assert.equal(scope.oldRestorePromotionAllowed,false);
-  const composition=await evaluateAppProductionComposition(root,"ulc-linz");
-  const app=JSON.parse(await readFile(join(root,
-    "apps/ulc-linz/appbasis.production.json"),"utf8"));
-  assert.equal(composition.status,app.status==="ready"?"ready":"blocked");
-  assert.equal(composition.productionReleaseAuthorized,false);
-  for(const id of scope.verifiedModuleIds){
-    const scoped=composition.modules.find(x=>x.moduleId===id);
-    assert.equal(scoped?.status,"ready",id);
-    assert.equal(scoped?.requirements.lifecycle,"verified",id);
-    const generic=JSON.parse(await readFile(join(root,`modules/${id}/appbasis.production.json`),"utf8"));
-    assert.equal(generic.status,"blocked",id);
-    assert.equal(generic.requirements.lifecycle,"blocked",id);
-    assert.deepEqual(generic.evidence.lifecycle,[],id);
-  }
-});
-
+// The retired T11-only composition verifier is intentionally not restored.
+ // Current six-module protected contract and fail-closed tampering are covered
+ // by production-contract.test.mjs. Retain the distinct historical T10
+ // negative tests and execute them through the protected V2 source-policy.
 test("historical T10 verifier still rejects changed protected code and widened pilot",async()=>{
   await assert.rejects(verifyUlcScopedProductionLifecycle(root), /ULC scoped T10 lifecycle denied: pinned source changed/);
   const valid=await load();
