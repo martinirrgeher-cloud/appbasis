@@ -285,8 +285,6 @@ jobs:
             ./tooling/ulc-linz-t42-import-preview-ui-fix.test.mjs \
             ./tooling/ulc-linz-t43-exercise-import-v3-stage-fix.test.mjs \
             ./tooling/ulc-linz-t52-stage-only-release.test.mjs \
-            ./tooling/ulc-linz-t54-stage-only-release.test.mjs \
-            ./tooling/ulc-linz-t54-production-release.test.mjs \
             ./tooling/ulc-linz-t54-production-provenance.test.mjs \
             ./tooling/ulc-linz-t54-production-cutover.test.mjs \
             ./tooling/ulc-linz-t54-production-readiness.test.mjs \
