@@ -8,6 +8,7 @@ import {
 import { UlcTrainingValidationError } from "../worker/training-session-domain";
 import { ULC_YOUTH_CATEGORY_HTML, ULC_YOUTH_CATEGORY_SCRIPT } from "../worker/youth-category-ui";
 import { ULC_U12_HTML, ULC_U12_CSS, ULC_U12_SCRIPT } from "../worker/u12-ui";
+import { ULC_U14_SCRIPT, ULC_KIDS_SCRIPT } from "../worker/youth-attendance-ui";
 import { ULC_LINZ_APP_HTML, ULC_LINZ_APP_CSS, ULC_LINZ_APP_SCRIPT } from "../worker/ui";
 
 const row = (code: string, label: string, isActive = true, revision = 1) => ({
@@ -188,4 +189,22 @@ describe("ULC mobile category management", () => {
     expect(ULC_U12_CSS).toContain(".u12-category-shortcut");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).not.toContain("localStorage");
   });
+});
+
+describe("ANW-01: no repeated category HTTP GET on every training-date switch", () => {
+  for (const [area, script, prefix, request] of [
+    ["U12", ULC_U12_SCRIPT, "u12", "refreshYouthCategoryCatalog()"],
+    ["U14", ULC_U14_SCRIPT, "u14", 'refreshYouthCategoryCatalog("u14")'],
+    ["Kindertraining", ULC_KIDS_SCRIPT, "kids", 'refreshYouthCategoryCatalog("kindertraining")'],
+  ] as const) {
+    it(area + " keeps a session-scoped catalog and explicit invalidation", () => {
+      expect(script).toContain("let " + prefix + "CategoriesLoaded = false;");
+      expect(script).toContain(prefix + "CategoriesLoaded ? Promise.resolve() : " + request);
+      expect(script).toContain("function reset" +
+        (prefix === "kids" ? "Kids" : prefix.toUpperCase()) + "SessionState()");
+      expect(script).toContain("// Explicit refresh also revalidates recent category edits");
+      expect(script).toContain(prefix + "CategoriesLoaded = false;");
+      expect(() => new Function(script)).not.toThrow();
+    });
+  }
 });
