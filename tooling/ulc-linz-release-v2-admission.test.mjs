@@ -15,7 +15,10 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_MAINTENANCE_B27_SHA,V2_MAINTENANCE_B27_HEAD,
   V2_ANW05A_SIGNED_BASE,V2_ANW05A_B28_SHA,V2_ANW05A_B28_HEAD,
   V2_ANW05A_APP_SHA,V2_ANW05A_APP_HEAD,
-  V2_ANW05A_B29_SHA,V2_ANW05A_B29_HEAD,V2_ANW05A_POLICY_PR} from
+  V2_ANW05A_B29_SHA,V2_ANW05A_B29_HEAD,V2_ANW05A_POLICY_PR,
+  V2_TB01_POLICY_PR,V2_TB01_ANW_POLICY_SHA,V2_TB01_ANW_POLICY_HEAD,
+  V2_TB01_B30_SHA,V2_TB01_B30_HEAD,V2_TB01_APP_SHA,V2_TB01_APP_HEAD,
+  V2_TB01_B30_PATHS,V2_TB01_APP_PATHS,V2_TB01_POLICY_PATHS} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -306,6 +309,82 @@ test("ANW-05A: exactly B28 → app #933 → B29 → policy #935 is one-time CRIT
     finalChanges:ANW05A_POLICY_CHANGES,
   }});
 });
+
+test("TB-01 Production-only: six exact reviewed source squashes plus separate policy, with fail-closed negatives",()=>{
+  const paths=pairs=>pairs.map(([status,path])=>({status,path}));
+  const policy935=maintenancePr(935,V2_TB01_ANW_POLICY_SHA,V2_TB01_ANW_POLICY_HEAD);
+  const b30=maintenancePr(936,V2_TB01_B30_SHA,V2_TB01_B30_HEAD);
+  const tb01=maintenancePr(934,V2_TB01_APP_SHA,V2_TB01_APP_HEAD);
+  const policy935Segment={
+    pr:policy935,previousSha:V2_ANW05A_B29_SHA,
+    changes:ANW05A_POLICY_CHANGES,
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  };
+  const b30Segment={
+    pr:b30,previousSha:V2_TB01_ANW_POLICY_SHA,
+    changes:paths(V2_TB01_B30_PATHS),
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+    verifiedPermanentPolicy:true,
+  };
+  const tb01Segment={
+    pr:tb01,previousSha:V2_TB01_B30_SHA,
+    changes:paths(V2_TB01_APP_PATHS),
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+    verifiedK03cBundle:true,
+  };
+  const segments=[b28Segment,anw05aSegment,b29Segment,
+    policy935Segment,b30Segment,tb01Segment];
+  const finalChanges=paths(V2_TB01_POLICY_PATHS);
+  const allChanges=[...B28_CHANGES,...ANW05A_APP_CHANGES,
+    ...B29_CHANGES,...ANW05A_POLICY_CHANGES,...paths(V2_TB01_B30_PATHS),
+    ...paths(V2_TB01_APP_PATHS),...finalChanges];
+  const uniqueChanges=[...new Map(allChanges.map(x=>[x.path,x])).values()];
+  const expectedCommits=[V2_ANW05A_B28_SHA,V2_ANW05A_APP_SHA,
+    V2_ANW05A_B29_SHA,V2_TB01_ANW_POLICY_SHA,V2_TB01_B30_SHA,
+    V2_TB01_APP_SHA,SHA];
+  const source={...anw05aSeedGood,
+    pr:{...anw05aFinalPr,number:V2_TB01_POLICY_PR},
+    compare:{status:"ahead",total_commits:7,
+      commits:expectedCommits.map(sha=>({sha}))},
+    changes:uniqueChanges,
+    maintenanceEvidence:{segments,finalChanges},
+  };
+  const result=admitV2Release(source);
+  assert.equal(result.sourceMode,"one-time-tb01-post-b30-production-admission");
+  assert.equal(result.risk,"CRITICAL");
+  assert.equal(result.sourceDiffPaths.length,uniqueChanges.length);
+  fail({...source,mainCiPassed:false});
+  fail({...source,issueComments:[summary(PREVIOUS)]});
+  fail({...source,pr:{...source.pr,number:V2_TB01_POLICY_PR+1}});
+  fail({...source,compare:{...source.compare,total_commits:6}});
+  fail({...source,compare:{...source.compare,
+    commits:expectedCommits.map((sha,i)=>({sha:i===4?PREVIOUS:sha}))}});
+  fail({...source,maintenanceEvidence:undefined});
+  fail({...source,maintenanceEvidence:{segments:segments.slice(1),finalChanges}});
+  for(const [index,alter] of [
+    [3,{...policy935Segment,verifiedReview:false}],
+    [3,{...policy935Segment,pr:{...policy935,head:{...policy935.head,sha:HEAD}}}],
+    [3,{...policy935Segment,changes:ANW05A_POLICY_CHANGES.slice(1)}],
+    [4,{...b30Segment,verifiedPermanentPolicy:false}],
+    [4,{...b30Segment,changes:paths(V2_TB01_B30_PATHS).slice(1)}],
+    [4,{...b30Segment,changes:paths(V2_TB01_B30_PATHS).map((x,i)=>
+      i===0?{...x,path:".github/workflows/ulc-linz-production-only-release.yml"}:x)}],
+    [5,{...tb01Segment,verifiedK03cBundle:false}],
+    [5,{...tb01Segment,changes:paths(V2_TB01_APP_PATHS).slice(1)}],
+    [5,{...tb01Segment,verifiedMainCI:false}],
+    [5,{...tb01Segment,pr:{...tb01,head:{...tb01.head,sha:HEAD}}}],
+  ]){
+    const changed=[...segments];
+    changed[index]=alter;
+    fail({...source,maintenanceEvidence:{segments:changed,finalChanges}});
+  }
+  for(const mutated of [
+    finalChanges.slice(1),
+    [...finalChanges,{status:"M",path:".github/workflows/ci.yml"}],
+    finalChanges.map((x,i)=>i===0?{...x,status:"D"}:x),
+  ])fail({...source,maintenanceEvidence:{segments,finalChanges:mutated}});
+});
+
 const genericPr=maintenancePr(1100,PREVIOUS,HEAD);
 const genericSegment={pr:genericPr,previousSha:V2_MAINTENANCE_SEED_BASE,
   changes:[{status:"M",path:"apps/ulc-linz/test/kids-calendar.test.ts"}],
