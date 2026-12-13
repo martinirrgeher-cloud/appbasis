@@ -1,19 +1,38 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {assembleT52IndividualSets,cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 import {
   patchT51TrainingPlansUi,patchT51TrainingBlocksUi,
 } from "./ulc-linz-t51-compact-exercises.mjs";
-const PLAN=new URL("../apps/ulc-linz/worker/training-plans-ui.ts",import.meta.url);
-const BLOCK=new URL("../apps/ulc-linz/worker/training-blocks-ui.ts",import.meta.url);
-async function signedOrCanonicalT51Plan() {
-  const current=await readFile(PLAN,"utf8");
-  if (current.includes("T51_COMPACT_EXERCISE_FIELDS_V1")) {
-    assert.throws(()=>patchT51TrainingPlansUi(current),/T51 SOURCE STOP/);
-    return current;
-  }
-  return patchT51TrainingPlansUi(current);
+// Use the immutable, reviewed T51/T52 fixture, never patch today's consolidated UI.
+let signedFixturePromise;
+async function signedFixture() {
+  signedFixturePromise??=(async()=>{
+    let source;
+    try {
+      source=await assembleT52IndividualSets({keepBuild:true});
+      assert.equal(source.providerWrites,0);
+      assert.equal(source.databaseMigrations,0);
+      const plan=await readFile(join(source.stageRoot,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
+      const blocks=await readFile(join(source.stageRoot,"apps/ulc-linz/worker/training-blocks-ui.ts"),"utf8");
+      assert.match(plan,/T51_COMPACT_EXERCISE_FIELDS_V1/);
+      assert.match(plan,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
+      assert.match(blocks,/T51_COMPACT_BLOCK_EXERCISES_V1/);
+      return {plan,blocks};
+    }finally{
+      if(source)await cleanupT52IndividualSets(source);
+    }
+  })();
+  return signedFixturePromise;
 }
+async function signedOrCanonicalT51Plan() {
+  const {plan}=await signedFixture();
+  assert.throws(()=>patchT51TrainingPlansUi(plan),/T51 SOURCE STOP/);
+  return plan;
+}
+
 test("T51 names the sole numeric planning field by its catalog label and unit, even without a default",async()=>{
   const text=await signedOrCanonicalT51Plan();
   assert.match(text,/T51_COMPACT_EXERCISE_FIELDS_V1/);
@@ -50,7 +69,7 @@ test("T51 never guesses among multiple numeric parameters or overwrites legacy u
 });
 test("T51 mobile exercise UI is compact without discarding editor or video and info actions",async()=>{
   const plans=await signedOrCanonicalT51Plan();
-  const blocks=patchT51TrainingBlocksUi(await readFile(BLOCK,"utf8"));
+  const blocks=(await signedFixture()).blocks;
   assert.match(plans,/\.training-plan-child-list \{ gap: 5px; padding-left: 0; border-left: 0; \}/);
   assert.match(plans,/\.training-plan-exercise-grid textarea \{ min-height: 40px; \}/);
   assert.match(plans,/if \(commentArea\) commentArea.rows = 1/);
