@@ -361,6 +361,7 @@ export const ANW03_POLICY_FILES=Object.freeze([
   ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
   ["M","tooling/ulc-linz-v2-source-chain.mjs"],
   ["M","tooling/ulc-linz-v2-source-chain.test.mjs"],
+  ["M","tooling/ulc-linz-scoped-production-lifecycle.test.mjs"],
 ].map(([status,path])=>Object.freeze({status,path})));
 export const ANW03_SOURCE_CHAIN=Object.freeze([
   Object.freeze({
@@ -441,7 +442,10 @@ export function verifyAnw03ReviewedProductionBridge({
   for(let i=0;i<ANW03_SOURCE_CHAIN.length;i++){
     const expected=ANW03_SOURCE_CHAIN[i],segment=segments[i],
       pr=segment?.pr,commit=compare.commits[i]?.sha;
-    must(pr?.number===expected.number&&pr.merged===true&&
+    must((i===0
+        ?segment.reviewRecovery==="exact-b25-orphaned-t11-test-p2"
+        :segment.reviewRecovery===undefined)&&
+      pr?.number===expected.number&&pr.merged===true&&
       typeof pr.merged_at==="string"&&pr.merge_commit_sha===commit&&
       pr.base?.ref==="main"&&pr.base?.sha===previous&&
       pr.head?.sha===expected.head&&
@@ -466,7 +470,7 @@ export function verifyAnw03ReviewedProductionBridge({
   must(appRisk==="STANDARD"||appRisk==="FAST",
     "ANW-03 previous application release must be deployable and non-critical");
   must(normalized(finalChanges)===normalized(ANW03_POLICY_FILES),
-    "ANW-03 release bridge may ONLY amend six exact source policy/test/doc files");
+    "ANW-03 release bridge may ONLY amend seven exact source policy/test/doc files");
   return Object.freeze({
     version:1,lastLiveSource:ANW03_SIGNED_PRODUCTION_SOURCE,
     sourceCommits:Object.freeze([ANW03_CLEANUP_MERGE,ANW03_APP_MERGE]),
@@ -474,4 +478,44 @@ export function verifyAnw03ReviewedProductionBridge({
     sourceMode:"one-time-reviewed-anw03-post-cleanup-policy-bridge",
     noProviderMutation:true,
   });
+}
+
+
+/**
+ * PR #924 was merged with exactly one subsequently reported Codex P2: an
+ * orphaned historical T10 test imported a retired T11 verifier. Do NOT mark
+ * its review clean or silently skip it. The exact seven-file recovery PR
+ * fixes and runs the historical T10 test via existing V2 CI.
+ * Any additional/other finding remains a hard STOP.
+ */
+export function verifyAnw03CleanupHistoricalP2({pr,reviews,comments,issueComments}={}){
+  const head="04fb90dc90578cd7e0bd31f91ac176256e644482";
+  must(pr?.number===924&&pr.head?.sha===head&&
+    Array.isArray(reviews)&&reviews.length===1&&
+    reviews[0]?.user?.login==="chatgpt-codex-connector[bot]"&&
+    reviews[0]?.commit_id===head&&reviews[0]?.state==="COMMENTED"&&
+    Array.isArray(comments)&&comments.length===1&&
+    comments[0]?.id===4903494990&&
+    comments[0]?.user?.login==="chatgpt-codex-connector[bot]"&&
+    comments[0]?.original_commit_id===head&&
+    comments[0]?.path==="tooling/ulc-linz-t11-protected-production-attestation.mjs"&&
+    typeof comments[0]?.body==="string"&&
+    comments[0].body.includes("P2 Badge")&&
+    comments[0].body.includes("ulc-linz-scoped-production-lifecycle.test.mjs")&&
+    comments[0].body.includes("ERR_MODULE_NOT_FOUND")&&
+    comments[0].body.includes("codex-code-review-finding:v1")&&
+    Array.isArray(issueComments)&&issueComments.length<100,
+    "historical #924 P2 evidence differs from exact reviewed orphaned T11 test");
+  const reports=issueComments.filter(x=>
+    x?.user?.login==="chatgpt-codex-connector[bot]"&&
+    typeof x.body==="string"&&x.body.includes("codex-review-state:v1"));
+  must(reports.length===1&&reports[0].id===7670328471,
+    "historical #924 review report count/id drift");
+  const token=reports[0].body.match(/<!-- codex-review-state:v1 ([^\\n]*?) -->/);
+  let outcome;
+  try{outcome=JSON.parse(token?.[1]||"").code_review;}catch{outcome=null;}
+  must(outcome?.commit_sha===head&&outcome.status==="completed"&&
+    outcome.has_any_findings===true&&outcome.has_unresolved_findings===true,
+    "historical #924 P2 must be preserved as an unresolved past finding");
+  return true; // Known P2 admitted ONLY with the exact current recovery diff.
 }
