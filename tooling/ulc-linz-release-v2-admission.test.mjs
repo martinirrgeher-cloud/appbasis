@@ -5,6 +5,7 @@ import "./ulc-linz-v2-source-chain.test.mjs";
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
 import * as chainFixture from "./ulc-linz-v2-source-chain.mjs";
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_BOOTSTRAP_MERGE_SHA,V2_BOOTSTRAP_RECOVERY_FILES,
   B142_SIGNED_BASE,B142_SOURCE_MERGE,B142_REVIEW_HEAD,
@@ -20,7 +21,12 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_TB01_B30_SHA,V2_TB01_B30_HEAD,V2_TB01_APP_SHA,V2_TB01_APP_HEAD,
   V2_TB01_B30_PATHS,V2_TB01_APP_PATHS,V2_TB01_POLICY_PATHS,
   V2_TB01_RECOVERY_PR,V2_TB01_POLICY_SHA,V2_TB01_POLICY_HEAD,
-  V2_TB01_RECOVERY_PATHS} from
+  V2_TB01_RECOVERY_PATHS,
+  V2_TB01C_SIGNED_BASE,V2_TB01C_B31_SHA,V2_TB01C_B31_HEAD,
+  V2_TB01C_B311_SHA,V2_TB01C_B311_HEAD,
+  V2_TB01C_APP_SHA,V2_TB01C_APP_HEAD,
+  V2_TB01C_B31_PATHS,V2_TB01C_B311_PATHS,
+  V2_TB01C_APP_PATHS,V2_TB01C_POLICY_PATHS} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -464,6 +470,93 @@ test("TB-01 pre-provider STOP: admit only B30/TB-01/#938 plus exact #939 from AC
     [...finalChanges,{status:"M",path:".github/workflows/ci.yml"}],
     finalChanges.map((x,i)=>i===0?{...x,status:"D"}:x),
   ])fail({...input,maintenanceEvidence:{segments,finalChanges:change}});
+});
+
+
+test("TB-01C Production: admit ONLY exact signed B31/B31.1/TB-01C + reviewed policy bridge",()=>{
+  const entryPaths=entries=>entries.map(([status,path])=>({status,path}));
+  const b31=maintenancePr(937,V2_TB01C_B31_SHA,V2_TB01C_B31_HEAD);
+  const b311=maintenancePr(941,V2_TB01C_B311_SHA,V2_TB01C_B311_HEAD);
+  const tb01c=maintenancePr(940,V2_TB01C_APP_SHA,V2_TB01C_APP_HEAD);
+  const seg=[
+    {pr:b31,previousSha:V2_TB01C_SIGNED_BASE,
+      changes:entryPaths(V2_TB01C_B31_PATHS),
+      verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true},
+    {pr:b311,previousSha:V2_TB01C_B31_SHA,
+      changes:entryPaths(V2_TB01C_B311_PATHS),
+      verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true},
+    {pr:tb01c,previousSha:V2_TB01C_B311_SHA,
+      changes:entryPaths(V2_TB01C_APP_PATHS),
+      verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+      verifiedPermanentPolicy:true,verifiedK03cBundle:true},
+  ];
+  const finalChanges=entryPaths(V2_TB01C_POLICY_PATHS);
+  const allChanges=[
+    ...entryPaths(V2_TB01C_B31_PATHS),
+    ...entryPaths(V2_TB01C_B311_PATHS),
+    ...entryPaths(V2_TB01C_APP_PATHS),...finalChanges,
+  ];
+  const changes=[...new Map(allChanges.map(x=>[x.path,x])).values()];
+  const input={...good,
+    baseline:{...baseline,sourceSha:V2_TB01C_SIGNED_BASE},
+    pr:{...maintenancePr(942,SHA,HEAD),
+      base:{ref:"main",sha:V2_TB01C_APP_SHA}},
+    compare:{status:"ahead",total_commits:4,commits:[
+      {sha:V2_TB01C_B31_SHA},
+      {sha:V2_TB01C_B311_SHA},
+      {sha:V2_TB01C_APP_SHA},{sha:SHA},
+    ]},
+    changes,maintenanceEvidence:{segments:seg,finalChanges},
+  };
+  const pass=admitV2Release(input);
+  assert.equal(pass.sourceMode,"one-time-tb01c-pinned-stage-chain-policy-recovery");
+  assert.equal(pass.risk,"CRITICAL");
+  assert.equal(pass.sourceDiffPaths.length,changes.length);
+  const reject=delta=>fail({...input,...delta});
+  reject({baseline:{...baseline,sourceSha:PREVIOUS}});
+  reject({mainCiPassed:false});
+  reject({issueComments:[summary(PREVIOUS)]});
+  reject({pr:{...input.pr,number:940}});
+  reject({pr:{...input.pr,base:{ref:"main",sha:PREVIOUS}}});
+  reject({maintenanceEvidence:undefined});
+  reject({compare:{...input.compare,total_commits:5}});
+  reject({compare:{...input.compare,commits:[
+    {sha:V2_TB01C_B311_SHA},{sha:V2_TB01C_B31_SHA},
+    {sha:V2_TB01C_APP_SHA},{sha:SHA}]}});
+  reject({compare:{...input.compare,commits:[
+    {sha:V2_TB01C_B31_SHA},{sha:V2_TB01C_B311_SHA},
+    {sha:PREVIOUS},{sha:SHA}]}});
+  const altered=(index,replacement)=>({maintenanceEvidence:{
+    segments:seg.map((s,i)=>i===index?replacement:s),finalChanges}});
+  for(let i=0;i<seg.length;i++){
+    reject(altered(i,{...seg[i],verifiedReview:false}));
+    reject(altered(i,{...seg[i],verifiedMainCI:false}));
+    reject(altered(i,{...seg[i],verifiedPRGates:false}));
+    reject(altered(i,{...seg[i],previousSha:PREVIOUS}));
+    reject(altered(i,{...seg[i],changes:seg[i].changes.slice(1)}));
+    reject(altered(i,{...seg[i],pr:{
+      ...seg[i].pr,head:{...seg[i].pr.head,sha:PREVIOUS}}}));
+  }
+  reject(altered(2,{...seg[2],verifiedPermanentPolicy:false}));
+  reject(altered(2,{...seg[2],verifiedK03cBundle:false}));
+  reject({maintenanceEvidence:{segments:seg.slice(1),finalChanges}});
+  for(const changed of [
+    finalChanges.slice(1),
+    [...finalChanges,{status:"M",path:".github/workflows/ci.yml"}],
+    finalChanges.map((x,i)=>i===0?{...x,status:"D"}:x),
+    finalChanges.map((x,i)=>i===0?{
+      ...x,path:"tooling/ulc-linz-authorization.mjs"}:x),
+  ])reject({maintenanceEvidence:{segments:seg,finalChanges:changed}});
+  reject({changes:[...changes,{path:"apps/ulc-linz/worker/authorization.ts",status:"M"}]});
+});
+
+test("TB-01C Production runner requires first-attempt historical T50 and dual-bundle proofs",async()=>{
+  const runner=await readFile(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+  assert.match(runner,/prior\\.number===940&&segmentSha===V2_TB01C_APP_SHA/g);
+  assert.match(runner,/verifiedPermanentPolicy/);
+  assert.match(runner,/verifiedK03cBundle/);
+  assert.match(runner,/run\\.run_attempt===1/);
+  assert.match(runner,/run\\.status==="completed"&&run\\.conclusion==="success"/);
 });
 
 const genericPr=maintenancePr(1100,PREVIOUS,HEAD);
