@@ -67,8 +67,7 @@ test("release/rollback session modes cannot be used from Production or a rerun",
       B31_WORKFLOW+"@refs/heads/main",
     B31_ACTION:"release",B31_GO:"ULC-B31-STAGE-RELEASE",
     B31_EXPECTED_MAIN_SHA:"a".repeat(40),
-    B31_EXPECTED_STAGE_VERSION:"11111111-2222-3333-4444-555555555555",
-    B31_TARGET_EVIDENCE_ID:"",
+
   };
   assert.equal(assertB31Session(valid).mode,"release");
   assert.throws(()=>assertB31Session({...valid,
