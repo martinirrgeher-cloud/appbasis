@@ -22,6 +22,10 @@ import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
   verifyPinnedCancelledCI,
 } from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
+import {
+  isExactF11MainPrefix,F11_LAST_REVIEWED_MAIN,F11_SOURCE_PREDECESSORS,
+  F11_CANCELLED_MAIN_CI,verifyF11CancelledMainCI,
+} from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -223,25 +227,43 @@ async function automaticV2Plan(){
   const reviewedRetirementCandidate=
     isExactRetirementPrefix({baseline,compare})&&
     compare.commits.at(-1)?.sha===sha;
-  const maintenanceCandidate=compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
+  // A normal GitHub merge adds branch-local commits to compare.total_commits.
+  // F11 is a strict, one-time FIRST-PARENT recovery from the latest signed
+  // Production. Its exact source commits are pinned by the pure bridge.
+  const firstParentShas=git("rev-list","--first-parent","--reverse",
+    baseline.sourceSha+".."+sha).split("\n").filter(Boolean);
+  const f11Candidate=isExactF11MainPrefix({
+    baseline,firstParentShas,mainSha:sha,
+  });
+  const maintenanceCandidate=f11Candidate||
+    (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
     Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&
-    compare.commits.at(-1)?.sha===sha;
+    compare.commits.at(-1)?.sha===sha);
   let maintenanceEvidence;
   if(maintenanceCandidate){
-    const chain=[baseline.sourceSha,...compare.commits.map(x=>x.sha)];
+    const chain=f11Candidate
+      ?[baseline.sourceSha,...firstParentShas]
+      :[baseline.sourceSha,...compare.commits.map(x=>x.sha)];
     for(let i=1;i<chain.length;i++){
       const parents=git("rev-list","--parents","-n","1",chain[i])
         .trim().split(/\s+/);
-      must(parents.length===2&&parents[0]===chain[i]&&
-        parents[1]===chain[i-1],
-        "V2 maintenance source history must be a strict linear squash chain");
+      const f11MergedSource=f11Candidate&&
+        chain[i]===F11_LAST_REVIEWED_MAIN&&
+        parents.length===3&&
+        parents[2]===F11_SOURCE_PREDECESSORS.at(-1).head;
+      const f11MergedPolicy=f11Candidate&&
+        i===chain.length-1&&parents.length===3&&
+        parents[2]===pr.head.sha;
+      must(parents[0]===chain[i]&&parents[1]===chain[i-1]&&
+        (parents.length===2||f11MergedSource||f11MergedPolicy),
+        "V2 predecessor Main ancestry or merge parents do not match review");
     }
     const segments=[];
-    for(let i=0;i<compare.total_commits-1;i++){
-      const segmentSha=compare.commits[i].sha;
+    for(let i=0;i<chain.length-2;i++){
+      const segmentSha=chain[i+1];
       const preceding=chain[i];
       const linked=await github("/commits/"+segmentSha+"/pulls?per_page=100");
       must(Array.isArray(linked)&&linked.length===1&&
@@ -271,17 +293,25 @@ async function automaticV2Plan(){
       // Exact historic cancelled CI is reported as cancelled, not PASS.
       // Subsequent current Main CI and all PR-head gates remain mandatory.
       const cancellationPin=RETIREMENT_CANCELLED_CI[prior.number];
+      const f11CancelledPin=f11Candidate
+        ?F11_CANCELLED_MAIN_CI[prior.number]:undefined;
       let oldMainCi=false,verifiedCancelledCI=false;
-      if(cancellationPin){
+      if(cancellationPin||f11CancelledPin){
+        const pin=cancellationPin||f11CancelledPin;
         const [historicRun,historicJobs]=await Promise.all([
-          github("/actions/runs/"+cancellationPin.runId),
-          github("/actions/runs/"+cancellationPin.runId+
+          github("/actions/runs/"+pin.runId),
+          github("/actions/runs/"+pin.runId+
             "/jobs?per_page=100&page=1"),
         ]);
-        verifiedCancelledCI=verifyPinnedCancelledCI({
-          prNumber:prior.number,mergeSha:segmentSha,
-          run:historicRun,jobs:historicJobs,
-        });
+        verifiedCancelledCI=cancellationPin
+          ?verifyPinnedCancelledCI({
+            prNumber:prior.number,mergeSha:segmentSha,
+            run:historicRun,jobs:historicJobs,
+          })
+          :verifyF11CancelledMainCI({
+            prNumber:prior.number,mergeSha:segmentSha,
+            run:historicRun,jobs:historicJobs,
+          });
       }else{
         oldMainCi=Boolean(await verifyGreenMainCI({
           repo:env("GITHUB_REPOSITORY"),
@@ -343,7 +373,8 @@ async function automaticV2Plan(){
       must(verifiedPRGates===true&&
         (verifiedReview===true||knownP1===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
-        "V2 source PR review, exact historical CI or P1 recovery evidence incomplete");
+        "V2 predecessor #"+String(prior.number)+
+          " lacks exact-head independent review, PR gates or valid Main-CI");
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,
         verifiedPRGates,verifiedReview,verifiedKnownP1:knownP1,
@@ -352,6 +383,11 @@ async function automaticV2Plan(){
     maintenanceEvidence={
       ...(reviewedRetirementCandidate
         ?{mode:"tp01-reviewed-critical-retirement"}:{}),
+      ...(f11Candidate?{mode:"f11-reviewed-cumulative",
+        firstParentShas,
+        predecessorChanges:readChangedPaths(
+          baseline.sourceSha+".."+F11_LAST_REVIEWED_MAIN),
+      }:{}),
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
