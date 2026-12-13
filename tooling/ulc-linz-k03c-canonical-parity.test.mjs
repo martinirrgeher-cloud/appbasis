@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import "./ulc-linz-b36-runtime-delete-predicate.test.mjs";
 
 const WORKER = "apps/ulc-linz/worker/";
 const CONTRACTS = Object.freeze([
