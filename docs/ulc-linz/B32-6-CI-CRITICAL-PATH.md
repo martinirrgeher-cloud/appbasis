@@ -35,3 +35,11 @@ Bei rein additiven Schrittzeiten erwarten wir nach Verteilung die neue kritische
 - Finaler PR-HEAD, PR scope + PostgreSQL E2E + Quality Gate, V2 diff risk, unabhängiger Review und Main-Driftcheck; Main-Push-CI danach. Bei unerwarteten Dauer-/Runner-Effekten Rebalancing gesondert untersuchen, **nicht** Tests abschalten.
 
 **Nur Source. Kein Deployment, keine Datenbank-, Rechte-, Secrets-, Provider-, Backup- oder Produktivmutation.** Issue [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716).
+
+## Erste PR-Messung und Korrektur (B32.6R1)
+
+Der erste real getestete PR-HEAD `dc7ee0b4c69d028cf130064e716a92b937cdf41e` (`CI #49153273814`) war funktional komplett PASS, aber **zeitlich kein Erfolg**: Quality Gate **189 s**, PostgreSQL **241 s** (statt 221/145 s im unmittelbar vorherigen Main-Lauf), Typecheck auf dem PostgreSQL-Runner **52 s**. Die dadurch bedingte längere kritische Pfaddauer **241 statt 221 s** war der Grund, **nicht** sofort nach main zu mergen.
+
+Detailanalyse GitHub-Schrittzeiten: Typecheck auf dem PG-Runner **19:27:54–19:28:46 UTC** und zugleich `Verify repository and toolchain` auf dem Quality-Gate-Runner **19:28:00–19:28:35 UTC**. Bei gleicher CI-Konfiguration dauerte die ULC PostgreSQL Lifecycle Suite im Versuch **53 s** statt zuvor typischerweise **32–33 s**. Eine zeitliche Korrelation, kein bewiesener Kausalzusammenhang; gemeinsam genutzte Runner-Kapazitäten können variieren.
+
+**R1-Anpassung:** Typecheck nun am **Ende** des PG-E2E-Jobs nach sämtlichen Datenbanktests. Somit kann der Datenbanktest vor der zusätzlichen Typecheck-Last laufen, und der Typecheck startet nach dem frühen `verify:repo`-Abschnitt. Es bleibt **genau ein** Typecheck und unveränderte Check-Namen/Jobs/Tests. R1 benötigt frischen kompletten PR-CI-PASS und unabhängigen Review auf **dem neuen HEAD**; die tatsächlichen Laufzeiten entscheiden über die Übernahme, nicht nur der Funktions-PASS.

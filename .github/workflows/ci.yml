@@ -123,9 +123,6 @@ jobs:
           ROLLBACK;
           SQL
 
-      - name: Typecheck
-        run: pnpm run typecheck
-
       - name: Run real PostgreSQL identity E2E tests
         run: pnpm run test:identity:e2e
 
@@ -218,6 +215,9 @@ jobs:
 
       - name: Run m3-preview PostgreSQL E2E tests
         run: pnpm --filter @appbasis/app-m3-preview test:postgres
+
+      - name: Typecheck
+        run: pnpm run typecheck
 
   quality-gate:
     name: Quality gate
