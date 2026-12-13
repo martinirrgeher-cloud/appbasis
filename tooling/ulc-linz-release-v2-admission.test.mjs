@@ -552,11 +552,11 @@ test("TB-01C Production: admit ONLY exact signed B31/B31.1/TB-01C + reviewed pol
 
 test("TB-01C Production runner requires first-attempt historical T50 and dual-bundle proofs",async()=>{
   const runner=await readFile(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
-  assert.match(runner,/prior\\.number===940&&segmentSha===V2_TB01C_APP_SHA/g);
+  assert.match(runner,/prior\.number===940&&segmentSha===V2_TB01C_APP_SHA/g);
   assert.match(runner,/verifiedPermanentPolicy/);
   assert.match(runner,/verifiedK03cBundle/);
-  assert.match(runner,/run\\.run_attempt===1/);
-  assert.match(runner,/run\\.status==="completed"&&run\\.conclusion==="success"/);
+  assert.match(runner,/run\.run_attempt===1/);
+  assert.match(runner,/run\.status==="completed"&&run\.conclusion==="success"/);
 });
 
 const genericPr=maintenancePr(1100,PREVIOUS,HEAD);
