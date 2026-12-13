@@ -30,3 +30,7 @@ Die erste Welle mit acht alten Produktiv-Workflows und dem erhaltenen T19-/T23-P
 - Produktiv-Worker-, App-UI-, Datenbank-/SQL-, Berechtigungs-, Secret-, Backup- und Restore-Quellcode unverändert. Es werden in dieser zweiten Welle keine weiteren Tooling-Tests entfernt; bestehende Tests bleiben für den getrennten echten Aufrufgraph-Nachweis erhalten.
 - Der vorhandene `tooling/ulc-linz-retired-oneoff-production-releases.test.mjs` verifiziert sämtliche 24 neuen Abwesenheiten, neun ausdrücklich geschützte Eintrittspunkte sowie keine verbleibenden YAML-Querverweise. Die bestehenden CI-/PostgreSQL-/Browserprüfungen müssen komplett PASS sein.
 - Wichtig: Dies ist ein **Entwurf und kein Freigabenachweis zur Produktivänderung**. Speziell historische Restore-Abhängigkeiten und unabhängiger Review müssen positiv bestätigt werden; bei Gegenbefund wird die Liste korrigiert, statt einen Schutztest zu deaktivieren.
+
+### Mitgezogene historisch funktionslose Quellgates
+
+Da ihre spezifischen T52-/T54-Stage-Deploy-YAMLs in derselben Welle entfallen, werden die zwei ausschließlich darauf referenzierenden PR-Source-Gates `ulc-linz-t52-stage-source-policy.yml` und `ulc-linz-t54-stage-only-source-policy.yml` ebenfalls gelöscht. Diese konnten beim reinen YAML-Rückbau noch auslösen und den entfernten Workflow prüfen, statt aktuelle Funktionen abzusichern. Gesamtumfang dieser zweiten Welle: **26** zusätzliche Workflow-Dateien (nicht 24). Der aktuelle V2-Gate bleibt unangetastet.

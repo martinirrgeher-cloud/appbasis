@@ -98,7 +98,9 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-t49-stage-prod-worker-only-release.yml",
   ".github/workflows/ulc-linz-t52-stage-only-release.yml",
   ".github/workflows/ulc-linz-t54-stage-only-release.yml",
-  ".github/workflows/ulc-linz-t54-production-cutover.yml"
+  ".github/workflows/ulc-linz-t54-production-cutover.yml",
+  ".github/workflows/ulc-linz-t52-stage-source-policy.yml",
+  ".github/workflows/ulc-linz-t54-stage-only-source-policy.yml"
 ]);
 const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-production-only-release.yml",
@@ -112,7 +114,7 @@ const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-canonical-origin-audit.yml"
 ]);
 
-test("B19 bulk retirement: 24 legacy one-time entrypoints are absent, nine recovery/release guards retained",()=>{
+test("B19 bulk retirement: 26 legacy one-time entrypoints are absent, nine recovery/release guards retained",()=>{
   for(const path of additionalOneOffEntrypoints){
     assert.equal(existsSync(at(path)),false,"obsolete one-off workflow still present: "+path);
   }
