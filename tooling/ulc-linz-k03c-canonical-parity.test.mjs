@@ -88,7 +88,6 @@ const CONTRACTS = Object.freeze([
     markers: [
       "withCategoryWriteLock",
       "retainedCategory:string|null=null",
-      "previous?.revision.category??null",
       "vocabulary.withWriteLock(",
     ],
   },
@@ -163,6 +162,32 @@ export function assertK03cSharedFeatureContracts(trees) {
         assert.ok(source.includes(marker),
           "K03c parity drift in " + mode + "/" + contract.file +
           " (" + contract.name + "): " + marker);
+      if (contract.file === "training-blocks-service.ts") {
+        if (mode === "canonical") {
+          const start = source.indexOf("    async update(");
+          const end = source.indexOf("    deactivate(", start);
+          assert.ok(start >= 0 && end > start,
+            "K03c canonical block update boundary missing");
+          const update = source.slice(start, end);
+          // TB-01B reuses the already validated, current block. The domain
+          // update and PostgreSQL CAS still verify the revision atomically.
+          for (const marker of [
+            "return withCategoryWriteLock(organizationId,async()=>{",
+            "const previous = await assertUpdatePrecondition(",
+            "if (previous === undefined) return undefined;",
+            "previous.revision.category ?? null",
+            "return blocks.update(",
+          ]) assert.ok(update.includes(marker),
+            "K03c canonical protected block update drift: " + marker);
+          assert.ok(!update.includes("await blocks.findCurrent("),
+            "K03c canonical update reintroduced a second full block read");
+        } else {
+          // Immutable signed T54 Stage/Production must retain their exact
+          // historical category-precondition contract.
+          assert.ok(source.includes("previous?.revision.category??null"),
+            "K03c signed " + mode + " original category guard missing");
+        }
+      }
     }
     verified.push(contract.name);
   }
@@ -268,6 +293,21 @@ test("K03c negative controls reject deleted canonical or signed safety requireme
   const canonical = await workerFiles(root);
   const normal = {canonical,stage:new Map(canonical),production:new Map(canonical)};
   assert.equal(assertK03cSharedFeatureContracts(normal).length,CONTRACTS.length);
+  const unguardedBlock = new Map(canonical);
+  unguardedBlock.set("training-blocks-service.ts",
+    unguardedBlock.get("training-blocks-service.ts").replace(
+      "previous.revision.category ?? null", "null"));
+  assert.throws(() => assertK03cSharedFeatureContracts({
+    ...normal, canonical: unguardedBlock,
+  }), /K03c canonical protected block update drift/);
+  const redundantBlockRead = new Map(canonical);
+  redundantBlockRead.set("training-blocks-service.ts",
+    redundantBlockRead.get("training-blocks-service.ts").replace(
+      "if (previous === undefined) return undefined;",
+      "if (previous === undefined) return undefined; await blocks.findCurrent(organizationId, blockId);"));
+  assert.throws(() => assertK03cSharedFeatureContracts({
+    ...normal, canonical: redundantBlockRead,
+  }), /K03c canonical update reintroduced a second full block read/);
   const missing = new Map(canonical);
   missing.set("exercise-catalog-options.ts",
     missing.get("exercise-catalog-options.ts").replace(
