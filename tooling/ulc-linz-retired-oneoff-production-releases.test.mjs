@@ -140,3 +140,24 @@ test("B19: no test source tries to read a deleted workflow YAML file",()=>{
     }
   }
 });
+
+const stillConsumedReleaseTests=Object.freeze([
+  "tooling/ulc-linz-t54-production-provenance.test.mjs",
+  "tooling/ulc-linz-t54-production-cutover.test.mjs",
+  "tooling/ulc-linz-t54-production-readiness.test.mjs",
+  "tooling/ulc-linz-t54-stage-provenance.test.mjs",
+  "tooling/ulc-linz-t52-stage-provenance.test.mjs",
+  "tooling/ulc-linz-t52-individual-sets.test.mjs",
+  "tooling/ulc-linz-t54-option-overlay.test.mjs",
+  "tooling/ulc-linz-t54-stage-readiness.test.mjs"
+]);
+test("B19: migrated orphaned release provenance, readiness, SQL and source security suites are executed by CI",()=>{
+ const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+ const activeRunner=readFileSync(at("tooling/ulc-linz-k04-production-release.mjs"),"utf8");
+ assert.ok(activeRunner.includes("readT54ProductionEvidence"),
+   "current production preflight still depends on signed T54 provenance");
+ for(const path of stillConsumedReleaseTests){
+   assert.equal(existsSync(at(path)),true,"essential historical verifier test missing: "+path);
+   assert.ok(ci.includes("./"+path),"essential historical verifier test no longer executed by CI: "+path);
+ }
+});
