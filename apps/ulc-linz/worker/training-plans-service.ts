@@ -260,6 +260,18 @@ export class UlcTrainingPlanUsageReconciliationUnavailableError extends Error {
 }
 
 export interface UlcTrainingPlanService {
+  /** Read the planning menu's subjects, groups and templates from one snapshot. */
+  listModuleDependencies(
+    organizationId: string,
+  ): Promise<Readonly<{
+    subjects: readonly UlcTrainingPlanSubject[];
+    overviewGroups: readonly Readonly<{
+      id: string;
+      name: string;
+      shortName: string | null;
+    }>[];
+    blockTemplates: readonly UlcTrainingPlanBlockTemplateSummary[];
+  }>>;
   listSubjects(
     organizationId: string,
   ): Promise<readonly UlcTrainingPlanSubject[]>;
@@ -364,53 +376,56 @@ export function createUlcTrainingPlanService({
   /** Deliberately absent from the current runtime until schema v6 and lifecycle gates pass. */
   verifiedUsageBooking?: UlcTrainingPlanVerifiedUsageBooking;
 }): UlcTrainingPlanService {
-  async function listSubjects(
+  type OrganizationSnapshot = Awaited<ReturnType<
+    UlcTrainingPlanMasterdataReader["readOrganizationSnapshot"]
+  >>;
+
+  function activeSubjects(
+    snapshot: OrganizationSnapshot,
     organizationId: string,
-  ): Promise<readonly UlcTrainingPlanSubject[]> {
-    const snapshot = await masterdata.readOrganizationSnapshot(organizationId);
+  ): readonly UlcTrainingPlanSubject[] {
     return Object.freeze(
       snapshot.athletes
-        .filter(
-          (athlete) =>
-            athlete.organizationId === organizationId &&
-            athlete.isActive === true,
-        )
+        .filter((athlete) =>
+          athlete.organizationId === organizationId && athlete.isActive === true)
         .sort(compareAthletes)
         .map(subjectFromAthlete),
     );
   }
 
-  async function listOverviewGroups(
+  function activeOverviewGroups(
+    snapshot: OrganizationSnapshot,
     organizationId: string,
-  ): Promise<
-    readonly Readonly<{
-      id: string;
-      name: string;
-      shortName: string | null;
-    }>[]
-  > {
-    const snapshot = await masterdata.readOrganizationSnapshot(organizationId);
+  ): readonly Readonly<{ id: string; name: string; shortName: string | null }>[] {
     return Object.freeze(
       snapshot.trainingGroups
-        .filter(
-          (group) =>
-            group.organizationId === organizationId &&
-            group.isActive === true,
-        )
-        .map((group) =>
-          Object.freeze({
-            id: group.id,
-            name: group.name,
-            shortName: group.shortName,
-          }),
-        )
-        .sort(
-          (left, right) =>
-            left.name.localeCompare(right.name, "de", {
-              sensitivity: "base",
-            }) || left.id.localeCompare(right.id),
-        ),
+        .filter((group) =>
+          group.organizationId === organizationId && group.isActive === true)
+        .map((group) => Object.freeze({
+          id: group.id, name: group.name, shortName: group.shortName,
+        }))
+        .sort((left, right) =>
+          left.name.localeCompare(right.name, "de", { sensitivity: "base" }) ||
+          left.id.localeCompare(right.id)),
     );
+  }
+
+  async function listSubjects(
+    organizationId: string,
+  ): Promise<readonly UlcTrainingPlanSubject[]> {
+    return activeSubjects(
+      await masterdata.readOrganizationSnapshot(organizationId), organizationId);
+  }
+
+  async function listOverviewGroups(
+    organizationId: string,
+  ): Promise<readonly Readonly<{
+    id: string;
+    name: string;
+    shortName: string | null;
+  }>[]> {
+    return activeOverviewGroups(
+      await masterdata.readOrganizationSnapshot(organizationId), organizationId);
   }
 
   async function groupWeekOverview(
@@ -589,18 +604,14 @@ export function createUlcTrainingPlanService({
     }
   }
 
-  async function blockTemplateContext(
+  function blockTemplateContextFromSnapshot(
     organizationId: string,
-  ): Promise<
-    Readonly<{
-      activeAudienceNames: ReadonlyMap<string, string>;
-      catalogById: ReadonlyMap<string, ExerciseCatalogItem>;
-    }>
-  > {
-    const [snapshot, catalogItems] = await Promise.all([
-      masterdata.readOrganizationSnapshot(organizationId),
-      exerciseCatalog.listItems(organizationId),
-    ]);
+    snapshot: OrganizationSnapshot,
+    catalogItems: readonly ExerciseCatalogItem[],
+  ): Readonly<{
+    activeAudienceNames: ReadonlyMap<string, string>;
+    catalogById: ReadonlyMap<string, ExerciseCatalogItem>;
+  }> {
     const activeAudienceNames = new Map(
       snapshot.trainingGroups
         .filter(
@@ -620,6 +631,16 @@ export function createUlcTrainingPlanService({
         .map((item) => [item.id, item] as const),
     );
     return Object.freeze({ activeAudienceNames, catalogById });
+   }
+
+  async function blockTemplateContext(
+    organizationId: string,
+  ): Promise<ReturnType<typeof blockTemplateContextFromSnapshot>> {
+    const [snapshot, catalogItems] = await Promise.all([
+      masterdata.readOrganizationSnapshot(organizationId),
+      exerciseCatalog.listItems(organizationId),
+    ]);
+    return blockTemplateContextFromSnapshot(organizationId, snapshot, catalogItems);
   }
 
   async function findBlockTemplate(
@@ -937,6 +958,58 @@ export function createUlcTrainingPlanService({
     }
   }
 
+  function blockTemplateSummaries(
+    organizationId: string,
+    currentBlocks: readonly TrainingBlockSnapshot[],
+    context: ReturnType<typeof blockTemplateContextFromSnapshot>,
+  ): readonly UlcTrainingPlanBlockTemplateSummary[] {
+      return Object.freeze(
+        currentBlocks
+          .map((block) =>
+            materializeBlockTemplate(
+              organizationId,
+              block,
+              context.activeAudienceNames,
+              context.catalogById,
+            ),
+          )
+          .filter(
+            (
+              value,
+            ): value is Readonly<{
+              template: UlcTrainingPlanBlockTemplate;
+              summary: UlcTrainingPlanBlockTemplateSummary;
+            }> => value !== null,
+          )
+          .map((value) => value.summary)
+          .sort(
+            (left, right) =>
+              left.name.localeCompare(right.name, "de", {
+                sensitivity: "base",
+              }) || left.id.localeCompare(right.id),
+          ),
+      );
+  }
+
+  async function listModuleDependencies(organizationId: string) {
+    // All reads remain inside this single authorized request and organization.
+    // Previously /api/modules/training-plans read the same masterdata snapshot
+    // three times (subject list, group list, and block-template context).
+    const [snapshot, catalogItems, currentBlocks] = await Promise.all([
+      masterdata.readOrganizationSnapshot(organizationId),
+      exerciseCatalog.listItems(organizationId),
+      blocks.list(organizationId),
+    ]);
+    const context = blockTemplateContextFromSnapshot(
+      organizationId, snapshot, catalogItems);
+    return Object.freeze({
+      subjects: activeSubjects(snapshot, organizationId),
+      overviewGroups: activeOverviewGroups(snapshot, organizationId),
+      blockTemplates: blockTemplateSummaries(
+        organizationId, currentBlocks, context),
+    });
+  }
+
   return Object.freeze({
     listSubjects,
     listOverviewGroups,
@@ -968,37 +1041,13 @@ export function createUlcTrainingPlanService({
         toDate,
       );
     },
+    listModuleDependencies,
     async listBlockTemplates(organizationId: string) {
       const [currentBlocks, context] = await Promise.all([
         blocks.list(organizationId),
         blockTemplateContext(organizationId),
       ]);
-      return Object.freeze(
-        currentBlocks
-          .map((block) =>
-            materializeBlockTemplate(
-              organizationId,
-              block,
-              context.activeAudienceNames,
-              context.catalogById,
-            ),
-          )
-          .filter(
-            (
-              value,
-            ): value is Readonly<{
-              template: UlcTrainingPlanBlockTemplate;
-              summary: UlcTrainingPlanBlockTemplateSummary;
-            }> => value !== null,
-          )
-          .map((value) => value.summary)
-          .sort(
-            (left, right) =>
-              left.name.localeCompare(right.name, "de", {
-                sensitivity: "base",
-              }) || left.id.localeCompare(right.id),
-          ),
-      );
+      return blockTemplateSummaries(organizationId, currentBlocks, context);
     },
     findBlockTemplate,
     listBlockTemplateAudiences,
