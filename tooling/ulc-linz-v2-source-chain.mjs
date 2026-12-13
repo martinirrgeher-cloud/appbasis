@@ -460,16 +460,17 @@ export function verifyAnw03ReviewedProductionBridge({
     ANW03_SOURCE_CHAIN[1].changed.some(x=>
       x.status==="M"&&x.path.startsWith("apps/ulc-linz/worker/")),
     "ANW-03 previous app must remain non-protected and actually deployable");
-  must(classifyReleaseChanges(ANW03_SOURCE_CHAIN[1].changed,{
+  const appRisk=classifyReleaseChanges(ANW03_SOURCE_CHAIN[1].changed,{
     baseSha:ANW03_CLEANUP_MERGE,headSha:ANW03_APP_MERGE,
-  }).risk!=="CRITICAL",
-  "ANW-03 previous application release has protected changes");
+  }).risk;
+  must(appRisk==="STANDARD"||appRisk==="FAST",
+    "ANW-03 previous application release must be deployable and non-critical");
   must(normalized(finalChanges)===normalized(ANW03_POLICY_FILES),
     "ANW-03 release bridge may ONLY amend six exact source policy/test/doc files");
   return Object.freeze({
     version:1,lastLiveSource:ANW03_SIGNED_PRODUCTION_SOURCE,
     sourceCommits:Object.freeze([ANW03_CLEANUP_MERGE,ANW03_APP_MERGE]),
-    latestSource:mainSha,finalAppRisk:"STANDARD",risk:"CRITICAL",
+    latestSource:mainSha,finalAppRisk:appRisk,risk:"CRITICAL",
     sourceMode:"one-time-reviewed-anw03-post-cleanup-policy-bridge",
     noProviderMutation:true,
   });
