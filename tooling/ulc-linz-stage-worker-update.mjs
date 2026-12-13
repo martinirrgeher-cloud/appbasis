@@ -153,21 +153,68 @@ async function previewDatabase(){
   });
   const db=createPostgresDatabase(applicationUrl);
   try{
-    const rows=await db.client.begin(async tx=>{
+    const [rows,calendars]=await db.client.begin(async tx=>{
       await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
-      return tx.unsafe("SELECT current_database() AS database_name,"+
+      const rows=await tx.unsafe("SELECT current_database() AS database_name,"+
         "current_user AS role_name,"+
         "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS table_count,"+
         "(SELECT count(*)::int FROM information_schema.columns WHERE table_schema='public' AND table_name='appbasis_training_plan_revision_item' AND column_name='set_details' AND data_type='jsonb' AND is_nullable='YES') AS v3_column,"+
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS can_delete,"+
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE') AS can_truncate");
+      // K04 activated the v17 calendar. Re-check current G04 role, tables,
+      // trigger and DML ACLs without changing any Stage data or privileges.
+      const calendars=await tx.unsafe([
+        "SELECT",
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=current_user",
+        "AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb",
+        "AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls)",
+        "AS least_privilege_role,",
+        "(to_regclass('public.ulc_linz_registration_calendar_rule') IS NOT NULL)",
+        "AS rule_table,",
+        "(to_regclass('public.ulc_linz_registration_calendar_exception') IS NOT NULL)",
+        "AS exception_table,",
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_proc p",
+        "JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace",
+        "WHERE n.nspname='public' AND p.proname='ulc_linz_registration_calendar_guard'",
+        "AND p.prorettype='pg_catalog.trigger'::regtype) AS guard_function,",
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t",
+        "JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid",
+        "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace",
+        "JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid",
+        "JOIN pg_catalog.pg_namespace fn ON fn.oid=p.pronamespace",
+        "WHERE n.nspname='public' AND fn.nspname='public'",
+        "AND c.relname='ulc_linz_training_registration'",
+        "AND t.tgname='ulc_linz_registration_calendar_guard_trg'",
+        "AND t.tgenabled='O' AND NOT t.tgisinternal",
+        "AND p.proname='ulc_linz_registration_calendar_guard') AS guard_trigger,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_rule'),'SELECT') AS rule_read,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_rule'),'INSERT') AS rule_insert,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_rule'),'UPDATE') AS rule_update,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_exception'),'SELECT') AS exception_read,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_exception'),'INSERT') AS exception_insert,",
+        "has_table_privilege(current_user,",
+        "to_regclass('public.ulc_linz_registration_calendar_exception'),'UPDATE') AS exception_update",
+      ].join(" "));
+      return [rows,calendars];
     });
-    const row=rows?.[0];
+    const row=rows?.[0],g04=calendars?.[0];
     must(rows.length===1&&row.database_name==="appbasis_ulc_linz_preview"&&
       row.role_name==="appbasis_ulc_linz_preview_application"&&
       row.table_count===70&&row.v3_column===1&&
       row.can_delete===true&&row.can_truncate===false,
       "stage DB70/v3/roles/ACL incompatible; no schema mutation permitted");
+    must(calendars.length===1&&[
+      "least_privilege_role","rule_table","exception_table",
+      "guard_function","guard_trigger","rule_read","rule_insert",
+      "rule_update","exception_read","exception_insert",
+      "exception_update",
+    ].every(key=>g04?.[key]===true),
+      "stage K04 calendar G04 role/trigger/DML permissions drifted");
   }finally{await db.client.end().catch(()=>{});}
   return target;
 }
