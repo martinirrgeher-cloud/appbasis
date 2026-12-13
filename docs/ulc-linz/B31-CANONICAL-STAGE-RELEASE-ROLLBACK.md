@@ -1,6 +1,8 @@
 # B31 — Ein kanonischer Stage-Release und gezielter Worker-Rollback (Architekturentscheidung)
 
-**Stand:** 13.12.2026 · **Status:** SOURCE IMPLEMENTATION IN DRAFT PR #937, technisch noch nicht abgenommen · **Keine Stage-/Produktivfreigabe.**
+**B33-Statusabgleich (13.12.2026):** Der nachfolgende Architekturtext dokumentiert den *damaligen* Entwurf von PR #937. B31 Stage-Release, signierter Rollback und Wiederherstellung wurden anschließend technisch mit PASS durchgeführt; siehe [B32-Retirement](./B32-LEGACY-PREVIEW-OPERATOR-RETIREMENT.md) und die signierten GitHub-Nachweise. Die Schritte mit „noch nicht implementiert“ unten sind historische Planungsstände, **keine aktuell gültigen Operatoranweisungen**. Verbindlich für neue Starts ist [ULC-LINZ-RELEASE](../../tooling/ULC-LINZ-RELEASE.md). Diese redaktionelle Korrektur erteilt keine neue Stage-/Produktivfreigabe.
+
+**Historischer Planungsstand:** 13.12.2026 · SOURCE IMPLEMENTATION IN DRAFT PR #937, damals technisch noch nicht abgenommen.
 
 ## Ziel und Nichtziele
 
