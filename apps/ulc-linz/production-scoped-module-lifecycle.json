@@ -14,7 +14,7 @@
   },
   "productionEntrypointTest": {
     "path": "apps/ulc-linz/test/production-protected.test.ts",
-    "gitBlobSha": "53615553f5eb5d9499abad864bcaef65202950be"
+    "gitBlobSha": "58c584ca3758a6007c83c9eec915e3b25ee2d4d6"
   },
   "moduleLifecycle": [
     {
