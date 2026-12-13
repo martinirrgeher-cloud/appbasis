@@ -10,6 +10,8 @@ import {
   assertK04ProtectedBindings,
   K04_STAGE_WORKER,K04_PRODUCTION_WORKER,
   K04_STAGE_URL,K04_PRODUCTION_URL,
+  K04_STAGE_CALENDAR_RESTORE_GO,
+  renderK04StageCalendarRestoreConfig,renderK04CanonicalWorkerConfigs,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
 import {
   K04_FIX_EVIDENCE,K04_FIX_WORKFLOW,K04_RECOVERY_DEPLOYMENT,
@@ -95,6 +97,29 @@ export function assertB31Bindings(stage,production){
   ].map(x=>x)).size===4,
     "Stage and Production must have four distinct Hyperdrives");
   return Object.freeze({stage:s,production:p,calendarFlag:flag});
+}
+/**
+ * Render the same proven canonical config, preserving the *observed* Stage
+ * calendar state rather than accidentally turning K04's enabled state off.
+ * This only compiles local config; the runner owns all provider/GO admission.
+ */
+export function renderB31CanonicalConfigs({
+  buildSha,stageBindings,productionBindings
+}={}){
+  const checked=assertB31Bindings(stageBindings,productionBindings);
+  const oldMode=stageBindings.map(x=>
+    x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"
+      ?{...x,text:"t19-stage-protected"}:x);
+  const baseline=renderK04CanonicalWorkerConfigs({
+    buildSha,stageBindings:oldMode,productionBindings});
+  const result=checked.calendarFlag==="enabled"?
+    renderK04StageCalendarRestoreConfig({
+      configs:baseline,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO,
+    }):baseline;
+  must(result.stage.vars.APPBASIS_REGISTRATION_CALENDAR_V17===
+    checked.calendarFlag&&result.production===baseline.production,
+    "canonical candidate must preserve exact existing Stage calendar state");
+  return result;
 }
 export function bindingFingerprint(rows){
   must(Array.isArray(rows)&&rows.length>0&&rows.every(x=>
