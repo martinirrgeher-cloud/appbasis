@@ -504,8 +504,11 @@ test("TB-01C Production: admit ONLY exact signed B31/B31.1/TB-01C + reviewed pol
     });
   }
   const changes=[...net.values()];
-  assert.deepEqual(changes.slice().sort((a,b)=>a.path.localeCompare(b.path)),
-    V2_TB01C_NET_PATHS);
+  // Match exactly the production guard's normalized JSON comparison,
+  // including canonical path/status property ordering.
+  assert.equal(JSON.stringify(changes.map(({path,status})=>({path,status}))
+    .sort((a,b)=>a.path.localeCompare(b.path))),
+    JSON.stringify(V2_TB01C_NET_PATHS));
   const input={...good,
     baseline:{...baseline,sourceSha:V2_TB01C_SIGNED_BASE},
     pr:{...maintenancePr(942,SHA,HEAD),
