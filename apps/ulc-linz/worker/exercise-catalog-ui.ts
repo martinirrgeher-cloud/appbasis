@@ -3464,18 +3464,25 @@ function downloadExerciseCatalogImportLog() {
   );
 }
 
-async function downloadExerciseCatalogWorkbook(path, filename, successMessage) {
+async function downloadExerciseCatalogWorkbook(path, filename, successMessage, itemIds = null) {
   if (!exerciseCatalogReady || exerciseCatalogBusy) return;
   setExerciseCatalogBusy(true);
   showMessage(elements.exerciseCatalogMessage, "");
   showMessage(elements.exerciseCatalogSuccess, "");
 
   try {
+    const filtered = itemIds !== null;
+    if (filtered && itemIds.length > 5000) {
+      showMessage(elements.exerciseCatalogMessage, "Es können höchstens 5000 Übungen auf einmal exportiert werden.");
+      return;
+    }
     const response = await fetch(path, {
-      method: "GET",
+      method: filtered ? "POST" : "GET",
       headers: {
         accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ...(filtered ? { "content-type": "application/json" } : {}),
       },
+      ...(filtered ? { body: JSON.stringify({ itemIds }) } : {}),
     });
     if (!response.ok) {
       const error = new Error("EXERCISE_CATALOG_WORKBOOK_DOWNLOAD_FAILED");
@@ -3671,10 +3678,14 @@ elements.exerciseCatalogTemplate?.addEventListener("click", () => {
   );
 });
 elements.exerciseCatalogExport?.addEventListener("click", () => {
+  // Export exactly the visible filters. The server independently checks every
+  // ID against the authenticated organization's current authorized catalog.
+  const itemIds = exerciseCatalogFilteredItems().map((item) => item.id);
   void downloadExerciseCatalogWorkbook(
     "/api/modules/exercise-catalog/export.xlsx",
     "ulc-uebungskatalog-export.xlsx",
-    "Übungskatalog wurde exportiert.",
+    "Gefilterter Übungskatalog wurde exportiert.",
+    itemIds,
   );
 });
 elements.exerciseCatalogNew?.addEventListener("click", newExerciseCatalogItem);
