@@ -14,6 +14,7 @@ import { UlcLinzAuthorizationDeniedError } from "../worker/authorization";
 import {
   createUlcExerciseCatalogWorkbook,
 } from "../worker/exercise-catalog-exchange";
+import type { UlcExerciseCatalogOverview } from "../worker/exercise-catalog-service";
 import { createGeneratedWorker } from "../worker/index";
 import type { GeneratedPostgresApplicationRuntime } from "../worker/postgres";
 import {
@@ -2245,6 +2246,110 @@ describe("generated identity+permissions Worker entrypoint", () => {
     }
   });
 
+  it("B40 exports only visible authorized IDs as XLSX, without mutating catalog or accepting foreign scope", async () => {
+    const sample = {
+      id: "exercise-1",
+      organizationId: "verein-1",
+      name: "Sprint",
+      categoryKey: "max_velocity" as const,
+      subcategory: "Lauf",
+      difficultyKey: null,
+      goal: null,
+      description: null,
+      coachingCues: null,
+      commonMistakes: null,
+      equipment: [],
+      videoUrl: null,
+      videoUrls: [],
+      groupIds: [],
+      similarExerciseIds: [],
+      parameters: [],
+      isActive: true,
+      isFavorite: false,
+    };
+    const catalog: UlcExerciseCatalogOverview = {
+      items: [sample, {...sample, id: "exercise-2", name: "Sprung"}],
+      trainingGroups: [],
+    };
+    const base = runtime();
+    let readCalls = 0;
+    let writeCalls = 0;
+    const worker = createGeneratedWorker(() => ({
+      ...base,
+      exerciseCatalog: {
+        ...base.exerciseCatalog,
+        async list(organizationId, actorPrincipalId) {
+          expect(organizationId).toBe("verein-1");
+          expect(actorPrincipalId).toBe(currentIdentity.identity.identityId);
+          readCalls += 1;
+          return catalog;
+        },
+        async create() {
+          writeCalls += 1;
+          throw new Error("export cannot create");
+        },
+      },
+    }));
+    const path = "https://ulc.example.test/api/modules/exercise-catalog/export.xlsx";
+    const request = (itemIds: unknown, cookie = currentIdentity.sessionToken) =>
+      new Request(path, { method: "POST", headers: {
+        cookie,
+        "content-type": "application/json",
+      }, body: JSON.stringify({ itemIds }) });
+
+    const filtered = await worker.fetch(request(["exercise-2"]), validEnv);
+    expect(filtered.status).toBe(200);
+    expect(filtered.headers.get("cache-control")).toBe("private, no-store");
+    expect(filtered.headers.get("content-disposition"))
+      .toContain("ulc-uebungskatalog-export.xlsx");
+    expect(new Uint8Array(await filtered.arrayBuffer())).toEqual(
+      createUlcExerciseCatalogWorkbook(
+        {...catalog, items: [catalog.items[1]!] }, "export"),
+    );
+    expect(readCalls).toBe(1);
+
+    const zero = await worker.fetch(request([]), validEnv);
+    expect(zero.status).toBe(200);
+    expect(new Uint8Array(await zero.arrayBuffer())).toEqual(
+      createUlcExerciseCatalogWorkbook({...catalog, items: []}, "export"),
+    );
+
+    const complete = await worker.fetch(new Request(path, {
+      headers: {cookie: currentIdentity.sessionToken},
+    }), validEnv);
+    expect(complete.status).toBe(200);
+    expect(new Uint8Array(await complete.arrayBuffer())).toEqual(
+      createUlcExerciseCatalogWorkbook(catalog, "export"),
+    );
+
+    for (const invalid of [
+      ["foreign-exercise-id"],
+      ["exercise-1", "foreign-exercise-id"],
+      ["exercise-1", "exercise-1"],
+      "exercise-1",
+    ]) {
+      const bad = await worker.fetch(request(invalid), validEnv);
+      expect(bad.status).toBe(400);
+      await expect(bad.json()).resolves.toMatchObject({
+        error: { code: "INVALID_EXERCISE_CATALOG_INPUT" },
+      });
+    }
+    const foreignScope = await worker.fetch(new Request(path,{
+      method:"POST", headers:{
+        cookie:currentIdentity.sessionToken,"content-type":"application/json",
+      },body:JSON.stringify({itemIds:["exercise-1"],organizationId:"other"}),
+    }), validEnv);
+    expect(foreignScope.status).toBe(400);
+
+    const noIdentity = await worker.fetch(new Request(path,{
+      method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({itemIds:["exercise-1"]}),
+    }), validEnv);
+    expect(noIdentity.status).not.toBe(200);
+    expect(readCalls).toBe(4 + 2); // selected, empty, complete, two unknown + mixed unknown
+    expect(writeCalls).toBe(0);
+  });
+
   it("previews E6F2 XLSX imports only after edit authorization without applying changes", async () => {
     let editCalls = 0;
     let listCalls = 0;
@@ -2655,20 +2760,34 @@ describe("generated identity+permissions Worker entrypoint", () => {
     expect(jsonResponse.status).toBe(415);
   });
 
-  it("keeps E6F1 workbook endpoints read-only", async () => {
-    const response = await createGeneratedWorker(() => runtime()).fetch(
-      new Request(
-        "https://ulc.example.test/api/modules/exercise-catalog/export.xlsx",
-        {
-          method: "POST",
-          headers: { cookie: currentIdentity.sessionToken },
-        },
-      ),
+  it("keeps E6F1 workbook routes read-only and the import template GET-only", async () => {
+    const worker = createGeneratedWorker(() => runtime());
+    const invalidExport = await worker.fetch(
+      new Request("https://ulc.example.test/api/modules/exercise-catalog/export.xlsx", {
+        method: "POST", headers: { cookie: currentIdentity.sessionToken },
+      }),
       validEnv,
     );
+    expect(invalidExport.status).toBe(400);
 
-    expect(response.status).toBe(405);
-    expect(response.headers.get("allow")).toBe("GET");
+    const templatePost = await worker.fetch(
+      new Request("https://ulc.example.test/api/modules/exercise-catalog/template.xlsx", {
+        method: "POST", headers: { cookie: currentIdentity.sessionToken,
+          "content-type": "application/json" }, body: JSON.stringify({ itemIds: [] }),
+      }),
+      validEnv,
+    );
+    expect(templatePost.status).toBe(405);
+    expect(templatePost.headers.get("allow")).toBe("GET");
+
+    const exportPut = await worker.fetch(
+      new Request("https://ulc.example.test/api/modules/exercise-catalog/export.xlsx", {
+        method: "PUT", headers: { cookie: currentIdentity.sessionToken },
+      }),
+      validEnv,
+    );
+    expect(exportPut.status).toBe(405);
+    expect(exportPut.headers.get("allow")).toBe("GET, POST");
   });
 
   it("reports read-only exercise catalog access without granting edit", async () => {
