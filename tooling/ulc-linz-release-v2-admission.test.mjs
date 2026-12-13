@@ -558,3 +558,58 @@ test("B21 admission accepts only exact reviewed ANW first-attempt policy recover
       ?{...x,pr:{...x.pr,head:{...x.pr.head,sha:HEAD}}}:x)}});
   fail({...entry,compare:{...recoveredCompare,total_commits:8}});
 });
+
+
+test("ANW-03 one-time policy-only V2 bridge keeps cumulative risk CRITICAL and requires actual main CI",()=>{
+  const {ANW03_SIGNED_PRODUCTION_SOURCE,ANW03_SOURCE_CHAIN,
+    ANW03_POLICY_FILES,ANW03_CLEANUP_MERGE,ANW03_APP_MERGE}=chainFixture;
+  const policySha="f".repeat(40);
+  const old=[ANW03_CLEANUP_MERGE,ANW03_APP_MERGE];
+  const historical=ANW03_SOURCE_CHAIN.map((entry,i)=>({
+    pr:{
+      number:entry.number,merged:true,merged_at:"2026-12-13T10:20:00Z",
+      merge_commit_sha:entry.sha,
+      base:{ref:"main",sha:i===0?ANW03_SIGNED_PRODUCTION_SOURCE:old[i-1]},
+      head:{sha:entry.head,repo:{full_name:"martinirrgeher-cloud/appbasis",
+        owner:{login:"martinirrgeher-cloud"}}},
+      user:{login:"martinirrgeher-cloud"},
+    },
+    changes:entry.changed.map(x=>({...x})),
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  }));
+  const allChanges=[
+    ...historical.flatMap(s=>s.changes),
+    ...ANW03_POLICY_FILES,
+  ];
+  const current={
+    ...good,
+    baseline:{...baseline,sourceSha:ANW03_SIGNED_PRODUCTION_SOURCE},
+    mainSha:policySha,
+    pr:{...pr,number:928,merge_commit_sha:policySha},
+    compare:{status:"ahead",total_commits:3,commits:[
+      {sha:ANW03_CLEANUP_MERGE},{sha:ANW03_APP_MERGE},{sha:policySha},
+    ]},
+    changes:allChanges,
+    sourceChainEvidence:{
+      mode:"anw03-post-cleanup-policy-bridge",
+      segments:historical,finalChanges:ANW03_POLICY_FILES,
+    },
+  };
+  const accepted=admitV2Release(current);
+  assert.equal(accepted.risk,"CRITICAL");
+  assert.equal(accepted.sourceMode,
+    "one-time-reviewed-anw03-post-cleanup-policy-bridge");
+  assert.equal(accepted.reviewed.sourceSha,policySha);
+  fail({...current,mainCiPassed:false});
+  fail({...current,sourceChainEvidence:undefined});
+  fail({...current,sourceChainEvidence:{...current.sourceChainEvidence,
+    mode:"post-b19-checkpoint"}});
+  fail({...current,sourceChainEvidence:{...current.sourceChainEvidence,
+    segments:historical.map((s,i)=>i===1?{...s,verifiedReview:false}:s)}});
+  fail({...current,sourceChainEvidence:{...current.sourceChainEvidence,
+    finalChanges:[...ANW03_POLICY_FILES,
+      {status:"M",path:"apps/ulc-linz/worker/ui.ts"}]}});
+  fail({...current,compare:{status:"ahead",total_commits:4,commits:[
+    ...current.compare.commits,{sha:"c".repeat(40)},
+  ]}});
+});
