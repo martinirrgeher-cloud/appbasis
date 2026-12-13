@@ -20,7 +20,10 @@ describe("ULC training documentation UI", () => {
     expect(ULC_TRAINING_DOCUMENTATION_HTML).toContain('id="training-documentation-add-exercise"');
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("trainingDocumentationVisibleSubjects");
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("trainingDocumentationGroupRequired");
-    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("day.plan?.planDate || trainingDocumentationElements.date?.value");
+    // The start POST uses the loaded day, not the current picker or a stale plan.
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("const sessionDate = day.sessionDate;");
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("trainingDocumentationSelectionMatchesLoadedDay()");
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).not.toContain("day.plan?.planDate || trainingDocumentationElements.date?.value");
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain("Spontantraining gestartet.");
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).not.toContain("!day.plan ||");
   });
