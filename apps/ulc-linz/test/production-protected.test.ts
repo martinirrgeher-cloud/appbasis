@@ -100,21 +100,36 @@ describe("ULC production private protected entrypoint", () => {
     expect(mapping).toContain("status: 409");
   });
 
-  it("uses the protected entrypoint only for the existing private production refresh", () => {
+  it("binds the current protected Production-only release to the canonical ULC entrypoint", () => {
     const workflow = readFileSync(
-      new URL(
-        "../../../.github/workflows/m6-ulc-production-runtime-refresh-config.yml",
-        import.meta.url,
-      ),
-      "utf8",
+      new URL("../../../.github/workflows/ulc-linz-production-only-release.yml", import.meta.url), "utf8",
     );
-    expect(workflow).toContain(
-      "entrypoint: './worker/production-protected.ts'",
+    const adapter = readFileSync(
+      new URL("../../../tooling/ulc-linz-k04-canonical-release-adapter.mjs", import.meta.url), "utf8",
     );
-    expect(workflow).not.toContain(
-      "entrypoint: './worker/index.ts'",
+    const runner = readFileSync(
+      new URL("../../../tooling/ulc-linz-production-only-release.mjs", import.meta.url), "utf8",
     );
-    expect(workflow).toContain('test "$GITHUB_REF" = "refs/heads/main"');
-    expect(workflow).toContain("REFRESH-CONFIGURE-ULC-PRODUCTION-RUNTIME");
+
+    expect(adapter).toContain('K04_ENTRYPOINT="./worker/canonical-protected.ts"');
+    expect(adapter).toContain("entrypoint:K04_ENTRYPOINT");
+    expect(adapter).toContain("production=Object.freeze({...productionBase,workers_dev:true})");
+    expect(adapter).toContain("must(cfg.main===K04_ENTRYPOINT");
+    expect(adapter).not.toContain('K04_ENTRYPOINT="./worker/index.ts"');
+
+    expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).toContain("environment: m4-dr");
+    expect(workflow).toContain("ULC-PRODUCTION-ONLY-APPROVED");
+    expect(workflow).toContain("refs/heads/main");
+    expect(workflow).toContain('test "$GITHUB_RUN_ATTEMPT" = "1"');
+    for (const phase of ["preflight", "build", "upload", "deploy", "record"]) {
+      expect(workflow).toContain(`node tooling/ulc-linz-production-only-release.mjs ${phase}`);
+    }
+
+    expect(runner).toContain("renderK04CanonicalWorkerConfigs({");
+    expect(runner).toContain("const prodFile=join(APP,PROD_CONFIG)");
+    expect(runner).toContain('"--cwd","../ulc-linz","--config",PROD_CONFIG');
+    expect(runner).toContain('"--name",K04_PRODUCTION_WORKER');
   });
+
 });
