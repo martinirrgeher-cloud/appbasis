@@ -16,7 +16,7 @@ function signedT50Input() {
   const source=execFileSync("git",
     ["show",HISTORICAL_BLOCKS_COMMIT+":"+HISTORICAL_BLOCKS_PATH],
     {encoding:"utf8",maxBuffer:2*1024*1024});
-  assert.equal((source.match(/for \\(const category of EXERCISE_CATEGORIES\\)/g)||[]).length,2,
+  assert.equal((source.match(/for \(const category of EXERCISE_CATEGORIES\)/g)||[]).length,2,
     "Immutable T50 compatibility fixture must retain exactly two old category lists");
   return source;
 }
