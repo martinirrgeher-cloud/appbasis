@@ -17,18 +17,20 @@ import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {
   resolveUlcLinzD4PreviewHyperdrives,validateUlcLinzD4PreviewDatabaseUrls,
 } from "./ulc-linz-d4-preview-hyperdrive.mjs";
-import {
-  renderK04CanonicalWorkerConfigs,normalizeK04LiveWorkerBindings,
-} from "./ulc-linz-k04-canonical-release-adapter.mjs";
+import {normalizeK04LiveWorkerBindings}
+  from "./ulc-linz-k04-canonical-release-adapter.mjs";
+import {K04_FIX_EVIDENCE}
+  from "./ulc-linz-k04-stage-fix-contract.mjs";
 import {trafficVersion,providerOrigin,parseUpload}
   from "./ulc-linz-t45-worker-only-release.mjs";
 import {P05_REVISION} from "./ulc-linz-p05-stage-candidate.mjs";
 import {
   B31_WORKFLOW,B31_EVIDENCE,B31_STATUS,B31_STAGE,B31_PRODUCTION,
-  B31_STAGE_URL,assertB31Session,assertB31WorkerRoutes,
+  B31_STAGE_URL,B31_K04_BOOTSTRAP,assertB31Session,assertB31WorkerRoutes,
   assertB31Bindings,bindingFingerprint,assertB31CandidateBindings,
   assertB31ImmutableLive,assertB31RollbackTarget,
   makeB31Receipt,normalizeB31Evidence,
+  assertB31K04BootstrapEvidence,renderB31CanonicalConfigs,
 } from "./ulc-linz-b31-stage-contract.mjs";
 
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
@@ -191,6 +193,21 @@ async function evidenceById(id){
   const statuses=await github("/deployments/"+id+"/statuses?per_page=1");
   must(Array.isArray(statuses)&&statuses.length===1,
     "signed Stage evidence missing successful status");
+  // The actual live Stage was updated by the independently signed K04 FIX
+  // after P05. Do not pass that deployment through the P05/B31 job shape.
+  // This exception is pinned to precisely ONE completed signed Stage fix.
+  if(Number(id)===B31_K04_BOOTSTRAP.evidenceId){
+    const pinned=B31_K04_BOOTSTRAP;
+    const [run,jobs,stageBindings]=await Promise.all([
+      github("/actions/runs/"+pinned.runId),
+      github("/actions/runs/"+pinned.runId+"/jobs?per_page=100&page=1"),
+      versionBindings(B31_STAGE,pinned.stageVersion),
+    ]);
+    return assertB31K04BootstrapEvidence({
+      deployment:item,status:statuses,run,jobs,
+      stageVersion:pinned.stageVersion,stageBindings,
+    });
+  }
   const status=statuses[0];
   const runRecord=normalizedPayload(item);
   const runNumber=runRecord?.runId;
@@ -239,6 +256,9 @@ async function latestStageEvidence(){
   };
   const b31=await read(B31_EVIDENCE);
   if(b31)return evidenceById(b31.id);
+  // One-time signed K04 Stage FIX takes precedence over older P05.
+  const k04=await read(K04_FIX_EVIDENCE);
+  if(k04)return evidenceById(k04.id);
   const legacy=await read(LEGACY_ENV);
   must(legacy!==null,
     "no independently signed Stage bootstrap receipt; manual recovery needed");
@@ -269,6 +289,9 @@ async function preflight(){
   must(previous.toStageVersion===actual.stageVersion&&
     previous.toBuildSha===actual.stageBuildSha,
     "live Stage does not match last signed healthy receipt");
+  if(previous.mode!=="legacy-p05")must(
+    previous.stageBindingsDigest===bindingFingerprint(actual.stageBindings),
+    "live Stage bindings differ from authenticated K04/B31 predecessor");
   const targets=await previewDatabase();
   const ids=assertB31Bindings(actual.stageBindings,actual.productionBindings);
   must(ids.stage.applicationHyperdriveId===targets.application.id&&
@@ -285,7 +308,7 @@ async function preflight(){
     const target=await evidenceById(previous.previousEvidenceId);
     const targetBindings=await versionBindings(B31_STAGE,target.toStageVersion);
     const safeTarget={...target,
-      stageBindingsDigest:target.mode==="legacy-p05"?
+      stageBindingsDigest:["legacy-p05","k04-stage-fix"].includes(target.mode)?
         previous.fromStageBindingsDigest:target.stageBindingsDigest};
     const targetBuild=buildSha(targetBindings);
     assertB31Bindings(targetBindings,actual.productionBindings);
@@ -349,7 +372,7 @@ async function build(){
   run("pnpm",["--filter","@appbasis/app-ulc-linz","typecheck"],{offline:true});
   run("node",["--test","tooling/ulc-linz-b31-stage-contract.test.mjs"],
     {offline:true});
-  const pair=renderK04CanonicalWorkerConfigs({
+  const pair=renderB31CanonicalConfigs({
     buildSha:sha(),stageBindings:s.stageBindings,
     productionBindings:s.productionBindings});
   const cfg=pair.stage;
