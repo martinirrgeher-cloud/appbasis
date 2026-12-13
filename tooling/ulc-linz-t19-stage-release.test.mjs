@@ -116,41 +116,13 @@ describe("T19 isolated stage derivative", () => {
     assert.ok(revised.includes('block.revision.category !== category'));
     assert.ok(revised.includes('trainingBlockElements.filterReset?.addEventListener("click", resetTrainingBlockFilters)'));
   });
-  it("runs guarded database preflight inside the already-installed immutable T19 tree", async () => {
-    const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
-    const start = workflow.indexOf("      - name: Check real Stage schema, exact application role and essential protection (read only)");
-    const end = workflow.indexOf("\n      - name:",start+12);
-    assert.ok(start >= 0 && end > start);
-    const step = workflow.slice(start,end);
-    assert.match(step, /set -euo pipefail\n\s+# Dependencies are installed ONLY in this pinned T19 build worktree\.\n\s+cd "\$BUILD_ROOT"\n\s+node --input-type=module/);
-    assert.match(step, /createPostgresDatabase/);
-    assert.doesNotMatch(step, /CLOUDFLARE_API_WRITE_TOKEN|PRODUCTION_DATABASE_URL/);
-  });
-  it("verifies TESTVERSION in /app.js rather than falsely requiring it in HTML", async () => {
-    const workflow = await readFile(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml", import.meta.url), "utf8");
-    const uiSource = await readFile(new URL("../apps/ulc-linz/worker/ui.ts", import.meta.url), "utf8");
-    const indicatorSource = await readFile(new URL("../apps/ulc-linz/worker/environment-indicator-ui.ts", import.meta.url), "utf8");
-    assert.match(uiSource, /\$\{ULC_ENVIRONMENT_HTML\}/);
-    assert.match(uiSource, /\$\{ULC_ENVIRONMENT_SCRIPT\}/);
-    assert.match(uiSource, /if \(pathname === "\/app\.js"\)/);
-    assert.match(indicatorSource, /message\.textContent = "Separate Testumgebung/);
-    const start = workflow.indexOf("      - name: Verify Stage HTML and JS separately");
-    assert.ok(start >= 0);
-    const step = workflow.slice(start);
-    assert.match(step, /if: inputs\.mode == 'deploy' \|\| inputs\.mode == 'verify'/);
-    assert.match(step, /\$STAGE_ORIGIN\/app\.js/);
-    assert.match(step, /grep -F 'id="ulc-environment-indicator"' "\$page"/);
-    assert.match(step, /grep -F 'label\.textContent = "TESTVERSION"' "\$script"/);
-    assert.match(step, /grep -F 'message\.textContent = "Separate Testumgebung' "\$script"/);
-    assert.doesNotMatch(step, /grep -F 'Separate Testumgebung' "\$page"/);
-    assert.match(step, /diff -q "\$RUNNER_TEMP\/production-version-before\.txt" "\$RUNNER_TEMP\/production-version-after\.txt"/);
-    assert.match(workflow, /verify\) test "\$CONFIRMATION" = VERIFY-ULC-T22-STAGE/);
-    assert.match(workflow, /- verify/);
-    const deployStart = workflow.indexOf("      - name: Deploy reviewed T20/T21/T22 UI only to isolated Stage Worker");
-    assert.ok(deployStart >= 0, "required Stage-only deploy step missing");
-    const deployStep = workflow.slice(deployStart);
-    assert.match(deployStep, /if: inputs\.mode == 'deploy'/);
-    assert.ok(!deployStep.includes("--name appbasis-ulc-linz-production"));
+  it("keeps Stage TESTVERSION initializer isolated in the current UI and app.js", async () => {
+    const uiSource=await readFile(new URL("../apps/ulc-linz/worker/ui.ts",import.meta.url),"utf8");
+    const indicatorSource=await readFile(new URL("../apps/ulc-linz/worker/environment-indicator-ui.ts",import.meta.url),"utf8");
+    assert.match(uiSource,/\$\{ULC_ENVIRONMENT_HTML\}/);
+    assert.match(uiSource,/\$\{ULC_ENVIRONMENT_SCRIPT\}/);
+    assert.match(uiSource,/if \(pathname === "\/app\.js"\)/);
+    assert.match(indicatorSource,/message\.textContent = "Separate Testumgebung/);
   });
   it("refuses cross-Worker/cross-database config, preserves exact stage flags",()=>{
     const cfg=renderUlcT19StageConfig({

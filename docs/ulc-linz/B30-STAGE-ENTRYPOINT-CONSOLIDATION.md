@@ -1,0 +1,34 @@
+# B30 — Stage-Release-Einstiegspunkte konsolidieren
+
+Stand: 13. Dezember 2026. **SOURCE ONLY. NO MERGE / STAGE / PRODUCTION / PROVIDER WRITE.**
+
+## Befund am B29-Main (`3ce052c782c868e53b8aa445dbd71dbd2e06b3b4`)
+
+- **T19/T22 Protected Preview Stage Release** (`ulc-linz-t19-protected-stage-release.yml`, rund 409 Zeilen): Ein manuell deploybarer historischer T19-Worker, in dessen isolierten Quellbaum nur die hashfixierten T20/T21/T22-Oberflächen nachgezogen werden. Das ist keine Stage-Fassung der aktuellen Anwendung. Ein Wiederstart würde unter Umständen ältere Funktionen in Stage wiederherstellen, nicht einen aktuellen Stand.
+- **T32 Stage Readonly Preflight** (`ulc-linz-t32-stage-readonly-preflight.yml`, rund 235 Zeilen): an den historischen T31-Brückenschritt, den damaligen 69-Tabellen-Stand und die T29-Freigaben gebunden. Keine allgemeine Recovery-Funktion; ausschließlich eigenes YAML-Contract-Testskript.
+- **ULC Linz – Update veröffentlichen** (`ulc-linz-worker-release.yml`, rund 159 Zeilen): manueller zweistufiger Job: zuerst Stage und danach Production (`needs: testversion-worker-only`). T48/T49-Quelle und 70-Tabellen-Kandidaten, also nicht der aktuelle kanonische Production-only V2-Weg. Für aktuelle Releases unnötige Kopplung zwischen Stage und Production.
+- **ULC Linz – Testversion aktualisieren** (`ulc-linz-stage-worker-update.yml`): ist weiterhin vorhanden, aber Runner `ulc-linz-stage-worker-update.mjs` prüft ausdrücklich den signierten P04-Vorgänger und baut ausschließlich P05. Deshalb **nicht als aktuelle, allgemeine Stage-Update-Funktion verkaufen oder auf Verdacht umfunktionieren**.
+
+## Änderungen B30
+
+1. Entferne die drei überholten GitHub-Operator-Workflows T19/T22, T32 und den kombinierten Stage→Production-Release.
+2. Entferne den ausschließlich die T32-YAML prüfenden Regressionstest.
+3. Behalte die nicht ausschließlich operatorbezogenen T19-/T20-/T21-/T22-Quell- und Stage-Isolationsprüfungen. Zwei reine T19-Workflowtext-Prüfungen fallen weg; stattdessen wird der konkrete weiterhin aktive UI-Testversions-Indikator direkt geprüft.
+4. Eine zentrale Negativregression verbietet erneute Verwendung dieser Workflows in CI/anderen Workflows und verlangt die weiter notwendigen Production-/K2-/Herkunftsschutzpfade.
+5. Keine Runtime- oder Provider-Änderung. Ein eventuell bereits ausgelöster historischer GitHub-Run wird nicht abgebrochen, ältere Signaturen oder Releases werden nicht aus GitHub gelöscht.
+
+## Zielbild für **ein** wiederverwendbares Stage Recovery / Release
+
+**Diese Architektur ist noch nicht implementiert und ausdrücklich nicht produktionsreif.**
+
+Ein sinnvoller zukünftiger Stage-only-Operator müsste:
+- Vor jeder Provider-Mutation prüfen: aktueller `main` + vollständig grüne CI, signierter Ausgangszustand mit Cloudflare-Version-ID, unveränderter Production-Worker, exakter Preview-Datenbankursprung und beide Stage-Hyperdrives inklusive Auth-/Bindings;
+- über genau eine Stage-Environment-Freigabe entscheiden, ob er eine neue vollständige Stage-Version deployt **oder** gezielt eine bereits signierte, zuvor gesunde Cloudflare Stage-Version auf 100 % zurückschaltet;
+- jede Abweichung vor Traffic-Änderung stoppen; keine SQL-/Neon-Migration, keine Rechte/Secrets/Backup-Änderung und kein Production-Traffic;
+- nach dem Umschalten sicherheitskritische GET-/Auth-/UI-Smokes und beide Worker-Versionen lesen und den Erfolg signiert nachweisen; bei Fehlschlag kontrolliert anhalten, nie automatisch eine zweite alte Aktion starten.
+
+**Lücke nach B30:** Eine aktuelle, für beliebige neue Main-Commits passende Stage-Release-/Rollback-Funktion wird durch das Entfernen alter Einmal-Workflows nicht geschaffen. Bis ein neues Verfahren unabhängig geprüft ist, keine veralteten P05/T19/T32-Operatoren manuell für moderne App-Releases starten.
+
+## Freigabe und Nachweis
+
+PR-CI Quality Gate + Identity PostgreSQL E2E, V2 Risk, unabhängiger Review. Source-Merge erst nach ausdrücklichem `B30 SOURCE MERGE GO`. Kein Deployment.
