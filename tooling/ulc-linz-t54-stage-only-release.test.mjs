@@ -99,3 +99,35 @@ test("T54 Stage API privacy and unchanged Worker secrets checked after deploymen
  assert.match(code,/APPBASIS_RUNTIME_ENVIRONMENT/);
  assert.match(code,/T54 STAGE LIVE @100% option lifecycle and T52 sets/);
 });
+
+// TP-03: reconstruct the immutable T54 tests from the canonical copies,
+// never from a second tracked historical snapshot.
+test("TP-03 pinned T54 tests reproduce exact historical bytes without duplicate archives",async()=>{
+  const {mkdtemp,readFile:readBytes,rm}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const {existsSync}=await import("node:fs");
+  const {overlayT54SignedTests,assertT54SignedTestBytes,T54_SIGNED_TESTS}=
+    await import("./ulc-linz-t54-signed-test-fixtures.mjs");
+  const temp=await mkdtemp(join(tmpdir(),"ulc-tp03-t54-"));
+  try{
+    assert.equal(T54_SIGNED_TESTS.length,3);
+    await overlayT54SignedTests(temp);
+    for(const x of T54_SIGNED_TESTS){
+      const original=await readBytes(new URL("../"+x.source,import.meta.url));
+      const copied=await readBytes(join(temp,"apps/ulc-linz/test",x.target));
+      assert.deepEqual(copied,original,"historical test changed: "+x.name);
+      assertT54SignedTestBytes(copied,x.blobSha);
+      assert.throws(()=>assertT54SignedTestBytes(
+        Buffer.concat([copied,Buffer.from("\\n// drift")]),x.blobSha),
+        /signed test source drift/);
+      assert.equal(existsSync(new URL("../tooling/ulc-linz-t54-fixtures/"+
+        x.name+".test.ts",import.meta.url)),false,
+        "retired duplicate T54 fixture must not reappear");
+    }
+    const runner=await script();
+    assert.match(runner,/overlayT54SignedTests\\(root.stageRoot\\)/);
+    const offline=await readFile(path("tooling/ulc-linz-t54-option-offline-check.mjs"),"utf8");
+    assert.match(offline,/overlayT54SignedTests\\(root\\)/);
+  }finally{await rm(temp,{recursive:true,force:true});}
+});

@@ -2,11 +2,12 @@
  * Provider-free full Stage/Production typecheck and option-lifecycle tests.
  * Reconstructs from immutable T52 provenance; does not execute SQL/Cloudflare.
  */
-import {cp} from "node:fs/promises";
+
 import {spawnSync} from "node:child_process";
 import {join} from "node:path";
 import {assembleT54VocabularyCandidate} from "./ulc-linz-t54-option-overlay.mjs";
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
+import {overlayT54SignedTests} from "./ulc-linz-t54-signed-test-fixtures.mjs";
 
 function run(cmd,args,cwd){
  const r=spawnSync(cmd,args,{cwd,stdio:"inherit",
@@ -21,12 +22,7 @@ try{
  for(const root of [proof.stageRoot,proof.productionRoot]){
   run("node",[join(process.cwd(),
     "tooling/ulc-linz-t30-test-fixture.mjs"),root],process.cwd());
-  await cp("tooling/ulc-linz-t54-fixtures/exercise-options-lifecycle.test.ts",
-    join(root,"apps/ulc-linz/test/t54-exercise-options-lifecycle.test.ts"));
-  await cp("tooling/ulc-linz-t54-fixtures/training-block-category-gate.test.ts",
-    join(root,"apps/ulc-linz/test/t54-training-block-category-gate.test.ts"));
-  await cp("tooling/ulc-linz-t54-fixtures/standard-module-inactive-duplicates.test.ts",
-    join(root,"apps/ulc-linz/test/t54-standard-module-inactive-duplicates.test.ts"));
+  await overlayT54SignedTests(root);
   run("pnpm",["install","--frozen-lockfile"],root);
   run("pnpm",["--filter","@appbasis/app-ulc-linz","typecheck"],root);
   run("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
