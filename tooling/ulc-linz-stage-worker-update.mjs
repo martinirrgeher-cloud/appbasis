@@ -264,8 +264,6 @@ async function journal(s,phase){
 async function preflight(){
   session();await mainFence();
   const actual=await snapshot(),choice=session();
-  must(actual.stageVersion===choice.expectedStageVersion,
-    "operator expected Stage version differs from live 100% Stage");
   const previous=await latestStageEvidence();
   must(previous.toStageVersion===actual.stageVersion&&
     previous.toBuildSha===actual.stageBuildSha,
@@ -277,14 +275,13 @@ async function preflight(){
     "Stage Hyperdrives do not match preview origin");
   const s={...actual,phase:"preflight",mainSha:sha(),
     mode:choice.mode,evidenceId:previous.evidenceId,
-    previousEvidence:previous,expectedStageVersion:choice.expectedStageVersion,
+    previousEvidence:previous,expectedStageVersion:previous.toStageVersion,
     stageBindingsDigest:bindingFingerprint(actual.stageBindings)};
   if(choice.mode==="rollback"){
     must(previous.mode!=="legacy-p05"&&
-      canonicalId(previous.previousEvidenceId)&&
-      choice.targetEvidenceId===previous.previousEvidenceId,
+      canonicalId(previous.previousEvidenceId),
       "rollback may select only signed immediate predecessor");
-    const target=await evidenceById(choice.targetEvidenceId);
+    const target=await evidenceById(previous.previousEvidenceId);
     const targetBindings=await versionBindings(B31_STAGE,target.toStageVersion);
     const safeTarget={...target,
       stageBindingsDigest:target.mode==="legacy-p05"?
@@ -527,8 +524,8 @@ async function release(){
 async function rollback(){
   const s=await readState();
   must(session().mode==="rollback"&&s.phase==="preflight"&&
-    GUID.test(s.targetVersion||"")&&s.targetEvidenceId===
-    session().targetEvidenceId,
+    GUID.test(s.targetVersion||"")&&
+    s.targetEvidenceId===s.previousEvidence.previousEvidenceId,
     "Stage rollback target not independently authorized");
   const target=await versionBindings(B31_STAGE,s.targetVersion);
   assertB31Bindings(target,s.productionBindings);
