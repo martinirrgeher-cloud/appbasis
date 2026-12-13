@@ -509,7 +509,6 @@ test("B32.3: retired source-policy workflows remain absent, source regressions r
     "tooling/ulc-linz-k03-route-contract.test.mjs",
     "tooling/ulc-linz-k03b-parity.test.mjs",
     "tooling/ulc-linz-k03c-canonical-parity.test.mjs",
-    "tooling/ulc-linz-p05-stage-candidate.test.mjs",
     "tooling/ulc-linz-t45-worker-only-release.test.mjs",
     "tooling/ulc-linz-t45-catalog-import-repair.test.mjs",
     "tooling/ulc-linz-permanent-release.test.mjs",
@@ -522,6 +521,10 @@ test("B32.3: retired source-policy workflows remain absent, source regressions r
     assert.ok(existsSync(at(path)),"source regression removed: "+path);
     assert.ok(ci.includes("./"+path),"source regression not in central CI: "+path);
   }
+  // B36: obsolete P05 full historic Worker replay is retired, not merely skipped.
+  const retiredB36P05="tooling/ulc-linz-p05-stage-candidate.test.mjs";
+  assert.equal(existsSync(at(retiredB36P05)),false,"B36 old P05 replay must stay deleted");
+  assert.ok(!ci.includes("./"+retiredB36P05),"B36 old P05 replay cannot return to CI");
   for(const path of [
     ".github/workflows/ulc-linz-k03c-canonical-build.yml",
     ".github/workflows/ulc-linz-production-only-source-policy.yml",
