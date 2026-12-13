@@ -274,7 +274,7 @@ test("B28: retired T54 incident-only operators have no executable entrypoint or 
     assert.ok(!ci.includes(path),"CI still calls retired T54 incident source: "+path);
     assert.ok(!scripts.includes(path),"package script still calls retired T54 incident code: "+path);
   }
-  const oldNames=retiredSources.filter(x=>!x.endsWith(".test.mjs")).map(basename);
+  const oldNames=retiredSources.filter(x=>!x.endsWith(".test.mjs")).map(path=>basename(path));
   for(const file of readdirSync(at("tooling")).filter(x=>x.endsWith(".mjs"))){
     const body=readFileSync(at("tooling/"+file),"utf8");
     for(const name of oldNames){
