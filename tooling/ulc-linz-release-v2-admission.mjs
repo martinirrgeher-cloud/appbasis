@@ -441,7 +441,7 @@ export const V2_TB01C_NET_PATHS=Object.freeze([
   ["M","tooling/ulc-linz-stage-worker-update.test.mjs"],
   ["M","tooling/ulc-linz-t23-production-workflow.test.mjs"],
   ["M","tooling/ulc-linz-t50-shared-block-categories.test.mjs"],
-].map(([status,path])=>({status,path})).sort((a,b)=>a.path.localeCompare(b.path)));
+].map(([status,path])=>({path,status})).sort((a,b)=>a.path.localeCompare(b.path)));
 const sameMaintenancePaths=(changes,expected)=>
   Array.isArray(changes)&&changes.length===expected.length&&
   JSON.stringify(changes.map(x=>[x.status,x.path])
