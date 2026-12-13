@@ -64,7 +64,8 @@ describe("U14/Kindertraining detailed attendance service", () => {
     await expect(kids.readSnapshot("org", "irrgeher-group", "2026-11-07"))
       .rejects.toThrow();
     expect(env.moduleGroups.readGroupId).toHaveBeenCalledWith("org", "u14");
-    expect(env.moduleGroups.readGroupId).toHaveBeenCalledWith("org", "kindertraining");
+    // ANW-05A: Kids selects its active exact-name group, never the unrelated IRG mapping.
+    expect(env.moduleGroups.readGroupId).not.toHaveBeenCalledWith("org", "kindertraining");
   });
 
   it("refuses multiple matching child groups rather than selecting one arbitrarily", async () => {
