@@ -86,7 +86,7 @@ test("B31 canonical Stage-only release and rollback remain isolated from histori
  assert.match(stageOnly,/^  stage-only:/m);
  assert.match(stageOnly,/environment: generated-preview-ulc-linz/);
  assert.match(stageOnly,/B31_GO: \${{ inputs.approval }}/);
- assert.match(stageOnly,/B31_EXPECTED_MAIN_SHA: \${{ inputs.expected_main_sha }}/);
+ assert.match(stageOnly,/B31_EXPECTED_MAIN_SHA: \${{ github.sha }}/);
  assert.doesNotMatch(stageOnly,/^  production-worker-only:/m);
  assert.doesNotMatch(stageOnly,/CLOUDFLARE_API_WRITE_TOKEN/);
  assert.ok(production.includes('TARGET_WORKER: appbasis-ulc-linz-production'));
