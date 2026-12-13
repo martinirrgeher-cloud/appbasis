@@ -162,25 +162,23 @@ describe("ULC P04-A closed pilot – no production actions", () => {
     expect(workflow).toContain("result?.historicalRestorePromotionAuthorized !== false");
   });
 
-  it("requires a fresh, manual, main-only production approval for each of the eight steps", async () => {
-    const workflow = await file(".github/workflows/m6-ulc-production-refresh-chain.yml");
-    const head = workflow.slice(0, workflow.indexOf("\npermissions:"));
-    const expected = [
-      "runtime_refresh", "private_deploy", "security_smoke",
-      "lifecycle_preflight", "composition_gate", "pilot_ingress",
-      "smoke_principal", "post_deploy_smoke",
-    ];
-    const options = [...head.matchAll(/^          - ([a-z_]+)$/gm)].map((match) => match[1]);
-    expect(options).toEqual(expected);
-    expect(head).toContain("workflow_dispatch:");
-    expect(head).toContain("approve_step:");
-    expect(head).toContain("default: false");
-    expect(workflow).toContain("if: github.ref == 'refs/heads/main'");
-    expect(workflow).toContain('test "$APPROVE_STEP" = true');
-    expect(workflow).toContain('test "$GITHUB_RUN_ATTEMPT" = 1');
-    expect(workflow).toContain("run_attempt == 1");
-    expect(workflow).toContain("assert_main_head");
-    expect(workflow).toContain("latest_success_run");
-    expect(workflow).toContain("No automatic retry will be attempted");
+  it("retired M6 chain cannot be dispatched; canonical Production-only remains protected", async () => {
+    await expect(file(".github/workflows/m6-ulc-production-refresh-chain.yml"))
+      .rejects.toMatchObject({code: "ENOENT"});
+    const workflow = await file(".github/workflows/ulc-linz-production-only-release.yml");
+    expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).not.toContain("  push:");
+    expect(workflow).not.toContain("  pull_request:");
+    expect(workflow).toContain("ULC-PRODUCTION-ONLY-APPROVED");
+    expect(workflow).toContain("refs/heads/main");
+    expect(workflow).toContain("GITHUB_RUN_ATTEMPT");
+    expect(workflow).toContain("environment: m4-dr");
+    for (const phase of ["preflight", "build", "upload", "deploy", "record"]) {
+      expect(workflow).toContain(`node tooling/ulc-linz-production-only-release.mjs ${phase}`);
+    }
+    const emergency = await file(".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml");
+    expect(emergency).toContain("workflow_dispatch:");
+    expect(emergency).toContain("environment: m4-dr");
+    expect(emergency).toContain("DEACTIVATE-ULC-M6-PILOT-INGRESS");
   });
 });
