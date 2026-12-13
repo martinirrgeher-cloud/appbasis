@@ -377,6 +377,21 @@ describe("ULC training block adapter", () => {
     expect(readCurrent).toHaveBeenCalledWith("org-1", created.id);
   });
 
+  it("returns not-found without validating references or writing a revision", async () => {
+    const { blocks, service, getCatalogReadCount } = createService();
+    const readCurrent = vi.spyOn(blocks, "findCurrent");
+    await expect(
+      service.update("org-1", "missing-block", 1, {
+        name: "Cannot update missing block",
+        audienceId: "group-missing",
+        exercises: [{ exerciseId: "missing-exercise" }],
+      }),
+    ).resolves.toBeUndefined();
+    expect(readCurrent).toHaveBeenCalledTimes(1);
+    expect(readCurrent).toHaveBeenCalledWith("org-1", "missing-block");
+    expect(getCatalogReadCount()).toBe(0);
+  });
+
   it("reports a stale revision before validating changed references", async () => {
     const { blocks, service } = createService();
     const created = await service.create("org-1", {
