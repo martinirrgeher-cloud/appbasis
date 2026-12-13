@@ -68,7 +68,12 @@ test("K03a: backend routes preserve separate kids sessions and shared calendars"
     "weekly batch must enforce group scope");
   assert.ok(index.includes('if (request.method!=="GET")'),
     "weekly batch must reject all write methods");
-  assert.ok(index.includes('await Promise.allSettled(query.dates.map'),
+  // ANW-02: batching is delegated to the service, which keeps per-day
+  // Promise.allSettled semantics without repeating masterdata snapshots.
+  const service=await read("apps/ulc-linz/worker/kindertraining-service.ts");
+  assert.ok(index.includes("runtime.kindertraining.readWeekSnapshots("),
+    "weekly route must delegate bounded request-local batch reads");
+  assert.ok(service.includes("return Promise.allSettled(sessionDates.map("),
     "weekly read must preserve independent per-day failures");
   assert.ok(index.includes('headers:{"cache-control":"private, no-store"}'),
     "protected weekly data must never be cached");
