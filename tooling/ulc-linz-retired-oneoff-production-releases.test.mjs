@@ -151,6 +151,11 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-t54-stage-guard-recovery.yml",
   ".github/workflows/ulc-linz-t54-stage-rollback-source-policy.yml",
   ".github/workflows/ulc-linz-t54-stage-guard-recovery-source-policy.yml",
+  // B29: signed K04 canonical Stage repair completed 11–12 Dec; operator-only entrypoints retired.
+  ".github/workflows/ulc-linz-k04-canonical-stage-release.yml",
+  ".github/workflows/ulc-linz-k04-canonical-stage-recovery.yml",
+  ".github/workflows/ulc-linz-k04-stage-fix-release.yml",
+  ".github/workflows/ulc-linz-k04-stage-fix-source-policy.yml",
   // B26: historic T23-version-only manual readiness expired after current V2/K04.
   ".github/workflows/ulc-linz-t26-t23-baseline-readonly.yml",
   ".github/workflows/ulc-linz-t38-one-sheet-offline.yml",
@@ -303,4 +308,61 @@ test("B28: retired T54 incident-only operators have no executable entrypoint or 
     ".github/workflows/ulc-linz-k04-stage-fix-release.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
   ])assert.equal(existsSync(at(path)),true,"preserved historical verifier/current recovery path missing: "+path);
+});
+
+test("B29: signed K04 Stage incident operators are removed without deleting provenance guards",()=>{
+  const retired=[
+    "tooling/ulc-linz-k04-stage-fix-release.mjs",
+    "tooling/ulc-linz-k04-stage-fix-workflow.test.mjs",
+    "tooling/ulc-linz-k04-stage-fix-contract.test.mjs",
+    "tooling/ulc-linz-k04-canonical-stage-recovery.test.mjs",
+    "tooling/ulc-linz-k04-canonical-stage-release.test.mjs",
+  ];
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  const scripts=Object.values(JSON.parse(readFileSync(at("package.json"),"utf8")).scripts||{}).join("\n");
+  for(const path of retired){
+    assert.equal(existsSync(at(path)),false,"retired K04 source/test must stay absent: "+path);
+    assert.ok(!ci.includes(path),"CI still runs retired K04 source/test: "+path);
+    assert.ok(!scripts.includes(path),"package script still runs retired K04 source/test: "+path);
+  }
+  for(const path of [
+    "tooling/ulc-linz-k04-canonical-release-adapter.mjs",
+    "tooling/ulc-linz-k04-canonical-release-adapter.test.mjs",
+    "tooling/ulc-linz-k04-canonical-stage-release.mjs",
+    "tooling/ulc-linz-k04-production-contract.mjs",
+    "tooling/ulc-linz-k04-production-contract.test.mjs",
+    "tooling/ulc-linz-k04-stage-fix-contract.mjs",
+    "tooling/ulc-linz-k04-production-release.mjs",
+    ".github/workflows/ulc-linz-k04-production-source-policy.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    ".github/workflows/ulc-linz-k2-isolated-restore.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+  ])assert.equal(existsSync(at(path)),true,"still consumed evidence/current safeguard missing: "+path);
+  const production=readFileSync(at("tooling/ulc-linz-k04-production-contract.mjs"),"utf8");
+  assert.ok(production.includes("assertK04SignedStageFix"),
+    "historic signed K04 Stage acceptance validator must survive retirement");
+  assert.ok(production.includes("K04_ACCEPTED_STAGE_DEPLOYMENT"),
+    "historic signed Stage deployment identity must remain pinned");
+  const official=readFileSync(at("tooling/ulc-linz-k04-production-contract.test.mjs"),"utf8");
+  assert.ok(official.includes("assertK04SignedStageFix"),
+    "historic signed Stage acceptance regression must survive");
+  for(const file of readdirSync(at(".github/workflows")).filter(x=>x.endsWith(".yml")||x.endsWith(".yaml"))){
+    const text=readFileSync(at(".github/workflows/"+file),"utf8");
+    for(const path of [...retired,...additionalOneOffEntrypoints.filter(x=>
+      x.includes("ulc-linz-k04-canonical-stage")||x.includes("ulc-linz-k04-stage-fix"))]){
+      assert.ok(!text.includes(basename(path)),
+        "live workflow still references retired K04 source or entrypoint: "+file+" -> "+path);
+    }
+  }
+  const deadModules=retired.filter(x=>x.endsWith(".mjs")&&!x.endsWith(".test.mjs")).map(x=>basename(x));
+  for(const file of readdirSync(at("tooling")).filter(x=>x.endsWith(".mjs"))){
+    const text=readFileSync(at("tooling/"+file),"utf8");
+    for(const name of deadModules){
+      const imported=text.split("\n").some(line=>line.includes(name)&&
+        (line.includes(" from ")||line.trimStart().startsWith("import ")||line.includes("require(")));
+      assert.ok(!imported,"surviving K04 tooling imports retired executable: "+file+" -> "+name);
+    }
+  }
 });
