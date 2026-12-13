@@ -56,3 +56,16 @@ Die zweite Welle entfernt folgende sieben historisch gebundenen Einstiegspunkte:
 **B32.2 Follow-up:** Der eigenständige historische T23-Offline-Proof (separater PR-Workflow mit T19-Rebuild) wird als siebter entbehrlicher Einstiegspunkt stillgelegt. Die realen T23-Quell-, Rollback- und Stage-/Production-Paritäts-Node-Tests werden ab jetzt im bestehenden zentralen Quality Gate zusammen mit dem erhaltenen Pilot-/Status-Test ausgeführt. Damit geht keine geprüfte Sicherheitsassertion durch Wegfall der separaten CI verloren, und es entsteht kein neuer Workflow.
 
 **B32.2 Review-Fixes:** Die kanonische Originprüfung liest keine entfernte Class-A-YAML mehr, prüft aber weiterhin Production-only-Worker, Runner und Host. Der historische T23-Rollback darf unverändert exakt das gebundene `$RELEASE_SHA:.github/workflows/ulc-linz-t23-bundled-production-release.yml` per `git cat-file -e` kontrollieren; das ist keine Ausführung eines gelöschten Workflow-Entrypoints. Die B19-Retirement-Prüfung lässt nur diese eine präzise signierte Historienprüfung zu, verlangt alle übrigen gelöschten Workflow-Namen abwesend und verhindert ihre Wiedereinführung. Die widersprüchliche B29-Forderung nach dem alten K04-Source-Policy-YAML wurde korrigiert, der K04-Quell-/Signaturschutz im Tooling bleibt.
+
+## B32.3 — vier historische reine PR-Source-Policy-Workflows konsolidieren (NO DEPLOY)
+
+**Basis:** geprüfter `main`-Commit `83cd959da4db70640630aabaae1b77b876b3f999` mit B32.2 Main-CI 3/3 PASS. Nur zusätzliche Actions-Einstiegspunkte werden gestrichen, keine Worker-/App-Runtime und keine SQL-Migration.
+
+Entfernt werden die alten Source-Checks `ulc-linz-p05-stage-source.yml`, `ulc-linz-t45-worker-only-source-policy.yml`, `ulc-linz-permanent-release-source-policy.yml` und `ulc-linz-k03c-parity-source.yml`. Die vier realen offline Node-Regressionsprüfungen (P05 Stage source, T45 Worker-only, signed permanent release und K03c signed parity) laufen weiterhin im **bestehenden** zentralen Quality Gate. Der B19-Retirement-Test sichert den Rückbau; kein neuer Workflow.
+
+Bewusst erhalten bleiben der vollständige K03c-Wrangler-Bundle-Dry-Run, aktuelle Production-only-Release-/Source-Policy, B31 Stage, signierter T23-Rollback, K2 Backup/Restore, T07-Datenschutz, Origin-Audit und E6H/E7B9 Preview. Die älteren M6-Provider-Bootstrap-/Refresh-Workflows bleiben wegen ihren wechselseitigen Prüf-/Providerabhängigkeiten noch separat zu prüfen.
+
+**Separate Origin-Grenze:** altes `appbasis-ulc-linz` ist weiterhin öffentlich erreichbar und zeigt nach read-only Binding-Audit #49132968446 auf eigenständigen Neon-Preview-Kontext; keine Cloudflare-URL-Umleitung oder Provider-Löschung in B32.3.
+
+**Gates:** finaler PR-HEAD, PR-CI 3/3 inklusive PostgreSQL E2E, V2-Risiko, unabhängiger Review, aktuelles main; ausdrückliches `B32.3 SOURCE MERGE GO` vor jedem Merge. **NO DEPLOY / NO SQL / NO PROVIDER WRITES**.
+
