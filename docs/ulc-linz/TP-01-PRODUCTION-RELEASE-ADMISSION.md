@@ -45,3 +45,20 @@ Der Codex-Review zu #955 meldete einen **P1-Fund** über eine entfernte positive
 Nur Quellzulassung für den vorhandenen `ulc-linz-production-only-release.yml`, **kein neuer Workflow**, keine Datenbankmigration, keine SQL-/Neon-/Cloudflare-/Secrets-/ACL-/Backup-/Ingress-Mutation. Der unveränderte spätere produktive Preflight prüft weiterhin den tatsächlich signierten LIVE-Receipt, unabhängige Main-CI, Auth und Rollen, Cloudflare-Bindings, Neon70 und frisches verschlüsseltes K2-EU-R2-Backup. Stage wird nicht automatisch veröffentlicht.
 
 **Source-Merge:** nur bei vollständiger finaler PR-CI, unabhängigen Review ohne Befund und erneut geprüftem eingefrorenem `main`, mit ausdrücklichem Betreiber-GO. **Produktivdeployment:** getrennte ausdrückliche Freigabe `TP-01 PRODUCTION GO` und GitHub-Environment-Schutz. Kein automatischer Merge oder Dispatch. Der spätere Release beinhaltet zusätzlich alle zuvor gemergten B32–B38-/TP-Änderungen, nicht nur den Trainingsplan-Fix.
+
+## TP-01 PRE-FLIGHT RECOVERY – 13.12.2026 (NO DEPLOY)
+
+Die separat freigegebene Production-only-Ausführung [#49147370416](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49147370416), auf `main=fca15db29ade35f37fcc0786b58bc7f84365e6d5`, ist im **rein lesenden Preflight** mit `PERMANENT PROD FIRST STOP: V2 reviewed source drift` fehlgeschlagen. Die vorgeschalteten 34 Offline-Source-Tests und Typechecks waren PASS. **Build, Worker-Upload, Trafficwechsel und neuer Receipt wurden nicht ausgeführt; die Recovery-Journal-Datei war noch nicht angelegt.** Ein Retry desselben SHA ist nach dem bestehenden `firstAttemptOnly`-Vertrag unzulässig.
+
+### Reproduzierbare Ursache
+
+Die bestehende V2-Zulassung verwendet `git diff --name-status --no-renames`. Bei der früheren M6-Test-Dateiumbenennung wird der alte Pfad als **D** und der neue als **A** erfasst. Der nachgelagerte `sourceAndMainFence` verwendete hingegen `git diff --name-only` **mit aktivierter Rename-Erkennung**, die nur den neuen Pfad liefert. Der Vergleich zweier verschieden normalisierter, ansonsten unveränderter Pfadlisten löst die falsche Drift-Sperre aus. Das ist **keine nachgewiesene Main-/Live-Manipulation**; das Fehlerbild ist durch einen isolierten Git-Commit-Rename-Test reproduzierbar.
+
+### Eingrenzung des Source-Fixes
+
+- Ein einziger gemeinsam verwendeter `readChangedPaths`-Parser mit `--name-status --no-renames` dient V2-Zulassung **und** nachgelagertem Pre-/Post-Upload-Quellschutz. Verschiedene Rename-Semantik kann nicht mehr unbeabsichtigt zwischen den beiden Prüfungen entstehen. Unbekannte Git-Diff-Statuswerte bleiben STOP.
+- Ein echter Wegwerf-Git-Repositorytest erzeugt eine Umbenennung und verifiziert, dass die alte `--name-only`-Prüfung auseinanderlief, während die neue gemeinsame D/A-Pfadinventur identisch ist. Die bestehende Sperre für erneute Production-Dispatches auf derselben SHA bleibt.
+- Die kritische V2-Brücke erhält **genau einen zusätzlichen Vorgänger-Pin**: separat geprüfter PR #963, Squash `fca15db29ade35f37fcc0786b58bc7f84365e6d5`, finaler PR-HEAD `b95dfa597fe1e46dd16a7c728ead40f3754d199b`. Künftig muss der 19. Squash-Commit exakt diesem gesondert geprüften Source-Recovery-PR entsprechen; der alte 18er-Release-Head bleibt nach dem Fehlversuch unzulässig.
+- **Unverändert:** signierter LIVE-Receipt, sämtliche PR-/Main-CI-/Codex-Nachweise, historischer B36-P1-Fix, die drei explizit dokumentierten `cancelled` Main-Runs, Risiko `CRITICAL`, Produktautorisierung, Cloudflare-/Neon-/Hyperdrive-/R2-/Auth-/Origin-/Backup-Gates und der aktive Production-only-Workflow.
+
+Es gibt **keine** automatische Freigabe zur Produktion aus dieser Quellreparatur. Nach vollständiger erneuter PR-CI, unabhängigem Review und separater Source-Freigabe muss der neue Main-Commit erfolgreich die gesamte Main-CI bestehen; erst danach darf auf der neuen SHA eine **neue ausdrückliche Production-GO-Entscheidung** getroffen werden. Den roten Run #49147370416 nicht rerunnen. Bei weiterem Preflight-STOP erneut zuerst die Ursache und nachgelagerte Prüfpfade analysieren.
