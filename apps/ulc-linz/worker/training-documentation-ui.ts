@@ -859,6 +859,7 @@ async function loadTrainingDocumentationDay(force = false, existingReservation =
       }
       trainingDocumentationDay = {
         subject: payload.subject,
+        sessionDate,
         plan: payload.plan,
         documentation: payload.documentation,
         attendanceStatus: payload.attendanceStatus,
@@ -1173,8 +1174,17 @@ function trainingDocumentationExerciseElement(
     remove.type = "button";
     remove.className = "button button--secondary";
     remove.textContent = "Entfernen";
+    remove.disabled = trainingDocumentationBusy ||
+      trainingDocumentationStructureReservation !== null;
     remove.addEventListener("click", () => {
-      trainingDocumentationDraft?.items?.splice(itemIndex, 1);
+      // Guard the mutation itself: an already-queued click can arrive after
+      // the structural reservation has locked the editor.
+      if (trainingDocumentationBusy || trainingDocumentationStructureReservation !== null ||
+          !trainingDocumentationCanEdit ||
+          trainingDocumentationDay?.documentation?.status !== "draft" ||
+          trainingDocumentationDay.documentation.sourcePlanId !== null ||
+          trainingDocumentationDraft?.items?.[itemIndex] !== item) return;
+      trainingDocumentationDraft.items.splice(itemIndex, 1);
       markTrainingDocumentationDirty();
       renderTrainingDocumentationItems();
     });
@@ -1242,6 +1252,8 @@ function trainingDocumentationPerformedControl(item, completed, onChange) {
     completed || !trainingDocumentationCanEdit ||
     trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   checkbox.addEventListener("change", () => {
+    if (checkbox.disabled || trainingDocumentationBusy ||
+        trainingDocumentationStructureReservation !== null) return;
     item.performed = checkbox.checked;
     onChange();
   });
@@ -1276,7 +1288,11 @@ function trainingDocumentationInputField(
   input.disabled =
     completed || !trainingDocumentationCanEdit ||
     trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
-  input.addEventListener("input", () => onInput(input.value));
+  input.addEventListener("input", () => {
+    if (input.disabled || trainingDocumentationBusy ||
+        trainingDocumentationStructureReservation !== null) return;
+    onInput(input.value);
+  });
   label.append(caption, input);
   return label;
 }
@@ -1341,13 +1357,26 @@ function renderTrainingDocumentationStatusOnly() {
     : "Noch nicht begonnen";
 }
 
+function trainingDocumentationSelectionMatchesLoadedDay() {
+  const day = trainingDocumentationDay;
+  return Boolean(day && day.sessionDate &&
+    day.subject?.id === (trainingDocumentationElements.subject?.value || "") &&
+    day.sessionDate === (trainingDocumentationElements.date?.value || ""));
+}
+
 async function startTrainingDocumentation() {
   const day = trainingDocumentationDay;
-  if (!day || !trainingDocumentationCanEdit) return;
+  if (!day || day.documentation || !trainingDocumentationCanEdit) return;
+  if (!trainingDocumentationSelectionMatchesLoadedDay()) {
+    showMessage(trainingDocumentationElements.message,
+      "Auswahl geändert. Bitte Athlet und Trainingstag zuerst laden.");
+    return;
+  }
   const reservation = reserveTrainingDocumentationStructure();
   if (!reservation) return;
-  const sessionDate = day.plan?.planDate || trainingDocumentationElements.date?.value;
+  const sessionDate = day.sessionDate;
   try {
+    if (!trainingDocumentationSelectionMatchesLoadedDay()) return;
     setTrainingDocumentationBusy(true);
     showMessage(trainingDocumentationElements.message, "");
     showMessage(trainingDocumentationElements.success, "");
@@ -1790,7 +1819,11 @@ function refreshTrainingDocumentationControls() {
     trainingDocumentationElements.start.disabled =
       !trainingDocumentationCanEdit ||
       structureBusy ||
-      !trainingDocumentationDay;
+      !trainingDocumentationDay ||
+      !trainingDocumentationSelectionMatchesLoadedDay();
+    trainingDocumentationElements.start.title =
+      trainingDocumentationDay && !trainingDocumentationSelectionMatchesLoadedDay()
+        ? "Bitte Athlet und Trainingstag zuerst laden." : "";
   }
   if (trainingDocumentationElements.refreshAttendance) {
     trainingDocumentationElements.refreshAttendance.disabled =
@@ -1900,6 +1933,7 @@ trainingDocumentationElements.group?.addEventListener("change", async () => {
 });
 trainingDocumentationElements.addExercise?.addEventListener("click", () => {
   if (!trainingDocumentationDraft || trainingDocumentationBusy ||
+      trainingDocumentationStructureReservation !== null ||
       !trainingDocumentationCanEdit || trainingDocumentationDay?.documentation?.status !== "draft" ||
       trainingDocumentationDay.documentation.sourcePlanId !== null) return;
   const name = trainingDocumentationElements.newExercise?.value?.trim() || "";
@@ -1912,6 +1946,9 @@ trainingDocumentationElements.addExercise?.addEventListener("click", () => {
   markTrainingDocumentationDirty();
   renderTrainingDocumentationItems();
 });
+for (const select of [trainingDocumentationElements.subject, trainingDocumentationElements.date]) {
+  select?.addEventListener("change", () => refreshTrainingDocumentationControls());
+}
 trainingDocumentationElements.load?.addEventListener("click", () => {
   void loadTrainingDocumentationDay();
 });
@@ -1937,7 +1974,9 @@ trainingDocumentationElements.reopen?.addEventListener("click", () => {
   void reopenTrainingDocumentation();
 });
 trainingDocumentationElements.note?.addEventListener("input", () => {
-  if (!trainingDocumentationDraft) return;
+  if (!trainingDocumentationDraft || !trainingDocumentationCanEdit ||
+      trainingDocumentationBusy || trainingDocumentationStructureReservation !== null ||
+      trainingDocumentationElements.note?.disabled) return;
   trainingDocumentationDraft.note =
     trainingDocumentationElements.note?.value || "";
   markTrainingDocumentationDirty();
