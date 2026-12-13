@@ -1,6 +1,6 @@
 # B31 — Ein kanonischer Stage-Release und gezielter Worker-Rollback (Architekturentscheidung)
 
-**Stand:** 13.12.2026 · **Status:** DESIGN / SOURCE ONLY · **Keine Stage-/Produktivfreigabe.**
+**Stand:** 13.12.2026 · **Status:** SOURCE IMPLEMENTATION IN DRAFT PR #937, technisch noch nicht abgenommen · **Keine Stage-/Produktivfreigabe.**
 
 ## Ziel und Nichtziele
 
@@ -49,7 +49,7 @@ Ein einziger geschützter Stage-Einstieg bedient dauerhaft die beiden klar getre
 
 ## Modus ROLLBACK — ausschließlich signierte zuvor gesunde Stage-Version
 
-1. Der Operator nennt **die Evidence-ID**, nicht eine beliebige Cloudflare-Version-ID. Ziel ist standardmäßig die **unmittelbar vorherige** gesunde Stage-Version aus der vertrauenswürdigen Receipt-Kette. Auch ein zweiter zurückliegender Zustand ist **nicht** generisch zulässig.
+1. Der Operator wählt nur **Rollback**; die Evidence-ID wird **automatisch** aus dem zuletzt verifizierten Stage-Receipt bezogen, nicht als freie Benutzerangabe. Ziel ist ausschließlich die **unmittelbar vorherige** gesunde Stage-Version aus der vertrauenswürdigen Receipt-Kette. Auch ein zweiter zurückliegender Zustand ist **nicht** generisch zulässig.
 2. Der Runner liest die authentischen GitHub-Deployment-Objekte, Status, Bot-Identität, exakte Commit- und Run-Nachweise, unveränderliche Vorversions-/Build-SHA-Referenz und Cloudflare-Version **read-only**. Eine fehlende oder nicht mehr vorhandene Version ist unzulässig.
 3. Aktuell live, Ausgangs-Receipt, signierter Ziel-Receipt und Deployment-Run müssen kohärent sein; die Zielversion muss bei ihrer erfolgreichen Stage-Smoke tatsächlich **100 % Stage** bedient haben. Produktionsversion/Bindungen dürfen während des ganzen Vorgangs nicht verändert werden.
 4. Vor Umschalten müssen Stage-Bindings mit der geprüften Zielversion kompatibel sein, inklusive derselben Stage-Hyperdrive-IDs und Secret-Bindung; **aktuelles Stage-Schema und aktueller Auth-Vertrag** müssen einen Rücksprung erlauben. Kein Rollback bei zurückgebauten/änderten externen Ressourcen.
@@ -115,3 +115,12 @@ Am B30-Main gezählte **physische Zeilen**, keine Aussage über Laufzeitwirkung:
 Diese 2.128 Zeilen sind **nicht** automatisch löschbar: P01–P05-Kandidaten können von historischen Beweisen, Quelltests oder anderen Runnern importiert werden. Rückbau nur nach echtem Referenz-/Aufrufnachweis und bestehender Sicherheits-/Historienregel. Ziel ist eine kleinere **aktive** Release-Kette; eine Nettoeinsparung darf erst nach der tatsächlichen Implementierung gezählt werden. Nicht den historischen Testbestand pauschal durch eine ebenso große neue Testmatrix ersetzen.
 
 **Sofortiger belegter Nutzen dieses Designs:** keine neue Workflowdatei, kein neuer einmaliger Recovery-Operator, keine Kopplung an das Produktivdeployment. Die konkreten Netto-Zeilen und eingesparten manuellen Freigaben werden erst nach dem finalen B31-Source-Diff und einem real erfolgreichen Stage-Fachtest beziffert.
+
+## Umsetzung im laufenden B31 Draft-PR (noch keine Live-Abnahme)
+
+- Bestehendes `ulc-linz-stage-worker-update.yml` **in-place** auf zwei klar getrennte Operationen umgestellt; kein neuer Workflow, Production-only unverändert.
+- Aktiver `ulc-linz-stage-worker-update.mjs` nutzt **aktuelles kanonisches `main`** statt `assembleP05StageCandidate`. Version zuerst ohne Traffic hochladen, danach genau eine geprüfte 100%-Stage-Umstellung. Rollback verwendet dieselbe CLI ohne alten Workflow-Replay.
+- Neue reine `ulc-linz-b31-stage-contract.mjs`-Validierungen und `ulc-linz-b31-stage-contract.test.mjs`-Negativtests. Bestehende Stage-/T23-/B30-Regressionsprüfungen auf aktive B31-Grenzen aktualisiert. Tests dem **vorhandenen** Quality Gate hinzugefügt; kein neuer CI-Workflow.
+- Status explizit: **Source-Implementierung vorhanden, PR/CI/Review und echte geschützte Stage-/Rollback-Akzeptanz noch ausständig.** Kein technisches Live-PASS und kein neues signiertes Stage-Receipt behauptet.
+- Für den allerersten B31-Release wird eine echte signierte P05-Bootstrap-Evidence (gleicher Live-Version/Build-SHA/Run) verlangt. Ein Stage-Stand ohne überprüfbaren Vorgänger **stoppt**; dies ist keine Freigabe zur improvisierten alten T19-/K04-Wiederherstellung.
+- Zum Schutz des regulären Releaseprozesses bleibt PR #937 **Draft** bis das vollständige CI und unabhängige Review auf dem letzten HEAD bestanden sind. Danach ist ein gesondertes `B31 SOURCE MERGE GO` und später ein eigenes `B31 STAGE GO` nötig.
