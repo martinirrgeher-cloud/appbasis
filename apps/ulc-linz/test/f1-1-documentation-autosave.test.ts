@@ -28,7 +28,7 @@ function documentationHarness(write: (url: string, init?: { method?: string; bod
     let trainingDocumentationReady = true;
     let trainingDocumentationCanEdit = true;
     let trainingDocumentationDay = {
-      subject: { id: "athlete-1" },
+      subject: { id: "athlete-1" }, sessionDate: "2026-12-13",
       documentation: { id: "doc-1", subjectId: "athlete-1", sessionDate: "2026-12-13",
         currentRevision: 1, status: "draft",
         revision: { note: "", items: [], attendance: [] } }
@@ -133,6 +133,26 @@ describe("F1.1 background documentation autosave", () => {
     expect(app.getRevision()).toBe(3);
     expect(app.isDirty()).toBe(false);
     expect(app.getState()).toBe("Gespeichert");
+  });
+
+  it("rejects a CAS reply containing a foreign athlete or date even with the same documentation ID", async () => {
+    vi.useFakeTimers();
+    const writes: Array<{ resolve: (value: unknown) => void }> = [];
+    const app = documentationHarness(async () => new Promise(resolve => {
+      writes.push({ resolve });
+    }));
+    app.edit("A note");
+    await vi.advanceTimersByTimeAsync(850);
+    expect(writes).toHaveLength(1);
+    writes[0]!.resolve({ documentation: {
+      id: "doc-1", subjectId: "athlete-2", sessionDate: "2026-12-13",
+      status: "draft", currentRevision: 2, revision: { note: "A note", items: [] },
+    } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.getRevision()).toBe(1);
+    expect(app.isDirty()).toBe(true);
+    expect(app.isPaused()).toBe(true);
+    expect(app.getState()).toBe("Speicherstand prüfen");
   });
 
   it("keeps live exercise input references valid after an acknowledged autosave", async () => {
