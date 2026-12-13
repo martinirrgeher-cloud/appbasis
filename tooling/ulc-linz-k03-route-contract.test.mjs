@@ -103,7 +103,7 @@ test("K03a: immutable P01-P05 history and B31 current Stage-only operator remain
   assert.ok(runner.includes("P05_REVISION")&&
     runner.includes("LEGACY_ENV"),
     "historic P05 evidence must still be authenticated as B31 bootstrap");
-  assert.ok(runner.includes("renderK04CanonicalWorkerConfigs")&&
+  assert.ok(runner.includes("renderB31CanonicalConfigs")&&
     runner.includes("assertB31RollbackTarget")&&
     runner.includes("previewDatabase()"),
     "current Stage must be canonical, preview-isolated and rollback-guarded");
