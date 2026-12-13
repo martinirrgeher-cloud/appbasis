@@ -22,6 +22,7 @@ import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
 import {B18_CHAIN,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
   ANW03_SOURCE_CHAIN,ANW03_SIGNED_PRODUCTION_SOURCE,
   ANW03_CLEANUP_MERGE,ANW03_APP_MERGE,
+  verifyAnw03CleanupHistoricalP2,
   B21_ANW_MERGE,B21_ANW_FAILED_RUN_ID,B18_LAST_SIGNED_SOURCE,
   B18_B16_MERGE,B18_B17_MERGE,B20_B18_MERGE,B20_B19_MERGE}
   from "./ulc-linz-v2-source-chain.mjs";
@@ -323,15 +324,22 @@ async function automaticV2Plan(){
         pr:historicalReviewed,checks:oldChecks,requirePolicy:expected.requiresPolicy,
         branchPrs:oldBranchPrs,
       });
-      const verifiedReview=verifyV2SourceChainReview({
-        pr:historicalReviewed,reviews:oldReviews,comments:oldComments,
-        issueComments:oldIssueComments,
-      });
+      // #924 has ONE known, documented historical Codex P2: a now-dead
+      // T11 test import. Never misrepresent it as a clean earlier review.
+      // This exact policy PR repairs and actually runs the surviving T10
+      // negative tests in the existing protected source-only gate.
+      const historicReview={pr:historicalReviewed,reviews:oldReviews,
+        comments:oldComments,issueComments:oldIssueComments};
+      const verifiedReview=anw03PolicyBridgeCandidate&&expected.number===924
+        ?verifyAnw03CleanupHistoricalP2(historicReview)
+        :verifyV2SourceChainReview(historicReview);
       must(verifiedReview===true&&oldMainCi===true,
         "B18 independent prior PR review/main-CI missing: "+i);
       segments.push({pr:historicalReviewed,
         changes:readChangedPaths(preceding+".."+segmentSha),
-        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
+        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi,
+        ...(anw03PolicyBridgeCandidate&&expected.number===924
+          ?{reviewRecovery:"exact-b25-orphaned-t11-test-p2"}:{})});
     }
     // The failed first attempt is an immutable RUN, not an operator-supplied
     // success claim. Require its exact step chronology, including no writes.
