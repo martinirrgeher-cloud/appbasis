@@ -656,8 +656,13 @@ function u12MissingTrainingDetails() {
 
 function refreshU12Controls() {
   const busy = u12Loading || u12Saving || u12CalendarBusy;
-  for (const control of [u12Ui.group, u12Ui.date, u12Ui.prev, u12Ui.next, u12Ui.reload, u12Ui.today]) {
-    if (control) control.disabled = busy || !u12Ready;
+  // Kids accepts one date-navigation click during an in-flight autosave.
+  // The actual switch still waits for CAS success; no draft can be discarded.
+  const navigationBusy = u12Loading || u12CalendarBusy ||
+    (!u12FollowGroupCalendar && u12Saving);
+  if (u12Ui.group) u12Ui.group.disabled = busy || !u12Ready;
+  for (const control of [u12Ui.date, u12Ui.prev, u12Ui.next, u12Ui.reload, u12Ui.today]) {
+    if (control) control.disabled = navigationBusy || !u12Ready;
   }
   const cancelled = u12Snapshot?.session?.state === "cancelled";
   const editable = !!u12Snapshot && !u12Loading && !u12CalendarBusy && !cancelled &&
@@ -1678,6 +1683,51 @@ function u12DayMetricComplete(mark, groupId, date) {
     ulcPerf.now() - mark.startedAt, false, mark.generation);
 }
 
+// ANW-04: The first Kids date click during a pending POST is remembered
+// instead of being disabled/ignored. Keep the old draft locked and only
+// switch after the *same* guarded CAS flush succeeds. A failure retains the
+// dirty draft, revision/conflict state and old date; never retry implicitly.
+function u12QueueCalendarNavigation(kind, value = null) {
+  if (!u12FollowGroupCalendar || !u12Saving || !u12Ui.date || !u12Ready ||
+      u12Loading || u12CalendarBusy) return false;
+  const generation = attendanceSessionGeneration;
+  const groupId = u12LoadedGroupId;
+  const oldDate = u12LoadedDate;
+  if (!groupId || u12Ui.group?.value !== groupId ||
+      (kind === "select" && (typeof value !== "string" || !value))) return false;
+  u12CalendarBusy = true;
+  refreshU12Controls();
+  showMessage(u12Ui.message, "Wird gespeichert – Trainingstag wechselt anschließend …");
+  void (async () => {
+    try {
+      if (!(await u12FlushChanges())) {
+        // The native select already changed its visible value on click.
+        if (generation === attendanceSessionGeneration && u12Ui.date) {
+          u12Ui.date.value = oldDate;
+        }
+        return;
+      }
+      if (generation !== attendanceSessionGeneration ||
+          u12LoadedGroupId !== groupId || u12Ui.group?.value !== groupId) return;
+      u12CalendarBusy = false;
+      if (kind === "select") {
+        u12Ui.date.value = value;
+        await u12ChangeDate();
+      } else if (kind === "move") {
+        await u12MoveDate(value);
+      } else if (kind === "today") {
+        await u12GoToday();
+      }
+    } finally {
+      if (generation === attendanceSessionGeneration) {
+        u12CalendarBusy = false;
+        refreshU12Controls();
+      }
+    }
+  })();
+  return true;
+}
+
 async function u12NavigateCalendarDate(anchor, direction, includeAnchor = false,
     resolveMoveMode = false) {
   if (!u12Ui.date || !u12Ready || u12CalendarBusy || u12Loading || u12Saving) return;
@@ -2066,6 +2116,7 @@ async function u12FlushChanges() {
 }
 
 async function u12MoveDate(offset) {
+  if (u12Saving && u12QueueCalendarNavigation("move", offset)) return;
   if (u12FollowGroupCalendar) {
     if (!u12Ui.date || offset === 0) return;
     const selected = u12Ui.date.value || localIsoDate(new Date());
@@ -2084,6 +2135,7 @@ async function u12MoveDate(offset) {
 }
 
 async function u12ChangeDate() {
+  if (u12Saving && u12QueueCalendarNavigation("select", u12Ui.date?.value)) return;
   if (u12Saving || u12Loading || u12CalendarBusy) return;
   if (u12Ui.date?.value === u12LoadedDate) return;
   if (u12FollowGroupCalendar) {
@@ -2281,6 +2333,7 @@ function openU12AthleteDetails(athleteId) {
 }
 
 async function u12GoToday() {
+  if (u12Saving && u12QueueCalendarNavigation("today")) return;
   if (!u12Ui.date || u12Loading || u12Saving || u12CalendarBusy) return;
   const today = localIsoDate(new Date());
   if (u12FollowGroupCalendar) {
