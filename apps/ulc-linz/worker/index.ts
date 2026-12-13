@@ -2302,8 +2302,14 @@ async function detailedYouthAreaResponse(
     if (subroute === "session") {
       if (request.method === "GET") {
         const query = u12SessionQuery(url);
+        // ANW-05A: the Kids readSnapshot performs the exact active-group
+        // membership + mapping fence on its one fresh masterdata snapshot.
+        // Repeating scopedGroups() here used to execute that expensive read
+        // again (including an unrelated legacy module mapping).
+        // U14 keeps its existing separate scopedGroups() check unchanged.
         if (!groupAllowed(query.groupId) ||
-            !(await scopedGroups()).some((group) => group.id === query.groupId)) {
+            (area === "u14" &&
+              !(await scopedGroups()).some((group) => group.id === query.groupId))) {
           return Response.json({ error: { code: "YOUTH_GROUP_NOT_FOUND" } }, { status: 404 });
         }
         const snapshot = await service.readSnapshot(
