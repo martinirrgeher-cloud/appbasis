@@ -27,7 +27,7 @@ function harness(write: (url: string, init?: { body?: string }) => Promise<unkno
   const basics = slice("function trainingDocumentationIsOffline()", "function isTrainingDocumentationSubject(");
   const load = slice("async function loadTrainingDocumentationDay(", "function renderTrainingDocumentationDay()");
   const mark = slice("function markTrainingDocumentationDirty()", "function renderTrainingDocumentationStatusOnly()");
-  const saving = slice("async function startTrainingDocumentation()", "async function refreshTrainingDocumentationAttendance()");
+  const saving = slice("function trainingDocumentationSelectionMatchesLoadedDay()", "async function refreshTrainingDocumentationAttendance()");
   const structural = slice("async function refreshTrainingDocumentationAttendance()", "function requestTrainingDocumentationLeaveDecision()");
   const leave = slice("function requestTrainingDocumentationLeaveDecision()", 'trainingDocumentationElements.group?.addEventListener("change"');
   const code = [
@@ -38,7 +38,7 @@ function harness(write: (url: string, init?: { body?: string }) => Promise<unkno
     'let trainingDocumentationSaveTimer = null, trainingDocumentationChangeVersion = 0;',
     'let trainingDocumentationAutoSavePaused = false, trainingDocumentationDirty = false;',
     'let trainingDocumentationLeaveResolver = null;',
-    'let trainingDocumentationDay = {subject:{id:"A",displayName:"Athlete A"},plan:null,',
+    'let trainingDocumentationDay = {subject:{id:"A",displayName:"Athlete A"},sessionDate:"2026-12-13",plan:null,',
     ' documentation:' + JSON.stringify(snapshot("A", 1)) + ',attendanceStatus:"present"};',
     'let trainingDocumentationDraft = {note:"",items:[]};',
     'const TRAINING_DOCUMENTATION_AUTOSAVE_DELAY_MS = 850;',
@@ -68,6 +68,9 @@ function harness(write: (url: string, init?: { body?: string }) => Promise<unkno
     basics, load, mark, saving, structural, leave,
     'return {markDirty(text){trainingDocumentationDraft.note=text;markTrainingDocumentationDirty();},',
     'selectAthlete(id){trainingDocumentationElements.subject.value=id;},',
+    'selectDate(date){trainingDocumentationElements.date.value=date;},',
+    'setUnstarted(){trainingDocumentationDay.documentation=null;trainingDocumentationDraft=null;},',
+    'start(){return startTrainingDocumentation();},',
     'loadDay(){return loadTrainingDocumentationDay(true);},',
     'refreshAttendance(){return refreshTrainingDocumentationAttendance();},',
     'getDay(){return trainingDocumentationDay;},',
@@ -79,6 +82,9 @@ function harness(write: (url: string, init?: { body?: string }) => Promise<unkno
   return new Function("write", code)(write) as {
     markDirty: (text: string) => void;
     selectAthlete: (id: string) => void;
+    selectDate: (date: string) => void;
+    setUnstarted: () => void;
+    start: () => Promise<void>;
     loadDay: () => Promise<boolean>;
     refreshAttendance: () => Promise<void>;
     getDay: () => { subject: { id: string }; documentation: { id: string } };
@@ -147,6 +153,84 @@ describe("F1.1 P1 structural action isolation", () => {
     network.requests[2]!.resolve(response("B"));
     expect(await loadingB).toBe(true);
     expect(app.getDay().subject.id).toBe("B");
+  });
+
+
+  it("never starts the stale loaded athlete or date after picker changes", async () => {
+    const network = deferred(), app = harness(network.write);
+    app.setUnstarted();
+    app.selectAthlete("B");
+    await app.start();
+    expect(network.requests).toHaveLength(0);
+    expect(app.getMessage()).toContain("zuerst laden");
+    app.selectAthlete("A");
+    app.selectDate("2026-12-14");
+    await app.start();
+    expect(network.requests).toHaveLength(0);
+    app.selectDate("2026-12-13");
+    const start = app.start();
+    expect(network.requests).toHaveLength(1);
+    expect(network.requests[0]!.url).toContain("/training-documentation/start");
+    network.requests[0]!.resolve({ documentation: snapshot("A", 1) });
+    await start;
+    expect(app.getDay().subject.id).toBe("A");
+    expect(app.getDay().documentation.id).toBe("doc-A");
+  });
+
+  it("blocks exercise removal before any draft mutation during structure reservation", () => {
+    const script = ULC_TRAINING_DOCUMENTATION_SCRIPT;
+    const from = script.indexOf("function trainingDocumentationExerciseElement(");
+    const to = script.indexOf("function trainingDocumentationPerformedControl(", from);
+    expect(from).toBeGreaterThanOrEqual(0);
+    expect(to).toBeGreaterThan(from);
+    const source = script.slice(from, to);
+    const app = new Function(`
+      let trainingDocumentationBusy = false;
+      let trainingDocumentationStructureReservation = null;
+      let trainingDocumentationCanEdit = true;
+      let trainingDocumentationDay = {documentation:{status:"draft",sourcePlanId:null}};
+      const item = {kind:"exercise",name:"Sprint"};
+      let trainingDocumentationDraft = {items:[item]};
+      let dirtyCalls = 0;
+      const document = {createElement: tag => ({
+        tag, children:[], events:{}, textContent:"", disabled:false,
+        append(...nodes){this.children.push(...nodes);},
+        addEventListener(type,handler){this.events[type]=handler;}
+      })};
+      function trainingDocumentationPerformedControl(){return document.createElement("input");}
+      function trainingDocumentationInputField(){return document.createElement("input");}
+      function trainingDocumentationPlannedExerciseLabel(){return "";}
+      function markTrainingDocumentationDirty(){dirtyCalls++;}
+      function renderTrainingDocumentationItems(){}
+      ${source}
+      return {
+        button(){
+          const card = trainingDocumentationExerciseElement(item,0,null,false);
+          return card.children[0].children.find(node=>node.textContent==="Entfernen");
+        },
+        reserve(){trainingDocumentationStructureReservation={generation:1};},
+        release(){trainingDocumentationStructureReservation=null;},
+        getCount(){return trainingDocumentationDraft.items.length;},
+        getDirtyCalls(){return dirtyCalls;}
+      };
+    `)() as {
+      button: () => {disabled: boolean; events: {click: () => void}};
+      reserve: () => void;
+      release: () => void;
+      getCount: () => number;
+      getDirtyCalls: () => number;
+    };
+    const queuedClick = app.button();
+    expect(queuedClick.disabled).toBe(false);
+    app.reserve();
+    expect(app.button().disabled).toBe(true);
+    queuedClick.events.click(); // Simulates a stale queued click after lock.
+    expect(app.getCount()).toBe(1);
+    expect(app.getDirtyCalls()).toBe(0);
+    app.release();
+    queuedClick.events.click();
+    expect(app.getCount()).toBe(0);
+    expect(app.getDirtyCalls()).toBe(1);
   });
 
   it("ignores stale day GET after session changes", async () => {
