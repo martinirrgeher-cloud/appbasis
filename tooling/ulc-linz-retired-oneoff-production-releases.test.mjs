@@ -182,6 +182,13 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-t54-production-cutover.yml",
   ".github/workflows/ulc-linz-t52-stage-source-policy.yml",
   ".github/workflows/ulc-linz-t54-stage-only-source-policy.yml"
+  // B32.2: older Production/Hotfix and case-specific policy entrypoints, superseded by V2.
+  ".github/workflows/ulc-linz-live-logout-hotfix.yml",
+  ".github/workflows/ulc-linz-production-release.yml",
+  ".github/workflows/ulc-linz-t23-bundled-production-release.yml",
+  ".github/workflows/ulc-linz-k05-production-first-release.yml",
+  ".github/workflows/ulc-linz-k04-production-source-policy.yml",
+  ".github/workflows/ulc-linz-k05-production-first-source-policy.yml",
 ]);
 const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-production-only-release.yml",
@@ -445,4 +452,28 @@ test("B32: retired one-off preview migration and cutover dispatches stay absent"
   ]) {
     assert.equal(existsSync(at(protectedPath)), true, "protected current operator must remain: " + protectedPath);
   }
+});
+
+// B32.2: YAML-only tests from superseded Production/Hotfix workflows are retired,
+// while real state, provenance and current Production-only/rollback safety are retained.
+test("B32.2: obsolete Production YAML-only contracts remain retired",()=>{
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const name of [
+    "tooling/ulc-linz-live-logout-source-contract.test.mjs",
+    "tooling/ulc-linz-standard-release-workflow.test.mjs",
+  ]){
+    assert.equal(existsSync(at(name)),false,"retired YAML contract must stay absent: "+name);
+    assert.ok(!ci.includes("./"+name),"canonical CI must not invoke a retired YAML test: "+name);
+  }
+  for(const path of [
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-production-only-source-policy.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+  ])assert.ok(existsSync(at(path)),"current protected operation must remain: "+path);
+  for(const path of [
+    "./tooling/ulc-linz-live-logout-hotfix.test.mjs",
+    "./tooling/ulc-linz-standard-release.test.mjs",
+  ])assert.ok(ci.includes(path),"retain actual source/state regression: "+path);
 });

@@ -3,52 +3,8 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 
 const read=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
-const workflow=".github/workflows/ulc-linz-k05-production-first-release.yml";
 const source="tooling/ulc-linz-k05-production-first-release.mjs";
 const contract="tooling/ulc-linz-k05-production-first-contract.mjs";
-
-test("K05 Production is a distinct manually approved ONE-SHOT m4-dr job",async()=>{
-  const yaml=await read(workflow);
-  assert.match(yaml,/^on:\n  workflow_dispatch:/m);
-  assert.doesNotMatch(yaml,/^  (push|schedule|pull_request|workflow_run):/m);
-  assert.match(yaml,/inputs:\n      confirmation:/);
-  assert.match(yaml,/environment: m4-dr/);
-  assert.match(yaml,/group: m6-ulc-production-runtime-config/);
-  assert.match(yaml,/cancel-in-progress: false/);
-  assert.match(yaml,/GITHUB_RUN_ATTEMPT" = "1"/);
-  assert.match(yaml,/GITHUB_REF" = "refs\/heads\/main"/);
-  assert.match(yaml,/ULC-K05-PRODUCTION-FIRST-WORKER-ONLY/);
-  assert.match(yaml,/actions: read/);
-  assert.match(yaml,/deployments: write/);
-  assert.doesNotMatch(yaml,/K04-CANONICAL-PRODUCTION-RECOVERY-ONLY/);
-  assert.doesNotMatch(yaml,/ulc-linz-k04-production-release\.mjs/);
-  assert.doesNotMatch(yaml,/ulc-linz-k04-canonical-production-recovery\.yml/);
-});
-
-test("K05 has no provider write until independent read-only admission and offline build",async()=>{
-  const yaml=await read(workflow);
-  const admit=yaml.indexOf("source pins, exact K05 tests");
-  const pre=yaml.indexOf("READ-ONLY live Production K04 baseline");
-  const offline=yaml.indexOf("OFFLINE build reviewed K05");
-  const upload=yaml.indexOf("Upload single NEW Production Worker version");
-  const deploy=yaml.indexOf("deploy ONLY checked Production version");
-  const receipt=yaml.indexOf("Sign independent K05 Production LIVE receipt");
-  assert.ok([admit,pre,offline,upload,deploy,receipt].every(x=>x>0));
-  assert.ok(admit<pre&&pre<offline&&offline<upload&&upload<deploy&&deploy<receipt);
-  assert.match(yaml,/run: node tooling\/ulc-linz-k05-production-first-release\.mjs preflight/);
-  assert.match(yaml,/run: node tooling\/ulc-linz-k05-production-first-release\.mjs build/);
-  assert.match(yaml,/run: node tooling\/ulc-linz-k05-production-first-release\.mjs upload/);
-  assert.match(yaml,/run: node tooling\/ulc-linz-k05-production-first-release\.mjs deploy/);
-  assert.match(yaml,/run: node tooling\/ulc-linz-k05-production-first-release\.mjs record/);
-  assert.match(yaml,/if: always\(\)/);
-  const proof=yaml.indexOf("Preserve scrubbed K05 recovery journal");
-  const cleanup=yaml.indexOf("Cleanup ONLY K05 generated");
-  assert.ok(proof>receipt&&cleanup>proof,
-    "signed sanitized recovery artifact MUST survive upload/traffic failure");
-  assert.match(yaml,/actions\/upload-artifact@[a-f0-9]{40}/);
-  assert.match(yaml,/recovery-journal\.json/);
-  assert.match(yaml,/retention-days: 30/);
-});
 
 test("K05 validates both target configs but can mutate Production Worker ONLY",async()=>{
   const code=await read(source);
