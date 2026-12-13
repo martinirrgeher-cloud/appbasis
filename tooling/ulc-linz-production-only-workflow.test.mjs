@@ -69,14 +69,14 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
 });
 
 test("B33: V1 release fallback is fail-closed; automatic signed V2 is mandatory",()=>{
-  assert.match(workflow,/ULC_RELEASE_V2_PLAN:\\s*"1"/);
-  assert.match(runner,/process\\.env\\.ULC_RELEASE_V2_PLAN==="1"/);
+  assert.match(workflow,/ULC_RELEASE_V2_PLAN:\s*"1"/);
+  assert.match(runner,/process\.env\.ULC_RELEASE_V2_PLAN==="1"/);
   assert.match(runner,/V1 manifest fallback retired/);
-  assert.match(runner,/await automaticV2Plan\\(\\)/);
-  assert.doesNotMatch(runner,/plan\\.policyUpgrade!==undefined/);
-  assert.doesNotMatch(runner,/assertPermanentPlan\\(/);
+  assert.match(runner,/await automaticV2Plan\(\)/);
+  assert.doesNotMatch(runner,/plan\.policyUpgrade!==undefined/);
+  assert.doesNotMatch(runner,/assertPermanentPlan\(/);
   assert.doesNotMatch(runner,/B14_MASTERDATA_POLICY_FILES/);
-  assert.doesNotMatch(runner,/await readFile\\(join\\(ROOT,PERMANENT_PLAN\\)/);
+  assert.doesNotMatch(runner,/await readFile\(join\(ROOT,PERMANENT_PLAN\)/);
   assert.match(runner,/assertPreviousProductionReceipt/);
   assert.match(runner,/verifyGreenMainCI/);
 });
