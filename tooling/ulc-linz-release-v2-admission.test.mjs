@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {existsSync,readFileSync} from "node:fs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -384,3 +385,25 @@ test("wrong head/PR, failed/unfinished/rerun checks or missing jobs block releas
   }
 });
 
+
+test("B35: retired B18–B25 source-bridge modules stay absent; signed-live security gates remain",()=>{
+  assert.equal(existsSync(new URL("./ulc-linz-v2-source-chain.mjs",import.meta.url)),false);
+  assert.equal(existsSync(new URL("./ulc-linz-v2-source-chain.test.mjs",import.meta.url)),false);
+  const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+  const admission=readFileSync(new URL("./ulc-linz-release-v2-admission.mjs",import.meta.url),"utf8");
+  for(const old of [
+    "B18_CHAIN","B20_SOURCE_CHAIN","B21_ANW_SOURCE_CHAIN","ANW03_SOURCE_CHAIN",
+    "verifyAnw03CleanupHistoricalP2","B142_FAILED_RUN_ID","B16_RETIRED_SOURCE_FILES",
+    "V2_BOOTSTRAP_MERGE_SHA",
+  ]){
+    assert.ok(!runner.includes(old),"runner must not import historic one-off source bridge "+old);
+    assert.ok(!admission.includes(old),"admission must not admit historic source bridge "+old);
+  }
+  assert.match(runner,/assertPreviousProductionReceipt/);
+  assert.match(runner,/verifyV2PRGates/);
+  assert.match(runner,/verifyGreenMainCI/);
+  assert.match(runner,/sourceAndMainFence/);
+  assert.match(admission,/reviewOk\(\{pr,reviews,comments,issueComments\}\)/);
+  assert.match(admission,/verifyV2MaintenancePrefix/);
+  assert.match(admission,/critical update requires separately reviewed security\/migration release/);
+});
