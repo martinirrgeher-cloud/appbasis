@@ -24,7 +24,7 @@ test("B31 retains exactly ONE protected Stage-only manual operator",async()=>{
   assert.match(yaml,/B31_EXPECTED_STAGE_VERSION: \$\{\{ inputs.expected_stage_version \}\}/);
   assert.match(yaml,/B31_GO: \$\{\{ inputs.approval \}\}/);
   assert.match(yaml,/B31_TARGET_EVIDENCE_ID: \$\{\{ inputs.target_evidence_id \}\}/);
-  assert.match(yaml,/B31_STAGE.*Stage/);
+  assert.match(yaml,/ULC-B31-STAGE-RELEASE/);
   assert.match(yaml,/\bnode tooling\/ulc-linz-stage-worker-update\.mjs preflight/);
   assert.match(yaml,/\bnode tooling\/ulc-linz-stage-worker-update\.mjs record/);
   assert.doesNotMatch(yaml,/ulc-linz-p05-stage-candidate\.mjs/);
