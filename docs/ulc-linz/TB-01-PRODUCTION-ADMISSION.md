@@ -4,7 +4,7 @@ Stand: 13.12.2026. **KEIN Deployment, keine Datenbank-, Provider-, Rechte-, Secr
 
 ## Anlass
 
-Die letzte signierte Produktion wurde mit ANW-04 aus dem Commit `0576c410dacbbbe73c37178f07c9fc39ac8e245b` veröffentlicht. Die aktuelle Main-CI auf `477f298f672a1533987a56cfda16979ffa2b7213` ist PASS. Die V2-Produktionszulassung erkennt bislang ausschließlich die unmittelbar nachfolgenden B28/ANW-05A/B29/Policy-Änderungen an, nicht die anschließend bereits gemergten Source-only-B30- und TB-01A/B-Pakete.
+Die letzte signierte Produktion wurde mit ANW-04 aus dem Commit `0576c410dacbbbe73c37178f07c9fc39ac8e245b` veröffentlicht. Der bereits gemergte TB-01A/B-Quellstand ist unveränderlich durch `477f298f672a1533987a56cfda16979ffa2b7213` identifiziert. Ob Main-CI, PR-CI und Review bei einer späteren Freigabe gültig sind, ist **jedes Mal erneut live** gegen die exakten GitHub-Commits, Checks und Runs nachzuweisen; ein dokumentierter früherer Status ist keine Freigabe. Die V2-Produktionszulassung erkennt bislang ausschließlich die unmittelbar nachfolgenden B28/ANW-05A/B29/Policy-Änderungen an, nicht die anschließend bereits gemergten Source-only-B30- und TB-01A/B-Pakete.
 
 Wir **verwenden den bestehenden Production-only-V2-Runner** und schaffen keinen neuen Workflow. Es wird nur eine eng begrenzte, zusätzlich belegte Quellabstammung geprüft.
 
