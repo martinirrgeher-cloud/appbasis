@@ -367,194 +367,59 @@ export const ANW03_SOURCE_CHAIN=Object.freeze([
     number:924,sha:ANW03_CLEANUP_MERGE,
     head:"04fb90dc90578cd7e0bd31f91ac176256e644482",
     changed:Object.freeze([
-  {
-    "status": "M",
-    "path": ".github/workflows/ci.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t31-stage-bridge-offline.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t35-stage-bridge-provider-preflight.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t36-stage-bridge-protected-release.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t39-excel-stage-release.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t40-prod-banner-only-release.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t41-catalog-production-release.yml"
-  },
-  {
-    "status": "D",
-    "path": ".github/workflows/ulc-linz-t41-catalog-source-preflight.yml"
-  },
-  {
-    "status": "M",
-    "path": "apps/ulc-linz/test/exercise-catalog-callgraph-audit.test.ts"
-  },
-  {
-    "status": "M",
-    "path": "tooling/production-contract.mjs"
-  },
-  {
-    "status": "M",
-    "path": "tooling/production-contract.test.mjs"
-  },
-  {
-    "status": "M",
-    "path": "tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"
-  },
-  {
-    "status": "M",
-    "path": "tooling/ulc-linz-t10-pilot-decision.mjs"
-  },
-  {
-    "status": "M",
-    "path": "tooling/ulc-linz-t10-pilot-decision.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t11-candidate-attestation.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t11-candidate-attestation.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t11-live-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t11-protected-production-attestation.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t11-protected-production-attestation.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t13-ui-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t14-calendar-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t15-calendar-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t16-mobile-ux-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t17-privacy-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t18-user-admin-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t28-dual-source-candidate.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t28-dual-source-candidate.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t34-stage-release-workflow.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t35-stage-bridge-provider-preflight.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t36-stage-bridge-protected-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t39-stage-excel-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t40-prod-banner-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t41-prod-release.test.mjs"
-  },
-  {
-    "status": "D",
-    "path": "tooling/ulc-linz-t41-source-preflight-workflow.test.mjs"
-  }
-].map(x=>Object.freeze(x))),
+      ["M",".github/workflows/ci.yml"],
+      ["D",".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"],
+      ["D",".github/workflows/ulc-linz-t31-stage-bridge-offline.yml"],
+      ["D",".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml"],
+      ["D",".github/workflows/ulc-linz-t35-stage-bridge-provider-preflight.yml"],
+      ["D",".github/workflows/ulc-linz-t36-stage-bridge-protected-release.yml"],
+      ["D",".github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml"],
+      ["D",".github/workflows/ulc-linz-t39-excel-stage-release.yml"],
+      ["D",".github/workflows/ulc-linz-t40-prod-banner-only-release.yml"],
+      ["D",".github/workflows/ulc-linz-t41-catalog-production-release.yml"],
+      ["D",".github/workflows/ulc-linz-t41-catalog-source-preflight.yml"],
+      ["M","apps/ulc-linz/test/exercise-catalog-callgraph-audit.test.ts"],
+      ["M","tooling/production-contract.mjs"],
+      ["M","tooling/production-contract.test.mjs"],
+      ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+      ["M","tooling/ulc-linz-t10-pilot-decision.mjs"],
+      ["M","tooling/ulc-linz-t10-pilot-decision.test.mjs"],
+      ["D","tooling/ulc-linz-t11-candidate-attestation.mjs"],
+      ["D","tooling/ulc-linz-t11-candidate-attestation.test.mjs"],
+      ["D","tooling/ulc-linz-t11-live-release.test.mjs"],
+      ["D","tooling/ulc-linz-t11-protected-production-attestation.mjs"],
+      ["D","tooling/ulc-linz-t11-protected-production-attestation.test.mjs"],
+      ["D","tooling/ulc-linz-t13-ui-release.test.mjs"],
+      ["D","tooling/ulc-linz-t14-calendar-release.test.mjs"],
+      ["D","tooling/ulc-linz-t15-calendar-release.test.mjs"],
+      ["D","tooling/ulc-linz-t16-mobile-ux-release.test.mjs"],
+      ["D","tooling/ulc-linz-t17-privacy-release.test.mjs"],
+      ["D","tooling/ulc-linz-t18-user-admin-release.test.mjs"],
+      ["D","tooling/ulc-linz-t28-dual-source-candidate.mjs"],
+      ["D","tooling/ulc-linz-t28-dual-source-candidate.test.mjs"],
+      ["D","tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t34-stage-release-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t35-stage-bridge-provider-preflight.test.mjs"],
+      ["D","tooling/ulc-linz-t36-stage-bridge-protected-release.test.mjs"],
+      ["D","tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t39-stage-excel-release.test.mjs"],
+      ["D","tooling/ulc-linz-t40-prod-banner-release.test.mjs"],
+      ["D","tooling/ulc-linz-t41-prod-release.test.mjs"],
+      ["D","tooling/ulc-linz-t41-source-preflight-workflow.test.mjs"],
+    ].map(([status,path])=>Object.freeze({status,path}))),
     requiresPolicy:false,
   }),
   Object.freeze({
     number:926,sha:ANW03_APP_MERGE,
     head:"df33909840985bed8ecba062f2511b5ac268ee6b",
     changed:Object.freeze([
-  {
-    "status": "A",
-    "path": "apps/ulc-linz/test/anw03-attendance-requests.test.ts"
-  },
-  {
-    "status": "M",
-    "path": "apps/ulc-linz/test/b07-controller-source-parity.test.ts"
-  },
-  {
-    "status": "M",
-    "path": "apps/ulc-linz/test/kids-training-calendar-navigation.test.ts"
-  },
-  {
-    "status": "M",
-    "path": "apps/ulc-linz/worker/irrgeher-weekly-controller-script.ts"
-  },
-  {
-    "status": "M",
-    "path": "apps/ulc-linz/worker/u12-ui.ts"
-  }
-].map(x=>Object.freeze(x))),
+      ["A","apps/ulc-linz/test/anw03-attendance-requests.test.ts"],
+      ["M","apps/ulc-linz/test/b07-controller-source-parity.test.ts"],
+      ["M","apps/ulc-linz/test/kids-training-calendar-navigation.test.ts"],
+      ["M","apps/ulc-linz/worker/irrgeher-weekly-controller-script.ts"],
+      ["M","apps/ulc-linz/worker/u12-ui.ts"],
+    ].map(([status,path])=>Object.freeze({status,path}))),
     requiresPolicy:false,
   }),
 ]);
