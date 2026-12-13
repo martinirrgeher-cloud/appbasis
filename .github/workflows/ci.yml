@@ -201,6 +201,9 @@ jobs:
       - name: Run m3-preview PostgreSQL E2E tests
         run: pnpm --filter @appbasis/app-m3-preview test:postgres
 
+      - name: Typecheck
+        run: pnpm run typecheck
+
   quality-gate:
     name: Quality gate
     needs: pr-scope
@@ -438,9 +441,6 @@ jobs:
 
       - name: Test G-04 staged v17 privacy and recovery evidence gates (no migration)
         run: node --test ./tooling/ulc-linz-g04-v17-activation-readiness.test.mjs
-
-      - name: Typecheck
-        run: pnpm run typecheck
 
       - name: Test
         run: pnpm run test
