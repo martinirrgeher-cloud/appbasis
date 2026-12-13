@@ -99,3 +99,19 @@ Der aktuelle Production-only-Admission-Pfad hat strenge, historisch SHA-/PR-gebu
 ## Arbeits- und Freigabegrenze dieser B31-Dokumentation
 
 Dieses Dokument autorisiert **keinen** Providerzugriff, kein Stage-/Produktives Deployment, keine SQL-/Neon-/Cloudflare-/Secrets-/ACL-/Backupänderungen. Die praktische Implementierung soll **im selben B31-PR** fortgesetzt werden, statt für Design, Workflow, Runner, Review und Fix mehrere Folge-PRs aufzubauen. Der bestehende P05-Workflow ist bis dahin historisch und für allgemeine aktuelle Releases gesperrt.
+
+## Verifiziertes Codeinventar und Rückbaupotenzial (vor Implementierung)
+
+Am B30-Main gezählte **physische Zeilen**, keine Aussage über Laufzeitwirkung:
+
+| Heute vorhandener Stage-Pfad | Zeilen |
+| --- | ---: |
+| `ulc-linz-stage-worker-update.yml` | 90 |
+| `ulc-linz-stage-worker-update.mjs` | 618 |
+| `ulc-linz-stage-worker-update.test.mjs` | 351 |
+| Fünf P01–P05-Stage-Candidate-Skripte zusammen | 1.069 |
+| **Summe inventarisierter Dateien** | **2.128** |
+
+Diese 2.128 Zeilen sind **nicht** automatisch löschbar: P01–P05-Kandidaten können von historischen Beweisen, Quelltests oder anderen Runnern importiert werden. Rückbau nur nach echtem Referenz-/Aufrufnachweis und bestehender Sicherheits-/Historienregel. Ziel ist eine kleinere **aktive** Release-Kette; eine Nettoeinsparung darf erst nach der tatsächlichen Implementierung gezählt werden. Nicht den historischen Testbestand pauschal durch eine ebenso große neue Testmatrix ersetzen.
+
+**Sofortiger belegter Nutzen dieses Designs:** keine neue Workflowdatei, kein neuer einmaliger Recovery-Operator, keine Kopplung an das Produktivdeployment. Die konkreten Netto-Zeilen und eingesparten manuellen Freigaben werden erst nach dem finalen B31-Source-Diff und einem real erfolgreichen Stage-Fachtest beziffert.
