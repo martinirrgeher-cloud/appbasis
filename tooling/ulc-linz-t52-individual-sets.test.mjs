@@ -84,7 +84,7 @@ test("T52 reconstructs both signed T51 targets and overlays only the reviewed ba
       const {join}=await import("node:path");
       const ui=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
       const data=await readFile(join(root,"modules/training-plans/src/training-plan.ts"),"utf8");
-      const reviewed=await readFile(new URL("../apps/ulc-linz/proposals/t52/overlays/modules/training-plans/src/training-plan.ts",import.meta.url),"utf8");
+      const reviewed=await readFile(new URL("../modules/training-plans/src/training-plan.ts",import.meta.url),"utf8");
       assert.equal(data,reviewed);
       const manifest=JSON.parse(await readFile(join(root,"modules/training-plans/appbasis.module.json"),"utf8"));
       assert.match(ui,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
@@ -144,4 +144,23 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
   future.migrations.push(candidatePath);
   assert.equal(v3.owners.flatMap(owner=>owner.migrations).length,49);
   assert.deepEqual(future.migrations,[...plan.migrations,candidatePath]);
+});
+
+test("TP-02 eliminates exact T52 copies while preserving the two divergent historical snapshots",async()=>{
+  const base=new URL("../apps/ulc-linz/proposals/t52/overlays/",import.meta.url);
+  const collect=async(dir,prefix="")=>{
+    const found=[];
+    for(const entry of await readdir(dir,{withFileTypes:true})){
+      if(entry.isDirectory()) found.push(...await collect(new URL(entry.name+"/",dir),prefix+entry.name+"/"));
+      else if(entry.isFile()) found.push(prefix+entry.name);
+    }
+    return found;
+  };
+  assert.deepEqual((await collect(base)).sort(),[
+    "apps/ulc-linz/worker/training-plans-http.ts",
+    "apps/ulc-linz/worker/training-plans-service.ts",
+  ]);
+  const worker=await readFile(new URL("./ulc-linz-t52-individual-sets.mjs",import.meta.url),"utf8");
+  assert.match(worker,/HISTORICAL_T52_ONLY/);
+  assert.match(worker,/join\(process\.cwd\(\),path\)/);
 });
