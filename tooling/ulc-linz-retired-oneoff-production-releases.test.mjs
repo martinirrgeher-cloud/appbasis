@@ -242,7 +242,7 @@ test("B19: migrated orphaned release provenance, readiness, SQL and source secur
  }
 });
 
-test("B27/B28: retired T54 readiness remains absent, current release safety survives",()=>{
+test("B27/B28/B29: retired T54 readiness absent; current release and provenance safeguards survive",()=>{
   const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
   for(const path of [
     "tooling/ulc-linz-t54-stage-readiness.mjs",
@@ -256,11 +256,9 @@ test("B27/B28: retired T54 readiness remains absent, current release safety surv
     "tooling/ulc-linz-t54-production-readiness.test.mjs",
     "tooling/ulc-linz-t54-stage-guard-recovery-provenance.mjs",
     "tooling/ulc-linz-t54-stage-guard-recovery-provenance.test.mjs",
-    ".github/workflows/ulc-linz-k04-canonical-stage-recovery.yml",
-    ".github/workflows/ulc-linz-k04-stage-fix-release.yml",
     ".github/workflows/ulc-linz-production-only-release.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
-  ])assert.equal(existsSync(at(path)),true,"preserved K04/Recovery/Backup path missing: "+path);
+  ])assert.equal(existsSync(at(path)),true,"preserved provenance/current release/backup path missing: "+path);
   assert.ok(ci.includes("./tooling/ulc-linz-t54-production-readiness.test.mjs"),
     "K04 still consumes historical production Hyperdrive readback safety test");
 });
@@ -304,8 +302,6 @@ test("B28: retired T54 incident-only operators have no executable entrypoint or 
     "tooling/ulc-linz-t54-production-readiness.test.mjs",
     "tooling/ulc-linz-t54-production-provenance.mjs",
     ".github/workflows/ulc-linz-production-only-release.yml",
-    ".github/workflows/ulc-linz-k04-canonical-stage-recovery.yml",
-    ".github/workflows/ulc-linz-k04-stage-fix-release.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
   ])assert.equal(existsSync(at(path)),true,"preserved historical verifier/current recovery path missing: "+path);
 });
