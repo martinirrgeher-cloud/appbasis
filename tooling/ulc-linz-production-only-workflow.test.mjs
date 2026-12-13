@@ -136,3 +136,51 @@ test("B12 recovery artifact is sanitized, always retained before cleanup",()=>{
   assert.match(runner,/await rm\(secretFile,\{force:true\}\)/);
   assert.match(runner,/\"mode\".*cleanup|cleanup\(\)/s);
 });
+
+
+test("B42 every direct Production-only/V2 admission import triggers independent source policy",()=>{
+  // The PR/push path filters are security-relevant: a changed verifier helper
+  // must not silently skip the independent no-provider source-policy run.
+  const filters=trigger=>{
+    const start=policy.indexOf("  "+trigger+":");
+    const end=trigger==="pull_request"
+      ?policy.indexOf("\n  push:",start)
+      :policy.indexOf("\npermissions:",start);
+    assert.ok(start>=0&&end>start,"missing policy "+trigger);
+    const block=policy.slice(start,end);
+    return [...block.matchAll(/^      - "([^"]+)"$/gm)].map(m=>m[1]);
+  };
+  const pathMatches=(glob,path)=>{
+    const re="^"+glob.split("*")
+      .map(x=>x.replace(/[|\\{}()[\]^$+?.]/g,"\\$&")).join(".*")+"$";
+    return new RegExp(re).test(path);
+  };
+  const scriptFiles=[
+    "tooling/ulc-linz-production-only-release.mjs",
+    "tooling/ulc-linz-release-v2-admission.mjs",
+  ];
+  const deps=new Set();
+  for(const name of scriptFiles){
+    const src=text(name);
+    for(const entry of src.matchAll(/from\s+["'](\.{1,2}\/[^"']+)["']/g)){
+      deps.add(name+"::"+entry[1]);
+    }
+  }
+  assert.ok(deps.size>=8,"direct release imports unexpectedly missing");
+  const protectedPaths=[...deps].map(x=>{
+    const [name,relativeImport]=x.split("::");
+    return relative(ROOT,resolve(ROOT,name,"..",relativeImport))
+      .replaceAll("\\\\","/");
+  });
+  assert.ok(protectedPaths.includes("tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs"));
+  assert.ok(protectedPaths.includes("tooling/ulc-linz-release-provenance.mjs"));
+  assert.ok(protectedPaths.includes("packages/database/src/node-runtime.mjs"));
+  for(const trigger of ["pull_request","push"]){
+    const paths=filters(trigger);
+    assert.ok(paths.length>=10);
+    for(const path of protectedPaths)
+      assert.ok(paths.some(glob=>pathMatches(glob,path)),
+        "missing B42 "+trigger+" source-policy coverage: "+path);
+  }
+  assert.doesNotMatch(policy,/workflow_dispatch:/);
+});
