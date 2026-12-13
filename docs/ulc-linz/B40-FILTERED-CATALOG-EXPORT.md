@@ -1,6 +1,6 @@
-# B40 – Gefilterten Übungskatalog-Export wiederherstellen (SOURCE ONLY)
+# B40 – Gefilterten Übungskatalog-Export wiederherstellen
 
-Stand: 13.12.2026. **Kein Merge, kein Stage-/Produktivdeployment, keine SQL-/Datenbank-/Secrets-/Provider-Änderung.**
+**Status (B41-Nachtrag 13.12.2026):** B40 [PR #962](https://github.com/martinirrgeher-cloud/appbasis/pull/962) ist **nach `main` gemergt**, mit [Main-CI #49150655517 PASS](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49150655517). B40 ist **noch nicht** im zuletzt signierten [Production-only-Release #49149427283](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49149427283) enthalten. Kein B40-spezifisches Stage-/Produktivdeployment, keine SQL-/Datenbank-/Secrets-Mutation durch den PR; die Einblatt-/Sechsblatt-Fachabnahme (B39 #961) bleibt offen.
 
 ## Warum
 

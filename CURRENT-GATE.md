@@ -1,6 +1,19 @@
 # AppBasis – Current Gate
 
-## AKTUELL: ULC Linz T45 – Excel-Import stabilisieren und geschützten Worker-only-Release einrichten (08.12.2026)
+## AKTUELL – 13.12.2026: ULC Linz V2-Produktion, B40/B32.5B und B41/B42-Audit
+
+**Geltung:** Dieser Abschnitt ist der einzige operative Iststands-Einstieg. Die T41/T45- und älteren Gates weiter unten sind **historische Protokolle**, keine aktuellen Arbeitsaufträge. Aktuelle GitHub-/Provider-Nachweise vor jeder Handlung erneut lesen; eingefrorene SHAs in diesem Text sind nur zeitpunktbezogene Prüfnachweise.
+
+- **Letzter in GitHub bestätigter erfolgreicher produktiver Worker-only-Release:** [Run #49149427283](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49149427283), Source `75860f4fc623bbc3040fbe77913338acfa5aaac1`, Versuch 1, Preflight/Build/Upload/100%-Traffic-/Receipt-Schritte PASS. Das belegt einen erfolgreichen Release zum Ausführungszeitpunkt, **keinen neuen unabhängigen Cloudflare-Provider-Readback**.
+- **Abgelesener `main` zum B41-Audit:** `61e1e7d354b38a4ec2d21bef476c7d65ed9a1fd7` (B32.5B / [PR #965](https://github.com/martinirrgeher-cloud/appbasis/pull/965)); die zugehörige [Main-CI #49151510995](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49151510995) ist PASS. Vorher ist B40 [PR #962](https://github.com/martinirrgeher-cloud/appbasis/pull/962) gemergt. **B40 und B32.5B sind damit nicht durch den zuletzt signierten Produktionsrelease abgedeckt.**
+- **Fachliche Restprüfung:** B40 stellt den gefilterten XLSX-Export serverseitig autorisiert wieder her, aber Einblatt-/Sechsblatt-Workbook und authentifizierte Stage-Fachabnahme bleiben gesondert nachzuweisen. Siehe [B39 #961](https://github.com/martinirrgeher-cloud/appbasis/issues/961).
+- **Verbindliche Operatoren:** [Production-only](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-production-only-release.yml), [Stage](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-stage-worker-update.yml), [K2-Backup](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-k2-encrypted-backup.yml) und geschützte Restore-/Datenschutzoperatoren **nach separater Freigabe**. Release-Richtlinie: [tooling/ULC-LINZ-RELEASE.md](tooling/ULC-LINZ-RELEASE.md).
+- **Offene technische Risikostellen:** GitHub meldet `main` als **nicht branch-protected**; alte M5/M6-/T23-Produktivoperatoren sind weiterhin startbar und müssen nach Aufruf-/Schreibpfadprüfung sicher abgelöst werden. Die Production-only-Source-Policy erfasst nicht alle direkten Helper-Imports. Details in [B41/B42-Audit](docs/ulc-linz/B41-B42-CONTRACT-OPERATOR-AUDIT-20261213.md).
+- **Aktuelle Priorität:** B41 Verträge aktualisieren (DOCS ONLY), dann B42 alte produktive Schreibpfade **nach** sicherem Ablösen stilllegen und CI/Source-Policy vervollständigen. Kein automatischer Merge, Stage-/Produktivrelease, SQL, Neon, R2, Secrets, Rollen, Retention oder Provider-Write aus diesem Audit.
+
+---
+
+## ARCHIV – Stand 08.12.2026: ULC Linz T45 – Excel-Import und damaliger Worker-only-Release
 
 **Wahrheitsstand – technisch und fachlich nachgewiesen:**
 - Die **PRODUKTIV-Datenbank** besitzt seit dem T41-Cutover **70 Tabellen**, inklusive dynamischer Übungskatalog-Optionen. Letzter read-only Neon-Readback: 5 Übungen (4 Skip-Übungen + bisherige Testübung), 32 Optionswerte. Dynamische Auswahllisten/Stammdaten-UI vom Betreiber PASS; der kompatibel aus dem unveränderten App-Original-OOXML erzeugte Einblatt-XLSX-Import wurde produktiv angewendet.

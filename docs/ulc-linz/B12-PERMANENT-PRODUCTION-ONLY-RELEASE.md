@@ -1,6 +1,6 @@
 # B12 – Dauerhafter Production-only-Release für ULC Linz
 
-**Status:** Source-only, bis PR-CI, unabhängiger Review, kontrollierter Merge, Main-CI und gesonderter Betreiber-GO nachgewiesen sind. Kein hier beschriebenes GO ersetzt tatsächliche GitHub- und Cloudflare-Readbacks.
+**Status (B41, 13.12.2026):** Dieser Vertrag beschreibt die **historische Einrichtung** des heute aktiven geschützten Operators. Der Operator lief mit [#49149427283](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49149427283) auf Source `75860f4fc623bbc3040fbe77913338acfa5aaac1` erfolgreich. Die B01–B11-Tabellen, alten Run-IDs und GO-Bedingungen unten sind Archivmaterial, **keine offenen Freigaben**. Aktueller Ablauf: [tooling/ULC-LINZ-RELEASE.md](../../tooling/ULC-LINZ-RELEASE.md).
 
 ## Zielbild
 
@@ -9,14 +9,9 @@ Ein **einziger** geschützter, dauerhafter Produktionsworkflow:
 
 Kein Nachbauen historischer K04-/K05-One-shot-Workflows je Funktion. Keine gleichzeitige Testveröffentlichung. Ein einziges sichtbares Eingabefeld confirmation; GitHub verwendet die aktuelle exakte Main-SHA.
 
-Pro fachlichem Release wird allein das Manifest unter
-releases/ulc-linz/production-only/current.json
-nach gesonderter Quellprüfung aktualisiert.
-Die unveränderliche Erstrelease-Testreferenz liegt separat unter
-tooling/fixtures/ulc-linz-production-only-first-release.json und wird bei späteren App-Updates niemals ersetzt. Die Tests
-validieren aktuelle Releasepläne zusätzlich anhand allgemeiner Verträge. Der Workflow ist unverändert. Damit gehören einzelne neue Release-Workflows und veraltete festverdrahtete Source-Pins der Vergangenheit an.
+**Heutige V2-Source of Truth:** Der Release-Runner leitet den letzten produktiven Source-Stand dynamisch aus dem tatsächlich signierten GitHub-Deployment-Receipt und aktuellen Provider-Readbacks ab. `releases/ulc-linz/production-only/current.json` und `tooling/fixtures/ulc-linz-production-only-first-release.json` sind **historische Referenzen/Tests**, kein manuell pro Release zu aktualisierendes Live-Manifest. Die frühere manuelle Manifestanweisung wurde durch B33/B35 entfernt. Fehlende Receipt-, PR-/Review-, CI- oder Binding-Evidenz bleibt STOP.
 
-## B01–B11 – erster Releaseplan
+## ARCHIV: B01–B11 – erster Releaseplan (kein aktueller Operatorauftrag)
 
 - **Bisheriger K05-Produktivstand:** Source-SHA d2ed4e2a3210c2caeeb55e18f1c047c2c5ebcfb7, Worker-Version c55e2b67-f1a8-4ce2-a4be-bc958f46cfcc, ursprünglicher K05-Run #48960206345 und GitHub Deployment Receipt #8493427173. Der erfolgreiche K05-Workflow ist verbraucht und darf nicht erneut gestartet werden.
 - **Geprüfter neuer B01–B11-Stand:** Squash auf Main b64eff8ba4d9a92797e7862432b55397f47c68c1 aus PR #902, Review-HEAD 7193833367ff22eb43f70ef84090160908fef68a.
