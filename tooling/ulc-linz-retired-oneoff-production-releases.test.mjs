@@ -279,13 +279,13 @@ test("B28: retired T54 incident-only operators have no executable entrypoint or 
     const body=readFileSync(at("tooling/"+file),"utf8");
     for(const name of oldNames){
       for(const line of body.split("\n")){
-        if(line.includes(name)&&/\\b(?:from|import|require)\\b/.test(line)){
+        if(line.includes(name)&&(line.includes(" from ")||line.trimStart().startsWith("import ")||line.includes("require("))){
           assert.fail("live tooling import still references retired incident module: "+file+" -> "+name);
         }
       }
     }
   }
-  for(const file of readdirSync(at(".github/workflows")).filter(x=>/\\.ya?ml$/.test(x))){
+  for(const file of readdirSync(at(".github/workflows")).filter(x=>x.endsWith(".yml")||x.endsWith(".yaml"))){
     const body=readFileSync(at(".github/workflows/"+file),"utf8");
     for(const path of [...retiredSources,...additionalOneOffEntrypoints.filter(x=>
       x.includes("t54-stage-exact-rollback")||x.includes("t54-stage-guard-recovery"))]){
