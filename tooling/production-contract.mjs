@@ -166,7 +166,7 @@ const ULC_SCOPE_APP_EVIDENCE = Object.freeze([
   ["privacy", "apps/ulc-linz/worker/production-protected.ts",
     "ce613073a9f1f89bb80f6111c276aded88a02b83"],
   ["applicationLifecycle", "apps/ulc-linz/test/production-protected.test.ts",
-    "53615553f5eb5d9499abad864bcaef65202950be"],
+    "58c584ca3758a6007c83c9eec915e3b25ee2d4d6"],
   ["privacy", "apps/ulc-linz/privacy/t10-current-production-legal-decision.json",
     "cf823fd3e8fa8779a3e0b245158140f77d8d7a4a"],
 ]);

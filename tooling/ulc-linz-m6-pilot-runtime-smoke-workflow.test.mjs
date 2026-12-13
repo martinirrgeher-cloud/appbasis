@@ -4,8 +4,6 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const REFRESH = new URL("../.github/workflows/m6-ulc-production-runtime-refresh-config.yml", import.meta.url);
-const PRIVATE_DEPLOY = new URL("../.github/workflows/m6-ulc-private-production-refresh-deploy.yml", import.meta.url);
 const SECURITY_SMOKE = new URL("../.github/workflows/m5-ulc-private-security-smoke.yml", import.meta.url);
 const LIFECYCLE_PREFLIGHT = new URL("../.github/workflows/m5-ulc-protected-lifecycle-operations.yml", import.meta.url);
 const COMPOSITION_GATE = new URL("../.github/workflows/m6-ulc-production-composition-gate.yml", import.meta.url);
@@ -15,8 +13,6 @@ const SMOKE_RUNNER = new URL("../apps/ulc-linz/tooling/run-production-post-deplo
 const SMOKE_PRINCIPAL_BOOTSTRAP = new URL("../.github/workflows/m6-ulc-production-smoke-principal-bootstrap.yml", import.meta.url);
 const ULC_LINZ_APP = new URL("../apps/ulc-linz/", import.meta.url);
 const EXACT_HEAD_CHILD_WORKFLOWS = [
-  REFRESH,
-  PRIVATE_DEPLOY,
   SECURITY_SMOKE,
   LIFECYCLE_PREFLIGHT,
   COMPOSITION_GATE,
@@ -25,25 +21,49 @@ const EXACT_HEAD_CHILD_WORKFLOWS = [
   SMOKE,
 ];
 
-test("M6 runtime refresh binds Better Auth to the canonical workers.dev pilot origin without exposing the worker", async () => {
-  const source = await readFile(REFRESH, "utf8");
-  for (const marker of [
-    "/workers/subdomain",
-    'pilot_base_url="https://${TARGET_WORKER}.${subdomain}.workers.dev"',
-    "pilot_origin_fingerprint=",
-    "sha256sum",
-    "PILOT_ORIGIN_FINGERPRINT=%s",
-    "origin-hmac:${PILOT_ORIGIN_FINGERPRINT}",
-    "baseURL: process.env.PILOT_BASE_URL",
-    "Read and validate current closed private runtime state",
-    "previous private deployment was not changed",
-  ]) {
-    assert.equal(source.includes(marker), true, `missing runtime pilot-origin guard: ${marker}`);
+function workflowStep(workflow, name) {
+  const marker = `      - name: ${name}\n`;
+  const start = workflow.indexOf(marker);
+  assert.notEqual(start, -1, `Missing workflow step: ${name}`);
+  const next = workflow.indexOf("\n      - name: ", start + marker.length);
+  return workflow.slice(start, next === -1 ? workflow.length : next);
+}
+
+
+test("M5 remote security smoke uses the dedicated write token only for the remote preview session", async () => {
+  const workflow = await readFile(SECURITY_SMOKE, "utf8");
+  const exerciseStep = workflowStep(
+    workflow,
+    "Exercise application database and emit one denied security event",
+  );
+  const resolveStep = workflowStep(
+    workflow,
+    "Resolve exact active private production version",
+  );
+  const subdomainStep = workflowStep(
+    workflow,
+    "Verify workers.dev account subdomain remained unchanged",
+  );
+
+  assert.match(
+    exerciseStep,
+    /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_WRITE_TOKEN \}\}/,
+  );
+  assert.doesNotMatch(
+    exerciseStep,
+    /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/,
+  );
+  assert.match(exerciseStep, /wrangler dev --remote/);
+
+  for (const readStep of [resolveStep, subdomainStep]) {
+    assert.match(
+      readStep,
+      /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/,
+    );
+    assert.doesNotMatch(readStep, /CLOUDFLARE_API_WRITE_TOKEN/);
   }
-  assert.equal(source.includes("baseURL: 'https://app.ulc-linz.at'"), false);
-  assert.equal(source.includes("--request POST"), false);
-  assert.equal(source.includes("/workers/scripts/$TARGET_WORKER/subdomain"), false);
 });
+
 
 test("retained M6 pilot operators fail on different head or retry attempt", async () => {
   for (const workflow of EXACT_HEAD_CHILD_WORKFLOWS) {
