@@ -175,6 +175,6 @@ test("runner historical PR API lookups never use a null/derived PR number",()=>{
   assert.ok(B20_SOURCE_CHAIN.every(x=>Number.isSafeInteger(x.number)));
   const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
   assert.match(runner,/const expected=sourceChainSpec\[i\]/);
-  assert.match(runner,/linked\[0\]\.number===expected\.number/);
+  assert.match(runner,/linked\[0\]\?\.number===expected\.number/);
   assert.match(runner,/github\("\/pulls\/"\+expected\.number\)/);
 });
