@@ -738,9 +738,14 @@ async function handleKindertrainingWeekGroupChange() {
 }
 
 function updateKindertrainingWeekSnapshot(sessionDate, update) {
-  kindertrainingWeekSnapshots = kindertrainingWeekSnapshots.map((snapshot) =>
-    snapshot.sessionDate === sessionDate ? update(snapshot) : snapshot,
-  );
+  let changed = false;
+  kindertrainingWeekSnapshots = kindertrainingWeekSnapshots.map((snapshot) => {
+    if (snapshot.sessionDate !== sessionDate) return snapshot;
+    const updated = update(snapshot);
+    if (updated !== snapshot) changed = true;
+    return updated;
+  });
+  return changed;
 }
 
 function markKindertrainingWeekDirty(sessionDate) {
@@ -770,13 +775,20 @@ function handleKindertrainingWeekClick(event) {
     const sessionDate = bulk.dataset.kindertrainingBulkDate || "";
     const status = bulk.dataset.status || "";
     if (!["open", "present"].includes(status)) return;
-    updateKindertrainingWeekSnapshot(sessionDate, (snapshot) => ({
-      ...snapshot,
-      participants: snapshot.participants.map((participant) => ({
-        ...participant,
-        status,
-      })),
-    }));
+    // ANW-03: tapping an already selected bulk status must not schedule
+    // another POST. Keep any existing dirty draft exactly as it is.
+    const changed = updateKindertrainingWeekSnapshot(sessionDate, (snapshot) =>
+      snapshot.participants.every((participant) => participant.status === status)
+        ? snapshot
+        : ({
+            ...snapshot,
+            participants: snapshot.participants.map((participant) => ({
+              ...participant,
+              status,
+            })),
+          }),
+    );
+    if (!changed) return;
     markKindertrainingWeekDirty(sessionDate);
     renderKindertrainingWeek();
     return;
@@ -791,14 +803,20 @@ function handleKindertrainingWeekClick(event) {
   const status = statusButton.dataset.status || "";
   if (!["open", "present", "excused", "absent"].includes(status)) return;
 
-  updateKindertrainingWeekSnapshot(sessionDate, (snapshot) => ({
-    ...snapshot,
-    participants: snapshot.participants.map((participant) =>
-      participant.athleteId === athleteId
-        ? { ...participant, status }
-        : participant,
-    ),
-  }));
+  const changed = updateKindertrainingWeekSnapshot(sessionDate, (snapshot) =>
+    snapshot.participants.some((participant) =>
+      participant.athleteId === athleteId && participant.status !== status)
+      ? ({
+          ...snapshot,
+          participants: snapshot.participants.map((participant) =>
+            participant.athleteId === athleteId
+              ? { ...participant, status }
+              : participant,
+          ),
+        })
+      : snapshot,
+  );
+  if (!changed) return;
   markKindertrainingWeekDirty(sessionDate);
   renderKindertrainingWeek();
 }
@@ -810,10 +828,13 @@ function handleKindertrainingWeekChange(event) {
   if (!sessionDate) return;
   const state = control.value;
   if (!["scheduled", "cancelled"].includes(state)) return;
-  updateKindertrainingWeekSnapshot(sessionDate, (snapshot) => ({
-    ...snapshot,
-    draftState: state,
-  }));
+  const changed = updateKindertrainingWeekSnapshot(sessionDate, (snapshot) =>
+    snapshot.draftState === state ? snapshot : ({
+      ...snapshot,
+      draftState: state,
+    }),
+  );
+  if (!changed) return;
   markKindertrainingWeekDirty(sessionDate);
 }
 
@@ -822,10 +843,13 @@ function handleKindertrainingWeekInput(event) {
   const control = event.target;
   const sessionDate = control?.dataset?.kindertrainingNoteDate || "";
   if (!sessionDate) return;
-  updateKindertrainingWeekSnapshot(sessionDate, (snapshot) => ({
-    ...snapshot,
-    draftNote: control.value,
-  }));
+  const changed = updateKindertrainingWeekSnapshot(sessionDate, (snapshot) =>
+    snapshot.draftNote === control.value ? snapshot : ({
+      ...snapshot,
+      draftNote: control.value,
+    }),
+  );
+  if (!changed) return;
   markKindertrainingWeekDirty(sessionDate);
 }
 

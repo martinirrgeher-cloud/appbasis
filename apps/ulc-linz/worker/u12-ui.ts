@@ -1813,21 +1813,34 @@ async function loadU12Attendance({
     refreshU12Controls();
     try {
       const requestedDate = date;
-      const dates = verifiedCalendarDate
-        ? u12CalendarWeekCache.get(groupId + "|" + u12CalendarWeekStart(date))
-        : await u12FetchCalendarDates(groupId, u12CalendarWeekStart(date));
+      // ANW-03: independent view entry needs both authorized date validation
+      // and the eight-week dropdown. Read the bounded server-authorized range
+      // ONCE rather than serially reading its single week then the same range.
+      // Arrow/dropdown navigation already verified the date in this operation.
+      const freshRangeDates = verifiedCalendarDate ? null :
+        await u12ReadCalendarRange(
+          groupId, shiftIsoDate(u12CalendarWeekStart(date), -3 * 7),
+          () => generation === attendanceSessionGeneration &&
+            loadId === u12LoadId && u12Ui.group?.value === groupId,
+        );
+      if (!verifiedCalendarDate && freshRangeDates === null) return;
+      const dates = u12CalendarWeekCache.get(
+        groupId + "|" + u12CalendarWeekStart(date)) || [];
       if (!dates.includes(date)) {
         date = await u12FindCalendarDate(groupId, date, 1, true);
       }
       if (generation !== attendanceSessionGeneration ||
           loadId !== u12LoadId || u12Ui.group?.value !== groupId) return;
-      // Arrow navigation has already populated the authorized options. Recheck
-      // the target week freshly, but do not issue another eight-week request
-      // burst unless the selected training day was removed in the meantime.
+      // A replacement date outside the first authorized range must get a
+      // fresh, centered range; no stale group/week data crosses navigation.
       if (!calendarChoicesReady || date !== requestedDate) {
-        await u12PopulateCalendarChoices(groupId, date, () =>
-          generation === attendanceSessionGeneration &&
-          loadId === u12LoadId && u12Ui.group?.value === groupId);
+        if (freshRangeDates?.includes(date)) {
+          u12SetCalendarChoices(date, freshRangeDates);
+        } else {
+          await u12PopulateCalendarChoices(groupId, date, () =>
+            generation === attendanceSessionGeneration &&
+            loadId === u12LoadId && u12Ui.group?.value === groupId);
+        }
       }
       if (generation !== attendanceSessionGeneration ||
           loadId !== u12LoadId || u12Ui.group?.value !== groupId) return;
@@ -2374,6 +2387,9 @@ u12Ui.save?.addEventListener("click", () => {
 });
 u12Ui.note?.addEventListener("input", (event) => {
   if (!u12EditableDraft()) return;
+  // ANW-03: identical note input must not create another write or reset a
+  // pending autosave. Preserve raw draft values until normal save trim.
+  if (u12Note === event.target.value) return;
   u12Note = event.target.value;
   markU12DraftDirty();
 });
@@ -2382,6 +2398,7 @@ u12Ui.trainerRows?.addEventListener("change", (event) => {
   const trainerId = input?.dataset?.u12TrainerId;
   if (!trainerId || !u12EditableDraft() ||
       !u12Snapshot?.trainers?.some((trainer) => trainer.trainerId === trainerId)) return;
+  if (u12TrainerPresent.has(trainerId) === (input.checked === true)) return;
   if (input.checked) u12TrainerPresent.add(trainerId);
   else u12TrainerPresent.delete(trainerId);
   markU12DraftDirty();
@@ -2405,6 +2422,7 @@ u12Ui.contentRows?.addEventListener("change", (event) => {
       !item || !u12EditableDraft()) return;
   const standard = U12_STANDARD_CONTENT_CATALOG.find((entry) => entry.code === select.value);
   if (!standard) return;
+  if (item.code === standard.code && u12ContentTitles[index] === standard.label) return;
   const oldTitle = u12ContentTitles[index]?.trim() || "";
   // When reclassifying legacy free text, keep its former title as part of
   // the optional detail and retain any existing detail too.
@@ -2426,6 +2444,7 @@ u12Ui.contentRows?.addEventListener("input", (event) => {
   if (!Number.isInteger(index) || index < 0 || index >= u12ContentTitles.length ||
       u12Loading || u12CalendarBusy || !u12WriteAllowed || u12Conflict ||
       u12Snapshot?.session?.state === "cancelled") return;
+  if (u12ContentItems[index].detail === input.value) return;
   u12ContentItems[index].detail = input.value;
   markU12DraftDirty();
 });
@@ -2449,9 +2468,17 @@ u12Ui.days?.addEventListener("change", (event) => {
   const athleteId = input?.dataset?.u12AthleteId;
   if (!athleteId || !u12Snapshot || u12Loading || u12CalendarBusy ||
       !u12WriteAllowed || u12Conflict ||
-      u12Snapshot.session?.state === "cancelled" ||
-      !u12Snapshot.participants.some((person) => person.athleteId === athleteId)) return;
-  u12Present.set(athleteId, input.checked === true);
+      u12Snapshot.session?.state === "cancelled") return;
+  const person = u12Snapshot.participants.find(
+    (entry) => entry.athleteId === athleteId);
+  if (!person) return;
+  const checked = input.checked === true;
+  // "open" and "excused" are NOT the same as a deliberate "absent".
+  // Skip only a truly identical confirmed status or an identical touched draft.
+  if (u12TouchedAthletes.has(athleteId)
+    ? u12Present.get(athleteId) === checked
+    : checked ? person.status === "present" : person.status === "absent") return;
+  u12Present.set(athleteId, checked);
   u12TouchedAthletes.add(athleteId);
   if (!input.checked) u12ContentAssignments.set(athleteId, new Set());
   renderU12AssignmentMatrix();
