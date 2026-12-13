@@ -21,14 +21,14 @@ export const RETIREMENT_APPROVED_COMMITS=Object.freeze([
   Object.freeze({pr:957,merge:"ad6f0224ace909f194418f2b610dc51b9d8c71e9",head:"b7ebf95ea7d10c96a6b7c58e5a090c07e637af87"}),
   Object.freeze({pr:958,merge:"05a53b4de50c25b9252b523f480ca33a9be198b0",head:"51dd0215122654f9efd550410b450816793a4448"}),
   Object.freeze({pr:960,merge:"c30499efa9883ff475dd22b3fac85b42553f9e96",head:"96302b7355d2784934f76c218326b3c070f0d0ac"}),
-  Object.freeze({pr:959,merge:"0715c94be08f2fd29b2523667addf1ff6afd11ae",head:"82a43a0cc844b741a605027c9bedb0ffdc0c7385"})
+  Object.freeze({pr:959,merge:"0715c94be08f2fd29b2523667addf1ff6afd11ae",head:"82a43a0cc844b741a605027c9bedb0ffdc0c7385"}),
+  Object.freeze({pr:963,merge:"fca15db29ade35f37fcc0786b58bc7f84365e6d5",head:"b95dfa597fe1e46dd16a7c728ead40f3754d199b"})
 ]);
 export const RETIREMENT_FINAL_PATHS=Object.freeze([
-  Object.freeze({path:"docs/ulc-linz/TP-01-PRODUCTION-RELEASE-ADMISSION.md",status:"A"}),
+  Object.freeze({path:"docs/ulc-linz/TP-01-PRODUCTION-RELEASE-ADMISSION.md",status:"M"}),
   Object.freeze({path:"tooling/ulc-linz-production-only-release.mjs",status:"M"}),
-  Object.freeze({path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"}),
   Object.freeze({path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"}),
-  Object.freeze({path:"tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs",status:"A"})
+  Object.freeze({path:"tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs",status:"M"})
 ]);
 export const RETIREMENT_CANCELLED_CI=Object.freeze({
   955:Object.freeze({runId:49143080279,merge:"790af6753201e34d900b024f84379c63348b5557",jobs:3}),
@@ -88,7 +88,7 @@ export function verifyReviewedRetirementBridge({
 }={}){
   must(isExactRetirementPrefix({baseline,compare})&&
     SHA.test(mainSha||"")&&compare.commits.at(-1)?.sha===mainSha,
-    "signed previous release or immutable 17-commit prefix mismatch");
+    "signed previous release or immutable 18-commit prefix mismatch");
   must(Array.isArray(segments)&&
     segments.length===RETIREMENT_APPROVED_COMMITS.length,
     "each pinned PR must have independently verified evidence");
@@ -138,7 +138,7 @@ export function verifyReviewedRetirementBridge({
     finalPr.base?.sha===RETIREMENT_APPROVED_COMMITS.at(-1).merge,
     "bridge must be the one reviewed successor of TP-04");
   return Object.freeze({
-    version:1,sourceMode:"one-time-reviewed-17-squash-b36-p1-recovery",
+    version:1,sourceMode:"one-time-reviewed-18-squash-tp01-diff-recovery",
     lastLiveSource:RETIREMENT_LIVE_BASE,latestSource:mainSha,
     verifiedHistoricalPRs:RETIREMENT_APPROVED_COMMITS.length,
     noProviderMutation:true,seed:true
