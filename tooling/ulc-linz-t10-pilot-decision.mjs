@@ -4,7 +4,7 @@
 // agreements or live runtime; those require a separate operator decision.
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { verifyUlcT11ProtectedProductionComposition } from "./ulc-linz-t11-protected-production-attestation.mjs";
+import { verifyCurrentUlcProtectedModuleScope } from "./production-contract.mjs";
 
 const MODULES = Object.freeze([
   "countdown", "athletes", "exercise-catalog", "training-blocks",
@@ -117,11 +117,12 @@ export function evaluateUlcT10PilotDecision(input) {
     const req = module.requirements || {};
     const allVerified = Object.values(req).length > 0 &&
       Object.values(req).every(value => value === "verified" || value === "not-applicable");
-    // Scoped ULC approval is not the global module "ready" bit. It is
-    // admitted only by the SHA-verifying protected-entrypoint sidecar reader.
+    // Scoped ULC evidence is not global module readiness or deployment GO.
+    // The central contract verifies the actual canonical Worker/adapter blobs.
     const scopedReady = scopedPilot?.appId === "ulc-linz" &&
-      scopedPilot?.scope ===
-        "private-members-only-six-module-pilot-no-private-minor-media" &&
+      scopedPilot?.scope === "ulc-only-protected-canonical-worker" &&
+      scopedPilot?.approvedPilotScope === retention.scope &&
+      ["exercise-catalog", "training-blocks", "training-documentation"].includes(moduleId) &&
       scopedPilot?.legalApproved === false &&
       scopedPilot?.deploymentAuthorized === false &&
       scopedPilot?.privateMediaAllowed === false &&
@@ -133,7 +134,7 @@ export function evaluateUlcT10PilotDecision(input) {
     const verified = (module.status === "ready" && allVerified) || scopedReady;
     add("module:" + moduleId, verified,
       verified
-        ? scopedReady ? "app-scoped protected ULC pilot, source pinned"
+        ? scopedReady ? "app-scoped protected ULC pilot, current canonical source pinned"
           : "ready with verified generic module requirements"
         : "module=" + module.status + "; requirements=" +
           Object.entries(req).map(([key,value]) => key + ":" + value).join(","));
@@ -232,9 +233,12 @@ export async function readCurrentUlcT10PilotDecision(root = new URL("../", impor
   ));
   const retention = await json("apps/ulc-linz/privacy/t10-current-production-legal-decision.json");
   const provider = await json("apps/ulc-linz/privacy/m5-provider-compliance-inventory.json");
-  // The current protected implementation has a versioned T11 source proof.
-  // Original T10 legal/provider data and its historical SHA record are unchanged.
-  const scopedPilot = await verifyUlcT11ProtectedProductionComposition(fileURLToPath(root));
+  // The central production contract now proves the CURRENT canonical
+  // protected Worker and its app-limited module scope, not the T11 candidate.
+  // Historical T10 legal/provider records are read only and cannot authorize deploy.
+  const appDefinition = await json("apps/ulc-linz/appbasis.app.json");
+  const scopedPilot = await verifyCurrentUlcProtectedModuleScope(
+    fileURLToPath(root), appDefinition, app);
   return evaluateUlcT10PilotDecision({app, modules, retention, provider, scopedPilot});
 }
 
