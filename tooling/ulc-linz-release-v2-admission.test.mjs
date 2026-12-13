@@ -487,3 +487,74 @@ test("post-B19 reviewed maintenance checkpoint cannot authorize empty or protect
   fail({...future,mainCiPassed:false});
   fail({...future,issueComments:[]});
 });
+
+
+test("B21 admission accepts only exact reviewed ANW first-attempt policy recovery",()=>{
+  const {B18_LAST_SIGNED_SOURCE,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
+    B21_ANW_MERGE,B21_ANW_REVIEW_HEAD,B21_ANW_FAILED_RUN_ID,
+    B21_ANW_ORIGINAL_FILES,B21_ANW_RECOVERY_FILES}=chainFixture;
+  const recoverySha="9".repeat(40);
+  const six=[B16_SIGNED_BASE,
+    ...B21_ANW_SOURCE_CHAIN.slice(0,4).map(x=>x.sha||"c".repeat(40)),
+    "d".repeat(40),B21_ANW_MERGE];
+  const seven=Object.freeze(six.slice(1).concat(recoverySha));
+  const recoveredCompare={status:"ahead",total_commits:7,
+    commits:seven.map(sha=>({sha}))};
+  const sourceSegments=B21_ANW_SOURCE_CHAIN.map((entry,i)=>({
+    pr:{
+      number:entry.number,merged:true,merged_at:"2026-12-13T09:30:00Z",
+      merge_commit_sha:seven[i],
+      base:{ref:"main",sha:i===0?B18_LAST_SIGNED_SOURCE:seven[i-1]},
+      head:{sha:entry.head||"a".repeat(40),
+        repo:{full_name:"martinirrgeher-cloud/appbasis",
+          owner:{login:"martinirrgeher-cloud"}}},
+      user:{login:"martinirrgeher-cloud"},
+    },
+    changes:entry.changed||[{status:"D",path:"obsolete-test.yml"}],
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  }));
+  const failedRun={id:B21_ANW_FAILED_RUN_ID,workflow_id:451191301,
+    event:"workflow_dispatch",path:".github/workflows/ulc-linz-production-only-release.yml",
+    actor:{login:"martinirrgeher-cloud"},head_branch:"main",
+    head_sha:B21_ANW_MERGE,run_attempt:1,
+    status:"completed",conclusion:"failure"};
+  const failedJobs={total_count:1,jobs:[{
+    name:"production-only-worker",run_id:B21_ANW_FAILED_RUN_ID,
+    conclusion:"failure",steps:[
+      ["Require independent Production GO","success"],
+      ["Offline Admission, source pins","success"],
+      ["READ-ONLY live Production latest signed","failure"],
+      ["OFFLINE build reviewed permanent","skipped"],
+      ["Upload single NEW Production Worker","skipped"],
+      ["Immutable pre-deploy source/live fence","skipped"],
+      ["Sign independent Permanent Production-only LIVE receipt","skipped"],
+    ].map(([name,conclusion])=>({name,conclusion})),
+  }]};
+  const evidence={
+    mode:"anw-preprovider-recovery",segments:sourceSegments,
+    originalChanges:B21_ANW_ORIGINAL_FILES.map(x=>({...x})),
+    finalChanges:B21_ANW_RECOVERY_FILES.map(x=>({...x})),
+    failedRun,failedJobs,
+  };
+  const entry={
+    ...good,
+    baseline:{...baseline,sourceSha:B18_LAST_SIGNED_SOURCE},
+    pr:{...pr,number:925,merge_commit_sha:recoverySha},
+    mainSha:recoverySha,
+    compare:recoveredCompare,
+    changes:[...B21_ANW_ORIGINAL_FILES,...B21_ANW_RECOVERY_FILES],
+    sourceChainEvidence:evidence,
+  };
+  assert.equal(admitV2Release(entry).sourceMode,
+    "one-time-reviewed-b21-anw-preprovider-recovery");
+  fail({...entry,mainCiPassed:false});
+  fail({...entry,sourceChainEvidence:undefined});
+  fail({...entry,sourceChainEvidence:{...evidence,
+    mode:"post-b19-checkpoint"}});
+  fail({...entry,sourceChainEvidence:{...evidence,
+    finalChanges:[{path:"apps/ulc-linz/worker/index.ts",status:"M"}]}});
+  fail({...entry,sourceChainEvidence:{...evidence,
+    segments:sourceSegments.map((x,i)=>i===5
+      ?{...x,pr:{...x.pr,head:{...x.pr.head,sha:HEAD}}}:x)}});
+  fail({...entry,compare:{...recoveredCompare,total_commits:8}});
+});
