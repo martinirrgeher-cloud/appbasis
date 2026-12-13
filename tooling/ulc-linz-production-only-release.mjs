@@ -361,7 +361,8 @@ async function automaticV2Plan(){
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
   // The pure admission layer rejects runtime/workflows/policies in generic
-  // maintenance and admits the exact B26+B27+ANW-04 seed only once.
+  // maintenance and admits only the two exact B26+B27+ANW-04 and
+  // B28+ANW-05A+B29 one-time evidence-bound source-policy seeds.
   const maintenanceCandidate=!chainCandidate&&
     ![V2_BOOTSTRAP_BASE,B142_SIGNED_BASE,B18_LAST_SIGNED_SOURCE,
       ANW03_SIGNED_PRODUCTION_SOURCE].includes(baseline.sourceSha)&&
@@ -474,10 +475,43 @@ async function automaticV2Plan(){
           "B27 permanent signed-release source policy must PASS on exact reviewed HEAD");
         verifiedPermanentPolicy=true;
       }
+      // ANW-05A: B29 changed the canonical K03c dual-bundle workflow.
+      // Independently require its specific final reviewed HEAD to have one
+      // successful, first-attempt, offline bundle job (no provider access).
+      let verifiedK03cBundle=false;
+      if(prior.number===932&&
+         segmentSha==="3ce052c782c868e53b8aa445dbd71dbd2e06b3b4"){
+        const inventory=await github(
+          "/actions/workflows/ulc-linz-k03c-canonical-build.yml"+
+          "/runs?event=pull_request&head_sha="+prior.head.sha+
+          "&per_page=100&page=1");
+        must(inventory?.total_count===1&&
+          Array.isArray(inventory.workflow_runs)&&
+          inventory.workflow_runs.length===1,
+          "B29 K03c exact-head dual-target bundle run missing or ambiguous");
+        const run=inventory.workflow_runs[0];
+        const jobList=await github("/actions/runs/"+run.id+
+          "/jobs?per_page=100&page=1");
+        must(run.event==="pull_request"&&
+          run.path===".github/workflows/ulc-linz-k03c-canonical-build.yml"&&
+          run.head_sha===prior.head.sha&&
+          run.head_branch===prior.head.ref&&
+          run.status==="completed"&&run.conclusion==="success"&&
+          run.run_attempt===1&&
+          jobList?.total_count===jobList.jobs?.length&&
+          jobList.jobs.some(j=>
+            j.name==="Canonical Stage/Production Wrangler bundles (NO PROVIDER)"&&
+            j.run_id===run.id&&j.status==="completed"&&
+            j.conclusion==="success"&&j.run_attempt===1)&&
+          jobList.jobs.every(j=>j.conclusion==="success"||
+            j.conclusion==="skipped"),
+          "B29 K03c canonical dual-target bundle must PASS on exact reviewed HEAD");
+        verifiedK03cBundle=true;
+      }
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,
         verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi,
-        verifiedPermanentPolicy});
+        verifiedPermanentPolicy,verifiedK03cBundle});
     }
     maintenanceEvidence={
       segments,
