@@ -511,9 +511,9 @@ export function verifyAnw03CleanupHistoricalP2({pr,reviews,comments,issueComment
     typeof x.body==="string"&&x.body.includes("codex-review-state:v1"));
   must(reports.length===1&&reports[0].id===7670328471,
     "historical #924 review report count/id drift");
-  const token=reports[0].body.match(/<!-- codex-review-state:v1 ([^\\n]*?) -->/);
+  const token=reports[0].body.split("<!-- codex-review-state:v1 ")[1]?.split(" -->")[0];
   let outcome;
-  try{outcome=JSON.parse(token?.[1]||"").code_review;}catch{outcome=null;}
+  try{outcome=JSON.parse(token||"").code_review;}catch{outcome=null;}
   must(outcome?.commit_sha===head&&outcome.status==="completed"&&
     outcome.has_any_findings===true&&outcome.has_unresolved_findings===true,
     "historical #924 P2 must be preserved as an unresolved past finding");
