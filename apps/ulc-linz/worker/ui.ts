@@ -3176,7 +3176,7 @@ function refreshBackgroundAttendanceSaveStatus() {
     // failed, and never retry it just because the user changes views.
     message.textContent = "Speicherstand unklar: " +
       failed.map((section) => attendanceSectionNames[section]).join(", ") +
-      ". Änderungen bitte im betroffenen Bereich prüfen.";
+      ". Zurückwechseln und Änderungen im betroffenen Bereich prüfen.";
     returnButton.dataset.section = failed[0];
     returnButton.textContent = "Bereich öffnen: " + attendanceSectionNames[failed[0]];
   } else if (backgroundAttendanceSaves.size > 0) {
