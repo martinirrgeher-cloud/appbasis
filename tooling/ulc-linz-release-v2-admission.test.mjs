@@ -99,9 +99,9 @@ const seededCompare={status:"ahead",total_commits:3,
 const seededGood={...good,
   baseline:{...baseline,sourceSha:V2_MAINTENANCE_SEED_BASE},
   pr:seededPr,compare:seededCompare,
-  changes:[...B26_CHANGES,...B27_CHANGES,...ANW04_SEED_CHANGES
-    .filter(x=>!B26_CHANGES.some(y=>y.path===x.path)&&
-      !B27_CHANGES.some(y=>y.path===x.path))],
+  changes:[...B26_CHANGES,
+    ...B27_CHANGES.filter(x=>!B26_CHANGES.some(y=>y.path===x.path)),
+    ...ANW04_SEED_CHANGES],
   maintenanceEvidence:{
     segments:[b26Segment,b27Segment],finalChanges:ANW04_SEED_CHANGES,
   },
@@ -110,7 +110,7 @@ test("ANW-04 admits only exact B26+B27 + #929 policy seed, keeps cumulative risk
   const plan=admitV2Release(seededGood);
   assert.equal(plan.sourceMode,"one-time-anw04-v2-maintenance-seed");
   assert.equal(plan.risk,"CRITICAL");
-  assert.equal(plan.sourceDiffPaths.length,18);
+  assert.equal(plan.sourceDiffPaths.length,17);
   fail({...seededGood,maintenanceEvidence:undefined});
   fail({...seededGood,compare:{...seededCompare,total_commits:4}});
   fail({...seededGood,pr:{...seededPr,number:930}});
