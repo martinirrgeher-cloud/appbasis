@@ -260,7 +260,7 @@ async function automaticV2Plan(){
             "/runs?event=pull_request&head_sha="+sourcePr.head.sha+
             "&per_page=100&page=1"))),
         verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),
-          sha:segmentSha,token:env("GH_TOKEN")}),
+          sha:segmentSha,token:env("GH_TOKEN")}).then(Boolean),
       ]);
       must(Array.isArray(oldBranchPrs)&&oldBranchPrs.length>0&&
         oldBranchPrs.length<100,
