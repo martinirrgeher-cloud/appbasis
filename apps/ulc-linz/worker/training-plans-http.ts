@@ -237,11 +237,8 @@ async function trainingPlansModuleResponse(
 
   try {
     if (request.method === "GET") {
-      const [subjects, overviewGroups, blockTemplates] = await Promise.all([
-        runtime.trainingPlans.listSubjects(access.organizationId),
-        runtime.trainingPlans.listOverviewGroups(access.organizationId),
-        runtime.trainingPlans.listBlockTemplates(access.organizationId),
-      ]);
+      const { subjects, overviewGroups, blockTemplates } =
+        await runtime.trainingPlans.listModuleDependencies(access.organizationId);
       return privateJson({
         module: {
           moduleId: "training_planning",

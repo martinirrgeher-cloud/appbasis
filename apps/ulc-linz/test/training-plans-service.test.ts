@@ -201,6 +201,7 @@ function createService(input: {
   const repository = new InMemoryTrainingPlanRepository();
   let idIndex = 0;
   let catalogReadCount = 0;
+  let masterdataReadCount = 0;
   let attendanceReadCount = 0;
   let overviewReadCount = 0;
   const createdBlockInputs: unknown[] = [];
@@ -249,6 +250,7 @@ function createService(input: {
   return {
     plans,
     getCatalogReadCount: () => catalogReadCount,
+    getMasterdataReadCount: () => masterdataReadCount,
     getAttendanceReadCount: () => attendanceReadCount,
     getOverviewReadCount: () => overviewReadCount,
     getCreatedBlockInputs: () => createdBlockInputs.slice(),
@@ -264,6 +266,7 @@ function createService(input: {
         : { verifiedUsageBooking: input.verifiedUsageBooking }),
       masterdata: {
         async readOrganizationSnapshot() {
+          masterdataReadCount += 1;
           return snapshot;
         },
       },
@@ -559,6 +562,45 @@ describe("ULC training plan group week overview", () => {
         "2026-10-12",
       ),
     ).rejects.toThrow(/unavailable/);
+  });
+});
+
+describe("ULC training planning initial dependency read deduplication", () => {
+  it("uses one organization-scoped masterdata read for the full initial module payload", async () => {
+    const base = createService({blocks: [blockSnapshot()]});
+    const result = await base.service.listModuleDependencies("org-1");
+
+    expect(base.getMasterdataReadCount()).toBe(1);
+    expect(base.getCatalogReadCount()).toBe(1);
+    expect(result.subjects.map((subject) => subject.id)).toEqual([
+      SECOND_ATHLETE.id, ACTIVE_ATHLETE.id,
+    ]);
+    expect(result.overviewGroups).toEqual([{
+      id: ACTIVE_GROUP.id,
+      name: ACTIVE_GROUP.name,
+      shortName: ACTIVE_GROUP.shortName,
+    }]);
+    // Same view-model and active block-template filtering as before.
+    expect(result.blockTemplates).toEqual(
+      await base.service.listBlockTemplates("org-1"),
+    );
+    expect(result.subjects).toEqual(await base.service.listSubjects("org-1"));
+    expect(result.overviewGroups).toEqual(
+      await base.service.listOverviewGroups("org-1"),
+    );
+  });
+
+  it("never mixes organization scopes when deriving the shared snapshot", async () => {
+    const base = createService({
+      blocks: [blockSnapshot()],
+    });
+    const result = await base.service.listModuleDependencies("org-2");
+    expect(base.getMasterdataReadCount()).toBe(1);
+    expect(result.subjects.map((subject) => subject.id)).toEqual([
+      FOREIGN_ATHLETE.id,
+    ]);
+    expect(result.overviewGroups).toEqual([]);
+    expect(result.blockTemplates).toEqual([]);
   });
 });
 

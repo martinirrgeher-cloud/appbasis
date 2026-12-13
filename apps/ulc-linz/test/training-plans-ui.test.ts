@@ -27,6 +27,40 @@ describe("ULC E7B6 training plan block template UI", () => {
     );
   });
 
+  it("reuses login dependencies for one immediate opening, never after expiry or session reset", () => {
+    const script = ULC_TRAINING_PLANS_SCRIPT;
+    const begin = script.indexOf("function consumeTrainingPlanBootstrapDependencies(");
+    const end = script.indexOf("\nfunction prepareTrainingPlansView()", begin);
+    expect(begin).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(begin);
+    const build = new Function(
+      "timestamp",
+      "let trainingPlanBootstrapDependenciesAt = timestamp;" +
+        "const TRAINING_PLAN_BOOTSTRAP_REUSE_MS = 10000;" +
+        script.slice(begin, end) +
+        "\nreturn {" +
+        "consume: consumeTrainingPlanBootstrapDependencies," +
+        "timestamp: () => trainingPlanBootstrapDependenciesAt};",
+    ) as (timestamp: number) => {
+      consume: (now: number) => boolean;
+      timestamp: () => number;
+    };
+    const recent = build(100000);
+    expect(recent.consume(105000)).toBe(true);
+    expect(recent.timestamp()).toBe(0);
+    expect(recent.consume(105001)).toBe(false); // one-time only
+    expect(build(100000).consume(110001)).toBe(false); // stale
+    expect(build(100000).consume(99999)).toBe(false); // clock moved backwards
+    expect(build(0).consume(100000)).toBe(false); // reset/logout
+    expect(script).toContain("trainingPlanBootstrapDependenciesAt = Date.now();");
+    expect(script).toContain("if (!consumeTrainingPlanBootstrapDependencies())");
+    expect(script).toContain("void refreshTrainingPlanDependencies();");
+    expect(script).toContain("void loadTrainingPlanActiveView();");
+    expect(script).toContain("trainingPlanBootstrapDependenciesAt = 0;");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("bootstrapTrainingPlans()");
+    expect(ULC_LINZ_APP_SCRIPT).toContain('if (target === "training-plans") prepareTrainingPlansView();');
+  });
+
   it("explains automatic saving and keeps a resilient compact editor heading", () => {
     expect(ULC_TRAINING_PLANS_HTML).toContain(
       "Änderungen werden automatisch gespeichert.",
