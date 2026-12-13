@@ -387,20 +387,12 @@ async function upload(){
   const cfg=JSON.parse(await readFile(join(APP,CONFIG),"utf8"));
   must(JSON.stringify(cfg)===JSON.stringify(s.stageConfig),
     "Stage config changed after canonical offline build");
-  const stageSecret=env("APPBASIS_BETTER_AUTH_SECRET");
-  must(stageSecret.length>=32&&stageSecret.trim()===stageSecret,
-    "Stage-only Better Auth secret absent or invalid");
-  const secretFile=join(DIR,"stage-auth.json");
   const output=join(DIR,"upload.jsonl");
-  await writeFile(secretFile,
-    JSON.stringify({BETTER_AUTH_SECRET:stageSecret})+"\n",
-    {flag:"wx",mode:0o600});
   await journal(s,"upload-started");
-  try{
-    run("pnpm",["exec","wrangler","versions","upload",
+  run("pnpm",["exec","wrangler","versions","upload",
       "--cwd","../ulc-linz","--config",CONFIG,
-      "--name",B31_STAGE,"--secrets-file",secretFile,
-      "--strict","--tag","ulc-linz-b31-stage-current",
+      "--name",B31_STAGE,
+      "--strict","--keep-vars","--tag","ulc-linz-b31-stage-current",
       "--message","B31 reviewed Stage-only "+sha(),
       "--experimental-provision=false",
       "--experimental-auto-create=false"],
@@ -418,7 +410,6 @@ async function upload(){
     await save(next);await journal(next,"uploaded");
     console.log("B31 uploaded new canonical Stage-only version "+
       fresh+" with zero traffic; Production untouched");
-  }finally{await rm(secretFile,{force:true});}
 }
 async function stageSmoke(expectedSha,{legacyP05=false}={}){
   const get=path=>fetch(B31_STAGE_URL+path,{
@@ -605,7 +596,6 @@ async function record(){
 }
 async function cleanup(){
   await rm(join(APP,CONFIG),{force:true});
-  await rm(join(DIR,"stage-auth.json"),{force:true});
   await rm(join(DIR,"offline-stage-js"),{recursive:true,force:true});
   await rm(join(DIR,"state.json"),{force:true});
   await rm(join(DIR,"upload.jsonl"),{force:true});
