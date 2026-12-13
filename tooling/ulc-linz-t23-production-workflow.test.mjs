@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const production=readFileSync(new URL("../.github/workflows/ulc-linz-t23-bundled-production-release.yml",import.meta.url),"utf8");
 const rollback=readFileSync(new URL("../.github/workflows/ulc-linz-t23-production-rollback.yml",import.meta.url),"utf8");
-const currentStage=readFileSync(new URL("../.github/workflows/ulc-linz-t19-protected-stage-release.yml",import.meta.url),"utf8");
+const stageOnly=readFileSync(new URL("../.github/workflows/ulc-linz-stage-worker-update.yml",import.meta.url),"utf8");
 
 test("T23 release never automatically touches production and requires independent exact approval",()=>{
  assert.match(production,/^on:\n  workflow_dispatch:/m);
@@ -82,9 +82,11 @@ test("T23 rollback targets prior verified version only, not generic deployment",
  assert.ok(rollback.includes('test "$GITHUB_RUN_ATTEMPT" = 1'));
  assert.ok(rollback.includes('test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"'));
 });
-test("T22 Stage remains independent, never reused as production payload",()=>{
- assert.ok(currentStage.includes('STAGE_ORIGIN: https://appbasis-ulc-linz.martin-irrgeher.workers.dev'));
- assert.ok(currentStage.includes('appbasis-ulc-linz'));
+test("retained P05 Stage-only operator remains isolated from historical T23 Production payload",()=>{
+ assert.match(stageOnly,/^  stage-only:/m);
+ assert.match(stageOnly,/environment: generated-preview-ulc-linz/);
+ assert.match(stageOnly,/STAGE_GO: ULC-STAGE-WORKER-ONLY/);
+ assert.doesNotMatch(stageOnly,/^  production-worker-only:/m);
  assert.ok(production.includes('TARGET_WORKER: appbasis-ulc-linz-production'));
  assert.ok(production.includes('workers_dev=true; // Keep the already-enabled production pilot URL'));
 });

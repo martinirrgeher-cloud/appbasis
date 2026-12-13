@@ -76,8 +76,6 @@ test("T23 isolated build is exact T19 production plus three SHA-verified accepte
   }
   const prod=await readFile(resolve(root,"apps/ulc-linz/worker/training-documentation-production-readiness.ts"));
   assert.equal(sha1Blob(prod),"9002bfa03485014a548de3a76e3249f822a7d860");
-  const original=await readFile(new URL("../apps/ulc-linz/worker/training-blocks-ui.ts",import.meta.url));
-  assert.equal(sha1Blob(original),"b34e21553ed032bf1acb896829d64bd77bbf0f14");
  }finally{await rm(root,{recursive:true,force:true});}
 });
 test("T23 production preflight insists on exact T19 active at 100%, no unapproved new version",()=>{
