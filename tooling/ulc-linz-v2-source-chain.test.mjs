@@ -80,3 +80,88 @@ test("only a reviewed, deployable, noncritical final app PR follows the chain",(
     {status:"M",path:"apps/ulc-linz/worker/auth.ts"}]});
   reject({reviewedAppSafePath:()=>false});
 });
+
+import {B20_SOURCE_CHAIN,B20_TRANSITION_SOURCE_FILES,
+  B20_B18_MERGE,B20_B19_MERGE,B20_B19_HEAD,
+  verifyB20PostCleanupSourceChain} from "./ulc-linz-v2-source-chain.mjs";
+
+const B20_POLICY_SHA="d".repeat(40),B20_APP_SHA="e".repeat(40);
+const B20_COMPARE={status:"ahead",total_commits:6,commits:[
+  {sha:B18_B16_MERGE},{sha:B18_B17_MERGE},{sha:B20_B18_MERGE},
+  {sha:B20_B19_MERGE},{sha:B20_POLICY_SHA},{sha:B20_APP_SHA},
+]};
+const b20SourceSegment=i=>{
+  const expected=B20_SOURCE_CHAIN[i];
+  const sha=B20_COMPARE.commits[i].sha;
+  return {pr:{
+    number:expected.number??921,merged:true,merged_at:"2026-12-13T08:30:00Z",
+    merge_commit_sha:sha,
+    base:{ref:"main",sha:i===0?B18_LAST_SIGNED_SOURCE:B20_COMPARE.commits[i-1].sha},
+    head:{sha:expected.head??"f".repeat(40),
+      repo:{full_name:"martinirrgeher-cloud/appbasis",
+        owner:{login:"martinirrgeher-cloud"}}},
+    user:{login:"martinirrgeher-cloud"},
+  },changes:expected.changed===null
+    ?[{status:"D",path:".github/workflows/ulc-linz-t11-live-documentation-release.yml"}]
+    :expected.changed.map(x=>({...x})),
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true};
+};
+const B20_SEGMENTS=B20_SOURCE_CHAIN.map((_,i)=>b20SourceSegment(i));
+const B20_GOOD={
+  baseline:{sourceSha:B18_LAST_SIGNED_SOURCE},
+  mainSha:B20_APP_SHA,compare:B20_COMPARE,segments:B20_SEGMENTS,
+  finalChanges:[{status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"}],
+  reviewedAppSafePath:p=>p==="apps/ulc-linz/worker/exercise-catalog-ui.ts",
+};
+const b20Reject=(change={})=>assert.throws(
+  ()=>verifyB20PostCleanupSourceChain({...B20_GOOD,...change}),
+  /ULC RELEASE V2 STOP: source chain/);
+
+test("B20 checkpoint admits exactly B16/B17/B18/B19 + one reviewed policy correction + safe real app delta",()=>{
+  assert.equal(B20_SOURCE_CHAIN.length,5);
+  assert.equal(B20_TRANSITION_SOURCE_FILES.length,6);
+  assert.equal(B20_SOURCE_CHAIN[3].number,920);
+  assert.equal(B20_SOURCE_CHAIN[3].head,B20_B19_HEAD);
+  const x=verifyB20PostCleanupSourceChain(B20_GOOD);
+  assert.equal(x.sourceMode,"one-time-reviewed-b20-post-b19-checkpoint");
+  assert.equal(x.risk,"CRITICAL");
+  assert.equal(x.noProviderMutation,true);
+  assert.equal(x.sourceCommits.length,5);
+});
+test("B20 cannot rewrite signed baseline, B19 commit, insert another maintenance commit or fake Worker",()=>{
+  b20Reject({baseline:{sourceSha:"f".repeat(40)}});
+  b20Reject({compare:{...B20_COMPARE,total_commits:7}});
+  b20Reject({compare:{...B20_COMPARE,total_commits:5,
+    commits:B20_COMPARE.commits.slice(1)}});
+  b20Reject({compare:{...B20_COMPARE,commits:B20_COMPARE.commits.map((x,i)=>
+    i===3?{sha:"f".repeat(40)}:x)}});
+  b20Reject({finalChanges:[]});
+  b20Reject({finalChanges:[{status:"M",path:"docs/ulc-linz/README.md"}]});
+  b20Reject({finalChanges:[{status:"D",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"}]});
+  b20Reject({finalChanges:[{status:"M",path:"apps/ulc-linz/worker/auth.ts"}]});
+  b20Reject({reviewedAppSafePath:()=>false});
+});
+test("every B16–B20 review, exact squash/base and main CI remain independently mandatory",()=>{
+  for(let i=0;i<B20_SEGMENTS.length;i++){
+    const change=fn=>B20_SEGMENTS.map((x,j)=>j===i?fn(x):x);
+    b20Reject({segments:change(x=>({...x,verifiedPRGates:false}))});
+    b20Reject({segments:change(x=>({...x,verifiedReview:false}))});
+    b20Reject({segments:change(x=>({...x,verifiedMainCI:false}))});
+    b20Reject({segments:change(x=>({...x,pr:{...x.pr,merged:false}}))});
+    b20Reject({segments:change(x=>({...x,pr:{...x.pr,
+      base:{ref:"main",sha:"f".repeat(40)}}}))});
+    b20Reject({segments:change(x=>({...x,pr:{...x.pr,
+      merge_commit_sha:"f".repeat(40)}}))});
+  }
+});
+test("B20 policy transition cannot add workflow, change Production security or drop any protection test",()=>{
+  const replaceChanges=changes=>B20_SEGMENTS.map((x,i)=>
+    i===4?{...x,changes}:x);
+  b20Reject({segments:replaceChanges(B20_TRANSITION_SOURCE_FILES.slice(1))});
+  b20Reject({segments:replaceChanges([...B20_TRANSITION_SOURCE_FILES,
+    {status:"A",path:".github/workflows/ulc-linz-b20-release.yml"}])});
+  b20Reject({segments:replaceChanges(B20_TRANSITION_SOURCE_FILES.map((x,i)=>
+    i===0?{...x,status:"D"}:x))});
+  b20Reject({segments:B20_SEGMENTS.map((x,i)=>i===4
+    ?{...x,pr:{...x.pr,number:920}}:x)});
+});
