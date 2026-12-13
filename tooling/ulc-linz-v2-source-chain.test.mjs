@@ -178,3 +178,147 @@ test("runner historical PR API lookups never use a null/derived PR number",()=>{
   assert.match(runner,/linked\[0\]\?\.number===expected\.number/);
   assert.match(runner,/github\("\/pulls\/"\+expected\.number\)/);
 });
+
+
+import {verifyB21AnwPreproviderRecovery,B21_ANW_MERGE,
+  B21_ANW_REVIEW_HEAD,B21_ANW_PR,B21_ANW_FAILED_RUN_ID,
+  B21_ANW_SOURCE_CHAIN,B21_ANW_ORIGINAL_FILES,
+  B21_ANW_RECOVERY_FILES} from "./ulc-linz-v2-source-chain.mjs";
+
+const B21_RECOVERY_SHA="9".repeat(40);
+const B21_COMPARE={status:"ahead",total_commits:7,commits:[
+  ...B20_COMPARE.commits.slice(0,5),{sha:B21_ANW_MERGE},
+  {sha:B21_RECOVERY_SHA},
+]};
+const B21_ORIGINAL_SEGMENT={
+  pr:{number:B21_ANW_PR,merged:true,merged_at:"2026-12-13T09:07:47Z",
+    merge_commit_sha:B21_ANW_MERGE,
+    base:{ref:"main",sha:B20_POLICY_SHA},
+    head:{sha:B21_ANW_REVIEW_HEAD,
+      repo:{full_name:"martinirrgeher-cloud/appbasis",
+        owner:{login:"martinirrgeher-cloud"}}},
+    user:{login:"martinirrgeher-cloud"}},
+  changes:B21_ANW_ORIGINAL_FILES.map(x=>({...x})),
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+};
+const B21_FAILED_RUN={
+  id:B21_ANW_FAILED_RUN_ID,workflow_id:451191301,
+  event:"workflow_dispatch",path:".github/workflows/ulc-linz-production-only-release.yml",
+  actor:{login:"martinirrgeher-cloud"},
+  head_branch:"main",head_sha:B21_ANW_MERGE,run_attempt:1,
+  status:"completed",conclusion:"failure",
+};
+const B21_STEPS=[
+  {name:"Require independent Production GO and exact new-main-only main runner BEFORE provider access",conclusion:"success"},
+  {name:"Offline Admission, source pins, exact permanent tests and Wrangler CLI syntax",conclusion:"success"},
+  {name:"READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup",conclusion:"failure"},
+  {name:"OFFLINE build reviewed permanent canonical JS for both Stage and Production",conclusion:"skipped"},
+  {name:"Upload single NEW Production Worker version WITHOUT changing traffic",conclusion:"skipped"},
+  {name:"Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%",conclusion:"skipped"},
+  {name:"Sign independent Permanent Production-only LIVE receipt",conclusion:"skipped"},
+];
+const B21_FAILED_JOBS={total_count:1,jobs:[{
+  run_id:B21_ANW_FAILED_RUN_ID,name:"production-only-worker",
+  conclusion:"failure",steps:B21_STEPS,
+}]};
+const B21_GOOD={
+  baseline:{sourceSha:B18_LAST_SIGNED_SOURCE},
+  mainSha:B21_RECOVERY_SHA,compare:B21_COMPARE,
+  segments:[...B20_SEGMENTS,B21_ORIGINAL_SEGMENT],
+  originalChanges:B21_ANW_ORIGINAL_FILES.map(x=>({...x})),
+  finalChanges:B21_ANW_RECOVERY_FILES.map(x=>({...x})),
+  failedRun:B21_FAILED_RUN,failedJobs:B21_FAILED_JOBS,
+};
+const b21Reject=(change={})=>assert.throws(
+  ()=>verifyB21AnwPreproviderRecovery({...B21_GOOD,...change}),
+  /ULC RELEASE V2 STOP: source chain/);
+
+test("B21: only ANW #923 and one exact reviewable pre-provider correction",()=>{
+  assert.equal(B21_ANW_SOURCE_CHAIN.length,6);
+  assert.deepEqual(B21_ANW_SOURCE_CHAIN.map(x=>x.number),[915,918,919,920,921,923]);
+  assert.equal(B21_ANW_ORIGINAL_FILES.length,14);
+  assert.equal(B21_ANW_RECOVERY_FILES.length,6);
+  const x=verifyB21AnwPreproviderRecovery(B21_GOOD);
+  assert.equal(x.sourceMode,"one-time-reviewed-b21-anw-preprovider-recovery");
+  assert.equal(x.risk,"CRITICAL");
+  assert.equal(x.noProviderMutation,true);
+  assert.equal(x.sourceCommits.length,6);
+  // Standard B20 must keep rejecting the same two protected Worker files.
+  b20Reject({finalChanges:B21_ANW_ORIGINAL_FILES});
+});
+
+test("B21 refuses any different commits, missing reviews, original PR or extra protected files",()=>{
+  b21Reject({mainSha:B21_ANW_MERGE});
+  b21Reject({baseline:{sourceSha:"f".repeat(40)}});
+  b21Reject({compare:{...B21_COMPARE,total_commits:8}});
+  b21Reject({compare:{...B21_COMPARE,commits:B21_COMPARE.commits.map((x,i)=>
+    i===5?{sha:"b".repeat(40)}:x)}});
+  b21Reject({compare:{...B21_COMPARE,commits:B21_COMPARE.commits.map((x,i)=>
+    i===6?{sha:B21_ANW_MERGE}:x)}});
+  b21Reject({segments:B21_GOOD.segments.slice(0,5)});
+  for(let i=0;i<6;i++){
+    const modify=f=>B21_GOOD.segments.map((x,j)=>i===j?f(x):x);
+    b21Reject({segments:modify(x=>({...x,verifiedPRGates:false}))});
+    b21Reject({segments:modify(x=>({...x,verifiedReview:false}))});
+    b21Reject({segments:modify(x=>({...x,verifiedMainCI:false}))});
+  }
+  b21Reject({segments:B21_GOOD.segments.map((x,i)=>i===5
+    ?{...x,pr:{...x.pr,number:924}}:x)});
+  b21Reject({segments:B21_GOOD.segments.map((x,i)=>i===5
+    ?{...x,pr:{...x.pr,head:{...x.pr.head,sha:"a".repeat(40)}}}:x)});
+  b21Reject({originalChanges:B21_ANW_ORIGINAL_FILES.slice(1)});
+  b21Reject({originalChanges:[...B21_ANW_ORIGINAL_FILES,
+    {status:"M",path:"apps/ulc-linz/worker/auth.ts"}]});
+  b21Reject({originalChanges:B21_ANW_ORIGINAL_FILES.map((x,i)=>
+    i===0?{...x,status:"D"}:x)});
+  b21Reject({finalChanges:[...B21_ANW_RECOVERY_FILES,
+    {status:"M",path:"apps/ulc-linz/worker/index.ts"}]});
+  b21Reject({finalChanges:[...B21_ANW_RECOVERY_FILES,
+    {status:"M",path:".github/workflows/ulc-linz-production-only-release.yml"}]});
+  b21Reject({finalChanges:B21_ANW_RECOVERY_FILES.slice(1)});
+  b21Reject({finalChanges:B21_ANW_RECOVERY_FILES.map((x,i)=>
+    i===0?{...x,status:"D"}:x)});
+});
+
+test("B21 pins the one failed run BEFORE ANY upload, traffic or signed receipt",()=>{
+  b21Reject({failedRun:{...B21_FAILED_RUN,run_attempt:2}});
+  b21Reject({failedRun:{...B21_FAILED_RUN,head_sha:"f".repeat(40)}});
+  b21Reject({failedRun:{...B21_FAILED_RUN,conclusion:"success"}});
+  b21Reject({failedRun:{...B21_FAILED_RUN,event:"push"}});
+  b21Reject({failedRun:{...B21_FAILED_RUN,workflow_id:451191302}});
+  b21Reject({failedRun:{...B21_FAILED_RUN,actor:{login:"unknown"}}});
+  b21Reject({failedJobs:{...B21_FAILED_JOBS,total_count:2}});
+  b21Reject({failedJobs:{...B21_FAILED_JOBS,jobs:[{
+    ...B21_FAILED_JOBS.jobs[0],run_id:12345,
+  }]}});
+  for(const name of ["Upload single NEW Production Worker",
+    "Immutable pre-deploy source/live fence",
+    "Sign independent Permanent Production-only LIVE receipt",
+    "OFFLINE build reviewed permanent"]){
+    b21Reject({failedJobs:{total_count:1,jobs:[{
+      ...B21_FAILED_JOBS.jobs[0],
+      steps:B21_STEPS.map(x=>x.name.includes(name)
+        ?{...x,conclusion:"success"}:x),
+    }]}});
+  }
+  b21Reject({failedJobs:{total_count:1,jobs:[{
+    ...B21_FAILED_JOBS.jobs[0],
+    steps:B21_STEPS.map(x=>x.name.includes("READ-ONLY live")
+      ?{...x,conclusion:"success"}:x),
+  }]}});
+});
+
+test("B21 runner must use exact six source PRs, failed run and no general bypass",()=>{
+  const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+  const admission=readFileSync(new URL("./ulc-linz-release-v2-admission.mjs",import.meta.url),"utf8");
+  assert.match(runner,/const anwPreproviderRecoveryCandidate=/);
+  assert.match(runner,/compare\.total_commits===7/);
+  assert.match(runner,/B21_ANW_SOURCE_CHAIN/);
+  assert.match(runner,/github\("\/actions\/runs\/"\+B21_ANW_FAILED_RUN_ID\)/);
+  assert.match(runner,/readChangedPaths\(compare\.commits\[4\]\.sha\+"\.\."\+B21_ANW_MERGE\)/);
+  assert.match(admission,/verifyB21AnwPreproviderRecovery/);
+  assert.match(admission,/const PROTECTED_RUNTIME=Object\.freeze\(new Set\(/);
+  assert.match(admission,/"apps\/ulc-linz\/worker\/index\.ts"/);
+  assert.match(admission,/"apps\/ulc-linz\/worker\/ui\.ts"/);
+  assert.doesNotMatch(admission,/PROTECTED_RUNTIME\.delete\(/);
+});
