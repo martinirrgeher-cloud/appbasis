@@ -121,6 +121,11 @@ jobs:
         run: node tooling/ulc-linz-stage-worker-update.mjs preflight
       - name: Build current canonical MAIN Stage bundle and Wrangler dry-run (NO PROVIDER)
         if: inputs.action == 'release'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
         run: node tooling/ulc-linz-stage-worker-update.mjs build
       - name: Upload exact new Stage Worker version WITHOUT traffic or Production changes
         if: inputs.action == 'release'
@@ -128,6 +133,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APPBASIS_BETTER_AUTH_SECRET: ${{ secrets.APPBASIS_BETTER_AUTH_SECRET }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
         run: node tooling/ulc-linz-stage-worker-update.mjs upload
       - name: Switch ONLY approved new Stage version to 100% and verify live
         if: inputs.action == 'release'
