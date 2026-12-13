@@ -27,6 +27,7 @@ export const RETIREMENT_APPROVED_COMMITS=Object.freeze([
 export const RETIREMENT_FINAL_PATHS=Object.freeze([
   Object.freeze({path:"docs/ulc-linz/TP-01-PRODUCTION-RELEASE-ADMISSION.md",status:"M"}),
   Object.freeze({path:"tooling/ulc-linz-production-only-release.mjs",status:"M"}),
+  Object.freeze({path:"tooling/ulc-linz-production-only-workflow.test.mjs",status:"M"}),
   Object.freeze({path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"}),
   Object.freeze({path:"tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs",status:"M"})
 ]);
