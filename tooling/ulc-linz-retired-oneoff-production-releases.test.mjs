@@ -181,7 +181,15 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-t54-stage-only-release.yml",
   ".github/workflows/ulc-linz-t54-production-cutover.yml",
   ".github/workflows/ulc-linz-t52-stage-source-policy.yml",
-  ".github/workflows/ulc-linz-t54-stage-only-source-policy.yml"
+  ".github/workflows/ulc-linz-t54-stage-only-source-policy.yml",
+  // B32.2: older Production/Hotfix, offline candidate and source-policy entrypoints, superseded by V2.
+  ".github/workflows/ulc-linz-t23-production-candidate-offline.yml",
+  ".github/workflows/ulc-linz-live-logout-hotfix.yml",
+  ".github/workflows/ulc-linz-production-release.yml",
+  ".github/workflows/ulc-linz-t23-bundled-production-release.yml",
+  ".github/workflows/ulc-linz-k05-production-first-release.yml",
+  ".github/workflows/ulc-linz-k04-production-source-policy.yml",
+  ".github/workflows/ulc-linz-k05-production-first-source-policy.yml",
 ]);
 const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-production-only-release.yml",
@@ -201,15 +209,27 @@ test("B19/B22/B23/B28 retirement: obsolete one-time entrypoints absent, seven li
     assert.equal(existsSync(at(path)),true,"essential current/recovery workflow missing: "+path);
   }
 });
-test("B19 bulk retirement: no surviving workflow invokes a retired YAML entrypoint",()=>{
+test("B19/B32.2: surviving workflows cannot execute retired YAML entrypoints",()=>{
   const workflowDir=at(".github/workflows");
   for(const file of readdirSync(workflowDir).filter(x=>/\.ya?ml$/.test(x))){
     const body=readFileSync(at(".github/workflows/"+file),"utf8");
     for(const obsolete of additionalOneOffEntrypoints){
       const name=basename(obsolete);
-      assert.ok(!body.includes(name),"remaining workflow "+file+" still references retired "+name);
+      for(const line of body.split("\n").filter(x=>x.includes(name))){
+        // T23 rollback verifies a historical immutable git object. This does not
+        // execute or dispatch the removed one-shot workflow from current main.
+        const historicalT23Provenance=
+          file==="ulc-linz-t23-production-rollback.yml"&&
+          name==="ulc-linz-t23-bundled-production-release.yml"&&
+          line.trim()==="git cat-file -e \"$RELEASE_SHA:.github/workflows/ulc-linz-t23-bundled-production-release.yml\"";
+        assert.ok(historicalT23Provenance,
+          "current workflow still invokes or references retired operator: "+file+" -> "+name);
+      }
     }
   }
+  const rollback=readFileSync(at(".github/workflows/ulc-linz-t23-production-rollback.yml"),"utf8");
+  assert.equal(rollback.split("\n").filter(line=>line.trim()==="git cat-file -e \"$RELEASE_SHA:.github/workflows/ulc-linz-t23-bundled-production-release.yml\"").length,1,
+    "T23 exact immutable release-source check must survive B32.2");
 });
 
 test("B19: no test source tries to read a deleted workflow YAML file",()=>{
@@ -333,7 +353,6 @@ test("B29: signed K04 Stage incident operators are removed without deleting prov
     "tooling/ulc-linz-k04-production-contract.test.mjs",
     "tooling/ulc-linz-k04-stage-fix-contract.mjs",
     "tooling/ulc-linz-k04-production-release.mjs",
-    ".github/workflows/ulc-linz-k04-production-source-policy.yml",
     ".github/workflows/ulc-linz-stage-worker-update.yml",
     ".github/workflows/ulc-linz-production-only-release.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
@@ -445,4 +464,28 @@ test("B32: retired one-off preview migration and cutover dispatches stay absent"
   ]) {
     assert.equal(existsSync(at(protectedPath)), true, "protected current operator must remain: " + protectedPath);
   }
+});
+
+// B32.2: YAML-only tests from superseded Production/Hotfix workflows are retired,
+// while real state, provenance and current Production-only/rollback safety are retained.
+test("B32.2: obsolete Production YAML-only contracts remain retired",()=>{
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const name of [
+    "tooling/ulc-linz-live-logout-source-contract.test.mjs",
+    "tooling/ulc-linz-standard-release-workflow.test.mjs",
+  ]){
+    assert.equal(existsSync(at(name)),false,"retired YAML contract must stay absent: "+name);
+    assert.ok(!ci.includes("./"+name),"canonical CI must not invoke a retired YAML test: "+name);
+  }
+  for(const path of [
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-production-only-source-policy.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+  ])assert.ok(existsSync(at(path)),"current protected operation must remain: "+path);
+  for(const path of [
+    "./tooling/ulc-linz-live-logout-hotfix.test.mjs",
+    "./tooling/ulc-linz-standard-release.test.mjs",
+  ])assert.ok(ci.includes(path),"retain actual source/state regression: "+path);
 });

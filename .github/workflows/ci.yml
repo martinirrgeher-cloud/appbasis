@@ -258,8 +258,13 @@ jobs:
       - name: Verify repository and toolchain
         run: pnpm run verify:repo
 
-      - name: Verify ULC live logout hotfix preflight before any manual deploy
-        run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs
+      - name: Validate retained T23 rollback, signed-source and Production state contracts (OFFLINE)
+        run: |
+          node --test \
+            ./tooling/ulc-linz-live-logout-hotfix.test.mjs \
+            ./tooling/ulc-linz-t23-production-release.test.mjs \
+            ./tooling/ulc-linz-t23-production-workflow.test.mjs \
+            ./tooling/ulc-linz-stage-production-parity.test.mjs
 
       - name: B19 retired one-off production releases stay absent (offline only)
         run: node --test ./tooling/ulc-linz-retired-oneoff-production-releases.test.mjs
@@ -296,10 +301,8 @@ jobs:
       - name: Verify the one canonical ULC production hostname and GET-only dual-Worker monitor
         run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs
 
-      - name: Verify reusable ULC production release preflight and source contracts
-        run: |
-          node --test ./tooling/ulc-linz-standard-release.test.mjs
-          node --test ./tooling/ulc-linz-standard-release-workflow.test.mjs
+      - name: Validate historical class-A release plans and state checker (OFFLINE)
+        run: node --test ./tooling/ulc-linz-standard-release.test.mjs
 
       - name: Validate committed ULC class-A release plans
         env:

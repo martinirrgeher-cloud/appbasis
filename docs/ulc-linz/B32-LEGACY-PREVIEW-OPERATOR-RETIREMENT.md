@@ -29,3 +29,30 @@ Drei ausschließlich auf diese Workflow-Dateien bezogene Tests werden entfernt; 
 ## Weitere B32-Prüffälle (ausdrücklich **nicht** entfernt)
 
 Alte manuelle T23-, K05-, Logout-/Class-A-Produktionspfade, K04/K05-Source-Policies und P05-PR-Checks: Die letzte signierte Produktion und aktuelle Quellkette müssen gegen ihre verbleibenden CI-/Recovery-Verträge abgeglichen werden, bevor deren Entry-Points stillgelegt werden. D4- und E4E-Einstiegspunkte können zusätzliche Rebuild-/Recovery-Funktionen besitzen. Keine pauschale Löschung aufgrund ihres Datums.
+
+## B32.2 — zweite Bereinigungswelle: alte Production-/Source-Operatoren
+
+**Basis:** erfolgreicher B32-Merge `dc00b2ca3f6f625728e280bb00565a05d0d0c199` mit Main-CI `#49130125372` (PR Scope, Quality und PostgreSQL E2E PASS). Die aktuelle Produktivversion wurde separat über den geschützten Production-only-Workflow `#49126433675` erfolgreich veröffentlicht; der B31-Stage-Release/Rollback/Restore ist technisch PASS. Der alte K05-First-, T23-Bundle-, Class-A- und Logout-Hotfix-Operator hat damit keinen aktuellen Releaseauftrag mehr. Es werden nur neue GitHub-Dispatch-Einstiegspunkte stillgelegt; signierte historische Releases und Git-Commits bleiben intakt.
+
+Die zweite Welle entfernt folgende sieben historisch gebundenen Einstiegspunkte:
+
+- `.github/workflows/ulc-linz-live-logout-hotfix.yml`
+- `.github/workflows/ulc-linz-production-release.yml`
+- `.github/workflows/ulc-linz-t23-bundled-production-release.yml`
+- `.github/workflows/ulc-linz-t23-production-candidate-offline.yml` (veralteter eigenständiger 46-Dateien-/T19-Rebuild in zusätzlicher PR-CI)
+- `.github/workflows/ulc-linz-k05-production-first-release.yml`
+- `.github/workflows/ulc-linz-k04-production-source-policy.yml`
+- `.github/workflows/ulc-linz-k05-production-first-source-policy.yml`
+
+- Zwei reine YAML-Workflow-Tests entfallen; die tatsächlich weiterhin genutzten Zustands-/Pilotprüfungen in `ulc-linz-live-logout-hotfix.test.mjs` und `ulc-linz-standard-release.test.mjs` bleiben im zentralen Quality Gate.
+- `ulc-linz-k05-production-first-source-policy.test.mjs` behält die prüfbaren K05-Vertrags-/Fencing-/Readback-Tests, nicht mehr die Startoberfläche des gelöschten Einmal-Workflows.
+- `ulc-linz-t23-production-workflow.test.mjs` prüft weiter den **bewusst erhaltenen** signierten T23-Production-Rollback sowie B31 Stage/aktuellen Production-only-Release, aber keinen historischen T23-Bundle-Upload mehr.
+- Der bestehende zentrale Retirement-Test verhindert das Wiederauftauchen aller sechs Entrypoints und schützt den aktuellen Production-only-, Stage-, T23-Rollback- sowie K2-Backup-Operator. Keine neuen Workflow-Dateien.
+
+**Unverändert und sicherheitsrelevant:** aktueller Production-only-Release und Source-Policy, B31 Stage Release/Rollback, T23 Production-Rollback, K2 Backup/Restore, T07-Datenschutz, K04/K05-Quell- und Provenance-Funktionscode, Release-V2-Admission, historische Signaturen, Migrationen, ACL, Neon/Cloudflare-Konfiguration, Backup und Echtdaten. Auch E6H-Preview-Refresh, E7B9-Gesamtrecovery und P05-PR-Checks bleiben.
+
+**Vor Source-Merge erforderlich:** vollgrüne PR-CI inklusive PostgreSQL E2E, Release-V2-Risiko, unabhängiger Review, aktueller `main` ohne Drift und ausdrückliches `B32.2 SOURCE MERGE GO`. Kein Stage-/Produktivdeployment durch diese Quellenänderung. Bei CI-FAIL wird nicht gemergt.
+
+**B32.2 Follow-up:** Der eigenständige historische T23-Offline-Proof (separater PR-Workflow mit T19-Rebuild) wird als siebter entbehrlicher Einstiegspunkt stillgelegt. Die realen T23-Quell-, Rollback- und Stage-/Production-Paritäts-Node-Tests werden ab jetzt im bestehenden zentralen Quality Gate zusammen mit dem erhaltenen Pilot-/Status-Test ausgeführt. Damit geht keine geprüfte Sicherheitsassertion durch Wegfall der separaten CI verloren, und es entsteht kein neuer Workflow.
+
+**B32.2 Review-Fixes:** Die kanonische Originprüfung liest keine entfernte Class-A-YAML mehr, prüft aber weiterhin Production-only-Worker, Runner und Host. Der historische T23-Rollback darf unverändert exakt das gebundene `$RELEASE_SHA:.github/workflows/ulc-linz-t23-bundled-production-release.yml` per `git cat-file -e` kontrollieren; das ist keine Ausführung eines gelöschten Workflow-Entrypoints. Die B19-Retirement-Prüfung lässt nur diese eine präzise signierte Historienprüfung zu, verlangt alle übrigen gelöschten Workflow-Namen abwesend und verhindert ihre Wiedereinführung. Die widersprüchliche B29-Forderung nach dem alten K04-Source-Policy-YAML wurde korrigiert, der K04-Quell-/Signaturschutz im Tooling bleibt.
