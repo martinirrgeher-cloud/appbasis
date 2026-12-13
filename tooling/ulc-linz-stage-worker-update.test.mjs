@@ -29,11 +29,14 @@ test("B31 retains exactly ONE protected Stage-only manual operator",async()=>{
 });
 test("B31 runner uses current canonical source and separate version upload",async()=>{
   const code=await readFile(runner,"utf8");
-  assert.match(code,/renderK04CanonicalWorkerConfigs/);
+  assert.match(code,/renderB31CanonicalConfigs/);
   assert.match(code,/\.\/worker\/canonical-protected\.ts/);
   assert.match(code,/verifyGreenMainCI/);
   assert.match(code,/readLatestStageEvidence|latestStageEvidence/);
   assert.match(code,/assertB31RollbackTarget/);
+  assert.match(code,/assertB31K04BootstrapEvidence/);
+  assert.match(code,/K04_FIX_EVIDENCE/);
+  assert.match(code,/guard_trigger/);
   assert.match(code,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
   assert.match(code,/70&&row\.v3_column===1/);
   assert.match(code,/assertB31ImmutableLive/);

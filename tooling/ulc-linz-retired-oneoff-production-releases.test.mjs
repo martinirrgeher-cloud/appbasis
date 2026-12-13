@@ -416,7 +416,7 @@ test("B30: superseded Stage operators stay retired; current Production and prove
   const stageSource=readFileSync(at("tooling/ulc-linz-stage-worker-update.mjs"),"utf8");
   assert.ok(stageSource.includes("assertB31Session(process.env)")&&
     stageSource.includes("assertB31RollbackTarget")&&
-    stageSource.includes("renderK04CanonicalWorkerConfigs")&&
+    stageSource.includes("renderB31CanonicalConfigs")&&
     !stageSource.includes("assembleP05StageCandidate("),
     "B31 must strictly replace historical P05 release with current canonical Stage and signed rollback");
 });

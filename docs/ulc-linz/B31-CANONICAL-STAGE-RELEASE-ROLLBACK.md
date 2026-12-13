@@ -128,3 +128,14 @@ Ein signierter B31-Rollback-Receipt hält explizit `workerIdentity=legacy-p05` o
 - Status explizit: **Source-Implementierung vorhanden, PR/CI/Review und echte geschützte Stage-/Rollback-Akzeptanz noch ausständig.** Kein technisches Live-PASS und kein neues signiertes Stage-Receipt behauptet.
 - Für den allerersten B31-Release wird eine echte signierte P05-Bootstrap-Evidence (gleicher Live-Version/Build-SHA/Run) verlangt. Ein Stage-Stand ohne überprüfbaren Vorgänger **stoppt**; dies ist keine Freigabe zur improvisierten alten T19-/K04-Wiederherstellung.
 - Zum Schutz des regulären Releaseprozesses bleibt PR #937 **Draft** bis das vollständige CI und unabhängige Review auf dem letzten HEAD bestanden sind. Danach ist ein gesondertes `B31 SOURCE MERGE GO` und später ein eigenes `B31 STAGE GO` nötig.
+
+## B31.1 – Übergang vom tatsächlich live geschalteten K04 Stage FIX (13.12.2026)
+
+**Belegter IST-Stand:** [K04 Stage FIX Run #48946323287](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/48946323287) war am 12.12.2026 erfolgreich; der signierte GitHub-Deployment-Nachweis **#8491716762** führt die Stage-Version `8df35efa-7853-4da7-8b4e-13c62faa5308` mit Build-SHA `eb355c3cfabe5ae65920cd1d50abcd428817614f` und dem Kalenderflag `enabled`. Der alte P05-Receipt ist daher **nicht** der aktuelle Stage-Ausgangszustand. B31 vor dieser Änderung würde beim ersten Source-to-Stage-Release fail-closed stoppen. Das ist kein Grund, historische Release-Workflows erneut zu aktivieren.
+
+**Korrektur:** B31 erkennt exakt **diesen einen** signierten K04-Stage-FIX-Receipt (Deploy-ID, Run, SHA, Workflow, Job, Success-Status, Vorgänger-Recovery, echte Worker-Version, Build-SHA, G04-Befund, 0 Datenbank-/Rechteänderungen) als erlaubten ersten Vorgänger. Für spätere Releases gilt ausschließlich die eigene aktuelle signierte B31-Receipt-Kette. Es ist **keine generische Ausnahmeregel für beliebige alte Releases**.
+
+Der kanonische Stage-Renderer erhält den live vorhandenen Kalenderzustand `enabled` ohne Rückbau auf `t19-stage-protected`; exakt die `APPBASIS_BUILD_SHA` darf sich mit dem neuen Release ändern. Der B31-Rollback erlaubt die signierte K04-Version als unmittelbaren Vorgänger, prüft zusätzlich den Fingerprint der B31-Vorversion und die aktuelle v3/G04-Lesebereitschaft. Production-Renderer, Worker-Name, Origin, Secrets, Datenbank-/Hyperdrive-Zuordnungen und der Traffic von Production bleiben unverändert.
+
+B31.1 führt **keinen neuen Workflow**, keinen Stage-/Produktivrelease, kein SQL-Write und keine Secrets-/ACL-/Backupänderung ein. Ein echter Stage-Durchlauf erfordert weiterhin separaten `B31 STAGE GO`; Source-Korrekturen dürfen erst nach vollständiger eigener PR-CI und expliziter Source-Freigabe nach `main`.
+
