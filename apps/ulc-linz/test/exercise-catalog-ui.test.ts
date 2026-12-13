@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { runInNewContext } from "node:vm";
 import { ULC_EXERCISE_CATALOG_CSS, ULC_EXERCISE_CATALOG_HTML, ULC_EXERCISE_CATALOG_SCRIPT } from "../worker/exercise-catalog-ui";
+import { ULC_EXERCISE_CATALOG_EXCHANGE_VERSION } from "../worker/exercise-catalog-exchange";
 
 import { describe, expect, it } from "vitest";
 
@@ -324,6 +326,61 @@ describe("ULC E6C exercise catalog UI", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       "if (generation !== exerciseCatalogSessionGeneration) return;",
     );
+  });
+
+
+  it("B38 accepts the current backend v3 import preview but rejects v2 and malformed rows", () => {
+    const script = ULC_EXERCISE_CATALOG_SCRIPT;
+    const start = script.indexOf("function isExerciseCatalogImportIssue(");
+    const end = script.indexOf("function isExerciseCatalogImportResult(", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+
+    const sandbox: {
+      validators?: { preview(value: unknown): boolean; apply(value: unknown): boolean };
+    } = {};
+    runInNewContext(
+      script.slice(start, end) +
+        "\nthis.validators={preview:isExerciseCatalogImportPreview,apply:isExerciseCatalogImportApplyEnvelope};",
+      sandbox,
+    );
+    expect(sandbox.validators).toBeDefined();
+    const validators = sandbox.validators!;
+
+    expect(ULC_EXERCISE_CATALOG_EXCHANGE_VERSION).toBe("appbasis.exercise-catalog.exchange/v3");
+    const row = {
+      rowNumber: 2,
+      recordKey: "excel-zeile-2",
+      sourceId: null,
+      matchedExerciseId: null,
+      action: "create",
+      reason: "new",
+      draft: {
+        id: "",
+        name: "Testübung",
+        categoryKey: "test",
+        equipment: [],
+        videoUrls: [],
+        groupIds: [],
+        similarExerciseIds: [],
+        parameters: [],
+        isActive: true,
+      },
+      issues: [],
+    };
+    const preview = {
+      contractVersion: ULC_EXERCISE_CATALOG_EXCHANGE_VERSION,
+      applyAvailable: false,
+      summary: {rows: 1, create: 1, update: 0, skip: 0, errors: 0, warnings: 0},
+      issues: [],
+      rows: [row],
+    };
+    expect(validators.preview(preview)).toBe(true);
+    expect(validators.preview({...preview, contractVersion: "appbasis.exercise-catalog.exchange/v2"})).toBe(false);
+    expect(validators.preview({...preview, rows: [{...row, draft: {...row.draft, equipment: "invalid"}}]})).toBe(false);
+    expect(validators.preview({...preview, applyAvailable: true})).toBe(false);
+    expect(validators.apply({available: true, previewToken: "e6f3-v1." + "a".repeat(64)})).toBe(true);
+    expect(validators.apply({available: true, previewToken: "invalid"})).toBe(false);
   });
 
 });
