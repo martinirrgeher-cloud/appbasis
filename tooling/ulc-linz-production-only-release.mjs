@@ -16,17 +16,8 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
-  V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
-  B142_FAILED_RUN_ID}
+import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview}
   from "./ulc-linz-release-v2-admission.mjs";
-import {B18_CHAIN,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
-  ANW03_SOURCE_CHAIN,ANW03_SIGNED_PRODUCTION_SOURCE,
-  ANW03_CLEANUP_MERGE,ANW03_APP_MERGE,
-  verifyAnw03CleanupHistoricalP2,
-  B21_ANW_MERGE,B21_ANW_FAILED_RUN_ID,B18_LAST_SIGNED_SOURCE,
-  B18_B16_MERGE,B18_B17_MERGE,B20_B18_MERGE,B20_B19_MERGE}
-  from "./ulc-linz-v2-source-chain.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -169,65 +160,13 @@ async function automaticV2Plan(){
     });
   };
   const changes=readChangedPaths(baseline.sourceSha+".."+sha);
-  // A bounded reviewed source-only chain is NOT an alternative production
-  // receipt. Only the exact B16/B17 prefix and a THIRD independently
-  // reviewed bridge PR can precede one final ordinary app PR.
-  const sourceChainCandidate=baseline.sourceSha===B18_LAST_SIGNED_SOURCE&&
-    compare.status==="ahead"&&compare.total_commits===4&&
-    Array.isArray(compare.commits)&&compare.commits.length===4&&
-    compare.commits[0]?.sha===B18_B16_MERGE&&
-    compare.commits[1]?.sha===B18_B17_MERGE&&
-    compare.commits[3]?.sha===sha;
-  const postB19CheckpointCandidate=baseline.sourceSha===B18_LAST_SIGNED_SOURCE&&
-    compare.status==="ahead"&&compare.total_commits===6&&
-    Array.isArray(compare.commits)&&compare.commits.length===6&&
-    compare.commits[0]?.sha===B18_B16_MERGE&&
-    compare.commits[1]?.sha===B18_B17_MERGE&&
-    compare.commits[2]?.sha===B20_B18_MERGE&&
-    compare.commits[3]?.sha===B20_B19_MERGE&&
-    compare.commits[5]?.sha===sha;
-  // The B21 seventh commit is ONLY a correction for the exact ANW first-
-  // attempt pre-provider failure, never an additional generic app release.
-  const anwPreproviderRecoveryCandidate=
-    baseline.sourceSha===B18_LAST_SIGNED_SOURCE&&
-    compare.status==="ahead"&&compare.total_commits===7&&
-    Array.isArray(compare.commits)&&compare.commits.length===7&&
-    compare.commits[0]?.sha===B18_B16_MERGE&&
-    compare.commits[1]?.sha===B18_B17_MERGE&&
-    compare.commits[2]?.sha===B20_B18_MERGE&&
-    compare.commits[3]?.sha===B20_B19_MERGE&&
-    compare.commits[5]?.sha===B21_ANW_MERGE&&
-    compare.commits[6]?.sha===sha;
-  // ANW-03: the last *signed* Production source predates exactly two
-  // separately reviewed main squashes: #924 cleanup and #926 application.
-  // A third, source-policy-only PR is required to admit that exact chain.
-  // Never infer an unpinned policy exception from a raw commit count.
-  const anw03PolicyBridgeCandidate=
-    baseline.sourceSha===ANW03_SIGNED_PRODUCTION_SOURCE&&
-    compare.status==="ahead"&&compare.total_commits===3&&
-    Array.isArray(compare.commits)&&compare.commits.length===3&&
-    compare.commits[0]?.sha===ANW03_CLEANUP_MERGE&&
-    compare.commits[1]?.sha===ANW03_APP_MERGE&&
-    compare.commits[2]?.sha===sha;
-  const sourceChainSpec=anw03PolicyBridgeCandidate?ANW03_SOURCE_CHAIN:
-    anwPreproviderRecoveryCandidate?B21_ANW_SOURCE_CHAIN:
-    postB19CheckpointCandidate?B20_SOURCE_CHAIN:B18_CHAIN;
-  const chainCandidate=sourceChainCandidate||postB19CheckpointCandidate||
-    anwPreproviderRecoveryCandidate||anw03PolicyBridgeCandidate;
-  const finalAppChanges=chainCandidate?
-    readChangedPaths(compare.commits[sourceChainSpec.length-1].sha+".."+sha):undefined;
-  const recoveryFirstSha=Array.isArray(compare.commits)&&
-    compare.commits.length===2&&
-    [V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE]
-      .includes(compare.commits[0]?.sha)
-    ?compare.commits[0].sha:null;
-  const recoveryChanges=recoveryFirstSha===null?undefined:
-    readChangedPaths(recoveryFirstSha+".."+sha);
+  // B35: historic B14–B25 source-bridge / pre-provider recovery admission is retired.
+  // The latest independently verified signed live receipt anchors source ancestry.
   // Mandatory PR checks MUST pass on the final reviewed PR HEAD. A clean
   // main push CI does not prove a failing PR was ever safe to merge.
   // Source-policy is path-filtered, so it is mandatory only for the exact
   // initial V2 installation or changes to that protected source surface.
-  const policyRelevant=finalAppChanges||changes;
+  const policyRelevant=changes;
   const requirePolicy=policyRelevant.some(x=>
     x.path.startsWith("tooling/ulc-linz-production-only-")||
     x.path.startsWith(".github/workflows/ulc-linz-production-only-")||
@@ -265,108 +204,13 @@ async function automaticV2Plan(){
     branchPrs.length<100,
     "V2 historical PR identity inventory empty or truncated");
   verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
-  let sourceChainEvidence;
-  if(chainCandidate){
-    // Read-only, immutable GitHub PR/CI/review evidence for EACH prior
-    // main squash. The source-chain pure admission checks the exact
-    // statuses/ordering and independently verified booleans. This never
-    // requests Cloudflare/Neon or writes a forged deployment receipt.
-    const segments=[];
-    for(let i=0;i<sourceChainSpec.length;i++){
-      const expected=sourceChainSpec[i];
-      const segmentSha=compare.commits[i].sha;
-      const preceding=i===0?baseline.sourceSha:compare.commits[i-1].sha;
-      const linked=await github("/commits/"+segmentSha+"/pulls?per_page=100");
-      must(Array.isArray(linked)&&linked.length===1&&
-        linked[0]?.number===expected.number&&
-        linked[0]?.merge_commit_sha===segmentSha&&
-        linked[0]?.merged_at!==null,
-        "B18 source-chain commit must originate from exactly one reviewed PR: "+i);
-      const historicalReviewed=await github("/pulls/"+expected.number);
-      must(historicalReviewed?.number===expected.number&&historicalReviewed.merged===true&&
-        historicalReviewed.merge_commit_sha===segmentSha&&
-        historicalReviewed.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
-        historicalReviewed.head.repo.owner?.login==="martinirrgeher-cloud",
-        "B18 exact reviewed historical source PR unavailable: "+i);
-      const [oldReviews,oldComments,oldIssueComments,oldBranchPrs,
-        oldInventories,oldMainCi]=await Promise.all([
-        github("/pulls/"+expected.number+"/reviews?per_page=100"),
-        github("/pulls/"+expected.number+"/comments?per_page=100"),
-        github("/issues/"+expected.number+"/comments?per_page=100"),
-        github("/pulls?state=all&head="+
-          encodeURIComponent("martinirrgeher-cloud:"+historicalReviewed.head.ref)+
-          "&per_page=100&page=1"),
-        Promise.all(Object.values(checkConfigs).map(filename=>
-          github("/actions/workflows/"+filename+
-            "/runs?event=pull_request&head_sha="+historicalReviewed.head.sha+
-            "&per_page=100&page=1"))),
-        verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),
-          sha:segmentSha,token:env("GH_TOKEN")}).then(Boolean),
-      ]);
-      must(Array.isArray(oldBranchPrs)&&oldBranchPrs.length>0&&
-        oldBranchPrs.length<100,
-        "B18 historical PR branch ancestry unavailable: "+i);
-      const oldChecks=Object.fromEntries(await Promise.all(
-        Object.keys(checkConfigs).map(async (key,j)=>{
-          const inventory=oldInventories[j];
-          must(inventory&&Array.isArray(inventory.workflow_runs)&&
-            inventory.total_count===inventory.workflow_runs.length&&
-            inventory.total_count<100,
-            "B18 PR workflow inventory incomplete: "+i+"/"+key);
-          const oldRun=inventory.workflow_runs[0];
-          const jobs=oldRun
-            ?await github("/actions/runs/"+oldRun.id+
-              "/jobs?per_page=100&page=1")
-            :{jobs:[],total_count:0};
-          return [key,{inventory,jobs}];
-        })));
-      const verifiedPRGates=verifyV2PRGates({
-        pr:historicalReviewed,checks:oldChecks,requirePolicy:expected.requiresPolicy,
-        branchPrs:oldBranchPrs,
-      });
-      // #924 has ONE known, documented historical Codex P2: a now-dead
-      // T11 test import. Never misrepresent it as a clean earlier review.
-      // This exact policy PR repairs and actually runs the surviving T10
-      // negative tests in the existing protected source-only gate.
-      const historicReview={pr:historicalReviewed,reviews:oldReviews,
-        comments:oldComments,issueComments:oldIssueComments};
-      const verifiedReview=anw03PolicyBridgeCandidate&&expected.number===924
-        ?verifyAnw03CleanupHistoricalP2(historicReview)
-        :verifyV2SourceChainReview(historicReview);
-      must(verifiedReview===true&&oldMainCi===true,
-        "B18 independent prior PR review/main-CI missing: "+i);
-      segments.push({pr:historicalReviewed,
-        changes:readChangedPaths(preceding+".."+segmentSha),
-        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi,
-        ...(anw03PolicyBridgeCandidate&&expected.number===924
-          ?{reviewRecovery:"exact-b25-orphaned-t11-test-p2"}:{})});
-    }
-    // The failed first attempt is an immutable RUN, not an operator-supplied
-    // success claim. Require its exact step chronology, including no writes.
-    const [failedRun,failedJobs]=anwPreproviderRecoveryCandidate
-      ?await Promise.all([
-        github("/actions/runs/"+B21_ANW_FAILED_RUN_ID),
-        github("/actions/runs/"+B21_ANW_FAILED_RUN_ID+"/jobs?per_page=100&page=1"),
-      ]):[undefined,undefined];
-    sourceChainEvidence={segments,finalChanges:finalAppChanges,
-      originalChanges:anwPreproviderRecoveryCandidate
-        ?readChangedPaths(compare.commits[4].sha+".."+B21_ANW_MERGE)
-        :undefined,
-      failedRun,failedJobs,
-      mode:anw03PolicyBridgeCandidate?"anw03-post-cleanup-policy-bridge":
-        anwPreproviderRecoveryCandidate?"anw-preprovider-recovery":
-        postB19CheckpointCandidate?"post-b19-checkpoint":"b18"};
-  }
   // Permanent, bounded source-only maintenance prefix. This is only READ
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
   // Old B26–B31 pinned source-policy exceptions are deliberately retired;
   // the pure admission layer permits only reviewed non-executable ULC
   // tests/docs and an independently reviewed noncritical final app update.
-  const maintenanceCandidate=!chainCandidate&&
-    ![V2_BOOTSTRAP_BASE,B142_SIGNED_BASE,B18_LAST_SIGNED_SOURCE,
-      ANW03_SIGNED_PRODUCTION_SOURCE].includes(baseline.sourceSha)&&
-    compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
+  const maintenanceCandidate=compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     compare.total_commits>=2&&compare.total_commits<=7&&
     Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&
@@ -453,60 +297,11 @@ async function automaticV2Plan(){
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
   }
-  // B14.2 first attempt #49031743533 failed exclusively in the
-  // READ-ONLY admission step, before build/upload/deploy. A second reviewed
-  // squash can be admitted only with independent provenance for BOTH PRs.
-  let b142Evidence;
-  if(recoveryFirstSha===B142_SOURCE_MERGE&&
-     baseline.sourceSha===B142_SIGNED_BASE){
-    const originalPr=await github("/pulls/914");
-    must(originalPr?.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
-      originalPr.head.repo.owner?.login==="martinirrgeher-cloud",
-      "B14.2 original PR repository identity mismatch");
-    const [priorReviews,priorComments,priorIssueComments,
-      failedRun,failedJobs,priorInventories,priorBranchPrs]=await Promise.all([
-      github("/pulls/914/reviews?per_page=100"),
-      github("/pulls/914/comments?per_page=100"),
-      github("/issues/914/comments?per_page=100"),
-      github("/actions/runs/"+B142_FAILED_RUN_ID),
-      github("/actions/runs/"+B142_FAILED_RUN_ID+"/jobs?per_page=100&page=1"),
-      Promise.all(Object.values(checkConfigs).map(filename=>
-        github("/actions/workflows/"+filename+
-          "/runs?event=pull_request&head_sha="+originalPr.head.sha+
-          "&per_page=100&page=1"))),
-      github("/pulls?state=all&head="+
-        encodeURIComponent("martinirrgeher-cloud:"+originalPr.head.ref)+
-        "&per_page=100&page=1"),
-    ]);
-    const priorChecks=Object.fromEntries(await Promise.all(
-      Object.keys(checkConfigs).map(async (key,i)=>{
-        const inventory=priorInventories[i];
-        must(inventory&&Array.isArray(inventory.workflow_runs)&&
-          inventory.total_count===inventory.workflow_runs.length&&
-          inventory.total_count<100,
-          "B14.2 original PR workflow inventory incomplete: "+key);
-        const run=inventory.workflow_runs[0];
-        const jobs=run
-          ?await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1")
-          :{jobs:[],total_count:0};
-        return [key,{inventory,jobs}];
-      })));
-    must(Array.isArray(priorBranchPrs)&&priorBranchPrs.length>0&&
-      priorBranchPrs.length<100,
-      "B14.2 original branch identity incomplete");
-    const originalCiVerified=verifyV2PRGates({
-      pr:originalPr,checks:priorChecks,
-      requirePolicy:false,branchPrs:priorBranchPrs,
-    });
-    b142Evidence={originalPr,reviews:priorReviews,comments:priorComments,
-      issueComments:priorIssueComments,originalCiVerified,failedRun,failedJobs};
-  }
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
   return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
-    reviews,comments,issueComments,mainCiPassed,recoveryChanges,
-    b142Evidence,sourceChainEvidence,maintenanceEvidence});
+    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence});
 }
 async function readPlan(){
   // B33: the operator explicitly opts into V2. No historical V1 manifest
