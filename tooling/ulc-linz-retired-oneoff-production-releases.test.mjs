@@ -747,3 +747,31 @@ test("B42-P3 retired private M6 refresh operators have no remaining workflow cal
   const closed=readFileSync(at(".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml"),"utf8");
   assert.ok(closed.includes("DEACTIVATE-ULC-M6-PILOT-INGRESS"));
 });
+
+
+test("B42-P3: no live code/test may load removed refresh workflow YAML",()=>{
+  const retiredNames=[
+    "m6-ulc-production-runtime-refresh-config.yml",
+    "m6-ulc-private-production-refresh-deploy.yml",
+  ];
+  const pending=["tooling","apps","modules","packages",".github/workflows"].map(at);
+  while(pending.length){
+    const dir=pending.pop();
+    for(const entry of readdirSync(dir,{withFileTypes:true})){
+      if(entry.isDirectory()){
+        if(!["node_modules","dist",".git","build",".cache","coverage"].includes(entry.name))
+          pending.push(resolve(dir,entry.name));
+        continue;
+      }
+      if(!entry.isFile()||!/\.(?:mjs|cjs|js|ts|tsx|json|ya?ml)$/.test(entry.name))
+        continue;
+      const full=resolve(dir,entry.name);
+      if(full===at("tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"))
+        continue; // This very test records the retired names in its negative guards.
+      const source=readFileSync(full,"utf8");
+      for(const retiredName of retiredNames)
+        assert.ok(!source.includes(retiredName),
+          "B42-P3 removed write-path still referenced by live source/test: "+full+" -> "+retiredName);
+    }
+  }
+});
