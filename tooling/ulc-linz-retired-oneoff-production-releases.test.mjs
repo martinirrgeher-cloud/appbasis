@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import {existsSync, readFileSync} from "node:fs";
+import {existsSync, readFileSync, readdirSync} from "node:fs";
+import {basename} from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
@@ -33,4 +34,43 @@ test("B19: current V2 production-only release and daily encrypted backup remain 
   assert.match(sourcePolicy,/pull_request:/);
   assert.match(risk,/deploymentAuthorized==false/);
   assert.match(backup,/schedule:/);
+});
+
+const providerContracts=[
+  "tooling/ulc-linz-t11-live-release.test.mjs",
+  "tooling/ulc-linz-t13-ui-release.test.mjs",
+  "tooling/ulc-linz-t14-calendar-release.test.mjs",
+  "tooling/ulc-linz-t15-calendar-release.test.mjs",
+  "tooling/ulc-linz-t16-mobile-ux-release.test.mjs",
+  "tooling/ulc-linz-t17-privacy-release.test.mjs",
+  "tooling/ulc-linz-t18-user-admin-release.test.mjs",
+  "tooling/ulc-linz-t19-canonical-banner-release.test.mjs"
+];
+const removedWorkflowOnlyContracts=[
+  "ulc-linz-t11-live-release-workflow.test.mjs",
+  "ulc-linz-t13-ui-release-workflow.test.mjs",
+  "ulc-linz-t14-calendar-release-workflow.test.mjs",
+  "ulc-linz-t15-calendar-release-workflow.test.mjs",
+  "ulc-linz-t16-mobile-ux-workflow.test.mjs",
+  "ulc-linz-t17-privacy-workflow.test.mjs",
+  "ulc-linz-t18-user-admin-workflow.test.mjs",
+  "ulc-linz-t19-canonical-banner-workflow.test.mjs"
+];
+
+test("B19: all historical provider/security source contracts remain present and are executed by CI",()=>{
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const path of providerContracts){
+    assert.equal(existsSync(at(path)),true,"still-consumed source/provider negative test must remain: "+path);
+    assert.ok(ci.includes("./"+path),"central CI must still execute the source/provider contract: "+path);
+  }
+});
+test("B19: no surviving workflow silently skips a removed YAML-only contract test",()=>{
+  const dir=at(".github/workflows");
+  for(const file of readdirSync(dir).filter(x=>/\.ya?ml$/.test(x))){
+    const body=readFileSync(at(".github/workflows/"+file),"utf8");
+    for(const obsolete of removedWorkflowOnlyContracts){
+      assert.ok(!body.includes(obsolete),
+        "surviving workflow still invokes deleted YAML-only contract test: "+file+" -> "+obsolete);
+    }
+  }
 });
