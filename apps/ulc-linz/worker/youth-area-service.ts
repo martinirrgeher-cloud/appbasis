@@ -26,10 +26,16 @@ export function createUlcYouthAreaService(input: {
   categories: Pick<PostgresUlcYouthCategoryRepository, "validateSessionContents">;
 }) {
   const { area, masterdata, sessions, moduleGroups, categories } = input;
-  async function configuredYouthGroup(organizationId: string): Promise<string | null> {
-    const mapping = await moduleGroups.readGroupId(organizationId, area);
+  async function configuredYouthGroup(
+    organizationId: string,
+    reader: UlcU12MasterdataReader,
+  ): Promise<string | null> {
+    // Kindertraining is selected by its exact active group name, not by the
+    // unrelated legacy module mapping. U14 still honors its configured ID.
+    const mapping = area === "u14"
+      ? await moduleGroups.readGroupId(organizationId, area) : null;
     const snapshot: AthleteMasterdataSnapshot =
-      await masterdata.readOrganizationSnapshot(organizationId);
+      await reader.readOrganizationSnapshot(organizationId);
     const groups = snapshot.trainingGroups.filter(
       (group) => group.organizationId === organizationId && group.isActive,
     );
@@ -53,18 +59,48 @@ export function createUlcYouthAreaService(input: {
     return matching[0]?.id ?? null;
   }
 
-  const scopedModuleGroups: UlcLinzTrainingModuleGroupReader = {
-    async readGroupId(organizationId, moduleId) {
-      if (moduleId !== area) throw new UlcYouthAreaMappingError();
-      return configuredYouthGroup(organizationId);
-    },
-  };
+  function serviceWithMasterdata(reader: UlcU12MasterdataReader) {
+    const scopedModuleGroups: UlcLinzTrainingModuleGroupReader = {
+      async readGroupId(organizationId, moduleId) {
+        if (moduleId !== area) throw new UlcYouthAreaMappingError();
+        return configuredYouthGroup(organizationId, reader);
+      },
+    };
+    return createUlcU12Service({
+      masterdata: reader,
+      sessions,
+      moduleGroups: scopedModuleGroups,
+      categories,
+      moduleId: area,
+    });
+  }
 
-  return createUlcU12Service({
-    masterdata,
-    sessions,
-    moduleGroups: scopedModuleGroups,
-    categories,
-    moduleId: area,
+  const service = serviceWithMasterdata(masterdata);
+  if (area !== "kindertraining") return service;
+
+  // ANW-05A: one fresh, organization-scoped snapshot for ONE Kids session
+  // GET. requireConfiguredGroup and resolveContext still validate the same
+  // active, exactly named group and the dated roster; only their duplicate
+  // repository reads share the same in-request promise. No session-wide,
+  // cross-user or cross-request cache, and no change to U14 or writes.
+  return Object.freeze({
+    ...service,
+    readSnapshot(organizationId: string, groupId: string, sessionDate: string) {
+      let snapshotPromise: Promise<AthleteMasterdataSnapshot> | null = null;
+      const requestReader: UlcU12MasterdataReader = {
+        readOrganizationSnapshot(requestedOrganizationId) {
+          if (requestedOrganizationId !== organizationId) {
+            throw new UlcYouthAreaMappingError();
+          }
+          snapshotPromise ??= masterdata.readOrganizationSnapshot(
+            requestedOrganizationId,
+          );
+          return snapshotPromise;
+        },
+      };
+      return serviceWithMasterdata(requestReader).readSnapshot(
+        organizationId, groupId, sessionDate,
+      );
+    },
   });
 }
