@@ -585,7 +585,8 @@ test("ANW-03 one-time policy-only V2 bridge keeps cumulative risk CRITICAL and r
     ...good,
     baseline:{...baseline,sourceSha:ANW03_SIGNED_PRODUCTION_SOURCE},
     mainSha:policySha,
-    pr:{...pr,number:928,merge_commit_sha:policySha},
+    pr:{...pr,number:928,merge_commit_sha:policySha,
+      base:{ref:"main",sha:ANW03_APP_MERGE}},
     compare:{status:"ahead",total_commits:3,commits:[
       {sha:ANW03_CLEANUP_MERGE},{sha:ANW03_APP_MERGE},{sha:policySha},
     ]},
