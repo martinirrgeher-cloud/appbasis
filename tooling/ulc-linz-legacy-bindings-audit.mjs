@@ -1,5 +1,5 @@
 /**
- * Compare ONLY public metadata of the current production and historical Worker.
+ * Compare ONLY provider metadata of the current Production and K04 Stage Worker.
  * No token, binding value, database URL or raw provider response is logged.
  * Never writes a Worker or user account.
  */
@@ -37,6 +37,22 @@ export function summarizeBindingComparison({canonicalResponse,legacyResponse,can
  const logs=unique(prod,"SECURITY_LOG_HYPERDRIVE"),oldLogs=unique(old,"SECURITY_LOG_HYPERDRIVE");
  const base=unique(prod,"APPBASIS_BASE_URL"),oldBase=unique(old,"APPBASIS_BASE_URL");
  const auth=unique(prod,"BETTER_AUTH_SECRET"),oldAuth=unique(old,"BETTER_AUTH_SECRET");
+ // The historical hostname is the K04 STAGE Worker, not a second production
+ // Worker. These are exact existing K04 Stage runtime/tenant guard flags.
+ // Provider readback is not evidence that Better Auth secret VALUES differ.
+ const plain=(rows,name)=>{
+   const x=unique(rows,name);
+   return x?.type==="plain_text"?x.text:null;
+ };
+ const stageRuntimeContract=
+   plain(old,"APPBASIS_RUNTIME_ENVIRONMENT")==="generated-preview-ulc-linz"&&
+   plain(old,"APPBASIS_REGISTRATION_CALENDAR_V17")==="t19-stage-protected"&&
+   plain(old,"APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD")==="disabled"&&
+   !prod.some(x=>x.name==="APPBASIS_RUNTIME_ENVIRONMENT"||
+                 x.name==="APPBASIS_REGISTRATION_CALENDAR_V17")&&
+   ![...prod,...old].some(x=>
+     x.name==="DATABASE_URL"||
+     x.name==="ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL");
  ensure(app?.type==="hyperdrive"&&typeof app.id==="string"&&app.id.length>0&&
    logs?.type==="hyperdrive"&&typeof logs.id==="string"&&logs.id.length>0&&
    base?.type==="plain_text"&&base.text===CANONICAL_ORIGIN&&
@@ -57,6 +73,9 @@ export function summarizeBindingComparison({canonicalResponse,legacyResponse,can
   // Never claim secret equality. Cloudflare returns only the existence
   // of the opaque Better-Auth secret binding.
   authenticationSecretsEqual:"UNVERIFIABLE",
+  stageRuntimeContract,
+  // Separate Hyperdrive IDs alone are insufficient to prove distinct Neon
+  // targets. inspectLegacyBindings independently compares physical origins.
  });
 }
 export function compareHyperdriveOrigins(canonicalConfig,legacyConfig) {
@@ -156,6 +175,7 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
   "- Security log database binding: **"+summary.securityLogDatabaseBinding+"**",
   "- Canonical configured base URL: "+summary.canonicalConfiguredBaseUrl,
   "- Historical configured base URL: **"+summary.legacyConfiguredBaseUrl+"**",
+  "- Stage runtime/tenant guard flags: **"+(summary.stageRuntimeContract?"MATCH":"DRIFT_OR_UNKNOWN")+"**",
   "- Auth secret binding on historical Worker: "+summary.authenticationSecretBinding,
   "- Auth secret equality: UNVERIFIABLE (secret contents deliberately never read)",
   "- Canonical protected release marker: "+(summary.canonicalReleaseTagged?"YES":"NO"),
