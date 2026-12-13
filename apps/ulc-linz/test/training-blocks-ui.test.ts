@@ -68,6 +68,35 @@ describe("ULC training block planning-aligned UI", () => {
     expect(script).toContain('trainingBlockCategoryLabel(name) + " (bisherige Kategorie)"');
     expect(script).toContain("if (trainingBlocksReady) renderTrainingBlocks();");
     expect(script).toContain('trainingBlockElements.category?.value !== "__new__"');
+
+    // Execute the actual filter renderer with minimal DOM stubs. The stable
+    // stored key must remain selected; only visible labels are translated.
+    const filterStart = script.indexOf("function renderTrainingBlockCategoryFilter() {");
+    const filterEnd = script.indexOf("\nfunction resetTrainingBlockFilters()", filterStart);
+    expect(filterStart).toBeGreaterThanOrEqual(0);
+    expect(filterEnd).toBeGreaterThan(filterStart);
+    const select = {
+      value: managedKey,
+      options: [] as Array<{value:string;textContent:string}>,
+      replaceChildren() { this.options = []; },
+      append(option: {value:string;textContent:string}) { this.options.push(option); },
+    };
+    const makeRenderer = new Function(
+      "trainingBlockElements", "trainingBlockAvailableCategories",
+      "trainingBlocks", "trainingBlockCategoryLabel", "document",
+      script.slice(filterStart, filterEnd) + "\nreturn renderTrainingBlockCategoryFilter;",
+    );
+    const render = makeRenderer(
+      {categoryFilter:select}, () => [vocabulary[0]],
+      [{revision:{category:managedKey}},{revision:{category:"x_archived"}}],
+      (value:string) => value === managedKey ? "Drills" : value === "x_archived" ? "Archiv" : value,
+      {createElement:() => ({value:"",textContent:""})},
+    ) as () => void;
+    render();
+    expect(select.value).toBe(managedKey);
+    expect(select.options.find(o => o.value === managedKey)?.textContent).toBe("Drills");
+    expect(select.options.find(o => o.value === "x_archived")?.textContent).toBe("Archiv");
+    expect(select.options.some(o => o.textContent === managedKey)).toBe(false);
   });
 
   it("creates a custom block category without altering group filters or existing keys", () => {
