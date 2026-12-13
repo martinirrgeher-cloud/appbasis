@@ -41,9 +41,10 @@ function makeViewStyleLoader() {
   };
   const showMessage = vi.fn();
   const build = new Function("document", "elements", "showMessage",
-    ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn {ulcPrepareViewStyles};");
+    ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn {ulcPrepareViewStyles, ulcWarmViewStyles};");
   const api = build(doc, { appSessionMessage: {} }, showMessage) as {
     ulcPrepareViewStyles(section: string): void;
+    ulcWarmViewStyles(section: string): void;
   };
   return { ...api, links, targets, showMessage };
 }
@@ -177,5 +178,46 @@ describe("B06 modular CSS without feature loss", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain("scheduleU12AutoSave");
     expect(ULC_LINZ_APP_SCRIPT).toContain("scheduleKidsAutoSave");
     expect(() => new Function(ULC_LINZ_APP_SCRIPT)).not.toThrow();
+  });
+
+  it("F2 warms view CSS on navigation intent and reuses the pending request", async () => {
+    const app = makeViewStyleLoader();
+    app.ulcWarmViewStyles("home");
+    app.ulcWarmViewStyles("registration");
+    expect(app.links).toHaveLength(0);
+    app.ulcWarmViewStyles("training-plans");
+    app.ulcWarmViewStyles("training-blocks");
+    expect(app.links.map(link => link.href)).toEqual([
+      ULC_LINZ_DEFERRED_CSS_ASSETS.catalog, ULC_LINZ_DEFERRED_CSS_ASSETS.training,
+    ]);
+    app.ulcPrepareViewStyles("training-plans");
+    expect(app.links).toHaveLength(2);
+    app.links[0]?.listeners.load?.();
+    app.links[1]?.listeners.load?.();
+    await vi.waitFor(() => expect(app.targets.get("training-plans")?.removeAttribute)
+      .toHaveBeenCalledWith("data-css-pending"));
+    app.ulcPrepareViewStyles("training-blocks");
+    expect(app.links).toHaveLength(2);
+  });
+
+  it("F2 retries failed speculative prefetch through the existing navigation fallback", async () => {
+    const app = makeViewStyleLoader();
+    app.ulcWarmViewStyles("kids");
+    expect(app.links).toHaveLength(1);
+    app.links[0]?.listeners.error?.();
+    await vi.waitFor(() => expect(app.links[0]?.remove).toHaveBeenCalledOnce());
+    app.ulcPrepareViewStyles("kids");
+    expect(app.links).toHaveLength(2);
+    app.links[1]?.listeners.load?.();
+    await vi.waitFor(() => expect(app.targets.get("kids")?.removeAttribute)
+      .toHaveBeenCalledWith("data-css-pending"));
+  });
+
+  it("F2 prewarm is scoped to visible authenticated navigation intent", () => {
+    expect(ULC_LINZ_APP_SCRIPT).toContain("if (elements.appView?.hidden) return;");
+    expect(ULC_LINZ_APP_SCRIPT).toContain('document.addEventListener("pointerover", ulcWarmControlStyles');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('document.addEventListener("focusin", ulcWarmControlStyles');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('document.addEventListener("pointerdown", ulcWarmControlStyles');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('if (section !== "attendance") ulcWarmViewStyles(section);');
   });
 });
