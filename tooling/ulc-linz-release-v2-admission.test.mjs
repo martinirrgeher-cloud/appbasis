@@ -14,6 +14,8 @@ import {readChangedPaths} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
+// Mandatory in the protected Production preflight: run all F11 positive/negative gates.
+import "./ulc-linz-f11-reviewed-cumulative-bridge.test.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
 } from "./ulc-linz-release-v2-admission.mjs";
@@ -526,4 +528,16 @@ test("TP-01 recovery: both V2 admission and source fence use identical no-rename
     assert.doesNotMatch(runner,/git\("diff","--name-only"/);
     assert.match(runner,/runs\.workflow_runs\.length===1/);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test("F11: cumulative recovery never applies to a generic multi-commit chain",()=>{
+  const candidate={...good,compare:{status:"ahead",total_commits:24,
+    commits:Array.from({length:24},(_,index)=>({sha:
+      index===23?SHA:String(index).padStart(40,"c")}))},
+    maintenanceEvidence:{mode:"f11-reviewed-cumulative",
+      segments:[],firstParentShas:[],predecessorChanges:[],
+      finalChanges:[]},
+  };
+  assert.throws(()=>admitV2Release(candidate),
+    /F11 CUMULATIVE RELEASE STOP/);
 });
