@@ -361,7 +361,7 @@ async function automaticV2Plan(){
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
   // The pure admission layer rejects runtime/workflows/policies in generic
-  // maintenance and admits the prior B26+ANW-04 policy seed exactly once.
+  // maintenance and admits the exact B26+B27+ANW-04 seed only once.
   const maintenanceCandidate=!chainCandidate&&
     ![V2_BOOTSTRAP_BASE,B142_SIGNED_BASE,B18_LAST_SIGNED_SOURCE,
       ANW03_SIGNED_PRODUCTION_SOURCE].includes(baseline.sourceSha)&&
@@ -443,9 +443,41 @@ async function automaticV2Plan(){
       must(verifiedPRGates===true&&verifiedReview===true&&
         oldMainCi===true,
         "V2 maintenance PR review/main CI incomplete");
+      // One-time B27 modified the signed-release source/security workflow.
+      // Its own protected job is not the regular Production-only policy;
+      // independently require its exact final-HEAD, first-attempt PASS.
+      let verifiedPermanentPolicy=false;
+      if(prior.number===930){
+        const inventory=await github(
+          "/actions/workflows/ulc-linz-permanent-release-source-policy.yml"+
+          "/runs?event=pull_request&head_sha="+prior.head.sha+
+          "&per_page=100&page=1");
+        must(inventory?.total_count===1&&
+          Array.isArray(inventory.workflow_runs)&&
+          inventory.workflow_runs.length===1,
+          "B27 protected permanent source policy inventory missing/ambiguous");
+        const run=inventory.workflow_runs[0];
+        const jobList=await github("/actions/runs/"+run.id+
+          "/jobs?per_page=100&page=1");
+        must(run.event==="pull_request"&&
+          run.path===".github/workflows/ulc-linz-permanent-release-source-policy.yml"&&
+          run.head_sha===prior.head.sha&&
+          run.head_branch===prior.head.ref&&
+          run.status==="completed"&&run.conclusion==="success"&&
+          run.run_attempt===1&&
+          jobList?.total_count===jobList.jobs?.length&&
+          jobList.jobs.some(j=>j.name==="signed-release-source-only"&&
+            j.run_id===run.id&&j.status==="completed"&&
+            j.conclusion==="success"&&j.run_attempt===1)&&
+          jobList.jobs.every(j=>j.conclusion==="success"||
+            j.conclusion==="skipped"),
+          "B27 permanent signed-release source policy must PASS on exact reviewed HEAD");
+        verifiedPermanentPolicy=true;
+      }
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,
-        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
+        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi,
+        verifiedPermanentPolicy});
     }
     maintenanceEvidence={
       segments,
