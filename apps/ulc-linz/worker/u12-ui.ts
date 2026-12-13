@@ -661,9 +661,11 @@ function refreshU12Controls() {
   const navigationBusy = u12Loading || u12CalendarBusy ||
     (!u12FollowGroupCalendar && u12Saving);
   if (u12Ui.group) u12Ui.group.disabled = busy || !u12Ready;
-  for (const control of [u12Ui.date, u12Ui.prev, u12Ui.next, u12Ui.reload, u12Ui.today]) {
+  for (const control of [u12Ui.date, u12Ui.prev, u12Ui.next, u12Ui.today]) {
     if (control) control.disabled = navigationBusy || !u12Ready;
   }
+  // Reload still refuses an in-flight write; do not make it appear clickable.
+  if (u12Ui.reload) u12Ui.reload.disabled = busy || !u12Ready;
   const cancelled = u12Snapshot?.session?.state === "cancelled";
   const editable = !!u12Snapshot && !u12Loading && !u12CalendarBusy && !cancelled &&
     u12WriteAllowed && !u12Conflict;
