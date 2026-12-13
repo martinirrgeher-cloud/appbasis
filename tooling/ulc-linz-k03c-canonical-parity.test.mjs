@@ -291,8 +291,21 @@ async function workerFiles(root) {
 test("K03c negative controls reject deleted canonical or signed safety requirements", async()=>{
   const root = process.cwd();
   const canonical = await workerFiles(root);
-  const normal = {canonical,stage:new Map(canonical),production:new Map(canonical)};
+  // Negative-control fixture reconstructs the signed historical category
+  // expression, which intentionally differs from the optimized canonical.
+  const signed = new Map(canonical);
+  signed.set("training-blocks-service.ts",
+    signed.get("training-blocks-service.ts").replace(
+      "previous.revision.category ?? null", "previous?.revision.category??null"));
+  const normal = { canonical, stage: signed, production: new Map(signed) };
   assert.equal(assertK03cSharedFeatureContracts(normal).length,CONTRACTS.length);
+  const damagedSigned = new Map(signed);
+  damagedSigned.set("training-blocks-service.ts",
+    damagedSigned.get("training-blocks-service.ts").replace(
+      "previous?.revision.category??null", "null"));
+  assert.throws(() => assertK03cSharedFeatureContracts({
+    ...normal, stage: damagedSigned,
+  }), /K03c signed stage original category guard missing/);
   const unguardedBlock = new Map(canonical);
   unguardedBlock.set("training-blocks-service.ts",
     unguardedBlock.get("training-blocks-service.ts").replace(
