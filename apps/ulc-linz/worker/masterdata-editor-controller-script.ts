@@ -1105,6 +1105,16 @@ function setMasterdataSaveState(state, label) {
   element.textContent = label;
 }
 
+for (const form of document.querySelectorAll(".masterdata-form")) {
+  for (const eventName of ["input", "change"]) {
+    form.addEventListener(eventName, () => {
+      const current = document.querySelector("#masterdata-save-state");
+      if (current?.dataset.state === "saving") return;
+      setMasterdataSaveState("dirty", "Ungespeichert – manuell speichern");
+    });
+  }
+}
+
 async function submitMasterdataForm(path, body, form) {
   if (!masterdataReady || masterdataLoading) return false;
   setMasterdataFormsDisabled(true);

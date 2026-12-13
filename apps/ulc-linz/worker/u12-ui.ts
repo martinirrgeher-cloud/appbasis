@@ -1991,7 +1991,8 @@ async function saveU12Attendance() {
   const titles = u12ContentTitles.map((title) => title.trim());
   const invalidTitleIndex = titles.findIndex((title) => title.length === 0 || title.length > 120);
   if (invalidTitleIndex !== -1) {
-    u12AutoSaveFailed = true;
+    // Definitive client-side validation failure: no request was sent.
+    // Once the category is fixed, normal autosave must resume.
     if (u12Ui.contentCard) u12Ui.contentCard.open = true;
     showMessage(u12Ui.message, "Bitte für jeden neuen Trainingsinhalt eine Kategorie auswählen.");
     refreshU12Controls();

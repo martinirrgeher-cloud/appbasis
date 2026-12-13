@@ -220,6 +220,12 @@ describe("F1.1 background documentation autosave", () => {
       ULC_TRAINING_PLAN_PERSISTENCE_SCRIPT.indexOf("function cancelTrainingPlanAutoSave()"),
     );
     expect(u12Mark).not.toContain("u12AutoSaveFailed = false");
+    expect(ULC_U12_SCRIPT).toContain("// Definitive client-side validation failure: no request was sent.");
+    const saver = ULC_U12_SCRIPT.slice(ULC_U12_SCRIPT.indexOf("async function saveU12Attendance()"),
+      ULC_U12_SCRIPT.indexOf("async function u12FlushChanges()"));
+    const validation = saver.slice(saver.indexOf("if (invalidTitleIndex !== -1)"),
+      saver.indexOf("if (u12IsOffline())"));
+    expect(validation).not.toContain("u12AutoSaveFailed = true");
     expect(planMark).not.toContain("trainingPlanAutoSavePaused = false");
   });
 
@@ -230,6 +236,7 @@ describe("F1.1 background documentation autosave", () => {
     expect(ULC_LINZ_APP_HTML).toContain('id="masterdata-save-state"');
     expect(ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT).toContain('setMasterdataSaveState("saving", "Speichert …")');
     expect(ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT).toContain('setMasterdataSaveState("saved", "Gespeichert")');
+    expect(ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT).toContain('setMasterdataSaveState("dirty", "Ungespeichert – manuell speichern")');
   });
 
   it("prevents data loss and scroll locks on manual editor module changes", () => {
