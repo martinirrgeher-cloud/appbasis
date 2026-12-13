@@ -579,6 +579,7 @@ test("ANW-03 one-time policy-only V2 bridge keeps cumulative risk CRITICAL and r
     },
     changes:entry.changed.map(x=>({...x})),
     verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+    ...(i===0?{reviewRecovery:"exact-b25-orphaned-t11-test-p2"}:{}),
   }));
   const allChanges=[
     ...historical.flatMap(s=>s.changes),
