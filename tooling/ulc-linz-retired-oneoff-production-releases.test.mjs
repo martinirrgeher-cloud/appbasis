@@ -504,10 +504,18 @@ test("B32.3: retired source-policy workflows remain absent, source regressions r
     assert.ok(!ci.includes(basename(path)),"no CI invocation of retired YAML: "+path);
   }
   for(const path of [
+    "tooling/ulc-linz-k03-route-contract.test.mjs",
+    "tooling/ulc-linz-k03b-parity.test.mjs",
     "tooling/ulc-linz-k03c-canonical-parity.test.mjs",
     "tooling/ulc-linz-p05-stage-candidate.test.mjs",
     "tooling/ulc-linz-t45-worker-only-release.test.mjs",
+    "tooling/ulc-linz-t45-catalog-import-repair.test.mjs",
     "tooling/ulc-linz-permanent-release.test.mjs",
+    "tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs",
+    "tooling/ulc-linz-t47-catalog-filters.test.mjs",
+    "tooling/ulc-linz-t48-filtered-export.test.mjs",
+    "tooling/ulc-linz-t50-shared-block-categories.test.mjs",
+    "tooling/ulc-linz-t51-compact-exercises.test.mjs",
   ]){
     assert.ok(existsSync(at(path)),"source regression removed: "+path);
     assert.ok(ci.includes("./"+path),"source regression not in central CI: "+path);

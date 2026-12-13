@@ -297,11 +297,19 @@ jobs:
 
       - name: B32.3 retained offline historical-source and signed-parity regression (NO PROVIDER)
         run: |
-          node --test --test-concurrency=2 \
+          node --test --test-concurrency=1 \
+            ./tooling/ulc-linz-k03-route-contract.test.mjs \
+            ./tooling/ulc-linz-k03b-parity.test.mjs \
             ./tooling/ulc-linz-k03c-canonical-parity.test.mjs \
             ./tooling/ulc-linz-p05-stage-candidate.test.mjs \
             ./tooling/ulc-linz-t45-worker-only-release.test.mjs \
-            ./tooling/ulc-linz-permanent-release.test.mjs
+            ./tooling/ulc-linz-t45-catalog-import-repair.test.mjs \
+            ./tooling/ulc-linz-permanent-release.test.mjs \
+            ./tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs \
+            ./tooling/ulc-linz-t47-catalog-filters.test.mjs \
+            ./tooling/ulc-linz-t48-filtered-export.test.mjs \
+            ./tooling/ulc-linz-t50-shared-block-categories.test.mjs \
+            ./tooling/ulc-linz-t51-compact-exercises.test.mjs
 
       - name: T27 next release provider phase and signed-T23 provenance (OFFLINE ONLY)
         run: node --test ./tooling/ulc-linz-t27-next-production-state.test.mjs
