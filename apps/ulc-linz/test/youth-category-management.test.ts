@@ -8,6 +8,7 @@ import {
 import { UlcTrainingValidationError } from "../worker/training-session-domain";
 import { ULC_YOUTH_CATEGORY_HTML, ULC_YOUTH_CATEGORY_SCRIPT } from "../worker/youth-category-ui";
 import { ULC_U12_HTML, ULC_U12_CSS, ULC_U12_SCRIPT } from "../worker/u12-ui";
+import { ULC_U14_SCRIPT, ULC_KIDS_SCRIPT } from "../worker/youth-attendance-ui";
 import { ULC_LINZ_APP_HTML, ULC_LINZ_APP_CSS, ULC_LINZ_APP_SCRIPT } from "../worker/ui";
 
 const row = (code: string, label: string, isActive = true, revision = 1) => ({
@@ -170,10 +171,16 @@ describe("ULC mobile category management", () => {
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("expectedRevision: category.revision");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain('requestJson("/api/modules/youth-categories?area="');
     expect(ULC_U12_SCRIPT).toContain("updateU12CategoryCatalog(categories)");
-    // N17 keeps the fresh category read on every attendance load, now in
-    // parallel with the authorized session request (not cached or skipped).
+    // ANW-01 keeps the first authorized catalog GET parallel with the daily
+    // session GET, then reuses that list only within the signed-in session.
+    // Logout and explicit reload invalidate it; category management still
+    // refreshes after edits and on open.
     expect(ULC_U12_SCRIPT).toContain("const [, payload] = await Promise.all([");
-    expect(ULC_U12_SCRIPT).toContain("refreshYouthCategoryCatalog(),");
+    expect(ULC_U12_SCRIPT).toContain(
+      "u12CategoriesLoaded ? Promise.resolve() : refreshYouthCategoryCatalog().then(",
+    );
+    expect(ULC_U12_SCRIPT).toContain("u12CategoriesLoaded = false;");
+    expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("await refreshYouthCategoryCatalog(youthCategoryArea);");
     expect(ULC_U12_SCRIPT).toContain("im Training gespeichert");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("youthCategoryArea = area;");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("area === \"u12\"");
@@ -188,4 +195,22 @@ describe("ULC mobile category management", () => {
     expect(ULC_U12_CSS).toContain(".u12-category-shortcut");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).not.toContain("localStorage");
   });
+});
+
+describe("ANW-01: no repeated category HTTP GET on every training-date switch", () => {
+  for (const [area, script, prefix, request] of [
+    ["U12", ULC_U12_SCRIPT, "u12", "refreshYouthCategoryCatalog()"],
+    ["U14", ULC_U14_SCRIPT, "u14", 'refreshYouthCategoryCatalog("u14")'],
+    ["Kindertraining", ULC_KIDS_SCRIPT, "kids", 'refreshYouthCategoryCatalog("kindertraining")'],
+  ] as const) {
+    it(area + " keeps a session-scoped catalog and explicit invalidation", () => {
+      expect(script).toContain("let " + prefix + "CategoriesLoaded = false;");
+      expect(script).toContain(prefix + "CategoriesLoaded ? Promise.resolve() : " + request);
+      expect(script).toContain("function reset" +
+        (prefix === "kids" ? "Kids" : prefix.toUpperCase()) + "SessionState()");
+      expect(script).toContain("// Explicit refresh also revalidates recent category edits");
+      expect(script).toContain(prefix + "CategoriesLoaded = false;");
+      expect(() => new Function(script)).not.toThrow();
+    });
+  }
 });

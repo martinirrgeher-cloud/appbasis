@@ -3184,7 +3184,7 @@ function backgroundFlushAttendanceOnLeave(section, dirty, failed, flush) {
   refreshBackgroundAttendanceSaveStatus();
 }
 
-async function navigateAppSection(section) {
+async function navigateAppSection(section, { deferKindertrainingLoad = false } = {}) {
   const current = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection || "home";
   if (current === "u12" && section !== "u12") {
     backgroundFlushAttendanceOnLeave("u12",
@@ -3220,6 +3220,14 @@ async function navigateAppSection(section) {
   // Keep view transitions and background autosaves nonblocking (P07 contract).
   if (typeof ulcPrepareViewStyles === "function") ulcPrepareViewStyles(section);
   showAppSection(section);
+  // Direct links to the old weekly view must also load on demand.
+  // The group-picker route defers this until its selected group is set.
+  if (section === "kindertraining" && !deferKindertrainingLoad &&
+      kindertrainingReady && elements.kindertrainingGroup?.value &&
+      kindertrainingLoadedGroupId !== elements.kindertrainingGroup.value &&
+      !kindertrainingLoading && !kindertrainingWeekSaving) {
+    void loadKindertrainingWeek();
+  }
   return true;
 }
 
@@ -3822,7 +3830,7 @@ async function navigateToAttendanceGroup(kind) {
   const group = findAttendanceTrainingGroup(kind);
   if (!group || kindertrainingLoading || kindertrainingWeekSaving ||
       !elements.kindertrainingGroup) return;
-  if (!(await navigateAppSection("kindertraining"))) return;
+  if (!(await navigateAppSection("kindertraining", { deferKindertrainingLoad: true }))) return;
   if (elements.kindertrainingGroup.value !== group.id) {
     elements.kindertrainingGroup.value = group.id;
     await handleKindertrainingWeekGroupChange();

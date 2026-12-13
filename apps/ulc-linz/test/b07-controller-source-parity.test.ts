@@ -5,18 +5,18 @@ import { ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT } from "../worker/self-registra
 import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "../worker/irrgeher-weekly-controller-script";
 
 /**
- * These checks pin the actual emitted JavaScript fragments from B06 HEAD
- * 2eec933f9410c4460c7f246b00b21d0b2238cabb. Extracted modules MUST
- * remain byte-identical to their pre-extraction runtime code, including
- * escaped string literals and exact whitespace. Neither an AST diff nor
- * the source character count alone proves generated string parity.
+ * B07 extraction originally preserved emitted browser JS byte-for-byte.
+ * Self-registration still pins its B06 value; ANW-01 intentionally changed
+ * the weekly controller to defer its first read until view navigation.
+ * Pin BOTH reviewed emitted fragments and their order in the shared scope.
+ * These FNV checks detect accidental drift, not cryptographic signing.
  */
 
-describe("B07 canonical controller separation, no emitted JS change", () => {
+describe("B07/ANW-01 canonical controller integrity", () => {
   it.each([
     ["Selbstanmeldung", ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT, 30948, "64e4ef67daf8f7e1"],
-    ["Irrgeher-Wochenanwesenheit", ULC_IRG_WEEKLY_CONTROLLER_SCRIPT, 35697, "1e2a62fe707041b8"],
-  ] as const)("preserves exact pre-extraction bytes for %s", (_name, script, count, hash) => {
+    ["Irrgeher-Wochenanwesenheit", ULC_IRG_WEEKLY_CONTROLLER_SCRIPT, 35931, "c3fc1669b6de5773"],
+  ] as const)("pins reviewed emitted controller bytes for %s", (_name, script, count, hash) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(hash);
     expect(ULC_LINZ_APP_SCRIPT.split(script)).toHaveLength(2);

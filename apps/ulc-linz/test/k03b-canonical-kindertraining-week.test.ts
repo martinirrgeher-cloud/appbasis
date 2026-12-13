@@ -73,4 +73,21 @@ describe("K03b canonical P04: bounded, authorized and uncached weekly reads",()=
     expect(script).toContain("async function saveKindertrainingWeek");
     expect(()=>new Function(script)).not.toThrow();
   });
+
+  it("ANW-01 keeps the weekly matrix lazy at login and navigates to the selected group", () => {
+    const script = ULC_LINZ_APP_SCRIPT;
+    const start = script.indexOf("async function bootstrapKindertraining()");
+    const end = script.indexOf("function renderKindertrainingWeekLabel()", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    expect(script.slice(start, end)).toContain(
+      `document.querySelector("[data-app-section='kindertraining']:not([hidden])")`,
+    );
+    expect(script).toContain("deferKindertrainingLoad = false");
+    expect(script).toContain(
+      'navigateAppSection("kindertraining", { deferKindertrainingLoad: true })',
+    );
+    expect(script).toContain("kindertrainingLoadedGroupId !== elements.kindertrainingGroup.value");
+    expect(() => new Function(script)).not.toThrow();
+  });
 });

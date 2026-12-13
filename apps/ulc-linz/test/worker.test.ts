@@ -371,6 +371,12 @@ function runtime(
         participants: [],
       };
     },
+    // ANW-02: the HTTP test runtime follows the same per-day settled batch
+    // contract as the real service (without introducing a test-only API fork).
+    async readWeekSnapshots(organizationId, groupId, dates) {
+      return Promise.allSettled(dates.map((date) =>
+        this.readSnapshot(organizationId, groupId, date)));
+    },
     async saveSession(_organizationId, input) {
       return {
         group: {
@@ -975,7 +981,7 @@ describe("generated identity+permissions Worker entrypoint", () => {
     expect(ULC_LINZ_APP_HTML).toContain('class="countdown-settings-dialog"');
     expect(ULC_LINZ_APP_HTML).toContain('id="countdown-settings-open"');
     expect(ULC_LINZ_APP_SCRIPT).toContain('showAppSection("home");');
-    expect(ULC_LINZ_APP_SCRIPT).toContain("async function navigateAppSection(section)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("async function navigateAppSection(section, { deferKindertrainingLoad = false } = {})");
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       'current === "training-plans" &&\n    section !== "training-plans"',
     );

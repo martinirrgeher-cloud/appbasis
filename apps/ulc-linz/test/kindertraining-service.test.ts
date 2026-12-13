@@ -387,4 +387,65 @@ describe("ULC Kindertraining service", () => {
       }),
     ).rejects.toBeInstanceOf(UlcKindertrainingNotFoundError);
   });
+
+  it("ANW-02 shares masterdata for a week but preserves date-specific membership", async () => {
+    let masterdataReads = 0;
+    const sessionReads: string[] = [];
+    const service = createUlcKindertrainingService({
+      masterdata: {
+        async readOrganizationSnapshot() {
+          masterdataReads += 1;
+          return masterdataSnapshot();
+        },
+      },
+      sessions: {
+        async readSession(_organizationId, _moduleId, _groupId, sessionDate) {
+          sessionReads.push(sessionDate);
+          return null;
+        },
+        async saveSession() { throw new Error("read-only"); },
+      },
+    });
+    const dates = ["2026-10-31", "2026-11-01"];
+    const results = await service.readWeekSnapshots(ORGANIZATION_ID, GROUP_ID, dates);
+    expect(masterdataReads).toBe(1);
+    expect(sessionReads).toEqual(dates);
+    expect(results.map((entry) => entry.status)).toEqual(["fulfilled", "fulfilled"]);
+    if (results[0]?.status !== "fulfilled" || results[1]?.status !== "fulfilled") {
+      throw new Error("Expected two valid daily snapshots");
+    }
+    expect(results[0].value.participants.map((p) => p.athleteId))
+      .toEqual(["athlete-1", "athlete-2"]);
+    expect(results[1].value.participants.map((p) => p.athleteId))
+      .toEqual(["athlete-1"]);
+    // No cross-request or cross-session masterdata cache.
+    await service.readWeekSnapshots(ORGANIZATION_ID, GROUP_ID, dates);
+    expect(masterdataReads).toBe(2);
+  });
+
+  it("ANW-02 isolates failed days and never fetches a foreign group's sessions", async () => {
+    let sessionReads = 0;
+    const service = createUlcKindertrainingService({
+      masterdata: {
+        async readOrganizationSnapshot() { return masterdataSnapshot(); },
+      },
+      sessions: {
+        async readSession(_org, _module, _group, day) {
+          sessionReads += 1;
+          if (day === "2026-11-01") throw new Error("one day unavailable");
+          return null;
+        },
+        async saveSession() { throw new Error("read-only"); },
+      },
+    });
+    const dates = ["2026-10-31", "2026-11-01"];
+    const partial = await service.readWeekSnapshots(ORGANIZATION_ID, GROUP_ID, dates);
+    expect(partial.map((entry) => entry.status)).toEqual(["fulfilled", "rejected"]);
+    expect(sessionReads).toBe(2);
+    const foreign = await service.readWeekSnapshots(ORGANIZATION_ID, "another-group", dates);
+    expect(foreign.every((entry) => entry.status === "rejected")).toBe(true);
+    expect(sessionReads).toBe(2);
+    await expect(service.readWeekSnapshots(ORGANIZATION_ID, GROUP_ID, Array(8).fill(DATE)))
+      .rejects.toBeInstanceOf(UlcTrainingValidationError);
+  });
 });

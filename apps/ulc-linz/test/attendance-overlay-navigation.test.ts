@@ -110,7 +110,7 @@ describe("ULC attendance: group overlay instead of an intermediate page", () => 
       loading: boolean,
       saving: boolean,
       elements: { kindertrainingGroup: { value: string } },
-      navigate: (section: string) => Promise<boolean>,
+      navigate: (section: string, options?: { deferKindertrainingLoad?: boolean }) => Promise<boolean>,
       onChange: () => Promise<void>,
       loadedId: string,
       load: () => Promise<void>,
@@ -124,7 +124,7 @@ describe("ULC attendance: group overlay instead of an intermediate page", () => 
       kind === "irrgeher" && g.id === "group-irrgeher") || null;
 
     await makeNavigate(find, false, false, elements, navigate, handleChange, "", load)("irrgeher");
-    expect(navigate).toHaveBeenCalledWith("kindertraining");
+    expect(navigate).toHaveBeenCalledWith("kindertraining", { deferKindertrainingLoad: true });
     expect(elements.kindertrainingGroup.value).toBe("group-irrgeher");
     expect(handleChange).toHaveBeenCalledOnce();
     expect(load).not.toHaveBeenCalled();

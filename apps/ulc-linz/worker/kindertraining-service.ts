@@ -166,6 +166,38 @@ export function createUlcKindertrainingService({
       return presentSnapshot(context, stored);
     },
 
+    /** One request-scoped masterdata read for a bounded calendar week.
+     * Each day still resolves date-specific memberships and reads its fresh
+     * session/revision independently; errors remain isolated by day.
+     */
+    async readWeekSnapshots(
+      organizationId: string,
+      groupId: string,
+      dates: readonly string[],
+    ): Promise<PromiseSettledResult<UlcKindertrainingSnapshot>[]> {
+      const org = requiredIdentifier(organizationId, "Organization id");
+      const group = requiredIdentifier(groupId, "Training group id");
+      if (!Array.isArray(dates) || dates.length < 1 || dates.length > 7) {
+        throw new UlcTrainingValidationError("Invalid attendance week.");
+      }
+      const sessionDates = dates.map(isoDate);
+      if (new Set(sessionDates).size !== sessionDates.length) {
+        throw new UlcTrainingValidationError("Duplicate attendance day.");
+      }
+      // Never retain an organization snapshot across requests or identities.
+      // Even if this read fails, the response exposes no partial roster data.
+      const snapshot = await masterdata.readOrganizationSnapshot(org);
+      return Promise.allSettled(sessionDates.map(async (sessionDate) => {
+        const context = await resolveContext(
+          masterdata, org, group, sessionDate, false, snapshot,
+        );
+        const stored = await sessions.readSession(
+          context.organizationId, MODULE_ID, context.group.id, context.sessionDate,
+        );
+        return presentSnapshot(context, stored);
+      }));
+    },
+
     async saveSession(
       organizationId: string,
       input: {
@@ -233,6 +265,7 @@ async function resolveContext(
   groupId: string,
   sessionDate: string,
   requireActiveGroup: boolean,
+  requestSnapshot?: AthleteMasterdataSnapshot,
 ): Promise<ResolvedContext> {
   const normalizedOrganizationId = requiredIdentifier(
     organizationId,
@@ -241,7 +274,7 @@ async function resolveContext(
   const normalizedGroupId = requiredIdentifier(groupId, "Training group id");
   const normalizedSessionDate = isoDate(sessionDate);
 
-  const snapshot = await masterdata.readOrganizationSnapshot(
+  const snapshot = requestSnapshot ?? await masterdata.readOrganizationSnapshot(
     normalizedOrganizationId,
   );
   const groups = snapshot.trainingGroups.filter(
