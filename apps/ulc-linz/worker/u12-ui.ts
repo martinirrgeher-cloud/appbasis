@@ -1813,21 +1813,34 @@ async function loadU12Attendance({
     refreshU12Controls();
     try {
       const requestedDate = date;
-      const dates = verifiedCalendarDate
-        ? u12CalendarWeekCache.get(groupId + "|" + u12CalendarWeekStart(date))
-        : await u12FetchCalendarDates(groupId, u12CalendarWeekStart(date));
+      // ANW-03: independent view entry needs both authorized date validation
+      // and the eight-week dropdown. Read the bounded server-authorized range
+      // ONCE rather than serially reading its single week then the same range.
+      // Arrow/dropdown navigation already verified the date in this operation.
+      const freshRangeDates = verifiedCalendarDate ? null :
+        await u12ReadCalendarRange(
+          groupId, shiftIsoDate(u12CalendarWeekStart(date), -3 * 7),
+          () => generation === attendanceSessionGeneration &&
+            loadId === u12LoadId && u12Ui.group?.value === groupId,
+        );
+      if (!verifiedCalendarDate && freshRangeDates === null) return;
+      const dates = u12CalendarWeekCache.get(
+        groupId + "|" + u12CalendarWeekStart(date)) || [];
       if (!dates.includes(date)) {
         date = await u12FindCalendarDate(groupId, date, 1, true);
       }
       if (generation !== attendanceSessionGeneration ||
           loadId !== u12LoadId || u12Ui.group?.value !== groupId) return;
-      // Arrow navigation has already populated the authorized options. Recheck
-      // the target week freshly, but do not issue another eight-week request
-      // burst unless the selected training day was removed in the meantime.
+      // A replacement date outside the first authorized range must get a
+      // fresh, centered range; no stale group/week data crosses navigation.
       if (!calendarChoicesReady || date !== requestedDate) {
-        await u12PopulateCalendarChoices(groupId, date, () =>
-          generation === attendanceSessionGeneration &&
-          loadId === u12LoadId && u12Ui.group?.value === groupId);
+        if (freshRangeDates?.includes(date)) {
+          u12SetCalendarChoices(date, freshRangeDates);
+        } else {
+          await u12PopulateCalendarChoices(groupId, date, () =>
+            generation === attendanceSessionGeneration &&
+            loadId === u12LoadId && u12Ui.group?.value === groupId);
+        }
       }
       if (generation !== attendanceSessionGeneration ||
           loadId !== u12LoadId || u12Ui.group?.value !== groupId) return;
