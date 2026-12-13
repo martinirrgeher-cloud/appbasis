@@ -981,7 +981,7 @@ describe("generated identity+permissions Worker entrypoint", () => {
     expect(ULC_LINZ_APP_HTML).toContain('class="countdown-settings-dialog"');
     expect(ULC_LINZ_APP_HTML).toContain('id="countdown-settings-open"');
     expect(ULC_LINZ_APP_SCRIPT).toContain('showAppSection("home");');
-    expect(ULC_LINZ_APP_SCRIPT).toContain("async function navigateAppSection(section)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("async function navigateAppSection(section, { deferKindertrainingLoad = false } = {})");
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       'current === "training-plans" &&\n    section !== "training-plans"',
     );
