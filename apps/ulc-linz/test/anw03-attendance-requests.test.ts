@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "../worker/irrgeher-weekly-controller-script";
-import { ULC_KIDS_SCRIPT } from "../worker/youth-attendance-ui";
+import { ULC_KIDS_SCRIPT, ULC_U14_SCRIPT } from "../worker/youth-attendance-ui";
+import { ULC_U12_SCRIPT } from "../worker/u12-ui";
 
 type Draft = {
   sessionDate: string;
@@ -239,5 +240,90 @@ describe("ANW-03: independent Kindertraining entry performs one fresh calendar r
     expect(load).toContain("generation !== attendanceSessionGeneration");
     expect(load).toContain("Trainingskalender nicht verfügbar. Anwesenheit wurde nicht geladen.");
     expect(load).not.toContain("await kidsFetchCalendarDates(");
+  });
+});
+
+
+type DayEditState = { saves: number; touched: boolean; checked: boolean };
+function kidsDayStatus(
+  status: string, initialChecked: boolean, selectedChecked: boolean,
+  alreadyTouched = false,
+): DayEditState {
+  const script = ULC_KIDS_SCRIPT;
+  const start = script.indexOf('kidsUi.days?.addEventListener("change", (event) => {');
+  const end = script.indexOf("\n});", start) + 4;
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  const factory = new Function("status", "initialChecked", "selectedChecked", "alreadyTouched", [
+    "let dispatch;",
+    "let saves = 0;",
+    "const kidsUi = { days: { addEventListener: (_type, callback) => { dispatch = callback; } } };",
+    "const kidsSnapshot = { session: { state: 'scheduled' },",
+    "  participants: [{ athleteId: 'athlete-1', status }] };",
+    "let kidsLoading = false, kidsCalendarBusy = false, kidsWriteAllowed = true;",
+    "let kidsConflict = false;",
+    "const kidsPresent = new Map([['athlete-1', initialChecked]]);",
+    "const kidsTouchedAthletes = new Set(alreadyTouched ? ['athlete-1'] : []);",
+    "const kidsContentAssignments = new Map([['athlete-1', new Set([0])]]);",
+    "const renderKidsAssignmentMatrix = () => {};",
+    "const markKidsDraftDirty = () => { saves++; };",
+    script.slice(start, end),
+    "dispatch({ target: { dataset: { kidsAthleteId: 'athlete-1' },",
+    "  checked: selectedChecked, type: 'checkbox' } });",
+    "return { saves, touched: kidsTouchedAthletes.has('athlete-1'),",
+    "  checked: kidsPresent.get('athlete-1') };",
+  ].join("\n")) as (
+    status: string, initialChecked: boolean, selectedChecked: boolean,
+    alreadyTouched: boolean,
+  ) => DayEditState;
+  return factory(status, initialChecked, selectedChecked, alreadyTouched);
+}
+
+describe("ANW-03: measured Kids daily POST is not scheduled for a no-op", () => {
+  it("preserves explicit absent answers for previously open or excused athletes", () => {
+    expect(kidsDayStatus("open", false, false)).toEqual({
+      saves: 1, touched: true, checked: false,
+    });
+    expect(kidsDayStatus("excused", false, false)).toEqual({
+      saves: 1, touched: true, checked: false,
+    });
+  });
+  it("ignores identical confirmed or already-touched status but saves actual changes", () => {
+    expect(kidsDayStatus("present", true, true)).toEqual({
+      saves: 0, touched: false, checked: true,
+    });
+    expect(kidsDayStatus("absent", false, false)).toEqual({
+      saves: 0, touched: false, checked: false,
+    });
+    expect(kidsDayStatus("open", false, false, true)).toEqual({
+      saves: 0, touched: true, checked: false,
+    });
+    expect(kidsDayStatus("present", true, false)).toEqual({
+      saves: 1, touched: true, checked: false,
+    });
+  });
+  it("retains the same guard for U12 and U14, note, trainer and content changes", () => {
+    for (const prefix of ["u12", "u14", "kids"]) {
+      // The three generated editors intentionally share the canonical source.
+      const source = prefix === "kids" ? ULC_KIDS_SCRIPT :
+        prefix === "u14" ? ULC_U14_SCRIPT : ULC_U12_SCRIPT;
+      expect(source).toContain("if (" + prefix + "TouchedAthletes.has(athleteId)");
+      expect(source).toContain(
+        ': checked ? person.status === "present" : person.status === "absent") return;',
+      );
+      expect(source).toContain(
+        "if (" + prefix + "Note === event.target.value) return;",
+      );
+      expect(source).toContain(
+        "if (" + prefix + "TrainerPresent.has(trainerId) === (input.checked === true)) return;",
+      );
+      expect(source).toContain(
+        "if (" + prefix + "ContentItems[index].detail === input.value) return;",
+      );
+    }
+    const source = ULC_KIDS_SCRIPT;
+    expect(source).toContain("expectedRevision: kidsSnapshot.session?.revision ?? null");
+    expect(source).toContain("if (error?.status === 409)");
+    expect(source).toContain("if (kidsDirtyDates.size === 0) return true;");
   });
 });
