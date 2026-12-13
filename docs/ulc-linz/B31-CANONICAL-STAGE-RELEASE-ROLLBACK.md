@@ -116,6 +116,10 @@ Diese 2.128 Zeilen sind **nicht** automatisch löschbar: P01–P05-Kandidaten k�
 
 **Sofortiger belegter Nutzen dieses Designs:** keine neue Workflowdatei, kein neuer einmaliger Recovery-Operator, keine Kopplung an das Produktivdeployment. Die konkreten Netto-Zeilen und eingesparten manuellen Freigaben werden erst nach dem finalen B31-Source-Diff und einem real erfolgreichen Stage-Fachtest beziffert.
 
+## Review-Korrektur: Identität der tatsächlich ausgerollten Worker-Version
+
+Ein signierter B31-Rollback-Receipt hält explizit `workerIdentity=legacy-p05` oder `canonical` fest. Die Unterscheidung wird **aus der überprüften Zielversion** übernommen, nicht aus der Aktionsart `release`/`rollback` geraten. Dadurch bleibt ein späterer zweiter Rollback auf die ursprüngliche P05-Version zulässig, selbst wenn die unmittelbar vorangehende, signierte Vorgängerversion ein **B31-Rollback-Receipt** und keine ursprüngliche P05-Release-Evidence ist. Der historische P05-Fallback darf weiterhin keine kanonische Canary-Route voraussetzen. Falsche/unbekannte Identitäten führen zu STOP. Separate Negativ- und Mehrfach-Rollback-Regression ergänzt.
+
 ## Umsetzung im laufenden B31 Draft-PR (noch keine Live-Abnahme)
 
 - Bestehendes `ulc-linz-stage-worker-update.yml` **in-place** auf zwei klar getrennte Operationen umgestellt; kein neuer Workflow, Production-only unverändert.
