@@ -51,3 +51,9 @@ Der unabhängige Review identifizierte zwei rein historische, aber noch ausgefü
 - Das historische `T23-production-workflow.test.mjs` las direkt die T19/T22-Stage-YAML. Die Isolation wird stattdessen gegenüber der verbliebenen **P05 Stage-only**-YAML geprüft. Die übrigen T23 Production-/Rollback-Fences bleiben unverändert.
 
 Damit werden historische Provider-Nachweise **nicht umgeschrieben**, sondern nur Tests entfernt bzw. auf aktive Sicherheitsgrenzen umgestellt, die auf die inzwischen entfernten Operator-YAML-Dateien zugriffen.
+
+## Historische T23-Quellbasis statt aktueller UI-Hash
+
+Im separaten T23-Offline-Gate gab es einen veralteten Vergleich des heutigen `apps/ulc-linz/worker/training-blocks-ui.ts` mit dem ursprünglichen T19-Blob `b34e2155…`. Die heutige Datei ist wegen späterer fachlicher Änderungen nicht mehr identisch; ein aktueller HEAD-Vergleich ist keine sinnvolle Prüfung des alten T23-Releases.
+
+**Nur dieser mutable-HEAD-Vergleich entfällt.** Die unveränderte T23-Regressionsprüfung assembliert den historischen signierten Quellstand weiterhin isoliert und validiert die drei exakt hashfixierten UI-Overlays, die Produktions-Readiness-Datei sowie die Stage-/Produktions- und Rollback-Fences. Keine Änderung an der App-Datei oder den signierten Nachweisen.
