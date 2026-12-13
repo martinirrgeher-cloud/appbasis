@@ -1,9 +1,22 @@
-# Stable manual STAGE-ONLY release entrypoint. NEVER deploy Production, run SQL,
-# alter DB grants/secrets/routes or auto-release on push/PR.
+# B31: ONE reusable Stage-only operator for current canonical MAIN and
+# independently verified immediate-predecessor Worker rollback. No Production,
+# SQL, schema, ACL, secrets, Hyperdrive, route or backup changes.
 name: ULC Linz – Testversion aktualisieren (ohne Produktion)
 
 on:
   workflow_dispatch:
+    inputs:
+      action:
+        description: "Current reviewed main -> Stage, or signed previous Stage Worker"
+        required: true
+        type: choice
+        options:
+          - release
+          - rollback
+      approval:
+        description: "ULC-B31-STAGE-RELEASE or ULC-B31-STAGE-ROLLBACK"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,7 +29,13 @@ concurrency:
 
 jobs:
   stage-only:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (inputs.action == 'release' && inputs.approval == 'ULC-B31-STAGE-RELEASE') ||
+        (inputs.action == 'rollback' && inputs.approval == 'ULC-B31-STAGE-ROLLBACK')
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: generated-preview-ulc-linz
@@ -26,9 +45,11 @@ jobs:
       deployments: write
     env:
       GH_TOKEN: ${{ github.token }}
-      STAGE_GO: ULC-STAGE-WORKER-ONLY
+      B31_ACTION: ${{ inputs.action }}
+      B31_EXPECTED_MAIN_SHA: ${{ github.sha }}
+      B31_GO: ${{ inputs.approval }}
     steps:
-      - name: Require independent one-click Stage-only first attempt on exact main
+      - name: Require independent Stage-only GO and exact current first-attempt main before provider access
         shell: bash
         run: |
           set -euo pipefail
@@ -36,9 +57,16 @@ jobs:
           test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_RUN_ATTEMPT" = "1"
-          test "$STAGE_GO" = "ULC-STAGE-WORKER-ONLY"
-          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$GITHUB_SHA" = "$B31_EXPECTED_MAIN_SHA"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-stage-worker-update.yml@refs/heads/main" ]]
+          if [[ "$B31_ACTION" == release ]]; then
+            test "$B31_GO" = ULC-B31-STAGE-RELEASE
+          elif [[ "$B31_ACTION" == rollback ]]; then
+            test "$B31_GO" = ULC-B31-STAGE-ROLLBACK
+          else
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,38 +80,78 @@ jobs:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - name: Validate latest signed Stage source, release contracts and tests OFFLINE
+      - name: Offline source/admission tests and exact current canonical Runner syntax (NO PROVIDER)
         shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ""
+          APPBASIS_DATABASE_URL: ""
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ""
+          APPBASIS_BETTER_AUTH_SECRET: ""
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-b31-stage-contract.mjs
           node --check tooling/ulc-linz-stage-worker-update.mjs
-          node --check tooling/ulc-linz-p01-stage-candidate.mjs
-          node --check tooling/ulc-linz-p02-stage-candidate.mjs
-          node --check tooling/ulc-linz-p03-stage-candidate.mjs
-          node --check tooling/ulc-linz-p04-stage-candidate.mjs
-          node --check tooling/ulc-linz-p05-stage-candidate.mjs
-          node --test --test-concurrency=1 tooling/ulc-linz-stage-worker-update.test.mjs tooling/ulc-linz-p01-stage-candidate.test.mjs tooling/ulc-linz-p02-stage-candidate.test.mjs tooling/ulc-linz-p03-stage-candidate.test.mjs tooling/ulc-linz-p04-stage-candidate.test.mjs tooling/ulc-linz-p05-stage-candidate.test.mjs
+          node --test tooling/ulc-linz-b31-stage-contract.test.mjs tooling/ulc-linz-stage-worker-update.test.mjs
+          pnpm --filter @appbasis/app-ulc-linz typecheck
           test -z "$(git status --porcelain)"
-      - name: READ-ONLY main CI, signed T54 Stage and Production, preview DB and bindings preflight
+      - name: Read-only exact main/CI, signed prior Stage, preview DB70 and both Worker bindings
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
           APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
         run: node tooling/ulc-linz-stage-worker-update.mjs preflight
-      - name: Compile T54+P01+P02+P03+P04+P05 full Stage Worker, run regressions and Wrangler dry-run
+      - name: Build current canonical MAIN Stage bundle and Wrangler dry-run (NO PROVIDER)
+        if: inputs.action == 'release'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
         run: node tooling/ulc-linz-stage-worker-update.mjs build
-      - name: Deploy exactly one Stage-only Worker and smoke it; verify Production unchanged
+      - name: Upload exact new Stage Worker version WITHOUT traffic or Production changes
+        if: inputs.action == 'release'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node tooling/ulc-linz-stage-worker-update.mjs deploy
-      - name: Record isolated signed Stage success without changing Production ledger
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+        run: node tooling/ulc-linz-stage-worker-update.mjs upload
+      - name: Switch ONLY approved new Stage version to 100% and verify live
+        if: inputs.action == 'release'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+        run: node tooling/ulc-linz-stage-worker-update.mjs release
+      - name: Rollback ONLY approved previous Stage version and verify live
+        if: inputs.action == 'rollback'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
+        run: node tooling/ulc-linz-stage-worker-update.mjs rollback
+      - name: Record verified Stage-only release or rollback success, never Production
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
+          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
         run: node tooling/ulc-linz-stage-worker-update.mjs record
-      - name: Cleanup only the isolated Stage candidate worktrees
+      - name: Preserve scrubbed Stage recovery journal on success or FAIL
         if: always()
-        run: node tooling/ulc-linz-stage-worker-update.mjs cleanup
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ulc-b31-stage-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/ulc-b31-stage/journal.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Cleanup generated Wrangler config and private local Stage state
+        if: always()
+        run: |
+          if test -f tooling/ulc-linz-stage-worker-update.mjs; then
+            node tooling/ulc-linz-stage-worker-update.mjs cleanup
+          fi

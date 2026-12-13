@@ -270,7 +270,9 @@ jobs:
             ./tooling/ulc-linz-production-only-contract.test.mjs \
             ./tooling/ulc-linz-production-only-workflow.test.mjs \
             ./tooling/ulc-linz-release-v2-admission.test.mjs \
-            ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs
+            ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs \
+            ./tooling/ulc-linz-b31-stage-contract.test.mjs \
+            ./tooling/ulc-linz-stage-worker-update.test.mjs
 
       - name: B19 surviving T42/T43/T52/T54 provider, SQL, auth and source regression tests (OFFLINE)
         run: |
