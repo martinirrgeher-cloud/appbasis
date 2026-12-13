@@ -78,16 +78,33 @@ export function summarizeBindingComparison({canonicalResponse,legacyResponse,can
   // targets. inspectLegacyBindings independently compares physical origins.
  });
 }
+function canonicalHyperdriveHost(value) {
+ if(typeof value!=="string"||!value||value!==value.trim())return null;
+ let hostname=value.toLowerCase();
+ while(hostname.endsWith("."))hostname=hostname.slice(0,-1);
+ if(!hostname||hostname.includes("/")||hostname.includes(":")||
+    hostname.includes(" ")||hostname.includes("@"))return null;
+ if(!hostname.endsWith(".neon.tech"))return hostname;
+ const labels=hostname.split(".");
+ // Match the exact Neon alias rule in ulc-linz-m5-restore-target.mjs:
+ // a direct and -pooler hostname of ONE ep-* host identify the same DB.
+ if(!labels[0]?.startsWith("ep-"))return null;
+ labels[0]=labels[0].replace(/-pooler$/,"");
+ return labels.join(".");
+}
 export function compareHyperdriveOrigins(canonicalConfig,legacyConfig) {
  const a=canonicalConfig?.result?.origin;
  const b=legacyConfig?.result?.origin;
  if(canonicalConfig?.success!==true||legacyConfig?.success!==true||
-    typeof a?.host!=="string"||!a.host||typeof b?.host!=="string"||!b.host||
     typeof a?.database!=="string"||!a.database||
-    typeof b?.database!=="string"||!b.database) return "UNKNOWN";
- // Different Hyperdrive IDs can still reference the SAME Neon database.
- // Do not print origin hostname, database name, user or credentials.
- return a.host===b.host&&a.database===b.database ?
+    typeof b?.database!=="string"||!b.database)return "UNKNOWN";
+ const aHost=canonicalHyperdriveHost(a?.host);
+ const bHost=canonicalHyperdriveHost(b?.host);
+ if(!aHost||!bHost)return "UNKNOWN";
+ // Different Hyperdrive IDs and/or direct/-pooler hostnames can still
+ // point to the SAME physical Neon endpoint AND database. Fail closed.
+ // Never output either original or normalized host/database/credentials.
+ return aHost===bHost&&a.database===b.database ?
    "SAME_ENDPOINT_DATABASE" : "DIFFERENT_ENDPOINT_OR_DATABASE";
 }
 /**
