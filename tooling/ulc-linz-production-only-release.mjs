@@ -19,7 +19,8 @@ import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
   V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
   B142_FAILED_RUN_ID} from "./ulc-linz-release-v2-admission.mjs";
-import {B18_CHAIN,B20_SOURCE_CHAIN,B18_LAST_SIGNED_SOURCE,
+import {B18_CHAIN,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
+  B21_ANW_MERGE,B21_ANW_FAILED_RUN_ID,B18_LAST_SIGNED_SOURCE,
   B18_B16_MERGE,B18_B17_MERGE,B20_B18_MERGE,B20_B19_MERGE}
   from "./ulc-linz-v2-source-chain.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
@@ -182,8 +183,23 @@ async function automaticV2Plan(){
     compare.commits[2]?.sha===B20_B18_MERGE&&
     compare.commits[3]?.sha===B20_B19_MERGE&&
     compare.commits[5]?.sha===sha;
-  const sourceChainSpec=postB19CheckpointCandidate?B20_SOURCE_CHAIN:B18_CHAIN;
-  const finalAppChanges=sourceChainCandidate||postB19CheckpointCandidate?
+  // The B21 seventh commit is ONLY a correction for the exact ANW first-
+  // attempt pre-provider failure, never an additional generic app release.
+  const anwPreproviderRecoveryCandidate=
+    baseline.sourceSha===B18_LAST_SIGNED_SOURCE&&
+    compare.status==="ahead"&&compare.total_commits===7&&
+    Array.isArray(compare.commits)&&compare.commits.length===7&&
+    compare.commits[0]?.sha===B18_B16_MERGE&&
+    compare.commits[1]?.sha===B18_B17_MERGE&&
+    compare.commits[2]?.sha===B20_B18_MERGE&&
+    compare.commits[3]?.sha===B20_B19_MERGE&&
+    compare.commits[5]?.sha===B21_ANW_MERGE&&
+    compare.commits[6]?.sha===sha;
+  const sourceChainSpec=anwPreproviderRecoveryCandidate?B21_ANW_SOURCE_CHAIN:
+    postB19CheckpointCandidate?B20_SOURCE_CHAIN:B18_CHAIN;
+  const chainCandidate=sourceChainCandidate||postB19CheckpointCandidate||
+    anwPreproviderRecoveryCandidate;
+  const finalAppChanges=chainCandidate?
     readChangedPaths(compare.commits[sourceChainSpec.length-1].sha+".."+sha):undefined;
   const recoveryFirstSha=Array.isArray(compare.commits)&&
     compare.commits.length===2&&
@@ -235,7 +251,7 @@ async function automaticV2Plan(){
     "V2 historical PR identity inventory empty or truncated");
   verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
   let sourceChainEvidence;
-  if(sourceChainCandidate||postB19CheckpointCandidate){
+  if(chainCandidate){
     // Read-only, immutable GitHub PR/CI/review evidence for EACH prior
     // main squash. The source-chain pure admission checks the exact
     // statuses/ordering and independently verified booleans. This never
@@ -303,8 +319,20 @@ async function automaticV2Plan(){
         changes:readChangedPaths(preceding+".."+segmentSha),
         verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
     }
+    // The failed first attempt is an immutable RUN, not an operator-supplied
+    // success claim. Require its exact step chronology, including no writes.
+    const [failedRun,failedJobs]=anwPreproviderRecoveryCandidate
+      ?await Promise.all([
+        github("/actions/runs/"+B21_ANW_FAILED_RUN_ID),
+        github("/actions/runs/"+B21_ANW_FAILED_RUN_ID+"/jobs?per_page=100&page=1"),
+      ]):[undefined,undefined];
     sourceChainEvidence={segments,finalChanges:finalAppChanges,
-      mode:postB19CheckpointCandidate?"post-b19-checkpoint":"b18"};
+      originalChanges:anwPreproviderRecoveryCandidate
+        ?readChangedPaths(compare.commits[4].sha+".."+B21_ANW_MERGE)
+        :undefined,
+      failedRun,failedJobs,
+      mode:anwPreproviderRecoveryCandidate?"anw-preprovider-recovery":
+        postB19CheckpointCandidate?"post-b19-checkpoint":"b18"};
   }
   // B14.2 first attempt #49031743533 failed exclusively in the
   // READ-ONLY admission step, before build/upload/deploy. A second reviewed

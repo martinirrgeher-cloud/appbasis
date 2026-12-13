@@ -161,14 +161,7 @@ export const B20_SOURCE_CHAIN=Object.freeze([
     changed:B20_TRANSITION_SOURCE_FILES,requiresPolicy:true}),
 ]);
 
-export function verifyB20PostCleanupSourceChain({
-  baseline,mainSha,compare,segments,finalChanges,reviewedAppSafePath,
-}={}){
-  must(baseline?.sourceSha===B18_LAST_SIGNED_SOURCE&&SHA.test(mainSha||"")&&
-    compare?.status==="ahead"&&compare.total_commits===6&&
-    Array.isArray(compare.commits)&&compare.commits.length===6&&
-    compare.commits[5]?.sha===mainSha,
-    "signed B14.2 origin followed by B16/B17/B18/B19/B20 and one real app PR required");
+function verifyB20FiveReviewedSources(compare,segments){
   must(Array.isArray(segments)&&segments.length===B20_SOURCE_CHAIN.length,
     "five distinct prior main source PRs required");
   let previous=B18_LAST_SIGNED_SOURCE;
@@ -196,6 +189,18 @@ export function verifyB20PostCleanupSourceChain({
     // Review and main CI are independently reverified on that exact PR head.
     previous=commit;
   }
+  return previous;
+}
+
+export function verifyB20PostCleanupSourceChain({
+  baseline,mainSha,compare,segments,finalChanges,reviewedAppSafePath,
+}={}){
+  must(baseline?.sourceSha===B18_LAST_SIGNED_SOURCE&&SHA.test(mainSha||"")&&
+    compare?.status==="ahead"&&compare.total_commits===6&&
+    Array.isArray(compare.commits)&&compare.commits.length===6&&
+    compare.commits[5]?.sha===mainSha,
+    "signed B14.2 origin followed by B16/B17/B18/B19/B20 and one real app PR required");
+  const previous=verifyB20FiveReviewedSources(compare,segments);
   must(Array.isArray(finalChanges)&&finalChanges.length>0&&
     finalChanges.length<=150&&typeof reviewedAppSafePath==="function"&&
     finalChanges.every(x=>/^[AM]$/.test(x.status||"")&&
@@ -212,6 +217,129 @@ export function verifyB20PostCleanupSourceChain({
     sourceCommits:Object.freeze(compare.commits.slice(0,5).map(x=>x.sha)),
     latestSource:mainSha,finalAppRisk:finalRisk,
     risk:"CRITICAL",sourceMode:"one-time-reviewed-b20-post-b19-checkpoint",
+    noProviderMutation:true,
+  });
+}
+
+
+/**
+ * B21 is not a new general critical-release path. It admits exactly the
+ * already reviewed ANW PR #923 after its first protected-file rejection:
+ * B16/B17/B18/B19/B20 -> ANW #923 -> one reviewed policy correction.
+ * The two existing central Worker files remain protected for every other PR.
+ */
+export const B21_ANW_MERGE="f96bbefd4e6f8b346d5a52b8e1e9c7c787c616cd";
+export const B21_ANW_REVIEW_HEAD="2148b700e9d6fddb144c3428c5ea67c50f441462";
+export const B21_ANW_PR=923;
+export const B21_ANW_FAILED_RUN_ID=49092510561;
+export const B21_ANW_ORIGINAL_FILES=Object.freeze([
+  "apps/ulc-linz/test/attendance-overlay-navigation.test.ts",
+  "apps/ulc-linz/test/b07-controller-source-parity.test.ts",
+  "apps/ulc-linz/test/irrgeher-attendance-self-registration-nav.test.ts",
+  "apps/ulc-linz/test/k03b-canonical-kindertraining-week.test.ts",
+  "apps/ulc-linz/test/kindertraining-service.test.ts",
+  "apps/ulc-linz/test/worker.test.ts",
+  "apps/ulc-linz/test/youth-category-management.test.ts",
+  "apps/ulc-linz/test/youth-lifecycle-guards.test.ts",
+  "apps/ulc-linz/worker/index.ts",
+  "apps/ulc-linz/worker/irrgeher-weekly-controller-script.ts",
+  "apps/ulc-linz/worker/kindertraining-service.ts",
+  "apps/ulc-linz/worker/u12-ui.ts",
+  "apps/ulc-linz/worker/ui.ts",
+  "tooling/ulc-linz-k03-route-contract.test.mjs",
+].map(path=>Object.freeze({status:"M",path})));
+export const B21_ANW_RECOVERY_FILES=Object.freeze([
+  {status:"A",path:"docs/ulc-linz/B21-ANW-PREFLIGHT-POLICY-RECOVERY.md"},
+  {status:"M",path:"tooling/ulc-linz-production-only-release.mjs"},
+  {status:"M",path:"tooling/ulc-linz-release-v2-admission.mjs"},
+  {status:"M",path:"tooling/ulc-linz-release-v2-admission.test.mjs"},
+  {status:"M",path:"tooling/ulc-linz-v2-source-chain.mjs"},
+  {status:"M",path:"tooling/ulc-linz-v2-source-chain.test.mjs"},
+]);
+export const B21_ANW_SOURCE_CHAIN=Object.freeze([
+  ...B20_SOURCE_CHAIN,
+  Object.freeze({number:B21_ANW_PR,sha:B21_ANW_MERGE,
+    head:B21_ANW_REVIEW_HEAD,changed:B21_ANW_ORIGINAL_FILES,
+    requiresPolicy:false}),
+]);
+
+const b21SameDiff=(actual,expected)=>Array.isArray(actual)&&
+  actual.length===expected.length&&
+  normalized(actual)===normalized(expected);
+
+export function verifyB21AnwPreproviderRecovery({
+  baseline,mainSha,compare,segments,originalChanges,finalChanges,
+  failedRun,failedJobs,
+}={}){
+  must(baseline?.sourceSha===B18_LAST_SIGNED_SOURCE&&SHA.test(mainSha||"")&&
+    compare?.status==="ahead"&&compare.total_commits===7&&
+    Array.isArray(compare.commits)&&compare.commits.length===7&&
+    compare.commits[5]?.sha===B21_ANW_MERGE&&
+    compare.commits[6]?.sha===mainSha&&mainSha!==B21_ANW_MERGE,
+    "only the six exact reviewed B16-B20/ANW squashes plus one policy correction");
+  must(Array.isArray(segments)&&segments.length===B21_ANW_SOURCE_CHAIN.length,
+    "all six independently reviewed historical source PRs required");
+  const previous=verifyB20FiveReviewedSources(compare,segments.slice(0,5));
+  const anw=segments[5],pr=anw?.pr;
+  must(previous===compare.commits[4]?.sha&&
+    pr?.number===B21_ANW_PR&&pr?.merged===true&&
+    typeof pr.merged_at==="string"&&
+    pr.merge_commit_sha===B21_ANW_MERGE&&
+    pr.base?.ref==="main"&&pr.base?.sha===previous&&
+    pr.head?.sha===B21_ANW_REVIEW_HEAD&&
+    pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+    pr.head.repo.owner?.login==="martinirrgeher-cloud"&&
+    pr.user?.login==="martinirrgeher-cloud"&&
+    anw.verifiedPRGates===true&&anw.verifiedReview===true&&
+    anw.verifiedMainCI===true&&
+    b21SameDiff(anw.changes,B21_ANW_ORIGINAL_FILES)&&
+    b21SameDiff(originalChanges,B21_ANW_ORIGINAL_FILES),
+    "ANW #923 original identity, 14-file source, reviews or complete CI drifted");
+  // The only two protected Worker files are pinned by the exact original
+  // merge SHA and complete original file inventory, NOT made generally safe.
+  must(B21_ANW_ORIGINAL_FILES.filter(x=>
+    x.path==="apps/ulc-linz/worker/index.ts"||
+    x.path==="apps/ulc-linz/worker/ui.ts").length===2,
+    "ANW protected Worker exception must remain exactly two pinned paths");
+  must(b21SameDiff(finalChanges,B21_ANW_RECOVERY_FILES),
+    "only six exact reviewed policy, tests and documentation files allowed");
+
+  must(failedRun?.id===B21_ANW_FAILED_RUN_ID&&
+    failedRun.workflow_id===451191301&&
+    failedRun.event==="workflow_dispatch"&&
+    failedRun.path===".github/workflows/ulc-linz-production-only-release.yml"&&
+    failedRun.actor?.login==="martinirrgeher-cloud"&&
+    failedRun.head_branch==="main"&&
+    failedRun.head_sha===B21_ANW_MERGE&&
+    failedRun.run_attempt===1&&failedRun.status==="completed"&&
+    failedRun.conclusion==="failure"&&
+    failedJobs?.total_count===1&&Array.isArray(failedJobs.jobs)&&
+    failedJobs.jobs.length===1&&
+    failedJobs.jobs[0]?.run_id===B21_ANW_FAILED_RUN_ID&&
+    failedJobs.jobs[0]?.name==="production-only-worker"&&
+    failedJobs.jobs[0]?.conclusion==="failure"&&
+    Array.isArray(failedJobs.jobs[0].steps),
+    "exact first-attempt ANW Production pre-provider failure evidence required");
+  const steps=failedJobs.jobs[0].steps;
+  const resultFor=fragment=>{
+    const found=steps.filter(s=>typeof s.name==="string"&&
+      s.name.includes(fragment));
+    return found.length===1?found[0].conclusion:null;
+  };
+  must(resultFor("Require independent Production GO")==="success"&&
+    resultFor("Offline Admission, source pins")==="success"&&
+    resultFor("READ-ONLY live Production latest signed")==="failure"&&
+    resultFor("OFFLINE build reviewed permanent")==="skipped"&&
+    resultFor("Upload single NEW Production Worker")==="skipped"&&
+    resultFor("Immutable pre-deploy source/live fence")==="skipped"&&
+    resultFor("Sign independent Permanent Production-only LIVE receipt")==="skipped",
+    "failed ANW run must stop before build/upload/traffic and receipt");
+  return Object.freeze({
+    version:1,lastLiveSource:B18_LAST_SIGNED_SOURCE,
+    sourceCommits:Object.freeze(compare.commits.slice(0,6).map(x=>x.sha)),
+    latestSource:mainSha,
+    finalAppRisk:"CRITICAL",risk:"CRITICAL",
+    sourceMode:"one-time-reviewed-b21-anw-preprovider-recovery",
     noProviderMutation:true,
   });
 }
