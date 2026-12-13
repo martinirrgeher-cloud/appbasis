@@ -7,21 +7,10 @@ import {assembleT52StageCandidate,RELEASE_WORKFLOW,CANDIDATE_REVISION,
 import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
 const source=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
-test("T52 separate operator workflow only builds/deploys TESTVERSION (never production or SQL)",async()=>{
-  const workflow=await source(".github/workflows/ulc-linz-t52-stage-only-release.yml");
+test("T52 historical runner retains fail-closed stage, production and evidence fences",async()=>{
   const release=await source("tooling/ulc-linz-t52-stage-only-release.mjs");
   const combined=await source(".github/workflows/ulc-linz-worker-release.yml");
   assert.equal(RELEASE_WORKFLOW,"ulc-linz-t52-stage-only-release.yml");
-  assert.match(workflow,/workflow_dispatch:/);
-  assert.match(workflow,/environment: generated-preview-ulc-linz/);
-  assert.match(workflow,/test "\$GITHUB_RUN_ATTEMPT" = '1'/);
-  assert.match(workflow,/github\.ref == 'refs\/heads\/main'/);
-  assert.doesNotMatch(workflow,/production-worker-only:|environment: m4-dr|CLOUDFLARE_API_WRITE_TOKEN|ULC_LINZ_PRODUCTION_DATABASE_URL|sql_statements:|inputs:/);
-  assert.match(workflow,/t52-stage-only-release\.mjs preflight/);
-  assert.match(workflow,/t52-stage-only-release\.mjs build/);
-  assert.match(workflow,/t52-stage-only-release\.mjs deploy/);
-  assert.match(workflow,/t52-stage-only-release\.mjs record/);
-  assert.match(workflow,/deployments: write/);
   assert.match(release,/recordT52StageOnlyEvidence/);
   // Protect both initial read-only preflight and the last fence immediately
   // before the single permitted Stage mutation. No second T52 publication.

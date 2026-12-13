@@ -261,29 +261,37 @@ jobs:
       - name: Verify ULC live logout hotfix preflight before any manual deploy
         run: node --test ./tooling/ulc-linz-live-logout-hotfix.test.mjs ./tooling/ulc-linz-live-logout-source-contract.test.mjs
 
-      - name: T11 existing-live B/C scope source proof and workflow negative tests (never deploy)
-        run: node --test ./tooling/ulc-linz-t11-live-release.test.mjs ./tooling/ulc-linz-t11-live-release-workflow.test.mjs
+      - name: B19 retired one-off production releases stay absent (offline only)
+        run: node --test ./tooling/ulc-linz-retired-oneoff-production-releases.test.mjs
 
-      - name: T13 scoped UI release source and Cloudflare guards (offline only)
-        run: node --test ./tooling/ulc-linz-t13-ui-release.test.mjs ./tooling/ulc-linz-t13-ui-release-workflow.test.mjs
+      - name: B19 preserve historical provider ancestry and source negative tests (offline only)
+        run: |
+          node --test \
+            ./tooling/ulc-linz-t11-live-release.test.mjs \
+            ./tooling/ulc-linz-t13-ui-release.test.mjs \
+            ./tooling/ulc-linz-t14-calendar-release.test.mjs \
+            ./tooling/ulc-linz-t15-calendar-release.test.mjs \
+            ./tooling/ulc-linz-t16-mobile-ux-release.test.mjs \
+            ./tooling/ulc-linz-t17-privacy-release.test.mjs \
+            ./tooling/ulc-linz-t18-user-admin-release.test.mjs \
+            ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs
 
-      - name: T14 group calendar protected-production release contracts (offline only)
-        run: node --test ./tooling/ulc-linz-t14-calendar-release.test.mjs ./tooling/ulc-linz-t14-calendar-release-workflow.test.mjs
-
-      - name: T15 production calendar entrypoint release contracts (offline only)
-        run: node --test ./tooling/ulc-linz-t15-calendar-release.test.mjs ./tooling/ulc-linz-t15-calendar-release-workflow.test.mjs
-
-      - name: T16 exact T15 live plus attendance UX release contracts (offline only)
-        run: node --test ./tooling/ulc-linz-t16-mobile-ux-release.test.mjs ./tooling/ulc-linz-t16-mobile-ux-workflow.test.mjs
-
-      - name: T17 exact T16 live plus privacy notice release contracts (offline only)
-        run: node --test ./tooling/ulc-linz-t17-privacy-release.test.mjs ./tooling/ulc-linz-t17-privacy-workflow.test.mjs
-
-      - name: T18 exact T17 live plus hidden technical admin release contracts (offline only)
-        run: node --test ./tooling/ulc-linz-t18-user-admin-release.test.mjs ./tooling/ulc-linz-t18-user-admin-workflow.test.mjs
-
-      - name: T19 exact T18 live plus canonical production badge contracts (offline only)
-        run: node --test ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs ./tooling/ulc-linz-t19-canonical-banner-workflow.test.mjs
+      - name: B19 surviving T42/T43/T52/T54 provider, SQL, auth and source regression tests (OFFLINE)
+        run: |
+          node --test --test-concurrency=1 \
+            ./tooling/ulc-linz-t42-import-preview-ui-fix.test.mjs \
+            ./tooling/ulc-linz-t43-exercise-import-v3-stage-fix.test.mjs \
+            ./tooling/ulc-linz-t52-stage-only-release.test.mjs \
+            ./tooling/ulc-linz-t54-stage-only-release.test.mjs \
+            ./tooling/ulc-linz-t54-production-release.test.mjs \
+            ./tooling/ulc-linz-t54-production-provenance.test.mjs \
+            ./tooling/ulc-linz-t54-production-cutover.test.mjs \
+            ./tooling/ulc-linz-t54-production-readiness.test.mjs \
+            ./tooling/ulc-linz-t54-stage-provenance.test.mjs \
+            ./tooling/ulc-linz-t52-stage-provenance.test.mjs \
+            ./tooling/ulc-linz-t52-individual-sets.test.mjs \
+            ./tooling/ulc-linz-t54-option-overlay.test.mjs \
+            ./tooling/ulc-linz-t54-stage-readiness.test.mjs
 
       - name: T26 protected T23 live-baseline read-only workflow shape (NO PROVIDER)
         run: node --test ./tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs

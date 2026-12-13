@@ -1,22 +1,27 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile,readdir} from "node:fs/promises";
-import {patchT51TrainingPlansUi} from "./ulc-linz-t51-compact-exercises.mjs";
+import {join} from "node:path";
 import {patchT52TrainingPlansUi,assembleT52IndividualSets,cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
-const PLAN=new URL("../apps/ulc-linz/worker/training-plans-ui.ts",import.meta.url);
 async function compiled() {
-  const base=await readFile(PLAN,"utf8");
-  // For the canonical v3 runtime, exercise the actual compiled UI.
-  // Immutable T52 Stage/Production replay still patches signed old sources.
-  if(base.includes("T52_INDIVIDUAL_TRAINING_SETS_V1")) {
-    assert.match(base,/T51_COMPACT_EXERCISE_FIELDS_V1/);
-    assert.throws(()=>patchT51TrainingPlansUi(base),/T51 SOURCE STOP/);
-    assert.throws(()=>patchT52TrainingPlansUi(base),/T52 SOURCE STOP/);
-    return base;
+  let source;
+  try {
+    // Reconstruct from the immutable, reviewed T51/T52 source lineage.
+    // The current consolidated UI intentionally no longer accepts this historical patch.
+    source=await assembleT52IndividualSets({keepBuild:true});
+    assert.equal(source.providerWrites,0);
+    assert.equal(source.databaseMigrations,0);
+    const ui=await readFile(join(source.stageRoot,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
+    assert.match(ui,/T51_COMPACT_EXERCISE_FIELDS_V1/);
+    assert.match(ui,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
+    assert.throws(()=>patchT52TrainingPlansUi(ui),/T52 SOURCE STOP/);
+    return ui;
+  }finally {
+    if(source)await cleanupT52IndividualSets(source);
   }
-  return patchT52TrainingPlansUi(patchT51TrainingPlansUi(base));
 }
+
 test("T52 preserves T51 and adds a compact, lossless individual-set editor",async()=>{
   const text=await compiled();
   assert.match(text,/T51_COMPACT_EXERCISE_FIELDS_V1/);

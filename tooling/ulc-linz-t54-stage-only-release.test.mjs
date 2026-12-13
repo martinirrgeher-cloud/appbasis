@@ -10,10 +10,9 @@ import {
 
 const path=file=>new URL("../"+file,import.meta.url);
 const script=()=>readFile(path("tooling/ulc-linz-t54-stage-only-release.mjs"),"utf8");
-const workflow=()=>readFile(path(".github/workflows/ulc-linz-t54-stage-only-release.yml"),"utf8");
 
-test("T54 release accepts only the new operator dispatch and separate receipt",async()=>{
- const code=await script(),wf=await workflow();
+test("T54 historical stage runner retains signed source and evidence guards",async()=>{
+ const code=await script();
  assert.equal(RELEASE_WORKFLOW,"ulc-linz-t54-stage-only-release.yml");
  assert.equal(T54_STAGE_WORKFLOW,".github/workflows/"+RELEASE_WORKFLOW);
  assert.equal(CANDIDATE_REVISION,T54_STAGE_REVISION);
@@ -41,25 +40,10 @@ test("T54 release accepts only the new operator dispatch and separate receipt",a
   'verifyPreviousRuntime',
   'verifyCandidateAdvance',
  ])assert.ok(code.includes(fragment),"missing T54 stage gate: "+fragment);
- assert.match(wf,/workflow_dispatch:/);
- assert.match(wf,/github\.ref == 'refs\/heads\/main'/);
- assert.match(wf,/environment: generated-preview-ulc-linz/);
- assert.match(wf,/cancel-in-progress: false/);
- assert.match(wf,/test "\$GITHUB_RUN_ATTEMPT" = "1"/);
- assert.doesNotMatch(wf,/^\s+inputs:\s*$/m);
- assert.equal((wf.match(/^  t54-testversion-only:/gm)||[]).length,1);
- for(const name of [
-  "Require explicit T54 Stage-only operator run, main and first attempt",
-  "T54 Stage-only source integrity and signed T52 provenance tests OFFLINE",
-  "T54 Stage-only signed T52-live and Stage DELETE privilege preflight READ ONLY",
-  "T54 full-worker build, module regression tests and Wrangler DRY-RUN OFFLINE",
-  "T54 deploy to TESTVERSION ONLY; verify live feature and unchanged Production",
-  "Record separate signed T54 Stage-only success; Production release ledger untouched",
- ])assert.ok(wf.includes(name),"missing Workflow step "+name);
 });
 
-test("T54 workflow has exactly one guarded Stage Worker mutation, never Production or SQL",async()=>{
- const code=await script(),wf=await workflow();
+test("T54 historical stage runner permits one isolated Stage mutation, never Production or SQL",async()=>{
+ const code=await script();
  const deployTargets=code.match(/"--name",STAGE,/g)||[];
  assert.equal(deployTargets.length,1,"Stage deploy must be an explicit single path");
  assert.doesNotMatch(code,/--name",PROD|--name","appbasis-ulc-linz-production"/);
@@ -68,17 +52,12 @@ test("T54 workflow has exactly one guarded Stage Worker mutation, never Producti
  assert.doesNotMatch(code,/\bALTER\s+TABLE\b/i);
  assert.doesNotMatch(code,/\bDROP\s+TABLE\b/i);
  assert.doesNotMatch(code,/workers\/scripts\/"\+PROD\+"\/deployments"\),\s*\{method:/);
- assert.doesNotMatch(wf,/\bprod(?:uction)?-deploy\b/i);
- assert.doesNotMatch(wf,/APPBASIS_PRODUCTION_DATABASE_URL/);
- assert.doesNotMatch(wf,/environment: ulc-linz-production/);
- assert.doesNotMatch(wf,/\brun:.*\bpsql\b/i);
  assert.match(code,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
  assert.match(code,/verifyPreviousRuntime/);
  assert.match(code,/productionVersion:prod/);
  assert.match(code,/prod===old.prod/);
  assert.match(code,/normalizedBindings\(raw\)/);
  assert.match(code,/no SQL/);
- assert.match(wf,/deployments: write/);
 });
 
 test("T54 build is signed and cannot silently erase the working T52 Stage editor",async()=>{
