@@ -18,7 +18,8 @@ import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs"
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
   V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
-  B142_FAILED_RUN_ID} from "./ulc-linz-release-v2-admission.mjs";
+  B142_FAILED_RUN_ID,V2_TB01_B30_SHA,V2_TB01_APP_SHA}
+  from "./ulc-linz-release-v2-admission.mjs";
 import {B18_CHAIN,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
   ANW03_SOURCE_CHAIN,ANW03_SIGNED_PRODUCTION_SOURCE,
   ANW03_CLEANUP_MERGE,ANW03_APP_MERGE,
@@ -367,7 +368,7 @@ async function automaticV2Plan(){
     ![V2_BOOTSTRAP_BASE,B142_SIGNED_BASE,B18_LAST_SIGNED_SOURCE,
       ANW03_SIGNED_PRODUCTION_SOURCE].includes(baseline.sourceSha)&&
     compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
-    compare.total_commits>=2&&compare.total_commits<=5&&
+    compare.total_commits>=2&&compare.total_commits<=7&&
     Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&
     compare.commits.at(-1)?.sha===sha;
@@ -448,7 +449,8 @@ async function automaticV2Plan(){
       // Its own protected job is not the regular Production-only policy;
       // independently require its exact final-HEAD, first-attempt PASS.
       let verifiedPermanentPolicy=false;
-      if(prior.number===930){
+      if(prior.number===930||
+         (prior.number===936&&segmentSha===V2_TB01_B30_SHA)){
         const inventory=await github(
           "/actions/workflows/ulc-linz-permanent-release-source-policy.yml"+
           "/runs?event=pull_request&head_sha="+prior.head.sha+
@@ -456,7 +458,7 @@ async function automaticV2Plan(){
         must(inventory?.total_count===1&&
           Array.isArray(inventory.workflow_runs)&&
           inventory.workflow_runs.length===1,
-          "B27 protected permanent source policy inventory missing/ambiguous");
+          "reviewed B27/B30 permanent source policy inventory missing/ambiguous");
         const run=inventory.workflow_runs[0];
         const jobList=await github("/actions/runs/"+run.id+
           "/jobs?per_page=100&page=1");
@@ -472,15 +474,16 @@ async function automaticV2Plan(){
             j.conclusion==="success"&&j.run_attempt===1)&&
           jobList.jobs.every(j=>j.conclusion==="success"||
             j.conclusion==="skipped"),
-          "B27 permanent signed-release source policy must PASS on exact reviewed HEAD");
+          "B27/B30 permanent signed-release source policy must PASS on exact reviewed HEAD");
         verifiedPermanentPolicy=true;
       }
       // ANW-05A: B29 changed the canonical K03c dual-bundle workflow.
       // Independently require its specific final reviewed HEAD to have one
       // successful, first-attempt, offline bundle job (no provider access).
       let verifiedK03cBundle=false;
-      if(prior.number===932&&
-         segmentSha==="3ce052c782c868e53b8aa445dbd71dbd2e06b3b4"){
+      if((prior.number===932&&
+         segmentSha==="3ce052c782c868e53b8aa445dbd71dbd2e06b3b4")||
+         (prior.number===934&&segmentSha===V2_TB01_APP_SHA)){
         const inventory=await github(
           "/actions/workflows/ulc-linz-k03c-canonical-build.yml"+
           "/runs?event=pull_request&head_sha="+prior.head.sha+
@@ -488,7 +491,7 @@ async function automaticV2Plan(){
         must(inventory?.total_count===1&&
           Array.isArray(inventory.workflow_runs)&&
           inventory.workflow_runs.length===1,
-          "B29 K03c exact-head dual-target bundle run missing or ambiguous");
+          "B29/TB-01 K03c exact-head dual-target bundle run missing or ambiguous");
         const run=inventory.workflow_runs[0];
         const jobList=await github("/actions/runs/"+run.id+
           "/jobs?per_page=100&page=1");
@@ -505,7 +508,7 @@ async function automaticV2Plan(){
             j.conclusion==="success"&&j.run_attempt===1)&&
           jobList.jobs.every(j=>j.conclusion==="success"||
             j.conclusion==="skipped"),
-          "B29 K03c canonical dual-target bundle must PASS on exact reviewed HEAD");
+          "B29/TB-01 K03c canonical dual-target bundle must PASS on exact reviewed HEAD");
         verifiedK03cBundle=true;
       }
       segments.push({pr:prior,previousSha:preceding,
