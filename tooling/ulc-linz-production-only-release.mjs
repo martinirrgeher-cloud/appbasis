@@ -69,6 +69,20 @@ function run(bin,args,{cwd=ROOT,extras={},timeout=180000}={}){
   return String(child.stdout||"")+"\n"+String(child.stderr||"");
 }
 function git(...args){return run("git",args).trim();}
+/**
+ * One canonical, no-rename Git path inventory for BOTH source admission and
+ * the independent pre-upload/pre-deploy drift fence. A rename is represented
+ * as D(old path)+A(new path), never just the destination path.
+ */
+export function readChangedPaths(range,runGit=git){
+  const raw=runGit("diff","--name-status","--no-renames",range);
+  return raw.split("\n").filter(Boolean).map(line=>{
+    const cells=line.split("\t");
+    must(cells.length===2&&/^[AMD]$/.test(cells[0]),
+      "V2 changed-file diff ambiguous");
+    return {status:cells[0],path:cells[1]};
+  });
+}
 async function get(url,token){
   const response=await fetch(url,{headers:{
     Authorization:"Bearer "+token,Accept:"application/vnd.github+json",
@@ -155,14 +169,6 @@ async function automaticV2Plan(){
     Array.isArray(comments)&&comments.length<100&&
     Array.isArray(issueComments)&&issueComments.length<100,
     "V2 independent review evidence incomplete");
-  const readChangedPaths=range=>{
-    const raw=git("diff","--name-status","--no-renames",range);
-    return raw.split("\n").filter(Boolean).map(line=>{
-      const cells=line.split("\t");
-      must(cells.length===2,"V2 changed-file diff ambiguous");
-      return {status:cells[0],path:cells[1]};
-    });
-  };
   const changes=readChangedPaths(baseline.sourceSha+".."+sha);
   // B35: historic B14–B25 source-bridge / pre-provider recovery admission is retired.
   // The latest independently verified signed live receipt anchors source ancestry.
@@ -378,8 +384,8 @@ async function sourceAndMainFence(allowGenerated=false){
   must(plan.reviewed.sourceSha===sha&&
     plan.baseline.sourceSha!==sha&&plan.sourceDiffPaths.length>0,
     "V2 exact new main and signed baseline required");
-  const actual=git("diff","--name-only",plan.baseline.sourceSha+
-    ".."+sha).split("\n").filter(Boolean).sort();
+  const actual=readChangedPaths(plan.baseline.sourceSha+".."+sha)
+    .map(change=>change.path).sort();
   must(JSON.stringify(actual)===JSON.stringify(plan.sourceDiffPaths),
     "V2 reviewed source drift");
   const dirty=git("status","--porcelain").split("\n").filter(Boolean);

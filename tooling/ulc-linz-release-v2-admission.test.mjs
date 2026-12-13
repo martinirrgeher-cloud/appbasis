@@ -6,7 +6,11 @@ import {
   isExactRetirementPrefix,verifyReviewedRetirementBridge,
 } from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import assert from "node:assert/strict";
-import {existsSync,readFileSync} from "node:fs";
+import {existsSync,readFileSync,mkdtempSync,rmSync,renameSync,writeFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {readChangedPaths} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -376,12 +380,12 @@ test("B35: retired B18–B25 source-bridge modules stay absent; signed-live secu
   assert.match(admission,/critical update requires separately reviewed security\/migration release/);
 });
 
-test("TP-01 pins all 17 exact historic squashes and independently remediated B36 P1",()=>{
-  assert.equal(RETIREMENT_APPROVED_COMMITS.length,17);
+test("TP-01 pins all 18 exact historic squashes and independently remediated B36 P1",()=>{
+  assert.equal(RETIREMENT_APPROVED_COMMITS.length,18);
   assert.equal(RETIREMENT_LIVE_BASE,"8b93b54a28a746dec07ba7b408f9a4355da3d146");
   const finalSha="f".repeat(40);
   const reviewHead="e".repeat(40);
-  const c={status:"ahead",total_commits:18,commits:[
+  const c={status:"ahead",total_commits:19,commits:[
     ...RETIREMENT_APPROVED_COMMITS.map(x=>({sha:x.merge})),{sha:finalSha},
   ]};
   const b={...baseline,sourceSha:RETIREMENT_LIVE_BASE};
@@ -411,7 +415,7 @@ test("TP-01 pins all 17 exact historic squashes and independently remediated B36
     ()=>verifyReviewedRetirementBridge({...i,...change}),
     /ULC REVIEWED RETIREMENT STOP/);
   assert.equal(isExactRetirementPrefix({baseline:b,compare:c}),true);
-  assert.equal(verifyReviewedRetirementBridge(i).verifiedHistoricalPRs,17);
+  assert.equal(verifyReviewedRetirementBridge(i).verifiedHistoricalPRs,18);
   reject({baseline:{...b,sourceSha:"a".repeat(40)}});
   reject({compare:{...c,total_commits:14}});
   reject({compare:{...c,commits:c.commits.slice(1)}});
@@ -441,7 +445,7 @@ test("TP-01 pins all 17 exact historic squashes and independently remediated B36
       segments,finalChanges:RETIREMENT_FINAL_PATHS}};
   const released=admitV2Release(overall);
   assert.equal(released.risk,"CRITICAL");
-  assert.equal(released.sourceMode,"one-time-reviewed-17-squash-b36-p1-recovery");
+  assert.equal(released.sourceMode,"one-time-reviewed-18-squash-tp01-diff-recovery");
   fail({...overall,maintenanceEvidence:undefined});
   fail({...overall,mainCiPassed:false});
   fail({...overall,issueComments:[]});
@@ -473,4 +477,53 @@ test("TP-01 cancellation is never labeled green: exact run, job and SHA proof",(
   }
   assert.throws(()=>verifyPinnedCancelledCI({prNumber:1234}),
     /ULC REVIEWED RETIREMENT STOP/);
+});
+
+test("TP-01 recovery: both V2 admission and source fence use identical no-rename Git path evidence",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"ulc-tp01-diff-"));
+  const git=(...args)=>{
+    const child=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
+    assert.equal(child.status,0,
+      "git "+args.join(" ")+": "+String(child.stderr||child.error));
+    return child.stdout.trim();
+  };
+  try{
+    git("init","-q");
+    git("config","user.email","tp01-recovery@example.invalid");
+    git("config","user.name","TP-01 CI Fixture");
+    writeFileSync(join(dir,"historic-test-old.mjs"),
+      "export const test = true;\n".repeat(90));
+    git("add","-A");
+    git("commit","-qm","signed source");
+    const start=git("rev-parse","HEAD");
+    renameSync(join(dir,"historic-test-old.mjs"),
+      join(dir,"historic-test-new.mjs"));
+    writeFileSync(join(dir,"tp01-app.ts"),"export const fixed=true;\n");
+    git("add","-A");
+    git("commit","-qm","reviewed source with renamed historical fixture");
+    const end=git("rev-parse","HEAD");
+    const range=start+".."+end;
+    const canonical=readChangedPaths(range,git);
+    assert.deepEqual(canonical,[
+      {status:"A",path:"historic-test-new.mjs"},
+      {status:"D",path:"historic-test-old.mjs"},
+      {status:"A",path:"tp01-app.ts"},
+    ]);
+    const expected=canonical.map(x=>x.path).sort();
+    assert.deepEqual(readChangedPaths(range,git).map(x=>x.path).sort(),expected);
+    const oldMismatch=git("diff","--name-only",range)
+      .split("\n").filter(Boolean).sort();
+    assert.notDeepEqual(oldMismatch,expected,
+      "old rename-aware source fence must reproduce the real historical FAIL");
+    assert.deepEqual(git("diff","--name-only","--no-renames",range)
+      .split("\n").filter(Boolean).sort(),expected);
+    assert.throws(()=>readChangedPaths(range,()=>(
+      "R100\thistoric-test-old.mjs\thistoric-test-new.mjs")),
+    /PERMANENT PROD FIRST STOP: V2 changed-file diff ambiguous/);
+    const runner=readFileSync(new URL(
+      "./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+    assert.match(runner,/const actual=readChangedPaths\(plan\.baseline\.sourceSha/);
+    assert.doesNotMatch(runner,/git\("diff","--name-only"/);
+    assert.match(runner,/runs\.workflow_runs\.length===1/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
