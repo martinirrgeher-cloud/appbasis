@@ -116,3 +116,102 @@ export function verifyB18ReviewedSourceChain({
     noProviderMutation:true,
   });
 }
+
+/**
+ * B20 post-B19 bridge: the last SIGNED live source remains B14.2.
+ * B19 was independently reviewed SOURCE cleanup, never a deployment.
+ * Require exact prior ancestry + one reviewed policy-only transition +
+ * one genuinely deployable safe app PR. No new Cloudflare receipt.
+ */
+export const B20_B18_MERGE="fa2c33676a973a787408617fb3415be5060415bf";
+export const B20_B19_MERGE="a06382b4652123adfd276ce9b081cbcc342231b2";
+export const B20_B19_PR=920;
+export const B20_B19_HEAD="664b560f3e33f15dbd44bf9812246e9ba41a6499";
+export const B20_TRANSITION_SOURCE_FILES=Object.freeze([
+  {
+    "status": "A",
+    "path": "docs/ulc-linz/B20-POST-B19-RELEASE-BASELINE.md"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-production-only-release.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-release-v2-admission.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-release-v2-admission.test.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-v2-source-chain.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-v2-source-chain.test.mjs"
+  }
+].map(x=>Object.freeze(x)));
+export const B20_SOURCE_CHAIN=Object.freeze([
+  ...B18_CHAIN.map((entry,i)=>i===2?Object.freeze({...entry,sha:B20_B18_MERGE}):entry),
+  Object.freeze({number:B20_B19_PR,sha:B20_B19_MERGE,head:B20_B19_HEAD,
+    changed:null,requiresPolicy:false}),
+  Object.freeze({number:921,sha:null,head:null,
+    changed:B20_TRANSITION_SOURCE_FILES,requiresPolicy:true}),
+]);
+
+export function verifyB20PostCleanupSourceChain({
+  baseline,mainSha,compare,segments,finalChanges,reviewedAppSafePath,
+}={}){
+  must(baseline?.sourceSha===B18_LAST_SIGNED_SOURCE&&SHA.test(mainSha||"")&&
+    compare?.status==="ahead"&&compare.total_commits===6&&
+    Array.isArray(compare.commits)&&compare.commits.length===6&&
+    compare.commits[5]?.sha===mainSha,
+    "signed B14.2 origin followed by B16/B17/B18/B19/B20 and one real app PR required");
+  must(Array.isArray(segments)&&segments.length===B20_SOURCE_CHAIN.length,
+    "five distinct prior main source PRs required");
+  let previous=B18_LAST_SIGNED_SOURCE;
+  for(let i=0;i<segments.length;i++){
+    const expected=B20_SOURCE_CHAIN[i],segment=segments[i];
+    const commit=compare.commits[i]?.sha,pr=segment?.pr;
+    must(SHA.test(commit||"")&&commit!==previous&&
+      (expected.sha===null||commit===expected.sha)&&
+      pr?.merged===true&&typeof pr.merged_at==="string"&&
+      pr.merge_commit_sha===commit&&pr.base?.ref==="main"&&
+      pr.base?.sha===previous&&
+      pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      pr.head.repo.owner?.login==="martinirrgeher-cloud"&&
+      pr.user?.login==="martinirrgeher-cloud"&&
+      SHA.test(pr.head?.sha||"")&&
+      Number.isSafeInteger(expected.number)&&
+      pr.number===expected.number&&
+      (expected.head===null||pr.head.sha===expected.head)&&
+      segment.verifiedPRGates===true&&
+      segment.verifiedReview===true&&
+      segment.verifiedMainCI===true&&
+      (expected.changed===null||normalized(segment.changes)===normalized(expected.changed)),
+      "unreviewed or modified B16/B17/B18/B19/B20 source segment: "+i);
+    // B19's pinned SHA commits to its entire 47-file deletion diff.
+    // Review and main CI are independently reverified on that exact PR head.
+    previous=commit;
+  }
+  must(Array.isArray(finalChanges)&&finalChanges.length>0&&
+    finalChanges.length<=150&&typeof reviewedAppSafePath==="function"&&
+    finalChanges.every(x=>/^[AM]$/.test(x.status||"")&&
+      typeof x.path==="string"&&reviewedAppSafePath(x.path))&&
+    finalChanges.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path)),
+    "latest PR must be genuine, reviewed, non-deletion app Worker source");
+  const finalRisk=classifyReleaseChanges(finalChanges,{
+    baseSha:previous,headSha:mainSha,
+  }).risk;
+  must(finalRisk!=="CRITICAL"&&finalRisk!=="NONE",
+    "latest app PR cannot be protected, empty or a no-op");
+  return Object.freeze({
+    version:1,lastLiveSource:B18_LAST_SIGNED_SOURCE,
+    sourceCommits:Object.freeze(compare.commits.slice(0,5).map(x=>x.sha)),
+    latestSource:mainSha,finalAppRisk:finalRisk,
+    risk:"CRITICAL",sourceMode:"one-time-reviewed-b20-post-b19-checkpoint",
+    noProviderMutation:true,
+  });
+}

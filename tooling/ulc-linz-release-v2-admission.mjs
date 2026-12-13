@@ -4,8 +4,8 @@
  * No new release manifest, no database or provider write.
  */
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {verifyB18ReviewedSourceChain,B18_LAST_SIGNED_SOURCE,
-  B18_B16_MERGE,B18_B17_MERGE} from "./ulc-linz-v2-source-chain.mjs";
+import {verifyB18ReviewedSourceChain,verifyB20PostCleanupSourceChain,
+  B18_LAST_SIGNED_SOURCE,B18_B16_MERGE,B18_B17_MERGE} from "./ulc-linz-v2-source-chain.mjs";
 
 export const V2_BOOTSTRAP_BASE =
   "c30ffade8835b1406abddc499a5c17aa908b9cc2";
@@ -196,14 +196,16 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   // one ordinary reviewed next-app PR; all earlier checks and diffs are
   // required, so a failed/skipped or extra commit cannot cross the bridge.
   const sourceChain=sourceChainEvidence===undefined?null:
-    verifyB18ReviewedSourceChain({
+    (sourceChainEvidence.mode==="post-b19-checkpoint"
+      ?verifyB20PostCleanupSourceChain
+      :verifyB18ReviewedSourceChain)({
       baseline,mainSha,compare,
       segments:sourceChainEvidence.segments,
       finalChanges:sourceChainEvidence.finalChanges,
       reviewedAppSafePath:safePath,
     });
   must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null,
-    "exact one squash since signed Production; only pinned B15/B14.2 recovery or reviewed B18 source chain may add commits");
+    "exact one squash since signed Production; only pinned B15/B14.2 recovery or reviewed B18/B20 source chain may add commits");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&

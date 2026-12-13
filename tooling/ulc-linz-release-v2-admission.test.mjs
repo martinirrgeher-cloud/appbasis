@@ -439,3 +439,51 @@ test("reviewed B18 bridge admits only the pinned B16/B17/bridge chain then one s
   fail({...bridge,compare:{status:"ahead",total_commits:5,commits:[
     ...sequence.slice(0,3).map(sha=>({sha})),{sha:PREVIOUS},{sha:SHA}]}});
 });
+
+test("post-B19 reviewed maintenance checkpoint cannot authorize empty or protected Worker changes",()=>{
+  const historic=chainFixture.B20_SOURCE_CHAIN.map((s,i)=>{
+    const commits=[
+      chainFixture.B18_B16_MERGE,chainFixture.B18_B17_MERGE,
+      chainFixture.B20_B18_MERGE,chainFixture.B20_B19_MERGE,
+      "c".repeat(40),"d".repeat(40)];
+    return {pr:{
+      number:s.number??921,merged:true,merged_at:"2026-12-13T09:00:00Z",
+      merge_commit_sha:commits[i],
+      base:{ref:"main",sha:i===0?chainFixture.B18_LAST_SIGNED_SOURCE:commits[i-1]},
+      head:{sha:s.head??"e".repeat(40),repo:{
+        full_name:"martinirrgeher-cloud/appbasis",
+        owner:{login:"martinirrgeher-cloud"}}},
+      user:{login:"martinirrgeher-cloud"}},
+      changes:s.changed===null?[{status:"D",path:".github/workflows/ulc-linz-t11-live-documentation-release.yml"}]
+        :s.changed.map(x=>({...x})),
+      verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true};
+  });
+  const futureSha="f".repeat(40),reviewHead="e".repeat(40);
+  const future={...good,mainSha:futureSha,
+    baseline:{...baseline,sourceSha:chainFixture.B18_LAST_SIGNED_SOURCE},
+    pr:{...pr,number:922,merge_commit_sha:futureSha,
+      head:{sha:reviewHead},base:{ref:"main"}},
+    issueComments:[summary(reviewHead)],
+    compare:{status:"ahead",total_commits:6,commits:[
+      {sha:chainFixture.B18_B16_MERGE},{sha:chainFixture.B18_B17_MERGE},
+      {sha:chainFixture.B20_B18_MERGE},{sha:chainFixture.B20_B19_MERGE},
+      {sha:"c".repeat(40)},{sha:futureSha},
+    ]},
+    changes:[
+      {status:"D",path:".github/workflows/ulc-linz-t11-live-documentation-release.yml"},
+      {status:"M",path:"tooling/ulc-linz-release-v2-admission.mjs"},
+      {status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"},
+    ],
+    sourceChainEvidence:{mode:"post-b19-checkpoint",segments:historic,
+      finalChanges:[{status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"}]},
+  };
+  const accepted=admitV2Release(future);
+  assert.equal(accepted.risk,"CRITICAL");
+  assert.equal(accepted.sourceMode,"one-time-reviewed-b20-post-b19-checkpoint");
+  fail({...future,sourceChainEvidence:{...future.sourceChainEvidence,
+    finalChanges:[{status:"M",path:"apps/ulc-linz/worker/auth.ts"}]}});
+  fail({...future,sourceChainEvidence:{...future.sourceChainEvidence,
+    finalChanges:[]}});
+  fail({...future,mainCiPassed:false});
+  fail({...future,issueComments:[]});
+});
