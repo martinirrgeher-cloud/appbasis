@@ -556,7 +556,6 @@ test("B32.4A: initial provisioning operators absent and actual security contract
     ".github/workflows/m6-ulc-provider-state-preflight.yml",
     ".github/workflows/m6-ulc-production-db-binding.yml",
     ".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",
-    ".github/workflows/m6-ulc-production-refresh-chain.yml",
     ".github/workflows/ulc-linz-production-only-release.yml",
     ".github/workflows/ulc-linz-stage-worker-update.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
@@ -657,8 +656,8 @@ test("TP-04: retired T54 one-shot release programs cannot be imported, run or re
 });
 
 // B32.4B: first private version and first private deployment are historical,
-// while protected current release, Hyperdrive maintenance and the M6 refresh
-// chain with its audit and origin contracts remain intact.
+// while protected current release, Hyperdrive maintenance, standalone M6 refresh
+// and emergency ingress controls remain intact.
 test("B32.4B: closed-worker first-deployment dispatches stay retired without losing refresh/recovery",()=>{
   const scripts=Object.values(JSON.parse(readFileSync(at("package.json"),"utf8")).scripts||{}).join("\n");
   const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
@@ -688,7 +687,6 @@ test("B32.4B: closed-worker first-deployment dispatches stay retired without los
     ".github/workflows/m6-ulc-provider-state-preflight.yml",
     ".github/workflows/m6-ulc-production-runtime-refresh-config.yml",
     ".github/workflows/m6-ulc-private-production-refresh-deploy.yml",
-    ".github/workflows/m6-ulc-production-refresh-chain.yml",
     ".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",
   ])assert.ok(existsSync(at(path)),"current release/repair/recovery or retained M6 refresh operator missing: "+path);
   const refreshTest=readFileSync(at("tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs"),"utf8");
