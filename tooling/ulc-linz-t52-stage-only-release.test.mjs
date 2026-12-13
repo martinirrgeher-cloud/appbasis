@@ -9,7 +9,7 @@ import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 const source=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
 test("T52 historical runner retains fail-closed stage, production and evidence fences",async()=>{
   const release=await source("tooling/ulc-linz-t52-stage-only-release.mjs");
-  const combined=await source(".github/workflows/ulc-linz-worker-release.yml");
+  const production=await source(".github/workflows/ulc-linz-production-only-release.yml");
   assert.equal(RELEASE_WORKFLOW,"ulc-linz-t52-stage-only-release.yml");
   assert.match(release,/recordT52StageOnlyEvidence/);
   // Protect both initial read-only preflight and the last fence immediately
@@ -28,7 +28,9 @@ test("T52 historical runner retains fail-closed stage, production and evidence f
   assert.match(release,/--experimental-provision=false/);
   assert.match(release,/--experimental-auto-create=false/);
   assert.doesNotMatch(release,/CLOUDFLARE_API_WRITE_TOKEN|sql_statements|UPDATE appbasis_training_plan|CREATE ROLE/);
-  assert.match(combined,/production-worker-only:/);
+  assert.match(production,/production-only-worker:/);
+  assert.match(production,/ULC-PRODUCTION-ONLY-APPROVED/);
+  assert.match(production,/environment: m4-dr/);
 });
 test("T52 signed Stage candidate overlays exact v3 code, not any live SQL/48-file manifest",async()=>{
   let proof;

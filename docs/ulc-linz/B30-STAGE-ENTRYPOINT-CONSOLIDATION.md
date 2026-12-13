@@ -42,3 +42,12 @@ Der zunächst ausgelöste Legacy-Release-Source-Check scheiterte ausschließlich
 - Der alte Test, der ausschließlich den Aufbau des gekoppelten Stage→Production-YAML verifizierte, entfällt. **Behalten** werden die Tests der historischen signierten GitHub-Deployment-Nachweise und des T50-Record-only-Fails; `SIGNED_WORKFLOW_PATH` bleibt als unveränderliche **historische Belegkennung** erhalten, nicht als ausführbarer Operator.
 
 Dieser zusätzliche Rückbau ist SOURCE ONLY; keine Änderung an produktiven Worker-Routen, Datenbanken, Secrets oder Backups.
+
+## Weitere B30-Regressionen
+
+Der unabhängige Review identifizierte zwei rein historische, aber noch ausgeführte YAML-Leseaufrufe:
+
+- Das `T52-stage-only-release.test.mjs` verifizierte neben den unveränderten T52-Runner-Fences auch einen nicht mehr vorhandenen, kombinierten Production-Job. Dieser Teil prüft jetzt die vorhandene **Production-only V2**-Schutzkonfiguration (Umgebung und Operator-GO).
+- Das historische `T23-production-workflow.test.mjs` las direkt die T19/T22-Stage-YAML. Die Isolation wird stattdessen gegenüber der verbliebenen **P05 Stage-only**-YAML geprüft. Die übrigen T23 Production-/Rollback-Fences bleiben unverändert.
+
+Damit werden historische Provider-Nachweise **nicht umgeschrieben**, sondern nur Tests entfernt bzw. auf aktive Sicherheitsgrenzen umgestellt, die auf die inzwischen entfernten Operator-YAML-Dateien zugriffen.
