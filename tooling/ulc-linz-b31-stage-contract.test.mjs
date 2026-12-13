@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   B31_STAGE,B31_PRODUCTION,B31_STAGE_URL,B31_PRODUCTION_URL,
-  B31_EVIDENCE,B31_STATUS,B31_WORKFLOW,
+  B31_EVIDENCE,B31_STATUS,B31_WORKFLOW,B31_K04_BOOTSTRAP,
   assertB31Session,assertB31WorkerRoutes,assertB31Bindings,
   bindingFingerprint,assertB31CandidateBindings,assertB31ImmutableLive,
   assertB31RollbackTarget,makeB31Receipt,normalizeB31Evidence,
+  assertB31K04BootstrapEvidence,renderB31CanonicalConfigs,
 } from "./ulc-linz-b31-stage-contract.mjs";
 const SHA="a".repeat(40),PREV_SHA="b".repeat(40);
 const A="11111111-2222-3333-4444-555555555555";
@@ -83,6 +84,92 @@ test("worker route and bindings isolation, including duplicate secrets",()=>{
     {name:"BETTER_AUTH_SECRET",type:"plain_text",text:"insecure"}],prod),/STOP/);
   assert.throws(()=>bindingFingerprint([...base,
     {name:"EXTRA",type:"secret_text",text:"sensitive"}]),/B31 STAGE STOP/);
+});
+test("B31.1 preserves K04 enabled calendar without changing Production config",()=>{
+  const enabled=base.map(x=>x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"?
+    {...x,text:"enabled"}:x);
+  assert.equal(assertB31Bindings(enabled,prod).calendarFlag,"enabled");
+  assert.equal(assertB31Bindings(base,prod).calendarFlag,"t19-stage-protected");
+  const pair=renderB31CanonicalConfigs({
+    buildSha:SHA,stageBindings:enabled,productionBindings:prod,
+  });
+  assert.equal(pair.stage.name,B31_STAGE);
+  assert.equal(pair.production.name,B31_PRODUCTION);
+  assert.equal(pair.stage.vars.APPBASIS_REGISTRATION_CALENDAR_V17,"enabled");
+  assert.equal(pair.stage.vars.APPBASIS_BUILD_SHA,SHA);
+  assert.equal(pair.production.vars.APPBASIS_REGISTRATION_CALENDAR_V17,undefined);
+  assert.equal(pair.production.vars.APPBASIS_RUNTIME_ENVIRONMENT,undefined);
+  const old=renderB31CanonicalConfigs({
+    buildSha:SHA,stageBindings:base,productionBindings:prod,
+  });
+  assert.equal(old.stage.vars.APPBASIS_REGISTRATION_CALENDAR_V17,
+    "t19-stage-protected");
+  assert.throws(()=>assertB31Bindings(enabled.map(x=>
+    x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"?
+      {...x,text:"unsafe-preview"}:x),prod),/B31 STAGE STOP/);
+  assert.throws(()=>renderB31CanonicalConfigs({
+    buildSha:SHA,stageBindings:enabled,productionBindings:prod.map(x=>
+      x.name==="HYPERDRIVE"?{...x,id:H1}:x),
+  }),/B31 STAGE STOP/);
+});
+test("B31.1 authenticates the exact successful K04 Stage FIX receipt",()=>{
+  const signed=B31_K04_BOOTSTRAP;
+  const live=base.map(x=>x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"?
+    {...x,text:"enabled"}:x.name==="APPBASIS_BUILD_SHA"?
+      {...x,text:signed.sha}:x);
+  const payload={
+    kind:"k04-stage-fix-live",mainSha:signed.sha,runId:signed.runId,
+    stageVersion:signed.stageVersion,
+    previousStageVersion:"bfbe344e-ee2a-4aef-b894-14982c868b0f",
+    productionVersion:P,productionUnchanged:true,calendarFlag:"enabled",
+    G04Readiness:true,recoveryEvidenceId:8484632828,
+    bundleDigest:"e".repeat(64),databaseWrites:0,permissionChanges:0,
+  };
+  const deployment={id:signed.evidenceId,
+    environment:"ulc-linz-k04-stage-fix-evidence",
+    sha:signed.sha,creator:{login:"github-actions[bot]"},payload};
+  const status=[{creator:{login:"github-actions[bot]"},
+    state:"success",description:signed.status,environment_url:B31_STAGE_URL}];
+  const run={id:signed.runId,event:"workflow_dispatch",head_branch:"main",
+    path:".github/workflows/ulc-linz-k04-stage-fix-release.yml",
+    head_sha:signed.sha,run_attempt:1,status:"completed",conclusion:"success"};
+  const jobs={total_count:1,jobs:[{run_id:signed.runId,
+    name:"ulc-k04-stage-fix-only",status:"completed",
+    conclusion:"success",run_attempt:1}]};
+  const values={deployment,status,run,jobs,
+    stageVersion:signed.stageVersion,stageBindings:live};
+  const accepted=assertB31K04BootstrapEvidence(values);
+  assert.equal(accepted.mode,"k04-stage-fix");
+  assert.equal(accepted.workerIdentity,"canonical");
+  assert.equal(accepted.toStageVersion,signed.stageVersion);
+  assert.equal(accepted.stageBindingsDigest,bindingFingerprint(live));
+  for(const delta of [
+    {stageVersion:A},
+    {deployment:{...deployment,id:900}},
+    {deployment:{...deployment,creator:{login:"attacker"}}},
+    {deployment:{...deployment,payload:{...payload,calendarFlag:"t19-stage-protected"}}},
+    {deployment:{...deployment,payload:{...payload,permissionChanges:1}}},
+    {deployment:{...deployment,payload:{...payload,productionUnchanged:false}}},
+    {status:[{...status[0],state:"failure"}]},
+    {run:{...run,run_attempt:2}},
+    {jobs:{total_count:1,jobs:[{...jobs.jobs[0],conclusion:"failure"}]}},
+    {stageBindings:live.map(x=>x.name==="APPBASIS_BUILD_SHA"?
+      {...x,text:SHA}:x)},
+    {stageBindings:base},
+  ])assert.throws(()=>assertB31K04BootstrapEvidence({...values,...delta}),
+    /B31 STAGE STOP/);
+  const next=base.map(x=>x.name==="APPBASIS_BUILD_SHA"?
+    {...x,text:SHA}:x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"?
+      {...x,text:"enabled"}:x);
+  assert.equal(assertB31CandidateBindings({
+    before:live,after:next,sha:SHA,
+  }),true);
+  assert.equal(assertB31RollbackTarget({
+    current:{evidenceId:100,previousEvidenceId:signed.evidenceId,
+      toStageVersion:B,success:true},
+    previous:accepted,target:accepted,actualTargetBindings:live,
+    actualTargetBuildSha:signed.sha,previewCompatible:true,
+  }),true);
 });
 test("only APPBASIS_BUILD_SHA changes for canonical candidate",()=>{
   const candidate=base.map(x=>x.name==="APPBASIS_BUILD_SHA"?{...x,text:SHA}:x);
