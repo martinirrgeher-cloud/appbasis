@@ -171,10 +171,16 @@ describe("ULC mobile category management", () => {
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("expectedRevision: category.revision");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain('requestJson("/api/modules/youth-categories?area="');
     expect(ULC_U12_SCRIPT).toContain("updateU12CategoryCatalog(categories)");
-    // N17 keeps the fresh category read on every attendance load, now in
-    // parallel with the authorized session request (not cached or skipped).
+    // ANW-01 keeps the first authorized catalog GET parallel with the daily
+    // session GET, then reuses that list only within the signed-in session.
+    // Logout and explicit reload invalidate it; category management still
+    // refreshes after edits and on open.
     expect(ULC_U12_SCRIPT).toContain("const [, payload] = await Promise.all([");
-    expect(ULC_U12_SCRIPT).toContain("refreshYouthCategoryCatalog(),");
+    expect(ULC_U12_SCRIPT).toContain(
+      "u12CategoriesLoaded ? Promise.resolve() : refreshYouthCategoryCatalog().then(",
+    );
+    expect(ULC_U12_SCRIPT).toContain("u12CategoriesLoaded = false;");
+    expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("await refreshYouthCategoryCatalog(youthCategoryArea);");
     expect(ULC_U12_SCRIPT).toContain("im Training gespeichert");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("youthCategoryArea = area;");
     expect(ULC_YOUTH_CATEGORY_SCRIPT).toContain("area === \"u12\"");
