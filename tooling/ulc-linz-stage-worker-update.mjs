@@ -224,7 +224,8 @@ async function evidenceById(id){
     runRecord.candidateRevision===P05_REVISION&&
     runRecord.runId===runInfo.id,
     "historical P05 Stage evidence untrusted");
-  return Object.freeze({mode:"legacy-p05",evidenceId:item.id,
+  return Object.freeze({mode:"legacy-p05",workerIdentity:"legacy-p05",
+    evidenceId:item.id,
     success:true,previousEvidenceId:null,toStageVersion:runRecord.stageVersion,
     toBuildSha:runRecord.stageBuildSha,sourceDigest:runRecord.candidateDigest,
     productionUnchanged:true,stageTrafficPercent:100,runSha:item.sha});
@@ -298,7 +299,7 @@ async function preflight(){
     s.targetBuildSha=targetBuild;
     s.targetSourceDigest=target.sourceDigest;
     s.targetEvidenceId=target.evidenceId;
-    s.targetLegacyP05=target.mode==="legacy-p05";
+    s.targetLegacyP05=target.workerIdentity==="legacy-p05";
   }
   await mkdir(DIR,{recursive:true,mode:0o700});
   await writeFile(STATE,JSON.stringify(s)+"\n",{flag:"wx",mode:0o600});
@@ -568,6 +569,8 @@ async function record(){
     fromStageBindingsDigest:bindingFingerprint(s.stageBindings),
     stageBindingsDigest:bindingFingerprint(actual.stageBindings),
     previewCompatibilityEvidence:"stage-v3-70-readonly",
+    workerIdentity:s.mode==="release"?"canonical":
+      s.targetLegacyP05===true?"legacy-p05":"canonical",
   });
   const receipt=await github("/deployments",{
     method:"POST",body:{
