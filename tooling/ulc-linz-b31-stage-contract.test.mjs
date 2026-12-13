@@ -45,14 +45,13 @@ const session=(delta={})=>({
   GITHUB_WORKFLOW_REF:"martinirrgeher-cloud/appbasis/.github/workflows/"+
     B31_WORKFLOW+"@refs/heads/main",
   B31_ACTION:"release",B31_GO:"ULC-B31-STAGE-RELEASE",
-  B31_EXPECTED_STAGE_VERSION:A,B31_TARGET_EVIDENCE_ID:"",...delta,
+  ...delta,
 });
 test("B31 exact main/session/GO/first-attempt actions are fail-closed",()=>{
   assert.equal(assertB31Session(session()).mode,"release");
-  assert.deepEqual(assertB31Session(session({
+  assert.equal(assertB31Session(session({
     B31_ACTION:"rollback",B31_GO:"ULC-B31-STAGE-ROLLBACK",
-    B31_TARGET_EVIDENCE_ID:"123",
-  })).targetEvidenceId,123);
+  })).targetEvidenceId,null);
   for(const [key,value] of [
     ["GITHUB_REPOSITORY","attacker/repo"],
     ["GITHUB_EVENT_NAME","push"],["GITHUB_REF","refs/heads/recovery"],
@@ -60,9 +59,9 @@ test("B31 exact main/session/GO/first-attempt actions are fail-closed",()=>{
     ["GITHUB_SHA","wrong"],["B31_EXPECTED_MAIN_SHA",PREV_SHA],
     ["GITHUB_WORKFLOW_REF","retired-stage.yml@refs/heads/main"],
     ["B31_ACTION","production"],["B31_GO","ULC-B31-STAGE-ROLLBACK"],
-    ["B31_EXPECTED_STAGE_VERSION","arbitrary"],["B31_TARGET_EVIDENCE_ID","123"],
+    ["B31_EXPECTED_STAGE_VERSION",A],["B31_TARGET_EVIDENCE_ID","123"],
   ])assert.throws(()=>assertB31Session(session({[key]:value})),/B31 STAGE STOP/,key);
-  for(const bad of ["","0","1x","12.5","-1","1e3"])
+  for(const bad of ["0","1x","12.5","-1","1e3"])
     assert.throws(()=>assertB31Session(session({
       B31_ACTION:"rollback",B31_GO:"ULC-B31-STAGE-ROLLBACK",
       B31_TARGET_EVIDENCE_ID:bad,
