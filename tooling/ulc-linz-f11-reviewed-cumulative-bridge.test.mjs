@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  F11_SIGNED_LIVE_BASE,F11_LAST_REVIEWED_MAIN,F11_SOURCE_PREDECESSORS,
+  F11_SIGNED_LIVE_BASE,F11_FLAWED_MAIN,F11_LAST_REVIEWED_MAIN,
+  F11_SOURCE_PREDECESSORS,F11_REMEDIATION_979_CHANGES,
   F11_FINAL_POLICY_CHANGES,F11_CANCELLED_MAIN_CI,
   isExactF11MainPrefix,verifyF11CancelledMainCI,
-  verifyF11PostMergeCodexReview,
+  verifyF11KnownP1Finding,
   verifyReviewedF11CumulativeBridge,
 } from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
@@ -36,10 +37,12 @@ const segments=F11_SOURCE_PREDECESSORS.map((item,i)=>({
     user:{login:"martinirrgeher-cloud"},
   },
   verifiedPRGates:true,
-  verifiedReview:true,
+  verifiedReview:item.pr!==975,
+  verifiedKnownF11Finding:item.pr===975,
   verifiedMainCI:item.pr!==971,
   verifiedCancelledCI:item.pr===971,
-  changes:[{status:"M",path:"apps/ulc-linz/test/fixture.test.ts"}],
+  changes:item.pr===979?F11_REMEDIATION_979_CHANGES.map(x=>({...x})):
+    [{status:"M",path:"apps/ulc-linz/test/fixture.test.ts"}],
 }));
 const finalPr={
   number:1100,merged:true,merged_at:"2026-12-14T06:00:00Z",
@@ -56,13 +59,15 @@ const reject=patch=>assert.throws(()=>
   verifyReviewedF11CumulativeBridge({...bridge(),...patch}),
   /F11 CUMULATIVE RELEASE STOP/);
 
-test("F11 scope is exactly nine immutable first-parent Main merges and one reviewed policy PR",()=>{
-  assert.equal(F11_SOURCE_PREDECESSORS.length,9);
-  assert.equal(F11_SOURCE_PREDECESSORS.at(-1).pr,975);
+test("F11 scope is ten immutable first-parent Main merges and one reviewed policy PR",()=>{
+  assert.equal(F11_SOURCE_PREDECESSORS.length,10);
+  assert.equal(F11_SOURCE_PREDECESSORS.at(-2).pr,975);
+  assert.equal(F11_SOURCE_PREDECESSORS.at(-2).merge,F11_FLAWED_MAIN);
+  assert.equal(F11_SOURCE_PREDECESSORS.at(-1).pr,979);
   assert.equal(F11_SOURCE_PREDECESSORS.at(-1).merge,F11_LAST_REVIEWED_MAIN);
   assert.equal(isExactF11MainPrefix(bridge()),true);
   assert.equal(
-    verifyReviewedF11CumulativeBridge(bridge()).verifiedHistoricalPRs,9);
+    verifyReviewedF11CumulativeBridge(bridge()).verifiedHistoricalPRs,10);
   assert.equal(verifyReviewedF11CumulativeBridge(bridge()).noProviderMutation,true);
 });
 
@@ -78,13 +83,20 @@ test("wrong last live, amended Main ancestry, injected or missing source PR fail
     pr:{...x.pr,merge_commit_sha:"b".repeat(40)}}:x)});
 });
 
-test("F1.1's final exact-head independent review cannot be replaced by old review",()=>{
+test("a real known #975 P1 requires the exactly reviewed #979 source remediation",()=>{
   reject({segments:segments.map((s,i)=>i===8
+    ?{...s,verifiedKnownF11Finding:false}:s)});
+  reject({segments:segments.map((s,i)=>i===8
+    ?{...s,verifiedReview:true}:s)});
+  reject({segments:segments.map((s,i)=>i===9
     ?{...s,verifiedReview:false}:s)});
-  reject({segments:segments.map((s,i)=>i===8
+  reject({segments:segments.map((s,i)=>i===9
     ?{...s,verifiedPRGates:false}:s)});
-  reject({segments:segments.map((s,i)=>i===8
+  reject({segments:segments.map((s,i)=>i===9
     ?{...s,verifiedMainCI:false}:s)});
+  reject({segments:segments.map((s,i)=>i===9
+    ?{...s,changes:[...s.changes,
+      {path:"apps/ulc-linz/migrations/admin.sql",status:"A"}]}:s)});
 });
 
 test("source-only final PR rejects extra runtime, database, secret, CI or workflow edits",()=>{
@@ -154,44 +166,48 @@ test("V2 admission does not silently permit critical cumulative source without e
   assert.equal(admitted.risk,"CRITICAL");
   assert.throws(()=>admitV2Release({...input,
     maintenanceEvidence:{...input.maintenanceEvidence,
-      segments:segments.map((x,i)=>i===8?
+      segments:segments.map((x,i)=>i===9?
         {...x,verifiedReview:false}:x)},
   }),/F11 CUMULATIVE RELEASE STOP/);
   assert.throws(()=>admitV2Release({...input,issueComments:[]}),
     /missing independent review/);
 });
 
-test("F11 independent post-merge Codex review must be on the exact Main merge",()=>{
-  const entry=F11_SOURCE_PREDECESSORS.at(-1);
+test("F11 historic #975 review must retain the exact unresolved P1 finding",()=>{
+  const entry=F11_SOURCE_PREDECESSORS.find(x=>x.pr===975);
   const pr={number:975,merged:true,merged_at:"2026-12-13T20:39:16Z",
-    merge_commit_sha:F11_LAST_REVIEWED_MAIN,head:{sha:entry.head}};
-  const report=(commit,status="completed",findings=false)=>({
+    merge_commit_sha:F11_FLAWED_MAIN,head:{sha:entry.head}};
+  const comment={id:4906205139,
+    user:{login:"chatgpt-codex-connector[bot]"},
+    original_commit_id:F11_FLAWED_MAIN,
+    path:"apps/ulc-linz/worker/training-documentation-ui.ts",
+    body:"P1 Badge: Serialisiere Strukturaktionen bereits vor dem Autosave-Warten "+
+      "<!-- codex-code-review-finding:v1 -->"};
+  const report=(commit,findings)=>({
     user:{login:"chatgpt-codex-connector[bot]"},
     updated_at:"2026-12-13T21:02:00Z",
     body:"<!-- codex-review-state:v1 "+
-      JSON.stringify({code_review:{commit_sha:commit,status,
+      JSON.stringify({code_review:{commit_sha:commit,status:"completed",
         has_any_findings:findings,has_unresolved_findings:findings}})+" -->",
   });
-  const evidence={pr,reviews:[],comments:[],
-    issueComments:[report(F11_LAST_REVIEWED_MAIN)]};
-  assert.equal(verifyF11PostMergeCodexReview(evidence),true);
-  assert.equal(verifyF11PostMergeCodexReview({...evidence,
-    issueComments:[report(entry.head)]}),false);
-  assert.equal(verifyF11PostMergeCodexReview({...evidence,
-    issueComments:[report(F11_LAST_REVIEWED_MAIN,"running")]}),false);
-  assert.equal(verifyF11PostMergeCodexReview({...evidence,
-    issueComments:[report(F11_LAST_REVIEWED_MAIN,"completed",true)]}),false);
-  assert.equal(verifyF11PostMergeCodexReview({...evidence,
-    issueComments:[{...report(F11_LAST_REVIEWED_MAIN),
-      user:{login:"untrusted"}}]}),false);
-  assert.equal(verifyF11PostMergeCodexReview({...evidence,
-    issueComments:[{...report(F11_LAST_REVIEWED_MAIN),
-      updated_at:"2026-12-13T20:35:00Z"}]}),false);
-  assert.throws(()=>verifyF11PostMergeCodexReview({
-    ...evidence,comments:[{original_commit_id:entry.head}],
-  }),/F11 CUMULATIVE RELEASE STOP/);
-  assert.equal(verifyReviewedF11CumulativeBridge({...bridge(),
-    segments:segments.map((s,i)=>i===8?{
-      ...s,verifiedReview:false,verifiedMergedReview:true}:s),
-  }).verifiedHistoricalPRs,9);
+  const evidence={pr,reviews:[],comments:[comment],
+    issueComments:[report(F11_FLAWED_MAIN,true)]};
+  assert.equal(verifyF11KnownP1Finding(evidence),true);
+  assert.throws(()=>verifyF11KnownP1Finding({...evidence,
+    issueComments:[report(F11_FLAWED_MAIN,false)]}),
+    /F11 CUMULATIVE RELEASE STOP/);
+  assert.throws(()=>verifyF11KnownP1Finding({...evidence,
+    issueComments:[report(entry.head,true)]}),
+    /F11 CUMULATIVE RELEASE STOP/);
+  assert.throws(()=>verifyF11KnownP1Finding({...evidence,
+    comments:[{...comment,original_commit_id:entry.head}]}),
+    /F11 CUMULATIVE RELEASE STOP/);
+  assert.throws(()=>verifyF11KnownP1Finding({...evidence,
+    comments:[{...comment,id:4906205140}]}),
+    /F11 CUMULATIVE RELEASE STOP/);
+  assert.throws(()=>verifyF11KnownP1Finding({...evidence,
+    issueComments:[{...report(F11_FLAWED_MAIN,true),
+      updated_at:"2026-12-13T20:35:00Z"}]}),
+    /F11 CUMULATIVE RELEASE STOP/);
+  reject({segments:segments.slice(0,-1)});
 });

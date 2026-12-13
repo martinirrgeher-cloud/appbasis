@@ -490,6 +490,9 @@ let trainingDocumentationDay = null;
 let trainingDocumentationDraft = null;
 let trainingDocumentationDirty = false;
 let trainingDocumentationBusy = false;
+// A synchronous, identity-bound reservation serializes structural actions
+// while ordinary autosave requests remain independent and editable.
+let trainingDocumentationStructureReservation = null;
 let trainingDocumentationLeaveResolver = null;
 // F1.1: network writes are independent of structural loading and field editing.
 const TRAINING_DOCUMENTATION_AUTOSAVE_DELAY_MS = 850;
@@ -609,6 +612,7 @@ function resetTrainingDocumentationSessionState() {
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
   trainingDocumentationBusy = false;
+  trainingDocumentationStructureReservation = null;
   cancelTrainingDocumentationAutoSave();
   trainingDocumentationSaveInFlight = null;
   trainingDocumentationSaveBusy = false;
@@ -633,6 +637,7 @@ async function bootstrapTrainingDocumentation() {
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
   trainingDocumentationBusy = false;
+  trainingDocumentationStructureReservation = null;
   cancelTrainingDocumentationAutoSave();
   trainingDocumentationSaveInFlight = null;
   trainingDocumentationSaveBusy = false;
@@ -714,29 +719,31 @@ function prepareTrainingDocumentationView() {
 
 async function openTrainingDocumentationForDay(subjectId, sessionDate) {
   if (!trainingDocumentationReady) return false;
-  if (
-    trainingDocumentationDirty &&
-    !(await prepareTrainingDocumentationForLeave())
-  ) {
-    return false;
+  const reservation = reserveTrainingDocumentationStructure();
+  if (!reservation) return false;
+  try {
+    if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+        !(await prepareTrainingDocumentationForLeave(reservation))) return false;
+    if (!trainingDocumentationStructureIsCurrent(reservation)) return false;
+    const member = trainingDocumentationMemberships.find((entry) => entry.subjectId === subjectId);
+    if (member && trainingDocumentationGroups.some((entry) => entry.id === member.groupId)) {
+      trainingDocumentationSelectedGroupId = member.groupId;
+    } else if (!trainingDocumentationGroupRequired) {
+      trainingDocumentationSelectedGroupId = "";
+    }
+    renderTrainingDocumentationGroups();
+    renderTrainingDocumentationSubjects();
+    if (trainingDocumentationElements.subject) {
+      trainingDocumentationElements.subject.value = subjectId;
+    }
+    if (trainingDocumentationElements.date) {
+      trainingDocumentationElements.date.value = sessionDate;
+    }
+    showAppSection("training-documentation");
+    return await loadTrainingDocumentationDay(true, reservation);
+  } finally {
+    releaseTrainingDocumentationStructure(reservation);
   }
-  const member = trainingDocumentationMemberships.find((entry) => entry.subjectId === subjectId);
-  if (member && trainingDocumentationGroups.some((entry) => entry.id === member.groupId)) {
-    trainingDocumentationSelectedGroupId = member.groupId;
-  } else if (!trainingDocumentationGroupRequired) {
-    trainingDocumentationSelectedGroupId = "";
-  }
-  renderTrainingDocumentationGroups();
-  renderTrainingDocumentationSubjects();
-  if (trainingDocumentationElements.subject) {
-    trainingDocumentationElements.subject.value = subjectId;
-  }
-  if (trainingDocumentationElements.date) {
-    trainingDocumentationElements.date.value = sessionDate;
-  }
-  showAppSection("training-documentation");
-  await loadTrainingDocumentationDay(true);
-  return true;
 }
 
 function renderTrainingDocumentationGroups() {
@@ -794,87 +801,97 @@ function renderTrainingDocumentationSubjects() {
   }
 }
 
-async function loadTrainingDocumentationDay(force = false) {
-  if (!trainingDocumentationReady || trainingDocumentationBusy) return false;
-  if (trainingDocumentationDirty || trainingDocumentationSaveInFlight) {
-    if (!(await prepareTrainingDocumentationForLeave())) return false;
-  }
-  const subjectId = trainingDocumentationElements.subject?.value || "";
-  const sessionDate = trainingDocumentationElements.date?.value || "";
-  if (!subjectId || !/^\\d{4}-\\d{2}-\\d{2}$/.test(sessionDate)) {
-    showMessage(
-      trainingDocumentationElements.message,
-      "Bitte Athlet und Trainingstag auswählen.",
-    );
-    return false;
-  }
-
-  const generation = trainingDocumentationSessionGeneration;
-  setTrainingDocumentationBusy(true);
-  showMessage(trainingDocumentationElements.message, "");
-  showMessage(trainingDocumentationElements.success, "");
+async function loadTrainingDocumentationDay(force = false, existingReservation = null) {
+  if (!trainingDocumentationReady) return false;
+  const ownsReservation = existingReservation === null;
+  const reservation = existingReservation || reserveTrainingDocumentationStructure();
+  if (!trainingDocumentationStructureIsCurrent(reservation)) return false;
   try {
-    const payload = await requestJson(
-      "/api/modules/training-documentation/day?subjectId=" +
-        encodeURIComponent(subjectId) +
-        "&sessionDate=" +
-        encodeURIComponent(sessionDate),
-    );
-    if (generation !== trainingDocumentationSessionGeneration) return false;
-    if (
-      !isTrainingDocumentationSubject(payload?.subject) ||
-      payload.subject.id !== subjectId ||
-      !isTrainingDocumentationPlan(payload?.plan) ||
-      !isTrainingDocumentationSnapshot(payload?.documentation) ||
-      !["present", "excused", "absent", "open"].includes(payload?.attendanceStatus)
-    ) {
-      throw new Error("INVALID_TRAINING_DOCUMENTATION_DAY");
+    if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+        !(await prepareTrainingDocumentationForLeave(reservation))) return false;
+    if (!trainingDocumentationStructureIsCurrent(reservation)) return false;
+    const subjectId = trainingDocumentationElements.subject?.value || "";
+    const sessionDate = trainingDocumentationElements.date?.value || "";
+    if (!subjectId || !/^\\d{4}-\\d{2}-\\d{2}$/.test(sessionDate)) {
+      showMessage(
+        trainingDocumentationElements.message,
+        "Bitte Athlet und Trainingstag auswählen.",
+      );
+      return false;
     }
-    if (
-      payload.plan !== null &&
-      (payload.plan.subjectId !== subjectId ||
-        payload.plan.planDate !== sessionDate)
-    ) {
-      throw new Error("INVALID_TRAINING_DOCUMENTATION_PLAN_SCOPE");
+
+    setTrainingDocumentationBusy(true);
+    showMessage(trainingDocumentationElements.message, "");
+    showMessage(trainingDocumentationElements.success, "");
+    const currentRequest = () => trainingDocumentationStructureIsCurrent(reservation) &&
+      (trainingDocumentationElements.subject?.value || "") === subjectId &&
+      (trainingDocumentationElements.date?.value || "") === sessionDate;
+    try {
+      const payload = await requestJson(
+        "/api/modules/training-documentation/day?subjectId=" +
+          encodeURIComponent(subjectId) +
+          "&sessionDate=" +
+          encodeURIComponent(sessionDate),
+      );
+      if (!currentRequest()) return false;
+      if (
+        !isTrainingDocumentationSubject(payload?.subject) ||
+        payload.subject.id !== subjectId ||
+        !isTrainingDocumentationPlan(payload?.plan) ||
+        !isTrainingDocumentationSnapshot(payload?.documentation) ||
+        !["present", "excused", "absent", "open"].includes(payload?.attendanceStatus)
+      ) {
+        throw new Error("INVALID_TRAINING_DOCUMENTATION_DAY");
+      }
+      if (
+        payload.plan !== null &&
+        (payload.plan.subjectId !== subjectId ||
+          payload.plan.planDate !== sessionDate)
+      ) {
+        throw new Error("INVALID_TRAINING_DOCUMENTATION_PLAN_SCOPE");
+      }
+      if (
+        payload.documentation !== null &&
+        (payload.documentation.subjectId !== subjectId ||
+          payload.documentation.sessionDate !== sessionDate)
+      ) {
+        throw new Error("INVALID_TRAINING_DOCUMENTATION_SCOPE");
+      }
+      trainingDocumentationDay = {
+        subject: payload.subject,
+        sessionDate,
+        plan: payload.plan,
+        documentation: payload.documentation,
+        attendanceStatus: payload.attendanceStatus,
+      };
+      trainingDocumentationDraft = payload.documentation
+        ? trainingDocumentationDraftFromSnapshot(payload.documentation)
+        : null;
+      trainingDocumentationDirty = false;
+      trainingDocumentationChangeVersion = 0;
+      trainingDocumentationAutoSavePaused = false;
+      renderTrainingDocumentationDay();
+      return true;
+    } catch (error) {
+      if (!currentRequest()) return false;
+      trainingDocumentationDay = null;
+      trainingDocumentationDraft = null;
+      trainingDocumentationDirty = false;
+      renderTrainingDocumentationDay();
+      showMessage(
+        trainingDocumentationElements.message,
+        error?.status === 403
+          ? "Für die Trainingsdokumentation fehlt die Berechtigung."
+          : "Das Training konnte nicht geladen werden.",
+      );
+      return false;
+    } finally {
+      if (trainingDocumentationStructureIsCurrent(reservation)) {
+        setTrainingDocumentationBusy(false);
+      }
     }
-    if (
-      payload.documentation !== null &&
-      (payload.documentation.subjectId !== subjectId ||
-        payload.documentation.sessionDate !== sessionDate)
-    ) {
-      throw new Error("INVALID_TRAINING_DOCUMENTATION_SCOPE");
-    }
-    trainingDocumentationDay = {
-      subject: payload.subject,
-      plan: payload.plan,
-      documentation: payload.documentation,
-      attendanceStatus: payload.attendanceStatus,
-    };
-    trainingDocumentationDraft = payload.documentation
-      ? trainingDocumentationDraftFromSnapshot(payload.documentation)
-      : null;
-    trainingDocumentationDirty = false;
-    trainingDocumentationChangeVersion = 0;
-    trainingDocumentationAutoSavePaused = false;
-    renderTrainingDocumentationDay();
-    return true;
-  } catch (error) {
-    if (generation !== trainingDocumentationSessionGeneration) return false;
-    trainingDocumentationDay = null;
-    trainingDocumentationDraft = null;
-    trainingDocumentationDirty = false;
-    renderTrainingDocumentationDay();
-    showMessage(
-      trainingDocumentationElements.message,
-      error?.status === 403
-        ? "Für die Trainingsdokumentation fehlt die Berechtigung."
-        : "Das Training konnte nicht geladen werden.",
-    );
-    return false;
   } finally {
-    if (generation === trainingDocumentationSessionGeneration) {
-      setTrainingDocumentationBusy(false);
-    }
+    if (ownsReservation) releaseTrainingDocumentationStructure(reservation);
   }
 }
 
@@ -977,7 +994,8 @@ function renderTrainingDocumentationDay() {
     trainingDocumentationElements.note.value =
       trainingDocumentationDraft?.note || "";
     trainingDocumentationElements.note.disabled =
-      completed || !trainingDocumentationCanEdit || trainingDocumentationBusy;
+      completed || !trainingDocumentationCanEdit ||
+    trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   }
   if (trainingDocumentationElements.savebar) {
     trainingDocumentationElements.savebar.hidden =
@@ -1156,8 +1174,17 @@ function trainingDocumentationExerciseElement(
     remove.type = "button";
     remove.className = "button button--secondary";
     remove.textContent = "Entfernen";
+    remove.disabled = trainingDocumentationBusy ||
+      trainingDocumentationStructureReservation !== null;
     remove.addEventListener("click", () => {
-      trainingDocumentationDraft?.items?.splice(itemIndex, 1);
+      // Guard the mutation itself: an already-queued click can arrive after
+      // the structural reservation has locked the editor.
+      if (trainingDocumentationBusy || trainingDocumentationStructureReservation !== null ||
+          !trainingDocumentationCanEdit ||
+          trainingDocumentationDay?.documentation?.status !== "draft" ||
+          trainingDocumentationDay.documentation.sourcePlanId !== null ||
+          trainingDocumentationDraft?.items?.[itemIndex] !== item) return;
+      trainingDocumentationDraft.items.splice(itemIndex, 1);
       markTrainingDocumentationDirty();
       renderTrainingDocumentationItems();
     });
@@ -1222,8 +1249,11 @@ function trainingDocumentationPerformedControl(item, completed, onChange) {
   checkbox.type = "checkbox";
   checkbox.checked = item.performed !== false;
   checkbox.disabled =
-    completed || !trainingDocumentationCanEdit || trainingDocumentationBusy;
+    completed || !trainingDocumentationCanEdit ||
+    trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   checkbox.addEventListener("change", () => {
+    if (checkbox.disabled || trainingDocumentationBusy ||
+        trainingDocumentationStructureReservation !== null) return;
     item.performed = checkbox.checked;
     onChange();
   });
@@ -1256,8 +1286,13 @@ function trainingDocumentationInputField(
   if (kind === "textarea") input.rows = 2;
   input.value = value ?? "";
   input.disabled =
-    completed || !trainingDocumentationCanEdit || trainingDocumentationBusy;
-  input.addEventListener("input", () => onInput(input.value));
+    completed || !trainingDocumentationCanEdit ||
+    trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
+  input.addEventListener("input", () => {
+    if (input.disabled || trainingDocumentationBusy ||
+        trainingDocumentationStructureReservation !== null) return;
+    onInput(input.value);
+  });
   label.append(caption, input);
   return label;
 }
@@ -1291,7 +1326,8 @@ function trainingDocumentationAttendanceLabel(status) {
 function markTrainingDocumentationDirty() {
   if (!trainingDocumentationDay?.documentation ||
       trainingDocumentationDay.documentation.status === "completed" ||
-      !trainingDocumentationCanEdit || trainingDocumentationBusy) return;
+      !trainingDocumentationCanEdit || trainingDocumentationBusy ||
+      trainingDocumentationStructureReservation !== null) return;
   trainingDocumentationDirty = true;
   trainingDocumentationChangeVersion += 1;
   renderTrainingDocumentationProgress();
@@ -1321,50 +1357,70 @@ function renderTrainingDocumentationStatusOnly() {
     : "Noch nicht begonnen";
 }
 
+function trainingDocumentationSelectionMatchesLoadedDay() {
+  const day = trainingDocumentationDay;
+  return Boolean(day && day.sessionDate &&
+    day.subject?.id === (trainingDocumentationElements.subject?.value || "") &&
+    day.sessionDate === (trainingDocumentationElements.date?.value || ""));
+}
+
 async function startTrainingDocumentation() {
   const day = trainingDocumentationDay;
-  if (
-    !day ||
-    !trainingDocumentationCanEdit ||
-    trainingDocumentationBusy
-  ) return;
-  setTrainingDocumentationBusy(true);
-  showMessage(trainingDocumentationElements.message, "");
-  showMessage(trainingDocumentationElements.success, "");
+  if (!day || day.documentation || !trainingDocumentationCanEdit) return;
+  if (!trainingDocumentationSelectionMatchesLoadedDay()) {
+    showMessage(trainingDocumentationElements.message,
+      "Auswahl geändert. Bitte Athlet und Trainingstag zuerst laden.");
+    return;
+  }
+  const reservation = reserveTrainingDocumentationStructure();
+  if (!reservation) return;
+  const sessionDate = day.sessionDate;
   try {
-    const payload = await requestJson(
-      "/api/modules/training-documentation/start",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          subjectId: day.subject.id,
-          sessionDate: day.plan?.planDate || trainingDocumentationElements.date?.value,
-        }),
-      },
-    );
-    if (!isTrainingDocumentationSnapshot(payload?.documentation)) {
-      throw new Error("INVALID_TRAINING_DOCUMENTATION_START");
+    if (!trainingDocumentationSelectionMatchesLoadedDay()) return;
+    setTrainingDocumentationBusy(true);
+    showMessage(trainingDocumentationElements.message, "");
+    showMessage(trainingDocumentationElements.success, "");
+    try {
+      const payload = await requestJson(
+        "/api/modules/training-documentation/start",
+        {
+          method: "POST",
+          body: JSON.stringify({ subjectId: day.subject.id, sessionDate }),
+        },
+      );
+      if (!trainingDocumentationStructureHasDay(reservation, day)) return;
+      if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
+          payload.documentation?.subjectId !== day.subject.id ||
+          payload.documentation?.sessionDate !== sessionDate) {
+        throw new Error("INVALID_TRAINING_DOCUMENTATION_START");
+      }
+      day.documentation = payload.documentation;
+      trainingDocumentationDraft =
+        trainingDocumentationDraftFromSnapshot(payload.documentation);
+      trainingDocumentationDirty = false;
+      trainingDocumentationChangeVersion = 0;
+      trainingDocumentationAutoSavePaused = false;
+      showMessage(
+        trainingDocumentationElements.success,
+        day.plan ? "Plan wurde als Dokumentationsgrundlage übernommen." : "Spontantraining gestartet.",
+      );
+      renderTrainingDocumentationDay();
+    } catch (error) {
+      if (trainingDocumentationStructureHasDay(reservation, day)) {
+        showMessage(
+          trainingDocumentationElements.message,
+          error?.status === 403
+            ? "Für diesen Athleten oder diese Gruppe fehlt die Berechtigung."
+            : "Die Dokumentation konnte nicht gestartet werden.",
+        );
+      }
+    } finally {
+      if (trainingDocumentationStructureIsCurrent(reservation)) {
+        setTrainingDocumentationBusy(false);
+      }
     }
-    day.documentation = payload.documentation;
-    trainingDocumentationDraft =
-      trainingDocumentationDraftFromSnapshot(payload.documentation);
-    trainingDocumentationDirty = false;
-    trainingDocumentationChangeVersion = 0;
-    trainingDocumentationAutoSavePaused = false;
-    showMessage(
-      trainingDocumentationElements.success,
-      day.plan ? "Plan wurde als Dokumentationsgrundlage übernommen." : "Spontantraining gestartet.",
-    );
-    renderTrainingDocumentationDay();
-  } catch (error) {
-    showMessage(
-      trainingDocumentationElements.message,
-      error?.status === 403
-        ? "Für diesen Athleten oder diese Gruppe fehlt die Berechtigung."
-        : "Die Dokumentation konnte nicht gestartet werden.",
-    );
   } finally {
-    setTrainingDocumentationBusy(false);
+    releaseTrainingDocumentationStructure(reservation);
   }
 }
 
@@ -1402,7 +1458,9 @@ async function performTrainingDocumentationSave() {
   const generation = trainingDocumentationSessionGeneration;
   const version = trainingDocumentationChangeVersion;
   const isCurrent = () => generation === trainingDocumentationSessionGeneration &&
-    trainingDocumentationDay === day && day.documentation?.id === documentation.id;
+    trainingDocumentationDay === day && day.documentation?.id === documentation.id &&
+    day.subject?.id === documentation.subjectId &&
+    day.sessionDate === documentation.sessionDate;
   const body = JSON.stringify({
     expectedRevision: documentation.currentRevision,
     note: draft.note || null,
@@ -1418,7 +1476,9 @@ async function performTrainingDocumentationSave() {
       { method: "POST", body },
     );
     if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
-        payload.documentation?.id !== documentation.id) {
+        payload.documentation?.id !== documentation.id ||
+        payload.documentation?.subjectId !== documentation.subjectId ||
+        payload.documentation?.sessionDate !== documentation.sessionDate) {
       throw new Error("INVALID_TRAINING_DOCUMENTATION_SAVE");
     }
     if (!isCurrent()) return false;
@@ -1488,6 +1548,8 @@ async function trainingDocumentationVerifyBeforeRetry() {
         day !== trainingDocumentationDay) return false;
     if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
         payload.documentation?.id !== documentation.id ||
+        payload.documentation?.subjectId !== documentation.subjectId ||
+        payload.documentation?.sessionDate !== documentation.sessionDate ||
         payload.documentation.currentRevision !== documentation.currentRevision) {
       setTrainingDocumentationSaveState("error", "Konflikt – aktuellen Stand laden");
       showMessage(trainingDocumentationElements.message,
@@ -1509,151 +1571,210 @@ async function trainingDocumentationVerifyBeforeRetry() {
 }
 
 async function refreshTrainingDocumentationAttendance() {
-  const documentation = trainingDocumentationDay?.documentation;
-  if (
-    !documentation ||
-    documentation.status !== "draft" ||
-    !trainingDocumentationCanEdit ||
-    trainingDocumentationBusy
-  ) return;
-  if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
-      !(await saveTrainingDocumentationUntilClean())) {
-    showMessage(trainingDocumentationElements.message,
-      "Anwesenheit kann erst übernommen werden, wenn die offenen Änderungen bestätigt sind.");
-    return;
-  }
-  setTrainingDocumentationBusy(true);
-  showMessage(trainingDocumentationElements.message, "");
+  const day = trainingDocumentationDay;
+  const documentation = day?.documentation;
+  if (!documentation || documentation.status !== "draft" ||
+      !trainingDocumentationCanEdit) return;
+  const reservation = reserveTrainingDocumentationStructure();
+  if (!reservation) return;
   try {
-    const current = trainingDocumentationDay.documentation;
-    const payload = await requestJson(
-      "/api/modules/training-documentation/" +
-        encodeURIComponent(current.id) +
-        "/refresh-attendance",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          expectedRevision: current.currentRevision,
-        }),
-      },
-    );
-    if (!isTrainingDocumentationSnapshot(payload?.documentation)) {
-      throw new Error("INVALID_TRAINING_DOCUMENTATION_ATTENDANCE");
+    if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+        !(await saveTrainingDocumentationUntilClean())) {
+      if (trainingDocumentationStructureIsCurrent(reservation)) {
+        showMessage(trainingDocumentationElements.message,
+          "Anwesenheit kann erst übernommen werden, wenn die offenen Änderungen bestätigt sind.");
+      }
+      return;
     }
-    trainingDocumentationDay.documentation = payload.documentation;
-    trainingDocumentationDraft =
-      trainingDocumentationDraftFromSnapshot(payload.documentation);
-    trainingDocumentationDirty = false;
-    showMessage(
-      trainingDocumentationElements.success,
-      "Aktuelle Anwesenheit wurde übernommen.",
-    );
-    renderTrainingDocumentationDay();
-  } catch {
-    showMessage(
-      trainingDocumentationElements.message,
-      "Die Anwesenheit konnte nicht übernommen werden.",
-    );
+    if (!trainingDocumentationStructureHasDay(reservation, day, documentation.id)) return;
+    setTrainingDocumentationBusy(true);
+    showMessage(trainingDocumentationElements.message, "");
+    try {
+      const current = day.documentation;
+      const payload = await requestJson(
+        "/api/modules/training-documentation/" +
+          encodeURIComponent(current.id) + "/refresh-attendance",
+        {
+          method: "POST",
+          body: JSON.stringify({ expectedRevision: current.currentRevision }),
+        },
+      );
+      if (!trainingDocumentationStructureHasDay(reservation, day, documentation.id)) return;
+      if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
+          payload.documentation?.id !== documentation.id ||
+          payload.documentation?.subjectId !== day.subject.id ||
+          payload.documentation?.sessionDate !== documentation.sessionDate) {
+        throw new Error("INVALID_TRAINING_DOCUMENTATION_ATTENDANCE");
+      }
+      day.documentation = payload.documentation;
+      trainingDocumentationDraft =
+        trainingDocumentationDraftFromSnapshot(payload.documentation);
+      trainingDocumentationDirty = false;
+      showMessage(trainingDocumentationElements.success,
+        "Aktuelle Anwesenheit wurde übernommen.");
+      renderTrainingDocumentationDay();
+    } catch {
+      if (trainingDocumentationStructureHasDay(reservation, day, documentation.id)) {
+        showMessage(trainingDocumentationElements.message,
+          "Die Anwesenheit konnte nicht übernommen werden.");
+      }
+    } finally {
+      if (trainingDocumentationStructureIsCurrent(reservation)) {
+        setTrainingDocumentationBusy(false);
+      }
+    }
   } finally {
-    setTrainingDocumentationBusy(false);
+    releaseTrainingDocumentationStructure(reservation);
   }
 }
 
 async function completeTrainingDocumentation() {
-  const documentation = trainingDocumentationDay?.documentation;
-  if (
-    !documentation ||
-    documentation.status !== "draft" ||
-    !trainingDocumentationCanEdit ||
-    trainingDocumentationBusy
-  ) return;
-  if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
-      !(await saveTrainingDocumentationUntilClean())) {
-    showMessage(trainingDocumentationElements.message,
-      "Abschließen ist erst nach bestätigter Speicherung möglich.");
-    return;
-  }
-  if (!window.confirm("Trainingsdokumentation wirklich abschließen?")) return;
-
-  setTrainingDocumentationBusy(true);
-  showMessage(trainingDocumentationElements.message, "");
+  const day = trainingDocumentationDay;
+  const documentation = day?.documentation;
+  if (!documentation || documentation.status !== "draft" ||
+      !trainingDocumentationCanEdit) return;
+  const reservation = reserveTrainingDocumentationStructure();
+  if (!reservation) return;
   try {
-    const current = trainingDocumentationDay.documentation;
-    const payload = await requestJson(
-      "/api/modules/training-documentation/" +
-        encodeURIComponent(current.id) +
-        "/complete",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          expectedRevision: current.currentRevision,
-        }),
-      },
-    );
-    if (!isTrainingDocumentationSnapshot(payload?.documentation)) {
-      throw new Error("INVALID_TRAINING_DOCUMENTATION_COMPLETE");
+    if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+        !(await saveTrainingDocumentationUntilClean())) {
+      if (trainingDocumentationStructureIsCurrent(reservation)) {
+        showMessage(trainingDocumentationElements.message,
+          "Abschließen ist erst nach bestätigter Speicherung möglich.");
+      }
+      return;
     }
-    trainingDocumentationDay.documentation = payload.documentation;
-    trainingDocumentationDraft =
-      trainingDocumentationDraftFromSnapshot(payload.documentation);
-    trainingDocumentationDirty = false;
-    showMessage(
-      trainingDocumentationElements.success,
-      "Trainingsdokumentation abgeschlossen.",
-    );
-    renderTrainingDocumentationDay();
-  } catch {
-    showMessage(
-      trainingDocumentationElements.message,
-      "Die Trainingsdokumentation konnte nicht abgeschlossen werden.",
-    );
+    if (!trainingDocumentationStructureHasDay(reservation, day, documentation.id)) return;
+    if (!window.confirm("Trainingsdokumentation wirklich abschließen?")) return;
+    if (!trainingDocumentationStructureHasDay(reservation, day, documentation.id)) return;
+    setTrainingDocumentationBusy(true);
+    showMessage(trainingDocumentationElements.message, "");
+    try {
+      const current = day.documentation;
+      const payload = await requestJson(
+        "/api/modules/training-documentation/" +
+          encodeURIComponent(current.id) + "/complete",
+        {
+          method: "POST",
+          body: JSON.stringify({ expectedRevision: current.currentRevision }),
+        },
+      );
+      if (!trainingDocumentationStructureHasDay(reservation, day, documentation.id)) return;
+      if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
+          payload.documentation?.id !== documentation.id ||
+          payload.documentation?.subjectId !== day.subject.id ||
+          payload.documentation?.sessionDate !== documentation.sessionDate ||
+          payload.documentation.status !== "completed") {
+        throw new Error("INVALID_TRAINING_DOCUMENTATION_COMPLETE");
+      }
+      day.documentation = payload.documentation;
+      trainingDocumentationDraft =
+        trainingDocumentationDraftFromSnapshot(payload.documentation);
+      trainingDocumentationDirty = false;
+      showMessage(trainingDocumentationElements.success,
+        "Trainingsdokumentation abgeschlossen.");
+      renderTrainingDocumentationDay();
+    } catch {
+      if (trainingDocumentationStructureHasDay(reservation, day, documentation.id)) {
+        showMessage(trainingDocumentationElements.message,
+          "Die Trainingsdokumentation konnte nicht abgeschlossen werden.");
+      }
+    } finally {
+      if (trainingDocumentationStructureIsCurrent(reservation)) {
+        setTrainingDocumentationBusy(false);
+      }
+    }
   } finally {
-    setTrainingDocumentationBusy(false);
+    releaseTrainingDocumentationStructure(reservation);
   }
 }
 
 async function reopenTrainingDocumentation() {
-  const documentation = trainingDocumentationDay?.documentation;
-  if (
-    !documentation ||
-    documentation.status !== "completed" ||
-    !trainingDocumentationCanEdit ||
-    trainingDocumentationBusy
-  ) return;
-  setTrainingDocumentationBusy(true);
-  showMessage(trainingDocumentationElements.message, "");
+  const day = trainingDocumentationDay;
+  const documentation = day?.documentation;
+  if (!documentation || documentation.status !== "completed" ||
+      !trainingDocumentationCanEdit) return;
+  const reservation = reserveTrainingDocumentationStructure();
+  if (!reservation) return;
   try {
-    const payload = await requestJson(
-      "/api/modules/training-documentation/" +
-        encodeURIComponent(documentation.id) +
-        "/reopen",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          expectedRevision: documentation.currentRevision,
-        }),
-      },
-    );
-    if (!isTrainingDocumentationSnapshot(payload?.documentation)) {
-      throw new Error("INVALID_TRAINING_DOCUMENTATION_REOPEN");
+    setTrainingDocumentationBusy(true);
+    showMessage(trainingDocumentationElements.message, "");
+    try {
+      const payload = await requestJson(
+        "/api/modules/training-documentation/" +
+          encodeURIComponent(documentation.id) + "/reopen",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            expectedRevision: documentation.currentRevision,
+          }),
+        },
+      );
+      if (!trainingDocumentationStructureHasDay(reservation, day, documentation.id)) return;
+      if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
+          payload.documentation?.id !== documentation.id ||
+          payload.documentation?.subjectId !== day.subject.id ||
+          payload.documentation?.sessionDate !== documentation.sessionDate ||
+          payload.documentation.status !== "draft") {
+        throw new Error("INVALID_TRAINING_DOCUMENTATION_REOPEN");
+      }
+      day.documentation = payload.documentation;
+      trainingDocumentationDraft =
+        trainingDocumentationDraftFromSnapshot(payload.documentation);
+      trainingDocumentationDirty = false;
+      showMessage(
+        trainingDocumentationElements.success,
+        "Dokumentation ist wieder als Entwurf geöffnet.",
+      );
+      renderTrainingDocumentationDay();
+    } catch {
+      if (trainingDocumentationStructureHasDay(reservation, day, documentation.id)) {
+        showMessage(
+          trainingDocumentationElements.message,
+          "Die Dokumentation konnte nicht wieder geöffnet werden.",
+        );
+      }
+    } finally {
+      if (trainingDocumentationStructureIsCurrent(reservation)) {
+        setTrainingDocumentationBusy(false);
+      }
     }
-    trainingDocumentationDay.documentation = payload.documentation;
-    trainingDocumentationDraft =
-      trainingDocumentationDraftFromSnapshot(payload.documentation);
-    trainingDocumentationDirty = false;
-    showMessage(
-      trainingDocumentationElements.success,
-      "Dokumentation ist wieder als Entwurf geöffnet.",
-    );
-    renderTrainingDocumentationDay();
-  } catch {
-    showMessage(
-      trainingDocumentationElements.message,
-      "Die Dokumentation konnte nicht wieder geöffnet werden.",
-    );
   } finally {
-    setTrainingDocumentationBusy(false);
+    releaseTrainingDocumentationStructure(reservation);
   }
+}
+
+function reserveTrainingDocumentationStructure() {
+  if (trainingDocumentationBusy || trainingDocumentationStructureReservation !== null) return null;
+  const reservation = { generation: trainingDocumentationSessionGeneration };
+  trainingDocumentationStructureReservation = reservation;
+  refreshTrainingDocumentationControls();
+  // Structural controls and exercise inputs lock while an existing CAS POST
+  // is draining. The network autosave itself is not blocked by this token.
+  renderTrainingDocumentationItems();
+  return reservation;
+}
+
+function trainingDocumentationStructureIsCurrent(reservation) {
+  return reservation !== null &&
+    trainingDocumentationStructureReservation === reservation &&
+    reservation.generation === trainingDocumentationSessionGeneration;
+}
+
+function trainingDocumentationStructureHasDay(reservation, day, documentationId = null) {
+  return trainingDocumentationStructureIsCurrent(reservation) &&
+    trainingDocumentationDay === day &&
+    (documentationId === null || day?.documentation?.id === documentationId) &&
+    (day?.documentation === null ||
+      (day?.documentation?.subjectId === day?.subject?.id &&
+        day?.documentation?.sessionDate === day?.sessionDate));
+}
+
+function releaseTrainingDocumentationStructure(reservation) {
+  if (trainingDocumentationStructureReservation !== reservation) return;
+  trainingDocumentationStructureReservation = null;
+  refreshTrainingDocumentationControls();
+  renderTrainingDocumentationItems();
 }
 
 function setTrainingDocumentationBusy(value) {
@@ -1663,6 +1784,7 @@ function setTrainingDocumentationBusy(value) {
 }
 
 function refreshTrainingDocumentationControls() {
+  const structureBusy = trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   const documentation = trainingDocumentationDay?.documentation;
   const completed = documentation?.status === "completed";
   if (trainingDocumentationElements.quickAction) {
@@ -1678,47 +1800,51 @@ function refreshTrainingDocumentationControls() {
         : "Für deinen Benutzer derzeit nicht freigeschaltet.";
   }
   if (trainingDocumentationElements.group) {
-    trainingDocumentationElements.group.disabled = !trainingDocumentationReady || trainingDocumentationBusy;
+    trainingDocumentationElements.group.disabled = !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.addExercise) {
-    trainingDocumentationElements.addExercise.disabled = !trainingDocumentationCanEdit || trainingDocumentationBusy;
+    trainingDocumentationElements.addExercise.disabled = !trainingDocumentationCanEdit || structureBusy;
   }
   if (trainingDocumentationElements.subject) {
     trainingDocumentationElements.subject.disabled =
-      !trainingDocumentationReady || trainingDocumentationBusy;
+      !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.date) {
     trainingDocumentationElements.date.disabled =
-      !trainingDocumentationReady || trainingDocumentationBusy;
+      !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.load) {
     trainingDocumentationElements.load.disabled =
-      !trainingDocumentationReady || trainingDocumentationBusy;
+      !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.note) {
     trainingDocumentationElements.note.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !documentation ||
       completed;
   }
   if (trainingDocumentationElements.start) {
     trainingDocumentationElements.start.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
-      !trainingDocumentationDay;
+      structureBusy ||
+      !trainingDocumentationDay ||
+      !trainingDocumentationSelectionMatchesLoadedDay();
+    trainingDocumentationElements.start.title =
+      trainingDocumentationDay && !trainingDocumentationSelectionMatchesLoadedDay()
+        ? "Bitte Athlet und Trainingstag zuerst laden." : "";
   }
   if (trainingDocumentationElements.refreshAttendance) {
     trainingDocumentationElements.refreshAttendance.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !documentation ||
       completed;
   }
   if (trainingDocumentationElements.save) {
     trainingDocumentationElements.save.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       trainingDocumentationSaveBusy ||
       !documentation ||
       completed ||
@@ -1729,14 +1855,14 @@ function refreshTrainingDocumentationControls() {
   if (trainingDocumentationElements.complete) {
     trainingDocumentationElements.complete.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !documentation ||
       completed;
   }
   if (trainingDocumentationElements.reopen) {
     trainingDocumentationElements.reopen.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !completed;
   }
 }
@@ -1764,8 +1890,10 @@ function resolveTrainingDocumentationLeaveDecision(decision) {
   if (resolve) resolve(decision);
 }
 
-async function prepareTrainingDocumentationForLeave() {
-  if (trainingDocumentationBusy) return false;
+async function prepareTrainingDocumentationForLeave(reservation = null) {
+  if (trainingDocumentationBusy ||
+      (trainingDocumentationStructureReservation !== null &&
+        trainingDocumentationStructureReservation !== reservation)) return false;
   if (trainingDocumentationSaveInFlight) await trainingDocumentationSaveInFlight;
   if (!trainingDocumentationDirty) return true;
   if (!trainingDocumentationAutoSavePaused &&
@@ -1789,21 +1917,32 @@ async function prepareTrainingDocumentationForLeave() {
 }
 
 trainingDocumentationElements.group?.addEventListener("change", async () => {
-  const next = trainingDocumentationElements.group?.value || "";
-  if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
-      !(await prepareTrainingDocumentationForLeave())) {
+  const reservation = reserveTrainingDocumentationStructure();
+  if (!reservation) {
     renderTrainingDocumentationGroups();
     return;
   }
-  trainingDocumentationSelectedGroupId = next;
-  trainingDocumentationDay = null;
-  trainingDocumentationDraft = null;
-  trainingDocumentationDirty = false;
-  renderTrainingDocumentationSubjects();
-  renderTrainingDocumentationDay();
+  try {
+    const next = trainingDocumentationElements.group?.value || "";
+    if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+        !(await prepareTrainingDocumentationForLeave(reservation))) {
+      renderTrainingDocumentationGroups();
+      return;
+    }
+    if (!trainingDocumentationStructureIsCurrent(reservation)) return;
+    trainingDocumentationSelectedGroupId = next;
+    trainingDocumentationDay = null;
+    trainingDocumentationDraft = null;
+    trainingDocumentationDirty = false;
+    renderTrainingDocumentationSubjects();
+    renderTrainingDocumentationDay();
+  } finally {
+    releaseTrainingDocumentationStructure(reservation);
+  }
 });
 trainingDocumentationElements.addExercise?.addEventListener("click", () => {
   if (!trainingDocumentationDraft || trainingDocumentationBusy ||
+      trainingDocumentationStructureReservation !== null ||
       !trainingDocumentationCanEdit || trainingDocumentationDay?.documentation?.status !== "draft" ||
       trainingDocumentationDay.documentation.sourcePlanId !== null) return;
   const name = trainingDocumentationElements.newExercise?.value?.trim() || "";
@@ -1816,6 +1955,9 @@ trainingDocumentationElements.addExercise?.addEventListener("click", () => {
   markTrainingDocumentationDirty();
   renderTrainingDocumentationItems();
 });
+for (const select of [trainingDocumentationElements.subject, trainingDocumentationElements.date]) {
+  select?.addEventListener("change", () => refreshTrainingDocumentationControls());
+}
 trainingDocumentationElements.load?.addEventListener("click", () => {
   void loadTrainingDocumentationDay();
 });
@@ -1841,7 +1983,9 @@ trainingDocumentationElements.reopen?.addEventListener("click", () => {
   void reopenTrainingDocumentation();
 });
 trainingDocumentationElements.note?.addEventListener("input", () => {
-  if (!trainingDocumentationDraft) return;
+  if (!trainingDocumentationDraft || !trainingDocumentationCanEdit ||
+      trainingDocumentationBusy || trainingDocumentationStructureReservation !== null ||
+      trainingDocumentationElements.note?.disabled) return;
   trainingDocumentationDraft.note =
     trainingDocumentationElements.note?.value || "";
   markTrainingDocumentationDirty();

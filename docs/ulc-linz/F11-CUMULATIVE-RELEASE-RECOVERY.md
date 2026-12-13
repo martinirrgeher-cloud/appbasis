@@ -11,12 +11,12 @@ Trafficwechsel und Signierung wurden übersprungen; kein Rerun.
   [#49149427283](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49149427283)
   auf signiertem Source-Commit `75860f4fc623bbc3040fbe77913338acfa5aaac1`.
 - Nachfolgend auf der **ersten Elternlinie von main**:
-  #962, #965, #968, #970, #966, #971, #972, #973 und #975.
+  #962, #965, #968, #970, #966, #971, #972, #973, #975 und #979.
 - Letzte Source-SHA vor diesem Recovery-PR:
-  `daac1c8476eea14334e03d053736949c959211dc`.
-  Der GitHub-Gesamtvergleich enthält 24 Commits, davon 15 auf dem F1.1-Featurebranch;
-  als tatsächliche main-Übernahmen zählen neun. Der kumulative Source-Diff
-  umfasst im GitHub-Vergleich 65 Dateien inklusive fünf entfernter alter
+  `dfd55eb1204790730d968e63ab5cee43f2197722`.
+  Der GitHub-Gesamtvergleich enthält 25 Commits;
+  als tatsächliche main-Übernahmen zählen zehn. Der kumulative Source-Diff
+  umfasst im GitHub-Vergleich 66 Dateien inklusive fünf entfernter alter
   Workflowdateien. Kein SQL-Migrationspfad ist darin enthalten.
 - Änderungen betreffen auch `worker/index.ts`, `worker/ui.ts` und Release-/CI-Dateien.
   Daher **CRITICAL** und keinesfalls automatisch ein gewöhnlicher UI-FAST-Release.
@@ -26,7 +26,7 @@ Trafficwechsel und Signierung wurden übersprungen; kein Rerun.
 Der zusätzliche Einmalpfad darf nur bei unverändert signierter Live-Baseline,
 exakt gepinnter first-parent-Main-Abstammung und einem **separaten neuen**
 Source-Review-PR (ausschließlich dieser Admission-Vertrag, Tests und Dokumentation)
-greifen. Alle neun früheren PRs müssen durch aktuelle GitHub-Daten ihre Identität,
+greifen. Alle zehn früheren PRs müssen durch aktuelle GitHub-Daten ihre Identität,
 den exakten finalen PR-HEAD, vollständige PR-Gates, unabhängige Code-Review-
 Nachweise und Main-CI belegen.
 
@@ -43,26 +43,34 @@ neue unabhängige Review-Bestätigung, Produktions-Backup, Live-Signatur,
 Hyperdrive-/Rollen-/Origin-Isolation sowie geschützter operatorischer GO
 bleiben zwingend. Der Production-only-Workflow selbst wird nicht geändert.
 
-## Aktuell offener Befund: PR #975
+## Nachgewiesene P1-Korrektur: PR #975 → #979
 
-Die ursprüngliche Codex-Review-Zusammenfassung in [PR #975](https://github.com/martinirrgeher-cloud/appbasis/pull/975)
-bezog sich auf `9f51613eca756837b1cc2ea6c25aad9fb8dad9e6`;
-der finale gemergte Feature-HEAD war jedoch
-`8e6a923b5dd6d1c1c89f83ac783d87304fc2b276`.
-Eine gezielte neue Codex-Review wurde per PR-Kommentar angefordert. GitHub/Codex
-prüft beim Nachreview des bereits gemergten PR den **exakten Merge-Commit**
-`daac1c8476eea14334e03d053736949c959211dc`. Nur wenn die neue,
-unabhängige und zeitlich nach dem Merge abgeschlossene Bot-Review ausdrücklich
-**keine Findings** meldet, wird sie als kompensierender Nachweis akzeptiert.
-Die ältere Review, bloße CI-Checks, eine laufende Review oder ein Bot-Bericht
-für einen anderen Commit bleiben **FAIL**. So wird die tatsächlich nach `main` übernommene F1.1-Quellversion geprüft,
-nicht ein veralteter Featurestand.
+PR #975 wurde unter dem exakten Merge-Commit
+`daac1c8476eea14334e03d053736949c959211dc` unabhängig
+reviewt und besitzt **einen bestätigten offenen P1-Befund** (Review-Kommentar
+`4906205139`, Autosave-/Athleten-Race-Condition). Dieser Befund wird weder
+als `PASS` umgedeutet noch aus der GitHub-Historie gelöscht.
+
+PR #979 wurde danach als **nächste Main-Übernahme** auf
+`dfd55eb1204790730d968e63ab5cee43f2197722` gesquasht;
+sein vollständiger finaler Source-HEAD ist
+`d12fa6eb64cfb7f02cc6111f4d7fe4e90509a757`.
+Für diese Korrektur sind die exakte Vier-Dateien-Änderung, PR-CI,
+erfolgreiche Main-Push-CI
+[#49167773073](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49167773073)
+und unabhängiger Codex-Review ohne Findings belegt.
+
+Die kumulative Zulassung verlangt **beide** unverfälschten Tatsachen:
+das exakt identifizierte P1-Finding aus #975 und dessen durch #979
+unabhängig überprüfte Korrektur. Ein anderes Finding, eine andere
+Remediation-SHA, fehlende PR-Gates, zusätzliche Dateien oder ein veränderter
+First-Parent-Pfad führen zu STOP. Kein pauschales Review-Bypass.
 
 ## Sichere Reihenfolge
 
-1. Source-PR mit Policy und Negativtests unabhängig reviewen, CI vollständig PASS.
-2. Exakten finalen F1.1-Stand unabhängig nachprüfen und den fehlenden
-   Review-Nachweis schließen; **nicht** stillschweigend übergehen.
+1. PR #979 mit exakt geprüftem finalem HEAD, Codex-Review und Main-CI: **PASS, gemergt**.
+2. Diesen Source-PR mit aktualisierter Policy und Negativtests unabhängig reviewen,
+   CI vollständig PASS und sämtliche historischen Belege fail-closed prüfen.
 3. Separat freigegebener Source-Merge nach Main; neue vollständige Main-CI.
 4. Neue gesonderte Produktionsfreigabe. **Nicht** den fehlgeschlagenen Lauf
    erneut ausführen und keinen historischen Workflow als Umgehung verwenden.

@@ -23,9 +23,9 @@ import {
   verifyPinnedCancelledCI,
 } from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {
-  isExactF11MainPrefix,F11_LAST_REVIEWED_MAIN,F11_SOURCE_PREDECESSORS,
-  F11_CANCELLED_MAIN_CI,verifyF11CancelledMainCI,
-  verifyF11PostMergeCodexReview,
+  isExactF11MainPrefix,F11_FLAWED_MAIN,F11_LAST_REVIEWED_MAIN,
+  F11_SOURCE_PREDECESSORS,F11_CANCELLED_MAIN_CI,verifyF11CancelledMainCI,
+  verifyF11KnownP1Finding,
 } from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
@@ -252,9 +252,9 @@ async function automaticV2Plan(){
       const parents=git("rev-list","--parents","-n","1",chain[i])
         .trim().split(/\s+/);
       const f11MergedSource=f11Candidate&&
-        chain[i]===F11_LAST_REVIEWED_MAIN&&
+        chain[i]===F11_FLAWED_MAIN&&
         parents.length===3&&
-        parents[2]===F11_SOURCE_PREDECESSORS.at(-1).head;
+        parents[2]===F11_SOURCE_PREDECESSORS.find(x=>x.pr===975).head;
       const f11MergedPolicy=f11Candidate&&
         i===chain.length-1&&parents.length===3&&
         parents[2]===pr.head.sha;
@@ -367,27 +367,29 @@ async function automaticV2Plan(){
           x.body?.includes('"commit_sha":"'+RETIREMENT_P1_RECOVERY.findingHead+'"')&&
           x.body?.includes('"has_any_findings":true')&&
           x.body?.includes('"has_unresolved_findings":true'));
-      const f11MergedReview=f11Candidate&&prior.number===975;
-      const verifiedMergedReview=f11MergedReview
-        ?verifyF11PostMergeCodexReview({
+      // Preserve the actual #975 P1; the bridge demands the separately
+      // reviewed, exact source-only remediation #979 as the next Main merge.
+      const knownF11Finding=f11Candidate&&prior.number===975
+        ?verifyF11KnownP1Finding({
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         }):false;
-      const verifiedReview=knownP1||f11MergedReview?false:
+      const verifiedMergedReview=false;
+      const verifiedReview=knownP1||knownF11Finding?false:
         verifyV2SourceChainReview({
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         });
       must(verifiedPRGates===true&&
         (verifiedReview===true||verifiedMergedReview===true||
-          knownP1===true)&&
+          knownP1===true||knownF11Finding===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
-        verifiedKnownP1:knownP1,
+        verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
         verifiedMainCI:oldMainCi,verifiedCancelledCI});
     }
     maintenanceEvidence={
