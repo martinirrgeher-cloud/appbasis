@@ -439,36 +439,11 @@ jobs:
       - name: Test G-04 staged v17 privacy and recovery evidence gates (no migration)
         run: node --test ./tooling/ulc-linz-g04-v17-activation-readiness.test.mjs
 
-      - name: Typecheck and tests in parallel (both required, fail closed)
-        shell: bash
-        run: |
-          set -euo pipefail
-          type_log="$(mktemp)"
-          test_log="$(mktemp)"
-          trap 'rm -f "$type_log" "$test_log"' EXIT
+      - name: Typecheck
+        run: pnpm run typecheck
 
-          pnpm run typecheck >"$type_log" 2>&1 &
-          type_pid=$!
-          pnpm run test >"$test_log" 2>&1 &
-          test_pid=$!
-
-          # Always wait for BOTH gates, even when either fails; do not make
-          # a successful sibling hide a failed check.
-          set +e
-          wait "$type_pid"
-          type_status=$?
-          wait "$test_pid"
-          test_status=$?
-          set -e
-
-          echo '--- Typecheck output ---'
-          cat "$type_log"
-          echo '--- Application test output ---'
-          cat "$test_log"
-          if ((type_status != 0 || test_status != 0)); then
-            echo "Typecheck status=$type_status; Test status=$test_status"
-            exit 1
-          fi
+      - name: Test
+        run: pnpm run test
 
       - name: Test ULC youth offline autosave in real Chromium
         run: node --test ./tooling/ulc-linz-g02-browser-smoke.test.mjs
