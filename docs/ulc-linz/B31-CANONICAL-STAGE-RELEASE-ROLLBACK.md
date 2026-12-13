@@ -1,0 +1,101 @@
+# B31 — Ein kanonischer Stage-Release und gezielter Worker-Rollback (Architekturentscheidung)
+
+**Stand:** 13.12.2026 · **Status:** DESIGN / SOURCE ONLY · **Keine Stage-/Produktivfreigabe.**
+
+## Ziel und Nichtziele
+
+Ein einziger geschützter Stage-Einstieg bedient dauerhaft die beiden klar getrennten Operationen **RELEASE** und **ROLLBACK**. Keine Kopie der in B26–B30 entfernten T19/T32/T54/K04-/gekoppelten Stage→Production-Workflows. Kein eigenständiger Production-Teil im Stage-Operator. Die bisherigen signierten Nachweise bleiben unangetastet.
+
+**Nichtziele:** Datenbankrollback, SQL-Migration, automatisches Recovery, globale Stage-/Production-Promotion, Änderungen an Rechten, Secrets, Backup, Hyperdrive, Cloudflare-Routen oder Produktivtraffic. Eine unbelegte alte Worker-Version darf nie als Rollbackziel aus einer bloßen Versionsliste gewählt werden.
+
+## Reale Ausgangslage am B30-Main `2973eea8b43107b4b6dbbc0cc442aaac9068b740`
+
+- Der bestehende Operator `.github/workflows/ulc-linz-stage-worker-update.yml` ist **Stage-only**, setzt aber fest auf `tooling/ulc-linz-stage-worker-update.mjs`, `assembleP05StageCandidate` und die T54→P01→P05-Overlaykette. Er ist **kein** aktueller-Main-Release. Vor einer erfolgreichen Umstellung darf er nicht mit dem Etikett „aktuelle Testversion“ gestartet werden.
+- Die separate geschützte `.github/workflows/ulc-linz-production-only-release.yml` und `tooling/ulc-linz-production-only-release.mjs` bleiben unberührt. Ihr V2-Quellprüfpfad entscheidet selbst über Produktivfreigaben; ein Stage-Receipt ist **kein** Production-Receipt.
+- Die vorhandene `.github/workflows/ulc-linz-k03c-canonical-build.yml` prüft bereits Stage- und Production-Bundles offline ohne Provider-Credentials. Wiederverwenden, **keinen zweiten Bundle-Workflow** erzeugen.
+- B30 entfernte den historischen Stage/Production-Kopplungsoperator und die T19-/T32-Operatoren. B28/B29 entfernten alte T54-/K04-Stage-Recovery-Einmalpfade. Keinen davon wiederbeleben.
+- Der Stage-Worker heißt `appbasis-ulc-linz`; Production heißt `appbasis-ulc-linz-production`. Stage bleibt auf `generated-preview-ulc-linz` mit eigener Vorschau-Datenbank/HYPERDRIVE und `SECURITY_LOG_HYPERDRIVE`, getrennt von Production.
+
+## Architektur: bestehender Operator, ein Runner, ein enges Policy-Modul
+
+| Komponente | B31-Auftrag | Zusätzlicher Workflow? |
+| --- | --- | --- |
+| `.github/workflows/ulc-linz-stage-worker-update.yml` | Bestehenden Stage-Einstieg **in-place** auf exakten Main-Release und gesicherten Rollback umstellen. `workflow_dispatch` mit `action`, `expected_main_sha`, `expected_live_stage_version`, `approval`; beim Rollback zusätzlich `target_stage_evidence_id`. | **Nein** |
+| `tooling/ulc-linz-stage-worker-update.mjs` | Historischen P05-Assembler aus dem **aktiven Ausführungspfad** lösen; dieselbe CLI für `preflight/build/upload/deploy/verify/record/cleanup` bzw. `preflight/rollback/verify/record/cleanup` verwenden. Kein Prod-Runner-Aufruf und kein Prod-Schreibzugriff. | Nein |
+| Kleines reines Stage-Policy-Modul | Session-/Target-/Receipt-/Bindings-/Schema-Guard: ausschließlich Daten, die zuvor aus GitHub/Cloudflare/Preview-DB authentisch gelesen wurden, validieren. Keine Provideraufrufe beim Import. | Nein |
+| Vorhandene Stage-Operator-/CI-Tests | Die P05-Exklusivbehauptungen für den neuen Operator aus dessen aktiven Tests entfernen und wenige **parametrisierte** negative B31-Fälle ergänzen; historische P05-Fach-/Evidenztests nur behalten, soweit sie noch echte Verträge absichern. | **Keine neuen top-level CI-Workflows** |
+| Ein neues B31-Architekturdokument | Operative Freigaben, Guards und Rollbackgrenzen auf einer Seite dokumentieren. | Nein |
+
+**Vereinfachungsregel:** Ein Operator, ein ausführbarer Stage-Runner, ein einheitlicher Stage-Receipt-Vertrag, ein Stage-Testbündel. Keine separaten `-recovery`, `-fix`, `-policy-exception` oder Release-pro-Versionsnummer-Dateien.
+
+## Gemeinsame READ-ONLY Admission — vor jeder Cloudflare-Mutation
+
+1. **Operatoridentität:** `workflow_dispatch` ausschließlich auf `refs/heads/main`, exakte Repository-/Workflowkennung, `GITHUB_RUN_ATTEMPT=1`, exakte 40-stellige `GITHUB_SHA == expected_main_sha`, passende explizite Zustimmung zu genau **einer** Aktion. Manuelle GitHub-Environment-Freigabe `generated-preview-ulc-linz`; niemals PROD-Environment oder PROD-GO übernehmen. Der Operator muss den derzeitigen GitHub-Main-HEAD frisch gegenprüfen.
+2. **CI/Source:** vollständig erfolgreiche Main-Push-CI und die für geänderte Quellen erforderlichen PR-/Risk-/Build-Nachweise auf den richtigen SHAs. Ein unsicherer, unreviewter oder zwischenzeitlich weitergeschobener Main blockiert. Kein bloßes „CI irgendwann grün“.
+3. **Live-Ausgangszustand:** Cloudflare GET für Stage und Production, eindeutige Version mit **100 % Traffic**, exakte Worker-/Subdomain-/Route-Identität, aktuelle Version-/Bindingsinventur. Keine bereits gesplitteten 90/10-Deployments oder parallelen ungeklärten Changes.
+4. **Stage-Isolation:** beide aktiven Stage-Hyperdrive-IDs, Stage-Preview-DB-/Auditrollen, `BETTER_AUTH_SECRET`-Bindung, `APPBASIS_RUNTIME_ENVIRONMENT`, `APPBASIS_BASE_URL` und Origin-Schutz bestätigen. Aus den vorhandenen Guards der P05-/K04-/Production-only-Kontrakte ableiten, **nicht** Identitäten aus frei formulierter Dispatch-Eingabe übernehmen. Kein Production-Datenbank-URL-/Secret-/Binding-Pfad.
+5. **Nachweisquelle:** letzter vertrauenswürdiger erfolgreicher Stage-Release-/Rollback-Receipt und tatsächliche Cloudflare-Liveversion müssen zusammenpassen. Fehlender/veralteter/unvollständiger Receipt bedeutet STOP. Für den **ersten** B31-Release ist ausschließlich ein begrenzter, separat authentisch geprüfter Übergang von der vorhandenen signierten Stage-Evidenz zulässig; keine frei erfundene „initiale gesunde Version“.
+6. **Kompatibilität:** tatsächliche Vorschau-Schema-/Rollen-/Auth-Eigenschaften lesen, kompatible bekannte App-Verträge prüfen. Stage-Code-Rollback stellt **keine Daten** zurück. Bei nicht nachgewiesener Abwärtskompatibilität, geänderten Hyperdrives, fehlender referenzierter Version oder Provider-Ressourcen-Drift STOP.
+7. **Rennbedingungen:** die bestehende Concurrency-Gruppe serialisiert die geschützten Release-Operatoren. Vor jedem irreversiblen Schritt **main, Stage-Liveversion und Production-Liveversion erneut lesen**; jeder Mismatch bricht vor Trafficänderung ab.
+
+## Modus RELEASE — aktuelle Main-Anwendung nach Stage
+
+1. Die **kanonische** App-Quelle aus dem überprüften aktuellen `main` bauen; K03c-Dual-Bundle/Production-only-Offlinelogik als **reinen Builder** wiederverwenden, ohne den Production-Release-Runner oder dessen Produktivfreigabe aufzurufen.
+2. Eindeutiges Stage-Wrangler-Config-Manifest ausschließlich aus bereits authentisch validierten bestehenden Preview-Bindings erzeugen; Stage-Worker-Name/-URL sind **fest verdrahtet**. `APPBASIS_BUILD_SHA` = aktueller `main`; Artefakt-/Source-Digest und Bindings-Fingerprint festhalten. Typecheck, relevante Runtime-/Security-Tests und Wrangler-Dry-Run ohne Provider-Schreibzugriff.
+3. Neue Stage-Worker-Version **zunächst ohne Trafficänderung hochladen** und deren echte Cloudflare-Version-ID und Bindings read-only zurücklesen; keine Wiederholung bei unklarem Uploadausgang. Falls das gewählte Provider-/Wrangler-Verfahren keinen entkoppelten Upload erlaubt, wird die Implementierung vor Freigabe umgestellt — **kein direktes `wrangler deploy` als stiller Ersatz**.
+4. Unveränderten vorigen Stage-Stand, Production-Stand und aktuelle Main-Commit-ID **erneut** bestätigen. Dann ausschließlich die genau geprüfte neue Stage-Version mit **100 % Stage-Traffic** aktivieren. Kein Schreiben an Production.
+5. Cloudflare Readback der tatsächlichen 100%-Version, Binding-Parität und unveränderten Production durchführen; öffentliche Stage-Auth-/Deny-/UI-/API-Smokes ohne Testdatenerzeugung oder personenbezogene Daten. Fehler -> STOP und schreibbereinigtes Recovery-Journal; **kein automatisches Zurückrollen**.
+6. Erst nach allem PASS einen eindeutig diesem Lauf zugeordneten erfolgreichen GitHub-Deployment-Receipt ausstellen; fehlerhafte/abgebrochene Läufe dürfen keinen PASS-Receipt erhalten.
+
+## Modus ROLLBACK — ausschließlich signierte zuvor gesunde Stage-Version
+
+1. Der Operator nennt **die Evidence-ID**, nicht eine beliebige Cloudflare-Version-ID. Ziel ist standardmäßig die **unmittelbar vorherige** gesunde Stage-Version aus der vertrauenswürdigen Receipt-Kette. Auch ein zweiter zurückliegender Zustand ist **nicht** generisch zulässig.
+2. Der Runner liest die authentischen GitHub-Deployment-Objekte, Status, Bot-Identität, exakte Commit- und Run-Nachweise, unveränderliche Vorversions-/Build-SHA-Referenz und Cloudflare-Version **read-only**. Eine fehlende oder nicht mehr vorhandene Version ist unzulässig.
+3. Aktuell live, Ausgangs-Receipt, signierter Ziel-Receipt und Deployment-Run müssen kohärent sein; die Zielversion muss bei ihrer erfolgreichen Stage-Smoke tatsächlich **100 % Stage** bedient haben. Produktionsversion/Bindungen dürfen während des ganzen Vorgangs nicht verändert werden.
+4. Vor Umschalten müssen Stage-Bindings mit der geprüften Zielversion kompatibel sein, inklusive derselben Stage-Hyperdrive-IDs und Secret-Bindung; **aktuelles Stage-Schema und aktueller Auth-Vertrag** müssen einen Rücksprung erlauben. Kein Rollback bei zurückgebauten/änderten externen Ressourcen.
+5. Es gibt **genau eine** ausdrückliche 100%-Traffic-Mutation auf die authentisch verifizierte vorhandene Version; kein Rebuild eines historischen Quellstands. Cloudflare dokumentiert ein Rollback als neuen 100%-Deployment-Eintrag, nicht als alte Workflow-Wiederholung.
+6. Danach identisches read-only Smoke-/Live-/Production-Readback und **neuer** GitHub-Receipt vom Typ `rollback` mit Verweis auf signiertes Ausgangs- und Ziel-Evidence-ID. Fehlgeschlagener Smoke = STOP, kein zweiter automatischer Versuch.
+
+## Ein einziges B31-Evidence-Schema (neu, getrennt von Production)
+
+GitHub Deployment `ulc-linz-stage-current-evidence`, durch `github-actions[bot]` und erfolgreichen GitHub-Deployment-Status legitimiert. Payload-Version 1; Felder:
+- `mode`: `release` oder `rollback`, `runId`, `runAttempt=1`, `runSha`, `headSha`;
+- `fromStageVersion`, `toStageVersion`, `toBuildSha`, `sourceDigest`;
+- `previousEvidenceId`, bei Rollback `targetEvidenceId`, `observedProductionVersion`;
+- `stageBindingsDigest`, `previewCompatibilityEvidence` (nur IDs/Digests/Status, **keine** URL-Passwörter oder personenbezogenen Werte);
+- `smokePassed=true`, `stageTrafficPercent=100`, `productionUnchanged=true`, Signatur der Lauf-/Job-Identität über GitHub.
+
+**Wichtig:** GitHub-Bot-Deployment + überprüfte Workflow-Historie ist ein authentifizierter Evidence-Mechanismus, **keine eigene kryptographische Signatur**. Nur die vom geschützten Workflow erzeugte Receipt-Kette zählt; ältere T52/T54/P05-Records bleiben historisch lesbar, gelten aber nicht automatisch als B31-Release.
+
+## Mutationsgrenzen und Fehlermatrix
+
+| Fall | Ergebnis |
+| --- | --- |
+| PR/Push/Rerun statt erstem, freigegebenem Main-Dispatch | **STOP vor Providerzugriff** |
+| Main oder Stage-Version driftet vor Upload oder Trafficwechsel | **STOP vor Trafficwechsel** |
+| Main CI/Review/Source-Digest fehlen | **STOP vor Upload** |
+| Stage/Production-Origin, Hyperdrive-IDs, DB-Rollen oder Secret-Binding abweichend | **STOP vor Upload bzw. Rollback** |
+| Zielversion nicht signiert, veraltet, gelöscht oder nicht schema-kompatibel | **STOP vor Rollback** |
+| Deployment-API/Netzwerkresultat unklar | **STOP**, read-only Inventur, kein Auto-Retry |
+| Smokes/Readback nach Umschaltung fehlschlagen | **FAIL**, Recovery-Journal, **kein** zweiter Trafficwechsel |
+| Productive Worker ändert sich während des Laufs | **FAIL / Incident**, keine Signatur |
+| Alles nachweislich PASS | **ein** neuer Stage-Receipt, kein Production-Receipt |
+
+## Minimaler Test- und Abnahmeumfang (keine Testfabrik)
+
+**Vor SOURCE MERGE:**
+- Vorhandene CI (PR Scope, Quality Gate, Identity PostgreSQL E2E), Release-V2-Risk-Klassifizierung, K03c-Dual-Bundle und unabhängiger Review auf **exaktem letzten PR-HEAD**.
+- In den **bestehenden Stage-Vertragstests** tabellarisch: falsches Repo/Main, Rerun, falscher GO, fehlende Liveversion/Receipt, Cross-Worker-/Binding-Drift, fremdes Rollbackziel, Schema-Inkompatibilität, Main-Drift, Cloudflare-Fehler, fehlende Smokes, keine PASS-Receipt nach Fehlzustand.
+- Ein paar positive, rein lokale Mocks für `release` und `rollback`; dokumentierter Wrangler-Syntaxcheck, keine Providerwrite-Tests in PR-CI. Keine zusätzlichen historischen Release-Matrix-Workflows.
+
+**Erst nach separatem STAGE GO:** echter Stage-only Pilotlauf auf freigegebenem aktuellen `main`, Production-Version vor/nach unverändert, authentifizierte Stage-Fachabnahme. Erst nach **gesonderter** Freigabe einen kontrollierten Rollback-Probelauf auf das unmittelbar vorherige, signiert kompatible Stage-Ziel. Der Test darf keine Echtdatenlöschung benötigen.
+
+**Abschlusskriterien B31:** Ein konkreter freigegebener Workflow ersetzt den P05-Operator vollständig, keine T19/T32/T54/K04-Restaktivierung, alle Negativ-/Positive-Tests PASS, unabhängiger Review, aktueller Stage-Release und gesonderter Rollback real PASS, dokumentierte Postchecks. Vorher ist **nur das Architekturkonzept**, nicht der Stage-Rollback, PASS.
+
+## Wichtige Integrationsentscheidung zum Production V2 Gate
+
+Der aktuelle Production-only-Admission-Pfad hat strenge, historisch SHA-/PR-gebundene Source-Chain-Regeln. Die B30-/B31-Merges dürfen daher **nicht** unbemerkt als frei erlaubte Produktions-Source-Prefixes behandelt werden. Für den **nächsten produktiven App-Release** muss im gleichen fachlich zusammengehörenden, reviewten Source-Paket gezielt nachgewiesen und ggf. angepasst werden, wie B30/B31 in die V2-Source-Kette passen. **Keine Lockerung des Sicherheitsvertrags allein wegen eines neuen Stage-Operators.**
+
+## Arbeits- und Freigabegrenze dieser B31-Dokumentation
+
+Dieses Dokument autorisiert **keinen** Providerzugriff, kein Stage-/Produktives Deployment, keine SQL-/Neon-/Cloudflare-/Secrets-/ACL-/Backupänderungen. Die praktische Implementierung soll **im selben B31-PR** fortgesetzt werden, statt für Design, Workflow, Runner, Review und Fix mehrere Folge-PRs aufzubauen. Der bestehende P05-Workflow ist bis dahin historisch und für allgemeine aktuelle Releases gesperrt.
