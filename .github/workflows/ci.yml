@@ -332,6 +332,18 @@ jobs:
             node tooling/ulc-linz-standard-release.mjs lint "$id" >/dev/null
           done
 
+      - name: B32.5 retain seven K2 retention, restore, RPO/RTO and operator regressions (OFFLINE)
+        run: |
+          node --check ./tooling/ulc-linz-k2-restore-evidence.mjs
+          node --test --test-concurrency=2 \
+            ./tooling/ulc-linz-k2-retention-plan.test.mjs \
+            ./tooling/ulc-linz-k2-media-inventory.test.mjs \
+            ./tooling/ulc-linz-k2-restore-boundary.test.mjs \
+            ./tooling/ulc-linz-k2-restore-evidence.test.mjs \
+            ./tooling/ulc-linz-k2-operator-release-gates.test.mjs \
+            ./tooling/ulc-linz-k2-recovery-objectives.test.mjs \
+            ./tooling/ulc-linz-k2-combined-regression.test.mjs
+
       - name: Test ULC private runtime refresh safety contract
         run: node --test ./tooling/ulc-linz-m6-private-runtime-refresh.test.mjs
 
