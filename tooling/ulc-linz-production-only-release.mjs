@@ -357,6 +357,99 @@ async function automaticV2Plan(){
         anwPreproviderRecoveryCandidate?"anw-preprovider-recovery":
         postB19CheckpointCandidate?"post-b19-checkpoint":"b18"};
   }
+  // Permanent, bounded source-only maintenance prefix. This is only READ
+  // operations: prove every squash parent, independently reviewed GitHub PR,
+  // completed PR gates and green push/main CI BEFORE build/provider access.
+  // The pure admission layer rejects runtime/workflows/policies in generic
+  // maintenance and admits the prior B26+ANW-04 policy seed exactly once.
+  const maintenanceCandidate=!chainCandidate&&
+    compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
+    compare.total_commits>=2&&compare.total_commits<=5&&
+    Array.isArray(compare.commits)&&
+    compare.commits.length===compare.total_commits&&
+    compare.commits.at(-1)?.sha===sha;
+  let maintenanceEvidence;
+  if(maintenanceCandidate){
+    const chain=[baseline.sourceSha,...compare.commits.map(x=>x.sha)];
+    for(let i=1;i<chain.length;i++){
+      const parents=git("rev-list","--parents","-n","1",chain[i])
+        .trim().split(/\s+/);
+      must(parents.length===2&&parents[0]===chain[i]&&
+        parents[1]===chain[i-1],
+        "V2 maintenance source history must be a strict linear squash chain");
+    }
+    const segments=[];
+    for(let i=0;i<compare.total_commits-1;i++){
+      const segmentSha=compare.commits[i].sha;
+      const preceding=chain[i];
+      const linked=await github("/commits/"+segmentSha+"/pulls?per_page=100");
+      must(Array.isArray(linked)&&linked.length===1&&
+        linked[0]?.merge_commit_sha===segmentSha&&
+        linked[0]?.merged_at!==null,
+        "V2 maintenance commit must belong to exactly one merged PR");
+      const prior=await github("/pulls/"+linked[0].number);
+      must(prior?.merged===true&&prior.merge_commit_sha===segmentSha&&
+        prior.base?.ref==="main"&&
+        prior.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
+        prior.head.repo.owner?.login==="martinirrgeher-cloud",
+        "V2 maintenance PR source identity differs");
+      const priorChanges=readChangedPaths(preceding+".."+segmentSha);
+      const [oldReviews,oldComments,oldIssueComments,oldBranchPrs,
+        oldInventories,oldMainCi]=await Promise.all([
+        github("/pulls/"+prior.number+"/reviews?per_page=100"),
+        github("/pulls/"+prior.number+"/comments?per_page=100"),
+        github("/issues/"+prior.number+"/comments?per_page=100"),
+        github("/pulls?state=all&head="+
+          encodeURIComponent("martinirrgeher-cloud:"+prior.head.ref)+
+          "&per_page=100&page=1"),
+        Promise.all(Object.values(checkConfigs).map(filename=>
+          github("/actions/workflows/"+filename+
+            "/runs?event=pull_request&head_sha="+prior.head.sha+
+            "&per_page=100&page=1"))),
+        verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),
+          sha:segmentSha,token:env("GH_TOKEN")}).then(Boolean),
+      ]);
+      must(Array.isArray(oldBranchPrs)&&oldBranchPrs.length>0&&
+        oldBranchPrs.length<100,
+        "V2 maintenance historical PR branch inventory invalid");
+      const oldChecks=Object.fromEntries(await Promise.all(
+        Object.keys(checkConfigs).map(async (key,j)=>{
+          const inventory=oldInventories[j];
+          must(inventory&&Array.isArray(inventory.workflow_runs)&&
+            inventory.total_count===inventory.workflow_runs.length&&
+            inventory.total_count<100,
+            "V2 maintenance PR test inventory missing/incomplete");
+          const oldRun=inventory.workflow_runs[0];
+          const jobs=oldRun
+            ?await github("/actions/runs/"+oldRun.id+
+              "/jobs?per_page=100&page=1")
+            :{jobs:[],total_count:0};
+          return [key,{inventory,jobs}];
+        })));
+      const priorPolicy=priorChanges.some(x=>
+        x.path.startsWith("tooling/ulc-linz-production-only-")||
+        x.path.startsWith(".github/workflows/ulc-linz-production-only-")||
+        x.path==="releases/ulc-linz/production-only/current.json");
+      const verifiedPRGates=verifyV2PRGates({
+        pr:prior,checks:oldChecks,requirePolicy:priorPolicy,
+        branchPrs:oldBranchPrs,
+      });
+      const verifiedReview=verifyV2SourceChainReview({
+        pr:prior,reviews:oldReviews,comments:oldComments,
+        issueComments:oldIssueComments,
+      });
+      must(verifiedPRGates===true&&verifiedReview===true&&
+        oldMainCi===true,
+        "V2 maintenance PR review/main CI incomplete");
+      segments.push({pr:prior,previousSha:preceding,
+        changes:priorChanges,
+        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
+    }
+    maintenanceEvidence={
+      segments,
+      finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
+    };
+  }
   // B14.2 first attempt #49031743533 failed exclusively in the
   // READ-ONLY admission step, before build/upload/deploy. A second reviewed
   // squash can be admitted only with independent provenance for BOTH PRs.
@@ -410,7 +503,7 @@ async function automaticV2Plan(){
   }));
   return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
     reviews,comments,issueComments,mainCiPassed,recoveryChanges,
-    b142Evidence,sourceChainEvidence});
+    b142Evidence,sourceChainEvidence,maintenanceEvidence});
 }
 async function readPlan(){
   if(process.env.ULC_RELEASE_V2_PLAN==="1")return automaticV2Plan();
