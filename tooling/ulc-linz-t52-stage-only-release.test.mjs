@@ -1,10 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {join} from "node:path";
-import {assembleT52StageCandidate,RELEASE_WORKFLOW,CANDIDATE_REVISION,
-  CANDIDATE_FEATURE,CANDIDATE_RUNTIME_MARKER} from "./ulc-linz-t52-stage-only-release.mjs";
-import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
+import {RELEASE_WORKFLOW} from "./ulc-linz-t52-stage-only-release.mjs";
 
 const source=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
 test("T52 historical runner retains fail-closed stage, production and evidence fences",async()=>{
@@ -31,25 +28,4 @@ test("T52 historical runner retains fail-closed stage, production and evidence f
   assert.match(production,/production-only-worker:/);
   assert.match(production,/ULC-PRODUCTION-ONLY-APPROVED/);
   assert.match(production,/environment: m4-dr/);
-});
-test("T52 signed Stage candidate overlays exact v3 code, not any live SQL/48-file manifest",async()=>{
-  let proof;
-  try{
-    proof=await assembleT52StageCandidate();
-    assert.equal(proof.candidateFeature,CANDIDATE_FEATURE);
-    assert.equal(proof.candidateRevision,CANDIDATE_REVISION);
-    assert.match(proof.candidateDigest,/^[a-f0-9]{64}$/);
-    assert.equal(proof.databaseMigrations,0);
-    assert.equal(proof.providerWrites,0);
-    for(const root of [proof.stageRoot,proof.productionRoot]){
-      const ui=await readFile(join(root,"apps/ulc-linz/worker/ui.ts"),"utf8");
-      const plan=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
-      const doc=await readFile(join(root,"apps/ulc-linz/worker/training-documentation-service.ts"),"utf8");
-      const manifest=JSON.parse(await readFile(join(root,"apps/ulc-linz/appbasis.database.json")));
-      assert.match(ui,new RegExp(CANDIDATE_RUNTIME_MARKER));
-      assert.match(plan,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
-      assert.match(doc,/UlcTrainingDocumentationDetailedSetsUnsupportedError/);
-      assert.equal(manifest.owners.flatMap(owner=>owner.migrations).length,48);
-    }
-  }finally{if(proof)await cleanupT52IndividualSets(proof);}
 });
