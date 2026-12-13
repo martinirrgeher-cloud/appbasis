@@ -5,7 +5,7 @@
  */
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {verifyB18ReviewedSourceChain,verifyB20PostCleanupSourceChain,
-  verifyB21AnwPreproviderRecovery,
+  verifyB21AnwPreproviderRecovery,verifyAnw03ReviewedProductionBridge,
   B18_LAST_SIGNED_SOURCE,B18_B16_MERGE,B18_B17_MERGE} from "./ulc-linz-v2-source-chain.mjs";
 
 export const V2_BOOTSTRAP_BASE =
@@ -199,11 +199,13 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   // B21 is deliberately a separate, one-time pre-provider recovery.
   // Never add protected Worker paths to the general safePath predicate.
   const sourceChain=sourceChainEvidence===undefined?null:
-    (sourceChainEvidence.mode==="anw-preprovider-recovery"
-      ?verifyB21AnwPreproviderRecovery
-      :sourceChainEvidence.mode==="post-b19-checkpoint"
-        ?verifyB20PostCleanupSourceChain
-        :verifyB18ReviewedSourceChain)({
+    (sourceChainEvidence.mode==="anw03-post-cleanup-policy-bridge"
+      ?verifyAnw03ReviewedProductionBridge
+      :sourceChainEvidence.mode==="anw-preprovider-recovery"
+        ?verifyB21AnwPreproviderRecovery
+        :sourceChainEvidence.mode==="post-b19-checkpoint"
+          ?verifyB20PostCleanupSourceChain
+          :verifyB18ReviewedSourceChain)({
       baseline,mainSha,compare,
       segments:sourceChainEvidence.segments,
       finalChanges:sourceChainEvidence.finalChanges,
@@ -213,13 +215,18 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewedAppSafePath:safePath,
     });
   must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null,
-    "exact one squash since signed Production; only pinned B15/B14.2/B21 recovery or reviewed B18/B20 source chain may add commits");
+    "exact one squash since signed Production; only exact reviewed one-time recoveries or the ANW-03 protected 924/926 bridge may add commits");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&
     SHA.test(pr.head?.sha||"")&&
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
+  if(sourceChainEvidence?.mode==="anw03-post-cleanup-policy-bridge"){
+    must(pr.number>926&&pr.base?.sha===
+      "d5a460cfea56c89808c8b619255b33f3f1553a3e",
+      "ANW-03 policy PR must be the one reviewed successor of #926");
+  }
   must(reviewOk({pr,reviews,comments,issueComments}),
     "missing independent review of exact merged PR head");
   if(b142Recovery){
@@ -299,7 +306,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!b16Retirement||risk==="CRITICAL",
     "B16 workflow retirement must remain security-critical");
   must(!sourceChain||risk==="CRITICAL",
-    "B18 reviewed source chain cannot downclassify protected historical changes");
+    "reviewed source chain cannot downclassify protected historical changes");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");

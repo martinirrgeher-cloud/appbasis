@@ -322,3 +322,155 @@ test("B21 runner must use exact six source PRs, failed run and no general bypass
   assert.match(admission,/"apps\/ulc-linz\/worker\/ui\.ts"/);
   assert.doesNotMatch(admission,/PROTECTED_RUNTIME\.delete\(/);
 });
+
+
+import {
+  verifyAnw03ReviewedProductionBridge,ANW03_SIGNED_PRODUCTION_SOURCE,
+  ANW03_CLEANUP_MERGE,ANW03_APP_MERGE,
+  ANW03_SOURCE_CHAIN,ANW03_POLICY_FILES,
+} from "./ulc-linz-v2-source-chain.mjs";
+
+const ANW03_POLICY_SHA="e".repeat(40);
+const ANW03_COMPARE={status:"ahead",total_commits:3,commits:[
+  {sha:ANW03_CLEANUP_MERGE},{sha:ANW03_APP_MERGE},{sha:ANW03_POLICY_SHA},
+]};
+const ANW03_SEGMENTS=ANW03_SOURCE_CHAIN.map((entry,i)=>({
+  pr:{
+    number:entry.number,merged:true,merged_at:"2026-12-13T10:19:38Z",
+    merge_commit_sha:entry.sha,
+    base:{ref:"main",sha:i===0?ANW03_SIGNED_PRODUCTION_SOURCE:
+      ANW03_CLEANUP_MERGE},
+    head:{sha:entry.head,repo:{full_name:"martinirrgeher-cloud/appbasis",
+      owner:{login:"martinirrgeher-cloud"}}},
+    user:{login:"martinirrgeher-cloud"},
+  },
+  changes:entry.changed.map(x=>({...x})),
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  ...(i===0?{reviewRecovery:"exact-b25-orphaned-t11-test-p2"}:{}),
+}));
+const ANW03_GOOD={
+  baseline:{sourceSha:ANW03_SIGNED_PRODUCTION_SOURCE},
+  mainSha:ANW03_POLICY_SHA,compare:ANW03_COMPARE,
+  segments:ANW03_SEGMENTS,
+  finalChanges:ANW03_POLICY_FILES.map(x=>({...x})),
+  reviewedAppSafePath:path=>ANW03_SOURCE_CHAIN[1].changed
+    .some(x=>x.path===path),
+};
+const anw03Reject=(change={})=>assert.throws(
+  ()=>verifyAnw03ReviewedProductionBridge({...ANW03_GOOD,...change}),
+  /ULC RELEASE V2 STOP: source chain/);
+
+test("ANW-03 one-time release keeps two independently reviewed squash PRs and policy-only correction",()=>{
+  assert.equal(ANW03_SOURCE_CHAIN.length,2);
+  assert.deepEqual(ANW03_SOURCE_CHAIN.map(x=>x.number),[924,926]);
+  assert.equal(ANW03_SOURCE_CHAIN[0].changed.length,40);
+  assert.equal(ANW03_SOURCE_CHAIN[1].changed.length,5);
+  assert.equal(ANW03_POLICY_FILES.length,7);
+  const x=verifyAnw03ReviewedProductionBridge(ANW03_GOOD);
+  assert.equal(x.risk,"CRITICAL");
+  assert.equal(x.noProviderMutation,true);
+  assert.equal(x.finalAppRisk,"STANDARD");
+  assert.equal(x.sourceMode,"one-time-reviewed-anw03-post-cleanup-policy-bridge");
+});
+test("ANW-03 rejects all extra/unknown commits, wrong signed origin or unordered source chain",()=>{
+  anw03Reject({baseline:{sourceSha:"a".repeat(40)}});
+  anw03Reject({mainSha:ANW03_APP_MERGE});
+  anw03Reject({compare:{...ANW03_COMPARE,status:"diverged"}});
+  anw03Reject({compare:{...ANW03_COMPARE,total_commits:4}});
+  anw03Reject({compare:{...ANW03_COMPARE,commits:ANW03_COMPARE.commits.slice(1)}});
+  anw03Reject({compare:{...ANW03_COMPARE,commits:[
+    ANW03_COMPARE.commits[1],ANW03_COMPARE.commits[0],
+    ANW03_COMPARE.commits[2],
+  ]}});
+  anw03Reject({compare:{...ANW03_COMPARE,commits:[
+    ...ANW03_COMPARE.commits.slice(0,2),{sha:"d".repeat(40)},
+  ]}});
+});
+test("ANW-03 independently fails if any historical PR identity/CI/review/base/diff drifts",()=>{
+  for(let i=0;i<ANW03_SEGMENTS.length;i++){
+    const change=fn=>ANW03_SEGMENTS.map((s,j)=>i===j?fn(s):s);
+    anw03Reject({segments:change(s=>({...s,verifiedPRGates:false}))});
+    anw03Reject({segments:change(s=>({...s,verifiedMainCI:false}))});
+    anw03Reject({segments:change(s=>({...s,verifiedReview:false}))});
+    anw03Reject({segments:change(s=>({...s,reviewRecovery:"wrong-recovery"}))});
+    anw03Reject({segments:change(s=>({...s,pr:{...s.pr,
+      merged:false}}))});
+    anw03Reject({segments:change(s=>({...s,pr:{...s.pr,
+      merge_commit_sha:"b".repeat(40)}}))});
+    anw03Reject({segments:change(s=>({...s,pr:{...s.pr,
+      base:{ref:"main",sha:"b".repeat(40)}}}))});
+    anw03Reject({segments:change(s=>({...s,pr:{...s.pr,
+      head:{...s.pr.head,sha:"c".repeat(40)}}}))});
+    anw03Reject({segments:change(s=>({...s,pr:{...s.pr,
+      user:{login:"other"}}}))});
+    anw03Reject({segments:change(s=>({...s,changes:s.changes.slice(0,-1)}))});
+    anw03Reject({segments:change(s=>({...s,changes:[...s.changes,
+      {status:"M",path:"apps/ulc-linz/worker/index.ts"}]}))});
+  }
+});
+test("ANW-03 rejects any additional runtime, SQL, auth, workflow, provider or deletion in bridge",()=>{
+  anw03Reject({finalChanges:[]});
+  anw03Reject({finalChanges:[...ANW03_POLICY_FILES,
+    {status:"M",path:"apps/ulc-linz/worker/index.ts"}]});
+  anw03Reject({finalChanges:[...ANW03_POLICY_FILES,
+    {status:"A",path:".github/workflows/ulc-linz-new-prod.yml"}]});
+  anw03Reject({finalChanges:[...ANW03_POLICY_FILES,
+    {status:"M",path:"apps/ulc-linz/worker/u12-ui.ts"}]});
+  anw03Reject({finalChanges:ANW03_POLICY_FILES.map((x,i)=>
+    i===0?{...x,status:"D"}:x)});
+  anw03Reject({reviewedAppSafePath:()=>false});
+});
+
+
+import {verifyAnw03CleanupHistoricalP2} from "./ulc-linz-v2-source-chain.mjs";
+const HISTORIC_P2={
+  pr:ANW03_SEGMENTS[0].pr,
+  reviews:[{state:"COMMENTED",commit_id:ANW03_SOURCE_CHAIN[0].head,
+    user:{login:"chatgpt-codex-connector[bot]"}}],
+  comments:[{
+    id:4903494990,original_commit_id:ANW03_SOURCE_CHAIN[0].head,
+    path:"tooling/ulc-linz-t11-protected-production-attestation.mjs",
+    user:{login:"chatgpt-codex-connector[bot]"},
+    body:"P2 Badge. Migrate tooling/ulc-linz-scoped-production-lifecycle.test.mjs: "+
+      "ERR_MODULE_NOT_FOUND. <!-- codex-code-review-finding:v1 -->",
+  }],
+  issueComments:[{
+    id:7670328471,user:{login:"chatgpt-codex-connector[bot]"},
+    body:"<!-- codex-review-state:v1 "+
+      JSON.stringify({code_review:{
+        commit_sha:ANW03_SOURCE_CHAIN[0].head,status:"completed",
+        has_any_findings:true,has_unresolved_findings:true,
+      }})+" -->",
+  }],
+};
+const p2Reject=(updates={})=>assert.throws(
+  ()=>verifyAnw03CleanupHistoricalP2({...HISTORIC_P2,...updates}),
+  /ULC RELEASE V2 STOP: source chain/);
+test("ANW-03 does NOT erase #924's one real Codex P2: only its exact finding is recoverable",()=>{
+  assert.equal(verifyAnw03CleanupHistoricalP2(HISTORIC_P2),true);
+  p2Reject({comments:[]});
+  p2Reject({comments:[...HISTORIC_P2.comments,...HISTORIC_P2.comments]});
+  p2Reject({comments:HISTORIC_P2.comments.map(x=>({...x,id:4903494991}))});
+  p2Reject({comments:HISTORIC_P2.comments.map(x=>({...x,
+    path:"apps/ulc-linz/worker/index.ts"}))});
+  p2Reject({comments:HISTORIC_P2.comments.map(x=>({...x,
+    body:"P1 Badge. Another unaddressed review finding."}))});
+  p2Reject({reviews:HISTORIC_P2.reviews.map(x=>({...x,state:"CHANGES_REQUESTED"}))});
+  p2Reject({issueComments:HISTORIC_P2.issueComments.map(x=>({...x,
+    body:"<!-- codex-review-state:v1 "+
+      JSON.stringify({code_review:{
+        commit_sha:ANW03_SOURCE_CHAIN[0].head,status:"completed",
+        has_any_findings:false,has_unresolved_findings:false,
+      }})+" -->"}))});
+});
+test("B25 P2 recovery retains the historical T10 negative suite in existing mandatory V2 CI",()=>{
+  const scoped=readFileSync(new URL("./ulc-linz-scoped-production-lifecycle.test.mjs",
+    import.meta.url),"utf8");
+  const admission=readFileSync(new URL("./ulc-linz-release-v2-admission.test.mjs",
+    import.meta.url),"utf8");
+  assert.doesNotMatch(scoped,/import.*ulc-linz-t11-protected-production-attestation/);
+  assert.match(scoped,/verifyUlcScopedProductionLifecycle/);
+  assert.match(admission,/import "\.\/ulc-linz-scoped-production-lifecycle.test.mjs"/);
+  assert.ok(ANW03_POLICY_FILES.some(x=>
+    x.status==="M"&&x.path==="tooling/ulc-linz-scoped-production-lifecycle.test.mjs"));
+});

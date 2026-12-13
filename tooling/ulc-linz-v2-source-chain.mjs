@@ -343,3 +343,179 @@ export function verifyB21AnwPreproviderRecovery({
     noProviderMutation:true,
   });
 }
+
+
+/**
+ * ANW-03 Production bridge (one time, NO DEPLOY): B21-B25 cleanup #924,
+ * ANW-03 #926, and precisely one reviewed V2 admission-only correction.
+ * NOT a generic protected workflow or source-chain exception.
+ * Every PR and exact prior main push CI is reverified independently.
+ */
+export const ANW03_SIGNED_PRODUCTION_SOURCE="d4fd6e478e92878cd8133148a112390249373c68";
+export const ANW03_CLEANUP_MERGE="869cc3e59e5912d70b1ed28e8427d752024479cd";
+export const ANW03_APP_MERGE="d5a460cfea56c89808c8b619255b33f3f1553a3e";
+export const ANW03_POLICY_FILES=Object.freeze([
+  ["A","docs/ulc-linz/ANW03-PRODUCTION-RELEASE-ADMISSION.md"],
+  ["M","tooling/ulc-linz-production-only-release.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
+  ["M","tooling/ulc-linz-v2-source-chain.mjs"],
+  ["M","tooling/ulc-linz-v2-source-chain.test.mjs"],
+  ["M","tooling/ulc-linz-scoped-production-lifecycle.test.mjs"],
+].map(([status,path])=>Object.freeze({status,path})));
+export const ANW03_SOURCE_CHAIN=Object.freeze([
+  Object.freeze({
+    number:924,sha:ANW03_CLEANUP_MERGE,
+    head:"04fb90dc90578cd7e0bd31f91ac176256e644482",
+    changed:Object.freeze([
+      ["M",".github/workflows/ci.yml"],
+      ["D",".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"],
+      ["D",".github/workflows/ulc-linz-t31-stage-bridge-offline.yml"],
+      ["D",".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml"],
+      ["D",".github/workflows/ulc-linz-t35-stage-bridge-provider-preflight.yml"],
+      ["D",".github/workflows/ulc-linz-t36-stage-bridge-protected-release.yml"],
+      ["D",".github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml"],
+      ["D",".github/workflows/ulc-linz-t39-excel-stage-release.yml"],
+      ["D",".github/workflows/ulc-linz-t40-prod-banner-only-release.yml"],
+      ["D",".github/workflows/ulc-linz-t41-catalog-production-release.yml"],
+      ["D",".github/workflows/ulc-linz-t41-catalog-source-preflight.yml"],
+      ["M","apps/ulc-linz/test/exercise-catalog-callgraph-audit.test.ts"],
+      ["M","tooling/production-contract.mjs"],
+      ["M","tooling/production-contract.test.mjs"],
+      ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+      ["M","tooling/ulc-linz-t10-pilot-decision.mjs"],
+      ["M","tooling/ulc-linz-t10-pilot-decision.test.mjs"],
+      ["D","tooling/ulc-linz-t11-candidate-attestation.mjs"],
+      ["D","tooling/ulc-linz-t11-candidate-attestation.test.mjs"],
+      ["D","tooling/ulc-linz-t11-live-release.test.mjs"],
+      ["D","tooling/ulc-linz-t11-protected-production-attestation.mjs"],
+      ["D","tooling/ulc-linz-t11-protected-production-attestation.test.mjs"],
+      ["D","tooling/ulc-linz-t13-ui-release.test.mjs"],
+      ["D","tooling/ulc-linz-t14-calendar-release.test.mjs"],
+      ["D","tooling/ulc-linz-t15-calendar-release.test.mjs"],
+      ["D","tooling/ulc-linz-t16-mobile-ux-release.test.mjs"],
+      ["D","tooling/ulc-linz-t17-privacy-release.test.mjs"],
+      ["D","tooling/ulc-linz-t18-user-admin-release.test.mjs"],
+      ["D","tooling/ulc-linz-t28-dual-source-candidate.mjs"],
+      ["D","tooling/ulc-linz-t28-dual-source-candidate.test.mjs"],
+      ["D","tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t34-stage-release-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t35-stage-bridge-provider-preflight.test.mjs"],
+      ["D","tooling/ulc-linz-t36-stage-bridge-protected-release.test.mjs"],
+      ["D","tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs"],
+      ["D","tooling/ulc-linz-t39-stage-excel-release.test.mjs"],
+      ["D","tooling/ulc-linz-t40-prod-banner-release.test.mjs"],
+      ["D","tooling/ulc-linz-t41-prod-release.test.mjs"],
+      ["D","tooling/ulc-linz-t41-source-preflight-workflow.test.mjs"],
+    ].map(([status,path])=>Object.freeze({status,path}))),
+    requiresPolicy:false,
+  }),
+  Object.freeze({
+    number:926,sha:ANW03_APP_MERGE,
+    head:"df33909840985bed8ecba062f2511b5ac268ee6b",
+    changed:Object.freeze([
+      ["A","apps/ulc-linz/test/anw03-attendance-requests.test.ts"],
+      ["M","apps/ulc-linz/test/b07-controller-source-parity.test.ts"],
+      ["M","apps/ulc-linz/test/kids-training-calendar-navigation.test.ts"],
+      ["M","apps/ulc-linz/worker/irrgeher-weekly-controller-script.ts"],
+      ["M","apps/ulc-linz/worker/u12-ui.ts"],
+    ].map(([status,path])=>Object.freeze({status,path}))),
+    requiresPolicy:false,
+  }),
+]);
+
+export function verifyAnw03ReviewedProductionBridge({
+  baseline,mainSha,compare,segments,finalChanges,reviewedAppSafePath,
+}={}){
+  must(baseline?.sourceSha===ANW03_SIGNED_PRODUCTION_SOURCE&&
+    SHA.test(mainSha||"")&&mainSha!==ANW03_APP_MERGE&&
+    compare?.status==="ahead"&&compare.total_commits===3&&
+    Array.isArray(compare.commits)&&compare.commits.length===3&&
+    compare.commits[0]?.sha===ANW03_CLEANUP_MERGE&&
+    compare.commits[1]?.sha===ANW03_APP_MERGE&&
+    compare.commits[2]?.sha===mainSha,
+    "ANW-03 needs exactly signed Production -> #924 -> #926 -> one policy-only PR");
+  must(Array.isArray(segments)&&segments.length===2,
+    "ANW-03 two prior independently reviewed commits required");
+  let previous=ANW03_SIGNED_PRODUCTION_SOURCE;
+  for(let i=0;i<ANW03_SOURCE_CHAIN.length;i++){
+    const expected=ANW03_SOURCE_CHAIN[i],segment=segments[i],
+      pr=segment?.pr,commit=compare.commits[i]?.sha;
+    must((i===0
+        ?segment.reviewRecovery==="exact-b25-orphaned-t11-test-p2"
+        :segment.reviewRecovery===undefined)&&
+      pr?.number===expected.number&&pr.merged===true&&
+      typeof pr.merged_at==="string"&&pr.merge_commit_sha===commit&&
+      pr.base?.ref==="main"&&pr.base?.sha===previous&&
+      pr.head?.sha===expected.head&&
+      pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+      pr.user?.login==="martinirrgeher-cloud"&&
+      segment.verifiedPRGates===true&&segment.verifiedReview===true&&
+      segment.verifiedMainCI===true&&
+      normalized(segment.changes)===normalized(expected.changed),
+      "ANW-03 unauthorized previous PR, exact diff, bot review or main CI: "+i);
+    previous=commit;
+  }
+  must(typeof reviewedAppSafePath==="function"&&
+    ANW03_SOURCE_CHAIN[1].changed.every(x=>
+      /^[AM]$/.test(x.status)&&reviewedAppSafePath(x.path))&&
+    ANW03_SOURCE_CHAIN[1].changed.some(x=>
+      x.status==="M"&&x.path.startsWith("apps/ulc-linz/worker/")),
+    "ANW-03 previous app must remain non-protected and actually deployable");
+  const appRisk=classifyReleaseChanges(ANW03_SOURCE_CHAIN[1].changed,{
+    baseSha:ANW03_CLEANUP_MERGE,headSha:ANW03_APP_MERGE,
+  }).risk;
+  must(appRisk==="STANDARD"||appRisk==="FAST",
+    "ANW-03 previous application release must be deployable and non-critical");
+  must(normalized(finalChanges)===normalized(ANW03_POLICY_FILES),
+    "ANW-03 release bridge may ONLY amend seven exact source policy/test/doc files");
+  return Object.freeze({
+    version:1,lastLiveSource:ANW03_SIGNED_PRODUCTION_SOURCE,
+    sourceCommits:Object.freeze([ANW03_CLEANUP_MERGE,ANW03_APP_MERGE]),
+    latestSource:mainSha,finalAppRisk:appRisk,risk:"CRITICAL",
+    sourceMode:"one-time-reviewed-anw03-post-cleanup-policy-bridge",
+    noProviderMutation:true,
+  });
+}
+
+
+/**
+ * PR #924 was merged with exactly one subsequently reported Codex P2: an
+ * orphaned historical T10 test imported a retired T11 verifier. Do NOT mark
+ * its review clean or silently skip it. The exact seven-file recovery PR
+ * fixes and runs the historical T10 test via existing V2 CI.
+ * Any additional/other finding remains a hard STOP.
+ */
+export function verifyAnw03CleanupHistoricalP2({pr,reviews,comments,issueComments}={}){
+  const head="04fb90dc90578cd7e0bd31f91ac176256e644482";
+  must(pr?.number===924&&pr.head?.sha===head&&
+    Array.isArray(reviews)&&reviews.length===1&&
+    reviews[0]?.user?.login==="chatgpt-codex-connector[bot]"&&
+    reviews[0]?.commit_id===head&&reviews[0]?.state==="COMMENTED"&&
+    Array.isArray(comments)&&comments.length===1&&
+    comments[0]?.id===4903494990&&
+    comments[0]?.user?.login==="chatgpt-codex-connector[bot]"&&
+    comments[0]?.original_commit_id===head&&
+    comments[0]?.path==="tooling/ulc-linz-t11-protected-production-attestation.mjs"&&
+    typeof comments[0]?.body==="string"&&
+    comments[0].body.includes("P2 Badge")&&
+    comments[0].body.includes("ulc-linz-scoped-production-lifecycle.test.mjs")&&
+    comments[0].body.includes("ERR_MODULE_NOT_FOUND")&&
+    comments[0].body.includes("codex-code-review-finding:v1")&&
+    Array.isArray(issueComments)&&issueComments.length<100,
+    "historical #924 P2 evidence differs from exact reviewed orphaned T11 test");
+  const reports=issueComments.filter(x=>
+    x?.user?.login==="chatgpt-codex-connector[bot]"&&
+    typeof x.body==="string"&&x.body.includes("codex-review-state:v1"));
+  must(reports.length===1&&reports[0].id===7670328471,
+    "historical #924 review report count/id drift");
+  const token=reports[0].body.split("<!-- codex-review-state:v1 ")[1]?.split(" -->")[0];
+  let outcome;
+  try{outcome=JSON.parse(token||"").code_review;}catch{outcome=null;}
+  must(outcome?.commit_sha===head&&outcome.status==="completed"&&
+    outcome.has_any_findings===true&&outcome.has_unresolved_findings===true,
+    "historical #924 P2 must be preserved as an unresolved past finding");
+  return true; // Known P2 admitted ONLY with the exact current recovery diff.
+}

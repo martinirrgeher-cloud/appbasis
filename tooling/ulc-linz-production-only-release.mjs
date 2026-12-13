@@ -20,6 +20,9 @@ import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
   V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
   B142_FAILED_RUN_ID} from "./ulc-linz-release-v2-admission.mjs";
 import {B18_CHAIN,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
+  ANW03_SOURCE_CHAIN,ANW03_SIGNED_PRODUCTION_SOURCE,
+  ANW03_CLEANUP_MERGE,ANW03_APP_MERGE,
+  verifyAnw03CleanupHistoricalP2,
   B21_ANW_MERGE,B21_ANW_FAILED_RUN_ID,B18_LAST_SIGNED_SOURCE,
   B18_B16_MERGE,B18_B17_MERGE,B20_B18_MERGE,B20_B19_MERGE}
   from "./ulc-linz-v2-source-chain.mjs";
@@ -195,10 +198,22 @@ async function automaticV2Plan(){
     compare.commits[3]?.sha===B20_B19_MERGE&&
     compare.commits[5]?.sha===B21_ANW_MERGE&&
     compare.commits[6]?.sha===sha;
-  const sourceChainSpec=anwPreproviderRecoveryCandidate?B21_ANW_SOURCE_CHAIN:
+  // ANW-03: the last *signed* Production source predates exactly two
+  // separately reviewed main squashes: #924 cleanup and #926 application.
+  // A third, source-policy-only PR is required to admit that exact chain.
+  // Never infer an unpinned policy exception from a raw commit count.
+  const anw03PolicyBridgeCandidate=
+    baseline.sourceSha===ANW03_SIGNED_PRODUCTION_SOURCE&&
+    compare.status==="ahead"&&compare.total_commits===3&&
+    Array.isArray(compare.commits)&&compare.commits.length===3&&
+    compare.commits[0]?.sha===ANW03_CLEANUP_MERGE&&
+    compare.commits[1]?.sha===ANW03_APP_MERGE&&
+    compare.commits[2]?.sha===sha;
+  const sourceChainSpec=anw03PolicyBridgeCandidate?ANW03_SOURCE_CHAIN:
+    anwPreproviderRecoveryCandidate?B21_ANW_SOURCE_CHAIN:
     postB19CheckpointCandidate?B20_SOURCE_CHAIN:B18_CHAIN;
   const chainCandidate=sourceChainCandidate||postB19CheckpointCandidate||
-    anwPreproviderRecoveryCandidate;
+    anwPreproviderRecoveryCandidate||anw03PolicyBridgeCandidate;
   const finalAppChanges=chainCandidate?
     readChangedPaths(compare.commits[sourceChainSpec.length-1].sha+".."+sha):undefined;
   const recoveryFirstSha=Array.isArray(compare.commits)&&
@@ -309,15 +324,22 @@ async function automaticV2Plan(){
         pr:historicalReviewed,checks:oldChecks,requirePolicy:expected.requiresPolicy,
         branchPrs:oldBranchPrs,
       });
-      const verifiedReview=verifyV2SourceChainReview({
-        pr:historicalReviewed,reviews:oldReviews,comments:oldComments,
-        issueComments:oldIssueComments,
-      });
+      // #924 has ONE known, documented historical Codex P2: a now-dead
+      // T11 test import. Never misrepresent it as a clean earlier review.
+      // This exact policy PR repairs and actually runs the surviving T10
+      // negative tests in the existing protected source-only gate.
+      const historicReview={pr:historicalReviewed,reviews:oldReviews,
+        comments:oldComments,issueComments:oldIssueComments};
+      const verifiedReview=anw03PolicyBridgeCandidate&&expected.number===924
+        ?verifyAnw03CleanupHistoricalP2(historicReview)
+        :verifyV2SourceChainReview(historicReview);
       must(verifiedReview===true&&oldMainCi===true,
         "B18 independent prior PR review/main-CI missing: "+i);
       segments.push({pr:historicalReviewed,
         changes:readChangedPaths(preceding+".."+segmentSha),
-        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
+        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi,
+        ...(anw03PolicyBridgeCandidate&&expected.number===924
+          ?{reviewRecovery:"exact-b25-orphaned-t11-test-p2"}:{})});
     }
     // The failed first attempt is an immutable RUN, not an operator-supplied
     // success claim. Require its exact step chronology, including no writes.
@@ -331,7 +353,8 @@ async function automaticV2Plan(){
         ?readChangedPaths(compare.commits[4].sha+".."+B21_ANW_MERGE)
         :undefined,
       failedRun,failedJobs,
-      mode:anwPreproviderRecoveryCandidate?"anw-preprovider-recovery":
+      mode:anw03PolicyBridgeCandidate?"anw03-post-cleanup-policy-bridge":
+        anwPreproviderRecoveryCandidate?"anw-preprovider-recovery":
         postB19CheckpointCandidate?"post-b19-checkpoint":"b18"};
   }
   // B14.2 first attempt #49031743533 failed exclusively in the
