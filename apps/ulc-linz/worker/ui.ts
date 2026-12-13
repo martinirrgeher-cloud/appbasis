@@ -2452,6 +2452,22 @@ function ulcPrepareViewStyles(section) {
     });
 }
 
+/**
+ * F2: warm only the CSS for a view the user is about to open.
+ * Keep startup/login free of extra requests and preserve the normal CSS
+ * loading/fallback path. A speculative failure is retried on navigation.
+ */
+function ulcWarmViewStyles(section) {
+  const keys = ulcDeferredStyleSections[section] || [];
+  if (ulcLoadedStyles.has("fallback")) return;
+  for (const key of keys) {
+    if (ulcLoadedStyles.has(key)) continue;
+    void ulcLoadStylesheet(key, ulcDeferredStylePaths[key]).catch(() => {
+      // Intent prefetch is best effort; the real navigation owns error UI.
+    });
+  }
+}
+
 const elements = {
   loginView: document.querySelector("#login-view"),
   passwordView: document.querySelector("#password-view"),
@@ -3230,6 +3246,22 @@ async function navigateAppSection(section, { deferKindertrainingLoad = false } =
   }
   return true;
 }
+
+// F2: one delegated prewarm path covers main nav, home quick actions and
+// attendance choices without a listener per button. Never prewarm login.
+function ulcWarmControlStyles(event) {
+  if (elements.appView?.hidden) return;
+  const control = event.target?.closest?.(
+    "[data-nav-view], [data-open-view], [data-attendance-target]",
+  );
+  if (!control || control.disabled || control.hidden || control.closest("[hidden]")) return;
+  const section = control.dataset.navView ||
+    control.dataset.openView || control.dataset.attendanceTarget || "";
+  if (section !== "attendance") ulcWarmViewStyles(section);
+}
+document.addEventListener("pointerover", ulcWarmControlStyles, { passive: true });
+document.addEventListener("focusin", ulcWarmControlStyles, { passive: true });
+document.addEventListener("pointerdown", ulcWarmControlStyles, { passive: true });
 
 for (const control of document.querySelectorAll("[data-nav-view]")) {
   control.addEventListener("click", () => {
