@@ -1847,9 +1847,10 @@ async function kindertrainingWeekSessionsResponse(
   if (!available.some(group=>group.id===query.groupId)) {
     return kindertrainingGroupNotFound();
   }
-  const settled=await Promise.allSettled(query.dates.map(sessionDate=>
-    runtime.kindertraining.readSnapshot(access.organizationId,
-      query.groupId,sessionDate)));
+  // The service shares one request-local masterdata read across the week.
+  // Stored sessions and revisions remain fresh and independent per day.
+  const settled=await runtime.kindertraining.readWeekSnapshots(
+    access.organizationId,query.groupId,query.dates);
   const days=settled.map((result,index)=>({
     sessionDate:query.dates[index],
     status:result.status==="fulfilled" ? "ok" : "unavailable",
