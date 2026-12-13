@@ -343,3 +343,269 @@ export function verifyB21AnwPreproviderRecovery({
     noProviderMutation:true,
   });
 }
+
+
+/**
+ * ANW-03 Production bridge (one time, NO DEPLOY): B21-B25 cleanup #924,
+ * ANW-03 #926, and precisely one reviewed V2 admission-only correction.
+ * NOT a generic protected workflow or source-chain exception.
+ * Every PR and exact prior main push CI is reverified independently.
+ */
+export const ANW03_SIGNED_PRODUCTION_SOURCE="d4fd6e478e92878cd8133148a112390249373c68";
+export const ANW03_CLEANUP_MERGE="869cc3e59e5912d70b1ed28e8427d752024479cd";
+export const ANW03_APP_MERGE="d5a460cfea56c89808c8b619255b33f3f1553a3e";
+export const ANW03_POLICY_FILES=Object.freeze([
+  ["A","docs/ulc-linz/ANW03-PRODUCTION-RELEASE-ADMISSION.md"],
+  ["M","tooling/ulc-linz-production-only-release.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
+  ["M","tooling/ulc-linz-v2-source-chain.mjs"],
+  ["M","tooling/ulc-linz-v2-source-chain.test.mjs"],
+].map(([status,path])=>Object.freeze({status,path})));
+export const ANW03_SOURCE_CHAIN=Object.freeze([
+  Object.freeze({
+    number:924,sha:ANW03_CLEANUP_MERGE,
+    head:"04fb90dc90578cd7e0bd31f91ac176256e644482",
+    changed:Object.freeze([
+  {
+    "status": "M",
+    "path": ".github/workflows/ci.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t31-stage-bridge-offline.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t35-stage-bridge-provider-preflight.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t36-stage-bridge-protected-release.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t37-exercise-catalog-stage-cutover.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t39-excel-stage-release.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t40-prod-banner-only-release.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t41-catalog-production-release.yml"
+  },
+  {
+    "status": "D",
+    "path": ".github/workflows/ulc-linz-t41-catalog-source-preflight.yml"
+  },
+  {
+    "status": "M",
+    "path": "apps/ulc-linz/test/exercise-catalog-callgraph-audit.test.ts"
+  },
+  {
+    "status": "M",
+    "path": "tooling/production-contract.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/production-contract.test.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-t10-pilot-decision.mjs"
+  },
+  {
+    "status": "M",
+    "path": "tooling/ulc-linz-t10-pilot-decision.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t11-candidate-attestation.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t11-candidate-attestation.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t11-live-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t11-protected-production-attestation.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t11-protected-production-attestation.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t13-ui-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t14-calendar-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t15-calendar-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t16-mobile-ux-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t17-privacy-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t18-user-admin-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t28-dual-source-candidate.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t28-dual-source-candidate.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t31-stage-bridge-workflow.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t34-stage-release-workflow.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t35-stage-bridge-provider-preflight.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t36-stage-bridge-protected-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t37-stage-cutover-workflow.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t39-stage-excel-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t40-prod-banner-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t41-prod-release.test.mjs"
+  },
+  {
+    "status": "D",
+    "path": "tooling/ulc-linz-t41-source-preflight-workflow.test.mjs"
+  }
+].map(x=>Object.freeze(x))),
+    requiresPolicy:false,
+  }),
+  Object.freeze({
+    number:926,sha:ANW03_APP_MERGE,
+    head:"df33909840985bed8ecba062f2511b5ac268ee6b",
+    changed:Object.freeze([
+  {
+    "status": "A",
+    "path": "apps/ulc-linz/test/anw03-attendance-requests.test.ts"
+  },
+  {
+    "status": "M",
+    "path": "apps/ulc-linz/test/b07-controller-source-parity.test.ts"
+  },
+  {
+    "status": "M",
+    "path": "apps/ulc-linz/test/kids-training-calendar-navigation.test.ts"
+  },
+  {
+    "status": "M",
+    "path": "apps/ulc-linz/worker/irrgeher-weekly-controller-script.ts"
+  },
+  {
+    "status": "M",
+    "path": "apps/ulc-linz/worker/u12-ui.ts"
+  }
+].map(x=>Object.freeze(x))),
+    requiresPolicy:false,
+  }),
+]);
+
+export function verifyAnw03ReviewedProductionBridge({
+  baseline,mainSha,compare,segments,finalChanges,reviewedAppSafePath,
+}={}){
+  must(baseline?.sourceSha===ANW03_SIGNED_PRODUCTION_SOURCE&&
+    SHA.test(mainSha||"")&&mainSha!==ANW03_APP_MERGE&&
+    compare?.status==="ahead"&&compare.total_commits===3&&
+    Array.isArray(compare.commits)&&compare.commits.length===3&&
+    compare.commits[0]?.sha===ANW03_CLEANUP_MERGE&&
+    compare.commits[1]?.sha===ANW03_APP_MERGE&&
+    compare.commits[2]?.sha===mainSha,
+    "ANW-03 needs exactly signed Production -> #924 -> #926 -> one policy-only PR");
+  must(Array.isArray(segments)&&segments.length===2,
+    "ANW-03 two prior independently reviewed commits required");
+  let previous=ANW03_SIGNED_PRODUCTION_SOURCE;
+  for(let i=0;i<ANW03_SOURCE_CHAIN.length;i++){
+    const expected=ANW03_SOURCE_CHAIN[i],segment=segments[i],
+      pr=segment?.pr,commit=compare.commits[i]?.sha;
+    must(pr?.number===expected.number&&pr.merged===true&&
+      typeof pr.merged_at==="string"&&pr.merge_commit_sha===commit&&
+      pr.base?.ref==="main"&&pr.base?.sha===previous&&
+      pr.head?.sha===expected.head&&
+      pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+      pr.user?.login==="martinirrgeher-cloud"&&
+      segment.verifiedPRGates===true&&segment.verifiedReview===true&&
+      segment.verifiedMainCI===true&&
+      normalized(segment.changes)===normalized(expected.changed),
+      "ANW-03 unauthorized previous PR, exact diff, bot review or main CI: "+i);
+    previous=commit;
+  }
+  must(typeof reviewedAppSafePath==="function"&&
+    ANW03_SOURCE_CHAIN[1].changed.every(x=>
+      /^[AM]$/.test(x.status)&&reviewedAppSafePath(x.path))&&
+    ANW03_SOURCE_CHAIN[1].changed.some(x=>
+      x.status==="M"&&/^apps\\/ulc-linz\\/worker\\//.test(x.path)),
+    "ANW-03 previous app must remain non-protected and actually deployable");
+  must(classifyReleaseChanges(ANW03_SOURCE_CHAIN[1].changed,{
+    baseSha:ANW03_CLEANUP_MERGE,headSha:ANW03_APP_MERGE,
+  }).risk!=="CRITICAL",
+  "ANW-03 previous application release has protected changes");
+  must(normalized(finalChanges)===normalized(ANW03_POLICY_FILES),
+    "ANW-03 release bridge may ONLY amend six exact source policy/test/doc files");
+  return Object.freeze({
+    version:1,lastLiveSource:ANW03_SIGNED_PRODUCTION_SOURCE,
+    sourceCommits:Object.freeze([ANW03_CLEANUP_MERGE,ANW03_APP_MERGE]),
+    latestSource:mainSha,finalAppRisk:"STANDARD",risk:"CRITICAL",
+    sourceMode:"one-time-reviewed-anw03-post-cleanup-policy-bridge",
+    noProviderMutation:true,
+  });
+}
