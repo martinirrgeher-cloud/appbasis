@@ -255,6 +255,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                   </div>
 
                   <footer class="exercise-catalog-form-actions">
+                    <small class="app-save-state" id="exercise-catalog-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</small>
                     <button class="button button--secondary" id="exercise-catalog-clone" type="button" hidden aria-label="Diese Übung als Vorlage für eine neue Übung verwenden">Als Vorlage</button>
                     <button class="button button--danger" id="exercise-catalog-deactivate" type="button" hidden>Deaktivieren</button>
                     <button class="button button--primary" id="exercise-catalog-reactivate" type="button" hidden>Wieder aktivieren</button>
@@ -1116,6 +1117,19 @@ let exerciseCatalogParameterDrafts = [];
 let exerciseCatalogBusy = false;
 let exerciseCatalogFilterOpen = false;
 let exerciseCatalogEditorDirty = false;
+
+function setExerciseCatalogSaveState(state, label) {
+  const element = document.querySelector("#exercise-catalog-save-state");
+  if (!element) return;
+  element.dataset.state = state;
+  element.textContent = label;
+}
+
+function markExerciseCatalogDirty() {
+  exerciseCatalogEditorDirty = true;
+  setExerciseCatalogSaveState("dirty", "Ungespeichert – manuell speichern");
+}
+
 let exerciseCatalogEditorTab = "basis";
 let exerciseCatalogSwipeStart = null;
 let exerciseCatalogImportPreviewData = null;
@@ -1863,7 +1877,7 @@ function cloneExerciseCatalogItem() {
     },
     { cloneSourceId: sourceId },
   );
-  exerciseCatalogEditorDirty = true;
+  markExerciseCatalogDirty();
   elements.exerciseCatalogName?.focus();
   elements.exerciseCatalogName?.select();
 }
@@ -2019,6 +2033,7 @@ function populateExerciseCatalogEditor(item, options = {}) {
   }
 
   exerciseCatalogEditorDirty = false;
+  setExerciseCatalogSaveState("saved", item.id ? "Gespeichert" : "Noch nicht gespeichert");
 }
 
 function closeExerciseCatalogEditor(force = false) {
@@ -2668,6 +2683,7 @@ async function saveExerciseCatalogItem(event) {
   event.preventDefault();
   if (exerciseCatalogEditorReviewMode || !exerciseCatalogCanEdit || exerciseCatalogBusy) return;
   setExerciseCatalogBusy(true);
+  setExerciseCatalogSaveState("saving", "Prüft …");
   showMessage(elements.exerciseCatalogMessage, "");
   showMessage(elements.exerciseCatalogSuccess, "");
 
@@ -2675,6 +2691,7 @@ async function saveExerciseCatalogItem(event) {
   try {
     body = exerciseCatalogFormPayload();
   } catch {
+    setExerciseCatalogSaveState("error", "Eingaben prüfen");
     showMessage(
       elements.exerciseCatalogMessage,
       "Die Übung konnte nicht gespeichert werden. Bitte Eingaben prüfen.",
@@ -2718,11 +2735,13 @@ async function saveExerciseCatalogItem(event) {
               "\n\nTrotzdem speichern?",
           )
         ) {
+          setExerciseCatalogSaveState("dirty", "Ungespeichert – manuell speichern");
           setExerciseCatalogBusy(false);
           return;
         }
       }
     } catch {
+      setExerciseCatalogSaveState("error", "Prüfung fehlgeschlagen");
       showMessage(
         elements.exerciseCatalogMessage,
         "Die Dublettenprüfung konnte nicht abgeschlossen werden. Bitte erneut versuchen.",
@@ -2739,12 +2758,15 @@ async function saveExerciseCatalogItem(event) {
     : "/api/modules/exercise-catalog";
 
   let payload;
+  setExerciseCatalogSaveState("saving", "Speichert …");
   try {
     payload = await requestJson(path, {
       method: "POST",
       body: JSON.stringify(body),
     });
   } catch (error) {
+    setExerciseCatalogSaveState("error",
+      error?.status === 400 ? "Eingaben prüfen" : "Speicherstand prüfen");
     showMessage(
       elements.exerciseCatalogMessage,
       error?.code === "ULC_WRITE_TEMPORARILY_BUSY"
@@ -3697,7 +3719,7 @@ elements.exerciseCatalogForm?.addEventListener("input", () => {
     !exerciseCatalogEditorReviewMode &&
     exerciseCatalogCanEdit
   ) {
-    exerciseCatalogEditorDirty = true;
+    markExerciseCatalogDirty();
   }
 });
 elements.exerciseCatalogForm?.addEventListener("change", () => {
@@ -3706,10 +3728,16 @@ elements.exerciseCatalogForm?.addEventListener("change", () => {
     !exerciseCatalogEditorReviewMode &&
     exerciseCatalogCanEdit
   ) {
-    exerciseCatalogEditorDirty = true;
+    markExerciseCatalogDirty();
   }
 });
 elements.exerciseCatalogForm?.addEventListener("submit", (event) => void saveExerciseCatalogItem(event));
+window.addEventListener("beforeunload", (event) => {
+  if (!elements.exerciseCatalogEditor?.hidden && exerciseCatalogEditorDirty) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 elements.exerciseCatalogDeactivate?.addEventListener("click", () => void deactivateExerciseCatalogItem());
 elements.exerciseCatalogReactivate?.addEventListener("click", () => void reactivateExerciseCatalogItem());
 elements.exerciseCatalogUsageAdd?.addEventListener("click", () => {
@@ -3738,7 +3766,7 @@ elements.exerciseCatalogParameterAdd?.addEventListener("click", () => {
     !exerciseCatalogEditorReviewMode &&
     exerciseCatalogCanEdit
   ) {
-    exerciseCatalogEditorDirty = true;
+    markExerciseCatalogDirty();
   }
 });
 elements.exerciseCatalogParameters?.addEventListener("click", (event) => {
@@ -3749,7 +3777,7 @@ elements.exerciseCatalogParameters?.addEventListener("click", (event) => {
     exerciseCatalogCanEdit &&
     exerciseCatalogParameterDrafts.length !== before
   ) {
-    exerciseCatalogEditorDirty = true;
+    markExerciseCatalogDirty();
   }
 });
 for (const control of document.querySelectorAll("[data-exercise-catalog-tab]")) {
