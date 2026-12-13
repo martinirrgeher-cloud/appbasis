@@ -593,7 +593,7 @@ export function verifyAnw03ReviewedProductionBridge({
     ANW03_SOURCE_CHAIN[1].changed.every(x=>
       /^[AM]$/.test(x.status)&&reviewedAppSafePath(x.path))&&
     ANW03_SOURCE_CHAIN[1].changed.some(x=>
-      x.status==="M"&&/^apps\\/ulc-linz\\/worker\\//.test(x.path)),
+      x.status==="M"&&x.path.startsWith("apps/ulc-linz/worker/")),
     "ANW-03 previous app must remain non-protected and actually deployable");
   must(classifyReleaseChanges(ANW03_SOURCE_CHAIN[1].changed,{
     baseSha:ANW03_CLEANUP_MERGE,headSha:ANW03_APP_MERGE,
