@@ -754,6 +754,9 @@ function runtime(
       },
     },
     trainingPlans: {
+      async listModuleDependencies() {
+        return { subjects: [], overviewGroups: [], blockTemplates: [] };
+      },
       async listSubjects() {
         return [];
       },
