@@ -986,11 +986,13 @@ describe("generated identity+permissions Worker entrypoint", () => {
     expect(ULC_LINZ_APP_HTML).toContain('id="countdown-settings-open"');
     expect(ULC_LINZ_APP_SCRIPT).toContain('showAppSection("home");');
     expect(ULC_LINZ_APP_SCRIPT).toContain("async function navigateAppSection(section, { deferKindertrainingLoad = false } = {})");
+    // F1.1: menu navigation stays responsive while the old editor remains
+    // mounted and its pending CAS write finishes in the background.
     expect(ULC_LINZ_APP_SCRIPT).toContain(
-      'current === "training-plans" &&\n    section !== "training-plans"',
+      'backgroundFlushAttendanceOnLeave("training-plans"',
     );
     expect(ULC_LINZ_APP_SCRIPT).toContain(
-      "const closed = await closeTrainingPlanEditor(false);",
+      "trainingPlanAutoSavePaused || trainingPlanConflict",
     );
     expect(ULC_LINZ_APP_SCRIPT).toContain("refreshAppAvailability();");
     expect(ULC_LINZ_APP_SCRIPT).toContain(

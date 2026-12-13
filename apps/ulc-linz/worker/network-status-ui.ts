@@ -67,7 +67,7 @@ export const ULC_NETWORK_STATUS_SCRIPT = `
     detail.textContent = {
       initial: "",
       offline: "Neue Änderungen können derzeit nicht übertragen werden. Prüfe den Speicherstatus und verlasse ungespeicherte Eingaben nicht.",
-      restored: "Die Verbindung scheint wieder verfügbar. Ein ausstehender Speichervorgang wird nicht automatisch wiederholt. Prüfe zuerst den Status im Modul.",
+      restored: "Die Verbindung scheint wieder verfügbar. Fehlgeschlagene oder unklare Speicheranfragen werden nicht automatisch wiederholt. Noch nicht gesendete Änderungen können je nach Modul automatisch gespeichert werden. Prüfe den Speicherstatus.",
       checking: "Es wird nur eine lesende Serverabfrage ausgeführt. Keine Trainingsdaten werden gesendet oder erneut gespeichert.",
       unreachable: "Der Server antwortet noch nicht zuverlässig. Prüfe deine Verbindung und wiederhole Speichervorgänge nicht unkontrolliert.",
       confirmed: "Der Server ist erreichbar. Kontrolliere im jeweiligen Modul, ob deine Änderungen tatsächlich gespeichert wurden.",

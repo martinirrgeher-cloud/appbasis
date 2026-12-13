@@ -13,7 +13,7 @@ import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-ed
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
     ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45100, "89eb72e54826d9bf"],
-    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 44888, "90552f2eda5283a4"],
+    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 45719, "11d5e67d3ac9b517"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(checksum);

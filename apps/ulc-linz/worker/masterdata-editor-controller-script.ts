@@ -1097,9 +1097,28 @@ async function deactivateMasterdataEntity(action) {
   }
 }
 
+function setMasterdataSaveState(state, label) {
+  const element = document.querySelector("#masterdata-save-state");
+  if (!element) return;
+  element.hidden = false;
+  element.dataset.state = state;
+  element.textContent = label;
+}
+
+for (const form of document.querySelectorAll(".masterdata-form")) {
+  for (const eventName of ["input", "change"]) {
+    form.addEventListener(eventName, () => {
+      const current = document.querySelector("#masterdata-save-state");
+      if (current?.dataset.state === "saving") return;
+      setMasterdataSaveState("dirty", "Ungespeichert – manuell speichern");
+    });
+  }
+}
+
 async function submitMasterdataForm(path, body, form) {
   if (!masterdataReady || masterdataLoading) return false;
   setMasterdataFormsDisabled(true);
+  setMasterdataSaveState("saving", "Speichert …");
   showMessage(elements.masterdataMessage, "");
   showMessage(elements.masterdataSuccess, "");
   try {
@@ -1109,6 +1128,8 @@ async function submitMasterdataForm(path, body, form) {
         body: JSON.stringify(body),
       });
     } catch (error) {
+      setMasterdataSaveState("error",
+        error?.status === 400 ? "Eingaben prüfen" : "Speicherstand prüfen");
       showMessage(
         elements.masterdataMessage,
         error?.status === 403
@@ -1120,6 +1141,7 @@ async function submitMasterdataForm(path, body, form) {
       return false;
     }
 
+    setMasterdataSaveState("saved", "Gespeichert");
     form?.reset();
     if (form === elements.groupForm) {
       if (elements.groupAttendanceMode) {

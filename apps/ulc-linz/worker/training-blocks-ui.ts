@@ -53,7 +53,7 @@ export const ULC_TRAINING_BLOCKS_HTML = `
                   <div>
                     <p class="eyebrow" id="training-block-editor-eyebrow">Trainingsblock</p>
                     <h2 id="training-block-editor-title">Block bearbeiten</h2>
-                    <span class="training-block-save-state" id="training-block-save-state" data-state="saved">Gespeichert</span>
+                    <span class="training-block-save-state" id="training-block-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</span>
                   </div>
                   <button class="button button--secondary" id="training-block-close" type="button" aria-label="Trainingsblock schließen" title="Schließen">✕</button>
                 </header>

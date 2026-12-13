@@ -25,7 +25,7 @@ describe("ULC training documentation UI", () => {
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).not.toContain("!day.plan ||");
   });
 
-  it("keeps manual save controls above mobile safe areas", () => {
+  it("keeps autosave fallback controls above mobile safe areas", () => {
     expect(ULC_TRAINING_DOCUMENTATION_CSS).toContain("bottom: max(8px, env(safe-area-inset-bottom));");
     expect(ULC_TRAINING_DOCUMENTATION_CSS).toContain(".training-documentation-save-actions { flex-wrap: nowrap; gap: 6px; }");
     expect(ULC_TRAINING_DOCUMENTATION_HTML).toContain('id="training-documentation-complete"');
@@ -50,7 +50,7 @@ describe("ULC training documentation UI", () => {
     );
   });
 
-  it("supports plan handoff, explicit manual save and completion lifecycle", () => {
+  it("supports plan handoff, autosave with manual fallback and completion lifecycle", () => {
     expect(ULC_TRAINING_PLANS_HTML).toContain(
       'id="training-plan-document-open"',
     );
@@ -78,11 +78,14 @@ describe("ULC training documentation UI", () => {
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain(
       '"/reopen"',
     );
-    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).not.toContain(
+    expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain(
       "scheduleTrainingDocumentationSave",
     );
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain(
-      "Bitte zuerst die offenen Änderungen speichern, bevor du die Dokumentation abschließt.",
+      "saveTrainingDocumentationUntilClean()",
+    );
+    expect(ULC_TRAINING_DOCUMENTATION_HTML).toContain(
+      "Änderungen werden automatisch gespeichert.",
     );
   });
 
@@ -94,10 +97,10 @@ describe("ULC training documentation UI", () => {
       '"/refresh-attendance"',
     );
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain(
-      "if (trainingDocumentationDirty)",
+      "trainingDocumentationDirty || trainingDocumentationSaveInFlight",
     );
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).toContain(
-      "Bitte zuerst die offenen Änderungen speichern",
+      "saveTrainingDocumentationUntilClean()",
     );
     expect(ULC_TRAINING_DOCUMENTATION_SCRIPT).not.toContain(
       "trainingDocumentationDirty && !(await saveTrainingDocumentation())",
