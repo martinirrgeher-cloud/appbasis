@@ -16,7 +16,7 @@ describe("ULC youth attendance unsaved-change lifecycle", () => {
   });
 
   it("flushes each youth area in the background without blocking main navigation", () => {
-    const start = ULC_LINZ_APP_SCRIPT.indexOf("async function navigateAppSection(section)");
+    const start = ULC_LINZ_APP_SCRIPT.indexOf("async function navigateAppSection(section, { deferKindertrainingLoad = false } = {})");
     const end = ULC_LINZ_APP_SCRIPT.indexOf('for (const control of document.querySelectorAll("[data-nav-view]"))', start);
     const navigation = ULC_LINZ_APP_SCRIPT.slice(start, end);
     expect(start).toBeGreaterThan(-1);
