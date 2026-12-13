@@ -85,7 +85,7 @@ export function bindingFingerprint(rows){
     "ambiguous duplicate binding");
   // Never fingerprint or persist secret *values*. normalized provider
   // inventories may contain secret_text type/name, not the secret itself.
-  must(rows.every(x=>x.type!=="secret_text"||!Object.hasOwn(x,"text")),
+  must(rows.every(x=>x.type!=="secret_text"||!Object.hasOwn(x,"text")||x.text===null),
     "refusing to serialize a secret value");
   return createHash("sha256").update(JSON.stringify(
     [...rows].sort((a,b)=>a.name.localeCompare(b.name))
@@ -132,7 +132,7 @@ export function assertB31RollbackTarget({
     SHA.test(target.toBuildSha||"")&&
     actualTargetBuildSha===target.toBuildSha&&
     target.success===true&&current.success===true&&
-    target.mode==="release"&&
+    ["release","rollback","legacy-p05"].includes(target.mode)&&
     target.stageTrafficPercent===100&&
     target.productionUnchanged===true&&
     previewCompatible===true&&
@@ -155,8 +155,8 @@ export function makeB31Receipt({
     (previousEvidenceId===null||integer(previousEvidenceId))&&
     (mode==="release"?targetEvidenceId===null:
       integer(targetEvidenceId)&&
-      targetEvidenceId===previousEvidenceId)&&
-    previewCompatibilityEvidence==="stage-v3-70-readonly",
+      targetEvidenceId!==previousEvidenceId)&&
+    SHA.test(fromStageBuildSha||"")&&DIGEST.test(fromStageBindingsDigest||"")&&\n    previewCompatibilityEvidence==="stage-v3-70-readonly",
     "invalid B31 Stage receipt claims");
   return Object.freeze({schema:1,mode,runId,runAttempt:1,
     runSha,headSha:runSha,fromStageVersion,toStageVersion,toBuildSha,
@@ -182,7 +182,7 @@ export function normalizeB31Evidence(deployment,status){
     p.fromStageVersion!==p.toStageVersion&&
     SHA.test(p.toBuildSha||"")&&
     DIGEST.test(p.sourceDigest||"")&&
-    DIGEST.test(p.stageBindingsDigest||"")&&
+    DIGEST.test(p.stageBindingsDigest||"")&&\n    SHA.test(p.fromStageBuildSha||"")&&\n    DIGEST.test(p.fromStageBindingsDigest||"")&&
     VERSION.test(p.observedProductionVersion||"")&&
     (p.previousEvidenceId===null||integer(p.previousEvidenceId))&&
     (p.mode==="release"?p.targetEvidenceId===null:
