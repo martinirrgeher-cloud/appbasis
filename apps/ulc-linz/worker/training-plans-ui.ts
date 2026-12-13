@@ -77,7 +77,7 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <div>
                     <p class="eyebrow">Tagesplan</p>
                     <h2 id="training-plan-editor-title">Training bearbeiten</h2>
-                    <span class="training-plan-save-state" id="training-plan-save-state" data-state="saved">Gespeichert</span>
+                    <span class="training-plan-save-state" id="training-plan-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</span>
                   </div>
                   <div class="training-plan-header-actions">
                     <button class="button button--secondary training-plan-mini" id="training-plan-prev-athlete" type="button" aria-label="Vorheriger Athlet" title="Vorheriger Athlet">←</button>

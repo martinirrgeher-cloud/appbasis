@@ -77,7 +77,7 @@ export const ULC_TRAINING_DOCUMENTATION_HTML = `
 
               <section class="card training-documentation-savebar" id="training-documentation-savebar" hidden>
                 <div>
-                  <strong id="training-documentation-save-state">Gespeichert</strong>
+                  <strong id="training-documentation-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</strong>
                   <small>Änderungen werden bewusst gespeichert.</small>
                 </div>
                 <div class="training-documentation-save-actions">
@@ -885,6 +885,13 @@ function renderTrainingDocumentationDay() {
           : "Entwurf"
       : "Noch nicht begonnen";
   }
+  if (trainingDocumentationElements.saveState && documentation && !completed) {
+    // Switching athlete/day must not leave the previous document's error visible.
+    trainingDocumentationElements.saveState.dataset.state =
+      trainingDocumentationDirty ? "dirty" : "saved";
+    trainingDocumentationElements.saveState.textContent =
+      trainingDocumentationDirty ? "Ungespeichert – manuell speichern" : "Gespeichert";
+  }
   renderTrainingDocumentationProgress();
   if (trainingDocumentationElements.start) {
     trainingDocumentationElements.start.hidden = documentation !== null;
@@ -1226,8 +1233,9 @@ function markTrainingDocumentationDirty() {
   trainingDocumentationDirty = true;
   renderTrainingDocumentationProgress();
   if (trainingDocumentationElements.saveState) {
+    trainingDocumentationElements.saveState.dataset.state = "dirty";
     trainingDocumentationElements.saveState.textContent =
-      "Ungespeicherte Änderungen";
+      "Ungespeichert – manuell speichern";
   }
   renderTrainingDocumentationStatusOnly();
   refreshTrainingDocumentationControls();
@@ -1302,6 +1310,10 @@ async function saveTrainingDocumentation() {
   if (!trainingDocumentationDirty) return true;
 
   setTrainingDocumentationBusy(true);
+  if (trainingDocumentationElements.saveState) {
+    trainingDocumentationElements.saveState.dataset.state = "saving";
+    trainingDocumentationElements.saveState.textContent = "Speichert …";
+  }
   showMessage(trainingDocumentationElements.message, "");
   showMessage(trainingDocumentationElements.success, "");
   try {
@@ -1326,6 +1338,7 @@ async function saveTrainingDocumentation() {
       trainingDocumentationDraftFromSnapshot(payload.documentation);
     trainingDocumentationDirty = false;
     if (trainingDocumentationElements.saveState) {
+      trainingDocumentationElements.saveState.dataset.state = "saved";
       trainingDocumentationElements.saveState.textContent = "Gespeichert";
     }
     showMessage(
@@ -1335,11 +1348,20 @@ async function saveTrainingDocumentation() {
     renderTrainingDocumentationDay();
     return true;
   } catch (error) {
+    if (trainingDocumentationElements.saveState) {
+      trainingDocumentationElements.saveState.dataset.state = "error";
+      trainingDocumentationElements.saveState.textContent =
+        error?.code === "TRAINING_DOCUMENTATION_CONFLICT"
+          ? "Konflikt – neu laden"
+          : error?.code === "ULC_WRITE_TEMPORARILY_BUSY"
+            ? "Speichern gesperrt"
+            : "Speicherstand prüfen";
+    }
     showMessage(
       trainingDocumentationElements.message,
       error?.code === "ULC_WRITE_TEMPORARILY_BUSY"
         ? "Die Speicherung ist vorübergehend gesperrt. Deine Eingaben bleiben erhalten. Bitte den aktuellen Stand prüfen und erneut speichern."
-        : error?.payload?.error?.code === "TRAINING_DOCUMENTATION_CONFLICT"
+        : error?.code === "TRAINING_DOCUMENTATION_CONFLICT"
           ? "Die Dokumentation wurde zwischenzeitlich geändert. Bitte den Tag neu laden."
           : "Die Trainingsdokumentation konnte nicht gespeichert werden.",
     );

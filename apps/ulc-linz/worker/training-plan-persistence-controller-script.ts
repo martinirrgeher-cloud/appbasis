@@ -11,7 +11,11 @@ export const ULC_TRAINING_PLAN_PERSISTENCE_SCRIPT = `function markTrainingPlanDi
   // Keep a same-identity, same-day recovery copy before any delayed network
   // write. Never persist a session token or a whole organization snapshot.
   trainingPlanWriteLeaveBackup(trainingPlanSelected);
-  trainingPlanSetSaveState("dirty", "Speichert automatisch …");
+  trainingPlanSetSaveState("dirty", trainingPlanIsOffline()
+    ? "Offline – ungespeichert"
+    : trainingPlanSaveBusy
+      ? "Weitere Änderungen offen"
+      : "Ungespeichert – Autosave ausstehend");
   refreshTrainingPlanSaveBackButtons();
   refreshTrainingPlanEditorState();
   if (render) renderTrainingPlanItems();
@@ -229,7 +233,7 @@ async function performTrainingPlanSave() {
   if (!trainingPlanDirty) return true;
   if (trainingPlanIsOffline()) {
     // No request was sent: the same-day recovery draft remains intact.
-    trainingPlanSetSaveState("dirty", "Offline – noch nicht gespeichert");
+    trainingPlanSetSaveState("dirty", "Offline – ungespeichert");
     showMessage(trainingPlanElements.editorMessage,
       "Keine Internetverbindung. Der Entwurf bleibt auf diesem Gerät erhalten.");
     return false;
@@ -304,7 +308,7 @@ async function performTrainingPlanSave() {
     if (trainingPlanChangeVersion === version) {
       trainingPlanDirty = false;
       trainingPlanClearLeaveBackup(subjectId, planDate);
-      trainingPlanSetSaveState("saved", "Automatisch gespeichert");
+      trainingPlanSetSaveState("saved", "Gespeichert");
     } else {
       // A user can continue typing while a request is in flight. The first
       // server response supplies the next expectedRevision for the trailing
@@ -344,7 +348,7 @@ async function performTrainingPlanSave() {
       );
       trainingPlanSetSaveState(
         "error",
-        bookingPending ? "Nutzungsbuchung offen" : "Speichern fehlgeschlagen",
+        bookingPending ? "Nutzungsbuchung offen" : "Speicherstand prüfen",
       );
       showMessage(
         trainingPlanElements.editorMessage,
@@ -1279,7 +1283,7 @@ window.addEventListener("offline", () => {
   if (!trainingPlanDirty || !trainingPlanDraft) return;
   cancelTrainingPlanAutoSave();
   if (!trainingPlanSaveBusy) {
-    trainingPlanSetSaveState("dirty", "Offline – noch nicht gespeichert");
+    trainingPlanSetSaveState("dirty", "Offline – ungespeichert");
     showMessage(trainingPlanElements.editorMessage,
       "Keine Internetverbindung. Der Entwurf bleibt auf diesem Gerät erhalten.");
   }

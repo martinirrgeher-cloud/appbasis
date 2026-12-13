@@ -29,7 +29,7 @@ export const ULC_U12_HTML = `
               <div class="card u12-savebar ab-surface">
                 <div>
                   <strong id="u12-count">0 von 0 anwesend</strong>
-                  <small id="u12-save-state" role="status">Training auswählen</small>
+                  <small id="u12-save-state" role="status" aria-live="polite" aria-atomic="true">Training auswählen</small>
                 </div>
                 <button class="button button--secondary" type="button" id="u12-save" aria-label="Speichern erneut versuchen" hidden disabled>Erneut versuchen</button>
               </div>
@@ -730,18 +730,18 @@ function refreshU12Controls() {
       (open > 0 ? " · " + open + " offen" : "");
   }
   if (u12Ui.saveState) {
-    u12Ui.saveState.textContent = u12Saving ? "Wird gespeichert …" :
+    u12Ui.saveState.textContent = u12Saving ? "Speichert …" :
       u12Conflict ? "Konflikt – Liste bitte neu laden" :
       !u12WriteAllowed ? "Keine Schreibberechtigung" :
       cancelled ? "Training wurde abgesagt" :
       u12Loading ? "Namensliste wird geladen …" :
       !u12Snapshot ? "Training auswählen" :
-      u12AutoSaveFailed ? "Automatisches Speichern fehlgeschlagen – erneut versuchen" :
+      u12AutoSaveFailed ? "Speicherstand prüfen – manuell erneut versuchen" :
       u12DirtyDates.size > 0 && u12IsOffline()
-        ? "Offline – ungespeicherte Änderungen nur in dieser Ansicht" :
+        ? "Offline – ungespeichert (nur in dieser Ansicht)" :
       u12DirtyDates.size > 0 && u12ContentTitles.some((title) => !title.trim())
         ? "Kategorie auswählen · Speichern pausiert" :
-      u12DirtyDates.size > 0 ? "Änderungen werden automatisch gespeichert …" :
+      u12DirtyDates.size > 0 ? "Ungespeichert – Autosave ausstehend" :
       u12Snapshot.session === null ? "Noch kein Training erfasst" :
       u12HasUnconfirmedAnswers() ? "Nicht bearbeitete Einträge bleiben unverändert" :
       "Automatisch gespeichert";
@@ -1999,7 +1999,7 @@ async function saveU12Attendance() {
   if (u12IsOffline()) {
     showMessage(u12Ui.message,
       "Keine Internetverbindung. Änderungen noch nicht gespeichert; " +
-      "bitte nicht schließen. Nach Wiederverbindung wird erneut gespeichert.");
+      "bitte diese Ansicht geöffnet lassen. Noch nicht gesendete Änderungen werden nach Wiederverbindung automatisch gespeichert.");
     refreshU12Controls();
     return false;
   }
@@ -2082,9 +2082,9 @@ async function saveU12Attendance() {
       } else if (u12IsOffline()) {
         showMessage(u12Ui.message,
           "Verbindung während des Speicherns verloren. Ergebnis unklar; " +
-          "nach Wiederverbindung bitte manuell „Erneut versuchen“ wählen.");
+          "nach Wiederverbindung zuerst den Speicherstand prüfen und erst dann „Erneut versuchen“ wählen.");
       } else {
-        showMessage(u12Ui.message, "Automatisches Speichern fehlgeschlagen. Änderungen bleiben erhalten.");
+        showMessage(u12Ui.message, "Speicherergebnis nicht bestätigt. Änderungen bleiben in dieser Ansicht – bitte Speicherstand prüfen.");
       }
       return false;
     } finally {
