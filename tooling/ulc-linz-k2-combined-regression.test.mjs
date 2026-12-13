@@ -4,7 +4,7 @@ import { planK2Retention } from "./ulc-linz-k2-retention-plan.mjs";
 import { reconcileK2PrivateMedia } from "./ulc-linz-k2-media-inventory.mjs";
 import { evaluateK2RestoreEvidence } from "./ulc-linz-k2-restore-evidence.mjs";
 import { evaluateK2RecoveryObjectives } from "./ulc-linz-k2-recovery-objectives.mjs";
-import { checkIntegrationInventory, EXPECTED, EXPECTED_HEADS, EXPECTED_BASE_SHA, EXPECTED_FILES } from "./ulc-linz-k2-pr-integration.mjs";
+import {existsSync, readFileSync} from "node:fs";
 
 // This test intentionally imports source from SIX separate pinned draft heads.
 // The CI stages allowlisted files in an ephemeral checkout without git merge,
@@ -95,13 +95,20 @@ test("cross-package: full synthetic gates allow HUMAN REVIEW ONLY, never automat
   assert.equal(rto.deployAuthorized,false);
   assert.equal(rto.enableBackupAuthorized,false);
 });
-test("cross-package: pinned six HEADs and same main base must all be present", () => {
-  const fixture={pullRequests: EXPECTED.map(number=>({
-    number,base:"main",baseSha:EXPECTED_BASE_SHA,draft:true,merged:false,mergeable:true,
-    sha:EXPECTED_HEADS[number],files:[...EXPECTED_FILES[number]],
-    checks:[{status:"completed",conclusion:"success",headSha:EXPECTED_HEADS[number]}],
-  }))};
-  assert.equal(checkIntegrationInventory(fixture).status,"READY_FOR_HUMAN_REVIEW");
-  fixture.pullRequests[0].baseSha="c".repeat(40);
-  assert.equal(checkIntegrationInventory(fixture).status,"BLOCK");
+
+test("B32.5A: retired K2 and M5 workflow entrypoints stay absent; safety operators and tests remain",()=>{
+  const removed=[".github/workflows/ulc-linz-k2-combined-offline-regression.yml",".github/workflows/ulc-linz-k2-operator-release-gates.yml",".github/workflows/ulc-linz-k2-recovery-objectives-regression.yml",".github/workflows/ulc-linz-k2-restore-evidence-regression.yml",".github/workflows/m5-ulc-production-admin-bootstrap.yml","tooling/ulc-linz-k2-pr-integration.mjs","tooling/ulc-linz-k2-pr-integration.test.mjs"];
+  for(const path of removed) assert.equal(existsSync(new URL("../"+path,import.meta.url)),false,path);
+  for(const path of [
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    ".github/workflows/ulc-linz-k2-isolated-restore.yml",
+    ".github/workflows/ulc-linz-k2-offline-restore.yml",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+    ".github/workflows/ulc-linz-production-club-admin.yml",
+    ".github/workflows/ulc-linz-production-club-admin-password-recovery.yml",
+  ]) assert.equal(existsSync(new URL("../"+path,import.meta.url)),true,path);
+  const ci=readFileSync(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  for(const path of ["tooling/ulc-linz-k2-retention-plan.test.mjs","tooling/ulc-linz-k2-media-inventory.test.mjs","tooling/ulc-linz-k2-restore-boundary.test.mjs","tooling/ulc-linz-k2-restore-evidence.test.mjs","tooling/ulc-linz-k2-operator-release-gates.test.mjs","tooling/ulc-linz-k2-recovery-objectives.test.mjs","tooling/ulc-linz-k2-combined-regression.test.mjs"]) assert.ok(ci.includes("./"+path),"K2 test missing from CI: "+path);
 });

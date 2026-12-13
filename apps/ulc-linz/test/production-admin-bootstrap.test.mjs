@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
@@ -74,33 +74,13 @@ describe("ULC production technical administrator bootstrap", () => {
     });
   });
 
-  it("keeps the workflow main-only, protected, serialized and free of deploy or retention actions", async () => {
-    const workflow = await readFile(
-      new URL("../../../.github/workflows/m5-ulc-production-admin-bootstrap.yml", import.meta.url),
-      "utf8",
-    );
-
-    for (const anchor of [
-      "environment: m4-dr",
-      "github.ref == 'refs/heads/main'",
-      "group: m6-ulc-production-runtime-config",
-      "cancel-in-progress: false",
-      "CREATE-ULC-M5-PRODUCTION-ADMIN",
-      "ULC_LINZ_PRODUCTION_ADMIN_PASSWORD",
-      "ULC_LINZ_PRODUCTION_ADMIN_BOOTSTRAP_TARGET: ulc-linz-production",
-      "ULC_LINZ_PRODUCTION_ADMIN_BOOTSTRAP_APPLY: '1'",
-      "node ./apps/ulc-linz/tooling/bootstrap-production-admin.mjs",
-      "username: `ulc.production.admin`",
-    ]) {
-      expect(workflow).toContain(anchor);
-    }
-
-    for (const forbidden of [
-      "wrangler deploy",
-      "workers_dev: true",
-      "RUN-ULC-M5-PRODUCTION-RETENTION",
-    ]) {
-      expect(workflow).not.toContain(forbidden);
-    }
+  it("retired technical-admin workflow is absent while current club-admin and bootstrap guards remain", () => {
+    const root = new URL("../../../", import.meta.url);
+    expect(existsSync(new URL(".github/workflows/m5-ulc-production-admin-bootstrap.yml", root))).toBe(false);
+    for (const path of [
+      ".github/workflows/ulc-linz-production-club-admin.yml",
+      ".github/workflows/ulc-linz-production-club-admin-password-recovery.yml",
+      "apps/ulc-linz/tooling/bootstrap-production-admin.mjs",
+    ]) expect(existsSync(new URL(path, root)), path).toBe(true);
   });
 });
