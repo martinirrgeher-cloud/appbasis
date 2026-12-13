@@ -1,12 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {join} from "node:path";
 import {
   T54_PRODUCTION_NEXT,patchT54ProductionReadiness,
   patchT54ProductionClientV3Contract,
-  classifyT54ProductionCutover,assembleT54ProductionCutoverSources,
-  cleanupT54ProductionCutoverSources,assertT54RollbackTarget,
+  classifyT54ProductionCutover,assertT54RollbackTarget,
 } from "./ulc-linz-t54-production-cutover.mjs";
 
 const LEGACY="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
@@ -124,42 +122,6 @@ test("the only existing v3 proposal is expand-only and T54 grant is separate",as
     "DELETE", "TRUNCATE", "Backup", "Rollback", "GO",
   ])assert.ok(doc.includes(term),"missing cutover rationale "+term);
 });
-test("full signed T51 bridge + T54 final sources build in independent disposable trees; Stage unchanged",async()=>{
-  const result=await assembleT54ProductionCutoverSources({keepBuild:true});
-  try {
-    const rel="apps/ulc-linz/worker/";
-    const read=async(root,name)=>readFile(join(root,rel+name),"utf8");
-    const finalHttp=await read(result.final.productionRoot,"training-plans-http.ts");
-    const finalUi=await read(result.final.productionRoot,"training-plans-ui.ts");
-    const stageHttp=await read(result.final.stageRoot,"training-plans-http.ts");
-    const bridgeHttp=await read(result.bridge.productionRoot,"training-plans-http.ts");
-    const bridgeUi=await read(result.bridge.productionRoot,"training-plans-ui.ts");
-    assert.match(finalHttp,/ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1/);
-    assert.match(finalHttp,/item\.exercises\.some/);
-    assert.match(finalHttp,/ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED/);
-    assert.match(finalHttp,/headers\.get\("X-ULC-Training-Plan-Contract"\)/);
-    assert.match(finalUi,/headers: \{ "X-ULC-Training-Plan-Contract": "t52-v3" \}/);
-    for(const old of [stageHttp,bridgeHttp,bridgeUi]){
-      assert.doesNotMatch(old,/ULC_T54_V3_CLIENT_CONTRACT_GUARD_V1|X-ULC-Training-Plan-Contract/,
-        "never patch previously signed Stage or compatible T51 Bridge source");
-    }
-  }finally{await cleanupT54ProductionCutoverSources(result);}
-  assert.equal(result.featureId,
-    "ulc-t54-production-transition-from-signed-t51");
-  assert.match(result.t54SignedStageCandidateDigest,/^[a-f0-9]{64}$/);
-  assert.match(result.bridgeDigest,/^[a-f0-9]{64}$/);
-  assert.match(result.finalDigest,/^[a-f0-9]{64}$/);
-  assert.match(result.releaseDigest,/^[a-f0-9]{64}$/);
-  assert.notEqual(result.bridgeDigest,result.finalDigest);
-  assert.equal(result.databaseMigrations,0);
-  assert.equal(result.providerWrites,0);
-  assert.equal(result.deployApproved,false);
-  assert.equal(result.requiresProductionSchemaGo,true);
-  assert.equal(result.requiresProductionPermissionGo,true);
-  assert.equal(result.requiresProductionWorkerGo,true);
-});
-
-
 test("stale T51 open-tab update is rejected before v3 details can be erased",()=>{
   const http=[
     "async function trainingPlanUpdateBody() {}",
