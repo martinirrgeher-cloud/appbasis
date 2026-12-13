@@ -79,7 +79,7 @@ test("K03a: backend routes preserve separate kids sessions and shared calendars"
     "protected weekly data must never be cached");
 });
 
-test("K03a: signed T54 -> P01 -> P02 -> P03 -> P04 -> P05 chain and manual release are inventoried",async()=>{
+test("K03a: immutable P01-P05 history and B31 current Stage-only operator remain inventoried",async()=>{
   const [p01,p02,p03,p04,p05,runner,workflow]=await Promise.all([
     read("tooling/ulc-linz-p01-stage-candidate.mjs"),
     read("tooling/ulc-linz-p02-stage-candidate.mjs"),
@@ -97,9 +97,20 @@ test("K03a: signed T54 -> P01 -> P02 -> P03 -> P04 -> P05 chain and manual relea
   assert.ok(p04.includes("graftP04StageIndex"));
   assert.ok(p05.includes("graftP05YouthUi"));
   assert.ok(p05.includes("graftP05StageMetrics"));
-  assert.ok(runner.includes("assembleP05StageCandidate"));
-  assert.ok(runner.includes("requireP05SignedP04Parent(prior,prod)"));
-  assert.ok(runner.includes("databaseMigrations===0"));
+  // Historical P01–P05 assembly remains inspectable and unchanged, but
+  // B31 deliberately no longer uses the outdated P05 candidate as active code.
+  assert.ok(!runner.includes("assembleP05StageCandidate("));
+  assert.ok(runner.includes("P05_REVISION")&&
+    runner.includes("LEGACY_ENV"),
+    "historic P05 evidence must still be authenticated as B31 bootstrap");
+  assert.ok(runner.includes("renderK04CanonicalWorkerConfigs")&&
+    runner.includes("assertB31RollbackTarget")&&
+    runner.includes("previewDatabase()"),
+    "current Stage must be canonical, preview-isolated and rollback-guarded");
+  assert.ok(workflow.includes("B31_ACTION:")&&
+    workflow.includes("B31_GO:")&&
+    !workflow.includes("production-worker-only:"),
+    "active Stage workflow cannot add Production release steps");
   assert.match(workflow,/^\s*workflow_dispatch:/m);
   assert.doesNotMatch(workflow,/^\s*push:/m);
   assert.doesNotMatch(workflow,/^\s*schedule:/m);
