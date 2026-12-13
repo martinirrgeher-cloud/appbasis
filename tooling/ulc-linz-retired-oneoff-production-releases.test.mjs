@@ -192,6 +192,9 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-k05-production-first-source-policy.yml",
   // B32.4A: first-time closed-Worker creation is no longer an operational release.
   ".github/workflows/m6-ulc-production-worker-create.yml",
+  // B32.4B: first private version/deploy require zero previously deployed versions.
+  ".github/workflows/m6-ulc-production-runtime-config.yml",
+  ".github/workflows/m6-ulc-private-production-deploy.yml",
 ]);
 const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-production-only-release.yml",
@@ -551,8 +554,6 @@ test("B32.4A: initial provisioning operators absent and actual security contract
     ".github/workflows/m6-ulc-production-db-binding.yml",
     ".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",
     ".github/workflows/m6-ulc-production-refresh-chain.yml",
-    ".github/workflows/m6-ulc-production-runtime-config.yml",
-    ".github/workflows/m6-ulc-private-production-deploy.yml",
     ".github/workflows/ulc-linz-production-only-release.yml",
     ".github/workflows/ulc-linz-stage-worker-update.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
@@ -650,4 +651,46 @@ test("TP-04: retired T54 one-shot release programs cannot be imported, run or re
   const mainPkg=readFileSync(at("package.json"),"utf8");
   for(const path of tp04RetiredOneShotSources)
     assert.ok(!mainPkg.includes(basename(path)),"retired script in package.json");
+});
+
+// B32.4B: first private version and first private deployment are historical,
+// while protected current release, Hyperdrive maintenance and the M6 refresh
+// chain with its audit and origin contracts remain intact.
+test("B32.4B: closed-worker first-deployment dispatches stay retired without losing refresh/recovery",()=>{
+  const scripts=Object.values(JSON.parse(readFileSync(at("package.json"),"utf8")).scripts||{}).join("\n");
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const path of [
+    ".github/workflows/m6-ulc-production-runtime-config.yml",
+    ".github/workflows/m6-ulc-private-production-deploy.yml",
+    "tooling/ulc-linz-m6-production-runtime-config-workflow.test.mjs",
+    "tooling/ulc-linz-m6-private-production-deploy-workflow.test.mjs",
+  ]){
+    assert.equal(existsSync(at(path)),false,"retired first private deployment workflow/test restored: "+path);
+    assert.ok(!scripts.includes(path),"deleted first-deployment suite still in package scripts: "+path);
+  }
+  assert.ok(existsSync(at("tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs")),
+    "retained private refresh and M5 security smoke source guards missing");
+  assert.ok(scripts.includes("./tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs"),
+    "retained private refresh/M5 smoke suite not run in canonical verify:apps");
+  assert.ok(ci.includes("./tooling/ulc-linz-m6-pilot-lifecycle-contract.test.mjs"),
+    "retained pilot ingress/refresh origin contract not run in CI");
+  for(const path of [
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    ".github/workflows/ulc-linz-k2-isolated-restore.yml",
+    ".github/workflows/ulc-linz-canonical-origin-audit.yml",
+    ".github/workflows/m6-ulc-production-db-binding.yml",
+    ".github/workflows/m6-ulc-provider-state-preflight.yml",
+    ".github/workflows/m6-ulc-production-runtime-refresh-config.yml",
+    ".github/workflows/m6-ulc-private-production-refresh-deploy.yml",
+    ".github/workflows/m6-ulc-production-refresh-chain.yml",
+    ".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",
+  ])assert.ok(existsSync(at(path)),"current release/repair/recovery or retained M6 refresh operator missing: "+path);
+  const refreshTest=readFileSync(at("tooling/ulc-linz-m6-runtime-refresh-workflows.test.mjs"),"utf8");
+  assert.ok(refreshTest.includes("runtime refresh mutations use the dedicated Cloudflare write token"),
+    "M6 refresh provider token separation lost");
+  assert.ok(refreshTest.includes("M5 remote security smoke uses the dedicated write token"),
+    "M5 smoke remote write-token separation lost");
 });
