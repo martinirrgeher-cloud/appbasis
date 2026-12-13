@@ -1092,6 +1092,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   font-size: .75rem;
   font-weight: 700;
 }
+.app-save-state[hidden] { display: none !important; }
 .app-save-state[data-state="dirty"] { background: #fef3c7; color: #92400e; }
 .app-save-state[data-state="saving"] { background: #dbeafe; color: #1d4ed8; }
 .app-save-state[data-state="saved"] { background: #dcfce7; color: #166534; }

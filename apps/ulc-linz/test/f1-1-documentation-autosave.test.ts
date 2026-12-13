@@ -3,6 +3,9 @@ import { ULC_TRAINING_DOCUMENTATION_SCRIPT, ULC_TRAINING_DOCUMENTATION_HTML } fr
 import { ULC_TRAINING_PLAN_PERSISTENCE_SCRIPT } from "../worker/training-plan-persistence-controller-script";
 import { ULC_U12_SCRIPT } from "../worker/u12-ui";
 import { ULC_LINZ_APP_SCRIPT } from "../worker/ui";
+import { ULC_EXERCISE_CATALOG_HTML, ULC_EXERCISE_CATALOG_SCRIPT } from "../worker/exercise-catalog-ui";
+import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-editor-controller-script";
+import { ULC_LINZ_APP_HTML } from "../worker/ui";
 
 afterEach(() => vi.useRealTimers());
 
@@ -183,4 +186,31 @@ describe("F1.1 background documentation autosave", () => {
     expect(u12Mark).not.toContain("u12AutoSaveFailed = false");
     expect(planMark).not.toContain("trainingPlanAutoSavePaused = false");
   });
+
+  it("uses the same manual save semantics in catalog and masterdata", () => {
+    expect(ULC_EXERCISE_CATALOG_HTML).toContain('id="exercise-catalog-save-state"');
+    expect(ULC_EXERCISE_CATALOG_SCRIPT).toContain("markExerciseCatalogDirty()");
+    expect(ULC_EXERCISE_CATALOG_SCRIPT).toContain('setExerciseCatalogSaveState("saving", "Speichert …")');
+    expect(ULC_LINZ_APP_HTML).toContain('id="masterdata-save-state"');
+    expect(ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT).toContain('setMasterdataSaveState("saving", "Speichert …")');
+    expect(ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT).toContain('setMasterdataSaveState("saved", "Gespeichert")');
+  });
+
+  it("prevents data loss and scroll locks on manual editor module changes", () => {
+    expect(ULC_LINZ_APP_SCRIPT).toContain("closeExerciseCatalogEditor(false)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("closeTrainingBlockEditor(false)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("if (trainingPlanPickerMode !== null) closeTrainingPlanPicker()");
+  });
+
+  it("never disables documentation input fields or rebuilds them during autosave", () => {
+    const script = ULC_TRAINING_DOCUMENTATION_SCRIPT;
+    const save = script.slice(script.indexOf("async function performTrainingDocumentationSave()"),
+      script.indexOf("async function trainingDocumentationVerifyBeforeRetry()"));
+    expect(save).not.toContain("setTrainingDocumentationBusy(true)");
+    expect(save).not.toContain("renderTrainingDocumentationDay()");
+    expect(save).toContain("trainingDocumentationSaveBusy = true");
+    expect(script).toContain("!trainingDocumentationCanEdit || trainingDocumentationBusy");
+    expect(script).toContain("cancelTrainingDocumentationAutoSave()");
+  });
+
 });
