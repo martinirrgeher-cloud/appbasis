@@ -18,6 +18,10 @@ import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs"
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview}
   from "./ulc-linz-release-v2-admission.mjs";
+import {
+  isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
+  verifyPinnedCancelledCI,
+} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -210,8 +214,12 @@ async function automaticV2Plan(){
   // Old B26–B31 pinned source-policy exceptions are deliberately retired;
   // the pure admission layer permits only reviewed non-executable ULC
   // tests/docs and an independently reviewed noncritical final app update.
+  const reviewedRetirementCandidate=
+    isExactRetirementPrefix({baseline,compare})&&
+    compare.commits.at(-1)?.sha===sha;
   const maintenanceCandidate=compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
-    compare.total_commits>=2&&compare.total_commits<=7&&
+    ((compare.total_commits>=2&&compare.total_commits<=7)||
+      reviewedRetirementCandidate)&&
     Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&
     compare.commits.at(-1)?.sha===sha;
@@ -242,7 +250,7 @@ async function automaticV2Plan(){
         "V2 maintenance PR source identity differs");
       const priorChanges=readChangedPaths(preceding+".."+segmentSha);
       const [oldReviews,oldComments,oldIssueComments,oldBranchPrs,
-        oldInventories,oldMainCi]=await Promise.all([
+        oldInventories]=await Promise.all([
         github("/pulls/"+prior.number+"/reviews?per_page=100"),
         github("/pulls/"+prior.number+"/comments?per_page=100"),
         github("/issues/"+prior.number+"/comments?per_page=100"),
@@ -253,9 +261,27 @@ async function automaticV2Plan(){
           github("/actions/workflows/"+filename+
             "/runs?event=pull_request&head_sha="+prior.head.sha+
             "&per_page=100&page=1"))),
-        verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),
-          sha:segmentSha,token:env("GH_TOKEN")}).then(Boolean),
       ]);
+      // Exact historic cancelled CI is reported as cancelled, not PASS.
+      // Subsequent current Main CI and all PR-head gates remain mandatory.
+      const cancellationPin=RETIREMENT_CANCELLED_CI[prior.number];
+      let oldMainCi=false,verifiedCancelledCI=false;
+      if(cancellationPin){
+        const [historicRun,historicJobs]=await Promise.all([
+          github("/actions/runs/"+cancellationPin.runId),
+          github("/actions/runs/"+cancellationPin.runId+
+            "/jobs?per_page=100&page=1"),
+        ]);
+        verifiedCancelledCI=verifyPinnedCancelledCI({
+          prNumber:prior.number,mergeSha:segmentSha,
+          run:historicRun,jobs:historicJobs,
+        });
+      }else{
+        oldMainCi=Boolean(await verifyGreenMainCI({
+          repo:env("GITHUB_REPOSITORY"),
+          sha:segmentSha,token:env("GH_TOKEN"),
+        }));
+      }
       must(Array.isArray(oldBranchPrs)&&oldBranchPrs.length>0&&
         oldBranchPrs.length<100,
         "V2 maintenance historical PR branch inventory invalid");
@@ -281,18 +307,45 @@ async function automaticV2Plan(){
         pr:prior,checks:oldChecks,requirePolicy:priorPolicy,
         branchPrs:oldBranchPrs,
       });
-      const verifiedReview=verifyV2SourceChainReview({
+      // PR #955 has one historic P1. Do NOT pass it as clean review:
+      // permit only this immutable, independently remediated finding,
+      // and the pure bridge separately requires reviewed #960 later.
+      const knownP1=prior.number===RETIREMENT_P1_RECOVERY.findingPr&&
+        prior.head.sha===RETIREMENT_P1_RECOVERY.findingHead&&
+        Array.isArray(oldReviews)&&
+        !oldReviews.some(x=>x.state==="CHANGES_REQUESTED")&&
+        oldComments.length===2&&
+        oldComments.filter(x=>
+          x.user?.login==="chatgpt-codex-connector[bot]"&&
+          x.original_commit_id===RETIREMENT_P1_RECOVERY.findingHead&&
+          x.body?.includes("Retain a successful canonical admission-boundary check")
+        ).length===1&&
+        oldComments.filter(x=>
+          x.user?.login==="martinirrgeher-cloud"&&
+          x.original_commit_id===RETIREMENT_P1_RECOVERY.findingHead&&
+          x.body?.includes("PR #960")
+        ).length===1&&
+        oldIssueComments.some(x=>
+          x.user?.login==="chatgpt-codex-connector[bot]"&&
+          x.body?.includes('"commit_sha":"'+RETIREMENT_P1_RECOVERY.findingHead+'"')&&
+          x.body?.includes('"has_any_findings":true')&&
+          x.body?.includes('"has_unresolved_findings":true'));
+      const verifiedReview=knownP1?false:verifyV2SourceChainReview({
         pr:prior,reviews:oldReviews,comments:oldComments,
         issueComments:oldIssueComments,
       });
-      must(verifiedPRGates===true&&verifiedReview===true&&
-        oldMainCi===true,
-        "V2 maintenance PR review/main CI incomplete");
+      must(verifiedPRGates===true&&
+        (verifiedReview===true||knownP1===true)&&
+        (oldMainCi===true||verifiedCancelledCI===true),
+        "V2 source PR review, exact historical CI or P1 recovery evidence incomplete");
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,
-        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
+        verifiedPRGates,verifiedReview,verifiedKnownP1:knownP1,
+        verifiedMainCI:oldMainCi,verifiedCancelledCI});
     }
     maintenanceEvidence={
+      ...(reviewedRetirementCandidate
+        ?{mode:"tp01-reviewed-critical-retirement"}:{}),
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
