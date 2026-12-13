@@ -15,7 +15,7 @@ test("B32.5B: the obsolete eight-step M6 release assistant stays retired", () =>
 });
 
 test("B32.5B: protected release, source, Stage, rollback, M6 and K2 recovery operators survive", () => {
-  for(const path of [".github/workflows/ulc-linz-production-only-release.yml",".github/workflows/ulc-linz-production-only-source-policy.yml",".github/workflows/ulc-linz-stage-worker-update.yml",".github/workflows/ulc-linz-t23-production-rollback.yml",".github/workflows/m6-ulc-production-refresh-chain.yml",".github/workflows/ulc-linz-k2-encrypted-backup.yml",".github/workflows/ulc-linz-k2-isolated-restore.yml",".github/workflows/ulc-linz-k2-offline-restore.yml"]){
+  for(const path of [".github/workflows/ulc-linz-production-only-release.yml",".github/workflows/ulc-linz-production-only-source-policy.yml",".github/workflows/ulc-linz-stage-worker-update.yml",".github/workflows/ulc-linz-t23-production-rollback.yml",".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",".github/workflows/ulc-linz-k2-encrypted-backup.yml",".github/workflows/ulc-linz-k2-isolated-restore.yml",".github/workflows/ulc-linz-k2-offline-restore.yml"]){
     assert.equal(existsSync(new URL(path, ROOT)), true, "retained protected workflow absent: " + path);
   }
   const release = source(".github/workflows/ulc-linz-production-only-release.yml");

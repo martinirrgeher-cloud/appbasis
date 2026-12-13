@@ -90,6 +90,6 @@ describe("G-02 youth attendance: offline safety and reconnection", () => {
     expect(saver).toContain("return false;");
     expect(saver).toContain("if (error?.status === 409)");
     expect(saver).toContain("u12Conflict = true;");
-    expect(saver).toContain("nach Wiederverbindung bitte manuell");
+    expect(saver).toContain("nach Wiederverbindung zuerst den Speicherstand prüfen");
   });
 });

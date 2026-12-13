@@ -157,7 +157,7 @@ test("runtime contract path classifier matches the exact digest scope and exclud
   }
   for (const path of [
     "tooling/ulc-linz-m5-production-evidence-observer.mjs",
-    ".github/workflows/m6-ulc-production-refresh-chain.yml",
+    ".github/workflows/ulc-linz-production-only-release.yml",
     "docs/ULC-LINZ-PRODUCTION-BACKUP-RESTORE.md",
   ]) {
     assert.equal(isUlcLinzProductionRuntimeContractPath(path), false, path);

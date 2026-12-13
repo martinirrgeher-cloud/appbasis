@@ -20,6 +20,7 @@ describe("ULC N07 debounced training-plan autosave", () => {
       let trainingPlansCanEdit = true;
       let trainingPlanConflict = false;
       let trainingPlanDirty = false;
+      let trainingPlanSaveBusy = false;
       let trainingPlanChangeVersion = 0;
       let trainingPlanAutoSavePaused = false;
       let trainingPlanEditorDate = "2026-11-10";
