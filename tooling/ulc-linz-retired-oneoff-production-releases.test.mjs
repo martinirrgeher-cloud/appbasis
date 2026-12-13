@@ -211,11 +211,11 @@ test("B19/B22/B23/B28 retirement: obsolete one-time entrypoints absent, seven li
 });
 test("B19/B32.2: surviving workflows cannot execute retired YAML entrypoints",()=>{
   const workflowDir=at(".github/workflows");
-  for(const file of readdirSync(workflowDir).filter(x=>/\\.ya?ml$/.test(x))){
+  for(const file of readdirSync(workflowDir).filter(x=>/\.ya?ml$/.test(x))){
     const body=readFileSync(at(".github/workflows/"+file),"utf8");
     for(const obsolete of additionalOneOffEntrypoints){
       const name=basename(obsolete);
-      for(const line of body.split("\\n").filter(x=>x.includes(name))){
+      for(const line of body.split("\n").filter(x=>x.includes(name))){
         // T23 rollback verifies a historical immutable git object. This does not
         // execute or dispatch the removed one-shot workflow from current main.
         const historicalT23Provenance=
@@ -228,7 +228,7 @@ test("B19/B32.2: surviving workflows cannot execute retired YAML entrypoints",()
     }
   }
   const rollback=readFileSync(at(".github/workflows/ulc-linz-t23-production-rollback.yml"),"utf8");
-  assert.equal(rollback.split("\\n").filter(line=>line.trim()==="git cat-file -e \"$RELEASE_SHA:.github/workflows/ulc-linz-t23-bundled-production-release.yml\"").length,1,
+  assert.equal(rollback.split("\n").filter(line=>line.trim()==="git cat-file -e \"$RELEASE_SHA:.github/workflows/ulc-linz-t23-bundled-production-release.yml\"").length,1,
     "T23 exact immutable release-source check must survive B32.2");
 });
 
