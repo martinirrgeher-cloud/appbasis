@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,writeFile,rm,copyFile} from "node:fs/promises";
+import {overlayT54SignedTests} from "./ulc-linz-t54-signed-test-fixtures.mjs";
 import {join} from "node:path";
 import {createHash} from "node:crypto";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
@@ -262,14 +263,7 @@ async function build(){
     command("pnpm",["--filter","@appbasis/training-plans","typecheck"],root.stageRoot);
     command("pnpm",["--filter","@appbasis/training-plans","test"],root.stageRoot);
     command("pnpm",["--filter","@appbasis/app-ulc-linz","typecheck"],root.stageRoot);
-    for(const [fixture,target] of [
-      ["exercise-options-lifecycle.test.ts","t54-exercise-options-lifecycle.test.ts"],
-      ["training-block-category-gate.test.ts","t54-training-block-category-gate.test.ts"],
-      ["standard-module-inactive-duplicates.test.ts","t54-standard-module-inactive-duplicates.test.ts"],
-    ]){
-      await copyFile(join(env("GITHUB_WORKSPACE"),"tooling/ulc-linz-t54-fixtures",fixture),
-        join(root.stageRoot,"apps/ulc-linz/test",target));
-    }
+    await overlayT54SignedTests(root.stageRoot);
     command("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run",
       "test/t54-exercise-options-lifecycle.test.ts",
       "test/t54-training-block-category-gate.test.ts",
