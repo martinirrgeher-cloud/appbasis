@@ -190,6 +190,8 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-k05-production-first-release.yml",
   ".github/workflows/ulc-linz-k04-production-source-policy.yml",
   ".github/workflows/ulc-linz-k05-production-first-source-policy.yml",
+  // B32.4A: first-time closed-Worker creation is no longer an operational release.
+  ".github/workflows/m6-ulc-production-worker-create.yml",
 ]);
 const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-production-only-release.yml",
@@ -531,4 +533,49 @@ test("B32.3: retired source-policy workflows remain absent, source regressions r
     ".github/workflows/ulc-linz-t07-protected-athlete-erasure.yml",
     ".github/workflows/ulc-linz-canonical-origin-audit.yml",
   ])assert.ok(existsSync(at(path)),"protected operational workflow removed: "+path);
+});
+
+// B32.4A: only obsolete initial Worker-creation entrypoint/inline-YAML tests
+// have retired; the provider capability, resource and current recovery contracts stay live.
+test("B32.4A: initial provisioning operators absent and actual security contracts retained",()=>{
+  const scripts=Object.values(JSON.parse(readFileSync(at("package.json"),"utf8")).scripts||{}).join("\n");
+  for(const path of [
+    ".github/workflows/m6-ulc-production-worker-create.yml",
+    "tooling/ulc-linz-m6-worker-create-pagination-regression.test.mjs",
+  ]){
+    assert.equal(existsSync(at(path)),false,"retired one-time installation entrypoint or YAML-only test: "+path);
+    assert.ok(!scripts.includes(path),"obsolete installation test still in package scripts: "+path);
+  }
+  for(const path of [
+    ".github/workflows/m6-ulc-provider-state-preflight.yml",
+    ".github/workflows/m6-ulc-production-db-binding.yml",
+    ".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",
+    ".github/workflows/m6-ulc-production-refresh-chain.yml",
+    ".github/workflows/m6-ulc-production-runtime-config.yml",
+    ".github/workflows/m6-ulc-private-production-deploy.yml",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    ".github/workflows/ulc-linz-k2-isolated-restore.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+    ".github/workflows/ulc-linz-canonical-origin-audit.yml",
+  ])assert.ok(existsSync(at(path)),"current provider read, emergency or deployment guard must survive: "+path);
+  for(const path of [
+    "tooling/ulc-linz-m6-provider-state-preflight-workflow.test.mjs",
+    "tooling/ulc-linz-m6-production-db-binding-workflow.test.mjs",
+    "tooling/ulc-linz-m6-production-hyperdrive.test.mjs",
+    "tooling/ulc-linz-m6-production-resource-binding.test.mjs",
+    "tooling/ulc-linz-m6-production-application-db-access.test.mjs",
+    "tooling/ulc-linz-m6-production-worker-create-plan.test.mjs",
+    "tooling/ulc-linz-m6-production-worker-prewrite.test.mjs",
+    "tooling/ulc-linz-m6-codex-regressions.test.mjs",
+  ]){
+    assert.ok(existsSync(at(path)),"real Cloudflare or Hyperdrive security verifier removed: "+path);
+    assert.ok(scripts.includes("./"+path),"real Cloudflare or Hyperdrive security verifier not run in CI: "+path);
+  }
+  const providerTest=readFileSync(at("tooling/ulc-linz-m6-provider-state-preflight-workflow.test.mjs"),"utf8");
+  assert.ok(providerTest.includes("Cloudflare capability rejects readOnly or true-only closed flags"),
+    "provider schema negative tests must stay after removing the historical YAML");
+  assert.ok(!providerTest.includes("m6-ulc-production-worker-create.yml"),
+    "retained provider tests must not read the deleted create workflow");
 });
