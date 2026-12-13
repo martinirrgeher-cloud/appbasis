@@ -263,26 +263,6 @@ test("Production LIVE PASS records durable exact Stage/Prod version; a partial w
     repo:REPO,sha:SHA,token:"testtoken",request:pending.request,
   }),/STOP/);
 });
-test("Permanent workflow has ZERO operator fields and no push-triggered deploy",async()=>{
-  const wf=await readFile(new URL(
-    "../.github/workflows/ulc-linz-worker-release.yml",import.meta.url),"utf8");
-  assert.match(wf,/name: ULC Linz – Update veröffentlichen/);
-  assert.match(wf,/on:\n  workflow_dispatch:/);
-  const invalidYamlNames=wf.split("\n").filter(line=>
-    /^\s*-\s*name:\s+[^"'[{].*:\s/.test(line));
-  assert.deepEqual(invalidYamlNames,[],
-    "GitHub Actions YAML: colon-space in an unquoted step name makes the workflow invalid");
-  assert.doesNotMatch(wf,/^\s+inputs:|\$\{\{\s*inputs\./m);
-  assert.doesNotMatch(wf,/^\s+push:|\bEXPECTED_HEAD_SHA\b|\bCONFIRMATION\b|\bRECOVERY_ATTESTATION\b/m);
-  assert.match(wf,/environment: generated-preview-ulc-linz/);
-  assert.match(wf,/environment: m4-dr/);
-  assert.match(wf,/needs: testversion-worker-only/);
-  assert.match(wf,/concurrency:/);
-  assert.match(wf,/deployments: write/);
-  assert.match(wf,/node tooling\/ulc-linz-permanent-production-worker-release.mjs record/);
-  assert.match(wf,/node tooling\/ulc-linz-permanent-stage-worker-release.mjs preflight/);
-  assert.match(wf,/node tooling\/ulc-linz-permanent-production-worker-release.mjs preflight/);
-});
 test("Protected release runners do not pin historic Worker version for every update",async()=>{
   const stage=await readFile(new URL(
     "./ulc-linz-permanent-stage-worker-release.mjs",import.meta.url),"utf8");

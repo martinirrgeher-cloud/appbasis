@@ -12,7 +12,10 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   B142_RECOVERY_FILES,B16_SIGNED_BASE,B16_RETIRED_SOURCE_FILES,
   verifyV2MaintenancePrefix,V2_MAINTENANCE_SEED_BASE,
   V2_MAINTENANCE_B26_SHA,V2_MAINTENANCE_B26_HEAD,
-  V2_MAINTENANCE_B27_SHA,V2_MAINTENANCE_B27_HEAD} from
+  V2_MAINTENANCE_B27_SHA,V2_MAINTENANCE_B27_HEAD,
+  V2_ANW05A_SIGNED_BASE,V2_ANW05A_B28_SHA,V2_ANW05A_B28_HEAD,
+  V2_ANW05A_APP_SHA,V2_ANW05A_APP_HEAD,
+  V2_ANW05A_B29_SHA,V2_ANW05A_B29_HEAD,V2_ANW05A_POLICY_PR} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -157,6 +160,151 @@ test("ANW-04 admits only exact B26+B27 + #929 policy seed, keeps cumulative risk
   }});
   fail({...seededGood,mainCiPassed:false});
   fail({...seededGood,issueComments:[summary(PREVIOUS)]});
+});
+// ANW-05A: each historical source-only/Stage retirement has a frozen,
+ // independently verified PR final HEAD, one linear squash and exact paths.
+const B28_CHANGES=[
+  {status:"D",path:".github/workflows/ulc-linz-t54-stage-exact-rollback.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t54-stage-guard-recovery-source-policy.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t54-stage-guard-recovery.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t54-stage-rollback-source-policy.yml"},
+  {status:"A",path:"docs/ulc-linz/B28-T54-INCIDENT-RECOVERY-RETIREMENT.md"},
+  {status:"M",path:"tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-exact-rollback.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-exact-rollback.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-guard-recovery.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-guard-recovery.test.mjs"},
+];
+const ANW05A_APP_CHANGES=[
+  {status:"A",path:"apps/ulc-linz/test/anw05a-kids-one-snapshot.test.ts"},
+  {status:"M",path:"apps/ulc-linz/test/youth-attendance-parity.test.ts"},
+  {status:"M",path:"apps/ulc-linz/worker/index.ts"},
+  {status:"M",path:"apps/ulc-linz/worker/youth-area-service.ts"},
+];
+const B29_CHANGES=[
+  {status:"M",path:".github/workflows/ulc-linz-k03c-canonical-build.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-k04-canonical-stage-recovery.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-k04-canonical-stage-release.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-k04-stage-fix-release.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-k04-stage-fix-source-policy.yml"},
+  {status:"A",path:"docs/ulc-linz/B29-K04-STAGE-INCIDENT-RETIREMENT.md"},
+  {status:"D",path:"tooling/ulc-linz-k04-canonical-stage-recovery.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-k04-canonical-stage-release.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-k04-stage-fix-contract.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-k04-stage-fix-release.mjs"},
+  {status:"D",path:"tooling/ulc-linz-k04-stage-fix-workflow.test.mjs"},
+  {status:"M",path:"tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"},
+];
+const ANW05A_POLICY_CHANGES=[
+  {status:"A",path:"docs/ulc-linz/ANW-05A-PRODUCTION-ADMISSION.md"},
+  {status:"M",path:"tooling/ulc-linz-production-only-release.mjs"},
+  {status:"M",path:"tooling/ulc-linz-release-v2-admission.mjs"},
+  {status:"M",path:"tooling/ulc-linz-release-v2-admission.test.mjs"},
+];
+const b28Pr=maintenancePr(931,V2_ANW05A_B28_SHA,V2_ANW05A_B28_HEAD);
+const anw05aPr=maintenancePr(933,V2_ANW05A_APP_SHA,V2_ANW05A_APP_HEAD);
+const b29Pr=maintenancePr(932,V2_ANW05A_B29_SHA,V2_ANW05A_B29_HEAD);
+const b28Segment={
+  pr:b28Pr,previousSha:V2_ANW05A_SIGNED_BASE,changes:B28_CHANGES,
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+};
+const anw05aSegment={
+  pr:anw05aPr,previousSha:V2_ANW05A_B28_SHA,changes:ANW05A_APP_CHANGES,
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+};
+const b29Segment={
+  pr:b29Pr,previousSha:V2_ANW05A_APP_SHA,changes:B29_CHANGES,
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  verifiedK03cBundle:true,
+};
+const anw05aFinalPr={
+  ...pr,number:V2_ANW05A_POLICY_PR,
+  merged_at:"2026-12-13T14:00:00Z",
+};
+const anw05aCompare={
+  status:"ahead",total_commits:4,
+  commits:[
+    {sha:V2_ANW05A_B28_SHA},{sha:V2_ANW05A_APP_SHA},
+    {sha:V2_ANW05A_B29_SHA},{sha:SHA},
+  ],
+};
+const anw05aSeedGood={...good,
+  baseline:{...baseline,sourceSha:V2_ANW05A_SIGNED_BASE},
+  pr:anw05aFinalPr,compare:anw05aCompare,
+  changes:[
+    ...B28_CHANGES,...ANW05A_APP_CHANGES,
+    ...B29_CHANGES.filter(x=>!B28_CHANGES.some(y=>y.path===x.path)),
+    ...ANW05A_POLICY_CHANGES,
+  ],
+  maintenanceEvidence:{
+    segments:[b28Segment,anw05aSegment,b29Segment],
+    finalChanges:ANW05A_POLICY_CHANGES,
+  },
+};
+test("ANW-05A: exactly B28 → app #933 → B29 → policy #935 is one-time CRITICAL",()=>{
+  const plan=admitV2Release(anw05aSeedGood);
+  assert.equal(plan.sourceMode,"one-time-anw05a-post-cleanup-policy-seed");
+  assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.sourceDiffPaths.length,29);
+  fail({...anw05aSeedGood,maintenanceEvidence:undefined});
+  fail({...anw05aSeedGood,baseline:{...baseline,sourceSha:V2_MAINTENANCE_SEED_BASE}});
+  fail({...anw05aSeedGood,mainCiPassed:false});
+  fail({...anw05aSeedGood,issueComments:[summary(PREVIOUS)]});
+  fail({...anw05aSeedGood,compare:{...anw05aCompare,total_commits:5}});
+  fail({...anw05aSeedGood,compare:{...anw05aCompare,commits:[
+    {sha:V2_ANW05A_APP_SHA},{sha:V2_ANW05A_B28_SHA},
+    {sha:V2_ANW05A_B29_SHA},{sha:SHA},
+  ]}});
+  fail({...anw05aSeedGood,compare:{...anw05aCompare,commits:[
+    {sha:V2_ANW05A_B28_SHA},{sha:V2_ANW05A_APP_SHA},
+    {sha:PREVIOUS},{sha:SHA},
+  ]}});
+  fail({...anw05aSeedGood,pr:{...anw05aFinalPr,number:V2_ANW05A_POLICY_PR+1}});
+  for(const mutated of [
+    ANW05A_POLICY_CHANGES.slice(1),
+    [...ANW05A_POLICY_CHANGES,{status:"M",path:".github/workflows/ci.yml"}],
+    ANW05A_POLICY_CHANGES.map((x,i)=>i===0?{...x,status:"D"}:x),
+    ANW05A_POLICY_CHANGES.map((x,i)=>i===1?{...x,path:"apps/ulc-linz/worker/authorization.ts"}:x),
+  ])fail({...anw05aSeedGood,maintenanceEvidence:{
+    segments:[b28Segment,anw05aSegment,b29Segment],finalChanges:mutated,
+  }});
+  for(const [index,alter] of [
+    [0,{...b28Segment,verifiedReview:false}],
+    [0,{...b28Segment,verifiedPRGates:false}],
+    [0,{...b28Segment,verifiedMainCI:false}],
+    [0,{...b28Segment,previousSha:PREVIOUS}],
+    [0,{...b28Segment,pr:{...b28Pr,head:{...b28Pr.head,sha:HEAD}}}],
+    [0,{...b28Segment,changes:B28_CHANGES.slice(1)}],
+    [0,{...b28Segment,changes:B28_CHANGES.map((x,i)=>
+      i===0?{...x,path:".github/workflows/ulc-linz-production-only-release.yml"}:x)}],
+    [1,{...anw05aSegment,verifiedReview:false}],
+    [1,{...anw05aSegment,verifiedPRGates:false}],
+    [1,{...anw05aSegment,verifiedMainCI:false}],
+    [1,{...anw05aSegment,previousSha:PREVIOUS}],
+    [1,{...anw05aSegment,pr:{...anw05aPr,head:{...anw05aPr.head,sha:HEAD}}}],
+    [1,{...anw05aSegment,changes:ANW05A_APP_CHANGES.slice(1)}],
+    [1,{...anw05aSegment,changes:[...ANW05A_APP_CHANGES,
+      {status:"M",path:"apps/ulc-linz/worker/authorization.ts"}]}],
+    [2,{...b29Segment,verifiedReview:false}],
+    [2,{...b29Segment,verifiedPRGates:false}],
+    [2,{...b29Segment,verifiedMainCI:false}],
+    [2,{...b29Segment,verifiedK03cBundle:false}],
+    [2,{...b29Segment,previousSha:PREVIOUS}],
+    [2,{...b29Segment,pr:{...b29Pr,head:{...b29Pr.head,sha:HEAD}}}],
+    [2,{...b29Segment,changes:B29_CHANGES.slice(1)}],
+    [2,{...b29Segment,changes:B29_CHANGES.map((x,i)=>
+      i===0?{...x,status:"D"}:x)}],
+  ]){
+    const changed=[b28Segment,anw05aSegment,b29Segment];
+    changed[index]=alter;
+    fail({...anw05aSeedGood,maintenanceEvidence:{
+      segments:changed,finalChanges:ANW05A_POLICY_CHANGES,
+    }});
+  }
+  fail({...anw05aSeedGood,maintenanceEvidence:{
+    segments:[anw05aSegment,b28Segment,b29Segment],
+    finalChanges:ANW05A_POLICY_CHANGES,
+  }});
 });
 const genericPr=maintenancePr(1100,PREVIOUS,HEAD);
 const genericSegment={pr:genericPr,previousSha:V2_MAINTENANCE_SEED_BASE,

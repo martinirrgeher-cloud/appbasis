@@ -192,6 +192,143 @@ const ANW04_SEED_PATHS=[
   ["M","tooling/ulc-linz-release-v2-admission.mjs"],
   ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
 ];
+// Exact, one-time source admission after the signed ANW-04 Production release.
+export const V2_ANW05A_SIGNED_BASE="0576c410dacbbbe73c37178f07c9fc39ac8e245b";
+export const V2_ANW05A_B28_SHA="cadafa0e775a61b0d5af829dac96f075e452fe09";
+export const V2_ANW05A_B28_HEAD="c571d4f0f078c560393f5fc431754ca8b1cd25a3";
+export const V2_ANW05A_APP_SHA="7670200757aea7c4f13c52b4d54df215f82e5283";
+export const V2_ANW05A_APP_HEAD="fb6e5d3ac15f0a64cf88ccce81cb4e0dadf75a86";
+export const V2_ANW05A_B29_SHA="3ce052c782c868e53b8aa445dbd71dbd2e06b3b4";
+export const V2_ANW05A_B29_HEAD="c1058712a6cafb647f7261ab0dbc824feb5b5b98";
+export const V2_ANW05A_POLICY_PR=935;
+const B28_RETIRED_PATHS=[
+  [
+    "D",
+    ".github/workflows/ulc-linz-t54-stage-exact-rollback.yml"
+  ],
+  [
+    "D",
+    ".github/workflows/ulc-linz-t54-stage-guard-recovery-source-policy.yml"
+  ],
+  [
+    "D",
+    ".github/workflows/ulc-linz-t54-stage-guard-recovery.yml"
+  ],
+  [
+    "D",
+    ".github/workflows/ulc-linz-t54-stage-rollback-source-policy.yml"
+  ],
+  [
+    "A",
+    "docs/ulc-linz/B28-T54-INCIDENT-RECOVERY-RETIREMENT.md"
+  ],
+  [
+    "M",
+    "tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-t54-stage-exact-rollback.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-t54-stage-exact-rollback.test.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-t54-stage-guard-recovery.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-t54-stage-guard-recovery.test.mjs"
+  ]
+];
+const ANW05A_APP_PATHS=[
+  [
+    "A",
+    "apps/ulc-linz/test/anw05a-kids-one-snapshot.test.ts"
+  ],
+  [
+    "M",
+    "apps/ulc-linz/test/youth-attendance-parity.test.ts"
+  ],
+  [
+    "M",
+    "apps/ulc-linz/worker/index.ts"
+  ],
+  [
+    "M",
+    "apps/ulc-linz/worker/youth-area-service.ts"
+  ]
+];
+const B29_RETIRED_PATHS=[
+  [
+    "M",
+    ".github/workflows/ulc-linz-k03c-canonical-build.yml"
+  ],
+  [
+    "D",
+    ".github/workflows/ulc-linz-k04-canonical-stage-recovery.yml"
+  ],
+  [
+    "D",
+    ".github/workflows/ulc-linz-k04-canonical-stage-release.yml"
+  ],
+  [
+    "D",
+    ".github/workflows/ulc-linz-k04-stage-fix-release.yml"
+  ],
+  [
+    "D",
+    ".github/workflows/ulc-linz-k04-stage-fix-source-policy.yml"
+  ],
+  [
+    "A",
+    "docs/ulc-linz/B29-K04-STAGE-INCIDENT-RETIREMENT.md"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-k04-canonical-stage-recovery.test.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-k04-canonical-stage-release.test.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-k04-stage-fix-contract.test.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-k04-stage-fix-release.mjs"
+  ],
+  [
+    "D",
+    "tooling/ulc-linz-k04-stage-fix-workflow.test.mjs"
+  ],
+  [
+    "M",
+    "tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"
+  ]
+];
+const ANW05A_POLICY_PATHS=[
+  [
+    "A",
+    "docs/ulc-linz/ANW-05A-PRODUCTION-ADMISSION.md"
+  ],
+  [
+    "M",
+    "tooling/ulc-linz-production-only-release.mjs"
+  ],
+  [
+    "M",
+    "tooling/ulc-linz-release-v2-admission.mjs"
+  ],
+  [
+    "M",
+    "tooling/ulc-linz-release-v2-admission.test.mjs"
+  ]
+];
 const sameMaintenancePaths=(changes,expected)=>
   Array.isArray(changes)&&changes.length===expected.length&&
   JSON.stringify(changes.map(x=>[x.status,x.path])
@@ -217,6 +354,16 @@ export function verifyV2MaintenancePrefix({
     compare.commits[0]?.sha===V2_MAINTENANCE_B26_SHA&&
     compare.commits[1]?.sha===V2_MAINTENANCE_B27_SHA&&
     finalPr.number===929&&sameMaintenancePaths(finalChanges,ANW04_SEED_PATHS);
+  // ANW-05A's deployable app commit lies BETWEEN two independently reviewed,
+  // historical Stage-only retirements. No generic protected-path exemption.
+  const anw05aSeed=baseline.sourceSha===V2_ANW05A_SIGNED_BASE&&
+    compare.total_commits===4&&
+    compare.commits[0]?.sha===V2_ANW05A_B28_SHA&&
+    compare.commits[1]?.sha===V2_ANW05A_APP_SHA&&
+    compare.commits[2]?.sha===V2_ANW05A_B29_SHA&&
+    finalPr.number===V2_ANW05A_POLICY_PR&&
+    sameMaintenancePaths(finalChanges,ANW05A_POLICY_PATHS);
+  const exactSeed=seed||anw05aSeed;
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
@@ -238,20 +385,32 @@ export function verifyV2MaintenancePrefix({
       pr.head.sha===V2_MAINTENANCE_B27_HEAD&&
       s.verifiedPermanentPolicy===true&&
       sameMaintenancePaths(s.changes,B27_RETIRED_PATHS);
+    const b28=anw05aSeed&&i===0&&pr.number===931&&
+      pr.head.sha===V2_ANW05A_B28_HEAD&&
+      sameMaintenancePaths(s.changes,B28_RETIRED_PATHS);
+    const anw05aApp=anw05aSeed&&i===1&&pr.number===933&&
+      pr.head.sha===V2_ANW05A_APP_HEAD&&
+      sameMaintenancePaths(s.changes,ANW05A_APP_PATHS);
+    // B29 changed the canonical build workflow, so require K03c's own
+    // independent exact-final-HEAD first-attempt dual-target bundle PASS.
+    const b29=anw05aSeed&&i===2&&pr.number===932&&
+      pr.head.sha===V2_ANW05A_B29_HEAD&&
+      s.verifiedK03cBundle===true&&
+      sameMaintenancePaths(s.changes,B29_RETIRED_PATHS);
     const ordinary=Array.isArray(s.changes)&&s.changes.length>0&&
       s.changes.length<=25&&s.changes.every(x=>
         ["A","M"].includes(x.status)&&reviewedAppSafePath(x.path)&&
         (/^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path)||
          /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(x.path)))&&
       s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
-    must(b26||b27||(!seed&&ordinary),
+    must(b26||b27||b28||anw05aApp||b29||(!exactSeed&&ordinary),
       "maintenance cannot change workflows, protected tests, policy or runtime");
     previous=commit;
   }
-  must(finalChanges.length<=60&&(seed||finalChanges.every(x=>
+  must(finalChanges.length<=60&&(exactSeed||finalChanges.every(x=>
     ["A","M"].includes(x.status)&&reviewedAppSafePath(x.path))),
     "last PR is not a reviewed safe app update or exact ANW-04 seed");
-  if(!seed){
+  if(!exactSeed){
     const risk=classifyReleaseChanges(finalChanges,{
       baseSha:previous,headSha:mainSha,
     }).risk;
@@ -265,8 +424,9 @@ export function verifyV2MaintenancePrefix({
     sourceCommits:Object.freeze(segments.map(s=>s.pr.merge_commit_sha)),
     latestSource:mainSha,
     sourceMode:seed?"one-time-anw04-v2-maintenance-seed":
+      anw05aSeed?"one-time-anw05a-post-cleanup-policy-seed":
       "reviewed-source-only-maintenance-then-app",
-    seed,noProviderMutation:true,
+    seed:exactSeed,noProviderMutation:true,
   });
 }
 
@@ -429,7 +589,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!sourceChain||risk==="CRITICAL",
     "reviewed source chain cannot downclassify protected historical changes");
   must(!maintenance||(!maintenance.seed||risk==="CRITICAL"),
-    "ANW-04 policy seed remains security-critical");
+    "one-time protected policy seed remains security-critical");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
