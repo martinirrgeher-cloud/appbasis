@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile,readdir} from "node:fs/promises";
 import {join} from "node:path";
+import {createHash} from "node:crypto";
 import {patchT52TrainingPlansUi,assembleT52IndividualSets,cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
 async function compiled() {
@@ -109,6 +110,12 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
   const read=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
   const candidatePath="apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql";
   const candidate=await read(candidatePath);
+  // TP-04: move the immutable T52/v3 SQL blob proof out of the retired
+  // one-shot T54 Production uploader into a still-running source test.
+  const bytes=Buffer.from(candidate,"utf8");
+  const blob=createHash("sha1").update("blob "+bytes.length+"\0").update(bytes).digest("hex");
+  assert.equal(blob,"97ce7a43b3bfce84a4a4c2f238a6ca80020a3afb",
+    "T52 reviewed v3 migration blob changed");
   const proposal=await read("apps/ulc-linz/proposals/t52-training-plan-individual-sets.sql");
   const normalized=sql=>sql.split("\n").filter(line=>!line.trimStart().startsWith("--")).join("\n").trim();
   assert.equal(normalized(candidate),normalized(proposal));

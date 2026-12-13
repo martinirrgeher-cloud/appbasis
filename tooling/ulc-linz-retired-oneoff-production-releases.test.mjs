@@ -579,3 +579,75 @@ test("B32.4A: initial provisioning operators absent and actual security contract
   assert.ok(!providerTest.includes("m6-ulc-production-worker-create.yml"),
     "retained provider tests must not read the deleted create workflow");
 });
+
+const tp04RetiredOneShotSources=Object.freeze([
+  "tooling/ulc-linz-t54-stage-only-release.mjs",
+  "tooling/ulc-linz-t54-stage-only-release.test.mjs",
+  "tooling/ulc-linz-t54-production-release.mjs",
+  "tooling/ulc-linz-t54-production-release.test.mjs",
+  "tooling/ulc-linz-t54-option-offline-check.mjs",
+  "tooling/ulc-linz-t54-production-offline-check.mjs",
+  "tooling/ulc-linz-t54-signed-test-fixtures.mjs"
+]);
+test("TP-04: retired T54 one-shot release programs cannot be imported, run or reintroduced",()=>{
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const path of tp04RetiredOneShotSources){
+    assert.equal(existsSync(at(path)),false,"retired T54 executable or fixture survives: "+path);
+    assert.ok(!ci.includes("./"+path),"obsolete test still runs in CI: "+path);
+  }
+  for(const required of [
+    "tooling/ulc-linz-t52-stage-only-release.mjs",
+    "tooling/ulc-linz-t52-stage-provenance.mjs",
+    "tooling/ulc-linz-t54-stage-provenance.mjs",
+    "tooling/ulc-linz-t54-stage-guard-recovery-provenance.mjs",
+    "tooling/ulc-linz-t54-production-provenance.mjs",
+    "tooling/ulc-linz-t54-production-readiness.mjs",
+    "tooling/ulc-linz-t54-production-cutover.mjs",
+    "tooling/ulc-linz-t54-option-overlay.mjs",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    "apps/ulc-linz/test/k03b-t54-exercise-options-lifecycle.test.ts",
+    "apps/ulc-linz/test/k03b-t54-training-block-category-gate.test.ts",
+    "apps/ulc-linz/test/k03b-t54-standard-module-inactive-duplicates.test.ts",
+  ])assert.ok(existsSync(at(required)),"active T54 safety/source must stay: "+required);
+  for(const suite of [
+    "tooling/ulc-linz-t52-stage-only-release.test.mjs",
+    "tooling/ulc-linz-t52-individual-sets.test.mjs",
+    "tooling/ulc-linz-t52-stage-provenance.test.mjs",
+    "tooling/ulc-linz-t54-option-overlay.test.mjs",
+    "tooling/ulc-linz-t54-production-cutover.test.mjs",
+    "tooling/ulc-linz-t54-production-provenance.test.mjs",
+    "tooling/ulc-linz-t54-production-readiness.test.mjs",
+    "tooling/ulc-linz-t54-stage-provenance.test.mjs",
+  ])assert.ok(ci.includes("./"+suite),"retained live safety proof not in CI: "+suite);
+
+  // Strictly reject all executable/script references to the retired source
+  // paths, including dormant workflows or unexecuted module imports.
+  // Immutable Git objects remain available through signed git SHA history.
+  const directories=["tooling","apps","modules","packages",".github/workflows"];
+  const stack=directories.map(at);
+  while(stack.length){
+    const dir=stack.pop();
+    for(const entry of readdirSync(dir,{withFileTypes:true})){
+      if(entry.isDirectory()){
+        if(!["node_modules","dist",".git","build",".cache"].includes(entry.name))
+          stack.push(resolve(dir,entry.name));
+        continue;
+      }
+      if(!entry.isFile()||!/\.(?:mjs|cjs|js|ts|tsx|json|yaml|yml)$/.test(entry.name))
+        continue;
+      const file=resolve(dir,entry.name);
+      if(file===at("tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"))continue;
+      const source=readFileSync(file,"utf8");
+      for(const path of tp04RetiredOneShotSources){
+        const name=basename(path);
+        assert.ok(!source.includes(name),
+          "retired one-shot script/test still referenced: "+file+" -> "+name);
+      }
+    }
+  }
+  const mainPkg=readFileSync(at("package.json"),"utf8");
+  for(const path of tp04RetiredOneShotSources)
+    assert.ok(!mainPkg.includes(basename(path)),"retired script in package.json");
+});
