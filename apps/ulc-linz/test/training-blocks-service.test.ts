@@ -352,6 +352,31 @@ describe("ULC training block adapter", () => {
     ).resolves.toMatchObject({ currentRevision: 1 });
   });
 
+  it("reuses the verified current block for update category checks without a redundant full read", async () => {
+    const { blocks, service } = createService();
+    const created = await service.create("org-1", {
+      name: "Original block",
+      audienceId: "group-active",
+      exercises: [{ exerciseId: "exercise-1" }],
+    });
+    const readCurrent = vi.spyOn(blocks, "findCurrent");
+    const result = await service.update("org-1", created.id, 1, {
+      name: "Renamed block",
+      audienceId: "group-active",
+      exercises: [{
+        itemId: created.revision.exercises[0]!.itemId,
+        exerciseId: "exercise-1",
+      }],
+    });
+    expect(result).toMatchObject({
+      currentRevision: 2,
+      revision: { name: "Renamed block" },
+    });
+    // The domain service still performs its own authoritative revision check.
+    expect(readCurrent).toHaveBeenCalledTimes(1);
+    expect(readCurrent).toHaveBeenCalledWith("org-1", created.id);
+  });
+
   it("reports a stale revision before validating changed references", async () => {
     const { blocks, service } = createService();
     const created = await service.create("org-1", {
