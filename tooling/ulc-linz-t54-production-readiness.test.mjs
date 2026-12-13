@@ -270,9 +270,8 @@ test("Prod v2 legacy baseline requires strict option DELETE=false, TRUNCATE=fals
     {workerPhase:"legacy",stageEvidenceValid:true,backupValid:false},
   ])stop(()=>classifyT54ReadOnlyBaseline(baseRow,options));
 });
-test("operator workflow only GET, read-only SQL, no deploy/grant/API write",async()=>{
+test("retained T54 production Hyperdrive helper is read-only and refuses provider writes",async()=>{
   const script=await readFile("tooling/ulc-linz-t54-production-readiness.mjs","utf8");
-  const wf=await readFile(".github/workflows/ulc-linz-t54-production-readiness.yml","utf8");
   assert.match(script,/SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
   assert.match(script,/FROM pg_catalog.pg_attribute/);
   assert.match(script,/AND NOT attisdropped/);
@@ -290,9 +289,4 @@ test("operator workflow only GET, read-only SQL, no deploy/grant/API write",asyn
   assert.match(script,/assertT54ProductionAuthSecret/);
   assert.match(script,/assembleT54ProductionCutoverSources\(\)/);
   assert.doesNotMatch(script,/\bmethod\s*:\s*["'](?:POST|PATCH|PUT|DELETE)["']/);
-  assert.doesNotMatch(wf,/CLOUDFLARE_API_WRITE_TOKEN|deployments:\s*write|wrangler.*(?:deploy|upload)|mcp__Neon__run_sql/);
-  assert.match(wf,/environment:\s*m4-dr/);
-  assert.match(wf,/workflow_dispatch:/);
-  assert.match(wf,/node tooling\/ulc-linz-t54-production-readiness.mjs check/);
-  assert.doesNotMatch(wf,/^\s+inputs:/m);
 });

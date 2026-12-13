@@ -102,6 +102,7 @@ const removedWorkflowOnlyContracts=[
   "ulc-linz-t41-prod-release.test.mjs",
   "ulc-linz-t41-source-preflight-workflow.test.mjs",
   "ulc-linz-t26-t23-baseline-workflow.test.mjs",
+  "ulc-linz-t54-stage-readiness.test.mjs",
 ];
 
 test("B21: retired T11–T18 tests absent; T19 and canonical V2 release security tests run in CI",()=>{
@@ -142,6 +143,9 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-t40-prod-banner-only-release.yml",
   ".github/workflows/ulc-linz-t41-catalog-production-release.yml",
   ".github/workflows/ulc-linz-t41-catalog-source-preflight.yml",
+  // B27: historical T54 one-shot readiness checks are obsolete after signed V2 Production.
+  ".github/workflows/ulc-linz-t54-production-readiness.yml",
+  ".github/workflows/ulc-linz-t54-stage-readiness.yml",
   // B26: historic T23-version-only manual readiness expired after current V2/K04.
   ".github/workflows/ulc-linz-t26-t23-baseline-readonly.yml",
   ".github/workflows/ulc-linz-t38-one-sheet-offline.yml",
@@ -217,8 +221,7 @@ const stillConsumedReleaseTests=Object.freeze([
   "tooling/ulc-linz-t54-stage-provenance.test.mjs",
   "tooling/ulc-linz-t52-stage-provenance.test.mjs",
   "tooling/ulc-linz-t52-individual-sets.test.mjs",
-  "tooling/ulc-linz-t54-option-overlay.test.mjs",
-  "tooling/ulc-linz-t54-stage-readiness.test.mjs"
+  "tooling/ulc-linz-t54-option-overlay.test.mjs"
 ]);
 test("B19: migrated orphaned release provenance, readiness, SQL and source security suites are executed by CI",()=>{
  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
@@ -229,4 +232,27 @@ test("B19: migrated orphaned release provenance, readiness, SQL and source secur
    assert.equal(existsSync(at(path)),true,"essential historical verifier test missing: "+path);
    assert.ok(ci.includes("./"+path),"essential historical verifier test no longer executed by CI: "+path);
  }
+});
+
+test("B27: retired T54 readiness source stays absent while signed recovery is retained",()=>{
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const path of [
+    "tooling/ulc-linz-t54-stage-readiness.mjs",
+    "tooling/ulc-linz-t54-stage-readiness.test.mjs",
+  ]){
+    assert.equal(existsSync(at(path)),false,"retired T54 readiness-only source must stay absent: "+path);
+    assert.ok(!ci.includes("./"+path),"obsolete T54 readiness source must not run in CI: "+path);
+  }
+  for(const path of [
+    "tooling/ulc-linz-t54-production-readiness.mjs",
+    "tooling/ulc-linz-t54-production-readiness.test.mjs",
+    "tooling/ulc-linz-t54-stage-guard-recovery.mjs",
+    "tooling/ulc-linz-t54-stage-exact-rollback.mjs",
+    ".github/workflows/ulc-linz-t54-stage-guard-recovery.yml",
+    ".github/workflows/ulc-linz-t54-stage-exact-rollback.yml",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+  ])assert.equal(existsSync(at(path)),true,"preserved K04/Recovery/Backup path missing: "+path);
+  assert.ok(ci.includes("./tooling/ulc-linz-t54-production-readiness.test.mjs"),
+    "K04 still consumes historical production Hyperdrive readback safety test");
 });

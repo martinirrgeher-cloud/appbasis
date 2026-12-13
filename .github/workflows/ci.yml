@@ -286,8 +286,7 @@ jobs:
             ./tooling/ulc-linz-t54-stage-provenance.test.mjs \
             ./tooling/ulc-linz-t52-stage-provenance.test.mjs \
             ./tooling/ulc-linz-t52-individual-sets.test.mjs \
-            ./tooling/ulc-linz-t54-option-overlay.test.mjs \
-            ./tooling/ulc-linz-t54-stage-readiness.test.mjs
+            ./tooling/ulc-linz-t54-option-overlay.test.mjs
 
       - name: T27 next release provider phase and signed-T23 provenance (OFFLINE ONLY)
         run: node --test ./tooling/ulc-linz-t27-next-production-state.test.mjs
