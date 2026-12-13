@@ -126,8 +126,8 @@ test("TP-03 pinned T54 tests reproduce exact historical bytes without duplicate 
         "retired duplicate T54 fixture must not reappear");
     }
     const runner=await script();
-    assert.match(runner,/overlayT54SignedTests\\(root.stageRoot\\)/);
+    assert.match(runner,/overlayT54SignedTests\(root.stageRoot\)/);
     const offline=await readFile(path("tooling/ulc-linz-t54-option-offline-check.mjs"),"utf8");
-    assert.match(offline,/overlayT54SignedTests\\(root\\)/);
+    assert.match(offline,/overlayT54SignedTests\(root\)/);
   }finally{await rm(temp,{recursive:true,force:true});}
 });

@@ -16,7 +16,7 @@ export const T54_SIGNED_TESTS=Object.freeze([
 export function assertT54SignedTestBytes(bytes,blobSha){
   if(!Buffer.isBuffer(bytes)||typeof blobSha!=="string"||!/^[a-f0-9]{40}$/.test(blobSha))
     throw Error("T54 historical fixture bytes/hash invalid");
-  const actual=createHash("sha1").update("blob "+bytes.length+"\\0").update(bytes).digest("hex");
+  const actual=createHash("sha1").update("blob "+bytes.length+"\0").update(bytes).digest("hex");
   if(actual!==blobSha)throw Error("T54 historical signed test source drift: "+blobSha);
 }
 
