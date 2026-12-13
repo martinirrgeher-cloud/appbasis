@@ -82,11 +82,13 @@ test("T23 rollback targets prior verified version only, not generic deployment",
  assert.ok(rollback.includes('test "$GITHUB_RUN_ATTEMPT" = 1'));
  assert.ok(rollback.includes('test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"'));
 });
-test("retained P05 Stage-only operator remains isolated from historical T23 Production payload",()=>{
+test("B31 canonical Stage-only release and rollback remain isolated from historical T23 Production",()=>{
  assert.match(stageOnly,/^  stage-only:/m);
  assert.match(stageOnly,/environment: generated-preview-ulc-linz/);
- assert.match(stageOnly,/STAGE_GO: ULC-STAGE-WORKER-ONLY/);
+ assert.match(stageOnly,/B31_GO: \${{ inputs.approval }}/);
+ assert.match(stageOnly,/B31_EXPECTED_MAIN_SHA: \${{ inputs.expected_main_sha }}/);
  assert.doesNotMatch(stageOnly,/^  production-worker-only:/m);
+ assert.doesNotMatch(stageOnly,/CLOUDFLARE_API_WRITE_TOKEN/);
  assert.ok(production.includes('TARGET_WORKER: appbasis-ulc-linz-production'));
  assert.ok(production.includes('workers_dev=true; // Keep the already-enabled production pilot URL'));
 });
