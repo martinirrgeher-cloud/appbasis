@@ -18,8 +18,7 @@ import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs"
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
   V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
-  B142_FAILED_RUN_ID,V2_TB01_B30_SHA,V2_TB01_APP_SHA,
-  V2_TB01C_APP_SHA}
+  B142_FAILED_RUN_ID}
   from "./ulc-linz-release-v2-admission.mjs";
 import {B18_CHAIN,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
   ANW03_SOURCE_CHAIN,ANW03_SIGNED_PRODUCTION_SOURCE,
@@ -361,9 +360,9 @@ async function automaticV2Plan(){
   // Permanent, bounded source-only maintenance prefix. This is only READ
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
-  // The pure admission layer rejects runtime/workflows/policies in generic
-  // maintenance and admits only the two exact B26+B27+ANW-04 and
-  // B28+ANW-05A+B29 one-time evidence-bound source-policy seeds.
+  // Old B26–B31 pinned source-policy exceptions are deliberately retired;
+  // the pure admission layer permits only reviewed non-executable ULC
+  // tests/docs and an independently reviewed noncritical final app update.
   const maintenanceCandidate=!chainCandidate&&
     ![V2_BOOTSTRAP_BASE,B142_SIGNED_BASE,B18_LAST_SIGNED_SOURCE,
       ANW03_SIGNED_PRODUCTION_SOURCE].includes(baseline.sourceSha)&&
@@ -445,78 +444,9 @@ async function automaticV2Plan(){
       must(verifiedPRGates===true&&verifiedReview===true&&
         oldMainCi===true,
         "V2 maintenance PR review/main CI incomplete");
-      // One-time B27 modified the signed-release source/security workflow.
-      // Its own protected job is not the regular Production-only policy;
-      // independently require its exact final-HEAD, first-attempt PASS.
-      let verifiedPermanentPolicy=false;
-      if(prior.number===930||
-         (prior.number===936&&segmentSha===V2_TB01_B30_SHA)||
-         (prior.number===940&&segmentSha===V2_TB01C_APP_SHA)){
-        const inventory=await github(
-          "/actions/workflows/ulc-linz-permanent-release-source-policy.yml"+
-          "/runs?event=pull_request&head_sha="+prior.head.sha+
-          "&per_page=100&page=1");
-        must(inventory?.total_count===1&&
-          Array.isArray(inventory.workflow_runs)&&
-          inventory.workflow_runs.length===1,
-          "reviewed B27/B30/TB-01C permanent source policy inventory missing/ambiguous");
-        const run=inventory.workflow_runs[0];
-        const jobList=await github("/actions/runs/"+run.id+
-          "/jobs?per_page=100&page=1");
-        must(run.event==="pull_request"&&
-          run.path===".github/workflows/ulc-linz-permanent-release-source-policy.yml"&&
-          run.head_sha===prior.head.sha&&
-          run.head_branch===prior.head.ref&&
-          run.status==="completed"&&run.conclusion==="success"&&
-          run.run_attempt===1&&
-          jobList?.total_count===jobList.jobs?.length&&
-          jobList.jobs.some(j=>j.name==="signed-release-source-only"&&
-            j.run_id===run.id&&j.status==="completed"&&
-            j.conclusion==="success"&&j.run_attempt===1)&&
-          jobList.jobs.every(j=>j.conclusion==="success"||
-            j.conclusion==="skipped"),
-          "B27/B30/TB-01C permanent signed-release source policy must PASS on exact reviewed HEAD");
-        verifiedPermanentPolicy=true;
-      }
-      // ANW-05A: B29 changed the canonical K03c dual-bundle workflow.
-      // Independently require its specific final reviewed HEAD to have one
-      // successful, first-attempt, offline bundle job (no provider access).
-      let verifiedK03cBundle=false;
-      if((prior.number===932&&
-         segmentSha==="3ce052c782c868e53b8aa445dbd71dbd2e06b3b4")||
-         (prior.number===934&&segmentSha===V2_TB01_APP_SHA)||
-         (prior.number===940&&segmentSha===V2_TB01C_APP_SHA)){
-        const inventory=await github(
-          "/actions/workflows/ulc-linz-k03c-canonical-build.yml"+
-          "/runs?event=pull_request&head_sha="+prior.head.sha+
-          "&per_page=100&page=1");
-        must(inventory?.total_count===1&&
-          Array.isArray(inventory.workflow_runs)&&
-          inventory.workflow_runs.length===1,
-          "B29/TB-01/TB-01C K03c exact-head dual-target bundle run missing or ambiguous");
-        const run=inventory.workflow_runs[0];
-        const jobList=await github("/actions/runs/"+run.id+
-          "/jobs?per_page=100&page=1");
-        must(run.event==="pull_request"&&
-          run.path===".github/workflows/ulc-linz-k03c-canonical-build.yml"&&
-          run.head_sha===prior.head.sha&&
-          run.head_branch===prior.head.ref&&
-          run.status==="completed"&&run.conclusion==="success"&&
-          run.run_attempt===1&&
-          jobList?.total_count===jobList.jobs?.length&&
-          jobList.jobs.some(j=>
-            j.name==="Canonical Stage/Production Wrangler bundles (NO PROVIDER)"&&
-            j.run_id===run.id&&j.status==="completed"&&
-            j.conclusion==="success"&&j.run_attempt===1)&&
-          jobList.jobs.every(j=>j.conclusion==="success"||
-            j.conclusion==="skipped"),
-          "B29/TB-01/TB-01C K03c canonical dual-target bundle must PASS on exact reviewed HEAD");
-        verifiedK03cBundle=true;
-      }
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,
-        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi,
-        verifiedPermanentPolicy,verifiedK03cBundle});
+        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
     }
     maintenanceEvidence={
       segments,
