@@ -105,7 +105,7 @@ test("legacy login makes scheduled audit fail; provider payload and credential m
  assert.ok(!output.join("").includes("Bearer "));
 });
 
-test("current permanent production release and retained legacy release target the one canonical Worker",()=>{
+test("current permanent Production-only release targets the one canonical Worker",()=>{
  const adapter=readFileSync(new URL("./ulc-linz-k04-canonical-release-adapter.mjs",import.meta.url),"utf8");
  assert.ok(adapter.includes('export const K04_PRODUCTION_WORKER="'+CANONICAL_WORKER+'"'));
  const contract=readFileSync(new URL("./ulc-linz-production-only-contract.mjs",import.meta.url),"utf8");
@@ -120,9 +120,6 @@ test("current permanent production release and retained legacy release target th
    'worker(K04_PRODUCTION_WORKER)',
    'version(K04_PRODUCTION_WORKER)'
  ]) assert.ok(runner.includes(phase),"permanent V2 runner must target canonical Worker: "+phase);
- const historical=readFileSync(new URL("../.github/workflows/ulc-linz-production-release.yml",import.meta.url),"utf8");
- assert.ok(historical.split("\n").some(line=>line.trim()==="TARGET_WORKER: "+CANONICAL_WORKER));
- assert.ok(!historical.split("\n").some(line=>line.trim()==="TARGET_WORKER: "+LEGACY_WORKER));
  const docs=readFileSync(new URL("../docs/ULC-LINZ-CANONICAL-URL.md",import.meta.url),"utf8");
  assert.ok(docs.includes(CANONICAL_ORIGIN+"/"));
  assert.ok(docs.includes(LEGACY_ORIGIN+"/"));
