@@ -108,7 +108,8 @@ test("immutable comparison forbids Production and Stage drift",()=>{
     {allowStageVersion:B}),true);
 });
 function rollbackFixture(){
-  const target={evidenceId:100,mode:"release",toStageVersion:A,
+  const target={evidenceId:100,mode:"release",workerIdentity:"canonical",
+    toStageVersion:A,
     toBuildSha:PREV_SHA,stageBindingsDigest:bindingFingerprint(base),
     stageTrafficPercent:100,productionUnchanged:true,success:true};
   const current={evidenceId:101,previousEvidenceId:100,
@@ -124,6 +125,8 @@ test("rollback ONLY previous signed healthy/schema-compatible version",()=>{
     {target:{...x.target,success:false}},
     {target:{...x.target,stageTrafficPercent:50}},
     {target:{...x.target,mode:"forged"}},
+    {target:{...x.target,workerIdentity:"forged"}},
+    {target:{...x.target,workerIdentity:"legacy-p05"}},
     {previewCompatible:false},
     {actualTargetBuildSha:SHA},
     {actualTargetBindings:base.map(y=>
@@ -139,6 +142,7 @@ test("success receipt requires all mandatory readbacks and cannot forge FAILED",
     targetEvidenceId:null,productionVersion:P,
     stageBindingsDigest:bindingFingerprint(base),
     previewCompatibilityEvidence:"stage-v3-70-readonly",
+    workerIdentity:"canonical",
     fromStageBuildSha:PREV_SHA,
     fromStageBindingsDigest:bindingFingerprint(base),
   });
@@ -157,4 +161,55 @@ test("success receipt requires all mandatory readbacks and cannot forge FAILED",
   assert.throws(()=>makeB31Receipt({
     ...payload,mode:"rollback",targetEvidenceId:100}),
     /B31 STAGE STOP/);
+  assert.throws(()=>normalizeB31Evidence({
+    ...deployment,payload:{...payload,workerIdentity:"legacy-p05"}},status),
+    /B31 STAGE STOP/);
+  assert.throws(()=>makeB31Receipt({...payload,workerIdentity:"unknown"}),
+    /B31 STAGE STOP/);
+});
+test("P05 identity survives two canonical releases and multiple signed rollbacks",()=>{
+  // P05 (legacy) -> B (canonical) -> P05 (rollback) -> C (canonical)
+  // -> P05 (rollback to the PREVIOUS signed rollback receipt).
+  const signedLegacy={
+    evidenceId:90,mode:"legacy-p05",workerIdentity:"legacy-p05",
+    toStageVersion:A,toBuildSha:PREV_SHA,
+    stageBindingsDigest:bindingFingerprint(base),
+    stageTrafficPercent:100,productionUnchanged:true,success:true,
+  };
+  const b={evidenceId:100,mode:"release",workerIdentity:"canonical",
+    previousEvidenceId:90,toStageVersion:B,success:true};
+  const rollbackToLegacy={
+    evidenceId:101,mode:"rollback",workerIdentity:"legacy-p05",
+    previousEvidenceId:100,toStageVersion:A,toBuildSha:PREV_SHA,
+    sourceDigest:"e".repeat(64),stageBindingsDigest:bindingFingerprint(base),
+    stageTrafficPercent:100,productionUnchanged:true,success:true,
+  };
+  const c={evidenceId:102,mode:"release",workerIdentity:"canonical",
+    previousEvidenceId:101,toStageVersion:B,success:true};
+  assert.equal(assertB31RollbackTarget({
+    current:b,previous:signedLegacy,target:signedLegacy,
+    actualTargetBindings:base,actualTargetBuildSha:PREV_SHA,
+    previewCompatible:true,
+  }),true);
+  assert.equal(assertB31RollbackTarget({
+    current:c,previous:rollbackToLegacy,target:rollbackToLegacy,
+    actualTargetBindings:base,actualTargetBuildSha:PREV_SHA,
+    previewCompatible:true,
+  }),true);
+  const payload=makeB31Receipt({
+    mode:"rollback",workerIdentity:rollbackToLegacy.workerIdentity,
+    runId:202,runSha:SHA,fromStageVersion:B,toStageVersion:A,
+    toBuildSha:PREV_SHA,sourceDigest:"e".repeat(64),
+    previousEvidenceId:102,targetEvidenceId:101,productionVersion:P,
+    stageBindingsDigest:bindingFingerprint(base),
+    previewCompatibilityEvidence:"stage-v3-70-readonly",
+    fromStageBuildSha:SHA,fromStageBindingsDigest:bindingFingerprint(base),
+  });
+  const result=normalizeB31Evidence({
+    id:103,environment:B31_EVIDENCE,sha:SHA,
+    creator:{login:"github-actions[bot]"},payload,
+  },{creator:{login:"github-actions[bot]"},state:"success",
+    description:B31_STATUS,environment_url:B31_STAGE_URL});
+  assert.equal(result.workerIdentity,"legacy-p05");
+  assert.equal(result.mode,"rollback");
 });
