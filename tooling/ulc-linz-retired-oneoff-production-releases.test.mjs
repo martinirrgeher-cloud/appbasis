@@ -101,6 +101,7 @@ const removedWorkflowOnlyContracts=[
   "ulc-linz-t40-prod-banner-release.test.mjs",
   "ulc-linz-t41-prod-release.test.mjs",
   "ulc-linz-t41-source-preflight-workflow.test.mjs",
+  "ulc-linz-t26-t23-baseline-workflow.test.mjs",
 ];
 
 test("B21: retired T11–T18 tests absent; T19 and canonical V2 release security tests run in CI",()=>{
@@ -141,6 +142,8 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-t40-prod-banner-only-release.yml",
   ".github/workflows/ulc-linz-t41-catalog-production-release.yml",
   ".github/workflows/ulc-linz-t41-catalog-source-preflight.yml",
+  // B26: historic T23-version-only manual readiness expired after current V2/K04.
+  ".github/workflows/ulc-linz-t26-t23-baseline-readonly.yml",
   ".github/workflows/ulc-linz-t38-one-sheet-offline.yml",
   ".github/workflows/ulc-linz-t38-prod-banner-only-offline.yml",
   ".github/workflows/ulc-linz-t45-import-repair-source.yml",
