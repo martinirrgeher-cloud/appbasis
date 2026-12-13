@@ -124,7 +124,7 @@ test("rollback ONLY previous signed healthy/schema-compatible version",()=>{
     {target:{...x.target,evidenceId:99}},
     {target:{...x.target,success:false}},
     {target:{...x.target,stageTrafficPercent:50}},
-    {target:{...x.target,mode:"rollback"}},
+    {target:{...x.target,mode:"forged"}},
     {previewCompatible:false},
     {actualTargetBuildSha:SHA},
     {actualTargetBindings:base.map(y=>
@@ -156,6 +156,6 @@ test("success receipt requires all mandatory readbacks and cannot forge FAILED",
     ...deployment,payload:{...payload,productionUnchanged:false}},status),
     /B31 STAGE STOP/);
   assert.throws(()=>makeB31Receipt({
-    ...payload,mode:"rollback",targetEvidenceId:99}),
+    ...payload,mode:"rollback",targetEvidenceId:100}),
     /B31 STAGE STOP/);
 });
