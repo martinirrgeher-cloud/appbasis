@@ -490,6 +490,9 @@ let trainingDocumentationDay = null;
 let trainingDocumentationDraft = null;
 let trainingDocumentationDirty = false;
 let trainingDocumentationBusy = false;
+// A synchronous, identity-bound reservation serializes structural actions
+// while ordinary autosave requests remain independent and editable.
+let trainingDocumentationStructureReservation = null;
 let trainingDocumentationLeaveResolver = null;
 // F1.1: network writes are independent of structural loading and field editing.
 const TRAINING_DOCUMENTATION_AUTOSAVE_DELAY_MS = 850;
@@ -609,6 +612,7 @@ function resetTrainingDocumentationSessionState() {
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
   trainingDocumentationBusy = false;
+  trainingDocumentationStructureReservation = null;
   cancelTrainingDocumentationAutoSave();
   trainingDocumentationSaveInFlight = null;
   trainingDocumentationSaveBusy = false;
@@ -633,6 +637,7 @@ async function bootstrapTrainingDocumentation() {
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
   trainingDocumentationBusy = false;
+  trainingDocumentationStructureReservation = null;
   cancelTrainingDocumentationAutoSave();
   trainingDocumentationSaveInFlight = null;
   trainingDocumentationSaveBusy = false;
@@ -977,7 +982,8 @@ function renderTrainingDocumentationDay() {
     trainingDocumentationElements.note.value =
       trainingDocumentationDraft?.note || "";
     trainingDocumentationElements.note.disabled =
-      completed || !trainingDocumentationCanEdit || trainingDocumentationBusy;
+      completed || !trainingDocumentationCanEdit ||
+    trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   }
   if (trainingDocumentationElements.savebar) {
     trainingDocumentationElements.savebar.hidden =
@@ -1222,7 +1228,8 @@ function trainingDocumentationPerformedControl(item, completed, onChange) {
   checkbox.type = "checkbox";
   checkbox.checked = item.performed !== false;
   checkbox.disabled =
-    completed || !trainingDocumentationCanEdit || trainingDocumentationBusy;
+    completed || !trainingDocumentationCanEdit ||
+    trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   checkbox.addEventListener("change", () => {
     item.performed = checkbox.checked;
     onChange();
@@ -1256,7 +1263,8 @@ function trainingDocumentationInputField(
   if (kind === "textarea") input.rows = 2;
   input.value = value ?? "";
   input.disabled =
-    completed || !trainingDocumentationCanEdit || trainingDocumentationBusy;
+    completed || !trainingDocumentationCanEdit ||
+    trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   input.addEventListener("input", () => onInput(input.value));
   label.append(caption, input);
   return label;
@@ -1291,7 +1299,8 @@ function trainingDocumentationAttendanceLabel(status) {
 function markTrainingDocumentationDirty() {
   if (!trainingDocumentationDay?.documentation ||
       trainingDocumentationDay.documentation.status === "completed" ||
-      !trainingDocumentationCanEdit || trainingDocumentationBusy) return;
+      !trainingDocumentationCanEdit || trainingDocumentationBusy ||
+      trainingDocumentationStructureReservation !== null) return;
   trainingDocumentationDirty = true;
   trainingDocumentationChangeVersion += 1;
   renderTrainingDocumentationProgress();
@@ -1656,6 +1665,36 @@ async function reopenTrainingDocumentation() {
   }
 }
 
+function reserveTrainingDocumentationStructure() {
+  if (trainingDocumentationBusy || trainingDocumentationStructureReservation !== null) return null;
+  const reservation = { generation: trainingDocumentationSessionGeneration };
+  trainingDocumentationStructureReservation = reservation;
+  refreshTrainingDocumentationControls();
+  // Structural controls and exercise inputs lock while an existing CAS POST
+  // is draining. The network autosave itself is not blocked by this token.
+  renderTrainingDocumentationItems();
+  return reservation;
+}
+
+function trainingDocumentationStructureIsCurrent(reservation) {
+  return reservation !== null &&
+    trainingDocumentationStructureReservation === reservation &&
+    reservation.generation === trainingDocumentationSessionGeneration;
+}
+
+function trainingDocumentationStructureHasDay(reservation, day, documentationId = null) {
+  return trainingDocumentationStructureIsCurrent(reservation) &&
+    trainingDocumentationDay === day &&
+    (documentationId === null || day?.documentation?.id === documentationId);
+}
+
+function releaseTrainingDocumentationStructure(reservation) {
+  if (trainingDocumentationStructureReservation !== reservation) return;
+  trainingDocumentationStructureReservation = null;
+  refreshTrainingDocumentationControls();
+  renderTrainingDocumentationItems();
+}
+
 function setTrainingDocumentationBusy(value) {
   trainingDocumentationBusy = Boolean(value);
   refreshTrainingDocumentationControls();
@@ -1663,6 +1702,7 @@ function setTrainingDocumentationBusy(value) {
 }
 
 function refreshTrainingDocumentationControls() {
+  const structureBusy = trainingDocumentationBusy || trainingDocumentationStructureReservation !== null;
   const documentation = trainingDocumentationDay?.documentation;
   const completed = documentation?.status === "completed";
   if (trainingDocumentationElements.quickAction) {
@@ -1678,47 +1718,47 @@ function refreshTrainingDocumentationControls() {
         : "Für deinen Benutzer derzeit nicht freigeschaltet.";
   }
   if (trainingDocumentationElements.group) {
-    trainingDocumentationElements.group.disabled = !trainingDocumentationReady || trainingDocumentationBusy;
+    trainingDocumentationElements.group.disabled = !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.addExercise) {
-    trainingDocumentationElements.addExercise.disabled = !trainingDocumentationCanEdit || trainingDocumentationBusy;
+    trainingDocumentationElements.addExercise.disabled = !trainingDocumentationCanEdit || structureBusy;
   }
   if (trainingDocumentationElements.subject) {
     trainingDocumentationElements.subject.disabled =
-      !trainingDocumentationReady || trainingDocumentationBusy;
+      !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.date) {
     trainingDocumentationElements.date.disabled =
-      !trainingDocumentationReady || trainingDocumentationBusy;
+      !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.load) {
     trainingDocumentationElements.load.disabled =
-      !trainingDocumentationReady || trainingDocumentationBusy;
+      !trainingDocumentationReady || structureBusy;
   }
   if (trainingDocumentationElements.note) {
     trainingDocumentationElements.note.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !documentation ||
       completed;
   }
   if (trainingDocumentationElements.start) {
     trainingDocumentationElements.start.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !trainingDocumentationDay;
   }
   if (trainingDocumentationElements.refreshAttendance) {
     trainingDocumentationElements.refreshAttendance.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !documentation ||
       completed;
   }
   if (trainingDocumentationElements.save) {
     trainingDocumentationElements.save.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       trainingDocumentationSaveBusy ||
       !documentation ||
       completed ||
@@ -1729,14 +1769,14 @@ function refreshTrainingDocumentationControls() {
   if (trainingDocumentationElements.complete) {
     trainingDocumentationElements.complete.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !documentation ||
       completed;
   }
   if (trainingDocumentationElements.reopen) {
     trainingDocumentationElements.reopen.disabled =
       !trainingDocumentationCanEdit ||
-      trainingDocumentationBusy ||
+      structureBusy ||
       !completed;
   }
 }
@@ -1764,8 +1804,10 @@ function resolveTrainingDocumentationLeaveDecision(decision) {
   if (resolve) resolve(decision);
 }
 
-async function prepareTrainingDocumentationForLeave() {
-  if (trainingDocumentationBusy) return false;
+async function prepareTrainingDocumentationForLeave(reservation = null) {
+  if (trainingDocumentationBusy ||
+      (trainingDocumentationStructureReservation !== null &&
+        trainingDocumentationStructureReservation !== reservation)) return false;
   if (trainingDocumentationSaveInFlight) await trainingDocumentationSaveInFlight;
   if (!trainingDocumentationDirty) return true;
   if (!trainingDocumentationAutoSavePaused &&
@@ -1789,18 +1831,28 @@ async function prepareTrainingDocumentationForLeave() {
 }
 
 trainingDocumentationElements.group?.addEventListener("change", async () => {
-  const next = trainingDocumentationElements.group?.value || "";
-  if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
-      !(await prepareTrainingDocumentationForLeave())) {
+  const reservation = reserveTrainingDocumentationStructure();
+  if (!reservation) {
     renderTrainingDocumentationGroups();
     return;
   }
-  trainingDocumentationSelectedGroupId = next;
-  trainingDocumentationDay = null;
-  trainingDocumentationDraft = null;
-  trainingDocumentationDirty = false;
-  renderTrainingDocumentationSubjects();
-  renderTrainingDocumentationDay();
+  try {
+    const next = trainingDocumentationElements.group?.value || "";
+    if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+        !(await prepareTrainingDocumentationForLeave(reservation))) {
+      renderTrainingDocumentationGroups();
+      return;
+    }
+    if (!trainingDocumentationStructureIsCurrent(reservation)) return;
+    trainingDocumentationSelectedGroupId = next;
+    trainingDocumentationDay = null;
+    trainingDocumentationDraft = null;
+    trainingDocumentationDirty = false;
+    renderTrainingDocumentationSubjects();
+    renderTrainingDocumentationDay();
+  } finally {
+    releaseTrainingDocumentationStructure(reservation);
+  }
 });
 trainingDocumentationElements.addExercise?.addEventListener("click", () => {
   if (!trainingDocumentationDraft || trainingDocumentationBusy ||
