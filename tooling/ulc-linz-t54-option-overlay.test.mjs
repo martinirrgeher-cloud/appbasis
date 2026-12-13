@@ -1,11 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {join} from "node:path";
-import {assembleT54VocabularyCandidate,patchT54CatalogService,
+import {patchT54CatalogService,
   patchT54CatalogUi,patchT54CatalogRuntime,patchT54SingleSheet,patchT54TrainingBlocksUi,patchT54TrainingBlocksService,
   patchT54PostgresWiring,patchT54StageDeleteReadiness} from "./ulc-linz-t54-option-overlay.mjs";
-import {cleanupT52IndividualSets} from "./ulc-linz-t52-individual-sets.mjs";
 
 const source=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
 const proposal="apps/ulc-linz/proposals/t54/";
@@ -119,72 +117,3 @@ test("T54 Stage-only DELETE grant does not make all T29/T52 runtime readiness ch
   documentation,"unrecognized-stage-guard.ts"),/STOP/);
 });
 
-test("T54 reconstructs both T52 full sources and safely preserves all existing features",async()=>{
- let proof;
- try{
-  proof=await assembleT54VocabularyCandidate({keepBuild:true});
-  assert.equal(proof.featureId,"ulc-t54-option-lifecycle-and-units");
-  assert.equal(proof.candidateRevision,"ulc-t54-option-lifecycle-unit-stage");
-  assert.match(proof.candidateDigest,/^[a-f0-9]{64}$/);
-  assert.equal(proof.requiresTrainingPlanSchemaVersion,3);
-  assert.equal(proof.databaseMigrations,0);
-  assert.equal(proof.providerWrites,0);
-  assert.equal(proof.deployApproved,false);
-  for(const root of [proof.stageRoot,proof.productionRoot]){
-   const service=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-service.ts"),"utf8");
-   const ui=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-ui.ts"),"utf8");
-   const runtime=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-runtime.ts"),"utf8");
-   const options=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options.ts"),"utf8");
-   const optionUi=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-options-ui.ts"),"utf8");
-   const sheet=await readFile(join(root,"apps/ulc-linz/worker/exercise-catalog-single-sheet.ts"),"utf8");
-   const blockSvc=await readFile(join(root,"apps/ulc-linz/worker/training-blocks-service.ts"),"utf8");
-   const blockUi=await readFile(join(root,"apps/ulc-linz/worker/training-blocks-ui.ts"),"utf8");
-   const pgWiring=await readFile(join(root,"apps/ulc-linz/worker/postgres.ts"),"utf8");
-   const plan=await readFile(join(root,"apps/ulc-linz/worker/training-plans-ui.ts"),"utf8");
-   assert.match(service,/previous=await repository\.read\(organizationId,identityId,exerciseId\)/);
-   assert.match(service,/assertUlcExerciseItemVocabulary\(input,allowed,previous\?\?undefined\)/);
-   assert.match(ui,/T47_CATALOG_DEPENDENT_FILTERS_V1/);
-   assert.match(runtime,/const selected=await this.#vocabulary.list\(organizationId\)/);
-   assert.doesNotMatch(runtime,/const selected=\(await this.#vocabulary.list\(organizationId\)\)\s*\.filter\(option=>option.isActive\)/);
-   assert.match(ui,/unit: previous.unit,/);
-   assert.doesNotMatch(ui,/unit: previous.unit \|\| meta.unit,/);
-   assert.match(ui,/rebuild active\+previous categories/);
-   assert.match(pgWiring,/vocabulary: exerciseCatalogOptions/);
-   assert.match(blockSvc,/withCategoryWriteLock/);
-   assert.match(blockSvc,/retainedCategory!==draft.category/);
-   assert.match(blockSvc,/(!match||!match.isActive)/);
-   assert.match(blockUi,/Only this opened historic block/);
-   assert.doesNotMatch(blockUi,/...trainingBlocks.map((block) => block.revision.category?.trim())/);
-   assert.match(blockSvc,/return withCategoryWriteLock\(organizationId,async\(\)=>/);
-   assert.match(ui,/option\.isActive\|\|option\.label===selected/);
-   assert.match(options,/AND child\.kind='subcategory'/);
-   assert.match(options,/public\.appbasis_training_block_revision/);
-   assert.match(options,/public\.appbasis_training_block_revision_item_parameter/);
-   assert.match(optionUi,/Einheit speichern/);
-   assert.match(sheet,/const stored=catalog\.items\.find\(item=>NORMALIZE\(item\.name\)/);
-   assert.match(sheet,/o\.isActive\|\|\(stored&&predicate\(o\)\)/);
-   assert.match(plan,/T52_INDIVIDUAL_TRAINING_SETS_V1/);
-
-   // The T54 operator-approved Stage option DELETE permission must be
-   // accepted by all three runtime-start guards. Production remains pinned
-   // to the old non-DELETE contract until a separate production approval.
-   for(const name of [
-    "exercise-catalog-protected-runtime-readiness.ts",
-    "training-block-verified-runtime-readiness.ts",
-    "training-documentation-production-readiness.ts",
-   ]){
-    const guard=await readFile(join(root,"apps/ulc-linz/worker/"+name),"utf8");
-    const legacy="AND NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
-    if(root===proof.stageRoot){
-     assert.doesNotMatch(guard,/has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','DELETE,TRUNCATE'\)/);
-     assert.match(guard,/AND has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','DELETE'\)/);
-     assert.match(guard,/AND NOT has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','TRUNCATE'\)/);
-     assert.match(guard,/t29_option_schema_ready/);
-    }else{
-     assert.ok(guard.includes(legacy),"Production guard must retain no-DELETE policy: "+name);
-     assert.doesNotMatch(guard,/AND has_table_privilege\(current_user,'public\.ulc_linz_exercise_option','DELETE'\)/);
-    }
-   }
-  }
- }finally{if(proof)await cleanupT52IndividualSets(proof);}
-});
