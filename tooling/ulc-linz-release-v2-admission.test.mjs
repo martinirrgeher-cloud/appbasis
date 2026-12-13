@@ -1,4 +1,10 @@
 import test from "node:test";
+import {
+  RETIREMENT_LIVE_BASE,RETIREMENT_APPROVED_COMMITS,RETIREMENT_FINAL_PATHS,
+  RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
+  verifyPinnedCancelledCI,
+  isExactRetirementPrefix,verifyReviewedRetirementBridge,
+} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import assert from "node:assert/strict";
 import {existsSync,readFileSync} from "node:fs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
@@ -368,4 +374,103 @@ test("B35: retired B18–B25 source-bridge modules stay absent; signed-live secu
   assert.match(admission,/reviewOk\(\{pr,reviews,comments,issueComments\}\)/);
   assert.match(admission,/verifyV2MaintenancePrefix/);
   assert.match(admission,/critical update requires separately reviewed security\/migration release/);
+});
+
+test("TP-01 pins all 17 exact historic squashes and independently remediated B36 P1",()=>{
+  assert.equal(RETIREMENT_APPROVED_COMMITS.length,17);
+  assert.equal(RETIREMENT_LIVE_BASE,"8b93b54a28a746dec07ba7b408f9a4355da3d146");
+  const finalSha="f".repeat(40);
+  const reviewHead="e".repeat(40);
+  const c={status:"ahead",total_commits:18,commits:[
+    ...RETIREMENT_APPROVED_COMMITS.map(x=>({sha:x.merge})),{sha:finalSha},
+  ]};
+  const b={...baseline,sourceSha:RETIREMENT_LIVE_BASE};
+  let previous=RETIREMENT_LIVE_BASE;
+  const segments=RETIREMENT_APPROVED_COMMITS.map(x=>{
+    const s={previousSha:previous,pr:{
+      number:x.pr,merged:true,merged_at:"2026-12-13T16:00:00Z",
+      merge_commit_sha:x.merge,base:{ref:"main"},head:{
+        sha:x.head,repo:{full_name:"martinirrgeher-cloud/appbasis",
+          owner:{login:"martinirrgeher-cloud"}}},
+      user:{login:"martinirrgeher-cloud"},
+    },changes:[{path:"docs/ulc-linz/historical.md",status:"M"}],
+    verifiedPRGates:true,verifiedReview:x.pr!==RETIREMENT_P1_RECOVERY.findingPr,
+    verifiedKnownP1:x.pr===RETIREMENT_P1_RECOVERY.findingPr,
+    verifiedMainCI:!RETIREMENT_CANCELLED_CI[x.pr],
+    verifiedCancelledCI:Boolean(RETIREMENT_CANCELLED_CI[x.pr])};
+    previous=x.merge;
+    return s;
+  });
+  const pr={number:1200,merged:true,merged_at:"2026-12-13T18:00:00Z",
+    merge_commit_sha:finalSha,base:{ref:"main",
+      sha:RETIREMENT_APPROVED_COMMITS.at(-1).merge},
+    head:{sha:reviewHead},user:{login:"martinirrgeher-cloud"}};
+  const i={baseline:b,compare:c,mainSha:finalSha,segments,
+    finalPr:pr,finalChanges:RETIREMENT_FINAL_PATHS};
+  const reject=change=>assert.throws(
+    ()=>verifyReviewedRetirementBridge({...i,...change}),
+    /ULC REVIEWED RETIREMENT STOP/);
+  assert.equal(isExactRetirementPrefix({baseline:b,compare:c}),true);
+  assert.equal(verifyReviewedRetirementBridge(i).verifiedHistoricalPRs,17);
+  reject({baseline:{...b,sourceSha:"a".repeat(40)}});
+  reject({compare:{...c,total_commits:14}});
+  reject({compare:{...c,commits:c.commits.slice(1)}});
+  reject({compare:{...c,commits:c.commits.map((v,k)=>
+    k===3?{sha:"a".repeat(40)}:v)}});
+  reject({segments:segments.slice(1)});
+  reject({segments:segments.map((v,k)=>k===1?{...v,verifiedMainCI:false}:v)});
+  reject({segments:segments.map((v,k)=>k===2?{...v,verifiedPRGates:false}:v)});
+  reject({segments:segments.map((v,k)=>k===3?{...v,verifiedReview:false}:v)});
+  reject({segments:segments.map((v,k)=>k===4?{...v,
+    pr:{...v.pr,head:{...v.pr.head,sha:"a".repeat(40)}}}:v)});
+  reject({segments:segments.map((v,k)=>k===5?{...v,
+    changes:[{path:".github/workflows/ci.yml",status:"R"}]}:v)});
+  reject({finalChanges:[...RETIREMENT_FINAL_PATHS,
+    {path:"apps/ulc-linz/worker/authorization.ts",status:"M"}]});
+  reject({finalChanges:RETIREMENT_FINAL_PATHS.map((v,k)=>k===0?
+    {...v,status:"D"}:v)});
+  reject({finalPr:{...pr,base:{ref:"main",sha:"a".repeat(40)}}});
+  const cumulative=[
+    {path:".github/workflows/ulc-linz-live-logout-hotfix.yml",status:"D"},
+    {path:"apps/ulc-linz/worker/training-plans-service.ts",status:"M"},
+  ];
+  const overall={baseline:b,mainSha:finalSha,compare:c,pr,
+    reviews:[],comments:[],issueComments:[summary(reviewHead)],
+    mainCiPassed:true,changes:cumulative,
+    maintenanceEvidence:{mode:"tp01-reviewed-critical-retirement",
+      segments,finalChanges:RETIREMENT_FINAL_PATHS}};
+  const released=admitV2Release(overall);
+  assert.equal(released.risk,"CRITICAL");
+  assert.equal(released.sourceMode,"one-time-reviewed-17-squash-b36-p1-recovery");
+  fail({...overall,maintenanceEvidence:undefined});
+  fail({...overall,mainCiPassed:false});
+  fail({...overall,issueComments:[]});
+  fail({...overall,changes:[{path:"apps/ulc-linz/test/only.test.ts",status:"M"}]});
+});
+
+test("TP-01 cancellation is never labeled green: exact run, job and SHA proof",()=>{
+  for(const [textPr,pin] of Object.entries(RETIREMENT_CANCELLED_CI)){
+    const prNumber=Number(textPr);
+    const run={id:pin.runId,head_sha:pin.merge,head_branch:"main",
+      path:".github/workflows/ci.yml",event:"push",
+      run_attempt:1,status:"completed",conclusion:"cancelled"};
+    const jobs=pin.jobs===0?[]:
+      ["PR scope","Identity PostgreSQL E2E","Quality gate"].map(name=>({
+        name,run_id:pin.runId,status:"completed",conclusion:"success",
+      }));
+    const i={prNumber,mergeSha:pin.merge,run,
+      jobs:{total_count:jobs.length,jobs}};
+    assert.equal(verifyPinnedCancelledCI(i),true);
+    const bad=change=>assert.throws(
+      ()=>verifyPinnedCancelledCI({...i,...change}),
+      /ULC REVIEWED RETIREMENT STOP/);
+    bad({mergeSha:"e".repeat(40)});
+    bad({run:{...run,conclusion:"success"}});
+    bad({run:{...run,head_sha:"e".repeat(40)}});
+    bad({jobs:{total_count:1,jobs:[]}});
+    if(pin.jobs)bad({jobs:{total_count:3,
+      jobs:jobs.map((j,k)=>k===1?{...j,conclusion:"cancelled"}:j)}});
+  }
+  assert.throws(()=>verifyPinnedCancelledCI({prNumber:1234}),
+    /ULC REVIEWED RETIREMENT STOP/);
 });
