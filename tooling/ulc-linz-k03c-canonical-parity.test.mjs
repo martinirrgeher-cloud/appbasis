@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import "./ulc-linz-b36-runtime-delete-predicate.test.mjs";
 
 const WORKER = "apps/ulc-linz/worker/";
 const CONTRACTS = Object.freeze([
@@ -287,6 +288,46 @@ test("B36 canonical source guards reject simulated unsafe Stage/Production varia
       "previous.revision.category ?? null", "previous?.revision.category??null"));
   const normal = { canonical, stage: signed, production: new Map(signed) };
   assert.equal(assertK03cSharedFeatureContracts(normal).length,CONTRACTS.length);
+
+  // B36 P1 recovery: the canonical admission contract MUST also succeed
+  // on the unmodified live canonical sources before negative fixtures are
+  // tested. Merely asserting that "unwired" fails never checked auth order.
+  assert.doesNotThrow(()=>assertK03cAdmissionBoundaries(normal),
+    "live canonical activation/authorization/Stage+Production guards must pass");
+  const noAuth = new Map(canonical);
+  const authGate = "if(access instanceof Response)return access;";
+  assert.ok(noAuth.get("index.ts").includes(authGate),
+    "canonical exercised authorization gate missing");
+  noAuth.set("index.ts",noAuth.get("index.ts").replace(authGate,
+    "/* B36-P1 negative fixture: authorization branch deliberately removed */"));
+  assert.throws(()=>assertK03cAdmissionBoundaries({
+    ...normal,canonical:noAuth,
+  }),/options capability must check authorization BEFORE runtime unavailable/);
+
+  const firstReadiness = READINESS[0];
+  const noStageTruncateGuard = new Map(signed);
+  assert.ok(noStageTruncateGuard.get(firstReadiness).includes(TRUNCATE_DENIED));
+  noStageTruncateGuard.set(firstReadiness,
+    noStageTruncateGuard.get(firstReadiness).replace(TRUNCATE_DENIED,"TRUE"));
+  assert.throws(()=>assertK03cAdmissionBoundaries({
+    ...normal,stage:noStageTruncateGuard,
+  }),/signed Stage DELETE-but-not-TRUNCATE guard absent/);
+
+  const noProductionDeleteDenial = new Map(signed);
+  assert.ok(noProductionDeleteDenial.get(firstReadiness).includes(LEGACY_DENIAL));
+  noProductionDeleteDenial.set(firstReadiness,
+    noProductionDeleteDenial.get(firstReadiness).replace(LEGACY_DENIAL,"TRUE"));
+  assert.throws(()=>assertK03cAdmissionBoundaries({
+    ...normal,production:noProductionDeleteDenial,
+  }),/signed Production DELETE denial absent/);
+
+  const noCanonicalDeleteDenial = new Map(canonical);
+  noCanonicalDeleteDenial.set(firstReadiness,
+    noCanonicalDeleteDenial.get(firstReadiness).replace(LEGACY_DENIAL,"TRUE"));
+  assert.throws(()=>assertK03cAdmissionBoundaries({
+    ...normal,canonical:noCanonicalDeleteDenial,
+  }),/canonical default DELETE denial absent/);
+
   const damagedSigned = new Map(signed);
   damagedSigned.set("training-blocks-service.ts",
     damagedSigned.get("training-blocks-service.ts").replace(
