@@ -48,7 +48,7 @@ test("B12 has mandatory ordered go/preflight/build/upload/deploy/record",()=>{
 
 test("B12 runner guards exact main, SHA-reviewed source and signed last release",()=>{
   for(const guard of [
-    "assertPermanentOperator","assertPermanentPlan",
+    "assertPermanentOperator","automaticV2Plan",
     "verifyGreenMainCI","assertPreviousProductionReceipt",
     "assertPermanentLiveBaseline","assertPermanentStageOriginIsolation",
     "assertPermanentImmutableLive","assertPermanentNewBindings",
@@ -59,7 +59,8 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
   ]) assert.ok(runner.includes(guard),"missing "+guard);
   assert.ok(runner.includes('git("diff","--name-only",plan.baseline.sourceSha+'));
   assert.ok(runner.includes('sourcePr')===false); // use named immutable PR readback variable
-  assert.ok(runner.includes('github("/pulls/"+plan.reviewed.pullRequest)'));
+  assert.ok(runner.includes('github("/pulls/"+matches[0].number)'));
+  assert.ok(runner.includes("verifyV2PRGates"));
   assert.ok(runner.includes('assertSignedPreviousProductionVersion'));
   assert.ok(runner.includes('await firstAttemptOnly()'));
   assert.ok(runner.includes('readPlan()'));
@@ -67,22 +68,17 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
   assert.match(plan.reviewed.sourceSha,/^[a-f0-9]{40}$/);
 });
 
-test("B14.1 source fence independently verifies the exact policy-only PR and manifest diff",()=>{
-  assert.match(runner,/plan\.policyUpgrade!==undefined/);
-  assert.match(runner,/github\("\/pulls\/909"\)/);
-  assert.match(runner,/originalPolicyPr\.merge_commit_sha===/);
-  assert.match(runner,/141e9a6999ffa626d6681fb1ee5b8d6ba4f9f0f2/);
-  assert.match(runner,/7ef65de7a454d807f69ad70de35e1432a93ead61/);
-  assert.match(runner,/git\("merge-base","--is-ancestor",plan\.reviewed\.sourceSha,upgrade\.sourceSha\)/);
-  assert.match(runner,/git\("merge-base","--is-ancestor",upgrade\.sourceSha,sha\)/);
-  assert.match(runner,/JSON\.stringify\(policyDiff\)===JSON\.stringify\(B14_MASTERDATA_POLICY_FILES\)/);
-  assert.match(runner,/JSON\.stringify\(subsequentDiff\)===JSON\.stringify\(\[PERMANENT_PLAN\]\)/);
-  assert.match(runner,/github\("\/pulls\/"\+upgrade\.pullRequest\)/);
-  assert.match(runner,/reviewedPolicyPr\.merge_commit_sha===upgrade\.sourceSha/);
-  assert.match(runner,/reviewedPolicyPr\.head\?\.sha===upgrade\.reviewHeadSha/);
-  assert.ok(runner.indexOf('github("/pulls/"+upgrade.pullRequest)')<
-    runner.indexOf('await verifyGreenMainCI({repo,sha,token:env("GH_TOKEN")}'));
-  assert.doesNotMatch(workflow,/^(?:  )?(?:push|pull_request|schedule|workflow_run):/m);
+test("B33: V1 release fallback is fail-closed; automatic signed V2 is mandatory",()=>{
+  assert.match(workflow,/ULC_RELEASE_V2_PLAN:\s*"1"/);
+  assert.match(runner,/process\.env\.ULC_RELEASE_V2_PLAN==="1"/);
+  assert.match(runner,/V1 manifest fallback retired/);
+  assert.match(runner,/await automaticV2Plan\(\)/);
+  assert.doesNotMatch(runner,/plan\.policyUpgrade!==undefined/);
+  assert.doesNotMatch(runner,/assertPermanentPlan\(/);
+  assert.doesNotMatch(runner,/B14_MASTERDATA_POLICY_FILES/);
+  assert.doesNotMatch(runner,/await readFile\(join\(ROOT,PERMANENT_PLAN\)/);
+  assert.match(runner,/assertPreviousProductionReceipt/);
+  assert.match(runner,/verifyGreenMainCI/);
 });
 
 test("B12 Production-only upload and 100% switch never target Stage",()=>{

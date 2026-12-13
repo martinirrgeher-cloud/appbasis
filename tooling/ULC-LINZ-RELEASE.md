@@ -1,44 +1,39 @@
-# ULC Linz – dauerhafter Ein-Klick-Release (#836)
+# ULC Linz – verbindlicher Release- und Rollback-Betrieb
 
-**Verbindlicher Workflow für künftige Worker-only-Appupdates:**
-[`ULC Linz – Update veröffentlichen`](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-worker-release.yml).
+**Aktualisiert 13.12.2026 (B33, Source-only).** Diese Anleitung ersetzt den früher hier beschriebenen gekoppelten Stage→Production-Workflow `ulc-linz-worker-release.yml`. Dessen historischer Freigabeweg wurde in B30 stillgelegt. Ältere T-/K-/B-Runbooks und signierte Nachweise bleiben historische Belege, aber sind **keine aktuellen Startanleitungen**.
 
-## Für den Betreiber
+## Zwei getrennte dauerhafte Operatoren
 
-Nach einem geprüften und in `main` übernommenen Funktions-PR:
+| Ziel | GitHub Actions | Wirkung |
+| --- | --- | --- |
+| Test / Stage | [ULC Linz – Testversion aktualisieren](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-stage-worker-update.yml) | B31: **RELEASE** des geprüften aktuellen Main-Workerstands in Stage oder **ROLLBACK** auf die unmittelbar vorherige signierte, nachweislich kompatible Stage-Version. Keine Production-Änderung. |
+| Produktiv | [ULC – Produktivupdate (Production only, geschützt)](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-production-only-release.yml) | Release-V2: geprüfter aktueller Main-Worker in Production, getrennt von Stage. **Kein implizites Stage-Deployment.** |
 
-1. In GitHub Actions **„ULC Linz – Update veröffentlichen“** öffnen.
-2. **Run workflow** mit Branch **`main`** starten. **Keine Pflichtfelder, SHA oder Bestätigungscodes eintragen.**
-3. Den automatisch durchgeführten **Testversion-PASS** und anschließend den **Produktiv-PASS** beobachten. Eine ggf. erforderliche GitHub-Environment-Freigabe erfolgt als echte GitHub-Freigabe, nicht über einen wertlosen Bestätigungstext.
+Kein Release durch Merge, Push oder diese Dokumentation. Jeder Provider-Write erfordert sein eigenes ausdrückliches Betreiber-GO und die tatsächliche geschützte GitHub-Environment-Freigabe. **Keine Deployments ohne Freigabe.** Nach fehlgeschlagenem Upload oder Trafficwechsel nicht wiederholen: Cloudflare-Liveversion und GitHub-Receipt zuerst lesend abgleichen.
 
-Der Workflow prüft die **vollständig grüne aktuelle Main-CI**, Version und Herkunft des bisher erfolgreich veröffentlichten Workers, isolierte Testdatenbank/Hyperdrives/Rollen, vorhandene Prod-Datenbank (70 Tabellen), Auth-Schutz, die bestehende frische verschlüsselte K2-R2-Sicherung, unveränderte Secrets und Netzwerkbindungen. Es gibt **keine Datenbankmigration**. Produktiv wird die signierte Version zuerst **ohne Traffic** hochgeladen und erst nach vollständiger Kontrolle auf **100 %** geschaltet.
+## Produktionsrelease – aktueller Ablauf
 
-**Wichtig:** Nach einem Fehler **nicht blind „Re-run“** auslösen. Gerade nach Upload oder Trafficwechsel muss zuerst der Iststand auf Cloudflare und GitHub ausschließlich lesend verglichen werden.
+1. Fachliche Änderung einschließlich vollständiger relevanter Tests als geprüften PR, unabhängiger Review auf **exaktem letzten PR-HEAD**, grüner PR-CI; technisch kontrollierter Squash-Merge nach `main` und erneute Main-Push-CI.
+2. Die bestehende V2-Admission liest den **tatsächlich letzten signierten Produktions-Receipt**, die aktuelle Worker-Version und den gesamten Diff seit diesem SHA. Sie prüft PR-/Review-/CI-Nachweise und Risikostufe. **Kein alter `current.json`-Pin und keine historische Runbook-Version als aktuelle Live-Quelle verwenden.**
+3. Erst danach Production-only-Workflow **auf `main`** einmalig starten: `confirmation=ULC-PRODUCTION-ONLY-APPROVED`, geschützte Umgebung `m4-dr`, separater Betreiberentscheid. Vor Cloudflare-Writes: Live-Origin/-Bindings, Auth, Preview-Isolation, mindestens ein frisches signiertes K2-Backup (48 h), Datenbank-/Rollen-/Schema-Lesebereitschaft.
+4. Eine neue Worker-Version ohne Traffic hochladen, vor Umschaltung erneut prüfen, dann exakt geprüfte Version zu 100 % auf Production schalten; Readback/HTTP-Smokes und erfolgreichen GitHub-Deployment-Receipt dokumentieren. Praktische Funktionsabnahme separat.
+5. Stage bei Bedarf **anschließend** mit eigenem B31-Stage-RELEASE und separater Freigabe spiegeln. Keine produktiven Personen-/Trainingsdaten, Secrets oder Backups in Stage kopieren.
 
-## Für jede zukünftige Appänderung
+**Keine SQL-Migration, Rechte-/ACL-Änderung, Secret-Rotation, Hyperdrive-/Neon-/R2-Konfigurationsänderung, Datenlöschung oder Restore-Promotion über diesen Worker-only-Release.** Diese Vorgänge benötigen eigene Sicherheits- und Betreiberfreigaben.
 
-Die Workflowdatei bleibt immer `.github/workflows/ulc-linz-worker-release.yml`; es werden **keine T50/T51/...-One-shot-Release-Workflows** mehr angelegt.
+## Aktuelle wichtige Einschränkung: B32 bis zum nächsten Produktivrelease
 
-Ein Feature-PR, der die ULC Worker-Quellen verändert, muss eine **neue signierte Release-Candidate-Komposition** in `tooling/ulc-linz-release-candidate.mjs` hinterlegen und `CANDIDATE_REVISION` erhöhen. Der Adapter baut den aktuellen freigegebenen Quellkandidaten **identisch** für Test und Produktion und versieht die clientseitige Version mit einem nachprüfbaren LIVE-Marker. Reine Änderungen im nicht signierten `apps/ulc-linz`-Ordner ohne Verbindung zur Candidate-Komposition gelten **nicht als neuer Release-Kandidat**. Dies ist eine bewusste Fail-closed-Schranke gegen versehentliche Überschreibung des laufenden Workers.
+Der letzte **durch GitHub erfolgreich bestätigte** Production-only-Lauf `#49126433675` vom 13.12.2026 signierte Source `8b93b54a28a746dec07ba7b408f9a4355da3d146`. Danach wurden in B32/B32.2/B32.3 historische Workflows gelöscht, und parallel gab es Trainingsplan-Quelländerungen.
 
-Die Quelle kann durch neue Review-PRs aus bestehenden signierten Baseline-Overlays zusammengesetzt werden. Änderungen an UI/Modulen dürfen keine bereits funktionierenden Import-, Rechte-, Login-, Hyperdrive-, Staging-/Produktiv-Schutzfunktionen übergehen. Die Tests in `tooling/ulc-linz-permanent-release.test.mjs` und die **providerfreie PR-CI** müssen PASS sein. Erst dann darf in `main` gemergt werden. Der Benutzer startet anschließend **denselben** Actions-Workflow, und der Provider-Release läuft ohne neue YAML-Datei.
+Der bestehende V2-Quellvertrag erlaubt nur klar definierte Wartungssequenzen. **Der neue kumulierte Stand ist nicht allein durch grüne CI für den nächsten Produktivlauf freigegeben.** Vor einem weiteren Production-GO muss der exakte heutige Main→Live-Diff gegen die V2-Admission inklusive Löschungen, PR-Reviews, GitHub-Workflow-Nachweisen und Risikogates **ohne Provider-Writes** erfolgreich geprüft werden. Keine erfundene neue Live-Baseline, keine pauschale Ausnahme für Workflowlöschungen und keine Testabschaltung.
 
-## Sicherheitsmechanismen (laufende Freigabe)
+Der Branch `main` war zuletzt nicht GitHub-seitig geschützt; der Release-Runner erzwingt deshalb die vollständigen Source-/CI-/Review-Prüfungen selbst. Eine zusätzliche GitHub-Branch-Protection ist separat zu bewerten.
 
-- Manueller `workflow_dispatch` **nur** `main`, exakt ein Initialversuch, keine Eingabeparameter und keine automatischen Push-Deployments.
-- GitHub `main`-SHA und vollständiger `CI`-Push-PASS; diese Prüfungen werden bei jedem wichtigen Write-Gate wiederholt.
-- Beim ersten Lauf nach Aktivierung wird die bereits erfolgreich abgenommene T49-Produktion **einmalig** als Bootstrap anerkannt (T49 Run `48043691908`; Worker `9d4fc3c4-2f2b-47c9-a808-9b689ad8a9f0`). Danach wird der vorherige Releasezustand aus dem **dauerhaften GitHub-Deployment-Protokoll** mit zuletzt erfolgreich veröffentlichten Cloudflare-Worker-Versionen und Commit/Feature-Checksumme ermittelt. Ein neues GitHub-Deployment-Protokoll entsteht **erst nach vollständigem LIVE-PASS beider Umgebungen**.
-- Nach einer Teilveröffentlichung mit fehlgeschlagenem Abschluss: **STOP beim nächsten Versuch** durch Abweichung zwischen tatsächlicher Worker-Version und protokollierter erfolgreicher Version, bis ein verantwortlicher Review die Lage geklärt hat.
-- Nur echtes Produktiv-`m4-dr`-Environment, getrennt von `generated-preview-ulc-linz`; Production-Job braucht **abgeschlossenen Stage-LIVE-PASS desselben GitHub-Runs**.
-- Keine SQL-Schemaänderungen, Benutzerdaten-/Rechteänderungen, R2-Schreibvorgänge oder Secret-Rotation durch diesen Worker-only-Workflow.
-- Eine unveränderte Candidate-Revision bzw. (nach dem ersten Release) unveränderte Source-Prüfsumme führt bewusst zu **STOP** statt unnötigem Deployment.
+## Historische Belege und Datenschutz
 
-## Grenzen
+- [B31 Stage-Release/Rollback](../docs/ulc-linz/B31-CANONICAL-STAGE-RELEASE-ROLLBACK.md), [B15 Release-V2](../docs/ulc-linz/B15-RELEASE-V2.md), [B32 Retirement](../docs/ulc-linz/B32-LEGACY-PREVIEW-OPERATOR-RETIREMENT.md) und [B33 Vertragsabgleich](../docs/ulc-linz/B33-CONTRACT-CONSOLIDATION.md).
+- `releases/ulc-linz/current-live.json` und `releases/ulc-linz/production-only/current.json` enthalten **historische Release-Referenzen**, keine belastbare aktuelle Provider-Live-Aussage.
+- Datenschutzinformation: öffentlich unter `/datenschutz` und über die Anmeldeseite verlinkt; **kein automatischer E-Mail-Rundversand**. Für Eltern/Betroffene ohne App-Zugang bleibt eine geeignete gesonderte Information nach DSGVO zu prüfen und nachzuweisen. Historische T02-Entwurfs- und T10-GO-Nachweise bleiben aus Integritätsgründen unverändert; siehe [T11-Statusentscheidung](../docs/ULC-LINZ-T11-LIVE-RELEASE.md).
+- GitHub-Issue [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716) ist die zentrale technische Übergabe.
 
-**Nicht** verwenden für Neon-Migrationen, Datenlöschungen, Secret-/Account-Rotation, Hyperdrive-/R2-Konfigurationswechsel oder Änderungen an der Infrastruktur, die nicht Teil des überprüften Worker-only-Vertrags sind. Solche Maßnahmen benötigen einen **separat freigegebenen Infrastrukturprozess**, nicht heimlich einen allgemeinen App-Release.
-
-Ein **frisches, signiertes K2-Backup** bleibt Voraussetzung. Ist es nicht vorhanden oder älter als die erlaubte Grenze, stoppt der Release mit einer konkreten Meldung; die Sicherung wird nicht stillschweigend simuliert.
-
-Historische T41/T45/T49-One-shot-Workflows sind nur zur Nachvollziehbarkeit der früheren Releases vorhanden und dürfen **nicht erneut ausgeführt** werden.
-
-Fortschritt / Audit: [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716), Verbesserungsvorgang [#836](https://github.com/martinirrgeher-cloud/appbasis/issues/836).
+**Dieses Runbook bewirkt keine Produktionsfreigabe.** Cloudflare, Neon, PostgreSQL, Backup, Secrets, Rollen und Runtime bleiben durch B33 unverändert.

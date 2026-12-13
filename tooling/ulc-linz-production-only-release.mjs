@@ -41,9 +41,8 @@ import {
   K04_STAGE_CALENDAR_RESTORE_GO,
 } from "./ulc-linz-k04-canonical-release-adapter.mjs";
 import {
-  PERMANENT_WORKFLOW,PERMANENT_EVIDENCE,PERMANENT_PLAN,
-  B14_MASTERDATA_POLICY_FILES,
-  assertPermanentOperator,assertPermanentPlan,assertPreviousProductionReceipt,
+  PERMANENT_WORKFLOW,PERMANENT_EVIDENCE,
+  assertPermanentOperator,assertPreviousProductionReceipt,
   assertPermanentLiveBaseline,assertPermanentCanonicalCandidate,
   assertPermanentImmutableLive,assertPermanentStageOriginIsolation,
   assertPermanentNewBindings,assertPermanentAfterDeploy,
@@ -580,93 +579,36 @@ async function automaticV2Plan(){
     b142Evidence,sourceChainEvidence,maintenanceEvidence});
 }
 async function readPlan(){
-  if(process.env.ULC_RELEASE_V2_PLAN==="1")return automaticV2Plan();
-  const p=JSON.parse(await readFile(join(ROOT,PERMANENT_PLAN),"utf8"));
-  must(p?.version===1&&typeof p.releaseId==="string",
-    "signed reviewed Production-only plan is absent");
-  return p;
+  // B33: the operator explicitly opts into V2. No historical V1 manifest
+  // fallback is permitted if the environment or signed-source plan is missing.
+  must(process.env.ULC_RELEASE_V2_PLAN==="1",
+    "V2 source admission required; V1 manifest fallback retired");
+  const plan=await automaticV2Plan();
+  must(plan?.version===2,"invalid signed automatic V2 source plan");
+  return plan;
 }
 async function sourceAndMainFence(allowGenerated=false){
-  const sha=env("GITHUB_SHA"),repo=env("GITHUB_REPOSITORY");
+  const sha=env("GITHUB_SHA");
   must(SHA.test(sha)&&git("rev-parse","HEAD")===sha,
     "checkout must equal approved immutable main HEAD");
   const branch=await github("/branches/main");
   must(branch?.commit?.sha===sha,"main drifted since approval");
   const plan=await readPlan();
-  if(plan.version===2){
-    // All V2 PR/receipt/review/source checks run in automaticV2Plan on
-    // EVERY preflight/build/upload/deploy/record invocation.
-    must(plan.reviewed.sourceSha===sha&&
-      plan.baseline.sourceSha!==sha&&plan.sourceDiffPaths.length>0,
-      "V2 exact new main and signed baseline required");
-    const actual=git("diff","--name-only",plan.baseline.sourceSha+
-      ".."+sha).split("\n").filter(Boolean).sort();
-    must(JSON.stringify(actual)===JSON.stringify(plan.sourceDiffPaths),
-      "V2 reviewed source drift");
-    const dirty=git("status","--porcelain").split("\n").filter(Boolean);
-    const expected="?? apps/ulc-linz/"+PROD_CONFIG;
-    must(dirty.length===0||(allowGenerated&&dirty.length===1&&
-      dirty[0]===expected),
-      "V2 source was modified after independent review");
-    return;
-  }
-  git("merge-base","--is-ancestor",plan.baseline.sourceSha,
-    plan.reviewed.sourceSha);
-  git("merge-base","--is-ancestor",plan.reviewed.sourceSha,sha);
-  const sourceDiff=git("diff","--name-only",plan.baseline.sourceSha+
-    ".."+plan.reviewed.sourceSha).split("\n").filter(Boolean).sort();
-  const programDiff=git("diff","--name-only",plan.reviewed.sourceSha+
+  // AutomaticV2Plan re-verifies exact reviewed PR, risk classification,
+  // source ancestry, bot-signed latest live receipt and successful Main-CI.
+  // This gate is repeated before each provider-write boundary.
+  must(plan.reviewed.sourceSha===sha&&
+    plan.baseline.sourceSha!==sha&&plan.sourceDiffPaths.length>0,
+    "V2 exact new main and signed baseline required");
+  const actual=git("diff","--name-only",plan.baseline.sourceSha+
     ".."+sha).split("\n").filter(Boolean).sort();
-  const currentBlobs=Object.fromEntries(sourceDiff.map(path=>[
-    path,git("rev-parse",sha+":"+path)]));
-  const reviewedBlobs=Object.fromEntries(sourceDiff.map(path=>[
-    path,git("rev-parse",plan.reviewed.sourceSha+":"+path)]));
-  assertPermanentPlan(plan,{mainSha:sha,changedSourcePaths:sourceDiff,
-    releasePaths:programDiff,actualSourceBlobs:currentBlobs,
-    reviewedSourceBlobs:reviewedBlobs});
-  const pr=await github("/pulls/"+plan.reviewed.pullRequest);
-  must(pr?.merged===true&&
-    pr.merge_commit_sha===plan.reviewed.sourceSha&&
-    pr.head?.sha===plan.reviewed.reviewHeadSha,
-    "reviewed source PR/squash/head does not match signed release plan");
-  if(plan.policyUpgrade!==undefined){
-    // Exception cannot be self-certified by a manifest field: verify the
-    // separate policy-only PR, its exact commit and its actual Git diff.
-    const upgrade=plan.policyUpgrade;
-    // The independently reviewed first policy PR remains a separate,
-    // immutable prerequisite even when a follow-up test-only correction
-    // produces the final reviewed policy upgrade SHA.
-    const originalPolicyPr=await github("/pulls/909");
-    must(originalPolicyPr?.merged===true&&
-      originalPolicyPr.merge_commit_sha===
-        "141e9a6999ffa626d6681fb1ee5b8d6ba4f9f0f2"&&
-      originalPolicyPr.head?.sha===
-        "7ef65de7a454d807f69ad70de35e1432a93ead61",
-      "original B14.1 security exception PR #909 lacks exact reviewed merge");
-    git("merge-base","--is-ancestor",
-      "141e9a6999ffa626d6681fb1ee5b8d6ba4f9f0f2",upgrade.sourceSha);
-    git("merge-base","--is-ancestor",plan.reviewed.sourceSha,upgrade.sourceSha);
-    git("merge-base","--is-ancestor",upgrade.sourceSha,sha);
-    const policyDiff=git("diff","--name-only",plan.reviewed.sourceSha+
-      ".."+upgrade.sourceSha).split("\n").filter(Boolean).sort();
-    must(JSON.stringify(policyDiff)===JSON.stringify(B14_MASTERDATA_POLICY_FILES),
-      "B14.1 security policy PR contains unreviewed files");
-    const subsequentDiff=git("diff","--name-only",upgrade.sourceSha+
-      ".."+sha).split("\n").filter(Boolean).sort();
-    must(JSON.stringify(subsequentDiff)===JSON.stringify([PERMANENT_PLAN]),
-      "B14.1 policy upgrade must be followed by only the approved release manifest");
-    const reviewedPolicyPr=await github("/pulls/"+upgrade.pullRequest);
-    must(reviewedPolicyPr?.merged===true&&
-      reviewedPolicyPr.merge_commit_sha===upgrade.sourceSha&&
-      reviewedPolicyPr.head?.sha===upgrade.reviewHeadSha,
-      "B14.1 policy upgrade lacks independently reviewed PR and exact squash commit");
-  }
-  await verifyGreenMainCI({repo,sha,token:env("GH_TOKEN")});
+  must(JSON.stringify(actual)===JSON.stringify(plan.sourceDiffPaths),
+    "V2 reviewed source drift");
   const dirty=git("status","--porcelain").split("\n").filter(Boolean);
   const expected="?? apps/ulc-linz/"+PROD_CONFIG;
   must(dirty.length===0||(allowGenerated&&dirty.length===1&&
     dirty[0]===expected),
-    "unchecked repository mutation during protected release");
+    "V2 source was modified after independent review");
 }
 async function firstAttemptOnly(){
   // A fresh reviewed main is reusable; a failed/partial release is never
