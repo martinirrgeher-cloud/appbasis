@@ -3122,6 +3122,8 @@ const attendanceSectionNames = {
   u12: "U12",
   u14: "U14",
   kids: "Kindertraining",
+  "training-plans": "Planung",
+  "training-documentation": "Dokumentation",
 };
 
 function refreshBackgroundAttendanceSaveStatus() {
@@ -3201,21 +3203,22 @@ async function navigateAppSection(section, { deferKindertrainingLoad = false } =
       kidsSaving || kidsDirtyDates.size > 0, kidsAutoSaveFailed || kidsConflict,
       kidsFlushChanges);
   }
-  if (
-    current === "training-plans" &&
-    section !== "training-plans" &&
-    typeof closeTrainingPlanEditor === "function"
-  ) {
-    const closed = await closeTrainingPlanEditor(false);
-    if (!closed) return false;
+  if (current === "training-plans" && section !== "training-plans" &&
+      trainingPlanEditorDate !== null) {
+    // Keep the editor mounted while its CAS writes finish; internal plan/day
+    // navigation still uses the stricter closeTrainingPlanEditor guard.
+    backgroundFlushAttendanceOnLeave("training-plans",
+      trainingPlanDirty || Boolean(trainingPlanSaveInFlight),
+      trainingPlanAutoSavePaused || trainingPlanConflict,
+      saveTrainingPlanUntilClean);
   }
-  if (
-    current === "training-documentation" &&
-    section !== "training-documentation" &&
-    typeof prepareTrainingDocumentationForLeave === "function"
-  ) {
-    const closed = await prepareTrainingDocumentationForLeave();
-    if (!closed) return false;
+  if (current === "training-documentation" && section !== "training-documentation") {
+    // Module switches never discard the current editor. A failed POST leaves
+    // the local draft intact and exposes a persistent global warning.
+    backgroundFlushAttendanceOnLeave("training-documentation",
+      trainingDocumentationDirty || Boolean(trainingDocumentationSaveInFlight),
+      trainingDocumentationAutoSavePaused,
+      saveTrainingDocumentationUntilClean);
   }
   // Keep view transitions and background autosaves nonblocking (P07 contract).
   if (typeof ulcPrepareViewStyles === "function") ulcPrepareViewStyles(section);
@@ -3509,7 +3512,7 @@ async function handleSignOut() {
   // request yet. Do not discard the draft or change account mid-flight.
   if (backgroundAttendanceSaves.size > 0) {
     showMessage(elements.appSessionMessage,
-      "Anwesenheit wird noch im Hintergrund gespeichert. Bitte zuerst abschließen lassen.");
+      "Änderungen werden noch im Hintergrund gespeichert. Bitte vor dem Abmelden abschließen lassen.");
     return;
   }
   // A failed POST may have committed despite a lost response. A sign-out
@@ -3530,6 +3533,16 @@ async function handleSignOut() {
     return;
   }
 
+  if (trainingDocumentationDirty && trainingDocumentationAutoSavePaused) {
+    showMessage(elements.appSessionMessage,
+      "Dokumentation: Speicherstand nicht bestätigt. Bitte vor dem Abmelden prüfen.");
+    return;
+  }
+  if (trainingPlanDirty && (trainingPlanAutoSavePaused || trainingPlanConflict)) {
+    showMessage(elements.appSessionMessage,
+      "Planung: Speicherstand nicht bestätigt. Bitte vor dem Abmelden prüfen.");
+    return;
+  }
   if (selfRegistrationSavingKeys.size > 0 || selfRegistrationProxy?.saving) {
     showMessage(
       elements.appSessionMessage,

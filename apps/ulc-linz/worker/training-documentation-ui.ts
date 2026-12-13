@@ -78,11 +78,11 @@ export const ULC_TRAINING_DOCUMENTATION_HTML = `
               <section class="card training-documentation-savebar" id="training-documentation-savebar" hidden>
                 <div>
                   <strong id="training-documentation-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</strong>
-                  <small>Änderungen werden bewusst gespeichert.</small>
+                  <small>Änderungen werden automatisch gespeichert.</small>
                 </div>
                 <div class="training-documentation-save-actions">
                   <button class="button button--secondary" id="training-documentation-complete" type="button">Abschließen</button>
-                  <button class="button button--primary" id="training-documentation-save" type="button">💾 Speichern</button>
+                  <button class="button button--primary" id="training-documentation-save" type="button">💾 Jetzt speichern</button>
                 </div>
               </section>
             </section>
@@ -491,6 +491,52 @@ let trainingDocumentationDraft = null;
 let trainingDocumentationDirty = false;
 let trainingDocumentationBusy = false;
 let trainingDocumentationLeaveResolver = null;
+// F1.1: network writes are independent of structural loading and field editing.
+const TRAINING_DOCUMENTATION_AUTOSAVE_DELAY_MS = 850;
+let trainingDocumentationSaveTimer = null;
+let trainingDocumentationSaveInFlight = null;
+let trainingDocumentationSaveBusy = false;
+let trainingDocumentationChangeVersion = 0;
+let trainingDocumentationAutoSavePaused = false;
+
+function trainingDocumentationIsOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function setTrainingDocumentationSaveState(state, label) {
+  if (!trainingDocumentationElements.saveState) return;
+  trainingDocumentationElements.saveState.dataset.state = state;
+  trainingDocumentationElements.saveState.textContent = label;
+}
+
+function cancelTrainingDocumentationAutoSave() {
+  if (trainingDocumentationSaveTimer !== null) clearTimeout(trainingDocumentationSaveTimer);
+  trainingDocumentationSaveTimer = null;
+}
+
+function scheduleTrainingDocumentationSave() {
+  cancelTrainingDocumentationAutoSave();
+  if (!trainingDocumentationDirty || !trainingDocumentationDay?.documentation ||
+      !trainingDocumentationCanEdit || trainingDocumentationBusy ||
+      trainingDocumentationSaveInFlight || trainingDocumentationAutoSavePaused ||
+      trainingDocumentationIsOffline()) return;
+  trainingDocumentationSaveTimer = setTimeout(() => {
+    trainingDocumentationSaveTimer = null;
+    if (!trainingDocumentationDirty || trainingDocumentationSaveInFlight ||
+        trainingDocumentationBusy || trainingDocumentationAutoSavePaused ||
+        trainingDocumentationIsOffline()) return;
+    void saveTrainingDocumentation();
+  }, TRAINING_DOCUMENTATION_AUTOSAVE_DELAY_MS);
+}
+
+async function saveTrainingDocumentationUntilClean() {
+  cancelTrainingDocumentationAutoSave();
+  while (trainingDocumentationDirty || trainingDocumentationSaveInFlight) {
+    if (!(await saveTrainingDocumentation())) return false;
+  }
+  return true;
+}
+
 
 function isTrainingDocumentationSubject(value) {
   return value !== null &&
@@ -563,6 +609,11 @@ function resetTrainingDocumentationSessionState() {
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
   trainingDocumentationBusy = false;
+  cancelTrainingDocumentationAutoSave();
+  trainingDocumentationSaveInFlight = null;
+  trainingDocumentationSaveBusy = false;
+  trainingDocumentationChangeVersion = 0;
+  trainingDocumentationAutoSavePaused = false;
   resolveTrainingDocumentationLeaveDecision("stay");
   renderTrainingDocumentationSubjects();
   renderTrainingDocumentationDay();
@@ -582,6 +633,11 @@ async function bootstrapTrainingDocumentation() {
   trainingDocumentationDraft = null;
   trainingDocumentationDirty = false;
   trainingDocumentationBusy = false;
+  cancelTrainingDocumentationAutoSave();
+  trainingDocumentationSaveInFlight = null;
+  trainingDocumentationSaveBusy = false;
+  trainingDocumentationChangeVersion = 0;
+  trainingDocumentationAutoSavePaused = false;
   renderTrainingDocumentationGroups();
   renderTrainingDocumentationSubjects();
   renderTrainingDocumentationDay();
@@ -740,7 +796,7 @@ function renderTrainingDocumentationSubjects() {
 
 async function loadTrainingDocumentationDay(force = false) {
   if (!trainingDocumentationReady || trainingDocumentationBusy) return false;
-  if (!force && trainingDocumentationDirty) {
+  if (trainingDocumentationDirty || trainingDocumentationSaveInFlight) {
     if (!(await prepareTrainingDocumentationForLeave())) return false;
   }
   const subjectId = trainingDocumentationElements.subject?.value || "";
@@ -798,6 +854,8 @@ async function loadTrainingDocumentationDay(force = false) {
       ? trainingDocumentationDraftFromSnapshot(payload.documentation)
       : null;
     trainingDocumentationDirty = false;
+    trainingDocumentationChangeVersion = 0;
+    trainingDocumentationAutoSavePaused = false;
     renderTrainingDocumentationDay();
     return true;
   } catch (error) {
@@ -886,11 +944,18 @@ function renderTrainingDocumentationDay() {
       : "Noch nicht begonnen";
   }
   if (trainingDocumentationElements.saveState && documentation && !completed) {
-    // Switching athlete/day must not leave the previous document's error visible.
-    trainingDocumentationElements.saveState.dataset.state =
-      trainingDocumentationDirty ? "dirty" : "saved";
-    trainingDocumentationElements.saveState.textContent =
-      trainingDocumentationDirty ? "Ungespeichert – manuell speichern" : "Gespeichert";
+    setTrainingDocumentationSaveState(
+      trainingDocumentationAutoSavePaused ? "error" :
+        trainingDocumentationSaveBusy ? "saving" :
+          trainingDocumentationDirty ? "dirty" : "saved",
+      trainingDocumentationAutoSavePaused ? "Speicherstand prüfen" :
+        trainingDocumentationSaveBusy ? "Speichert …" :
+          trainingDocumentationDirty
+            ? trainingDocumentationIsOffline()
+              ? "Offline – ungespeichert"
+              : "Ungespeichert – Autosave ausstehend"
+            : "Gespeichert",
+    );
   }
   renderTrainingDocumentationProgress();
   if (trainingDocumentationElements.start) {
@@ -1224,21 +1289,24 @@ function trainingDocumentationAttendanceLabel(status) {
 }
 
 function markTrainingDocumentationDirty() {
-  if (
-    !trainingDocumentationDay?.documentation ||
-    trainingDocumentationDay.documentation.status === "completed"
-  ) {
-    return;
-  }
+  if (!trainingDocumentationDay?.documentation ||
+      trainingDocumentationDay.documentation.status === "completed" ||
+      !trainingDocumentationCanEdit || trainingDocumentationBusy) return;
   trainingDocumentationDirty = true;
+  trainingDocumentationChangeVersion += 1;
   renderTrainingDocumentationProgress();
-  if (trainingDocumentationElements.saveState) {
-    trainingDocumentationElements.saveState.dataset.state = "dirty";
-    trainingDocumentationElements.saveState.textContent =
-      "Ungespeichert – manuell speichern";
-  }
+  setTrainingDocumentationSaveState(
+    trainingDocumentationAutoSavePaused ? "error" :
+      trainingDocumentationSaveBusy ? "saving" : "dirty",
+    trainingDocumentationAutoSavePaused ? "Speicherstand prüfen" :
+      trainingDocumentationSaveBusy ? "Speichert … · weitere Änderungen offen" :
+        trainingDocumentationIsOffline() ? "Offline – ungespeichert" :
+          "Ungespeichert – Autosave ausstehend",
+  );
+  showMessage(trainingDocumentationElements.success, "");
   renderTrainingDocumentationStatusOnly();
   refreshTrainingDocumentationControls();
+  scheduleTrainingDocumentationSave();
 }
 
 function renderTrainingDocumentationStatusOnly() {
@@ -1281,6 +1349,8 @@ async function startTrainingDocumentation() {
     trainingDocumentationDraft =
       trainingDocumentationDraftFromSnapshot(payload.documentation);
     trainingDocumentationDirty = false;
+    trainingDocumentationChangeVersion = 0;
+    trainingDocumentationAutoSavePaused = false;
     showMessage(
       trainingDocumentationElements.success,
       day.plan ? "Plan wurde als Dokumentationsgrundlage übernommen." : "Spontantraining gestartet.",
@@ -1298,76 +1368,140 @@ async function startTrainingDocumentation() {
   }
 }
 
-async function saveTrainingDocumentation() {
-  const documentation = trainingDocumentationDay?.documentation;
-  if (
-    !documentation ||
-    !trainingDocumentationDraft ||
-    documentation.status !== "draft" ||
-    !trainingDocumentationCanEdit ||
-    trainingDocumentationBusy
-  ) return false;
-  if (!trainingDocumentationDirty) return true;
+function saveTrainingDocumentation() {
+  if (trainingDocumentationSaveInFlight) return trainingDocumentationSaveInFlight;
+  if (!trainingDocumentationDirty) return Promise.resolve(true);
+  if (trainingDocumentationAutoSavePaused) return Promise.resolve(false);
+  const attempt = performTrainingDocumentationSave();
+  trainingDocumentationSaveInFlight = attempt;
+  void attempt.finally(() => {
+    if (trainingDocumentationSaveInFlight === attempt) {
+      trainingDocumentationSaveInFlight = null;
+      if (trainingDocumentationDirty && !trainingDocumentationAutoSavePaused) {
+        scheduleTrainingDocumentationSave();
+      }
+    }
+  });
+  return attempt;
+}
 
-  setTrainingDocumentationBusy(true);
-  if (trainingDocumentationElements.saveState) {
-    trainingDocumentationElements.saveState.dataset.state = "saving";
-    trainingDocumentationElements.saveState.textContent = "Speichert …";
+async function performTrainingDocumentationSave() {
+  const day = trainingDocumentationDay;
+  const documentation = day?.documentation;
+  const draft = trainingDocumentationDraft;
+  if (!documentation || !draft || documentation.status !== "draft" ||
+      !trainingDocumentationCanEdit || trainingDocumentationBusy) return false;
+  if (!trainingDocumentationDirty) return true;
+  if (trainingDocumentationIsOffline()) {
+    setTrainingDocumentationSaveState("dirty", "Offline – ungespeichert");
+    showMessage(trainingDocumentationElements.message,
+      "Keine Internetverbindung. Die Änderungen bleiben in dieser geöffneten Ansicht erhalten.");
+    return false;
   }
+  const generation = trainingDocumentationSessionGeneration;
+  const version = trainingDocumentationChangeVersion;
+  const isCurrent = () => generation === trainingDocumentationSessionGeneration &&
+    trainingDocumentationDay === day && day.documentation?.id === documentation.id;
+  const body = JSON.stringify({
+    expectedRevision: documentation.currentRevision,
+    note: draft.note || null,
+    items: trainingDocumentationClone(draft.items),
+  });
+  trainingDocumentationSaveBusy = true;
+  setTrainingDocumentationSaveState("saving", "Speichert …");
+  refreshTrainingDocumentationControls();
   showMessage(trainingDocumentationElements.message, "");
-  showMessage(trainingDocumentationElements.success, "");
   try {
     const payload = await requestJson(
-      "/api/modules/training-documentation/" +
-        encodeURIComponent(documentation.id) +
-        "/update",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          expectedRevision: documentation.currentRevision,
-          note: trainingDocumentationDraft.note || null,
-          items: trainingDocumentationDraft.items,
-        }),
-      },
+      "/api/modules/training-documentation/" + encodeURIComponent(documentation.id) + "/update",
+      { method: "POST", body },
     );
-    if (!isTrainingDocumentationSnapshot(payload?.documentation)) {
+    if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
+        payload.documentation?.id !== documentation.id) {
       throw new Error("INVALID_TRAINING_DOCUMENTATION_SAVE");
     }
-    trainingDocumentationDay.documentation = payload.documentation;
-    trainingDocumentationDraft =
-      trainingDocumentationDraftFromSnapshot(payload.documentation);
-    trainingDocumentationDirty = false;
-    if (trainingDocumentationElements.saveState) {
-      trainingDocumentationElements.saveState.dataset.state = "saved";
-      trainingDocumentationElements.saveState.textContent = "Gespeichert";
+    if (!isCurrent()) return false;
+    day.documentation = payload.documentation;
+    if (trainingDocumentationChangeVersion === version) {
+      // Do not rebuild form fields: typing/cursor/focus stay intact.
+      trainingDocumentationDraft = trainingDocumentationDraftFromSnapshot(payload.documentation);
+      trainingDocumentationDirty = false;
+      setTrainingDocumentationSaveState("saved", "Gespeichert");
+    } else {
+      // Keep later edits and use the newly confirmed revision for the next POST.
+      trainingDocumentationDirty = true;
+      setTrainingDocumentationSaveState("dirty", "Weitere Änderungen offen");
     }
-    showMessage(
-      trainingDocumentationElements.success,
-      "Trainingsdokumentation gespeichert.",
-    );
-    renderTrainingDocumentationDay();
+    trainingDocumentationAutoSavePaused = false;
+    if (typeof clearBackgroundAttendanceSaveError === "function") {
+      clearBackgroundAttendanceSaveError("training-documentation");
+    }
+    renderTrainingDocumentationStatusOnly();
     return true;
   } catch (error) {
-    if (trainingDocumentationElements.saveState) {
-      trainingDocumentationElements.saveState.dataset.state = "error";
-      trainingDocumentationElements.saveState.textContent =
-        error?.code === "TRAINING_DOCUMENTATION_CONFLICT"
-          ? "Konflikt – neu laden"
-          : error?.code === "ULC_WRITE_TEMPORARILY_BUSY"
-            ? "Speichern gesperrt"
-            : "Speicherstand prüfen";
-    }
-    showMessage(
-      trainingDocumentationElements.message,
-      error?.code === "ULC_WRITE_TEMPORARILY_BUSY"
-        ? "Die Speicherung ist vorübergehend gesperrt. Deine Eingaben bleiben erhalten. Bitte den aktuellen Stand prüfen und erneut speichern."
-        : error?.code === "TRAINING_DOCUMENTATION_CONFLICT"
-          ? "Die Dokumentation wurde zwischenzeitlich geändert. Bitte den Tag neu laden."
-          : "Die Trainingsdokumentation konnte nicht gespeichert werden.",
-    );
+    if (!isCurrent()) return false;
+    // The response can be lost after a committed POST. Never replay on reconnect
+    // or after the user continues typing; only explicit, checked retry is safe.
+    trainingDocumentationDirty = true;
+    trainingDocumentationAutoSavePaused = true;
+    const conflict = error?.code === "TRAINING_DOCUMENTATION_CONFLICT";
+    setTrainingDocumentationSaveState("error",
+      conflict ? "Konflikt – neu laden" :
+        error?.code === "ULC_WRITE_TEMPORARILY_BUSY" ? "Speichern gesperrt" :
+          "Speicherstand prüfen");
+    showMessage(trainingDocumentationElements.message,
+      conflict ? "Der Server hat bereits eine andere Revision. Bitte den aktuellen Stand prüfen, bevor du lokale Änderungen verwirfst." :
+        error?.code === "ULC_WRITE_TEMPORARILY_BUSY" ?
+          "Speichern ist vorübergehend gesperrt. Dein Entwurf bleibt in dieser Ansicht erhalten." :
+          "Speicherergebnis unklar. Bitte mit „Prüfen & speichern“ zuerst die Serverrevision kontrollieren.");
     return false;
   } finally {
-    setTrainingDocumentationBusy(false);
+    if (isCurrent()) {
+      trainingDocumentationSaveBusy = false;
+      refreshTrainingDocumentationControls();
+    }
+  }
+}
+
+async function trainingDocumentationVerifyBeforeRetry() {
+  const day = trainingDocumentationDay;
+  const documentation = day?.documentation;
+  if (!documentation || !trainingDocumentationDraft ||
+      trainingDocumentationSaveInFlight || trainingDocumentationBusy) return false;
+  if (trainingDocumentationIsOffline()) {
+    showMessage(trainingDocumentationElements.message,
+      "Offline – Serverstand kann nicht geprüft werden.");
+    return false;
+  }
+  const generation = trainingDocumentationSessionGeneration;
+  setTrainingDocumentationBusy(true);
+  try {
+    const payload = await requestJson(
+      "/api/modules/training-documentation/day?subjectId=" +
+        encodeURIComponent(day.subject.id) + "&sessionDate=" +
+        encodeURIComponent(documentation.sessionDate),
+    );
+    if (generation !== trainingDocumentationSessionGeneration ||
+        day !== trainingDocumentationDay) return false;
+    if (!isTrainingDocumentationSnapshot(payload?.documentation) ||
+        payload.documentation?.id !== documentation.id ||
+        payload.documentation.currentRevision !== documentation.currentRevision) {
+      setTrainingDocumentationSaveState("error", "Konflikt – aktuellen Stand laden");
+      showMessage(trainingDocumentationElements.message,
+        "Der Serverstand hat sich geändert. Lokale Eingaben bleiben erhalten. Bitte aktuellen Tag neu laden und Unterschiede prüfen.");
+      return false;
+    }
+    trainingDocumentationAutoSavePaused = false;
+    showMessage(trainingDocumentationElements.message, "");
+    return true;
+  } catch {
+    showMessage(trainingDocumentationElements.message,
+      "Serverstand konnte nicht geprüft werden. Keine erneute Speicherung ausgelöst.");
+    return false;
+  } finally {
+    if (generation === trainingDocumentationSessionGeneration) {
+      setTrainingDocumentationBusy(false);
+    }
   }
 }
 
@@ -1379,11 +1513,10 @@ async function refreshTrainingDocumentationAttendance() {
     !trainingDocumentationCanEdit ||
     trainingDocumentationBusy
   ) return;
-  if (trainingDocumentationDirty) {
-    showMessage(
-      trainingDocumentationElements.message,
-      "Bitte zuerst die offenen Änderungen speichern, bevor du die Anwesenheit übernimmst.",
-    );
+  if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+      !(await saveTrainingDocumentationUntilClean())) {
+    showMessage(trainingDocumentationElements.message,
+      "Anwesenheit kann erst übernommen werden, wenn die offenen Änderungen bestätigt sind.");
     return;
   }
   setTrainingDocumentationBusy(true);
@@ -1431,11 +1564,10 @@ async function completeTrainingDocumentation() {
     !trainingDocumentationCanEdit ||
     trainingDocumentationBusy
   ) return;
-  if (trainingDocumentationDirty) {
-    showMessage(
-      trainingDocumentationElements.message,
-      "Bitte zuerst die offenen Änderungen speichern, bevor du die Dokumentation abschließt.",
-    );
+  if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+      !(await saveTrainingDocumentationUntilClean())) {
+    showMessage(trainingDocumentationElements.message,
+      "Abschließen ist erst nach bestätigter Speicherung möglich.");
     return;
   }
   if (!window.confirm("Trainingsdokumentation wirklich abschließen?")) return;
@@ -1584,9 +1716,12 @@ function refreshTrainingDocumentationControls() {
     trainingDocumentationElements.save.disabled =
       !trainingDocumentationCanEdit ||
       trainingDocumentationBusy ||
+      trainingDocumentationSaveBusy ||
       !documentation ||
       completed ||
       !trainingDocumentationDirty;
+    trainingDocumentationElements.save.textContent =
+      trainingDocumentationAutoSavePaused ? "Prüfen & speichern" : "💾 Jetzt speichern";
   }
   if (trainingDocumentationElements.complete) {
     trainingDocumentationElements.complete.disabled =
@@ -1628,14 +1763,23 @@ function resolveTrainingDocumentationLeaveDecision(decision) {
 
 async function prepareTrainingDocumentationForLeave() {
   if (trainingDocumentationBusy) return false;
+  if (trainingDocumentationSaveInFlight) await trainingDocumentationSaveInFlight;
   if (!trainingDocumentationDirty) return true;
+  if (!trainingDocumentationAutoSavePaused &&
+      await saveTrainingDocumentationUntilClean()) return true;
+  // Day/athlete switches and sign-out may not silently discard a pending draft.
   const decision = await requestTrainingDocumentationLeaveDecision();
   if (decision === "stay") return false;
-  if (decision === "save") return saveTrainingDocumentation();
+  if (decision === "save") {
+    if (trainingDocumentationAutoSavePaused &&
+        !(await trainingDocumentationVerifyBeforeRetry())) return false;
+    return saveTrainingDocumentationUntilClean();
+  }
+  cancelTrainingDocumentationAutoSave();
   trainingDocumentationDirty = false;
-  const documentation = trainingDocumentationDay?.documentation;
-  trainingDocumentationDraft = documentation
-    ? trainingDocumentationDraftFromSnapshot(documentation)
+  trainingDocumentationAutoSavePaused = false;
+  trainingDocumentationDraft = trainingDocumentationDay?.documentation
+    ? trainingDocumentationDraftFromSnapshot(trainingDocumentationDay.documentation)
     : null;
   renderTrainingDocumentationDay();
   return true;
@@ -1643,7 +1787,8 @@ async function prepareTrainingDocumentationForLeave() {
 
 trainingDocumentationElements.group?.addEventListener("change", async () => {
   const next = trainingDocumentationElements.group?.value || "";
-  if (trainingDocumentationDirty && !(await prepareTrainingDocumentationForLeave())) {
+  if ((trainingDocumentationDirty || trainingDocumentationSaveInFlight) &&
+      !(await prepareTrainingDocumentationForLeave())) {
     renderTrainingDocumentationGroups();
     return;
   }
@@ -1675,7 +1820,12 @@ trainingDocumentationElements.start?.addEventListener("click", () => {
   void startTrainingDocumentation();
 });
 trainingDocumentationElements.save?.addEventListener("click", () => {
-  void saveTrainingDocumentation();
+  void (async () => {
+    cancelTrainingDocumentationAutoSave();
+    if (trainingDocumentationAutoSavePaused &&
+        !(await trainingDocumentationVerifyBeforeRetry())) return;
+    await saveTrainingDocumentationUntilClean();
+  })();
 });
 trainingDocumentationElements.refreshAttendance?.addEventListener(
   "click",
@@ -1702,8 +1852,20 @@ trainingDocumentationElements.leaveDiscard?.addEventListener("click", () => {
 trainingDocumentationElements.leaveStay?.addEventListener("click", () => {
   resolveTrainingDocumentationLeaveDecision("stay");
 });
+window.addEventListener("offline", () => {
+  cancelTrainingDocumentationAutoSave();
+  if (trainingDocumentationDirty && !trainingDocumentationSaveBusy &&
+      !trainingDocumentationAutoSavePaused) {
+    setTrainingDocumentationSaveState("dirty", "Offline – ungespeichert");
+  }
+});
+window.addEventListener("online", () => {
+  if (trainingDocumentationDirty && !trainingDocumentationAutoSavePaused &&
+      !trainingDocumentationSaveInFlight) scheduleTrainingDocumentationSave();
+});
 window.addEventListener("beforeunload", (event) => {
-  if (!trainingDocumentationDirty && !trainingDocumentationBusy) return;
+  if (!trainingDocumentationDirty && !trainingDocumentationSaveInFlight &&
+      !trainingDocumentationBusy) return;
   event.preventDefault();
   event.returnValue = "";
 });

@@ -780,7 +780,8 @@ function scheduleU12AutoSave() {
 function markU12DraftDirty() {
   u12DirtyDates.add(u12LoadedDate);
   u12EditVersion += 1;
-  u12AutoSaveFailed = false;
+  // Do not restart an uncertain POST because the user continues typing.
+  // Manual retry, after checking the server state, remains available.
   showMessage(u12Ui.success, "");
   scheduleU12AutoSave();
   refreshU12Controls();

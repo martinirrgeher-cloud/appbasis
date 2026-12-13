@@ -7,7 +7,8 @@ export const ULC_TRAINING_PLAN_PERSISTENCE_SCRIPT = `function markTrainingPlanDi
   ) return;
   trainingPlanDirty = true;
   trainingPlanChangeVersion += 1;
-  trainingPlanAutoSavePaused = false;
+  // Failed or uncertain writes require an explicit retry: further typing must
+  // not restart a potentially duplicated POST.
   // Keep a same-identity, same-day recovery copy before any delayed network
   // write. Never persist a session token or a whole organization snapshot.
   trainingPlanWriteLeaveBackup(trainingPlanSelected);
