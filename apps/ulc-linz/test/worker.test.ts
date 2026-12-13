@@ -2346,7 +2346,7 @@ describe("generated identity+permissions Worker entrypoint", () => {
       body:JSON.stringify({itemIds:["exercise-1"]}),
     }), validEnv);
     expect(noIdentity.status).not.toBe(200);
-    expect(readCalls).toBe(4 + 2); // selected, empty, complete, two unknown + mixed unknown
+    expect(readCalls).toBe(5); // selected, empty, complete and two authorized but unknown-ID selections
     expect(writeCalls).toBe(0);
   });
 
