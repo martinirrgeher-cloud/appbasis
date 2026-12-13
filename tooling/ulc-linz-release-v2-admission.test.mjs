@@ -18,7 +18,9 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_ANW05A_B29_SHA,V2_ANW05A_B29_HEAD,V2_ANW05A_POLICY_PR,
   V2_TB01_POLICY_PR,V2_TB01_ANW_POLICY_SHA,V2_TB01_ANW_POLICY_HEAD,
   V2_TB01_B30_SHA,V2_TB01_B30_HEAD,V2_TB01_APP_SHA,V2_TB01_APP_HEAD,
-  V2_TB01_B30_PATHS,V2_TB01_APP_PATHS,V2_TB01_POLICY_PATHS} from
+  V2_TB01_B30_PATHS,V2_TB01_APP_PATHS,V2_TB01_POLICY_PATHS,
+  V2_TB01_RECOVERY_PR,V2_TB01_POLICY_SHA,V2_TB01_POLICY_HEAD,
+  V2_TB01_RECOVERY_PATHS} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -383,6 +385,85 @@ test("TB-01 Production-only: six exact reviewed source squashes plus separate po
     [...finalChanges,{status:"M",path:".github/workflows/ci.yml"}],
     finalChanges.map((x,i)=>i===0?{...x,status:"D"}:x),
   ])fail({...source,maintenanceEvidence:{segments,finalChanges:mutated}});
+});
+
+
+test("TB-01 pre-provider STOP: admit only B30/TB-01/#938 plus exact #939 from ACTUAL signed #935",()=>{
+  const paths=pairs=>pairs.map(([status,path])=>({status,path}));
+  const b30=maintenancePr(936,V2_TB01_B30_SHA,V2_TB01_B30_HEAD);
+  const tb01=maintenancePr(934,V2_TB01_APP_SHA,V2_TB01_APP_HEAD);
+  const policy938=maintenancePr(938,V2_TB01_POLICY_SHA,V2_TB01_POLICY_HEAD);
+  const b30Segment={
+    pr:b30,previousSha:V2_TB01_ANW_POLICY_SHA,
+    changes:paths(V2_TB01_B30_PATHS),
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+    verifiedPermanentPolicy:true,
+  };
+  const tb01Segment={
+    pr:tb01,previousSha:V2_TB01_B30_SHA,
+    changes:paths(V2_TB01_APP_PATHS),
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+    verifiedK03cBundle:true,
+  };
+  const policySegment={
+    pr:policy938,previousSha:V2_TB01_APP_SHA,
+    changes:paths(V2_TB01_POLICY_PATHS),
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  };
+  const segments=[b30Segment,tb01Segment,policySegment];
+  const finalChanges=paths(V2_TB01_RECOVERY_PATHS);
+  const allChanges=[...paths(V2_TB01_B30_PATHS),
+    ...paths(V2_TB01_APP_PATHS),...paths(V2_TB01_POLICY_PATHS),...finalChanges];
+  const changes=[...new Map(allChanges.map(x=>[x.path,x])).values()];
+  const expectedCommits=[V2_TB01_B30_SHA,V2_TB01_APP_SHA,V2_TB01_POLICY_SHA,SHA];
+  const input={...good,
+    baseline:{...baseline,sourceSha:V2_TB01_ANW_POLICY_SHA},
+    pr:{...pr,number:V2_TB01_RECOVERY_PR},
+    compare:{status:"ahead",total_commits:4,commits:expectedCommits.map(sha=>({sha}))},
+    changes,maintenanceEvidence:{segments,finalChanges},
+  };
+  const plan=admitV2Release(input);
+  assert.equal(plan.sourceMode,"one-time-tb01-actual-signed-baseline-recovery");
+  assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.sourceDiffPaths.length,changes.length);
+  fail({...input,baseline:{...input.baseline,sourceSha:V2_ANW05A_SIGNED_BASE}});
+  fail({...input,baseline:{...input.baseline,sourceSha:PREVIOUS}});
+  fail({...input,mainCiPassed:false});
+  fail({...input,issueComments:[summary(PREVIOUS)]});
+  fail({...input,pr:{...input.pr,number:V2_TB01_RECOVERY_PR+1}});
+  fail({...input,compare:{...input.compare,total_commits:5}});
+  fail({...input,compare:{...input.compare,commits:[
+    {sha:V2_TB01_APP_SHA},{sha:V2_TB01_B30_SHA},
+    {sha:V2_TB01_POLICY_SHA},{sha:SHA},
+  ]}});
+  fail({...input,compare:{...input.compare,commits:[
+    {sha:V2_TB01_B30_SHA},{sha:V2_TB01_APP_SHA},{sha:PREVIOUS},{sha:SHA},
+  ]}});
+  fail({...input,maintenanceEvidence:undefined});
+  fail({...input,maintenanceEvidence:{segments:segments.slice(1),finalChanges}});
+  for(const [index,alter] of [
+    [0,{...b30Segment,verifiedPRGates:false}],
+    [0,{...b30Segment,verifiedPermanentPolicy:false}],
+    [0,{...b30Segment,changes:paths(V2_TB01_B30_PATHS).slice(1)}],
+    [0,{...b30Segment,pr:{...b30,head:{...b30.head,sha:HEAD}}}],
+    [1,{...tb01Segment,verifiedReview:false}],
+    [1,{...tb01Segment,verifiedK03cBundle:false}],
+    [1,{...tb01Segment,changes:paths(V2_TB01_APP_PATHS).slice(1)}],
+    [1,{...tb01Segment,verifiedMainCI:false}],
+    [2,{...policySegment,verifiedPRGates:false}],
+    [2,{...policySegment,pr:{...policy938,head:{...policy938.head,sha:HEAD}}}],
+    [2,{...policySegment,changes:paths(V2_TB01_POLICY_PATHS).slice(1)}],
+    [2,{...policySegment,previousSha:PREVIOUS}],
+  ]){
+    const altered=[...segments];
+    altered[index]=alter;
+    fail({...input,maintenanceEvidence:{segments:altered,finalChanges}});
+  }
+  for(const change of [
+    finalChanges.slice(1),
+    [...finalChanges,{status:"M",path:".github/workflows/ci.yml"}],
+    finalChanges.map((x,i)=>i===0?{...x,status:"D"}:x),
+  ])fail({...input,maintenanceEvidence:{segments,finalChanges:change}});
 });
 
 const genericPr=maintenancePr(1100,PREVIOUS,HEAD);

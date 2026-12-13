@@ -365,6 +365,16 @@ export const V2_TB01_POLICY_PATHS=Object.freeze([
   ["M","tooling/ulc-linz-release-v2-admission.mjs"],
   ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
 ]);
+// Only the signed ANW-05A live origin is valid for this exact
+// pre-provider STOP recovery; the older ANW-04 baseline must be rejected.
+export const V2_TB01_RECOVERY_PR=939;
+export const V2_TB01_POLICY_SHA="2df40100f026838df44b9fd4b371778102f21d3d";
+export const V2_TB01_POLICY_HEAD="c58ca8ab6090c65258bdf2db3965cb99a1f283da";
+export const V2_TB01_RECOVERY_PATHS=Object.freeze([
+  ["A","docs/ulc-linz/TB-01-PRODUCTION-RECOVERY.md"],
+  ["M","tooling/ulc-linz-release-v2-admission.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
+]);
 const sameMaintenancePaths=(changes,expected)=>
   Array.isArray(changes)&&changes.length===expected.length&&
   JSON.stringify(changes.map(x=>[x.status,x.path])
@@ -411,8 +421,18 @@ export function verifyV2MaintenancePrefix({
     compare.commits[5]?.sha===V2_TB01_APP_SHA&&
     finalPr.number===V2_TB01_POLICY_PR&&
     sameMaintenancePaths(finalChanges,V2_TB01_POLICY_PATHS);
+  // After #935 was actually signed LIVE, only B30 -> TB-01 -> #938
+  // remain between the latest real Production receipt and this corrective PR.
+  // Never synthesize an older live baseline or permit an arbitrary policy tail.
+  const tb01Recovery=baseline.sourceSha===V2_TB01_ANW_POLICY_SHA&&
+    compare.total_commits===4&&
+    compare.commits[0]?.sha===V2_TB01_B30_SHA&&
+    compare.commits[1]?.sha===V2_TB01_APP_SHA&&
+    compare.commits[2]?.sha===V2_TB01_POLICY_SHA&&
+    finalPr.number===V2_TB01_RECOVERY_PR&&
+    sameMaintenancePaths(finalChanges,V2_TB01_RECOVERY_PATHS);
   const anw05aPrefix=anw05aSeed||tb01Seed;
-  const exactSeed=seed||anw05aSeed||tb01Seed;
+  const exactSeed=seed||anw05aSeed||tb01Seed||tb01Recovery;
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
@@ -453,22 +473,28 @@ export function verifyV2MaintenancePrefix({
       sameMaintenancePaths(s.changes,ANW05A_POLICY_PATHS);
     // B30 removed only twelve pinned obsolete operators/contracts, not a
     // runtime permission or a current Production-only release workflow.
-    const b30=tb01Seed&&i===4&&
+    const b30=(tb01Seed&&i===4||tb01Recovery&&i===0)&&
       pr.number===936&&pr.head.sha===V2_TB01_B30_HEAD&&
       s.verifiedPermanentPolicy===true&&
       sameMaintenancePaths(s.changes,V2_TB01_B30_PATHS);
     // Latest deployable runtime is the independently reviewed TB-01 change.
-    const tb01=tb01Seed&&i===5&&
+    const tb01=(tb01Seed&&i===5||tb01Recovery&&i===1)&&
       pr.number===934&&pr.head.sha===V2_TB01_APP_HEAD&&
       s.verifiedK03cBundle===true&&
       sameMaintenancePaths(s.changes,V2_TB01_APP_PATHS);
+    // Prior #938 remains an immutable source-policy squash with its own
+    // exact PR-HEAD security check, review and successful main CI.
+    const tb01Policy=tb01Recovery&&i===2&&
+      pr.number===V2_TB01_POLICY_PR&&
+      pr.head.sha===V2_TB01_POLICY_HEAD&&
+      sameMaintenancePaths(s.changes,V2_TB01_POLICY_PATHS);
     const ordinary=Array.isArray(s.changes)&&s.changes.length>0&&
       s.changes.length<=25&&s.changes.every(x=>
         ["A","M"].includes(x.status)&&reviewedAppSafePath(x.path)&&
         (/^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path)||
          /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(x.path)))&&
       s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
-    must(b26||b27||b28||anw05aApp||b29||oldPolicy||b30||tb01||(!exactSeed&&ordinary),
+    must(b26||b27||b28||anw05aApp||b29||oldPolicy||b30||tb01||tb01Policy||(!exactSeed&&ordinary),
       "maintenance cannot change workflows, protected tests, policy or runtime");
     previous=commit;
   }
@@ -491,6 +517,7 @@ export function verifyV2MaintenancePrefix({
     sourceMode:seed?"one-time-anw04-v2-maintenance-seed":
       anw05aSeed?"one-time-anw05a-post-cleanup-policy-seed":
       tb01Seed?"one-time-tb01-post-b30-production-admission":
+      tb01Recovery?"one-time-tb01-actual-signed-baseline-recovery":
       "reviewed-source-only-maintenance-then-app",
     seed:exactSeed,noProviderMutation:true,
   });
