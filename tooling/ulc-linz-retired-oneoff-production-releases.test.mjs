@@ -146,6 +146,11 @@ const additionalOneOffEntrypoints=Object.freeze([
   // B27: historical T54 one-shot readiness checks are obsolete after signed V2 Production.
   ".github/workflows/ulc-linz-t54-production-readiness.yml",
   ".github/workflows/ulc-linz-t54-stage-readiness.yml",
+  // B28: incident-specific T54 T52-only Stage rollback/recovery and their one-shot checks.
+  ".github/workflows/ulc-linz-t54-stage-exact-rollback.yml",
+  ".github/workflows/ulc-linz-t54-stage-guard-recovery.yml",
+  ".github/workflows/ulc-linz-t54-stage-rollback-source-policy.yml",
+  ".github/workflows/ulc-linz-t54-stage-guard-recovery-source-policy.yml",
   // B26: historic T23-version-only manual readiness expired after current V2/K04.
   ".github/workflows/ulc-linz-t26-t23-baseline-readonly.yml",
   ".github/workflows/ulc-linz-t38-one-sheet-offline.yml",
@@ -176,12 +181,10 @@ const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-k2-isolated-restore.yml",
   ".github/workflows/ulc-linz-k2-offline-restore.yml",
   ".github/workflows/ulc-linz-t23-production-rollback.yml",
-  ".github/workflows/ulc-linz-t54-stage-exact-rollback.yml",
-  ".github/workflows/ulc-linz-t54-stage-guard-recovery.yml",
   ".github/workflows/ulc-linz-canonical-origin-audit.yml"
 ]);
 
-test("B19/B22/B23 retirement: 30 legacy one-time entrypoints absent, nine recovery/release guards retained",()=>{
+test("B19/B22/B23/B28 retirement: obsolete one-time entrypoints absent, seven live release/recovery guards retained",()=>{
   for(const path of additionalOneOffEntrypoints){
     assert.equal(existsSync(at(path)),false,"obsolete one-off workflow still present: "+path);
   }
@@ -234,7 +237,7 @@ test("B19: migrated orphaned release provenance, readiness, SQL and source secur
  }
 });
 
-test("B27: retired T54 readiness source stays absent while signed recovery is retained",()=>{
+test("B27/B28: retired T54 readiness remains absent, current release safety survives",()=>{
   const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
   for(const path of [
     "tooling/ulc-linz-t54-stage-readiness.mjs",
@@ -246,13 +249,58 @@ test("B27: retired T54 readiness source stays absent while signed recovery is re
   for(const path of [
     "tooling/ulc-linz-t54-production-readiness.mjs",
     "tooling/ulc-linz-t54-production-readiness.test.mjs",
-    "tooling/ulc-linz-t54-stage-guard-recovery.mjs",
-    "tooling/ulc-linz-t54-stage-exact-rollback.mjs",
-    ".github/workflows/ulc-linz-t54-stage-guard-recovery.yml",
-    ".github/workflows/ulc-linz-t54-stage-exact-rollback.yml",
+    "tooling/ulc-linz-t54-stage-guard-recovery-provenance.mjs",
+    "tooling/ulc-linz-t54-stage-guard-recovery-provenance.test.mjs",
+    ".github/workflows/ulc-linz-k04-canonical-stage-recovery.yml",
+    ".github/workflows/ulc-linz-k04-stage-fix-release.yml",
     ".github/workflows/ulc-linz-production-only-release.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
   ])assert.equal(existsSync(at(path)),true,"preserved K04/Recovery/Backup path missing: "+path);
   assert.ok(ci.includes("./tooling/ulc-linz-t54-production-readiness.test.mjs"),
     "K04 still consumes historical production Hyperdrive readback safety test");
+});
+
+test("B28: retired T54 incident-only operators have no executable entrypoint or import",()=>{
+  const retiredSources=[
+    "tooling/ulc-linz-t54-stage-exact-rollback.mjs",
+    "tooling/ulc-linz-t54-stage-exact-rollback.test.mjs",
+    "tooling/ulc-linz-t54-stage-guard-recovery.mjs",
+    "tooling/ulc-linz-t54-stage-guard-recovery.test.mjs",
+  ];
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  const scripts=Object.values(JSON.parse(readFileSync(at("package.json"),"utf8")).scripts||{}).join("\n");
+  for(const path of retiredSources){
+    assert.equal(existsSync(at(path)),false,"retired T54 incident code must remain absent: "+path);
+    assert.ok(!ci.includes(path),"CI still calls retired T54 incident source: "+path);
+    assert.ok(!scripts.includes(path),"package script still calls retired T54 incident code: "+path);
+  }
+  const oldNames=retiredSources.filter(x=>!x.endsWith(".test.mjs")).map(basename);
+  for(const file of readdirSync(at("tooling")).filter(x=>x.endsWith(".mjs"))){
+    const body=readFileSync(at("tooling/"+file),"utf8");
+    for(const name of oldNames){
+      for(const line of body.split("\n")){
+        if(line.includes(name)&&/\\b(?:from|import|require)\\b/.test(line)){
+          assert.fail("live tooling import still references retired incident module: "+file+" -> "+name);
+        }
+      }
+    }
+  }
+  for(const file of readdirSync(at(".github/workflows")).filter(x=>/\\.ya?ml$/.test(x))){
+    const body=readFileSync(at(".github/workflows/"+file),"utf8");
+    for(const path of [...retiredSources,...additionalOneOffEntrypoints.filter(x=>
+      x.includes("t54-stage-exact-rollback")||x.includes("t54-stage-guard-recovery"))]){
+      assert.ok(!body.includes(basename(path)),"surviving workflow still invokes retired T54 path: "+file+" -> "+path);
+    }
+  }
+  for(const path of [
+    "tooling/ulc-linz-t54-stage-guard-recovery-provenance.mjs",
+    "tooling/ulc-linz-t54-stage-guard-recovery-provenance.test.mjs",
+    "tooling/ulc-linz-t54-production-readiness.mjs",
+    "tooling/ulc-linz-t54-production-readiness.test.mjs",
+    "tooling/ulc-linz-t54-production-provenance.mjs",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-k04-canonical-stage-recovery.yml",
+    ".github/workflows/ulc-linz-k04-stage-fix-release.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+  ])assert.equal(existsSync(at(path)),true,"preserved historical verifier/current recovery path missing: "+path);
 });
