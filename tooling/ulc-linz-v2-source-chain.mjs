@@ -8,7 +8,7 @@
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 
 const SHA=/^[a-f0-9]{40}$/;
-const fail=reason=>{throw Error("ULC RELEASE V2 SOURCE CHAIN STOP: "+reason);};
+const fail=reason=>{throw Error("ULC RELEASE V2 STOP: source chain: "+reason);};
 const must=(condition,reason)=>{if(!condition)fail(reason);};
 
 export const B18_LAST_SIGNED_SOURCE="e323f86a276e83315c9121f21a00b2e4b5635b47";

@@ -26,7 +26,7 @@ const finalChanges=[{status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.t
 const reviewedAppSafePath=path=>path==="apps/ulc-linz/worker/exercise-catalog-ui.ts";
 const good={baseline:signed,mainSha:HEAD,compare,segments,finalChanges,reviewedAppSafePath};
 const reject=(override={})=>assert.throws(
-  ()=>verifyB18ReviewedSourceChain({...good,...override}),/ULC RELEASE V2 SOURCE CHAIN STOP/);
+  ()=>verifyB18ReviewedSourceChain({...good,...override}),/ULC RELEASE V2 STOP: source chain/);
 test("three exact source-only merges plus one reviewed app commit (strictly CRITICAL overall)",()=>{
   assert.equal(B18_BRIDGE_PR>918,true);
   const x=verifyB18ReviewedSourceChain(good);

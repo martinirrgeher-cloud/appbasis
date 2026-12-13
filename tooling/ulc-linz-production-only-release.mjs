@@ -241,11 +241,11 @@ async function automaticV2Plan(){
         linked[0]?.merge_commit_sha===segmentSha&&
         linked[0]?.merged_at!==null,
         "B18 source-chain commit must originate from exactly one reviewed PR: "+i);
-      const sourcePr=await github("/pulls/"+expected.number);
-      must(sourcePr?.number===expected.number&&sourcePr.merged===true&&
-        sourcePr.merge_commit_sha===segmentSha&&
-        sourcePr.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
-        sourcePr.head.repo.owner?.login==="martinirrgeher-cloud",
+      const historicalReviewed=await github("/pulls/"+expected.number);
+      must(historicalReviewed?.number===expected.number&&historicalReviewed.merged===true&&
+        historicalReviewed.merge_commit_sha===segmentSha&&
+        historicalReviewed.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
+        historicalReviewed.head.repo.owner?.login==="martinirrgeher-cloud",
         "B18 exact reviewed historical source PR unavailable: "+i);
       const [oldReviews,oldComments,oldIssueComments,oldBranchPrs,
         oldInventories,oldMainCi]=await Promise.all([
@@ -253,11 +253,11 @@ async function automaticV2Plan(){
         github("/pulls/"+expected.number+"/comments?per_page=100"),
         github("/issues/"+expected.number+"/comments?per_page=100"),
         github("/pulls?state=all&head="+
-          encodeURIComponent("martinirrgeher-cloud:"+sourcePr.head.ref)+
+          encodeURIComponent("martinirrgeher-cloud:"+historicalReviewed.head.ref)+
           "&per_page=100&page=1"),
         Promise.all(Object.values(checkConfigs).map(filename=>
           github("/actions/workflows/"+filename+
-            "/runs?event=pull_request&head_sha="+sourcePr.head.sha+
+            "/runs?event=pull_request&head_sha="+historicalReviewed.head.sha+
             "&per_page=100&page=1"))),
         verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),
           sha:segmentSha,token:env("GH_TOKEN")}).then(Boolean),
@@ -280,16 +280,16 @@ async function automaticV2Plan(){
           return [key,{inventory,jobs}];
         })));
       const verifiedPRGates=verifyV2PRGates({
-        pr:sourcePr,checks:oldChecks,requirePolicy:expected.requiresPolicy,
+        pr:historicalReviewed,checks:oldChecks,requirePolicy:expected.requiresPolicy,
         branchPrs:oldBranchPrs,
       });
       const verifiedReview=verifyV2SourceChainReview({
-        pr:sourcePr,reviews:oldReviews,comments:oldComments,
+        pr:historicalReviewed,reviews:oldReviews,comments:oldComments,
         issueComments:oldIssueComments,
       });
       must(verifiedReview===true&&oldMainCi===true,
         "B18 independent prior PR review/main-CI missing: "+i);
-      segments.push({pr:sourcePr,
+      segments.push({pr:historicalReviewed,
         changes:readChangedPaths(preceding+".."+segmentSha),
         verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
     }
