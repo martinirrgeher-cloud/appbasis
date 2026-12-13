@@ -19,7 +19,8 @@ import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
   V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
   B142_FAILED_RUN_ID} from "./ulc-linz-release-v2-admission.mjs";
-import {B18_CHAIN,B18_LAST_SIGNED_SOURCE,B18_B16_MERGE,B18_B17_MERGE}
+import {B18_CHAIN,B20_SOURCE_CHAIN,B18_LAST_SIGNED_SOURCE,
+  B18_B16_MERGE,B18_B17_MERGE,B20_B18_MERGE,B20_B19_MERGE}
   from "./ulc-linz-v2-source-chain.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
@@ -173,8 +174,17 @@ async function automaticV2Plan(){
     compare.commits[0]?.sha===B18_B16_MERGE&&
     compare.commits[1]?.sha===B18_B17_MERGE&&
     compare.commits[3]?.sha===sha;
-  const finalAppChanges=sourceChainCandidate?
-    readChangedPaths(compare.commits[2].sha+".."+sha):undefined;
+  const postB19CheckpointCandidate=baseline.sourceSha===B18_LAST_SIGNED_SOURCE&&
+    compare.status==="ahead"&&compare.total_commits===6&&
+    Array.isArray(compare.commits)&&compare.commits.length===6&&
+    compare.commits[0]?.sha===B18_B16_MERGE&&
+    compare.commits[1]?.sha===B18_B17_MERGE&&
+    compare.commits[2]?.sha===B20_B18_MERGE&&
+    compare.commits[3]?.sha===B20_B19_MERGE&&
+    compare.commits[5]?.sha===sha;
+  const sourceChainSpec=postB19CheckpointCandidate?B20_SOURCE_CHAIN:B18_CHAIN;
+  const finalAppChanges=sourceChainCandidate||postB19CheckpointCandidate?
+    readChangedPaths(compare.commits[sourceChainSpec.length-1].sha+".."+sha):undefined;
   const recoveryFirstSha=Array.isArray(compare.commits)&&
     compare.commits.length===2&&
     [V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE]
@@ -225,14 +235,14 @@ async function automaticV2Plan(){
     "V2 historical PR identity inventory empty or truncated");
   verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
   let sourceChainEvidence;
-  if(sourceChainCandidate){
+  if(sourceChainCandidate||postB19CheckpointCandidate){
     // Read-only, immutable GitHub PR/CI/review evidence for EACH prior
     // main squash. The source-chain pure admission checks the exact
     // statuses/ordering and independently verified booleans. This never
     // requests Cloudflare/Neon or writes a forged deployment receipt.
     const segments=[];
-    for(let i=0;i<B18_CHAIN.length;i++){
-      const expected=B18_CHAIN[i];
+    for(let i=0;i<sourceChainSpec.length;i++){
+      const expected=sourceChainSpec[i];
       const segmentSha=compare.commits[i].sha;
       const preceding=i===0?baseline.sourceSha:compare.commits[i-1].sha;
       const linked=await github("/commits/"+segmentSha+"/pulls?per_page=100");
@@ -293,7 +303,8 @@ async function automaticV2Plan(){
         changes:readChangedPaths(preceding+".."+segmentSha),
         verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
     }
-    sourceChainEvidence={segments,finalChanges:finalAppChanges};
+    sourceChainEvidence={segments,finalChanges:finalAppChanges,
+      mode:postB19CheckpointCandidate?"post-b19-checkpoint":"b18"};
   }
   // B14.2 first attempt #49031743533 failed exclusively in the
   // READ-ONLY admission step, before build/upload/deploy. A second reviewed
