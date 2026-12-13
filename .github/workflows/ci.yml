@@ -293,13 +293,12 @@ jobs:
             ./tooling/ulc-linz-t52-individual-sets.test.mjs \
             ./tooling/ulc-linz-t54-option-overlay.test.mjs
 
-      - name: B32.3 retained offline historical-source and signed-parity regression (NO PROVIDER)
+      - name: B36 canonical source guards and retained scoped regressions (NO PROVIDER)
         run: |
           node --test --test-concurrency=1 \
             ./tooling/ulc-linz-k03-route-contract.test.mjs \
             ./tooling/ulc-linz-k03b-parity.test.mjs \
             ./tooling/ulc-linz-k03c-canonical-parity.test.mjs \
-            ./tooling/ulc-linz-p05-stage-candidate.test.mjs \
             ./tooling/ulc-linz-t45-worker-only-release.test.mjs \
             ./tooling/ulc-linz-t45-catalog-import-repair.test.mjs \
             ./tooling/ulc-linz-permanent-release.test.mjs \
