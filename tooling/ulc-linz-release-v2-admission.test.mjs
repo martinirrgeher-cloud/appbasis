@@ -492,13 +492,13 @@ test("TP-01 recovery: both V2 admission and source fence use identical no-rename
     git("config","user.email","tp01-recovery@example.invalid");
     git("config","user.name","TP-01 CI Fixture");
     writeFileSync(join(dir,"historic-test-old.mjs"),
-      "export const test = true;\\n".repeat(90));
+      "export const test = true;\n".repeat(90));
     git("add","-A");
     git("commit","-qm","signed source");
     const start=git("rev-parse","HEAD");
     renameSync(join(dir,"historic-test-old.mjs"),
       join(dir,"historic-test-new.mjs"));
-    writeFileSync(join(dir,"tp01-app.ts"),"export const fixed=true;\\n");
+    writeFileSync(join(dir,"tp01-app.ts"),"export const fixed=true;\n");
     git("add","-A");
     git("commit","-qm","reviewed source with renamed historical fixture");
     const end=git("rev-parse","HEAD");
@@ -512,18 +512,18 @@ test("TP-01 recovery: both V2 admission and source fence use identical no-rename
     const expected=canonical.map(x=>x.path).sort();
     assert.deepEqual(readChangedPaths(range,git).map(x=>x.path).sort(),expected);
     const oldMismatch=git("diff","--name-only",range)
-      .split("\\n").filter(Boolean).sort();
+      .split("\n").filter(Boolean).sort();
     assert.notDeepEqual(oldMismatch,expected,
       "old rename-aware source fence must reproduce the real historical FAIL");
     assert.deepEqual(git("diff","--name-only","--no-renames",range)
-      .split("\\n").filter(Boolean).sort(),expected);
+      .split("\n").filter(Boolean).sort(),expected);
     assert.throws(()=>readChangedPaths(range,()=>(
-      "R100\\thistoric-test-old.mjs\\thistoric-test-new.mjs")),
+      "R100\thistoric-test-old.mjs\thistoric-test-new.mjs")),
     /PERMANENT PROD FIRST STOP: V2 changed-file diff ambiguous/);
     const runner=readFileSync(new URL(
       "./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
-    assert.match(runner,/const actual=readChangedPaths\\(plan\\.baseline\\.sourceSha/);
-    assert.doesNotMatch(runner,/git\\("diff","--name-only"/);
-    assert.match(runner,/runs\\.workflow_runs\\.length===1/);
+    assert.match(runner,/const actual=readChangedPaths\(plan\.baseline\.sourceSha/);
+    assert.doesNotMatch(runner,/git\("diff","--name-only"/);
+    assert.match(runner,/runs\.workflow_runs\.length===1/);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
