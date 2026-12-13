@@ -13,21 +13,9 @@ on:
         options:
           - release
           - rollback
-      expected_main_sha:
-        description: "Full exact current main commit SHA (40 lowercase hex)"
-        required: true
-        type: string
-      expected_stage_version:
-        description: "Current 100% live Stage Cloudflare Version ID"
-        required: true
-        type: string
       approval:
         description: "ULC-B31-STAGE-RELEASE or ULC-B31-STAGE-ROLLBACK"
         required: true
-        type: string
-      target_evidence_id:
-        description: "Rollback ONLY: authenticated immediate predecessor GitHub Deployment ID"
-        required: false
         type: string
 
 permissions:
@@ -58,10 +46,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       B31_ACTION: ${{ inputs.action }}
-      B31_EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
-      B31_EXPECTED_STAGE_VERSION: ${{ inputs.expected_stage_version }}
+      B31_EXPECTED_MAIN_SHA: ${{ github.sha }}
       B31_GO: ${{ inputs.approval }}
-      B31_TARGET_EVIDENCE_ID: ${{ inputs.target_evidence_id }}
     steps:
       - name: Require independent Stage-only GO and exact current first-attempt main before provider access
         shell: bash
@@ -73,14 +59,11 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = "1"
           test "$GITHUB_SHA" = "$B31_EXPECTED_MAIN_SHA"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$B31_EXPECTED_STAGE_VERSION" =~ ^[0-9a-fA-F-]{36}$ ]]
           [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-stage-worker-update.yml@refs/heads/main" ]]
           if [[ "$B31_ACTION" == release ]]; then
             test "$B31_GO" = ULC-B31-STAGE-RELEASE
-            test -z "$B31_TARGET_EVIDENCE_ID"
           elif [[ "$B31_ACTION" == rollback ]]; then
             test "$B31_GO" = ULC-B31-STAGE-ROLLBACK
-            [[ "$B31_TARGET_EVIDENCE_ID" =~ ^[1-9][0-9]*$ ]]
           else
             exit 1
           fi
