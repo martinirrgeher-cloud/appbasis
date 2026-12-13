@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -65,31 +64,4 @@ test("E7A6 preview shape distinguishes complete and partial schema-v2 targets", 
       error instanceof UlcTrainingBlocksParityPreviewExecutionError &&
       /partially applied or drifted/.test(error.message),
   );
-});
-
-test("E7A6 workflow keeps inspect read-only and gates migration/deploy separately", async () => {
-  const workflow = await readFile(
-    resolve(repositoryRoot, ".github/workflows/ulc-linz-e7a6-preview.yml"),
-    "utf8",
-  );
-  assert.match(workflow, /workflow_dispatch:/);
-  assert.match(workflow, /- inspect/);
-  assert.match(workflow, /- migrate/);
-  assert.match(workflow, /- deploy/);
-  assert.match(workflow, /default: false/);
-  assert.match(workflow, /refs\/heads\/main/);
-  assert.match(workflow, /APPBASIS_APPLY_TRAINING_BLOCKS_PARITY_PREVIEW: "1"/);
-  assert.match(workflow, /ulc-linz-training-blocks-parity-preview\.mjs apply/);
-  assert.match(workflow, /ulc-linz-training-blocks-parity-preview\.mjs verify/);
-  assert.match(workflow, /ulc-linz-d4-preview-database-access\.mjs reconcile/);
-  assert.match(workflow, /ulc-linz-d4-preview-database-access\.mjs preflight-existing/);
-  assert.match(workflow, /APPBASIS_EXPECTED_MODE: standard-module/);
-  assert.match(workflow, /--dry-run/);
-  assert.match(workflow, /--experimental-provision=false/);
-  assert.match(workflow, /id="training-block-favorite"/);
-  assert.match(workflow, /id="training-block-usage-info"/);
-  assert.match(workflow, /for attempt in \$\(seq 1 20\)/);
-  assert.match(workflow, /sleep 2/);
-  assert.match(workflow, /did not converge to the E7A6 training-block UI within the propagation window/);
-  assert.match(workflow, /Production was not changed\./);
 });

@@ -420,3 +420,29 @@ test("B30: superseded Stage operators stay retired; current Production and prove
     !stageSource.includes("assembleP05StageCandidate("),
     "B31 must strictly replace historical P05 release with current canonical Stage and signed rollback");
 });
+
+// B32: historical preview migration/cutover operators must not regain a dispatch surface.
+const retiredB32PreviewOperators = Object.freeze([
+  ".github/workflows/ulc-linz-e6g-c3b-preview-adoption.yml",
+  ".github/workflows/ulc-linz-e6g-c3c-preview-cutover.yml",
+  ".github/workflows/ulc-linz-e6h-preview-parity.yml",
+  ".github/workflows/ulc-linz-e7a5-preview.yml",
+  ".github/workflows/ulc-linz-e7a6-preview.yml",
+  ".github/workflows/ulc-linz-youth-v14-preview.yml",
+  ".github/workflows/ulc-linz-youth-v15-preview.yml",
+  ".github/workflows/ulc-linz-youth-v16-preview.yml",
+]);
+test("B32: retired one-off preview migration and cutover dispatches stay absent", () => {
+  for (const path of retiredB32PreviewOperators) {
+    assert.equal(existsSync(at(path)), false, "retired preview operator is not dispatchable: " + path);
+  }
+  for (const protectedPath of [
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
+    ".github/workflows/ulc-linz-e7b9-preview.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+  ]) {
+    assert.equal(existsSync(at(protectedPath)), true, "protected current operator must remain: " + protectedPath);
+  }
+});
