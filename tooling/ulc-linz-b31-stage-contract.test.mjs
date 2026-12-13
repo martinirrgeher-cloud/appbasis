@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  B31_STAGE,B31_PRODUCTION,B31_STAGE_URL,B31_PRODUCTION_URL,
+  B31_EVIDENCE,B31_STATUS,B31_WORKFLOW,
+  assertB31Session,assertB31WorkerRoutes,assertB31Bindings,
+  bindingFingerprint,assertB31CandidateBindings,assertB31ImmutableLive,
+  assertB31RollbackTarget,makeB31Receipt,normalizeB31Evidence,
+} from "./ulc-linz-b31-stage-contract.mjs";
+const SHA="a".repeat(40),PREV_SHA="b".repeat(40);
+const A="11111111-2222-3333-4444-555555555555";
+const B="22222222-3333-4444-5555-666666666666";
+const P="33333333-4444-5555-6666-777777777777";
+const H1="aaaaaaaa-1111-2222-3333-000000000001";
+const H2="aaaaaaaa-1111-2222-3333-000000000002";
+const H3="bbbbbbbb-1111-2222-3333-000000000003";
+const H4="bbbbbbbb-1111-2222-3333-000000000004";
+const base=[
+  {name:"HYPERDRIVE",type:"hyperdrive",id:H1},
+  {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:H2},
+  {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+  {name:"APPBASIS_BASE_URL",type:"plain_text",text:B31_STAGE_URL},
+  {name:"APPBASIS_RUNTIME_ENVIRONMENT",type:"plain_text",
+    text:"generated-preview-ulc-linz"},
+  {name:"APPBASIS_REGISTRATION_CALENDAR_V17",type:"plain_text",
+    text:"t19-stage-protected"},
+  {name:"APPBASIS_ULC_PILOT_TRAINING_WRITE_GUARD",type:"plain_text",
+    text:"disabled"},
+  {name:"APPBASIS_GENERATED_APP_ID",type:"plain_text",text:"ulc-linz"},
+  {name:"APPBASIS_BUILD_SHA",type:"plain_text",text:PREV_SHA},
+];
+const prod=[
+  {name:"HYPERDRIVE",type:"hyperdrive",id:H3},
+  {name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:H4},
+  {name:"BETTER_AUTH_SECRET",type:"secret_text"},
+  {name:"APPBASIS_BASE_URL",type:"plain_text",text:B31_PRODUCTION_URL},
+  {name:"APPBASIS_GENERATED_APP_ID",type:"plain_text",text:"ulc-linz"},
+  {name:"APPBASIS_BUILD_SHA",type:"plain_text",text:PREV_SHA},
+];
+const session=(delta={})=>({
+  GITHUB_REPOSITORY:"martinirrgeher-cloud/appbasis",
+  GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REF:"refs/heads/main",
+  GITHUB_RUN_ATTEMPT:"1",GITHUB_RUN_ID:"110011",
+  GITHUB_SHA:SHA,B31_EXPECTED_MAIN_SHA:SHA,
+  GITHUB_WORKFLOW_REF:"martinirrgeher-cloud/appbasis/.github/workflows/"+
+    B31_WORKFLOW+"@refs/heads/main",
+  B31_ACTION:"release",B31_GO:"ULC-B31-STAGE-RELEASE",
+  B31_EXPECTED_STAGE_VERSION:A,B31_TARGET_EVIDENCE_ID:"",...delta,
+});
+test("B31 exact main/session/GO/first-attempt actions are fail-closed",()=>{
+  assert.equal(assertB31Session(session()).mode,"release");
+  assert.deepEqual(assertB31Session(session({
+    B31_ACTION:"rollback",B31_GO:"ULC-B31-STAGE-ROLLBACK",
+    B31_TARGET_EVIDENCE_ID:"123",
+  })).targetEvidenceId,123);
+  for(const [key,value] of [
+    ["GITHUB_REPOSITORY","attacker/repo"],
+    ["GITHUB_EVENT_NAME","push"],["GITHUB_REF","refs/heads/recovery"],
+    ["GITHUB_RUN_ATTEMPT","2"],["GITHUB_RUN_ID","0"],
+    ["GITHUB_SHA","wrong"],["B31_EXPECTED_MAIN_SHA",PREV_SHA],
+    ["GITHUB_WORKFLOW_REF","retired-stage.yml@refs/heads/main"],
+    ["B31_ACTION","production"],["B31_GO","ULC-B31-STAGE-ROLLBACK"],
+    ["B31_EXPECTED_STAGE_VERSION","arbitrary"],["B31_TARGET_EVIDENCE_ID","123"],
+  ])assert.throws(()=>assertB31Session(session({[key]:value})),/B31 STAGE STOP/,key);
+  for(const bad of ["","0","1x","12.5","-1","1e3"])
+    assert.throws(()=>assertB31Session(session({
+      B31_ACTION:"rollback",B31_GO:"ULC-B31-STAGE-ROLLBACK",
+      B31_TARGET_EVIDENCE_ID:bad,
+    })),/B31 STAGE STOP/);
+});
+test("worker route and bindings isolation, including duplicate secrets",()=>{
+  const worker=name=>({success:true,result:{
+    name,subdomain:{enabled:true,previews_enabled:false},
+    references:{domains:[]},
+  }});
+  const st=worker(B31_STAGE),pr=worker(B31_PRODUCTION);
+  assert.equal(assertB31WorkerRoutes(st,pr),true);
+  assert.equal(assertB31Bindings(base,prod).stage.applicationHyperdriveId,H1);
+  assert.throws(()=>assertB31WorkerRoutes({...st,result:{...st.result,
+    name:B31_PRODUCTION}},pr),/B31 STAGE STOP/);
+  assert.throws(()=>assertB31Bindings(base,prod.map(x=>
+    x.name==="HYPERDRIVE"?{...x,id:H1}:x)),/B31 STAGE STOP/);
+  assert.throws(()=>assertB31Bindings([...base,
+    {name:"BETTER_AUTH_SECRET",type:"plain_text",text:"insecure"}],prod),/STOP/);
+  assert.throws(()=>bindingFingerprint([...base,
+    {name:"EXTRA",type:"secret_text",text:"sensitive"}]),/B31 STAGE STOP/);
+});
+test("only APPBASIS_BUILD_SHA changes for canonical candidate",()=>{
+  const candidate=base.map(x=>x.name==="APPBASIS_BUILD_SHA"?{...x,text:SHA}:x);
+  assert.equal(assertB31CandidateBindings({before:base,after:candidate,sha:SHA}),true);
+  for(const invalid of [
+    candidate.map(x=>x.name==="HYPERDRIVE"?{...x,id:H3}:x),
+    candidate.map(x=>x.name==="APPBASIS_BASE_URL"?{...x,text:B31_PRODUCTION_URL}:x),
+    candidate.filter(x=>x.name!=="BETTER_AUTH_SECRET"),
+    [...candidate,{name:"BAD",type:"plain_text",text:"new"}],
+  ])assert.throws(()=>assertB31CandidateBindings({
+    before:base,after:invalid,sha:SHA}),/B31 STAGE STOP/);
+});
+test("immutable comparison forbids Production and Stage drift",()=>{
+  const b={stageVersion:A,productionVersion:P,
+    stageBindings:base,productionBindings:prod};
+  assert.equal(assertB31ImmutableLive(b,{...b}),true);
+  assert.throws(()=>assertB31ImmutableLive(b,{...b,
+    productionVersion:B}),/B31 STAGE STOP/);
+  assert.throws(()=>assertB31ImmutableLive(b,{...b,
+    stageBindings:base.map(x=>x.name==="HYPERDRIVE"?{...x,id:H3}:x)
+  }),/B31 STAGE STOP/);
+  assert.equal(assertB31ImmutableLive(b,{...b,stageVersion:B},
+    {allowStageVersion:B}),true);
+});
+function rollbackFixture(){
+  const target={evidenceId:100,mode:"release",toStageVersion:A,
+    toBuildSha:PREV_SHA,stageBindingsDigest:bindingFingerprint(base),
+    stageTrafficPercent:100,productionUnchanged:true,success:true};
+  const current={evidenceId:101,previousEvidenceId:100,
+    toStageVersion:B,success:true};
+  return {current,previous:target,target,actualTargetBindings:base,
+    actualTargetBuildSha:PREV_SHA,previewCompatible:true};
+}
+test("rollback ONLY previous signed healthy/schema-compatible version",()=>{
+  const x=rollbackFixture();
+  assert.equal(assertB31RollbackTarget(x),true);
+  for(const edit of [
+    {target:{...x.target,evidenceId:99}},
+    {target:{...x.target,success:false}},
+    {target:{...x.target,stageTrafficPercent:50}},
+    {target:{...x.target,mode:"rollback"}},
+    {previewCompatible:false},
+    {actualTargetBuildSha:SHA},
+    {actualTargetBindings:base.map(y=>
+      y.name==="HYPERDRIVE"?{...y,id:H3}:y)},
+    {current:{...x.current,previousEvidenceId:99}},
+  ])assert.throws(()=>assertB31RollbackTarget({...x,...edit}),/B31 STAGE STOP/);
+});
+test("success receipt requires all mandatory readbacks and cannot forge FAILED",()=>{
+  const payload=makeB31Receipt({
+    mode:"release",runId:123,runSha:SHA,
+    fromStageVersion:A,toStageVersion:B,toBuildSha:SHA,
+    sourceDigest:"e".repeat(64),previousEvidenceId:100,
+    targetEvidenceId:null,productionVersion:P,
+    stageBindingsDigest:bindingFingerprint(base),
+    previewCompatibilityEvidence:"stage-v3-70-readonly",
+  });
+  const deployment={id:101,environment:B31_EVIDENCE,sha:SHA,
+    creator:{login:"github-actions[bot]"},payload};
+  const status={creator:{login:"github-actions[bot]"},
+    state:"success",description:B31_STATUS,environment_url:B31_STAGE_URL};
+  assert.equal(normalizeB31Evidence(deployment,status).evidenceId,101);
+  assert.throws(()=>normalizeB31Evidence(deployment,
+    {...status,state:"failure"}),/B31 STAGE STOP/);
+  assert.throws(()=>normalizeB31Evidence({
+    ...deployment,creator:{login:"attacker"}},status),/B31 STAGE STOP/);
+  assert.throws(()=>normalizeB31Evidence({
+    ...deployment,payload:{...payload,productionUnchanged:false}},status),
+    /B31 STAGE STOP/);
+  assert.throws(()=>makeB31Receipt({
+    ...payload,mode:"rollback",targetEvidenceId:99}),
+    /B31 STAGE STOP/);
+});
