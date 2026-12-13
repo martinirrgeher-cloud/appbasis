@@ -32,3 +32,13 @@ Ein sinnvoller zukünftiger Stage-only-Operator müsste:
 ## Freigabe und Nachweis
 
 PR-CI Quality Gate + Identity PostgreSQL E2E, V2 Risk, unabhängiger Review. Source-Merge erst nach ausdrücklichem `B30 SOURCE MERGE GO`. Kein Deployment.
+
+## Nachprüfung B30: historische Source-Policy entkoppeln
+
+Der zunächst ausgelöste Legacy-Release-Source-Check scheiterte ausschließlich daran, dass er noch die gelöschte kombinierte Workflowdatei als YAML einlas. Daher wurde derselbe weiterhin genutzte Source-Check gezielt angepasst:
+
+- Er parst stattdessen den tatsächlich vorhandenen geschützten Production-only-Workflow, behält die vorhandenen Offline-Provenance-/Builder-/T54-Tests und verwendet die alte Workflowdatei nicht mehr als PR-Pfadfilter.
+- Der ausschließlich für den ehemaligen Branch `feat/ulc-linz-t52-individual-training-sets` definierte T52-Postgres-Overlay-Job entfällt. Er wird auf aktuellem `main` nie ausgeführt und ist kein allgemeiner Identity-Test; die bestehenden Modul-/PostgreSQL-E2E in der zentralen CI bleiben unverändert.
+- Der alte Test, der ausschließlich den Aufbau des gekoppelten Stage→Production-YAML verifizierte, entfällt. **Behalten** werden die Tests der historischen signierten GitHub-Deployment-Nachweise und des T50-Record-only-Fails; `SIGNED_WORKFLOW_PATH` bleibt als unveränderliche **historische Belegkennung** erhalten, nicht als ausführbarer Operator.
+
+Dieser zusätzliche Rückbau ist SOURCE ONLY; keine Änderung an produktiven Worker-Routen, Datenbanken, Secrets oder Backups.
