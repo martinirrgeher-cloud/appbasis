@@ -527,3 +527,15 @@ test("TP-01 recovery: both V2 admission and source fence use identical no-rename
     assert.match(runner,/runs\.workflow_runs\.length===1/);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test("F11: cumulative recovery never applies to a generic multi-commit chain",()=>{
+  const candidate={...good,compare:{status:"ahead",total_commits:24,
+    commits:Array.from({length:24},(_,index)=>({sha:
+      index===23?SHA:String(index).padStart(40,"c")}))},
+    maintenanceEvidence:{mode:"f11-reviewed-cumulative",
+      segments:[],firstParentShas:[],predecessorChanges:[],
+      finalChanges:[]},
+  };
+  assert.throws(()=>admitV2Release(candidate),
+    /F11 CUMULATIVE RELEASE STOP/);
+});
