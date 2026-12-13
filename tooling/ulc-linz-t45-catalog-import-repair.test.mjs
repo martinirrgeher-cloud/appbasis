@@ -53,5 +53,8 @@ test("T45 shared import parser and EXACT same Stage-proven v3 diagnostics, witho
 });
 test("T45 historical assembler stays offline-only without provider, SQL, or secrets",async()=>{
   const source=await readFile("tooling/ulc-linz-t45-catalog-import-repair.mjs","utf8");
+  assert.match(source,/retained=keepBuild;/);
+  assert.match(source,/return keepBuild\?\{\.\.\.source,\.\.\.proof\}:proof;/);
+  assert.match(source,/if\(source&&!retained\)await cleanupT41CatalogCandidate\(source\)/);
   assert.doesNotMatch(source,/\bfetch\s*\(|\bpsql\b|neonctl|wrangler versions deploy|wrangler versions upload|CLOUDFLARE_API_TOKEN|DATABASE_URL|secrets\./);
 });
