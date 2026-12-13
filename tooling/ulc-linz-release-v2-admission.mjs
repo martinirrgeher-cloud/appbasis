@@ -419,6 +419,29 @@ export const V2_TB01C_POLICY_PATHS=Object.freeze([
   ["M","tooling/ulc-linz-release-v2-admission.mjs"],
   ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
 ]);
+// Final signed-baseline-to-current source diff, not merely a union of
+// individually reviewed PRs. Any extra/missing path (including protected
+// workflow, SQL, auth or test changes) is rejected before provider access.
+export const V2_TB01C_NET_PATHS=Object.freeze([
+  ["M",".github/workflows/ci.yml"],
+  ["M",".github/workflows/ulc-linz-stage-worker-update.yml"],
+  ["M","apps/ulc-linz/test/training-blocks-ui.test.ts"],
+  ["M","apps/ulc-linz/worker/exercise-catalog-ui.ts"],
+  ["M","apps/ulc-linz/worker/training-blocks-ui.ts"],
+  ["A","docs/ulc-linz/B31-CANONICAL-STAGE-RELEASE-ROLLBACK.md"],
+  ["A","docs/ulc-linz/TB-01C-PRODUCTION-ADMISSION.md"],
+  ["A","tooling/ulc-linz-b31-stage-contract.mjs"],
+  ["A","tooling/ulc-linz-b31-stage-contract.test.mjs"],
+  ["M","tooling/ulc-linz-k03-route-contract.test.mjs"],
+  ["M","tooling/ulc-linz-production-only-release.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
+  ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.test.mjs"],
+  ["M","tooling/ulc-linz-t23-production-workflow.test.mjs"],
+  ["M","tooling/ulc-linz-t50-shared-block-categories.test.mjs"],
+].map(([status,path])=>({status,path})).sort((a,b)=>a.path.localeCompare(b.path)));
 const sameMaintenancePaths=(changes,expected)=>
   Array.isArray(changes)&&changes.length===expected.length&&
   JSON.stringify(changes.map(x=>[x.status,x.path])
@@ -657,6 +680,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       finalChanges:maintenanceEvidence.finalChanges,
       reviewedAppSafePath:safePath,
     });
+  if(maintenance?.sourceMode==="one-time-tb01c-pinned-stage-chain-policy-recovery")
+    must(exactPathStatuses(changes,V2_TB01C_NET_PATHS),
+      "TB-01C signed baseline-to-main changed paths/statuses do not match exact reviewed history");
   must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null||maintenance!==null,
     "exact one squash since signed Production or reviewed source-only maintenance prefix required");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
