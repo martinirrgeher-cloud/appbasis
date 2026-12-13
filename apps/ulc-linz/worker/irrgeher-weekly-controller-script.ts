@@ -61,7 +61,10 @@ export const ULC_IRG_WEEKLY_CONTROLLER_SCRIPT = `async function bootstrapKindert
         elements.kindertrainingMessage,
         "Für die Anwesenheit ist noch keine aktive Trainingsgruppe angelegt.",
       );
-    } else if (elements.kindertrainingGroup?.value) {
+    } else if (elements.kindertrainingGroup?.value &&
+        document.querySelector("[data-app-section='kindertraining']:not([hidden])")) {
+      // ANW-01: at login, read module access only. Fetch the full week
+      // on actual attendance entry, never speculatively on the home page.
       await loadKindertrainingWeek();
     }
   } catch (error) {
