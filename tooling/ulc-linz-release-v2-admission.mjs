@@ -375,6 +375,73 @@ export const V2_TB01_RECOVERY_PATHS=Object.freeze([
   ["M","tooling/ulc-linz-release-v2-admission.mjs"],
   ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
 ]);
+// TB-01C: the latest signed Production receipt precedes two independently
+// reviewed Stage-only B31 squashes and the reviewed block-category UI fix.
+// The additional final PR may amend ONLY this narrow admission contract.
+// No generic Stage workflow / protected tooling bypass is authorized.
+export const V2_TB01C_SIGNED_BASE="7023f2f2a95b00fdb9b4ad757e2282f0df049f3f";
+export const V2_TB01C_B31_SHA="56d534ef5d4d060bfdca6bdf7a35c098355a21b1";
+export const V2_TB01C_B31_HEAD="a6b8740791d9092fe102fad1f26901316be05062";
+export const V2_TB01C_B311_SHA="d62cfe4f665cf5134a8f7c8eaa0c6d6bb5e11585";
+export const V2_TB01C_B311_HEAD="ed1520a24babff57a526edaa1426178aade5bf0c";
+export const V2_TB01C_APP_SHA="935c4a15cabe7c6d7ea88ee52ed292805a04e23f";
+export const V2_TB01C_APP_HEAD="f1ce950d4fbcab04912db50676481639f4af781e";
+export const V2_TB01C_B31_PATHS=Object.freeze([
+  ["M",".github/workflows/ci.yml"],
+  ["M",".github/workflows/ulc-linz-stage-worker-update.yml"],
+  ["A","docs/ulc-linz/B31-CANONICAL-STAGE-RELEASE-ROLLBACK.md"],
+  ["A","tooling/ulc-linz-b31-stage-contract.mjs"],
+  ["A","tooling/ulc-linz-b31-stage-contract.test.mjs"],
+  ["M","tooling/ulc-linz-k03-route-contract.test.mjs"],
+  ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.test.mjs"],
+  ["M","tooling/ulc-linz-t23-production-workflow.test.mjs"],
+]);
+export const V2_TB01C_B311_PATHS=Object.freeze([
+  ["M","docs/ulc-linz/B31-CANONICAL-STAGE-RELEASE-ROLLBACK.md"],
+  ["M","tooling/ulc-linz-b31-stage-contract.mjs"],
+  ["M","tooling/ulc-linz-b31-stage-contract.test.mjs"],
+  ["M","tooling/ulc-linz-k03-route-contract.test.mjs"],
+  ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.test.mjs"],
+]);
+export const V2_TB01C_APP_PATHS=Object.freeze([
+  ["M","apps/ulc-linz/test/training-blocks-ui.test.ts"],
+  ["M","apps/ulc-linz/worker/exercise-catalog-ui.ts"],
+  ["M","apps/ulc-linz/worker/training-blocks-ui.ts"],
+  ["M","tooling/ulc-linz-t50-shared-block-categories.test.mjs"],
+]);
+export const V2_TB01C_POLICY_PATHS=Object.freeze([
+  ["A","docs/ulc-linz/TB-01C-PRODUCTION-ADMISSION.md"],
+  ["M","tooling/ulc-linz-production-only-release.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
+]);
+// Final signed-baseline-to-current source diff, not merely a union of
+// individually reviewed PRs. Any extra/missing path (including protected
+// workflow, SQL, auth or test changes) is rejected before provider access.
+export const V2_TB01C_NET_PATHS=Object.freeze([
+  ["M",".github/workflows/ci.yml"],
+  ["M",".github/workflows/ulc-linz-stage-worker-update.yml"],
+  ["M","apps/ulc-linz/test/training-blocks-ui.test.ts"],
+  ["M","apps/ulc-linz/worker/exercise-catalog-ui.ts"],
+  ["M","apps/ulc-linz/worker/training-blocks-ui.ts"],
+  ["A","docs/ulc-linz/B31-CANONICAL-STAGE-RELEASE-ROLLBACK.md"],
+  ["A","docs/ulc-linz/TB-01C-PRODUCTION-ADMISSION.md"],
+  ["A","tooling/ulc-linz-b31-stage-contract.mjs"],
+  ["A","tooling/ulc-linz-b31-stage-contract.test.mjs"],
+  ["M","tooling/ulc-linz-k03-route-contract.test.mjs"],
+  ["M","tooling/ulc-linz-production-only-release.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
+  ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.mjs"],
+  ["M","tooling/ulc-linz-stage-worker-update.test.mjs"],
+  ["M","tooling/ulc-linz-t23-production-workflow.test.mjs"],
+  ["M","tooling/ulc-linz-t50-shared-block-categories.test.mjs"],
+].map(([status,path])=>({path,status})).sort((a,b)=>a.path.localeCompare(b.path)));
 const sameMaintenancePaths=(changes,expected)=>
   Array.isArray(changes)&&changes.length===expected.length&&
   JSON.stringify(changes.map(x=>[x.status,x.path])
@@ -431,8 +498,18 @@ export function verifyV2MaintenancePrefix({
     compare.commits[2]?.sha===V2_TB01_POLICY_SHA&&
     finalPr.number===V2_TB01_RECOVERY_PR&&
     sameMaintenancePaths(finalChanges,V2_TB01_RECOVERY_PATHS);
+  // Exact post-TB-01 signed source through B31/B31.1/TB-01C, followed
+  // by a single independently reviewed policy-only correction.
+  const tb01cRecovery=baseline.sourceSha===V2_TB01C_SIGNED_BASE&&
+    compare.total_commits===4&&
+    compare.commits[0]?.sha===V2_TB01C_B31_SHA&&
+    compare.commits[1]?.sha===V2_TB01C_B311_SHA&&
+    compare.commits[2]?.sha===V2_TB01C_APP_SHA&&
+    Number.isSafeInteger(finalPr.number)&&finalPr.number>940&&
+    finalPr.base?.sha===V2_TB01C_APP_SHA&&
+    sameMaintenancePaths(finalChanges,V2_TB01C_POLICY_PATHS);
   const anw05aPrefix=anw05aSeed||tb01Seed;
-  const exactSeed=seed||anw05aSeed||tb01Seed||tb01Recovery;
+  const exactSeed=seed||anw05aSeed||tb01Seed||tb01Recovery||tb01cRecovery;
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
@@ -488,13 +565,27 @@ export function verifyV2MaintenancePrefix({
       pr.number===V2_TB01_POLICY_PR&&
       pr.head.sha===V2_TB01_POLICY_HEAD&&
       sameMaintenancePaths(s.changes,V2_TB01_POLICY_PATHS);
+    const b31=tb01cRecovery&&i===0&&
+      pr.number===937&&pr.head.sha===V2_TB01C_B31_HEAD&&
+      sameMaintenancePaths(s.changes,V2_TB01C_B31_PATHS);
+    const b311=tb01cRecovery&&i===1&&
+      pr.number===941&&pr.head.sha===V2_TB01C_B311_HEAD&&
+      sameMaintenancePaths(s.changes,V2_TB01C_B311_PATHS);
+    // Historical T50 source policy and canonical dual-bundle are additional
+    // immutable prerequisites because #940 changed a retained release test.
+    const tb01c=tb01cRecovery&&i===2&&
+      pr.number===940&&pr.head.sha===V2_TB01C_APP_HEAD&&
+      s.verifiedPermanentPolicy===true&&
+      s.verifiedK03cBundle===true&&
+      sameMaintenancePaths(s.changes,V2_TB01C_APP_PATHS);
     const ordinary=Array.isArray(s.changes)&&s.changes.length>0&&
       s.changes.length<=25&&s.changes.every(x=>
         ["A","M"].includes(x.status)&&reviewedAppSafePath(x.path)&&
         (/^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path)||
          /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(x.path)))&&
       s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
-    must(b26||b27||b28||anw05aApp||b29||oldPolicy||b30||tb01||tb01Policy||(!exactSeed&&ordinary),
+    must(b26||b27||b28||anw05aApp||b29||oldPolicy||b30||tb01||tb01Policy||
+        b31||b311||tb01c||(!exactSeed&&ordinary),
       "maintenance cannot change workflows, protected tests, policy or runtime");
     previous=commit;
   }
@@ -518,6 +609,7 @@ export function verifyV2MaintenancePrefix({
       anw05aSeed?"one-time-anw05a-post-cleanup-policy-seed":
       tb01Seed?"one-time-tb01-post-b30-production-admission":
       tb01Recovery?"one-time-tb01-actual-signed-baseline-recovery":
+      tb01cRecovery?"one-time-tb01c-pinned-stage-chain-policy-recovery":
       "reviewed-source-only-maintenance-then-app",
     seed:exactSeed,noProviderMutation:true,
   });
@@ -588,6 +680,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       finalChanges:maintenanceEvidence.finalChanges,
       reviewedAppSafePath:safePath,
     });
+  if(maintenance?.sourceMode==="one-time-tb01c-pinned-stage-chain-policy-recovery")
+    must(exactPathStatuses(changes,V2_TB01C_NET_PATHS),
+      "TB-01C signed baseline-to-main changed paths/statuses do not match exact reviewed history");
   must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null||maintenance!==null,
     "exact one squash since signed Production or reviewed source-only maintenance prefix required");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
