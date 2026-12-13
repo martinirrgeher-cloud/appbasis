@@ -37,6 +37,7 @@ function documentationHarness(write: (url: string, init?: { method?: string; bod
       items: [{ kind: "exercise", name: "Sprint", actualComment: "Vorher" }] };
     let trainingDocumentationDirty = false;
     let trainingDocumentationBusy = false;
+    let trainingDocumentationStructureReservation = null;
     let trainingDocumentationSaveBusy = false;
     let trainingDocumentationSaveInFlight = null;
     let trainingDocumentationSaveTimer = null;
