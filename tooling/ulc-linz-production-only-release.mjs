@@ -16,9 +16,11 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_MERGE_SHA,
-  B142_SOURCE_MERGE,B142_SIGNED_BASE,B142_FAILED_RUN_ID} from
-  "./ulc-linz-release-v2-admission.mjs";
+import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
+  V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
+  B142_FAILED_RUN_ID} from "./ulc-linz-release-v2-admission.mjs";
+import {B18_CHAIN,B18_LAST_SIGNED_SOURCE,B18_B16_MERGE,B18_B17_MERGE}
+  from "./ulc-linz-v2-source-chain.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -162,6 +164,17 @@ async function automaticV2Plan(){
     });
   };
   const changes=readChangedPaths(baseline.sourceSha+".."+sha);
+  // A bounded reviewed source-only chain is NOT an alternative production
+  // receipt. Only the exact B16/B17 prefix and a THIRD independently
+  // reviewed bridge PR can precede one final ordinary app PR.
+  const sourceChainCandidate=baseline.sourceSha===B18_LAST_SIGNED_SOURCE&&
+    compare.status==="ahead"&&compare.total_commits===4&&
+    Array.isArray(compare.commits)&&compare.commits.length===4&&
+    compare.commits[0]?.sha===B18_B16_MERGE&&
+    compare.commits[1]?.sha===B18_B17_MERGE&&
+    compare.commits[3]?.sha===sha;
+  const finalAppChanges=sourceChainCandidate?
+    readChangedPaths(compare.commits[2].sha+".."+sha):undefined;
   const recoveryFirstSha=Array.isArray(compare.commits)&&
     compare.commits.length===2&&
     [V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE]
@@ -173,7 +186,8 @@ async function automaticV2Plan(){
   // main push CI does not prove a failing PR was ever safe to merge.
   // Source-policy is path-filtered, so it is mandatory only for the exact
   // initial V2 installation or changes to that protected source surface.
-  const requirePolicy=changes.some(x=>
+  const policyRelevant=finalAppChanges||changes;
+  const requirePolicy=policyRelevant.some(x=>
     x.path.startsWith("tooling/ulc-linz-production-only-")||
     x.path.startsWith(".github/workflows/ulc-linz-production-only-")||
     x.path==="releases/ulc-linz/production-only/current.json");
@@ -210,6 +224,77 @@ async function automaticV2Plan(){
     branchPrs.length<100,
     "V2 historical PR identity inventory empty or truncated");
   verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
+  let sourceChainEvidence;
+  if(sourceChainCandidate){
+    // Read-only, immutable GitHub PR/CI/review evidence for EACH prior
+    // main squash. The source-chain pure admission checks the exact
+    // statuses/ordering and independently verified booleans. This never
+    // requests Cloudflare/Neon or writes a forged deployment receipt.
+    const segments=[];
+    for(let i=0;i<B18_CHAIN.length;i++){
+      const expected=B18_CHAIN[i];
+      const segmentSha=compare.commits[i].sha;
+      const preceding=i===0?baseline.sourceSha:compare.commits[i-1].sha;
+      const linked=await github("/commits/"+segmentSha+"/pulls?per_page=100");
+      must(Array.isArray(linked)&&linked.length===1&&
+        linked[0]?.number===expected.number&&
+        linked[0]?.merge_commit_sha===segmentSha&&
+        linked[0]?.merged_at!==null,
+        "B18 source-chain commit must originate from exactly one reviewed PR: "+i);
+      const historicalReviewed=await github("/pulls/"+expected.number);
+      must(historicalReviewed?.number===expected.number&&historicalReviewed.merged===true&&
+        historicalReviewed.merge_commit_sha===segmentSha&&
+        historicalReviewed.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
+        historicalReviewed.head.repo.owner?.login==="martinirrgeher-cloud",
+        "B18 exact reviewed historical source PR unavailable: "+i);
+      const [oldReviews,oldComments,oldIssueComments,oldBranchPrs,
+        oldInventories,oldMainCi]=await Promise.all([
+        github("/pulls/"+expected.number+"/reviews?per_page=100"),
+        github("/pulls/"+expected.number+"/comments?per_page=100"),
+        github("/issues/"+expected.number+"/comments?per_page=100"),
+        github("/pulls?state=all&head="+
+          encodeURIComponent("martinirrgeher-cloud:"+historicalReviewed.head.ref)+
+          "&per_page=100&page=1"),
+        Promise.all(Object.values(checkConfigs).map(filename=>
+          github("/actions/workflows/"+filename+
+            "/runs?event=pull_request&head_sha="+historicalReviewed.head.sha+
+            "&per_page=100&page=1"))),
+        verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),
+          sha:segmentSha,token:env("GH_TOKEN")}).then(Boolean),
+      ]);
+      must(Array.isArray(oldBranchPrs)&&oldBranchPrs.length>0&&
+        oldBranchPrs.length<100,
+        "B18 historical PR branch ancestry unavailable: "+i);
+      const oldChecks=Object.fromEntries(await Promise.all(
+        Object.keys(checkConfigs).map(async (key,j)=>{
+          const inventory=oldInventories[j];
+          must(inventory&&Array.isArray(inventory.workflow_runs)&&
+            inventory.total_count===inventory.workflow_runs.length&&
+            inventory.total_count<100,
+            "B18 PR workflow inventory incomplete: "+i+"/"+key);
+          const oldRun=inventory.workflow_runs[0];
+          const jobs=oldRun
+            ?await github("/actions/runs/"+oldRun.id+
+              "/jobs?per_page=100&page=1")
+            :{jobs:[],total_count:0};
+          return [key,{inventory,jobs}];
+        })));
+      const verifiedPRGates=verifyV2PRGates({
+        pr:historicalReviewed,checks:oldChecks,requirePolicy:expected.requiresPolicy,
+        branchPrs:oldBranchPrs,
+      });
+      const verifiedReview=verifyV2SourceChainReview({
+        pr:historicalReviewed,reviews:oldReviews,comments:oldComments,
+        issueComments:oldIssueComments,
+      });
+      must(verifiedReview===true&&oldMainCi===true,
+        "B18 independent prior PR review/main-CI missing: "+i);
+      segments.push({pr:historicalReviewed,
+        changes:readChangedPaths(preceding+".."+segmentSha),
+        verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
+    }
+    sourceChainEvidence={segments,finalChanges:finalAppChanges};
+  }
   // B14.2 first attempt #49031743533 failed exclusively in the
   // READ-ONLY admission step, before build/upload/deploy. A second reviewed
   // squash can be admitted only with independent provenance for BOTH PRs.
@@ -263,7 +348,7 @@ async function automaticV2Plan(){
   }));
   return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
     reviews,comments,issueComments,mainCiPassed,recoveryChanges,
-    b142Evidence});
+    b142Evidence,sourceChainEvidence});
 }
 async function readPlan(){
   if(process.env.ULC_RELEASE_V2_PLAN==="1")return automaticV2Plan();

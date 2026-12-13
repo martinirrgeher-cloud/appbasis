@@ -4,6 +4,8 @@
  * No new release manifest, no database or provider write.
  */
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {verifyB18ReviewedSourceChain,B18_LAST_SIGNED_SOURCE,
+  B18_B16_MERGE,B18_B17_MERGE} from "./ulc-linz-v2-source-chain.mjs";
 
 export const V2_BOOTSTRAP_BASE =
   "c30ffade8835b1406abddc499a5c17aa908b9cc2";
@@ -155,7 +157,7 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
 };
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
   reviews,comments,issueComments,mainCiPassed,recoveryChanges,
-  b142Evidence}={}){
+  b142Evidence,sourceChainEvidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -190,8 +192,18 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     compare.commits[1]?.sha===mainSha&&
     pr?.number===B142_RECOVERY_PR&&
     exactPathStatuses(recoveryChanges,B142_RECOVERY_FILES);
-  must(oneSquash||b15Recovery||b142Recovery,
-    "exact one squash since signed Production; only pinned B15/B14.2 pre-provider recoveries may have a second reviewed squash");
+  // Three independently reviewed, PINNED source-only squashes may precede
+  // one ordinary reviewed next-app PR; all earlier checks and diffs are
+  // required, so a failed/skipped or extra commit cannot cross the bridge.
+  const sourceChain=sourceChainEvidence===undefined?null:
+    verifyB18ReviewedSourceChain({
+      baseline,mainSha,compare,
+      segments:sourceChainEvidence.segments,
+      finalChanges:sourceChainEvidence.finalChanges,
+      reviewedAppSafePath:safePath,
+    });
+  must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null,
+    "exact one squash since signed Production; only pinned B15/B14.2 recovery or reviewed B18 source chain may add commits");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&
@@ -260,7 +272,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const b16Retirement=!bootstrap&&!b142Recovery&&
     baseline.sourceSha===B16_SIGNED_BASE&&
     exactB16Retirement(pr,changes);
-  if(!bootstrap&&!b142Recovery&&!b16Retirement){
+  if(!bootstrap&&!b142Recovery&&!b16Retirement&&!sourceChain){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -276,6 +288,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     "B14.2 recovery remains CRITICAL and never downgrades protected paths");
   must(!b16Retirement||risk==="CRITICAL",
     "B16 workflow retirement must remain security-critical");
+  must(!sourceChain||risk==="CRITICAL",
+    "B18 reviewed source chain cannot downclassify protected historical changes");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
@@ -288,7 +302,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceMode:b15Recovery?"one-time-reviewed-v2-preprovider-recovery":
       b142Recovery?"one-time-reviewed-b14-2-preprovider-recovery":
       bootstrap?"one-time-reviewed-v2-bootstrap":
-      b16Retirement?"one-time-reviewed-b16-retirement":"reviewed-app-only",
+      b16Retirement?"one-time-reviewed-b16-retirement":
+      sourceChain?sourceChain.sourceMode:"reviewed-app-only",
   });
 }
 
@@ -368,6 +383,9 @@ function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
     "PR workflow contains failed or pending jobs: "+kind);
   return true;
 }
+// Export the same independent review contract for each historical source-only
+// PR; the protected release runner always reads the actual GitHub evidence.
+export const verifyV2SourceChainReview=evidence=>reviewOk(evidence);
 export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs}={}){
   must(pr&&SHA.test(pr.head?.sha||"")&&
     typeof pr.head.ref==="string"&&pr.head.ref.length>0&&
