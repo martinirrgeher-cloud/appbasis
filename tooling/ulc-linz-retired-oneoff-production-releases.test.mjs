@@ -489,3 +489,46 @@ test("B32.2: obsolete Production YAML-only contracts remain retired",()=>{
     "./tooling/ulc-linz-standard-release.test.mjs",
   ])assert.ok(ci.includes(path),"retain actual source/state regression: "+path);
 });
+
+// B32.3: four old pull-request-only source checks are consolidated in existing CI.
+const retiredB323SourcePolicies=Object.freeze([
+  ".github/workflows/ulc-linz-p05-stage-source.yml",
+  ".github/workflows/ulc-linz-t45-worker-only-source-policy.yml",
+  ".github/workflows/ulc-linz-permanent-release-source-policy.yml",
+  ".github/workflows/ulc-linz-k03c-parity-source.yml",
+]);
+test("B32.3: retired source-policy workflows remain absent, source regressions run centrally",()=>{
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const path of retiredB323SourcePolicies){
+    assert.equal(existsSync(at(path)),false,"retired historical source policy: "+path);
+    assert.ok(!ci.includes(basename(path)),"no CI invocation of retired YAML: "+path);
+  }
+  for(const path of [
+    "tooling/ulc-linz-k03-route-contract.test.mjs",
+    "tooling/ulc-linz-k03b-parity.test.mjs",
+    "tooling/ulc-linz-k03c-canonical-parity.test.mjs",
+    "tooling/ulc-linz-p05-stage-candidate.test.mjs",
+    "tooling/ulc-linz-t45-worker-only-release.test.mjs",
+    "tooling/ulc-linz-t45-catalog-import-repair.test.mjs",
+    "tooling/ulc-linz-permanent-release.test.mjs",
+    "tooling/ulc-linz-t46-alphabetic-dropdowns.test.mjs",
+    "tooling/ulc-linz-t47-catalog-filters.test.mjs",
+    "tooling/ulc-linz-t48-filtered-export.test.mjs",
+    "tooling/ulc-linz-t50-shared-block-categories.test.mjs",
+    "tooling/ulc-linz-t51-compact-exercises.test.mjs",
+  ]){
+    assert.ok(existsSync(at(path)),"source regression removed: "+path);
+    assert.ok(ci.includes("./"+path),"source regression not in central CI: "+path);
+  }
+  for(const path of [
+    ".github/workflows/ulc-linz-k03c-canonical-build.yml",
+    ".github/workflows/ulc-linz-production-only-source-policy.yml",
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    ".github/workflows/ulc-linz-k2-isolated-restore.yml",
+    ".github/workflows/ulc-linz-t07-protected-athlete-erasure.yml",
+    ".github/workflows/ulc-linz-canonical-origin-audit.yml",
+  ])assert.ok(existsSync(at(path)),"protected operational workflow removed: "+path);
+});
