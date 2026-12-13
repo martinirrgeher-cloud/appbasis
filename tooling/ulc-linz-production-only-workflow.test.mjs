@@ -57,7 +57,11 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
     "verifyT41EncryptedBackupJobs","assertOriginsStillBound",
     "firstAttemptOnly()","GITHUB_RUN_ID","GITHUB_SHA","main drifted since",
   ]) assert.ok(runner.includes(guard),"missing "+guard);
-  assert.ok(runner.includes('git("diff","--name-only",plan.baseline.sourceSha+'));
+  // Guard the real shared parser, not the old rename-aware --name-only bug.
+  assert.ok(runner.includes('runGit("diff","--name-status","--no-renames",range)'));
+  assert.ok(runner.includes('const changes=readChangedPaths(baseline.sourceSha+".."+sha)'));
+  assert.ok(runner.includes('const actual=readChangedPaths(plan.baseline.sourceSha+".."+sha)'));
+  assert.ok(!runner.includes('git("diff","--name-only"'));
   assert.ok(runner.includes('sourcePr')===false); // use named immutable PR readback variable
   assert.ok(runner.includes('github("/pulls/"+matches[0].number)'));
   assert.ok(runner.includes("verifyV2PRGates"));
