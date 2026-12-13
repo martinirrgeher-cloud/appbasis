@@ -2951,7 +2951,7 @@ function isExerciseCatalogImportPreview(value) {
   if (
     value === null ||
     typeof value !== "object" ||
-    value.contractVersion !== "appbasis.exercise-catalog.exchange/v2" ||
+    value.contractVersion !== "appbasis.exercise-catalog.exchange/v3" ||
     value.applyAvailable !== false ||
     value.summary === null ||
     typeof value.summary !== "object" ||
