@@ -47,16 +47,12 @@ export function assertB31Session(env){
       "/"+B31_WORKFLOW+"@refs/heads/main")&&
     env?.B31_GO===(mode==="release"?
       "ULC-B31-STAGE-RELEASE":"ULC-B31-STAGE-ROLLBACK")&&
-    VERSION.test(env?.B31_EXPECTED_STAGE_VERSION||"")&&
-    (mode==="release"?
-      !env?.B31_TARGET_EVIDENCE_ID:
-      integer(Number(env?.B31_TARGET_EVIDENCE_ID))&&
-      String(Number(env.B31_TARGET_EVIDENCE_ID))===
-        String(env.B31_TARGET_EVIDENCE_ID)),
+    !env?.B31_EXPECTED_STAGE_VERSION&&
+    !env?.B31_TARGET_EVIDENCE_ID,
     "explicit exact-main first-attempt Stage-only operator confirmation invalid");
+  // Stage version and predecessor evidence are always provider/receipt-derived.
   return Object.freeze({mode,sourceSha:env.GITHUB_SHA,
-    expectedStageVersion:env.B31_EXPECTED_STAGE_VERSION,
-    targetEvidenceId:mode==="rollback"?Number(env.B31_TARGET_EVIDENCE_ID):null});
+    expectedStageVersion:null,targetEvidenceId:null});
 }
 export function assertB31WorkerRoutes(stage,production){
   for(const [w,name] of [[stage,B31_STAGE],[production,B31_PRODUCTION]]){
