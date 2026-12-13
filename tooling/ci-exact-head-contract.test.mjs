@@ -26,3 +26,20 @@ test("CI checks out the exact PR head in every active checkout step", async () =
     assert.ok(workflow.includes(command), "required CI command must remain: "+command);
   }
 });
+
+test("B43: deduplicated Preview tests remain mandatory in the full Quality Gate", async () => {
+  const [workflow, root, m3, tasks] = await Promise.all([
+    readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+    readFile(new URL("../package.json", import.meta.url), "utf8"),
+    readFile(new URL("../apps/m3-preview/package.json", import.meta.url), "utf8"),
+    readFile(new URL("../apps/tasks-minimal/package.json", import.meta.url), "utf8"),
+  ]);
+  const scripts = JSON.parse(root).scripts;
+  assert.match(workflow, /run: pnpm run verify:repo/);
+  assert.match(workflow, /run: pnpm run test/);
+  assert.equal(scripts.test, "pnpm -r --if-present test");
+  assert.match(JSON.parse(m3).scripts.test, /\.\/test\/preview-worker\.test\.ts/);
+  assert.match(JSON.parse(tasks).scripts.test, /\.\/tooling\/apply-generated-preview-migrations\.test\.mjs/);
+  assert.doesNotMatch(scripts["verify:generated-preview-smoke"], /@appbasis\/app-m3-preview exec vitest run \.\/test\/preview-worker\.test\.ts/);
+  assert.doesNotMatch(scripts["verify:generated-preview-migrations"], /\.\/apps\/tasks-minimal\/tooling\/apply-generated-preview-migrations\.test\.mjs/);
+});
