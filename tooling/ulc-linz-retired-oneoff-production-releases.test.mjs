@@ -126,3 +126,17 @@ test("B19 bulk retirement: no surviving workflow invokes a retired YAML entrypoi
     }
   }
 });
+
+test("B19: no test source tries to read a deleted workflow YAML file",()=>{
+  const retiredNames=additionalOneOffEntrypoints.map(path=>basename(path));
+  for(const name of readdirSync(at("tooling")).filter(x=>x.endsWith(".test.mjs"))){
+    const body=readFileSync(at("tooling/"+name),"utf8");
+    for(const removed of retiredNames){
+      for(const line of body.split("\n")){
+        if(line.includes(removed) && /\b(?:readFile|readFileSync|new URL|openSync|statSync)\b/.test(line)){
+          assert.fail("test "+name+" attempts to read deleted workflow "+removed);
+        }
+      }
+    }
+  }
+});
