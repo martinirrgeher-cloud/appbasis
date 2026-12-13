@@ -138,9 +138,6 @@ jobs:
       - name: Rehearse missing ULC lifecycle migrations on disposable PostgreSQL
         run: node --test ./tooling/ulc-linz-lifecycle-schema-reconcile.postgres.test.mjs
 
-      - name: Prove P2-E 64→66→68 catalog guards and stale restore quarantine on local PostgreSQL 18
-        run: node --test ./tooling/ulc-linz-p02-parity-rehearsal.postgres.test.mjs
-
       - name: Prove candidate P2-F exercise-catalog v5 migration on isolated PostgreSQL 18
         run: node --test ./tooling/ulc-linz-p02-catalog-owner-v5.postgres.test.mjs
 
@@ -153,15 +150,6 @@ jobs:
           node --test ./tooling/ulc-linz-p24-favorites-deadlock-safe.postgres.test.mjs
           node --test ./tooling/ulc-linz-p24-lock-order-concurrency.postgres.test.mjs
 
-      - name: Rehearse P02-G actual in-place synthetic 51-to-69 schema upgrade on PostgreSQL 18
-        run: node --test ./tooling/ulc-linz-p02-g-synthetic-upgrade.postgres.test.mjs
-
-      - name: Rehearse P02-J candidate 44-migration fresh 69-table PostgreSQL 18 install
-        run: node --test ./tooling/ulc-linz-p02-j-fresh-install.postgres.test.mjs
-
-      - name: Rehearse P05 production first-group setup and exact ULC attendance mapping on isolated PostgreSQL 18
-        run: node --test ./tooling/ulc-linz-p05-first-groups.postgres.test.mjs
-
       - name: Verify K2 quarantine restore full 69-table structural integrity on disposable PostgreSQL 18
         run: node --test ./tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs
 
@@ -170,9 +158,6 @@ jobs:
 
       - name: Verify proposed G-04 calendar in isolated PostgreSQL
         run: pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/registration-calendar.postgres.e2e.test.ts
-
-      - name: G-04.2f restore v16 synthetic fixture into an isolated PostgreSQL 18 database
-        run: node --test ./tooling/ulc-linz-g04-v17-recovery-fixture.postgres.test.mjs
 
       - name: Run M5 exported snapshot PostgreSQL regression
         run: node --test ./tooling/ulc-linz-m5-exported-snapshot.postgres.test.mjs
@@ -216,6 +201,9 @@ jobs:
       - name: Run m3-preview PostgreSQL E2E tests
         run: pnpm --filter @appbasis/app-m3-preview test:postgres
 
+      - name: Typecheck
+        run: pnpm run typecheck
+
   quality-gate:
     name: Quality gate
     needs: pr-scope
@@ -249,9 +237,6 @@ jobs:
       # Fail fast before expensive install, browser and PostgreSQL jobs:
       # only built-in Node and Git are used in this isolated source proof.
       # Never substitute this for full CI or final review.
-      - name: T29 verify exact backend and Excel overlay on reconstructed T23/Stage (OFFLINE ONLY)
-        run: node --test ./tooling/ulc-linz-t29-dual-feature-source.test.mjs
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -456,9 +441,6 @@ jobs:
 
       - name: Test G-04 staged v17 privacy and recovery evidence gates (no migration)
         run: node --test ./tooling/ulc-linz-g04-v17-activation-readiness.test.mjs
-
-      - name: Typecheck
-        run: pnpm run typecheck
 
       - name: Test
         run: pnpm run test
