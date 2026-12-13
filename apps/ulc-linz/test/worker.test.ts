@@ -6000,8 +6000,7 @@ describe("U12 runtime API", () => {
     }
   });
   it("serves E7B6 planning bootstrap and block templates from server-authorized organization scope", async () => {
-    let subjectOrganization = "";
-    let templateOrganization = "";
+    let dependenciesOrganization = "";
     const base = runtime();
     const worker = createGeneratedWorker(() => ({
       ...base,
@@ -6018,29 +6017,25 @@ describe("U12 runtime API", () => {
       },
       trainingPlans: {
         ...base.trainingPlans,
-        async listSubjects(organizationId) {
-          subjectOrganization = organizationId;
-          return [
-            {
+        async listModuleDependencies(organizationId) {
+          dependenciesOrganization = organizationId;
+          return {
+            subjects: [{
               id: "athlete-1",
               firstName: "Anna",
               lastName: "Sprint",
               displayName: "Sprint, Anna",
-            },
-          ];
-        },
-        async listBlockTemplates(organizationId) {
-          templateOrganization = organizationId;
-          return [
-            {
+            }],
+            overviewGroups: [],
+            blockTemplates: [{
               id: "block-1",
               currentRevision: 3,
               name: "Sprintblock",
               audienceName: "U16",
               durationMinutes: 25,
               exerciseCount: 2,
-            },
-          ];
+            }],
+          };
         },
       },
     }));
@@ -6053,8 +6048,7 @@ describe("U12 runtime API", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(subjectOrganization).toBe("verein-server");
-    expect(templateOrganization).toBe("verein-server");
+    expect(dependenciesOrganization).toBe("verein-server");
     await expect(response.json()).resolves.toMatchObject({
       module: {
         moduleId: "training_planning",
