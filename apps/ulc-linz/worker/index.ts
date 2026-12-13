@@ -47,6 +47,10 @@ import {
   type UlcExerciseCatalogExchangeMode,
 } from "./exercise-catalog-exchange";
 import {
+  readUlcFilteredExportItemIds,
+  selectUlcFilteredExportCatalog,
+} from "./exercise-catalog-filtered-export";
+import {
   ULC_EXERCISE_CATALOG_IMPORT_MAX_FILE_BYTES,
   UlcExerciseCatalogImportFileError,
   createUlcExerciseCatalogImportPreviewToken,
@@ -3705,13 +3709,19 @@ async function exerciseCatalogWorkbookResponse(
   url: URL,
   mode: UlcExerciseCatalogExchangeMode,
 ): Promise<Response> {
-  if (request.method !== "GET") {
-    return methodNotAllowedFor("GET", "exercise catalog workbook");
+  const isFilteredExport = mode === "export" && request.method === "POST";
+  if (request.method !== "GET" && !isFilteredExport) {
+    return methodNotAllowedFor(
+      mode === "export" ? "GET, POST" : "GET",
+      "exercise catalog workbook",
+    );
   }
   if ([...url.searchParams.keys()].length !== 0) {
     return invalidExerciseCatalogInput();
   }
 
+  // Always resolve the identity and authorization before consuming a POST
+  // request body. Both full and filtered exports require current view access.
   const access = await authorizeExerciseCatalogRequest(
     request,
     runtime,
@@ -3720,11 +3730,24 @@ async function exerciseCatalogWorkbookResponse(
   );
   if (access instanceof Response) return access;
 
+  const itemIds = isFilteredExport
+    ? await readUlcFilteredExportItemIds(request)
+    : null;
+  if (isFilteredExport && itemIds === null) {
+    return invalidExerciseCatalogInput();
+  }
+
   const catalog = await runtime.exerciseCatalog.list(
     access.organizationId,
     access.actorPrincipalId,
   );
-  const workbook = createUlcExerciseCatalogWorkbook(catalog, mode);
+  const selectedCatalog = itemIds === null
+    ? catalog
+    : selectUlcFilteredExportCatalog(catalog, itemIds);
+  if (selectedCatalog === null) {
+    return invalidExerciseCatalogInput();
+  }
+  const workbook = createUlcExerciseCatalogWorkbook(selectedCatalog, mode);
   const responseBytes = new Uint8Array(workbook.byteLength);
   responseBytes.set(workbook);
 
