@@ -53,7 +53,7 @@ export const ULC_TRAINING_BLOCKS_HTML = `
                   <div>
                     <p class="eyebrow" id="training-block-editor-eyebrow">Trainingsblock</p>
                     <h2 id="training-block-editor-title">Block bearbeiten</h2>
-                    <span class="training-block-save-state" id="training-block-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</span>
+                    <span class="training-block-save-state app-save-state" id="training-block-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</span>
                   </div>
                   <button class="button button--secondary" id="training-block-close" type="button" aria-label="Trainingsblock schließen" title="Schließen">✕</button>
                 </header>
@@ -366,19 +366,6 @@ export const ULC_TRAINING_BLOCKS_CSS = `
   overflow-wrap: anywhere;
   line-height: 1.2;
 }
-.training-block-save-state {
-  display: inline-flex;
-  border-radius: 999px;
-  padding: 3px 8px;
-  background: #dcfce7;
-  color: #166534;
-  font-size: .74rem;
-  font-weight: 700;
-}
-.training-block-save-state[data-state="saving"] { background: #dbeafe; color: #1d4ed8; }
-.training-block-save-state[data-state="error"],
-.training-block-save-state[data-state="conflict"] { background: #fee2e2; color: #991b1b; }
-.training-block-save-state[data-state="draft"] { background: #fef3c7; color: #92400e; }
 .training-block-body {
   display: grid;
   min-width: 0;

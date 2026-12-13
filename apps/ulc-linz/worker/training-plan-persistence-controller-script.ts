@@ -819,9 +819,11 @@ function refreshTrainingPlanEditorState() {
       !trainingDocumentationReady;
   }
   if (readonly) {
-    trainingPlanSetSaveState("saved", "Nur Lesen");
+    trainingPlanSetSaveState("neutral", "Nur Lesen");
   } else if (!trainingPlanDirty && !trainingPlanSaveBusy && !trainingPlanConflict) {
-    trainingPlanSetSaveState("saved", trainingPlanSelected ? "Gespeichert" : "Noch nicht gespeichert");
+    // A new/empty plan is not a confirmed server write: keep the status neutral.
+    trainingPlanSetSaveState(trainingPlanSelected ? "saved" : "neutral",
+      trainingPlanSelected ? "Gespeichert" : "Noch nicht gespeichert");
   }
 }
 
