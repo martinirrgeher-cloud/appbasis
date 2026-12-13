@@ -120,3 +120,21 @@ test("Stage tenant guards are mandatory and production must not inherit Stage fl
   assert.equal(x.stageRuntimeContract,false);
  }
 });
+
+test("direct/-pooler hostnames cannot fake Stage isolation of the SAME Neon database",()=>{
+ const direct="ep-stage-alias.c-1.eu-central-1.aws.neon.tech";
+ const pooler="ep-stage-alias-pooler.c-1.eu-central-1.aws.neon.tech";
+ const mk=(host,database="neondb")=>({success:true,result:{origin:{host,database}}});
+ assert.equal(compareHyperdriveOrigins(mk(direct),mk(pooler)),
+   "SAME_ENDPOINT_DATABASE");
+ assert.equal(compareHyperdriveOrigins(mk(direct.toUpperCase()+"."),mk(pooler)),
+   "SAME_ENDPOINT_DATABASE");
+ assert.equal(compareHyperdriveOrigins(mk(pooler),mk(direct)),
+   "SAME_ENDPOINT_DATABASE");
+ assert.equal(compareHyperdriveOrigins(mk(pooler,"neondb"),mk(direct,"staging")),
+   "DIFFERENT_ENDPOINT_OR_DATABASE");
+ assert.equal(compareHyperdriveOrigins(mk("ep-another.c-1.eu-central-1.aws.neon.tech"),mk(pooler)),
+   "DIFFERENT_ENDPOINT_OR_DATABASE");
+ assert.equal(compareHyperdriveOrigins(mk("evil.example:5432"),mk(pooler)),
+   "UNKNOWN");
+});
