@@ -75,9 +75,6 @@ test("B19: no surviving workflow silently skips a removed YAML-only contract tes
 });
 
 const additionalOneOffEntrypoints=Object.freeze([
-  ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml",
-  ".github/workflows/ulc-linz-t31-stage-bridge-offline.yml",
-  ".github/workflows/ulc-linz-t34-stage-bridge-release-dryrun.yml",
   ".github/workflows/ulc-linz-t38-one-sheet-offline.yml",
   ".github/workflows/ulc-linz-t38-prod-banner-only-offline.yml",
   ".github/workflows/ulc-linz-t45-import-repair-source.yml",
@@ -89,9 +86,6 @@ const additionalOneOffEntrypoints=Object.freeze([
   ".github/workflows/ulc-linz-p02-stage-source.yml",
   ".github/workflows/ulc-linz-p03-stage-source.yml",
   ".github/workflows/ulc-linz-p04-stage-source.yml",
-  ".github/workflows/ulc-linz-t39-excel-stage-release.yml",
-  ".github/workflows/ulc-linz-t40-prod-banner-only-release.yml",
-  ".github/workflows/ulc-linz-t41-catalog-production-release.yml",
   ".github/workflows/ulc-linz-t42-stage-import-diagnostics.yml",
   ".github/workflows/ulc-linz-t43-stage-exercise-import-v3.yml",
   ".github/workflows/ulc-linz-t45-worker-only-release.yml",
@@ -114,7 +108,7 @@ const protectedEntryPoints=Object.freeze([
   ".github/workflows/ulc-linz-canonical-origin-audit.yml"
 ]);
 
-test("B19 bulk retirement: 26 legacy one-time entrypoints are absent, nine recovery/release guards retained",()=>{
+test("B19 bulk retirement: 20 legacy one-time entrypoints are absent, nine recovery/release guards retained",()=>{
   for(const path of additionalOneOffEntrypoints){
     assert.equal(existsSync(at(path)),false,"obsolete one-off workflow still present: "+path);
   }

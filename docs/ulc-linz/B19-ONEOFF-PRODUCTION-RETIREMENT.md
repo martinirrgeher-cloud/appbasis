@@ -20,17 +20,21 @@ Stand der Untersuchung: 13.12.2026, `main` `fa2c33676a973a787408617fb3415be50604
 ## Sicherheitsgrenze / Merge-Reihenfolge
 **DRAFT – nicht nach `main` mergen, bevor die bereits geprüfte B18-Quellkette und das nächste echte reguläre App-Worker-Release ordnungsgemäß abgeschlossen und die Source-Policy für diese neue geschützte Workflow-Löschwelle gesondert geprüft ist.** PR #919 erlaubt nur seine exakt gepinnte vierteilige Source-Chain, nicht diese zusätzliche Löschwelle. Keine Änderung an Cloudflare, Neon, DB, Auth, Backup, Retention oder Produktion allein durch diese PR. Die Main-/PR-CI inklusive PostgreSQL sowie ein unabhängiger Review müssen vor dem Merge erfolgreich sein.
 
-## B19 zweite Sammelwelle: 24 weitere historische YAML-Einstiege (Quelle: main 13.12.2026)
+## B19 zweite Sammelwelle: 20 weitere historische YAML-Einstiege (Quelle: main 13.12.2026)
 
-Die erste Welle mit acht alten Produktiv-Workflows und dem erhaltenen T19-/T23-Provider-Schutz ist um **24** zusätzliche historisch benannte Einmal-Workflows erweitert. **Kein neuer Workflow.** Die 24 Dateien sind bereits auf GitHub main vorhanden, aber ihr beabsichtigter Ausführungszweck wurde durch neue Releases bzw. allgemeine CI/Releasepfade abgelöst.
+Die erste Welle mit acht alten Produktiv-Workflows und dem erhaltenen T19-/T23-Provider-Schutz ist um **20** zusätzliche historisch benannte Einmal-Workflows erweitert. **Kein neuer Workflow.** Die 24 Dateien sind bereits auf GitHub main vorhanden, aber ihr beabsichtigter Ausführungszweck wurde durch neue Releases bzw. allgemeine CI/Releasepfade abgelöst.
 
-- **14 ausschließliche PR-/Offline-Quellprüfpfade:** t30, t31, t34, beide t38, t45 Import Source, t46 Dropdown Source, t49 Source Policy, t54 Option und Stage Readiness Source sowie p01–p04 Stage Source.
-- **10 historisch gepinnte Stage-/Produktiv-Deployment-Einstiege:** t39, t40, t41, t42, t43, t45 Worker, t49 Stage/Prod, t52 Stage, t54 Stage und t54 Production Cutover.
+- **11 ausschließliche PR-/Offline-Quellprüfpfade:** beide t38, t45 Import Source, t46 Dropdown Source, t49 Source Policy, t54 Option und Stage Readiness Source sowie p01–p04 Stage Source.
+- **7 historisch gepinnte Stage-/Produktiv-Deployment-Einstiege:** t42, t43, t45 Worker, t49 Stage/Prod, t52 Stage, t54 Stage und t54 Production Cutover.
 - **Absichtlich NICHT entfernt:** aktuelle V2 Production-only-Release/Source-Policy, kanonischer Origin-Audit, K2 tägliches Backup, isolierter/Offline-Restore, T23 Production-Rollback, T54 Stage Exact-Rollback und Guard-Recovery.
 - Produktiv-Worker-, App-UI-, Datenbank-/SQL-, Berechtigungs-, Secret-, Backup- und Restore-Quellcode unverändert. Es werden in dieser zweiten Welle keine weiteren Tooling-Tests entfernt; bestehende Tests bleiben für den getrennten echten Aufrufgraph-Nachweis erhalten.
-- Der vorhandene `tooling/ulc-linz-retired-oneoff-production-releases.test.mjs` verifiziert sämtliche 24 neuen Abwesenheiten, neun ausdrücklich geschützte Eintrittspunkte sowie keine verbleibenden YAML-Querverweise. Die bestehenden CI-/PostgreSQL-/Browserprüfungen müssen komplett PASS sein.
+- Der vorhandene `tooling/ulc-linz-retired-oneoff-production-releases.test.mjs` verifiziert sämtliche 20 neuen Abwesenheiten, neun ausdrücklich geschützte Eintrittspunkte sowie keine verbleibenden YAML-Querverweise. Die bestehenden CI-/PostgreSQL-/Browserprüfungen müssen komplett PASS sein.
 - Wichtig: Dies ist ein **Entwurf und kein Freigabenachweis zur Produktivänderung**. Speziell historische Restore-Abhängigkeiten und unabhängiger Review müssen positiv bestätigt werden; bei Gegenbefund wird die Liste korrigiert, statt einen Schutztest zu deaktivieren.
 
 ### Mitgezogene historisch funktionslose Quellgates
 
-Da ihre spezifischen T52-/T54-Stage-Deploy-YAMLs in derselben Welle entfallen, werden die zwei ausschließlich darauf referenzierenden PR-Source-Gates `ulc-linz-t52-stage-source-policy.yml` und `ulc-linz-t54-stage-only-source-policy.yml` ebenfalls gelöscht. Diese konnten beim reinen YAML-Rückbau noch auslösen und den entfernten Workflow prüfen, statt aktuelle Funktionen abzusichern. Gesamtumfang dieser zweiten Welle: **26** zusätzliche Workflow-Dateien (nicht 24). Der aktuelle V2-Gate bleibt unangetastet.
+Da ihre spezifischen T52-/T54-Stage-Deploy-YAMLs in derselben Welle entfallen, werden die zwei ausschließlich darauf referenzierenden PR-Source-Gates `ulc-linz-t52-stage-source-policy.yml` und `ulc-linz-t54-stage-only-source-policy.yml` ebenfalls gelöscht. Diese konnten beim reinen YAML-Rückbau noch auslösen und den entfernten Workflow prüfen, statt aktuelle Funktionen abzusichern. Gesamtumfang dieser zweiten Welle: **20** zusätzliche Workflow-Dateien. Die zwei T52/T54-Quellgates sind enthalten. Der aktuelle V2-Gate bleibt unangetastet.
+
+### P2-Fund vom erweiterten unabhängigen Review
+
+Das neue unabhängige Codex-Review hat belegt, dass einzelne historische YAML-Vertragstests die gelöschten Dateien weiterhin einlesen und dadurch ENOENT werfen können, obwohl die zentrale CI grün wird. Deshalb werden sechs YAMLs mit nicht vollständig ersetzter Altvertragsabdeckung **vorläufig aus der Löschliste herausgenommen** (T30/T31/T34/T39/T40/T41). Die Tests müssen erhalten bleiben, bis ihre Source-/Provider-Fences explizit und äquivalent migriert sind. Für T42/T43/T52/T54 werden gezielt nur die verwaisten YAML-Assertions entfernt, während separate Source-/Provider- und SQL-/Backup-/Rollback-Negativtests bestehen bleiben. Keine Skip-Schalter. Die reduzierte Massenwelle entfernt dennoch 28 Workflows insgesamt.

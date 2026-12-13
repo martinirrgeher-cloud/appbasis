@@ -1,0 +1,156 @@
+name: ULC Linz T30 - T29 protected backend candidate (OFFLINE)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"
+      - "tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"
+      - "tooling/ulc-linz-t30-test-fixture.mjs"
+      - "tooling/ulc-linz-t29-dual-feature-source.mjs"
+      - "tooling/ulc-linz-t29-worker-feature-manifest.json"
+      - "tooling/ulc-linz-t29-worker-feature.patch"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ulc-linz-t30-backend-candidate-offline.yml"
+      - "tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs"
+      - "tooling/ulc-linz-t30-test-fixture.mjs"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: CHECK-ULC-T30-OFFLINE (NO PROVIDER, NO DB, NO DEPLOY)
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact current merged main SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulc-t30-backend-candidate-offline
+  cancel-in-progress: false
+
+jobs:
+  t30-exact-stage-production-offline:
+    name: Exact signed T29 Stage and Production backend typecheck plus regression (NO PROVIDER)
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Require exact current main on explicit offline dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = CHECK-ULC-T30-OFFLINE
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Verify provider-free workflow and immutable T29 source pins first
+        run: |
+          set -euo pipefail
+          node --test tooling/ulc-linz-t30-backend-candidate-workflow.test.mjs \
+            tooling/ulc-linz-t29-dual-feature-source.test.mjs
+
+      - name: Assemble both exact source trees into owned temporary worktrees
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {writeFile} from "node:fs/promises";
+          import {join} from "node:path";
+          import {assembleUlcT29DualFeature,cleanupUlcT29DualBuild}
+            from "./tooling/ulc-linz-t29-dual-feature-source.mjs";
+          const p=await assembleUlcT29DualFeature({keepBuild:true});
+          let stored=false;
+          try{
+            if(p.changedSourceBlobs!==14||p.newSourceBlobs!==2||
+               p.stageOnlyGuardsVerified!==4||p.wholeSourceParity!==true||
+               p.databaseMigrations!==0||p.deployApproved!==false||
+               p.requiresSeparateStageDbGo!==true||
+               p.requiresSeparateProdDbGo!==true||
+               p.requiresNewBackendReleasePipeline!==true)
+              throw Error("T30 STOP: signed source boundary changed");
+            await writeFile(join(process.env.RUNNER_TEMP,"t30-owned.json"),
+              JSON.stringify({buildRoot:p.buildRoot,stageRoot:p.stageRoot,
+                productionRoot:p.productionRoot}),{flag:"wx",mode:0o600});
+            stored=true;
+          }finally{if(!stored)await cleanupUlcT29DualBuild(p);}
+          console.log("Both protected candidate worktrees assembled without provider access.");
+          NODE
+
+      - name: Real protected Stage and Production TypeScript plus focused runtime tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/t30-owned.json"
+          test -s "$state"
+          for kind in stageRoot productionRoot; do
+            root="$(jq -er --arg kind "$kind" '.[$kind]' "$state")"
+            test -f "$root/apps/ulc-linz/worker/exercise-catalog-options.ts"
+            node "$GITHUB_WORKSPACE/tooling/ulc-linz-t30-test-fixture.mjs" "$root"
+            cd "$root"
+            pnpm install --frozen-lockfile
+            pnpm --filter @appbasis/training-documentation typecheck
+            pnpm --filter @appbasis/app-ulc-linz typecheck
+            pnpm --filter @appbasis/app-ulc-linz exec vitest run \
+              test/exercise-catalog-options.test.ts \
+              test/exercise-catalog-service.test.ts \
+              test/exercise-catalog-ui.test.ts \
+              test/exercise-catalog-runtime.test.ts \
+              test/training-plans-ui.test.ts \
+              test/permission-independent-signout-ui.test.ts \
+              test/production-protected.test.ts \
+              test/worker.test.ts
+            cd "$GITHUB_WORKSPACE"
+            echo "T30 $kind real source TypeScript and targeted tests PASS."
+          done
+
+      - name: Remove both owned candidate worktrees also on failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/t30-owned.json"; then
+            node --input-type=module <<'NODE'
+            import {readFile,rm} from "node:fs/promises";
+            import {join} from "node:path";
+            import {cleanupUlcT29DualBuild}
+              from "./tooling/ulc-linz-t29-dual-feature-source.mjs";
+            const f=join(process.env.RUNNER_TEMP,"t30-owned.json");
+            await cleanupUlcT29DualBuild(JSON.parse(await readFile(f,"utf8")));
+            await rm(f);
+            console.log("T30 temporary worktrees cleaned.");
+          NODE
+          fi
+
+      - name: Record offline-only result (no release authorization)
+        run: |
+          echo '### T30 exact Stage and Production backend OFFLINE PASS' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Both signed T29 source trees compile and pass focused regressions' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Four signed Stage-only protections retained' >> "$GITHUB_STEP_SUMMARY"
+          echo '- No Cloudflare, Neon, DB mutation, Worker upload or traffic action' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Protected backend+schema Stage release and operator GO remain separate' >> "$GITHUB_STEP_SUMMARY"
