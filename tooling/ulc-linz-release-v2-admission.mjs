@@ -156,9 +156,123 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
   });
   return reviewed;
 };
+// Maintenance cannot replace a signed Production receipt. Every intermediate
+// squash must have its own trusted PR, final-head review, PR gates and main CI.
+// Generic prefixes are NONEXECUTABLE ULC docs/tests only (add/modify, no deletes).
+// Already merged B26/B27 retirement is admitted just once by exact SHA/PR/diff.
+export const V2_MAINTENANCE_SEED_BASE="9bdd13f6e86465c8226f1377086c3edd3ecaa137";
+export const V2_MAINTENANCE_B26_SHA="dbadd71fc0626e50fa556992da1c98945f20ab97";
+export const V2_MAINTENANCE_B26_PR=927;
+export const V2_MAINTENANCE_B26_HEAD="040e09183ce4b6bfe2df72ee30ffd1831a2c0295";
+export const V2_MAINTENANCE_B27_SHA="5e9dd55a291c9296e5520588fc596dbcb635580a";
+export const V2_MAINTENANCE_B27_PR=930;
+export const V2_MAINTENANCE_B27_HEAD="b541fe7d5a5df38e262f6e53f218444751b57ee4";
+const B27_RETIRED_PATHS=[
+  ["M",".github/workflows/ci.yml"],
+  ["M",".github/workflows/ulc-linz-permanent-release-source-policy.yml"],
+  ["D",".github/workflows/ulc-linz-t54-production-readiness.yml"],
+  ["D",".github/workflows/ulc-linz-t54-stage-readiness.yml"],
+  ["A","docs/ulc-linz/B27-T54-READINESS-RETIREMENT.md"],
+  ["M","package.json"],
+  ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+  ["M","tooling/ulc-linz-t54-production-readiness.test.mjs"],
+  ["D","tooling/ulc-linz-t54-stage-readiness.mjs"],
+  ["D","tooling/ulc-linz-t54-stage-readiness.test.mjs"],
+];
+const B26_RETIRED_PATHS=[
+  ["M",".github/workflows/ci.yml"],
+  ["D",".github/workflows/ulc-linz-t26-t23-baseline-readonly.yml"],
+  ["M","tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"],
+  ["D","tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs"],
+];
+const ANW04_SEED_PATHS=[
+  ["M","apps/ulc-linz/test/anw03-attendance-requests.test.ts"],
+  ["M","apps/ulc-linz/worker/u12-ui.ts"],
+  ["M","tooling/ulc-linz-production-only-release.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.mjs"],
+  ["M","tooling/ulc-linz-release-v2-admission.test.mjs"],
+];
+const sameMaintenancePaths=(changes,expected)=>
+  Array.isArray(changes)&&changes.length===expected.length&&
+  JSON.stringify(changes.map(x=>[x.status,x.path])
+    .sort((a,b)=>a[1].localeCompare(b[1])))===
+  JSON.stringify([...expected].sort((a,b)=>a[1].localeCompare(b[1])));
+export function verifyV2MaintenancePrefix({
+  baseline,mainSha,compare,segments,finalChanges,finalPr,reviewedAppSafePath,
+}={}){
+  must(typeof reviewedAppSafePath==="function"&&
+    baseline&&SHA.test(baseline.sourceSha||"")&&SHA.test(mainSha||"")&&
+    compare?.status==="ahead"&&Number.isInteger(compare.total_commits)&&
+    compare.total_commits>=2&&compare.total_commits<=5&&
+    Array.isArray(compare.commits)&&compare.commits.length===compare.total_commits&&
+    compare.commits.at(-1)?.sha===mainSha&&
+    Array.isArray(segments)&&segments.length===compare.total_commits-1&&
+    Array.isArray(finalChanges)&&finalChanges.length>0&&
+    finalPr?.merged===true&&typeof finalPr.merged_at==="string"&&
+    finalPr.merge_commit_sha===mainSha&&finalPr.base?.ref==="main",
+    "maintenance needs 1-4 independently reviewed squashes and final app");
+  let previous=baseline.sourceSha;
+  const seed=baseline.sourceSha===V2_MAINTENANCE_SEED_BASE&&
+    compare.total_commits===3&&
+    compare.commits[0]?.sha===V2_MAINTENANCE_B26_SHA&&
+    compare.commits[1]?.sha===V2_MAINTENANCE_B27_SHA&&
+    finalPr.number===929&&sameMaintenancePaths(finalChanges,ANW04_SEED_PATHS);
+  for(let i=0;i<segments.length;i++){
+    const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
+    must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
+      pr?.merged===true&&typeof pr.merged_at==="string"&&
+      pr.merge_commit_sha===commit&&pr.base?.ref==="main"&&
+      pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+      pr.user?.login==="martinirrgeher-cloud"&&SHA.test(pr.head?.sha||"")&&
+      s.verifiedPRGates===true&&s.verifiedReview===true&&
+      s.verifiedMainCI===true,
+      "maintenance PR identity, ancestry, review or CI invalid");
+    const b26=seed&&i===0&&pr.number===V2_MAINTENANCE_B26_PR&&
+      pr.head.sha===V2_MAINTENANCE_B26_HEAD&&
+      sameMaintenancePaths(s.changes,B26_RETIRED_PATHS);
+    // B27 modified the permanent signed-release source policy itself.
+    // The exact pre-existing permanent offline source/security workflow
+    // must independently have passed on B27's final reviewed PR HEAD.
+    const b27=seed&&i===1&&pr.number===V2_MAINTENANCE_B27_PR&&
+      pr.head.sha===V2_MAINTENANCE_B27_HEAD&&
+      s.verifiedPermanentPolicy===true&&
+      sameMaintenancePaths(s.changes,B27_RETIRED_PATHS);
+    const ordinary=Array.isArray(s.changes)&&s.changes.length>0&&
+      s.changes.length<=25&&s.changes.every(x=>
+        ["A","M"].includes(x.status)&&reviewedAppSafePath(x.path)&&
+        (/^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path)||
+         /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(x.path)))&&
+      s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
+    must(b26||b27||(!seed&&ordinary),
+      "maintenance cannot change workflows, protected tests, policy or runtime");
+    previous=commit;
+  }
+  must(finalChanges.length<=60&&(seed||finalChanges.every(x=>
+    ["A","M"].includes(x.status)&&reviewedAppSafePath(x.path))),
+    "last PR is not a reviewed safe app update or exact ANW-04 seed");
+  if(!seed){
+    const risk=classifyReleaseChanges(finalChanges,{
+      baseSha:previous,headSha:mainSha,
+    }).risk;
+    must((risk==="FAST"||risk==="STANDARD")&&
+      finalChanges.some(x=>x.status==="M"&&
+        /^apps\/ulc-linz\/worker\//.test(x.path)),
+      "maintenance must terminate in noncritical deployable app source");
+  }
+  return Object.freeze({
+    version:1,lastLiveSource:baseline.sourceSha,
+    sourceCommits:Object.freeze(segments.map(s=>s.pr.merge_commit_sha)),
+    latestSource:mainSha,
+    sourceMode:seed?"one-time-anw04-v2-maintenance-seed":
+      "reviewed-source-only-maintenance-then-app",
+    seed,noProviderMutation:true,
+  });
+}
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
   reviews,comments,issueComments,mainCiPassed,recoveryChanges,
-  b142Evidence,sourceChainEvidence}={}){
+  b142Evidence,sourceChainEvidence,maintenanceEvidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -214,8 +328,15 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       failedJobs:sourceChainEvidence.failedJobs,
       reviewedAppSafePath:safePath,
     });
-  must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null,
-    "exact one squash since signed Production; only exact reviewed one-time recoveries or the ANW-03 protected 924/926 bridge may add commits");
+  const maintenance=maintenanceEvidence===undefined?null:
+    verifyV2MaintenancePrefix({
+      baseline,mainSha,compare,finalPr:pr,
+      segments:maintenanceEvidence.segments,
+      finalChanges:maintenanceEvidence.finalChanges,
+      reviewedAppSafePath:safePath,
+    });
+  must(oneSquash||b15Recovery||b142Recovery||sourceChain!==null||maintenance!==null,
+    "exact one squash since signed Production or reviewed source-only maintenance prefix required");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
     pr.merge_commit_sha===mainSha&&pr.base?.ref==="main"&&
@@ -289,7 +410,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const b16Retirement=!bootstrap&&!b142Recovery&&
     baseline.sourceSha===B16_SIGNED_BASE&&
     exactB16Retirement(pr,changes);
-  if(!bootstrap&&!b142Recovery&&!b16Retirement&&!sourceChain){
+  if(!bootstrap&&!b142Recovery&&!b16Retirement&&!sourceChain&&!maintenance){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -307,6 +428,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     "B16 workflow retirement must remain security-critical");
   must(!sourceChain||risk==="CRITICAL",
     "reviewed source chain cannot downclassify protected historical changes");
+  must(!maintenance||(!maintenance.seed||risk==="CRITICAL"),
+    "ANW-04 policy seed remains security-critical");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
@@ -320,7 +443,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       b142Recovery?"one-time-reviewed-b14-2-preprovider-recovery":
       bootstrap?"one-time-reviewed-v2-bootstrap":
       b16Retirement?"one-time-reviewed-b16-retirement":
-      sourceChain?sourceChain.sourceMode:"reviewed-app-only",
+      sourceChain?sourceChain.sourceMode:
+      maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
 }
 

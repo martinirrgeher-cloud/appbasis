@@ -9,7 +9,10 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_BOOTSTRAP_MERGE_SHA,V2_BOOTSTRAP_RECOVERY_FILES,
   B142_SIGNED_BASE,B142_SOURCE_MERGE,B142_REVIEW_HEAD,
   B142_RECOVERY_PR,B142_FAILED_RUN_ID,B142_ORIGINAL_FILES,
-  B142_RECOVERY_FILES,B16_SIGNED_BASE,B16_RETIRED_SOURCE_FILES} from
+  B142_RECOVERY_FILES,B16_SIGNED_BASE,B16_RETIRED_SOURCE_FILES,
+  verifyV2MaintenancePrefix,V2_MAINTENANCE_SEED_BASE,
+  V2_MAINTENANCE_B26_SHA,V2_MAINTENANCE_B26_HEAD,
+  V2_MAINTENANCE_B27_SHA,V2_MAINTENANCE_B27_HEAD} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -36,6 +39,166 @@ const bootstrapChanges=V2_BOOTSTRAP_FILES.map(path=>({
 const good={baseline,mainSha:SHA,pr,compare,changes:bootstrapChanges,
   reviews,comments:[],issueComments,mainCiPassed:true};
 const fail=x=>assert.throws(()=>admitV2Release(x),/ULC RELEASE V2 STOP/);
+
+// Maintenance-prefix contracts are evidence-only. The runner must obtain
+// these booleans from actual GitHub PR/CI/main logs and strict git parentage.
+const B26_CHANGES=[
+  {status:"M",path:".github/workflows/ci.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t26-t23-baseline-readonly.yml"},
+  {status:"M",path:"tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs"},
+];
+const B27_CHANGES=[
+  {status:"M",path:".github/workflows/ci.yml"},
+  {status:"M",path:".github/workflows/ulc-linz-permanent-release-source-policy.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t54-production-readiness.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t54-stage-readiness.yml"},
+  {status:"A",path:"docs/ulc-linz/B27-T54-READINESS-RETIREMENT.md"},
+  {status:"M",path:"package.json"},
+  {status:"M",path:"tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"},
+  {status:"M",path:"tooling/ulc-linz-t54-production-readiness.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-readiness.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-readiness.test.mjs"},
+];
+const ANW04_SEED_CHANGES=[
+  {status:"M",path:"apps/ulc-linz/test/anw03-attendance-requests.test.ts"},
+  {status:"M",path:"apps/ulc-linz/worker/u12-ui.ts"},
+  {status:"M",path:"tooling/ulc-linz-production-only-release.mjs"},
+  {status:"M",path:"tooling/ulc-linz-release-v2-admission.mjs"},
+  {status:"M",path:"tooling/ulc-linz-release-v2-admission.test.mjs"},
+];
+const maintenancePr=(number,commit,head)=>({
+  number,merged:true,merged_at:"2026-12-13T10:57:50Z",
+  merge_commit_sha:commit,base:{ref:"main"},
+  head:{sha:head,repo:{full_name:"martinirrgeher-cloud/appbasis",
+    owner:{login:"martinirrgeher-cloud"}}},
+  user:{login:"martinirrgeher-cloud"},
+});
+const b26Pr=maintenancePr(927,V2_MAINTENANCE_B26_SHA,V2_MAINTENANCE_B26_HEAD);
+const b26Segment={
+  pr:b26Pr,previousSha:V2_MAINTENANCE_SEED_BASE,
+  changes:B26_CHANGES,
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+};
+const b27Pr=maintenancePr(930,V2_MAINTENANCE_B27_SHA,V2_MAINTENANCE_B27_HEAD);
+const b27Segment={
+  pr:b27Pr,previousSha:V2_MAINTENANCE_B26_SHA,
+  changes:B27_CHANGES,
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  verifiedPermanentPolicy:true,
+};
+const seededPr={
+  ...pr,number:929,merged_at:"2026-12-13T12:00:00Z",
+};
+const seededCompare={status:"ahead",total_commits:3,
+  commits:[
+    {sha:V2_MAINTENANCE_B26_SHA},
+    {sha:V2_MAINTENANCE_B27_SHA},
+    {sha:SHA},
+  ]};
+const seededGood={...good,
+  baseline:{...baseline,sourceSha:V2_MAINTENANCE_SEED_BASE},
+  pr:seededPr,compare:seededCompare,
+  changes:[...B26_CHANGES,
+    ...B27_CHANGES.filter(x=>!B26_CHANGES.some(y=>y.path===x.path)),
+    ...ANW04_SEED_CHANGES],
+  maintenanceEvidence:{
+    segments:[b26Segment,b27Segment],finalChanges:ANW04_SEED_CHANGES,
+  },
+};
+test("ANW-04 admits only exact B26+B27 + #929 policy seed, keeps cumulative risk CRITICAL",()=>{
+  const plan=admitV2Release(seededGood);
+  assert.equal(plan.sourceMode,"one-time-anw04-v2-maintenance-seed");
+  assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.sourceDiffPaths.length,17);
+  fail({...seededGood,maintenanceEvidence:undefined});
+  fail({...seededGood,compare:{...seededCompare,total_commits:4}});
+  fail({...seededGood,pr:{...seededPr,number:930}});
+  fail({...seededGood,baseline:{...baseline,sourceSha:PREVIOUS}});
+  fail({...seededGood,maintenanceEvidence:{...seededGood.maintenanceEvidence,
+    finalChanges:ANW04_SEED_CHANGES.slice(1)}});
+  fail({...seededGood,maintenanceEvidence:{...seededGood.maintenanceEvidence,
+    finalChanges:[...ANW04_SEED_CHANGES,
+      {status:"M",path:"apps/ulc-linz/worker/authorization.ts"}]}});
+  fail({...seededGood,maintenanceEvidence:{segments:[{
+    ...b26Segment,verifiedReview:false},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
+  fail({...seededGood,maintenanceEvidence:{segments:[{
+    ...b26Segment,verifiedPRGates:false},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
+  fail({...seededGood,maintenanceEvidence:{segments:[{
+    ...b26Segment,verifiedMainCI:false},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
+  fail({...seededGood,maintenanceEvidence:{segments:[{
+    ...b26Segment,previousSha:PREVIOUS},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
+  fail({...seededGood,maintenanceEvidence:{segments:[{
+    ...b26Segment,pr:{...b26Pr,head:{...b26Pr.head,sha:HEAD}}},b27Segment],
+    finalChanges:ANW04_SEED_CHANGES}});
+  fail({...seededGood,maintenanceEvidence:{segments:[{
+    ...b26Segment,changes:B26_CHANGES.map((x,i)=>i===1?{
+      ...x,path:".github/workflows/ulc-linz-production-only-release.yml"}:x)},b27Segment],
+    finalChanges:ANW04_SEED_CHANGES}});
+  for(const bad of [
+    {...b27Segment,verifiedReview:false},
+    {...b27Segment,verifiedPRGates:false},
+    {...b27Segment,verifiedMainCI:false},
+    {...b27Segment,verifiedPermanentPolicy:false},
+    {...b27Segment,previousSha:PREVIOUS},
+    {...b27Segment,pr:{...b27Pr,head:{...b27Pr.head,sha:PREVIOUS}}},
+    {...b27Segment,changes:B27_CHANGES.filter(x=>x.path!=="package.json")},
+    {...b27Segment,changes:B27_CHANGES.map((x,i)=>i===1?{
+      ...x,path:".github/workflows/ulc-linz-production-only-release.yml"}:x)},
+    {...b27Segment,changes:B27_CHANGES.map((x,i)=>i===0?{
+      ...x,status:"D"}:x)},
+  ]){
+    fail({...seededGood,maintenanceEvidence:{
+      segments:[b26Segment,bad],finalChanges:ANW04_SEED_CHANGES,
+    }});
+  }
+  fail({...seededGood,maintenanceEvidence:{
+    segments:[b27Segment,b26Segment],finalChanges:ANW04_SEED_CHANGES,
+  }});
+  fail({...seededGood,mainCiPassed:false});
+  fail({...seededGood,issueComments:[summary(PREVIOUS)]});
+});
+const genericPr=maintenancePr(1100,PREVIOUS,HEAD);
+const genericSegment={pr:genericPr,previousSha:V2_MAINTENANCE_SEED_BASE,
+  changes:[{status:"M",path:"apps/ulc-linz/test/kids-calendar.test.ts"}],
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true};
+const genericMain="c".repeat(40);
+const genericCompare={status:"ahead",total_commits:2,
+  commits:[{sha:PREVIOUS},{sha:genericMain}]};
+const genericApp=[{status:"M",path:"apps/ulc-linz/worker/u12-ui.ts"}];
+const genericGood={baseline:{...baseline,sourceSha:V2_MAINTENANCE_SEED_BASE},
+  mainSha:genericMain,compare:genericCompare,segments:[genericSegment],
+  finalChanges:genericApp,finalPr:maintenancePr(1101,genericMain,HEAD),
+  reviewedAppSafePath:path=>path.startsWith("apps/ulc-linz/")&&
+    !path.includes("authorization")};
+const genericFail=change=>assert.throws(
+  ()=>verifyV2MaintenancePrefix({...genericGood,...change}),/ULC RELEASE V2 STOP/);
+test("future test-only maintenance then safe app release is reusable and bounded",()=>{
+  const result=verifyV2MaintenancePrefix(genericGood);
+  assert.equal(result.sourceMode,"reviewed-source-only-maintenance-then-app");
+  assert.equal(result.seed,false);
+  genericFail({segments:[{...genericSegment,changes:[{status:"M",path:".github/workflows/ci.yml"}]}]});
+  genericFail({segments:[{...genericSegment,changes:[{status:"D",path:"apps/ulc-linz/test/kids-calendar.test.ts"}]}]});
+  genericFail({segments:[{...genericSegment,changes:[{status:"M",path:"apps/ulc-linz/worker/u12-ui.ts"}]}]});
+  genericFail({segments:[{...genericSegment,changes:[{status:"M",path:"apps/ulc-linz/test/authorization.test.ts"}]}],
+    reviewedAppSafePath:p=>p!=="apps/ulc-linz/test/authorization.test.ts"});
+  genericFail({finalChanges:[{status:"M",path:"apps/ulc-linz/worker/authorization.ts"}],
+    reviewedAppSafePath:p=>p!=="apps/ulc-linz/worker/authorization.ts"});
+  genericFail({finalChanges:[{status:"M",path:"docs/ulc-linz/overview.md"}]});
+  genericFail({segments:[{...genericSegment,verifiedReview:false}]});
+  genericFail({segments:[{...genericSegment,verifiedMainCI:false}]});
+  genericFail({segments:[{...genericSegment,verifiedPRGates:false}]});
+  genericFail({compare:{...genericCompare,total_commits:6}});
+  genericFail({finalPr:{...genericGood.finalPr,merged:false}});
+});
+test("maintenance cannot be fabricated from a single app commit or unknown squashes",()=>{
+  genericFail({compare:{...genericCompare,total_commits:1}});
+  genericFail({compare:{...genericCompare,commits:[{sha:"d".repeat(40)},{sha:genericMain}]}});
+  genericFail({segments:[]});
+  genericFail({segments:[{...genericSegment,pr:{...genericPr,user:{login:"untrusted"}}}]});
+  genericFail({segments:[{...genericSegment,pr:{...genericPr,merged_at:null}}]});
+  genericFail({segments:[{...genericSegment,pr:{...genericPr,base:{ref:"stage"}}}]});
+});
 
 test("one-time V2 bootstrap requires EXACT reviewed infrastructure diff",()=>{
   const result=admitV2Release(good);

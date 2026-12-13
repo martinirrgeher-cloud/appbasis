@@ -327,3 +327,112 @@ describe("ANW-03: measured Kids daily POST is not scheduled for a no-op", () => 
     expect(source).toContain("if (kidsDirtyDates.size === 0) return true;");
   });
 });
+
+
+type DeferredKidsNav = {
+  queue: (kind: "select" | "move" | "today", value?: string | number) => boolean;
+  finishSave: (ok: boolean) => void;
+  expireSession: () => void;
+  state: () => { busy: boolean; date: string; actions: string[]; messages: string[] };
+};
+function deferredKidsNavigationHarness(selected = "2026-12-15"): DeferredKidsNav {
+  const script = ULC_KIDS_SCRIPT;
+  const start = script.indexOf("function kidsQueueCalendarNavigation(");
+  const end = script.indexOf("async function kidsNavigateCalendarDate(", start);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  const make = new Function([
+    "let attendanceSessionGeneration = 1;",
+    "const kidsFollowGroupCalendar = true;",
+    "let kidsSaving = true, kidsLoading = false, kidsCalendarBusy = false, kidsReady = true;",
+    "let kidsLoadedDate = '2026-12-08', kidsLoadedGroupId = 'g';",
+    "const kidsUi = { date: { value: " + JSON.stringify(selected) + " },",
+    "  group: { value: 'g' }, message: {} };",
+    "let finishSave; const actions = [], messages = [];",
+    "const kidsFlushChanges = () => new Promise(resolve => { finishSave = resolve; });",
+    "const refreshKidsControls = () => {};",
+    "const showMessage = (_el, message) => { messages.push(message); };",
+    "async function kidsChangeDate() { actions.push('select'); }",
+    "async function kidsMoveDate(offset) { actions.push('move:' + offset); }",
+    "async function kidsGoToday() { actions.push('today'); }",
+    script.slice(start, end),
+    "return {",
+    "  queue: kidsQueueCalendarNavigation,",
+    "  finishSave: ok => { kidsSaving = false; finishSave(ok); },",
+    "  expireSession: () => { attendanceSessionGeneration++; },",
+    "  state: () => ({ busy: kidsCalendarBusy, date: kidsUi.date.value,",
+    "    actions: [...actions], messages: [...messages] })",
+    "};",
+  ].join("\n")) as () => DeferredKidsNav;
+  return make();
+}
+const settleDeferredKidsNavigation = () => new Promise<void>(
+  (resolve) => setTimeout(resolve, 0),
+);
+
+describe("ANW-04: Kids date click during an in-flight CAS save", () => {
+  it("accepts a calendar dropdown click immediately and navigates exactly once after save", async () => {
+    const h = deferredKidsNavigationHarness();
+    expect(h.queue("select", "2026-12-15")).toBe(true);
+    expect(h.state()).toMatchObject({ busy: true, actions: [] });
+    expect(h.state().messages.at(-1)).toContain("Wird gespeichert");
+    expect(h.queue("select", "2026-12-22")).toBe(false); // locked once captured
+    h.finishSave(true);
+    await settleDeferredKidsNavigation();
+    expect(h.state()).toMatchObject({
+      busy: false, date: "2026-12-15", actions: ["select"],
+    });
+  });
+  it("preserves old date and never loads another day after failed or ambiguous save", async () => {
+    const h = deferredKidsNavigationHarness();
+    expect(h.queue("select", "2026-12-15")).toBe(true);
+    h.finishSave(false);
+    await settleDeferredKidsNavigation();
+    expect(h.state()).toMatchObject({
+      busy: false, date: "2026-12-08", actions: [],
+    });
+  });
+  it("supports arrows/today but never navigates a stale signed-in session", async () => {
+    const arrow = deferredKidsNavigationHarness("2026-12-08");
+    expect(arrow.queue("move", 1)).toBe(true);
+    arrow.finishSave(true);
+    await settleDeferredKidsNavigation();
+    expect(arrow.state().actions).toEqual(["move:1"]);
+
+    const today = deferredKidsNavigationHarness("2026-12-08");
+    expect(today.queue("today")).toBe(true);
+    today.finishSave(true);
+    await settleDeferredKidsNavigation();
+    expect(today.state().actions).toEqual(["today"]);
+
+    const stale = deferredKidsNavigationHarness();
+    expect(stale.queue("select", "2026-12-15")).toBe(true);
+    stale.expireSession();
+    stale.finishSave(true);
+    await settleDeferredKidsNavigation();
+    expect(stale.state().actions).toEqual([]);
+  });
+  it("keeps U12/U14 saving controls unchanged, and Kids connects all three date actions", () => {
+    expect(ULC_KIDS_SCRIPT).toContain(
+      "(!kidsFollowGroupCalendar && kidsSaving)",
+    );
+    for (const [prefix, script] of [
+      ["u12", ULC_U12_SCRIPT],
+      ["u14", ULC_U14_SCRIPT],
+    ] as const) {
+      expect(script).toContain(
+        "(!" + prefix + "FollowGroupCalendar && " + prefix + "Saving)",
+      );
+      expect(script).toContain(
+        "if (" + prefix + "Saving && " + prefix + "QueueCalendarNavigation",
+      );
+    }
+    for (const action of [
+      'kidsQueueCalendarNavigation("select", kidsUi.date?.value)',
+      'kidsQueueCalendarNavigation("move", offset)',
+      'kidsQueueCalendarNavigation("today")',
+    ]) expect(ULC_KIDS_SCRIPT).toContain(action);
+    expect(ULC_KIDS_SCRIPT).toContain("await kidsFlushChanges()");
+    expect(ULC_KIDS_SCRIPT).toContain("generation !== attendanceSessionGeneration");
+  });
+});
