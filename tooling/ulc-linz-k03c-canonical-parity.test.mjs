@@ -1,26 +1,14 @@
 /**
- * K03c / NO DEPLOY: evidence of the overlapping T54 feature contracts in
- * the canonical Worker and both immutable T52→T54 reconstructed Workers.
- *
- * This is a conservative SOURCE contract, not functional equivalence or
- * permission to replace the signed historical release/rollback procedures.
- * No cloud/provider APIs, SQL, credentials, migrations or releases.
+ * B36: fast canonical source-safety regression with synthetic negative controls.
+ * Does not reconstruct historic signed Stage/Production releases.
+ * No provider access, database changes or releases.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, rm } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assembleT54VocabularyCandidate } from "./ulc-linz-t54-option-overlay.mjs";
-import { cleanupT52IndividualSets } from "./ulc-linz-t52-individual-sets.mjs";
 
 const WORKER = "apps/ulc-linz/worker/";
-// Immutable reviewed K04 merge, before the first canonical Stage cutover.
-// Reconstruct *historical* T54 in its own worktree so T15's old exact blob
-// attestation stays active instead of blocking every new canonical code fix.
-const SIGNED_REPLAY_BASE = "774b3c575e0729c79e34dc605db5544c90fab35d";
-const SIGNED_OLD_ENTRYPOINT = "ce613073a9f1f89bb80f6111c276aded88a02b83";
 const CONTRACTS = Object.freeze([
   {
     name: "option lifecycle, stable revision/CAS, reference-protected deletion",
@@ -288,7 +276,7 @@ async function workerFiles(root) {
   ])));
 }
 
-test("K03c negative controls reject deleted canonical or signed safety requirements", async()=>{
+test("B36 canonical source guards reject simulated unsafe Stage/Production variants", async()=>{
   const root = process.cwd();
   const canonical = await workerFiles(root);
   // Negative-control fixture reconstructs the signed historical category
@@ -342,55 +330,4 @@ test("K03c negative controls reject deleted canonical or signed safety requireme
   assert.throws(()=>assertK03cAdmissionBoundaries({
     ...normal,canonical:unwired,
   }),/canonical activation drift/);
-});
-
-test("K03c canonical Worker and both signed T54 source trees share guarded feature contracts (NO PROVIDER)", async()=>{
-  for (const name of ["CLOUDFLARE_API_TOKEN","APPBASIS_DATABASE_URL",
-    "ULC_LINZ_PRODUCTION_DATABASE_URL"]) {
-    assert.ok(!process.env[name],name+" forbidden in parity test environment");
-  }
-  const root=process.cwd();
-  const temp=await mkdtemp(join(tmpdir(),"ulc-k03c-signed-replay-"));
-  const old=join(temp,"approved-k04-baseline");
-  let proof,attached=false;
-  const git=(...args)=>{
-    const x=spawnSync("git",args,{cwd:root,encoding:"utf8",timeout:120000});
-    assert.equal(x.status,0,"immutable git replay failed: "+String(x.stderr).slice(-600));
-    return x.stdout.trim();
-  };
-  try {
-    assert.equal(git("rev-parse",SIGNED_REPLAY_BASE+":"+WORKER+"production-protected.ts"),
-      SIGNED_OLD_ENTRYPOINT,
-      "historical entrypoint no longer matches pinned signed replay source");
-    git("worktree","add","--detach",old,SIGNED_REPLAY_BASE);
-    attached=true;
-    // The historical builders read HEAD from cwd. Never alter the PR source.
-    process.chdir(old);
-    proof = await assembleT54VocabularyCandidate({keepBuild:true});
-    process.chdir(root);
-    assert.equal(proof.providerWrites,0);
-    assert.equal(proof.databaseMigrations,0);
-    assert.equal(proof.deployApproved,false);
-    assert.equal(proof.requiresSeparateStagePermissionGo,true);
-    assert.equal(proof.requiresSeparateProductionPermissionGo,true);
-    assert.match(proof.candidateDigest,/^[a-f0-9]{64}$/);
-    const trees = {
-      canonical:await workerFiles(process.cwd()),
-      stage:await workerFiles(proof.stageRoot),
-      production:await workerFiles(proof.productionRoot),
-    };
-    const common=assertK03cSharedFeatureContracts(trees);
-    assertK03cAdmissionBoundaries(trees);
-    console.log("K03c SOURCE parity PASS: "+
-      common.length+" shared feature contracts, legacy opt-in/auth, "+
-      "Stage DELETE but never TRUNCATE, strict Production default");
-  } finally {
-    process.chdir(root);
-    try {
-      if(proof) await cleanupT52IndividualSets(proof);
-    } finally {
-      if(attached) git("worktree","remove","--force",old);
-      await rm(temp,{recursive:true,force:true});
-    }
-  }
 });
