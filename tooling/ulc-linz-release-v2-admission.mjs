@@ -193,7 +193,8 @@ export function verifyV2MaintenancePrefix({
     compare.commits.at(-1)?.sha===mainSha&&
     Array.isArray(segments)&&segments.length===compare.total_commits-1&&
     Array.isArray(finalChanges)&&finalChanges.length>0&&
-    finalPr?.merge_commit_sha===mainSha,
+    finalPr?.merged===true&&typeof finalPr.merged_at==="string"&&
+    finalPr.merge_commit_sha===mainSha&&finalPr.base?.ref==="main",
     "maintenance needs 1-4 independently reviewed squashes and final app");
   let previous=baseline.sourceSha;
   const seed=baseline.sourceSha===V2_MAINTENANCE_SEED_BASE&&
