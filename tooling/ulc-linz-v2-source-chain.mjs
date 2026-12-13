@@ -14,7 +14,7 @@ const must=(condition,reason)=>{if(!condition)fail(reason);};
 export const B18_LAST_SIGNED_SOURCE="e323f86a276e83315c9121f21a00b2e4b5635b47";
 export const B18_B16_MERGE="127498afa07ae2a8e71f84a005fd126affaa8303";
 export const B18_B17_MERGE="62b832767a785e2cab76d054456c1affc8c34e0f";
-export const B18_BRIDGE_PR=0; // replaced with exact created PR number before final security review
+export const B18_BRIDGE_PR=919; // exact security-PR identity; never a generic exception
 export const B18_CHAIN=Object.freeze([
   Object.freeze({number:915,sha:B18_B16_MERGE,
     head:"0acc3b8b3d971e185947ca8fc8ce5e69fe4847db",

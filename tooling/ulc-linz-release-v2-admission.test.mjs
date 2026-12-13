@@ -1,4 +1,6 @@
 import test from "node:test";
+import "./ulc-linz-v2-source-chain.test.mjs";
+import * as chainFixture from "./ulc-linz-v2-source-chain.mjs";
 import assert from "node:assert/strict";
 import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   V2_BOOTSTRAP_MERGE_SHA,V2_BOOTSTRAP_RECOVERY_FILES,
@@ -397,4 +399,43 @@ test("wrong head/PR, failed/unfinished/rerun checks or missing jobs block releas
     assert.throws(()=>verifyV2PRGates({pr:prForChecks,checks,
       requirePolicy:true}),/ULC RELEASE V2 STOP/,"case "+kind);
   }
+});
+
+test("reviewed B18 bridge admits only the pinned B16/B17/bridge chain then one safe app PR",()=>{
+  const {B18_CHAIN,B18_LAST_SIGNED_SOURCE,B18_B16_MERGE,
+    B18_B17_MERGE}=chainFixture;
+  const third="c".repeat(40);
+  const sequence=[B18_B16_MERGE,B18_B17_MERGE,third,SHA];
+  const snapshots=B18_CHAIN.map((entry,i)=>({
+    pr:{number:entry.number,merged:true,merged_at:"2026-12-13T06:00:00Z",
+      merge_commit_sha:sequence[i],base:{ref:"main",
+        sha:i===0?B18_LAST_SIGNED_SOURCE:sequence[i-1]},
+      head:{sha:entry.head||"e".repeat(40),
+        repo:{full_name:"martinirrgeher-cloud/appbasis",
+          owner:{login:"martinirrgeher-cloud"}}},
+      user:{login:"martinirrgeher-cloud"}},
+    changes:entry.changed.map(x=>({...x})),
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  }));
+  const finalChanges=[{status:"M",path:"apps/ulc-linz/worker/exercise-catalog-ui.ts"}];
+  const combined=new Map(snapshots.flatMap(s=>s.changes).map(x=>[x.path,x]));
+  for(const x of finalChanges)combined.set(x.path,x);
+  const bridge={...good,
+    baseline:{...baseline,sourceSha:B18_LAST_SIGNED_SOURCE},
+    pr:{...pr,number:920},
+    compare:{status:"ahead",total_commits:4,commits:sequence.map(sha=>({sha}))},
+    changes:[...combined.values()],
+    sourceChainEvidence:{segments:snapshots,finalChanges},
+  };
+  const admitted=admitV2Release(bridge);
+  assert.equal(admitted.sourceMode,"one-time-reviewed-b18-source-chain");
+  assert.equal(admitted.risk,"CRITICAL");
+  fail({...bridge,sourceChainEvidence:undefined});
+  fail({...bridge,sourceChainEvidence:{segments:snapshots.slice(1),finalChanges}});
+  fail({...bridge,sourceChainEvidence:{segments:snapshots.map((s,i)=>
+    i===1?{...s,verifiedMainCI:false}:s),finalChanges}});
+  fail({...bridge,sourceChainEvidence:{segments:snapshots,
+    finalChanges:[{status:"M",path:"apps/ulc-linz/worker/auth.ts"}]}});
+  fail({...bridge,compare:{status:"ahead",total_commits:5,commits:[
+    ...sequence.slice(0,3).map(sha=>({sha})),{sha:PREVIOUS},{sha:SHA}]}});
 });
