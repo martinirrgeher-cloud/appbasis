@@ -220,7 +220,7 @@ export function createUlcTrainingBlockService({
       );
     }
     const current = await blocks.findCurrent(organizationId, blockId);
-    if (current === undefined) return false;
+    if (current === undefined) return undefined;
     if (current.currentRevision !== expectedRevision) {
       throw new TrainingBlockConflictError(
         expectedRevision,
