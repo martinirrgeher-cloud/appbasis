@@ -4,6 +4,7 @@
  * No new release manifest, no database or provider write.
  */
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 // B35: historical one-off B14–B25 source-admission exceptions retired.
 // Immutable signed production receipts, reviewed PRs and V2 CI remain mandatory.
 const SHA=/^[a-f0-9]{40}$/;
@@ -153,14 +154,20 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     Array.isArray(compare.commits)&&compare.commits.length===1&&
     compare.commits[0]?.sha===mainSha;
   // One signed-source PR, or a bounded reviewed test/docs maintenance chain.
-  const maintenance=maintenanceEvidence===undefined?null:
+  const retirement=maintenanceEvidence?.mode==="tp01-reviewed-critical-retirement"
+    ?verifyReviewedRetirementBridge({
+      baseline,mainSha,compare,finalPr:pr,
+      segments:maintenanceEvidence.segments,
+      finalChanges:maintenanceEvidence.finalChanges,
+    }):null;
+  const maintenance=maintenanceEvidence===undefined||retirement!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
       segments:maintenanceEvidence.segments,
       finalChanges:maintenanceEvidence.finalChanges,
       reviewedAppSafePath:safePath,
     });
-  must(oneSquash||maintenance!==null,
+  must(oneSquash||maintenance!==null||retirement!==null,
     "only one reviewed squash or bounded safe maintenance chain since signed live Production is allowed");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -177,7 +184,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     /^[AMD]$/.test(x.status||"")&&typeof x.path==="string"&&
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
-  if(!maintenance){
+  if(!maintenance&&!retirement){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -189,6 +196,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!retirement||risk==="CRITICAL",
+    "pinned historical critical workflow and security changes must remain CRITICAL");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
@@ -198,7 +207,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
-    sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
+    sourceMode:retirement?retirement.sourceMode:
+      maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
 }
 

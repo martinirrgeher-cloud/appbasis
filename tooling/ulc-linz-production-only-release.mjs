@@ -18,6 +18,8 @@ import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs"
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview}
   from "./ulc-linz-release-v2-admission.mjs";
+import {isExactRetirementPrefix} from
+  "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -210,8 +212,12 @@ async function automaticV2Plan(){
   // Old B26–B31 pinned source-policy exceptions are deliberately retired;
   // the pure admission layer permits only reviewed non-executable ULC
   // tests/docs and an independently reviewed noncritical final app update.
+  const reviewedRetirementCandidate=
+    isExactRetirementPrefix({baseline,compare})&&
+    compare.commits.at(-1)?.sha===sha;
   const maintenanceCandidate=compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
-    compare.total_commits>=2&&compare.total_commits<=7&&
+    ((compare.total_commits>=2&&compare.total_commits<=7)||
+      reviewedRetirementCandidate)&&
     Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&
     compare.commits.at(-1)?.sha===sha;
@@ -293,6 +299,8 @@ async function automaticV2Plan(){
         verifiedPRGates,verifiedReview,verifiedMainCI:oldMainCi});
     }
     maintenanceEvidence={
+      ...(reviewedRetirementCandidate
+        ?{mode:"tp01-reviewed-critical-retirement"}:{}),
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };

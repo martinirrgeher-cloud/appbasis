@@ -1,4 +1,8 @@
 import test from "node:test";
+import {
+  RETIREMENT_LIVE_BASE,RETIREMENT_APPROVED_COMMITS,RETIREMENT_FINAL_PATHS,
+  isExactRetirementPrefix,verifyReviewedRetirementBridge,
+} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import assert from "node:assert/strict";
 import {existsSync,readFileSync} from "node:fs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
@@ -368,4 +372,73 @@ test("B35: retired B18–B25 source-bridge modules stay absent; signed-live secu
   assert.match(admission,/reviewOk\(\{pr,reviews,comments,issueComments\}\)/);
   assert.match(admission,/verifyV2MaintenancePrefix/);
   assert.match(admission,/critical update requires separately reviewed security\/migration release/);
+});
+
+test("TP-01 bridge pins all 12 actual B32/TP01–B35/B32.4B predecessors and final policy-only diff",()=>{
+  assert.equal(RETIREMENT_APPROVED_COMMITS.length,12);
+  assert.equal(RETIREMENT_LIVE_BASE,"8b93b54a28a746dec07ba7b408f9a4355da3d146");
+  const finalSha="f".repeat(40);
+  const reviewHead="e".repeat(40);
+  const c={status:"ahead",total_commits:13,commits:[
+    ...RETIREMENT_APPROVED_COMMITS.map(x=>({sha:x.merge})),{sha:finalSha},
+  ]};
+  const b={...baseline,sourceSha:RETIREMENT_LIVE_BASE};
+  let previous=RETIREMENT_LIVE_BASE;
+  const segments=RETIREMENT_APPROVED_COMMITS.map(x=>{
+    const s={previousSha:previous,pr:{
+      number:x.pr,merged:true,merged_at:"2026-12-13T16:00:00Z",
+      merge_commit_sha:x.merge,base:{ref:"main"},head:{
+        sha:x.head,repo:{full_name:"martinirrgeher-cloud/appbasis",
+          owner:{login:"martinirrgeher-cloud"}}},
+      user:{login:"martinirrgeher-cloud"},
+    },changes:[{path:"docs/ulc-linz/historical.md",status:"M"}],
+    verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true};
+    previous=x.merge;
+    return s;
+  });
+  const pr={number:1200,merged:true,merged_at:"2026-12-13T18:00:00Z",
+    merge_commit_sha:finalSha,base:{ref:"main",
+      sha:RETIREMENT_APPROVED_COMMITS.at(-1).merge},
+    head:{sha:reviewHead},user:{login:"martinirrgeher-cloud"}};
+  const i={baseline:b,compare:c,mainSha:finalSha,segments,
+    finalPr:pr,finalChanges:RETIREMENT_FINAL_PATHS};
+  const reject=change=>assert.throws(
+    ()=>verifyReviewedRetirementBridge({...i,...change}),
+    /ULC REVIEWED RETIREMENT STOP/);
+  assert.equal(isExactRetirementPrefix({baseline:b,compare:c}),true);
+  assert.equal(verifyReviewedRetirementBridge(i).verifiedHistoricalPRs,12);
+  reject({baseline:{...b,sourceSha:"a".repeat(40)}});
+  reject({compare:{...c,total_commits:14}});
+  reject({compare:{...c,commits:c.commits.slice(1)}});
+  reject({compare:{...c,commits:c.commits.map((v,k)=>
+    k===3?{sha:"a".repeat(40)}:v)}});
+  reject({segments:segments.slice(1)});
+  reject({segments:segments.map((v,k)=>k===1?{...v,verifiedMainCI:false}:v)});
+  reject({segments:segments.map((v,k)=>k===2?{...v,verifiedPRGates:false}:v)});
+  reject({segments:segments.map((v,k)=>k===3?{...v,verifiedReview:false}:v)});
+  reject({segments:segments.map((v,k)=>k===4?{...v,
+    pr:{...v.pr,head:{...v.pr.head,sha:"a".repeat(40)}}}:v)});
+  reject({segments:segments.map((v,k)=>k===5?{...v,
+    changes:[{path:".github/workflows/ci.yml",status:"R"}]}:v)});
+  reject({finalChanges:[...RETIREMENT_FINAL_PATHS,
+    {path:"apps/ulc-linz/worker/authorization.ts",status:"M"}]});
+  reject({finalChanges:RETIREMENT_FINAL_PATHS.map((v,k)=>k===0?
+    {...v,status:"D"}:v)});
+  reject({finalPr:{...pr,base:{ref:"main",sha:"a".repeat(40)}}});
+  const cumulative=[
+    {path:".github/workflows/ulc-linz-live-logout-hotfix.yml",status:"D"},
+    {path:"apps/ulc-linz/worker/training-plans-service.ts",status:"M"},
+  ];
+  const overall={baseline:b,mainSha:finalSha,compare:c,pr,
+    reviews:[],comments:[],issueComments:[summary(reviewHead)],
+    mainCiPassed:true,changes:cumulative,
+    maintenanceEvidence:{mode:"tp01-reviewed-critical-retirement",
+      segments,finalChanges:RETIREMENT_FINAL_PATHS}};
+  const released=admitV2Release(overall);
+  assert.equal(released.risk,"CRITICAL");
+  assert.equal(released.sourceMode,"one-time-reviewed-b32-tp01-critical-retirement");
+  fail({...overall,maintenanceEvidence:undefined});
+  fail({...overall,mainCiPassed:false});
+  fail({...overall,issueComments:[]});
+  fail({...overall,changes:[{path:"apps/ulc-linz/test/only.test.ts",status:"M"}]});
 });
