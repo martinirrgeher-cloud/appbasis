@@ -11,7 +11,8 @@ import {admitV2Release,verifyV2PRGates,V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_FILES,
   B142_RECOVERY_PR,B142_FAILED_RUN_ID,B142_ORIGINAL_FILES,
   B142_RECOVERY_FILES,B16_SIGNED_BASE,B16_RETIRED_SOURCE_FILES,
   verifyV2MaintenancePrefix,V2_MAINTENANCE_SEED_BASE,
-  V2_MAINTENANCE_B26_SHA,V2_MAINTENANCE_B26_HEAD} from
+  V2_MAINTENANCE_B26_SHA,V2_MAINTENANCE_B26_HEAD,
+  V2_MAINTENANCE_B27_SHA,V2_MAINTENANCE_B27_HEAD} from
   "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -47,6 +48,18 @@ const B26_CHANGES=[
   {status:"M",path:"tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"},
   {status:"D",path:"tooling/ulc-linz-t26-t23-baseline-workflow.test.mjs"},
 ];
+const B27_CHANGES=[
+  {status:"M",path:".github/workflows/ci.yml"},
+  {status:"M",path:".github/workflows/ulc-linz-permanent-release-source-policy.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t54-production-readiness.yml"},
+  {status:"D",path:".github/workflows/ulc-linz-t54-stage-readiness.yml"},
+  {status:"A",path:"docs/ulc-linz/B27-T54-READINESS-RETIREMENT.md"},
+  {status:"M",path:"package.json"},
+  {status:"M",path:"tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"},
+  {status:"M",path:"tooling/ulc-linz-t54-production-readiness.test.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-readiness.mjs"},
+  {status:"D",path:"tooling/ulc-linz-t54-stage-readiness.test.mjs"},
+];
 const ANW04_SEED_CHANGES=[
   {status:"M",path:"apps/ulc-linz/test/anw03-attendance-requests.test.ts"},
   {status:"M",path:"apps/ulc-linz/worker/u12-ui.ts"},
@@ -67,24 +80,39 @@ const b26Segment={
   changes:B26_CHANGES,
   verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
 };
+const b27Pr=maintenancePr(930,V2_MAINTENANCE_B27_SHA,V2_MAINTENANCE_B27_HEAD);
+const b27Segment={
+  pr:b27Pr,previousSha:V2_MAINTENANCE_B26_SHA,
+  changes:B27_CHANGES,
+  verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,
+  verifiedPermanentPolicy:true,
+};
 const seededPr={
   ...pr,number:929,merged_at:"2026-12-13T12:00:00Z",
 };
-const seededCompare={status:"ahead",total_commits:2,
-  commits:[{sha:V2_MAINTENANCE_B26_SHA},{sha:SHA}]};
+const seededCompare={status:"ahead",total_commits:3,
+  commits:[
+    {sha:V2_MAINTENANCE_B26_SHA},
+    {sha:V2_MAINTENANCE_B27_SHA},
+    {sha:SHA},
+  ]};
 const seededGood={...good,
   baseline:{...baseline,sourceSha:V2_MAINTENANCE_SEED_BASE},
   pr:seededPr,compare:seededCompare,
-  changes:[...B26_CHANGES,...ANW04_SEED_CHANGES],
-  maintenanceEvidence:{segments:[b26Segment],finalChanges:ANW04_SEED_CHANGES},
+  changes:[...B26_CHANGES,...B27_CHANGES,...ANW04_SEED_CHANGES
+    .filter(x=>!B26_CHANGES.some(y=>y.path===x.path)&&
+      !B27_CHANGES.some(y=>y.path===x.path))],
+  maintenanceEvidence:{
+    segments:[b26Segment,b27Segment],finalChanges:ANW04_SEED_CHANGES,
+  },
 };
-test("ANW-04 admits only actual B26 + #929 policy seed, keeps cumulative risk CRITICAL",()=>{
+test("ANW-04 admits only exact B26+B27 + #929 policy seed, keeps cumulative risk CRITICAL",()=>{
   const plan=admitV2Release(seededGood);
   assert.equal(plan.sourceMode,"one-time-anw04-v2-maintenance-seed");
   assert.equal(plan.risk,"CRITICAL");
-  assert.equal(plan.sourceDiffPaths.length,9);
+  assert.equal(plan.sourceDiffPaths.length,18);
   fail({...seededGood,maintenanceEvidence:undefined});
-  fail({...seededGood,compare:{...seededCompare,total_commits:3}});
+  fail({...seededGood,compare:{...seededCompare,total_commits:4}});
   fail({...seededGood,pr:{...seededPr,number:930}});
   fail({...seededGood,baseline:{...baseline,sourceSha:PREVIOUS}});
   fail({...seededGood,maintenanceEvidence:{...seededGood.maintenanceEvidence,
@@ -93,20 +121,40 @@ test("ANW-04 admits only actual B26 + #929 policy seed, keeps cumulative risk CR
     finalChanges:[...ANW04_SEED_CHANGES,
       {status:"M",path:"apps/ulc-linz/worker/authorization.ts"}]}});
   fail({...seededGood,maintenanceEvidence:{segments:[{
-    ...b26Segment,verifiedReview:false}],finalChanges:ANW04_SEED_CHANGES}});
+    ...b26Segment,verifiedReview:false},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
   fail({...seededGood,maintenanceEvidence:{segments:[{
-    ...b26Segment,verifiedPRGates:false}],finalChanges:ANW04_SEED_CHANGES}});
+    ...b26Segment,verifiedPRGates:false},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
   fail({...seededGood,maintenanceEvidence:{segments:[{
-    ...b26Segment,verifiedMainCI:false}],finalChanges:ANW04_SEED_CHANGES}});
+    ...b26Segment,verifiedMainCI:false},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
   fail({...seededGood,maintenanceEvidence:{segments:[{
-    ...b26Segment,previousSha:PREVIOUS}],finalChanges:ANW04_SEED_CHANGES}});
+    ...b26Segment,previousSha:PREVIOUS},b27Segment],finalChanges:ANW04_SEED_CHANGES}});
   fail({...seededGood,maintenanceEvidence:{segments:[{
-    ...b26Segment,pr:{...b26Pr,head:{...b26Pr.head,sha:HEAD}}}],
+    ...b26Segment,pr:{...b26Pr,head:{...b26Pr.head,sha:HEAD}}},b27Segment],
     finalChanges:ANW04_SEED_CHANGES}});
   fail({...seededGood,maintenanceEvidence:{segments:[{
     ...b26Segment,changes:B26_CHANGES.map((x,i)=>i===1?{
-      ...x,path:".github/workflows/ulc-linz-production-only-release.yml"}:x)}],
+      ...x,path:".github/workflows/ulc-linz-production-only-release.yml"}:x)},b27Segment],
     finalChanges:ANW04_SEED_CHANGES}});
+  for(const bad of [
+    {...b27Segment,verifiedReview:false},
+    {...b27Segment,verifiedPRGates:false},
+    {...b27Segment,verifiedMainCI:false},
+    {...b27Segment,verifiedPermanentPolicy:false},
+    {...b27Segment,previousSha:PREVIOUS},
+    {...b27Segment,pr:{...b27Pr,head:{...b27Pr.head,sha:PREVIOUS}}},
+    {...b27Segment,changes:B27_CHANGES.filter(x=>x.path!=="package.json")},
+    {...b27Segment,changes:B27_CHANGES.map((x,i)=>i===1?{
+      ...x,path:".github/workflows/ulc-linz-production-only-release.yml"}:x)},
+    {...b27Segment,changes:B27_CHANGES.map((x,i)=>i===0?{
+      ...x,status:"D"}:x)},
+  ]){
+    fail({...seededGood,maintenanceEvidence:{
+      segments:[b26Segment,bad],finalChanges:ANW04_SEED_CHANGES,
+    }});
+  }
+  fail({...seededGood,maintenanceEvidence:{
+    segments:[b27Segment,b26Segment],finalChanges:ANW04_SEED_CHANGES,
+  }});
   fail({...seededGood,mainCiPassed:false});
   fail({...seededGood,issueComments:[summary(PREVIOUS)]});
 });
