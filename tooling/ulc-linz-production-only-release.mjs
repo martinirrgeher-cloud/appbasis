@@ -17,7 +17,7 @@ import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,
-  V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
+  V2_BOOTSTRAP_BASE,V2_BOOTSTRAP_MERGE_SHA,B142_SOURCE_MERGE,B142_SIGNED_BASE,
   B142_FAILED_RUN_ID} from "./ulc-linz-release-v2-admission.mjs";
 import {B18_CHAIN,B20_SOURCE_CHAIN,B21_ANW_SOURCE_CHAIN,
   ANW03_SOURCE_CHAIN,ANW03_SIGNED_PRODUCTION_SOURCE,
@@ -363,6 +363,8 @@ async function automaticV2Plan(){
   // The pure admission layer rejects runtime/workflows/policies in generic
   // maintenance and admits the prior B26+ANW-04 policy seed exactly once.
   const maintenanceCandidate=!chainCandidate&&
+    ![V2_BOOTSTRAP_BASE,B142_SIGNED_BASE,B18_LAST_SIGNED_SOURCE,
+      ANW03_SIGNED_PRODUCTION_SOURCE].includes(baseline.sourceSha)&&
     compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     compare.total_commits>=2&&compare.total_commits<=5&&
     Array.isArray(compare.commits)&&
