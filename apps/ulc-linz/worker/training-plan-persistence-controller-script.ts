@@ -834,6 +834,7 @@ function resetTrainingPlanSessionState() {
 
   trainingPlansReady = false;
   trainingPlansCanEdit = false;
+  trainingPlanBootstrapDependenciesAt = 0;
   trainingPlanSubjects = [];
   trainingPlanViewMode = "group";
   trainingPlanOverviewGroups = [];
