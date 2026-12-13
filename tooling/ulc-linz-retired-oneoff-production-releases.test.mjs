@@ -697,3 +697,34 @@ test("B32.4B: closed-worker first-deployment dispatches stay retired without los
   assert.ok(refreshTest.includes("M5 remote security smoke uses the dedicated write token"),
     "M5 smoke remote write-token separation lost");
 });
+
+test("B42-P2 retired M6 refresh chain and dedicated replay tests stay absent",()=>{
+  const retiredChain=[
+    ".github/workflows/m6-ulc-production-refresh-chain.yml",
+    "tooling/ulc-linz-m6-refresh-chain-cancellation.test.mjs",
+    "tooling/ulc-linz-m6-refresh-chain-dispatch-correlation.test.mjs",
+    "tooling/ulc-linz-m6-refresh-chain-safe-resume.test.mjs",
+    "tooling/ulc-linz-m6-refresh-chain-wall-clock.test.mjs",
+  ];
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  for(const path of retiredChain){
+    assert.equal(existsSync(at(path)),false,"retired M6 artifact still exists: "+path);
+    assert.ok(!ci.includes("./"+path),"retired chain invoked from CI: "+path);
+  }
+  for(const file of readdirSync(at(".github/workflows")).filter(x=>/\.ya?ml$/.test(x))){
+    const source=readFileSync(at(".github/workflows/"+file),"utf8");
+    assert.ok(!source.includes("m6-ulc-production-refresh-chain.yml"),
+      "retired chain has another workflow caller: "+file);
+  }
+  for(const keep of [
+    ".github/workflows/ulc-linz-production-only-release.yml",
+    ".github/workflows/ulc-linz-stage-worker-update.yml",
+    ".github/workflows/m6-ulc-production-pilot-ingress.yml",
+    ".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml",
+    ".github/workflows/m5-ulc-protected-lifecycle-operations.yml",
+    ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
+    ".github/workflows/ulc-linz-t23-production-rollback.yml",
+  ]){
+    assert.equal(existsSync(at(keep)),true,"protected operator missing: "+keep);
+  }
+});
