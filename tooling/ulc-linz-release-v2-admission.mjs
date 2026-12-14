@@ -8,6 +8,7 @@ import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-
 import {verifyReviewedF11CumulativeBridge}
   from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
 import {verifyVl05ReviewedChain} from "./ulc-linz-production-only-vl05.mjs";
+import {isExactVl06Release,VL06_MODE} from "./ulc-linz-production-only-vl06.mjs";
 // B35: historical one-off B14–B25 source-admission exceptions retired.
 // Immutable signed production receipts, reviewed PRs and V2 CI remain mandatory.
 const SHA=/^[a-f0-9]{40}$/;
@@ -200,7 +201,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     /^[AMD]$/.test(x.status||"")&&typeof x.path==="string"&&
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
-  if(!maintenance&&!retirement&&!f11&&!vl05){
+  const vl06=isExactVl06Release({baseline,oneSquash,changes});
+  if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -216,6 +218,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     "pinned historical critical workflow and security changes must remain CRITICAL");
   must(!f11||risk==="CRITICAL",
     "F11 cumulative workflow retirement must retain CRITICAL release risk");
+  must(!vl06||risk==="CRITICAL","VL06 must retain CRITICAL release risk");
   must(!vl05||risk==="CRITICAL",
     "VL05 additive schema chain must retain CRITICAL release risk");
   must(risk!=="NONE"||changes.some(x=>
@@ -229,7 +232,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
-      maintenance?maintenance.sourceMode:"reviewed-app-only",
+      vl06?VL06_MODE:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
 }
 

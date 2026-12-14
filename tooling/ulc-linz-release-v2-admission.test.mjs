@@ -1,3 +1,4 @@
+import {VL06_BASE,VL06_MODE,VL06_PATHS} from "./ulc-linz-production-only-vl06.mjs";
 import test from "node:test";
 import {
   RETIREMENT_LIVE_BASE,RETIREMENT_APPROVED_COMMITS,RETIREMENT_FINAL_PATHS,
@@ -541,4 +542,17 @@ test("F11: cumulative recovery never applies to a generic multi-commit chain",()
   };
   assert.throws(()=>admitV2Release(candidate),
     /F11 CUMULATIVE RELEASE STOP/);
+});
+
+
+test("VL06 exact reviewed successor accepts only the bounded source diff",()=>{
+  const input={...good,baseline:{...baseline,sourceSha:VL06_BASE},changes:VL06_PATHS};
+  const admitted=admitV2Release(input);
+  assert.equal(admitted.sourceMode,VL06_MODE);
+  assert.equal(admitted.risk,"CRITICAL");
+  fail({...input,changes:VL06_PATHS.slice(1)});
+  fail({...input,changes:[...VL06_PATHS,{path:".github/workflows/ci.yml",status:"M"}]});
+  fail({...input,baseline:{...baseline,sourceSha:PREVIOUS}});
+  fail({...input,mainCiPassed:false});
+  fail({...input,issueComments:[],reviews:[]});
 });
