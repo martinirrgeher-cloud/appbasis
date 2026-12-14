@@ -28,7 +28,17 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
   assert.doesNotMatch(normalized(candidate),/\b(?:DROP|TRUNCATE|DELETE|UPDATE|INSERT|GRANT|REVOKE)\b/i);
   const app=JSON.parse(await read("apps/ulc-linz/appbasis.database.json"));
   const module=JSON.parse(await read("modules/training-plans/appbasis.module.json"));
-  const all=app.owners.flatMap(owner=>owner.migrations);
+  // Source v20 adds one independent VideoLab migration. Reconstruct the
+  // historical T52 48-migration baseline only after an exact v20 assertion.
+  const current=app.owners.flatMap(owner=>owner.migrations);
+  const lifecycle=app.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
+  const videolab="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+  assert.equal(current.length,49);
+  assert.equal(new Set(current).size,49);
+  assert.equal(lifecycle.schemaVersion,20);
+  assert.equal(lifecycle.migrations.length,20);
+  assert.equal(lifecycle.migrations.at(-1),videolab);
+  const all=current.filter(path=>path!==videolab);
   assert.equal(all.length,48);
   assert.equal(new Set(all).size,48);
   assert.equal(all.includes(candidatePath),false);
