@@ -54,7 +54,8 @@ export function videoLabPreflightResponse(request: Request, url: URL): Response 
 function dateParam(raw: string | null, fallback: string): string | null {
   if (raw === null) return fallback;
   if (!/^\d{4}-\d\d-\d\d$/.test(raw)) return null;
-  if (new Date(raw + "T00:00:00Z").toISOString().slice(0, 10) !== raw) return null;
+  const parsed = new Date(raw + "T00:00:00Z");
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) return null;
   return raw;
 }
 
