@@ -85,6 +85,7 @@ export async function videoLabHttpResponse(
     const fragment = new URLSearchParams({
       ulcSyncToken: grant.token,
       ulcSyncApi: url.origin,
+      ulcSyncOrganization: scope.organizationId,
     });
     return reply({
       url: VIDEO_LAB_ORIGIN + "/#" + fragment.toString(),
