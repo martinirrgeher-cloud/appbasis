@@ -49,7 +49,7 @@ export function parseVideoLabMeasurement(raw: unknown): VideoLabMeasurement {
     throw new VideoLabValidationError("INVALID_RESULT");
   const x = raw as Record<string, unknown>;
   if (typeof x.id !== "string" || !idPattern.test(x.id) ||
-      typeof x.athleteId !== "string" || !idPattern.test(x.athleteId) ||
+      typeof x.athleteId !== "string" || x.athleteId.length < 1 || x.athleteId.length > 200 || x.athleteId.trim() !== x.athleteId || /[\u0000-\u001f]/.test(x.athleteId) ||
       !cleanText(x.discipline, 100) || x.discipline.length < 1 ||
       !cleanText(x.schemaId, 100) || x.schemaId.length < 1 ||
       !cleanText(x.schemaName, 100) || x.schemaName.length < 1 ||
