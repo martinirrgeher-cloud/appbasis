@@ -45,7 +45,11 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
       new URL("../apps/ulc-linz/appbasis.database.json",import.meta.url),"utf8",
     ));
     assert.equal(manifest.owners.length,8);
-    const paths=manifest.owners.flatMap(owner=>owner.migrations);
+    const all=manifest.owners.flatMap(owner=>owner.migrations);
+    assert.equal(all.length,49);
+    const videoLabV20="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+    assert.equal(all.filter(path=>path===videoLabV20).length,1);
+    const paths=all.filter(path=>path!==videoLabV20);
     assert.equal(paths.length,48);
     assert.equal(new Set(paths).size,48);
     for(const path of paths){
@@ -140,6 +144,25 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await query("ALTER TABLE public.ulc_linz_membership_missing_in_restore RENAME TO ulc_linz_membership");
     assert.equal(await verified(),true);
 
+    // A real v20 restore with all three VideoLab tables is accepted, but arbitrary
+    // 73-table shape or a disabled deletion fence must be rejected.
+    const videoSource=await readFile(new URL("../"+videoLabV20,import.meta.url),"utf8");
+    for(const stmt of statements(videoSource)) await query(stmt);
+    assert.equal((await query("SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.count,73);
+    assert.equal(await verified(),true,"exact v20 restore must pass");
+    await query("ALTER TABLE public.ulc_linz_video_measurement DISABLE TRIGGER ulc_linz_video_measurement_subject_fence");
+    assert.equal(await verified(),false,"disabled VideoLab fence must fail");
+    await query("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_linz_video_measurement_subject_fence");
+    await query("DROP INDEX public.ulc_video_sync_grant_expiry_idx");
+    assert.equal(await verified(),false,"missing VideoLab index must fail");
+    await query("CREATE INDEX ulc_video_sync_grant_expiry_idx ON public.ulc_linz_video_sync_grant(expires_at)");
+    assert.equal(await verified(),true);
+    await query("ALTER TABLE public.ulc_linz_video_measurement DROP CONSTRAINT ulc_video_measurement_catalog_fk");
+    assert.equal(await verified(),false,"missing catalog reference must fail");
+    await query("ALTER TABLE public.ulc_linz_video_measurement ADD CONSTRAINT ulc_video_measurement_catalog_fk FOREIGN KEY (organization_id,catalog_revision) REFERENCES ulc_linz_video_catalog(organization_id,revision)");
+    assert.equal(await verified(),true);
+    await query("DROP TABLE public.ulc_linz_exercise_option");
+    assert.equal(await verified(),true,"canonical v20 schema without optional T29 table must pass");
     // Historical Preview archives intentionally have the old minimal scope.
     const preview=await query(ulcRestoreIntegritySql("appbasis_ulc_linz_preview"));
     assert.equal(preview[0]?.restored_integrity_ok,true);

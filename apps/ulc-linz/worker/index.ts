@@ -29,6 +29,8 @@ import {
   TrainingBlockValidationError,
 } from "@appbasis/training-blocks";
 import { createIdentityHttpHandlers } from "@appbasis/identity/http";
+import { can, principalId, capabilityId } from "@appbasis/permissions";
+import roleDataScope from "./role-data-scope.json";
 
 import { createGeneratedApp } from "./app";
 import { attendanceWeekDates, isScheduledAttendanceDate, selectAttendanceCalendarDates } from "./attendance-calendar";
@@ -122,6 +124,7 @@ import { recordUlcLinzSecurityEvent } from "./security-events";
 import { UlcUserAccessError } from "./user-admin-access";
 import { UlcFunctionaryProvisioningError } from "./functionary-user-provisioning";
 import { UlcUserAccountError } from "./user-admin-accounts";
+import { videoLabHttpResponse, videoLabPreflightResponse } from "./videolab-http";
 import { generatedUiResponse } from "./ui";
 import {
   createGeneratedPostgresApplicationRuntime,
@@ -226,6 +229,8 @@ export function createGeneratedWorker(
   return Object.freeze({
     async fetch(request: Request, env: unknown): Promise<Response> {
       const url = new URL(request.url);
+      const videoPreflight = videoLabPreflightResponse(request, url);
+      if (videoPreflight !== null) return videoPreflight;
       const staticUiResponse = generatedUiResponse(request);
       if (staticUiResponse !== null) {
         return staticUiResponse;
@@ -297,7 +302,25 @@ export function createGeneratedWorker(
           ulcP03Ready = true;
           ulcP03InitEnd = performance.now();
         }
-        if (url.pathname === "/api/modules/countdown") {
+        if (url.pathname.startsWith("/api/modules/videolab/")) {
+          const activeRuntime = runtime;
+          const identityHttp = createIdentityHttpHandlers({
+            identity: runtime.identity,
+            secureCookies: url.protocol === "https:",
+          });
+          response = await videoLabHttpResponse(request, url, {
+            ...(activeRuntime.videoLab === undefined ? {} : { repository: activeRuntime.videoLab }),
+            authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
+            currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
+            grantCanEdit: (grant) => can(activeRuntime.permissions, {
+              principalId: principalId(grant.identityId),
+              capability: capabilityId(
+                roleDataScope.principalPermissionMapping.capabilityNamespace +
+                ":athletes:" + roleDataScope.principalPermissionMapping.editAction,
+              ),
+            }),
+          });
+        } else if (url.pathname === "/api/modules/countdown") {
           response = await countdownModuleResponse(
             request,
             runtime,

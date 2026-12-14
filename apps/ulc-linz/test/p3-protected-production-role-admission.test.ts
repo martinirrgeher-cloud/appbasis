@@ -97,7 +97,9 @@ describe("P3 production protected-writing admission is opt-in and fail-closed",(
     expect(h.statements[1]).toContain("appbasis_training_documentation_guard_root");
     expect(h.statements[1]).toContain("appbasis_training_documentation_guard_revision");
     expect(h.statements[1]).toContain("has_function_privilege");
-    expect(h.statements.every(x=>!/(?:GRANT|INSERT INTO|DELETE FROM|UPDATE public|TRUNCATE TABLE)/i.test(x))).toBe(true);
+    expect(h.statements[1]).toContain("ulc_linz_video_sync_grant");
+    // Match DML keywords, not the legitimate metadata relation name *_grant.
+    expect(h.statements.every(x=>!/\b(?:GRANT|INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+public|TRUNCATE\s+TABLE)\b/i.test(x))).toBe(true);
   });
   it("fails closed for undocumented production SQL/trigger or public/app EXECUTE drift",async()=>{
     for(const drift of [

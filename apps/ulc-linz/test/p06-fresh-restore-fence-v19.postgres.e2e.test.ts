@@ -82,12 +82,20 @@ suite("P06 published 48-migration restore/fresh-install fencing", () => {
     const manifest = JSON.parse(
       await readFile(new URL("../appbasis.database.json", import.meta.url), "utf8"),
     ) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
-    const paths = manifest.owners.flatMap(o => o.migrations);
+    const currentPaths = manifest.owners.flatMap(o => o.migrations);
     const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
+    const v20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+    if (manifest.owners.length !== 8 || currentPaths.length !== 49 ||
+        new Set(currentPaths).size !== 49 || lifecycle?.schemaVersion !== 20 ||
+        lifecycle.migrations.length !== 20 || currentPaths.at(-1) !== v20) {
+      throw new Error("P06 refuses ambiguous or incomplete canonical v20 owner manifest.");
+    }
+    // This test must still rehearse the historically published v19 restore.
+    // The known additive v20 migration is explicitly excluded, never guessed.
+    const paths = currentPaths.slice(0, -1);
     const v19 = "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
-    if (manifest.owners.length !== 8 || paths.length !== 48 ||
-        new Set(paths).size !== 48 || lifecycle?.schemaVersion !== 19 ||
-        lifecycle.migrations.length !== 19 || paths.at(-1) !== v19 ||
+    if (paths.length !== 48 || new Set(paths).size !== 48 ||
+        paths.at(-1) !== v19 ||
         lifecycle.migrations[17] !==
           "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql") {
       throw new Error("P06 refuses ambiguous or incomplete v19 owner manifest.");

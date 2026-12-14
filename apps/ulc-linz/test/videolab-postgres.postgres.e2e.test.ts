@@ -1,0 +1,209 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
+import {
+  PostgresUlcVideoLabRepository,
+  type VideoLabMeasurement,
+} from "../worker/videolab-postgres";
+
+/**
+ * VL-DB-01: an actual fresh-install / v20 integration check in a disposable
+ * local PostgreSQL DB. It does NOT connect to Stage or Production.
+ */
+const databaseUrl = process.env.DATABASE_URL;
+if (databaseUrl) {
+  const u = new URL(databaseUrl);
+  if (!["postgres:", "postgresql:"].includes(u.protocol) ||
+      !["localhost", "127.0.0.1", "::1"].includes(u.hostname) ||
+      u.port !== "5432" || u.username !== "postgres" ||
+      u.pathname !== "/appbasis_identity_e2e") {
+    throw new Error("VL-DB-01 refuses non-local or persistent PostgreSQL.");
+  }
+}
+
+const suite = databaseUrl ? describe : describe.skip;
+const ORGANIZATION = "vl-organization";
+const OTHER_ORGANIZATION = "vl-other-organization";
+const ATHLETE = "vl-athlete";
+const OTHER_ATHLETE = "vl-other-athlete";
+const TRAINING_MARKED = "vl-training-marked";
+const REMAINING = "vl-remains";
+
+function measurement(id: string, athleteId: string, revisionMs = 1765730000000): VideoLabMeasurement {
+  return {
+    id,
+    athleteId,
+    disciplineId: "d60",
+    catalogRevision: 1,
+    discipline: "60 m",
+    schemaId: "vl-60",
+    schemaName: "Sprint 60 m",
+    recordedAt: "2026-12-14T17:00:00.000Z",
+    recordedSource: "metadata",
+    durationMs: 1800,
+    revisionMs,
+    note: "Techniktest",
+    marks: [
+      { id: "vl-start", type: "start", label: "Start", comment: "", videoMs: 1000, cumulativeMs: 0, segmentMs: 0 },
+      { id: "vl-mid", type: "split", label: "10 m", comment: "", videoMs: 1700, cumulativeMs: 700, segmentMs: 700 },
+      { id: "vl-finish", type: "finish", label: "Ziel", comment: "", videoMs: 2800, cumulativeMs: 1800, segmentMs: 1100 },
+    ],
+  };
+}
+
+suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL", () => {
+  const root = databaseUrl ? createPostgresDatabase(databaseUrl) : null;
+  const name = "ulc_vl_v20_" + randomUUID().replaceAll("-", "").slice(0, 12);
+  const target = databaseUrl ? new URL(databaseUrl) : null;
+  if (target) target.pathname = "/" + name;
+  let database: ReturnType<typeof createPostgresDatabase> | null = null;
+  let created = false;
+
+  function client() {
+    if (!database) throw new Error("VideoLab disposable DB not ready.");
+    return database.client;
+  }
+  function repository() {
+    return new PostgresUlcVideoLabRepository(client());
+  }
+  async function count(id: string) {
+    const rows = await client().unsafe(
+      "SELECT count(*)::int AS count FROM ulc_linz_video_measurement WHERE id=$1", [id],
+    );
+    return Number(rows[0]?.count);
+  }
+
+  beforeAll(async () => {
+    if (!root || !target) throw new Error("Missing local PostgreSQL.");
+    const existing = await root.client.unsafe("SELECT 1 FROM pg_database WHERE datname=$1", [name]);
+    if (existing.length) throw new Error("VL-DB-01 refuses a reused database.");
+    await root.client.unsafe("CREATE DATABASE " + name);
+    created = true;
+    database = createPostgresDatabase(target.toString());
+
+    const manifest = JSON.parse(await readFile(
+      new URL("../appbasis.database.json", import.meta.url), "utf8",
+    )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
+    const paths = manifest.owners.flatMap(owner => owner.migrations);
+    const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
+    if (paths.length !== 49 || new Set(paths).size !== 49 ||
+        lifecycle?.schemaVersion !== 20 || lifecycle.migrations.length !== 20 ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql")
+      throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
+    for (const path of paths) {
+      const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
+      for (const statement of ddl.split("--> statement-breakpoint")) {
+        if (statement.trim()) await client().unsafe(statement);
+      }
+    }
+    const tables = await client().unsafe(
+      "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
+    );
+    expect(Number(tables[0]?.n)).toBe(72);
+    expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
+    const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
+    expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
+    expect((await repository().saveCatalog(OTHER_ORGANIZATION,0,catalog))?.revision).toBe(1);
+    for (const [id, org] of [
+      [ATHLETE, ORGANIZATION], [OTHER_ATHLETE, OTHER_ORGANIZATION],
+      [TRAINING_MARKED, ORGANIZATION], [REMAINING, ORGANIZATION],
+    ] as const) {
+      await client().unsafe(
+        "INSERT INTO appbasis_athlete(id, organization_id, first_name, last_name) VALUES($1,$2,'VideoLab','Test')",
+        [id, org],
+      );
+    }
+    await client().unsafe(
+      "INSERT INTO ulc_linz_membership(identity_id, organization_id, subject_id, source_role) VALUES($1,$2,$3,'trainer')",
+      ["vl-test-trainer", ORGANIZATION, "vl-test-subject"],
+    );
+  }, 60_000);
+
+  afterAll(async () => {
+    if (database) { await database.client.end(); database = null; }
+    if (created && root) await root.client.unsafe("DROP DATABASE " + name + " WITH (FORCE)");
+    if (root) await root.client.end();
+  });
+
+  it("writes a current scoped run, supports replay and rejects older revisions", async () => {
+    const repo = repository();
+    const run = measurement("vl-current", ATHLETE);
+    expect(await repo.save(ORGANIZATION, run)).toBe(true);
+    expect(await repo.save(ORGANIZATION, run)).toBe(true);
+    expect(await count(run.id)).toBe(1);
+    expect(await repo.save(ORGANIZATION, measurement(run.id, ATHLETE, run.revisionMs - 1))).toBe(false);
+    const listed = await repo.list(ORGANIZATION, "2026-12-14", "2026-12-14");
+    expect(listed.map(item => item.id)).toContain(run.id);
+    expect(listed[0]?.marks).toEqual(run.marks);
+  });
+
+  it("does not allow cross-organization writes, reads, deletes or athlete reassignment", async () => {
+    const repo = repository();
+    expect(await repo.save(ORGANIZATION, measurement("vl-wrong-org", OTHER_ATHLETE))).toBe(false);
+    expect(await repo.save(OTHER_ORGANIZATION, measurement("vl-other", OTHER_ATHLETE))).toBe(true);
+    expect((await repo.list(ORGANIZATION, "2026-12-14", "2026-12-14")).map(r => r.id))
+      .not.toContain("vl-other");
+    await repo.remove(ORGANIZATION, "vl-other");
+    expect(await count("vl-other")).toBe(1);
+    await expect(repo.save(ORGANIZATION, measurement("vl-current", REMAINING, 1765730000001)))
+      .rejects.toThrow();
+    expect(await count("vl-current")).toBe(1);
+  });
+
+  it("uses immutable central catalog revisions, rejects mismatches and concurrent stale edits",async()=>{
+    const repo=repository();
+    const catalog=await repo.listCatalog(ORGANIZATION);
+    const changed={disciplines:catalog.disciplines.map(x=>({...x,name:"Sprint 60"})),schemas:catalog.schemas};
+    const [a,b]=await Promise.all([repo.saveCatalog(ORGANIZATION,1,changed),repo.saveCatalog(ORGANIZATION,1,changed)]);
+    expect([a,b].filter(Boolean)).toHaveLength(1);
+    expect((await repo.listCatalog(ORGANIZATION)).revision).toBe(2);
+    expect((await repo.listCatalog(OTHER_ORGANIZATION)).revision).toBe(1);
+    expect(await repo.save(ORGANIZATION,measurement("vl-offline-old",REMAINING))).toBe(true);
+    expect(await repo.save(ORGANIZATION,{...measurement("vl-wrong-definition",REMAINING),discipline:"Invented"})).toBe(false);
+    expect(await repo.save(ORGANIZATION,{...measurement("vl-new-revision",REMAINING),discipline:"Sprint 60",catalogRevision:2})).toBe(true);
+    expect(await repo.save(OTHER_ORGANIZATION,{...measurement("vl-foreign-revision",OTHER_ATHLETE),catalogRevision:2})).toBe(false);
+    expect((await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).find(x=>x.id==="vl-offline-old")?.discipline).toBe("60 m");
+  });
+
+  it("authorizes only active membership and supports explicit grant revocation", async () => {
+    const repo = repository();
+    const first = await repo.issueGrant(ORGANIZATION, "vl-test-trainer");
+    expect(first.token).toMatch(/^[a-f0-9]{64}$/);
+    expect(await repo.authorize(first.token)).toEqual({
+      identityId: "vl-test-trainer", organizationId: ORGANIZATION,
+    });
+    await repo.revoke(first.token, ORGANIZATION);
+    expect(await repo.authorize(first.token)).toBe(null);
+    const second = await repo.issueGrant(ORGANIZATION, "vl-test-trainer");
+    await client().unsafe(
+      "UPDATE ulc_linz_membership SET active=false, ended_at=now() WHERE identity_id=$1",
+      ["vl-test-trainer"],
+    );
+    expect(await repo.authorize(second.token)).toBe(null);
+  });
+
+  it("erases runs immediately on both independent athlete deletion markers", async () => {
+    const repo = repository();
+    expect(await repo.save(ORGANIZATION, measurement("vl-delete-master", ATHLETE))).toBe(true);
+    expect(await repo.save(ORGANIZATION, measurement("vl-delete-training", TRAINING_MARKED))).toBe(true);
+    expect(await repo.save(ORGANIZATION, measurement("vl-keep-neighbor", REMAINING))).toBe(true);
+    await client().unsafe(
+      "INSERT INTO appbasis_athletes_deletion(entity_type,entity_id,organization_id,completed_at,purge_after) VALUES('athlete',$1,$2,now(),now()+interval '35 days')",
+      [ATHLETE, ORGANIZATION],
+    );
+    expect(await count("vl-delete-master")).toBe(0);
+    // The app-level master-data filter refuses this write before the SQL fence.
+    expect(await repo.save(ORGANIZATION, measurement("vl-after-master-marker", ATHLETE)))
+      .toBe(false);
+    await client().unsafe(
+      "INSERT INTO ulc_linz_training_subject_deletion(organization_id,athlete_id,completed_at,purge_after) VALUES($1,$2,now(),now()+interval '840 hours')",
+      [ORGANIZATION, TRAINING_MARKED],
+    );
+    expect(await count("vl-delete-training")).toBe(0);
+    await expect(repo.save(ORGANIZATION, measurement("vl-after-training-marker", TRAINING_MARKED)))
+      .rejects.toThrow();
+    expect(await count("vl-keep-neighbor")).toBe(1);
+    expect(await count("vl-other")).toBe(1);
+  });
+});

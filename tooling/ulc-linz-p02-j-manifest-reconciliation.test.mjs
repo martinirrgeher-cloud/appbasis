@@ -45,12 +45,12 @@ test("P1 publishes 44 owner migrations while retaining original review candidate
   const appCandidate=await json("apps/ulc-linz/release/p02-j-appbasis.database.v18.candidate.json");
   const modCandidate=await json("apps/ulc-linz/release/p02-j-exercise-catalog.v5.candidate.json");
   const planned=await loadUlc69ManifestProposal();
-  assert.equal(manifest.owners.flatMap(owner=>owner.migrations).length,48);
+  assert.equal(manifest.owners.flatMap(owner=>owner.migrations).length,49);
   const blocks=manifest.owners.find(owner=>owner.id==="training-blocks");
   assert.equal(blocks.schemaVersion,7);
   assert.equal(blocks.migrations.at(-1),
     "modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql");
-  assert.equal(manifest.owners.find(owner=>owner.id==="ulc-linz-lifecycle").schemaVersion,19);
+  assert.equal(manifest.owners.find(owner=>owner.id==="ulc-linz-lifecycle").schemaVersion,20);
   assert.equal(manifest.owners.find(owner=>owner.id==="exercise-catalog").schemaVersion,6);
   assert.equal(module.database.schemaVersion,6);
   const documents=manifest.owners.find(owner=>owner.id==="training-documentation");
@@ -72,7 +72,7 @@ test("P1 publishes 44 owner migrations while retaining original review candidate
   const currentFiles=manifest.owners.flatMap(owner=>owner.migrations);
   const originalFiles=planned.app.owners.flatMap(owner=>owner.migrations);
   const targetFiles=appCandidate.owners.flatMap(owner=>owner.migrations);
-  assert.equal(currentFiles.length,48);
+  assert.equal(currentFiles.length,49);
   assert.deepEqual(currentFiles.filter(path=>originalFiles.includes(path)),originalFiles);
   assert.deepEqual(targetFiles.filter(path=>originalFiles.includes(path)),originalFiles);
   assert.deepEqual(targetFiles,originalFiles);
@@ -99,6 +99,7 @@ test("P02-J rejects unexpected upstream manifest edits instead of guessing a ver
     {...app,application:"other"},
     {...app,owners:app.owners.slice(1)},
     {...app,owners:app.owners.map(o=>o.id==="ulc-linz-lifecycle"?{...o,schemaVersion:17}:o)},
+    {...app,owners:app.owners.map(o=>o.id==="ulc-linz-lifecycle"?{...o,migrations:[...o.migrations.slice(0,-1),"apps/ulc-linz/migrations/0019_wrong.sql"]}:o)},
     {...app,owners:app.owners.map(o=>o.id==="exercise-catalog"?{...o,migrations:[...o.migrations,NEW_MIGRATIONS.catalog]}:o)},
     {...app,owners:app.owners.map(o=>o.id==="training-documentation"?{...o,schemaVersion:4}:o)},
   ])assert.throws(()=>buildUlc69ManifestProposal(altered,module),/BLOCKED/);

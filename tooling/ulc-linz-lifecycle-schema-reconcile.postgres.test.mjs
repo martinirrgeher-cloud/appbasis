@@ -33,7 +33,8 @@ test("P04: three canonical lifecycle migrations reconcile an existing partial Pr
       "utf8",
     ));
     const migrations = manifest.owners.flatMap(owner => owner.migrations);
-    assert.equal(migrations.length, 48);
+    assert.equal(migrations.length, 49);
+    assert.ok(migrations.includes("apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql"));
     // The v7 attribution trigger depends on a subject table deliberately
     // missing from this historical three-migration rehearsal baseline.
     const laterGuard =

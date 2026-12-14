@@ -1,3 +1,4 @@
+import { ULC_VIDEOLAB_SCHEMA_PROBE_SQL, isUlcCurrentSchemaAccepted, isUlcT54SchemaAccepted } from "./videolab-schema-readiness";
 /**
  * P3-B candidate: read-only, exact production-role admission for the existing
  * training-documentation writer. Not a privacy or cross-owner deletion approval.
@@ -52,6 +53,7 @@ async function assertUlcProtectedTrainingDocumentationReadiness(
       const rows = await transaction.unsafe([
         "SELECT current_database() AS database_name, current_user AS principal_name,",
         "(SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public') AS public_tables,",
+        ULC_VIDEOLAB_SCHEMA_PROBE_SQL + " AS videolab_schema_ready,",
         // T29: only exact 70-table source with options ACL and parameter UPDATE.
         "CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL",
         "  OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL",
@@ -118,9 +120,8 @@ async function assertUlcProtectedTrainingDocumentationReadiness(
           "appbasis_ulc_linz_preview_application" : "ulc_linz_application") ||
         // Canonical Stage T54 may NEVER inherit historical 69-table admission.
         // Production retains its independently signed original 69/70 gate.
-        (target!=="production" && row?.public_tables!==70) ||
-        !(row?.public_tables === 69 ||
-          (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) ||
+        (target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready)) ||
+        !isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready) ||
         row?.documentation_exists !== true ||
         row?.revision_exists !== true ||
         row?.marker_exists !== true ||

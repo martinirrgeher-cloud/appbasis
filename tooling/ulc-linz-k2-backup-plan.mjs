@@ -82,8 +82,58 @@ export function ulcRestoreIntegritySql(databaseName) {
       " FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid" +
       " WHERE i.indrelid=" + optionReg + ")=" + jsonLiteral(optionIndexes),
   ];
-  const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL) OR (" +
-    publicTables + "=70 AND " + optionShape.join(" AND ") + "))";
+  const videoCatalog = "to_regclass('public.ulc_linz_video_catalog')";
+  const videoMeasurement = "to_regclass('public.ulc_linz_video_measurement')";
+  const videoGrant = "to_regclass('public.ulc_linz_video_sync_grant')";
+  const videoColumns = {
+    catalog: [["catalog","jsonb",true],["created_at","timestamp with time zone",true],["organization_id","text",true],["revision","integer",true]],
+    measurement: [["athlete_id","text",true],["catalog_revision","integer",true],["client_revision_ms","bigint",true],["created_at","timestamp with time zone",true],["discipline","text",true],["discipline_id","text",true],["duration_ms","integer",true],["id","text",true],["note","text",true],["organization_id","text",true],["recorded_at","timestamp with time zone",true],["recorded_source","text",true],["schema_id","text",true],["schema_name","text",true],["split_marks","jsonb",true],["updated_at","timestamp with time zone",true]],
+    grant: [["created_at","timestamp with time zone",true],["expires_at","timestamp with time zone",true],["identity_id","text",true],["organization_id","text",true],["token_hash","text",true]],
+  };
+  const columnsMatch = (reg, expectedColumns) =>
+    "(SELECT jsonb_agg(jsonb_build_array(a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull) ORDER BY a.attname)" +
+    " FROM pg_catalog.pg_attribute a WHERE a.attrelid="+reg+" AND a.attnum>0 AND NOT a.attisdropped)="+jsonLiteral(expectedColumns);
+  const indexesMatch = (reg, definitions) =>
+    "(SELECT jsonb_agg(pg_catalog.pg_get_indexdef(i.indexrelid) ORDER BY idx.relname)" +
+    " FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid WHERE i.indrelid="+reg+
+    " AND i.indisvalid AND i.indisready)="+jsonLiteral(definitions);
+  const videoFenceRows = [
+    ["ulc_linz_video_measurement","ulc_linz_video_measurement_subject_fence","ulc_linz_video_measurement_write_fence",23],
+    ["appbasis_athletes_deletion","ulc_linz_video_delete_on_athlete_marker","ulc_linz_video_erase_marked_athlete",5],
+    ["ulc_linz_training_subject_deletion","ulc_linz_video_delete_on_training_subject_marker","ulc_linz_video_erase_marked_athlete",5],
+  ];
+  const videoFenceSql = videoFenceRows.map(([relation,trigger,fn,type]) =>
+    "(SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid"+
+    " JOIN pg_catalog.pg_namespace n ON n.oid=f.pronamespace WHERE t.tgrelid=to_regclass('public."+relation+"')"+
+    " AND t.tgname='"+trigger+"' AND t.tgtype="+type+" AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')"+
+    " AND n.nspname='public' AND f.proname='"+fn+"' AND f.pronargs=0 AND f.prosecdef"+
+    " AND NOT has_function_privilege('public',f.oid,'EXECUTE'))=1").join(" AND ");
+  const videoShape = [
+    videoCatalog+" IS NOT NULL", videoMeasurement+" IS NOT NULL", videoGrant+" IS NOT NULL",
+    columnsMatch(videoCatalog,videoColumns.catalog),
+    indexesMatch(videoCatalog,["CREATE UNIQUE INDEX ulc_linz_video_catalog_pkey ON public.ulc_linz_video_catalog USING btree (organization_id, revision)"]),
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoCatalog+" AND contype='c' AND convalidated)=2",
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND confrelid="+videoCatalog+" AND contype='f' AND convalidated AND conname='ulc_video_measurement_catalog_fk')=1",
+    columnsMatch(videoMeasurement,videoColumns.measurement), columnsMatch(videoGrant,videoColumns.grant),
+    indexesMatch(videoMeasurement,[
+      "CREATE UNIQUE INDEX ulc_linz_video_measurement_pkey ON public.ulc_linz_video_measurement USING btree (id)",
+      "CREATE INDEX ulc_video_measurement_org_athlete_idx ON public.ulc_linz_video_measurement USING btree (organization_id, athlete_id, recorded_at DESC)",
+      "CREATE INDEX ulc_video_measurement_org_date_idx ON public.ulc_linz_video_measurement USING btree (organization_id, recorded_at DESC)",
+    ]),
+    indexesMatch(videoGrant,[
+      "CREATE UNIQUE INDEX ulc_linz_video_sync_grant_pkey ON public.ulc_linz_video_sync_grant USING btree (token_hash)",
+      "CREATE INDEX ulc_video_sync_grant_expiry_idx ON public.ulc_linz_video_sync_grant USING btree (expires_at)",
+    ]),
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND contype='c' AND convalidated)=7",
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoGrant+" AND contype='c' AND convalidated)=1",
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND contype='f' AND confrelid=to_regclass('public.appbasis_athlete') AND confdeltype='c')=1",
+    videoFenceSql,
+  ].join(" AND ");
+  const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL";
+  const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
+    publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
+    publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+") OR ("+
+    publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+"))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,

@@ -1,3 +1,4 @@
+import { ULC_VIDEOLAB_SCHEMA_PROBE_SQL, isUlcCurrentSchemaAccepted, isUlcT54SchemaAccepted } from "./videolab-schema-readiness";
 /**
  * P02-C: fail-closed preflight for the optional, authenticated training
  * plan -> training block subject writer. Only the explicit 69-table Preview
@@ -89,6 +90,7 @@ async function assertVerifiedBlockUsageReadiness(
           current_user AS principal_name,
           (SELECT count(*)::int FROM pg_catalog.pg_tables
             WHERE schemaname = 'public') AS public_tables,
+          ${ULC_VIDEOLAB_SCHEMA_PROBE_SQL} AS videolab_schema_ready,
           -- Exact 70-table T29 admission with option rights and UPDATE fences.
           CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
             OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
@@ -200,7 +202,7 @@ async function assertVerifiedBlockUsageReadiness(
       const row = rows?.[0];
       if (
         rows.length !== 1 ||
-        (t54Delete && row?.public_tables !== 70) ||
+        (t54Delete && !isUlcT54SchemaAccepted(environment, row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready)) ||
         row?.database_name !== (environment === "production" ? "neondb" : "appbasis_ulc_linz_preview") ||
         row?.principal_name !== (environment === "production" ? "ulc_linz_application" : "appbasis_ulc_linz_preview_application") ||
         !(
@@ -216,8 +218,7 @@ async function assertVerifiedBlockUsageReadiness(
             row?.training_subject_marker_exists === false &&
             row?.training_subject_fence_triggers === 0 &&
             row?.may_access_training_subject_marker === false) ||
-          ((row?.public_tables === 69 ||
-            (row?.public_tables === 70 && row?.t29_option_schema_ready === true)) &&
+          (isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready) &&
             row?.catalog_favorite_guard_exists === true &&
             row?.catalog_subject_guard_exists === true &&
             row?.training_subject_marker_exists === true &&

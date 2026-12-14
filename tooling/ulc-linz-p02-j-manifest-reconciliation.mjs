@@ -31,6 +31,21 @@ function owner(manifest,id,version,count) {
 }
 
 export function buildUlc69ManifestProposal(appManifest,catalogModule) {
+  // Review-only backward projection of the EXACT v20 VideoLab append.
+  // Never apply historical migration plans to a populated database.
+  if (appManifest?.application === "ulc-linz" &&
+      appManifest.manifestVersion === 1 &&
+      appManifest.owners?.flatMap(x => x.migrations ?? []).length === 49) {
+    const review = structuredClone(appManifest);
+    const lifecycle = review.owners?.find(x => x.id === "ulc-linz-lifecycle");
+    const append = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+    if (!lifecycle || lifecycle.schemaVersion !== 20 ||
+        lifecycle.migrations.length !== 20 || lifecycle.migrations.at(-1) !== append)
+      block("current v20 VideoLab migration drift");
+    lifecycle.schemaVersion = 19;
+    lifecycle.migrations.pop();
+    appManifest = review;
+  }
   // Recognize only the exact additive documentation-v3 append. Project it
   // out of a CLONE before reconstructing the historic 41/44-file P02-J
   // rehearsal. This is never applied as SQL and cannot edit the caller input.
