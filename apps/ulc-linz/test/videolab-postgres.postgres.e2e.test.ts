@@ -115,6 +115,12 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
       );
     }
     await client().unsafe(
+      `INSERT INTO "user"(id,name,email,username,banned) VALUES('vl-test-trainer','VideoLab Test','vl-test@example.invalid','vl-test-trainer',false)`,
+    );
+    await client().unsafe(
+      `INSERT INTO appbasis_identity_security_state(identity_id,must_change_password,password_changed_at) VALUES('vl-test-trainer',false,now())`,
+    );
+    await client().unsafe(
       "INSERT INTO ulc_linz_membership(identity_id, organization_id, subject_id, source_role) VALUES($1,$2,$3,'trainer')",
       ["vl-test-trainer", ORGANIZATION, "vl-test-subject"],
     );
@@ -169,6 +175,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
   it("authorizes only active membership and supports explicit grant revocation", async () => {
     const repo = repository();
     const first = await repo.issueGrant(ORGANIZATION, "vl-test-trainer");
+    if (!first) throw new Error("Eligible account grant was refused");
     expect(first.token).toMatch(/^[a-f0-9]{64}$/);
     expect(await repo.authorize(first.token)).toEqual({
       identityId: "vl-test-trainer", organizationId: ORGANIZATION,
@@ -176,11 +183,41 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     await repo.revoke(first.token, ORGANIZATION);
     expect(await repo.authorize(first.token)).toBe(null);
     const second = await repo.issueGrant(ORGANIZATION, "vl-test-trainer");
+    if (!second) throw new Error("Eligible account grant was refused");
     await client().unsafe(
       "UPDATE ulc_linz_membership SET active=false, ended_at=now() WHERE identity_id=$1",
       ["vl-test-trainer"],
     );
     expect(await repo.authorize(second.token)).toBe(null);
+    await client().unsafe("UPDATE ulc_linz_membership SET active=true, ended_at=NULL, updated_at=clock_timestamp() WHERE identity_id=$1",["vl-test-trainer"]);
+    expect(await repo.authorize(second.token)).toBe(null);
+  });
+
+  it("invalidates old grants on block, unblock, password recovery and disabled security state", async()=>{
+    const repo=repository(),id="vl-test-trainer";
+    const grant=await repo.issueGrant(ORGANIZATION,id);
+    if(!grant)throw new Error("Expected eligible account");
+    expect(await repo.authorize(grant.token)).not.toBeNull();
+    await client().unsafe(`UPDATE "user" SET banned=true,updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE id=$1`,[id]);
+    expect(await repo.authorize(grant.token)).toBeNull();
+    expect(await repo.issueGrant(ORGANIZATION,id)).toBeNull();
+    await client().unsafe(`UPDATE "user" SET banned=false,updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE id=$1`,[id]);
+    expect(await repo.authorize(grant.token)).toBeNull();
+    const recovery=await repo.issueGrant(ORGANIZATION,id);
+    if(!recovery)throw new Error("Expected recovered account");
+    await client().unsafe("UPDATE appbasis_identity_security_state SET must_change_password=true,password_changed_at=NULL,updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE identity_id=$1",[id]);
+    expect(await repo.authorize(recovery.token)).toBeNull();
+    expect(await repo.issueGrant(ORGANIZATION,id)).toBeNull();
+    await client().unsafe("UPDATE appbasis_identity_security_state SET must_change_password=false,password_changed_at=clock_timestamp() AT TIME ZONE 'UTC',updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE identity_id=$1",[id]);
+    expect(await repo.authorize(recovery.token)).toBeNull();
+    const next=await repo.issueGrant(ORGANIZATION,id);
+    if(!next)throw new Error("Expected new grant after password change");
+    expect(await repo.authorize(next.token)).not.toBeNull();
+    await client().unsafe("UPDATE appbasis_identity_security_state SET disabled_at=clock_timestamp() AT TIME ZONE 'UTC',updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE identity_id=$1",[id]);
+    expect(await repo.authorize(next.token)).toBeNull();
+    expect(await repo.issueGrant(ORGANIZATION,id)).toBeNull();
+    await client().unsafe("UPDATE appbasis_identity_security_state SET disabled_at=NULL,updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE identity_id=$1",[id]);
+    expect(await repo.authorize(next.token)).toBeNull();
   });
 
   it("erases runs immediately on both independent athlete deletion markers", async () => {

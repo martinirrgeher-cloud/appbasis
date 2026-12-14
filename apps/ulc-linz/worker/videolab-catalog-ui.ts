@@ -110,6 +110,6 @@ export const ULC_VIDEOLAB_CATALOG_SCRIPT = String.raw`
   form.querySelector('[data-vl-catalog-cancel]')?.addEventListener('click',()=>{if(saving)return;close(kind);void refresh();});
  });
  document.addEventListener('ulc-videolab-catalog-open',()=>void refresh());
- document.querySelectorAll('#app-sign-out,#app-header-sign-out,#password-sign-out').forEach(b=>b.addEventListener('click',()=>{epoch++;catalog=null;canEdit=false;loading=null;saving=false;kinds.forEach(kind=>{close(kind);var btn=forms.get(kind)?.querySelector('[type=submit]');if(btn)btn.disabled=false;});render();status('');}));
+ document.addEventListener('ulc-videolab-session-reset',()=>{epoch++;catalog=null;canEdit=false;loading=null;saving=false;kinds.forEach(kind=>{close(kind);var btn=forms.get(kind)?.querySelector('[type=submit]');if(btn)btn.disabled=false;});render();status('');});
 })();
 `;
