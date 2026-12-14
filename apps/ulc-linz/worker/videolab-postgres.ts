@@ -101,6 +101,8 @@ export class PostgresUlcVideoLabRepository {
   constructor(private readonly sql: VideoLabSqlClient) {}
 
   async issueGrant(organizationId: string, identityId: string): Promise<{ token: string; expiresAt: string }> {
+    // Bound expired grant storage without introducing another cron workflow.
+    await this.sql.unsafe("DELETE FROM ulc_linz_video_sync_grant WHERE expires_at <= now()");
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const token = [...bytes].map(n => n.toString(16).padStart(2, "0")).join("");
     const digest = await hashToken(token);
