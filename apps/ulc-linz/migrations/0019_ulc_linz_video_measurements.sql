@@ -42,12 +42,16 @@ CREATE INDEX ulc_video_sync_grant_expiry_idx ON ulc_linz_video_sync_grant(expire
 --> statement-breakpoint
 -- Production has a separate non-owning ULC runtime role. New relations do not
 -- inherit its historic table grants. Only these two new VideoLab tables may be
--- granted, and only if the expected app-specific role already exists.
--- Fresh installs without this role continue to have no runtime grants; their
--- verified role-provisioning process must grant equivalent restricted rights.
+-- granted, and only inside the canonical neondb production database with the
+-- expected app-specific role already present. Disposable local PostgreSQL
+-- databases must never grant privileges to a shared cluster-global role;
+-- their app permissions are provisioned explicitly by their own tests.
+-- Other fresh-install targets require equivalent reviewed role provisioning.
 DO $videolab_acl$
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ulc_linz_application') THEN
+  IF current_database() = 'neondb' AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ulc_linz_application'
+  ) THEN
     GRANT SELECT, INSERT, UPDATE, DELETE
       ON TABLE public.ulc_linz_video_measurement TO ulc_linz_application;
     GRANT SELECT, INSERT, DELETE
