@@ -13,8 +13,8 @@ test("defines the complete ULC capability catalog for the existing provisioning 
   const bundle = ULC_LINZ_M5_PERMISSION_PROVISIONING_BUNDLE;
 
   assert.equal(isCanonicalUlcLinzM5PermissionProvisioningBundle(bundle), true);
-  assert.equal(ULC_LINZ_M5_KNOWN_CAPABILITIES.length, 28);
-  assert.equal(new Set(ULC_LINZ_M5_KNOWN_CAPABILITIES).size, 28);
+  assert.equal(ULC_LINZ_M5_KNOWN_CAPABILITIES.length, 30);
+  assert.equal(new Set(ULC_LINZ_M5_KNOWN_CAPABILITIES).size, 30);
   for (const moduleKey of ULC_LINZ_M5_MANAGED_MODULE_KEYS) {
     assert.ok(
       ULC_LINZ_M5_KNOWN_CAPABILITIES.includes(

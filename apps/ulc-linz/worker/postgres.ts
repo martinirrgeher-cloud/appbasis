@@ -138,6 +138,7 @@ export interface GeneratedPostgresApplicationRuntime {
   permissions: PermissionStore;
   countdownAccess: UlcLinzCountdownAccessService;
   athletesAccess: UlcLinzAthletesAccessService;
+  videoLabStatisticsAccess?: UlcLinzAthletesAccessService;
   /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
   videoLab?: PostgresUlcVideoLabRepository;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
@@ -315,6 +316,10 @@ export async function createGeneratedPostgresApplicationRuntime(
       memberships: scopes,
       subjectScopes: scopes,
       securityEvents,
+    });
+    const videoLabStatisticsAccess = createUlcLinzAthletesAccessService({
+      sql: applicationSql, permissions, memberships: scopes, subjectScopes: scopes,
+      securityEvents, moduleKey: "videolab_statistics",
     });
     const exerciseCatalogAccess = createUlcLinzExerciseCatalogAccessService({
       sql: applicationSql,
@@ -787,6 +792,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       permissions,
       countdownAccess,
       athletesAccess,
+      videoLabStatisticsAccess,
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,

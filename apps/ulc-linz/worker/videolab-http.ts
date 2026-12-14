@@ -16,8 +16,10 @@ type Current = { identity: { identityId: string } };
 export interface VideoLabHttpDependencies {
   repository?: PostgresUlcVideoLabRepository;
   authorize(mode: "view" | "edit"): Promise<Response | Scope>;
+  authorizeStatistics?(mode: "view" | "edit"): Promise<Response | Scope>;
   currentIdentity(): Promise<Response | Current>;
   grantCanEdit(grant: { organizationId: string; identityId: string }): Promise<boolean>;
+  grantCanEditStatistics?(grant: { organizationId: string; identityId: string }): Promise<boolean>;
 }
 
 function reply(payload: unknown, status = 200, origin?: string | null): Response {
@@ -142,9 +144,18 @@ export async function videoLabHttpResponse(
     return saved?reply({enabled,canEdit:true}):reply({error:"ATHLETE_SELECTION_CONFLICT"},409);
   }
 
+  if (sub === "/statistics/access" && request.method === "GET") {
+    if (origin === VIDEO_LAB_ORIGIN) return reply({ error: "ORIGIN_DENIED" }, 403);
+    if (!deps.authorizeStatistics) return reply({ error: "STATISTICS_ACCESS_UNAVAILABLE" }, 503);
+    const scope = await deps.authorizeStatistics("view");
+    if (scope instanceof Response) return scope;
+    return reply({ view: true, edit: scope.canEdit });
+  }
+
   if (sub === "/statistics" && request.method === "GET") {
     if (origin === VIDEO_LAB_ORIGIN) return reply({ error: "ORIGIN_DENIED" }, 403);
-    const scope = await deps.authorize("view");
+    if (!deps.authorizeStatistics) return reply({ error: "STATISTICS_ACCESS_UNAVAILABLE" }, 503);
+    const scope = await deps.authorizeStatistics("view");
     if (scope instanceof Response) return scope;
     const today = new Date();
     const to = dateParam(url.searchParams.get("to"), today.toISOString().slice(0, 10));
@@ -160,7 +171,8 @@ export async function videoLabHttpResponse(
   // First-party statistics deletion is separate from bearer-token sync.
   if (sub.startsWith("/statistics/") && request.method === "DELETE") {
     if (origin === VIDEO_LAB_ORIGIN) return reply({ error: "ORIGIN_DENIED" }, 403);
-    const scope = await deps.authorize("edit");
+    if (!deps.authorizeStatistics) return reply({ error: "STATISTICS_ACCESS_UNAVAILABLE" }, 503);
+    const scope = await deps.authorizeStatistics("edit");
     if (scope instanceof Response) return scope;
     if (!scope.canEdit) return reply({ error: "PERMISSION_DENIED" }, 403);
     const id = sub.slice("/statistics/".length);
@@ -193,6 +205,7 @@ export async function videoLabHttpResponse(
     return reply({ athletes: await repo.listAthletes(grant.organizationId) }, 200, external);
   }
   if (sub === "/measurements" && request.method === "POST") {
+    if (!deps.grantCanEditStatistics || !(await deps.grantCanEditStatistics(grant))) return reply({ error: "STATISTICS_PERMISSION_DENIED" }, 403, external);
     if (Number(request.headers.get("content-length") || "0") > 25000)
       return reply({ error: "TOO_LARGE" }, 413, external);
     const raw = await request.text();
@@ -213,6 +226,7 @@ export async function videoLabHttpResponse(
     }
   }
   if (sub.startsWith("/measurements/") && request.method === "DELETE") {
+    if (!deps.grantCanEditStatistics || !(await deps.grantCanEditStatistics(grant))) return reply({ error: "STATISTICS_PERMISSION_DENIED" }, 403, external);
     const id = sub.slice("/measurements/".length);
     if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id)) return reply({ error: "INVALID_ID" }, 400, external);
     if(Number(request.headers.get("content-length")||"0")>1024)return reply({error:"TOO_LARGE"},413,external);

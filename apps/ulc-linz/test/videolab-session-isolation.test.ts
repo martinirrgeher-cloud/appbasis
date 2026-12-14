@@ -6,6 +6,7 @@ class NodeStub {
   value="";
   textContent="";
   disabled=false;
+  hidden=false;
   children:NodeStub[]=[];
   listeners=new Map<string,()=>unknown>();
   addEventListener(name:string,fn:()=>unknown){this.listeners.set(name,fn);}
@@ -60,9 +61,25 @@ describe("VL security recovery: session-isolated statistics",()=>{
     expect(get("vl-stats-status").textContent).toBe("0 Messung(en)");
     expect(get("vl-stats-athlete").children.map(x=>x.textContent)).toEqual(["Alle Athleten"]);
   });
+  it("shows a single athlete, compact original recording date and two lines per split, with correct disclosure arrows",async()=>{
+    const {get,a}=setup();
+    const pending=get("vl-stats-load").fire("click");
+    a.resolve({canEdit:false,results:[{id:"r1",athleteId:"a",firstName:"Test",lastName:"Athlet",disciplineId:"d",discipline:"60 m",schemaId:"s",schemaName:"Sprint",recordedAt:"2026-12-14T16:00:00.000Z",durationMs:500,marks:[{label:"Start",segmentMs:0,cumulativeMs:0},{label:"Ziel",segmentMs:500,cumulativeMs:500}]}]});
+    await pending;
+    const table=get("vl-stats-results").children[0]!.children[1]!.children[0]!;
+    expect(table.children[0]!.children[0]!.children.map(x=>x.textContent)).toContain("Athlet");
+    const row=table.children[1]!.children[0]!,details=table.children[1]!.children[1]!;
+    expect(row.children[1]!.children).toHaveLength(2);
+    expect(row.children[2]!.textContent).toBe("Test Athlet");
+    expect(row.children[3]!.children.map(x=>x.textContent)).toEqual(["0,50 s","0,50 s"]);
+    const arrow=row.children[0]!.children[0]!;
+    expect(arrow.textContent).toBe("›");expect(details.hidden).toBe(true);
+    await arrow.fire("click");expect(arrow.textContent).toBe("⌄");expect(details.hidden).toBe(false);
+    await arrow.fire("click");expect(arrow.textContent).toBe("›");expect(details.hidden).toBe(true);
+  });
   it("opens the statistics section through canonical navigation and refreshes on every visit",async()=>{
     const {doc,a,b,request}=setup();
-    expect(ULC_LINZ_APP_SCRIPT).toContain('(section === "video-statistics" && masterdataReady)');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('(section === "video-statistics" && videoLabStatisticsReady)');
     expect(ULC_LINZ_APP_SCRIPT).toContain('if (target === "video-statistics") document.dispatchEvent(new Event("ulc-videolab-statistics-open"));');
     const first=doc.fire("ulc-videolab-statistics-open");a.resolve({results:[]});await first;
     const second=doc.fire("ulc-videolab-statistics-open");b.resolve({results:[]});await second;

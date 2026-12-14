@@ -311,6 +311,7 @@ export function createGeneratedWorker(
           response = await videoLabHttpResponse(request, url, {
             ...(activeRuntime.videoLab === undefined ? {} : { repository: activeRuntime.videoLab }),
             authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
+            authorizeStatistics: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode, "videolab_statistics"),
             currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
             grantCanEdit: (grant) => can(activeRuntime.permissions, {
               principalId: principalId(grant.identityId),
@@ -318,6 +319,10 @@ export function createGeneratedWorker(
                 roleDataScope.principalPermissionMapping.capabilityNamespace +
                 ":athletes:" + roleDataScope.principalPermissionMapping.editAction,
               ),
+            }),
+            grantCanEditStatistics: (grant) => can(activeRuntime.permissions, {
+              principalId: principalId(grant.identityId),
+              capability: capabilityId("ulc-linz:module:videolab_statistics:edit"),
             }),
           });
         } else if (url.pathname === "/api/modules/countdown") {
@@ -5654,6 +5659,7 @@ async function authorizeAthletesRequest(
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
   action: "view" | "edit",
+  moduleKey: "athletes" | "videolab_statistics" = "athletes",
 ): Promise<
   Response |
   Readonly<{ organizationId: string; canEdit: boolean }>
@@ -5670,7 +5676,7 @@ async function authorizeAthletesRequest(
         actorPrincipalId: null,
         organizationId: null,
         action,
-        targetId: "athletes",
+        targetId: moduleKey,
         reasonCode: "identity-access-denied",
       });
     }
@@ -5678,16 +5684,18 @@ async function authorizeAthletesRequest(
   }
 
   try {
+    const service = moduleKey === "athletes" ? runtime.athletesAccess : runtime.videoLabStatisticsAccess;
+    if (!service) return Response.json({ error: "STATISTICS_ACCESS_UNAVAILABLE" }, { status: 503 });
     return action === "view"
-      ? await runtime.athletesAccess.assertViewAccess(current)
-      : await runtime.athletesAccess.assertEditAccess(current);
+      ? await service.assertViewAccess(current)
+      : await service.assertEditAccess(current);
   } catch (error) {
     if (error instanceof UlcLinzAuthorizationDeniedError) {
       return Response.json(
         {
           error: {
             code: error.code,
-            message: "Stammdaten access denied.",
+            message: moduleKey === "athletes" ? "Stammdaten access denied." : "Zeitmessung access denied.",
           },
         },
         { status: 403 },

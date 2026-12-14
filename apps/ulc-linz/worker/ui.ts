@@ -843,7 +843,7 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
               <small>Nach dem Öffnen im Browser-Menü „App installieren“ wählen.</small>
               <button class="button button--primary" id="vl-connect" type="button">VideoLab verbinden und öffnen</button>
               <small id="vl-connect-status" role="status">Die Freigabe ist 24 Stunden gültig; benötigt Athleten-Bearbeitungsrecht.</small>
-              <button class="button button--secondary" type="button" data-open-view="video-statistics">Messungen ansehen</button>
+              <button class="button button--secondary" type="button" data-open-view="video-statistics" hidden disabled>Messungen ansehen</button>
             </article>
           </section>
         </section>
@@ -2885,6 +2885,8 @@ let kidsAttendanceMenuRecheckUsed = false;
 let busy = false;
 let countdownReady = false;
 let masterdataReady = false;
+let videoLabStatisticsReady = false;
+let videoLabStatisticsEpoch = 0;
 let masterdataCanEdit = false;
 let masterdataOptionsEnabled = false;
 let masterdataCalendarAvailable = false;
@@ -3797,6 +3799,7 @@ async function acceptSession(next) {
   await Promise.all([
     bootstrapCountdown(),
     bootstrapMasterdata(),
+    bootstrapVideoLabStatistics(),
     bootstrapUserAdmin(),
     bootstrapSelfRegistration(),
     bootstrapKindertraining(),
@@ -3833,6 +3836,20 @@ ${ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT}${ULC_IRG_WEEKLY_CONTROLLER_SCRIPT}asy
     );
   }
   refreshControls();
+  refreshAppAvailability();
+}
+
+async function bootstrapVideoLabStatistics() {
+  const epoch = videoLabStatisticsEpoch;
+  videoLabStatisticsReady = false;
+  try {
+    const payload = await requestJson("/api/modules/videolab/statistics/access");
+    if (epoch !== videoLabStatisticsEpoch) return;
+    videoLabStatisticsReady = payload?.view === true;
+  } catch {
+    if (epoch !== videoLabStatisticsEpoch) return;
+    videoLabStatisticsReady = false;
+  }
   refreshAppAvailability();
 }
 
@@ -3885,7 +3902,7 @@ function isAppNavigationAvailable(section) {
   if (section === "training-plans") return trainingPlansReady;
   if (section === "training-documentation") return trainingDocumentationReady;
   if (section === "useful") return countdownReady || masterdataReady;
-  if (section === "video-statistics") return masterdataReady;
+  if (section === "video-statistics") return videoLabStatisticsReady;
   if (section === "countdown") return countdownReady;
   return false;
 }
@@ -4014,6 +4031,10 @@ function syncAppNavigationActive(section) {
 
 function refreshAppAvailability() {
   refreshAppNavigation();
+  for (const control of document.querySelectorAll('[data-open-view="video-statistics"]')) {
+    control.hidden = !videoLabStatisticsReady;
+    control.disabled = !videoLabStatisticsReady;
+  }
   // Home is a shortcut to the SAME server-derived module availability as
   // navigation. Hide unavailable cards completely, not just their buttons.
   // Initial cards are hidden until module access checks finish; no new
@@ -4156,7 +4177,7 @@ function showAppSection(section) {
     section === "home" ||
     (section === "useful" && (countdownReady || masterdataReady)) ||
     (section === "countdown" && countdownReady) ||
-    (section === "video-statistics" && masterdataReady) ||
+    (section === "video-statistics" && videoLabStatisticsReady) ||
     (section === "masterdata" && masterdataReady) ||
     (section === "users" && userAdminReady) ||
     (section === "registration" && selfRegistrationReady) ||
@@ -4829,6 +4850,8 @@ async function releaseWakeLock() {
 }
 
 function showView(view) {
+  videoLabStatisticsEpoch += 1;
+  videoLabStatisticsReady = false;
   // Every authentication-view transition invalidates VideoLab data and pending responses.
   document.dispatchEvent?.(new Event("ulc-videolab-session-reset"));
   if (view !== "app") {

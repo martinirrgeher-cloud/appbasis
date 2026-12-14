@@ -15,6 +15,7 @@ export const ULC_USER_ACCESS_MODULES = Object.freeze([
   { key: "training_planning", label: "Trainingsplanung" },
   { key: "training_documentation", label: "Trainingsdokumentation" },
   { key: "countdown", label: "Countdown" },
+  { key: "videolab_statistics", label: "Statistik · Zeitmessung" },
 ] as const);
 
 export type UlcUserSourceRole = "admin" | "trainer" | "athlete" | "parent" | "functionary";
@@ -40,7 +41,7 @@ export const ULC_PERMISSION_EDITABLE_BY_ROLE: Readonly<Record<UlcUserSourceRole,
     admin: Object.freeze(MODULE_KEYS.filter(key => key !== "athletes")),
     trainer: Object.freeze([...MODULE_KEYS]),
     functionary: Object.freeze(["athletes", "exercise_catalog", "training_blocks",
-      "training_planning", "training_documentation", "countdown"]),
+      "training_planning", "training_documentation", "countdown", "videolab_statistics"]),
     athlete: Object.freeze(["training_documentation", "countdown"]),
     parent: Object.freeze(["training_documentation", "countdown"]),
   });
@@ -65,7 +66,7 @@ export const ULC_PERMISSION_PRESETS: readonly UlcPermissionPreset[] = Object.fre
   preset("administrator", "Administrator", "Alle App-Module, technische Administratorrolle bleibt separat", "admin", {
     kindertraining: "edit", u12: "edit", u14: "edit", athletes: "edit",
     exercise_catalog: "edit", training_blocks: "edit", training_planning: "edit",
-    training_documentation: "edit", countdown: "edit",
+    training_documentation: "edit", countdown: "edit", videolab_statistics: "edit",
   }),
   preset("kindertrainer", "Kindertrainer", "Kindertraining, U12 und U14 betreuen", "trainer", {
     kindertraining: "edit", u12: "edit", u14: "edit", countdown: "edit",
@@ -73,11 +74,11 @@ export const ULC_PERMISSION_PRESETS: readonly UlcPermissionPreset[] = Object.fre
   preset("leistungstrainer", "Leistungstrainer", "Planung, Katalog und Training", "trainer", {
     kindertraining: "view", athletes: "edit", exercise_catalog: "edit",
     training_blocks: "edit", training_planning: "edit",
-    training_documentation: "edit", countdown: "edit",
+    training_documentation: "edit", countdown: "edit", videolab_statistics: "edit",
   }),
   preset("funktionaer", "Funktionär", "Vereinsorganisation und Einsicht – ohne Systemadministration", "functionary", {
     athletes: "view", exercise_catalog: "view", training_blocks: "view",
-    training_planning: "view", training_documentation: "view", countdown: "view",
+    training_planning: "view", training_documentation: "view", countdown: "view", videolab_statistics: "view",
   }),
   preset("athlet", "Athlet", "Persönliche Trainingsdokumentation und Countdown", "athlete", {
     training_documentation: "view", countdown: "edit",
