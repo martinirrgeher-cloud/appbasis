@@ -301,13 +301,14 @@ export function createGeneratedWorker(
           ulcP03InitEnd = performance.now();
         }
         if (url.pathname.startsWith("/api/modules/videolab/")) {
+          const activeRuntime = runtime;
           const identityHttp = createIdentityHttpHandlers({
             identity: runtime.identity,
             secureCookies: url.protocol === "https:",
           });
           response = await videoLabHttpResponse(request, url, {
-            repository: runtime.videoLab,
-            authorize: (mode) => authorizeAthletesRequest(request, runtime, url, mode),
+            ...(activeRuntime.videoLab === undefined ? {} : { repository: activeRuntime.videoLab }),
+            authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
             currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
           });
         } else if (url.pathname === "/api/modules/countdown") {
