@@ -7,6 +7,7 @@ import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyReviewedF11CumulativeBridge}
   from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
+import {verifyVl05ReviewedChain} from "./ulc-linz-production-only-vl05.mjs";
 // B35: historical one-off B14–B25 source-admission exceptions retired.
 // Immutable signed production receipts, reviewed PRs and V2 CI remain mandatory.
 const SHA=/^[a-f0-9]{40}$/;
@@ -170,15 +171,19 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       predecessorChanges:maintenanceEvidence.predecessorChanges,
       finalPr:pr,
     }):null;
+  const vl05=maintenanceEvidence?.mode==="vl05-reviewed-additive"
+    ?verifyVl05ReviewedChain({baseline,compare,mainSha,
+      segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
+      finalPr:pr,changes}):null;
   const maintenance=maintenanceEvidence===undefined||
-    retirement!==null||f11!==null?null:
+    retirement!==null||f11!==null||vl05!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
       segments:maintenanceEvidence.segments,
       finalChanges:maintenanceEvidence.finalChanges,
       reviewedAppSafePath:safePath,
     });
-  must(oneSquash||maintenance!==null||retirement!==null||f11!==null,
+  must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -195,7 +200,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     /^[AMD]$/.test(x.status||"")&&typeof x.path==="string"&&
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
-  if(!maintenance&&!retirement&&!f11){
+  if(!maintenance&&!retirement&&!f11&&!vl05){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -211,6 +216,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     "pinned historical critical workflow and security changes must remain CRITICAL");
   must(!f11||risk==="CRITICAL",
     "F11 cumulative workflow retirement must retain CRITICAL release risk");
+  must(!vl05||risk==="CRITICAL",
+    "VL05 additive schema chain must retain CRITICAL release risk");
   must(risk!=="NONE"||changes.some(x=>
     /^apps\/ulc-linz\/worker\//.test(x.path)),
     "no deployable application changes");
@@ -221,7 +228,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
     sourceMode:retirement?retirement.sourceMode:
-      f11?f11.sourceMode:
+      f11?f11.sourceMode:vl05?vl05.sourceMode:
       maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
 }

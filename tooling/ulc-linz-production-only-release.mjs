@@ -27,6 +27,12 @@ import {
   F11_SOURCE_PREDECESSORS,F11_CANCELLED_MAIN_CI,verifyF11CancelledMainCI,
   verifyF11KnownP1Finding,
 } from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
+import {
+  isExactVl05Chain,verifyVl05F1Review,verifyVl05KnownFindings,
+  VL05_F1_REVIEWED_HEAD,VL05_MODE,permanentProductionDbShape,readVl05F1Compare,
+} from "./ulc-linz-production-only-vl05.mjs";
+import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL}
+  from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -236,7 +242,8 @@ async function automaticV2Plan(){
   const f11Candidate=isExactF11MainPrefix({
     baseline,firstParentShas,mainSha:sha,
   });
-  const maintenanceCandidate=f11Candidate||
+  const vl05Candidate=isExactVl05Chain({baseline,compare,mainSha:sha});
+  const maintenanceCandidate=f11Candidate||vl05Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
@@ -374,15 +381,25 @@ async function automaticV2Plan(){
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         }):false;
+      const verifiedVl05F1=vl05Candidate&&prior.number===980
+        ?verifyVl05F1Review({pr:prior,reviews:oldReviews,comments:oldComments,
+          issueComments:oldIssueComments,
+          ...readVl05F1Compare(await github("/compare/"+
+            VL05_F1_REVIEWED_HEAD+"..."+prior.head.sha))})
+        :false;
+      const verifiedVl05Findings=vl05Candidate&&prior.number===982
+        ?verifyVl05KnownFindings({pr:prior,reviews:oldReviews,comments:oldComments,
+          issueComments:oldIssueComments}):false;
       const verifiedMergedReview=false;
-      const verifiedReview=knownP1||knownF11Finding?false:
+      const verifiedReview=knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings?false:
         verifyV2SourceChainReview({
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         });
       must(verifiedPRGates===true&&
         (verifiedReview===true||verifiedMergedReview===true||
-          knownP1===true||knownF11Finding===true)&&
+          knownP1===true||knownF11Finding===true||
+          verifiedVl05F1===true||verifiedVl05Findings===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
@@ -390,11 +407,13 @@ async function automaticV2Plan(){
         changes:priorChanges,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
+        verifiedVl05F1,verifiedVl05Findings,
         verifiedMainCI:oldMainCi,verifiedCancelledCI});
     }
     maintenanceEvidence={
       ...(reviewedRetirementCandidate
         ?{mode:"tp01-reviewed-critical-retirement"}:{}),
+      ...(vl05Candidate?{mode:"vl05-reviewed-additive"}:{}),
       ...(f11Candidate?{mode:"f11-reviewed-cumulative",
         firstParentShas,
         predecessorChanges:readChangedPaths(
@@ -491,7 +510,7 @@ async function canary(url){
   must(response.status===200,"canonical-build canary unavailable");
   return response.json().catch(()=>null);
 }
-async function protectedHttp(url,{expectNew=false}={}){
+async function protectedHttp(url,{expectNew=false,requireVideoLab=false}={}){
   const ask=async path=>fetch(url+path,{
     headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
   must((await ask("/api/health")).status===200,"live /api/health not 200");
@@ -503,6 +522,13 @@ async function protectedHttp(url,{expectNew=false}={}){
     const response=await ask(path);
     must(response.status===401||response.status===403,
       "unauthenticated protected API regression "+path+" HTTP "+response.status);
+  }
+  // For a VL05 activation, verify the new protected API before declaring LIVE.
+  // The earlier signed worker does not contain this route.
+  if(expectNew&&requireVideoLab){
+    const response=await ask("/api/modules/videolab/statistics");
+    must(response.status===401||response.status===403,
+      "unauthenticated VideoLab statistics API must deny");
   }
   const appJs=await ask("/app.js");
   must(appJs.status===200,"Production app.js missing");
@@ -517,7 +543,7 @@ async function protectedHttp(url,{expectNew=false}={}){
     js.includes("youthSharedStatisticsDefaultRange")&&
     !js.includes("function resetKindertrainingSelection("));
 }
-async function dbReadOnly(){
+async function dbReadOnly({workerFirst=false}={}){
   const app=env("ULC_LINZ_PRODUCTION_DATABASE_URL");
   must(verifyT41ExactProductionUrls({
     applicationUrl:app,
@@ -535,14 +561,18 @@ async function dbReadOnly(){
         "to_regclass('public.ulc_linz_registration_calendar_rule') IS NOT NULL AS rules,",
         "to_regclass('public.ulc_linz_registration_calendar_exception') IS NOT NULL AS exceptions,",
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT') AS opt_insert,",
-        "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS opt_delete",
+        "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS opt_delete,",
+        "(" + ULC_VIDEOLAB_SCHEMA_PROBE_SQL + ") AS video_ready,",
+        "(SELECT count(*)::int FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('ulc_linz_video_catalog','ulc_linz_video_measurement','ulc_linz_video_sync_grant','ulc_video_measurement_org_date_idx','ulc_video_measurement_org_athlete_idx','ulc_video_sync_grant_expiry_idx')) +",
+        "(SELECT count(*)::int FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('ulc_linz_video_measurement_write_fence','ulc_linz_video_erase_marked_athlete')) +",
+        "(SELECT count(*)::int FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND NOT t.tgisinternal AND t.tgname IN ('ulc_linz_video_measurement_subject_fence','ulc_linz_video_delete_on_athlete_marker','ulc_linz_video_delete_on_training_subject_marker')) AS video_objects,",
+        "CASE WHEN to_regclass('public.ulc_linz_video_catalog') IS NULL OR to_regclass('public.ulc_linz_video_measurement') IS NULL OR to_regclass('public.ulc_linz_video_sync_grant') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE",
+        "has_table_privilege('ulc_linz_backup','public.ulc_linz_video_catalog','SELECT') AND has_table_privilege('ulc_linz_backup','public.ulc_linz_video_measurement','SELECT') AND has_table_privilege('ulc_linz_backup','public.ulc_linz_video_sync_grant','SELECT') END AS video_backup_ready",
       ].join(" "));
       const x=rows?.[0];
-      must(rows.length===1&&x.database==="neondb"&&
-        x.role==="ulc_linz_application"&&x.tables===70&&
-        x.options===true&&x.rules===true&&x.exceptions===true&&
-        x.opt_insert===true&&x.opt_delete===true,
-        "Production DB70/role/calendar/option ACL drift");
+      const tableCount=permanentProductionDbShape(x,{workerFirst});
+      must(rows.length===1&&tableCount!==null,
+        "Production DB70/73 exact role/calendar/option/VideoLab ACL or object drift");
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
         "JOIN public.appbasis_training_group g ON g.id=r.group_id",
@@ -553,7 +583,7 @@ async function dbReadOnly(){
       ].join(" "));
       must(days.length===1&&days[0].tuesday===true,
         "Production Kindertraining Tuesday schedule not authorized");
-      return {tableCount:70,role:"ulc_linz_application",tuesday:true};
+      return {tableCount,role:"ulc_linz_application",tuesday:true};
     });
   }finally{await db.client.end().catch(()=>{});}
 }
@@ -663,7 +693,9 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup();
   const live=await liveSnapshot();
-  await Promise.all([dbReadOnly(),protectedHttp(K04_PRODUCTION_URL)]);
+  const plan=await readPlan();
+  await Promise.all([dbReadOnly({workerFirst:plan.sourceMode===VL05_MODE}),
+    protectedHttp(K04_PRODUCTION_URL)]);
   const ids=[
     live.productionBindings.find(x=>x.name==="HYPERDRIVE")?.id,
     live.productionBindings.find(x=>x.name==="SECURITY_LOG_HYPERDRIVE")?.id,
@@ -686,17 +718,17 @@ async function preflight(){
   const checked=renderK04StageCalendarRestoreConfig({
     configs,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO});
   await mkdir(DIR,{recursive:true,mode:0o700});
-  const plan=await readPlan();
   const preflightState={...live,releaseSha:env("GITHUB_SHA"),
     baselineSha:plan.baseline.sourceSha,
     reviewedSourceSha:plan.reviewed.sourceSha,releaseId:plan.releaseId,
+    sourceMode:plan.sourceMode,
     backupRunId,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
   await writeFile(STATE,JSON.stringify(preflightState)+"\n",
     {flag:"wx",mode:0o600});
   await journal(preflightState,"preflight");
   console.log("PERMANENT Production-only: source/CI, canonical PROD K04 baseline, "+
-    "Stage isolation, fresh K2 backup, Neon70/G04, Hyperdrives, auth, "+
+    "Stage isolation, fresh K2 backup, exact Neon70/73/G04, Hyperdrives, auth, "+
     "live ingress/protected browser preflight READ-ONLY PASS; 0 writes");
 }
 async function digest(dir){
@@ -874,7 +906,8 @@ async function deploy(){
           version:s.newVersion,mainSha:env("GITHUB_SHA"),
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
-        const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{expectNew:true});
+        const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
+          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;
       }else stablePasses=0;
