@@ -111,7 +111,7 @@ if (!DATABASE_URL) {
         new URL("../appbasis.database.json", import.meta.url), "utf8",
       )) as Manifest;
       const migrations = manifest.owners.flatMap(owner => owner.migrations);
-      if (migrations.length !== 49 || new Set(migrations).size !== 49) {
+      if (migrations.length !== 50 || new Set(migrations).size !== 50) {
         throw new Error("P03-H requires the canonical 48 migration inventory");
       }
       for (const file of migrations) {
