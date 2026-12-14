@@ -16,6 +16,7 @@ export interface VideoLabHttpDependencies {
   repository?: PostgresUlcVideoLabRepository;
   authorize(mode: "view" | "edit"): Promise<Response | Scope>;
   currentIdentity(): Promise<Response | Current>;
+  grantCanEdit(grant: { organizationId: string; identityId: string }): Promise<boolean>;
 }
 
 function reply(payload: unknown, status = 200, origin?: string | null): Response {
@@ -112,6 +113,7 @@ export async function videoLabHttpResponse(
   if (!match || !match[1]) return reply({ error: "LINK_REQUIRED" }, 401, external);
   const grant = await repo.authorize(match[1]);
   if (!grant) return reply({ error: "LINK_EXPIRED" }, 401, external);
+  if (!(await deps.grantCanEdit(grant))) return reply({ error: "LINK_PERMISSION_REVOKED" }, 403, external);
 
   if (sub === "/athletes" && request.method === "GET") {
     return reply({ athletes: await repo.listAthletes(grant.organizationId) }, 200, external);
