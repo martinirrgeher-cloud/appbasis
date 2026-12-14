@@ -389,6 +389,16 @@
       "owner": "ulc-linz-lifecycle",
       "table": "ulc_linz_training_subject_deletion",
       "privacyClass": "minimal-delete-reconciliation-state"
+    },
+    {
+      "owner": "ulc-linz-lifecycle",
+      "table": "ulc_linz_video_measurement",
+      "privacyClass": "athlete-video-timing-results"
+    },
+    {
+      "owner": "ulc-linz-lifecycle",
+      "table": "ulc_linz_video_sync_grant",
+      "privacyClass": "videolab-sync-authorization-state"
     }
   ],
   "excludedPrivacyClasses": [
@@ -427,7 +437,9 @@
     "training-plan-data",
     "youth-training-category-configuration",
     "training-calendar-configuration",
-    "training-usage-subject-attribution"
+    "training-usage-subject-attribution",
+    "athlete-video-timing-results",
+    "videolab-sync-authorization-state"
   ],
   "credentialFieldNames": [
     "password",

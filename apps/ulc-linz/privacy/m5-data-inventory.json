@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "application": "ulc-linz",
-  "scope": "repository-declared-schema-v19-review-not-runtime-evidence",
+  "scope": "repository-declared-schema-v20-review-not-runtime-evidence",
   "basis": {
     "databaseManifest": "apps/ulc-linz/appbasis.database.json",
     "appManifest": "apps/ulc-linz/appbasis.app.json",
@@ -148,7 +148,7 @@
     {
       "id": "ulc-linz-lifecycle",
       "root": "apps/ulc-linz",
-      "schemaVersion": 19,
+      "schemaVersion": 20,
       "migrations": [
         "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql",
         "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql",
@@ -168,7 +168,8 @@
         "apps/ulc-linz/migrations/0015_ulc_linz_training_trainer_attendance.sql",
         "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql",
         "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql",
-        "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql"
+        "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
+        "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql"
       ],
       "lifecycleStatus": "training-and-catalog-data-lifecycle-pending",
       "notes": [
@@ -197,7 +198,8 @@
         "historical-trainer-attendance-reference-requires-separate-trainer-subject-lifecycle",
         "functionary-role-added-to-existing-membership-and-deletion-marker-constraints",
         "repository-manifest-v18-schema-published-privacy-and-restore-approval-pending",
-        "training-subject-write-fences-installed-preview-privacy-retention-and-no-resurrection-unapproved"
+        "training-subject-write-fences-installed-preview-privacy-retention-and-no-resurrection-unapproved",
+        "videolab-athlete-timing-data-and-expiring-hashed-sync-grants-repository-classified-retention-restore-and-controller-approval-pending"
       ]
     }
   ],
@@ -753,6 +755,22 @@
       "retentionPolicy": "35-days-source-marker-decision-pending",
       "deletionEvidence": "fail-closed-authorized-training-subject-erasure-pending",
       "retentionEvidence": "fail-closed-restore-no-resurrection-pending"
+    },
+    {
+      "id": "ulc_linz_video_measurement",
+      "owner": "ulc-linz-lifecycle",
+      "privacyClass": "athlete-video-timing-results",
+      "retentionPolicy": "pending-controller-training-result-retention-policy",
+      "deletionEvidence": "repository-verified-athlete-marker-and-cascade-production-activation-pending",
+      "retentionEvidence": "fail-closed-pending-retention-and-restore-revalidation"
+    },
+    {
+      "id": "ulc_linz_video_sync_grant",
+      "owner": "ulc-linz-lifecycle",
+      "privacyClass": "videolab-sync-authorization-state",
+      "retentionPolicy": "short-lived-expiring-grant-physical-cleanup-and-restore-revocation-pending",
+      "deletionEvidence": "fail-closed-pending-identity-revocation-and-restore-revalidation",
+      "retentionEvidence": "fail-closed-pending-expired-grant-cleanup-proof"
     }
   ],
   "runtimeModules": [
@@ -802,14 +820,14 @@
     "productionReady": false
   },
   "repositorySchemaReview": {
-    "reviewedAt": "2026-12-04",
-    "reviewKind": "repository-schema-v19-catalog-v6-documentation-v3-no-legal-or-production-approval",
+    "reviewedAt": "2026-12-14",
+    "reviewKind": "repository-schema-v20-videolab-no-legal-or-production-approval",
     "sourceManifest": "apps/ulc-linz/appbasis.database.json",
-    "sourceManifestBlobSha": "06a83743578011f45e52f97600bd82169d83ff3d",
-    "declaredMigrationCount": 48,
-    "declaredTableCount": 69,
-    "persistentTableInventoryCount": 69,
-    "expectedLifecycleSchemaVersion": 19,
+    "sourceManifestBlobSha": "0bee8e91a138b6d71452b6bb22014dd840561b06",
+    "declaredMigrationCount": 49,
+    "declaredTableCount": 71,
+    "persistentTableInventoryCount": 71,
+    "expectedLifecycleSchemaVersion": 20,
     "previousInventoryScope": "current-materialized-v0.5",
     "previousRecordedMigrations": 41,
     "newlyRecordedMigrations": [
@@ -819,7 +837,8 @@
       "modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql",
       "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
       "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql",
-      "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql"
+      "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
+      "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql"
     ],
     "migrationChanges": [
       {
@@ -897,9 +916,25 @@
           "source_plan_revision"
         ],
         "dataRisk": "both source-plan columns become nullable for spontaneous training data with personal notes and actual results; no new tables; subject retention and restore revalidation required before deployment"
+      },
+      {
+        "migration": "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
+        "tables": [
+          "ulc_linz_video_measurement",
+          "ulc_linz_video_sync_grant"
+        ],
+        "columns": [
+          "athlete_id",
+          "identity_id",
+          "token_hash",
+          "expires_at",
+          "split_marks",
+          "note"
+        ],
+        "dataRisk": "athlete-linked timing and personal free text, short-lived hashed credentials; retention, subject export, restore no-resurrection and grant revocation require explicit evidence; no video upload"
       }
     ],
-    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review",
+    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation",
     "readiness": "blocked-do-not-interpret-as-operator-approval",
     "historyV16MigrationChanges": [
       {

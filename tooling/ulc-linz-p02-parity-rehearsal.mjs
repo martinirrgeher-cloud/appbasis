@@ -136,7 +136,7 @@ export function evaluateUlcP02ParityInventory({ productionTables, previewTables 
  */
 export async function loadUlcP02ParityRehearsalPlan() {
   // This is intentionally a HISTORICAL 51→64→66→68 rehearsal.
-  // The canonical repository now publishes 48 files, including a later
+  // The canonical repository now publishes 49 files, including a later
   // documentation v3 migration and the training-block tombstone guard,
   // neither of which existed in this historical snapshot.
   // Verify and remove only the exact post-41 published additions before
@@ -147,6 +147,14 @@ export async function loadUlcP02ParityRehearsalPlan() {
   // v6 catalog append and v19 reconciliation back to v18 before
   // deriving the older 41-file synthetic schema. Never execute that projection.
   const current = structuredClone(latest);
+  // Project exactly the v20 VideoLab append, not arbitrary future SQL.
+  const videoLabV20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+  const lifecycleV20 = current.owners?.find(o=>o.id==="ulc-linz-lifecycle");
+  if (current.owners?.flatMap(o=>o.migrations??[]).length!==49 ||
+      lifecycleV20?.schemaVersion!==20 || lifecycleV20?.migrations?.length!==20 ||
+      lifecycleV20.migrations.at(-1)!==videoLabV20) block("VideoLab v20 manifest drift");
+  lifecycleV20.migrations.pop();
+  lifecycleV20.schemaVersion=19;
   // Project only the exact additive documentation v3 migration back to the
   // signed historical v2 schema. This is a read-only in-memory projection;
   // it never applies or rolls back SQL on any database.

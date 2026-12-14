@@ -374,12 +374,13 @@ async function createUlcBaselineFixture(t) {
   const currentLifecycle = publishedDatabaseManifest.owners.find(
     (owner) => owner.id === "ulc-linz-lifecycle",
   );
-  assert.equal(currentLifecycle.schemaVersion, 19);
-  assert.equal(currentLifecycle.migrations.length, 19);
+  assert.equal(currentLifecycle.schemaVersion, 20);
+  assert.equal(currentLifecycle.migrations.length, 20);
   assert.deepEqual(currentLifecycle.migrations.slice(16), [
     "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql",
     "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql",
     "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
+    "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
   ]);
   await writeFile(
     join(root, "apps", "ulc-linz", "appbasis.database.json"),
