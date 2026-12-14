@@ -46,6 +46,27 @@ Abbruchregeln: rote CI, Schema-Drift, fehlende Sicherung, fehlende Rechte,
 falsche Athletenzuordnung, Wiederholungs-Upload oder Auswirkung auf
 bestehende ULC-Module ⇒ kein Produktionsrelease.
 
+## Produktionsbefund (read-only, 14.12.2026)
+- Die produktive Neon-Datenbank hat **70** öffentliche Tabellen; das historische
+  M5-Inventar führt 69. Die einzige zusätzliche Tabelle ist
+  `ulc_linz_exercise_option` (Übungskatalog). Keine bestehende Tabelle ändern.
+- Die beiden neuen VideoLab-Tabellen sind auf Produktion noch nicht vorhanden.
+  Nach v20 wären bei unverändertem Bestandsinventar **72** öffentliche Tabellen
+  vorhanden. Der lokale Neuinstallations-Test erwartet **71**.
+- Die Rolle `ulc_linz_application` besitzt bestehende Tabellenrechte, erbt aber
+  keine neuen DML-Rechte aus den vorhandenen Default-Privileges.
+  Migration v20 gewährt ihr deshalb ausdrücklich **nur** SELECT/INSERT/UPDATE/
+  DELETE auf der Ergebnistabelle und SELECT/INSERT/DELETE auf der Freigabetabelle.
+  Es gibt keinen Grant an PUBLIC und keinen generellen Zugriff auf Löschmarker.
+- Vor der Produktivmutation Rechte und tatsächlichen Tabellenbestand erneut
+  ausschließlich lesend kontrollieren; nach Migration die exakt zwei neuen
+  Tabellen, DML-Rechte, Löschtrigger und Backup-Leserecht kontrollieren.
+- Die bestehende Backup-Rolle `ulc_linz_backup` ist in den Default-Privileges
+  der Datenbankinhaberrolle für neue Tabellen mit SELECT vorgesehen. Ob die
+  tatsächliche Ausführung diese Rolle korrekt übernimmt, ist gesondert nachzuweisen.
+- Das historische 69-Tabellen-Inventar bleibt als historisches Artefakt erhalten;
+  für die neuen Messungen ist ein separat nachvollziehbarer Datenschutznachweis nötig.
+
 ## Wichtige technische Grenzen
 - Aktive Browser/PWA-Sitzung erforderlich: Android garantiert kein Synchronisieren bei vollständig geschlossener PWA.
 - Eine Messung identifiziert sich über die stabile Lauf-ID. Revisionsprüfung verhindert das Überschreiben mit älteren Paketen.
