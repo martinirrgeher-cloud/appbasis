@@ -55,7 +55,8 @@ test("ULC Linz D4 migration plan includes all app-owned lifecycle and security m
     appId: "ulc-linz",
   });
 
-  assert.equal(plan.length, 48);
+  assert.equal(plan.length, 49);
+  assert.equal(plan.at(-1)?.relativePath, "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql");
   assert.deepEqual(
     plan
       .filter(({ ownerId }) => ownerId === "identity")
