@@ -23,11 +23,11 @@
     "dataExport": [
       {
         "path": "apps/ulc-linz/privacy/m5-export-contract.json",
-        "gitBlobSha": "6983099eb29a2ab86e7d222f5a72344a49ab20fe"
+        "gitBlobSha": "88b8fd8f7fc3db717ef4a74867c5a1f5076e0b79"
       },
       {
         "path": "apps/ulc-linz/test/m5-export-contract.test.ts",
-        "gitBlobSha": "c4aa63173ff7aaed047d619425cae5bfb7269952"
+        "gitBlobSha": "1c60d125c8266c337ac4731fd54eba553fb76693"
       }
     ],
     "applicationLifecycle": [

@@ -190,6 +190,8 @@ test("ULC current export inventory is reviewed, pinned and still excludes sensit
     "training-documentation:appbasis_training_documentation",
     "training-documentation:appbasis_training_documentation_revision",
     "training-plans:appbasis_training_plan_subject_deletion",
+    "ulc-linz-lifecycle:ulc_linz_video_measurement",
+    "ulc-linz-lifecycle:ulc_linz_video_sync_grant",
   ]) {
     assert.equal(exported.includes(sensitive), false, sensitive);
     assert.ok(excluded.includes(sensitive), sensitive);
