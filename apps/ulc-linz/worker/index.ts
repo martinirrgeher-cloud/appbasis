@@ -122,6 +122,7 @@ import { recordUlcLinzSecurityEvent } from "./security-events";
 import { UlcUserAccessError } from "./user-admin-access";
 import { UlcFunctionaryProvisioningError } from "./functionary-user-provisioning";
 import { UlcUserAccountError } from "./user-admin-accounts";
+import { videoLabHttpResponse, videoLabPreflightResponse } from "./videolab-http";
 import { generatedUiResponse } from "./ui";
 import {
   createGeneratedPostgresApplicationRuntime,
@@ -226,6 +227,8 @@ export function createGeneratedWorker(
   return Object.freeze({
     async fetch(request: Request, env: unknown): Promise<Response> {
       const url = new URL(request.url);
+      const videoPreflight = videoLabPreflightResponse(request, url);
+      if (videoPreflight !== null) return videoPreflight;
       const staticUiResponse = generatedUiResponse(request);
       if (staticUiResponse !== null) {
         return staticUiResponse;
@@ -297,7 +300,17 @@ export function createGeneratedWorker(
           ulcP03Ready = true;
           ulcP03InitEnd = performance.now();
         }
-        if (url.pathname === "/api/modules/countdown") {
+        if (url.pathname.startsWith("/api/modules/videolab/")) {
+          const identityHttp = createIdentityHttpHandlers({
+            identity: runtime.identity,
+            secureCookies: url.protocol === "https:",
+          });
+          response = await videoLabHttpResponse(request, url, {
+            repository: runtime.videoLab,
+            authorize: (mode) => authorizeAthletesRequest(request, runtime, url, mode),
+            currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
+          });
+        } else if (url.pathname === "/api/modules/countdown") {
           response = await countdownModuleResponse(
             request,
             runtime,
