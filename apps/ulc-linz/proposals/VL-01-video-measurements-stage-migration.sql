@@ -12,7 +12,6 @@ CREATE TABLE ulc_linz_video_measurement (
   duration_ms integer NOT NULL,
   split_marks jsonb NOT NULL,
   note text NOT NULL DEFAULT '',
-  created_by_identity_id text NOT NULL,
   client_revision_ms bigint NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
