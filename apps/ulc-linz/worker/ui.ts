@@ -829,6 +829,8 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
               <div><p class="eyebrow">Videoanalyse</p><h2>VideoLab – Zeitmessung</h2>
                 <p>Installierbare Handy-App. Neue Messungen werden sicher mit ULC-Athleten synchronisiert. Die Videos bleiben am Gerät.</p>
               </div>
+              <a class="button button--secondary" href="https://holy-base-908c.martin-irrgeher.workers.dev/" target="_blank" rel="noopener noreferrer">VideoLab öffnen / installieren</a>
+              <small>Nach dem Öffnen im Browser-Menü „App installieren“ wählen.</small>
               <button class="button button--primary" id="vl-connect" type="button">VideoLab verbinden und öffnen</button>
               <small id="vl-connect-status" role="status">Die Freigabe ist 24 Stunden gültig; benötigt Athleten-Bearbeitungsrecht.</small>
               <button class="button button--secondary" type="button" data-open-view="video-statistics">Messungen ansehen</button>
