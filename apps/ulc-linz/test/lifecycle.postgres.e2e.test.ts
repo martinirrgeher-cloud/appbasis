@@ -305,7 +305,8 @@ async function applyManifestMigrations(
       migration !== "apps/ulc-linz/migrations/0015_ulc_linz_training_trainer_attendance.sql" &&
       migration !== "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql" &&
       migration !== "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
-      migration !== "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql"
+      migration !== "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
+      migration !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql"
     ) {
       throw new Error("ULC lifecycle E2E encountered an unexpected migration owner.");
     }
