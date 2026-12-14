@@ -53,7 +53,7 @@ if (baseUrl) {
   }
 }
 
-describeLocal("P4 protected production role admission on real disposable 72-table PostgreSQL", () => {
+describeLocal("P4 protected production role admission on real disposable 73-table PostgreSQL", () => {
   const admin = baseUrl ? createPostgresDatabase(baseUrl) : null;
   const secret = randomBytes(18).toString("hex");
   const erasureSecret = randomBytes(18).toString("hex");
@@ -136,9 +136,9 @@ describeLocal("P4 protected production role admission on real disposable 72-tabl
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as { owners: readonly { migrations: readonly string[] }[] };
     const migrations = manifest.owners.flatMap(x => x.migrations);
-    if (migrations.length !== 49 || new Set(migrations).size !== 49 ||
+    if (migrations.length !== 50 || new Set(migrations).size !== 50 ||
       !migrations.some(x => x.endsWith("0017_ulc_linz_training_subject_write_fence.sql"))) {
-      throw new Error("P4 requires exactly the published 49-migration v20 manifest.");
+      throw new Error("P4 requires exactly the published 50-migration v21 manifest.");
     }
     for (const path of migrations) {
       const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
@@ -149,7 +149,7 @@ describeLocal("P4 protected production role admission on real disposable 72-tabl
     const tables = await database().client.unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 72) throw new Error("P4 requires exactly 72 real tables with VideoLab schema v20.");
+    if (tables[0]?.count !== 73) throw new Error("P4 requires exactly 73 real tables with VideoLab schema v21.");
 
     // Grant only operations explicitly verified by the three production checks.
     // In particular NEVER GRANT any app access to the training-subject marker.
@@ -175,6 +175,7 @@ describeLocal("P4 protected production role admission on real disposable 72-tabl
       ["SELECT", "appbasis_training_documentation_subject_deletion"],
       // v20: the new subsystem is isolated; exact DML, no TRUNCATE/TRIGGER.
       ["SELECT, INSERT", "ulc_linz_video_catalog"],
+       ["SELECT, INSERT, UPDATE", "ulc_linz_video_athlete_selection"],
       ["SELECT, INSERT, UPDATE, DELETE", "ulc_linz_video_measurement"],
       ["SELECT, INSERT, DELETE", "ulc_linz_video_sync_grant"],
     ] as const;

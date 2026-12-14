@@ -74,6 +74,10 @@ test("VL05 exact DB70 before worker-first activation; DB73 only after full proof
   const v20={...row,tables:73,video_objects:11,video_ready:true,video_backup_ready:true};
   assert.equal(permanentProductionDbShape(row,{workerFirst:true}),70);
   assert.equal(permanentProductionDbShape(v20),73);
+  const v21={...v20,tables:74,selection_exists:true,selection_ready:true,selection_backup_ready:true};
+  assert.equal(permanentProductionDbShape(v21),74);
+  assert.equal(permanentProductionDbShape({...v21,selection_ready:false}),null);
+  assert.equal(permanentProductionDbShape({...v21,selection_backup_ready:false}),null);
   assert.equal(permanentProductionDbShape(v20,{workerFirst:true}),null);
   for(const x of [{...row,video_objects:1},{...v20,tables:71},{...v20,video_objects:10},
     {...v20,video_ready:false},{...v20,video_backup_ready:false},{...v20,role:"neondb_owner"},

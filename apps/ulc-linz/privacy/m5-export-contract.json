@@ -404,6 +404,11 @@
       "owner": "ulc-linz-lifecycle",
       "table": "ulc_linz_video_catalog",
       "privacyClass": "videolab-training-catalog-configuration"
+    },
+    {
+      "owner": "ulc-linz-lifecycle",
+      "table": "ulc_linz_video_athlete_selection",
+      "privacyClass": "videolab-athlete-selection"
     }
   ],
   "excludedPrivacyClasses": [
@@ -445,7 +450,8 @@
     "training-usage-subject-attribution",
     "athlete-video-timing-results",
     "videolab-sync-authorization-state",
-    "videolab-training-catalog-configuration"
+    "videolab-training-catalog-configuration",
+    "videolab-athlete-selection"
   ],
   "credentialFieldNames": [
     "password",

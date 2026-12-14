@@ -87,9 +87,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
     const paths = manifest.owners.flatMap(owner => owner.migrations);
     const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 49 || new Set(paths).size !== 49 ||
-        lifecycle?.schemaVersion !== 20 || lifecycle.migrations.length !== 20 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql")
+    if (paths.length !== 50 || new Set(paths).size !== 50 ||
+        lifecycle?.schemaVersion !== 21 || lifecycle.migrations.length !== 21 ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
       const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
@@ -100,7 +100,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const tables = await client().unsafe(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    expect(Number(tables[0]?.n)).toBe(72);
+    expect(Number(tables[0]?.n)).toBe(73);
     expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
     const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
     expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
@@ -114,6 +114,11 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
         [id, org],
       );
     }
+    expect(await repository().listAthletes(ORGANIZATION)).toEqual([]);
+    for(const id of [ATHLETE,TRAINING_MARKED,REMAINING]){
+      expect(await repository().setAthleteSelection(ORGANIZATION,id,true,false)).toBe(true);
+    }
+    expect(await repository().setAthleteSelection(OTHER_ORGANIZATION,OTHER_ATHLETE,true,false)).toBe(true);
     await client().unsafe(
       `INSERT INTO "user"(id,name,email,username,banned) VALUES('vl-test-trainer','VideoLab Test','vl-test@example.invalid','vl-test-trainer',false)`,
     );
@@ -142,6 +147,27 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const listed = await repo.list(ORGANIZATION, "2026-12-14", "2026-12-14");
     expect(listed.map(item => item.id)).toContain(run.id);
     expect(listed[0]?.marks).toEqual(run.marks);
+  });
+
+  it("defaults to opt-in, denies cross-organization and stale checkbox changes, retains history when disabled",async()=>{
+    const repo=repository();
+    const id="vl-opt-in-test";
+    await client().unsafe("INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,'Opt','In')",[id,ORGANIZATION]);
+    expect(await repo.athleteSelection(ORGANIZATION,id)).toBe(false);
+    expect(await repo.athleteSelection(OTHER_ORGANIZATION,id)).toBeNull();
+    expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).not.toContain(id);
+    expect(await repo.save(ORGANIZATION,measurement("vl-not-enabled",id))).toBe(false);
+    expect(await repo.setAthleteSelection(OTHER_ORGANIZATION,id,true,false)).toBe(false);
+    expect(await repo.setAthleteSelection(ORGANIZATION,id,true,false)).toBe(true);
+    expect(await repo.setAthleteSelection(ORGANIZATION,id,true,false)).toBe(false);
+    expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).toContain(id);
+    expect(await repo.save(ORGANIZATION,measurement("vl-enabled",id))).toBe(true);
+    expect(await repo.setAthleteSelection(ORGANIZATION,id,false,true)).toBe(true);
+    expect(await repo.athleteSelection(ORGANIZATION,id)).toBe(false);
+    await expect(client().unsafe("INSERT INTO ulc_linz_video_athlete_selection(organization_id,athlete_id,enabled) VALUES($1,$2,true)",[OTHER_ORGANIZATION,id])).rejects.toThrow();
+    expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).not.toContain(id);
+    expect(await repo.save(ORGANIZATION,measurement("vl-disabled",id))).toBe(false);
+    expect(await count("vl-enabled")).toBe(1);
   });
 
   it("does not allow cross-organization writes, reads, deletes or athlete reassignment", async () => {
@@ -238,8 +264,10 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
       [ORGANIZATION, TRAINING_MARKED],
     );
     expect(await count("vl-delete-training")).toBe(0);
-    await expect(repo.save(ORGANIZATION, measurement("vl-after-training-marker", TRAINING_MARKED)))
-      .rejects.toThrow();
+    expect(await repo.save(ORGANIZATION, measurement("vl-after-training-marker", TRAINING_MARKED))).toBe(false);
+    expect(await repo.setAthleteSelection(ORGANIZATION,TRAINING_MARKED,true,false)).toBe(false);
+    expect(await repo.setAthleteSelection(ORGANIZATION,ATHLETE,true,false)).toBe(false);
+    expect(await client().unsafe("SELECT athlete_id FROM ulc_linz_video_athlete_selection WHERE athlete_id IN ($1,$2)",[ATHLETE,TRAINING_MARKED])).toHaveLength(0);
     expect(await count("vl-keep-neighbor")).toBe(1);
     expect(await count("vl-other")).toBe(1);
   });

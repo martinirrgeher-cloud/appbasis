@@ -118,6 +118,30 @@ export async function videoLabHttpResponse(
     }
   }
 
+  // Only first-party athlete masterdata editors may change this preference.
+  if(sub==="/athlete-selection"&&(request.method==="GET"||request.method==="POST")){
+    if(origin===VIDEO_LAB_ORIGIN)return reply({error:"ORIGIN_DENIED"},403);
+    const scope=await deps.authorize(request.method==="POST"?"edit":"view");
+    if(scope instanceof Response)return scope;
+    if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503);
+    const validId=(x:unknown):x is string=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
+    if(request.method==="GET"){
+      const id=url.searchParams.get("athleteId");
+      if(!validId(id))return reply({error:"INVALID_ID"},400);
+      const enabled=await repo.athleteSelection(scope.organizationId,id);
+      return enabled===null?reply({error:"ATHLETE_NOT_FOUND"},404):reply({enabled,canEdit:scope.canEdit});
+    }
+    if(!scope.canEdit)return reply({error:"PERMISSION_DENIED"},403);
+    if(Number(request.headers.get("content-length")||"0")>2048)return reply({error:"TOO_LARGE"},413);
+    const raw=await request.text();if(raw.length>2048)return reply({error:"TOO_LARGE"},413);
+    let body:unknown;try{body=JSON.parse(raw);}catch{return reply({error:"INVALID_JSON"},400);}
+    if(!body||typeof body!=="object"||Array.isArray(body))return reply({error:"INVALID_SELECTION"},400);
+    const {athleteId,enabled,expectedEnabled}=body as Record<string,unknown>;
+    if(!validId(athleteId)||typeof enabled!=="boolean"||typeof expectedEnabled!=="boolean")return reply({error:"INVALID_SELECTION"},400);
+    const saved=await repo.setAthleteSelection(scope.organizationId,athleteId,enabled,expectedEnabled);
+    return saved?reply({enabled,canEdit:true}):reply({error:"ATHLETE_SELECTION_CONFLICT"},409);
+  }
+
   if (sub === "/statistics" && request.method === "GET") {
     if (origin === VIDEO_LAB_ORIGIN) return reply({ error: "ORIGIN_DENIED" }, 403);
     const scope = await deps.authorize("view");
@@ -140,12 +164,14 @@ export async function videoLabHttpResponse(
   if (!(await deps.grantCanEdit(grant))) return reply({ error: "LINK_PERMISSION_REVOKED" }, 403, external);
 
   if (sub === "/masterdata" && request.method === "GET") {
+    if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
     const [athletes,catalog]=await Promise.all([
       repo.listAthletes(grant.organizationId),repo.listCatalog(grant.organizationId),
     ]);
-    return reply({organizationId:grant.organizationId,athletes,catalog},200,external);
+    return reply({organizationId:grant.organizationId,athletes,catalog,selectionPolicy:"explicit-athlete-opt-in-v1",statisticsPolicy:"explicit-publish-v1"},200,external);
   }
   if (sub === "/athletes" && request.method === "GET") {
+    if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
     return reply({ athletes: await repo.listAthletes(grant.organizationId) }, 200, external);
   }
   if (sub === "/measurements" && request.method === "POST") {
@@ -154,7 +180,11 @@ export async function videoLabHttpResponse(
     const raw = await request.text();
     if (raw.length > 25000) return reply({ error: "TOO_LARGE" }, 413, external);
     try {
-      const measurement = parseVideoLabMeasurement(JSON.parse(raw));
+      const input=JSON.parse(raw);
+      // A stale v13 client must never upload every completed run implicitly.
+      if(input?.includeInStatistics!==true)return reply({error:"EXPLICIT_STATISTICS_REQUIRED"},426,external);
+      const measurement = parseVideoLabMeasurement(input);
+      if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
       const saved = await repo.save(grant.organizationId, measurement);
       if (!saved) return reply({ error: "ATHLETE_OR_CATALOG_MISMATCH_OR_OLD_REVISION" }, 409, external);
       return reply({ saved: true, id: measurement.id }, 200, external);
@@ -167,6 +197,10 @@ export async function videoLabHttpResponse(
   if (sub.startsWith("/measurements/") && request.method === "DELETE") {
     const id = sub.slice("/measurements/".length);
     if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id)) return reply({ error: "INVALID_ID" }, 400, external);
+    if(Number(request.headers.get("content-length")||"0")>1024)return reply({error:"TOO_LARGE"},413,external);
+    const raw=await request.text();if(raw.length>1024)return reply({error:"TOO_LARGE"},413,external);
+    let input;try{input=JSON.parse(raw);}catch{return reply({error:"EXPLICIT_STATISTICS_REQUIRED"},426,external);}
+    if(input?.removeFromStatistics!==true)return reply({error:"EXPLICIT_STATISTICS_REQUIRED"},426,external);
     await repo.remove(grant.organizationId, id);
     return reply({ deleted: true }, 200, external);
   }

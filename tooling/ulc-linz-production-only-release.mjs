@@ -31,7 +31,7 @@ import {
   isExactVl05Chain,verifyVl05F1Review,verifyVl05KnownFindings,
   VL05_F1_REVIEWED_HEAD,VL05_MODE,permanentProductionDbShape,readVl05F1Compare,
 } from "./ulc-linz-production-only-vl05.mjs";
-import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL}
+import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
@@ -563,6 +563,9 @@ async function dbReadOnly({workerFirst=false}={}){
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','INSERT') AS opt_insert,",
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS opt_delete,",
         "(" + ULC_VIDEOLAB_SCHEMA_PROBE_SQL + ") AS video_ready,",
+        "(" + ULC_VIDEOLAB_SELECTION_PROBE_SQL + ") AS selection_ready,",
+        "to_regclass('public.ulc_linz_video_athlete_selection') IS NOT NULL AS selection_exists,",
+        "CASE WHEN to_regclass('public.ulc_linz_video_athlete_selection') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_athlete_selection','SELECT') END AS selection_backup_ready,",
         "(SELECT count(*)::int FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('ulc_linz_video_catalog','ulc_linz_video_measurement','ulc_linz_video_sync_grant','ulc_video_measurement_org_date_idx','ulc_video_measurement_org_athlete_idx','ulc_video_sync_grant_expiry_idx')) +",
         "(SELECT count(*)::int FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('ulc_linz_video_measurement_write_fence','ulc_linz_video_erase_marked_athlete')) +",
         "(SELECT count(*)::int FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND NOT t.tgisinternal AND t.tgname IN ('ulc_linz_video_measurement_subject_fence','ulc_linz_video_delete_on_athlete_marker','ulc_linz_video_delete_on_training_subject_marker')) AS video_objects,",
@@ -572,7 +575,7 @@ async function dbReadOnly({workerFirst=false}={}){
       const x=rows?.[0];
       const tableCount=permanentProductionDbShape(x,{workerFirst});
       must(rows.length===1&&tableCount!==null,
-        "Production DB70/73 exact role/calendar/option/VideoLab ACL or object drift");
+        "Production DB70/73/74 exact role/calendar/option/VideoLab ACL or object drift");
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
         "JOIN public.appbasis_training_group g ON g.id=r.group_id",

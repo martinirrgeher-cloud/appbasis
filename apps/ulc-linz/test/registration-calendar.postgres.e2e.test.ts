@@ -50,11 +50,11 @@ if (!databaseUrl) {
         "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql";
       const restoredFence =
         "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
-      if (!installed.includes(candidate) || installed.length !== 49 ||
-          new Set(installed).size !== 49 ||
+      if (!installed.includes(candidate) || installed.length !== 50 ||
+          new Set(installed).size !== 50 ||
           installed.indexOf(candidate) !== installed.indexOf(originalFence) - 1 ||
           installed.indexOf(restoredFence) !== installed.indexOf(originalFence) + 1 ||
-          installed.at(-2) !== restoredFence || installed.at(-1) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql") {
+          installed.at(-3) !== restoredFence || installed.at(-2) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" || installed.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql") {
         throw new Error("G-04 current v20 calendar/fence release manifest is incomplete.");
       }
       for (const path of installed) {

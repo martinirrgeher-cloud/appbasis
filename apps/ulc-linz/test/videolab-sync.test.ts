@@ -63,7 +63,9 @@ describe("VideoLab endpoint isolation", () => {
   const url = new URL("https://ulc.example/api/modules/videolab/measurements");
   const repository = {
     authorize: vi.fn(async () => ({ organizationId: "club", identityId: "trainer" })),
+    selectionAvailable: vi.fn(async()=>true),
     save: vi.fn(async () => true),
+    remove: vi.fn(async () => undefined),
   } as unknown as PostgresUlcVideoLabRepository;
   const deps = {
     repository,
@@ -150,11 +152,22 @@ describe("VideoLab endpoint isolation", () => {
     expect(await response.json()).toEqual({error:"ACCOUNT_NOT_ELIGIBLE"});
   });
 
+  it("rejects automatic v13 upload and implicit deletion even with an active bearer grant",async()=>{
+    const headers={Authorization:"Bearer "+"a".repeat(64),Origin:"https://holy-base-908c.martin-irrgeher.workers.dev"};
+    const before=(repository.save as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect((await videoLabHttpResponse(new Request(url,{method:"POST",headers,body:JSON.stringify(valid)}),url,deps)).status).toBe(426);
+    expect((repository.save as ReturnType<typeof vi.fn>).mock.calls.length).toBe(before);
+    const del=new URL(url.href+"/run-123");
+    expect((await videoLabHttpResponse(new Request(del,{method:"DELETE",headers}),del,deps)).status).toBe(426);
+    expect(repository.remove).not.toHaveBeenCalled();
+    expect((await videoLabHttpResponse(new Request(del,{method:"DELETE",headers,body:JSON.stringify({removeFromStatistics:true})}),del,deps)).status).toBe(200);
+    expect(repository.remove).toHaveBeenCalledWith("club","run-123");
+  });
   it("allows explicit bearer-grant writes for a checked organization only", async () => {
     const response = await videoLabHttpResponse(new Request(url, {
       method: "POST",
       headers: { Authorization: "Bearer " + "a".repeat(64), Origin: "https://holy-base-908c.martin-irrgeher.workers.dev" },
-      body: JSON.stringify(valid),
+      body: JSON.stringify({...valid,includeInStatistics:true}),
     }), url, deps);
     expect(response.status).toBe(200);
     expect((repository.save as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toBe("club");
@@ -191,10 +204,30 @@ describe("VL-04 central catalog",()=>{
   it("returns athletes and the central catalog to the matching grant organization",async()=>{
     const url=new URL("https://ulc.example/api/modules/videolab/masterdata");
     const listCatalog=vi.fn(async()=>({...catalog,revision:1})),listAthletes=vi.fn(async()=>[{id:"athlete"}]);
-    const deps={repository:{authorize:vi.fn(async()=>({organizationId:"club",identityId:"trainer"})),listCatalog,listAthletes} as unknown as PostgresUlcVideoLabRepository,
+    const deps={repository:{authorize:vi.fn(async()=>({organizationId:"club",identityId:"trainer"})),listCatalog,listAthletes,selectionAvailable:vi.fn(async()=>true)} as unknown as PostgresUlcVideoLabRepository,
       authorize:vi.fn(async()=>({organizationId:"wrong",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
     const res=await videoLabHttpResponse(new Request(url,{headers:{Authorization:"Bearer "+"a".repeat(64),Origin:"https://holy-base-908c.martin-irrgeher.workers.dev"}}),url,deps);
     expect(res.status).toBe(200);expect(listCatalog).toHaveBeenCalledWith("club");expect(listAthletes).toHaveBeenCalledWith("club");
     expect(await res.json()).toMatchObject({organizationId:"club",catalog:{revision:1}});
+  });
+});
+
+describe("VL-06 athlete masterdata preference",()=>{
+  it("only lets the same-origin editor change the exact athlete in its own organization",async()=>{
+    const url=new URL("https://ulc.example/api/modules/videolab/athlete-selection");
+    const athleteSelection=vi.fn(async()=>false),setAthleteSelection=vi.fn(async()=>true);
+    const deps={repository:{athleteSelection,setAthleteSelection,selectionAvailable:vi.fn(async()=>true)} as unknown as PostgresUlcVideoLabRepository,
+      authorize:vi.fn(async()=>({organizationId:"club",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
+    const req=(origin?:string)=>new Request(url,{method:"POST",...(origin?{headers:{Origin:origin}}:{}),body:JSON.stringify({athleteId:"a1",enabled:true,expectedEnabled:false})});
+    expect((await videoLabHttpResponse(req("https://holy-base-908c.martin-irrgeher.workers.dev"),url,deps)).status).toBe(403);
+    expect((await videoLabHttpResponse(req(),url,{...deps,authorize:vi.fn(async()=>({organizationId:"club",canEdit:false}))})).status).toBe(403);
+    expect(setAthleteSelection).not.toHaveBeenCalled();
+    const get=new URL(url.href+"?athleteId=a1");
+    expect(await (await videoLabHttpResponse(new Request(get),get,deps)).json()).toEqual({enabled:false,canEdit:true});
+    expect(athleteSelection).toHaveBeenCalledWith("club","a1");
+    expect((await videoLabHttpResponse(req(),url,deps)).status).toBe(200);
+    expect(setAthleteSelection).toHaveBeenCalledWith("club","a1",true,false);
+    setAthleteSelection.mockResolvedValueOnce(false);
+    expect((await videoLabHttpResponse(req(),url,deps)).status).toBe(409);
   });
 });

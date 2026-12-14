@@ -75,12 +75,15 @@ test("P24: canonical athlete row and favorite advisory locks fail fast under dir
     ));
     const current=manifest.owners.flatMap(o=>o.migrations);
     assert.equal(manifest.owners.length,8);
-    assert.equal(current.length,49);
+    assert.equal(current.length,50);
     const videoLabV20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+    const videoLabV21 = "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
     const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
-    assert.equal(lifecycle?.schemaVersion, 20);
-    assert.equal(lifecycle?.migrations?.at(-1), videoLabV20);
+    assert.equal(lifecycle?.schemaVersion, 21);
+    assert.equal(lifecycle?.migrations?.at(-2), videoLabV20);
     assert.equal(current.filter(path => path === videoLabV20).length, 1);
+    assert.equal(lifecycle?.migrations?.at(-1), videoLabV21);
+    assert.equal(current.filter(path => path === videoLabV21).length, 1);
     // P24 intentionally evaluates the old 46-file schema plus its separate
     // 55P03 candidate. The newly published catalog fence would reject UPDATE
     // with 23514 first, invalidating this historical concurrency fixture.
@@ -96,7 +99,7 @@ test("P24: canonical athlete row and favorite advisory locks fail fast under dir
       "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
       v3Documentation,
     ]);
-    const migrations=current.filter(path=>path!==migration && path!==v3Documentation && path!==videoLabV20);
+    const migrations=current.filter(path=>path!==migration && path!==v3Documentation && path!==videoLabV20 && path!==videoLabV21);
     assert.equal(migrations.length,46);
     for(const path of migrations) {
       const sql=await readFile(new URL("../"+path,import.meta.url),"utf8");

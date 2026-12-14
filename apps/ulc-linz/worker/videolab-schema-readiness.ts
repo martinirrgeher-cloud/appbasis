@@ -54,11 +54,44 @@ THEN false ELSE
 END
 `;
 
+/** v21: separate exact preference shape and non-owning runtime ACL. */
+export const ULC_VIDEOLAB_SELECTION_PROBE_SQL=String.raw`
+CASE WHEN to_regclass('public.ulc_linz_video_athlete_selection') IS NULL
+  OR to_regprocedure('public.ulc_linz_video_athlete_selection_fence()') IS NULL
+THEN false ELSE
+  has_table_privilege(current_user,'public.ulc_linz_video_athlete_selection','SELECT')
+  AND has_table_privilege(current_user,'public.ulc_linz_video_athlete_selection','INSERT')
+  AND has_table_privilege(current_user,'public.ulc_linz_video_athlete_selection','UPDATE')
+  AND NOT has_table_privilege(current_user,'public.ulc_linz_video_athlete_selection','DELETE,TRUNCATE,TRIGGER')
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+    WHERE c.conrelid=to_regclass('public.ulc_linz_video_athlete_selection')
+      AND c.confrelid=to_regclass('public.appbasis_athlete') AND c.contype='f'
+      AND c.confdeltype='c' AND c.convalidated)
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+    WHERE c.conrelid=to_regclass('public.ulc_linz_video_athlete_selection')
+      AND c.contype='p' AND pg_get_constraintdef(c.oid)='PRIMARY KEY (organization_id, athlete_id)')
+  AND (SELECT jsonb_agg(jsonb_build_array(a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull) ORDER BY a.attname)
+    FROM pg_catalog.pg_attribute a WHERE a.attrelid=to_regclass('public.ulc_linz_video_athlete_selection')
+      AND a.attnum>0 AND NOT a.attisdropped)='[["athlete_id","text",true],["enabled","boolean",true],["organization_id","text",true]]'::jsonb
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+    JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid
+    WHERE t.tgrelid=to_regclass('public.ulc_linz_video_athlete_selection') AND NOT t.tgisinternal
+      AND t.tgname='ulc_linz_video_selection_subject_fence' AND t.tgtype=23
+      AND t.tgenabled IN ('O','A') AND f.oid=to_regprocedure('public.ulc_linz_video_athlete_selection_fence()')
+      AND f.prosecdef AND NOT has_function_privilege('public',f.oid,'EXECUTE'))
+  AND position('ulc_linz_video_athlete_selection' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_measurement_write_fence()')))>0
+  AND position('ulc_linz_video_athlete_selection' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_erase_marked_athlete()')))>0
+END
+`;
+
 export function isUlcCurrentSchemaAccepted(
   publicTables: unknown,
   optionReady: unknown,
   videoLabReady: unknown,
+  selectionReady: unknown = false,
 ): boolean {
+  if(selectionReady===true)return videoLabReady===true &&
+    ((publicTables===73 && optionReady!==true)||(publicTables===74 && optionReady===true));
   return publicTables === 69 ||
     (publicTables === 70 && optionReady === true) ||
     (publicTables === 72 && optionReady !== true && videoLabReady === true) ||
@@ -70,8 +103,10 @@ export function isUlcT54SchemaAccepted(
   publicTables: unknown,
   optionReady: unknown,
   videoLabReady: unknown,
+  selectionReady: unknown = false,
 ): boolean {
-  if (target === "preview") return publicTables === 70;
+  if (target === "preview") return publicTables === 70 && selectionReady!==true;
+  if(selectionReady===true)return publicTables===74 && optionReady===true && videoLabReady===true;
   return (publicTables === 70 && optionReady === true) ||
     (publicTables === 73 && optionReady === true && videoLabReady === true);
 }

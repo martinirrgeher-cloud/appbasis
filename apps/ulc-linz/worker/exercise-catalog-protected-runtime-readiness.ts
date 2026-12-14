@@ -1,4 +1,4 @@
-import { ULC_VIDEOLAB_SCHEMA_PROBE_SQL, isUlcCurrentSchemaAccepted, isUlcT54SchemaAccepted } from "./videolab-schema-readiness";
+import { ULC_VIDEOLAB_SELECTION_PROBE_SQL, ULC_VIDEOLAB_SCHEMA_PROBE_SQL, isUlcCurrentSchemaAccepted, isUlcT54SchemaAccepted } from "./videolab-schema-readiness";
 /**
  * P2-A: exclusively read-only readiness check for the isolated Preview
  * exercise-catalog protected writer. The 69-table Preview case additionally
@@ -87,6 +87,7 @@ async function assertProtectedCatalogReadiness(
           (SELECT count(*)::int FROM pg_catalog.pg_tables
             WHERE schemaname = 'public') AS public_tables,
           ${ULC_VIDEOLAB_SCHEMA_PROBE_SQL} AS videolab_schema_ready,
+          ${ULC_VIDEOLAB_SELECTION_PROBE_SQL} AS videolab_selection_ready,
           -- Exact 70-table T29 requires the new options schema and DML rights;
           -- historical 68/69-table admissions stay unchanged.
           CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
@@ -179,7 +180,7 @@ async function assertProtectedCatalogReadiness(
       const row = rows?.[0];
       if (
         rows?.length !== 1 ||
-        (t54Delete && !isUlcT54SchemaAccepted(environment, row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready)) ||
+        (t54Delete && !isUlcT54SchemaAccepted(environment, row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready)) ||
         row?.database_name !== (environment === "production" ? "neondb" : "appbasis_ulc_linz_preview") ||
         row?.principal_name !== (environment === "production" ? "ulc_linz_application" : "appbasis_ulc_linz_preview_application") ||
         !(
@@ -190,7 +191,7 @@ async function assertProtectedCatalogReadiness(
             row?.training_subject_marker_exists === false &&
             row?.training_subject_fence_triggers === 0 &&
             row?.may_access_training_subject_marker === false) ||
-          (isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready) &&
+          (isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready) &&
             row?.training_subject_marker_exists === true &&
             row?.training_subject_fence_triggers === 3 &&
             row?.may_access_training_subject_marker === false)

@@ -147,8 +147,10 @@ export function permanentProductionDbShape(row,{workerFirst=false}={}){
   if(row?.database!=="neondb"||row.role!=="ulc_linz_application"||
     row.options!==true||row.rules!==true||row.exceptions!==true||
     row.opt_insert!==true||row.opt_delete!==true)return null;
-  if(row.tables===70&&row.video_objects===0&&row.video_ready===false)return 70;
-  if(!workerFirst&&row.tables===73&&row.video_objects===11&&
-    row.video_ready===true&&row.video_backup_ready===true)return 73;
+  if(row.tables===70&&row.video_objects===0&&row.video_ready===false&&row.selection_exists!==true&&row.selection_ready!==true)return 70;
+  if(!workerFirst&&row.video_objects===11&&row.video_ready===true&&row.video_backup_ready===true){
+    if(row.tables===73&&row.selection_exists!==true&&row.selection_ready!==true)return 73;
+    if(row.tables===74&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true)return 74;
+  }
   return null;
 }

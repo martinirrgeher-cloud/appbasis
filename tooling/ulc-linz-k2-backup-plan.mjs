@@ -129,11 +129,24 @@ export function ulcRestoreIntegritySql(databaseName) {
     "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND contype='f' AND confrelid=to_regclass('public.appbasis_athlete') AND confdeltype='c')=1",
     videoFenceSql,
   ].join(" AND ");
-  const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL";
+  const selection = "to_regclass('public.ulc_linz_video_athlete_selection')";
+  const selectionShape = [
+    selection+" IS NOT NULL",
+    columnsMatch(selection,[["athlete_id","text",true],["enabled","boolean",true],["organization_id","text",true]]),
+    indexesMatch(selection,["CREATE UNIQUE INDEX ulc_linz_video_athlete_selection_pkey ON public.ulc_linz_video_athlete_selection USING btree (organization_id, athlete_id)"]),
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+selection+" AND confrelid=to_regclass('public.appbasis_athlete') AND contype='f' AND confdeltype='c' AND convalidated)=1",
+    "(SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid WHERE t.tgrelid="+selection+" AND NOT t.tgisinternal AND t.tgname='ulc_linz_video_selection_subject_fence' AND t.tgtype=23 AND t.tgenabled IN ('O','A') AND f.oid=to_regprocedure('public.ulc_linz_video_athlete_selection_fence()') AND f.prosecdef AND NOT has_function_privilege('public',f.oid,'EXECUTE'))=1",
+    "position('ulc_linz_video_athlete_selection' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_measurement_write_fence()')))>0",
+    "position('ulc_linz_video_athlete_selection' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_erase_marked_athlete()')))>0",
+  ].join(" AND ");
+  const noSelection = selection+" IS NULL";
+  const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL AND "+noSelection;
   const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
     publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
-    publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+") OR ("+
-    publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+"))";
+    publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+noSelection+") OR ("+
+    publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+noSelection+") OR ("+
+    publicTables + "=73 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+") OR ("+
+    publicTables + "=74 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+"))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,

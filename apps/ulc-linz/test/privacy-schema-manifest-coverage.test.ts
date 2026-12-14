@@ -58,7 +58,7 @@ async function json<T>(path: string): Promise<T> {
 }
 
 describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", () => {
-  it("matches all 49 manifest-owned migration paths and owner schema versions exactly", async () => {
+  it("matches all 50 manifest-owned migration paths and owner schema versions exactly", async () => {
     const manifest = await json<DatabaseManifest>("../appbasis.database.json");
     const inventory = await json<PrivacyInventory>(
       "../privacy/m5-data-inventory.json",
@@ -66,8 +66,8 @@ describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", ()
     const declared = manifest.owners.flatMap((owner) => owner.migrations);
     const recorded = inventory.persistentOwners.flatMap((owner) => owner.migrations);
 
-    expect(declared).toHaveLength(49);
-    expect(new Set(declared).size).toBe(49);
+    expect(declared).toHaveLength(50);
+    expect(new Set(declared).size).toBe(50);
     expect(recorded).toEqual(declared);
     const selectedFields = (owner: ManifestOwner) => ({
       id: owner.id,
@@ -79,15 +79,15 @@ describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", ()
     expect(inventory.scope).toContain("not-runtime-evidence");
     expect(inventory.repositorySchemaReview).toMatchObject({
       sourceManifest: "apps/ulc-linz/appbasis.database.json",
-      declaredMigrationCount: 49,
-      declaredTableCount: 72,
-      expectedLifecycleSchemaVersion: 20,
+      declaredMigrationCount: 50,
+      declaredTableCount: 73,
+      expectedLifecycleSchemaVersion: 21,
       previousRecordedMigrations: 41,
       readiness: "blocked-do-not-interpret-as-operator-approval",
     });
   });
 
-  it("enumerates all 72 static CREATE TABLE declarations without missing or invented tables", async () => {
+  it("enumerates all 73 static CREATE TABLE declarations without missing or invented tables", async () => {
     const manifest = await json<DatabaseManifest>("../appbasis.database.json");
     const inventory = await json<PrivacyInventory>(
       "../privacy/m5-data-inventory.json",
@@ -113,8 +113,8 @@ describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", ()
 
     const sort = (rows: readonly { id: string; owner: string }[]) =>
       rows.map((row) => row.owner + "/" + row.id).sort();
-    expect(declarations).toHaveLength(72);
-    expect(new Set(sort(declarations)).size).toBe(72);
+    expect(declarations).toHaveLength(73);
+    expect(new Set(sort(declarations)).size).toBe(73);
     expect(sort(inventory.persistentTables)).toEqual(sort(declarations));
   });
 
@@ -123,8 +123,8 @@ describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", ()
       "../privacy/m5-data-inventory.json",
     );
     const review = inventory.repositorySchemaReview;
-    expect(review.newlyRecordedMigrations).toHaveLength(8);
-    expect(review.migrationChanges).toHaveLength(8);
+    expect(review.newlyRecordedMigrations).toHaveLength(9);
+    expect(review.migrationChanges).toHaveLength(9);
     expect(review.historyV16MigrationChanges).toHaveLength(7);
 
     for (const risk of review.migrationChanges) {

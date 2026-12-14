@@ -46,10 +46,12 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     ));
     assert.equal(manifest.owners.length,8);
     const all=manifest.owners.flatMap(owner=>owner.migrations);
-    assert.equal(all.length,49);
+    assert.equal(all.length,50);
     const videoLabV20="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+    const videoLabV21="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
     assert.equal(all.filter(path=>path===videoLabV20).length,1);
-    const paths=all.filter(path=>path!==videoLabV20);
+    assert.equal(all.filter(path=>path===videoLabV21).length,1);
+    const paths=all.filter(path=>path!==videoLabV20 && path!==videoLabV21);
     assert.equal(paths.length,48);
     assert.equal(new Set(paths).size,48);
     for(const path of paths){
@@ -161,8 +163,15 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(await verified(),false,"missing catalog reference must fail");
     await query("ALTER TABLE public.ulc_linz_video_measurement ADD CONSTRAINT ulc_video_measurement_catalog_fk FOREIGN KEY (organization_id,catalog_revision) REFERENCES ulc_linz_video_catalog(organization_id,revision)");
     assert.equal(await verified(),true);
+    const selectionSource=await readFile(new URL("../"+videoLabV21,import.meta.url),"utf8");
+    for(const stmt of statements(selectionSource))await query(stmt);
+    assert.equal((await query("SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.count,74);
+    assert.equal(await verified(),true,"exact v21 restore must pass");
+    await query("ALTER TABLE public.ulc_linz_video_athlete_selection DISABLE TRIGGER ulc_linz_video_selection_subject_fence");
+    assert.equal(await verified(),false,"disabled selection fence must fail");
+    await query("ALTER TABLE public.ulc_linz_video_athlete_selection ENABLE TRIGGER ulc_linz_video_selection_subject_fence");
     await query("DROP TABLE public.ulc_linz_exercise_option");
-    assert.equal(await verified(),true,"canonical v20 schema without optional T29 table must pass");
+    assert.equal(await verified(),true,"canonical v21 schema without optional T29 table must pass");
     // Historical Preview archives intentionally have the old minimal scope.
     const preview=await query(ulcRestoreIntegritySql("appbasis_ulc_linz_preview"));
     assert.equal(preview[0]?.restored_integrity_ok,true);

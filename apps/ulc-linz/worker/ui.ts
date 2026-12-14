@@ -348,6 +348,11 @@ ${ULC_START_HELP_HTML}
                   <div class="masterdata-athlete-body">
                     <section id="athlete-detail">
                       <p class="masterdata-athlete-note" id="athlete-detail-notes" hidden></p>
+                      <label class="setting-checkbox">
+                        <input id="vl-athlete-enabled" type="checkbox" disabled />
+                        <span>Für VideoLab freigeben</span>
+                      </label>
+                      <p class="settings-note" id="vl-athlete-selection-status" role="status"></p>
                       <div class="masterdata-athlete-actions" id="athlete-detail-actions">
                         <button class="button button--secondary" id="athlete-detail-edit" type="button"><span aria-hidden="true">✎</span> Bearbeiten</button>
                         <button class="button button--secondary" id="athlete-detail-contact-new" type="button"><span aria-hidden="true">＋</span> Kontakt</button>
@@ -831,7 +836,7 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
 
             <article class="card utility-card">
               <div><p class="eyebrow">Videoanalyse</p><h2>VideoLab – Zeitmessung</h2>
-                <p>Installierbare Handy-App. Neue Messungen werden sicher mit ULC-Athleten synchronisiert. Die Videos bleiben am Gerät.</p>
+                <p>Installierbare Handy-App. Nur ausdrücklich bestätigte Messungen freigegebener Athleten werden in die Vereinsstatistik aufgenommen. Videos bleiben am Gerät.</p>
               </div>
               <a class="button button--secondary" href="https://holy-base-908c.martin-irrgeher.workers.dev/" target="_blank" rel="noopener noreferrer">VideoLab öffnen / installieren</a>
               <small>Nach dem Öffnen im Browser-Menü „App installieren“ wählen.</small>
@@ -843,7 +848,7 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
         </section>
         <section class="app-section" data-app-section="video-statistics" id="video-statistics" hidden>
           <section class="hero"><p class="eyebrow">Statistik</p><h1>Zeitmessung</h1>
-            <p class="summary">Alle mit VideoLab synchronisierten Messungen.</p>
+            <p class="summary">Ausdrücklich in die Statistik aufgenommene Zeitmessungen.</p>
           </section>
           <div class="vl-filters">
             <label>Von <input id="vl-stats-from" type="date" /></label>
@@ -4139,7 +4144,9 @@ window.addEventListener("resize", () => {
 function showAppSection(section) {
   const allowed =
     section === "home" ||
-    ((section === "useful" || section === "countdown") && countdownReady) ||
+    (section === "useful" && (countdownReady || masterdataReady)) ||
+    (section === "countdown" && countdownReady) ||
+    (section === "video-statistics" && masterdataReady) ||
     (section === "masterdata" && masterdataReady) ||
     (section === "users" && userAdminReady) ||
     (section === "registration" && selfRegistrationReady) ||
@@ -4177,6 +4184,7 @@ function showAppSection(section) {
   if (navStartedAt !== null) {
     ulcPerf.record(ulcPerf.navigationLabel(target), ulcPerf.now() - navStartedAt);
   }
+  if (target === "video-statistics") document.dispatchEvent(new Event("ulc-videolab-statistics-open"));
   if (target === "masterdata") void loadMasterdata();
   if (target === "users") void prepareUserAdminView();
   if (target === "registration") prepareSelfRegistrationView();

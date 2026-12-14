@@ -31,6 +31,20 @@ function owner(manifest,id,version,count) {
 }
 
 export function buildUlc69ManifestProposal(appManifest,catalogModule) {
+  // Preserve the historic projection; remove only the exact additive v21 tail.
+  if (appManifest?.application === "ulc-linz" &&
+      appManifest.manifestVersion === 1 &&
+      appManifest.owners?.flatMap(x => x.migrations ?? []).length === 50) {
+    const review = structuredClone(appManifest);
+    const lifecycle = review.owners.find(x => x.id === "ulc-linz-lifecycle");
+    if (lifecycle?.schemaVersion !== 21 || lifecycle.migrations.length !== 21 ||
+        lifecycle.migrations.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" ||
+        lifecycle.migrations.at(-2) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql")
+      block("current v21 VideoLab selection migration drift");
+    lifecycle.schemaVersion = 20;
+    lifecycle.migrations.pop();
+    appManifest = review;
+  }
   // Review-only backward projection of the EXACT v20 VideoLab append.
   // Never apply historical migration plans to a populated database.
   if (appManifest?.application === "ulc-linz" &&
