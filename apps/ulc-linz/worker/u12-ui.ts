@@ -29,7 +29,7 @@ export const ULC_U12_HTML = `
               <div class="card u12-savebar ab-surface">
                 <div>
                   <strong id="u12-count">0 von 0 anwesend</strong>
-                  <small id="u12-save-state" role="status" aria-live="polite" aria-atomic="true">Training auswählen</small>
+                  <small class="app-save-state" id="u12-save-state" data-state="neutral" role="status" aria-live="polite" aria-atomic="true">Training auswählen</small>
                 </div>
                 <button class="button button--secondary" type="button" id="u12-save" aria-label="Speichern erneut versuchen" hidden disabled>Erneut versuchen</button>
               </div>
@@ -730,6 +730,14 @@ function refreshU12Controls() {
       (open > 0 ? " · " + open + " offen" : "");
   }
   if (u12Ui.saveState) {
+    const attendanceUnconfirmed = u12HasUnconfirmedAnswers();
+    const attendanceDirty = u12DirtyDates.size > 0;
+    u12Ui.saveState.dataset.state = u12Saving ? "saving" :
+      u12Conflict || u12AutoSaveFailed ? "error" :
+      attendanceDirty && u12IsOffline() ? "offline" :
+      attendanceDirty ? "dirty" :
+      u12Loading || !u12Snapshot || !u12WriteAllowed || cancelled ||
+        !u12Snapshot.session || attendanceUnconfirmed ? "neutral" : "saved";
     u12Ui.saveState.textContent = u12Saving ? "Speichert …" :
       u12Conflict ? "Konflikt – Liste bitte neu laden" :
       !u12WriteAllowed ? "Keine Schreibberechtigung" :
@@ -743,7 +751,7 @@ function refreshU12Controls() {
         ? "Kategorie auswählen · Speichern pausiert" :
       u12DirtyDates.size > 0 ? "Ungespeichert – Autosave ausstehend" :
       u12Snapshot.session === null ? "Noch kein Training erfasst" :
-      u12HasUnconfirmedAnswers() ? "Nicht bearbeitete Einträge bleiben unverändert" :
+      attendanceUnconfirmed ? "Nicht bearbeitete Einträge bleiben unverändert" :
       "Automatisch gespeichert";
   }
   const participantsById = new Map((u12Snapshot?.participants ?? [])

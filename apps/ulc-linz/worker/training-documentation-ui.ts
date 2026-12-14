@@ -77,7 +77,7 @@ export const ULC_TRAINING_DOCUMENTATION_HTML = `
 
               <section class="card training-documentation-savebar" id="training-documentation-savebar" hidden>
                 <div>
-                  <strong id="training-documentation-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</strong>
+                  <strong class="app-save-state" id="training-documentation-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</strong>
                   <small>Änderungen werden automatisch gespeichert.</small>
                 </div>
                 <div class="training-documentation-save-actions">

@@ -77,7 +77,7 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <div>
                     <p class="eyebrow">Tagesplan</p>
                     <h2 id="training-plan-editor-title">Training bearbeiten</h2>
-                    <span class="training-plan-save-state" id="training-plan-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</span>
+                    <span class="training-plan-save-state app-save-state" id="training-plan-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</span>
                   </div>
                   <div class="training-plan-header-actions">
                     <button class="button button--secondary training-plan-mini" id="training-plan-prev-athlete" type="button" aria-label="Vorheriger Athlet" title="Vorheriger Athlet">←</button>
@@ -447,18 +447,6 @@ export const ULC_TRAINING_PLANS_CSS = `
   display: grid;
   gap: 8px;
 }
-.training-plan-save-state {
-  display: inline-flex;
-  border-radius: 999px;
-  padding: 3px 8px;
-  background: var(--muted);
-  color: var(--secondary);
-  font-size: .74rem;
-}
-.training-plan-save-state[data-state="dirty"] { background: #fef3c7; color: #92400e; }
-.training-plan-save-state[data-state="saving"] { background: #dbeafe; color: #1d4ed8; }
-.training-plan-save-state[data-state="error"],
-.training-plan-save-state[data-state="conflict"] { background: var(--danger-surface); color: var(--danger); }
 .training-plan-body { display: grid; gap: 12px; padding: 12px; }
 .training-plan-note-card,
 .training-plan-items-card { padding: 12px; }

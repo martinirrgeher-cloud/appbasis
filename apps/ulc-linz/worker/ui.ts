@@ -120,7 +120,10 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
 
       <div id="app-view" hidden>
         <p class="message message--error app-session-message" id="app-session-message" role="alert" hidden></p>
-        <p class="app-background-save-status" id="app-background-save-status" role="status" aria-live="polite" hidden></p>
+        <div class="app-background-save-status" id="app-background-save-status" role="status" aria-live="polite" aria-atomic="true" hidden>
+          <span class="app-background-save-status__message" id="app-background-save-message"></span>
+          <button class="button button--secondary app-background-save-return" id="app-background-save-return" type="button" hidden>Bereich öffnen</button>
+        </div>
         <nav class="app-nav" aria-label="Hauptnavigation">
           <div class="app-nav__primary" id="app-nav-primary">
             <button class="app-nav__link is-active" type="button" data-nav-view="home" data-nav-priority="0">Start</button>
@@ -1068,6 +1071,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   bottom: calc(72px + env(safe-area-inset-bottom));
   left: 12px;
   z-index: 29;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   width: max-content;
   max-width: min(calc(100% - 24px), 36rem);
   margin: 0 auto;
@@ -1081,9 +1089,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   box-shadow: 0 5px 16px rgb(15 23 42 / 12%);
   pointer-events: none;
 }
+.app-background-save-status__message { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.app-background-save-status[data-state="failed"] { pointer-events: auto; }
+.app-background-save-return { min-height: 44px; flex: 0 0 auto; padding: 6px 10px; white-space: normal; }
+/* F1.2: one save-state visual contract for Stammdaten, Blocks, Plans,
+   Documentation and the three attendance views; writer/CAS logic unchanged. */
 .app-save-state {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   min-height: 28px;
   padding: 4px 10px;
   border-radius: 999px;
@@ -1091,12 +1105,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   color: var(--secondary);
   font-size: .75rem;
   font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .app-save-state[hidden] { display: none !important; }
-.app-save-state[data-state="dirty"] { background: #fef3c7; color: #92400e; }
+.app-save-state[data-state="dirty"],
+.app-save-state[data-state="draft"],
+.app-save-state[data-state="offline"] { background: #fef3c7; color: #92400e; }
 .app-save-state[data-state="saving"] { background: #dbeafe; color: #1d4ed8; }
 .app-save-state[data-state="saved"] { background: #dcfce7; color: #166534; }
-.app-save-state[data-state="error"] { background: var(--danger-surface); color: var(--danger); }
+.app-save-state[data-state="error"],
+.app-save-state[data-state="conflict"] { background: var(--danger-surface); color: var(--danger); }
 .app-background-save-status[data-state="failed"] {
   color: #991b1b;
   border-color: #fca5a5;
@@ -2492,6 +2511,8 @@ const elements = {
   headerSignOut: document.querySelector("#app-header-sign-out"),
   appSessionMessage: document.querySelector("#app-session-message"),
   backgroundSaveStatus: document.querySelector("#app-background-save-status"),
+  backgroundSaveMessage: document.querySelector("#app-background-save-message"),
+  backgroundSaveReturn: document.querySelector("#app-background-save-return"),
   welcomeEyebrow: document.querySelector("#welcome-eyebrow"),
   appMessage: document.querySelector("#app-message"),
   countdownQuickAction: document.querySelector("#countdown-quick-action"),
@@ -3145,22 +3166,37 @@ const attendanceSectionNames = {
 
 function refreshBackgroundAttendanceSaveStatus() {
   const status = elements.backgroundSaveStatus;
-  if (!status) return;
+  const message = elements.backgroundSaveMessage;
+  const returnButton = elements.backgroundSaveReturn;
+  if (!status || !message || !returnButton) return;
   const failed = [...failedBackgroundAttendanceSaves];
   if (failed.length > 0) {
     status.dataset.state = "failed";
-    status.textContent = "Nicht gespeichert: " +
+    // A lost POST response is ambiguous: do not claim that it definitely
+    // failed, and never retry it just because the user changes views.
+    message.textContent = "Speicherstand unklar: " +
       failed.map((section) => attendanceSectionNames[section]).join(", ") +
-      ". Zurückwechseln und Änderungen prüfen.";
+      ". Zurückwechseln und Änderungen im betroffenen Bereich prüfen.";
+    returnButton.dataset.section = failed[0];
+    returnButton.textContent = "Bereich öffnen: " + attendanceSectionNames[failed[0]];
   } else if (backgroundAttendanceSaves.size > 0) {
     status.dataset.state = "saving";
-    status.textContent = "Speichert im Hintergrund – du kannst weiterarbeiten.";
+    message.textContent = "Speichert im Hintergrund – du kannst weiterarbeiten.";
   } else {
-    status.textContent = "";
+    message.textContent = "";
     status.removeAttribute("data-state");
   }
+  returnButton.hidden = failed.length === 0;
+  if (failed.length === 0) delete returnButton.dataset.section;
   status.hidden = failed.length === 0 && backgroundAttendanceSaves.size === 0;
 }
+elements.backgroundSaveReturn?.addEventListener("click", () => {
+  const section = elements.backgroundSaveReturn.dataset.section;
+  if (!failedBackgroundAttendanceSaves.has(section)) return;
+  // Navigation only: local drafts/revisions remain in their mounted editors.
+  // Recovery is deliberately explicit and never replays an uncertain POST.
+  void navigateAppSection(section);
+});
 
 function clearBackgroundAttendanceSaveError(section) {
   failedBackgroundAttendanceSaves.delete(section);

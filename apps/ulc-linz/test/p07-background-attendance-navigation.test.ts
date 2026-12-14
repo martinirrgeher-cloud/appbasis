@@ -49,6 +49,13 @@ function setup({
       if (key === "data-state") delete this.dataset.state;
     }),
   };
+  const message = { textContent: "" };
+  const returnButton = {
+    hidden: true,
+    textContent: "",
+    dataset: {} as Record<string, string>,
+    addEventListener: vi.fn(),
+  };
   const show = vi.fn();
   const doc = {
     querySelector: vi.fn(() => ({ dataset: { appSection: current } })),
@@ -65,7 +72,8 @@ function setup({
   const u14 = current === "u14" ? flush : vi.fn(async () => true);
   const kids = current === "kids" ? flush : vi.fn(async () => true);
   const result = build(
-    { backgroundSaveStatus: status }, doc, show,
+    { backgroundSaveStatus: status, backgroundSaveMessage: message,
+      backgroundSaveReturn: returnButton }, doc, show,
     false, new Set(dirty ? ["2026-11-15"] : []), failed, false, u12,
     false, new Set(dirty ? ["2026-11-15"] : []), failed, false, u14,
     false, new Set(dirty ? ["2026-11-15"] : []), failed, false, kids,
@@ -76,7 +84,7 @@ function setup({
     failedBackgroundAttendanceSaves: Set<string>;
     clearBackgroundAttendanceSaveError: (section: string) => void;
   };
-  return { ...result, show, status, u12, u14, kids };
+  return { ...result, show, status, message, returnButton, u12, u14, kids };
 }
 
 describe("P07 mobile attendance: nonblocking main navigation", () => {
@@ -89,7 +97,7 @@ describe("P07 mobile attendance: nonblocking main navigation", () => {
     expect(app.show).toHaveBeenCalledOnce();
     expect(app.show).toHaveBeenCalledWith("training-plans");
     expect(app.status.hidden).toBe(false);
-    expect(app.status.textContent).toContain("im Hintergrund");
+    expect(app.message.textContent).toContain("im Hintergrund");
     expect(await navigation).toBe(true);
 
     await Promise.resolve();
@@ -115,8 +123,8 @@ describe("P07 mobile attendance: nonblocking main navigation", () => {
       delayed.resolve(false);
       await vi.waitFor(() => expect(app.status.dataset.state).toBe("failed"));
       expect(app.failedBackgroundAttendanceSaves.has(current)).toBe(true);
-      expect(app.status.textContent).toContain("Nicht gespeichert");
-      expect(app.status.textContent).toContain(
+      expect(app.message.textContent).toContain("Speicherstand unklar");
+      expect(app.message.textContent).toContain(
         current === "kids" ? "Kindertraining" : current.toUpperCase(),
       );
       expect(app.status.hidden).toBe(false);
@@ -130,7 +138,7 @@ describe("P07 mobile attendance: nonblocking main navigation", () => {
     expect(app.show).toHaveBeenCalledWith("registration");
     expect(flush).not.toHaveBeenCalled();
     expect(app.status.dataset.state).toBe("failed");
-    expect(app.status.textContent).toContain("Zurückwechseln");
+    expect(app.message.textContent).toContain("Zurückwechseln");
   });
 
   it("clears a stale global failure after confirmed manual retry in any youth view", async () => {
@@ -170,7 +178,8 @@ describe("P07 mobile attendance: nonblocking main navigation", () => {
 
   it("shows one compact, accessible and pointer-transparent saving message", () => {
     expect(ULC_LINZ_APP_HTML).toContain('id="app-background-save-status"');
-    expect(ULC_LINZ_APP_HTML).toContain('role="status" aria-live="polite" hidden');
+    expect(ULC_LINZ_APP_HTML).toContain('role="status" aria-live="polite" aria-atomic="true" hidden');
+    expect(ULC_LINZ_APP_HTML).toContain('id="app-background-save-return"');
     expect(ULC_LINZ_APP_CSS).toContain(".app-background-save-status[hidden]");
     expect(ULC_LINZ_APP_CSS).toContain("pointer-events: none;");
     expect(ULC_LINZ_APP_CSS).toContain('.app-background-save-status[data-state="failed"]');
