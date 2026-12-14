@@ -39,3 +39,21 @@ CREATE TABLE ulc_linz_video_sync_grant (
 );
 --> statement-breakpoint
 CREATE INDEX ulc_video_sync_grant_expiry_idx ON ulc_linz_video_sync_grant(expires_at);
+
+--> statement-breakpoint
+-- Deletion is immediate when the canonical athlete deletion marker is written;
+-- physical athlete erasure is also covered by the FK ON DELETE CASCADE above.
+CREATE OR REPLACE FUNCTION ulc_linz_video_erase_marked_athlete()
+RETURNS trigger LANGUAGE plpgsql AS $erase$
+BEGIN
+  IF NEW.entity_type = 'athlete' THEN
+    DELETE FROM ulc_linz_video_measurement
+    WHERE organization_id = NEW.organization_id AND athlete_id = NEW.entity_id;
+  END IF;
+  RETURN NEW;
+END;
+$erase$;
+--> statement-breakpoint
+CREATE TRIGGER ulc_linz_video_delete_on_athlete_marker
+AFTER INSERT ON appbasis_athletes_deletion
+FOR EACH ROW EXECUTE FUNCTION ulc_linz_video_erase_marked_athlete();
