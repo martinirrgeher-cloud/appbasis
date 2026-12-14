@@ -60,6 +60,27 @@ export function isExactVl05Chain({baseline,compare,mainSha}={}){
     VL05_CHAIN.every((x,i)=>compare.commits[i]?.sha===x.merge)&&
     compare.commits[3]?.sha===mainSha&&!VL05_CHAIN.some(x=>x.merge===mainSha);
 }
+/** Read the pinned historical objects from GitHub compare, not from local
+ * Git: a squash merge and deleted PR branch need not retain those objects
+ * in a full-depth checkout. Exactly one direct child, exact base, complete
+ * three-file delta, and no rename or unexpected status are accepted. */
+export function readVl05F1Compare(compare){
+  const reviewed=VL05_F1_REVIEWED_HEAD,head=VL05_CHAIN[0].head;
+  must(compare?.status==="ahead"&&compare.ahead_by===1&&compare.behind_by===0&&
+    compare.total_commits===1&&compare.base_commit?.sha===reviewed&&
+    compare.merge_base_commit?.sha===reviewed&&
+    Array.isArray(compare.commits)&&compare.commits.length===1&&
+    compare.commits[0]?.sha===head&&
+    Array.isArray(compare.commits[0].parents)&&compare.commits[0].parents.length===1&&
+    compare.commits[0].parents[0]?.sha===reviewed&&
+    Array.isArray(compare.files)&&compare.files.length===3&&
+    compare.files.every(x=>x.status==="modified"&&typeof x.filename==="string"&&
+      x.previous_filename===undefined),
+    "#980 historical GitHub compare missing, ambiguous or incomplete");
+  const delta=compare.files.map(x=>({path:x.filename,status:"M"}));
+  must(eq(delta,VL05_F1_REVIEW_DELTA),"#980 exact historical compare paths differ");
+  return {delta,parents:[head,reviewed]};
+}
 /** #980's bot reviewed the previous head. Its single immutable follow-up
  * changes only two test fixtures and one German status message (1 line).
  * This is not a fabricated final-head bot review. Any other delta fails. */

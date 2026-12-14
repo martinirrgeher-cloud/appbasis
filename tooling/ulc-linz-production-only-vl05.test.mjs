@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {VL05_LIVE_BASE,VL05_CHAIN,VL05_F1_REVIEWED_HEAD,VL05_F1_REVIEW_DELTA,
   VL05_REPAIR_PATHS,VL05_FINAL_PATHS,VL05_MODE,isExactVl05Chain,
-  verifyVl05F1Review,verifyVl05KnownFindings,verifyVl05ReviewedChain,
+  verifyVl05F1Review,verifyVl05KnownFindings,verifyVl05ReviewedChain,readVl05F1Compare,
   permanentProductionDbShape} from "./ulc-linz-production-only-vl05.mjs";
 
 const sha="a".repeat(40);
@@ -45,6 +45,20 @@ test("VL05 only exact signed base and 3 pinned predecessors plus separately revi
   fail({segments:segments.map((x,i)=>i===2?{...x,verifiedReview:false}:x)});
   fail({segments:segments.map((x,i)=>i===2?{...x,verifiedMainCI:false}:x)});
   fail({segments:segments.map((x,i)=>i===2?{...x,changes:x.changes.slice(1)}:x)});
+});
+test("VL05 obtains historical squash-merged PR parent and exact delta without local Git objects",()=>{
+  const head=VL05_CHAIN[0].head,reviewed=VL05_F1_REVIEWED_HEAD;
+  const evidence={status:"ahead",ahead_by:1,behind_by:0,total_commits:1,
+    base_commit:{sha:reviewed},merge_base_commit:{sha:reviewed},
+    commits:[{sha:head,parents:[{sha:reviewed}]}],
+    files:VL05_F1_REVIEW_DELTA.map(x=>({filename:x.path,status:"modified"}))};
+  assert.deepEqual(readVl05F1Compare(evidence),{delta:VL05_F1_REVIEW_DELTA,parents:[head,reviewed]});
+  for(const x of [{...evidence,behind_by:1},{...evidence,total_commits:2},
+    {...evidence,commits:[{sha:head,parents:[{sha:"f".repeat(40)}]}]},
+    {...evidence,files:evidence.files.slice(1)},
+    {...evidence,files:evidence.files.map((x,i)=>i===0?{...x,status:"renamed",previous_filename:x.filename}:x)},
+    {...evidence,files:evidence.files.map((x,i)=>i===0?{...x,filename:"unexpected.ts"}:x)}])
+    assert.throws(()=>readVl05F1Compare(x),/VL05 RELEASE STOP/);
 });
 test("VL05 preserves exact old F1 review and actual P1/P2 failure; no fabricated review",()=>{
   assert.equal(verifyVl05F1Review(f1),true);

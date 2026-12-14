@@ -29,7 +29,7 @@ import {
 } from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
 import {
   isExactVl05Chain,verifyVl05F1Review,verifyVl05KnownFindings,
-  VL05_F1_REVIEWED_HEAD,VL05_MODE,permanentProductionDbShape,
+  VL05_F1_REVIEWED_HEAD,VL05_MODE,permanentProductionDbShape,readVl05F1Compare,
 } from "./ulc-linz-production-only-vl05.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
@@ -384,8 +384,8 @@ async function automaticV2Plan(){
       const verifiedVl05F1=vl05Candidate&&prior.number===980
         ?verifyVl05F1Review({pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
-          delta:readChangedPaths(VL05_F1_REVIEWED_HEAD+".."+prior.head.sha),
-          parents:git("rev-list","--parents","-n","1",prior.head.sha).split(/\s+/)})
+          ...readVl05F1Compare(await github("/compare/"+
+            VL05_F1_REVIEWED_HEAD+"..."+prior.head.sha))})
         :false;
       const verifiedVl05Findings=vl05Candidate&&prior.number===982
         ?verifyVl05KnownFindings({pr:prior,reviews:oldReviews,comments:oldComments,
