@@ -16,16 +16,35 @@
 - Source-Freigabe autorisiert **keine** Ausführung auf Neon, kein Merge und kein Deployment.
 - Auf bestehender Stage/Produktion dürfen historische Migrationen nicht neu durchlaufen werden; v20 wird ausschließlich über den dafür vorgesehenen kontrollierten Vorwärts-Migrationsprozess aktiviert.
 
-## Release-Reihenfolge (nur nach separater Datenbank- und Deployfreigabe)
-1. Schema \`0019_ulc_linz_video_measurements.sql\` gegen isoliertes Stage-Neon ausführen. Datenschutz-Löschung und Backup-Umfang prüfen.
-2. ULC-App-Code aus diesem PR in Stage veröffentlichen. Test-Login/ACL und GET/POST/DELETE prüfen.
-3. VideoLab-v12-ZIP auf einem separaten Test-Worker (oder nach Freigabe auf dem bestehenden VideoLab-Worker) veröffentlichen.
-4. Über Nützliches eine neue Freigabe ausstellen und mit einem NEUEN Messlauf synchronisieren.
-5. ULC-Statistik öffnen, Ergebnis nach Athlet/Disziplin filtern, Splitschema vergleichen; danach Split im VideoLab korrigieren und Datenabgleich bestätigen.
-6. Verbindung widerrufen/ablaufen lassen und sicherstellen, dass der Zugriff danach verweigert wird.
-7. Offline erfassen, App schließen/öffnen, online verbinden und einmalige Synchronisierung prüfen.
-8. Athletenlöschung simulieren: ULC-Statistiken dürfen danach keine Daten zeigen. Der Deletion-Trigger muss die Messwerte löschen.
-9. Erst nach fachlicher PASS-Abnahme getrennte Freigabe für Produktion.
+## Alternativer Direkteinstieg Produktion (Entscheidung 14.12.2026)
+Die bisherige Stage-App ist nicht aktuell. Für die VideoLab-Neufunktion kann auf
+das Stage-Worker-Deployment verzichtet werden; Sicherheitsprüfungen entfallen
+dadurch **nicht**. Keine Freigabe zur tatsächlichen Produktivmutation allein
+aus dieser Entscheidung oder aus VL-DB-01 SCHEMA SOURCE GO ableiten.
+
+1. Vollständige aktuelle CI muss PASS sein (Quality Gate, TypeScript, PostgreSQL E2E);
+   keine Test-Unterdrückungen zur Umgehung historischer Versionserwartungen.
+2. Exaktes produktives Datenbankschema/Neon-Migrationsjournal **read-only**
+   prüfen. Unbekannte Drift oder bereits vorhandene VideoLab-Objekte ⇒ STOP.
+3. Neue v20-Migration in einer frischen, isolierten PostgreSQL-Umgebung mit
+   aktuellem kanonischem Basisschema anwenden; INSERT/UPSERT, Organisationstrennung,
+   aktive Mitgliedschaft, Ablauftoken, beide Athleten-Löschmarker und Wiederholung
+   der Migration einzeln testen. Keine Stage-App nötig.
+4. Vor Prod eine frische, bestätigte Datenbanksicherung mit wiederherstellbarem
+   Recovery-Pfad nachweisen. Nur Vorwärtsmigration `0019_...` ausführen;
+   keine historische Wiederholung. DB-Migration separat freigeben.
+5. ULC-Code kontrolliert via regulären Release-Adapter produktiv setzen und
+   ausschließlich die neue API und die vorhandenen Hauptmodule smoke-testen.
+   Das Starten/Verbinden von VideoLab erst nach erfolgreichem DB- und API-Check.
+6. VideoLab-v12 separat via Cloudflare veröffentlichen. Neu erfassten Lauf an
+   einen echten ULC-Testathleten synchronisieren, Splitkorrektur, Löschung,
+   Offline-Wiederholung und Statistik prüfen. Keine alten Testläufe importieren.
+7. Bei Fehler: neue Integration deaktivieren bzw. ULC-Worker zurückrollen.
+   Die additive DB-Migration wird **nicht** durch automatisches DROP zurückgerollt.
+
+Abbruchregeln: rote CI, Schema-Drift, fehlende Sicherung, fehlende Rechte,
+falsche Athletenzuordnung, Wiederholungs-Upload oder Auswirkung auf
+bestehende ULC-Module ⇒ kein Produktionsrelease.
 
 ## Wichtige technische Grenzen
 - Aktive Browser/PWA-Sitzung erforderlich: Android garantiert kein Synchronisieren bei vollständig geschlossener PWA.
