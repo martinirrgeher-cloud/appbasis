@@ -29,6 +29,8 @@ import {
   TrainingBlockValidationError,
 } from "@appbasis/training-blocks";
 import { createIdentityHttpHandlers } from "@appbasis/identity/http";
+import { can, principalId, capabilityId } from "@appbasis/permissions";
+import roleDataScope from "./role-data-scope.json";
 
 import { createGeneratedApp } from "./app";
 import { attendanceWeekDates, isScheduledAttendanceDate, selectAttendanceCalendarDates } from "./attendance-calendar";
@@ -310,6 +312,13 @@ export function createGeneratedWorker(
             ...(activeRuntime.videoLab === undefined ? {} : { repository: activeRuntime.videoLab }),
             authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
             currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
+            grantCanEdit: (grant) => can(activeRuntime.permissions, {
+              principalId: principalId(grant.identityId),
+              capability: capabilityId(
+                roleDataScope.principalPermissionMapping.capabilityNamespace +
+                ":athletes:" + roleDataScope.principalPermissionMapping.editAction,
+              ),
+            }),
           });
         } else if (url.pathname === "/api/modules/countdown") {
           response = await countdownModuleResponse(
