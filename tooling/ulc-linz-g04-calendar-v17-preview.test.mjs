@@ -60,7 +60,7 @@ const current = {
   }],
 };
 
-test("G-04.2c plan retains exact v17 DDL for canonical published v20", async () => {
+test("G-04.2c plan retains exact v17 DDL for canonical published v21", async () => {
   const plan = await loadG04CalendarPreviewPlan({ repositoryRoot: root });
   assert.equal(plan.schemaVersion, 17);
   assert.equal(plan.environment, "generated-preview-ulc-linz");
@@ -78,9 +78,9 @@ test("G-04.2c plan retains exact v17 DDL for canonical published v20", async () 
     root, "apps/ulc-linz/appbasis.database.json",
   ), "utf8"));
   const owner = manifest.owners.find((item) => item.id === "ulc-linz-lifecycle");
-  assert.equal(owner.schemaVersion, 20);
-  assert.equal(owner.migrations.length, 20);
-  assert.equal(owner.migrations.at(-1),"apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql");
+  assert.equal(owner.schemaVersion, 21);
+  assert.equal(owner.migrations.length, 21);
+  assert.equal(owner.migrations.at(-1),"apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql");
   assert.equal(owner.migrations[16], plan.migrationPath);
   for (const statement of plan.statements) {
     assert.doesNotMatch(statement, /\b(?:DROP|TRUNCATE|DELETE\s+FROM|ALTER\s+TABLE)\b/i);
@@ -180,7 +180,7 @@ test("G-04.2d refuses even explicitly requested apply until privacy and restore 
   assert.equal(factoryCalls, 0);
 });
 
-test("G-04.2d published v20 refuses old one-off migrate, even with apply=true",async()=> {
+test("G-04.2d published v21 refuses old one-off migrate, even with apply=true",async()=> {
   let connections=0;
   await assert.rejects(
     migrateG04CalendarPreview({apply:true}, {

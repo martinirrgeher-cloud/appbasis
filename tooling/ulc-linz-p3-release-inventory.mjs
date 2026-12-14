@@ -44,10 +44,10 @@ export function evaluateUlcP3ReleaseInventory({
   const tables=inventory.persistentTables;
   const ids=tables.map(x=>x.id);
   required(ids.length===72&&unique(ids)&&
-    manifest.owners.flatMap(owner=>owner.migrations??[]).length===49&&
+    manifest.owners.flatMap(owner=>owner.migrations??[]).length===50&&
     inventory.repositorySchemaReview?.declaredTableCount===72&&
-    inventory.repositorySchemaReview?.declaredMigrationCount===49 &&
-    tables.every(x=>reviewedOwners.includes(x.owner)),"current 72-table/49-migration inventory");
+    inventory.repositorySchemaReview?.declaredMigrationCount===50 &&
+    tables.every(x=>reviewedOwners.includes(x.owner)),"current 72-table/50-migration inventory");
 
   const past=historicalP01.tableGroups.flatMap(g=>g.tables);
   required(historicalP01.baseline.tableCount===66&&past.length===66&&
@@ -100,7 +100,7 @@ export function evaluateUlcP3ReleaseInventory({
   return Object.freeze({
     application:"ulc-linz",
     declaredOwners:8,
-    declaredMigrations:49,
+    declaredMigrations:50,
     currentTables:72,
     historicalP01Tables:66,
     additionalSinceP01:Object.freeze(additionalSinceP01),

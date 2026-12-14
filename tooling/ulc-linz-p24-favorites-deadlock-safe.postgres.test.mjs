@@ -79,12 +79,15 @@ test("P24: direct favorite SQL bypass before deadlock-safe candidate; both owner
       new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url), "utf8",
     ));
     const current = manifest.owners.flatMap(o => o.migrations);
-    assert.equal(current.length, 49);
+    assert.equal(current.length,50);
     const videoLabV20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+    const videoLabV21 = "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
     const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
-    assert.equal(lifecycle?.schemaVersion, 20);
-    assert.equal(lifecycle?.migrations?.at(-1), videoLabV20);
+    assert.equal(lifecycle?.schemaVersion, 21);
+    assert.equal(lifecycle?.migrations?.at(-2), videoLabV20);
     assert.equal(current.filter(path => path === videoLabV20).length, 1);
+    assert.equal(lifecycle?.migrations?.at(-1), videoLabV21);
+    assert.equal(current.filter(path => path === videoLabV21).length, 1);
     assert.equal(current.at(current.indexOf("modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql")), "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
     // Historical P24 compares pre-published catalog SQL with its own
     // unregistered candidate. Remove ONLY the exact v6 append from the
@@ -99,7 +102,7 @@ test("P24: direct favorite SQL bypass before deadlock-safe candidate; both owner
       "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
       v3Documentation,
     ]);
-    const paths = current.filter(path => path !== videoLabV20 && path !== v3Documentation &&
+    const paths = current.filter(path => path !== videoLabV20 && path!==videoLabV21 && path !== v3Documentation &&
       path !== "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
     assert.equal(paths.length, 46);
     assert.equal(new Set(paths).size, 46);

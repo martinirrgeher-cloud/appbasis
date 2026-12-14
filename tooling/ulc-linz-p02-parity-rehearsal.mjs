@@ -136,7 +136,7 @@ export function evaluateUlcP02ParityInventory({ productionTables, previewTables 
  */
 export async function loadUlcP02ParityRehearsalPlan() {
   // This is intentionally a HISTORICAL 51→64→66→68 rehearsal.
-  // The canonical repository now publishes 49 files, including a later
+  // The canonical repository now publishes 50 files, including a later
   // documentation v3 migration and the training-block tombstone guard,
   // neither of which existed in this historical snapshot.
   // Verify and remove only the exact post-41 published additions before
@@ -147,6 +147,13 @@ export async function loadUlcP02ParityRehearsalPlan() {
   // v6 catalog append and v19 reconciliation back to v18 before
   // deriving the older 41-file synthetic schema. Never execute that projection.
   const current = structuredClone(latest);
+  const lifecycleV21 = current.owners?.find(o=>o.id==="ulc-linz-lifecycle");
+  if (current.owners?.flatMap(o=>o.migrations??[]).length!==50 ||
+      lifecycleV21?.schemaVersion!==21 || lifecycleV21.migrations?.length!==21 ||
+      lifecycleV21.migrations.at(-1)!=="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" ||
+      lifecycleV21.migrations.at(-2)!=="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql") block("VideoLab v21 manifest drift");
+  lifecycleV21.migrations.pop();
+  lifecycleV21.schemaVersion=20;
   // Project exactly the v20 VideoLab append, not arbitrary future SQL.
   const videoLabV20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
   const lifecycleV20 = current.owners?.find(o=>o.id==="ulc-linz-lifecycle");

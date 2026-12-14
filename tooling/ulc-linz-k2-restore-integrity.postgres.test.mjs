@@ -46,10 +46,12 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     ));
     assert.equal(manifest.owners.length,8);
     const all=manifest.owners.flatMap(owner=>owner.migrations);
-    assert.equal(all.length,49);
+    assert.equal(all.length,50);
     const videoLabV20="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
+    const videoLabV21="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
     assert.equal(all.filter(path=>path===videoLabV20).length,1);
-    const paths=all.filter(path=>path!==videoLabV20);
+    assert.equal(all.filter(path=>path===videoLabV21).length,1);
+    const paths=all.filter(path=>path!==videoLabV20 && path!==videoLabV21);
     assert.equal(paths.length,48);
     assert.equal(new Set(paths).size,48);
     for(const path of paths){

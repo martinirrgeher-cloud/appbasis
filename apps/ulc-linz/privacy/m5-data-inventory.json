@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "application": "ulc-linz",
-  "scope": "repository-declared-schema-v20-review-not-runtime-evidence",
+  "scope": "repository-declared-schema-v21-review-not-runtime-evidence",
   "basis": {
     "databaseManifest": "apps/ulc-linz/appbasis.database.json",
     "appManifest": "apps/ulc-linz/appbasis.app.json",
@@ -148,7 +148,7 @@
     {
       "id": "ulc-linz-lifecycle",
       "root": "apps/ulc-linz",
-      "schemaVersion": 20,
+      "schemaVersion": 21,
       "migrations": [
         "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql",
         "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql",
@@ -169,7 +169,8 @@
         "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql",
         "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql",
         "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
-        "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql"
+        "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
+        "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql"
       ],
       "lifecycleStatus": "training-and-catalog-data-lifecycle-pending",
       "notes": [
@@ -829,13 +830,13 @@
   },
   "repositorySchemaReview": {
     "reviewedAt": "2026-12-14",
-    "reviewKind": "repository-schema-v20-videolab-no-legal-or-production-approval",
+    "reviewKind": "repository-schema-v21-videolab-no-legal-or-production-approval",
     "sourceManifest": "apps/ulc-linz/appbasis.database.json",
-    "sourceManifestBlobSha": "0bee8e91a138b6d71452b6bb22014dd840561b06",
-    "declaredMigrationCount": 49,
+    "sourceManifestBlobSha": "776327d10a8ed3ad2b69290387fdd81be74a076e",
+    "declaredMigrationCount": 50,
     "declaredTableCount": 72,
     "persistentTableInventoryCount": 72,
-    "expectedLifecycleSchemaVersion": 20,
+    "expectedLifecycleSchemaVersion": 21,
     "previousInventoryScope": "current-materialized-v0.5",
     "previousRecordedMigrations": 41,
     "newlyRecordedMigrations": [
@@ -846,7 +847,8 @@
       "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
       "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql",
       "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
-      "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql"
+      "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
+      "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql"
     ],
     "migrationChanges": [
       {
@@ -944,6 +946,16 @@
           "catalog"
         ],
         "dataRisk": "athlete-linked timing and personal free text, short-lived hashed credentials; retention, subject export, restore no-resurrection and grant revocation require explicit evidence; no video upload; versioned central catalog free-text and retention review pending"
+      },
+      {
+        "migration": "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
+        "tables": [
+          "appbasis_athlete"
+        ],
+        "columns": [
+          "videolab_enabled"
+        ],
+        "dataRisk": "athlete-specific explicit opt-in, default false; removed with athlete; restore revalidation pending"
       }
     ],
     "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation; videolab-central-catalog-version-retention",

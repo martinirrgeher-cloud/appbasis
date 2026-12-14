@@ -28,17 +28,19 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
   assert.doesNotMatch(normalized(candidate),/\b(?:DROP|TRUNCATE|DELETE|UPDATE|INSERT|GRANT|REVOKE)\b/i);
   const app=JSON.parse(await read("apps/ulc-linz/appbasis.database.json"));
   const module=JSON.parse(await read("modules/training-plans/appbasis.module.json"));
-  // Source v20 adds one independent VideoLab migration. Reconstruct the
-  // historical T52 48-migration baseline only after an exact v20 assertion.
+  // Source v21 adds two independent VideoLab migrations. Reconstruct the
+  // historical T52 48-migration baseline only after an exact v21 assertion.
   const current=app.owners.flatMap(owner=>owner.migrations);
   const lifecycle=app.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
   const videolab="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
-  assert.equal(current.length,49);
-  assert.equal(new Set(current).size,49);
-  assert.equal(lifecycle.schemaVersion,20);
-  assert.equal(lifecycle.migrations.length,20);
-  assert.equal(lifecycle.migrations.at(-1),videolab);
-  const all=current.filter(path=>path!==videolab);
+  const selection="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
+  assert.equal(current.length,50);
+  assert.equal(new Set(current).size,50);
+  assert.equal(lifecycle.schemaVersion,21);
+  assert.equal(lifecycle.migrations.length,21);
+  assert.equal(lifecycle.migrations.at(-2),videolab);
+  assert.equal(lifecycle.migrations.at(-1),selection);
+  const all=current.filter(path=>path!==videolab && path!==selection);
   assert.equal(all.length,48);
   assert.equal(new Set(all).size,48);
   assert.equal(all.includes(candidatePath),false);
@@ -55,7 +57,8 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
     module.database.migrations.map(path=>path.split("/").at(-1)).sort());
   const v3=structuredClone(app);
   const historical=v3.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
-  assert.equal(historical.schemaVersion,20);
+  assert.equal(historical.schemaVersion,21);
+  assert.equal(historical.migrations.pop(),selection);
   assert.equal(historical.migrations.at(-1),videolab);
   historical.schemaVersion=19;
   historical.migrations.pop();
