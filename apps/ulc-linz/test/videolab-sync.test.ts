@@ -79,6 +79,52 @@ describe("VideoLab endpoint isolation", () => {
     }), url, deps);
     expect(response.status).toBe(401);
   });
+  it("refuses expired or revoked grants", async () => {
+    const revoked = {
+      ...deps,
+      repository: {
+        authorize: vi.fn(async () => null),
+      } as unknown as PostgresUlcVideoLabRepository,
+    };
+    const response = await videoLabHttpResponse(new Request(url, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + "b".repeat(64), Origin: "https://holy-base-908c.martin-irrgeher.workers.dev" },
+      body: JSON.stringify(valid),
+    }), url, revoked);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Access-Control-Allow-Origin"))
+      .toBe("https://holy-base-908c.martin-irrgeher.workers.dev");
+  });
+
+  it("refuses unapproved origins even with a bearer token", async () => {
+    const response = await videoLabHttpResponse(new Request(url, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + "b".repeat(64), Origin: "https://foreign.example" },
+      body: JSON.stringify(valid),
+    }), url, deps);
+    expect(response.status).toBe(403);
+  });
+
+  it("pairs a first-party authenticated editor with the correct organization", async () => {
+    const linkRepo = {
+      issueGrant: vi.fn(async () => ({
+        token: "c".repeat(64),
+        expiresAt: "2026-12-15T12:00:00.000Z",
+      })),
+    } as unknown as PostgresUlcVideoLabRepository;
+    const linkUrl = new URL("https://ulc.example/api/modules/videolab/link");
+    const response = await videoLabHttpResponse(new Request(linkUrl, { method: "POST" }), linkUrl, {
+      ...deps,
+      repository: linkRepo,
+    });
+    expect(response.status).toBe(200);
+    const payload = await response.json() as { url: string };
+    const fragment = new URLSearchParams(new URL(payload.url).hash.slice(1));
+    expect(fragment.get("ulcSyncOrganization")).toBe("club");
+    expect(fragment.get("ulcSyncApi")).toBe("https://ulc.example");
+    expect(fragment.get("ulcSyncToken")).toBe("c".repeat(64));
+  });
+
   it("allows explicit bearer-grant writes for a checked organization only", async () => {
     const response = await videoLabHttpResponse(new Request(url, {
       method: "POST",
