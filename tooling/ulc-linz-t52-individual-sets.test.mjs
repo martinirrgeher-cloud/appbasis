@@ -54,6 +54,11 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
   assert.deepEqual(activeMigrationFiles,
     module.database.migrations.map(path=>path.split("/").at(-1)).sort());
   const v3=structuredClone(app);
+  const historical=v3.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
+  assert.equal(historical.schemaVersion,20);
+  assert.equal(historical.migrations.at(-1),videolab);
+  historical.schemaVersion=19;
+  historical.migrations.pop();
   const future=v3.owners.find(owner=>owner.id==="training-plans");
   future.schemaVersion=3;
   future.migrations.push(candidatePath);
