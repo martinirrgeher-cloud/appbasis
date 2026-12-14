@@ -34,10 +34,10 @@ test("P03-E canonical-erasure rehearsal stays completely disconnected from live 
   assert.match(guard, /UNREGISTERED/);
   const db = JSON.parse(manifest);
   const lifecycle = db.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-  assert.equal(lifecycle.schemaVersion, 20);
+  assert.equal(lifecycle.schemaVersion, 21);
   assert.equal(lifecycle.migrations.at(-2),
     "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql");
-  assert.equal(lifecycle.migrations.at(-1),"apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql");
+  assert.equal(lifecycle.migrations.at(-1),"apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql");
   assert.ok(db.owners.every(owner =>
     owner.migrations.every(path => !path.includes("p03-d-training-subject-write-fence"))
   ));

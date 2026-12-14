@@ -110,6 +110,7 @@ test("appends the preview-only security isolation after the canonical ULC migrat
   assert.equal(
     plan.at(-2)?.relativePath,
     "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
+    "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
   );
   assert.equal(
     plan.at(-1)?.relativePath,

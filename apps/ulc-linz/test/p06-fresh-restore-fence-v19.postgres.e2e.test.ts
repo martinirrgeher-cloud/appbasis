@@ -85,9 +85,10 @@ suite("P06 published 48-migration restore/fresh-install fencing", () => {
     const currentPaths = manifest.owners.flatMap(o => o.migrations);
     const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
     const v20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
-    if (manifest.owners.length !== 8 || currentPaths.length !== 49 ||
-        new Set(currentPaths).size !== 49 || lifecycle?.schemaVersion !== 20 ||
-        lifecycle.migrations.length !== 20 || currentPaths.at(-1) !== v20) {
+    const v21 = "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
+    if (manifest.owners.length !== 8 || currentPaths.length !== 50 ||
+        new Set(currentPaths).size !== 50 || lifecycle?.schemaVersion !== 21 ||
+        lifecycle.migrations.length !== 21 || currentPaths.at(-2) !== v20 || currentPaths.at(-1) !== v21) {
       throw new Error("P06 refuses ambiguous or incomplete canonical v20 owner manifest.");
     }
     // This test must still rehearse the historically published v19 restore.

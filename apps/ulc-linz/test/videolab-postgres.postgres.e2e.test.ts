@@ -87,9 +87,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
     const paths = manifest.owners.flatMap(owner => owner.migrations);
     const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 49 || new Set(paths).size !== 49 ||
-        lifecycle?.schemaVersion !== 20 || lifecycle.migrations.length !== 20 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql")
+    if (paths.length !== 50 || new Set(paths).size !== 50 ||
+        lifecycle?.schemaVersion !== 21 || lifecycle.migrations.length !== 21 ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
       const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
