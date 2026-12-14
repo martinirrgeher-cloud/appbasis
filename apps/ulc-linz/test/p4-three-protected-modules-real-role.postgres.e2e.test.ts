@@ -173,6 +173,9 @@ describeLocal("P4 protected production role admission on real disposable 71-tabl
       ["SELECT, INSERT, UPDATE", "appbasis_training_documentation"],
       ["SELECT, INSERT", "appbasis_training_documentation_revision"],
       ["SELECT", "appbasis_training_documentation_subject_deletion"],
+      // v20: the new subsystem is isolated; exact DML, no TRUNCATE/TRIGGER.
+      ["SELECT, INSERT, UPDATE, DELETE", "ulc_linz_video_measurement"],
+      ["SELECT, INSERT, DELETE", "ulc_linz_video_sync_grant"],
     ] as const;
     await database().client.unsafe("GRANT USAGE ON SCHEMA public TO " + applicationRole);
     for (const [operations, table] of grants) {
