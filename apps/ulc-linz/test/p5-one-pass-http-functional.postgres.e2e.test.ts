@@ -118,7 +118,7 @@ suite("ULC P5 one-pass synthetic real-HTTP functional admission", () => {
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as {owners: readonly {migrations: readonly string[]}[]};
     const migrations = manifest.owners.flatMap(o => o.migrations);
-    if (migrations.length !== 48 || new Set(migrations).size !== 48) {
+    if (migrations.length !== 49 || new Set(migrations).size !== 49) {
       throw new Error("P5 requires the current exact 48 canonical migrations.");
     }
     for (const path of migrations) {
