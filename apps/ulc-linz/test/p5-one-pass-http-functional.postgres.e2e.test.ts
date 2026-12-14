@@ -130,7 +130,7 @@ suite("ULC P5 one-pass synthetic real-HTTP functional admission", () => {
     const tables = await sql().unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 69) throw new Error("P5 requires the complete current 69-table schema.");
+    if (tables[0]?.count !== 71) throw new Error("P5 requires the complete current 71-table schema.");
 
     trainerId = await createIdentity("p5.trainer", "ulc-linz:trainer-user");
     functionaryId = await createIdentity("p5.functionary", "ulc-linz:functionary-user");
