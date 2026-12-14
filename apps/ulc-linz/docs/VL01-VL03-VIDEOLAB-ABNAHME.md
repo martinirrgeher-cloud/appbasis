@@ -10,10 +10,16 @@
 - Gespeichert werden Zeitpunkt, Disziplin, Splitschema, kumulierte und Abschnittszeiten, Kommentare und Zeitfaktor-berechnete Messwerte. Es werden KEINE Videodateien übertragen.
 - Statistik: Datumsspanne, Athlet, Disziplin, vergleichbare Splitschema-Spalten, klappbare Einzelzeiten.
 
-## Release-Reihenfolge (nur nach Freigabe)
+## VL-DB-01 – SCHEMA SOURCE GO (14.12.2026)
+- Datenbankvertrag im Source auf Schema v20 erweitert: Manifest, Generator und ULC-Vertrag.
+- Neue Migration registriert: `apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql`.
+- Source-Freigabe autorisiert **keine** Ausführung auf Neon, kein Merge und kein Deployment.
+- Auf bestehender Stage/Produktion dürfen historische Migrationen nicht neu durchlaufen werden; v20 wird ausschließlich über den dafür vorgesehenen kontrollierten Vorwärts-Migrationsprozess aktiviert.
+
+## Release-Reihenfolge (nur nach separater Datenbank- und Deployfreigabe)
 1. Schema \`0019_ulc_linz_video_measurements.sql\` gegen isoliertes Stage-Neon ausführen. Datenschutz-Löschung und Backup-Umfang prüfen.
 2. ULC-App-Code aus diesem PR in Stage veröffentlichen. Test-Login/ACL und GET/POST/DELETE prüfen.
-3. VideoLab-v11-ZIP auf einem separaten Test-Worker (oder nach Freigabe auf dem bestehenden VideoLab-Worker) veröffentlichen.
+3. VideoLab-v12-ZIP auf einem separaten Test-Worker (oder nach Freigabe auf dem bestehenden VideoLab-Worker) veröffentlichen.
 4. Über Nützliches eine neue Freigabe ausstellen und mit einem NEUEN Messlauf synchronisieren.
 5. ULC-Statistik öffnen, Ergebnis nach Athlet/Disziplin filtern, Splitschema vergleichen; danach Split im VideoLab korrigieren und Datenabgleich bestätigen.
 6. Verbindung widerrufen/ablaufen lassen und sicherstellen, dass der Zugriff danach verweigert wird.
