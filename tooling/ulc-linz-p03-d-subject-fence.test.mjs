@@ -20,9 +20,11 @@ test("P03-D pins app-owned published subject deletion fence and no-resurrection 
   assert.equal(lifecycle?.migrations.length, 21);
   const canonical = "../apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql";
   assert.equal(lifecycle.migrations.includes(canonical.slice(3)), true);
-  assert.equal(lifecycle.migrations.at(-2),
-    "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql");
-  assert.equal(lifecycle.migrations.at(-1),"apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql");
+  assert.deepEqual(lifecycle.migrations.slice(-3),[
+    "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
+    "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
+    "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
+  ]);
   assert.equal((await readFile(new URL(canonical,import.meta.url),"utf8")).split("--> statement-breakpoint").length,6);
   assert.equal(lifecycle?.migrations.includes(CANDIDATE.slice(3)), false);
   assert.match(sql, /CANDIDATE ONLY/);
