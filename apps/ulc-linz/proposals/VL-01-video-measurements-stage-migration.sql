@@ -41,19 +41,101 @@ CREATE TABLE ulc_linz_video_sync_grant (
 CREATE INDEX ulc_video_sync_grant_expiry_idx ON ulc_linz_video_sync_grant(expires_at);
 
 --> statement-breakpoint
--- Deletion is immediate when the canonical athlete deletion marker is written;
--- physical athlete erasure is also covered by the FK ON DELETE CASCADE above.
-CREATE OR REPLACE FUNCTION ulc_linz_video_erase_marked_athlete()
-RETURNS trigger LANGUAGE plpgsql AS $erase$
+-- Treat VideoLab like protected training-subject history. The canonical
+-- athlete ownership is immutable, including on an upsert.
+CREATE FUNCTION ulc_linz_video_measurement_write_fence()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fence$
 BEGIN
-  IF NEW.entity_type = 'athlete' THEN
-    DELETE FROM ulc_linz_video_measurement
-    WHERE organization_id = NEW.organization_id AND athlete_id = NEW.entity_id;
+  IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'VideoLab subject writes require READ COMMITTED isolation.'
+      USING ERRCODE = '25001';
   END IF;
+
+  IF TG_OP = 'UPDATE' AND (
+    NEW.organization_id IS DISTINCT FROM OLD.organization_id OR
+    NEW.athlete_id IS DISTINCT FROM OLD.athlete_id
+  ) THEN
+    RAISE EXCEPTION 'VideoLab measurement subject ownership is immutable.'
+      USING ERRCODE = '23514';
+  END IF;
+
+  PERFORM 1 FROM public.appbasis_athlete
+   WHERE id = NEW.athlete_id
+     AND organization_id = NEW.organization_id
+     AND is_active = true
+   FOR KEY SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'VideoLab athlete must belong to active organization.'
+      USING ERRCODE = '23514';
+  END IF;
+
+  -- Same subject lock key as ULC protected training-history writers.
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(
+      NEW.organization_id || pg_catalog.chr(31) || NEW.athlete_id, 0
+    )
+  );
+  IF EXISTS (
+    SELECT 1 FROM public.appbasis_athletes_deletion
+    WHERE entity_type = 'athlete'
+      AND organization_id = NEW.organization_id
+      AND entity_id = NEW.athlete_id
+  ) OR EXISTS (
+    SELECT 1 FROM public.ulc_linz_training_subject_deletion
+    WHERE organization_id = NEW.organization_id
+      AND athlete_id = NEW.athlete_id
+  ) THEN
+    RAISE EXCEPTION 'VideoLab athlete has a deletion marker.'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$fence$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION ulc_linz_video_measurement_write_fence() FROM PUBLIC;
+--> statement-breakpoint
+CREATE TRIGGER ulc_linz_video_measurement_subject_fence
+BEFORE INSERT OR UPDATE ON ulc_linz_video_measurement
+FOR EACH ROW EXECUTE FUNCTION ulc_linz_video_measurement_write_fence();
+
+--> statement-breakpoint
+-- Remove results when either canonical deletion marker is created. The
+-- advisory lock serializes the marker+delete with in-flight measurement writes.
+CREATE FUNCTION ulc_linz_video_erase_marked_athlete()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $erase$
+DECLARE
+  target_organization text;
+  target_athlete text;
+BEGIN
+  IF TG_TABLE_NAME = 'appbasis_athletes_deletion' THEN
+    IF NEW.entity_type <> 'athlete' THEN RETURN NEW; END IF;
+    target_organization := NEW.organization_id;
+    target_athlete := NEW.entity_id;
+  ELSE
+    target_organization := NEW.organization_id;
+    target_athlete := NEW.athlete_id;
+  END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(
+      target_organization || pg_catalog.chr(31) || target_athlete, 0
+    )
+  );
+  DELETE FROM public.ulc_linz_video_measurement
+  WHERE organization_id = target_organization AND athlete_id = target_athlete;
   RETURN NEW;
 END;
 $erase$;
 --> statement-breakpoint
+REVOKE ALL ON FUNCTION ulc_linz_video_erase_marked_athlete() FROM PUBLIC;
+--> statement-breakpoint
 CREATE TRIGGER ulc_linz_video_delete_on_athlete_marker
 AFTER INSERT ON appbasis_athletes_deletion
+FOR EACH ROW EXECUTE FUNCTION ulc_linz_video_erase_marked_athlete();
+--> statement-breakpoint
+CREATE TRIGGER ulc_linz_video_delete_on_training_subject_marker
+AFTER INSERT ON ulc_linz_training_subject_deletion
 FOR EACH ROW EXECUTE FUNCTION ulc_linz_video_erase_marked_athlete();
