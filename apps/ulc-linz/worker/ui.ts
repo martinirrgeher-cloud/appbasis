@@ -43,6 +43,7 @@ import {
   ULC_KIDS_HTML, ULC_KIDS_CSS, ULC_KIDS_SCRIPT,
 } from "./youth-attendance-ui";
 import { ULC_START_HELP_CSS, ULC_START_HELP_HTML } from "./start-help-ui";
+import { ULC_VIDEOLAB_CSS, ULC_VIDEOLAB_SCRIPT } from "./videolab-ui";
 import { ULC_NETWORK_STATUS_HTML, ULC_NETWORK_STATUS_CSS, ULC_NETWORK_STATUS_SCRIPT } from "./network-status-ui";
 import { generatedPwaResponse } from "./pwa";
 import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
@@ -164,6 +165,7 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
               </div>
             </section>
             <button class="app-nav__link" type="button" data-nav-view="useful" data-nav-priority="8" hidden disabled>Nützliches</button>
+            <button class="app-nav__link" type="button" data-nav-view="video-statistics" data-nav-priority="10" hidden disabled>Statistik · Zeitmessung</button>
             <div class="app-nav__overflow-footer">
               <a class="app-nav__link" href="/datenschutz">Datenschutzinformation</a>
               <button class="app-nav__link" id="app-performance-open" type="button">Ladezeiten anzeigen</button>
@@ -822,8 +824,31 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
                 </div>
                 <button class="button button--primary" type="button" data-open-view="countdown">Countdown öffnen</button>
               </article>
-            </section>
+
+            <article class="card utility-card">
+              <div><p class="eyebrow">Videoanalyse</p><h2>VideoLab – Zeitmessung</h2>
+                <p>Installierbare Handy-App. Neue Messungen werden sicher mit ULC-Athleten synchronisiert. Die Videos bleiben am Gerät.</p>
+              </div>
+              <button class="button button--primary" id="vl-connect" type="button">VideoLab verbinden und öffnen</button>
+              <small id="vl-connect-status" role="status">Die Freigabe ist 24 Stunden gültig; benötigt Athleten-Bearbeitungsrecht.</small>
+              <button class="button button--secondary" type="button" data-open-view="video-statistics">Messungen ansehen</button>
+            </article>
           </section>
+        </section>
+        <section class="app-section" data-app-section="video-statistics" id="video-statistics" hidden>
+          <section class="hero"><p class="eyebrow">Statistik</p><h1>Zeitmessung</h1>
+            <p class="summary">Alle mit VideoLab synchronisierten Messungen.</p>
+          </section>
+          <div class="vl-filters">
+            <label>Von <input id="vl-stats-from" type="date" /></label>
+            <label>Bis <input id="vl-stats-to" type="date" /></label>
+            <label>Athlet <select id="vl-stats-athlete"><option value="">Alle Athleten</option></select></label>
+            <label>Disziplin <select id="vl-stats-discipline"><option value="">Alle Disziplinen</option></select></label>
+            <button class="button button--primary" id="vl-stats-load" type="button">Aktualisieren</button>
+          </div>
+          <p id="vl-stats-status" class="vl-hint" role="status">Noch keine Messungen geladen.</p>
+          <div id="vl-stats-results"></div>
+        </section>
 
           ${ULC_USER_ADMIN_HTML}
 
@@ -2015,6 +2040,7 @@ ${ULC_LINZ_DEFERRED_CSS_MARKERS.training}
 ${ULC_TRAINING_PAGE_HEADER_CSS}
 ${ULC_NETWORK_STATUS_CSS}
 ${ULC_START_HELP_CSS}
+${ULC_VIDEOLAB_CSS}
 
 .kindertraining-week-toolbar {
   display: grid;
@@ -3836,7 +3862,9 @@ function isAppNavigationAvailable(section) {
   if (section === "training-blocks") return trainingBlocksReady;
   if (section === "training-plans") return trainingPlansReady;
   if (section === "training-documentation") return trainingDocumentationReady;
-  if (section === "useful" || section === "countdown") return countdownReady;
+  if (section === "useful") return countdownReady || masterdataReady;
+  if (section === "video-statistics") return masterdataReady;
+  if (section === "countdown") return countdownReady;
   return false;
 }
 
@@ -4943,6 +4971,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 }
 
 ${ULC_REGISTRATION_CALENDAR_SCRIPT}
+${ULC_VIDEOLAB_SCRIPT}
 `;
 
 /**
