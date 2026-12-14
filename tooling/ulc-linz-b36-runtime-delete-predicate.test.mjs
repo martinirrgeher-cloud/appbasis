@@ -15,9 +15,20 @@ const permit="has_table_privilege(current_user,'public.ulc_linz_exercise_option'
 const noTruncate="NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')";
 const deny="NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
 
-async function effectiveSQL(source,exportedFunction,errorCode) {
+function asDataModule(source) {
   const script=stripTypeScriptTypes(source,{mode:"strip"});
-  const moduleUrl="data:text/javascript;base64,"+Buffer.from(script,"utf8").toString("base64");
+  return "data:text/javascript;base64,"+Buffer.from(script,"utf8").toString("base64");
+}
+
+async function readinessDependencyUrl() {
+  const source=await readFile(join(process.cwd(),root,"videolab-schema-readiness.ts"),"utf8");
+  return asDataModule(source);
+}
+
+async function effectiveSQL(source,exportedFunction,errorCode) {
+  const dependency='"./videolab-schema-readiness"';
+  assert.ok(source.includes(dependency),"canonical schema readiness dependency missing");
+  const moduleUrl=asDataModule(source.replace(dependency,JSON.stringify(await readinessDependencyUrl())));
   const exports=await import(moduleUrl);
   const fn=exports[exportedFunction];
   assert.equal(typeof fn,"function","real readiness function missing: "+exportedFunction);
@@ -105,4 +116,20 @@ test("B36 P1: real SQL branch selection rejects unauthorized DELETE and broken o
     assert.throws(()=>checkPermission(sql,false,spec.path),
       /default\/production must deny DELETE,TRUNCATE/);
   }
+});
+
+// Exercise the real shared helper, including both new tables' readiness and
+// the existing exact Stage T54 admission; never accept a count alone for v20.
+test("VL-DB-01 shared schema admission keeps Stage isolated and v20 fail-closed",async()=>{
+  const {isUlcCurrentSchemaAccepted:current,isUlcT54SchemaAccepted:t54}=await import(await readinessDependencyUrl());
+  for(const [count,options,video,accepted] of [
+    [68,false,false,false],[69,false,false,true],[70,false,false,false],[70,true,false,true],
+    [71,false,false,false],[71,false,true,true],[72,true,false,false],[72,false,true,false],
+    [72,true,true,true],[73,true,true,false],[72,true,undefined,false],
+  ]) assert.equal(current(count,options,video),accepted,JSON.stringify([count,options,video]));
+  for(const count of [69,70,71,72,73]) assert.equal(t54("preview",count,true,true),count===70);
+  for(const [count,options,video,accepted] of [
+    [69,true,true,false],[70,false,true,false],[70,true,false,true],[71,true,true,false],
+    [72,true,false,false],[72,false,true,false],[72,true,true,true],[73,true,true,false],
+  ]) assert.equal(t54("production",count,options,video),accepted,JSON.stringify([count,options,video]));
 });
