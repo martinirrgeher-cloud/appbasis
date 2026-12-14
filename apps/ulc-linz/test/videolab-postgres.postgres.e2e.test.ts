@@ -172,8 +172,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
       [ATHLETE, ORGANIZATION],
     );
     expect(await count("vl-delete-master")).toBe(0);
-    await expect(repo.save(ORGANIZATION, measurement("vl-after-master-marker", ATHLETE)))
-      .rejects.toThrow();
+    // The app-level master-data filter refuses this write before the SQL fence.
+    expect(await repo.save(ORGANIZATION, measurement("vl-after-master-marker", ATHLETE)))
+      .toBe(false);
     await client().unsafe(
       "INSERT INTO ulc_linz_training_subject_deletion(organization_id,athlete_id,completed_at,purge_after) VALUES($1,$2,now(),now()+interval '840 hours')",
       [ORGANIZATION, TRAINING_MARKED],
