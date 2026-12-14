@@ -7,7 +7,7 @@
  * non-owning application's exact minimal DML grants. No broadening of marker
  * or administration privileges is implied.
  */
-export const ULC_VIDEOLAB_SCHEMA_PROBE_SQL = String.raw\`
+export const ULC_VIDEOLAB_SCHEMA_PROBE_SQL = String.raw`
 CASE WHEN
      to_regclass('public.ulc_linz_video_measurement') IS NULL
   OR to_regclass('public.ulc_linz_video_sync_grant') IS NULL
@@ -44,7 +44,7 @@ THEN false ELSE
  AND NOT has_function_privilege('public',to_regprocedure('public.ulc_linz_video_measurement_write_fence()'),'EXECUTE')
  AND NOT has_function_privilege('public',to_regprocedure('public.ulc_linz_video_erase_marked_athlete()'),'EXECUTE')
 END
-\`;
+`;
 
 export function isUlcCurrentSchemaAccepted(
   publicTables: unknown,
