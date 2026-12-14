@@ -141,11 +141,11 @@ export class PostgresUlcVideoLabRepository {
     );
   }
 
-  async save(organizationId: string, identityId: string, input: VideoLabMeasurement): Promise<boolean> {
+  async save(organizationId: string, input: VideoLabMeasurement): Promise<boolean> {
     // Athlete ownership is checked inside the INSERT, not trusted from the caller.
     const rows = await this.sql.unsafe(
-      "INSERT INTO ulc_linz_video_measurement (id,organization_id,athlete_id,discipline,schema_id,schema_name,recorded_at,recorded_source,duration_ms,split_marks,note,created_by_identity_id,client_revision_ms) SELECT $1,$2,a.id,$4,$5,$6,$7::timestamptz,$8,$9,$10::jsonb,$11,$12,$13 FROM appbasis_athlete a WHERE a.id=$3 AND a.organization_id=$2 AND a.is_active=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) ON CONFLICT(id) DO UPDATE SET athlete_id=EXCLUDED.athlete_id,discipline=EXCLUDED.discipline,schema_id=EXCLUDED.schema_id,schema_name=EXCLUDED.schema_name,recorded_at=EXCLUDED.recorded_at,recorded_source=EXCLUDED.recorded_source,duration_ms=EXCLUDED.duration_ms,split_marks=EXCLUDED.split_marks,note=EXCLUDED.note,client_revision_ms=EXCLUDED.client_revision_ms,updated_at=now() WHERE ulc_linz_video_measurement.organization_id=EXCLUDED.organization_id AND ulc_linz_video_measurement.client_revision_ms <= EXCLUDED.client_revision_ms RETURNING id",
-      [input.id,organizationId,input.athleteId,input.discipline,input.schemaId,input.schemaName,input.recordedAt,input.recordedSource,input.durationMs,JSON.stringify(input.marks),input.note,identityId,input.revisionMs],
+      "INSERT INTO ulc_linz_video_measurement (id,organization_id,athlete_id,discipline,schema_id,schema_name,recorded_at,recorded_source,duration_ms,split_marks,note,client_revision_ms) SELECT $1,$2,a.id,$4,$5,$6,$7::timestamptz,$8,$9,$10::jsonb,$11,$12 FROM appbasis_athlete a WHERE a.id=$3 AND a.organization_id=$2 AND a.is_active=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) ON CONFLICT(id) DO UPDATE SET athlete_id=EXCLUDED.athlete_id,discipline=EXCLUDED.discipline,schema_id=EXCLUDED.schema_id,schema_name=EXCLUDED.schema_name,recorded_at=EXCLUDED.recorded_at,recorded_source=EXCLUDED.recorded_source,duration_ms=EXCLUDED.duration_ms,split_marks=EXCLUDED.split_marks,note=EXCLUDED.note,client_revision_ms=EXCLUDED.client_revision_ms,updated_at=now() WHERE ulc_linz_video_measurement.organization_id=EXCLUDED.organization_id AND ulc_linz_video_measurement.client_revision_ms <= EXCLUDED.client_revision_ms RETURNING id",
+      [input.id,organizationId,input.athleteId,input.discipline,input.schemaId,input.schemaName,input.recordedAt,input.recordedSource,input.durationMs,JSON.stringify(input.marks),input.note,input.revisionMs],
     );
     return rows.length > 0;
   }
