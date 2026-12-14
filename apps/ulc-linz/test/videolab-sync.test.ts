@@ -81,7 +81,9 @@ describe("VideoLab endpoint isolation", () => {
     const remove = vi.fn(async () => undefined);
     const scoped = { ...deps, repository: { remove } as unknown as PostgresUlcVideoLabRepository };
     expect((await videoLabHttpResponse(req(), del, { ...scoped, authorizeStatistics: vi.fn(async () => ({ organizationId: "club", canEdit: false })) })).status).toBe(403);
-    expect((await videoLabHttpResponse(req(), del, { ...scoped, authorizeStatistics: undefined })).status).toBe(503);
+    const { authorizeStatistics: removedAuthorization, ...missingAuthorization } = scoped;
+    void removedAuthorization;
+    expect((await videoLabHttpResponse(req(), del, missingAuthorization)).status).toBe(503);
     expect(remove).not.toHaveBeenCalled();
     expect((await videoLabHttpResponse(req(), del, scoped)).status).toBe(200);
     expect(remove).toHaveBeenCalledTimes(1);

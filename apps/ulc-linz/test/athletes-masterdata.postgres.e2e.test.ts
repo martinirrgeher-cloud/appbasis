@@ -143,6 +143,19 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
           groupId: groupOne.id,
           startedOn: "2099-01-01",
         }),
+      ).rejects.toThrow(/already active/);
+      await expect(repository.endAthleteGroupMembership("verein-2", athleteOne.id, groupOne.id)).resolves.toBe(false);
+      await expect(repository.endAthleteGroupMembership("verein-1", athleteOne.id, groupOne.id)).resolves.toBe(true);
+      await expect(repository.endAthleteGroupMembership("verein-1", athleteOne.id, groupOne.id)).resolves.toBe(false);
+      const ended = await repository.readOrganizationSnapshot("verein-1");
+      expect(ended.athleteGroupMemberships.find(m=>m.athleteId===athleteOne.id && m.groupId===groupOne.id)?.endedOn).not.toBeNull();
+      // Reassigning after an ended membership retains the original membership history.
+      await expect(
+        repository.createAthleteGroupMembership("verein-1", {
+          athleteId: athleteOne.id,
+          groupId: groupOne.id,
+          startedOn: "2099-01-01",
+        }),
       ).resolves.toMatchObject({
         organizationId: "verein-1",
         athleteId: athleteOne.id,
@@ -156,7 +169,7 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
           groupId: groupTwo.id,
           startedOn: "2026-09-01",
         }),
-      ).rejects.toThrow(/invalid row count/);
+      ).rejects.toThrow(/unavailable/);
 
       const snapshot = await repository.readOrganizationSnapshot("verein-1");
       expect(snapshot.trainingGroups.map((entry) => entry.id)).toEqual([

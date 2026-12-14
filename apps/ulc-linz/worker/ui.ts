@@ -348,7 +348,7 @@ ${ULC_START_HELP_HTML}
                   <div class="masterdata-athlete-body">
                     <section id="athlete-detail">
                       <p class="masterdata-athlete-note" id="athlete-detail-notes" hidden></p>
-                      <label class="setting-checkbox">
+                      <label class="setting-checkbox vl-athlete-setting">
                         <input id="vl-athlete-enabled" type="checkbox" disabled />
                         <span>Für VideoLab freigeben</span>
                       </label>
@@ -857,8 +857,8 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
             <label>Athlet <select id="vl-stats-athlete"><option value="">Alle Athleten</option></select></label>
             <label>Disziplin <select id="vl-stats-discipline"><option value="">Alle Disziplinen</option></select></label>
             <button class="button button--primary" id="vl-stats-load" type="button">Aktualisieren</button>
+            <p id="vl-stats-status" class="vl-hint" role="status">Noch keine Messungen geladen.</p>
           </div>
-          <p id="vl-stats-status" class="vl-hint" role="status">Noch keine Messungen geladen.</p>
           <div id="vl-stats-results"></div>
         </section>
 
@@ -1069,6 +1069,8 @@ input[type="checkbox"]:not([data-calendar-weekday]) {
   padding: 0; flex: 0 0 18px; accent-color: var(--accent);
 }
 .setting-checkbox { display: flex; align-items: center; gap: 7px; min-height: 32px; }
+.vl-athlete-setting { width: fit-content; margin: 4px 0; }
+#vl-athlete-selection-status:empty { display: none; }
 .masterdata-detail-groups { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .masterdata-detail-groups > span { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
 .masterdata-detail-groups button { min-width: 32px; min-height: 32px; padding: 0 5px; }

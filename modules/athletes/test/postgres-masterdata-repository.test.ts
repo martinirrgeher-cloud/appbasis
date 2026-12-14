@@ -621,6 +621,21 @@ describe('PostgresAthleteMasterdataRepository', () => {
     ]);
   });
 
+  it('closes only open memberships within the organization and retains history', async () => {
+    const calls: Array<{ query: string; parameters: readonly unknown[] | undefined }> = [];
+    const repository = new PostgresAthleteMasterdataRepository({
+      async unsafe(query, parameters) {
+        calls.push({ query, parameters });
+        return [{ athlete_id: 'athlete-1' }];
+      },
+    });
+    await expect(repository.endAthleteGroupMembership('verein-1','athlete-1','group-1')).resolves.toBe(true);
+    expect(calls[0]?.query).toContain('SET ended_on = GREATEST(CURRENT_DATE, started_on)');
+    expect(calls[0]?.query).toContain('organization_id = $1 AND athlete_id = $2 AND group_id = $3 AND ended_on IS NULL');
+    expect(calls[0]?.query).not.toContain('DELETE');
+    expect(calls[0]?.parameters).toEqual(['verein-1','athlete-1','group-1']);
+  });
+
   it('re-reads an existing trainer-group membership after a duplicate insert loses a concurrent race', async () => {
     const calls: Array<{ query: string; parameters: readonly unknown[] | undefined }> = [];
     const repository = new PostgresAthleteMasterdataRepository({
