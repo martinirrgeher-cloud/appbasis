@@ -121,8 +121,9 @@ export class PostgresUlcVideoLabRepository {
       "SELECT g.organization_id, g.identity_id FROM ulc_linz_video_sync_grant g INNER JOIN ulc_linz_membership m ON m.organization_id = g.organization_id AND m.identity_id = g.identity_id AND m.active = true AND m.ended_at IS NULL WHERE g.token_hash=$1 AND g.expires_at > now() LIMIT 1",
       [digest],
     );
-    if (!rows.length) return null;
-    return { organizationId: String(rows[0].organization_id), identityId: String(rows[0].identity_id) };
+    const row = rows[0];
+    if (!row) return null;
+    return { organizationId: String(row.organization_id), identityId: String(row.identity_id) };
   }
 
   async revoke(token: string, organizationId: string): Promise<void> {
