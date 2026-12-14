@@ -108,7 +108,7 @@ export async function videoLabHttpResponse(
   }
 
   const match = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("Authorization") || "");
-  if (!match) return reply({ error: "LINK_REQUIRED" }, 401, external);
+  if (!match || !match[1]) return reply({ error: "LINK_REQUIRED" }, 401, external);
   const grant = await repo.authorize(match[1]);
   if (!grant) return reply({ error: "LINK_EXPIRED" }, 401, external);
 
