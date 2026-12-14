@@ -100,7 +100,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const tables = await client().unsafe(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    expect(Number(tables[0]?.n)).toBe(72);
+    expect(Number(tables[0]?.n)).toBe(73);
     expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
     const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
     expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
@@ -163,6 +163,8 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).toContain(id);
     expect(await repo.save(ORGANIZATION,measurement("vl-enabled",id))).toBe(true);
     expect(await repo.setAthleteSelection(ORGANIZATION,id,false,true)).toBe(true);
+    expect(await repo.athleteSelection(ORGANIZATION,id)).toBe(false);
+    await expect(client().unsafe("INSERT INTO ulc_linz_video_athlete_selection(organization_id,athlete_id,enabled) VALUES($1,$2,true)",[OTHER_ORGANIZATION,id])).rejects.toThrow();
     expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).not.toContain(id);
     expect(await repo.save(ORGANIZATION,measurement("vl-disabled",id))).toBe(false);
     expect(await count("vl-enabled")).toBe(1);
@@ -262,8 +264,10 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
       [ORGANIZATION, TRAINING_MARKED],
     );
     expect(await count("vl-delete-training")).toBe(0);
-    await expect(repo.save(ORGANIZATION, measurement("vl-after-training-marker", TRAINING_MARKED)))
-      .rejects.toThrow();
+    expect(await repo.save(ORGANIZATION, measurement("vl-after-training-marker", TRAINING_MARKED))).toBe(false);
+    expect(await repo.setAthleteSelection(ORGANIZATION,TRAINING_MARKED,true,false)).toBe(false);
+    expect(await repo.setAthleteSelection(ORGANIZATION,ATHLETE,true,false)).toBe(false);
+    expect(await client().unsafe("SELECT athlete_id FROM ulc_linz_video_athlete_selection WHERE athlete_id IN ($1,$2)",[ATHLETE,TRAINING_MARKED])).toHaveLength(0);
     expect(await count("vl-keep-neighbor")).toBe(1);
     expect(await count("vl-other")).toBe(1);
   });

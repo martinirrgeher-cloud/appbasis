@@ -171,7 +171,7 @@ describeLocal("P4 documentation real membership and capability SQL authorization
     const tables = await db().client.unsafe(
       "SELECT COUNT(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 72) throw new Error("P4 requires 72 real PostgreSQL tables with VideoLab schema v20.");
+    if (tables[0]?.count !== 73) throw new Error("P4 requires 73 real PostgreSQL tables with VideoLab schema v21.");
 
     for (const role of ["trainer", "functionary", "athlete", "parent"]) {
       await db().client.unsafe(

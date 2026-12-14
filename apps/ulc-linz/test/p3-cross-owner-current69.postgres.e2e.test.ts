@@ -110,7 +110,7 @@ if (!DATABASE_URL) {
         currentPaths.at(-1)!=="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql")
         throw new Error("P3-C refuses unexpected current v20 owner manifest");
       // Rehearse the independently proven historical 69-table state.
-      const paths=currentPaths.slice(0,-1);
+      const paths=currentPaths.slice(0,-2);
       if(paths.length!==48 || new Set(paths).size!==48 ||
         !paths.some(p=>p.endsWith("0017_ulc_linz_training_subject_write_fence.sql")))
         throw new Error("P3-C needs the exact current 48-migration/69-table manifest");

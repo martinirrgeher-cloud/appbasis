@@ -45,3 +45,14 @@ describe("VL-DB-01 exact additive runtime schema readiness", () => {
     expect(isUlcT54SchemaAccepted("production", 72, false, true)).toBe(false);
   });
 });
+
+
+it("accepts v21 only with the separate selection proof and exact option presence",()=>{
+  expect(isUlcCurrentSchemaAccepted(73,false,true,true)).toBe(true);
+  expect(isUlcCurrentSchemaAccepted(74,true,true,true)).toBe(true);
+  expect(isUlcCurrentSchemaAccepted(74,true,true,false)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(74,true,false,true)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(73,true,true,true)).toBe(false);
+  expect(isUlcT54SchemaAccepted("production",74,true,true,true)).toBe(true);
+  expect(isUlcT54SchemaAccepted("preview",74,true,true,true)).toBe(false);
+});

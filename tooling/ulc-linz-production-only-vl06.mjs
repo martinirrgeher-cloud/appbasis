@@ -8,11 +8,19 @@ export const VL06_PATHS=Object.freeze([
     "status": "M"
   },
   {
+    "path": "apps/ulc-linz/appbasis.production.json",
+    "status": "M"
+  },
+  {
     "path": "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
     "status": "A"
   },
   {
     "path": "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/privacy/m5-export-contract.json",
     "status": "M"
   },
   {
@@ -49,6 +57,10 @@ export const VL06_PATHS=Object.freeze([
   },
   {
     "path": "apps/ulc-linz/test/m5-data-inventory.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/m5-export-contract.test.ts",
     "status": "M"
   },
   {
@@ -112,6 +124,10 @@ export const VL06_PATHS=Object.freeze([
     "status": "M"
   },
   {
+    "path": "apps/ulc-linz/test/videolab-schema-readiness.test.ts",
+    "status": "M"
+  },
+  {
     "path": "apps/ulc-linz/test/videolab-session-isolation.test.ts",
     "status": "M"
   },
@@ -120,7 +136,19 @@ export const VL06_PATHS=Object.freeze([
     "status": "M"
   },
   {
+    "path": "apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts",
+    "status": "M"
+  },
+  {
     "path": "apps/ulc-linz/worker/masterdata-editor-controller-script.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/training-documentation-production-readiness.ts",
     "status": "M"
   },
   {
@@ -137,6 +165,10 @@ export const VL06_PATHS=Object.freeze([
   },
   {
     "path": "apps/ulc-linz/worker/videolab-postgres.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-schema-readiness.ts",
     "status": "M"
   },
   {
@@ -181,6 +213,18 @@ export const VL06_PATHS=Object.freeze([
   },
   {
     "path": "tooling/ulc-linz-g04-v17-activation-readiness.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k03c-canonical-parity.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-backup-plan.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-backup-plan.test.mjs",
     "status": "M"
   },
   {
@@ -233,6 +277,18 @@ export const VL06_PATHS=Object.freeze([
   },
   {
     "path": "tooling/ulc-linz-p3-release-inventory.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-release.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-vl05.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-vl05.test.mjs",
     "status": "M"
   },
   {

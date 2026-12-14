@@ -80,14 +80,14 @@ describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", ()
     expect(inventory.repositorySchemaReview).toMatchObject({
       sourceManifest: "apps/ulc-linz/appbasis.database.json",
       declaredMigrationCount: 50,
-      declaredTableCount: 72,
+      declaredTableCount: 73,
       expectedLifecycleSchemaVersion: 21,
       previousRecordedMigrations: 41,
       readiness: "blocked-do-not-interpret-as-operator-approval",
     });
   });
 
-  it("enumerates all 72 static CREATE TABLE declarations without missing or invented tables", async () => {
+  it("enumerates all 73 static CREATE TABLE declarations without missing or invented tables", async () => {
     const manifest = await json<DatabaseManifest>("../appbasis.database.json");
     const inventory = await json<PrivacyInventory>(
       "../privacy/m5-data-inventory.json",
@@ -113,8 +113,8 @@ describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", ()
 
     const sort = (rows: readonly { id: string; owner: string }[]) =>
       rows.map((row) => row.owner + "/" + row.id).sort();
-    expect(declarations).toHaveLength(72);
-    expect(new Set(sort(declarations)).size).toBe(72);
+    expect(declarations).toHaveLength(73);
+    expect(new Set(sort(declarations)).size).toBe(73);
     expect(sort(inventory.persistentTables)).toEqual(sort(declarations));
   });
 

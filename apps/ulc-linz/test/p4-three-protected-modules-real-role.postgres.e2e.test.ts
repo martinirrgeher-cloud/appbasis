@@ -53,7 +53,7 @@ if (baseUrl) {
   }
 }
 
-describeLocal("P4 protected production role admission on real disposable 72-table PostgreSQL", () => {
+describeLocal("P4 protected production role admission on real disposable 73-table PostgreSQL", () => {
   const admin = baseUrl ? createPostgresDatabase(baseUrl) : null;
   const secret = randomBytes(18).toString("hex");
   const erasureSecret = randomBytes(18).toString("hex");
@@ -149,7 +149,7 @@ describeLocal("P4 protected production role admission on real disposable 72-tabl
     const tables = await database().client.unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 72) throw new Error("P4 requires exactly 72 real tables with VideoLab schema v20.");
+    if (tables[0]?.count !== 73) throw new Error("P4 requires exactly 73 real tables with VideoLab schema v21.");
 
     // Grant only operations explicitly verified by the three production checks.
     // In particular NEVER GRANT any app access to the training-subject marker.
@@ -175,6 +175,7 @@ describeLocal("P4 protected production role admission on real disposable 72-tabl
       ["SELECT", "appbasis_training_documentation_subject_deletion"],
       // v20: the new subsystem is isolated; exact DML, no TRUNCATE/TRIGGER.
       ["SELECT, INSERT", "ulc_linz_video_catalog"],
+       ["SELECT, INSERT, UPDATE", "ulc_linz_video_athlete_selection"],
       ["SELECT, INSERT, UPDATE, DELETE", "ulc_linz_video_measurement"],
       ["SELECT, INSERT, DELETE", "ulc_linz_video_sync_grant"],
     ] as const;

@@ -261,7 +261,7 @@ export function assertK03cAdmissionBoundaries(trees) {
       canonicalDoc.includes(TRUNCATE_DENIED) &&
       canonicalDoc.includes(LEGACY_DENIAL) &&
       canonicalDoc.includes('row?.database_name !== (target==="stage" ?') &&
-      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready)') &&
+      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready)') &&
       canonicalDoc.includes('assertUlcTrainingDocumentationT54StageReadiness'),
     "canonical Stage/Production documentation guards are not isolated");
 }

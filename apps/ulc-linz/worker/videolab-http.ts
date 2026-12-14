@@ -123,6 +123,7 @@ export async function videoLabHttpResponse(
     if(origin===VIDEO_LAB_ORIGIN)return reply({error:"ORIGIN_DENIED"},403);
     const scope=await deps.authorize(request.method==="POST"?"edit":"view");
     if(scope instanceof Response)return scope;
+    if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503);
     const validId=(x:unknown):x is string=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
     if(request.method==="GET"){
       const id=url.searchParams.get("athleteId");
@@ -163,12 +164,14 @@ export async function videoLabHttpResponse(
   if (!(await deps.grantCanEdit(grant))) return reply({ error: "LINK_PERMISSION_REVOKED" }, 403, external);
 
   if (sub === "/masterdata" && request.method === "GET") {
+    if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
     const [athletes,catalog]=await Promise.all([
       repo.listAthletes(grant.organizationId),repo.listCatalog(grant.organizationId),
     ]);
     return reply({organizationId:grant.organizationId,athletes,catalog,selectionPolicy:"explicit-athlete-opt-in-v1",statisticsPolicy:"explicit-publish-v1"},200,external);
   }
   if (sub === "/athletes" && request.method === "GET") {
+    if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
     return reply({ athletes: await repo.listAthletes(grant.organizationId) }, 200, external);
   }
   if (sub === "/measurements" && request.method === "POST") {
@@ -181,6 +184,7 @@ export async function videoLabHttpResponse(
       // A stale v13 client must never upload every completed run implicitly.
       if(input?.includeInStatistics!==true)return reply({error:"EXPLICIT_STATISTICS_REQUIRED"},426,external);
       const measurement = parseVideoLabMeasurement(input);
+      if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
       const saved = await repo.save(grant.organizationId, measurement);
       if (!saved) return reply({ error: "ATHLETE_OR_CATALOG_MISMATCH_OR_OLD_REVISION" }, 409, external);
       return reply({ saved: true, id: measurement.id }, 200, external);
