@@ -12,12 +12,23 @@ import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-ed
  */
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
-    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45100, "89eb72e54826d9bf"],
+    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45393, "7683dbfde7ca6003"],
     ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 45719, "11d5e67d3ac9b517"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(checksum);
     expect(ULC_LINZ_APP_SCRIPT.split(script)).toHaveLength(2);
+  });
+
+  it("VL-04 adds only the two central catalog tabs and their open event to the existing controller", () => {
+    const script = ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT;
+    const tabs = ',"video-disciplines","video-schemas"';
+    const open = '  if(target==="video-disciplines" || target==="video-schemas") document.dispatchEvent(new CustomEvent("ulc-videolab-catalog-open",{detail:target}));\n';
+    expect(script.split(tabs)).toHaveLength(5); // both permission variants, both navigation paths
+    expect(script.split(open)).toHaveLength(2);
+    const previous = script.replaceAll(tabs, "").replace(open, "");
+    expect(previous.length).toBe(45100);
+    expect(controllerScriptFingerprint(previous)).toBe("89eb72e54826d9bf");
   });
 
   it("keeps the original order in one lexical JS scope without separate browser modules", () => {

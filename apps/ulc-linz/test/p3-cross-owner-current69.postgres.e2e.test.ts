@@ -102,7 +102,7 @@ if (!DATABASE_URL) {
       created=true;
       db=createPostgresDatabase(databaseUrl.toString());
       const manifest=JSON.parse(await readFile(new URL("../appbasis.database.json",import.meta.url),"utf8")) as
-        {owners:readonly {migrations:readonly string[]}[]};
+        {owners:readonly {id:string;schemaVersion:number;migrations:readonly string[]}[]};
       const currentPaths=manifest.owners.flatMap(o=>o.migrations);
       const lifecycle=manifest.owners.find(o=>o.id==="ulc-linz-lifecycle");
       if(currentPaths.length!==49 || new Set(currentPaths).size!==49 ||

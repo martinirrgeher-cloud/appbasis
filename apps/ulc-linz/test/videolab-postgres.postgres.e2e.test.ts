@@ -108,7 +108,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     for (const [id, org] of [
       [ATHLETE, ORGANIZATION], [OTHER_ATHLETE, OTHER_ORGANIZATION],
       [TRAINING_MARKED, ORGANIZATION], [REMAINING, ORGANIZATION],
-    ]) {
+    ] as const) {
       await client().unsafe(
         "INSERT INTO appbasis_athlete(id, organization_id, first_name, last_name) VALUES($1,$2,'VideoLab','Test')",
         [id, org],
