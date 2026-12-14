@@ -125,7 +125,7 @@ export async function videoLabHttpResponse(
     if (raw.length > 25000) return reply({ error: "TOO_LARGE" }, 413, external);
     try {
       const measurement = parseVideoLabMeasurement(JSON.parse(raw));
-      const saved = await repo.save(grant.organizationId, grant.identityId, measurement);
+      const saved = await repo.save(grant.organizationId, measurement);
       if (!saved) return reply({ error: "ATHLETE_MISMATCH_OR_OLD_REVISION" }, 409, external);
       return reply({ saved: true, id: measurement.id }, 200, external);
     } catch (error) {
