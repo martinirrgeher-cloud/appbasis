@@ -114,6 +114,7 @@ import {
   assertUlcVerifiedBlockUsageT54ProductionReadiness,
 } from "./training-block-verified-runtime-readiness";
 import { PostgresUlcLinzScopePersistence } from "./scope-persistence";
+import { PostgresUlcVideoLabRepository } from "./videolab-postgres";
 import { PostgresUlcTrainingSessionRepository } from "./training-session-postgres";
 import { PostgresUlcLinzTrainingModuleGroupReader } from "./training-module-group-postgres";
 import {
@@ -137,6 +138,8 @@ export interface GeneratedPostgresApplicationRuntime {
   permissions: PermissionStore;
   countdownAccess: UlcLinzCountdownAccessService;
   athletesAccess: UlcLinzAthletesAccessService;
+  /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
+  videoLab?: PostgresUlcVideoLabRepository;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
   trainingBlocksAccess: UlcLinzTrainingBlocksAccessService;
   trainingPlansAccess: UlcLinzTrainingPlansAccessService;
@@ -775,6 +778,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       permissions,
       countdownAccess,
       athletesAccess,
+      videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,
       trainingPlansAccess,
