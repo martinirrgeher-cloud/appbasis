@@ -44,6 +44,7 @@ import {
 } from "./youth-attendance-ui";
 import { ULC_START_HELP_CSS, ULC_START_HELP_HTML } from "./start-help-ui";
 import { ULC_VIDEOLAB_CSS, ULC_VIDEOLAB_SCRIPT } from "./videolab-ui";
+import { ULC_VIDEOLAB_CATALOG_HTML, ULC_VIDEOLAB_CATALOG_CSS, ULC_VIDEOLAB_CATALOG_SCRIPT } from "./videolab-catalog-ui";
 import { ULC_NETWORK_STATUS_HTML, ULC_NETWORK_STATUS_CSS, ULC_NETWORK_STATUS_SCRIPT } from "./network-status-ui";
 import { generatedPwaResponse } from "./pwa";
 import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
@@ -309,8 +310,11 @@ ${ULC_START_HELP_HTML}
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="trainers">Trainer</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="groups">Gruppen</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="options" hidden>Auswahllisten</button>
+              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="video-disciplines">Disziplinen</button>
+              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="video-schemas">Intervallschemas</button>
             </div>
 
+            ${ULC_VIDEOLAB_CATALOG_HTML}
             <section class="masterdata-panel" data-masterdata-panel="options" hidden>
               <h2>Gemeinsame Auswahllisten</h2>
               <p class="settings-note">Hier werden die Auswahllisten des Übungskatalogs zentral gepflegt. Für diese Ansicht gelten ausschließlich die Stammdatenrechte.</p>
@@ -2043,6 +2047,7 @@ ${ULC_TRAINING_PAGE_HEADER_CSS}
 ${ULC_NETWORK_STATUS_CSS}
 ${ULC_START_HELP_CSS}
 ${ULC_VIDEOLAB_CSS}
+${ULC_VIDEOLAB_CATALOG_CSS}
 
 .kindertraining-week-toolbar {
   display: grid;
@@ -4974,6 +4979,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 
 ${ULC_REGISTRATION_CALENDAR_SCRIPT}
 ${ULC_VIDEOLAB_SCRIPT}
+${ULC_VIDEOLAB_CATALOG_SCRIPT}
 `;
 
 /**

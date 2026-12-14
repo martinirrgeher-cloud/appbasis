@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   parseVideoLabMeasurement,
+  parseVideoLabCatalog,
   VideoLabValidationError,
   type VideoLabMeasurement,
   type PostgresUlcVideoLabRepository,
@@ -13,6 +14,8 @@ import {
 const valid: VideoLabMeasurement = {
   id: "run-123",
   athleteId: "athlete-123",
+  disciplineId: "d60",
+  catalogRevision: 1,
   discipline: "60 m",
   schemaId: "sprint60",
   schemaName: "60 m Sprint",
@@ -48,6 +51,8 @@ describe("VideoLab result contract", () => {
     for (const altered of [
       { ...valid, athleteId: "" },
       { ...valid, discipline: "" },
+      { ...valid, disciplineId: "" },
+      { ...valid, catalogRevision: 0 },
       { ...valid, recordedAt: "2026-12-14" },
       { ...valid, marks: valid.marks.slice(0, 1) },
     ]) expect(() => parseVideoLabMeasurement(altered)).toThrow();
@@ -145,5 +150,43 @@ describe("VideoLab endpoint isolation", () => {
     }), url, deps);
     expect(response.status).toBe(200);
     expect((repository.save as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toBe("club");
+  });
+});
+
+describe("VL-04 central catalog",()=>{
+  const catalog={disciplines:[{id:"d60",name:"60 m",active:true},{id:"d100",name:"100 m",active:true}],
+    schemas:[{id:"sprint60",name:"60 m Sprint",active:true,disciplineIds:["d60","d100"],labels:["10 m","Ziel"]}]};
+  it("allows empty catalog, multi-discipline schemas and free labels",()=>{
+    expect(parseVideoLabCatalog({disciplines:[],schemas:[]})).toEqual({disciplines:[],schemas:[]});
+    expect(parseVideoLabCatalog(catalog)).toEqual(catalog);
+    expect(parseVideoLabCatalog({...catalog,schemas:[{...catalog.schemas[0]!,labels:[],disciplineIds:[]}]}).schemas[0]?.labels).toEqual([]);
+  });
+  it("rejects duplicate names and unknown associations",()=>{
+    expect(()=>parseVideoLabCatalog({...catalog,disciplines:[...catalog.disciplines,{id:"new",name:"60 m",active:true}]})).toThrow(VideoLabValidationError);
+    expect(()=>parseVideoLabCatalog({...catalog,schemas:[{...catalog.schemas[0]!,disciplineIds:["other"]}]})).toThrow(VideoLabValidationError);
+  });
+  it("only lets the same-origin editor change the catalog",async()=>{
+    const url=new URL("https://ulc.example/api/modules/videolab/catalog");
+    const saveCatalog=vi.fn(async()=>({...catalog,revision:1}));
+    const deps={repository:{listCatalog:vi.fn(async()=>({...catalog,revision:0})),saveCatalog} as unknown as PostgresUlcVideoLabRepository,
+      authorize:vi.fn(async()=>({organizationId:"club",canEdit:true})),
+      currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
+    const req=(origin?:string)=>new Request(url,{method:"POST",...(origin?{headers:{Origin:origin}}:{}),body:JSON.stringify({...catalog,revision:0})});
+    expect((await videoLabHttpResponse(req("https://holy-base-908c.martin-irrgeher.workers.dev"),url,deps)).status).toBe(403);
+    expect((await videoLabHttpResponse(req(),url,{...deps,authorize:vi.fn(async()=>({organizationId:"club",canEdit:false}))})).status).toBe(403);
+    expect(saveCatalog).not.toHaveBeenCalled();
+    expect((await videoLabHttpResponse(req(),url,deps)).status).toBe(200);
+    expect(saveCatalog).toHaveBeenCalledWith("club",0,catalog);
+    const conflict={...deps,repository:{saveCatalog:vi.fn(async()=>null)} as unknown as PostgresUlcVideoLabRepository};
+    expect((await videoLabHttpResponse(req(),url,conflict)).status).toBe(409);
+  });
+  it("returns athletes and the central catalog to the matching grant organization",async()=>{
+    const url=new URL("https://ulc.example/api/modules/videolab/masterdata");
+    const listCatalog=vi.fn(async()=>({...catalog,revision:1})),listAthletes=vi.fn(async()=>[{id:"athlete"}]);
+    const deps={repository:{authorize:vi.fn(async()=>({organizationId:"club",identityId:"trainer"})),listCatalog,listAthletes} as unknown as PostgresUlcVideoLabRepository,
+      authorize:vi.fn(async()=>({organizationId:"wrong",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
+    const res=await videoLabHttpResponse(new Request(url,{headers:{Authorization:"Bearer "+"a".repeat(64),Origin:"https://holy-base-908c.martin-irrgeher.workers.dev"}}),url,deps);
+    expect(res.status).toBe(200);expect(listCatalog).toHaveBeenCalledWith("club");expect(listAthletes).toHaveBeenCalledWith("club");
+    expect(await res.json()).toMatchObject({organizationId:"club",catalog:{revision:1}});
   });
 });

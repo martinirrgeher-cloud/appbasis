@@ -17,6 +17,8 @@ export interface VideoLabSplit {
 export interface VideoLabMeasurement {
   id: string;
   athleteId: string;
+  disciplineId: string;
+  catalogRevision: number;
   discipline: string;
   schemaId: string;
   schemaName: string;
@@ -28,6 +30,22 @@ export interface VideoLabMeasurement {
   revisionMs: number;
 }
 
+export interface VideoLabDiscipline {
+  id: string;
+  name: string;
+  active: boolean;
+}
+export interface VideoLabSchema extends VideoLabDiscipline {
+  disciplineIds: string[];
+  labels: string[];
+}
+export interface VideoLabCatalogDraft {
+  disciplines: VideoLabDiscipline[];
+  schemas: VideoLabSchema[];
+}
+export interface VideoLabCatalog extends VideoLabCatalogDraft {
+  revision: number;
+}
 export interface VideoLabGrant {
   organizationId: string;
   identityId: string;
@@ -44,14 +62,58 @@ const validInt = (n: unknown, min: number, max: number): n is number =>
 const cleanText = (n: unknown, max: number): n is string =>
   typeof n === "string" && n.trim() === n && n.length <= max;
 
+function record(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new VideoLabValidationError("INVALID_CATALOG");
+  return raw as Record<string, unknown>;
+}
+function catalogName(raw: unknown, limit: number): raw is string {
+  return cleanText(raw, limit) && raw.length > 0 && !/[\u0000-\u001f\u007f]/.test(raw);
+}
+function catalogItem(raw: unknown): VideoLabDiscipline {
+  const x = record(raw);
+  if (typeof x.id !== "string" || !idPattern.test(x.id) ||
+      !catalogName(x.name,100) || typeof x.active !== "boolean")
+    throw new VideoLabValidationError("INVALID_CATALOG_ITEM");
+  return { id:x.id, name:x.name, active:x.active };
+}
+function uniqueCatalogItems(items: VideoLabDiscipline[]): void {
+  if (new Set(items.map(x=>x.id)).size!==items.length ||
+      new Set(items.map(x=>x.name.normalize("NFC").toLocaleLowerCase("de-AT"))).size!==items.length)
+    throw new VideoLabValidationError("DUPLICATE_CATALOG_ITEM");
+}
+export function parseVideoLabCatalog(raw: unknown): VideoLabCatalogDraft {
+  const x=record(raw);
+  if (!Array.isArray(x.disciplines) || !Array.isArray(x.schemas) ||
+      x.disciplines.length>250 || x.schemas.length>250)
+    throw new VideoLabValidationError("INVALID_CATALOG");
+  const disciplines=x.disciplines.map(catalogItem);
+  uniqueCatalogItems(disciplines);
+  const knownIds=new Set(disciplines.map(d=>d.id));
+  const schemas=x.schemas.map(rawSchema=>{
+    const s=record(rawSchema);
+    const item=catalogItem(s);
+    if (!Array.isArray(s.disciplineIds) || !Array.isArray(s.labels) ||
+        s.disciplineIds.length>250 || s.labels.length>98 ||
+        s.disciplineIds.some(id=>typeof id!=="string" || !knownIds.has(id)) ||
+        new Set(s.disciplineIds).size!==s.disciplineIds.length ||
+        s.labels.some(label=>!catalogName(label,70)))
+      throw new VideoLabValidationError("INVALID_SCHEMA");
+    return {...item,disciplineIds:s.disciplineIds as string[],labels:s.labels as string[]};
+  });
+  uniqueCatalogItems(schemas);
+  return {disciplines,schemas};
+}
 export function parseVideoLabMeasurement(raw: unknown): VideoLabMeasurement {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
     throw new VideoLabValidationError("INVALID_RESULT");
   const x = raw as Record<string, unknown>;
   if (typeof x.id !== "string" || !idPattern.test(x.id) ||
       typeof x.athleteId !== "string" || x.athleteId.length < 1 || x.athleteId.length > 200 || x.athleteId.trim() !== x.athleteId || /[\u0000-\u001f]/.test(x.athleteId) ||
+      typeof x.disciplineId !== "string" || !idPattern.test(x.disciplineId) ||
+      !validInt(x.catalogRevision,1,2147483647) ||
       !cleanText(x.discipline, 100) || x.discipline.length < 1 ||
-      !cleanText(x.schemaId, 100) || x.schemaId.length < 1 ||
+      typeof x.schemaId !== "string" || !idPattern.test(x.schemaId) ||
       !cleanText(x.schemaName, 100) || x.schemaName.length < 1 ||
       !cleanText(x.note, 1000) ||
       !acceptedSource.has(String(x.recordedSource)) ||
@@ -141,11 +203,34 @@ export class PostgresUlcVideoLabRepository {
     );
   }
 
+  async listCatalog(organizationId: string): Promise<VideoLabCatalog> {
+    const rows=await this.sql.unsafe(
+      "SELECT revision,catalog FROM ulc_linz_video_catalog WHERE organization_id=$1 ORDER BY revision DESC LIMIT 1",
+      [organizationId],
+    );
+    const row=rows[0];
+    if(!row)return {revision:0,disciplines:[],schemas:[]};
+    const revision=Number(row.revision);
+    if(!validInt(revision,1,2147483647))throw new VideoLabValidationError("INVALID_CATALOG_REVISION");
+    return {...parseVideoLabCatalog(row.catalog),revision};
+  }
+
+  async saveCatalog(organizationId: string, expectedRevision: number, draft: VideoLabCatalogDraft): Promise<VideoLabCatalog|null> {
+    if(!validInt(expectedRevision,0,2147483646))
+      throw new VideoLabValidationError("INVALID_CATALOG_REVISION");
+    const catalog=parseVideoLabCatalog(draft);
+    const rows=await this.sql.unsafe(
+      "INSERT INTO ulc_linz_video_catalog(organization_id,revision,catalog) SELECT $1,$2::integer+1,$3::jsonb WHERE $2::integer=COALESCE((SELECT max(revision) FROM ulc_linz_video_catalog WHERE organization_id=$1),0) ON CONFLICT(organization_id,revision) DO NOTHING RETURNING revision",
+      [organizationId,expectedRevision,JSON.stringify(catalog)],
+    );
+    return rows.length?{...catalog,revision:expectedRevision+1}:null;
+  }
+
   async save(organizationId: string, input: VideoLabMeasurement): Promise<boolean> {
     // Athlete ownership is checked inside the INSERT, not trusted from the caller.
     const rows = await this.sql.unsafe(
-      "INSERT INTO ulc_linz_video_measurement (id,organization_id,athlete_id,discipline,schema_id,schema_name,recorded_at,recorded_source,duration_ms,split_marks,note,client_revision_ms) SELECT $1,$2,a.id,$4,$5,$6,$7::timestamptz,$8,$9,$10::jsonb,$11,$12 FROM appbasis_athlete a WHERE a.id=$3 AND a.organization_id=$2 AND a.is_active=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) ON CONFLICT(id) DO UPDATE SET athlete_id=EXCLUDED.athlete_id,discipline=EXCLUDED.discipline,schema_id=EXCLUDED.schema_id,schema_name=EXCLUDED.schema_name,recorded_at=EXCLUDED.recorded_at,recorded_source=EXCLUDED.recorded_source,duration_ms=EXCLUDED.duration_ms,split_marks=EXCLUDED.split_marks,note=EXCLUDED.note,client_revision_ms=EXCLUDED.client_revision_ms,updated_at=now() WHERE ulc_linz_video_measurement.organization_id=EXCLUDED.organization_id AND ulc_linz_video_measurement.client_revision_ms <= EXCLUDED.client_revision_ms RETURNING id",
-      [input.id,organizationId,input.athleteId,input.discipline,input.schemaId,input.schemaName,input.recordedAt,input.recordedSource,input.durationMs,JSON.stringify(input.marks),input.note,input.revisionMs],
+      "INSERT INTO ulc_linz_video_measurement (id,organization_id,athlete_id,discipline_id,catalog_revision,discipline,schema_id,schema_name,recorded_at,recorded_source,duration_ms,split_marks,note,client_revision_ms) SELECT $1,$2,a.id,$13,$14,$4,$5,$6,$7::timestamptz,$8,$9,$10::jsonb,$11,$12 FROM appbasis_athlete a WHERE a.id=$3 AND a.organization_id=$2 AND a.is_active=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) AND EXISTS (SELECT 1 FROM ulc_linz_video_catalog c CROSS JOIN LATERAL jsonb_array_elements(c.catalog->'disciplines') AS d(item) CROSS JOIN LATERAL jsonb_array_elements(c.catalog->'schemas') AS s(item) WHERE c.organization_id=$2 AND c.revision=$14 AND d.item->>'id'=$13 AND d.item->>'name'=$4 AND d.item->'active'='true'::jsonb AND s.item->>'id'=$5 AND s.item->>'name'=$6 AND s.item->'active'='true'::jsonb AND (jsonb_array_length(s.item->'disciplineIds')=0 OR s.item->'disciplineIds' ? $13)) ON CONFLICT(id) DO UPDATE SET athlete_id=EXCLUDED.athlete_id,discipline_id=EXCLUDED.discipline_id,catalog_revision=EXCLUDED.catalog_revision,discipline=EXCLUDED.discipline,schema_id=EXCLUDED.schema_id,schema_name=EXCLUDED.schema_name,recorded_at=EXCLUDED.recorded_at,recorded_source=EXCLUDED.recorded_source,duration_ms=EXCLUDED.duration_ms,split_marks=EXCLUDED.split_marks,note=EXCLUDED.note,client_revision_ms=EXCLUDED.client_revision_ms,updated_at=now() WHERE ulc_linz_video_measurement.organization_id=EXCLUDED.organization_id AND ulc_linz_video_measurement.client_revision_ms <= EXCLUDED.client_revision_ms RETURNING id",
+      [input.id,organizationId,input.athleteId,input.discipline,input.schemaId,input.schemaName,input.recordedAt,input.recordedSource,input.durationMs,JSON.stringify(input.marks),input.note,input.revisionMs,input.disciplineId,input.catalogRevision],
     );
     return rows.length > 0;
   }
@@ -159,7 +244,7 @@ export class PostgresUlcVideoLabRepository {
 
   async list(organizationId: string, from: string, to: string): Promise<readonly Record<string, unknown>[]> {
     return await this.sql.unsafe(
-      "SELECT m.id,m.athlete_id AS \"athleteId\",a.first_name AS \"firstName\",a.last_name AS \"lastName\",m.discipline,m.schema_id AS \"schemaId\",m.schema_name AS \"schemaName\",m.recorded_at AS \"recordedAt\",m.recorded_source AS \"recordedSource\",m.duration_ms AS \"durationMs\",m.split_marks AS marks,m.note,m.updated_at AS \"updatedAt\" FROM ulc_linz_video_measurement m JOIN appbasis_athlete a ON a.id=m.athlete_id AND a.organization_id=m.organization_id WHERE m.organization_id=$1 AND m.recorded_at >= $2::timestamptz AND m.recorded_at < ($3::date + interval '1 day') AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=m.organization_id AND d.entity_type='athlete' AND d.entity_id=m.athlete_id) ORDER BY m.recorded_at DESC,m.id LIMIT 2000",
+      "SELECT m.id,m.athlete_id AS \"athleteId\",a.first_name AS \"firstName\",a.last_name AS \"lastName\",m.discipline_id AS \"disciplineId\",m.catalog_revision AS \"catalogRevision\",m.discipline,m.schema_id AS \"schemaId\",m.schema_name AS \"schemaName\",m.recorded_at AS \"recordedAt\",m.recorded_source AS \"recordedSource\",m.duration_ms AS \"durationMs\",m.split_marks AS marks,m.note,m.updated_at AS \"updatedAt\" FROM ulc_linz_video_measurement m JOIN appbasis_athlete a ON a.id=m.athlete_id AND a.organization_id=m.organization_id WHERE m.organization_id=$1 AND m.recorded_at >= $2::timestamptz AND m.recorded_at < ($3::date + interval '1 day') AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=m.organization_id AND d.entity_type='athlete' AND d.entity_id=m.athlete_id) ORDER BY m.recorded_at DESC,m.id LIMIT 2000",
       [organizationId,from,to],
     );
   }

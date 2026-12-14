@@ -12,16 +12,18 @@ describe("VL-DB-01 exact additive runtime schema readiness", () => {
     expect(isUlcCurrentSchemaAccepted(70, false, false)).toBe(false);
   });
 
-  it("recognizes only two additive VideoLab tables with an intact fence and ACL probe", () => {
-    expect(isUlcCurrentSchemaAccepted(71, false, true)).toBe(true);
-    expect(isUlcCurrentSchemaAccepted(72, true, true)).toBe(true);
+  it("recognizes only three additive VideoLab tables with an intact fence and ACL probe", () => {
+    expect(isUlcCurrentSchemaAccepted(72, false, true)).toBe(true);
+    expect(isUlcCurrentSchemaAccepted(73, true, true)).toBe(true);
     for (const [count, option, video] of [
-      [71, false, false], [72, true, false], [72, false, true],
-      [71, true, false], [73, true, true], [68, false, true],
+      [71, false, false], [71, false, true], [72, true, false], [72, true, true],
+      [71, true, false], [73, true, false], [74, true, true], [68, false, true],
     ] as const) {
       expect(isUlcCurrentSchemaAccepted(count, option, video)).toBe(false);
     }
     for (const fragment of [
+      "ulc_linz_video_catalog",
+      "ulc_video_measurement_catalog_fk",
       "ulc_linz_video_measurement",
       "ulc_linz_video_sync_grant",
       "ulc_linz_video_measurement_subject_fence",
@@ -34,12 +36,12 @@ describe("VL-DB-01 exact additive runtime schema readiness", () => {
     }
   });
 
-  it("keeps Stage T54 exactly 70 and requires option + VideoLab for production 72", () => {
+  it("keeps Stage T54 exactly 70 and requires option + VideoLab for production 73", () => {
     expect(isUlcT54SchemaAccepted("preview", 70, true, false)).toBe(true);
     expect(isUlcT54SchemaAccepted("preview", 72, true, true)).toBe(false);
     expect(isUlcT54SchemaAccepted("production", 70, true, false)).toBe(true);
-    expect(isUlcT54SchemaAccepted("production", 72, true, true)).toBe(true);
-    expect(isUlcT54SchemaAccepted("production", 72, true, false)).toBe(false);
-    expect(isUlcT54SchemaAccepted("production", 71, false, true)).toBe(false);
+    expect(isUlcT54SchemaAccepted("production", 73, true, true)).toBe(true);
+    expect(isUlcT54SchemaAccepted("production", 73, true, false)).toBe(false);
+    expect(isUlcT54SchemaAccepted("production", 72, false, true)).toBe(false);
   });
 });

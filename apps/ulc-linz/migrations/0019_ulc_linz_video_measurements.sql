@@ -1,10 +1,25 @@
 -- VL-01: independent VideoLab results; no historical import or video upload.
--- Forward-only schema v20. SOURCE ONLY until separately authorized Stage migration.
+-- Forward-only schema v20. SOURCE ONLY until separately authorized database migration.
 -- Never execute against a database based on code source admission alone.
+-- VL-04: immutable, append-only organization catalog. No legacy data or seeds.
+CREATE TABLE ulc_linz_video_catalog (
+  organization_id text NOT NULL,
+  revision integer NOT NULL CHECK (revision > 0),
+  catalog jsonb NOT NULL CHECK (
+    jsonb_typeof(catalog) = 'object'
+    AND COALESCE(jsonb_typeof(catalog->'disciplines') = 'array',false)
+    AND COALESCE(jsonb_typeof(catalog->'schemas') = 'array',false)
+  ),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (organization_id, revision)
+);
+--> statement-breakpoint
 CREATE TABLE ulc_linz_video_measurement (
   id text PRIMARY KEY NOT NULL,
   organization_id text NOT NULL,
   athlete_id text NOT NULL REFERENCES appbasis_athlete(id) ON DELETE CASCADE,
+  discipline_id text NOT NULL,
+  catalog_revision integer NOT NULL,
   discipline text NOT NULL,
   schema_id text NOT NULL,
   schema_name text NOT NULL,
@@ -16,6 +31,8 @@ CREATE TABLE ulc_linz_video_measurement (
   client_revision_ms bigint NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ulc_video_measurement_catalog_fk FOREIGN KEY (organization_id, catalog_revision)
+    REFERENCES ulc_linz_video_catalog(organization_id, revision),
   CONSTRAINT ulc_video_measurement_discipline_check CHECK (length(btrim(discipline)) BETWEEN 1 AND 100),
   CONSTRAINT ulc_video_measurement_schema_check CHECK (length(schema_id) BETWEEN 1 AND 100 AND length(schema_name) BETWEEN 1 AND 100),
   CONSTRAINT ulc_video_measurement_duration_check CHECK (duration_ms BETWEEN 0 AND 86400000),
@@ -41,7 +58,7 @@ CREATE TABLE ulc_linz_video_sync_grant (
 CREATE INDEX ulc_video_sync_grant_expiry_idx ON ulc_linz_video_sync_grant(expires_at);
 --> statement-breakpoint
 -- Production has a separate non-owning ULC runtime role. New relations do not
--- inherit its historic table grants. Only these two new VideoLab tables may be
+-- inherit its historic table grants. Only these three new VideoLab tables may be
 -- granted, and only inside the canonical neondb production database with the
 -- expected app-specific role already present. Disposable local PostgreSQL
 -- databases must never grant privileges to a shared cluster-global role;
@@ -52,6 +69,7 @@ BEGIN
   IF current_database() = 'neondb' AND EXISTS (
     SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ulc_linz_application'
   ) THEN
+    GRANT SELECT, INSERT ON TABLE public.ulc_linz_video_catalog TO ulc_linz_application;
     GRANT SELECT, INSERT, UPDATE, DELETE
       ON TABLE public.ulc_linz_video_measurement TO ulc_linz_application;
     GRANT SELECT, INSERT, DELETE
@@ -88,6 +106,23 @@ BEGIN
    FOR KEY SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'VideoLab athlete must belong to active organization.'
+      USING ERRCODE = '23514';
+  END IF;
+
+  -- Bind the measurement to its exact, immutable central catalog revision.
+  IF NOT EXISTS (
+    SELECT 1 FROM public.ulc_linz_video_catalog c
+    CROSS JOIN LATERAL pg_catalog.jsonb_array_elements(c.catalog->'disciplines') AS d(item)
+    CROSS JOIN LATERAL pg_catalog.jsonb_array_elements(c.catalog->'schemas') AS s(item)
+    WHERE c.organization_id=NEW.organization_id AND c.revision=NEW.catalog_revision
+      AND d.item->>'id'=NEW.discipline_id AND d.item->>'name'=NEW.discipline
+      AND d.item->'active'='true'::jsonb
+      AND s.item->>'id'=NEW.schema_id AND s.item->>'name'=NEW.schema_name
+      AND s.item->'active'='true'::jsonb
+      AND (pg_catalog.jsonb_array_length(s.item->'disciplineIds')=0
+           OR s.item->'disciplineIds' ? NEW.discipline_id)
+  ) THEN
+    RAISE EXCEPTION 'VideoLab result has no authorized central catalog definition.'
       USING ERRCODE = '23514';
   END IF;
 

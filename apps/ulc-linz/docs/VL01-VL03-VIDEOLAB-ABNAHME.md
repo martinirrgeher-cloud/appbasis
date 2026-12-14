@@ -36,7 +36,7 @@ aus dieser Entscheidung oder aus VL-DB-01 SCHEMA SOURCE GO ableiten.
 5. ULC-Code kontrolliert via regulären Release-Adapter produktiv setzen und
    ausschließlich die neue API und die vorhandenen Hauptmodule smoke-testen.
    Das Starten/Verbinden von VideoLab erst nach erfolgreichem DB- und API-Check.
-6. VideoLab-v12 separat via Cloudflare veröffentlichen. Neu erfassten Lauf an
+6. VideoLab-v13 separat via Cloudflare veröffentlichen. Neu erfassten Lauf an
    einen echten ULC-Testathleten synchronisieren, Splitkorrektur, Löschung,
    Offline-Wiederholung und Statistik prüfen. Keine alten Testläufe importieren.
 7. Bei Fehler: neue Integration deaktivieren bzw. ULC-Worker zurückrollen.
@@ -50,16 +50,16 @@ bestehende ULC-Module ⇒ kein Produktionsrelease.
 - Die produktive Neon-Datenbank hat **70** öffentliche Tabellen; das historische
   M5-Inventar führt 69. Die einzige zusätzliche Tabelle ist
   `ulc_linz_exercise_option` (Übungskatalog). Keine bestehende Tabelle ändern.
-- Die beiden neuen VideoLab-Tabellen sind auf Produktion noch nicht vorhanden.
-  Nach v20 wären bei unverändertem Bestandsinventar **72** öffentliche Tabellen
-  vorhanden. Der lokale Neuinstallations-Test erwartet **71**.
+- Die drei neuen VideoLab-Tabellen sind auf Produktion noch nicht vorhanden.
+  Nach v20 wären bei unverändertem Bestandsinventar **73** öffentliche Tabellen
+  vorhanden. Der lokale Neuinstallations-Test erwartet **72**.
 - Die Rolle `ulc_linz_application` besitzt bestehende Tabellenrechte, erbt aber
   keine neuen DML-Rechte aus den vorhandenen Default-Privileges.
   Migration v20 gewährt ihr deshalb ausdrücklich **nur** SELECT/INSERT/UPDATE/
-  DELETE auf der Ergebnistabelle und SELECT/INSERT/DELETE auf der Freigabetabelle.
+  DELETE auf der Ergebnistabelle, SELECT/INSERT/DELETE auf der Freigabetabelle sowie SELECT/INSERT auf dem unveränderlichen Katalog.
   Es gibt keinen Grant an PUBLIC und keinen generellen Zugriff auf Löschmarker.
 - Vor der Produktivmutation Rechte und tatsächlichen Tabellenbestand erneut
-  ausschließlich lesend kontrollieren; nach Migration die exakt zwei neuen
+  ausschließlich lesend kontrollieren; nach Migration die exakt drei neuen
   Tabellen, DML-Rechte, Löschtrigger und Backup-Leserecht kontrollieren.
 - Die bestehende Backup-Rolle `ulc_linz_backup` ist in den Default-Privileges
   der Datenbankinhaberrolle für neue Tabellen mit SELECT vorgesehen. Ob die
@@ -69,10 +69,10 @@ bestehende ULC-Module ⇒ kein Produktionsrelease.
 - Die geschützten Laufzeitprüfungen für Übungskatalog, Trainingsblöcke und
   Trainingsdokumentation behalten ihren bisherigen 69/70-Tabellen-Vertrag.
   Zusätzlich akzeptieren sie **nur** ein exakt geprüftes v20-Schema mit
-  71 Tabellen (frischer lokaler Aufbau) bzw. 72 (Produktionsbestand mit
-  Übungsoptionen). Dabei werden beide VideoLab-Tabellen, Indexe, drei aktive
+  72 Tabellen (frischer lokaler Aufbau) bzw. 73 (Produktionsbestand mit
+  Übungsoptionen). Dabei werden alle drei VideoLab-Tabellen, Indexe, drei aktive
   Trigger und die minimalen App-DML-Rechte geprüft. Die T54-Stage-Grenze
-  bleibt exakt 70; T54-Produktion darf 72 nur mit beiden geprüften
+  bleibt exakt 70; T54-Produktion darf 73 nur mit beiden geprüften
   Erweiterungen verwenden.
 
 ## Wichtige technische Grenzen
@@ -91,4 +91,4 @@ bestehende ULC-Module ⇒ kein Produktionsrelease.
 - VideoLab v13 verwendet einen gemeinsamen lesenden Stammdaten-Endpunkt mit Athleten, Disziplinen und Schemas. Neue Messungen tragen stabile Disziplin-/Schema-ID und Katalogrevision; Ergebnisse speichern unveränderliche Bezeichnungs-/Messpunktsnapshots, auch bei Offline-Messung mit älterer gültiger Katalogrevision. Katalog lokal nur lesender Cache pro Organisation; niemals lokale Änderungen hochladen. Bei Organisationswechsel darf kein fremder Katalog oder fremde Warteschlange übernommen werden.
 - Messpunkte dürfen weiterhin pro Lauf individuell benannt werden; das zentrale Schema liefert die Vorgabe. Statistik filtert nach stabiler Disziplin-ID; unterscheidet Schema-/Messpunktversionen und zeigt historische Bezeichnungen korrekt an.
 - Abnahme: anlegen/ändern/deaktivieren, Mehrfachzuordnung, leere Listen, doppelte Namen, parallele Bearbeitung, Organisationsgrenzen, keine Altimporte, Offline-Cache und neue Messungen, Schemaänderung ohne rückwirkende Ergebnisänderung. Keine Produktion, bevor DB/ACL, Restore, Inventar, Gesamt-CI und neuer Client gemeinsam geprüft sind.
-- Status: fachlicher Auftrag dokumentiert; VL-04 noch nicht implementiert. Die v12-Test-ZIP bleibt bis zur API-Umstellung unverändert.
+- Status: serverseitiger versionierter Katalog, Stammdaten-Registerkarten, gemeinsamer Leseendpunkt und Ergebnisvalidierung in Source umgesetzt. v13-Client, vollständige CI und Produktivfreigabe ausstehend.

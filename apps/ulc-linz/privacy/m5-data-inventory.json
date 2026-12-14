@@ -771,6 +771,14 @@
       "retentionPolicy": "short-lived-expiring-grant-physical-cleanup-and-restore-revocation-pending",
       "deletionEvidence": "fail-closed-pending-identity-revocation-and-restore-revalidation",
       "retentionEvidence": "fail-closed-pending-expired-grant-cleanup-proof"
+    },
+    {
+      "id": "ulc_linz_video_catalog",
+      "owner": "ulc-linz-lifecycle",
+      "privacyClass": "videolab-training-catalog-configuration",
+      "retentionPolicy": "configuration-version-history-retention-pending-controller-review-no-personal-data-intended",
+      "deletionEvidence": "fail-closed-pending-free-text-and-catalog-retention-review",
+      "retentionEvidence": "fail-closed-pending-restore-and-version-retention-review"
     }
   ],
   "runtimeModules": [
@@ -825,8 +833,8 @@
     "sourceManifest": "apps/ulc-linz/appbasis.database.json",
     "sourceManifestBlobSha": "0bee8e91a138b6d71452b6bb22014dd840561b06",
     "declaredMigrationCount": 49,
-    "declaredTableCount": 71,
-    "persistentTableInventoryCount": 71,
+    "declaredTableCount": 72,
+    "persistentTableInventoryCount": 72,
     "expectedLifecycleSchemaVersion": 20,
     "previousInventoryScope": "current-materialized-v0.5",
     "previousRecordedMigrations": 41,
@@ -921,7 +929,8 @@
         "migration": "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
         "tables": [
           "ulc_linz_video_measurement",
-          "ulc_linz_video_sync_grant"
+          "ulc_linz_video_sync_grant",
+          "ulc_linz_video_catalog"
         ],
         "columns": [
           "athlete_id",
@@ -929,12 +938,15 @@
           "token_hash",
           "expires_at",
           "split_marks",
-          "note"
+          "note",
+          "discipline_id",
+          "catalog_revision",
+          "catalog"
         ],
-        "dataRisk": "athlete-linked timing and personal free text, short-lived hashed credentials; retention, subject export, restore no-resurrection and grant revocation require explicit evidence; no video upload"
+        "dataRisk": "athlete-linked timing and personal free text, short-lived hashed credentials; retention, subject export, restore no-resurrection and grant revocation require explicit evidence; no video upload; versioned central catalog free-text and retention review pending"
       }
     ],
-    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation",
+    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation; videolab-central-catalog-version-retention",
     "readiness": "blocked-do-not-interpret-as-operator-approval",
     "historyV16MigrationChanges": [
       {

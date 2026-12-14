@@ -42,7 +42,7 @@ if (!databaseUrl) {
       )) as { owners: readonly { migrations: readonly string[] }[] };
       const installed = manifest.owners.flatMap((owner) => owner.migrations);
       const candidate = "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql";
-      // Calendar v17 remains last in the 48-file v19/catalog-v6/documentation-v3 chain. Install
+      // Calendar v17 remains last in the 49-file v20/catalog-v6/documentation-v3 chain. Install
       // every canonical migration ONCE in this disposable database, including
       // the forward-only post-v18 training-subject fence reconciliation.
       // Never replay the historical candidate on an existing Preview.
@@ -50,12 +50,12 @@ if (!databaseUrl) {
         "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql";
       const restoredFence =
         "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
-      if (!installed.includes(candidate) || installed.length !== 48 ||
-          new Set(installed).size !== 48 ||
+      if (!installed.includes(candidate) || installed.length !== 49 ||
+          new Set(installed).size !== 49 ||
           installed.indexOf(candidate) !== installed.indexOf(originalFence) - 1 ||
           installed.indexOf(restoredFence) !== installed.indexOf(originalFence) + 1 ||
-          installed.at(-1) !== restoredFence) {
-        throw new Error("G-04 current v19 calendar/fence release manifest is incomplete.");
+          installed.at(-2) !== restoredFence || installed.at(-1) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql") {
+        throw new Error("G-04 current v20 calendar/fence release manifest is incomplete.");
       }
       for (const path of installed) {
         const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");

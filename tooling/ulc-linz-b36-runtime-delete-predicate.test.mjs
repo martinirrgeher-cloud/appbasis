@@ -118,18 +118,18 @@ test("B36 P1: real SQL branch selection rejects unauthorized DELETE and broken o
   }
 });
 
-// Exercise the real shared helper, including both new tables' readiness and
+// Exercise the real shared helper, including all three new tables' readiness and
 // the existing exact Stage T54 admission; never accept a count alone for v20.
 test("VL-DB-01 shared schema admission keeps Stage isolated and v20 fail-closed",async()=>{
   const {isUlcCurrentSchemaAccepted:current,isUlcT54SchemaAccepted:t54}=await import(await readinessDependencyUrl());
   for(const [count,options,video,accepted] of [
     [68,false,false,false],[69,false,false,true],[70,false,false,false],[70,true,false,true],
-    [71,false,false,false],[71,false,true,true],[72,true,false,false],[72,false,true,false],
-    [72,true,true,true],[73,true,true,false],[72,true,undefined,false],
+    [71,false,false,false],[71,false,true,false],[72,true,false,false],[72,false,true,true],
+    [72,true,true,false],[73,true,true,true],[74,true,true,false],[73,true,undefined,false],
   ]) assert.equal(current(count,options,video),accepted,JSON.stringify([count,options,video]));
-  for(const count of [69,70,71,72,73]) assert.equal(t54("preview",count,true,true),count===70);
+  for(const count of [69,70,71,72,73,74]) assert.equal(t54("preview",count,true,true),count===70);
   for(const [count,options,video,accepted] of [
     [69,true,true,false],[70,false,true,false],[70,true,false,true],[71,true,true,false],
-    [72,true,false,false],[72,false,true,false],[72,true,true,true],[73,true,true,false],
+    [73,true,false,false],[72,false,true,false],[72,true,true,false],[73,true,true,true],[74,true,true,false],
   ]) assert.equal(t54("production",count,options,video),accepted,JSON.stringify([count,options,video]));
 });

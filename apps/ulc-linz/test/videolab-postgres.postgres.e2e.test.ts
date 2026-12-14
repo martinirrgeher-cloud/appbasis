@@ -34,6 +34,8 @@ function measurement(id: string, athleteId: string, revisionMs = 1765730000000):
   return {
     id,
     athleteId,
+    disciplineId: "d60",
+    catalogRevision: 1,
     discipline: "60 m",
     schemaId: "vl-60",
     schemaName: "Sprint 60 m",
@@ -98,7 +100,11 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const tables = await client().unsafe(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    expect(Number(tables[0]?.n)).toBe(71);
+    expect(Number(tables[0]?.n)).toBe(72);
+    expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
+    const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
+    expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
+    expect((await repository().saveCatalog(OTHER_ORGANIZATION,0,catalog))?.revision).toBe(1);
     for (const [id, org] of [
       [ATHLETE, ORGANIZATION], [OTHER_ATHLETE, OTHER_ORGANIZATION],
       [TRAINING_MARKED, ORGANIZATION], [REMAINING, ORGANIZATION],
@@ -143,6 +149,21 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     await expect(repo.save(ORGANIZATION, measurement("vl-current", REMAINING, 1765730000001)))
       .rejects.toThrow();
     expect(await count("vl-current")).toBe(1);
+  });
+
+  it("uses immutable central catalog revisions, rejects mismatches and concurrent stale edits",async()=>{
+    const repo=repository();
+    const catalog=await repo.listCatalog(ORGANIZATION);
+    const changed={disciplines:catalog.disciplines.map(x=>({...x,name:"Sprint 60"})),schemas:catalog.schemas};
+    const [a,b]=await Promise.all([repo.saveCatalog(ORGANIZATION,1,changed),repo.saveCatalog(ORGANIZATION,1,changed)]);
+    expect([a,b].filter(Boolean)).toHaveLength(1);
+    expect((await repo.listCatalog(ORGANIZATION)).revision).toBe(2);
+    expect((await repo.listCatalog(OTHER_ORGANIZATION)).revision).toBe(1);
+    expect(await repo.save(ORGANIZATION,measurement("vl-offline-old",REMAINING))).toBe(true);
+    expect(await repo.save(ORGANIZATION,{...measurement("vl-wrong-definition",REMAINING),discipline:"Invented"})).toBe(false);
+    expect(await repo.save(ORGANIZATION,{...measurement("vl-new-revision",REMAINING),discipline:"Sprint 60",catalogRevision:2})).toBe(true);
+    expect(await repo.save(OTHER_ORGANIZATION,{...measurement("vl-foreign-revision",OTHER_ATHLETE),catalogRevision:2})).toBe(false);
+    expect((await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).find(x=>x.id==="vl-offline-old")?.discipline).toBe("60 m");
   });
 
   it("authorizes only active membership and supports explicit grant revocation", async () => {

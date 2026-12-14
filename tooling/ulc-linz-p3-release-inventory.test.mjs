@@ -24,9 +24,9 @@ async function fixtures(){
   const [manifest,inventory,historicalP01,app,provider,recovery]=sources;
   return {manifest,inventory,historicalP01,app,modules,provider,recovery};
 }
-test("P3-D current source gives exactly 71 tables, 49 migrations and eight owners, distinct from historic P01",async()=>{
+test("P3-D current source gives exactly 72 tables, 49 migrations and eight owners, distinct from historic P01",async()=>{
   const result=await evaluateUlcP3ReleaseFromRepository(root);
-  assert.equal(result.currentTables,71);
+  assert.equal(result.currentTables,72);
   assert.equal(result.declaredMigrations,49);
   assert.equal(result.declaredOwners,8);
   assert.equal(result.historicalP01Tables,66);
@@ -34,10 +34,11 @@ test("P3-D current source gives exactly 71 tables, 49 migrations and eight owner
     "appbasis_exercise_catalog_favorite_deletion",
     "appbasis_exercise_catalog_usage_subject",
     "ulc_linz_training_subject_deletion",
+    "ulc_linz_video_catalog",
     "ulc_linz_video_measurement",
     "ulc_linz_video_sync_grant",
   ]);
-  assert.equal(result.byOwner.reduce((a,r)=>a+r.tableCount,0),71);
+  assert.equal(result.byOwner.reduce((a,r)=>a+r.tableCount,0),72);
   // P3 inventory is an enduring factual report, not a permanent requirement
   // for three module gates to remain blocked after legitimate T10 evidence.
   const inputs=await fixtures();
@@ -61,7 +62,7 @@ test("even an otherwise complete local report cannot issue deployment, productio
   assert.equal(Object.isFrozen(result),true);
   const text=formatUlcP3ReleaseInventory(result);
   assert.match(text,/historischer 66-Tabellen-Vorschlag/);
-  assert.match(text,/71 Tabellen \/ 8 Daten-Owner \/ 49 Migrationen/);
+  assert.match(text,/72 Tabellen \/ 8 Daten-Owner \/ 49 Migrationen/);
   assert.match(text,/App mit echten Personen-\/Kinderdaten \| \*\*BLOCKED\*\*/);
   assert.match(text,/ohne neue Echtdaten/);
   assert.doesNotMatch(text,/passwort|secret|password|token\s*=/i);
@@ -69,7 +70,7 @@ test("even an otherwise complete local report cannot issue deployment, productio
 test("a newly introduced untracked table or missing canonical owner fails closed",async()=>{
   const a=await fixtures();
   a.inventory.persistentTables.pop();
-  assert.throws(()=>evaluateUlcP3ReleaseInventory(a),/current 71-table/);
+  assert.throws(()=>evaluateUlcP3ReleaseInventory(a),/current 72-table/);
   const b=await fixtures();
   b.manifest.owners.pop();
   assert.throws(()=>evaluateUlcP3ReleaseInventory(b),/all eight canonical data owners/);

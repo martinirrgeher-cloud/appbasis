@@ -82,10 +82,12 @@ export function ulcRestoreIntegritySql(databaseName) {
       " FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid" +
       " WHERE i.indrelid=" + optionReg + ")=" + jsonLiteral(optionIndexes),
   ];
+  const videoCatalog = "to_regclass('public.ulc_linz_video_catalog')";
   const videoMeasurement = "to_regclass('public.ulc_linz_video_measurement')";
   const videoGrant = "to_regclass('public.ulc_linz_video_sync_grant')";
   const videoColumns = {
-    measurement: [["athlete_id","text",true],["client_revision_ms","bigint",true],["created_at","timestamp with time zone",true],["discipline","text",true],["duration_ms","integer",true],["id","text",true],["note","text",true],["organization_id","text",true],["recorded_at","timestamp with time zone",true],["recorded_source","text",true],["schema_id","text",true],["schema_name","text",true],["split_marks","jsonb",true],["updated_at","timestamp with time zone",true]],
+    catalog: [["catalog","jsonb",true],["created_at","timestamp with time zone",true],["organization_id","text",true],["revision","integer",true]],
+    measurement: [["athlete_id","text",true],["catalog_revision","integer",true],["client_revision_ms","bigint",true],["created_at","timestamp with time zone",true],["discipline","text",true],["discipline_id","text",true],["duration_ms","integer",true],["id","text",true],["note","text",true],["organization_id","text",true],["recorded_at","timestamp with time zone",true],["recorded_source","text",true],["schema_id","text",true],["schema_name","text",true],["split_marks","jsonb",true],["updated_at","timestamp with time zone",true]],
     grant: [["created_at","timestamp with time zone",true],["expires_at","timestamp with time zone",true],["identity_id","text",true],["organization_id","text",true],["token_hash","text",true]],
   };
   const columnsMatch = (reg, expectedColumns) =>
@@ -107,7 +109,11 @@ export function ulcRestoreIntegritySql(databaseName) {
     " AND n.nspname='public' AND f.proname='"+fn+"' AND f.pronargs=0 AND f.prosecdef"+
     " AND NOT has_function_privilege('public',f.oid,'EXECUTE'))=1").join(" AND ");
   const videoShape = [
-    videoMeasurement+" IS NOT NULL", videoGrant+" IS NOT NULL",
+    videoCatalog+" IS NOT NULL", videoMeasurement+" IS NOT NULL", videoGrant+" IS NOT NULL",
+    columnsMatch(videoCatalog,videoColumns.catalog),
+    indexesMatch(videoCatalog,["CREATE UNIQUE INDEX ulc_linz_video_catalog_pkey ON public.ulc_linz_video_catalog USING btree (organization_id, revision)"]),
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoCatalog+" AND contype='c' AND convalidated)=2",
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND confrelid="+videoCatalog+" AND contype='f' AND convalidated AND conname='ulc_video_measurement_catalog_fk')=1",
     columnsMatch(videoMeasurement,videoColumns.measurement), columnsMatch(videoGrant,videoColumns.grant),
     indexesMatch(videoMeasurement,[
       "CREATE UNIQUE INDEX ulc_linz_video_measurement_pkey ON public.ulc_linz_video_measurement USING btree (id)",
@@ -123,11 +129,11 @@ export function ulcRestoreIntegritySql(databaseName) {
     "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND contype='f' AND confrelid=to_regclass('public.appbasis_athlete') AND confdeltype='c')=1",
     videoFenceSql,
   ].join(" AND ");
-  const noVideo = videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL";
+  const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL";
   const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
     publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
-    publicTables + "=71 AND "+optionReg+" IS NULL AND "+videoShape+") OR ("+
-    publicTables + "=72 AND "+optionShape.join(" AND ")+" AND "+videoShape+"))";
+    publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+") OR ("+
+    publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+"))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
