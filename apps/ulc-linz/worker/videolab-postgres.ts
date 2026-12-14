@@ -162,25 +162,49 @@ async function hashToken(token: string): Promise<string> {
 export class PostgresUlcVideoLabRepository {
   constructor(private readonly sql: VideoLabSqlClient) {}
 
-  async issueGrant(organizationId: string, identityId: string): Promise<{ token: string; expiresAt: string }> {
+  async issueGrant(organizationId: string, identityId: string): Promise<{ token: string; expiresAt: string } | null> {
     // Bound expired grant storage without introducing another cron workflow.
     await this.sql.unsafe("DELETE FROM ulc_linz_video_sync_grant WHERE expires_at <= now()");
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const token = [...bytes].map(n => n.toString(16).padStart(2, "0")).join("");
     const digest = await hashToken(token);
     const expiresAt = new Date(Date.now() + 24 * 3600000).toISOString();
-    await this.sql.unsafe(
-      "INSERT INTO ulc_linz_video_sync_grant(token_hash,organization_id,identity_id,expires_at) VALUES ($1,$2,$3,$4::timestamptz)",
+    // The current account and active membership must still be eligible at
+    // grant creation, not only at the preceding first-party HTTP authorization.
+    const rows = await this.sql.unsafe(
+      `INSERT INTO ulc_linz_video_sync_grant(token_hash,organization_id,identity_id,expires_at,created_at)
+       SELECT $1,m.organization_id,m.identity_id,$4::timestamptz,clock_timestamp()
+       FROM ulc_linz_membership m
+       JOIN "user" u ON u.id=m.identity_id
+       JOIN appbasis_identity_security_state s ON s.identity_id=u.id
+       WHERE m.organization_id=$2 AND m.identity_id=$3 AND m.active=true AND m.ended_at IS NULL
+         AND COALESCE(u.banned,false)=false AND s.disabled_at IS NULL AND s.must_change_password=false
+       RETURNING token_hash`,
       [digest, organizationId, identityId, expiresAt],
     );
-    return { token, expiresAt };
+    return rows.length === 1 ? { token, expiresAt } : null;
   }
 
   async authorize(token: string): Promise<VideoLabGrant | null> {
     if (!/^[0-9a-f]{64}$/.test(token)) return null;
     const digest = await hashToken(token);
     const rows = await this.sql.unsafe(
-      "SELECT g.organization_id, g.identity_id FROM ulc_linz_video_sync_grant g INNER JOIN ulc_linz_membership m ON m.organization_id = g.organization_id AND m.identity_id = g.identity_id AND m.active = true AND m.ended_at IS NULL WHERE g.token_hash=$1 AND g.expires_at > now() LIMIT 1",
+      // Administrative block/unblock and password reset/change update the
+      // account/security timestamps. A grant predating any such change is
+      // permanently invalid, even after the account becomes usable again.
+      // Better Auth stores its timestamp-without-time-zone columns in UTC.
+      `SELECT g.organization_id,g.identity_id
+       FROM ulc_linz_video_sync_grant g
+       JOIN ulc_linz_membership m ON m.organization_id=g.organization_id AND m.identity_id=g.identity_id
+       JOIN "user" u ON u.id=g.identity_id
+       JOIN appbasis_identity_security_state s ON s.identity_id=u.id
+       WHERE g.token_hash=$1 AND g.expires_at>now()
+         AND m.active=true AND m.ended_at IS NULL
+         AND COALESCE(u.banned,false)=false AND s.disabled_at IS NULL AND s.must_change_password=false
+         AND g.created_at > m.updated_at
+         AND g.created_at > (u.updated_at AT TIME ZONE 'UTC')
+         AND g.created_at > (s.updated_at AT TIME ZONE 'UTC')
+       LIMIT 1`,
       [digest],
     );
     const row = rows[0];

@@ -4811,6 +4811,8 @@ async function releaseWakeLock() {
 }
 
 function showView(view) {
+  // Every authentication-view transition invalidates VideoLab data and pending responses.
+  document.dispatchEvent?.(new Event("ulc-videolab-session-reset"));
   if (view !== "app") {
     closeCountdownSettings();
     document.body.classList.remove("countdown-screen-active");

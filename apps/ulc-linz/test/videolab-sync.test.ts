@@ -142,6 +142,14 @@ describe("VideoLab endpoint isolation", () => {
     expect(fragment.get("ulcSyncToken")).toBe("c".repeat(64));
   });
 
+  it("rejects a link if the account became ineligible after session authorization",async()=>{
+    const linkUrl=new URL("https://ulc.example/api/modules/videolab/link");
+    const repository={issueGrant:vi.fn(async()=>null)} as unknown as PostgresUlcVideoLabRepository;
+    const response=await videoLabHttpResponse(new Request(linkUrl,{method:"POST"}),linkUrl,{...deps,repository});
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({error:"ACCOUNT_NOT_ELIGIBLE"});
+  });
+
   it("allows explicit bearer-grant writes for a checked organization only", async () => {
     const response = await videoLabHttpResponse(new Request(url, {
       method: "POST",

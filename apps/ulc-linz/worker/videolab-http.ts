@@ -84,6 +84,7 @@ export async function videoLabHttpResponse(
     const identityId = current.identity.identityId;
     if (typeof identityId !== "string" || !identityId) return reply({ error: "IDENTITY_DENIED" }, 403);
     const grant = await repo.issueGrant(scope.organizationId, identityId);
+    if (!grant) return reply({ error: "ACCOUNT_NOT_ELIGIBLE" }, 403);
     const fragment = new URLSearchParams({
       ulcSyncToken: grant.token,
       ulcSyncApi: url.origin,
