@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import {
+  isUlcCurrentSchemaAccepted,
+  isUlcT54SchemaAccepted,
+  ULC_VIDEOLAB_SCHEMA_PROBE_SQL,
+} from "../worker/videolab-schema-readiness";
+
+describe("VL-DB-01 exact additive runtime schema readiness", () => {
+  it("preserves historical 69 and verified 70 admissions", () => {
+    expect(isUlcCurrentSchemaAccepted(69, false, false)).toBe(true);
+    expect(isUlcCurrentSchemaAccepted(70, true, false)).toBe(true);
+    expect(isUlcCurrentSchemaAccepted(70, false, false)).toBe(false);
+  });
+
+  it("recognizes only two additive VideoLab tables with an intact fence and ACL probe", () => {
+    expect(isUlcCurrentSchemaAccepted(71, false, true)).toBe(true);
+    expect(isUlcCurrentSchemaAccepted(72, true, true)).toBe(true);
+    for (const [count, option, video] of [
+      [71, false, false], [72, true, false], [72, false, true],
+      [71, true, false], [73, true, true], [68, false, true],
+    ] as const) {
+      expect(isUlcCurrentSchemaAccepted(count, option, video)).toBe(false);
+    }
+    for (const fragment of [
+      "ulc_linz_video_measurement",
+      "ulc_linz_video_sync_grant",
+      "ulc_linz_video_measurement_subject_fence",
+      "ulc_linz_video_delete_on_athlete_marker",
+      "ulc_linz_video_delete_on_training_subject_marker",
+      "has_table_privilege",
+      "NOT has_function_privilege",
+    ]) {
+      expect(ULC_VIDEOLAB_SCHEMA_PROBE_SQL).toContain(fragment);
+    }
+  });
+
+  it("keeps Stage T54 exactly 70 and requires option + VideoLab for production 72", () => {
+    expect(isUlcT54SchemaAccepted("preview", 70, true, false)).toBe(true);
+    expect(isUlcT54SchemaAccepted("preview", 72, true, true)).toBe(false);
+    expect(isUlcT54SchemaAccepted("production", 70, true, false)).toBe(true);
+    expect(isUlcT54SchemaAccepted("production", 72, true, true)).toBe(true);
+    expect(isUlcT54SchemaAccepted("production", 72, true, false)).toBe(false);
+    expect(isUlcT54SchemaAccepted("production", 71, false, true)).toBe(false);
+  });
+});
