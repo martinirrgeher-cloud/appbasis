@@ -27,6 +27,9 @@ import {
   F11_SOURCE_PREDECESSORS,F11_CANCELLED_MAIN_CI,verifyF11CancelledMainCI,
   verifyF11KnownP1Finding,
 } from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
+import {
+  isExactF12MainPrefix,F12_REVIEWED_HEAD,F12_FINAL_HEAD,verifyF12ReviewedTail,
+} from "./ulc-linz-f12-reviewed-admission.mjs";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -236,7 +239,10 @@ async function automaticV2Plan(){
   const f11Candidate=isExactF11MainPrefix({
     baseline,firstParentShas,mainSha:sha,
   });
-  const maintenanceCandidate=f11Candidate||
+  const f12Candidate=isExactF12MainPrefix({
+    baseline,firstParentShas,mainSha:sha,
+  });
+  const maintenanceCandidate=f11Candidate||f12Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
@@ -245,7 +251,7 @@ async function automaticV2Plan(){
     compare.commits.at(-1)?.sha===sha);
   let maintenanceEvidence;
   if(maintenanceCandidate){
-    const chain=f11Candidate
+    const chain=f11Candidate||f12Candidate
       ?[baseline.sourceSha,...firstParentShas]
       :[baseline.sourceSha,...compare.commits.map(x=>x.sha)];
     for(let i=1;i<chain.length;i++){
@@ -380,8 +386,18 @@ async function automaticV2Plan(){
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         });
+      // #980's Code Review was clean on the original HEAD. Only the exact
+      // follow-up test-fixture/UI-message commit can serve as compensating
+      // evidence; the independent final-policy PR still needs final-HEAD review.
+      const verifiedF12ReviewedTail=f12Candidate&&prior.number===980&&
+        !verifiedReview?verifyF12ReviewedTail({
+          pr:prior,reviews:oldReviews,comments:oldComments,
+          issueComments:oldIssueComments,
+          tail:await github("/compare/"+F12_REVIEWED_HEAD+"..."+F12_FINAL_HEAD),
+        }):false;
       must(verifiedPRGates===true&&
         (verifiedReview===true||verifiedMergedReview===true||
+          verifiedF12ReviewedTail===true||
           knownP1===true||knownF11Finding===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
@@ -390,7 +406,7 @@ async function automaticV2Plan(){
         changes:priorChanges,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
-        verifiedMainCI:oldMainCi,verifiedCancelledCI});
+        verifiedF12ReviewedTail,verifiedMainCI:oldMainCi,verifiedCancelledCI});
     }
     maintenanceEvidence={
       ...(reviewedRetirementCandidate
@@ -400,6 +416,7 @@ async function automaticV2Plan(){
         predecessorChanges:readChangedPaths(
           baseline.sourceSha+".."+F11_LAST_REVIEWED_MAIN),
       }:{}),
+      ...(f12Candidate?{mode:"f12-reviewed-ui",firstParentShas}:{}),
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
