@@ -60,6 +60,14 @@ describe("VL security recovery: session-isolated statistics",()=>{
     expect(get("vl-stats-status").textContent).toBe("0 Messung(en)");
     expect(get("vl-stats-athlete").children.map(x=>x.textContent)).toEqual(["Alle Athleten"]);
   });
+  it("opens the statistics section through canonical navigation and refreshes on every visit",async()=>{
+    const {doc,a,b,request}=setup();
+    expect(ULC_LINZ_APP_SCRIPT).toContain('(section === "video-statistics" && masterdataReady)');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('if (target === "video-statistics") document.dispatchEvent(new Event("ulc-videolab-statistics-open"));');
+    const first=doc.fire("ulc-videolab-statistics-open");a.resolve({results:[]});await first;
+    const second=doc.fire("ulc-videolab-statistics-open");b.resolve({results:[]});await second;
+    expect(request).toHaveBeenCalledTimes(2);
+  });
   it("uses the canonical authentication view transition rather than only a logout-button click",()=>{
     expect(ULC_LINZ_APP_SCRIPT).toContain('function showView(view) {');
     expect(ULC_LINZ_APP_SCRIPT).toContain('document.dispatchEvent?.(new Event("ulc-videolab-session-reset"));');

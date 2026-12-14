@@ -114,6 +114,11 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
         [id, org],
       );
     }
+    expect(await repository().listAthletes(ORGANIZATION)).toEqual([]);
+    for(const id of [ATHLETE,TRAINING_MARKED,REMAINING]){
+      expect(await repository().setAthleteSelection(ORGANIZATION,id,true,false)).toBe(true);
+    }
+    expect(await repository().setAthleteSelection(OTHER_ORGANIZATION,OTHER_ATHLETE,true,false)).toBe(true);
     await client().unsafe(
       `INSERT INTO "user"(id,name,email,username,banned) VALUES('vl-test-trainer','VideoLab Test','vl-test@example.invalid','vl-test-trainer',false)`,
     );
@@ -142,6 +147,25 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const listed = await repo.list(ORGANIZATION, "2026-12-14", "2026-12-14");
     expect(listed.map(item => item.id)).toContain(run.id);
     expect(listed[0]?.marks).toEqual(run.marks);
+  });
+
+  it("defaults to opt-in, denies cross-organization and stale checkbox changes, retains history when disabled",async()=>{
+    const repo=repository();
+    const id="vl-opt-in-test";
+    await client().unsafe("INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,'Opt','In')",[id,ORGANIZATION]);
+    expect(await repo.athleteSelection(ORGANIZATION,id)).toBe(false);
+    expect(await repo.athleteSelection(OTHER_ORGANIZATION,id)).toBeNull();
+    expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).not.toContain(id);
+    expect(await repo.save(ORGANIZATION,measurement("vl-not-enabled",id))).toBe(false);
+    expect(await repo.setAthleteSelection(OTHER_ORGANIZATION,id,true,false)).toBe(false);
+    expect(await repo.setAthleteSelection(ORGANIZATION,id,true,false)).toBe(true);
+    expect(await repo.setAthleteSelection(ORGANIZATION,id,true,false)).toBe(false);
+    expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).toContain(id);
+    expect(await repo.save(ORGANIZATION,measurement("vl-enabled",id))).toBe(true);
+    expect(await repo.setAthleteSelection(ORGANIZATION,id,false,true)).toBe(true);
+    expect((await repo.listAthletes(ORGANIZATION)).map(x=>x.id)).not.toContain(id);
+    expect(await repo.save(ORGANIZATION,measurement("vl-disabled",id))).toBe(false);
+    expect(await count("vl-enabled")).toBe(1);
   });
 
   it("does not allow cross-organization writes, reads, deletes or athlete reassignment", async () => {

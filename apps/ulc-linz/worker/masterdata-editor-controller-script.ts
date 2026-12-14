@@ -437,6 +437,7 @@ function closeMasterdataAthleteOverlay() {
   if (elements.athleteCreateContactAdd) elements.athleteCreateContactAdd.disabled = false;
   showMessage(elements.athleteCreateMessage, "");
   masterdataAthleteOverlayMode = "closed";
+  document.dispatchEvent?.(new CustomEvent("ulc-videolab-athlete-open",{detail:null}));
   masterdataAthleteOverlayId = null;
   masterdataEdit = null;
   masterdataContactEdit = null;
@@ -482,6 +483,9 @@ function showMasterdataAthleteOverlayMode(mode) {
     elements.athleteEditCancel.hidden = mode !== "athlete";
   }
   if (masterdataSnapshot) renderMasterdataAthleteOverlay(masterdataSnapshot);
+  const selected = mode === "detail" ? selectedMasterdataAthlete() : null;
+  document.dispatchEvent?.(new CustomEvent("ulc-videolab-athlete-open",{detail:selected
+    ? {id:selected.id,editable:masterdataCanEdit && selected.isActive !== false}:null}));
 }
 
 function renderMasterdataAthleteOverlay(snapshot) {

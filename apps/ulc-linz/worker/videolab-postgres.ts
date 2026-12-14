@@ -220,9 +220,26 @@ export class PostgresUlcVideoLabRepository {
     );
   }
 
+  /** ULC-specific preference lives on the athlete itself, not immutable catalog revisions. */
+  async athleteSelection(organizationId:string,athleteId:string):Promise<boolean|null>{
+    const rows=await this.sql.unsafe(
+      "SELECT a.videolab_enabled AS enabled FROM appbasis_athlete a WHERE a.organization_id=$1 AND a.id=$2 AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id)",
+      [organizationId,athleteId],
+    );
+    return rows.length===1 ? rows[0]?.enabled===true : null;
+  }
+
+  async setAthleteSelection(organizationId:string,athleteId:string,enabled:boolean,expectedEnabled:boolean):Promise<boolean>{
+    const rows=await this.sql.unsafe(
+      "UPDATE appbasis_athlete AS a SET videolab_enabled=$3 WHERE a.organization_id=$1 AND a.id=$2 AND a.is_active=true AND a.videolab_enabled=$4 AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) RETURNING a.id",
+      [organizationId,athleteId,enabled,expectedEnabled],
+    );
+    return rows.length===1;
+  }
+
   async listAthletes(organizationId: string): Promise<readonly Record<string, unknown>[]> {
     return await this.sql.unsafe(
-      "SELECT a.id, a.first_name AS \"firstName\", a.last_name AS \"lastName\" FROM appbasis_athlete a WHERE a.organization_id=$1 AND a.is_active=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) ORDER BY a.last_name,a.first_name,a.id",
+      "SELECT a.id, a.first_name AS \"firstName\", a.last_name AS \"lastName\" FROM appbasis_athlete a WHERE a.organization_id=$1 AND a.is_active=true AND a.videolab_enabled=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) ORDER BY a.last_name,a.first_name,a.id",
       [organizationId],
     );
   }
@@ -253,7 +270,7 @@ export class PostgresUlcVideoLabRepository {
   async save(organizationId: string, input: VideoLabMeasurement): Promise<boolean> {
     // Athlete ownership is checked inside the INSERT, not trusted from the caller.
     const rows = await this.sql.unsafe(
-      "INSERT INTO ulc_linz_video_measurement (id,organization_id,athlete_id,discipline_id,catalog_revision,discipline,schema_id,schema_name,recorded_at,recorded_source,duration_ms,split_marks,note,client_revision_ms) SELECT $1,$2,a.id,$13,$14,$4,$5,$6,$7::timestamptz,$8,$9,$10::jsonb,$11,$12 FROM appbasis_athlete a WHERE a.id=$3 AND a.organization_id=$2 AND a.is_active=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) AND EXISTS (SELECT 1 FROM ulc_linz_video_catalog c CROSS JOIN LATERAL jsonb_array_elements(c.catalog->'disciplines') AS d(item) CROSS JOIN LATERAL jsonb_array_elements(c.catalog->'schemas') AS s(item) WHERE c.organization_id=$2 AND c.revision=$14 AND d.item->>'id'=$13 AND d.item->>'name'=$4 AND d.item->'active'='true'::jsonb AND s.item->>'id'=$5 AND s.item->>'name'=$6 AND s.item->'active'='true'::jsonb AND (jsonb_array_length(s.item->'disciplineIds')=0 OR s.item->'disciplineIds' ? $13)) ON CONFLICT(id) DO UPDATE SET athlete_id=EXCLUDED.athlete_id,discipline_id=EXCLUDED.discipline_id,catalog_revision=EXCLUDED.catalog_revision,discipline=EXCLUDED.discipline,schema_id=EXCLUDED.schema_id,schema_name=EXCLUDED.schema_name,recorded_at=EXCLUDED.recorded_at,recorded_source=EXCLUDED.recorded_source,duration_ms=EXCLUDED.duration_ms,split_marks=EXCLUDED.split_marks,note=EXCLUDED.note,client_revision_ms=EXCLUDED.client_revision_ms,updated_at=now() WHERE ulc_linz_video_measurement.organization_id=EXCLUDED.organization_id AND ulc_linz_video_measurement.client_revision_ms <= EXCLUDED.client_revision_ms RETURNING id",
+      "INSERT INTO ulc_linz_video_measurement (id,organization_id,athlete_id,discipline_id,catalog_revision,discipline,schema_id,schema_name,recorded_at,recorded_source,duration_ms,split_marks,note,client_revision_ms) SELECT $1,$2,a.id,$13,$14,$4,$5,$6,$7::timestamptz,$8,$9,$10::jsonb,$11,$12 FROM appbasis_athlete a WHERE a.id=$3 AND a.organization_id=$2 AND a.is_active=true AND a.videolab_enabled=true AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) AND EXISTS (SELECT 1 FROM ulc_linz_video_catalog c CROSS JOIN LATERAL jsonb_array_elements(c.catalog->'disciplines') AS d(item) CROSS JOIN LATERAL jsonb_array_elements(c.catalog->'schemas') AS s(item) WHERE c.organization_id=$2 AND c.revision=$14 AND d.item->>'id'=$13 AND d.item->>'name'=$4 AND d.item->'active'='true'::jsonb AND s.item->>'id'=$5 AND s.item->>'name'=$6 AND s.item->'active'='true'::jsonb AND (jsonb_array_length(s.item->'disciplineIds')=0 OR s.item->'disciplineIds' ? $13)) FOR SHARE OF a ON CONFLICT(id) DO UPDATE SET athlete_id=EXCLUDED.athlete_id,discipline_id=EXCLUDED.discipline_id,catalog_revision=EXCLUDED.catalog_revision,discipline=EXCLUDED.discipline,schema_id=EXCLUDED.schema_id,schema_name=EXCLUDED.schema_name,recorded_at=EXCLUDED.recorded_at,recorded_source=EXCLUDED.recorded_source,duration_ms=EXCLUDED.duration_ms,split_marks=EXCLUDED.split_marks,note=EXCLUDED.note,client_revision_ms=EXCLUDED.client_revision_ms,updated_at=now() WHERE ulc_linz_video_measurement.organization_id=EXCLUDED.organization_id AND ulc_linz_video_measurement.client_revision_ms <= EXCLUDED.client_revision_ms RETURNING id",
       [input.id,organizationId,input.athleteId,input.discipline,input.schemaId,input.schemaName,input.recordedAt,input.recordedSource,input.durationMs,JSON.stringify(input.marks),input.note,input.revisionMs,input.disciplineId,input.catalogRevision],
     );
     return rows.length > 0;
