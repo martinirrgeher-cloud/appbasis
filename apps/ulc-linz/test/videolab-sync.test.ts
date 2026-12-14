@@ -97,6 +97,17 @@ describe("VideoLab endpoint isolation", () => {
       .toBe("https://holy-base-908c.martin-irrgeher.workers.dev");
   });
 
+  it("blocks an already-paired device when the athlete edit grant is revoked", async () => {
+    const response = await videoLabHttpResponse(new Request(url, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + "b".repeat(64), Origin: "https://holy-base-908c.martin-irrgeher.workers.dev" },
+      body: JSON.stringify(valid),
+    }), url, { ...deps, grantCanEdit: vi.fn(async () => false) });
+    expect(response.status).toBe(403);
+    expect((await response.json() as { error: string }).error)
+      .toBe("LINK_PERMISSION_REVOKED");
+  });
+
   it("refuses unapproved origins even with a bearer token", async () => {
     const response = await videoLabHttpResponse(new Request(url, {
       method: "POST",
