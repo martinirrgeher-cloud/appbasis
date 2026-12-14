@@ -353,6 +353,7 @@ ${ULC_START_HELP_HTML}
                         <span>Für VideoLab freigeben</span>
                       </label>
                       <p class="settings-note" id="vl-athlete-selection-status" role="status"></p>
+                      <div id="athlete-detail-groups" class="masterdata-detail-groups" aria-label="Aktive Trainingsgruppen"></div>
                       <div class="masterdata-athlete-actions" id="athlete-detail-actions">
                         <button class="button button--secondary" id="athlete-detail-edit" type="button"><span aria-hidden="true">✎</span> Bearbeiten</button>
                         <button class="button button--secondary" id="athlete-detail-contact-new" type="button"><span aria-hidden="true">＋</span> Kontakt</button>
@@ -1062,6 +1063,15 @@ input, select, textarea {
   padding: 0 10px;
   font-size: 16px;
 }
+/* Native checkboxes keep a compact square, not the generic full-width text-input geometry. */
+input[type="checkbox"]:not([data-calendar-weekday]) {
+  width: 18px; max-width: 18px; min-height: 18px; height: 18px;
+  padding: 0; flex: 0 0 18px; accent-color: var(--accent);
+}
+.setting-checkbox { display: flex; align-items: center; gap: 7px; min-height: 32px; }
+.masterdata-detail-groups { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.masterdata-detail-groups > span { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+.masterdata-detail-groups button { min-width: 32px; min-height: 32px; padding: 0 5px; }
 textarea {
   min-height: 72px;
   padding-block: 9px;

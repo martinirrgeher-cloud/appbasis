@@ -187,6 +187,7 @@ export interface GeneratedPostgresApplicationRuntime {
     | "reactivateAthlete"
     | "reactivateTrainer"
   > & {
+    endAthleteGroupMembership?(organizationId: string, athleteId: string, groupId: string): Promise<boolean>;
     createAthleteComplete(
       organizationId: string,
       input: {
@@ -576,10 +577,18 @@ export async function createGeneratedPostgresApplicationRuntime(
           PostgresAthleteMasterdataRepository["createAthleteGroupMembership"]
         >[1],
       ) {
-        return athleteMasterdataRepository.createAthleteGroupMembership(
-          organizationId,
-          input,
-        );
+        // Serialize add/end requests for one athlete. The following INSERT
+        // sees the committed membership state after taking this row lock.
+        return applicationSql.begin(async (transaction) => {
+          await transaction.unsafe("SELECT id FROM appbasis_athlete WHERE organization_id=$1 AND id=$2 FOR UPDATE", [organizationId,input.athleteId]);
+          return new PostgresAthleteMasterdataRepository(transaction).createAthleteGroupMembership(organizationId,input);
+        });
+      },
+      endAthleteGroupMembership(organizationId: string, athleteId: string, groupId: string) {
+        return applicationSql.begin(async (transaction) => {
+          await transaction.unsafe("SELECT id FROM appbasis_athlete WHERE organization_id=$1 AND id=$2 FOR UPDATE", [organizationId,athleteId]);
+          return new PostgresAthleteMasterdataRepository(transaction).endAthleteGroupMembership(organizationId,athleteId,groupId);
+        });
       },
       createTrainerGroupMembership(
         organizationId: string,

@@ -154,7 +154,25 @@ export async function videoLabHttpResponse(
     if (!from || !to || from > to || new Date(to).getTime() - new Date(from).getTime() > 5 * 366 * 86400000)
       return reply({ error: "INVALID_RANGE" }, 400);
     const results = await repo.list(scope.organizationId, from, to);
-    return reply({ results, from, to });
+    return reply({ results, from, to, canEdit: scope.canEdit });
+  }
+
+  // First-party statistics deletion is separate from bearer-token sync.
+  if (sub.startsWith("/statistics/") && request.method === "DELETE") {
+    if (origin === VIDEO_LAB_ORIGIN) return reply({ error: "ORIGIN_DENIED" }, 403);
+    const scope = await deps.authorize("edit");
+    if (scope instanceof Response) return scope;
+    if (!scope.canEdit) return reply({ error: "PERMISSION_DENIED" }, 403);
+    const id = sub.slice("/statistics/".length);
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id)) return reply({ error: "INVALID_ID" }, 400);
+    if (Number(request.headers.get("content-length") || "0") > 1024) return reply({ error: "TOO_LARGE" }, 413);
+    const raw = await request.text();
+    if (raw.length > 1024) return reply({ error: "TOO_LARGE" }, 413);
+    let input;
+    try { input = JSON.parse(raw); } catch { return reply({ error: "EXPLICIT_STATISTICS_REQUIRED" }, 400); }
+    if (input?.removeFromStatistics !== true) return reply({ error: "EXPLICIT_STATISTICS_REQUIRED" }, 400);
+    await repo.remove(scope.organizationId, id);
+    return reply({ deleted: true });
   }
 
   const match = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("Authorization") || "");

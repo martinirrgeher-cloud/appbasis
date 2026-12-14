@@ -5335,6 +5335,15 @@ async function athletesMasterdataMutationResponse(
       return Response.json({ contact }, { status: 201 });
     }
 
+    if (route === "athlete-group-memberships/end") {
+      const body = await athletesJsonBody(request, ["athleteId", "groupId"], ["athleteId", "groupId"]);
+      if (typeof body.athleteId !== "string" || !validRequestIdentifier(body.athleteId) ||
+          typeof body.groupId !== "string" || !validRequestIdentifier(body.groupId)) return invalidAthletesMasterdata();
+      if (!runtime.athleteMasterdata.endAthleteGroupMembership) return Response.json({ error: "UNAVAILABLE" }, { status: 503 });
+      const ended = await runtime.athleteMasterdata.endAthleteGroupMembership(access.organizationId, body.athleteId, body.groupId);
+      return ended ? Response.json({ ended: true }) : athletesNotFound();
+    }
+
     if (route === "athlete-group-memberships") {
       const body = await athletesJsonBody(request, [
         "athleteId",
