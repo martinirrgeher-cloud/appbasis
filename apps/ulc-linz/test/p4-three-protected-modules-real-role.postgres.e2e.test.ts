@@ -53,7 +53,7 @@ if (baseUrl) {
   }
 }
 
-describeLocal("P4 protected production role admission on real disposable 69-table PostgreSQL", () => {
+describeLocal("P4 protected production role admission on real disposable 71-table PostgreSQL", () => {
   const admin = baseUrl ? createPostgresDatabase(baseUrl) : null;
   const secret = randomBytes(18).toString("hex");
   const erasureSecret = randomBytes(18).toString("hex");
@@ -149,7 +149,7 @@ describeLocal("P4 protected production role admission on real disposable 69-tabl
     const tables = await database().client.unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 69) throw new Error("P4 requires exactly 69 real tables.");
+    if (tables[0]?.count !== 71) throw new Error("P4 requires exactly 71 real tables with VideoLab schema v20.");
 
     // Grant only operations explicitly verified by the three production checks.
     // In particular NEVER GRANT any app access to the training-subject marker.
