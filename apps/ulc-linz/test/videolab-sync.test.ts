@@ -64,6 +64,7 @@ describe("VideoLab endpoint isolation", () => {
     repository,
     authorize: vi.fn(async () => ({ organizationId: "club", canEdit: true })),
     currentIdentity: vi.fn(async () => ({ identity: { identityId: "trainer" } })),
+    grantCanEdit: vi.fn(async () => true),
   };
   it("rejects unapproved preflight origins", () => {
     const response = videoLabPreflightResponse(new Request(url, {
