@@ -510,7 +510,7 @@ async function canary(url){
   must(response.status===200,"canonical-build canary unavailable");
   return response.json().catch(()=>null);
 }
-async function protectedHttp(url,{expectNew=false}={}){
+async function protectedHttp(url,{expectNew=false,requireVideoLab=false}={}){
   const ask=async path=>fetch(url+path,{
     headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
   must((await ask("/api/health")).status===200,"live /api/health not 200");
@@ -525,13 +525,10 @@ async function protectedHttp(url,{expectNew=false}={}){
   }
   // For a VL05 activation, verify the new protected API before declaring LIVE.
   // The earlier signed worker does not contain this route.
-  if(expectNew&&env("GITHUB_SHA")!==undefined){
-    const plan=await readPlan();
-    if(plan.sourceMode===VL05_MODE){
-      const response=await ask("/api/modules/videolab/statistics");
-      must(response.status===401||response.status===403,
-        "unauthenticated VideoLab statistics API must deny");
-    }
+  if(expectNew&&requireVideoLab){
+    const response=await ask("/api/modules/videolab/statistics");
+    must(response.status===401||response.status===403,
+      "unauthenticated VideoLab statistics API must deny");
   }
   const appJs=await ask("/app.js");
   must(appJs.status===200,"Production app.js missing");
@@ -724,6 +721,7 @@ async function preflight(){
   const preflightState={...live,releaseSha:env("GITHUB_SHA"),
     baselineSha:plan.baseline.sourceSha,
     reviewedSourceSha:plan.reviewed.sourceSha,releaseId:plan.releaseId,
+    sourceMode:plan.sourceMode,
     backupRunId,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
   await writeFile(STATE,JSON.stringify(preflightState)+"\n",
@@ -908,7 +906,8 @@ async function deploy(){
           version:s.newVersion,mainSha:env("GITHUB_SHA"),
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
-        const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{expectNew:true});
+        const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
+          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;
       }else stablePasses=0;
