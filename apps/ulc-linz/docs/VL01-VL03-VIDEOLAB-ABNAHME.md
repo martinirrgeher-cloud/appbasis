@@ -66,6 +66,14 @@ bestehende ULC-Module ⇒ kein Produktionsrelease.
   tatsächliche Ausführung diese Rolle korrekt übernimmt, ist gesondert nachzuweisen.
 - Das historische 69-Tabellen-Inventar bleibt als historisches Artefakt erhalten;
   für die neuen Messungen ist ein separat nachvollziehbarer Datenschutznachweis nötig.
+- Die geschützten Laufzeitprüfungen für Übungskatalog, Trainingsblöcke und
+  Trainingsdokumentation behalten ihren bisherigen 69/70-Tabellen-Vertrag.
+  Zusätzlich akzeptieren sie **nur** ein exakt geprüftes v20-Schema mit
+  71 Tabellen (frischer lokaler Aufbau) bzw. 72 (Produktionsbestand mit
+  Übungsoptionen). Dabei werden beide VideoLab-Tabellen, Indexe, drei aktive
+  Trigger und die minimalen App-DML-Rechte geprüft. Die T54-Stage-Grenze
+  bleibt exakt 70; T54-Produktion darf 72 nur mit beiden geprüften
+  Erweiterungen verwenden.
 
 ## Wichtige technische Grenzen
 - Aktive Browser/PWA-Sitzung erforderlich: Android garantiert kein Synchronisieren bei vollständig geschlossener PWA.
