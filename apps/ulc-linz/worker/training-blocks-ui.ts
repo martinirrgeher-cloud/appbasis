@@ -182,13 +182,7 @@ export const ULC_TRAINING_BLOCKS_CSS = `
   justify-content: space-between;
   gap: 12px;
 }
-.training-block-commandbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 12px;
-}
+.training-block-commandbar { min-width: 0; }
 .training-block-commandbar > label { min-width: 0; }
 .training-block-commandbar input,
 .training-block-commandbar select { min-width: 0; width: 100%; }
@@ -642,11 +636,6 @@ body.training-block-editor-open { overflow: hidden; }
   .training-block-form-card,
   .training-block-exercises-card,
   .training-block-history-card { padding: 10px; }
-  .training-block-commandbar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 10px;
-  }
   .training-block-filter-feedback { flex-wrap: wrap; }
   .training-block-form-grid { grid-template-columns: 1fr; }
   .training-block-parameters { grid-template-columns: repeat(2, minmax(0, 1fr)); }

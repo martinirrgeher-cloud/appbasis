@@ -12,7 +12,7 @@ import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-ed
  */
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
-    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 49212, "229d21540887a122"],
+    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 49914, "3516f0e6d161d7c8"],
     ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 50302, "308decde378f0034"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
@@ -27,8 +27,8 @@ describe("B08 Masterdata controllers preserve original app script", () => {
     expect(script.split(tabs)).toHaveLength(5); // both permission variants, both navigation paths
     expect(script.split(open)).toHaveLength(2);
     const previous = script.replaceAll(tabs, "").replace(open, "");
-    expect(previous.length).toBe(48919);
-    expect(controllerScriptFingerprint(previous)).toBe("e1f30cac056014be");
+    expect(previous.length).toBe(49621);
+    expect(controllerScriptFingerprint(previous)).toBe("7e41ada6b88494bc");
   });
 
   it("F3 exposes removal of active group assignments and prevents duplicate active memberships", () => {
@@ -66,6 +66,52 @@ describe("B08 Masterdata controllers preserve original app script", () => {
       .toContain('ulcPerf.record("interaction.masterdata-cold-visible"');
     expect(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT)
       .toContain('ulcPerf.record("interaction.masterdata-warm-visible"');
+  });
+
+  it("AP4.5 filters authorized snapshots by stable group IDs and excludes ended memberships", () => {
+    const script = ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT;
+    const start = script.indexOf("function masterdataListControl(");
+    const end = script.indexOf("function renderMasterdata(snapshot)", start);
+    const values: Record<string, {value: string}> = {
+      "#athlete-list-search": {value: "Muster, Anna"},
+      "#athlete-list-group-filter": {value: "g1"},
+      "#trainer-list-group-filter": {value: "g2"},
+      "#group-list-search": {value: "Technik"},
+    };
+    const seen: Record<string, string[]> = {};
+    const snapshot = {
+      athletes: [
+        {id:"a1", firstName:"Anna", lastName:"Muster", isActive:true},
+        {id:"a2", firstName:"Anna", lastName:"Muster", isActive:true},
+        {id:"a3", firstName:"Anna", lastName:"Muster", isActive:true},
+        {id:"a4", firstName:"Anna", lastName:"Muster", isActive:false},
+      ],
+      trainers: [{id:"t1", firstName:"A", isActive:true}, {id:"t2", firstName:"B", isActive:true}],
+      trainingGroups: [{id:"g1", name:"Technik", isActive:true}, {id:"g2", name:"Technik", isActive:true}],
+      athleteGroupMemberships: [
+        {athleteId:"a1", groupId:"g1", endedOn:null},
+        {athleteId:"a2", groupId:"g2", endedOn:null},
+        {athleteId:"a3", groupId:"g1", endedOn:"2026-01-01"},
+        {athleteId:"a4", groupId:"g1", endedOn:null},
+      ],
+      trainerGroupMemberships: [{trainerId:"t1", groupId:"g1"}, {trainerId:"t2", groupId:"g2"}],
+    };
+    const render = new Function("document", "elements", "renderMasterdataList", "ulcRenderFilterChips", "snapshot", "includeInactive", 
+      "const masterdataShowInactiveAthletes = includeInactive, masterdataShowInactiveTrainers = false, masterdataShowInactiveGroups = false;\n" +
+      script.slice(start, end) + "\nrenderMasterdataLists(snapshot);");
+    const run = (includeInactive: boolean) => render(
+      {querySelector: (selector: string) => values[selector] || null},
+      {athleteList:"athletes", trainerList:"trainers", groupList:"groups"},
+      (name: string, rows: {id:string}[]) => {seen[name] = rows.map(row => row.id);},
+      () => undefined, snapshot, includeInactive,
+    );
+    run(false);
+    expect(seen).toEqual({athletes:["a1"], trainers:["t2"], groups:["g1","g2"]});
+    run(true);
+    expect(seen.athletes).toEqual(["a1","a4"]);
+    values["#athlete-list-group-filter"].value = "g2";
+    run(false);
+    expect(seen.athletes).toEqual(["a2"]);
   });
 
   it("retains all independently permissioned Masterdata/Trainer interfaces", () => {

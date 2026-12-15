@@ -554,19 +554,9 @@ export const ULC_EXERCISE_CATALOG_CSS = `
   }
 }
 /* E6C UX polish: compact catalog page, overlay filters and a separated editor. */
-.exercise-catalog-commandbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: end;
-  margin-bottom: 12px;
-  padding: 10px;
-}
+.exercise-catalog-commandbar { min-width: 0; }
 .exercise-catalog-commandbar .exercise-catalog-search { grid-column: auto; }
-.exercise-catalog-filter-toggle {
-  position: relative;
-  min-width: 92px;
-}
+.exercise-catalog-filter-toggle { position: relative; }
 .exercise-catalog-workspace { display: block; }
 .exercise-catalog-list-card {
   position: static;
@@ -744,7 +734,6 @@ body.exercise-catalog-editor-open { overflow: hidden; }
     padding-inline: 10px;
     font-size: .78rem;
   }
-  .exercise-catalog-commandbar { grid-template-columns: minmax(0, 1fr) 88px; }
   .exercise-catalog-commandbar .exercise-catalog-search input { font-size: 16px; }
   .exercise-catalog-filter-sheet {
     right: 6px;

@@ -1322,17 +1322,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   font-size: .74rem;
   font-weight: 800;
 }
-.masterdata-exchange-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 9px;
-}
-.masterdata-exchange-actions .button {
-  min-height: var(--touch);
-  padding: 7px 11px;
-  font-size: .78rem;
-}
+.masterdata-exchange-actions { margin-top: 0; }
 .masterdata-import-overlay {
   position: fixed;
   inset: 0;
@@ -3645,7 +3635,6 @@ function resetMasterdataSessionState() {
   masterdataShowInactiveTrainers = false;
   masterdataShowInactiveGroups = false;
   resetMasterdataListFilters();
-  ulcCloseListDialog(elements.masterdataActionsDialog);
   for (const control of [
     elements.athleteShowInactive,
     elements.trainerShowInactive,

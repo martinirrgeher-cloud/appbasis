@@ -215,7 +215,6 @@ export const ULC_LIST_INTERACTION_CSS = `
 .ulc-list-dialog-body > label { min-width: 0; }
 .ulc-list-dialog-body .setting-checkbox, .ulc-list-dialog-body .masterdata-inactive-toggle { display: flex; align-items: center; gap: var(--ab-space-2); min-height: var(--ab-touch-target); }
 .ulc-list-dialog-body .masterdata-inactive-toggle { white-space: normal; }
-.app-section .masterdata-exchange-actions { margin-top: 0; }
 .app-section .masterdata-list-heading .masterdata-heading-actions { flex-wrap: nowrap; }
 .app-section .masterdata-hero { display: flex; justify-content: space-between; align-items: center; gap: var(--ab-space-2); }
 .app-section .masterdata-hero h1 { margin: 0; }

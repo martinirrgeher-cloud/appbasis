@@ -38,7 +38,7 @@ function bindMasterdataSwipe() {
   let suppressClick = false;
   root.addEventListener("touchstart", (event) => {
     if (event.touches.length !== 1) return;
-    if (event.target?.closest?.("input, select, textarea, button, a, [role='dialog']")) {
+    if (event.target?.closest?.("input, select, textarea, button, a, dialog, [role='dialog']")) {
       masterdataSwipeStart = null;
       return;
     }
@@ -619,22 +619,31 @@ function bindMasterdataListFilters() {
   }
 }
 
-function masterdataListMatches(prefix, values) {
-  const query = (masterdataListControl(prefix, "search")?.value || "").trim().toLocaleLowerCase("de-AT");
-  return !query || values.filter(Boolean).join(" ").toLocaleLowerCase("de-AT").includes(query);
+function masterdataListQuery(prefix) {
+  return (masterdataListControl(prefix, "search")?.value || "").replaceAll(",", " ").trim().toLocaleLowerCase("de-AT").split(/\\s+/).filter(Boolean);
 }
 
-function masterdataListGroupMatches(prefix, id, memberships, memberKey) {
-  const groupId = masterdataListControl(prefix, "group-filter")?.value || "";
-  return !groupId || memberships.some((membership) =>
-    membership?.[memberKey] === id && membership.groupId === groupId &&
-    (memberKey !== "athleteId" || membership.endedOn == null));
+function masterdataListMatches(query, values) {
+  if (!query.length) return true;
+  const text = values.filter(Boolean).join(" ").toLocaleLowerCase("de-AT");
+  return query.every((word) => text.includes(word));
+}
+
+function masterdataListGroupMatches(groupId, members, id) {
+  return !groupId || members.has(id);
 }
 
 function renderMasterdataLists(snapshot) {
   const groupsById = new Map(
     snapshot.trainingGroups.map((group) => [group.id, String(group.name || group.shortName || group.id)]),
   );
+  const athleteQuery = masterdataListQuery("athlete");
+  const trainerQuery = masterdataListQuery("trainer");
+  const groupQuery = masterdataListQuery("group");
+  const athleteGroupId = masterdataListControl("athlete", "group-filter")?.value || "";
+  const trainerGroupId = masterdataListControl("trainer", "group-filter")?.value || "";
+  const athleteMembers = new Set();
+  const trainerMembers = new Set();
   const activeAthleteGroups = new Map();
   for (const membership of snapshot.athleteGroupMemberships || []) {
     if (membership?.endedOn !== null && membership?.endedOn !== undefined) continue;
@@ -643,6 +652,7 @@ function renderMasterdataLists(snapshot) {
     const names = activeAthleteGroups.get(membership.athleteId) || [];
     names.push(name);
     activeAthleteGroups.set(membership.athleteId, names);
+    if (athleteGroupId && membership.groupId === athleteGroupId) athleteMembers.add(membership.athleteId);
   }
   const trainerGroups = new Map();
   for (const membership of snapshot.trainerGroupMemberships || []) {
@@ -651,6 +661,7 @@ function renderMasterdataLists(snapshot) {
     const names = trainerGroups.get(membership.trainerId) || [];
     names.push(name);
     trainerGroups.set(membership.trainerId, names);
+    if (trainerGroupId && membership.groupId === trainerGroupId) trainerMembers.add(membership.trainerId);
   }
 
   const inactiveAthletes = snapshot.athletes.filter((athlete) => athlete.isActive === false);
@@ -659,12 +670,12 @@ function renderMasterdataLists(snapshot) {
   }
   const visibleAthletes = snapshot.athletes.filter((athlete) =>
     (masterdataShowInactiveAthletes || athlete.isActive !== false) &&
-    masterdataListMatches("athlete", [athlete.firstName, athlete.lastName, athlete.birthYear, ...(activeAthleteGroups.get(athlete.id) || [])]) &&
-    masterdataListGroupMatches("athlete", athlete.id, snapshot.athleteGroupMemberships || [], "athleteId"));
+    masterdataListMatches(athleteQuery, [athlete.firstName, athlete.lastName, athlete.birthYear, ...(activeAthleteGroups.get(athlete.id) || [])]) &&
+    masterdataListGroupMatches(athleteGroupId, athleteMembers, athlete.id));
   renderMasterdataList(
     elements.athleteList,
     visibleAthletes,
-    "Noch keine Athleten angelegt.",
+    snapshot.athletes.length ? "Keine Einträge entsprechen der Auswahl." : "Noch keine Athleten angelegt.",
     (item) => ({
       title: String(item?.lastName || "") + ", " + String(item?.firstName || ""),
       topRight:
@@ -679,12 +690,12 @@ function renderMasterdataLists(snapshot) {
   );
   const visibleTrainers = snapshot.trainers.filter((trainer) =>
     (masterdataShowInactiveTrainers || trainer.isActive !== false) &&
-    masterdataListMatches("trainer", [trainer.firstName, trainer.lastName, ...(trainerGroups.get(trainer.id) || [])]) &&
-    masterdataListGroupMatches("trainer", trainer.id, snapshot.trainerGroupMemberships || [], "trainerId"));
+    masterdataListMatches(trainerQuery, [trainer.firstName, trainer.lastName, ...(trainerGroups.get(trainer.id) || [])]) &&
+    masterdataListGroupMatches(trainerGroupId, trainerMembers, trainer.id));
   renderMasterdataList(
     elements.trainerList,
     visibleTrainers,
-    "Noch keine Trainer angelegt.",
+    snapshot.trainers.length ? "Keine Einträge entsprechen der Auswahl." : "Noch keine Trainer angelegt.",
     (item) => ({
       title: String(item?.lastName || "") + ", " + String(item?.firstName || ""),
       topRight:
@@ -699,11 +710,11 @@ function renderMasterdataLists(snapshot) {
   );
   const visibleGroups = snapshot.trainingGroups.filter((group) =>
     (masterdataShowInactiveGroups || group.isActive !== false) &&
-    masterdataListMatches("group", [group.name, group.shortName, group.description]));
+    masterdataListMatches(groupQuery, [group.name, group.shortName, group.description]));
   renderMasterdataList(
     elements.groupList,
     visibleGroups,
-    "Noch keine Trainingsgruppen angelegt.",
+    snapshot.trainingGroups.length ? "Keine Einträge entsprechen der Auswahl." : "Noch keine Trainingsgruppen angelegt.",
     (item) => ({
       title: String(item?.name || ""),
       topRight:
