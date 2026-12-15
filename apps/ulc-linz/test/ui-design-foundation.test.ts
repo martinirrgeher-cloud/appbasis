@@ -85,6 +85,20 @@ describe("ULC UI-01: shared brand foundation with isolated youth-page pilot", ()
     expect(ULC_LINZ_APP_CSS).toContain("--touch: 44px;");
   });
 
+  it("AP4: aligns catalog and user-administration dialog controls with the shared touch target", () => {
+    for (const id of ["exercise-catalog-filter-close", "exercise-catalog-import-close", "exercise-catalog-close"]) {
+      expect(ULC_LINZ_APP_HTML).toMatch(new RegExp('id="' + id + '"[^>]*aria-label="[^"]+" title="Schließen">✕</button>'));
+    }
+    for (const selector of [".exercise-catalog-overlay-close", ".user-admin-dialog__close"]) {
+      expect(ULC_LINZ_APP_CSS).toContain(
+        selector + " { flex: 0 0 var(--ab-touch-target); width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 0; }",
+      );
+    }
+    expect(ULC_LINZ_APP_CSS).toContain(".user-admin-dialog__footer .button { min-height: var(--ab-touch-target); }");
+    expect(ULC_LINZ_APP_CSS).toContain('input[type="checkbox"]:not([data-calendar-weekday]) {');
+    expect(ULC_LINZ_APP_CSS).toContain(".exercise-catalog-check input { margin: 0; }");
+  });
+
   it("uses exactly the same pilot design in U12, U14 and Kindertraining", () => {
     for (const [prefix, html, css, script] of [
       ["u12", ULC_U12_HTML, ULC_U12_CSS, ULC_U12_SCRIPT],
