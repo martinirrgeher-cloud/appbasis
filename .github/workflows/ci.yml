@@ -393,8 +393,8 @@ jobs:
       - name: Rehearse encrypted ULC private-media byte recovery fully offline
         run: node --test ./tooling/ulc-linz-k2-offline-media-recovery.test.mjs
 
-      - name: Test ULC central release assistant safety
-        run: node --test ./tooling/ulc-linz-b32-5b-release-assistant-retirement.test.mjs ./tooling/ulc-linz-t10-pilot-decision.test.mjs
+      - name: Test ULC T10 pilot decision safeguards
+        run: node --test ./tooling/ulc-linz-t10-pilot-decision.test.mjs
 
       - name: Validate ULC lifecycle migration reconciliation planner
         run: node --test ./tooling/ulc-linz-lifecycle-schema-reconcile.test.mjs
