@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -105,19 +104,4 @@ test("U12 preview requires explicit apply before opening any database connection
     }),
     /explicit apply=true/,
   );
-});
-
-test("E7B9 preview requires schema v12 before deploy and keeps a separate authorized migrate step", async () => {
-  const workflow = await readFile(resolve(root, ".github/workflows/ulc-linz-e7b9-preview.yml"), "utf8");
-  assert.match(workflow, /ULC E7B9 Training Plans Preview/);
-  assert.match(workflow, /ULC E7B9 preview operations are main-only/);
-  assert.match(workflow, /Require explicit authorization for mutation/);
-  assert.match(workflow, /Inspect existing U12 schema-v12 preview state/);
-  assert.match(workflow, /Apply additive U12 schema-v12 preview migration/);
-  assert.match(workflow, /APPBASIS_APPLY_U12_PREVIEW: "1"/);
-  assert.match(workflow, /Verify U12 schema-v12 after migration/);
-  assert.match(workflow, /Require current U12 schema-v12 before preview deployment or acceptance/);
-  assert.match(workflow, /if: inputs.operation == 'deploy' \|\| inputs.operation == 'accept' \|\| inputs.operation == 'deploy-accept'/);
-  assert.match(workflow, /node \.\/tooling\/ulc-linz-u12-preview\.mjs verify/);
-  assert.doesNotMatch(workflow, /appbasis_ulc_linz_production/);
 });

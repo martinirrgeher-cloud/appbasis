@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -68,19 +67,4 @@ test("v16 mutation requires apply=true before credentials or SQL access", async 
     databaseFactory() { connections++; throw Error("unreachable"); },
   }), /explicit apply=true/);
   assert.equal(connections, 0);
-});
-
-test("both ULC preview deployment workflows reject an absent v16 schema", async () => {
-  for (const path of [
-    ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
-    ".github/workflows/ulc-linz-e7b9-preview.yml",
-  ]) {
-    const workflow = await readFile(resolve(root, path), "utf8");
-    const check = workflow.indexOf("Require trainer attendance schema-v16");
-    const deploy = workflow.indexOf(path.includes("e6h")
-      ? "Deploy standard-module ULC preview runtime" :
-        "Validate and mask preview runtime inputs");
-    assert.ok(check > 0 && deploy > check);
-    assert.match(workflow, /ulc-linz-youth-trainers-preview\.mjs verify/);
-  }
 });

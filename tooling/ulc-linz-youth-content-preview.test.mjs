@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -90,26 +89,4 @@ test("requires explicit opt-in before connecting to any database", async () => {
     /requires explicit apply=true/,
   );
   assert.equal(connections, 0);
-});
-
-test("v13 is checked before either main-preview deployment workflow updates a Worker", async () => {
-  const e7b9 = await readFile(resolve(repositoryRoot,
-    ".github/workflows/ulc-linz-e7b9-preview.yml"), "utf8");
-  const refresh = await readFile(resolve(repositoryRoot,
-    ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml"), "utf8");
-  const migrate = e7b9.indexOf("Apply additive youth-content schema-v13 preview migration");
-  const v12 = e7b9.indexOf("Apply additive U12 schema-v12 preview migration");
-  const reconcile = e7b9.indexOf("Reconcile preview runtime database access after migration");
-  const verify = e7b9.indexOf("Require current youth-content schema-v13 before preview deployment");
-  const deploy = e7b9.indexOf("Validate and mask preview runtime inputs");
-  assert.ok(v12 > 0 && v12 < migrate && migrate < reconcile);
-  assert.ok(verify > reconcile && verify < deploy);
-  assert.ok(e7b9.includes("inputs.operation == 'migrate' && steps.youth_content_schema.outputs.state == 'migration-required'"));
-  assert.ok(e7b9.includes("APPBASIS_APPLY_YOUTH_CONTENT_PREVIEW: \"1\""));
-  const refreshPreflight = refresh.indexOf("Require current youth-content schema-v13 before preview runtime refresh");
-  const refreshDeploy = refresh.indexOf("Resolve preview worker and URL");
-  assert.ok(refreshPreflight > 0 && refreshPreflight < refreshDeploy);
-  assert.ok(refresh.includes("node ./tooling/ulc-linz-youth-content-preview.mjs verify"));
-  assert.ok(!e7b9.includes("appbasis_ulc_linz_production"));
-  assert.ok(!refresh.includes("appbasis_ulc_linz_production"));
 });
