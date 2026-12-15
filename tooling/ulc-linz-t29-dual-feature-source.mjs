@@ -140,8 +140,9 @@ export async function assembleUlcT29DualFeature({keepBuild=false}={}){
   const stageRoot=join(root,"preview"),productionRoot=join(root,"production");
   let keep=false;
   try{
-    const stage=await assembleUlcT19StageSource(stageRoot);
-    const prod=await assembleUlcT23Source(productionRoot);
+    // Reconstruct the reviewed historical overlay, not changing canonical app source.
+    const stage=await assembleUlcT19StageSource(stageRoot,"b37b30b509baf0b01a6df72d4aa4ea3986223de0");
+    const prod=await assembleUlcT23Source(productionRoot,"b37b30b509baf0b01a6df72d4aa4ea3986223de0");
     ensure(stage.patchedStageOnlyFiles===4&&stage.reviewedUiOverlayFiles===3&&
       stage.databaseMigrations===0&&prod.reviewedUiOverlays===3&&
       prod.stageOnlySafetyPatchesApplied===0&&prod.databaseMigrations===0,
