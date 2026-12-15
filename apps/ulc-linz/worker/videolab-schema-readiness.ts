@@ -84,12 +84,53 @@ THEN false ELSE
 END
 `;
 
+/** v22: NULL means absent (historical), false means present but unsafe.
+ * No table DML for the app. Only the scoped delete function may insert a marker.
+ */
+export const ULC_VIDEOLAB_STATISTICS_PROBE_SQL=String.raw`
+CASE WHEN to_regclass('public.ulc_linz_video_statistic_deleted') IS NULL
+  AND to_regprocedure('public.ulc_linz_video_statistic_delete(text,text)') IS NULL
+  AND to_regprocedure('public.ulc_linz_video_statistic_write_fence()') IS NULL
+THEN NULL
+WHEN to_regclass('public.ulc_linz_video_statistic_deleted') IS NULL
+  OR to_regprocedure('public.ulc_linz_video_statistic_delete(text,text)') IS NULL
+  OR to_regprocedure('public.ulc_linz_video_statistic_write_fence()') IS NULL
+THEN false ELSE
+  NOT has_table_privilege(current_user,'public.ulc_linz_video_statistic_deleted','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+  AND has_function_privilege(current_user,to_regprocedure('public.ulc_linz_video_statistic_delete(text,text)'),'EXECUTE')
+  AND NOT has_function_privilege('public',to_regprocedure('public.ulc_linz_video_statistic_delete(text,text)'),'EXECUTE')
+  AND NOT has_function_privilege('public',to_regprocedure('public.ulc_linz_video_statistic_write_fence()'),'EXECUTE')
+  AND (SELECT count(*)::int FROM pg_catalog.pg_proc f WHERE
+    f.oid IN (to_regprocedure('public.ulc_linz_video_statistic_delete(text,text)'),to_regprocedure('public.ulc_linz_video_statistic_write_fence()'))
+    AND f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'])=2
+  AND (SELECT jsonb_agg(jsonb_build_array(a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull) ORDER BY a.attname)
+    FROM pg_catalog.pg_attribute a WHERE a.attrelid=to_regclass('public.ulc_linz_video_statistic_deleted')
+      AND a.attnum>0 AND NOT a.attisdropped)='[["measurement_key","bytea",true]]'::jsonb
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+    WHERE c.conrelid=to_regclass('public.ulc_linz_video_statistic_deleted') AND c.contype='p'
+      AND pg_get_constraintdef(c.oid)='PRIMARY KEY (measurement_key)')
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+    WHERE c.conrelid=to_regclass('public.ulc_linz_video_statistic_deleted') AND c.contype='c' AND c.convalidated
+      AND position('octet_length(measurement_key)' in pg_get_constraintdef(c.oid))>0)
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+    WHERE t.tgrelid=to_regclass('public.ulc_linz_video_measurement') AND NOT t.tgisinternal
+      AND t.tgname='ulc_linz_video_measurement_z_statistics_fence' AND t.tgtype=23 AND t.tgenabled IN ('O','A')
+      AND t.tgfoid=to_regprocedure('public.ulc_linz_video_statistic_write_fence()'))
+  AND position('ulc_linz_video_statistic_deleted' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_statistic_write_fence()')))>0
+  AND position('pg_advisory_xact_lock' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_statistic_delete(text,text)')))>0
+END
+`;
+
 export function isUlcCurrentSchemaAccepted(
   publicTables: unknown,
   optionReady: unknown,
   videoLabReady: unknown,
   selectionReady: unknown = false,
+  statisticsReady: unknown = null,
 ): boolean {
+  if(statisticsReady===false)return false;
+  if(statisticsReady===true)return videoLabReady===true && selectionReady===true &&
+    ((publicTables===74 && optionReady!==true)||(publicTables===75 && optionReady===true));
   if(selectionReady===true)return videoLabReady===true &&
     ((publicTables===73 && optionReady!==true)||(publicTables===74 && optionReady===true));
   return publicTables === 69 ||
@@ -104,8 +145,11 @@ export function isUlcT54SchemaAccepted(
   optionReady: unknown,
   videoLabReady: unknown,
   selectionReady: unknown = false,
+  statisticsReady: unknown = null,
 ): boolean {
-  if (target === "preview") return publicTables === 70 && selectionReady!==true;
+  if(statisticsReady===false)return false;
+  if (target === "preview") return publicTables === 70 && selectionReady!==true && statisticsReady!==true;
+  if(statisticsReady===true)return publicTables===75 && optionReady===true && videoLabReady===true && selectionReady===true;
   if(selectionReady===true)return publicTables===74 && optionReady===true && videoLabReady===true;
   return (publicTables === 70 && optionReady === true) ||
     (publicTables === 73 && optionReady === true && videoLabReady === true);

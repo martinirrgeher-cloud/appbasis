@@ -3,6 +3,7 @@ import {
   isUlcCurrentSchemaAccepted,
   isUlcT54SchemaAccepted,
   ULC_VIDEOLAB_SCHEMA_PROBE_SQL,
+  ULC_VIDEOLAB_STATISTICS_PROBE_SQL,
 } from "../worker/videolab-schema-readiness";
 
 describe("VL-DB-01 exact additive runtime schema readiness", () => {
@@ -55,4 +56,16 @@ it("accepts v21 only with the separate selection proof and exact option presence
   expect(isUlcCurrentSchemaAccepted(73,true,true,true)).toBe(false);
   expect(isUlcT54SchemaAccepted("production",74,true,true,true)).toBe(true);
   expect(isUlcT54SchemaAccepted("preview",74,true,true,true)).toBe(false);
+});
+
+it("admits v22 only with the separately validated deletion table, trigger and ACL; rejects partial schema",()=>{
+  expect(isUlcCurrentSchemaAccepted(74,false,true,true,true)).toBe(true);
+  expect(isUlcCurrentSchemaAccepted(75,true,true,true,true)).toBe(true);
+  expect(isUlcCurrentSchemaAccepted(74,true,true,true,false)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(75,true,true,true,null)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(74,false,true,false,true)).toBe(false);
+  expect(isUlcT54SchemaAccepted("production",75,true,true,true,true)).toBe(true);
+  expect(isUlcT54SchemaAccepted("preview",75,true,true,true,true)).toBe(false);
+  expect(ULC_VIDEOLAB_STATISTICS_PROBE_SQL).toContain("NOT has_table_privilege");
+  expect(ULC_VIDEOLAB_STATISTICS_PROBE_SQL).toContain("ulc_linz_video_measurement_z_statistics_fence");
 });
