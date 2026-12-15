@@ -82,6 +82,96 @@ section:is(.exercise-catalog-filter-sheet, .training-block-info-dialog, .trainin
 `;
 
 
+
+/** AP4.3: approved ULC page hierarchy and list density, independent of lazy CSS order.
+ * Only presentation; feature-specific controls and their accessible names stay intact.
+ */
+export const ULC_PAGE_LAYOUT_CSS = `
+:root {
+  --ab-page-title-size: 22px;
+  --ulc-section-title-size: 18px;
+  --ulc-body-size: 14px;
+  --ulc-detail-size: 12px;
+  --ulc-list-row-min: 48px;
+}
+.content { font-size: var(--ulc-body-size); }
+.app-section > .hero h1,
+.app-section .ab-page-header h1,
+.app-section .ab-training-page-header h1,
+.app-section .kindertraining-head h1 {
+  font-size: var(--ab-page-title-size);
+  line-height: 1.2;
+}
+.app-section .section-heading h2,
+.app-section .user-admin-list-heading h2 {
+  font-size: var(--ulc-section-title-size);
+}
+.app-section .masterdata-list-heading .eyebrow {
+  display: none;
+}
+.app-section .masterdata-list,
+.app-section .exercise-catalog-list {
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--ab-radius-card);
+  background: var(--card);
+}
+.app-section .masterdata-row,
+.app-section .exercise-catalog-row,
+.app-section .training-block-row,
+.app-section .user-admin-row {
+  min-height: var(--ulc-list-row-min);
+  gap: var(--ab-space-2);
+}
+.app-section .masterdata-row,
+.app-section .exercise-catalog-row {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.app-section .masterdata-row:first-child,
+.app-section .exercise-catalog-row:first-child {
+  border-radius: var(--ab-radius-card) var(--ab-radius-card) 0 0;
+}
+.app-section .masterdata-row:last-child,
+.app-section .exercise-catalog-row:last-child {
+  border-bottom: 0;
+  border-bottom-left-radius: var(--ab-radius-card);
+  border-bottom-right-radius: var(--ab-radius-card);
+}
+.app-section .masterdata-row,
+.app-section .training-block-row {
+  padding: var(--ab-space-2) var(--ab-space-3);
+}
+.app-section .exercise-catalog-row__main {
+  padding: var(--ab-space-2) var(--ab-space-3);
+  gap: var(--ab-space-1);
+}
+.app-section .masterdata-row strong,
+.app-section .exercise-catalog-row__title strong,
+.app-section .training-block-row__main strong,
+.app-section .user-admin-row__identity strong {
+  font-size: var(--ulc-body-size);
+  line-height: 1.25;
+}
+.app-section .masterdata-row span,
+.app-section .exercise-catalog-row__meta,
+.app-section .exercise-catalog-row__info,
+.app-section .training-block-row__audience,
+.app-section .training-block-row__meta,
+.app-section .user-admin-row__meta,
+.app-section .user-admin-row__status {
+  font-size: var(--ulc-detail-size);
+  line-height: 1.35;
+}
+@media (max-width: 600px) {
+  .content { padding-inline: var(--ab-space-3); }
+  .app-section > .hero { padding-bottom: var(--ab-space-3); }
+  .app-section .masterdata-panel { gap: var(--ab-space-3); }
+  .app-section .exercise-catalog-list-card { padding: var(--ab-space-3); }
+}
+`;
+
 // One mobile header layout for all four training pages. The app's component
 // choices remain local, while shared geometry stays here rather than drifting
 // between otherwise identical modules.

@@ -294,7 +294,7 @@ export const ULC_EXERCISE_CATALOG_CSS = `
 .exercise-catalog-workspace { display: grid; gap: 14px; }
 .exercise-catalog-list-card,
 .exercise-catalog-editor { padding: 14px; }
-.exercise-catalog-list { display: grid; gap: 8px; margin-top: 12px; }
+.exercise-catalog-list { display: grid; margin-top: var(--ab-space-3); }
 .exercise-catalog-empty {
   padding: 22px 12px;
   border: 1px dashed var(--border-strong);

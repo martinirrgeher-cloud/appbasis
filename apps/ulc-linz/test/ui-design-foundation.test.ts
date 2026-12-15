@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS } from "../worker/design-system";
+import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS } from "../worker/design-system";
 import { renderAppBasisEmbeddedFoundationCss } from "../../../packages/ui/embedded-foundation";
 import appTheme from "../appbasis.theme.json";
 import {
@@ -104,6 +104,21 @@ describe("ULC UI-01: shared brand foundation with isolated youth-page pilot", ()
     expect(ULC_LINZ_APP_CSS).toContain(".user-admin-dialog__footer .button { min-height: var(--ab-touch-target); }");
     expect(ULC_LINZ_APP_CSS).toContain('input[type="checkbox"]:not([data-calendar-weekday]) {');
     expect(ULC_LINZ_APP_CSS).toContain(".exercise-catalog-check input { margin: 0; }");
+  });
+
+  it("AP4.3: shares the approved page and list hierarchy without hiding existing controls", () => {
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_PAGE_LAYOUT_CSS);
+    for (const token of ["--ab-page-title-size: 22px;", "--ulc-section-title-size: 18px;", "--ulc-body-size: 14px;", "--ulc-detail-size: 12px;", "--ulc-list-row-min: 48px;"]) {
+      expect(ULC_PAGE_LAYOUT_CSS).toContain(token);
+    }
+    expect(ULC_PAGE_LAYOUT_CSS).toContain("min-height: var(--ulc-list-row-min);");
+    expect(ULC_PAGE_LAYOUT_CSS).toContain("padding-inline: var(--ab-space-3);");
+    expect(ULC_PAGE_LAYOUT_CSS).toContain(".app-section .masterdata-list,");
+    expect(ULC_PAGE_LAYOUT_CSS).toContain(".app-section .exercise-catalog-list {");
+    expect(ULC_PAGE_LAYOUT_CSS).not.toContain("display: none !important");
+    for (const id of ["athlete-show-inactive", "exercise-catalog-new", "exercise-catalog-filter-close", "masterdata-import-close"]) {
+      expect(ULC_LINZ_APP_HTML).toContain('id="' + id + '"');
+    }
   });
 
   it("uses exactly the same pilot design in U12, U14 and Kindertraining", () => {

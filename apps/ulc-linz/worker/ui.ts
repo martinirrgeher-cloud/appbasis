@@ -49,7 +49,7 @@ import { ULC_NETWORK_STATUS_HTML, ULC_NETWORK_STATUS_CSS, ULC_NETWORK_STATUS_SCR
 import { generatedPwaResponse } from "./pwa";
 import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
 import { ULC_ENVIRONMENT_HTML, ULC_ENVIRONMENT_CSS, ULC_ENVIRONMENT_SCRIPT } from "./environment-indicator-ui";
-import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
+import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
 import { ULC_REGISTRATION_CALENDAR_CSS, ULC_REGISTRATION_CALENDAR_SCRIPT } from "./registration-calendar-ui";
 import { ULC_PERFORMANCE_SCRIPT } from "./performance-metrics";
 import { ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT } from "./self-registration-controller-script";
@@ -1255,7 +1255,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .card { min-width: 0; }
 .app-section > .hero h1 {
   margin-bottom: 6px;
-  font-size: clamp(1.55rem, 4vw, 2rem);
+  font-size: var(--ab-page-title-size);
   line-height: 1.12;
   letter-spacing: -.03em;
   overflow-wrap: anywhere;
@@ -1267,9 +1267,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .app-section > .hero .eyebrow { margin-bottom: 4px; }
 .section-heading h2,
 .section-heading h3 { line-height: 1.2; overflow-wrap: anywhere; }
-@media (max-width: 480px) {
-  .app-section > .hero h1 { font-size: 1.55rem; }
-}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
@@ -1440,7 +1437,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   color: var(--accent);
 }
 .masterdata-panel { display: grid; gap: 10px; }
-.masterdata-list { display: grid; gap: 5px; }
+.masterdata-list { display: grid; }
 .masterdata-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -2453,7 +2450,8 @@ ${ULC_LINZ_DEFERRED_CSS_MARKERS.youth}
 ${ULC_YOUTH_CATEGORY_CSS}
 ${ULC_REGISTRATION_CALENDAR_CSS}
 ${ULC_ENVIRONMENT_CSS}
-${ULC_DIALOG_CSS}`;
+${ULC_DIALOG_CSS}
+${ULC_PAGE_LAYOUT_CSS}`;
 // Historical unversioned /app.css always preserves every rule in the original order.
 export const ULC_LINZ_APP_CSS = (
   Object.keys(ULC_LINZ_DEFERRED_CSS) as Array<keyof typeof ULC_LINZ_DEFERRED_CSS>
