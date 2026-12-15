@@ -424,6 +424,9 @@ async function automaticV2Plan(){
         verifiedMainCI:oldMainCi,verifiedCancelledCI});
     }
     maintenanceEvidence={
+      ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
+        !f3Candidate&&!f31RetryCandidate&&!f2Candidate
+        ?{mode:"reviewed-bounded-app-chain"}:{}),
       ...(reviewedRetirementCandidate
         ?{mode:"tp01-reviewed-critical-retirement"}:{}),
       ...(vl05Candidate?{mode:"vl05-reviewed-additive"}:{}),
