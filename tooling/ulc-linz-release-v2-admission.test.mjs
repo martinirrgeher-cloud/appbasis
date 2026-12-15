@@ -602,3 +602,46 @@ test("F3.1 provider retry enters exact source admission only with live baseline,
     segments:[{...prior,verifiedReview:false}]}}),/F3 RELEASE STOP/);
   assert.throws(()=>admitV2Release({...input,changes:F31_CUMULATIVE_PATHS.slice(1)}),/F3 RELEASE STOP/);
 });
+
+import {F2_BASE,F2_MODE,F2_PREDECESSORS,F2_POLICY_PATHS,F2_CUMULATIVE_PATHS,
+  isExactF2Chain,verifyF2ReviewedChain} from "./ulc-linz-production-only-f2.mjs";
+test("F2 admits only the exact signed v22 source and three individually green reviewed squashes plus policy",()=>{
+  const segments=F2_PREDECESSORS.map((pin,i)=>({
+    pr:maintenancePr(pin.number,pin.merge,pin.head),
+    previousSha:i===0?F2_BASE.sourceSha:F2_PREDECESSORS[i-1].merge,
+    changes:pin.changes,verifiedPRGates:true,verifiedMainCI:true,verifiedReview:true,
+  }));
+  const input={...good,baseline:{...F2_BASE},pr:maintenancePr(993,SHA,HEAD),
+    compare:{status:"ahead",total_commits:4,
+      commits:[...F2_PREDECESSORS.map(x=>({sha:x.merge})),{sha:SHA}]},
+    changes:F2_CUMULATIVE_PATHS,maintenanceEvidence:{mode:F2_MODE,segments,
+      finalChanges:F2_POLICY_PATHS}};
+  assert.equal(isExactF2Chain(input),true);
+  const proof={...input,finalPr:input.pr,segments,finalChanges:F2_POLICY_PATHS};
+  assert.equal(verifyF2ReviewedChain(proof).sourceMode,F2_MODE);
+  const result=admitV2Release(input);
+  assert.equal(result.sourceMode,F2_MODE);
+  assert.equal(result.risk,"CRITICAL");
+  fail({...input,issueComments:[]});
+  fail({...input,mainCiPassed:false});
+  fail({...input,maintenanceEvidence:undefined});
+  fail({...input,maintenanceEvidence:{...input.maintenanceEvidence,mode:"unknown"}});
+  const bad=x=>assert.throws(()=>verifyF2ReviewedChain({...proof,...x}),/F2 RELEASE STOP/);
+  for(const key of ["sourceSha","productionVersion","deploymentReceiptId","runId","environment"])
+    bad({baseline:{...F2_BASE,[key]:"wrong"}});
+  for(let i=0;i<segments.length;i++){
+    for(const delta of [{verifiedMainCI:false},{verifiedPRGates:false},{verifiedReview:false},
+      {previousSha:SHA},{changes:segments[i].changes.slice(1)},
+      {pr:{...segments[i].pr,head:{...segments[i].pr.head,sha:HEAD}}}])
+      bad({segments:segments.map((s,k)=>k===i?{...s,...delta}:s)});
+  }
+  bad({compare:{...input.compare,total_commits:5}});
+  bad({compare:{...input.compare,commits:[...input.compare.commits].reverse()}});
+  bad({finalChanges:[...F2_POLICY_PATHS,{path:"apps/ulc-linz/worker/ui.ts",status:"M"}]});
+  bad({changes:[...F2_CUMULATIVE_PATHS,{path:"unexpected.sql",status:"A"}]});
+  bad({changes:F2_CUMULATIVE_PATHS.slice(1)});
+  bad({finalPr:{...input.pr,number:992}});
+  const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+  assert.match(runner,/isExactF2Chain\(\{baseline,compare,mainSha:sha\}\)/);
+  assert.match(runner,/f2Candidate\?\{mode:F2_MODE\}/);
+});

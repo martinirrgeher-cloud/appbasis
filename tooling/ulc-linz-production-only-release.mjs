@@ -34,6 +34,7 @@ import {
 import {isExactF3Chain,verifyF3KnownFinding,F3_MODE,
   isExactF31RetryChain,verifyF31FailedAttempt,F31_FAILED_RUN,F31_RETRY_MODE}
   from "./ulc-linz-production-only-f3.mjs";
+import {isExactF2Chain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
@@ -248,11 +249,12 @@ async function automaticV2Plan(){
   const vl05Candidate=isExactVl05Chain({baseline,compare,mainSha:sha});
   const f3Candidate=isExactF3Chain({baseline,compare,mainSha:sha});
   const f31RetryCandidate=isExactF31RetryChain({baseline,compare,mainSha:sha});
+  const f2Candidate=isExactF2Chain({baseline,compare,mainSha:sha});
   const failedAttemptVerified=f31RetryCandidate?verifyF31FailedAttempt({
     run:await github("/actions/runs/"+F31_FAILED_RUN),
     jobs:await github("/actions/runs/"+F31_FAILED_RUN+"/jobs?per_page=100&page=1"),
   }):false;
-  const maintenanceCandidate=f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||
+  const maintenanceCandidate=f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
@@ -427,6 +429,7 @@ async function automaticV2Plan(){
       ...(vl05Candidate?{mode:"vl05-reviewed-additive"}:{}),
       ...(f3Candidate?{mode:F3_MODE}:{}),
       ...(f31RetryCandidate?{mode:F31_RETRY_MODE,failedAttemptVerified}:{}),
+      ...(f2Candidate?{mode:F2_MODE}:{}),
       ...(f11Candidate?{mode:"f11-reviewed-cumulative",
         firstParentShas,
         predecessorChanges:readChangedPaths(
