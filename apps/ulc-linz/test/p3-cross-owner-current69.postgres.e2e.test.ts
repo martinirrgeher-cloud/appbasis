@@ -1,3 +1,4 @@
+import { historicalV19Manifest } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -101,20 +102,11 @@ if (!DATABASE_URL) {
       await admin.client.unsafe("CREATE DATABASE "+name);
       created=true;
       db=createPostgresDatabase(databaseUrl.toString());
-      const manifest=JSON.parse(await readFile(new URL("../appbasis.database.json",import.meta.url),"utf8")) as
-        {owners:readonly {id:string;schemaVersion:number;migrations:readonly string[]}[]};
-      const currentPaths=manifest.owners.flatMap(o=>o.migrations);
-      const lifecycle=manifest.owners.find(o=>o.id==="ulc-linz-lifecycle");
-      if(currentPaths.length!==51 || new Set(currentPaths).size!==51 ||
-        lifecycle?.schemaVersion!==22 || lifecycle.migrations.length!==22 ||
-        currentPaths.at(-2)!=="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" ||
-        currentPaths.at(-1)!=="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
-        throw new Error("P3-C refuses unexpected current v20 owner manifest");
-      // Rehearse the independently proven historical 69-table state.
-      const paths=currentPaths.slice(0,-3);
+      const manifest=await historicalV19Manifest();
+      const paths=manifest.owners.flatMap(o=>o.migrations);
       if(paths.length!==48 || new Set(paths).size!==48 ||
         !paths.some(p=>p.endsWith("0017_ulc_linz_training_subject_write_fence.sql")))
-        throw new Error("P3-C needs the exact current 48-migration/69-table manifest");
+        throw new Error("P3-C needs the exact historical 48-migration/69-table manifest");
       for(const path of paths){
         const sql=await readFile(new URL("../../../"+path,import.meta.url),"utf8");
         for(const statement of sql.split("--> statement-breakpoint")){

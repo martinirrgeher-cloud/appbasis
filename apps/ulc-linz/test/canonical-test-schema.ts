@@ -50,3 +50,14 @@ export async function canonicalTestTableCount():Promise<number> {
   assert.equal(ids.length,inventory.repositorySchemaReview.persistentTableInventoryCount);
   return ids.length;
 }
+
+// Frozen historical test input, never inferred from the current schema tail.
+export async function historicalV19Manifest():Promise<Manifest> {
+  const manifest=JSON.parse(await readFile(new URL("./fixtures/schema-v19-69-tables.historical.json",import.meta.url),"utf8")) as Manifest;
+  const paths=manifest.owners.flatMap(o=>o.migrations);
+  assert.equal(manifest.owners.length,8);
+  assert.equal(paths.length,48);
+  assert.equal(new Set(paths).size,48);
+  assert.equal(manifest.owners.find(o=>o.id==="ulc-linz-lifecycle")?.schemaVersion,19);
+  return manifest;
+}

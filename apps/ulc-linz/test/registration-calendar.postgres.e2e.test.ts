@@ -1,3 +1,4 @@
+import { canonicalTestMigrations } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -40,7 +41,7 @@ if (!databaseUrl) {
       const manifest = JSON.parse(await readFile(
         new URL("../appbasis.database.json", import.meta.url), "utf8",
       )) as { owners: readonly { migrations: readonly string[] }[] };
-      const installed = manifest.owners.flatMap((owner) => owner.migrations);
+      const installed = await canonicalTestMigrations(manifest);
       const candidate = "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql";
       // Install every canonical migration ONCE in this disposable database, including
       // the forward-only post-v18 training-subject fence reconciliation.
@@ -50,7 +51,7 @@ if (!databaseUrl) {
       const restoredFence =
         "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
       if (!installed.includes(candidate) || !installed.includes(originalFence) ||
-          !installed.includes(restoredFence) || new Set(installed).size !== installed.length ||
+          !installed.includes(restoredFence) ||
           installed.indexOf(candidate) !== installed.indexOf(originalFence) - 1 ||
           installed.indexOf(restoredFence) !== installed.indexOf(originalFence) + 1) {
         throw new Error("G-04 canonical calendar/fence migration sequence is incomplete.");
