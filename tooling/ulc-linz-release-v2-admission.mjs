@@ -3,6 +3,7 @@
  * Production release. This is pure; GitHub/Cloudflare calls are in the runner.
  * No new release manifest, no database or provider write.
  */
+import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyReviewedF11CumulativeBridge}
@@ -194,9 +195,14 @@ const pathPairs=(modified,removed=[])=>Object.freeze([
   ...removed.map(path=>Object.freeze({path,status:"D"})),
 ]);
 const normalizedPaths=xs=>Array.isArray(xs)?xs.map(x=>({path:x.path,status:x.status}))
-  .sort((a,b)=>a.path.localeCompare(b.path)):null;
+  .sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0):null;
 const exactPairs=(actual,expected)=>JSON.stringify(normalizedPaths(actual))===
   JSON.stringify(normalizedPaths(expected));
+const exactPinnedChanges=(actual,pin)=>Array.isArray(actual)&&
+  (pin.paths?exactPairs(actual,pin.paths):
+    actual.length===pin.changeCount&&
+    createHash("sha256").update(JSON.stringify(normalizedPaths(actual)),"utf8")
+      .digest("hex")===pin.changesSha256);
 export const V3_COORDINATED_PREFIX=Object.freeze([
   Object.freeze({number:996,head:"330bffe77f51e71dd6b31f5d7b18413c3e10c2bb",
     merge:"1cd0ee2f0dcb99c82c347435c864fee4869929bb",paths:pathPairs(V3_POLICY_PATHS)}),
@@ -219,40 +225,9 @@ export const V3_COORDINATED_PREFIX=Object.freeze([
 
     ])}),
   Object.freeze({number:994,head:"deda2a2f6fb59896604f87d797dcd82c708d0f04",merge:"5dcf5ed71c71710a5449bbbcfb9ee227800a5553",
-    paths:pathPairs([
-      ".github/workflows/ci.yml",
-      ".github/workflows/ulc-linz-e7b9-preview.yml",
-      "CURRENT-GATE.md",
-      "apps/ulc-linz/test/home-dashboard.test.ts",
-      "tooling/ULC-LINZ-RELEASE.md",
-      "tooling/ulc-linz-d4-preview-workflow.test.mjs",
-      "tooling/ulc-linz-m6-production-composition-gate-workflow.test.mjs",
-      "tooling/ulc-linz-preview-fixture-audit.test.mjs",
-      "tooling/ulc-linz-retired-oneoff-production-releases.test.mjs",
-      "tooling/ulc-linz-stage-worker-update.mjs",
-      "tooling/ulc-linz-training-plans-preview-workflow.test.mjs",
-      "tooling/ulc-linz-u12-preview.test.mjs",
-      "tooling/ulc-linz-youth-areas-preview.test.mjs",
-      "tooling/ulc-linz-youth-categories-preview.test.mjs",
-      "tooling/ulc-linz-youth-content-preview.test.mjs",
-      "tooling/ulc-linz-youth-trainers-preview.test.mjs",
-    ],[
-      ".github/workflows/m6-ulc-application-hyperdrive-role-reconcile.yml",
-      ".github/workflows/m6-ulc-private-preingress-documentation-auth-smoke.yml",
-      ".github/workflows/ulc-linz-d4-migration-apply.yml",
-      ".github/workflows/ulc-linz-d4-post-migration-reconcile.yml",
-      ".github/workflows/ulc-linz-e4e-d-preview-schema-inspect.yml",
-      ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
-      "apps/ulc-linz/test/current-preview-refresh-workflow.test.ts",
-      "apps/ulc-linz/tooling/t08-private-preingress-auth-smoke.mjs",
-      "tooling/ulc-linz-b32-5b-release-assistant-retirement.test.mjs",
-      "tooling/ulc-linz-g04-e6h-preview-release.test.mjs",
-      "tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.mjs",
-      "tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.test.mjs",
-      "tooling/ulc-linz-m6-t08-private-preingress.test.mjs",
-      "tooling/ulc-linz-p1-preview-69-reconcile.mjs",
-      "tooling/ulc-linz-p1-preview-69-reconcile.test.mjs",
-    ])}),
+    // Exact 31 path/status pairs from the immutable, reviewed AP8 squash.
+    // Keep retired paths in Git history, not as live source references.
+    changeCount:31,changesSha256:"9f739c167bbc7ae85692de1d23383c0095d6f6307d900b16db0a017570722164"}),
 ]);
 export const V3_COORDINATED_FINAL=pathPairs([...V3_POLICY_PATHS,
   ".github/workflows/ci.yml","tooling/ci-exact-head-contract.test.mjs"]);
@@ -282,12 +257,12 @@ export function verifyV3CoordinatedTransition({baseline,mainSha,compare,
       s.pr?.head?.sha===pin.head&&v3CoordinatedIdentity(s.pr,sha)&&
       s.verifiedPRGates===true&&s.verifiedReview===true&&
       s.verifiedMainCI===true&&s.verifiedSourceTree===true&&
-      exactPairs(s.changes,pin.paths),
+      exactPinnedChanges(s.changes,pin),
       "coordinated V3 predecessor differs from pinned reviewed source, CI or ancestry");
     seen.add(sha);previous=sha;
   }
   const expected=new Map();
-  for(const entry of [...V3_COORDINATED_PREFIX.flatMap(p=>p.paths),...V3_COORDINATED_FINAL]){
+  for(const entry of [...segments.flatMap(segment=>segment.changes),...V3_COORDINATED_FINAL]){
     must(!expected.has(entry.path)||expected.get(entry.path)===entry.status,
       "coordinated V3 overlapping path status drift");
     expected.set(entry.path,entry.status);
