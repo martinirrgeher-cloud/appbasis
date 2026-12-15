@@ -143,14 +143,23 @@ export function verifyVl05ReviewedChain({baseline,compare,mainSha,segments,final
 /** Runtime role + exact v19/v20 metadata. 70 is permitted only with ZERO
  * VideoLab schema objects; 73 requires all eleven canonical objects and
  * the shared full v20 ACL/trigger/FK/index proof, including backup SELECT. */
-export function permanentProductionDbShape(row,{workerFirst=false}={}){
+export function permanentProductionDbShape(row,{workerFirst=false,f3WorkerFirst=false}={}){
   if(row?.database!=="neondb"||row.role!=="ulc_linz_application"||
     row.options!==true||row.rules!==true||row.exceptions!==true||
     row.opt_insert!==true||row.opt_delete!==true)return null;
-  if(row.tables===70&&row.video_objects===0&&row.video_ready===false&&row.selection_exists!==true&&row.selection_ready!==true)return 70;
+  // F3 must deploy against exact v21, before the separately authorized
+  // additive v22 migration. No partial statistics schema can pass.
+  const statisticsAbsent=row.statistics_ready==null&&row.statistics_backup_ready!==true;
+  if(f3WorkerFirst){
+    return !workerFirst&&row.tables===74&&row.video_objects===11&&row.video_ready===true&&
+      row.video_backup_ready===true&&row.selection_exists===true&&row.selection_ready===true&&
+      row.selection_backup_ready===true&&statisticsAbsent?74:null;
+  }
+  if(row.tables===70&&row.video_objects===0&&row.video_ready===false&&row.selection_exists!==true&&row.selection_ready!==true&&statisticsAbsent)return 70;
   if(!workerFirst&&row.video_objects===11&&row.video_ready===true&&row.video_backup_ready===true){
-    if(row.tables===73&&row.selection_exists!==true&&row.selection_ready!==true)return 73;
-    if(row.tables===74&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true)return 74;
+    if(row.tables===73&&row.selection_exists!==true&&row.selection_ready!==true&&statisticsAbsent)return 73;
+    if(row.tables===74&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true&&statisticsAbsent)return 74;
+    if(row.tables===75&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true&&row.statistics_ready===true&&row.statistics_backup_ready===true)return 75;
   }
   return null;
 }

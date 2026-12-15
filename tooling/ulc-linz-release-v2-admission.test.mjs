@@ -18,6 +18,7 @@ import "./ulc-linz-scoped-production-lifecycle.test.mjs";
 // Mandatory in the protected Production preflight: run all F11 positive/negative gates.
 import "./ulc-linz-f11-reviewed-cumulative-bridge.test.mjs";
 import "./ulc-linz-production-only-vl05.test.mjs";
+import "./ulc-linz-production-only-f3.test.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
 } from "./ulc-linz-release-v2-admission.mjs";

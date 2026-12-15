@@ -31,7 +31,8 @@ import {
   isExactVl05Chain,verifyVl05F1Review,verifyVl05KnownFindings,
   VL05_F1_REVIEWED_HEAD,VL05_MODE,permanentProductionDbShape,readVl05F1Compare,
 } from "./ulc-linz-production-only-vl05.mjs";
-import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL}
+import {isExactF3Chain,verifyF3KnownFinding,F3_MODE} from "./ulc-linz-production-only-f3.mjs";
+import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
@@ -243,7 +244,8 @@ async function automaticV2Plan(){
     baseline,firstParentShas,mainSha:sha,
   });
   const vl05Candidate=isExactVl05Chain({baseline,compare,mainSha:sha});
-  const maintenanceCandidate=f11Candidate||vl05Candidate||
+  const f3Candidate=isExactF3Chain({baseline,compare,mainSha:sha});
+  const maintenanceCandidate=f11Candidate||vl05Candidate||f3Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
@@ -390,8 +392,10 @@ async function automaticV2Plan(){
       const verifiedVl05Findings=vl05Candidate&&prior.number===982
         ?verifyVl05KnownFindings({pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments}):false;
+      const verifiedF3Finding=f3Candidate&&prior.number===986
+        ?verifyF3KnownFinding({pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments}):false;
       const verifiedMergedReview=false;
-      const verifiedReview=knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings?false:
+      const verifiedReview=knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding?false:
         verifyV2SourceChainReview({
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
@@ -399,7 +403,7 @@ async function automaticV2Plan(){
       must(verifiedPRGates===true&&
         (verifiedReview===true||verifiedMergedReview===true||
           knownP1===true||knownF11Finding===true||
-          verifiedVl05F1===true||verifiedVl05Findings===true)&&
+          verifiedVl05F1===true||verifiedVl05Findings===true||verifiedF3Finding===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
@@ -407,13 +411,14 @@ async function automaticV2Plan(){
         changes:priorChanges,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
-        verifiedVl05F1,verifiedVl05Findings,
+        verifiedVl05F1,verifiedVl05Findings,verifiedF3Finding,
         verifiedMainCI:oldMainCi,verifiedCancelledCI});
     }
     maintenanceEvidence={
       ...(reviewedRetirementCandidate
         ?{mode:"tp01-reviewed-critical-retirement"}:{}),
       ...(vl05Candidate?{mode:"vl05-reviewed-additive"}:{}),
+      ...(f3Candidate?{mode:F3_MODE}:{}),
       ...(f11Candidate?{mode:"f11-reviewed-cumulative",
         firstParentShas,
         predecessorChanges:readChangedPaths(
@@ -543,7 +548,7 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false}={}){
     js.includes("youthSharedStatisticsDefaultRange")&&
     !js.includes("function resetKindertrainingSelection("));
 }
-async function dbReadOnly({workerFirst=false}={}){
+async function dbReadOnly({workerFirst=false,f3WorkerFirst=false}={}){
   const app=env("ULC_LINZ_PRODUCTION_DATABASE_URL");
   must(verifyT41ExactProductionUrls({
     applicationUrl:app,
@@ -564,6 +569,8 @@ async function dbReadOnly({workerFirst=false}={}){
         "has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE') AS opt_delete,",
         "(" + ULC_VIDEOLAB_SCHEMA_PROBE_SQL + ") AS video_ready,",
         "(" + ULC_VIDEOLAB_SELECTION_PROBE_SQL + ") AS selection_ready,",
+        "(" + ULC_VIDEOLAB_STATISTICS_PROBE_SQL + ") AS statistics_ready,",
+        "CASE WHEN to_regclass('public.ulc_linz_video_statistic_deleted') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','SELECT') AND NOT has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') END AS statistics_backup_ready,",
         "to_regclass('public.ulc_linz_video_athlete_selection') IS NOT NULL AS selection_exists,",
         "CASE WHEN to_regclass('public.ulc_linz_video_athlete_selection') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_athlete_selection','SELECT') END AS selection_backup_ready,",
         "(SELECT count(*)::int FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('ulc_linz_video_catalog','ulc_linz_video_measurement','ulc_linz_video_sync_grant','ulc_video_measurement_org_date_idx','ulc_video_measurement_org_athlete_idx','ulc_video_sync_grant_expiry_idx')) +",
@@ -573,9 +580,9 @@ async function dbReadOnly({workerFirst=false}={}){
         "has_table_privilege('ulc_linz_backup','public.ulc_linz_video_catalog','SELECT') AND has_table_privilege('ulc_linz_backup','public.ulc_linz_video_measurement','SELECT') AND has_table_privilege('ulc_linz_backup','public.ulc_linz_video_sync_grant','SELECT') END AS video_backup_ready",
       ].join(" "));
       const x=rows?.[0];
-      const tableCount=permanentProductionDbShape(x,{workerFirst});
+      const tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
       must(rows.length===1&&tableCount!==null,
-        "Production DB70/73/74 exact role/calendar/option/VideoLab ACL or object drift");
+        "Production DB70/73/74/75 exact role/calendar/option/VideoLab ACL or object drift");
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
         "JOIN public.appbasis_training_group g ON g.id=r.group_id",
@@ -697,7 +704,7 @@ async function preflight(){
   const backupRunId=await recentBackup();
   const live=await liveSnapshot();
   const plan=await readPlan();
-  await Promise.all([dbReadOnly({workerFirst:plan.sourceMode===VL05_MODE}),
+  await Promise.all([dbReadOnly({workerFirst:plan.sourceMode===VL05_MODE,f3WorkerFirst:plan.sourceMode===F3_MODE}),
     protectedHttp(K04_PRODUCTION_URL)]);
   const ids=[
     live.productionBindings.find(x=>x.name==="HYPERDRIVE")?.id,
@@ -910,7 +917,7 @@ async function deploy(){
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
         const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
-          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE});
+          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;
       }else stablePasses=0;
