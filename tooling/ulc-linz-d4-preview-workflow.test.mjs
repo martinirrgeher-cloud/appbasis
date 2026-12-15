@@ -208,17 +208,24 @@ test("ULC preview inspect is read-only and deploy requires identity-v3 schema be
   assert.ok(providerDeploy > guard);
 });
 
-test("ULC E4E-D read-only inspect workflow runs only on main without apply or deployment", async () => {
-  const inspect = await readFile(
-    resolve(repositoryRoot, ".github/workflows/ulc-linz-e4e-d-preview-schema-inspect.yml"),
-    "utf8",
-  );
-  assert.match(inspect, /branches:\s*\n\s*- main/);
-  assert.match(inspect, /generated-preview-ulc-linz/);
+test("ULC D4 inspect retains the historical E4E schema classification without mutation", async () => {
+  const workflow = await readFile(workflowPath, "utf8");
+  assert.match(workflow, /refs\/heads\/main/);
+  assert.match(workflow, /environment:\s*\n\s*name: generated-preview-ulc-linz/);
+  assert.match(workflow, /if: inputs.operation != 'inspect'/);
+  const start = workflow.indexOf("      - name: Resolve ULC preview migration state\n");
+  const report = workflow.indexOf("      - name: Report read-only ULC preview migration state\n");
+  const end = workflow.indexOf("\n      - name: ", report + 1);
+  assert.ok(start >= 0 && report > start && end > report);
+  const inspect = workflow.slice(start, end);
   assert.match(inspect, /ulc-linz-d4-preview-migration-state\.mjs/);
-  assert.match(
-    inspect,
-    /identity-provisioning-audit-upgrade\|training-module-config-upgrade\|exercise-catalog-upgrade\|current/,
-  );
+  assert.match(inspect, /identity-provisioning-audit-upgrade\|training-module-config-upgrade\|exercise-catalog-upgrade\|current/);
+  assert.match(inspect, /if: inputs.operation == 'inspect'/);
   assert.doesNotMatch(inspect, /APPBASIS_APPLY_MIGRATIONS|wrangler deploy|ALTER TABLE/);
+  // All database, provider and role mutators remain outside the inspect path.
+  for (const step of workflow.split("\n      - name: ").slice(1)) {
+    if (!/APPBASIS_APPLY_(?:MIGRATIONS|DATABASE_ACCESS|HYPERDRIVES):|wrangler\s+(?:deploy|secret put)/.test(step)) continue;
+    assert.match(step, /if: inputs.operation == '(?:migrate|hyperdrives|bootstrap|deploy)'/);
+    assert.doesNotMatch(step, /if:[^\n]*== 'inspect'/);
+  }
 });

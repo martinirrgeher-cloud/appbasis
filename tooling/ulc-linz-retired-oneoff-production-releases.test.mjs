@@ -765,10 +765,14 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
     "m6-ulc-production-runtime-refresh-config.yml",
     "m6-ulc-private-production-refresh-deploy.yml",
     "ulc-linz-d4-post-migration-reconcile.yml",
+    "ulc-linz-d4-migration-apply.yml",
+    "ulc-linz-e4e-d-preview-schema-inspect.yml",
     "ulc-linz-b32-5b-release-assistant-retirement.test.mjs",
   ];
   for(const path of [
     ".github/workflows/ulc-linz-d4-post-migration-reconcile.yml",
+    ".github/workflows/ulc-linz-d4-migration-apply.yml",
+    ".github/workflows/ulc-linz-e4e-d-preview-schema-inspect.yml",
     "tooling/ulc-linz-b32-5b-release-assistant-retirement.test.mjs",
     ".github/workflows/ulc-linz-release-assistant.yml",
     "tooling/ulc-linz-release-assistant.mjs",
@@ -779,9 +783,13 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
   assert.ok(ci.includes("./tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"));
   for(const name of [...retiredNames,"ulc-linz-release-assistant.test.mjs"])
     assert.ok(!scripts.includes(name)&&!ci.includes(name),"retired guard still invoked: "+name);
-  // D4's original migration and Preview operators already reconcile runtime ACLs.
-  for(const path of [".github/workflows/ulc-linz-d4-migration-apply.yml",".github/workflows/ulc-linz-d4-preview.yml"])
-    assert.ok(readFileSync(at(path),"utf8").includes("run: node ./tooling/ulc-linz-d4-preview-database-access.mjs >/dev/null"),"D4 reconciliation lost: "+path);
+  // Retain the explicitly authorized D4 Preview lifecycle; never restore the
+  // historical push-triggered initial migration or its standalone ACL writer.
+  const d4=readFileSync(at(".github/workflows/ulc-linz-d4-preview.yml"),"utf8");
+  assert.match(d4,/workflow_dispatch:/);
+  assert.match(d4,/run: node \.\/tooling\/ulc-linz-d4-preview-database-access\.mjs >\/dev\/null/);
+  assert.match(d4,/run: node \.\/tooling\/ulc-linz-d4-preview-migrate\.mjs/);
+  assert.match(d4,/APPBASIS_APPLY_MIGRATIONS: \$\{\{ inputs\.apply/);
   const pending=["tooling","apps","modules","packages",".github/workflows"].map(at);
   while(pending.length){
     const dir=pending.pop();
