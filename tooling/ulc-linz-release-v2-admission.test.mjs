@@ -645,3 +645,38 @@ test("F2 admits only the exact signed v22 source and three individually green re
   assert.match(runner,/isExactF2Chain\(\{baseline,compare,mainSha:sha\}\)/);
   assert.match(runner,/f2Candidate\?\{mode:F2_MODE\}/);
 });
+
+test("reviewed noncritical app PRs can share one bounded release without a special policy PR",()=>{
+  const priorApp={...genericSegment,changes:[{status:"M",path:"apps/ulc-linz/worker/u12-ui.ts"}]};
+  const finalApp=[{status:"M",path:"apps/ulc-linz/worker/training-blocks-ui.ts"}];
+  const finalPr=maintenancePr(1101,genericMain,HEAD);
+  const evidence={mode:"reviewed-bounded-app-chain",segments:[priorApp],finalChanges:finalApp};
+  const candidate={...good,baseline:genericGood.baseline,mainSha:genericMain,
+    compare:genericCompare,pr:finalPr,changes:[...priorApp.changes,...finalApp],
+    maintenanceEvidence:evidence};
+  assert.equal(admitV2Release(candidate).sourceMode,"reviewed-bounded-app-chain");
+  assert.equal(admitV2Release({...candidate,changes:[...genericSegment.changes,...finalApp],
+    maintenanceEvidence:{...evidence,segments:[genericSegment]}}).sourceMode,
+    "reviewed-source-only-maintenance-then-app");
+  for(const field of ["verifiedPRGates","verifiedReview","verifiedMainCI"]){
+    fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...priorApp,[field]:false}]}});
+  }
+  for(const path of ["apps/ulc-linz/worker/ui.ts","apps/ulc-linz/worker/index.ts",
+    "apps/ulc-linz/worker/authorization.ts","apps/ulc-linz/worker/session.ts",
+    "tooling/ulc-linz-release-v2-admission.mjs",".github/workflows/ci.yml",
+    "apps/ulc-linz/migrations/test.sql"]){
+    const changed={path,status:"M"};
+    fail({...candidate,changes:[changed,...finalApp],
+      maintenanceEvidence:{...evidence,segments:[{...priorApp,changes:[changed]}]}});
+    fail({...candidate,changes:[...candidate.changes,changed]});
+  }
+  fail({...candidate,changes:[...candidate.changes,{status:"M",path:"apps/ulc-linz/worker/kids-ui.ts"}]});
+  fail({...candidate,changes:[{...priorApp.changes[0],status:"D"},...finalApp]});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...priorApp,
+    changes:[{...priorApp.changes[0],status:"D"}]}]}});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...priorApp,previousSha:"f".repeat(40)}]}});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...priorApp,pr:{...priorApp.pr,user:{login:"untrusted"}}}]}});
+  fail({...candidate,pr:{...finalPr,head:{...finalPr.head,repo:{full_name:"other/appbasis",owner:{login:"other"}}}}});
+  fail({...candidate,maintenanceEvidence:{...evidence,mode:undefined}});
+  fail({...candidate,compare:{...genericCompare,total_commits:8}});
+});
