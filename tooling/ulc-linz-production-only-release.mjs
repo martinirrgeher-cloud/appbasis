@@ -16,7 +16,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview}
+import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline}
   from "./ulc-linz-release-v2-admission.mjs";
 import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
@@ -191,11 +191,19 @@ async function automaticV2Plan(){
   // main push CI does not prove a failing PR was ever safe to merge.
   // Source-policy is path-filtered, so it is mandatory only for the exact
   // initial V2 installation or changes to that protected source surface.
-  const policyRelevant=changes;
-  const requirePolicy=policyRelevant.some(x=>
+  // For the single V3 migration baseline, each exact PR must prove its own
+  // path-filtered policy run. Predecessor PRs are verified separately below.
+  const v3Candidate=isV3PolicyBaseline(baseline)&&compare.status==="ahead"&&
+    compare.total_commits>=2&&compare.total_commits<=7;
+  const requiresSourcePolicy=files=>files.some(x=>
     x.path.startsWith("tooling/ulc-linz-production-only-")||
+    x.path.startsWith("tooling/ulc-linz-release-v2-admission")||
     x.path.startsWith(".github/workflows/ulc-linz-production-only-")||
+    x.path==="docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"||
+    x.path==="tooling/fixtures/ulc-linz-production-only-first-release.json"||
     x.path==="releases/ulc-linz/production-only/current.json");
+  const requirePolicy=requiresSourcePolicy(v3Candidate
+    ?readChangedPaths(sha+"^1.."+sha):changes);
   const checkConfigs={
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
     policy:"ulc-linz-production-only-source-policy.yml",
@@ -354,10 +362,7 @@ async function automaticV2Plan(){
             :{jobs:[],total_count:0};
           return [key,{inventory,jobs}];
         })));
-      const priorPolicy=priorChanges.some(x=>
-        x.path.startsWith("tooling/ulc-linz-production-only-")||
-        x.path.startsWith(".github/workflows/ulc-linz-production-only-")||
-        x.path==="releases/ulc-linz/production-only/current.json");
+      const priorPolicy=requiresSourcePolicy(priorChanges);
       const verifiedPRGates=verifyV2PRGates({
         pr:prior,checks:oldChecks,requirePolicy:priorPolicy,
         branchPrs:oldBranchPrs,
@@ -426,7 +431,8 @@ async function automaticV2Plan(){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:"reviewed-bounded-app-chain"}:{}),
+        ?{mode:v3Candidate&&segments[0]?.pr?.number===996
+          ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(reviewedRetirementCandidate
         ?{mode:"tp01-reviewed-critical-retirement"}:{}),
       ...(vl05Candidate?{mode:"vl05-reviewed-additive"}:{}),
