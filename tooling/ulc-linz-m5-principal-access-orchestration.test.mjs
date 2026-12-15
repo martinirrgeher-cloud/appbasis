@@ -33,7 +33,8 @@ test("maps a non-admin ULC member without inventing an admin-demotion guard", as
     "ulc-linz:module:kindertraining:edit",
     "ulc-linz:module:kindertraining:view",
   ]);
-  assert.equal(call.overrides.revokes.length, 28);
+  assert.deepEqual([...call.overrides.revokes].sort(),
+    ULC_LINZ_M5_KNOWN_CAPABILITIES.filter(cap => !call.overrides.grants.includes(cap)).sort());
   assert.equal(
     call.overrides.revokes.includes("ulc-linz:module:user_management:view"),
     true,

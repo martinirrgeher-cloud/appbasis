@@ -65,8 +65,8 @@ test("P02-H production application ACL candidate has no wildcard, no marker DML 
 test("P02-H cannot accidentally activate candidate SQL or a privileged erasure coordinator", async () => {
   const manifest = JSON.parse(await readFile(new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url), "utf8"));
   const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
-  assert.equal(lifecycle?.schemaVersion, 22);
-  assert.equal(lifecycle?.migrations?.at(-1), "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql");
+  assert.equal(lifecycle?.migrations?.[17], "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql");
+  assert.equal(lifecycle?.migrations?.[18], "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql");
   assert.ok(manifest.owners.every(owner => owner.migrations.every(path => !path.includes("p02-h-application-privileges"))));
   const entry = await readFile(new URL("../apps/ulc-linz/worker/index.ts", import.meta.url), "utf8");
   assert.doesNotMatch(entry, /training-subject-marked-history-rehearsal/);

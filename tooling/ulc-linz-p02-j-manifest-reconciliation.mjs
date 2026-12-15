@@ -31,47 +31,26 @@ function owner(manifest,id,version,count) {
 }
 
 export function buildUlc69ManifestProposal(appManifest,catalogModule) {
-  // Project only the exact v22 append in memory, never execute a rollback.
-  if (appManifest?.application === "ulc-linz" &&
-      appManifest.manifestVersion === 1 &&
-      appManifest.owners?.flatMap(x=>x.migrations??[]).length === 51) {
+  // Compatibility for explicitly supplied historical v20–v22 manifests.
+  // Validate their exact known suffix before projecting to v19, never to SQL.
+  const count=appManifest?.owners?.flatMap(x=>x.migrations??[]).length;
+  if(appManifest?.application==="ulc-linz"&&appManifest.manifestVersion===1&&
+    [49,50,51].includes(count)){
     const review=structuredClone(appManifest);
     const lifecycle=review.owners.find(x=>x.id==="ulc-linz-lifecycle");
-    if(lifecycle?.schemaVersion!==22 || lifecycle.migrations.length!==22 ||
-        lifecycle.migrations.at(-1)!=="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql" ||
-        lifecycle.migrations.at(-2)!=="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql") block("current v22 VideoLab statistics migration drift");
-    lifecycle.schemaVersion=21;
-    lifecycle.migrations.pop();
+    const suffix=[
+      "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
+      "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
+      "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+    ].slice(0,count-48);
+    if(lifecycle?.schemaVersion!==19+suffix.length||
+      lifecycle.migrations.length!==lifecycle.schemaVersion||
+      JSON.stringify(lifecycle.migrations.slice(19))!==JSON.stringify(suffix)){
+      block("historical VideoLab migration suffix drift");
+    }
+    lifecycle.schemaVersion=19;
+    lifecycle.migrations.splice(19);
     appManifest=review;
-  }
-  // Preserve the historic projection; remove only the exact additive v21 tail.
-  if (appManifest?.application === "ulc-linz" &&
-      appManifest.manifestVersion === 1 &&
-      appManifest.owners?.flatMap(x => x.migrations ?? []).length === 50) {
-    const review = structuredClone(appManifest);
-    const lifecycle = review.owners.find(x => x.id === "ulc-linz-lifecycle");
-    if (lifecycle?.schemaVersion !== 21 || lifecycle.migrations.length !== 21 ||
-        lifecycle.migrations.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" ||
-        lifecycle.migrations.at(-2) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql")
-      block("current v21 VideoLab selection migration drift");
-    lifecycle.schemaVersion = 20;
-    lifecycle.migrations.pop();
-    appManifest = review;
-  }
-  // Review-only backward projection of the EXACT v20 VideoLab append.
-  // Never apply historical migration plans to a populated database.
-  if (appManifest?.application === "ulc-linz" &&
-      appManifest.manifestVersion === 1 &&
-      appManifest.owners?.flatMap(x => x.migrations ?? []).length === 49) {
-    const review = structuredClone(appManifest);
-    const lifecycle = review.owners?.find(x => x.id === "ulc-linz-lifecycle");
-    const append = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
-    if (!lifecycle || lifecycle.schemaVersion !== 20 ||
-        lifecycle.migrations.length !== 20 || lifecycle.migrations.at(-1) !== append)
-      block("current v20 VideoLab migration drift");
-    lifecycle.schemaVersion = 19;
-    lifecycle.migrations.pop();
-    appManifest = review;
   }
   // Recognize only the exact additive documentation-v3 append. Project it
   // out of a CLONE before reconstructing the historic 41/44-file P02-J
@@ -321,10 +300,85 @@ export function classifyUlc69ManifestState(row) {
   block("partial or drifted DDL: never replay without independent review");
 }
 
+// Current repository reporting: validate the independent reviewed owner inventory
+// and exact historical prefixes before returning the original non-executable plan.
+// Explicit historical callers retain buildUlc69ManifestProposal's strict version gates.
+export function projectReviewedUlc69Manifest({app,module,inventory,historicalApp,historicalModule}){
+  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const fields=({id,root,schemaVersion,migrations})=>({id,root,schemaVersion,migrations});
+  const validOwner=o=>o&&typeof o.root==="string"&&Array.isArray(o.migrations)&&
+    o.schemaVersion===o.migrations.length&&
+    o.migrations.every(p=>typeof p==="string"&&p.startsWith(o.root+"/")&&
+      p.endsWith(".sql")&&!p.includes("..")&&!p.includes("\\"));
+  if(app?.application!=="ulc-linz"||app.manifestVersion!==1||app.dialect!=="postgresql"||
+    inventory?.application!=="ulc-linz"||!Array.isArray(app.owners)||
+    !Array.isArray(inventory.persistentOwners)||
+    !equal(app.owners.map(o=>o.id),OWNERS)||
+    !app.owners.every(validOwner)||!inventory.persistentOwners.every(validOwner)||
+    !equal(app.owners.map(fields),inventory.persistentOwners.map(fields))) {
+    block("current reviewed owner manifest drift");
+  }
+  const paths=app.owners.flatMap(o=>o.migrations);
+  if(new Set(paths).size!==paths.length||
+    inventory.repositorySchemaReview?.declaredMigrationCount!==paths.length||
+    inventory.repositorySchemaReview?.expectedLifecycleSchemaVersion!==
+      app.owners.find(o=>o.id==="ulc-linz-lifecycle").schemaVersion) {
+    block("current reviewed migration count drift");
+  }
+  if(historicalApp?.application!=="ulc-linz"||
+    historicalApp.manifestVersion!==1||historicalApp.dialect!=="postgresql"||
+    !Array.isArray(historicalApp.owners)||
+    !equal(historicalApp.owners.map(o=>o.id),OWNERS)||
+    !historicalApp.owners.every(validOwner)||
+    !equal(historicalApp.owners.map(o=>o.schemaVersion),[3,4,4,5,6,2,2,18])||
+    historicalApp.owners.flatMap(o=>o.migrations).length!==44||
+    new Set(historicalApp.owners.flatMap(o=>o.migrations)).size!==44||
+    !historicalApp.owners.every((o,i)=>o.root===app.owners[i].root&&
+      equal(o.migrations,app.owners[i].migrations.slice(0,o.schemaVersion)))) {
+    block("historical 44-migration owner prefix drift");
+  }
+  const catalog=owner(historicalApp,"exercise-catalog",5,5);
+  const lifecycle=owner(historicalApp,"ulc-linz-lifecycle",18,18);
+  const activeCatalog=app.owners.find(o=>o.id==="exercise-catalog");
+  if(module?.moduleId!=="exercise-catalog"||
+    module.database?.schemaVersion!==activeCatalog.schemaVersion||
+    !equal(module.database?.migrations,activeCatalog.migrations)||
+    historicalModule?.moduleId!=="exercise-catalog"||
+    historicalModule.database?.schemaVersion!==5||
+    !equal(historicalModule.database?.migrations,catalog.migrations)||
+    catalog.migrations.at(-1)!==NEW_MIGRATIONS.catalog||
+    lifecycle.migrations.at(-2)!==NEW_MIGRATIONS.calendar||
+    lifecycle.migrations.at(-1)!==NEW_MIGRATIONS.fence){
+    block("historical catalog/calendar/fence drift");
+  }
+  const projectedCatalog=structuredClone(module);
+  projectedCatalog.database.schemaVersion=5;
+  projectedCatalog.database.migrations=projectedCatalog.database.migrations.slice(0,5);
+  if(!equal(projectedCatalog,historicalModule))block("historical catalog module metadata drift");
+  // Reconstruct from the exact historical 41-file baseline using the existing
+  // strict proposal builder; never infer or replay a migration on a live DB.
+  const baseline=structuredClone(historicalApp);
+  const baselineModule=structuredClone(historicalModule);
+  const beforeCatalog=baseline.owners.find(o=>o.id==="exercise-catalog");
+  const beforeLifecycle=baseline.owners.find(o=>o.id==="ulc-linz-lifecycle");
+  beforeCatalog.schemaVersion=4;beforeCatalog.migrations.pop();
+  beforeLifecycle.schemaVersion=16;beforeLifecycle.migrations.splice(16);
+  baselineModule.database.schemaVersion=4;baselineModule.database.migrations.pop();
+  const proposal=buildUlc69ManifestProposal(baseline,baselineModule);
+  if(!equal(proposal.app,historicalApp)||!equal(proposal.module,historicalModule)){
+    block("historical proposal reconstruction drift");
+  }
+  return Object.freeze({...proposal,candidateOnly:false,published:true});
+}
+
 export async function loadUlc69ManifestProposal(){
-  const app=JSON.parse(await readFile(
-    new URL("../apps/ulc-linz/appbasis.database.json",import.meta.url),"utf8"));
-  const module=JSON.parse(await readFile(
-    new URL("../modules/exercise-catalog/appbasis.module.json",import.meta.url),"utf8"));
-  return buildUlc69ManifestProposal(app,module);
+  const load=async path=>JSON.parse(await readFile(new URL("../"+path,import.meta.url),"utf8"));
+  const [app,module,inventory,historicalApp,historicalModule]=await Promise.all([
+    "apps/ulc-linz/appbasis.database.json",
+    "modules/exercise-catalog/appbasis.module.json",
+    "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "apps/ulc-linz/release/p02-j-appbasis.database.v18.candidate.json",
+    "apps/ulc-linz/release/p02-j-exercise-catalog.v5.candidate.json",
+  ].map(load));
+  return projectReviewedUlc69Manifest({app,module,inventory,historicalApp,historicalModule});
 }

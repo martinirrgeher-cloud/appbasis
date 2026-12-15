@@ -1,3 +1,4 @@
+import { reviewedLifecycleOwner } from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
@@ -164,35 +165,7 @@ test("generates the first ULC Linz AppBasis target through createAppSkeleton", a
           "packages/permissions/migrations/0003_appbasis_principal_permission_administration_audit.sql",
         ],
       },
-      {
-        id: "ulc-linz-lifecycle",
-        root: "apps/ulc-linz",
-        schemaVersion: 22,
-        migrations: [
-          "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql",
-          "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql",
-          "apps/ulc-linz/migrations/0002_ulc_linz_security_event_log.sql",
-          "apps/ulc-linz/migrations/0003_ulc_linz_security_event_access.sql",
-          "apps/ulc-linz/migrations/0004_ulc_linz_training_sessions.sql",
-          "apps/ulc-linz/migrations/0005_ulc_linz_trainer_identity_audit.sql",
-          "apps/ulc-linz/migrations/0006_ulc_linz_training_module_groups.sql",
-          "apps/ulc-linz/migrations/0007_ulc_linz_exercise_catalog.sql",
-          "apps/ulc-linz/migrations/0008_ulc_linz_session_registration.sql",
-          "apps/ulc-linz/migrations/0009_ulc_linz_functionary_role.sql",
-          "apps/ulc-linz/migrations/0010_ulc_linz_registration_notes.sql",
-          "apps/ulc-linz/migrations/0011_ulc_linz_youth_training_content.sql",
-          "apps/ulc-linz/migrations/0012_ulc_linz_youth_training_catalog.sql",
-      "apps/ulc-linz/migrations/0013_ulc_linz_youth_categories.sql",
-           "apps/ulc-linz/migrations/0014_ulc_linz_youth_group_categories.sql",
-          "apps/ulc-linz/migrations/0015_ulc_linz_training_trainer_attendance.sql",
-              "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql",
-              "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql",
-              "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
-              "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
-              "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
-              "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
-        ],
-      },
+      await reviewedLifecycleOwner(),
     ],
   });
 

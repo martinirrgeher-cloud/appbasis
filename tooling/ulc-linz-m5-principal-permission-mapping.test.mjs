@@ -28,13 +28,17 @@ test("maps sparse ULC replace-all rights to a complete grant/revoke state", () =
     capability("athletes", "view"),
     capability("training_overview", "view"),
   ]);
-  assert.equal(result.revokes.length, ULC_LINZ_M5_MANAGED_MODULE_KEYS.length * 2 - 3);
+  const expected = ULC_LINZ_M5_MANAGED_MODULE_KEYS.flatMap(moduleKey =>
+    ["view", "edit"].map(action => capability(moduleKey, action)));
+  assert.equal(new Set(expected).size, expected.length);
+  assert.deepEqual([...result.revokes].sort(),
+    expected.filter(value => !result.grants.includes(value)).sort());
   assert.ok(result.revokes.includes(capability("training_overview", "edit")));
   assert.ok(result.revokes.includes(capability("kindertraining", "view")));
   assert.ok(result.revokes.includes(capability("kindertraining", "edit")));
   assert.ok(result.revokes.includes(capability("user_management", "view")));
   assert.ok(result.revokes.includes(capability("user_management", "edit")));
-  assert.equal(new Set([...result.grants, ...result.revokes]).size, 30);
+  assert.deepEqual([...result.grants, ...result.revokes].sort(), expected.sort());
   assert.equal(Object.isFrozen(result), true);
   assert.equal(Object.isFrozen(result.grants), true);
   assert.equal(Object.isFrozen(result.revokes), true);

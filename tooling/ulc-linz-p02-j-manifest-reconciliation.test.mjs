@@ -5,6 +5,7 @@ import {
   buildUlc69ManifestProposal,
   classifyUlc69ManifestState,
   loadUlc69ManifestProposal,
+  projectReviewedUlc69Manifest,
   NEW_MIGRATIONS,
   SOURCE_CANDIDATES,
   ULC69_CATALOG_SQL,
@@ -45,17 +46,23 @@ test("P1 publishes 44 owner migrations while retaining original review candidate
   const appCandidate=await json("apps/ulc-linz/release/p02-j-appbasis.database.v18.candidate.json");
   const modCandidate=await json("apps/ulc-linz/release/p02-j-exercise-catalog.v5.candidate.json");
   const planned=await loadUlc69ManifestProposal();
-  assert.equal(manifest.owners.flatMap(owner=>owner.migrations).length,51);
+  const inventory=await json("apps/ulc-linz/privacy/m5-data-inventory.json");
+  const reviewed=inventory.persistentOwners.flatMap(owner=>owner.migrations);
+  assert.deepEqual(manifest.owners.flatMap(owner=>owner.migrations),reviewed);
   const blocks=manifest.owners.find(owner=>owner.id==="training-blocks");
-  assert.equal(blocks.schemaVersion,7);
-  assert.equal(blocks.migrations.at(-1),
+  assert.ok(blocks.schemaVersion>=7);
+  assert.equal(blocks.migrations[6],
     "modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql");
-  assert.equal(manifest.owners.find(owner=>owner.id==="ulc-linz-lifecycle").schemaVersion,22);
-  assert.equal(manifest.owners.find(owner=>owner.id==="exercise-catalog").schemaVersion,6);
-  assert.equal(module.database.schemaVersion,6);
+  const lifecycle=manifest.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
+  assert.equal(lifecycle.schemaVersion,inventory.repositorySchemaReview.expectedLifecycleSchemaVersion);
+  assert.equal(lifecycle.migrations.length,lifecycle.schemaVersion);
+  const catalog=manifest.owners.find(owner=>owner.id==="exercise-catalog");
+  assert.ok(catalog.schemaVersion>=6);
+  assert.equal(module.database.schemaVersion,catalog.schemaVersion);
+  assert.deepEqual(module.database.migrations,catalog.migrations);
   const documents=manifest.owners.find(owner=>owner.id==="training-documentation");
-  assert.equal(documents?.schemaVersion,3);
-  assert.deepEqual(documents?.migrations,[
+  assert.ok(documents?.schemaVersion>=3);
+  assert.deepEqual(documents?.migrations.slice(0,3),[
     "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
     "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
     "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
@@ -72,7 +79,7 @@ test("P1 publishes 44 owner migrations while retaining original review candidate
   const currentFiles=manifest.owners.flatMap(owner=>owner.migrations);
   const originalFiles=planned.app.owners.flatMap(owner=>owner.migrations);
   const targetFiles=appCandidate.owners.flatMap(owner=>owner.migrations);
-  assert.equal(currentFiles.length,51);
+  assert.equal(new Set(currentFiles).size,reviewed.length);
   assert.deepEqual(currentFiles.filter(path=>originalFiles.includes(path)),originalFiles);
   assert.deepEqual(targetFiles.filter(path=>originalFiles.includes(path)),originalFiles);
   assert.deepEqual(targetFiles,originalFiles);
@@ -149,4 +156,33 @@ test("P02-J inventory probe queries only pg catalog and effective privileges",()
   const structure=ULC69_CATALOG_SQL.replace(/'(?:''|[^'])*'/g,"''")
     .replace(/--[^\n]*/g,"");
   assert.doesNotMatch(structure,/\b(?:GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER)\b/i);
+});
+
+test("reviewed future app migrations do not change the historical P02-J proposal",async()=>{
+  const [app,module,inventory,historicalApp,historicalModule]=await Promise.all([
+    "apps/ulc-linz/appbasis.database.json",
+    "modules/exercise-catalog/appbasis.module.json",
+    "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "apps/ulc-linz/release/p02-j-appbasis.database.v18.candidate.json",
+    "apps/ulc-linz/release/p02-j-exercise-catalog.v5.candidate.json",
+  ].map(json));
+  const inputs={app,module,inventory,historicalApp,historicalModule};
+  const baseline=projectReviewedUlc69Manifest(inputs);
+  const lifecycle=app.owners.find(o=>o.id==="ulc-linz-lifecycle");
+  const reviewed=inventory.persistentOwners.find(o=>o.id===lifecycle.id);
+  const path=lifecycle.root+"/migrations/"+String(lifecycle.schemaVersion).padStart(4,"0")+"_synthetic.sql";
+  lifecycle.schemaVersion++;
+  lifecycle.migrations.push(path);
+  assert.throws(()=>projectReviewedUlc69Manifest(inputs),/BLOCKED/);
+  reviewed.schemaVersion++;
+  reviewed.migrations.push(path);
+  inventory.repositorySchemaReview.declaredMigrationCount++;
+  inventory.repositorySchemaReview.expectedLifecycleSchemaVersion++;
+  const extended=projectReviewedUlc69Manifest(inputs);
+  assert.deepEqual(extended,baseline);
+  assert.equal(extended.mayApplyToExistingPreview,false);
+  assert.equal(extended.providerWritesAllowed,false);
+  assert.equal(extended.productionReady,false);
+  historicalApp.owners.find(o=>o.id==="ulc-linz-lifecycle").migrations[16]="apps/ulc-linz/migrations/0016_wrong.sql";
+  assert.throws(()=>projectReviewedUlc69Manifest(inputs),/BLOCKED/);
 });

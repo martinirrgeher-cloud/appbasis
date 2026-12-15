@@ -24,26 +24,19 @@ async function fixtures(){
   const [manifest,inventory,historicalP01,app,provider,recovery]=sources;
   return {manifest,inventory,historicalP01,app,modules,provider,recovery};
 }
-test("P3-D current source gives exactly 74 tables, 51 migrations and eight owners, distinct from historic P01",async()=>{
+test("P3-D reports the reviewed current schema, distinct from historic P01",async()=>{
   const result=await evaluateUlcP3ReleaseFromRepository(root);
-  assert.equal(result.currentTables,74);
-  assert.equal(result.declaredMigrations,51);
+  const inputs=await fixtures();
+  assert.equal(result.currentTables,inputs.inventory.persistentTables.length);
+  assert.equal(result.declaredMigrations,inputs.manifest.owners.flatMap(x=>x.migrations).length);
   assert.equal(result.declaredOwners,8);
   assert.equal(result.historicalP01Tables,66);
-  assert.deepEqual(result.additionalSinceP01,[
-    "appbasis_exercise_catalog_favorite_deletion",
-    "appbasis_exercise_catalog_usage_subject",
-    "ulc_linz_training_subject_deletion",
-    "ulc_linz_video_athlete_selection",
-    "ulc_linz_video_catalog",
-    "ulc_linz_video_measurement",
-    "ulc_linz_video_statistic_deleted",
-    "ulc_linz_video_sync_grant",
-  ]);
-  assert.equal(result.byOwner.reduce((a,r)=>a+r.tableCount,0),74);
+  const historical=inputs.historicalP01.tableGroups.flatMap(g=>g.tables);
+  assert.deepEqual(result.additionalSinceP01,
+    inputs.inventory.persistentTables.map(x=>x.id).filter(id=>!historical.includes(id)).sort());
+  assert.equal(result.byOwner.reduce((a,r)=>a+r.tableCount,0),result.currentTables);
   // P3 inventory is an enduring factual report, not a permanent requirement
   // for three module gates to remain blocked after legitimate T10 evidence.
-  const inputs=await fixtures();
   assert.deepEqual(result.blockedModules,
     Object.entries(inputs.modules).filter(([,value])=>value.status!=="ready").map(([id])=>id));
   assert.deepEqual(result.blockedCrossCutting,
@@ -64,7 +57,8 @@ test("even an otherwise complete local report cannot issue deployment, productio
   assert.equal(Object.isFrozen(result),true);
   const text=formatUlcP3ReleaseInventory(result);
   assert.match(text,/historischer 66-Tabellen-Vorschlag/);
-  assert.match(text,/74 Tabellen \/ 8 Daten-Owner \/ 51 Migrationen/);
+  assert.ok(text.includes(result.currentTables+" Tabellen / "+result.declaredOwners+
+    " Daten-Owner / "+result.declaredMigrations+" Migrationen"));
   assert.match(text,/App mit echten Personen-\/Kinderdaten \| \*\*BLOCKED\*\*/);
   assert.match(text,/ohne neue Echtdaten/);
   assert.doesNotMatch(text,/passwort|secret|password|token\s*=/i);
@@ -72,7 +66,7 @@ test("even an otherwise complete local report cannot issue deployment, productio
 test("a newly introduced untracked table or missing canonical owner fails closed",async()=>{
   const a=await fixtures();
   a.inventory.persistentTables.pop();
-  assert.throws(()=>evaluateUlcP3ReleaseInventory(a),/current 74-table/);
+  assert.throws(()=>evaluateUlcP3ReleaseInventory(a),/current reviewed schema/);
   const b=await fixtures();
   b.manifest.owners.pop();
   assert.throws(()=>evaluateUlcP3ReleaseInventory(b),/all eight canonical data owners/);
@@ -112,4 +106,34 @@ test("missing app module or unexpected module reference cannot be declared ready
   const b=await fixtures();
   delete b.modules["training-documentation"];
   assert.throws(()=>evaluateUlcP3ReleaseInventory(b),/all six module/);
+});
+
+test("reviewed append changes the report without granting release authority; unreviewed drift fails closed",async()=>{
+  const inputs=await fixtures();
+  const baseline=evaluateUlcP3ReleaseInventory(inputs);
+  const lifecycle=inputs.manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
+  const reviewed=inputs.inventory.persistentOwners.find(x=>x.id===lifecycle.id);
+  const migration=lifecycle.root+"/migrations/"+String(lifecycle.schemaVersion).padStart(4,"0")+"_synthetic.sql";
+  lifecycle.schemaVersion++;
+  lifecycle.migrations.push(migration);
+  assert.throws(()=>evaluateUlcP3ReleaseInventory(inputs),/current reviewed schema/);
+  reviewed.schemaVersion++;
+  reviewed.migrations.push(migration);
+  const review=inputs.inventory.repositorySchemaReview;
+  review.declaredMigrationCount++;
+  review.expectedLifecycleSchemaVersion++;
+  inputs.inventory.persistentTables.push({id:"synthetic_new_table",owner:lifecycle.id,
+    deletionEvidence:"open",retentionEvidence:"open"});
+  review.declaredTableCount++;
+  review.persistentTableInventoryCount++;
+  const result=evaluateUlcP3ReleaseInventory(inputs);
+  assert.equal(result.declaredMigrations,baseline.declaredMigrations+1);
+  assert.equal(result.currentTables,baseline.currentTables+1);
+  assert.ok(result.additionalSinceP01.includes("synthetic_new_table"));
+  assert.equal(result.permitsDeployment,false);
+  assert.equal(result.permitsProductionData,false);
+  assert.equal(result.permitsRetentionPurge,false);
+  assert.equal(result.fullPersonalDataRelease,"BLOCKED");
+  reviewed.migrations.reverse();
+  assert.throws(()=>evaluateUlcP3ReleaseInventory(inputs),/current reviewed schema/);
 });
