@@ -103,8 +103,8 @@ export function replaceExactlyOnce(content, from, to) {
     from !== to && content.split(from).length === 2, "unexpected text replacement anchor");
   return content.replace(from, to);
 }
-export function stageOnlyManifest() {
-  verifyUlcT19SourceHead();
+export function stageOnlyManifest(historicalHead) {
+  verifyUlcT19SourceHead(historicalHead);
   assertAllowed(STAGE_ONLY_PATCHES.length === 4, "unexpected staging file list");
   assertAllowed(new Set(STAGE_ONLY_PATCHES.map(p => p.path)).size === 4, "duplicate patch path");
   assertAllowed(STAGE_ONLY_PATCHES.reduce((sum,p) => sum + p.replacements.length, 0) === 10,
@@ -148,12 +148,12 @@ export function stageOnlyManifest() {
     productionSecretOrDbUsed: false,
   });
 }
-export async function assembleUlcT19StageSource(root) {
+export async function assembleUlcT19StageSource(root,historicalHead) {
   assertAllowed(typeof root === "string" && root.startsWith("/") && resolve(root) !== "/",
     "isolated absolute build directory required");
-  stageOnlyManifest();
+  stageOnlyManifest(historicalHead);
   const base = resolve(root);
-  const production = await assembleUlcT19Source(base);
+  const production = await assembleUlcT19Source(base,historicalHead);
   assertAllowed(production.filesCopied === 46 && production.t18LivePreserved === true &&
     production.databaseMigrations === 0 && production.unreviewedRuntimeFiles === 0,
     "published production source mismatch");

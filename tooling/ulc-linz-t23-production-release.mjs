@@ -60,8 +60,8 @@ const REVIEWED_UI_FILES = Object.freeze([
   }),
 ]);
 
-export function verifyUlcT23SourceHead() {
-  const source=verifyUlcT19SourceHead();
+export function verifyUlcT23SourceHead(historicalHead) {
+  const source=verifyUlcT19SourceHead(historicalHead);
   must(source.filesCopied===46 && source.databaseMigrations===0 &&
     source.unreviewedRuntimeFiles===0,"T19 protected source contract drift");
   must(REVIEWED_UI_FILES.length===3 &&
@@ -91,12 +91,12 @@ export function verifyUlcT23SourceHead() {
     databaseMigrations:0,unreviewedRuntimeFiles:0,
   });
 }
-export async function assembleUlcT23Source(root) {
+export async function assembleUlcT23Source(root,historicalHead) {
   must(typeof root==="string"&&root.startsWith("/")&&resolve(root)!==process.cwd(),
     "production source must be reconstructed in an isolated absolute directory");
-  verifyUlcT23SourceHead();
+  verifyUlcT23SourceHead(historicalHead);
   const base=resolve(root);
-  const old=await assembleUlcT19Source(base);
+  const old=await assembleUlcT19Source(base,historicalHead);
   must(old.filesCopied===46&&old.t18LivePreserved===true&&
     old.databaseMigrations===0&&old.unreviewedRuntimeFiles===0,
     "underlying T19 live source mismatch");

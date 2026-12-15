@@ -52,7 +52,7 @@ function fixture(phase="preflight"){
 function sha1Blob(data){return createHash("sha1").update("blob "+data.length+"\0").update(data).digest("hex");}
 
 test("T23 manifest pins only three previously Stage-accepted production UI deltas",()=>{
- const m=verifyUlcT23SourceHead();
+ const m=verifyUlcT23SourceHead(T19_LIVE_RELEASE_SHA);
  assert.equal(m.releaseId,RELEASE_ID);
  assert.equal(m.sourceBase,T19_LIVE_RELEASE_SHA);
  assert.equal(m.worker,TARGET_WORKER);
@@ -62,7 +62,7 @@ test("T23 manifest pins only three previously Stage-accepted production UI delta
 test("T23 isolated build is exact T19 production plus three SHA-verified accepted UI files",async()=>{
  const root=await mkdtemp(join(tmpdir(),"ulc-t23-protected-"));
  try{
-  const result=await assembleUlcT23Source(root);
+  const result=await assembleUlcT23Source(root,T19_LIVE_RELEASE_SHA);
   assert.equal(result.filesCopied,46);
   assert.equal(result.stageOnlySafetyPatchesApplied,0);
   for(const [path,sha,marker] of [
