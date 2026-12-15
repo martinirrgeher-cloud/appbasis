@@ -5,14 +5,14 @@ import { ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT } from "../worker/masterdata-c
 import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-editor-controller-script";
 
 /**
- * Exact fingerprints of evaluated B14.1 Masterdata controller JS.
+ * Exact fingerprints of evaluated Masterdata controller JS (AP4.5 approved list-only filtering).
  * The B08 assembly order and authenticated module boundaries are preserved.
  * Only unreachable list actions and repeated successful-write refresh logic
  * were refactored; source changes require independent behavior review.
  */
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
-    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45393, "7683dbfde7ca6003"],
+    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 49212, "229d21540887a122"],
     ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 50302, "308decde378f0034"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
@@ -27,8 +27,8 @@ describe("B08 Masterdata controllers preserve original app script", () => {
     expect(script.split(tabs)).toHaveLength(5); // both permission variants, both navigation paths
     expect(script.split(open)).toHaveLength(2);
     const previous = script.replaceAll(tabs, "").replace(open, "");
-    expect(previous.length).toBe(45100);
-    expect(controllerScriptFingerprint(previous)).toBe("89eb72e54826d9bf");
+    expect(previous.length).toBe(48919);
+    expect(controllerScriptFingerprint(previous)).toBe("e1f30cac056014be");
   });
 
   it("F3 exposes removal of active group assignments and prevents duplicate active memberships", () => {

@@ -576,7 +576,62 @@ async function refreshMasterdataAfterMutation() {
   return loadMasterdata(true);
 }
 
-function renderMasterdata(snapshot) {
+function masterdataListControl(prefix, suffix) {
+  return document.querySelector("#" + prefix + "-list-" + suffix);
+}
+
+function closeMasterdataListDialogs() {
+  ulcCloseListDialog(elements.masterdataActionsDialog);
+  for (const prefix of ["athlete", "trainer", "group"]) ulcCloseListDialog(masterdataListControl(prefix, "filter-dialog"));
+}
+
+function resetMasterdataListFilters() {
+  closeMasterdataListDialogs();
+  for (const prefix of ["athlete", "trainer", "group"]) {
+    const search = masterdataListControl(prefix, "search");
+    const group = masterdataListControl(prefix, "group-filter");
+    const chips = masterdataListControl(prefix, "active-filters");
+    if (search) search.value = "";
+    if (group) group.replaceChildren();
+    if (chips) { chips.replaceChildren(); chips.hidden = true; }
+  }
+}
+
+function bindMasterdataListFilters() {
+  for (const prefix of ["athlete", "trainer", "group"]) {
+    const search = masterdataListControl(prefix, "search");
+    const group = masterdataListControl(prefix, "group-filter");
+    const inactive = document.querySelector("#" + prefix + "-show-inactive");
+    const dialog = masterdataListControl(prefix, "filter-dialog");
+    const render = () => { if (masterdataSnapshot) renderMasterdataLists(masterdataSnapshot); };
+    search?.addEventListener("input", render);
+    group?.addEventListener("change", render);
+    masterdataListControl(prefix, "filter-open")?.addEventListener("click", () => ulcOpenListDialog(dialog));
+    masterdataListControl(prefix, "filter-close")?.addEventListener("click", () => ulcCloseListDialog(dialog));
+    masterdataListControl(prefix, "filter-apply")?.addEventListener("click", () => ulcCloseListDialog(dialog));
+    masterdataListControl(prefix, "filter-reset")?.addEventListener("click", () => {
+      if (group) group.value = "";
+      if (inactive && inactive.checked) {
+        inactive.checked = false;
+        inactive.dispatchEvent(new Event("change", { bubbles: true }));
+      } else render();
+    });
+  }
+}
+
+function masterdataListMatches(prefix, values) {
+  const query = (masterdataListControl(prefix, "search")?.value || "").trim().toLocaleLowerCase("de-AT");
+  return !query || values.filter(Boolean).join(" ").toLocaleLowerCase("de-AT").includes(query);
+}
+
+function masterdataListGroupMatches(prefix, id, memberships, memberKey) {
+  const groupId = masterdataListControl(prefix, "group-filter")?.value || "";
+  return !groupId || memberships.some((membership) =>
+    membership?.[memberKey] === id && membership.groupId === groupId &&
+    (memberKey !== "athleteId" || membership.endedOn == null));
+}
+
+function renderMasterdataLists(snapshot) {
   const groupsById = new Map(
     snapshot.trainingGroups.map((group) => [group.id, String(group.name || group.shortName || group.id)]),
   );
@@ -602,9 +657,10 @@ function renderMasterdata(snapshot) {
   if (elements.athleteInactiveCount) {
     elements.athleteInactiveCount.textContent = "(" + String(inactiveAthletes.length) + ")";
   }
-  const visibleAthletes = masterdataShowInactiveAthletes
-    ? snapshot.athletes
-    : snapshot.athletes.filter((athlete) => athlete.isActive !== false);
+  const visibleAthletes = snapshot.athletes.filter((athlete) =>
+    (masterdataShowInactiveAthletes || athlete.isActive !== false) &&
+    masterdataListMatches("athlete", [athlete.firstName, athlete.lastName, athlete.birthYear, ...(activeAthleteGroups.get(athlete.id) || [])]) &&
+    masterdataListGroupMatches("athlete", athlete.id, snapshot.athleteGroupMemberships || [], "athleteId"));
   renderMasterdataList(
     elements.athleteList,
     visibleAthletes,
@@ -621,9 +677,10 @@ function renderMasterdata(snapshot) {
       open: { type: "athlete", id: String(item?.id || ""), item },
     }),
   );
-  const visibleTrainers = masterdataShowInactiveTrainers
-    ? snapshot.trainers
-    : snapshot.trainers.filter((trainer) => trainer.isActive !== false);
+  const visibleTrainers = snapshot.trainers.filter((trainer) =>
+    (masterdataShowInactiveTrainers || trainer.isActive !== false) &&
+    masterdataListMatches("trainer", [trainer.firstName, trainer.lastName, ...(trainerGroups.get(trainer.id) || [])]) &&
+    masterdataListGroupMatches("trainer", trainer.id, snapshot.trainerGroupMemberships || [], "trainerId"));
   renderMasterdataList(
     elements.trainerList,
     visibleTrainers,
@@ -640,9 +697,9 @@ function renderMasterdata(snapshot) {
       open: { type: "trainer", id: String(item?.id || ""), item },
     }),
   );
-  const visibleGroups = masterdataShowInactiveGroups
-    ? snapshot.trainingGroups
-    : snapshot.trainingGroups.filter((group) => group.isActive !== false);
+  const visibleGroups = snapshot.trainingGroups.filter((group) =>
+    (masterdataShowInactiveGroups || group.isActive !== false) &&
+    masterdataListMatches("group", [group.name, group.shortName, group.description]));
   renderMasterdataList(
     elements.groupList,
     visibleGroups,
@@ -659,12 +716,26 @@ function renderMasterdata(snapshot) {
       open: { type: "group", id: String(item?.id || ""), item },
     }),
   );
-  renderMasterdataAthleteOverlay(snapshot);
-  renderMasterdataTrainerOverlay(snapshot);
-  renderMasterdataGroupOverlay(snapshot);
   if (elements.athleteCount) elements.athleteCount.textContent = "(" + String(visibleAthletes.length) + ")";
   if (elements.trainerCount) elements.trainerCount.textContent = "(" + String(visibleTrainers.length) + ")";
   if (elements.groupCount) elements.groupCount.textContent = "(" + String(visibleGroups.length) + ")";
+  for (const prefix of ["athlete", "trainer", "group"]) {
+    ulcRenderFilterChips(masterdataListControl(prefix, "active-filters"), [
+      [masterdataListControl(prefix, "group-filter"), "", "Gruppe"],
+      [document.querySelector("#" + prefix + "-show-inactive"), false, "Inaktive anzeigen"],
+    ], masterdataListControl(prefix, "filter-open"));
+  }
+}
+
+function renderMasterdata(snapshot) {
+  for (const prefix of ["athlete", "trainer"]) {
+    replaceSelectOptions(masterdataListControl(prefix, "group-filter"), snapshot.trainingGroups,
+      "Alle Gruppen", (group) => String(group.id || ""), (group) => String(group.name || group.shortName || group.id));
+  }
+  renderMasterdataLists(snapshot);
+  renderMasterdataAthleteOverlay(snapshot);
+  renderMasterdataTrainerOverlay(snapshot);
+  renderMasterdataGroupOverlay(snapshot);
   renderMasterdataAssignmentOptions(snapshot);
   renderTrainerIdentityAdmin();
 }

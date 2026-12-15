@@ -39,7 +39,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
               </label>
               <button class="button button--secondary exercise-catalog-filter-toggle ulc-list-filter-toggle" id="exercise-catalog-filter-toggle" type="button" aria-label="Filter" title="Filter" aria-expanded="false" aria-controls="exercise-catalog-filter-sheet">
                 ${ULC_FILTER_ICON_HTML}
-                <span class="exercise-catalog-filter-badge" id="exercise-catalog-filter-badge" hidden>0</span>
+                <span class="ulc-list-filter-badge" id="exercise-catalog-filter-badge" hidden>0</span>
               </button>
             </section>
 
@@ -567,20 +567,6 @@ export const ULC_EXERCISE_CATALOG_CSS = `
   position: relative;
   min-width: 92px;
 }
-.exercise-catalog-filter-badge {
-  display: inline-grid;
-  min-width: 20px;
-  height: 20px;
-  place-items: center;
-  margin-left: 4px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: white;
-  font-size: .7rem;
-  font-weight: 900;
-}
-.exercise-catalog-filter-badge[hidden] { display: none; }
 .exercise-catalog-workspace { display: block; }
 .exercise-catalog-list-card {
   position: static;

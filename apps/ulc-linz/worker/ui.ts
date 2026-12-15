@@ -49,7 +49,7 @@ import { ULC_NETWORK_STATUS_HTML, ULC_NETWORK_STATUS_CSS, ULC_NETWORK_STATUS_SCR
 import { generatedPwaResponse } from "./pwa";
 import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
 import { ULC_ENVIRONMENT_HTML, ULC_ENVIRONMENT_CSS, ULC_ENVIRONMENT_SCRIPT } from "./environment-indicator-ui";
-import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS, ULC_LIST_INTERACTION_CSS, ULC_LIST_INTERACTION_SCRIPT, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
+import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS, ULC_LIST_INTERACTION_CSS, ULC_LIST_INTERACTION_SCRIPT, ULC_FILTER_ICON_HTML, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
 import { ULC_REGISTRATION_CALENDAR_CSS, ULC_REGISTRATION_CALENDAR_SCRIPT } from "./registration-calendar-ui";
 import { ULC_PERFORMANCE_SCRIPT } from "./performance-metrics";
 import { ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT } from "./self-registration-controller-script";
@@ -57,6 +57,24 @@ import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "./irrgeher-weekly-controller-s
 import { ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT } from "./masterdata-catalog-controller-script";
 import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "./masterdata-editor-controller-script";
 import { ULC_YOUTH_SHARED_SCRIPT } from "./youth-shared-script";
+
+function renderMasterdataListControls(prefix: "athlete" | "trainer" | "group", inactiveLabel: string): string {
+  return `
+    <div class="ulc-list-commandbar">
+      <label>Suche <input type="search" id="${prefix}-list-search" placeholder="Suchen …" maxlength="160" autocomplete="off" /></label>
+      <button class="button button--secondary ulc-list-filter-toggle" id="${prefix}-list-filter-open" type="button" aria-label="Filter" title="Filter" aria-haspopup="dialog" aria-controls="${prefix}-list-filter-dialog">${ULC_FILTER_ICON_HTML}</button>
+    </div>
+    <div class="ulc-filter-chips" id="${prefix}-list-active-filters" aria-label="Aktive Filter" hidden></div>
+    <dialog class="ulc-list-dialog" id="${prefix}-list-filter-dialog" aria-labelledby="${prefix}-list-filter-title">
+      <header class="ulc-list-dialog-header"><h2 id="${prefix}-list-filter-title">Filter</h2><button class="button button--secondary ulc-list-close" id="${prefix}-list-filter-close" type="button" aria-label="Filter schließen" title="Schließen">✕</button></header>
+      <div class="ulc-list-dialog-body">
+        ${prefix !== "group" ? `<label>Trainingsgruppe<select id="${prefix}-list-group-filter"><option value="">Alle Gruppen</option></select></label>` : ""}
+        <label class="masterdata-inactive-toggle"><input id="${prefix}-show-inactive" type="checkbox" /> ${inactiveLabel}</label>
+      </div>
+      <footer class="ulc-list-dialog-footer"><button class="button button--secondary" id="${prefix}-list-filter-reset" type="button">Zurücksetzen</button><button class="button button--primary" id="${prefix}-list-filter-apply" type="button">Anwenden</button></footer>
+    </dialog>
+  `;
+}
 
 export const ULC_LINZ_APP_HTML = `<!doctype html>
 <html lang="de">
@@ -289,17 +307,19 @@ ${ULC_START_HELP_HTML}
           </section>
 
           <section class="app-section" data-app-section="masterdata" id="masterdata" hidden>
-            <section class="hero">
-              <p class="eyebrow">Organisation</p>
-              <h1>Stammdaten</h1>
-              <p class="summary">Athleten, Trainer und Trainingsgruppen deiner Organisation.</p>
-              <div class="masterdata-exchange-actions">
-                <input id="masterdata-import-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
-                <button class="button button--secondary" id="masterdata-import-open" type="button" disabled>Import prüfen</button>
-                <button class="button button--secondary" id="masterdata-template" type="button" disabled>Importvorlage</button>
-                <button class="button button--secondary" id="masterdata-export" type="button" disabled>Export</button>
-              </div>
+            <section class="hero masterdata-hero">
+              <div><p class="eyebrow">Organisation</p><h1>Stammdaten</h1><p class="summary">Athleten, Trainer und Trainingsgruppen deiner Organisation.</p></div>
+              <button class="button button--secondary ulc-list-more" id="masterdata-actions-open" type="button" aria-label="Weitere Aktionen" title="Weitere Aktionen" aria-haspopup="dialog" aria-controls="masterdata-actions-dialog">⋯</button>
             </section>
+            <dialog class="ulc-list-dialog" id="masterdata-actions-dialog" aria-labelledby="masterdata-actions-title">
+              <header class="ulc-list-dialog-header"><h2 id="masterdata-actions-title">Weitere Aktionen</h2><button class="button button--secondary ulc-list-close" id="masterdata-actions-close" type="button" aria-label="Weitere Aktionen schließen" title="Schließen">✕</button></header>
+              <div class="ulc-list-dialog-body masterdata-exchange-actions">
+                <input id="masterdata-import-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+                <button class="button button--secondary" id="masterdata-export" type="button" disabled>Athleten exportieren</button>
+                <button class="button button--secondary" id="masterdata-import-open" type="button" disabled>Athleten importieren</button>
+                <button class="button button--secondary" id="masterdata-template" type="button" disabled>Vorlage herunterladen</button>
+              </div>
+            </dialog>
 
             <p class="message message--error" id="masterdata-message" role="alert" hidden></p>
             <p class="message message--success" id="masterdata-success" role="status" hidden></p>
@@ -325,13 +345,13 @@ ${ULC_START_HELP_HTML}
               <div class="section-heading masterdata-list-heading">
                 <div><p class="eyebrow">Athleten</p><h2>Athleten <span class="masterdata-inline-count" id="athlete-count">(0)</span></h2></div>
                 <div class="masterdata-heading-actions">
-                  <label class="masterdata-inactive-toggle"><input id="athlete-show-inactive" type="checkbox" /> Inaktive anzeigen <span id="athlete-inactive-count">(0)</span></label>
                   <button class="button button--primary masterdata-icon-action" id="athlete-new" type="button" aria-label="Athlet anlegen" title="Athlet anlegen">
                     <span aria-hidden="true">＋</span><span class="masterdata-icon-action__label">Athlet</span>
                   </button>
                 </div>
               </div>
               <p class="settings-note masterdata-list-hint">Athlet antippen, um Details, Kontakte und Gruppenzuordnung zu öffnen.</p>
+              ${renderMasterdataListControls("athlete", 'Inaktive anzeigen <span id="athlete-inactive-count">(0)</span>')}
               <div class="masterdata-list" id="athlete-list" aria-live="polite"></div>
 
               <div class="masterdata-athlete-backdrop" id="athlete-overlay" hidden>
@@ -463,12 +483,12 @@ ${ULC_START_HELP_HTML}
             <section class="masterdata-panel" data-masterdata-panel="trainers" hidden>
               <div class="section-heading masterdata-list-heading">
                 <div><p class="eyebrow">Trainer</p><h2>Aktuelle Trainer <span class="masterdata-inline-count" id="trainer-count">(0)</span></h2></div>
-                <label class="masterdata-inactive-toggle"><input id="trainer-show-inactive" type="checkbox" /> Inaktive</label>
                 <button class="button button--primary masterdata-icon-action" id="trainer-new" type="button" aria-label="Trainer anlegen" title="Trainer anlegen">
                   <span aria-hidden="true">＋</span><span class="masterdata-icon-action__label">Trainer</span>
                 </button>
               </div>
               <p class="settings-note masterdata-list-hint">Trainer antippen, um Details, Gruppen- und Benutzerzuordnung zu öffnen.</p>
+              ${renderMasterdataListControls("trainer", 'Inaktive anzeigen')}
               <div class="masterdata-list" id="trainer-list" aria-live="polite"></div>
 
               <div class="masterdata-athlete-backdrop" id="trainer-overlay" hidden>
@@ -563,12 +583,12 @@ ${ULC_START_HELP_HTML}
             <section class="masterdata-panel" data-masterdata-panel="groups" hidden>
               <div class="section-heading masterdata-list-heading">
                 <div><p class="eyebrow">Trainingsgruppen</p><h2>Aktuelle Gruppen <span class="masterdata-inline-count" id="group-count">(0)</span></h2></div>
-                <label class="masterdata-inactive-toggle"><input id="group-show-inactive" type="checkbox" /> Inaktive</label>
                 <button class="button button--primary masterdata-icon-action" id="group-new" type="button" aria-label="Trainingsgruppe anlegen" title="Trainingsgruppe anlegen">
                   <span aria-hidden="true">＋</span><span class="masterdata-icon-action__label">Gruppe</span>
                 </button>
               </div>
               <p class="settings-note masterdata-list-hint">Gruppe antippen, um Details und Bearbeitung zu öffnen.</p>
+              ${renderMasterdataListControls("group", 'Inaktive anzeigen')}
               <div class="masterdata-list" id="group-list" aria-live="polite"></div>
 
               <div class="masterdata-athlete-backdrop" id="group-overlay" hidden>
@@ -2636,6 +2656,9 @@ const elements = {
   masterdataMessage: document.querySelector("#masterdata-message"),
   masterdataSuccess: document.querySelector("#masterdata-success"),
   masterdataImportFile: document.querySelector("#masterdata-import-file"),
+  masterdataActionsDialog: document.querySelector("#masterdata-actions-dialog"),
+  masterdataActionsOpen: document.querySelector("#masterdata-actions-open"),
+  masterdataActionsClose: document.querySelector("#masterdata-actions-close"),
   masterdataImportOpen: document.querySelector("#masterdata-import-open"),
   masterdataImportPreview: document.querySelector("#masterdata-import-preview"),
   masterdataImportClose: document.querySelector("#masterdata-import-close"),
@@ -2989,6 +3012,17 @@ elements.countdownSettingsDialog?.addEventListener("close", () => {
   }
 });
 elements.settingsForm?.addEventListener("input", handleSettingsInput);
+elements.masterdataActionsOpen?.addEventListener("click", () => {
+  if (masterdataReady) ulcOpenListDialog(elements.masterdataActionsDialog);
+});
+elements.masterdataActionsClose?.addEventListener("click", () => ulcCloseListDialog(elements.masterdataActionsDialog));
+elements.masterdataActionsDialog?.addEventListener("click", (event) => {
+  const button = event.target.closest("button:not(:disabled)");
+  if (button && ["masterdata-import-open", "masterdata-template", "masterdata-export"].includes(button.id)) {
+    ulcCloseListDialog(elements.masterdataActionsDialog);
+  }
+}, true);
+bindMasterdataListFilters();
 elements.masterdataImportOpen?.addEventListener("click", () => {
   if (masterdataExchangeBusy || !masterdataReady || !masterdataCanEdit) return;
   elements.masterdataImportFile?.click();
@@ -3023,15 +3057,15 @@ elements.athleteNew?.addEventListener("click", () => openNewMasterdataAthlete())
 elements.athleteCreateContactAdd?.addEventListener("click", addMasterdataNewAthleteContact);
 elements.athleteShowInactive?.addEventListener("change", () => {
   masterdataShowInactiveAthletes = elements.athleteShowInactive.checked;
-  if (masterdataSnapshot) renderMasterdata(masterdataSnapshot);
+  if (masterdataSnapshot) renderMasterdataLists(masterdataSnapshot);
 });
 elements.trainerShowInactive?.addEventListener("change", () => {
   masterdataShowInactiveTrainers = elements.trainerShowInactive.checked;
-  if (masterdataSnapshot) renderMasterdata(masterdataSnapshot);
+  if (masterdataSnapshot) renderMasterdataLists(masterdataSnapshot);
 });
 elements.groupShowInactive?.addEventListener("change", () => {
   masterdataShowInactiveGroups = elements.groupShowInactive.checked;
-  if (masterdataSnapshot) renderMasterdata(masterdataSnapshot);
+  if (masterdataSnapshot) renderMasterdataLists(masterdataSnapshot);
 });
 elements.athleteOverlayClose?.addEventListener("click", closeMasterdataAthleteOverlay);
 elements.athleteDetailEdit?.addEventListener("click", () => {
@@ -3610,6 +3644,8 @@ function resetMasterdataSessionState() {
   masterdataShowInactiveAthletes = false;
   masterdataShowInactiveTrainers = false;
   masterdataShowInactiveGroups = false;
+  resetMasterdataListFilters();
+  ulcCloseListDialog(elements.masterdataActionsDialog);
   for (const control of [
     elements.athleteShowInactive,
     elements.trainerShowInactive,
@@ -4243,6 +4279,8 @@ function showAppSection(section) {
   const navStartedAt = typeof ulcPerf !== "undefined" && previous !== target
     ? ulcPerf.now() : null;
   if (target !== "countdown") closeCountdownSettings();
+  if (target !== "masterdata") closeMasterdataListDialogs();
+  if (target !== "users" && typeof closeUserAdminListFilter === "function") closeUserAdminListFilter();
   if (target !== "exercise-catalog" && typeof closeExerciseCatalogActions === "function") closeExerciseCatalogActions();
   if (target !== "training-blocks" && typeof closeTrainingBlockFilterDialog === "function") closeTrainingBlockFilterDialog();
   document.body.classList.toggle("countdown-screen-active", target === "countdown");

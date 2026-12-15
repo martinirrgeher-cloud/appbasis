@@ -135,6 +135,23 @@ describe("ULC UI-01: shared brand foundation with isolated youth-page pilot", ()
     expect(ULC_LIST_INTERACTION_SCRIPT).not.toContain("innerHTML");
   });
 
+  it("AP4.5: keeps search and filter controls local to lists and preserves account actions", () => {
+    for (const prefix of ["athlete", "trainer", "group"]) {
+      for (const suffix of ["list-search", "list-filter-open", "list-filter-dialog", "list-active-filters", "show-inactive"]) {
+        expect(ULC_LINZ_APP_HTML.split('id="' + prefix + '-' + suffix + '"')).toHaveLength(2);
+      }
+    }
+    for (const id of ["masterdata-actions-dialog", "masterdata-import-open", "masterdata-template", "masterdata-export", "user-admin-list-role-filter", "user-admin-status-filter", "user-admin-filter-dialog"]) {
+      expect(ULC_LINZ_APP_HTML.split('id="' + id + '"')).toHaveLength(2);
+    }
+    const lists = ULC_LINZ_APP_SCRIPT.split("function renderMasterdataLists(snapshot) {")[1]?.split("function renderMasterdata(snapshot) {")[0] || "";
+    expect(lists).toContain("masterdataListGroupMatches");
+    expect(lists).not.toMatch(/renderMasterdata.*Overlay|renderMasterdataAssignmentOptions|requestJson/);
+    expect(ULC_LINZ_APP_SCRIPT).toContain('roleFilter === "all" || user.sourceRole === roleFilter');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('addAction(actions, "Rechte"');
+    expect(ULC_LIST_INTERACTION_SCRIPT).toContain('if (checkbox) control.checked = defaultValue;');
+  });
+
   it("uses exactly the same pilot design in U12, U14 and Kindertraining", () => {
     for (const [prefix, html, css, script] of [
       ["u12", ULC_U12_HTML, ULC_U12_CSS, ULC_U12_SCRIPT],

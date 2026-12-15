@@ -213,7 +213,14 @@ export const ULC_LIST_INTERACTION_CSS = `
 .ulc-list-dialog-body { display: grid; gap: var(--ab-space-2); padding: var(--ab-space-3); overflow-y: auto; }
 .ulc-list-dialog-body > .button { width: 100%; min-height: var(--ab-touch-target); text-align: left; }
 .ulc-list-dialog-body > label { min-width: 0; }
-.ulc-list-dialog-body .setting-checkbox { min-height: var(--ab-touch-target); }
+.ulc-list-dialog-body .setting-checkbox, .ulc-list-dialog-body .masterdata-inactive-toggle { display: flex; align-items: center; gap: var(--ab-space-2); min-height: var(--ab-touch-target); }
+.ulc-list-dialog-body .masterdata-inactive-toggle { white-space: normal; }
+.app-section .masterdata-exchange-actions { margin-top: 0; }
+.app-section .masterdata-list-heading .masterdata-heading-actions { flex-wrap: nowrap; }
+.app-section .masterdata-hero { display: flex; justify-content: space-between; align-items: center; gap: var(--ab-space-2); }
+.app-section .masterdata-hero h1 { margin: 0; }
+.app-section .user-admin-filters.ulc-list-commandbar { margin-top: var(--ab-space-2); }
+.app-section .user-admin-filters input { min-height: var(--ab-touch-target); }
 .ulc-list-dialog-footer { display: grid; grid-template-columns: 1fr 1.2fr; gap: var(--ab-space-2); padding: 8px 12px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--card); }
 .app-section .exercise-catalog-filter-sheet { grid-template-rows: auto minmax(0, 1fr) auto; }
 @media (max-width: 600px) {
@@ -231,9 +238,10 @@ function ulcRenderFilterChips(container, fields, focusTarget) {
   container.replaceChildren();
   for (const [control, defaultValue, label] of fields) {
     if (!control) continue;
-    const value = String(control.value || "").trim();
-    if (!value || value === defaultValue) continue;
-    const selected = control.selectedOptions?.[0]?.textContent?.trim() || value;
+    const checkbox = control.type === "checkbox";
+    const value = checkbox ? control.checked : String(control.value || "").trim();
+    if (value === defaultValue || (!checkbox && !value)) continue;
+    const selected = checkbox ? (value ? "Ja" : "Nein") : control.selectedOptions?.[0]?.textContent?.trim() || value;
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "ulc-filter-chip";
@@ -242,7 +250,8 @@ function ulcRenderFilterChips(container, fields, focusTarget) {
     text.textContent = label + ": " + selected + " ×";
     chip.append(text);
     chip.addEventListener("click", () => {
-      control.value = defaultValue;
+      if (checkbox) control.checked = defaultValue;
+      else control.value = defaultValue;
       control.dispatchEvent(new Event("change", { bubbles: true }));
       focusTarget?.focus();
     });
