@@ -201,7 +201,7 @@ async function automaticV2Plan(){
   const sourceTreeMatches=(reviewHead,mergedSha,files)=>{
     must(SHA.test(reviewHead)&&SHA.test(mergedSha)&&Array.isArray(files)&&
       files.length>0&&files.length<=150,"V3 source tree inventory invalid");
-    return git("diff","--name-only","--no-renames",reviewHead,mergedSha,"--",
+    return git("--literal-pathspecs","diff","--name-only","--no-renames","--no-ext-diff",reviewHead,mergedSha,"--",
       ...files.map(x=>x.path))==="";
   };
   const requiresSourcePolicy=files=>files.some(x=>
