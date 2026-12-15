@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,rmSync,renameSync,writeFileSync} fro
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -763,4 +763,62 @@ test("coordinated V3: admit exactly reviewed AP4/AP8 and combined final CI/polic
   fail({...candidate,changes:[...changes,{path:"apps/ulc-linz/worker/postgres.ts",status:"M"}]});
   fail({...candidate,changes:changes.map(x=>x.status==="D"?{...x,status:"M"}:x)});
   fail({...candidate,issueComments:[summary("e".repeat(40))]});
+});
+
+test("V3 fetches retained PR heads missing from a fresh squash-only clone and fails closed on drift",()=>{
+  const root=mkdtempSync(join(tmpdir(),"ulc-reviewed-tree-"));
+  const upstream=join(root,"upstream"),fresh=join(root,"fresh");
+  const gitAt=(cwd,...args)=>{
+    const child=spawnSync("git",args,{cwd,encoding:"utf8"});
+    assert.equal(child.status,0,child.stderr||String(child.error));
+    return child.stdout.trim();
+  };
+  try{
+    gitAt(root,"init","-q","-b","main",upstream);
+    const u=(...args)=>gitAt(upstream,...args);
+    u("config","user.email","fixture@example.invalid");
+    u("config","user.name","Fixture");
+    writeFileSync(join(upstream,"app.ts"),"before");
+    writeFileSync(join(upstream,"removed.ts"),"old");
+    u("add","-A");u("commit","-qm","base");
+    u("checkout","-qb","feature");
+    writeFileSync(join(upstream,"app.ts"),"reviewed");
+    rmSync(join(upstream,"removed.ts"));
+    u("add","-A");u("commit","-qm","reviewed head");
+    const reviewed=u("rev-parse","HEAD");
+    u("update-ref","refs/pull/42/head",reviewed);
+    u("checkout","-q","main");
+    u("merge","--squash","feature");u("commit","-qm","squashed");
+    const merged=u("rev-parse","HEAD");
+    u("branch","-D","feature");
+    gitAt(root,"clone","--quiet","--no-local","--single-branch","--branch","main",upstream,fresh);
+    const g=(...args)=>gitAt(fresh,...args);
+    assert.notEqual(spawnSync("git",["cat-file","-e",reviewed+"^{commit}"],{cwd:fresh}).status,0);
+    const files=[{path:"app.ts",status:"M"},{path:"removed.ts",status:"D"}];
+    const fetches=[];
+    const fetchPullRef=ref=>{fetches.push(ref);g("fetch","--no-tags","--no-recurse-submodules","--no-auto-maintenance","--refmap=",upstream,ref);};
+    const request={prNumber:42,reviewHead:reviewed,mergedSha:merged,files,runGit:g,fetchPullRef};
+    assert.equal(verifyReviewedSourceTree(request),true);
+    assert.deepEqual(fetches,["refs/pull/42/head"]);
+    assert.equal(g("rev-parse","HEAD"),merged);
+    assert.equal(g("status","--porcelain"),"");
+    // A changed reviewed file, a restored deletion, or changed file mode
+    // must not be accepted as the reviewed tree.
+    g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
+    writeFileSync(join(fresh,"app.ts"),"not reviewed");
+    g("add","-A");g("commit","-qm","wrong contents");
+    assert.equal(verifyReviewedSourceTree({...request,mergedSha:g("rev-parse","HEAD")}),false);
+    g("reset","--hard",merged);
+    writeFileSync(join(fresh,"removed.ts"),"restored");
+    g("add","-A");g("commit","-qm","restored deletion");
+    assert.equal(verifyReviewedSourceTree({...request,mergedSha:g("rev-parse","HEAD")}),false);
+    g("reset","--hard",merged);
+    g("update-index","--chmod=+x","app.ts");g("commit","-qm","mode drift");
+    assert.equal(verifyReviewedSourceTree({...request,mergedSha:g("rev-parse","HEAD")}),false);
+    u("update-ref","refs/pull/42/head",merged);
+    assert.throws(()=>verifyReviewedSourceTree(request),/retained reviewed PR ref SHA differs/);
+    u("update-ref","-d","refs/pull/42/head");
+    assert.throws(()=>verifyReviewedSourceTree(request));
+    assert.throws(()=>verifyReviewedSourceTree({...request,prNumber:0}),/inventory invalid/);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
