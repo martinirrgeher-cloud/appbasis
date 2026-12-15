@@ -19,7 +19,7 @@ import {
 } from "./ulc-linz-t19-stage-release.mjs";
 import { T21_USER_ADMIN_OVERLAY } from "./ulc-linz-t21-user-admin-stage-overlay.mjs";
 import { T22_TRAINING_BLOCKS_OVERLAY } from "./ulc-linz-t22-training-block-stage-overlay.mjs";
-import { assembleUlcT23Source, TARGET_WORKER, T19_LIVE_RELEASE_SHA } from "./ulc-linz-t23-production-release.mjs";
+import { assembleUlcT23Source, TARGET_WORKER } from "./ulc-linz-t23-production-release.mjs";
 
 function gitBlob(bytes) {
   return createHash("sha1")
@@ -62,9 +62,9 @@ test("T24 isolated Stage and Production use the same complete application source
     assert.equal(STAGE_ONLY_PATCHES.length, 4);
     assert.equal(new Set(STAGE_ONLY_PATCHES.map(x => x.path)).size, 4);
 
-    // Verify the exact immutable historical T19 baseline, not unrelated current main.
-    const stage = await assembleUlcT19StageSource(stageRoot,T19_LIVE_RELEASE_SHA);
-    const production = await assembleUlcT23Source(prodRoot,T19_LIVE_RELEASE_SHA);
+    // Verify the immutable pre-F3 compatibility baseline, not unrelated current main.
+    const stage = await assembleUlcT19StageSource(stageRoot,"b37b30b509baf0b01a6df72d4aa4ea3986223de0");
+    const production = await assembleUlcT23Source(prodRoot,"b37b30b509baf0b01a6df72d4aa4ea3986223de0");
     assert.equal(stage.patchedStageOnlyFiles, 4);
     assert.equal(stage.reviewedUiOverlayFiles, 3);
     assert.equal(stage.databaseMigrations, 0);
