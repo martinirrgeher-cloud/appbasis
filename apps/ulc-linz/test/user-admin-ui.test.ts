@@ -44,6 +44,8 @@ describe("ULC administration onboarding UI", () => {
     expect(ULC_LINZ_APP_HTML).toContain('id="user-admin-access-form"');
     expect(ULC_LINZ_APP_SCRIPT).toContain('addAction(actions, "Rechte", "Modulrechte für " + user.username');
     expect(ULC_LINZ_APP_SCRIPT).toContain('select.disabled = module.editable !== true || snapshot.editable !== true');
+    expect(ULC_LINZ_APP_SCRIPT).toContain("if (!userAdminAccessHasChanges()) return;");
+    expect(ULC_LINZ_APP_HTML).toContain('id="user-admin-access-pending"');
     expect(ULC_LINZ_APP_SCRIPT).toContain('userAdminElements.accessSave.hidden = !snapshot.editable');
     expect(ULC_LINZ_APP_HTML).toContain('id="user-admin-profile"');
     expect(ULC_LINZ_APP_SCRIPT).toContain('function applyUserAdminPermissionProfile()');

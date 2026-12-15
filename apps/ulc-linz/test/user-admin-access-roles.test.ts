@@ -140,12 +140,19 @@ describe("ULC org-scoped role permissions and functionary presets", () => {
   });
 
   it("parent permissions remain subject scoped and hidden organization grants survive edits", async () => {
-    const extraGrants = ["ulc-linz:module:athletes:view"];
+    const extraGrants = ["ulc-linz:module:athletes:view", "ulc-linz:module:training_documentation:view"];
     const { service, changes } = fixture("parent", { extraGrants });
     const snapshot = await service.read(ORG, USER);
     expect(snapshot.modules.find(m => m.key === "athletes")?.level).toBe("view");
     expect(snapshot.modules.find(m => m.key === "athletes")?.editable).toBe(false);
     expect(snapshot.profiles.map(p => p.name)).toEqual(["Eltern"]);
+    expect(snapshot.profiles[0]?.modules.find(m => m.key === "training_documentation")?.level).toBe("none");
+    expect(snapshot.modules.find(m => m.key === "training_documentation")).toMatchObject({ level: "view", editable: false });
+    await expect(service.update(ORG, ACTOR, USER, {
+      modules: snapshot.modules.map(m => ({ key: m.key, level: m.key === "training_documentation" ? "edit" as const : m.level })),
+      expectedGrants: snapshot.expectedGrants, expectedRevokes: snapshot.expectedRevokes,
+    })).rejects.toMatchObject({ code: "DENIED" });
+    expect(changes).toHaveLength(0);
     await service.update(ORG, ACTOR, USER, {
       modules: snapshot.modules.map(m => ({
         key: m.key, level: m.key === "countdown" ? "edit" as const : m.level,
@@ -153,6 +160,7 @@ describe("ULC org-scoped role permissions and functionary presets", () => {
       expectedGrants: snapshot.expectedGrants, expectedRevokes: snapshot.expectedRevokes,
     });
     expect(JSON.stringify(changes)).toContain("ulc-linz:module:athletes:view");
+    expect(JSON.stringify(changes)).toContain("ulc-linz:module:training_documentation:view");
     expect(JSON.stringify(changes)).not.toContain("ulc-linz:module:athletes:edit");
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ULC_USER_ACCESS_MODULES } from "../worker/user-admin-permission-profiles";
+import { ULC_USER_ACCESS_MODULES, permissionPresetsForRole } from "../worker/user-admin-permission-profiles";
 import { ULC_LIST_INTERACTION_CSS } from "../worker/design-system";
 
 import {
@@ -291,22 +291,31 @@ it("keeps trainer choice disabled when the roster refresh fails", async () => {
 
 it("groups attendance permissions as Kindertraining, U12, U14 while preserving all ten selectors", () => {
   const script = ULC_USER_ADMIN_SCRIPT;
-  const start = script.indexOf("function renderUserAdminAccess() {");
-  const end = script.indexOf("\nfunction applyUserAdminPermissionProfile()", start);
+  const start = script.indexOf("function userAdminAccessChoices() {");
+  const end = script.indexOf("\nasync function saveUserAdminAccess(", start);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
   type Node = {
     tag: string; className: string; textContent: string; value: string;
     hidden: boolean; disabled: boolean; title: string;
-    dataset: Record<string, string>; children: Node[];
+    dataset: Record<string, string>; children: Node[]; parentElement: Node | null;
+    attributes: Record<string, string>; listeners: Record<string, () => void>;
     append: (...nodes: Node[]) => void; replaceChildren: () => void;
+    setAttribute: (key: string, value: string) => void; addEventListener: (key: string, fn: () => void) => void;
+    querySelectorAll: (selector: string) => Node[];
   };
   function element(tag: string): Node {
     const node: Node = {
       tag, className: "", textContent: "", value: "", hidden: false,
-      disabled: false, title: "", dataset: {}, children: [],
-      append(...nodes) { this.children.push(...nodes); },
+      disabled: false, title: "", dataset: {}, children: [], parentElement: null, attributes: {}, listeners: {},
+      append(...nodes) { for (const child of nodes) child.parentElement = this; this.children.push(...nodes); },
       replaceChildren() { this.children = []; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(key, fn) { this.listeners[key] = fn; },
+      querySelectorAll(selector) {
+        const key = selector === "[data-user-access-module]" ? "userAccessModule" : "userAccessChoice";
+        return this.children.flatMap(child => [...(key in child.dataset ? [child] : []), ...child.querySelectorAll(selector)]);
+      },
     };
     return node;
   }
@@ -314,23 +323,23 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
   const elements = {
     accessList, accessName: element("p"), accessScope: element("p"),
     accessSave: element("button"), profileRow: element("label"),
-    profile: element("select"),
+    profile: element("select"), profileStatus: element("p"), accessPending: element("p"),
   };
   const snapshot = {
-    username: "test.trainer", sourceRole: "trainer", editable: true, profiles: [],
+    username: "test.trainer", sourceRole: "trainer", editable: true, profiles: permissionPresetsForRole("trainer"),
     modules: ULC_USER_ACCESS_MODULES.map(({ key, label }) => ({
       key, label, level: key === "u12" ? "edit" : "none", editable: true,
     })),
   };
   const render = new Function(
     "document", "userAdminElements", "userAdminAccessSnapshot",
-    script.slice(start, end) + "\nreturn renderUserAdminAccess;",
-  )({ createElement: element }, elements, snapshot) as () => void;
-  render();
+    "let userAdminBusy = false;\n" + script.slice(start, end) + "\nreturn { renderUserAdminAccess, applyUserAdminPermissionProfile, userAdminAccessChangeCount };",
+  )({ createElement: element }, elements, snapshot) as { renderUserAdminAccess: () => void; applyUserAdminPermissionProfile: () => void; userAdminAccessChangeCount: () => number };
+  render.renderUserAdminAccess();
   const headings = accessList.children.filter(child => child.tag === "h3");
   expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
   expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
-  const rows = accessList.children.filter(child => child.tag === "label");
+  const rows = accessList.children.filter(child => child.tag === "div");
   expect(rows).toHaveLength(10);
   expect(rows.find(row=>row.children[1]?.dataset.userAccessModule==="videolab_statistics")?.children[0]?.textContent).toBe("Statistik · Zeitmessung");
   expect(rows.map(row => [
@@ -345,4 +354,19 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
   expect(rows[2]?.children[1]?.value).toBe("none");
   expect(accessList.children[0]?.textContent).toBe("Anwesenheit");
   expect(accessList.children[4]?.textContent).toBe("Weitere Module");
+  expect(elements.accessSave.disabled).toBe(true);
+  expect(elements.profileStatus.textContent).toContain("Individuelle");
+  const u12 = rows[1]!;
+  u12.children[2]!.children[1]!.listeners.click!();
+  expect(u12.children[1]?.value).toBe("view");
+  expect(render.userAdminAccessChangeCount()).toBe(1);
+  expect(elements.accessSave.disabled).toBe(false);
+  expect(elements.accessPending.textContent).toContain("1 Änderung");
+  u12.children[2]!.children[2]!.listeners.click!();
+  expect(elements.accessSave.disabled).toBe(true);
+  elements.profile.value = "kindertrainer";
+  render.applyUserAdminPermissionProfile();
+  expect(elements.profileStatus.textContent).toBe("Entwurf: Kindertrainer");
+  expect(render.userAdminAccessChangeCount()).toBe(3);
+  expect(elements.accessSave.disabled).toBe(false);
 });
