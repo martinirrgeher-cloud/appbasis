@@ -680,3 +680,32 @@ test("reviewed noncritical app PRs can share one bounded release without a speci
   fail({...candidate,maintenanceEvidence:{...evidence,mode:undefined}});
   fail({...candidate,compare:{...genericCompare,total_commits:8}});
 });
+
+test("one-time V3 migration is critical and only with a subsequent reviewed app PR",()=>{
+  const base={...genericGood.baseline,sourceSha:"d2ee9496f8b9071e083cb1a3778f14ef669265af",runId:49641519903};
+  const policyPaths=["tooling/ulc-linz-production-only-release.mjs",
+    "tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"]
+    .map(path=>({path,status:"M"}));
+  const prefix={...genericSegment,previousSha:base.sourceSha,changes:policyPaths,
+    pr:{...genericSegment.pr,number:996,head:{...genericSegment.pr.head,
+      ref:"audit/ulc-release-v3-reviewed-app-chain-20261215"}}};
+  const app=[{status:"M",path:"apps/ulc-linz/worker/u12-ui.ts"}];
+  const evidence={mode:"reviewed-v3-policy-transition",segments:[prefix],finalChanges:app};
+  const candidate={...good,baseline:base,mainSha:genericMain,compare:genericCompare,
+    pr:maintenancePr(1101,genericMain,HEAD),changes:[...policyPaths,...app],maintenanceEvidence:evidence};
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,"reviewed-v3-policy-transition");
+  assert.equal(plan.risk,"CRITICAL");
+  fail({...candidate,baseline:{...base,runId:1}});
+  fail({...candidate,baseline:{...base,sourceSha:"e".repeat(40)}});
+  fail({...candidate,maintenanceEvidence:{...evidence,mode:"reviewed-bounded-app-chain"}});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...prefix,pr:{...prefix.pr,number:997}}]}});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...prefix,verifiedReview:false}]}});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...prefix,
+    changes:[...policyPaths,{status:"M",path:".github/workflows/ci.yml"}]}]}});
+  fail({...candidate,changes:[...candidate.changes,{status:"M",path:".github/workflows/ci.yml"}]});
+  fail({...candidate,changes:[...policyPaths]});
+  fail({...candidate,changes:[...policyPaths.slice(1),...app]});
+  fail({...candidate,changes:policyPaths,maintenanceEvidence:undefined,
+    compare:{status:"ahead",total_commits:1,commits:[{sha:genericMain}]}});
+});
