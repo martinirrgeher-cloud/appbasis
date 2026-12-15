@@ -105,12 +105,13 @@ if (!DATABASE_URL) {
         {owners:readonly {id:string;schemaVersion:number;migrations:readonly string[]}[]};
       const currentPaths=manifest.owners.flatMap(o=>o.migrations);
       const lifecycle=manifest.owners.find(o=>o.id==="ulc-linz-lifecycle");
-      if(currentPaths.length!==50 || new Set(currentPaths).size!==50 ||
-        lifecycle?.schemaVersion!==21 || lifecycle.migrations.length!==21 ||
-        currentPaths.at(-1)!=="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql")
+      if(currentPaths.length!==51 || new Set(currentPaths).size!==51 ||
+        lifecycle?.schemaVersion!==22 || lifecycle.migrations.length!==22 ||
+        currentPaths.at(-2)!=="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" ||
+        currentPaths.at(-1)!=="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
         throw new Error("P3-C refuses unexpected current v20 owner manifest");
       // Rehearse the independently proven historical 69-table state.
-      const paths=currentPaths.slice(0,-2);
+      const paths=currentPaths.slice(0,-3);
       if(paths.length!==48 || new Set(paths).size!==48 ||
         !paths.some(p=>p.endsWith("0017_ulc_linz_training_subject_write_fence.sql")))
         throw new Error("P3-C needs the exact current 48-migration/69-table manifest");

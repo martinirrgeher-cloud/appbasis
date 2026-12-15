@@ -86,14 +86,15 @@ suite("P06 published 48-migration restore/fresh-install fencing", () => {
     const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
     const v20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
     const v21 = "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
-    if (manifest.owners.length !== 8 || currentPaths.length !== 50 ||
-        new Set(currentPaths).size !== 50 || lifecycle?.schemaVersion !== 21 ||
-        lifecycle.migrations.length !== 21 || currentPaths.at(-2) !== v20 || currentPaths.at(-1) !== v21) {
+    const v22 = "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql";
+    if (manifest.owners.length !== 8 || currentPaths.length !== 51 ||
+        new Set(currentPaths).size !== 51 || lifecycle?.schemaVersion !== 22 ||
+        lifecycle.migrations.length !== 22 || currentPaths.at(-3) !== v20 || currentPaths.at(-2) !== v21 || currentPaths.at(-1) !== v22) {
       throw new Error("P06 refuses ambiguous or incomplete canonical v20 owner manifest.");
     }
     // This test must still rehearse the historically published v19 restore.
-    // The known additive v20 migration is explicitly excluded, never guessed.
-    const paths = currentPaths.slice(0, -2);
+    // The known additive v20–v22 migrations are explicitly excluded, never guessed.
+    const paths = currentPaths.slice(0, -3);
     const v19 = "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
     if (paths.length !== 48 || new Set(paths).size !== 48 ||
         paths.at(-1) !== v19 ||

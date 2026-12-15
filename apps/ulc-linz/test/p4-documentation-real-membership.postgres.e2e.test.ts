@@ -159,8 +159,8 @@ describeLocal("P4 documentation real membership and capability SQL authorization
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as { owners: readonly { migrations: readonly string[] }[] };
     const files = manifest.owners.flatMap(x => x.migrations);
-    if (files.length !== 50 || new Set(files).size !== 50) {
-      throw new Error("P4 requires the exact current 50-migration manifest.");
+    if (files.length !== 51 || new Set(files).size !== 51) {
+      throw new Error("P4 requires the exact current 51-migration manifest.");
     }
     for (const file of files) {
       const body = await readFile(new URL("../../../" + file, import.meta.url), "utf8");
@@ -171,7 +171,7 @@ describeLocal("P4 documentation real membership and capability SQL authorization
     const tables = await db().client.unsafe(
       "SELECT COUNT(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 73) throw new Error("P4 requires 73 real PostgreSQL tables with VideoLab schema v21.");
+    if (tables[0]?.count !== 74) throw new Error("P4 requires 74 real PostgreSQL tables with VideoLab schema v22.");
 
     for (const role of ["trainer", "functionary", "athlete", "parent"]) {
       await db().client.unsafe(
