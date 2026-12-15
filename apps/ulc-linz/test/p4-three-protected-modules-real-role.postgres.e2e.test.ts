@@ -1,3 +1,4 @@
+import { canonicalTestMigrations, canonicalTestTableCount } from "./canonical-test-schema";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -53,7 +54,7 @@ if (baseUrl) {
   }
 }
 
-describeLocal("P4 protected production role admission on real disposable 74-table PostgreSQL", () => {
+describeLocal("P4 protected production role admission on real disposable canonical PostgreSQL", () => {
   const admin = baseUrl ? createPostgresDatabase(baseUrl) : null;
   const secret = randomBytes(18).toString("hex");
   const erasureSecret = randomBytes(18).toString("hex");
@@ -135,10 +136,9 @@ describeLocal("P4 protected production role admission on real disposable 74-tabl
     const manifest = JSON.parse(await readFile(
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as { owners: readonly { migrations: readonly string[] }[] };
-    const migrations = manifest.owners.flatMap(x => x.migrations);
-    if (migrations.length !== 51 || new Set(migrations).size !== 51 ||
-      !migrations.some(x => x.endsWith("0017_ulc_linz_training_subject_write_fence.sql"))) {
-      throw new Error("P4 requires exactly the published 51-migration v22 manifest.");
+    const migrations = await canonicalTestMigrations(manifest);
+    if (!migrations.some(x => x.endsWith("0017_ulc_linz_training_subject_write_fence.sql"))) {
+      throw new Error("P4 requires the published training subject write fence.");
     }
     for (const path of migrations) {
       const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
@@ -149,7 +149,7 @@ describeLocal("P4 protected production role admission on real disposable 74-tabl
     const tables = await database().client.unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 74) throw new Error("P4 requires exactly 74 real tables with VideoLab schema v22.");
+    if (tables[0]?.count !== await canonicalTestTableCount()) throw new Error("PostgreSQL schema differs from reviewed table inventory.");
 
     // Grant only operations explicitly verified by the three production checks.
     // In particular NEVER GRANT any app access to the training-subject marker.

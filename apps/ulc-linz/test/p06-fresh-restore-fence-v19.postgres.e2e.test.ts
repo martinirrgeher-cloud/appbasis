@@ -1,3 +1,4 @@
+import { historicalV19Manifest } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -79,22 +80,9 @@ suite("P06 published 48-migration restore/fresh-install fencing", () => {
     created = true;
     db = createPostgresDatabase(isolated.toString());
 
-    const manifest = JSON.parse(
-      await readFile(new URL("../appbasis.database.json", import.meta.url), "utf8"),
-    ) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
-    const currentPaths = manifest.owners.flatMap(o => o.migrations);
-    const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
-    const v20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
-    const v21 = "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
-    const v22 = "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql";
-    if (manifest.owners.length !== 8 || currentPaths.length !== 51 ||
-        new Set(currentPaths).size !== 51 || lifecycle?.schemaVersion !== 22 ||
-        lifecycle.migrations.length !== 22 || currentPaths.at(-3) !== v20 || currentPaths.at(-2) !== v21 || currentPaths.at(-1) !== v22) {
-      throw new Error("P06 refuses ambiguous or incomplete canonical v20 owner manifest.");
-    }
-    // This test must still rehearse the historically published v19 restore.
-    // The known additive v20–v22 migrations are explicitly excluded, never guessed.
-    const paths = currentPaths.slice(0, -3);
+    const manifest = await historicalV19Manifest();
+    const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle")!;
+    const paths = manifest.owners.flatMap(o => o.migrations);
     const v19 = "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
     if (paths.length !== 48 || new Set(paths).size !== 48 ||
         paths.at(-1) !== v19 ||

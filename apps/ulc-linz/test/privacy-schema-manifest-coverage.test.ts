@@ -1,3 +1,4 @@
+import { canonicalTestMigrations, canonicalTestTableCount, historicalV19Manifest } from "./canonical-test-schema";
 import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
@@ -193,4 +194,23 @@ describe("ULC P01 declared-schema privacy inventory coverage (no DB writes)", ()
     expect(inventory.m5.restoreReconciliation).toContain("fail-closed");
     expect(inventory.m5.unknownPersistentTable).toBe("fail-closed");
   });
+});
+
+it("shared current schema guard rejects missing, duplicated and reordered migrations independently of historical v19", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../appbasis.database.json",import.meta.url),"utf8"));
+  const paths = await canonicalTestMigrations(manifest);
+  expect(paths.length).toBe(manifest.owners.flatMap((owner: {migrations:string[]})=>owner.migrations).length);
+  expect(await canonicalTestTableCount()).toBeGreaterThan(0);
+  for (const mutate of [
+    (x:typeof manifest)=>x.owners.at(-1).migrations.pop(),
+    (x:typeof manifest)=>x.owners.at(-1).migrations.push(x.owners.at(-1).migrations[0]),
+    (x:typeof manifest)=>x.owners.at(-1).migrations.reverse(),
+    (x:typeof manifest)=>x.owners.at(-1).schemaVersion++,
+  ]) {
+    const changed=structuredClone(manifest);mutate(changed);
+    await expect(canonicalTestMigrations(changed)).rejects.toThrow();
+  }
+  const historical=await historicalV19Manifest();
+  expect(historical.owners.flatMap(o=>o.migrations)).toHaveLength(48);
+  expect(historical.owners.at(-1)?.schemaVersion).toBe(19);
 });
