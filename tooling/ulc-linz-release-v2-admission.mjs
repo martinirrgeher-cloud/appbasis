@@ -91,6 +91,7 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
 // changes through this generic maintenance path.
 export function verifyV2MaintenancePrefix({
   baseline,mainSha,compare,segments,finalChanges,finalPr,reviewedAppSafePath,
+  allowReviewedAppPrefix=false,
 }={}){
   must(typeof reviewedAppSafePath==="function"&&
     baseline&&SHA.test(baseline.sourceSha||"")&&SHA.test(mainSha||"")&&
@@ -104,7 +105,15 @@ export function verifyV2MaintenancePrefix({
     finalPr?.merged===true&&typeof finalPr.merged_at==="string"&&
     finalPr.merge_commit_sha===mainSha&&finalPr.base?.ref==="main",
     "maintenance needs 1-6 independently reviewed squashes and final safe app");
+  must(typeof allowReviewedAppPrefix==="boolean", "invalid reviewed prefix mode");
+  if(allowReviewedAppPrefix){
+    must(finalPr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      finalPr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+      finalPr.user?.login==="martinirrgeher-cloud"&&SHA.test(finalPr.head?.sha||""),
+      "final reviewed app PR identity invalid");
+  }
   let previous=baseline.sourceSha;
+  let appPrefix=false;
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
@@ -116,14 +125,24 @@ export function verifyV2MaintenancePrefix({
       s.verifiedPRGates===true&&s.verifiedReview===true&&
       s.verifiedMainCI===true,
       "maintenance PR identity, linear ancestry, exact-head review or CI invalid");
-    must(Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
+    const testOnly=Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
       s.changes.every(x=>
         (x.status==="A"||x.status==="M")&&
         reviewedAppSafePath(x.path)&&
         (/^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path)||
          /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(x.path)))&&
-      s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/")),
-      "maintenance prefixes may only add/modify safe ULC tests and docs");
+      s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
+    const reviewedApp=allowReviewedAppPrefix&&Array.isArray(s.changes)&&
+      s.changes.length>0&&s.changes.length<=60&&s.changes.every(x=>
+        (x.status==="A"||x.status==="M")&&reviewedAppSafePath(x.path))&&
+      s.changes.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path)||
+        /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/src\//.test(x.path))&&
+      ["FAST","STANDARD"].includes(classifyReleaseChanges(s.changes,{
+        baseSha:previous,headSha:commit,
+      }).risk);
+    must(testOnly||reviewedApp,
+      "prefix must be independently reviewed safe ULC tests or noncritical app source");
+    appPrefix ||= reviewedApp;
     previous=commit;
   }
   must(finalChanges.length<=60&&
@@ -141,7 +160,7 @@ export function verifyV2MaintenancePrefix({
     version:1,lastLiveSource:baseline.sourceSha,
     sourceCommits:Object.freeze(segments.map(s=>s.pr.merge_commit_sha)),
     latestSource:mainSha,
-    sourceMode:"reviewed-source-only-maintenance-then-app",
+    sourceMode:appPrefix?"reviewed-bounded-app-chain":"reviewed-source-only-maintenance-then-app",
     seed:false,noProviderMutation:true,
   });
 }
@@ -159,7 +178,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     Array.isArray(compare.commits)&&compare.commits.length===1&&
     compare.commits[0]?.sha===mainSha;
-  // One signed-source PR, or a bounded reviewed test/docs maintenance chain.
+  // One signed-source PR, or a bounded independently reviewed noncritical chain.
   const retirement=maintenanceEvidence?.mode==="tp01-reviewed-critical-retirement"
     ?verifyReviewedRetirementBridge({
       baseline,mainSha,compare,finalPr:pr,
@@ -195,6 +214,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       segments:maintenanceEvidence.segments,
       finalChanges:maintenanceEvidence.finalChanges,
       reviewedAppSafePath:safePath,
+      allowReviewedAppPrefix:maintenanceEvidence.mode==="reviewed-bounded-app-chain",
     });
   must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
@@ -213,6 +233,17 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     /^[AMD]$/.test(x.status||"")&&typeof x.path==="string"&&
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
+  if(maintenance?.sourceMode==="reviewed-bounded-app-chain"){
+    must(changes.every(x=>(x.status==="A"||x.status==="M")&&safePath(x.path)),
+      "cumulative reviewed app chain contains a protected path or deletion");
+    must(["FAST","STANDARD"].includes(classifyReleaseChanges(changes,{
+      baseSha:baseline.sourceSha,headSha:mainSha,
+    }).risk), "cumulative reviewed app chain is not noncritical");
+    const segmentPaths=new Set([...maintenanceEvidence.segments.flatMap(s=>s.changes),
+      ...maintenanceEvidence.finalChanges].map(x=>x.path));
+    must(changes.every(x=>segmentPaths.has(x.path)),
+      "cumulative changed paths missing from exact reviewed segments");
+  }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
   if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2){
     must(changes.every(x=>safePath(x.path)),
