@@ -270,6 +270,39 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       });
     });
 
+    it("F3 prevents inclusive date overlaps and reopens the original interval on same-day reassignment", async () => {
+      const connection = requiredConnection();
+      const repository = new PostgresAthleteMasterdataRepository(connection.client);
+      const org = "f3-membership-intervals";
+      const group = await repository.createTrainingGroup(org, {name:"U14",shortName:"U14",sortOrder:1});
+      const athlete = await repository.createAthlete(org, {firstName:"Test",lastName:"Interval",birthYear:2012});
+      const [dates] = await connection.client.unsafe(
+        "SELECT to_char(CURRENT_DATE,'YYYY-MM-DD') AS today, to_char(CURRENT_DATE-1,'YYYY-MM-DD') AS yesterday, to_char(CURRENT_DATE+1,'YYYY-MM-DD') AS tomorrow");
+      if (!dates) throw new Error("Missing database date fixture");
+      const date = String(dates.today), old = String(dates.yesterday), next = String(dates.tomorrow);
+      const input = {athleteId:athlete.id, groupId:group.id};
+      const assign = (startedOn:string, endedOn?:string) => connection.client.begin(
+        tx => createUlcAthleteGroupAssignment(tx,org,{...input,startedOn,...(endedOn === undefined ? {} : {endedOn})}));
+      const end = () => connection.client.begin(tx=>endUlcAthleteGroupAssignment(tx,org,athlete.id,group.id));
+      await assign(old);
+      await expect(assign(date,date)).rejects.toThrow(/already active/);
+      expect(await end()).toBe(true);
+      const results = await Promise.allSettled([assign(date),assign(date)]);
+      expect(results.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+      expect(results.filter(x=>x.status==="rejected")).toHaveLength(1);
+      expect(results.find(x=>x.status==="fulfilled")).toMatchObject({
+        value:{startedOn:old,endedOn:null},
+      });
+      const snapshot = await repository.readOrganizationSnapshot(org);
+      expect(snapshot.athleteGroupMemberships.filter(m=>m.athleteId===athlete.id&&m.groupId===group.id))
+        .toEqual([expect.objectContaining({startedOn:old,endedOn:null})]);
+      expect(await end()).toBe(true);
+      await expect(assign(date,date)).rejects.toThrow(/already active/);
+      await expect(assign(old,date)).rejects.toThrow(/already active/);
+      await expect(assign(next)).resolves.toMatchObject({startedOn:next,endedOn:null});
+      await expect(assign(date)).rejects.toThrow(/already active/);
+    });
+
     it("reactivates archived athletes without reopening group history or changing contacts or other tenants", async () => {
       const repository = new PostgresAthleteMasterdataRepository(requiredConnection().client);
       const tenant = "verein-restoration";

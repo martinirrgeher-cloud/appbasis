@@ -18,6 +18,8 @@ import "./ulc-linz-scoped-production-lifecycle.test.mjs";
 // Mandatory in the protected Production preflight: run all F11 positive/negative gates.
 import "./ulc-linz-f11-reviewed-cumulative-bridge.test.mjs";
 import "./ulc-linz-production-only-vl05.test.mjs";
+import "./ulc-linz-production-only-f3.test.mjs";
+import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
 } from "./ulc-linz-release-v2-admission.mjs";
@@ -555,4 +557,23 @@ test("VL06 exact reviewed successor accepts only the bounded source diff",()=>{
   fail({...input,baseline:{...baseline,sourceSha:PREVIOUS}});
   fail({...input,mainCiPassed:false});
   fail({...input,issueComments:[],reviews:[]});
+});
+
+test("F3 critical recovery admission requires exact cumulative diff and independent final review",()=>{
+  const prior={pr:maintenancePr(986,F3_MAIN,F3_HEAD),previousSha:F3_BASE,
+    changes:F3_PREDECESSOR_PATHS,verifiedPRGates:true,verifiedMainCI:true,
+    verifiedReview:false,verifiedF3Finding:true};
+  const input={...good,baseline:{...baseline,sourceSha:F3_BASE},
+    pr:maintenancePr(987,SHA,HEAD),
+    compare:{status:"ahead",total_commits:2,commits:[{sha:F3_MAIN},{sha:SHA}]},
+    changes:F3_CUMULATIVE_PATHS,maintenanceEvidence:{mode:F3_MODE,segments:[prior],
+      finalChanges:F3_RECOVERY_PATHS}};
+  const admitted=admitV2Release(input);
+  assert.equal(admitted.sourceMode,F3_MODE);
+  assert.equal(admitted.risk,"CRITICAL");
+  fail({...input,issueComments:[]});
+  fail({...input,mainCiPassed:false});
+  assert.throws(()=>admitV2Release({...input,maintenanceEvidence:{...input.maintenanceEvidence,
+    segments:[{...prior,verifiedF3Finding:false}]}}),/F3 RELEASE STOP/);
+  assert.throws(()=>admitV2Release({...input,changes:F3_CUMULATIVE_PATHS.slice(1)}),/F3 RELEASE STOP/);
 });
