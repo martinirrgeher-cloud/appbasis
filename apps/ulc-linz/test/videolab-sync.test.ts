@@ -3,6 +3,7 @@ import {
   parseVideoLabMeasurement,
   parseVideoLabCatalog,
   VideoLabValidationError,
+  VideoLabMeasurementDeletedError,
   type VideoLabMeasurement,
   type PostgresUlcVideoLabRepository,
 } from "../worker/videolab-postgres";
@@ -79,7 +80,7 @@ describe("VideoLab endpoint isolation", () => {
     const del = new URL("https://ulc.example/api/modules/videolab/statistics/run-123");
     const req = () => new Request(del, { method: "DELETE", body: JSON.stringify({ removeFromStatistics: true }) });
     const remove = vi.fn(async () => undefined);
-    const scoped = { ...deps, repository: { remove } as unknown as PostgresUlcVideoLabRepository };
+    const scoped = { ...deps, repository: { removePermanently: remove } as unknown as PostgresUlcVideoLabRepository };
     expect((await videoLabHttpResponse(req(), del, { ...scoped, authorizeStatistics: vi.fn(async () => ({ organizationId: "club", canEdit: false })) })).status).toBe(403);
     const { authorizeStatistics: removedAuthorization, ...missingAuthorization } = scoped;
     void removedAuthorization;
@@ -88,6 +89,18 @@ describe("VideoLab endpoint isolation", () => {
     expect((await videoLabHttpResponse(req(), del, scoped)).status).toBe(200);
     expect(remove).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledWith("club", "run-123");
+  });
+  it("reports a centrally deleted measurement as gone, even for an authorized publisher", async () => {
+    const response = await videoLabHttpResponse(new Request(url, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + "b".repeat(64), Origin: "https://holy-base-908c.martin-irrgeher.workers.dev" },
+      body: JSON.stringify({ ...valid, includeInStatistics: true }),
+    }), url, { ...deps, repository: {
+      ...repository,
+      save: vi.fn(async () => { throw new VideoLabMeasurementDeletedError(); }),
+    } as unknown as PostgresUlcVideoLabRepository });
+    expect(response.status).toBe(410);
+    expect((await response.json() as {error: string}).error).toBe("MEASUREMENT_PERMANENTLY_DELETED");
   });
   it("does not grant statistics publishing through athlete-edit alone", async () => {
     const response = await videoLabHttpResponse(new Request(url, {

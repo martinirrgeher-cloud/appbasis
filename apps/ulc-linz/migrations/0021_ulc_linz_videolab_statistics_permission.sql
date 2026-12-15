@@ -48,3 +48,72 @@ JOIN appbasis_permission_principal_revoke x ON x.principal_id=m.identity_id
 WHERE m.source_role='admin'
 AND x.capability_id IN ('ulc-linz:module:athletes:view','ulc-linz:module:athletes:edit')
 ON CONFLICT DO NOTHING;
+
+--> statement-breakpoint
+-- Permanent central deletion stores only a 32-byte scoped digest, never the
+-- athlete, video, original ID, timestamps, splits, note or catalog payload.
+-- No direct runtime grants to this table.
+CREATE TABLE public.ulc_linz_video_statistic_deleted (
+  measurement_key bytea PRIMARY KEY CHECK (octet_length(measurement_key)=32)
+);
+--> statement-breakpoint
+CREATE FUNCTION public.ulc_linz_video_statistic_delete(p_organization text, p_id text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp
+AS $delete$
+BEGIN
+  IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'VideoLab statistics deletion requires READ COMMITTED.' USING ERRCODE='25001';
+  END IF;
+  IF p_organization IS NULL OR length(p_organization) NOT BETWEEN 1 AND 200
+     OR p_id IS NULL OR p_id !~ '^[a-zA-Z0-9_-]{1,120}$' THEN
+    RAISE EXCEPTION 'Invalid VideoLab statistics identifier.' USING ERRCODE='22023';
+  END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'videolab-statistics:' || p_organization || pg_catalog.chr(31) || p_id,0));
+  -- Idempotent, including a concurrent external unpublish. A marker is
+  -- exclusively scoped to the authenticated caller's organization.
+  INSERT INTO public.ulc_linz_video_statistic_deleted(measurement_key)
+  VALUES (pg_catalog.sha256(pg_catalog.convert_to(p_organization || pg_catalog.chr(31) || p_id,'UTF8')))
+  ON CONFLICT DO NOTHING;
+  DELETE FROM public.ulc_linz_video_measurement WHERE organization_id=p_organization AND id=p_id;
+  RETURN true;
+END;
+$delete$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.ulc_linz_video_statistic_delete(text,text) FROM PUBLIC;
+--> statement-breakpoint
+CREATE FUNCTION public.ulc_linz_video_statistic_write_fence()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp
+AS $fence$
+BEGIN
+  IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'VideoLab statistics writes require READ COMMITTED.' USING ERRCODE='25001';
+  END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'videolab-statistics:' || NEW.organization_id || pg_catalog.chr(31) || NEW.id,0));
+  IF EXISTS (SELECT 1 FROM public.ulc_linz_video_statistic_deleted
+    WHERE measurement_key=pg_catalog.sha256(pg_catalog.convert_to(NEW.organization_id || pg_catalog.chr(31) || NEW.id,'UTF8'))) THEN
+    RAISE EXCEPTION 'VideoLab measurement permanently deleted.' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$fence$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.ulc_linz_video_statistic_write_fence() FROM PUBLIC;
+--> statement-breakpoint
+-- Alphabetically after the existing subject fence; both remain in force.
+CREATE TRIGGER ulc_linz_video_measurement_z_statistics_fence
+BEFORE INSERT OR UPDATE ON public.ulc_linz_video_measurement
+FOR EACH ROW EXECUTE FUNCTION public.ulc_linz_video_statistic_write_fence();
+--> statement-breakpoint
+DO $statistics_acl$
+BEGIN
+  IF current_database()='neondb' AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ulc_linz_application'
+  ) THEN
+    GRANT EXECUTE ON FUNCTION public.ulc_linz_video_statistic_delete(text,text) TO ulc_linz_application;
+  END IF;
+END;
+$statistics_acl$;

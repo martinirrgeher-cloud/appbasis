@@ -2,7 +2,6 @@ import {
   createAthlete,
   createAthleteContact,
   createAthleteGroupMembership,
-  MasterdataValidationError,
   createTrainer,
   createTrainerGroupMembership,
   createTrainingGroup,
@@ -542,16 +541,6 @@ export class PostgresAthleteMasterdataRepository {
        WHERE a.id = $2
          AND a.organization_id = $1
          AND a.is_active = true
-         AND ($5::date IS NOT NULL OR NOT EXISTS (
-           SELECT 1 FROM appbasis_athlete_group_membership existing
-           WHERE existing.organization_id = $1 AND existing.athlete_id = $2
-             AND existing.group_id = $3 AND existing.ended_on IS NULL
-         ))
-       ON CONFLICT (organization_id, athlete_id, group_id, started_on) DO UPDATE
-         SET ended_on = NULL, updated_at = now()
-         WHERE appbasis_athlete_group_membership.ended_on = CURRENT_DATE
-           AND appbasis_athlete_group_membership.started_on = CURRENT_DATE
-           AND EXCLUDED.ended_on IS NULL
        RETURNING organization_id, athlete_id, group_id,
                  started_on::text AS started_on,
                  ended_on::text AS ended_on`,
@@ -563,22 +552,9 @@ export class PostgresAthleteMasterdataRepository {
         membership.endedOn,
       ],
     );
-    if (rows.length === 0) throw new MasterdataValidationError("Group membership unavailable or already active.");
     return singleRow(rows, (row) =>
       athleteGroupMembershipFromRow(row, normalizedOrganizationId),
     );
-  }
-
-  async endAthleteGroupMembership(organizationId: string, athleteId: string, groupId: string): Promise<boolean> {
-    const rows = await this.#client.unsafe(
-      `UPDATE appbasis_athlete_group_membership
-       SET ended_on = GREATEST(CURRENT_DATE, started_on), updated_at = now()
-       WHERE organization_id = $1 AND athlete_id = $2 AND group_id = $3 AND ended_on IS NULL
-       RETURNING athlete_id`,
-      [requiredIdentifier(organizationId, 'Organization id'),
-       requiredIdentifier(athleteId, 'Athlete id'), requiredIdentifier(groupId, 'Training group id')],
-    );
-    return rows.length > 0;
   }
 
   async createTrainerGroupMembership(

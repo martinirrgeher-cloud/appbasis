@@ -2,6 +2,7 @@ import {
   PostgresAthleteMasterdataRepository,
 } from "@appbasis/athletes";
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
+import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
 import { createPostgresDatabase } from "@appbasis/database/postgres-runtime";
 import {
   createPostgresIdentityApplicationRuntime,
@@ -584,16 +585,14 @@ export async function createGeneratedPostgresApplicationRuntime(
       ) {
         // Serialize add/end requests for one athlete. The following INSERT
         // sees the committed membership state after taking this row lock.
-        return applicationSql.begin(async (transaction) => {
-          await transaction.unsafe("SELECT id FROM appbasis_athlete WHERE organization_id=$1 AND id=$2 FOR UPDATE", [organizationId,input.athleteId]);
-          return new PostgresAthleteMasterdataRepository(transaction).createAthleteGroupMembership(organizationId,input);
-        });
+        return applicationSql.begin((transaction) =>
+          createUlcAthleteGroupAssignment(transaction, organizationId, input),
+        );
       },
       endAthleteGroupMembership(organizationId: string, athleteId: string, groupId: string) {
-        return applicationSql.begin(async (transaction) => {
-          await transaction.unsafe("SELECT id FROM appbasis_athlete WHERE organization_id=$1 AND id=$2 FOR UPDATE", [organizationId,athleteId]);
-          return new PostgresAthleteMasterdataRepository(transaction).endAthleteGroupMembership(organizationId,athleteId,groupId);
-        });
+        return applicationSql.begin((transaction) =>
+          endUlcAthleteGroupAssignment(transaction, organizationId, athleteId, groupId),
+        );
       },
       createTrainerGroupMembership(
         organizationId: string,

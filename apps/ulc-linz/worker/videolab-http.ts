@@ -3,6 +3,7 @@
 import {
   PostgresUlcVideoLabRepository,
   VideoLabValidationError,
+  VideoLabMeasurementDeletedError,
   parseVideoLabMeasurement,
   parseVideoLabCatalog,
 } from "./videolab-postgres";
@@ -183,7 +184,7 @@ export async function videoLabHttpResponse(
     let input;
     try { input = JSON.parse(raw); } catch { return reply({ error: "EXPLICIT_STATISTICS_REQUIRED" }, 400); }
     if (input?.removeFromStatistics !== true) return reply({ error: "EXPLICIT_STATISTICS_REQUIRED" }, 400);
-    await repo.remove(scope.organizationId, id);
+    await repo.removePermanently(scope.organizationId, id);
     return reply({ deleted: true });
   }
 
@@ -220,6 +221,8 @@ export async function videoLabHttpResponse(
       if (!saved) return reply({ error: "ATHLETE_OR_CATALOG_MISMATCH_OR_OLD_REVISION" }, 409, external);
       return reply({ saved: true, id: measurement.id }, 200, external);
     } catch (error) {
+      if (error instanceof VideoLabMeasurementDeletedError)
+        return reply({ error: "MEASUREMENT_PERMANENTLY_DELETED" }, 410, external);
       if (error instanceof VideoLabValidationError || error instanceof SyntaxError)
         return reply({ error: error instanceof VideoLabValidationError ? error.code : "INVALID_JSON" }, 400, external);
       throw error;

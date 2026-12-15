@@ -87,9 +87,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
     const paths = manifest.owners.flatMap(owner => owner.migrations);
     const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 50 || new Set(paths).size !== 50 ||
-        lifecycle?.schemaVersion !== 21 || lifecycle.migrations.length !== 21 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql")
+    if (paths.length !== 51 || new Set(paths).size !== 51 ||
+        lifecycle?.schemaVersion !== 22 || lifecycle.migrations.length !== 22 ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
       const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
@@ -100,7 +100,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const tables = await client().unsafe(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    expect(Number(tables[0]?.n)).toBe(73);
+    expect(Number(tables[0]?.n)).toBe(74);
     expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
     const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
     expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
@@ -147,6 +147,26 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const listed = await repo.list(ORGANIZATION, "2026-12-14", "2026-12-14");
     expect(listed.map(item => item.id)).toContain(run.id);
     expect(listed[0]?.marks).toEqual(run.marks);
+  });
+
+  it("permanently deletes only a scoped result and blocks all later revisions including concurrent replay", async () => {
+    const repo = repository();
+    const run = measurement("vl-permanent-delete", ATHLETE);
+    expect(await repo.save(ORGANIZATION, run)).toBe(true);
+    await repo.removePermanently(OTHER_ORGANIZATION, run.id);
+    expect(await count(run.id)).toBe(1);
+    const [replay, deletion] = await Promise.allSettled([
+      repo.save(ORGANIZATION, { ...run, revisionMs: run.revisionMs + 1 }),
+      repo.removePermanently(ORGANIZATION, run.id),
+    ]);
+    expect(deletion.status).toBe("fulfilled");
+    expect(["fulfilled","rejected"]).toContain(replay.status);
+    await repo.removePermanently(ORGANIZATION, run.id);
+    expect(await count(run.id)).toBe(0);
+    await expect(repo.save(ORGANIZATION, { ...run, revisionMs: run.revisionMs + 2 }))
+      .rejects.toThrow("VideoLab measurement permanently deleted.");
+    expect((await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).map(x=>x.id)).not.toContain(run.id);
+    expect(await repo.save(ORGANIZATION, measurement("vl-new-after-delete", ATHLETE))).toBe(true);
   });
 
   it("defaults to opt-in, denies cross-organization and stale checkbox changes, retains history when disabled",async()=>{
