@@ -1,6 +1,6 @@
 # ULC Linz – verbindlicher Release- und Rollback-Betrieb
 
-**Aktualisiert 13.12.2026 (B33, Source-only).** Diese Anleitung ersetzt den früher hier beschriebenen gekoppelten Stage→Production-Workflow `ulc-linz-worker-release.yml`. Dessen historischer Freigabeweg wurde in B30 stillgelegt. Ältere T-/K-/B-Runbooks und signierte Nachweise bleiben historische Belege, aber sind **keine aktuellen Startanleitungen**.
+**Aktualisiert 15.12.2026 (AP8, Source-only).** Diese Anleitung ersetzt den früher hier beschriebenen gekoppelten Stage→Production-Workflow `ulc-linz-worker-release.yml`. Dessen historischer Freigabeweg wurde in B30 stillgelegt. Ältere T-/K-/B-Runbooks und signierte Nachweise bleiben historische Belege, aber sind **keine aktuellen Startanleitungen**.
 
 ## Zwei getrennte dauerhafte Operatoren
 
@@ -21,13 +21,13 @@ Kein Release durch Merge, Push oder diese Dokumentation. Jeder Provider-Write er
 
 **Keine SQL-Migration, Rechte-/ACL-Änderung, Secret-Rotation, Hyperdrive-/Neon-/R2-Konfigurationsänderung, Datenlöschung oder Restore-Promotion über diesen Worker-only-Release.** Diese Vorgänge benötigen eigene Sicherheits- und Betreiberfreigaben.
 
-## Aktuelle wichtige Einschränkung: B32 bis zum nächsten Produktivrelease
+## Kumulierte Wartung und geschützte Source-Admission
 
-Der letzte **durch GitHub erfolgreich bestätigte** Production-only-Lauf `#49126433675` vom 13.12.2026 signierte Source `8b93b54a28a746dec07ba7b408f9a4355da3d146`. Danach wurden in B32/B32.2/B32.3 historische Workflows gelöscht, und parallel gab es Trainingsplan-Quelländerungen.
+B32 und die späteren Wartungspakete (B42, TEST-01–07, F1/F2) haben historische Operatoren und Prüfpfade konsolidiert. Die frühere B32-Sperre bezog sich auf den damaligen Quellstand und ist kein aktueller pauschaler Blocker. Der F2-Produktivabschluss ist in [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7749233103) dokumentiert.
 
-Der bestehende V2-Quellvertrag erlaubt nur klar definierte Wartungssequenzen. **Der neue kumulierte Stand ist nicht allein durch grüne CI für den nächsten Produktivlauf freigegeben.** Vor einem weiteren Production-GO muss der exakte heutige Main→Live-Diff gegen die V2-Admission inklusive Löschungen, PR-Reviews, GitHub-Workflow-Nachweisen und Risikogates **ohne Provider-Writes** erfolgreich geprüft werden. Keine erfundene neue Live-Baseline, keine pauschale Ausnahme für Workflowlöschungen und keine Testabschaltung.
+Für jeden weiteren Release gilt weiterhin: den tatsächlichen letzten signierten Receipt und Provider-Livezustand lesen, den vollständigen heutigen Main→Live-Diff inklusive Löschungen, PR-Reviews, GitHub-Workflow-Nachweisen und Risikogates gegen die aktuelle V2-Admission prüfen. Bei nicht zugelassenem Diff STOP; keine pauschale Ausnahme, keine Testabschaltung, kein erfundener Live-Pin. Ein früheres F2-GO autorisiert keinen späteren Release.
 
-Der Branch `main` war zuletzt nicht GitHub-seitig geschützt; der Release-Runner erzwingt deshalb die vollständigen Source-/CI-/Review-Prüfungen selbst. Eine zusätzliche GitHub-Branch-Protection ist separat zu bewerten.
+Den tatsächlichen Main-Branch-Schutz live prüfen; die unabhängigen Source-/CI-/Review-Prüfungen des Release-Runners bleiben erforderlich. Stage ist separat freizugeben und zu verifizieren.
 
 ## Historische Belege und Datenschutz
 
@@ -36,4 +36,4 @@ Der Branch `main` war zuletzt nicht GitHub-seitig geschützt; der Release-Runner
 - Datenschutzinformation: öffentlich unter `/datenschutz` und über die Anmeldeseite verlinkt; **kein automatischer E-Mail-Rundversand**. Für Eltern/Betroffene ohne App-Zugang bleibt eine geeignete gesonderte Information nach DSGVO zu prüfen und nachzuweisen. Historische T02-Entwurfs- und T10-GO-Nachweise bleiben aus Integritätsgründen unverändert; siehe [T11-Statusentscheidung](../docs/ULC-LINZ-T11-LIVE-RELEASE.md).
 - GitHub-Issue [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716) ist die zentrale technische Übergabe.
 
-**Dieses Runbook bewirkt keine Produktionsfreigabe.** Cloudflare, Neon, PostgreSQL, Backup, Secrets, Rollen und Runtime bleiben durch B33 unverändert.
+**Dieses Runbook bewirkt keine Produktionsfreigabe.** Eine Dokumentationsänderung verändert weder Cloudflare, Neon, PostgreSQL, Backup, Secrets, Rollen noch Runtime.
