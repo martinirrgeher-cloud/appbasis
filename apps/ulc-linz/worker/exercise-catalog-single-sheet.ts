@@ -23,7 +23,7 @@ import {
   ULC_EXERCISE_CATALOG_EXTENSION_HEADERS,
 } from "./exercise-catalog-exchange";
 import type { UlcExerciseCatalogOverview } from "./exercise-catalog-service";
-import { planUlcImportSimilarities, type UlcImportSimilarityPlanRow } from "./exercise-catalog-import-similarities";
+import { planUlcImportSimilarities, normalizeUlcImportExerciseName, type UlcImportSimilarityPlanRow } from "./exercise-catalog-import-similarities";
 
 type Mode = "template"|"export";
 type Row = XlsxSheetRow;
@@ -53,10 +53,10 @@ function active(catalog:UlcExerciseCatalogOverview,kind:Option["kind"]):readonly
 function uniq(values:readonly string[]):readonly string[]{
   return [...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,"de"));
 }
-function ensureUniqueLabels(values:readonly string[],kind:string):void{
+function ensureUniqueLabels(values:readonly string[],kind:string,normalize=NORMALIZE):void{
   const seen=new Set<string>();
   for(const name of values){
-    const normalized=NORMALIZE(name);
+    const normalized=normalize(name);
     if(seen.has(normalized))fail(kind+" enthält doppelte Bezeichnungen: "+name);
     seen.add(normalized);
   }
@@ -225,7 +225,7 @@ export function createUlcExerciseCatalogSingleSheetWorkbook(
   const headers=columnsFor(counts);
   const rows=[headers];
   if(mode==="export"){
-    ensureUniqueLabels(catalog.items.map(x=>x.name),"Übungsname");
+    ensureUniqueLabels(catalog.items.map(x=>x.name),"Übungsname",normalizeUlcImportExerciseName);
     for(const item of [...exportItems].sort((a,b)=>a.name.localeCompare(b.name,"de")))
       rows.push(valuesFor(item,catalog,counts));
   }

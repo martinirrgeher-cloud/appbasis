@@ -712,7 +712,7 @@ export async function createUlcExerciseCatalogImportPreviewToken(
   });
   const stateDigest = await sha256Hex(new TextEncoder().encode(catalogState));
   const tokenSource = new TextEncoder().encode(
-    "appbasis.exercise-catalog.import-apply/v1\n" +
+    "appbasis.exercise-catalog.import-apply/v2\n" +
       fileDigest +
       "\n" +
       stateDigest,

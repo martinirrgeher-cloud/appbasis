@@ -3865,6 +3865,7 @@ async function exerciseCatalogImportPreviewResponse(
         apply: {
           available:
             preview.summary.errors === 0 &&
+            (!preview.singleSheet || runtime.exerciseCatalogImportTransaction!==undefined) &&
             preview.summary.create + preview.summary.update > 0,
           previewToken,
         },
@@ -3968,7 +3969,12 @@ async function exerciseCatalogImportApplyResponse(
     };
     const result=runtime.exerciseCatalogImportTransaction===undefined
       ? await run(runtime.exerciseCatalog,false)
-      : await runtime.exerciseCatalogImportTransaction(access.organizationId,service=>run(service,true));
+      : await runtime.exerciseCatalogImportTransaction(access.organizationId,service=>run(service,true)).catch(error=>{
+        if(error instanceof UlcExerciseCatalogImportFileError || error instanceof UlcExerciseCatalogImportApplyError)throw error;
+        // Transport failure at COMMIT may have unknown outcome. Do not claim rollback.
+        throw new UlcExerciseCatalogImportApplyError("INVALID_IMPORT_PREVIEW",
+          "Der Import konnte nicht bestätigt werden. Bitte Katalog neu laden und Datei erneut prüfen.");
+      });
     return Response.json(
       { result },
       {

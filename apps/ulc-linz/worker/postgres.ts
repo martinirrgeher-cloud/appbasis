@@ -757,8 +757,11 @@ export async function createGeneratedPostgresApplicationRuntime(
           const assertScope=(org:string)=>{
             if(org!==organizationId)throw new Error("Catalog import organization boundary crossed.");
           };
+          // Group rows and vocabulary are locked for the whole import.
+          const vocabulary=await exerciseCatalogOptions.list(organizationId,tx);
+          const groupSnapshot=await masterdata.readOrganizationSnapshot(organizationId);
           const boundOptions={
-            list:(org:string)=>{assertScope(org);return exerciseCatalogOptions.list(org,tx);},
+            async list(org:string){assertScope(org);return vocabulary;},
             async withReadLock<R>(org:string,fn:()=>Promise<R>):Promise<R>{assertScope(org);return fn();},
             async withWriteLock<R>(org:string,fn:()=>Promise<R>):Promise<R>{assertScope(org);return fn();},
           };
@@ -767,7 +770,8 @@ export async function createGeneratedPostgresApplicationRuntime(
               mode:options.exerciseCatalogRuntimeMode??"legacy",
               sql:applicationSql,vocabulary:boundOptions,catalogImportTransaction:tx,
             }),
-            masterdata,options:boundOptions,
+            masterdata:{async readOrganizationSnapshot(org:string){assertScope(org);return groupSnapshot;}},
+            options:boundOptions,
           });
           return callback({
             list:(org,actor)=>{assertScope(org);return boundService.list(org,actor);},
