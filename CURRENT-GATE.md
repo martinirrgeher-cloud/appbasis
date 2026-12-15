@@ -1,6 +1,16 @@
 # AppBasis – Current Gate
 
-## AKTUELL: ULC Linz T45 – Excel-Import stabilisieren und geschützten Worker-only-Release einrichten (08.12.2026)
+## AKTUELL: ULC Linz – kanonische Wartung und getrennte Produktiv-/Stage-Releases (15.12.2026)
+
+- **Operative Aufgaben und Abnahmen:** ausschließlich [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716), insbesondere die jüngsten Abschluss- und Übergabekommentare; Main-SHA, CI, Review und tatsächliche Release-Identität stets live prüfen.
+- F1 und F2 sind im dokumentierten fachlichen Umfang abgenommen ([F1-Abnahme](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7748051673), [F2-Abnahme](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7749233103)). Die früheren T29/T41/T45- und M6-Pilot-Gates sind keine aktuellen Startanleitungen. TEST-01–07 sind als Source-Wartung über #990/#991 übernommen; historische Fixtures und aktuelle Schutzprüfungen bleiben getrennt.
+- **Einziger regulärer Worker-Releasepfad:** [kanonisches Release-Runbook](tooling/ULC-LINZ-RELEASE.md), mit getrennten Production-only- und Stage-Operatoren, explizitem Betreiber-GO, aktuellem signiertem Receipt und fail-closed Admission. Alte Migrationen/Operatoren nicht erneut ausführen. Stage-Parität ist gesondert nachzuweisen; kein automatischer Stage-Abgleich, keine Echtdaten-Spiegelung.
+- Nächste getrennte Arbeitspakete: VideoLab (3), UI-Konsolidierung (4), Restbereinigung (8). Nur nachweisbar obsolete Quellen und Tests entfernen, keine Schutzgates oder historischen Integritätsnachweise blind löschen. Keine neuen Workflows ohne zwingenden Bedarf. Keine Provider-, Datenbank-, Rechte-, Secrets- oder Release-Aktion ohne gesonderte Freigabe.
+- Arbeitsregeln: [AGENTS.md](AGENTS.md). Alle nachstehenden Gate-Berichte sind historisch, auch wenn sie in ihrem ursprünglichen Kontext einen aktuellen Zustand beschreiben; daraus keine erneute Freigabe oder offenen Aufgaben ableiten.
+
+---
+
+## HISTORISCH: ULC Linz T45 – Excel-Import stabilisieren und geschützten Worker-only-Release einrichten (08.12.2026)
 
 **Wahrheitsstand – technisch und fachlich nachgewiesen:**
 - Die **PRODUKTIV-Datenbank** besitzt seit dem T41-Cutover **70 Tabellen**, inklusive dynamischer Übungskatalog-Optionen. Letzter read-only Neon-Readback: 5 Übungen (4 Skip-Übungen + bisherige Testübung), 32 Optionswerte. Dynamische Auswahllisten/Stammdaten-UI vom Betreiber PASS; der kompatibel aus dem unveränderten App-Original-OOXML erzeugte Einblatt-XLSX-Import wurde produktiv angewendet.
@@ -36,7 +46,7 @@
 
 ---
 
-## AKTUELL: ULC Linz – T29 Quellcode abgeschlossen, T30 geschützte Backend-Vorprüfung (06.12.2026)
+## HISTORISCH: ULC Linz – T29 Quellcode abgeschlossen, T30 geschützte Backend-Vorprüfung (06.12.2026)
 
 **Aktuelle vollständige Soll-Ist-Inventur:** [ULC-Linz-Iststand Produktion/Test 06.12.2026](docs/ULC-LINZ-ISTSTAND-PROD-TEST-2026-12-06.md). **Einzige operative To-do-Liste:** [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716). Regeln: [AGENTS.md](AGENTS.md).
 
