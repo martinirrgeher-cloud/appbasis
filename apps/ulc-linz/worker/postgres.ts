@@ -224,6 +224,9 @@ export interface GeneratedPostgresApplicationRuntime {
   kidsStatistics?: Pick<PostgresUlcU12StatisticsRepository, "read">;
   youthCategories: Pick<PostgresUlcYouthCategoryRepository, "list" | "create" | "update">;
   exerciseCatalog: ReturnType<typeof createUlcExerciseCatalogService>;
+  /** Only protected runtime may open the atomic catalog import transaction. */
+  exerciseCatalogImportTransaction?: <T>(organizationId:string,
+    callback:(service:Pick<ReturnType<typeof createUlcExerciseCatalogService>,"list"|"create"|"update">)=>Promise<T>)=>Promise<T>;
   /** Separate T54 preview-only wiring; absent = fail-closed 503 endpoint. */
   exerciseCatalogOptions?: Pick<PostgresUlcExerciseOptionRepository,"list"|"save">;
   trainingBlocks: UlcTrainingBlockService;
@@ -743,6 +746,36 @@ export async function createGeneratedPostgresApplicationRuntime(
       masterdata: athleteMasterdata,
       ...(exerciseCatalogOptions===undefined?{}:{options:exerciseCatalogOptions}),
     });
+    // One scoped transaction holds the existing exclusive vocabulary/catalog
+    // lock, rechecks the preview token, then creates all source rows and edges.
+    // Bind ALL import reads/writes to this transaction; no nested pool calls.
+    const exerciseCatalogImportTransaction=exerciseCatalogOptions===undefined?undefined:
+      async <T>(organizationId:string,callback:(service:Pick<ReturnType<typeof createUlcExerciseCatalogService>,"list"|"create"|"update">)=>Promise<T>):Promise<T>=>{
+        return await exerciseCatalogOptions.withWriteLock(organizationId,async tx=>{
+          const masterdata=new PostgresAthleteMasterdataRepository(tx);
+          await masterdata.lockTrainingGroupsForRead(organizationId);
+          const assertScope=(org:string)=>{
+            if(org!==organizationId)throw new Error("Catalog import organization boundary crossed.");
+          };
+          const boundOptions={
+            list:(org:string)=>{assertScope(org);return exerciseCatalogOptions.list(org,tx);},
+            async withReadLock<R>(org:string,fn:()=>Promise<R>):Promise<R>{assertScope(org);return fn();},
+            async withWriteLock<R>(org:string,fn:()=>Promise<R>):Promise<R>{assertScope(org);return fn();},
+          };
+          const boundService=createUlcExerciseCatalogService({
+            repository:createUlcExerciseCatalogRuntimeRepository({
+              mode:options.exerciseCatalogRuntimeMode??"legacy",
+              sql:applicationSql,vocabulary:boundOptions,catalogImportTransaction:tx,
+            }),
+            masterdata,options:boundOptions,
+          });
+          return callback({
+            list:(org,actor)=>{assertScope(org);return boundService.list(org,actor);},
+            create:(org,actor,input)=>{assertScope(org);return boundService.create(org,actor,input);},
+            update:(org,actor,id,input)=>{assertScope(org);return boundService.update(org,actor,id,input);},
+          });
+        });
+      };
     // Verified block usage remains OFF by default and is admitted only after
     // its original role/privilege/guard proof completed above.
     const blockRepository = new PostgresTrainingBlockRepository(applicationSql);
@@ -820,6 +853,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       u14Statistics, kidsStatistics,
       youthCategories,
       exerciseCatalog,
+      ...(exerciseCatalogImportTransaction===undefined?{}:{exerciseCatalogImportTransaction}),
       ...(exerciseCatalogOptions===undefined?{}:{exerciseCatalogOptions}),
       trainingBlocks,
       trainingPlans,

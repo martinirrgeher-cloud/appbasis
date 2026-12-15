@@ -1048,6 +1048,17 @@ export class PostgresAthleteMasterdataRepository {
     return rows.length;
   }
 
+  /** Caller must hold a transaction for the lifetime of these read locks.
+   * Group renames, deactivation and deletion cannot interleave with a catalog
+   * import using this group snapshot. No cross-tenant rows are locked. */
+  async lockTrainingGroupsForRead(organizationId: string): Promise<void> {
+    const org=requiredIdentifier(organizationId,'Organization id');
+    await this.#client.unsafe(
+      "SELECT id FROM appbasis_training_group WHERE organization_id = $1 ORDER BY id FOR SHARE",
+      [org],
+    );
+  }
+
   async readOrganizationSnapshot(
     organizationId: string,
   ): Promise<AthleteMasterdataSnapshot> {

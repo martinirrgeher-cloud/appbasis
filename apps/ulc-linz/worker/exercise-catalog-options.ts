@@ -153,8 +153,8 @@ function rowOption(row:Record<string,unknown>): UlcExerciseOption {
 export class PostgresUlcExerciseOptionRepository {
   readonly #sql:UlcExerciseOptionSqlClient;
   constructor(sql:UlcExerciseOptionSqlClient){this.#sql=sql;}
-  async list(organizationId:string):Promise<readonly UlcExerciseOption[]>{
-    const rows=await this.#sql.unsafe([
+  async list(organizationId:string,tx:UlcExerciseOptionTx=this.#sql):Promise<readonly UlcExerciseOption[]>{
+    const rows=await tx.unsafe([
       "SELECT kind,key,label,parent_key,input_type,unit,sort_order,revision,is_active",
       "FROM public.ulc_linz_exercise_option",
       "WHERE organization_id=$1",

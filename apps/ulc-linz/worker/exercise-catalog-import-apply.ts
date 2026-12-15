@@ -90,6 +90,7 @@ export async function applyUlcExerciseCatalogImportPreview({
   organizationId,
   actorPrincipalId,
   service,
+  atomic=false,
   now = () => new Date(),
 }: {
   preview: UlcExerciseCatalogImportPreview;
@@ -98,6 +99,8 @@ export async function applyUlcExerciseCatalogImportPreview({
   organizationId: string;
   actorPrincipalId: string;
   service: UlcExerciseCatalogImportMutationService;
+  /** True only when the caller owns a real transaction covering preview and apply. */
+  atomic?: boolean;
   now?: () => Date;
 }): Promise<UlcExerciseCatalogImportResult> {
   if (!/^e6f3-v1\.[0-9a-f]{64}$/.test(expectedPreviewToken)) {
@@ -124,6 +127,15 @@ export async function applyUlcExerciseCatalogImportPreview({
       "INVALID_IMPORT_PREVIEW",
       "Die Importvorschau enthält Fehler und darf nicht angewendet werden.",
     );
+  }
+
+  if(preview.singleSheet && !atomic){
+    throw new UlcExerciseCatalogImportApplyError("INVALID_IMPORT_PREVIEW",
+      "Einblatt-Import benötigt eine gemeinsame geschützte Datenbanktransaktion.");
+  }
+  if(atomic){
+    const results=await applyAtomicRows(preview,organizationId,actorPrincipalId,service);
+    return buildResult(results,actualPreviewToken,now);
   }
 
   const results: UlcExerciseCatalogImportResultRow[] = [];
@@ -189,6 +201,86 @@ export async function applyUlcExerciseCatalogImportPreview({
     }
   }
 
+  return buildResult(results,actualPreviewToken,now);
+}
+
+async function applyAtomicRows(
+  preview:UlcExerciseCatalogImportPreview,
+  organizationId:string,
+  actorPrincipalId:string,
+  service:UlcExerciseCatalogImportMutationService,
+):Promise<UlcExerciseCatalogImportResultRow[]>{
+  const ids=new Map<string,string>();
+  const createdNames=new Map<string,string>();
+  // Validate the complete plan before even the first INSERT.
+  const rowByKey=new Map(preview.rows.map(row=>[row.recordKey,row] as const));
+  if(rowByKey.size!==preview.rows.length)throw new UlcExerciseCatalogImportApplyError(
+    "INVALID_IMPORT_PREVIEW","Doppelte Datensatz-Schlüssel im Import.");
+  for(const row of preview.rows){
+    if(row.action==="update" && !row.matchedExerciseId)
+      throw new UlcExerciseCatalogImportApplyError("INVALID_IMPORT_PREVIEW","Übungs-ID für Aktualisierung fehlt.");
+    if(preview.singleSheet && row.similarityTargets===undefined)
+      throw new UlcExerciseCatalogImportApplyError("INVALID_IMPORT_PREVIEW","Ähnlichkeitsplanung fehlt.");
+    for(const target of row.similarityTargets??[]){
+      if(target.kind==="new" && rowByKey.get(target.recordKey)?.action!=="create")
+        throw new UlcExerciseCatalogImportApplyError("INVALID_IMPORT_PREVIEW","Neue Zielübung fehlt im Import.");
+    }
+  }
+  try{
+    // Phase 1: allocate real IDs for ALL new rows; no relationships yet.
+    for(const row of preview.rows){
+      if(row.action!=="create")continue;
+      const created=await service.create(organizationId,actorPrincipalId,{
+        ...ulcExerciseCatalogImportDraftToInput(row.draft),similarExerciseIds:[],
+      });
+      ids.set(row.recordKey,created.id);
+      createdNames.set(row.recordKey,created.name);
+    }
+    // Phase 2: complete every changed row, using only real persisted IDs.
+    // The full symmetric union prevents later rows from deleting an edge.
+    const results:UlcExerciseCatalogImportResultRow[]=[];
+    for(const row of preview.rows){
+      if(row.action==="skip"){
+        results.push(Object.freeze({
+          rowNumber:row.rowNumber,recordKey:row.recordKey,requestedAction:row.action,
+          outcome:"skipped" as const,exerciseId:row.matchedExerciseId,name:row.draft.name,
+          code:"UNCHANGED",message:"Unverändert; keine Datenmutation erforderlich.",
+        }));
+        continue;
+      }
+      const id=row.action==="create"?ids.get(row.recordKey):row.matchedExerciseId;
+      if(!id)throw new Error("Missing persisted exercise ID.");
+      const targets=row.similarityTargets===undefined?row.draft.similarExerciseIds:
+        row.similarityTargets.map(target=>{
+          if(target.kind==="existing")return target.id;
+          const resolved=ids.get(target.recordKey);
+          if(!resolved)throw new Error("Missing persisted similarity target.");
+          return resolved;
+        });
+      const related=[...new Set(targets)].sort();
+      if(related.includes(id))throw new Error("Self similarity in resolved import.");
+      if(row.action==="create" && related.length===0){
+        results.push(successRow(row,"created",id,createdNames.get(row.recordKey)??row.draft.name));
+        continue;
+      }
+      const updated=await service.update(organizationId,actorPrincipalId,id,{
+        ...ulcExerciseCatalogImportDraftToInput(row.draft),similarExerciseIds:related,
+      });
+      results.push(successRow(row,row.action==="create"?"created":"updated",updated.id,updated.name));
+    }
+    return results;
+  }catch(error){
+    // No per-row catch/continue: let the outer transaction roll EVERYTHING back.
+    const failure=importFailure(error);
+    throw new UlcExerciseCatalogImportApplyError("INVALID_IMPORT_PREVIEW",
+      "Der gesamte Import wurde zurückgesetzt. "+
+      (failure.code==="IMPORT_APPLY_FAILED"?"Eine Übung oder Verknüpfung konnte nicht gespeichert werden.":failure.message)+
+      " Bitte Datei erneut prüfen.");
+  }
+}
+
+function buildResult(results:UlcExerciseCatalogImportResultRow[],actualPreviewToken:string,
+  now:()=>Date):UlcExerciseCatalogImportResult{
   const result = Object.freeze({
     contractVersion: ULC_EXERCISE_CATALOG_IMPORT_RESULT_VERSION,
     previewToken: actualPreviewToken,

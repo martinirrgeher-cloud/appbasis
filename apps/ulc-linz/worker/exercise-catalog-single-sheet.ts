@@ -219,13 +219,14 @@ function singleSheetXml(catalog:UlcExerciseCatalogOverview,rows:string[][],count
 }
 export function createUlcExerciseCatalogSingleSheetWorkbook(
   catalog:UlcExerciseCatalogOverview,mode:Mode,
+  exportItems:readonly CatalogItem[]=catalog.items,
 ):Uint8Array{
-  const counts=slotCounts(catalog,mode);
+  const counts=slotCounts({...catalog,items:exportItems},mode);
   const headers=columnsFor(counts);
   const rows=[headers];
   if(mode==="export"){
     ensureUniqueLabels(catalog.items.map(x=>x.name),"Übungsname");
-    for(const item of [...catalog.items].sort((a,b)=>a.name.localeCompare(b.name,"de")))
+    for(const item of [...exportItems].sort((a,b)=>a.name.localeCompare(b.name,"de")))
       rows.push(valuesFor(item,catalog,counts));
   }
   const xml=singleSheetXml(catalog,rows,counts);
