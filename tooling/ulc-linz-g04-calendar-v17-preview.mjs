@@ -41,70 +41,36 @@ function refuse(message) {
   throw new UlcG04CalendarPreviewError(message);
 }
 
+// Validate the historical calendar boundary independently of later features.
+export function classifyG04CalendarOwner(owner) {
+  const paths = owner?.migrations;
+  const version = owner?.schemaVersion;
+  if (!Array.isArray(paths) || !Number.isInteger(version) ||
+      paths.length !== version || new Set(paths).size !== paths.length ||
+      !paths.every((path, i) => typeof path === "string" &&
+        path.startsWith("apps/ulc-linz/migrations/" + String(i).padStart(4, "0") + "_") &&
+        path.endsWith(".sql")) || paths[15] !== PRIOR) return "invalid";
+  if (version === 16 && !paths.includes(FILE)) return "historical";
+  if (version < 18 || paths[16] !== FILE ||
+      paths[17] !== "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" ||
+      (version >= 19 && paths[18] !== "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql")) return "invalid";
+  return "published";
+}
+
 export async function loadG04CalendarPreviewPlan({ repositoryRoot = process.cwd() } = {}) {
   const owner = ULC_LINZ_LIFECYCLE_DATABASE_OWNER;
   const manifest = JSON.parse(await readFile(resolve(
     repositoryRoot, "apps/ulc-linz/appbasis.database.json",
   ), "utf8"));
   const matches = manifest?.owners?.filter((entry) => entry.id === owner.id);
-  const originalV16 = owner.schemaVersion === 16 &&
-    owner.migrations.length === 16 &&
-    owner.migrations[15] === PRIOR &&
-    !owner.migrations.includes(FILE);
-  const publishedV18 = owner.schemaVersion === 18 &&
-    owner.migrations.length === 18 &&
-    owner.migrations[15] === PRIOR &&
-    owner.migrations[16] === FILE &&
-    owner.migrations[17] ===
-      "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql";
-  const publishedV19 = owner.schemaVersion === 19 &&
-    owner.migrations.length === 19 &&
-    owner.migrations[15] === PRIOR &&
-    owner.migrations[16] === FILE &&
-    owner.migrations[17] ===
-      "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
-    owner.migrations[18] ===
-      "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
-  const publishedV20 = owner.schemaVersion === 20 &&
-    owner.migrations.length === 20 &&
-    owner.migrations[15] === PRIOR &&
-    owner.migrations[16] === FILE &&
-    owner.migrations[17] ===
-      "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
-    owner.migrations[18] ===
-      "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
-    owner.migrations[19] ===
-      "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
-  const publishedV21 = owner.schemaVersion === 21 &&
-    owner.migrations.length === 21 &&
-    owner.migrations[15] === PRIOR &&
-    owner.migrations[16] === FILE &&
-    owner.migrations[17] ===
-      "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
-    owner.migrations[18] ===
-      "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
-    owner.migrations[19] ===
-      "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" &&
-    owner.migrations[20] === "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
-  const publishedV22 = owner.schemaVersion === 22 &&
-    owner.migrations.length === 22 &&
-    owner.migrations[15] === PRIOR &&
-    owner.migrations[16] === FILE &&
-    owner.migrations[17] ===
-      "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
-    owner.migrations[18] ===
-      "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
-    owner.migrations[19] ===
-      "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" &&
-    owner.migrations[20] === "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" &&
-    owner.migrations[21] === "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql";
+  const publication = classifyG04CalendarOwner(owner);
   if (manifest.application !== "ulc-linz" ||
       manifest.manifestVersion !== 1 ||
       manifest.dialect !== "postgresql" ||
       matches?.length !== 1 ||
       JSON.stringify(matches[0]) !== JSON.stringify(owner) ||
-      !(originalV16 || publishedV18 || publishedV19 || publishedV20 || publishedV21 || publishedV22)) {
-    refuse("G-04 requires the exact v16 historical or published v18/v19/v20/v21/v22 calendar owner.");
+      publication === "invalid") {
+    refuse("G-04 requires the exact historical v16 or canonical published calendar owner.");
   }
   const sql = await readFile(resolve(repositoryRoot, FILE), "utf8");
   const statements = sql.split("--> statement-breakpoint")
@@ -131,7 +97,7 @@ export async function loadG04CalendarPreviewPlan({ repositoryRoot = process.cwd(
     migrationRole: MIGRATION_ROLE,
     schemaVersion: 17,
     migrationPath: FILE,
-    canonicalPublished: publishedV18 || publishedV19 || publishedV20 || publishedV21 || publishedV22,
+    canonicalPublished: publication === "published",
     statements: Object.freeze(statements),
     productionChanged: false,
   });

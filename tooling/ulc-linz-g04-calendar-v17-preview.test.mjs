@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   classifyG04CalendarPreview,
+  classifyG04CalendarOwner,
   loadG04CalendarPreviewPlan,
   migrateG04CalendarPreview,
   UlcG04CalendarPreviewError,
@@ -60,7 +61,7 @@ const current = {
   }],
 };
 
-test("G-04.2c plan retains exact v17 DDL for canonical published v22", async () => {
+test("G-04.2c plan retains exact v17 DDL for canonical published schema", async () => {
   const plan = await loadG04CalendarPreviewPlan({ repositoryRoot: root });
   assert.equal(plan.schemaVersion, 17);
   assert.equal(plan.environment, "generated-preview-ulc-linz");
@@ -78,10 +79,21 @@ test("G-04.2c plan retains exact v17 DDL for canonical published v22", async () 
     root, "apps/ulc-linz/appbasis.database.json",
   ), "utf8"));
   const owner = manifest.owners.find((item) => item.id === "ulc-linz-lifecycle");
-  assert.equal(owner.schemaVersion, 22);
-  assert.equal(owner.migrations.length, 22);
-  assert.equal(owner.migrations.at(-1),"apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql");
+  assert.equal(classifyG04CalendarOwner(owner), "published");
   assert.equal(owner.migrations[16], plan.migrationPath);
+  const extended = {...owner, schemaVersion: owner.schemaVersion + 1,
+    migrations: [...owner.migrations,
+      "apps/ulc-linz/migrations/" + String(owner.schemaVersion).padStart(4, "0") + "_unrelated_feature.sql"]};
+  assert.equal(classifyG04CalendarOwner(extended), "published");
+  assert.equal(classifyG04CalendarOwner({...extended, schemaVersion: owner.schemaVersion}), "invalid");
+  assert.equal(classifyG04CalendarOwner({...extended, migrations: extended.migrations.map((p,i) =>
+    i === 16 ? "apps/ulc-linz/migrations/0016_wrong.sql" : p)}), "invalid");
+  assert.equal(classifyG04CalendarOwner({...extended, migrations: extended.migrations.map((p,i) =>
+    i === 17 ? "apps/ulc-linz/migrations/0017_wrong.sql" : p)}), "invalid");
+  assert.equal(classifyG04CalendarOwner({...extended, migrations: extended.migrations.map((p,i) =>
+    i === 18 ? "apps/ulc-linz/migrations/0018_wrong.sql" : p)}), "invalid");
+  assert.equal(classifyG04CalendarOwner({...extended, migrations: extended.migrations.map((p,i) =>
+    i === 19 ? extended.migrations[18] : p)}), "invalid");
   for (const statement of plan.statements) {
     assert.doesNotMatch(statement, /\b(?:DROP|TRUNCATE|DELETE\s+FROM|ALTER\s+TABLE)\b/i);
   }
@@ -180,7 +192,7 @@ test("G-04.2d refuses even explicitly requested apply until privacy and restore 
   assert.equal(factoryCalls, 0);
 });
 
-test("G-04.2d published v22 refuses old one-off migrate, even with apply=true",async()=> {
+test("G-04.2d published schema refuses old one-off migrate, even with apply=true",async()=> {
   let connections=0;
   await assert.rejects(
     migrateG04CalendarPreview({apply:true}, {

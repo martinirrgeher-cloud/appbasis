@@ -73,12 +73,12 @@ test("B25: T11 attestation and T28 source builder stay retired; current protecte
     ".github/workflows/ulc-linz-production-only-release.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml"
   ])assert.equal(existsSync(at(current)),true,"preserved recovery/source or safety verifier missing: "+current);
-  // B41: historical T29 signed T23/Stage rebuild is not a current release guard.
-  // Keep the archival T29 builder, but never reintroduce its expensive test.
-  assert.equal(existsSync(at("tooling/ulc-linz-t29-dual-feature-source.test.mjs")),false,
-    "historical T29 reconstruction test must stay retired");
-  assert.ok(!ci.includes("./tooling/ulc-linz-t29-dual-feature-source.test.mjs"),
-    "historic T29 reconstruction cannot return to canonical CI");
+  // Historical T24/T29 source rebuilds are superseded by canonical release guards.
+  for (const path of ["tooling/ulc-linz-t29-dual-feature-source.test.mjs",
+    "tooling/ulc-linz-stage-production-parity.test.mjs"]) {
+    assert.equal(existsSync(at(path)),false,"historical reconstruction must stay retired: "+path);
+    assert.ok(!ci.includes("./"+path),"historic reconstruction cannot return to canonical CI: "+path);
+  }
   for(const file of readdirSync(at(".github/workflows")).filter(x=>/\.ya?ml$/.test(x))){
     const source=readFileSync(at(".github/workflows/"+file),"utf8");
     for(const path of retiredStandaloneReleaseSources){

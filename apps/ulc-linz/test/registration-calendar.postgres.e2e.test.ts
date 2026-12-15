@@ -42,20 +42,18 @@ if (!databaseUrl) {
       )) as { owners: readonly { migrations: readonly string[] }[] };
       const installed = manifest.owners.flatMap((owner) => owner.migrations);
       const candidate = "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql";
-      // Calendar v17 remains last in the 49-file v20/catalog-v6/documentation-v3 chain. Install
-      // every canonical migration ONCE in this disposable database, including
+      // Install every canonical migration ONCE in this disposable database, including
       // the forward-only post-v18 training-subject fence reconciliation.
       // Never replay the historical candidate on an existing Preview.
       const originalFence =
         "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql";
       const restoredFence =
         "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
-      if (!installed.includes(candidate) || installed.length !== 51 ||
-          new Set(installed).size !== 51 ||
+      if (!installed.includes(candidate) || !installed.includes(originalFence) ||
+          !installed.includes(restoredFence) || new Set(installed).size !== installed.length ||
           installed.indexOf(candidate) !== installed.indexOf(originalFence) - 1 ||
-          installed.indexOf(restoredFence) !== installed.indexOf(originalFence) + 1 ||
-          installed.at(-4) !== restoredFence || installed.at(-3) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" || installed.at(-2) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" || installed.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql") {
-        throw new Error("G-04 current v22 calendar/fence release manifest is incomplete.");
+          installed.indexOf(restoredFence) !== installed.indexOf(originalFence) + 1) {
+        throw new Error("G-04 canonical calendar/fence migration sequence is incomplete.");
       }
       for (const path of installed) {
         const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");

@@ -248,8 +248,7 @@ jobs:
           node --test \
             ./tooling/ulc-linz-live-logout-hotfix.test.mjs \
             ./tooling/ulc-linz-t23-production-release.test.mjs \
-            ./tooling/ulc-linz-t23-production-workflow.test.mjs \
-            ./tooling/ulc-linz-stage-production-parity.test.mjs
+            ./tooling/ulc-linz-t23-production-workflow.test.mjs
 
       - name: B19 retired one-off production releases stay absent (offline only)
         run: node --test ./tooling/ulc-linz-retired-oneoff-production-releases.test.mjs
