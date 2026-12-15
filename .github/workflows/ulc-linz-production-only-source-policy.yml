@@ -1,4 +1,6 @@
-# B12 permanent Production-only release source/security gate. NO PROVIDER access.
+# B12/B42 permanent Production-only source/security gate. NO PROVIDER access.
+# Cover all direct imports of release-v2-admission and production-only-release;
+# regression test fails CI if another direct import lacks pull_request/push paths.
 name: ULC Permanent Production-only Source Policy (NO DEPLOY)
 
 on:
@@ -7,6 +9,14 @@ on:
     paths:
       - "tooling/ulc-linz-production-only-*.mjs"
       - "tooling/ulc-linz-release-v2-admission*.mjs"
+      - "tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs"
+      - "tooling/ulc-linz-release-provenance.mjs"
+      - "tooling/appbasis-release-v2-risk.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.mjs"
+      - "tooling/ulc-linz-t54-production-readiness.mjs"
+      - "tooling/ulc-linz-t45-worker-only-release.mjs"
+      - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
+      - "packages/database/src/node-runtime.mjs"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
@@ -16,6 +26,14 @@ on:
     paths:
       - "tooling/ulc-linz-production-only-*.mjs"
       - "tooling/ulc-linz-release-v2-admission*.mjs"
+      - "tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs"
+      - "tooling/ulc-linz-release-provenance.mjs"
+      - "tooling/appbasis-release-v2-risk.mjs"
+      - "tooling/ulc-linz-t41-production-evidence.mjs"
+      - "tooling/ulc-linz-t54-production-readiness.mjs"
+      - "tooling/ulc-linz-t45-worker-only-release.mjs"
+      - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
+      - "packages/database/src/node-runtime.mjs"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
