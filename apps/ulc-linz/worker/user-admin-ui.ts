@@ -98,6 +98,7 @@ export const ULC_USER_ADMIN_HTML = `
     </label>
     <p id="user-admin-profile-status" class="settings-note" aria-live="polite"></p>
     <p id="user-admin-access-scope" class="settings-note"></p>
+    <p class="user-admin-access-legend">– Kein Zugriff · Auge: Lesen · Stift: Bearbeiten</p>
     <p id="user-admin-access-message" class="message message--error" role="alert" hidden></p>
     <form id="user-admin-access-form">
       <div class="user-admin-access-list" id="user-admin-access-list"></div>
@@ -191,6 +192,9 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-access-choices { display: grid; grid-template-columns: repeat(3, var(--ab-touch-target)); gap: 0; }
 .user-admin-access-choices .button { min-width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 2px; font-size: .72rem; white-space: nowrap; border-radius: 6px; }
 .user-admin-access-choices .button[aria-pressed="true"] { font-weight: 700; }
+.user-admin-access-row > select[hidden] { display: none; }
+.user-admin-access-choices svg { width: 18px; height: 18px; pointer-events: none; }
+.user-admin-access-locked svg { width: 13px; height: 13px; vertical-align: middle; margin-right: 4px; }
 .user-admin-access-locked { text-align: right; color: var(--secondary); max-width: 146px; }
 .user-admin-access-footer > p { flex: 0 0 100%; margin: 0; }
 .user-admin-access-footer > .button { flex: 1; }
@@ -734,7 +738,10 @@ function updateUserAdminAccessDraft() {
   }
   if (userAdminElements.accessSave) userAdminElements.accessSave.disabled =
     userAdminBusy || !snapshot?.editable || count === 0;
-  if (userAdminElements.profile) userAdminElements.profile.disabled = userAdminBusy || !snapshot?.editable;
+  if (userAdminElements.profile) {
+    userAdminElements.profile.disabled = userAdminBusy || !snapshot?.editable;
+    userAdminElements.profile.value = profile?.id || "";
+  }
   for (const select of userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || []) {
     const module = snapshot?.modules.find(item => item.key === select.dataset.userAccessModule);
     if (!module) continue;
@@ -873,26 +880,29 @@ function renderUserAdminAccess() {
       const levelLabel = { none: "Kein Zugriff", view: "Lesen", edit: "Bearbeiten" };
       locked.textContent = unavailable ? "Nicht verfügbar" : (levelLabel[module.level] || "Unbekannt") + " · geschützt";
       locked.title = unavailable ? "Eltern-Doku serverseitig nicht verfügbar" : "Durch Rolle oder Kontostatus geschützt";
+      const lockIcon = document.createElement("span");
+      lockIcon.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
+      if (typeof locked.prepend === "function") locked.prepend(lockIcon);
       row.append(locked);
     } else {
       const choices = document.createElement("div");
       choices.className = "user-admin-access-choices";
       choices.setAttribute("role", "group");
       choices.setAttribute("aria-label", name.textContent);
-      for (const [value, shortLabel, label] of [
-        ["none", "–", "Kein Zugriff"], ["view", "Lesen", "Lesen"], ["edit", "Ändern", "Bearbeiten"],
+      for (const [value, label, icon] of [
+        ["none", "Kein Zugriff", '<path d="M5 12h14"/>'],
+        ["view", "Lesen", '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>'],
+        ["edit", "Bearbeiten", '<path d="m14 5 5 5M4 20l5-1L20 8l-5-5L4 14z"/>'],
       ]) {
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.userAccessChoice = value;
-        button.textContent = shortLabel;
+        button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + icon + '</svg>';
         button.title = label;
         button.setAttribute("aria-label", name.textContent + ": " + label);
         button.addEventListener("click", () => {
           if (userAdminBusy || select.disabled || userAdminAccessSnapshot !== snapshot) return;
           select.value = value;
-          if (userAdminElements.profile) userAdminElements.profile.value =
-            matchingUserAdminProfile(snapshot, userAdminAccessChoices())?.id || "";
           updateUserAdminAccessDraft();
         });
         choices.append(button);
