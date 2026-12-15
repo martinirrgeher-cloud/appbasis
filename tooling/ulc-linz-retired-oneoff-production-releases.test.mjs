@@ -454,6 +454,7 @@ const retiredB32PreviewOperators = Object.freeze([
   ".github/workflows/ulc-linz-e6g-c3b-preview-adoption.yml",
   ".github/workflows/ulc-linz-e6g-c3c-preview-cutover.yml",
   ".github/workflows/ulc-linz-e6h-preview-parity.yml",
+  ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
   ".github/workflows/ulc-linz-e7a5-preview.yml",
   ".github/workflows/ulc-linz-e7a6-preview.yml",
   ".github/workflows/ulc-linz-youth-v14-preview.yml",
@@ -466,7 +467,6 @@ test("B32: retired one-off preview migration and cutover dispatches stay absent"
   }
   for (const protectedPath of [
     ".github/workflows/ulc-linz-stage-worker-update.yml",
-    ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
     ".github/workflows/ulc-linz-e7b9-preview.yml",
     ".github/workflows/ulc-linz-k2-encrypted-backup.yml",
     ".github/workflows/ulc-linz-production-only-release.yml",
@@ -746,6 +746,13 @@ test("B42-P3 retired private M6 refresh operators have no remaining workflow cal
   const prod=readFileSync(at(".github/workflows/ulc-linz-production-only-release.yml"),"utf8");
   assert.ok(prod.includes("environment: m4-dr"));
   assert.ok(prod.includes("ULC-PRODUCTION-ONLY-APPROVED"));
+  assert.match(prod,/workflow_dispatch:/);
+  assert.match(prod,/refs\/heads\/main/);
+  assert.match(prod,/GITHUB_RUN_ATTEMPT/);
+  for(const path of [".github/workflows/ulc-linz-stage-worker-update.yml",".github/workflows/ulc-linz-t23-production-rollback.yml"])
+    assert.match(readFileSync(at(path),"utf8"),/workflow_dispatch:/);
+  for(const path of [".github/workflows/ulc-linz-production-only-source-policy.yml",".github/workflows/ulc-linz-k2-offline-restore.yml"])
+    assert.ok(existsSync(at(path)),"protected source or recovery operator missing: "+path);
   for(const phase of ["preflight","build","upload","deploy","record"])
     assert.ok(prod.includes("node tooling/ulc-linz-production-only-release.mjs "+phase),"canonical release phase missing: "+phase);
   const closed=readFileSync(at(".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml"),"utf8");
@@ -753,11 +760,96 @@ test("B42-P3 retired private M6 refresh operators have no remaining workflow cal
 });
 
 
-test("B42-P3: no live code/test may load removed refresh workflow YAML",()=>{
+test("B42-P3/AP8: no live code/test may load retired operator or standalone guard",()=>{
   const retiredNames=[
     "m6-ulc-production-runtime-refresh-config.yml",
     "m6-ulc-private-production-refresh-deploy.yml",
+    "ulc-linz-d4-post-migration-reconcile.yml",
+    "ulc-linz-d4-migration-apply.yml",
+    "ulc-linz-e4e-d-preview-schema-inspect.yml",
+    "ulc-linz-e6h-preview-runtime-refresh.yml",
+    "ulc-linz-g04-e6h-preview-release.test.mjs",
+    "current-preview-refresh-workflow.test.ts",
+    "m6-ulc-private-preingress-documentation-auth-smoke.yml",
+    "m6-ulc-application-hyperdrive-role-reconcile.yml",
+    "ulc-linz-m6-application-hyperdrive-role-reconcile.mjs",
+    "ulc-linz-m6-application-hyperdrive-role-reconcile.test.mjs",
+    "t08-private-preingress-auth-smoke.mjs",
+    "ulc-linz-m6-t08-private-preingress.test.mjs",
+    "ulc-linz-p1-preview-69-reconcile.mjs",
+    "ulc-linz-p1-preview-69-reconcile.test.mjs",
+    "ulc-linz-b32-5b-release-assistant-retirement.test.mjs",
   ];
+  for(const path of [
+    ".github/workflows/ulc-linz-d4-post-migration-reconcile.yml",
+    ".github/workflows/ulc-linz-d4-migration-apply.yml",
+    ".github/workflows/ulc-linz-e4e-d-preview-schema-inspect.yml",
+    ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
+    "tooling/ulc-linz-g04-e6h-preview-release.test.mjs",
+    "apps/ulc-linz/test/current-preview-refresh-workflow.test.ts",
+    ".github/workflows/m6-ulc-private-preingress-documentation-auth-smoke.yml",
+    ".github/workflows/m6-ulc-application-hyperdrive-role-reconcile.yml",
+    "tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.mjs",
+    "tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.test.mjs",
+    "apps/ulc-linz/tooling/t08-private-preingress-auth-smoke.mjs",
+    "tooling/ulc-linz-m6-t08-private-preingress.test.mjs",
+    "tooling/ulc-linz-p1-preview-69-reconcile.mjs",
+    "tooling/ulc-linz-p1-preview-69-reconcile.test.mjs",
+    "tooling/ulc-linz-b32-5b-release-assistant-retirement.test.mjs",
+    ".github/workflows/ulc-linz-release-assistant.yml",
+    "tooling/ulc-linz-release-assistant.mjs",
+    "tooling/ulc-linz-release-assistant.test.mjs",
+  ])assert.ok(!existsSync(at(path)),"retired operator or standalone guard restored: "+path);
+  const scripts=readFileSync(at("package.json"),"utf8");
+  const ci=readFileSync(at(".github/workflows/ci.yml"),"utf8");
+  assert.ok(ci.includes("./tooling/ulc-linz-retired-oneoff-production-releases.test.mjs"));
+  for(const name of [...retiredNames,"ulc-linz-release-assistant.test.mjs"])
+    assert.ok(!scripts.includes(name)&&!ci.includes(name),"retired guard still invoked: "+name);
+  // Retain the explicitly authorized D4 Preview lifecycle; never restore the
+  // historical push-triggered initial migration or its standalone ACL writer.
+  const d4=readFileSync(at(".github/workflows/ulc-linz-d4-preview.yml"),"utf8");
+  assert.match(d4,/workflow_dispatch:/);
+  assert.match(d4,/run: node \.\/tooling\/ulc-linz-d4-preview-database-access\.mjs >\/dev\/null/);
+  assert.match(d4,/run: node \.\/tooling\/ulc-linz-d4-preview-migrate\.mjs/);
+  assert.match(d4,/APPBASIS_APPLY_MIGRATIONS: \$\{\{ inputs\.apply/);
+  // E6H demanded the exact retired 69-table release state. Keep canonical
+  // Stage release/rollback and real calendar, ACL and historical classifier tests.
+  for(const path of [
+    "tooling/ulc-linz-b31-stage-contract.test.mjs",
+    "tooling/ulc-linz-stage-worker-update.test.mjs",
+    "tooling/ulc-linz-g04-calendar-v17-preview.test.mjs",
+    "tooling/ulc-linz-g04-direct-preview-preflight.test.mjs",
+    "apps/ulc-linz/test/registration-calendar-http.test.ts",
+    "apps/ulc-linz/test/registration-calendar-editor.test.ts",
+    "apps/ulc-linz/test/registration-calendar.postgres.e2e.test.ts",
+    "apps/ulc-linz/test/k04-canonical-stage-runtime-readiness.test.ts",
+  ])assert.ok(existsSync(at(path)),"current calendar/Stage or historical schema protection missing: "+path);
+  for(const path of [
+    "tooling/ulc-linz-b31-stage-contract.test.mjs",
+    "tooling/ulc-linz-stage-worker-update.test.mjs",
+    "tooling/ulc-linz-g04-calendar-v17-preview.test.mjs",
+    "tooling/ulc-linz-g04-direct-preview-preflight.test.mjs",
+  ])assert.ok(ci.includes("./"+path),"retained Stage or calendar guard must run in CI: "+path);
+  // T08 was a one-time pre-ingress synthetic permission grant/revoke test.
+  // Keep the actual documentation authorization and real PostgreSQL regression tests.
+  for(const path of [
+    "apps/ulc-linz/test/training-documentation-access.test.ts",
+    "apps/ulc-linz/test/training-documentation-group-scope.test.ts",
+    "apps/ulc-linz/test/p4-documentation-real-membership.postgres.e2e.test.ts",
+    "apps/ulc-linz/test/training-documentation-write-actor.test.ts",
+    "apps/ulc-linz/test/training-documentation-postgres-write-guard.test.ts",
+    "tooling/ulc-linz-m6-production-composition-gate-workflow.test.mjs",
+  ])assert.ok(existsSync(at(path)),"current documentation permission or composition guard missing: "+path);
+  assert.ok(scripts.includes("./tooling/ulc-linz-m6-production-composition-gate-workflow.test.mjs"));
+  // The private one-purpose role repair is retired; retain explicit protected
+  // general binding recovery and canonical provider origin validation.
+  for(const path of [
+    ".github/workflows/m6-ulc-production-db-binding.yml",
+    "tooling/ulc-linz-m6-production-hyperdrive.mjs",
+    "tooling/ulc-linz-m6-production-hyperdrive.test.mjs",
+    "tooling/ulc-linz-m6-production-db-binding-workflow.test.mjs",
+  ])assert.ok(existsSync(at(path)),"current binding recovery guard missing: "+path);
+  const violations=[];
   const pending=["tooling","apps","modules","packages",".github/workflows"].map(at);
   while(pending.length){
     const dir=pending.pop();
@@ -774,8 +866,8 @@ test("B42-P3: no live code/test may load removed refresh workflow YAML",()=>{
         continue; // This very test records the retired names in its negative guards.
       const source=readFileSync(full,"utf8");
       for(const retiredName of retiredNames)
-        assert.ok(!source.includes(retiredName),
-          "B42-P3 removed write-path still referenced by live source/test: "+full+" -> "+retiredName);
+        if(source.includes(retiredName))violations.push(full+" -> "+retiredName);
     }
   }
+  assert.deepEqual(violations,[],"retired operators still referenced by live source/test (complete inventory)");
 });

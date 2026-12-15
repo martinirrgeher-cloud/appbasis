@@ -311,6 +311,25 @@ async function latestStageEvidence(){
     "no independently signed Stage bootstrap receipt; manual recovery needed");
   return evidenceById(legacy.id);
 }
+// Acceptance is not a release action; reuse the read-only canonical checks.
+export async function verifyCanonicalStageAcceptance(){
+  await mainFence();
+  const actual=await snapshot(),previous=await latestStageEvidence();
+  must(actual.stageBuildSha===sha()&&previous.toBuildSha===sha()&&
+    previous.toStageVersion===actual.stageVersion&&previous.mode!=="legacy-p05",
+    "acceptance requires the current canonical main already released to Stage");
+  must(previous.stageBindingsDigest===bindingFingerprint(actual.stageBindings),
+    "live Stage differs from signed receipt");
+  const targets=await previewDatabase(),again=await snapshot();
+  must(again.stageVersion===actual.stageVersion&&
+    again.productionVersion===actual.productionVersion&&
+    bindingFingerprint(again.stageBindings)===bindingFingerprint(actual.stageBindings)&&
+    bindingFingerprint(again.productionBindings)===bindingFingerprint(actual.productionBindings),
+    "live versions or bindings drifted during acceptance preflight");
+  await attestOrigins(again,actual,targets);
+  await stageSmoke(sha());
+  return B31_STAGE_URL;
+}
 async function readState(){
   const x=JSON.parse(await readFile(STATE,"utf8"));
   must(x?.mainSha===sha()&&

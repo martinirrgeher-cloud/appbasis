@@ -1,720 +1,122 @@
-name: ULC E7B9 Training Plans Preview
-
-run-name: ULC E7B9 Preview · ${{ inputs.operation }}
+# AP8: acceptance only; no Worker release or schema migration action.
+name: ULC Linz – Testversion fachlich prüfen
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Explicit E7B9 isolated-preview operation
-        required: true
+        description: Authenticated acceptance on the existing canonical Stage
         type: choice
-        options:
-          - inspect
-          - migrate
-          - deploy
-          - accept
-          - deploy-accept
-      apply:
-        description: Explicitly authorize the selected mutating preview operation
+        options: [accept]
         required: true
+      apply:
+        description: Explicitly authorize attendance test data writes on Stage only
         type: boolean
         default: false
+        required: true
 
 permissions:
   contents: read
+  actions: read
+  deployments: read
 
 concurrency:
-  group: generated-preview-ulc-linz
+  group: m6-ulc-production-runtime-config
   cancel-in-progress: false
 
 jobs:
   preview:
-    name: E7B9 isolated preview ${{ inputs.operation }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'accept' && inputs.apply == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    environment:
-      name: generated-preview-ulc-linz
-    env:
-      APPBASIS_GENERATED_APP_ID: ulc-linz
-
+    timeout-minutes: 30
+    environment: generated-preview-ulc-linz
     steps:
-      - name: Require exact main preview scope
+      - name: Require explicit first-attempt Stage acceptance
         shell: bash
         env:
-          APPBASIS_REF: ${{ github.ref }}
+          ACCEPT: ${{ inputs.operation }}
+          APPLY: ${{ inputs.apply && '1' || '0' }}
         run: |
           set -euo pipefail
-          test "$APPBASIS_REF" = 'refs/heads/main' || {
-            echo 'ULC E7B9 preview operations are main-only.' >&2
-            exit 1
-          }
-
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$ACCEPT" = accept
+          test "$APPLY" = 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-e7b9-preview.yml@refs/heads/main" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with:
           version: 11.21.0
           run_install: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
       - name: Verify repository
         run: pnpm run verify:repo
 
-      - name: Render E7B9 repository plan
-        run: node ./tooling/ulc-linz-training-plans-preview.mjs plan
-
-      - name: Require explicit authorization for mutation
-        if: inputs.operation != 'inspect'
-        shell: bash
+      - name: Verify signed current canonical Stage, CI, database and isolated live bindings
+        id: stage
         env:
-          APPBASIS_APPLY: ${{ inputs.apply && '1' || '0' }}
-        run: |
-          set -euo pipefail
-          test "$APPBASIS_APPLY" = '1' || {
-            echo 'ULC E7B9 preview mutation was not explicitly authorized.' >&2
-            exit 1
-          }
-
-      - name: Validate and mask isolated preview database credentials
-        shell: bash
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: |
-          set -euo pipefail
-          for name in APPBASIS_MIGRATION_DATABASE_URL APPBASIS_DATABASE_URL APPBASIS_SECURITY_LOG_DATABASE_URL; do
-            value="${!name:-}"
-            test -n "$value" || {
-              echo "Missing protected input: $name" >&2
-              exit 1
-            }
-            echo "::add-mask::$value"
-          done
-          node --input-type=module <<'NODE'
-          import { validateUlcLinzD4PreviewDatabaseCredentials } from "./tooling/ulc-linz-d4-preview-hyperdrive.mjs";
-          const credentials = validateUlcLinzD4PreviewDatabaseCredentials({
-            migrationDatabaseUrl: process.env.APPBASIS_MIGRATION_DATABASE_URL,
-            applicationDatabaseUrl: process.env.APPBASIS_DATABASE_URL,
-            securityLogDatabaseUrl: process.env.APPBASIS_SECURITY_LOG_DATABASE_URL,
-          });
-          if (
-            credentials.migration.database !== "appbasis_ulc_linz_preview" ||
-            credentials.migration.user !== "appbasis_ulc_linz_preview_migration"
-          ) {
-            throw new Error("E7B9 database credential does not identify the exact isolated preview target.");
-          }
-          NODE
-
-      # Runtime operations run the equivalent fail-closed 'verify' steps below.
-      # Avoid a second remote DB inspection during deploy/accept; the separate
-      # migration path still inspects first to decide which schemas to apply.
-      # Training-blocks schema v4 verifies its schema-v3 baseline directly.
-      # The historical parity preview tool is intentionally not used after
-      # publishing the v4 module owner contract.
-
-      - name: Inspect current attendance preview state
-        if: inputs.operation == 'migrate' || inputs.operation == 'inspect'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-attendance-preview.mjs inspect
-
-      - name: Apply attendance schemas v4/v9
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_GENERATED_APP_ID: ulc-linz
-          APPBASIS_MIGRATION_TARGET: appbasis_ulc_linz_preview
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_MIGRATIONS: "1"
-          APPBASIS_APPLY_ATTENDANCE_PREVIEW: "1"
-        run: node ./tooling/ulc-linz-attendance-preview.mjs apply
-
-      - name: Require current attendance schema before runtime operation
-        if: inputs.operation != 'inspect'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-attendance-preview.mjs verify
-
-      - name: Inspect current training-blocks-v4 preview state
-        if: inputs.operation == 'migrate' || inputs.operation == 'inspect'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-training-blocks-v4-preview.mjs inspect
-
-      - name: Apply training-blocks schema v4
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_MIGRATIONS: "1"
-          APPBASIS_APPLY_TRAINING_BLOCKS_V4_PREVIEW: "1"
-        run: node ./tooling/ulc-linz-training-blocks-v4-preview.mjs apply
-
-      - name: Require current training-blocks-v4 schema before runtime operation
-        if: inputs.operation != 'inspect'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-training-blocks-v4-preview.mjs verify
-
-      # The published training-plans baseline now includes the downstream
-      # training-documentation owner. Inspect/apply documentation first:
-      # its own baseline contract requires the already-deployed training-plans-v2
-      # schema and therefore remains fail-closed without creating a dependency loop.
-      - name: Inspect current training-documentation preview state
-        if: inputs.operation == 'migrate' || inputs.operation == 'inspect'
-        id: training_documentation_state
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          RESULT="$(node ./tooling/ulc-linz-training-documentation-preview.mjs inspect)"
-          echo "$RESULT"
-          STATE="$(jq -r '.state' <<<"$RESULT")"
-          test "$STATE" = "current" || test "$STATE" = "migration-required"
-          echo "state=$STATE" >> "$GITHUB_OUTPUT"
-
-      - name: Apply training-documentation schema v1
-        if: inputs.operation == 'migrate' && steps.training_documentation_state.outputs.state == 'migration-required'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_MIGRATIONS: "1"
-          APPBASIS_APPLY_TRAINING_DOCUMENTATION_PREVIEW: "1"
-        run: node ./tooling/ulc-linz-training-documentation-preview.mjs apply
-
-      - name: Inspect current training-plans preview state
-        if: inputs.operation == 'migrate' || inputs.operation == 'inspect'
-        id: training_plans_state
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          RESULT="$(node ./tooling/ulc-linz-training-plans-preview.mjs inspect)"
-          echo "$RESULT"
-          STATE="$(jq -r '.state' <<<"$RESULT")"
-          test "$STATE" = "current" || test "$STATE" = "migration-required"
-          echo "state=$STATE" >> "$GITHUB_OUTPUT"
-
-      - name: Apply training-plans schema v2
-        if: inputs.operation == 'migrate' && steps.training_plans_state.outputs.state == 'migration-required'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_MIGRATIONS: "1"
-          APPBASIS_APPLY_TRAINING_PLANS_PREVIEW: "1"
-        run: node ./tooling/ulc-linz-training-plans-preview.mjs apply
-
-      - name: Inspect existing U12 schema-v12 preview state
-        if: inputs.operation == 'inspect' || inputs.operation == 'migrate'
-        id: u12_schema
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          RESULT="$(node ./tooling/ulc-linz-u12-preview.mjs inspect)"
-          echo "$RESULT"
-          STATE="$(jq -r '.state' <<<"$RESULT")"
-          test "$STATE" = "current" || test "$STATE" = "migration-required"
-          echo "state=$STATE" >> "$GITHUB_OUTPUT"
-
-      - name: Apply additive U12 schema-v12 preview migration
-        if: inputs.operation == 'migrate' && steps.u12_schema.outputs.state == 'migration-required'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_MIGRATIONS: "1"
-          APPBASIS_APPLY_U12_PREVIEW: "1"
-        run: node ./tooling/ulc-linz-u12-preview.mjs apply
-
-      # Schema v13 is independent from the historical v12 U12 upgrade.
-      # It must be applied only after the v12 baseline and before runtime deploy.
-      - name: Inspect youth-content schema-v13 preview state
-        if: inputs.operation == 'migrate' || (inputs.operation == 'inspect' && steps.u12_schema.outputs.state == 'current')
-        id: youth_content_schema
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          RESULT="$(node ./tooling/ulc-linz-youth-content-preview.mjs inspect)"
-          echo "$RESULT"
-          STATE="$(jq -r '.state' <<<"$RESULT")"
-          test "$STATE" = "current" || test "$STATE" = "migration-required"
-          echo "state=$STATE" >> "$GITHUB_OUTPUT"
-
-      - name: Apply additive youth-content schema-v13 preview migration
-        if: inputs.operation == 'migrate' && steps.youth_content_schema.outputs.state == 'migration-required'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_MIGRATIONS: "1"
-          APPBASIS_APPLY_YOUTH_CONTENT_PREVIEW: "1"
-        run: node ./tooling/ulc-linz-youth-content-preview.mjs apply
-
-      - name: Inspect shared youth categories schema-v14 preview state
-        if: inputs.operation == 'migrate' || (inputs.operation == 'inspect' && steps.youth_content_schema.outputs.state == 'current')
-        id: youth_categories_schema
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          RESULT="$(node ./tooling/ulc-linz-youth-categories-preview.mjs inspect)"
-          echo "$RESULT"
-          STATE="$(jq -r '.state' <<<"$RESULT")"
-          test "$STATE" = "current" || test "$STATE" = "migration-required"
-          echo "state=$STATE" >> "$GITHUB_OUTPUT"
-
-      - name: Apply shared youth categories schema-v14 preview migration
-        if: inputs.operation == 'migrate' && steps.youth_categories_schema.outputs.state == 'migration-required'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_MIGRATIONS: "1"
-          APPBASIS_APPLY_YOUTH_CATEGORIES_PREVIEW: "1"
-        run: node ./tooling/ulc-linz-youth-categories-preview.mjs apply
-
-      - name: Reconcile preview runtime database access after migration
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-          APPBASIS_APPLY_DATABASE_ACCESS: "1"
-        run: node ./tooling/ulc-linz-d4-preview-database-access.mjs reconcile
-
-      - name: Verify training-plans schema after migration
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-training-plans-preview.mjs verify
-
-      - name: Verify training-documentation schema after migration
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-training-documentation-preview.mjs verify
-
-      - name: Verify U12 schema-v12 after migration
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-u12-preview.mjs verify
-
-      - name: Verify youth-content schema-v13 after migration
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-youth-content-preview.mjs verify
-
-      - name: Verify shared youth categories schema-v14 after migration
-        if: inputs.operation == 'migrate'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-youth-categories-preview.mjs verify
-
-      - name: Verify exact preview runtime database access
-        if: inputs.operation != 'inspect'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-d4-preview-database-access.mjs preflight-existing
-
-      - name: Require current training-plans schema before runtime operation
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-training-plans-preview.mjs verify
-
-      - name: Require current training-documentation schema before runtime operation
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-training-documentation-preview.mjs verify
-
-      - name: Require current U12 schema-v12 before preview deployment or acceptance
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-u12-preview.mjs verify
-
-      - name: Require current youth-content schema-v13 before preview deployment or acceptance
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-youth-content-preview.mjs verify
-
-      - name: Require shared youth categories schema-v14 before preview deployment or acceptance
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-youth-categories-preview.mjs verify
-
-      - name: Require shared youth categories schema-v15 group categories before preview deployment or acceptance
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-youth-areas-preview.mjs verify
-
-      - name: Require trainer attendance schema-v16 before preview deployment or acceptance
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: node ./tooling/ulc-linz-youth-trainers-preview.mjs verify
-
-      - name: Require v17 calendar schema and app privileges on existing Preview before deployment
-        if: inputs.operation == 'deploy' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_MIGRATION_DATABASE_URL: ${{ secrets.APPBASIS_MIGRATION_DATABASE_URL }}
-          APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
-          APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: |
-          set -euo pipefail
-          node ./tooling/ulc-linz-g04-calendar-v17-preview.mjs verify
-          node ./tooling/ulc-linz-g04-direct-preview-preflight.mjs
-
-
-      - name: Validate and mask preview runtime inputs
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        shell: bash
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          APPBASIS_BETTER_AUTH_SECRET: ${{ secrets.APPBASIS_BETTER_AUTH_SECRET }}
-          APPBASIS_PREVIEW_USER_PASSWORD: ${{ secrets.APPBASIS_PREVIEW_USER_PASSWORD }}
-        run: |
-          set -euo pipefail
-          for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
-            value="${!name:-}"
-            test -n "$value" || { echo "Missing protected E7B9 runtime input: $name" >&2; exit 1; }
-            echo "::add-mask::$value"
-          done
-          if [ "${{ inputs.operation }}" = "deploy" ] || [ "${{ inputs.operation }}" = "deploy-accept" ]; then
-            test -n "${APPBASIS_BETTER_AUTH_SECRET:-}" || {
-              echo 'Missing protected E7B9 deploy input: APPBASIS_BETTER_AUTH_SECRET' >&2
-              exit 1
-            }
-            echo "::add-mask::$APPBASIS_BETTER_AUTH_SECRET"
-          fi
-          if [ "${{ inputs.operation }}" = "accept" ] || [ "${{ inputs.operation }}" = "deploy-accept" ]; then
-            test -n "${APPBASIS_PREVIEW_USER_PASSWORD:-}" || {
-              echo 'Missing protected E7B9 acceptance input: APPBASIS_PREVIEW_USER_PASSWORD' >&2
-              exit 1
-            }
-            echo "::add-mask::$APPBASIS_PREVIEW_USER_PASSWORD"
-          fi
-
-      - name: Resolve isolated preview worker and URL
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        id: preview
-        shell: bash
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          PLAN="$(node ./tooling/ulc-linz-d4-preview-plan.mjs)"
-          WORKER_NAME="$(jq -r '.workerName' <<<"$PLAN")"
-          RESPONSE="$(curl --fail-with-body --silent --show-error             --header 'Accept: application/json'             --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"             "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/subdomain")"
-          SUBDOMAIN="$(jq -r 'if .success == true then (.result.subdomain // "") else "" end' <<<"$RESPONSE")"
-          [[ "$WORKER_NAME" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]
-          [[ "$SUBDOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]
-          printf 'worker_name=%s\nbase_url=https://%s.%s.workers.dev\n'             "$WORKER_NAME" "$WORKER_NAME" "$SUBDOMAIN" >> "$GITHUB_OUTPUT"
-
-      - name: Require existing isolated preview worker
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        working-directory: apps/reference
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          APPBASIS_GENERATED_WORKER_NAME: ${{ steps.preview.outputs.worker_name }}
-        run: pnpm exec wrangler deployments list --name "$APPBASIS_GENERATED_WORKER_NAME" --json >/dev/null
-
-      - name: Verify existing preview standard-module runtime
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_BASE_URL: ${{ steps.preview.outputs.base_url }}
-          APPBASIS_EXPECTED_MODE: standard-module
-        run: node ./tooling/ulc-linz-exercise-catalog-preview-runtime-smoke.mjs
-
-      - name: Resolve isolated ULC preview Hyperdrives
-        if: inputs.operation == 'deploy' || inputs.operation == 'deploy-accept'
-        id: hyperdrives
-        shell: bash
-        env:
+          GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
           APPBASIS_SECURITY_LOG_DATABASE_URL: ${{ secrets.APPBASIS_SECURITY_LOG_DATABASE_URL }}
-        run: |
-          set -euo pipefail
-          TARGETS="$(node ./tooling/ulc-linz-d4-preview-hyperdrive.mjs resolve)"
-          APPLICATION_ID="$(jq -r '.applicationId' <<<"$TARGETS")"
-          SECURITY_LOG_ID="$(jq -r '.securityLogId' <<<"$TARGETS")"
-          test -n "$APPLICATION_ID"
-          test -n "$SECURITY_LOG_ID"
-          test "$APPLICATION_ID" != "$SECURITY_LOG_ID"
-          echo "::add-mask::$APPLICATION_ID"
-          echo "::add-mask::$SECURITY_LOG_ID"
-          printf 'application_id=%s\nsecurity_log_id=%s\n' "$APPLICATION_ID" "$SECURITY_LOG_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Render current E7B9 preview config
-        if: inputs.operation == 'deploy' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_HYPERDRIVE_ID: ${{ steps.hyperdrives.outputs.application_id }}
-          APPBASIS_SECURITY_LOG_HYPERDRIVE_ID: ${{ steps.hyperdrives.outputs.security_log_id }}
-          APPBASIS_BASE_URL: ${{ steps.preview.outputs.base_url }}
         run: |
           node --input-type=module <<'NODE'
-          import { writeGeneratedPreviewWranglerConfig } from "./tooling/generated-preview-deploy-config.mjs";
-          await writeGeneratedPreviewWranglerConfig({
-            appId: "ulc-linz",
-            hyperdriveId: process.env.APPBASIS_HYPERDRIVE_ID,
-            securityLogHyperdriveId: process.env.APPBASIS_SECURITY_LOG_HYPERDRIVE_ID,
-            baseURL: process.env.APPBASIS_BASE_URL,
-            buildSha: process.env.GITHUB_SHA,
-            entrypoint: "./worker/preview-exercise-catalog-standard.ts",
-            registrationCalendarV17: true,
-            r2BucketName: "appbasis-ulc-linz-preview-exercise-media",
-            r2Jurisdiction: "eu",
-            outputPath: "./apps/ulc-linz/wrangler.preview.e7b9.generated.json",
-          });
+          import { appendFileSync } from "node:fs";
+          import { verifyCanonicalStageAcceptance } from "./tooling/ulc-linz-stage-worker-update.mjs";
+          const baseURL = await verifyCanonicalStageAcceptance();
+          appendFileSync(process.env.GITHUB_OUTPUT, "base_url=" + baseURL + "\n");
           NODE
 
-      - name: Validate E7B9 preview bundle without provisioning
-        if: inputs.operation == 'deploy' || inputs.operation == 'deploy-accept'
-        working-directory: apps/reference
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: >-
-          pnpm exec wrangler deploy
-          --cwd "../ulc-linz"
-          --config wrangler.preview.e7b9.generated.json
-          --dry-run
-          --experimental-provision=false
-          --experimental-auto-create=false
-
-      - name: Synchronize preview identity secret
-        if: inputs.operation == 'deploy' || inputs.operation == 'deploy-accept'
-        working-directory: apps/reference
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          APPBASIS_GENERATED_WORKER_NAME: ${{ steps.preview.outputs.worker_name }}
-          APPBASIS_BETTER_AUTH_SECRET: ${{ secrets.APPBASIS_BETTER_AUTH_SECRET }}
-        run: |
-          printf '%s' "$APPBASIS_BETTER_AUTH_SECRET"             | pnpm exec wrangler secret put BETTER_AUTH_SECRET                 --name "$APPBASIS_GENERATED_WORKER_NAME" >/dev/null
-
-      - name: Deploy E7B9 standard-module preview runtime
-        if: inputs.operation == 'deploy' || inputs.operation == 'deploy-accept'
-        working-directory: apps/reference
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: >-
-          pnpm exec wrangler deploy
-          --cwd "../ulc-linz"
-          --config wrangler.preview.e7b9.generated.json
-          --experimental-provision=false
-          --experimental-auto-create=false
-
-      - name: Require exact deployed E7B9 build
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
+      - name: Verify anonymous self-registration and calendar API boundary
         shell: bash
         env:
-          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.preview.outputs.base_url }}
-          APPBASIS_EXPECTED_GIT_SHA: ${{ github.sha }}
+          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.stage.outputs.base_url }}
         run: |
           set -euo pipefail
-          READY=0
-          for attempt in $(seq 1 20); do
-            STATUS="$(curl --silent --show-error               --output "$RUNNER_TEMP/e7b9-build.json"               --write-out '%{http_code}'               "$APPBASIS_GENERATED_PREVIEW_URL/api/health/build" || true)"
-            if [ "$STATUS" = '200' ]               && jq -e --arg sha "$APPBASIS_EXPECTED_GIT_SHA"                 '.status == "ok" and .appId == "ulc-linz" and .gitSha == $sha'                 "$RUNNER_TEMP/e7b9-build.json" >/dev/null; then
-              READY=1
-              break
-            fi
-            if [ "$attempt" -lt 20 ]; then sleep 2; fi
+          for path in \
+            '/api/modules/kindertraining/registration?sessionDate=2026-10-24' \
+            '/api/modules/athletes/registration-calendar?groupId=anonymous'; do
+            status="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$APPBASIS_GENERATED_PREVIEW_URL$path")"
+            case "$status" in
+              401|403) ;;
+              *) echo "Unexpected anonymous API HTTP $status" >&2; exit 1 ;;
+            esac
           done
-          test "$READY" = '1' || {
-            echo 'The deployed ULC preview is not bound to the exact current E7B9 Git SHA.' >&2
-            exit 1
-          }
 
-      - name: Verify deployed preview runtime and database
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        env:
-          APPBASIS_BASE_URL: ${{ steps.preview.outputs.base_url }}
-          APPBASIS_EXPECTED_MODE: standard-module
-          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.preview.outputs.base_url }}
-        run: |
-          node ./tooling/ulc-linz-exercise-catalog-preview-runtime-smoke.mjs
-          node ./tooling/generated-preview-database-smoke.mjs
-
-      - name: Verify E7B9 UI and anonymous API boundary
-        if: inputs.operation == 'deploy' || inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
-        shell: bash
-        env:
-          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.preview.outputs.base_url }}
-        run: |
-          set -euo pipefail
-          READY=0
-          for attempt in $(seq 1 20); do
-            if HTML="$(curl --fail-with-body --silent --show-error "$APPBASIS_GENERATED_PREVIEW_URL/" 2>/dev/null)"; then
-              if grep -F 'id="registration-quick-action"' <<<"$HTML" >/dev/null                 && grep -F 'id="registration-list"' <<<"$HTML" >/dev/null                 && grep -F 'id="athlete-user-form"' <<<"$HTML" >/dev/null                 && grep -F 'id="training-plan-quick-action"' <<<"$HTML" >/dev/null                 && grep -F 'id="training-plan-attendance-filter"' <<<"$HTML" >/dev/null                 && grep -F 'id="training-plan-block-template"' <<<"$HTML" >/dev/null                 && grep -F 'id="training-plan-save-template"' <<<"$HTML" >/dev/null                 && grep -F 'id="training-documentation-quick-action"' <<<"$HTML" >/dev/null                 && grep -F 'id="training-plan-overview-group"' <<<"$HTML" >/dev/null                 && grep -F 'id="training-plan-overview"' <<<"$HTML" >/dev/null; then
-                READY=1
-                break
-              fi
-            fi
-            if [ "$attempt" -lt 20 ]; then sleep 2; fi
-          done
-          test "$READY" = '1' || {
-            echo 'The deployed preview did not converge to the E7B9 training-planning and attendance UI.' >&2
-            exit 1
-          }
-
-          STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/e7b9-training-plans-api.json"             --write-out '%{http_code}'             "$APPBASIS_GENERATED_PREVIEW_URL/api/modules/training-plans")"
-          case "$STATUS" in
-            401|403) ;;
-            *)
-              echo "Unauthenticated training-plans API returned unexpected HTTP $STATUS." >&2
-              exit 1
-              ;;
-          esac
-
-          DOCUMENTATION_STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/e7b9-training-documentation-api.json"             --write-out '%{http_code}'             "$APPBASIS_GENERATED_PREVIEW_URL/api/modules/training-documentation")"
-          case "$DOCUMENTATION_STATUS" in
-            401|403) ;;
-            *)
-              echo "Unauthenticated training-documentation API returned unexpected HTTP $DOCUMENTATION_STATUS." >&2
-              exit 1
-              ;;
-          esac
-
-          REGISTRATION_STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/e7b9-registration-api.json"             --write-out '%{http_code}'             "$APPBASIS_GENERATED_PREVIEW_URL/api/modules/kindertraining/registration?sessionDate=2026-10-24")"
-          case "$REGISTRATION_STATUS" in
-            401|403) ;;
-            *)
-              echo "Unauthenticated self-registration API returned unexpected HTTP $REGISTRATION_STATUS." >&2
-              exit 1
-              ;;
-          esac
-
-      # On deploy-accept, these checks only run after provider deployment,
-      # exact-SHA verification, runtime/database smoke and anonymous API guards.
-      # Fail before authenticated acceptance if a previous run left persistent
-      # E7B9 fixtures behind. This is a SELECT-only check, not a cleanup.
-      # Keep the existing post-acceptance guard to detect newly created rows.
       - name: Preflight no existing E7B9 preview fixtures (read-only)
-        if: inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
+        id: fixtures
         env:
           APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
         run: node ./tooling/ulc-linz-preview-fixture-audit.mjs verify-clean
 
       - name: Run authenticated attendance dual-mode acceptance
-        if: inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
         env:
-          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.preview.outputs.base_url }}
+          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.stage.outputs.base_url }}
           APPBASIS_PREVIEW_USER_USERNAME: preview.admin
           APPBASIS_PREVIEW_USER_PASSWORD: ${{ secrets.APPBASIS_PREVIEW_USER_PASSWORD }}
         run: node ./tooling/ulc-linz-attendance-preview-acceptance.mjs
 
       - name: Run authenticated E7B9 training-planning acceptance
-        id: training_plans_acceptance
-        if: inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
         env:
-          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.preview.outputs.base_url }}
+          APPBASIS_GENERATED_PREVIEW_URL: ${{ steps.stage.outputs.base_url }}
           APPBASIS_PREVIEW_USER_USERNAME: preview.admin
           APPBASIS_PREVIEW_USER_PASSWORD: ${{ secrets.APPBASIS_PREVIEW_USER_PASSWORD }}
         run: node ./tooling/ulc-linz-training-plans-preview-readonly-acceptance.mjs
 
-      # Acceptance is read-only for training plans; the attendance smoke reuses
-      # its canonical fixtures. Fail closed if old acceptance scripts start
-      # creating unique test records again. This check only performs SELECTs:
-      # archive/deletion of historical data requires separate approval.
       - name: Verify no regenerated E7B9 preview fixtures (read-only)
-        if: inputs.operation == 'accept' || inputs.operation == 'deploy-accept'
+        if: always() && steps.fixtures.outcome == 'success'
         env:
           APPBASIS_DATABASE_URL: ${{ secrets.APPBASIS_DATABASE_URL }}
         run: node ./tooling/ulc-linz-preview-fixture-audit.mjs verify-clean
-
-      - name: Record E7B9 preview operation
-        run: |
-          {
-            echo "ULC E7B9 operation: ${{ inputs.operation }}."
-            echo 'Target is the isolated generated-preview-ulc-linz environment only.'
-            echo 'Every preview mutation requires apply=true and a dedicated workflow run.'
-            echo 'Production was not changed.'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Remove generated E7B9 config
-        if: always()
-        run: rm -f ./apps/ulc-linz/wrangler.preview.e7b9.generated.json

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -81,21 +80,4 @@ test("v14 apply refuses a call without explicit mutation approval", async () => 
     databaseFactory() { connections++; throw Error("unreachable"); },
   }), /explicit apply=true/);
   assert.equal(connections, 0);
-});
-
-test("both preview-deploy paths fail closed when v14 table is missing", async () => {
-  const e7b9 = await readFile(resolve(root, ".github/workflows/ulc-linz-e7b9-preview.yml"), "utf8");
-  const refresh = await readFile(resolve(root, ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml"), "utf8");
-  const v13 = e7b9.indexOf("Apply additive youth-content schema-v13 preview migration");
-  const v14 = e7b9.indexOf("Apply shared youth categories schema-v14 preview migration");
-  const reconcile = e7b9.indexOf("Reconcile preview runtime database access after migration");
-  const verify = e7b9.indexOf("Require shared youth categories schema-v14 before preview deployment");
-  const worker = e7b9.indexOf("Validate and mask preview runtime inputs");
-  assert.ok(v13 > 0 && v13 < v14 && v14 < reconcile && reconcile < verify && verify < worker);
-  assert.ok(e7b9.includes('APPBASIS_APPLY_YOUTH_CATEGORIES_PREVIEW: "1"'));
-  const refreshGuard = refresh.indexOf("Require shared youth categories schema-v14 before preview runtime refresh");
-  const refreshWorker = refresh.indexOf("Resolve preview worker and URL");
-  assert.ok(refreshGuard > 0 && refreshGuard < refreshWorker);
-  assert.ok(!e7b9.includes("appbasis_ulc_linz_production"));
-  assert.ok(!refresh.includes("appbasis_ulc_linz_production"));
 });

@@ -334,9 +334,6 @@ jobs:
       - name: Test retained M6 pilot-smoke and standalone operator regressions
         run: node --test ./tooling/ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs
 
-      - name: Test ULC T08 pre-ingress HTTP authorization and cleanup contract
-        run: node --test ./tooling/ulc-linz-m6-t08-private-preingress.test.mjs
-
       - name: Test M5 restore credential preflight
         run: node --test ./tooling/ulc-linz-m5-restore-credential-preflight.test.mjs
 
@@ -366,17 +363,12 @@ jobs:
           node --check ./tooling/ulc-linz-m6-aggregate-readiness.mjs
           node --test ./tooling/ulc-linz-m6-aggregate-readiness.test.mjs
           node --test ./tooling/ulc-linz-m6-reconciliation-audit.test.mjs
-          node --check ./tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.mjs
-          node --test ./tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.test.mjs
 
       - name: Verify ULC P3-D private pilot and current privacy evidence (read-only)
         run: |
           node --check ./tooling/ulc-linz-p3-release-inventory.mjs
           node --test ./tooling/ulc-linz-p3-release-inventory.test.mjs
           node ./tooling/ulc-linz-p3-release-inventory.mjs > /dev/null
-
-      - name: Verify P1 published manifest Preview-only reconciliation is fail-closed
-        run: node --test ./tooling/ulc-linz-p1-preview-69-reconcile.test.mjs
 
       - name: Prove P02-J staged 69-table privacy and export classifications stay fail-closed
         run: node --test ./tooling/ulc-linz-p02-j-privacy-inventory.test.mjs
@@ -393,8 +385,8 @@ jobs:
       - name: Rehearse encrypted ULC private-media byte recovery fully offline
         run: node --test ./tooling/ulc-linz-k2-offline-media-recovery.test.mjs
 
-      - name: Test ULC central release assistant safety
-        run: node --test ./tooling/ulc-linz-b32-5b-release-assistant-retirement.test.mjs ./tooling/ulc-linz-t10-pilot-decision.test.mjs
+      - name: Test ULC T10 pilot decision safeguards
+        run: node --test ./tooling/ulc-linz-t10-pilot-decision.test.mjs
 
       - name: Validate ULC lifecycle migration reconciliation planner
         run: node --test ./tooling/ulc-linz-lifecycle-schema-reconcile.test.mjs
@@ -419,9 +411,6 @@ jobs:
 
       - name: Test trainer presence schema-v16 protected Preview migration and guards
         run: node --test ./tooling/ulc-linz-youth-trainers-preview.test.mjs
-
-      - name: Test G-04 current E6H Preview v17 deployment gates (no provider access)
-        run: node --test ./tooling/ulc-linz-g04-e6h-preview-release.test.mjs
 
       - name: Test G-04 direct existing Preview origin and calendar activation (no provider access)
         run: node --test ./tooling/ulc-linz-g04-direct-preview-preflight.test.mjs

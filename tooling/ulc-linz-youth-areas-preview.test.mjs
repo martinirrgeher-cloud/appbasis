@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -83,22 +82,4 @@ test("v15 mutation without explicit approval is refused before any DB connection
     databaseFactory() { connections++; throw Error("unreachable"); },
   }), /explicit apply=true/);
   assert.equal(connections, 0);
-});
-
-test("both preview deploy routes fail closed without v15 schema", async () => {
-  const workflows = [
-    ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
-    ".github/workflows/ulc-linz-e7b9-preview.yml",
-  ];
-  for (const filename of workflows) {
-    const workflow = await readFile(resolve(root, filename), "utf8");
-    const guard = workflow.indexOf("Require shared youth categories schema-v15");
-    assert.ok(guard > 0);
-    assert.ok(workflow.includes("node ./tooling/ulc-linz-youth-areas-preview.mjs verify"));
-    const deploy = workflow.indexOf(
-      filename.includes("e6h") ? "Deploy standard-module ULC preview runtime" :
-        "Validate and mask preview runtime inputs",
-    );
-    assert.ok(deploy > guard);
-  }
 });
