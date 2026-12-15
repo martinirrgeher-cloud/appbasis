@@ -45,12 +45,16 @@ test("P1 publishes 44 owner migrations while retaining original review candidate
   const appCandidate=await json("apps/ulc-linz/release/p02-j-appbasis.database.v18.candidate.json");
   const modCandidate=await json("apps/ulc-linz/release/p02-j-exercise-catalog.v5.candidate.json");
   const planned=await loadUlc69ManifestProposal();
-  assert.equal(manifest.owners.flatMap(owner=>owner.migrations).length,51);
+  const inventory=await json("apps/ulc-linz/privacy/m5-data-inventory.json");
+  const reviewed=inventory.persistentOwners.flatMap(owner=>owner.migrations);
+  assert.deepEqual(manifest.owners.flatMap(owner=>owner.migrations),reviewed);
   const blocks=manifest.owners.find(owner=>owner.id==="training-blocks");
   assert.equal(blocks.schemaVersion,7);
   assert.equal(blocks.migrations.at(-1),
     "modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql");
-  assert.equal(manifest.owners.find(owner=>owner.id==="ulc-linz-lifecycle").schemaVersion,22);
+  const lifecycle=manifest.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
+  assert.equal(lifecycle.schemaVersion,inventory.repositorySchemaReview.expectedLifecycleSchemaVersion);
+  assert.equal(lifecycle.migrations.length,lifecycle.schemaVersion);
   assert.equal(manifest.owners.find(owner=>owner.id==="exercise-catalog").schemaVersion,6);
   assert.equal(module.database.schemaVersion,6);
   const documents=manifest.owners.find(owner=>owner.id==="training-documentation");
@@ -72,7 +76,7 @@ test("P1 publishes 44 owner migrations while retaining original review candidate
   const currentFiles=manifest.owners.flatMap(owner=>owner.migrations);
   const originalFiles=planned.app.owners.flatMap(owner=>owner.migrations);
   const targetFiles=appCandidate.owners.flatMap(owner=>owner.migrations);
-  assert.equal(currentFiles.length,51);
+  assert.equal(new Set(currentFiles).size,reviewed.length);
   assert.deepEqual(currentFiles.filter(path=>originalFiles.includes(path)),originalFiles);
   assert.deepEqual(targetFiles.filter(path=>originalFiles.includes(path)),originalFiles);
   assert.deepEqual(targetFiles,originalFiles);
