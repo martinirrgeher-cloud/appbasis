@@ -22,6 +22,11 @@ const controls = () => ({
   sourceEndpointDistinct: true, quarantineUnrouted: true, noLiveWrites: true,
   mediaRestoreVerified: true, legalRetentionApproved: true,
   deletionReconciliationVerified: true, roleChecks: true, rlsChecks: true,
+  videoLabStatisticsReconciliation: {
+    authoritativeNewerSourceVerified: true, sourceWritesFrozen: true,
+    allDeletionKeysReplayed: true, writeFenceVerified: true,
+    residualMeasurements: 0, authoritativeKeySetDigest: hex,
+  },
   appChecks: appChecks(),
 });
 const recovery = () => ({
@@ -111,4 +116,10 @@ test("B32.5A: retired K2 and M5 workflow entrypoints stay absent; safety operato
   ]) assert.equal(existsSync(new URL("../"+path,import.meta.url)),true,path);
   const ci=readFileSync(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
   for(const path of ["tooling/ulc-linz-k2-retention-plan.test.mjs","tooling/ulc-linz-k2-media-inventory.test.mjs","tooling/ulc-linz-k2-restore-boundary.test.mjs","tooling/ulc-linz-k2-restore-evidence.test.mjs","tooling/ulc-linz-k2-operator-release-gates.test.mjs","tooling/ulc-linz-k2-recovery-objectives.test.mjs","tooling/ulc-linz-k2-combined-regression.test.mjs"]) assert.ok(ci.includes("./"+path),"K2 test missing from CI: "+path);
+});
+
+test("cross-package: restored backup parity never substitutes for the newer VideoLab deletion evidence",()=>{
+  const e=combined();
+  delete e.controls.videoLabStatisticsReconciliation;
+  assert.equal(evaluateK2RestoreEvidence(e).decision,"BLOCK");
 });
