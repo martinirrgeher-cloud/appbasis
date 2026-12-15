@@ -92,6 +92,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
         paths.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
+      // Rehearse the upgrade with real pre-existing role grants and revokes,
+      // not merely a fresh database whose permission tables are empty.
+      if(path===paths.at(-1)) await seedLegacyStatisticsRights();
       const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
       for (const statement of ddl.split("--> statement-breakpoint")) {
         if (statement.trim()) await client().unsafe(statement);
@@ -135,6 +138,47 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     if (database) { await database.client.end(); database = null; }
     if (created && root) await root.client.unsafe("DROP DATABASE " + name + " WITH (FORCE)");
     if (root) await root.client.end();
+  });
+
+  async function seedLegacyStatisticsRights() {
+    for(const role of ["admin","trainer","functionary","athlete","parent"]){
+      await client().unsafe("INSERT INTO appbasis_permission_role(role_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:"+role]);
+    }
+    for(const action of ["view","edit"]){
+      const cap="ulc-linz:module:athletes:"+action;
+      await client().unsafe("INSERT INTO appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING",[cap]);
+      await client().unsafe("INSERT INTO appbasis_permission_role_capability(role_id,capability_id) VALUES('ulc-linz:admin',$1) ON CONFLICT DO NOTHING",[cap]);
+    }
+    for(const [suffix,role,active,grants,revokes] of [
+      ["admin","admin",true,[],["edit"]],
+      ["trainer","trainer",true,["view","edit"],[]],
+      ["viewer","functionary",true,["view","edit"],["edit"]],
+      ["denied","trainer",true,[],[]],
+      ["inactive","trainer",false,["view","edit"],[]],
+      ["athlete","athlete",true,["view","edit"],[]],
+      ["parent","parent",true,["view","edit"],[]],
+    ] as const){
+      const id="vl-legacy-"+suffix;
+      await client().unsafe('INSERT INTO "user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[id,id+"@example.invalid"]);
+      await client().unsafe("INSERT INTO appbasis_permission_principal(principal_id) VALUES($1)",[id]);
+      await client().unsafe("INSERT INTO appbasis_permission_principal_role(principal_id,role_id) VALUES($1,$2)",[id,"ulc-linz:"+role]);
+      await client().unsafe("INSERT INTO ulc_linz_membership(identity_id,organization_id,subject_id,source_role,active,ended_at) VALUES($1,$2,$1,$3,$4,CASE WHEN $4::boolean THEN NULL ELSE now() END)",[id,ORGANIZATION,role,active]);
+      for(const action of grants) await client().unsafe("INSERT INTO appbasis_permission_principal_grant(principal_id,capability_id) VALUES($1,$2)",[id,"ulc-linz:module:athletes:"+action]);
+      for(const action of revokes) await client().unsafe("INSERT INTO appbasis_permission_principal_revoke(principal_id,capability_id) VALUES($1,$2)",[id,"ulc-linz:module:athletes:"+action]);
+    }
+  }
+
+  it("preserves effective legacy organization rights without granting statistics to athlete, parent or inactive members",async()=>{
+    const grants=await client().unsafe("SELECT principal_id,capability_id FROM appbasis_permission_principal_grant WHERE principal_id LIKE 'vl-legacy-%' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%' ORDER BY principal_id,capability_id");
+    expect(grants).toEqual([
+      {principal_id:"vl-legacy-trainer",capability_id:"ulc-linz:module:videolab_statistics:edit"},
+      {principal_id:"vl-legacy-trainer",capability_id:"ulc-linz:module:videolab_statistics:view"},
+      {principal_id:"vl-legacy-viewer",capability_id:"ulc-linz:module:videolab_statistics:view"},
+    ]);
+    const admin=await client().unsafe("SELECT capability_id FROM appbasis_permission_role_capability WHERE role_id='ulc-linz:admin' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%' ORDER BY capability_id");
+    expect(admin.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit","ulc-linz:module:videolab_statistics:view"]);
+    const revoked=await client().unsafe("SELECT capability_id FROM appbasis_permission_principal_revoke WHERE principal_id='vl-legacy-admin' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%'");
+    expect(revoked.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit"]);
   });
 
   it("writes a current scoped run, supports replay and rejects older revisions", async () => {

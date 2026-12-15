@@ -24,6 +24,7 @@ eligible AS (
   JOIN appbasis_permission_role r ON r.role_id=pr.role_id AND r.state='active'
   CROSS JOIN actions a
   WHERE m.active AND m.ended_at IS NULL AND m.source_role IN ('trainer','functionary')
+  AND (SELECT count(*) FROM appbasis_permission_principal_role assigned WHERE assigned.principal_id=m.identity_id)=1
   AND NOT EXISTS (
     SELECT 1 FROM appbasis_permission_principal_revoke x WHERE x.principal_id=m.identity_id
       AND x.capability_id='ulc-linz:module:athletes:' || a.action
