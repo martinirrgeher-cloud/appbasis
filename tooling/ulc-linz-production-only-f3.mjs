@@ -54,3 +54,59 @@ export function verifyF3ReviewedChain({baseline,compare,mainSha,segments,finalCh
   must(eq(changes,F3_CUMULATIVE_PATHS),"unexpected cumulative change, migration or workflow");
   return Object.freeze({sourceMode:F3_MODE,noProviderMutation:true,strictSourceReview:true});
 }
+
+/** F3.1: one new reviewed source-only recovery after the exact failed
+ * Cloudflare deployment. Keep firstAttemptOnly and signed live baseline.
+ * Never activate an unsigned old upload or allow a retry on the same SHA. */
+export const F31_LIVE_BASE="95b5d32088c0015de94a759e74bb40b96daf4129";
+export const F31_LIVE_VERSION="74937a15-91a1-4652-93cd-832ab15abae5";
+export const F31_FAILED_MAIN="b4f136a1032ee770e0a204ad7dd44fe008c216cf";
+export const F31_REVIEWED_HEAD="a9271c723c93468e9580401d2b3e814d29c6aeac";
+export const F31_FAILED_RUN=49614927770;
+export const F31_RETRY_MODE="reviewed-f31-provider-recovery";
+export const F31_APP_PATHS=Object.freeze([{"path":"apps/ulc-linz/test/athletes-masterdata.postgres.e2e.test.ts","status":"M"},{"path":"apps/ulc-linz/test/b08-masterdata-controller-parity.test.ts","status":"M"},{"path":"apps/ulc-linz/worker/masterdata-editor-controller-script.ts","status":"M"}].map(Object.freeze));
+export const F31_RETRY_PATHS=Object.freeze([{"path":"tooling/ulc-linz-production-only-f3.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-f3.test.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-release.mjs","status":"M"},{"path":"tooling/ulc-linz-release-v2-admission.mjs","status":"M"},{"path":"tooling/ulc-linz-release-v2-admission.test.mjs","status":"M"}].map(Object.freeze));
+export const F31_CUMULATIVE_PATHS=Object.freeze([...F31_APP_PATHS,...F31_RETRY_PATHS]);
+export function isExactF31RetryChain({baseline,compare,mainSha}={}){
+  return baseline?.sourceSha===F31_LIVE_BASE&&
+    baseline.productionVersion===F31_LIVE_VERSION&&baseline.deploymentReceiptId===8575924190&&
+    baseline.runId===49606038217&&SHA.test(mainSha||"")&&mainSha!==F31_FAILED_MAIN&&
+    compare?.status==="ahead"&&compare.total_commits===2&&
+    Array.isArray(compare.commits)&&compare.commits.length===2&&
+    compare.commits[0]?.sha===F31_FAILED_MAIN&&compare.commits[1]?.sha===mainSha;
+}
+export function verifyF31FailedAttempt({run,jobs}={}){
+  must(run?.id===F31_FAILED_RUN&&run.head_sha===F31_FAILED_MAIN&&
+    run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&
+    run.workflow_id===451191301&&run.status==="completed"&&run.conclusion==="failure",
+    "F3.1 historical failed deployment identity differs");
+  must(jobs?.total_count===1&&Array.isArray(jobs.jobs)&&jobs.jobs.length===1,
+    "F3.1 failed job inventory differs");
+  const j=jobs.jobs[0];
+  must(j.id===152794116468&&j.run_id===F31_FAILED_RUN&&j.name==="production-only-worker"&&
+    j.status==="completed"&&j.conclusion==="failure"&&Array.isArray(j.steps),
+    "F3.1 failed production job differs");
+  const check=(name,result)=>j.steps.filter(x=>x.name===name&&x.status==="completed"&&x.conclusion===result).length===1;
+  must(check("Offline Admission, source pins, exact permanent tests and Wrangler CLI syntax","success")&&
+    check("READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup","success")&&
+    check("OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)","success")&&
+    check("Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)","success")&&
+    check("Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON","failure")&&
+    check("Sign independent Permanent Production-only LIVE receipt; user Fachabnahme and Stage mirroring still separate","skipped")&&
+    check("Preserve scrubbed permanent recovery journal in signed Actions artifact even on upload/traffic FAIL","success")&&
+    j.steps.filter(x=>x.conclusion==="failure").length===1,"F3.1 failed phase differs");
+  return true;
+}
+export function verifyF31RetryChain({baseline,compare,mainSha,segments,finalChanges,finalPr,changes,failedAttemptVerified}={}){
+  must(isExactF31RetryChain({baseline,compare,mainSha})&&failedAttemptVerified===true&&
+    Array.isArray(segments)&&segments.length===1,"F3.1 signed baseline or failed attempt differs");
+  const s=segments[0];
+  must(trusted(s.pr)&&s.pr.number===988&&s.pr.merge_commit_sha===F31_FAILED_MAIN&&
+    s.pr.head.sha===F31_REVIEWED_HEAD&&s.previousSha===F31_LIVE_BASE&&
+    s.verifiedPRGates===true&&s.verifiedMainCI===true&&s.verifiedReview===true&&
+    eq(s.changes,F31_APP_PATHS),"F3.1 independently reviewed app source differs");
+  must(trusted(finalPr)&&finalPr.number>988&&finalPr.merge_commit_sha===mainSha&&
+    SHA.test(finalPr.head?.sha||"")&&eq(finalChanges,F31_RETRY_PATHS)&&
+    eq(changes,F31_CUMULATIVE_PATHS),"F3.1 policy-only recovery diff differs");
+  return Object.freeze({sourceMode:F31_RETRY_MODE,noProviderMutation:true,strictSourceReview:true});
+}
