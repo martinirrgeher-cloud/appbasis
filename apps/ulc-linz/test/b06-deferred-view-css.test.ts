@@ -41,9 +41,10 @@ function makeViewStyleLoader() {
   };
   const showMessage = vi.fn();
   const build = new Function("document", "elements", "showMessage",
-    ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn {ulcPrepareViewStyles};");
+    ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn {ulcPrepareViewStyles, ulcWarmViewStyles};");
   const api = build(doc, { appSessionMessage: {} }, showMessage) as {
     ulcPrepareViewStyles(section: string): void;
+    ulcWarmViewStyles(section: string): void;
   };
   return { ...api, links, targets, showMessage };
 }
@@ -177,5 +178,87 @@ describe("B06 modular CSS without feature loss", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain("scheduleU12AutoSave");
     expect(ULC_LINZ_APP_SCRIPT).toContain("scheduleKidsAutoSave");
     expect(() => new Function(ULC_LINZ_APP_SCRIPT)).not.toThrow();
+  });
+
+  it("F2 shares the pending stylesheet fetch between intent and navigation", async () => {
+    const app = makeViewStyleLoader();
+    app.ulcWarmViewStyles("home");
+    app.ulcWarmViewStyles("registration");
+    app.ulcWarmViewStyles("attendance");
+    expect(app.links).toHaveLength(0);
+    app.ulcWarmViewStyles("training-plans");
+    app.ulcWarmViewStyles("training-blocks");
+    expect(app.links.map(link => link.href)).toEqual([
+      ULC_LINZ_DEFERRED_CSS_ASSETS.catalog, ULC_LINZ_DEFERRED_CSS_ASSETS.training,
+    ]);
+    app.ulcPrepareViewStyles("training-plans");
+    expect(app.links).toHaveLength(2);
+    app.links[0]?.listeners.load?.();
+    app.links[1]?.listeners.load?.();
+    await vi.waitFor(() => expect(app.targets.get("training-plans")?.removeAttribute)
+      .toHaveBeenCalledWith("data-css-pending"));
+    app.ulcPrepareViewStyles("training-blocks");
+    expect(app.links).toHaveLength(2);
+  });
+
+  it("F2 retries failed speculative prefetch through existing navigation", async () => {
+    const app = makeViewStyleLoader();
+    app.ulcWarmViewStyles("kids");
+    expect(app.links).toHaveLength(1);
+    app.links[0]?.listeners.error?.();
+    await vi.waitFor(() => expect(app.links[0]?.remove).toHaveBeenCalledOnce());
+    expect(app.showMessage).not.toHaveBeenCalled();
+    app.ulcPrepareViewStyles("kids");
+    expect(app.links).toHaveLength(2);
+    app.links[1]?.listeners.load?.();
+    await vi.waitFor(() => expect(app.targets.get("kids")?.removeAttribute)
+      .toHaveBeenCalledWith("data-css-pending"));
+  });
+
+  it("F2 intent listeners stay outside the autosave navigation harness and only warm enabled destinations", () => {
+    const start = ULC_LINZ_APP_SCRIPT.indexOf("function ulcWarmControlStyles(event) {");
+    const last = 'elements.appView?.addEventListener("pointerdown", ulcWarmControlStyles, { passive: true });';
+    const end = ULC_LINZ_APP_SCRIPT.indexOf(last, start) + last.length;
+    expect(start).toBeGreaterThan(ULC_LINZ_APP_SCRIPT.indexOf(
+      '\nfor (const control of document.querySelectorAll("[data-nav-view]"))',
+      ULC_LINZ_APP_SCRIPT.indexOf("const backgroundAttendanceSaves = new Map();")));
+    expect(end).toBeGreaterThan(start);
+    const listeners = new Map<string, (event: unknown) => void>();
+    const appView = {
+      hidden: true,
+      addEventListener(type: string, handler: (event: unknown) => void) {
+        listeners.set(type, handler);
+      },
+    };
+    const warm = vi.fn();
+    new Function("elements", "ulcWarmViewStyles",
+      ULC_LINZ_APP_SCRIPT.slice(start, end))({ appView }, warm);
+    expect([...listeners.keys()]).toEqual(["pointerover", "focusin", "pointerdown"]);
+    let ancestorHidden = false;
+    const control = {
+      disabled: false, hidden: false, dataset: { navView: "training-plans" },
+      closest(selector: string) { return selector === "[hidden]" ? (ancestorHidden ? this : null) : this; },
+    };
+    const send = (type: string, extra = {}) => listeners.get(type)!({ type, target: control, ...extra });
+    send("focusin");
+    appView.hidden = false;
+    send("pointerover", { pointerType: "touch" });
+    send("pointerdown", { button: 2 });
+    control.disabled = true;
+    send("focusin");
+    control.disabled = false;
+    ancestorHidden = true;
+    send("focusin");
+    ancestorHidden = false;
+    expect(warm).not.toHaveBeenCalled();
+    send("pointerover", { pointerType: "mouse" });
+    send("focusin");
+    send("pointerdown", { button: 0, isPrimary: true });
+    expect(warm.mock.calls).toEqual([
+      ["training-plans"], ["training-plans"], ["training-plans"],
+    ]);
+    control.dataset.navView = "attendance";
+    send("focusin");
+    expect(warm).toHaveBeenCalledTimes(3);
   });
 });
