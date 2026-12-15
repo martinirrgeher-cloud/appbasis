@@ -1,4 +1,4 @@
-name: ULC Linz – Canonical production origin audit (read only)
+name: ULC Linz – Production / K04 Stage origin isolation audit (read only)
 
 on:
   pull_request:
@@ -54,7 +54,7 @@ jobs:
         run: node --test tooling/ulc-linz-canonical-origin-audit.test.mjs tooling/ulc-linz-legacy-bindings-audit.test.mjs
 
   cloudflare-read-only:
-    name: Compare both Worker origins without changing traffic
+    name: Verify Production and Stage origin isolation without changing traffic
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: contract
     runs-on: ubuntu-24.04
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.19.0
-      - name: Compare canonical Worker and historical login endpoint (GET only)
+      - name: Verify canonical Production and separately bound K04 Stage (GET only)
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -96,7 +96,7 @@ jobs:
           node tooling/ulc-linz-canonical-origin-audit.mjs | tee -a "$GITHUB_STEP_SUMMARY"
 
   cloudflare-binding-read-only:
-    name: Compare live DB bindings (identifiers never logged)
+    name: Independently compare Production and Stage bindings (identifiers never logged)
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: contract
     runs-on: ubuntu-24.04

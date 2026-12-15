@@ -1,18 +1,22 @@
 /**
  * ULC Linz: public-entrypoint reconciliation. This file is strictly READ ONLY.
  * It never requests passwords, sessions, databases, secrets, or Worker writes.
- * A second, independently accessible Worker is NOT a second production URL.
+ * The K04 Stage Worker is intentionally public on a DISTINCT hostname.
+ * Public Stage is safe for the origin audit only with independent read-only
+ * provider evidence of separated application DB, Stage guards and log binding.
  */
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
 export const CANONICAL_WORKER = "appbasis-ulc-linz-production";
 export const LEGACY_WORKER = "appbasis-ulc-linz";
+export const STAGE_WORKER = LEGACY_WORKER; // K04 Stage, historical alias retained
 export const EXPECTED_ACCOUNT_SUBDOMAIN = "martin-irrgeher";
 export const CANONICAL_ORIGIN =
   "https://" + CANONICAL_WORKER + "." + EXPECTED_ACCOUNT_SUBDOMAIN + ".workers.dev";
 export const LEGACY_ORIGIN =
   "https://" + LEGACY_WORKER + "." + EXPECTED_ACCOUNT_SUBDOMAIN + ".workers.dev";
+export const STAGE_ORIGIN = LEGACY_ORIGIN;
 const ID = /^[a-f0-9]{32}$/i;
 const API_BASE = "https://api.cloudflare.com/client/v4";
 
@@ -21,7 +25,7 @@ function ensure(value, message) {
 }
 
 export function inspectCanonicalOrigin({ account, canonical, legacy, canonicalPage, canonicalHealth,
-  legacyPage, legacyHealth }) {
+  legacyPage, legacyHealth, bindingEvidence = null }) {
   ensure(account?.success === true &&
     account.result?.subdomain === EXPECTED_ACCOUNT_SUBDOMAIN,
     "Cloudflare account subdomain mismatch");
@@ -43,12 +47,14 @@ export function inspectCanonicalOrigin({ account, canonical, legacy, canonicalPa
     "canonical health response failed");
 
   let legacyStatus;
+  let stageIsolationVerified = false;
   if (legacy === null) {
-    // A verified 404 from Cloudflare only; other errors throw in fetch routine.
+    // Verified Cloudflare 404 only: an absent Stage cannot be a second
+    // production origin. This says nothing about Stage availability.
     legacyStatus = "ABSENT";
   } else {
-    ensure(legacy.success === true && legacy.result?.name === LEGACY_WORKER,
-      "legacy Worker inventory invalid");
+    ensure(legacy.success === true && legacy.result?.name === STAGE_WORKER,
+      "K04 Stage Worker identity invalid");
     if (legacy.result.subdomain?.enabled !== true) {
       legacyStatus = "DISABLED";
     } else if ([301, 302, 307, 308].includes(legacyPage?.status) &&
@@ -56,9 +62,33 @@ export function inspectCanonicalOrigin({ account, canonical, legacy, canonicalPa
        legacyPage.location === CANONICAL_ORIGIN)) {
       legacyStatus = "REDIRECT_TO_CANONICAL";
     } else if (legacyPage?.status === 200) {
-      // A second public login page is an ambiguous entrypoint even if it
-      // happens to display exactly the same HTML as production.
-      legacyStatus = "SECOND_PUBLIC_ENTRY";
+      // The Stage URL is expected to serve a login page. Its public reachability
+      // is NOT sufficient to label it a second production deployment. Require
+      // independently read-back current version + physical Neon origin proof.
+      const stageHttpHealthy =
+        typeof legacyPage.body === "string" &&
+        legacyPage.body.includes('id="login-form"') &&
+        legacyHealth?.status === 200 &&
+        legacyHealth?.body?.status === "ok" &&
+        legacyHealth.body.appId === "ulc-linz";
+      const metadataIsolated =
+        legacy.result.subdomain?.previews_enabled === false &&
+        Array.isArray(legacy.result.references?.domains) &&
+        legacy.result.references.domains.length === 0;
+      const stageBindingsIsolated =
+        bindingEvidence?.applicationDatabaseBinding === "DIFFERENT" &&
+        bindingEvidence.physicalApplicationOrigin === "DIFFERENT_ENDPOINT_OR_DATABASE" &&
+        bindingEvidence.securityLogDatabaseBinding === "DIFFERENT" &&
+        bindingEvidence.legacyConfiguredBaseUrl === "LEGACY" &&
+        bindingEvidence.stageRuntimeContract === true &&
+        bindingEvidence.authenticationSecretBinding === "PRESENT_VALUE_NOT_READABLE" &&
+        bindingEvidence.authenticationSecretsEqual === "UNVERIFIABLE" &&
+        bindingEvidence.legacyProductionTagged === false &&
+        ["MATCHES_PREVIEW_MAIN", "HOST_MATCH_DATABASE_DIFFERENT"].includes(
+          bindingEvidence.knownPreviewTarget);
+      stageIsolationVerified = stageHttpHealthy && metadataIsolated && stageBindingsIsolated;
+      legacyStatus = stageIsolationVerified ? "ISOLATED_STAGE" :
+        "STAGE_ISOLATION_UNVERIFIED";
     } else {
       legacyStatus = "UNVERIFIED";
     }
@@ -66,12 +96,21 @@ export function inspectCanonicalOrigin({ account, canonical, legacy, canonicalPa
   return Object.freeze({
     canonicalWorker: CANONICAL_WORKER,
     canonicalOrigin: CANONICAL_ORIGIN,
-    legacyWorker: LEGACY_WORKER,
+    stageWorker: STAGE_WORKER,
+    stageOrigin: STAGE_ORIGIN,
+    legacyWorker: LEGACY_WORKER,  // backward-compatible report field
     legacyOrigin: LEGACY_ORIGIN,
     canonicalHealthy: true,
     legacyStatus,
-    needsLegacyRemediation: !["ABSENT","DISABLED","REDIRECT_TO_CANONICAL"].includes(legacyStatus),
-    // Only statuses and fixed public origins may be emitted in public Actions logs.
+    stageIsolationVerified,
+    // Stage auth-secret equality cannot be read from Cloudflare metadata.
+    stageAuthSecretEquality: "UNVERIFIABLE",
+    stageSchemaReadiness: "NOT_PROVEN_BY_ORIGIN_AUDIT",
+    knownStagePreviewTarget: bindingEvidence?.knownPreviewTarget ?? "UNKNOWN",
+    needsLegacyRemediation: ![
+      "ABSENT","DISABLED","REDIRECT_TO_CANONICAL","ISOLATED_STAGE"
+    ].includes(legacyStatus),
+    // Only statuses and fixed public origins may be emitted in Actions logs.
     legacyHttpStatus: legacyPage?.status ?? null,
     legacyHealthHttpStatus: legacyHealth?.status ?? null,
   });
@@ -127,25 +166,38 @@ export async function inspectCloudflareOrigins({
     publicRead(LEGACY_ORIGIN + "/"),
     publicRead(LEGACY_ORIGIN + "/api/health", true),
   ]);
+  // Do not classify a live public Stage on source naming or HTTP 200 alone.
+  // Import lazily to retain provider-free pure tests and avoid circular
+  // initialization (binding inspector imports the canonical constants).
+  const bindingEvidence = legacy !== null &&
+    legacy?.result?.subdomain?.enabled === true &&
+    legacyPage.status === 200
+      ? await (await import("./ulc-linz-legacy-bindings-audit.mjs"))
+        .inspectLegacyBindings({fetchImpl, accountId, apiToken, output})
+      : null;
   const result = inspectCanonicalOrigin({
     account, canonical, legacy, canonicalPage, canonicalHealth,
-    legacyPage, legacyHealth,
+    legacyPage, legacyHealth, bindingEvidence,
   });
   const lines = [
     "### ULC Linz canonical-origin audit (read only)",
     "- Canonical production entry: " + result.canonicalOrigin,
     "- Canonical health/login: PASS",
-    "- Historical entry: " + result.legacyOrigin,
-    "- Historical origin status: **" + result.legacyStatus + "**",
-    "- Historical HTTP status: " + (result.legacyHttpStatus ?? "unknown"),
-    "- Historical health HTTP status: " + (result.legacyHealthHttpStatus ?? "unknown"),
+    "- K04 Stage/Test entry (not an alternate Production URL): " + result.stageOrigin,
+    "- Stage identity/isolation result: **" + result.legacyStatus + "**",
+    "- Stage application database separated: " + (result.stageIsolationVerified ? "YES (metadata/Neon origin)" : "NOT VERIFIED"),
+    "- Stage preview target fingerprint: " + result.knownStagePreviewTarget,
+    "- Stage schema readiness: " + result.stageSchemaReadiness,
+    "- Auth secret equality across hosts: " + result.stageAuthSecretEquality,
+    "- Stage HTTP status: " + (result.legacyHttpStatus ?? "unknown"),
+    "- Stage health HTTP status: " + (result.legacyHealthHttpStatus ?? "unknown"),
     "- No sessions, passwords, secrets, database rows, or Worker settings changed.",
   ];
   output.write(lines.join("\n") + "\n");
   if (result.needsLegacyRemediation) {
-    // Fail-closed: a CI warning is necessary until legacy public entry is
-    // safely redirected or deactivated after independent provider review.
-    throw new Error("ULC legacy public entrypoint remains active or unverified; remediation required");
+    // Fail closed only on unverified Stage isolation or unexpected ingress.
+    // Never demand blind shutdown of the deliberately available K04 Stage.
+    throw new Error("ULC Stage/Production origin separation unverified; provider inspection required");
   }
   return result;
 }
