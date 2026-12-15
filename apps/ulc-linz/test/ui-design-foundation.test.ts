@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ULC_DESIGN_SYSTEM_CSS } from "../worker/design-system";
+import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS, ULC_LIST_INTERACTION_CSS, ULC_LIST_INTERACTION_SCRIPT } from "../worker/design-system";
 import { renderAppBasisEmbeddedFoundationCss } from "../../../packages/ui/embedded-foundation";
 import appTheme from "../appbasis.theme.json";
 import {
@@ -83,6 +83,73 @@ describe("ULC UI-01: shared brand foundation with isolated youth-page pilot", ()
     expect(ULC_DESIGN_SYSTEM_CSS).toContain(".ab-surface--warning {");
     expect(ULC_DESIGN_SYSTEM_CSS).toContain("@media (prefers-reduced-motion: reduce)");
     expect(ULC_LINZ_APP_CSS).toContain("--touch: 44px;");
+  });
+
+  it("AP4: aligns catalog and user-administration dialog controls with the shared touch target", () => {
+    for (const id of ["exercise-catalog-filter-close", "exercise-catalog-import-close", "exercise-catalog-close"]) {
+      expect(ULC_LINZ_APP_HTML).toMatch(new RegExp('id="' + id + '"[^>]*aria-label="[^"]+" title="Schließen">✕</button>'));
+    }
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_DIALOG_CSS);
+    expect(ULC_DIALOG_CSS).toContain("--ulc-dialog-close-size: 32px;");
+    expect(ULC_DIALOG_CSS).toContain("width: var(--ab-touch-target);");
+    expect(ULC_DIALOG_CSS).toContain("height: var(--ab-touch-target);");
+    expect(ULC_DIALOG_CSS).toContain("font-size: 16px;");
+    expect(ULC_DIALOG_CSS).toContain("pointer-events: none;");
+    for (const selector of [".exercise-catalog-overlay-close", ".user-admin-dialog__close", ".masterdata-overlay-close", "#training-block-close", ".training-plan-icon-close", "#u12-details-close", "#u14-details-close", "#kids-details-close", "#countdown-settings-close", "#youth-category-close"]) {
+      expect(ULC_DIALOG_CSS).toContain(selector);
+    }
+    expect(ULC_DIALOG_CSS).toContain("--ulc-dialog-scrim: rgb(15 23 42 / 48%);");
+    expect(ULC_DIALOG_CSS).toContain("border-radius: var(--ab-radius-card);");
+    expect(ULC_LINZ_APP_HTML).toContain('id="masterdata-import-close" type="button" aria-label="Importvorschau schließen" title="Schließen">✕</button>');
+    expect(ULC_LINZ_APP_CSS).toContain(".user-admin-dialog__footer .button { min-height: var(--ab-touch-target); }");
+    expect(ULC_LINZ_APP_CSS).toContain('input[type="checkbox"]:not([data-calendar-weekday]) {');
+    expect(ULC_LINZ_APP_CSS).toContain(".exercise-catalog-check input { margin: 0; }");
+  });
+
+  it("AP4.3: shares the approved page and list hierarchy without hiding existing controls", () => {
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_PAGE_LAYOUT_CSS);
+    for (const token of ["--ab-page-title-size: 22px;", "--ulc-section-title-size: 18px;", "--ulc-body-size: 14px;", "--ulc-detail-size: 12px;", "--ulc-list-row-min: 48px;"]) {
+      expect(ULC_PAGE_LAYOUT_CSS).toContain(token);
+    }
+    expect(ULC_PAGE_LAYOUT_CSS).toContain("min-height: var(--ulc-list-row-min);");
+    expect(ULC_PAGE_LAYOUT_CSS).toContain("padding-inline: var(--ab-space-3);");
+    expect(ULC_PAGE_LAYOUT_CSS).toContain(".app-section .masterdata-list,");
+    expect(ULC_PAGE_LAYOUT_CSS).toContain(".app-section .exercise-catalog-list {");
+    expect(ULC_PAGE_LAYOUT_CSS).not.toContain("display: none !important");
+    for (const id of ["athlete-show-inactive", "exercise-catalog-new", "exercise-catalog-filter-close", "masterdata-import-close"]) {
+      expect(ULC_LINZ_APP_HTML).toContain('id="' + id + '"');
+    }
+  });
+
+  it("AP4.4: shares filter chips and action sheets with preserved control IDs", () => {
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_LIST_INTERACTION_CSS);
+    expect(ULC_LINZ_APP_SCRIPT).toContain(ULC_LIST_INTERACTION_SCRIPT);
+    expect(() => new Function(ULC_LIST_INTERACTION_SCRIPT)).not.toThrow();
+    for (const id of ["exercise-catalog-actions-open", "exercise-catalog-actions-dialog", "exercise-catalog-export", "exercise-catalog-import-open", "exercise-catalog-template", "exercise-catalog-active-filters", "training-block-active-filters", "training-block-filter-dialog"]) {
+      expect(ULC_LINZ_APP_HTML.split('id="' + id + '"')).toHaveLength(2);
+    }
+    expect(ULC_LINZ_APP_SCRIPT).toContain('elements.exerciseCatalogSubcategoryFilter, "", "Unterkategorie"');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('control.dispatchEvent(new Event("change", { bubbles: true }))');
+    expect(ULC_LIST_INTERACTION_SCRIPT).toContain("dialog.showModal()");
+    expect(ULC_LIST_INTERACTION_SCRIPT).toContain("dialog.close()");
+    expect(ULC_LIST_INTERACTION_SCRIPT).not.toContain("innerHTML");
+  });
+
+  it("AP4.5: keeps search and filter controls local to lists and preserves account actions", () => {
+    for (const prefix of ["athlete", "trainer", "group"]) {
+      for (const suffix of ["list-search", "list-filter-open", "list-filter-dialog", "list-active-filters", "show-inactive"]) {
+        expect(ULC_LINZ_APP_HTML.split('id="' + prefix + '-' + suffix + '"')).toHaveLength(2);
+      }
+    }
+    for (const id of ["masterdata-actions-dialog", "masterdata-import-open", "masterdata-template", "masterdata-export", "user-admin-list-role-filter", "user-admin-status-filter", "user-admin-filter-dialog"]) {
+      expect(ULC_LINZ_APP_HTML.split('id="' + id + '"')).toHaveLength(2);
+    }
+    const lists = ULC_LINZ_APP_SCRIPT.split("function renderMasterdataLists(snapshot) {")[1]?.split("function renderMasterdata(snapshot) {")[0] || "";
+    expect(lists).toContain("masterdataListGroupMatches");
+    expect(lists).not.toMatch(/renderMasterdata.*Overlay|renderMasterdataAssignmentOptions|requestJson/);
+    expect(ULC_LINZ_APP_SCRIPT).toContain('roleFilter === "all" || user.sourceRole === roleFilter');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('addAction(actions, "Rechte"');
+    expect(ULC_LIST_INTERACTION_SCRIPT).toContain('if (checkbox) control.checked = defaultValue;');
   });
 
   it("uses exactly the same pilot design in U12, U14 and Kindertraining", () => {

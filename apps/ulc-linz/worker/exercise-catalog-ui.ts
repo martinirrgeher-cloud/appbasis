@@ -1,4 +1,5 @@
 import { ULC_EXERCISE_OPTIONS_CATALOG_HTML } from "./exercise-catalog-options-ui";
+import { ULC_FILTER_ICON_HTML } from "./design-system";
 
 export const ULC_EXERCISE_CATALOG_HTML = `
           <section class="app-section" data-app-section="exercise-catalog" id="exercise-catalog" hidden>
@@ -10,26 +11,39 @@ export const ULC_EXERCISE_CATALOG_HTML = `
               </div>
               <div class="exercise-catalog-hero-actions">
                 <input id="exercise-catalog-import-file" type="file" accept=".xlsx,.xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/xml,text/xml,application/vnd.ms-excel" hidden />
-                <button class="button button--secondary" id="exercise-catalog-import-open" type="button" hidden disabled>Import prüfen</button>
-                <button class="button button--secondary" id="exercise-catalog-template" type="button" disabled>Importvorlage</button>
-                <button class="button button--secondary" id="exercise-catalog-export" type="button" disabled>Export</button>
+                <button class="button button--secondary ulc-list-more" id="exercise-catalog-actions-open" type="button" aria-haspopup="dialog" aria-controls="exercise-catalog-actions-dialog" aria-label="Weitere Aktionen" title="Weitere Aktionen">⋯</button>
                 <button class="button button--primary exercise-catalog-create-icon" id="exercise-catalog-new" type="button" aria-label="Neue Übung anlegen" title="Neue Übung" hidden>＋</button>
               </div>
             </section>
+
+            <dialog class="ulc-list-dialog" id="exercise-catalog-actions-dialog" aria-labelledby="exercise-catalog-actions-title">
+              <header class="ulc-list-dialog-header">
+                <h2 id="exercise-catalog-actions-title">Weitere Aktionen</h2>
+                <button class="button button--secondary ulc-list-close" id="exercise-catalog-actions-close" type="button" aria-label="Weitere Aktionen schließen" title="Schließen">✕</button>
+              </header>
+              <div class="ulc-list-dialog-body">
+                <button class="button button--secondary" id="exercise-catalog-export" type="button" disabled>Excel exportieren</button>
+                <button class="button button--secondary" id="exercise-catalog-import-open" type="button" hidden disabled>Excel importieren</button>
+                <button class="button button--secondary" id="exercise-catalog-template" type="button" disabled>Vorlage herunterladen</button>
+                <label class="setting-checkbox"><input type="checkbox" id="exercise-catalog-include-inactive" /> Inaktive anzeigen</label>
+              </div>
+            </dialog>
 
             <p class="message message--error" id="exercise-catalog-message" role="alert" hidden></p>
             <p class="message message--success" id="exercise-catalog-success" role="status" hidden></p>
             ${ULC_EXERCISE_OPTIONS_CATALOG_HTML}
 
-            <section class="card exercise-catalog-commandbar" aria-label="Übungskatalog durchsuchen">
+            <section class="card exercise-catalog-commandbar ulc-list-commandbar" aria-label="Übungskatalog durchsuchen">
               <label class="exercise-catalog-search">Suche
                 <input id="exercise-catalog-search" type="search" maxlength="160" placeholder="Name, Ziel, Unterkategorie, Material …" autocomplete="off" />
               </label>
-              <button class="button button--secondary exercise-catalog-filter-toggle" id="exercise-catalog-filter-toggle" type="button" aria-expanded="false" aria-controls="exercise-catalog-filter-sheet">
-                Filter
-                <span class="exercise-catalog-filter-badge" id="exercise-catalog-filter-badge" hidden>0</span>
+              <button class="button button--secondary exercise-catalog-filter-toggle ulc-list-filter-toggle" id="exercise-catalog-filter-toggle" type="button" aria-label="Filter" title="Filter" aria-expanded="false" aria-controls="exercise-catalog-filter-sheet">
+                ${ULC_FILTER_ICON_HTML}
+                <span class="ulc-list-filter-badge" id="exercise-catalog-filter-badge" hidden>0</span>
               </button>
             </section>
+
+            <div class="ulc-filter-chips" id="exercise-catalog-active-filters" aria-label="Aktive Filter" hidden></div>
 
             <section class="exercise-catalog-workspace">
               <section class="card exercise-catalog-list-card">
@@ -51,7 +65,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                   <p class="eyebrow">Katalog</p>
                   <h2 id="exercise-catalog-filter-title">Filter</h2>
                 </div>
-                <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-filter-close" type="button" aria-label="Filter schließen">Schließen</button>
+                <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-filter-close" type="button" aria-label="Filter schließen" title="Schließen">✕</button>
               </header>
               <div class="exercise-catalog-filter-grid">
                 <label>Kategorie
@@ -106,7 +120,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                     <p class="eyebrow">Import</p>
                     <h2 id="exercise-catalog-import-title">Importvorschau</h2>
                   </div>
-                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-import-close" type="button" aria-label="Importvorschau schließen">Schließen</button>
+                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-import-close" type="button" aria-label="Importvorschau schließen" title="Schließen">✕</button>
                 </header>
                 <div class="exercise-catalog-import-body">
                   <p class="exercise-catalog-import-notice" id="exercise-catalog-import-notice">Vorschau: Erst nach ausdrücklicher Bestätigung werden gültige neue oder geänderte Übungen angewendet.</p>
@@ -128,7 +142,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                     <p class="eyebrow" id="exercise-catalog-editor-eyebrow">Übung</p>
                     <h2 id="exercise-catalog-editor-title">Details</h2>
                   </div>
-                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-close" type="button" aria-label="Übungseditor schließen">Schließen</button>
+                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-close" type="button" aria-label="Übungseditor schließen" title="Schließen">✕</button>
                 </header>
 
                 <nav class="exercise-catalog-editor-tabs" aria-label="Übungsbereiche">
@@ -294,7 +308,7 @@ export const ULC_EXERCISE_CATALOG_CSS = `
 .exercise-catalog-workspace { display: grid; gap: 14px; }
 .exercise-catalog-list-card,
 .exercise-catalog-editor { padding: 14px; }
-.exercise-catalog-list { display: grid; gap: 8px; margin-top: 12px; }
+.exercise-catalog-list { display: grid; margin-top: var(--ab-space-3); }
 .exercise-catalog-empty {
   padding: 22px 12px;
   border: 1px dashed var(--border-strong);
@@ -407,7 +421,7 @@ export const ULC_EXERCISE_CATALOG_CSS = `
   font-size: .8rem;
   font-weight: 700;
 }
-.exercise-catalog-check input { width: 20px; min-height: 20px; margin: 0; }
+.exercise-catalog-check input { margin: 0; }
 .exercise-catalog-parameter-heading {
   display: grid;
   gap: 8px;
@@ -540,33 +554,9 @@ export const ULC_EXERCISE_CATALOG_CSS = `
   }
 }
 /* E6C UX polish: compact catalog page, overlay filters and a separated editor. */
-.exercise-catalog-commandbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: end;
-  margin-bottom: 12px;
-  padding: 10px;
-}
+.exercise-catalog-commandbar { min-width: 0; }
 .exercise-catalog-commandbar .exercise-catalog-search { grid-column: auto; }
-.exercise-catalog-filter-toggle {
-  position: relative;
-  min-width: 92px;
-}
-.exercise-catalog-filter-badge {
-  display: inline-grid;
-  min-width: 20px;
-  height: 20px;
-  place-items: center;
-  margin-left: 4px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: white;
-  font-size: .7rem;
-  font-weight: 900;
-}
-.exercise-catalog-filter-badge[hidden] { display: none; }
+.exercise-catalog-filter-toggle { position: relative; }
 .exercise-catalog-workspace { display: block; }
 .exercise-catalog-list-card {
   position: static;
@@ -612,7 +602,6 @@ export const ULC_EXERCISE_CATALOG_CSS = `
 }
 .exercise-catalog-overlay-header h2 { margin: 0; }
 .exercise-catalog-overlay-header .eyebrow { margin-bottom: 2px; }
-.exercise-catalog-overlay-close { flex: 0 0 auto; }
 .exercise-catalog-filter-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -745,7 +734,6 @@ body.exercise-catalog-editor-open { overflow: hidden; }
     padding-inline: 10px;
     font-size: .78rem;
   }
-  .exercise-catalog-commandbar { grid-template-columns: minmax(0, 1fr) 88px; }
   .exercise-catalog-commandbar .exercise-catalog-search input { font-size: 16px; }
   .exercise-catalog-filter-sheet {
     right: 6px;
@@ -1043,6 +1031,11 @@ Object.assign(elements, {
   exerciseCatalogSearch: document.querySelector("#exercise-catalog-search"),
   exerciseCatalogFilterToggle: document.querySelector("#exercise-catalog-filter-toggle"),
   exerciseCatalogFilterBadge: document.querySelector("#exercise-catalog-filter-badge"),
+  exerciseCatalogActiveFilters: document.querySelector("#exercise-catalog-active-filters"),
+  exerciseCatalogActionsOpen: document.querySelector("#exercise-catalog-actions-open"),
+  exerciseCatalogActionsDialog: document.querySelector("#exercise-catalog-actions-dialog"),
+  exerciseCatalogActionsClose: document.querySelector("#exercise-catalog-actions-close"),
+  exerciseCatalogIncludeInactive: document.querySelector("#exercise-catalog-include-inactive"),
   exerciseCatalogFilterScrim: document.querySelector("#exercise-catalog-filter-scrim"),
   exerciseCatalogFilterSheet: document.querySelector("#exercise-catalog-filter-sheet"),
   exerciseCatalogFilterClose: document.querySelector("#exercise-catalog-filter-close"),
@@ -1511,11 +1504,31 @@ function exerciseCatalogActiveFilterCount() {
   ].filter(Boolean).length;
 }
 
+function closeExerciseCatalogActions() {
+  ulcCloseListDialog(elements.exerciseCatalogActionsDialog);
+}
+
 function updateExerciseCatalogFilterBadge() {
   const count = exerciseCatalogActiveFilterCount();
   if (elements.exerciseCatalogFilterBadge) {
     elements.exerciseCatalogFilterBadge.textContent = String(count);
     elements.exerciseCatalogFilterBadge.hidden = count === 0;
+  }
+  if (elements.exerciseCatalogIncludeInactive) {
+    elements.exerciseCatalogIncludeInactive.checked =
+      (elements.exerciseCatalogStatusFilter?.value || "active") !== "active";
+  }
+  if (elements.exerciseCatalogActiveFilters) {
+    ulcRenderFilterChips(elements.exerciseCatalogActiveFilters, [
+      [elements.exerciseCatalogCategoryFilter, "", "Kategorie"],
+      [elements.exerciseCatalogSubcategoryFilter, "", "Unterkategorie"],
+      [elements.exerciseCatalogDifficultyFilter, "", "Schwierigkeit"],
+      [elements.exerciseCatalogGroupFilter, "", "Gruppe"],
+      [elements.exerciseCatalogMaterialFilter, "", "Material"],
+      [elements.exerciseCatalogFavoriteFilter, "all", "Favoriten"],
+      [elements.exerciseCatalogStatusFilter, "active", "Status"],
+      [elements.exerciseCatalogVideoFilter, "all", "Video / Link"],
+    ], elements.exerciseCatalogFilterToggle);
   }
 }
 
@@ -2090,6 +2103,7 @@ function resetExerciseCatalogSessionState() {
   exerciseCatalogBusy = false;
   closeExerciseCatalogEditor(true);
   closeExerciseCatalogImportPreview();
+  closeExerciseCatalogActions();
   setExerciseCatalogFilterOpen(false);
   resetExerciseCatalogUsagePanel();
   resetExerciseCatalogMediaPanel();
@@ -3671,6 +3685,23 @@ elements.exerciseCatalogFilterApply?.addEventListener("click", () => {
   setExerciseCatalogFilterOpen(false);
 });
 elements.exerciseCatalogFilterReset?.addEventListener("click", resetExerciseCatalogFilters);
+elements.exerciseCatalogActionsOpen?.addEventListener("click", () => {
+  if (!exerciseCatalogReady) return;
+  setExerciseCatalogFilterOpen(false);
+  ulcOpenListDialog(elements.exerciseCatalogActionsDialog);
+});
+elements.exerciseCatalogActionsClose?.addEventListener("click", closeExerciseCatalogActions);
+elements.exerciseCatalogActionsDialog?.addEventListener("click", (event) => {
+  const button = event.target.closest("button:not(:disabled)");
+  if (button && ["exercise-catalog-export", "exercise-catalog-import-open", "exercise-catalog-template"].includes(button.id)) {
+    closeExerciseCatalogActions();
+  }
+}, true);
+elements.exerciseCatalogIncludeInactive?.addEventListener("change", () => {
+  if (!elements.exerciseCatalogStatusFilter) return;
+  elements.exerciseCatalogStatusFilter.value = elements.exerciseCatalogIncludeInactive.checked ? "all" : "active";
+  elements.exerciseCatalogStatusFilter.dispatchEvent(new Event("change", { bubbles: true }));
+});
 elements.exerciseCatalogList?.addEventListener("click", handleExerciseCatalogListClick);
 elements.exerciseCatalogImportOpen?.addEventListener("click", () => {
   if (!exerciseCatalogCanEdit || exerciseCatalogBusy) return;

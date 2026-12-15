@@ -1,3 +1,5 @@
+import { ULC_FILTER_ICON_HTML } from "./design-system";
+
 export const ULC_USER_ADMIN_HTML = `
 <section class="app-section user-admin-page" data-app-section="users" id="users" hidden>
   <section class="hero user-admin-hero">
@@ -13,18 +15,36 @@ export const ULC_USER_ADMIN_HTML = `
       <h2>Benutzerkonten <span id="user-admin-count"></span></h2>
       <button type="button" class="button button--secondary user-admin-icon-action" id="user-admin-refresh" title="Benutzer aktualisieren" aria-label="Benutzer aktualisieren">↻</button>
     </div>
-    <div class="user-admin-filters">
+    <div class="user-admin-filters ulc-list-commandbar">
       <label>Suche
         <input id="user-admin-search" type="search" placeholder="Name oder Benutzername" maxlength="120" autocomplete="off" />
       </label>
-      <label>Status
-        <select id="user-admin-status-filter">
-          <option value="all">Alle</option>
-          <option value="active">Aktiv</option>
-          <option value="inactive">Inaktiv / gesperrt</option>
-        </select>
-      </label>
+      <button class="button button--secondary ulc-list-filter-toggle" id="user-admin-filter-open" type="button" aria-label="Filter" title="Filter" aria-haspopup="dialog" aria-controls="user-admin-filter-dialog">${ULC_FILTER_ICON_HTML}</button>
     </div>
+    <div class="ulc-filter-chips" id="user-admin-active-filters" aria-label="Aktive Filter" hidden></div>
+    <dialog class="ulc-list-dialog" id="user-admin-filter-dialog" aria-labelledby="user-admin-filter-title">
+      <header class="ulc-list-dialog-header"><h2 id="user-admin-filter-title">Filter</h2><button class="button button--secondary ulc-list-close" id="user-admin-filter-close" type="button" aria-label="Filter schließen" title="Schließen">✕</button></header>
+      <div class="ulc-list-dialog-body">
+        <label>Rolle
+          <select id="user-admin-list-role-filter">
+            <option value="all">Alle Rollen</option>
+            <option value="admin">Administrator</option>
+            <option value="trainer">Trainer</option>
+            <option value="athlete">Athlet</option>
+            <option value="parent">Eltern</option>
+            <option value="functionary">Funktionär</option>
+          </select>
+        </label>
+        <label>Status
+          <select id="user-admin-status-filter">
+            <option value="all">Alle</option>
+            <option value="active">Aktiv</option>
+            <option value="inactive">Inaktiv / gesperrt</option>
+          </select>
+        </label>
+      </div>
+      <footer class="ulc-list-dialog-footer"><button class="button button--secondary" id="user-admin-filter-reset" type="button">Zurücksetzen</button><button class="button button--primary" id="user-admin-filter-apply" type="button">Anwenden</button></footer>
+    </dialog>
     <div id="user-admin-list" class="user-admin-list"></div>
   </section>
 
@@ -130,9 +150,8 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-icon-action { width: 42px; min-width: 42px; min-height: 42px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 1.35rem; line-height: 1; }
 .user-admin-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .user-admin-list-heading h2 { margin: 0; font-size: 1.08rem; }
-.user-admin-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(108px, .52fr); gap: 8px; margin: 10px 0 4px; }
 .user-admin-filters label { min-width: 0; font-size: .82rem; }
-.user-admin-filters input, .user-admin-filters select { width: 100%; min-width: 0; min-height: 40px; font-size: 16px; }
+.user-admin-filters input { width: 100%; min-width: 0; font-size: 16px; }
 .user-admin-list { display: grid; gap: 0; min-width: 0; }
 .user-admin-profile-row { display: grid; gap: 5px; margin: 10px 0; }
 .user-admin-profile-row select { width: 100%; min-height: 42px; font-size: 16px; }
@@ -157,9 +176,8 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; position: sticky; top: -16px; padding: 5px 0 12px; background: var(--card); z-index: 2; }
 .user-admin-dialog__header h2 { margin: 0; font-size: 1.24rem; }
 .user-admin-dialog__subheading { margin: 3px 0 0; color: var(--secondary); font-size: .86rem; }
-.user-admin-dialog__close { flex: 0 0 auto; width: 38px; min-height: 38px; padding: 0; }
 .user-admin-dialog__footer { position: sticky; bottom: -16px; margin-top: 12px; padding: 12px 0 3px; display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; background: var(--card); z-index: 2; }
-.user-admin-dialog__footer .button { min-height: 40px; }
+.user-admin-dialog__footer .button { min-height: var(--ab-touch-target); }
 .user-admin-dialog .form-stack { display: grid; gap: 10px; margin-top: 0; }
 .user-admin-dialog input, .user-admin-dialog select { min-width: 0; width: 100%; font-size: 16px; }
 .user-admin-dialog .message { margin: 9px 0; }
@@ -198,6 +216,13 @@ const userAdminElements = Object.freeze({
   refresh: document.querySelector("#user-admin-refresh"),
   search: document.querySelector("#user-admin-search"),
   statusFilter: document.querySelector("#user-admin-status-filter"),
+  listRoleFilter: document.querySelector("#user-admin-list-role-filter"),
+  filterOpen: document.querySelector("#user-admin-filter-open"),
+  filterDialog: document.querySelector("#user-admin-filter-dialog"),
+  filterClose: document.querySelector("#user-admin-filter-close"),
+  filterApply: document.querySelector("#user-admin-filter-apply"),
+  filterReset: document.querySelector("#user-admin-filter-reset"),
+  activeFilters: document.querySelector("#user-admin-active-filters"),
   form: document.querySelector("#user-admin-form"),
   role: document.querySelector("#user-admin-role"),
   target: document.querySelector("#user-admin-target"),
@@ -267,6 +292,16 @@ document.addEventListener("click", (event) => {
 });
 userAdminElements.search?.addEventListener("input", renderUserAdminList);
 userAdminElements.statusFilter?.addEventListener("change", renderUserAdminList);
+userAdminElements.listRoleFilter?.addEventListener("change", renderUserAdminList);
+userAdminElements.filterOpen?.addEventListener("click", () => ulcOpenListDialog(userAdminElements.filterDialog));
+userAdminElements.filterClose?.addEventListener("click", closeUserAdminListFilter);
+userAdminElements.filterApply?.addEventListener("click", closeUserAdminListFilter);
+userAdminElements.filterReset?.addEventListener("click", () => {
+  if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = "all";
+  if (userAdminElements.listRoleFilter) userAdminElements.listRoleFilter.value = "all";
+  renderUserAdminList();
+});
+function closeUserAdminListFilter() { ulcCloseListDialog(userAdminElements.filterDialog); }
 userAdminElements.role?.addEventListener("change", renderUserAdminTargets);
 userAdminElements.form?.addEventListener("submit", (event) => void createUserAdminAccount(event));
 userAdminElements.copy?.addEventListener("click", () => void copyUserAdminInvitation());
@@ -334,6 +369,9 @@ function resetUserAdminSessionState() {
   userAdminElements.form?.reset();
   if (userAdminElements.search) userAdminElements.search.value = "";
   if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = "all";
+  if (userAdminElements.listRoleFilter) userAdminElements.listRoleFilter.value = "all";
+  if (userAdminElements.activeFilters) { userAdminElements.activeFilters.replaceChildren(); userAdminElements.activeFilters.hidden = true; }
+  closeUserAdminListFilter();
   userAdminElements.list?.replaceChildren();
   if (userAdminElements.count) userAdminElements.count.textContent = "";
   showMessage(userAdminElements.message, "");
@@ -405,11 +443,17 @@ function renderUserAdminList() {
   container.replaceChildren();
   const search = (userAdminElements.search?.value || "").trim().toLocaleLowerCase("de-AT");
   const statusFilter = userAdminElements.statusFilter?.value || "all";
+  const roleFilter = userAdminElements.listRoleFilter?.value || "all";
   const isIncomplete = (user) => user.sourceRole === "trainer" &&
     String(user.subjectId || "").startsWith("ulc-unassigned-trainer:");
   const isRetired = (user) => user.sourceRole === "trainer" &&
     String(user.subjectId || "").startsWith("ulc-detached-trainer:");
-  const filtered = userAdminUsers.filter((user) => {
+  // The protected production bootstrap root stays accessible for emergency
+  // recovery, but is not a club-managed person account. Hide exactly this
+  // identity from normal user listings, counts, search and status filters.
+  const visibleUsers = userAdminUsers.filter((user) =>
+    !(user.sourceRole === "admin" && user.username === "ulc.production.admin"));
+  const filtered = visibleUsers.filter((user) => {
     const active = user.active === true && user.blocked !== true &&
       !isIncomplete(user) && !isRetired(user);
     const statusMatches = statusFilter === "all" ||
@@ -417,11 +461,15 @@ function renderUserAdminList() {
       (statusFilter === "inactive" && !active);
     const text = [user.displayName, user.username].filter(Boolean).join(" ")
       .toLocaleLowerCase("de-AT");
-    return statusMatches && text.includes(search);
+    return statusMatches && (roleFilter === "all" || user.sourceRole === roleFilter) && text.includes(search);
   });
+  if (userAdminElements.activeFilters) ulcRenderFilterChips(userAdminElements.activeFilters, [
+    [userAdminElements.listRoleFilter, "all", "Rolle"],
+    [userAdminElements.statusFilter, "all", "Status"],
+  ], userAdminElements.filterOpen);
   if (userAdminElements.count) {
     userAdminElements.count.textContent = "(" + filtered.length +
-      (filtered.length === userAdminUsers.length ? "" : " von " + userAdminUsers.length) + ")";
+      (filtered.length === visibleUsers.length ? "" : " von " + visibleUsers.length) + ")";
   }
   const roles = { admin: "Administrator", trainer: "Trainer", athlete: "Athlet", parent: "Eltern", functionary: "Funktionär" };
   for (const user of filtered) {
@@ -520,7 +568,7 @@ function renderUserAdminList() {
   }
   if (filtered.length === 0) {
     const empty = document.createElement("p");
-    empty.textContent = userAdminUsers.length === 0
+    empty.textContent = visibleUsers.length === 0
       ? "Noch keine Benutzer vorhanden."
       : "Keine Benutzer entsprechen der Suche.";
     container.append(empty);

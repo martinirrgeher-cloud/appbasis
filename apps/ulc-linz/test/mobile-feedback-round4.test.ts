@@ -19,12 +19,15 @@ describe("ULC mobile review fixes", () => {
     expect(ULC_LINZ_APP_HTML).toContain('id="athlete-show-inactive"');
     expect(ULC_LINZ_APP_SCRIPT).toContain("masterdataShowInactiveAthletes");
     expect(ULC_LINZ_APP_SCRIPT).toContain(
-      "snapshot.athletes.filter((athlete) => athlete.isActive !== false)",
+      "(masterdataShowInactiveAthletes || athlete.isActive !== false)",
     );
     expect(ULC_LINZ_APP_HTML).toContain('id="trainer-show-inactive"');
     expect(ULC_LINZ_APP_HTML).toContain('id="group-show-inactive"');
-    expect(ULC_LINZ_APP_SCRIPT).toContain("snapshot.trainingGroups.filter((group) => group.isActive !== false)");
-    expect(ULC_LINZ_APP_SCRIPT).toContain("snapshot.trainers.filter((trainer) => trainer.isActive !== false)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("(masterdataShowInactiveGroups || group.isActive !== false)");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("(masterdataShowInactiveTrainers || trainer.isActive !== false)");
+    const listOnly = ULC_LINZ_APP_SCRIPT.split("function renderMasterdataLists(snapshot) {")[1]?.split("function renderMasterdata(snapshot) {")[0] || "";
+    for (const collection of ["athletes", "trainers", "trainingGroups"]) expect(listOnly).toContain("snapshot." + collection + ".filter(");
+    expect(listOnly).not.toMatch(/renderMasterdata.*Overlay|requestJson|snapshot\.(?:athletes|trainers|trainingGroups)\s*=/);
   });
 
   it("starts newly selected attendance weeks with all days collapsed", () => {

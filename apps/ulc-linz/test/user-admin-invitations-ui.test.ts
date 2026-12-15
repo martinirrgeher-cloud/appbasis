@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ULC_USER_ACCESS_MODULES } from "../worker/user-admin-permission-profiles";
+import { ULC_LIST_INTERACTION_CSS } from "../worker/design-system";
 
 import {
   ULC_USER_ADMIN_HTML,
@@ -157,15 +158,56 @@ describe("ULC user invitations and mobile account search", () => {
     expect(options[2]).toMatchObject({ disabled: false });
   });
 
-  it("filters user records locally and clears the filter on session reset", () => {
+  it("filters user records locally and clears search, role, status and chips on session reset", () => {
     expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-search"');
     expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-status-filter"');
+    expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-list-role-filter"');
+    expect(ULC_USER_ADMIN_HTML).toContain('id="user-admin-active-filters"');
     expect(ULC_USER_ADMIN_SCRIPT).toContain('userAdminElements.search?.addEventListener("input", renderUserAdminList)');
     expect(ULC_USER_ADMIN_SCRIPT).toContain('userAdminElements.statusFilter?.addEventListener("change", renderUserAdminList)');
-    expect(ULC_USER_ADMIN_SCRIPT).toContain("const filtered = userAdminUsers.filter((user) =>");
-    expect(ULC_USER_ADMIN_SCRIPT).toContain('if (userAdminElements.search) userAdminElements.search.value = ""');
-    expect(ULC_USER_ADMIN_SCRIPT).toContain('if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = "all"');
+    expect(ULC_USER_ADMIN_SCRIPT).toContain('userAdminElements.listRoleFilter?.addEventListener("change", renderUserAdminList)');
+    // T18 removes only the technical bootstrap account before any UI filter.
+    const start = ULC_USER_ADMIN_SCRIPT.indexOf("function renderUserAdminList() {");
+    const end = ULC_USER_ADMIN_SCRIPT.indexOf("function closeUserAdminPasswordReset", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const list = ULC_USER_ADMIN_SCRIPT.slice(start, end);
+    expect(list).toContain("const visibleUsers = userAdminUsers.filter((user) =>");
+    expect(list).toContain("const filtered = visibleUsers.filter((user) =>");
+    expect(list).not.toMatch(/requestJson\(|fetch\(/);
+    expect(ULC_USER_ADMIN_HTML).toContain('class="user-admin-filters ulc-list-commandbar"');
     expect(ULC_USER_ADMIN_CSS).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(ULC_LIST_INTERACTION_CSS).toContain("grid-template-columns: minmax(0, 1fr) auto;");
+
+    // Execute the current session reset, including AP4's controls, rather
+    // than matching only historical source spellings.
+    const resetStart = ULC_USER_ADMIN_SCRIPT.indexOf("function resetUserAdminSessionState() {");
+    const resetEnd = ULC_USER_ADMIN_SCRIPT.indexOf("async function bootstrapUserAdmin()", resetStart);
+    expect(resetStart).toBeGreaterThanOrEqual(0);
+    expect(resetEnd).toBeGreaterThan(resetStart);
+    const controls = {
+      search: { value: "private-name" },
+      statusFilter: { value: "inactive" },
+      listRoleFilter: { value: "admin" },
+      activeFilters: { hidden: false, replaceChildren: vi.fn() },
+      list: { replaceChildren: vi.fn() },
+      count: { textContent: "(1)" },
+    };
+    const closeList = vi.fn();
+    const noop = () => undefined;
+    new Function("userAdminElements", "closeUserAdminListFilter", "noop",
+      "let userAdminGeneration = 0, userAdminTargetsRequest = 0, userAdminReady = true, userAdminBusy = true, userAdminUsers = [1], userAdminTargets = {}; " +
+      "const userAdminAccessReadFailures = new Map(), closeUserAdminInvitation = noop, closeUserAdminCreate = noop, closeUserAdminAccess = noop, closeUserAdminPasswordReset = noop, showMessage = noop; " +
+      ULC_USER_ADMIN_SCRIPT.slice(resetStart, resetEnd) + "\nresetUserAdminSessionState();"
+    )(controls, closeList, noop);
+    expect(controls.search.value).toBe("");
+    expect(controls.statusFilter.value).toBe("all");
+    expect(controls.listRoleFilter.value).toBe("all");
+    expect(controls.activeFilters.hidden).toBe(true);
+    expect(controls.activeFilters.replaceChildren).toHaveBeenCalledOnce();
+    expect(controls.list.replaceChildren).toHaveBeenCalledOnce();
+    expect(controls.count.textContent).toBe("");
+    expect(closeList).toHaveBeenCalledOnce();
   });
 });
 

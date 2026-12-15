@@ -85,7 +85,7 @@ export const ULC_TRAINING_PLANS_HTML = `
                     <button class="button button--secondary training-plan-distribute-button" id="training-plan-distribute-open" type="button" aria-label="Plan verteilen" title="Plan verteilen"><span aria-hidden="true">↗</span><span>Verteilen</span></button>
                     <button class="button button--secondary training-plan-document-button" id="training-plan-document-open" type="button" aria-label="Training dokumentieren" title="Training dokumentieren"><span aria-hidden="true">✓</span><span>Dokumentieren</span></button>
                     <button class="button button--primary training-plan-save-icon" id="training-plan-save" type="button" hidden aria-label="Jetzt speichern" title="Jetzt speichern, falls Autosave fehlschlägt"><span aria-hidden="true">💾</span></button>
-                    <button class="button button--secondary training-plan-icon-close" id="training-plan-close" type="button" aria-label="Tagesplan schließen" title="Schließen"><span aria-hidden="true">✕</span><span class="training-plan-close-label">Schließen</span></button>
+                    <button class="button button--secondary training-plan-icon-close" id="training-plan-close" type="button" aria-label="Tagesplan schließen" title="Schließen">✕</button>
                   </div>
                 </header>
 
@@ -823,7 +823,6 @@ body.training-plan-picker-open { overflow: hidden; }
   .training-plan-child-list { gap: 6px; padding-left: 5px; border-left-width: 2px; }
   .training-plan-mini { min-width: var(--touch); width: var(--touch); min-height: var(--touch); }
   .training-plan-item__actions { flex-wrap: nowrap; }
-  .training-plan-close-label { display: none; }
   .training-plan-icon-close { min-width: var(--touch); width: var(--touch); min-height: var(--touch); padding-inline: 0; }
   .training-plan-header-actions { flex-wrap: nowrap; }
   .training-plan-distribute-button { padding-inline: 9px; }
