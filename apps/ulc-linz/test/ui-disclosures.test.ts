@@ -1,3 +1,4 @@
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { ULC_DESIGN_SYSTEM_CSS } from "../worker/design-system";
@@ -52,7 +53,8 @@ describe("UI-02.1: shared leading disclosure arrows", () => {
       expect(html).not.toContain('<span aria-hidden="true">⌄</span>');
       expect(css).toContain('min-height:44px');
       expect(css).toContain('margin-left:auto; white-space:nowrap;');
-      expect(script).toContain('summary.className = "ab-disclosure"');
+      expect(script).toContain("youthSharedRenderStatistics(report, " + prefix + "Ui,");
+      expect(ULC_YOUTH_SHARED_SCRIPT).toContain('summary.className = "ab-disclosure"');
       expect(script).toContain("function schedule" + prefix.charAt(0).toUpperCase() + prefix.slice(1) + "AutoSave()");
       expect(script).toContain(prefix + 'Ui.contentCard?.classList.toggle("'+prefix+'-reminder-pending"');
       expect(script).toContain(prefix + 'Ui.trainersCard?.classList.toggle("'+prefix+'-reminder-pending"');

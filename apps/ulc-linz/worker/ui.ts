@@ -2538,6 +2538,17 @@ function ulcPrepareViewStyles(section) {
     });
 }
 
+function ulcWarmViewStyles(section) {
+  const keys = ulcDeferredStyleSections[section] || [];
+  if (ulcLoadedStyles.has("fallback")) return;
+  for (const key of keys) {
+    if (ulcLoadedStyles.has(key)) continue;
+    // The existing loader owns deduplication and clears failed requests.
+    // Speculative failure stays quiet; real navigation owns retry/fallback.
+    void ulcLoadStylesheet(key, ulcDeferredStylePaths[key]).catch(() => {});
+  }
+}
+
 const elements = {
   loginView: document.querySelector("#login-view"),
   passwordView: document.querySelector("#password-view"),
@@ -3408,6 +3419,24 @@ for (const control of document.querySelectorAll("[data-open-view]")) {
   });
 }
 
+// F2: warm only visible, enabled destinations in the authenticated app.
+// Ignore touch hover events and non-primary pointer presses.
+function ulcWarmControlStyles(event) {
+  if (!elements.appView || elements.appView.hidden) return;
+  if (event.type === "pointerover" && event.pointerType !== "mouse") return;
+  if (event.type === "pointerdown" && (event.button !== 0 || event.isPrimary === false)) return;
+  const control = event.target?.closest?.(
+    "[data-nav-view], [data-open-view], [data-attendance-target]",
+  );
+  if (!control || control.disabled || control.hidden || control.closest("[hidden]")) return;
+  const section = control.dataset.navView ||
+    control.dataset.openView || control.dataset.attendanceTarget || "";
+  if (section !== "attendance") ulcWarmViewStyles(section);
+}
+elements.appView?.addEventListener("pointerover", ulcWarmControlStyles, { passive: true });
+elements.appView?.addEventListener("focusin", ulcWarmControlStyles, { passive: true });
+elements.appView?.addEventListener("pointerdown", ulcWarmControlStyles, { passive: true });
+
 ${ULC_EXERCISE_CATALOG_SCRIPT}
 ${ULC_EXERCISE_OPTIONS_SCRIPT}
 
@@ -3781,6 +3810,7 @@ async function handleSignOut() {
   }
 }
 
+let ulcBootstrapNavigationBatch = false;
 async function acceptSession(next) {
   if (
     next?.identity?.mustChangePassword === true ||
@@ -3798,21 +3828,33 @@ async function acceptSession(next) {
     elements.welcomeEyebrow.textContent = "Guten Tag, " + name;
   }
   const bootstrapStartedAt = ulcPerf.now();
-  await Promise.all([
-    bootstrapCountdown(),
-    bootstrapMasterdata(),
-    bootstrapVideoLabStatistics(),
-    bootstrapUserAdmin(),
-    bootstrapSelfRegistration(),
-    bootstrapKindertraining(),
-    bootstrapU12(),
-    bootstrapU14(),
-    bootstrapKids(),
-    bootstrapExerciseCatalog(),
-    bootstrapTrainingBlocks(),
-    bootstrapTrainingPlans(),
-    bootstrapTrainingDocumentation(),
-  ]);
+  // F2: the synchronous reset phase cannot paint or receive user input.
+  // Batch only the common navigation DOM refresh, not per-module state or
+  // server access checks. Flush before yielding; every async result still
+  // updates availability immediately using the same permission predicates.
+  let pending;
+  ulcBootstrapNavigationBatch = true;
+  try {
+    pending = Promise.all([
+      bootstrapCountdown(),
+      bootstrapMasterdata(),
+      bootstrapVideoLabStatistics(),
+      bootstrapUserAdmin(),
+      bootstrapSelfRegistration(),
+      bootstrapKindertraining(),
+      bootstrapU12(),
+      bootstrapU14(),
+      bootstrapKids(),
+      bootstrapExerciseCatalog(),
+      bootstrapTrainingBlocks(),
+      bootstrapTrainingPlans(),
+      bootstrapTrainingDocumentation(),
+    ]);
+  } finally {
+    ulcBootstrapNavigationBatch = false;
+    refreshAppNavigation();
+  }
+  await pending;
   refreshTrainingBlockCatalogDependency();
   ulcPerf.record("startup.modules", ulcPerf.now() - bootstrapStartedAt);
 }
@@ -3910,6 +3952,7 @@ function isAppNavigationAvailable(section) {
 }
 
 function refreshAppNavigation() {
+  if (ulcBootstrapNavigationBatch) return;
   const fixedSections = new Set(APP_NAV_FIXED);
   let secondaryAvailable = 0;
   for (const control of document.querySelectorAll("[data-nav-view]")) {

@@ -91,7 +91,8 @@ describe("G-01 clarified youth attendance statuses", () => {
     expect(css).toContain('.' + prefix + '-person__answer[data-attendance-status="open"]');
     expect(css).toContain('.' + prefix + '-person__answer[data-attendance-status="excused"]');
     expect(css).toContain('min-height:44px');
-    expect(script).toContain("Nicht angelegte Einträge werden nicht als Fehlzeiten gewertet.");
+    expect(script).toContain("youthSharedRenderStatistics(report, " + prefix + "Ui,");
+    expect(ULC_YOUTH_SHARED_SCRIPT).toContain("Nicht angelegte Einträge werden nicht als Fehlzeiten gewertet.");
     expect(() => new Function(script)).not.toThrow();
   });
 });
