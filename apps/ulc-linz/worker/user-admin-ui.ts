@@ -157,9 +157,9 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; position: sticky; top: -16px; padding: 5px 0 12px; background: var(--card); z-index: 2; }
 .user-admin-dialog__header h2 { margin: 0; font-size: 1.24rem; }
 .user-admin-dialog__subheading { margin: 3px 0 0; color: var(--secondary); font-size: .86rem; }
-.user-admin-dialog__close { flex: 0 0 auto; width: 38px; min-height: 38px; padding: 0; }
+.user-admin-dialog__close { flex: 0 0 var(--ab-touch-target); width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 0; }
 .user-admin-dialog__footer { position: sticky; bottom: -16px; margin-top: 12px; padding: 12px 0 3px; display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; background: var(--card); z-index: 2; }
-.user-admin-dialog__footer .button { min-height: 40px; }
+.user-admin-dialog__footer .button { min-height: var(--ab-touch-target); }
 .user-admin-dialog .form-stack { display: grid; gap: 10px; margin-top: 0; }
 .user-admin-dialog input, .user-admin-dialog select { min-width: 0; width: 100%; font-size: 16px; }
 .user-admin-dialog .message { margin: 9px 0; }
