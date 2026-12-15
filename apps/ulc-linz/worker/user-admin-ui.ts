@@ -193,8 +193,11 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-access-choices .button { min-width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 2px; font-size: .72rem; white-space: nowrap; border-radius: 6px; }
 .user-admin-access-choices .button[aria-pressed="true"] { font-weight: 700; }
 .user-admin-access-row > select[hidden] { display: none; }
-.user-admin-access-choices svg { width: 18px; height: 18px; pointer-events: none; }
-.user-admin-access-locked svg { width: 13px; height: 13px; vertical-align: middle; margin-right: 4px; }
+.user-admin-access-choices .button::before, .user-admin-access-locked::before { content: ""; display: inline-block; width: 18px; height: 18px; background: currentColor; mask: var(--user-access-icon) center / contain no-repeat; pointer-events: none; }
+.user-admin-access-choices [data-user-access-choice="none"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012h14%22%2F%3E%3C%2Fsvg%3E"); }
+.user-admin-access-choices [data-user-access-choice="view"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M2%2012s3.5-6%2010-6%2010%206%2010%206-3.5%206-10%206S2%2012%202%2012Z%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%222.5%22%2F%3E%3C%2Fsvg%3E"); }
+.user-admin-access-choices [data-user-access-choice="edit"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m14%205%205%205M4%2020l5-1L20%208l-5-5L4%2014z%22%2F%3E%3C%2Fsvg%3E"); }
+.user-admin-access-locked::before { width: 13px; height: 13px; vertical-align: middle; margin-right: 4px; --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%225%22%20y%3D%2210%22%20width%3D%2214%22%20height%3D%2210%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M8%2010V7a4%204%200%200%201%208%200v3%22%2F%3E%3C%2Fsvg%3E"); }
 .user-admin-access-locked { text-align: right; color: var(--secondary); max-width: 146px; }
 .user-admin-access-footer > p { flex: 0 0 100%; margin: 0; }
 .user-admin-access-footer > .button { flex: 1; }
@@ -880,24 +883,21 @@ function renderUserAdminAccess() {
       const levelLabel = { none: "Kein Zugriff", view: "Lesen", edit: "Bearbeiten" };
       locked.textContent = unavailable ? "Nicht verfügbar" : (levelLabel[module.level] || "Unbekannt") + " · geschützt";
       locked.title = unavailable ? "Eltern-Doku serverseitig nicht verfügbar" : "Durch Rolle oder Kontostatus geschützt";
-      const lockIcon = document.createElement("span");
-      lockIcon.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
-      if (typeof locked.prepend === "function") locked.prepend(lockIcon);
       row.append(locked);
     } else {
       const choices = document.createElement("div");
       choices.className = "user-admin-access-choices";
       choices.setAttribute("role", "group");
       choices.setAttribute("aria-label", name.textContent);
-      for (const [value, label, icon] of [
-        ["none", "Kein Zugriff", '<path d="M5 12h14"/>'],
-        ["view", "Lesen", '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>'],
-        ["edit", "Bearbeiten", '<path d="m14 5 5 5M4 20l5-1L20 8l-5-5L4 14z"/>'],
+      for (const [value, label] of [
+        ["none", "Kein Zugriff"],
+        ["view", "Lesen"],
+        ["edit", "Bearbeiten"],
       ]) {
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.userAccessChoice = value;
-        button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + icon + '</svg>';
+
         button.title = label;
         button.setAttribute("aria-label", name.textContent + ": " + label);
         button.addEventListener("click", () => {

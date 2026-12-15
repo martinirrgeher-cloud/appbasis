@@ -80,9 +80,10 @@ describe("T18: technical bootstrap account is hidden ONLY from user list", () =>
     expect(controllerScriptFingerprint(reviewedUserAdminUi)).toBe("3e21eeab39e49111");
   });
 
-  it("changes only approved list controls, no permissions, sessions, API calls or admin safety mechanisms", () => {
-    // Normalize precisely the AP4 UI-only additions, then compare every remaining byte
-    // against the independently reviewed T18 implementation, not a mutable snapshot.
+  it("isolates approved AP4/AP5 presentation changes while retaining T18 account, session and API protections", () => {
+    // Normalize the approved AP4 list controls and explicitly scoped AP5 draft editor.
+    // All remaining code, including access GET/POST bodies, account actions and session reset,
+    // must equal the independently reviewed T18 implementation.
     const approvedAdditions = [
       "  listRoleFilter: document.querySelector(\"#user-admin-list-role-filter\"),\n  filterOpen: document.querySelector(\"#user-admin-filter-open\"),\n  filterDialog: document.querySelector(\"#user-admin-filter-dialog\"),\n  filterClose: document.querySelector(\"#user-admin-filter-close\"),\n  filterApply: document.querySelector(\"#user-admin-filter-apply\"),\n  filterReset: document.querySelector(\"#user-admin-filter-reset\"),\n  activeFilters: document.querySelector(\"#user-admin-active-filters\"),\n",
       "userAdminElements.listRoleFilter?.addEventListener(\"change\", renderUserAdminList);\nuserAdminElements.filterOpen?.addEventListener(\"click\", () => ulcOpenListDialog(userAdminElements.filterDialog));\nuserAdminElements.filterClose?.addEventListener(\"click\", closeUserAdminListFilter);\nuserAdminElements.filterApply?.addEventListener(\"click\", closeUserAdminListFilter);\nuserAdminElements.filterReset?.addEventListener(\"click\", () => {\n  if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = \"all\";\n  if (userAdminElements.listRoleFilter) userAdminElements.listRoleFilter.value = \"all\";\n  renderUserAdminList();\n});\nfunction closeUserAdminListFilter() { ulcCloseListDialog(userAdminElements.filterDialog); }\n",
@@ -98,6 +99,31 @@ describe("T18: technical bootstrap account is hidden ONLY from user list", () =>
     const roleCondition = " && (roleFilter === \"all\" || user.sourceRole === roleFilter)";
     expect(actual.split(roleCondition)).toHaveLength(2);
     actual = actual.replace(roleCondition, "");
+    const ap5Fields = '  profileStatus: document.querySelector("#user-admin-profile-status"),\n  accessPending: document.querySelector("#user-admin-access-pending"),\n';
+    expect(actual.split(ap5Fields)).toHaveLength(2);
+    actual = actual.replace(ap5Fields, "");
+    function restoreRange(start: string, end: string, oldStart = start) {
+      const from = actual.indexOf(start), to = actual.indexOf(end, from);
+      const oldFrom = reviewedUserAdminUi.indexOf(oldStart), oldTo = reviewedUserAdminUi.indexOf(end, oldFrom);
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(to).toBeGreaterThan(from);
+      expect(oldFrom).toBeGreaterThanOrEqual(0);
+      expect(oldTo).toBeGreaterThan(oldFrom);
+      const changed = actual.slice(from, to);
+      expect(changed).not.toMatch(/requestJson\s*\(|\bfetch\s*\(|innerHTML|outerHTML|insertAdjacentHTML/);
+      actual = actual.slice(0, from) + reviewedUserAdminUi.slice(oldFrom, oldTo) + actual.slice(to);
+    }
+    restoreRange("function userAdminAccessChoices() {", "function closeUserAdminAccess(", "function userAdminAccessHasChanges() {");
+    restoreRange("function renderUserAdminAccess() {", "async function saveUserAdminAccess(");
+    const closeAddition = '  updateUserAdminAccessDraft();\n}\n\nasync function openUserAdminAccess';
+    expect(actual.split(closeAddition)).toHaveLength(2);
+    actual = actual.replace(closeAddition, '}\n\nasync function openUserAdminAccess');
+    const noOpGuard = '  if (!userAdminAccessHasChanges()) return;\n';
+    expect(actual.split(noOpGuard)).toHaveLength(2);
+    actual = actual.replace(noOpGuard, "");
+    const controlUpdate = '  updateUserAdminAccessDraft();\n  if (userAdminElements.resetConfirm)';
+    expect(actual.split(controlUpdate)).toHaveLength(2);
+    actual = actual.replace(controlUpdate, '  if (userAdminElements.accessSave) userAdminElements.accessSave.disabled = userAdminBusy;\n  if (userAdminElements.resetConfirm)');
     expect(actual).toBe(reviewedUserAdminUi);
     expect(liveUserAdminUi).toContain('requestJson("/api/admin/users")');
     expect(liveUserAdminUi).toContain('changeUserAdminStatus(user, action)');
