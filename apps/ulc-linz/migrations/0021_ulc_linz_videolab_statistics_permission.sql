@@ -116,5 +116,12 @@ BEGIN
   ) THEN
     GRANT EXECUTE ON FUNCTION public.ulc_linz_video_statistic_delete(text,text) TO ulc_linz_application;
   END IF;
+  -- The dedicated backup role must include the digest inventory in encrypted
+  -- backups; no runtime table access or backup write authority is granted.
+  IF current_database()='neondb' AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ulc_linz_backup'
+  ) THEN
+    GRANT SELECT ON TABLE public.ulc_linz_video_statistic_deleted TO ulc_linz_backup;
+  END IF;
 END;
 $statistics_acl$;

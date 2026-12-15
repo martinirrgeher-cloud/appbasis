@@ -131,7 +131,7 @@ export async function loadG04CalendarPreviewPlan({ repositoryRoot = process.cwd(
     migrationRole: MIGRATION_ROLE,
     schemaVersion: 17,
     migrationPath: FILE,
-    canonicalPublished: publishedV18 || publishedV19 || publishedV20 || publishedV21,
+    canonicalPublished: publishedV18 || publishedV19 || publishedV20 || publishedV21 || publishedV22,
     statements: Object.freeze(statements),
     productionChanged: false,
   });

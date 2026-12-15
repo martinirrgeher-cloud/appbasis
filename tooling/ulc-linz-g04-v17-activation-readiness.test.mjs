@@ -28,7 +28,7 @@ const load = async () => {
 };
 const copy = (x) => structuredClone(x);
 
-test("G-04.2d historical v16 fixture has 64 tables; v17 proposal has 66; live owner is v21", async () => {
+test("G-04.2d historical v16 fixture has 64 tables; v17 proposal has 66; live owner is v22", async () => {
   const input = await load();
   assert.equal(input.v16Inventory.persistentTables.length,64);
   assert.equal(input.v16Export.excludedTables.length,62);

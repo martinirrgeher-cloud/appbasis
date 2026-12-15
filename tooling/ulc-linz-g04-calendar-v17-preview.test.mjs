@@ -60,7 +60,7 @@ const current = {
   }],
 };
 
-test("G-04.2c plan retains exact v17 DDL for canonical published v21", async () => {
+test("G-04.2c plan retains exact v17 DDL for canonical published v22", async () => {
   const plan = await loadG04CalendarPreviewPlan({ repositoryRoot: root });
   assert.equal(plan.schemaVersion, 17);
   assert.equal(plan.environment, "generated-preview-ulc-linz");
@@ -180,7 +180,7 @@ test("G-04.2d refuses even explicitly requested apply until privacy and restore 
   assert.equal(factoryCalls, 0);
 });
 
-test("G-04.2d published v21 refuses old one-off migrate, even with apply=true",async()=> {
+test("G-04.2d published v22 refuses old one-off migrate, even with apply=true",async()=> {
   let connections=0;
   await assert.rejects(
     migrateG04CalendarPreview({apply:true}, {
