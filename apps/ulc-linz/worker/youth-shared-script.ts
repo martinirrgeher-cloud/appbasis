@@ -119,4 +119,49 @@ function youthSharedStatisticsDefaultRange() {
   return { from: localIsoDate(start), to: localIsoDate(today) };
 }
 
+
+function youthSharedStatisticsRows(report) {
+  const rows = [["Bereich", "Datum/Monat", "Name/Kategorie", "Kennzahl", "Wert", "Zusatz"]];
+  const add = (...cells) => rows.push(cells);
+  add("Übersicht", "", "", "Trainings", report.summary.trainings, "");
+  add("Übersicht", "", "", "Anwesenheiten", report.summary.attendance, "");
+  add("Übersicht", "", "", "Trainer-Einsätze", report.summary.trainerAttendances, "");
+  add("Übersicht", "", "", "Kategorien", report.summary.categories, "");
+  add("Übersicht", "", "", "Geklärte Status", report.summary.evaluatedStatuses, "");
+  add("Übersicht", "", "", "Offene Status", report.summary.openStatuses, "");
+  for (const month of report.months) {
+    add("Monate", month.month, "", "Trainings", month.trainings, "");
+    add("Monate", month.month, "", "Anwesenheiten", month.attendance, "");
+    add("Monate", month.month, "", "Trainer-Einsätze", month.trainerAttendances, "");
+  }
+  for (const training of report.trainings) {
+    add("Trainings", training.date, "", "Anwesende", training.presentCount, "");
+    add("Trainings", training.date, "", "Erfasste", training.registeredCount, "");
+    add("Trainings", training.date, "", "Offene", training.openCount, "");
+    add("Trainings", training.date, "", "Kategorien", training.categoryCount, "");
+    add("Trainings", training.date, "", "Trainer", training.trainerPresentCount, "");
+  }
+  for (const athlete of report.athletes) {
+    const name = athlete.lastName + " " + athlete.firstName;
+    add("Athleten", "", name, "Anwesend", athlete.attended, "");
+    add("Athleten", "", name, "Gewertet", athlete.evaluated, "");
+    add("Athleten", "", name, "Offen", athlete.openCount, "");
+    add("Athleten", "", name, "Quote (%)", athlete.attendancePercent ?? "", "");
+    for (const category of athlete.categories || []) {
+      add("Athleten-Kategorien", "", name, category.label, category.count, "");
+    }
+  }
+  for (const category of report.categories) {
+    add("Kategorien", "", category.label, "Trainings", category.trainings, "");
+    add("Kategorien", "", category.label, "Zuordnungen", category.assignments, "");
+  }
+  for (const trainer of report.trainers) {
+    add("Trainer", "", trainer.lastName + " " + trainer.firstName, "Einsätze", trainer.attended, "");
+  }
+  if (report.summary.unidentifiedTrainerAttendances > 0) {
+    add("Trainer", "", "Nicht mehr zuordenbar", "Einsätze",
+      report.summary.unidentifiedTrainerAttendances, "");
+  }
+  return rows;
+}
 `;
