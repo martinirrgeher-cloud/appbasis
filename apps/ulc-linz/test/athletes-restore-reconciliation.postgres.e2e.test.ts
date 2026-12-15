@@ -1,3 +1,4 @@
+import { canonicalTestMigrations } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -296,10 +297,7 @@ async function applyManifestMigrations(
   const manifest = JSON.parse(
     await readFile(new URL("../appbasis.database.json", import.meta.url), "utf8"),
   ) as DatabaseManifest;
-  const migrations = manifest.owners.flatMap((owner) => owner.migrations);
-  if (migrations.length !== 51 || new Set(migrations).size !== migrations.length) {
-    throw new Error("ULC E2D requires the exact manifest-owned migration set.");
-  }
+  const migrations = await canonicalTestMigrations(manifest);
   for (const migration of migrations) {
     const sql = await readFile(
       new URL(`../../../${migration}`, import.meta.url),
