@@ -99,6 +99,7 @@ describe("B08 Masterdata controllers preserve original app script", () => {
     const render = new Function("document", "elements", "renderMasterdataList", "ulcRenderFilterChips", "snapshot", "includeInactive", 
       "const masterdataShowInactiveAthletes = includeInactive, masterdataShowInactiveTrainers = false, masterdataShowInactiveGroups = false;\n" +
       script.slice(start, end) + "\nrenderMasterdataLists(snapshot);");
+    const originalSnapshot = JSON.stringify(snapshot);
     const run = (includeInactive: boolean) => render(
       {querySelector: (selector: string) => values[selector] || null},
       {athleteList:"athletes", trainerList:"trainers", groupList:"groups"},
@@ -109,9 +110,12 @@ describe("B08 Masterdata controllers preserve original app script", () => {
     expect(seen).toEqual({athletes:["a1"], trainers:["t2"], groups:["g1","g2"]});
     run(true);
     expect(seen.athletes).toEqual(["a1","a4"]);
-    values["#athlete-list-group-filter"].value = "g2";
+    const groupFilter = values["#athlete-list-group-filter"];
+    if (!groupFilter) throw new Error("Missing test group filter");
+    groupFilter.value = "g2";
     run(false);
     expect(seen.athletes).toEqual(["a2"]);
+    expect(JSON.stringify(snapshot)).toBe(originalSnapshot);
   });
 
   it("retains all independently permissioned Masterdata/Trainer interfaces", () => {

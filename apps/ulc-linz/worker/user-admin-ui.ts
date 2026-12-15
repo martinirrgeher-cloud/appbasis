@@ -448,7 +448,12 @@ function renderUserAdminList() {
     String(user.subjectId || "").startsWith("ulc-unassigned-trainer:");
   const isRetired = (user) => user.sourceRole === "trainer" &&
     String(user.subjectId || "").startsWith("ulc-detached-trainer:");
-  const filtered = userAdminUsers.filter((user) => {
+  // The protected production bootstrap root stays accessible for emergency
+  // recovery, but is not a club-managed person account. Hide exactly this
+  // identity from normal user listings, counts, search and status filters.
+  const visibleUsers = userAdminUsers.filter((user) =>
+    !(user.sourceRole === "admin" && user.username === "ulc.production.admin"));
+  const filtered = visibleUsers.filter((user) => {
     const active = user.active === true && user.blocked !== true &&
       !isIncomplete(user) && !isRetired(user);
     const statusMatches = statusFilter === "all" ||
@@ -464,7 +469,7 @@ function renderUserAdminList() {
   ], userAdminElements.filterOpen);
   if (userAdminElements.count) {
     userAdminElements.count.textContent = "(" + filtered.length +
-      (filtered.length === userAdminUsers.length ? "" : " von " + userAdminUsers.length) + ")";
+      (filtered.length === visibleUsers.length ? "" : " von " + visibleUsers.length) + ")";
   }
   const roles = { admin: "Administrator", trainer: "Trainer", athlete: "Athlet", parent: "Eltern", functionary: "Funktionär" };
   for (const user of filtered) {
@@ -563,7 +568,7 @@ function renderUserAdminList() {
   }
   if (filtered.length === 0) {
     const empty = document.createElement("p");
-    empty.textContent = userAdminUsers.length === 0
+    empty.textContent = visibleUsers.length === 0
       ? "Noch keine Benutzer vorhanden."
       : "Keine Benutzer entsprechen der Suche.";
     container.append(empty);

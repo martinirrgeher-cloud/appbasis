@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
+import { controllerScriptFingerprint } from "./helpers/controller-script-fingerprint";
 import { ULC_USER_ADMIN_SCRIPT as liveUserAdminUi } from "../worker/user-admin-ui";
 import { ULC_USER_ADMIN_SCRIPT as reviewedUserAdminUi } from "../../../releases/ulc-linz/t18/reviewed-user-admin-ui";
 
@@ -13,11 +14,11 @@ const trainer = { identityId: "trainer-1", username: "bianca.irrgeher",
   displayName: "Trainerin", sourceRole: "trainer",
   active: true, blocked: false, subjectId: "trainer-1" };
 
-function renderedUsers(search = "", statusFilter = "all") {
+function renderedUsers(search = "", statusFilter = "all", roleFilter = "all", script = liveUserAdminUi) {
   const opening = "function renderUserAdminList() {";
   const closing = "\n}\n\nfunction closeUserAdminPasswordReset";
-  const from = reviewedUserAdminUi.indexOf(opening);
-  const to = reviewedUserAdminUi.indexOf(closing, from);
+  const from = script.indexOf(opening);
+  const to = script.indexOf(closing, from);
   expect(from).toBeGreaterThan(-1);
   expect(to).toBeGreaterThan(from);
   const created: any[] = [];
@@ -34,13 +35,13 @@ function renderedUsers(search = "", statusFilter = "all") {
   const list = node("div"), count = { textContent: "" };
   const ctx = {
     userAdminUsers: [technical, club, trainer],
-    userAdminElements: { list, count, search: { value: search }, statusFilter: { value: statusFilter } },
+    userAdminElements: { list, count, search: { value: search }, statusFilter: { value: statusFilter }, listRoleFilter: { value: roleFilter } },
     userAdminAccessReadFailures: new Map(),
     document: { createElement: (tag: string) => {
       const element = node(tag); created.push(element); return element;
     }, querySelectorAll: () => [] },
   };
-  runInNewContext(reviewedUserAdminUi.slice(from,to + "\n}".length) + "\nrenderUserAdminList();",ctx);
+  runInNewContext(script.slice(from,to + "\n}".length) + "\nrenderUserAdminList();",ctx);
   const text = created.map(x => x.textContent).filter(Boolean).join(" | ");
   return { text, count: count.textContent, rows: list.children.filter((x: any) => x.tag === "article").length };
 }
@@ -61,23 +62,44 @@ describe("T18: technical bootstrap account is hidden ONLY from user list", () =>
     expect(search.count).toBe("(0 von 2)");
     expect(renderedUsers("", "active").rows).toBe(2);
     expect(renderedUsers("", "inactive").rows).toBe(0);
+    expect(renderedUsers("", "all", "admin").rows).toBe(1);
+    expect(renderedUsers("", "all", "trainer").rows).toBe(1);
+    expect(renderedUsers("ulc.production.admin", "active", "admin").rows).toBe(0);
+    expect(renderedUsers("", "all", "admin").count).toBe("(1 von 2)");
+    expect(renderedUsers("", "all", "all", reviewedUserAdminUi).rows).toBe(2);
   });
-  it("changes no permissions, sessions, API calls or admin safety mechanisms", () => {
-    const before='  const filtered = userAdminUsers.filter((user) => {';
-    const after=`  // The protected production bootstrap root stays accessible for emergency
-  // recovery, but is not a club-managed person account. Hide exactly this
-  // identity from normal user listings, counts, search and status filters.
-  const visibleUsers = userAdminUsers.filter((user) =>
-    !(user.sourceRole === "admin" && user.username === "ulc.production.admin"));
-  const filtered = visibleUsers.filter((user) => {`;
-    expect(liveUserAdminUi.split(before)).toHaveLength(2);
-    let expected=liveUserAdminUi.replace(before,after)
-      .replace('(filtered.length === userAdminUsers.length ? "" : " von " + userAdminUsers.length)',
-        '(filtered.length === visibleUsers.length ? "" : " von " + visibleUsers.length)')
-      .replace('empty.textContent = userAdminUsers.length === 0',
-        'empty.textContent = visibleUsers.length === 0');
-    expect(reviewedUserAdminUi).toBe(expected);
-    expect(reviewedUserAdminUi).toContain('requestJson("/api/admin/users")');
-    expect(reviewedUserAdminUi).toContain('changeUserAdminStatus(user, action)');
+  it("keeps the immutable T18 reviewed artifact and its original list-only delta", () => {
+    const after = "  // The protected production bootstrap root stays accessible for emergency\n  // recovery, but is not a club-managed person account. Hide exactly this\n  // identity from normal user listings, counts, search and status filters.\n  const visibleUsers = userAdminUsers.filter((user) =>\n    !(user.sourceRole === \"admin\" && user.username === \"ulc.production.admin\"));\n  const filtered = visibleUsers.filter((user) => {";
+    expect(reviewedUserAdminUi.split(after)).toHaveLength(2);
+    const original = reviewedUserAdminUi.replace(after, "  const filtered = userAdminUsers.filter((user) => {")
+      .replace("(filtered.length === visibleUsers.length ? \"\" : \" von \" + visibleUsers.length)", "(filtered.length === userAdminUsers.length ? \"\" : \" von \" + userAdminUsers.length)")
+      .replace("empty.textContent = visibleUsers.length === 0", "empty.textContent = userAdminUsers.length === 0");
+    // Baseline verified against the original AP4 parent d2ee9496; do not rewrite signed releases.
+    expect(original.length).toBe(38946);
+    expect(controllerScriptFingerprint(original)).toBe("eaacc13fb7e47651");
+    expect(controllerScriptFingerprint(reviewedUserAdminUi)).toBe("3e21eeab39e49111");
+  });
+
+  it("changes only approved list controls, no permissions, sessions, API calls or admin safety mechanisms", () => {
+    // Normalize precisely the AP4 UI-only additions, then compare every remaining byte
+    // against the independently reviewed T18 implementation, not a mutable snapshot.
+    const approvedAdditions = [
+      "  listRoleFilter: document.querySelector(\"#user-admin-list-role-filter\"),\n  filterOpen: document.querySelector(\"#user-admin-filter-open\"),\n  filterDialog: document.querySelector(\"#user-admin-filter-dialog\"),\n  filterClose: document.querySelector(\"#user-admin-filter-close\"),\n  filterApply: document.querySelector(\"#user-admin-filter-apply\"),\n  filterReset: document.querySelector(\"#user-admin-filter-reset\"),\n  activeFilters: document.querySelector(\"#user-admin-active-filters\"),\n",
+      "userAdminElements.listRoleFilter?.addEventListener(\"change\", renderUserAdminList);\nuserAdminElements.filterOpen?.addEventListener(\"click\", () => ulcOpenListDialog(userAdminElements.filterDialog));\nuserAdminElements.filterClose?.addEventListener(\"click\", closeUserAdminListFilter);\nuserAdminElements.filterApply?.addEventListener(\"click\", closeUserAdminListFilter);\nuserAdminElements.filterReset?.addEventListener(\"click\", () => {\n  if (userAdminElements.statusFilter) userAdminElements.statusFilter.value = \"all\";\n  if (userAdminElements.listRoleFilter) userAdminElements.listRoleFilter.value = \"all\";\n  renderUserAdminList();\n});\nfunction closeUserAdminListFilter() { ulcCloseListDialog(userAdminElements.filterDialog); }\n",
+      "  if (userAdminElements.listRoleFilter) userAdminElements.listRoleFilter.value = \"all\";\n  if (userAdminElements.activeFilters) { userAdminElements.activeFilters.replaceChildren(); userAdminElements.activeFilters.hidden = true; }\n  closeUserAdminListFilter();\n",
+      "  const roleFilter = userAdminElements.listRoleFilter?.value || \"all\";\n",
+      "  if (userAdminElements.activeFilters) ulcRenderFilterChips(userAdminElements.activeFilters, [\n    [userAdminElements.listRoleFilter, \"all\", \"Rolle\"],\n    [userAdminElements.statusFilter, \"all\", \"Status\"],\n  ], userAdminElements.filterOpen);\n"
+    ];
+    let actual = liveUserAdminUi;
+    for (const addition of approvedAdditions) {
+      expect(actual.split(addition)).toHaveLength(2);
+      actual = actual.replace(addition, "");
+    }
+    const roleCondition = " && (roleFilter === \"all\" || user.sourceRole === roleFilter)";
+    expect(actual.split(roleCondition)).toHaveLength(2);
+    actual = actual.replace(roleCondition, "");
+    expect(actual).toBe(reviewedUserAdminUi);
+    expect(liveUserAdminUi).toContain('requestJson("/api/admin/users")');
+    expect(liveUserAdminUi).toContain('changeUserAdminStatus(user, action)');
   });
 });
