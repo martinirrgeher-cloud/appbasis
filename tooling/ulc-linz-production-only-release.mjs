@@ -16,7 +16,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline}
+import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE}
   from "./ulc-linz-release-v2-admission.mjs";
 import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
@@ -97,6 +97,45 @@ export function readChangedPaths(range,runGit=git){
       "V2 changed-file diff ambiguous");
     return {status:cells[0],path:cells[1]};
   });
+}
+// Squash merges do not retain PR HEAD objects in the main ancestry.
+// Fetch GitHub's retained pull ref, not a mutable source branch, with a
+// read-only token scoped to this fixed repository and no persisted credentials.
+function fetchReviewedPullRef(ref){
+  must(/^refs\/pull\/[1-9][0-9]*\/head$/.test(ref),"invalid reviewed pull ref");
+  const url="https://github.com/martinirrgeher-cloud/appbasis.git";
+  const token=env("GH_TOKEN");
+  const child=spawnSync("git",["fetch","--no-tags","--no-recurse-submodules",
+    "--no-auto-maintenance","--refmap=",url,ref],{
+    cwd:ROOT,encoding:"utf8",timeout:180000,maxBuffer:16*1024*1024,
+    stdio:["ignore","pipe","pipe"],env:{...process.env,
+      GIT_TERMINAL_PROMPT:"0",GIT_TRACE:"0",GIT_TRACE_CURL:"0",GIT_CURL_VERBOSE:"0",
+      GIT_CONFIG_COUNT:"4",
+      GIT_CONFIG_KEY_0:"http.extraHeader",GIT_CONFIG_VALUE_0:"",
+      GIT_CONFIG_KEY_1:"http."+url+".extraHeader",
+      GIT_CONFIG_VALUE_1:"Authorization: Basic "+Buffer.from("x-access-token:"+token).toString("base64"),
+      GIT_CONFIG_KEY_2:"http.followRedirects",GIT_CONFIG_VALUE_2:"false",
+      GIT_CONFIG_KEY_3:"credential.helper",GIT_CONFIG_VALUE_3:"",
+    },
+  });
+  // Do not emit transport diagnostics or derived credentials into Actions logs.
+  must(!child.error&&child.status===0,"cannot fetch retained reviewed PR ref: "+ref);
+}
+export function verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files,
+  runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
+  must(Number.isSafeInteger(prNumber)&&prNumber>0&&SHA.test(reviewHead||"")&&
+    SHA.test(mergedSha||"")&&Array.isArray(files)&&files.length>0&&files.length<=150&&
+    files.every(x=>typeof x.path==="string"&&x.path.length>0&&
+      !x.path.startsWith("/")&&!x.path.split("/").includes("..")&&/^[AMD]$/.test(x.status)),
+    "V3 source tree inventory invalid");
+  fetchPullRef("refs/pull/"+prNumber+"/head");
+  // FETCH_HEAD is local, ephemeral and never changes the checked-out source.
+  // A stale/moved pull ref is a hard STOP even if the old object exists.
+  must(runGit("rev-parse","--verify","FETCH_HEAD^{commit}").trim()===reviewHead,
+    "retained reviewed PR ref SHA differs: #"+prNumber);
+  return runGit("--literal-pathspecs","diff","--name-only","--no-renames",
+    "--no-ext-diff","--ignore-submodules=none",reviewHead,mergedSha,"--",
+    ...files.map(x=>x.path)).trim()==="";
 }
 async function get(url,token){
   const response=await fetch(url,{headers:{
@@ -195,6 +234,9 @@ async function automaticV2Plan(){
   // path-filtered policy run. Predecessor PRs are verified separately below.
   const v3Candidate=isV3PolicyBaseline(baseline)&&compare.status==="ahead"&&
     compare.total_commits>=2&&compare.total_commits<=7;
+  const v3CoordinatedCandidate=v3Candidate&&pr.number===997&&compare.total_commits===4;
+  // Actual reviewed-vs-squashed source trees are checked after retrieving
+  // each retained PR ref; branch deletion cannot silently skip this fence.
   const requiresSourcePolicy=files=>files.some(x=>
     x.path.startsWith("tooling/ulc-linz-production-only-")||
     x.path.startsWith("tooling/ulc-linz-release-v2-admission")||
@@ -421,8 +463,11 @@ async function automaticV2Plan(){
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
+      const verifiedSourceTree=v3CoordinatedCandidate
+        ?verifyReviewedSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
+          mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
-        changes:priorChanges,
+        changes:priorChanges,verifiedSourceTree,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
         verifiedVl05F1,verifiedVl05Findings,verifiedF3Finding,
@@ -431,8 +476,12 @@ async function automaticV2Plan(){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:v3Candidate&&segments[0]?.pr?.number===996
+        ?{mode:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+          v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
+      ...(v3CoordinatedCandidate?{verifiedFinalSourceTree:verifyReviewedSourceTree({
+        prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,
+        files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
       ...(reviewedRetirementCandidate
         ?{mode:"tp01-reviewed-critical-retirement"}:{}),
       ...(vl05Candidate?{mode:"vl05-reviewed-additive"}:{}),

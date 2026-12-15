@@ -3,6 +3,7 @@
  * Production release. This is pure; GitHub/Cloudflare calls are in the runner.
  * No new release manifest, no database or provider write.
  */
+import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyReviewedF11CumulativeBridge}
@@ -184,6 +185,93 @@ export function verifyV2MaintenancePrefix({
   });
 }
 
+
+// One-time coordinated V3 transition. These two independently reviewed packages
+// predate the new generic policy and contain protected UI / retired operator
+// files. Do not generalize this exception. It expires on the next live receipt.
+export const V3_COORDINATED_MODE="reviewed-v3-coordinated-transition";
+const pathPairs=(modified,removed=[])=>Object.freeze([
+  ...modified.map(path=>Object.freeze({path,status:"M"})),
+  ...removed.map(path=>Object.freeze({path,status:"D"})),
+]);
+const normalizedPaths=xs=>Array.isArray(xs)?xs.map(x=>({path:x.path,status:x.status}))
+  .sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0):null;
+const exactPairs=(actual,expected)=>JSON.stringify(normalizedPaths(actual))===
+  JSON.stringify(normalizedPaths(expected));
+const exactPinnedChanges=(actual,pin)=>Array.isArray(actual)&&
+  (pin.paths?exactPairs(actual,pin.paths):
+    actual.length===pin.changeCount&&
+    createHash("sha256").update(JSON.stringify(normalizedPaths(actual)),"utf8")
+      .digest("hex")===pin.changesSha256);
+export const V3_COORDINATED_PREFIX=Object.freeze([
+  Object.freeze({number:996,head:"330bffe77f51e71dd6b31f5d7b18413c3e10c2bb",
+    merge:"1cd0ee2f0dcb99c82c347435c864fee4869929bb",paths:pathPairs(V3_POLICY_PATHS)}),
+  Object.freeze({number:995,head:"43daab8be4180e0187d3054b864d83a2b3d204d8",merge:"19eff4396f235a78f5a2e1259da88c6753dd305d",
+    paths:pathPairs([
+      "apps/ulc-linz/test/b08-masterdata-controller-parity.test.ts",
+      "apps/ulc-linz/test/mobile-feedback-round4.test.ts",
+      "apps/ulc-linz/test/technical-admin-list-hidden.test.ts",
+      "apps/ulc-linz/test/training-block-filters-ui.test.ts",
+      "apps/ulc-linz/test/ui-design-foundation.test.ts",
+      "apps/ulc-linz/test/user-admin-invitations-ui.test.ts",
+      "apps/ulc-linz/worker/design-system.ts",
+      "apps/ulc-linz/worker/exercise-catalog-ui.ts",
+      "apps/ulc-linz/worker/masterdata-catalog-controller-script.ts",
+      "apps/ulc-linz/worker/training-blocks-ui.ts",
+      "apps/ulc-linz/worker/training-plans-ui.ts",
+      "apps/ulc-linz/worker/ui.ts",
+      "apps/ulc-linz/worker/user-admin-ui.ts",
+    ],[
+
+    ])}),
+  Object.freeze({number:994,head:"deda2a2f6fb59896604f87d797dcd82c708d0f04",merge:"5dcf5ed71c71710a5449bbbcfb9ee227800a5553",
+    // Exact 31 path/status pairs from the immutable, reviewed AP8 squash.
+    // Keep retired paths in Git history, not as live source references.
+    changeCount:31,changesSha256:"9f739c167bbc7ae85692de1d23383c0095d6f6307d900b16db0a017570722164"}),
+]);
+export const V3_COORDINATED_FINAL=pathPairs([...V3_POLICY_PATHS,
+  ".github/workflows/ci.yml","tooling/ci-exact-head-contract.test.mjs"]);
+const v3CoordinatedIdentity=(p,sha)=>p?.merged===true&&
+  typeof p.merged_at==="string"&&p.merge_commit_sha===sha&&
+  p.base?.ref==="main"&&p.user?.login==="martinirrgeher-cloud"&&
+  p.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+  p.head?.repo?.owner?.login==="martinirrgeher-cloud"&&SHA.test(p.head?.sha||"");
+export function verifyV3CoordinatedTransition({baseline,mainSha,compare,
+  finalPr,segments,finalChanges,verifiedFinalSourceTree,changes}={}){
+  must(isV3PolicyBaseline(baseline)&&SHA.test(mainSha||"")&&
+    compare?.status==="ahead"&&compare.total_commits===4&&
+    Array.isArray(compare.commits)&&compare.commits.length===4&&
+    compare.commits[3]?.sha===mainSha&&
+    Array.isArray(segments)&&segments.length===3&&
+    finalPr?.number===997&&
+    finalPr.head?.ref==="audit/ulc-r3-r4-scoped-ci-20261215"&&
+    v3CoordinatedIdentity(finalPr,mainSha)&&verifiedFinalSourceTree===true&&
+    exactPairs(finalChanges,V3_COORDINATED_FINAL),
+    "coordinated V3 transition requires exact F2 baseline, three prior PRs and reviewed final CI/policy PR");
+  let previous=baseline.sourceSha;
+  const seen=new Set([previous,mainSha]);
+  for(let i=0;i<segments.length;i++){
+    const s=segments[i],pin=V3_COORDINATED_PREFIX[i],sha=compare.commits[i]?.sha;
+    must(SHA.test(sha||"")&&!seen.has(sha)&&s?.previousSha===previous&&
+      (!pin.merge||sha===pin.merge)&&s.pr?.number===pin.number&&
+      s.pr?.head?.sha===pin.head&&v3CoordinatedIdentity(s.pr,sha)&&
+      s.verifiedPRGates===true&&s.verifiedReview===true&&
+      s.verifiedMainCI===true&&s.verifiedSourceTree===true&&
+      exactPinnedChanges(s.changes,pin),
+      "coordinated V3 predecessor differs from pinned reviewed source, CI or ancestry");
+    seen.add(sha);previous=sha;
+  }
+  const expected=new Map();
+  for(const entry of [...segments.flatMap(segment=>segment.changes),...V3_COORDINATED_FINAL]){
+    must(!expected.has(entry.path)||expected.get(entry.path)===entry.status,
+      "coordinated V3 overlapping path status drift");
+    expected.set(entry.path,entry.status);
+  }
+  must(exactPairs(changes,[...expected].map(([path,status])=>({path,status}))),
+    "coordinated V3 cumulative exact path/status mismatch");
+  return Object.freeze({sourceMode:V3_COORDINATED_MODE});
+}
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
   reviews,comments,issueComments,mainCiPassed,maintenanceEvidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
@@ -226,8 +314,12 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const f2=maintenanceEvidence?.mode===F2_MODE
     ?verifyF2ReviewedChain({baseline,compare,mainSha,segments:maintenanceEvidence.segments,
       finalChanges:maintenanceEvidence.finalChanges,finalPr:pr,changes}):null;
+  const coordinated=maintenanceEvidence?.mode===V3_COORDINATED_MODE
+    ?verifyV3CoordinatedTransition({baseline,mainSha,compare,finalPr:pr,
+      segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
+      verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,changes}):null;
   const maintenance=maintenanceEvidence===undefined||
-    retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null?null:
+    retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
       segments:maintenanceEvidence.segments,
@@ -237,7 +329,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
       allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
-  must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null,
+  must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -272,7 +364,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "cumulative changed paths missing from exact reviewed segments");
   }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2){
+  if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -292,7 +384,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!f3||risk==="CRITICAL","F3 must retain CRITICAL release risk");
   must(!f31Retry||risk==="CRITICAL","F3.1 recovery policy must retain CRITICAL release risk");
   must(!f2||risk==="CRITICAL","F2 exact policy bridge must retain CRITICAL release risk");
-  must(!v3Transition||risk==="CRITICAL","V3 policy transition must retain CRITICAL release risk");
+  must((!v3Transition&&!coordinated)||risk==="CRITICAL","V3 policy transition must retain CRITICAL release risk");
   must(!vl05||risk==="CRITICAL",
     "VL05 additive schema chain must retain CRITICAL release risk");
   must(risk!=="NONE"||changes.some(x=>
@@ -306,7 +398,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
-      vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
+      vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
 }
 

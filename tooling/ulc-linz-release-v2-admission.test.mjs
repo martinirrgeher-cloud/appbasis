@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,rmSync,renameSync,writeFileSync} fro
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -22,6 +22,7 @@ import "./ulc-linz-production-only-f3.test.mjs";
 import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
+  V3_COORDINATED_MODE,V3_COORDINATED_PREFIX,V3_COORDINATED_FINAL,
 } from "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -708,4 +709,116 @@ test("one-time V3 migration is critical and only with a subsequent reviewed app 
   fail({...candidate,changes:[...policyPaths.slice(1),...app]});
   fail({...candidate,changes:policyPaths,maintenanceEvidence:undefined,
     compare:{status:"ahead",total_commits:1,commits:[{sha:genericMain}]}});
+});
+
+test("coordinated V3: admit exactly reviewed AP4/AP8 and combined final CI/policy, once",()=>{
+  const base={...baseline,sourceSha:"d2ee9496f8b9071e083cb1a3778f14ef669265af",runId:49641519903};
+  const commits=[V3_COORDINATED_PREFIX[0].merge,V3_COORDINATED_PREFIX[1].merge,
+    V3_COORDINATED_PREFIX[2].merge,genericMain];
+  const segments=V3_COORDINATED_PREFIX.map((pin,i)=>({
+    pr:maintenancePr(pin.number,commits[i],pin.head),
+    previousSha:i===0?base.sourceSha:commits[i-1],
+    changes:pin.paths??readChangedPaths(commits[i-1]+".."+commits[i]),
+    verifiedPRGates:true,verifiedReview:true,
+    verifiedMainCI:true,verifiedSourceTree:true,
+  }));
+  const finalPr=maintenancePr(997,genericMain,HEAD);
+  finalPr.head.ref="audit/ulc-r3-r4-scoped-ci-20261215";
+  const evidence={mode:V3_COORDINATED_MODE,segments,finalChanges:V3_COORDINATED_FINAL,
+    verifiedFinalSourceTree:true};
+  const changes=[...new Map([...segments.flatMap(x=>x.changes),...V3_COORDINATED_FINAL]
+    .map(x=>[x.path,x])).values()];
+  const candidate={...good,baseline:base,mainSha:genericMain,pr:finalPr,
+    compare:{status:"ahead",total_commits:4,commits:commits.map(sha=>({sha}))},
+    changes,maintenanceEvidence:evidence};
+  assert.equal(segments[2].changes.length,31);
+  assert.equal(segments[2].changes.filter(x=>x.status==="D").length,15);
+  assert.equal(changes.length,48);
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,V3_COORDINATED_MODE);
+  // Even if the cumulative list is changed in concert with the segment,
+  // the independently pinned AP8 digest rejects any substitution.
+  for(const substitute of [{path:"tooling/unreviewed-operator.mjs",status:"D"},
+    {...segments[2].changes.find(x=>x.status==="D"),status:"M"}]){
+    const original=segments[2].changes.find(x=>x.status==="D");
+    const replaceEntry=x=>x.path===original.path?substitute:x;
+    fail({...candidate,changes:changes.map(replaceEntry),
+      maintenanceEvidence:{...evidence,segments:[...segments.slice(0,2),
+        {...segments[2],changes:segments[2].changes.map(replaceEntry)}]}});
+  }
+  assert.equal(plan.risk,"CRITICAL");
+  fail({...candidate,baseline:{...base,sourceSha:"e".repeat(40)}});
+  fail({...candidate,baseline:{...base,runId:1}});
+  fail({...candidate,pr:{...finalPr,number:998}});
+  fail({...candidate,maintenanceEvidence:{...evidence,verifiedFinalSourceTree:false}});
+  fail({...candidate,maintenanceEvidence:{...evidence,mode:"reviewed-v3-policy-transition"}});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[segments[0],segments[2],segments[1]]}});
+  for(const flag of ["verifiedPRGates","verifiedReview","verifiedMainCI","verifiedSourceTree"]){
+    fail({...candidate,maintenanceEvidence:{...evidence,segments:[segments[0],{...segments[1],[flag]:false},segments[2]]}});
+  }
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[segments[0],{...segments[1],pr:{...segments[1].pr,
+    head:{...segments[1].pr.head,sha:"f".repeat(40)}}},segments[2]]}});
+  fail({...candidate,maintenanceEvidence:{...evidence,finalChanges:V3_COORDINATED_FINAL.slice(1)}});
+  fail({...candidate,changes:changes.slice(1)});
+  fail({...candidate,changes:[...changes,{path:"apps/ulc-linz/worker/postgres.ts",status:"M"}]});
+  fail({...candidate,changes:changes.map(x=>x.status==="D"?{...x,status:"M"}:x)});
+  fail({...candidate,issueComments:[summary("e".repeat(40))]});
+});
+
+test("V3 fetches retained PR heads missing from a fresh squash-only clone and fails closed on drift",()=>{
+  const root=mkdtempSync(join(tmpdir(),"ulc-reviewed-tree-"));
+  const upstream=join(root,"upstream"),fresh=join(root,"fresh");
+  const gitAt=(cwd,...args)=>{
+    const child=spawnSync("git",args,{cwd,encoding:"utf8"});
+    assert.equal(child.status,0,child.stderr||String(child.error));
+    return child.stdout.trim();
+  };
+  try{
+    gitAt(root,"init","-q","-b","main",upstream);
+    const u=(...args)=>gitAt(upstream,...args);
+    u("config","user.email","fixture@example.invalid");
+    u("config","user.name","Fixture");
+    writeFileSync(join(upstream,"app.ts"),"before");
+    writeFileSync(join(upstream,"removed.ts"),"old");
+    u("add","-A");u("commit","-qm","base");
+    u("checkout","-qb","feature");
+    writeFileSync(join(upstream,"app.ts"),"reviewed");
+    rmSync(join(upstream,"removed.ts"));
+    u("add","-A");u("commit","-qm","reviewed head");
+    const reviewed=u("rev-parse","HEAD");
+    u("update-ref","refs/pull/42/head",reviewed);
+    u("checkout","-q","main");
+    u("merge","--squash","feature");u("commit","-qm","squashed");
+    const merged=u("rev-parse","HEAD");
+    u("branch","-D","feature");
+    gitAt(root,"clone","--quiet","--no-local","--single-branch","--branch","main",upstream,fresh);
+    const g=(...args)=>gitAt(fresh,...args);
+    assert.notEqual(spawnSync("git",["cat-file","-e",reviewed+"^{commit}"],{cwd:fresh}).status,0);
+    const files=[{path:"app.ts",status:"M"},{path:"removed.ts",status:"D"}];
+    const fetches=[];
+    const fetchPullRef=ref=>{fetches.push(ref);g("fetch","--no-tags","--no-recurse-submodules","--no-auto-maintenance","--refmap=",upstream,ref);};
+    const request={prNumber:42,reviewHead:reviewed,mergedSha:merged,files,runGit:g,fetchPullRef};
+    assert.equal(verifyReviewedSourceTree(request),true);
+    assert.deepEqual(fetches,["refs/pull/42/head"]);
+    assert.equal(g("rev-parse","HEAD"),merged);
+    assert.equal(g("status","--porcelain"),"");
+    // A changed reviewed file, a restored deletion, or changed file mode
+    // must not be accepted as the reviewed tree.
+    g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
+    writeFileSync(join(fresh,"app.ts"),"not reviewed");
+    g("add","-A");g("commit","-qm","wrong contents");
+    assert.equal(verifyReviewedSourceTree({...request,mergedSha:g("rev-parse","HEAD")}),false);
+    g("reset","--hard",merged);
+    writeFileSync(join(fresh,"removed.ts"),"restored");
+    g("add","-A");g("commit","-qm","restored deletion");
+    assert.equal(verifyReviewedSourceTree({...request,mergedSha:g("rev-parse","HEAD")}),false);
+    g("reset","--hard",merged);
+    g("update-index","--chmod=+x","app.ts");g("commit","-qm","mode drift");
+    assert.equal(verifyReviewedSourceTree({...request,mergedSha:g("rev-parse","HEAD")}),false);
+    u("update-ref","refs/pull/42/head",merged);
+    assert.throws(()=>verifyReviewedSourceTree(request),/retained reviewed PR ref SHA differs/);
+    u("update-ref","-d","refs/pull/42/head");
+    assert.throws(()=>verifyReviewedSourceTree(request));
+    assert.throws(()=>verifyReviewedSourceTree({...request,prNumber:0}),/inventory invalid/);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
