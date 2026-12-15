@@ -1,3 +1,4 @@
+import { canonicalTestMigrations } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -257,61 +258,8 @@ async function applyManifestMigrations(
   const manifest = JSON.parse(
     await readFile(new URL("../appbasis.database.json", import.meta.url), "utf8"),
   ) as DatabaseManifest;
-  const migrations = manifest.owners.flatMap((owner) => owner.migrations);
-  if (migrations.length !== 51 || new Set(migrations).size !== migrations.length) {
-    throw new Error("ULC lifecycle E2E requires the exact manifest-owned migration set.");
-  }
+  const migrations = await canonicalTestMigrations(manifest);
   for (const migration of migrations) {
-    if (
-      !migration.startsWith("packages/identity/") &&
-      !migration.startsWith("packages/permissions/") &&
-      migration !== "modules/athletes/migrations/0000_appbasis_athletes_foundation.sql" &&
-      migration !== "modules/athletes/migrations/0001_appbasis_athletes_deletion_markers.sql" &&
-      migration !== "modules/athletes/migrations/0002_appbasis_athlete_contacts.sql" &&
-      migration !== "modules/athletes/migrations/0003_appbasis_training_group_attendance_mode.sql" &&
-      migration !== "modules/exercise-catalog/migrations/0000_appbasis_exercise_catalog_foundation.sql" &&
-      migration !== "modules/exercise-catalog/migrations/0001_appbasis_exercise_catalog_tenant_identity.sql" &&
-      migration !== "modules/exercise-catalog/migrations/0002_appbasis_exercise_catalog_parity.sql" &&
-      migration !== "modules/exercise-catalog/migrations/0003_appbasis_exercise_catalog_private_media_delete_state.sql" &&
-      migration !== "modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql" &&
-      migration !== "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql" &&
-      migration !== "modules/training-blocks/migrations/0000_appbasis_training_blocks_foundation.sql" &&
-      migration !== "modules/training-blocks/migrations/0001_appbasis_training_blocks_parity_metadata.sql" &&
-      migration !== "modules/training-blocks/migrations/0002_appbasis_training_block_multi_audience.sql" &&
-      migration !== "modules/training-blocks/migrations/0003_appbasis_training_block_category.sql" &&
-      migration !== "modules/training-blocks/migrations/0004_appbasis_training_block_favorite_deletion.sql" &&
-      migration !== "modules/training-blocks/migrations/0005_appbasis_training_block_usage_subject.sql" &&
-      migration !== "modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql" &&
-      migration !== "modules/training-plans/migrations/0000_appbasis_training_plans_foundation.sql" &&
-      migration !== "modules/training-plans/migrations/0001_appbasis_training_plan_subject_deletion.sql" &&
-      migration !== "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql" &&
-      migration !== "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql" &&
-      migration !== "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql" &&
-      migration !== "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql" &&
-      migration !== "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql" &&
-      migration !== "apps/ulc-linz/migrations/0002_ulc_linz_security_event_log.sql" &&
-      migration !== "apps/ulc-linz/migrations/0003_ulc_linz_security_event_access.sql" &&
-      migration !== "apps/ulc-linz/migrations/0004_ulc_linz_training_sessions.sql" &&
-      migration !== "apps/ulc-linz/migrations/0005_ulc_linz_trainer_identity_audit.sql" &&
-      migration !== "apps/ulc-linz/migrations/0006_ulc_linz_training_module_groups.sql" &&
-      migration !== "apps/ulc-linz/migrations/0007_ulc_linz_exercise_catalog.sql" &&
-      migration !== "apps/ulc-linz/migrations/0008_ulc_linz_session_registration.sql" &&
-      migration !== "apps/ulc-linz/migrations/0009_ulc_linz_functionary_role.sql" &&
-      migration !== "apps/ulc-linz/migrations/0010_ulc_linz_registration_notes.sql" &&
-      migration !== "apps/ulc-linz/migrations/0011_ulc_linz_youth_training_content.sql" &&
-      migration !== "apps/ulc-linz/migrations/0012_ulc_linz_youth_training_catalog.sql" &&
-      migration !== "apps/ulc-linz/migrations/0013_ulc_linz_youth_categories.sql" &&
-      migration !== "apps/ulc-linz/migrations/0014_ulc_linz_youth_group_categories.sql" &&
-      migration !== "apps/ulc-linz/migrations/0015_ulc_linz_training_trainer_attendance.sql" &&
-      migration !== "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql" &&
-      migration !== "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
-      migration !== "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
-      migration !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" &&
-      migration !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" &&
-      migration !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql"
-    ) {
-      throw new Error("ULC lifecycle E2E encountered an unexpected migration owner.");
-    }
     const sql = await readFile(new URL(`../../../${migration}`, import.meta.url), "utf8");
     for (const statement of sql.split("--> statement-breakpoint")) {
       if (statement.trim() !== "") await client.unsafe(statement);

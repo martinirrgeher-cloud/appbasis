@@ -1,3 +1,4 @@
+import { canonicalTestMigrations } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -134,10 +135,8 @@ if (!DATABASE_URL) {
       const manifest = JSON.parse(await readFile(
         new URL("../appbasis.database.json", import.meta.url), "utf8",
       )) as Manifest;
-      const migrations = manifest.owners.flatMap((owner) => owner.migrations);
+      const migrations = await canonicalTestMigrations(manifest);
       if (
-        migrations.length !== 51 ||
-        new Set(migrations).size !== migrations.length ||
         !migrations.some((path) => path.endsWith("0001_appbasis_athletes_deletion_markers.sql")) ||
         !migrations.some((path) => path.endsWith("0008_ulc_linz_session_registration.sql"))
       ) throw new Error("P03-G requires exact v4/ULC canonical migration inventory.");

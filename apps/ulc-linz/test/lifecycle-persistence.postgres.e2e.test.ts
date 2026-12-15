@@ -1,3 +1,4 @@
+import { canonicalTestMigrations } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -784,10 +785,7 @@ async function applyManifestMigrations(
     "training-plans",
     "ulc-linz-lifecycle",
   ]);
-  const migrations = manifest.owners.flatMap((owner) => owner.migrations);
-  if (migrations.length !== 51 || new Set(migrations).size !== migrations.length) {
-    throw new Error("ULC lifecycle persistence E2E requires the exact manifest-owned migration set.");
-  }
+  const migrations = await canonicalTestMigrations(manifest);
   for (const migration of migrations) {
     const sql = await readFile(new URL(`../../../${migration}`, import.meta.url), "utf8");
     for (const statement of sql.split("--> statement-breakpoint")) {

@@ -1,3 +1,4 @@
+import { canonicalTestMigrations, canonicalTestTableCount } from "./canonical-test-schema";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -158,10 +159,7 @@ describeLocal("P4 documentation real membership and capability SQL authorization
     const manifest = JSON.parse(await readFile(
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as { owners: readonly { migrations: readonly string[] }[] };
-    const files = manifest.owners.flatMap(x => x.migrations);
-    if (files.length !== 51 || new Set(files).size !== 51) {
-      throw new Error("P4 requires the exact current 51-migration manifest.");
-    }
+    const files = await canonicalTestMigrations(manifest);
     for (const file of files) {
       const body = await readFile(new URL("../../../" + file, import.meta.url), "utf8");
       for (const sql of body.split("--> statement-breakpoint")) {
@@ -171,7 +169,7 @@ describeLocal("P4 documentation real membership and capability SQL authorization
     const tables = await db().client.unsafe(
       "SELECT COUNT(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 74) throw new Error("P4 requires 74 real PostgreSQL tables with VideoLab schema v22.");
+    if (tables[0]?.count !== await canonicalTestTableCount()) throw new Error("PostgreSQL schema differs from reviewed table inventory.");
 
     for (const role of ["trainer", "functionary", "athlete", "parent"]) {
       await db().client.unsafe(
