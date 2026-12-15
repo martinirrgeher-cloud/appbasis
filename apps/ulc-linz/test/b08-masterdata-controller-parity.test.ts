@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { controllerScriptFingerprint } from "./helpers/controller-script-fingerprint";
 import { ULC_LINZ_APP_SCRIPT } from "../worker/ui";
 import { ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT } from "../worker/masterdata-catalog-controller-script";
@@ -13,7 +13,7 @@ import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-ed
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
     ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45393, "7683dbfde7ca6003"],
-    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 48115, "c52abdc8bb059282"],
+    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 50302, "308decde378f0034"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(checksum);
@@ -93,5 +93,62 @@ describe("B08 Masterdata controllers preserve original app script", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain("bootstrapKids()");
     expect(ULC_LINZ_APP_SCRIPT).toContain("bootstrapU12()");
     expect(ULC_LINZ_APP_SCRIPT).toContain("bootstrapU14()");
+  });
+});
+
+describe("F3.1 group assignment rejection remains visible inside the dialog", () => {
+  const script = ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT;
+  const helper = script.slice(script.indexOf("function athleteGroupAssignmentMessageElement("),
+    script.indexOf("function openNewMasterdataAthleteGroup("));
+  const submit = script.slice(script.indexOf("async function submitMasterdataForm("),
+    script.indexOf("function setMasterdataFormsDisabled("));
+  function fixture(memberships: Array<{athleteId:string;groupId:string;startedOn:string;endedOn:string|null}>, status=400) {
+    const global = {textContent:"",hidden:true};
+    const inline = {textContent:"",hidden:true,id:"",className:"",setAttribute:vi.fn()};
+    const actions = {};
+    let inserted = false;
+    const form = {
+      querySelector: (selector:string) => selector === ".masterdata-form-actions" ? actions : inserted ? inline : null,
+      insertBefore: vi.fn(()=>{inserted=true;}),
+      reset: vi.fn(),
+    };
+    const elements = {athleteGroupForm:form,masterdataMessage:global,masterdataSuccess:{textContent:"",hidden:true}};
+    const request = vi.fn(async()=>{throw Object.assign(new Error("rejected"),{status});});
+    const saveState = vi.fn(), disabled = vi.fn();
+    const show = (element:{textContent:string;hidden:boolean},message:string)=>{
+      element.textContent=message;element.hidden=!message;
+    };
+    const run = new Function("elements","document","masterdataSnapshot","masterdataReady",
+      "masterdataLoading","showMessage","requestJson","setMasterdataSaveState","setMasterdataFormsDisabled",
+      helper+submit+"\\nreturn submitMasterdataForm;")(
+      elements,{createElement:()=>inline},{athleteGroupMemberships:memberships},true,false,
+      show,request,saveState,disabled) as (path:string,body:object,form:object)=>Promise<boolean>;
+    return {global,inline,form,request,saveState,disabled,run};
+  }
+  const route="/api/modules/athletes/masterdata/athlete-group-memberships";
+  const body={athleteId:"a",groupId:"g",startedOn:"2026-12-31"};
+  it("shows the inclusive end date and earliest new date in the open form after rejected save",async()=>{
+    const f=fixture([{athleteId:"a",groupId:"g",startedOn:"2026-01-01",endedOn:"2026-12-31"}]);
+    expect(await f.run(route,body,f.form)).toBe(false);
+    expect(f.inline.hidden).toBe(false);
+    expect(f.inline.textContent).toContain("31.12.2026");
+    expect(f.inline.textContent).toContain("01.01.2027");
+    expect(f.inline.setAttribute).toHaveBeenCalledWith("role","alert");
+    expect(f.global.hidden).toBe(true);
+    expect(f.form.reset).not.toHaveBeenCalled();
+    expect(f.disabled).toHaveBeenLastCalledWith(false);
+    expect(f.request).toHaveBeenCalledTimes(1);
+  });
+  it("does not claim overlap with another group or athlete and keeps all save errors visible",async()=>{
+    const f=fixture([{athleteId:"a",groupId:"other",startedOn:"2026-01-01",endedOn:"2026-12-31"}]);
+    expect(await f.run(route,body,f.form)).toBe(false);
+    expect(f.inline.textContent).toContain("Bitte prüfe Trainingsgruppe");
+    expect(f.inline.textContent).not.toContain("überschneidet");
+    const denied=fixture([],403);
+    expect(await denied.run(route,body,denied.form)).toBe(false);
+    expect(denied.inline.textContent).toContain("nicht bearbeiten");
+    const offline=fixture([],0);
+    expect(await offline.run(route,body,offline.form)).toBe(false);
+    expect(offline.inline.textContent).toContain("nicht gespeichert");
   });
 });
