@@ -1,54 +1,50 @@
 # ULC Linz – sparsamer Lieferprozess mit ChatGPT Plus
 
-Stand: 21.11.2026. Gilt zusammen mit `CURRENT-GATE.md` und `AGENTS.md`; diese Datei ersetzt weder Freigaben noch laufende GitHub-Evidence.
+Gilt zusammen mit [AGENTS.md](../AGENTS.md), [CURRENT-GATE.md](../CURRENT-GATE.md) und dem [kanonischen Release-Runbook](../tooling/ULC-LINZ-RELEASE.md). Operative Aufgaben, Abnahmen und Nachweislinks ausschließlich in [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716); keine volatilen PR-/CI-/Live-Pins in dieser Anleitung.
 
-## Ziel und belegte Ausgangslage
+## Ein nutzbares Paket, ein technischer Durchlauf
 
-- Bestehendes Repository `martinirrgeher-cloud/appbasis`; aktueller Fokus bleibt laut `CURRENT-GATE.md` die kontrollierte Produktivnahme der vorhandenen ULC-Module, keine neue Mini-App.
-- `AGENTS.md` enthält bereits Architecture/Quality/Security-Regeln; `codex-review-notify.yml` ist bereits vorhanden und meldet Codex-Kommentare, **startet aber selbst keinen Codex-Review**.
-- `ci.yml` hat zwei große Jobs (`Identity PostgreSQL E2E`, `Quality gate`) mit umfangreichen Tests. Diese bleiben für sämtliche Code-/Konfigurations-/Workflow-Änderungen Pflicht.
-- Plus-/Codex-/Work-Limits werden vom Anbieter dynamisch vergeben. Es gibt **keine garantierte Zahl an Aufgaben**. Vor größeren Aufträgen `Settings → Usage` (5-Stunden- und Wochenkontingent) ansehen. ChatGPT Work und Codex teilen sich die agentische Nutzung; GitHub Actions verbrauchen GitHub-Ressourcen, nicht diese Agentenquote.
+1. **Abgrenzen:** aktuellen Main, letzten signierten Live-Receipt, aktive Priorität, betroffene Verträge und parallele PRs prüfen. Fachliches Ziel, Nicht-Ziele, Risiken und konkrete Abnahmekriterien festlegen. Bei UI-Änderungen die vereinbarte Designvorschau vor Implementierung abnehmen lassen.
+2. **Umsetzen:** ChatGPT bearbeitet den vollständigen Scope direkt, wenn verfügbare Tools ausreichen. Codex-Implementierung nur bei tatsächlichem Bedarf, gebündelt statt je Datei oder Fehler; keine parallelen Agenten für dieselbe Aufgabe.
+3. **Vorprüfen:** betroffene Tests, Fehlerpfade, Rechte, Persistenz, Retirement-/Release- und nachgelagerte Vertragsgrenzen prüfen. Erst dann finalen Draft-PR erstellen. Bei FAIL die vollständige Ursache und absehbare Folgefehler gemeinsam korrigieren, nicht blind neu starten.
+4. **CI und Review:** erforderliche CI des exakten finalen HEAD abwarten. Für fachliche Code-/SQL-/Auth-/Persistenz-/Datenschutz-/Provider-Änderungen einmal unabhängigen Codex-Review anfordern (Draft ready oder gezielter Review-Auftrag, nicht beides). Re-Review nur nach wesentlicher Korrektur. Reines Markdown ohne Code-/Konfigurationsänderung braucht keinen Codex-Review.
+5. **Technische Integration:** exakten HEAD, Main, notwendige CI, Review und offene Findings, Merge-/Push-Nebeneffekte sowie die gesamte kommende Live→Main-Releasezulassung prüfen. Sichere delegierte Squash-Merges ohne weitere Betreiberfrage durchführen, danach Main-Push-CI prüfen. Bei kritischer nicht delegierter Änderung, fehlender Zulassung oder Drift STOP. Mehrere kompatible fachliche Pakete möglichst zusammen veröffentlichen.
+6. **Produktiv und fachlich abnehmen:** einen Operator-Start für den geprüften Releasekandidaten; Live-Readback und signierten Receipt kontrollieren. Nur tatsächlich geänderte fachliche Funktionen zur Betreiberabnahme vorlegen, bereits belegte unveränderte PASS-Punkte nicht erneut abfragen. Stage ist eine getrennte Freigabe.
 
-## Ein Durchlauf pro nutzbarem Paket
+## R5/R6 – Aufwand und Freigaben
 
-1. **Chat (kurz)** – GitHub `main`, relevante PRs, Issue #607/#483 und `CURRENT-GATE.md`-Kopf prüfen. Einen fachlich nutzbaren Slice mit Akzeptanztests sowie absoluten Nicht-Zielen definieren. Keine komplette historische Kontextdatei laden.
-2. **Codex (gebündelt)** – genau ein implementierender Auftrag je Paket mit Dateien, bestehendem Verhalten, benötigten Tests und klaren Stop-Grenzen. Keine parallelen Codex-Aufträge zum selben Slice, keine neue Session nach jedem Fehler.
-3. **Lokale/gezielte Tests** – vor dem ersten externen Lauf Fehlerpfad, Auth, Datenbanken, Randfälle und Nachfolger prüfen; nur betroffene Tests ausführen. Keine alte PASS-Abnahme wiederholen, wenn ihr Pfad unverändert blieb.
-4. **Ein Draft-PR** – verständliches PR-Template ausfüllen; CI läuft automatisch einmal je finalem Code-Stand. Bei FAIL zunächst Log-Gesamtauswertung, dann gebündelte Korrektur; kein Retry-Spam.
-5. **Risikobasiertes Review** – für Code/SQL/Auth/Persistenz/Deploy/Backup einmal `@codex review` auf finalem PR oder die im Codex-Projekt aktivierte Reviewfunktion. Automatische Review-pro-Push **nicht einschalten**, falls dadurch jeder Zwischenschritt erneut begutachtet wird. Bei reinem Markdown kein KI-Review nötig. Externe Codex-Review-Aktivierung muss separat in Codex/GitHub erfolgen; die vorhandene Benachrichtigung beweist noch keine Aktivierung.
-6. **Technische Abnahme mit delegiertem Merge** – PR-/Main-HEAD, sämtliche Pflichtchecks, Review-Findings und produktive Merge-/Push-Nebeneffekte prüfen. Bei PASS und sicher nicht-produktiver Integration selbstständig squash-merge, Main-CI beobachten und kompakt berichten. Bei FAIL oder möglichem Produktions-Write stoppen. **Betreiberfreigabe bleibt Pflicht** für Deployment, Worker-Upload, Ingress, Echtdaten, sensible Produktionsvertrags-/Policy-Änderungen, DB-/Secret-/Provider-Writes, Löschung, Retention und Restore-Promotion.
+| Vorgang | Verbindliche Vorgehensweise |
+| --- | --- |
+| Analyse / Umsetzung | ChatGPT direkt; Codex/Work nur wenn nötig. |
+| Review | Ein unabhängiger Review pro finalem fachlichen PR; erneuter Review nur nach wesentlichem Fix. |
+| Technische CI / sichere Merges | Selbstständig prüfen und dokumentieren; kein Betreiber-PASS für Maschinenprüfungen. |
+| FAIL | Root Cause und Folgepfade prüfen, Korrekturen bündeln; bei wiederholtem gleichartigem FAIL Prüfstrategie ändern. |
+| Budget | Vor größeren Agentenaufträgen tatsächliche Nutzung prüfen; keine erzwungenen Modell-Upgrades, Credits oder API-Kosten. |
 
-## Plus-Budgetregeln (Betriebsregeln, keine Behauptung technisch messbarer Quoten)
+Explizite Betreiberentscheidungen bleiben erforderlich für fachliche Änderungen außerhalb des Auftrags, kritische Policy-/Autorisierungsfreischaltung, Production-/Stage-Deployment, Upload/Traffic, Ingress, Echtdaten, Datenbank-, Rollen-, Rechte-, Secrets-, Provider-, Lösch-, Retention- und Restore-Mutationen sowie neue Kosten. Keine Freigabe aus einem allgemeinen „weiter“ ableiten. Kein Merge mit unbekannten Seiteneffekten.
 
-| Vorgang | Ressourcensparende Regel |
-|---|---|
-| Planung/Status | Kurzer Chat, keine zusätzliche Work-/Codex-Session |
-| Implementierung | Ein Codex-Auftrag für ein sinnvolles Paket, nicht eine Anfrage pro Datei |
-| Modellwahl | Verfügbares sparsameres Codex-Modell für Routine; stärkeres Reasoning nur bei schwieriger Architektur/Sicherheit |
-| Codex-Review | Maximal ein finales Review pro fachlichem PR; weitere nur bei wesentlichem Fix |
-| Work | Nur bei tatsächlich notwendiger Browser-/UI-Orchestrierung; keine parallele Routine |
-| GitHub CI | Automatisch **volle** Qualitätssicherung für Code/Config/Workflows; nur reine Dokumentations-PRs überspringen beide großen Jobs |
-| Wiederholungen | Eine gebündelte Korrekturrunde; bei wiederholtem ähnlichem FAIL zuerst Prozess/Root-Cause verbessern |
-| Kontingent knapp | Agentenarbeit anhalten, bereits vorhandene Logs/CI und Chat zur Vorbereitung nutzen; kein automatischer Creditkauf |
+## GitHub-CI (R3/R4)
 
-**Keine stündlichen KI-Aufgaben**: Sie verbrauchen zusätzliche Agentenquote, selbst wenn kein fertiger Nutzen entsteht. Ergebnisse am Ende eines Pakets oder bei einem klaren Blocker abrufen. Der Betreiber arbeitet häufig mobil; die Abnahme muss im GitHub-PR sichtbar sein.
+- PR-Scope klassifiziert reine Änderungen an `AGENTS.md`, `CURRENT-GATE.md`, `.github/PULL_REQUEST_TEMPLATE.md` und Markdown unter `docs/`. Umbenennungen, unbekannte/zu große Dateilisten und Fehler führen nicht zur stillen Docs-only-Freigabe. Bei Docs-only werden die beiden schweren PR-Jobs übersprungen; Main-Push-CI bleibt vollständig.
+- Für Code-/Konfigurations-/Workflow-PRs bleiben die erforderlichen Jobs bestehen. Nur bei exakter Base-/Head-Ancestry und dem engen R3/R4-UI-M-Pfadkorridor können vier fachfremde PostgreSQL-Suiten innerhalb des PostgreSQL-Jobs entfallen. Unbekannte Pfade, Add/Delete/Rename, geschützte UI-/Auth-/DB-/Workflow-Pfade und Main-Pushes erhalten die vollständige Prüfung. Keine ULC-, Shared-, Security- oder Quality-Gate-Abschwächung.
+- Laufzeitgewinn nur anhand realer geeigneter Läufe messen; keine Schätzung als gemessenen PASS ausgeben.
 
-## GitHub-CI-Regel
+## R7 – ein bestehender Produktivoperator
 
-- Der neue Job `PR scope` liest nur den Dateinamen-Umfang des PR über die GitHub-API; er hat nur PR-Leserechte.
-- Nur wenn **alle** PR-Dateien `AGENTS.md`, `CURRENT-GATE.md`, `.github/PULL_REQUEST_TEMPLATE.md` oder Markdown unter `docs/` sind, werden die zwei schweren bestehenden CI-Jobs übersprungen. Für Pushes auf `main` und für **alle** anderen Dateien (Code, SQL, Manifest, Tests, Actions-Workflows, JSON, Paketmanager) gilt unverändert die volle CI.
-- API-/Formatfehler lassen die Klassifizierung scheitern (**fail closed**); unbekannte/mehr als 3000 Dateien führen zu Voll-CI. Die zwei bestehenden Jobnamen bleiben stabil, damit Required-Check-Regeln nicht unbemerkt umbenannt werden.
-- Dies spart GitHub-Runnerzeit, nicht unmittelbar das gemeinsame Plus-Kontingent. Die eigentliche Agentenersparnis kommt von wenigen klar zugeschnittenen Codex-/Work-Aufträgen.
+Der [geschützte Production-only-Workflow](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-production-only-release.yml) bleibt der einzige reguläre Worker-Releasepfad: Branch `main`, ein Eingabefeld `confirmation=ULC-PRODUCTION-ONLY-APPROVED`, geschützte Umgebung `m4-dr`. Vor Übergabe den exakten aktuellen vollständigen Main-SHA, PR-/Main-CI und die kumulierte Zulassung seit dem letzten signierten Live-Receipt prüfen. Kein neuer Operator oder manuelles Versionsfeld.
 
-## Einmalige Einrichtung außerhalb des Repositories
+Die generische V3-Zulassung deckt nur den vertraglich begrenzten, unabhängig geprüften App-/Testbereich ab. Geschützte Änderungen, Löschungen und nicht abgedeckte Dokumentationspfade nicht blind mergen: zuerst die Zulassung des gesamten Kandidaten klären, gegebenenfalls eine separate eng begrenzte kritische Freigabe. Keine wiederverwendbare pauschale Ausnahme aus früheren Erstreleases. Workflow-Start durch den Betreiber, wenn kein verbundener Dispatch-Zugriff verfügbar ist. Keine Stage-Kopie oder Echtdatenübernahme.
 
-- Codex mit GitHub-Repository verbinden; Code Review bei Bedarf aktivieren. Empfohlen: nur PR-fertige Revisionen prüfen oder ein gezieltes `@codex review` statt Review auf jeden Push.
-- Vor einem größeren Entwicklungsfenster in ChatGPT `Settings → Usage` prüfen. Hier sind die tatsächlichen Limits und Reset-Zeiten sichtbar; ohne deren Einsicht keine Kontingentgarantie oder automatische Quotensteuerung behaupten.
-- Keine neue OpenAI-API-Key-Abrechnung, kein Plus-Upgrade, keine Credits, keine Work-Parallelagenten einrichten.
+## R8 – kompakter Abschluss aus vorhandener Evidence
 
-## Abnahmematrix für dieses Prozess-PR
+Nach erfolgreichem Lauf die vorhandenen GitHub-Jobs, Recovery-Journal und signierten Deployment-Receipt zum exakten SHA lesen. In #716 **einen** Abschluss pro Paket dokumentieren:
 
-- [ ] Die bestehenden Pflichtjobs laufen für Code-/SQL-/Workflow-PRs weiterhin unverändert.
-- [ ] Ein rein dokumentarischer PR startet nur die kurze `PR scope`-Klassifikation; die beiden großen Jobs werden übersprungen.
-- [ ] Bei Fehler in der PR-Dateiliste keine stille Einstufung als docs-only.
-- [ ] Kein Codex-/Work-Auftrag, Merge, Deployment, Provider-Write oder Plan-Upgrade wurde durch diese Dokumentation automatisch gestartet.
+- Paket, fachlicher Umfang, PR-/Main-SHA und CI-/Review-Nachweise.
+- Produktiv-Run/Receipt, alte und neue Worker-Version, Backup-Nachweis, Readback/Smoke, Stage-/DB-/Rollen-/Secrets-Nebenwirkungen (nur tatsächlich belegte Werte).
+- Fachabnahme PASS/FAIL/offen, bestätigte Prüfpunkte, verbleibende Messungen/Risiken, nächster echter Betreiberentscheid.
+
+Vorhandene maschinenlesbare Evidence wiederverwenden, nicht den Signatur- oder Recovery-Nachweis neu erzeugen. Der Chat dokumentiert den Abschluss nach Abruf der Nachweise; kein autonomer Hintergrundagent, kein zusätzlicher Notification-Workflow. Keine technische Abnahme als fachliche Abnahme ausgeben.
+
+## Ressourcen- und Nachweisgrenzen
+
+Codex-/Work-Kontingente sind dynamisch; keine garantierten Aufgabenmengen oder automatisch messbaren Verbrauchseinsparungen. GitHub Actions sind getrennte Ressourcen. Vor größeren Aufträgen Settings → Usage prüfen. Keine stündlichen Agentenschleifen. Der bestehende Codex-Notify-Workflow meldet Bot-Aktivität, startet aber keinen Review; keine doppelte Review-Anforderung und keine Änderung externer Review-Einstellungen ohne tatsächlichen Zugriff.
