@@ -78,9 +78,9 @@ test("G-04.2c plan retains exact v17 DDL for canonical published v21", async () 
     root, "apps/ulc-linz/appbasis.database.json",
   ), "utf8"));
   const owner = manifest.owners.find((item) => item.id === "ulc-linz-lifecycle");
-  assert.equal(owner.schemaVersion, 21);
-  assert.equal(owner.migrations.length, 21);
-  assert.equal(owner.migrations.at(-1),"apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql");
+  assert.equal(owner.schemaVersion, 22);
+  assert.equal(owner.migrations.length, 22);
+  assert.equal(owner.migrations.at(-1),"apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql");
   assert.equal(owner.migrations[16], plan.migrationPath);
   for (const statement of plan.statements) {
     assert.doesNotMatch(statement, /\b(?:DROP|TRUNCATE|DELETE\s+FROM|ALTER\s+TABLE)\b/i);

@@ -28,19 +28,21 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
   assert.doesNotMatch(normalized(candidate),/\b(?:DROP|TRUNCATE|DELETE|UPDATE|INSERT|GRANT|REVOKE)\b/i);
   const app=JSON.parse(await read("apps/ulc-linz/appbasis.database.json"));
   const module=JSON.parse(await read("modules/training-plans/appbasis.module.json"));
-  // Source v21 adds two independent VideoLab migrations. Reconstruct the
-  // historical T52 48-migration baseline only after an exact v21 assertion.
+  // Source v22 adds three independent VideoLab migrations. Reconstruct the
+  // historical T52 48-migration baseline only after an exact v22 assertion.
   const current=app.owners.flatMap(owner=>owner.migrations);
   const lifecycle=app.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
   const videolab="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
   const selection="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
-  assert.equal(current.length,50);
-  assert.equal(new Set(current).size,50);
-  assert.equal(lifecycle.schemaVersion,21);
-  assert.equal(lifecycle.migrations.length,21);
-  assert.equal(lifecycle.migrations.at(-2),videolab);
-  assert.equal(lifecycle.migrations.at(-1),selection);
-  const all=current.filter(path=>path!==videolab && path!==selection);
+  const statistics="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql";
+  assert.equal(current.length,51);
+  assert.equal(new Set(current).size,51);
+  assert.equal(lifecycle.schemaVersion,22);
+  assert.equal(lifecycle.migrations.length,22);
+  assert.equal(lifecycle.migrations.at(-3),videolab);
+  assert.equal(lifecycle.migrations.at(-2),selection);
+  assert.equal(lifecycle.migrations.at(-1),statistics);
+  const all=current.filter(path=>path!==videolab && path!==selection && path!==statistics);
   assert.equal(all.length,48);
   assert.equal(new Set(all).size,48);
   assert.equal(all.includes(candidatePath),false);
@@ -57,7 +59,8 @@ test("T52 proposes only additive v3 migration after exactly 48 historical migrat
     module.database.migrations.map(path=>path.split("/").at(-1)).sort());
   const v3=structuredClone(app);
   const historical=v3.owners.find(owner=>owner.id==="ulc-linz-lifecycle");
-  assert.equal(historical.schemaVersion,21);
+  assert.equal(historical.schemaVersion,22);
+  assert.equal(historical.migrations.pop(),statistics);
   assert.equal(historical.migrations.pop(),selection);
   assert.equal(historical.migrations.at(-1),videolab);
   historical.schemaVersion=19;
