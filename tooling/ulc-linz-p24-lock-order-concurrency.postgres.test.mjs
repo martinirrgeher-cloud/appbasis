@@ -70,39 +70,17 @@ test("P24: canonical athlete row and favorite advisory locks fail fast under dir
     owner=createPostgresDatabase(dest.toString());
     writer=createPostgresDatabase(dest.toString());
     const query=(sql,params=[])=>owner.client.unsafe(sql,params);
-    const manifest=JSON.parse(await readFile(
-      new URL("../apps/ulc-linz/appbasis.database.json",import.meta.url),"utf8",
-    ));
-    const current=manifest.owners.flatMap(o=>o.migrations);
-    assert.equal(manifest.owners.length,8);
-    assert.equal(current.length,51);
-    const videoLabV20 = "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
-    const videoLabV21 = "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
-    const videoLabV22 = "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql";
-    const lifecycle = manifest.owners.find(o => o.id === "ulc-linz-lifecycle");
-    assert.equal(lifecycle?.schemaVersion, 22);
-    assert.equal(lifecycle?.migrations?.at(-3), videoLabV20);
-    assert.equal(current.filter(path => path === videoLabV20).length, 1);
-    assert.equal(lifecycle?.migrations?.at(-2), videoLabV21);
-    assert.equal(current.filter(path => path === videoLabV21).length, 1);
-    assert.equal(lifecycle?.migrations?.at(-1), videoLabV22);
-    assert.equal(current.filter(path => path === videoLabV22).length, 1);
-    // P24 intentionally evaluates the old 46-file schema plus its separate
-    // 55P03 candidate. The newly published catalog fence would reject UPDATE
-    // with 23514 first, invalidating this historical concurrency fixture.
-    const migration="modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql";
-    assert.equal(current.filter(path=>path===migration).length,1);
-    // Preserve the original P24 fixture by excluding exactly the later
-    // documentation-v3 addition and the catalog fence from test-only SQL.
-    const v3Documentation = "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql";
-    const documentation = manifest.owners.find(o => o.id === "training-documentation");
-    assert.equal(documentation?.schemaVersion, 3);
-    assert.deepEqual(documentation?.migrations, [
-      "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
-      "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
-      v3Documentation,
-    ]);
-    const migrations=current.filter(path=>path!==migration && path!==v3Documentation && path!==videoLabV20 && path!==videoLabV21 && path!==videoLabV22);
+    const historical=JSON.parse(await readFile(
+      new URL("../apps/ulc-linz/test/fixtures/schema-v19-69-tables.historical.json",import.meta.url),"utf8"));
+    // P24 uses the fixed pre-catalog-fence, pre-documentation-v3 baseline.
+    const all=historical.owners.flatMap(o=>o.migrations);
+    assert.equal(all.length,48);
+    const excluded=[
+      "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql",
+      "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql"
+    ];
+    for(const path of excluded)assert.equal(all.filter(p=>p===path).length,1);
+    const migrations=all.filter(path=>!excluded.includes(path));
     assert.equal(migrations.length,46);
     for(const path of migrations) {
       const sql=await readFile(new URL("../"+path,import.meta.url),"utf8");
