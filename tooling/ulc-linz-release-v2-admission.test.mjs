@@ -577,3 +577,28 @@ test("F3 critical recovery admission requires exact cumulative diff and independ
     segments:[{...prior,verifiedF3Finding:false}]}}),/F3 RELEASE STOP/);
   assert.throws(()=>admitV2Release({...input,changes:F3_CUMULATIVE_PATHS.slice(1)}),/F3 RELEASE STOP/);
 });
+
+import {F31_LIVE_BASE,F31_LIVE_VERSION,F31_FAILED_MAIN,F31_REVIEWED_HEAD,
+  F31_RETRY_MODE,F31_APP_PATHS,F31_RETRY_PATHS,F31_CUMULATIVE_PATHS}
+  from "./ulc-linz-production-only-f3.mjs";
+test("F3.1 provider retry enters exact source admission only with live baseline, both reviews and failed-attempt evidence",()=>{
+  const prior={pr:maintenancePr(988,F31_FAILED_MAIN,F31_REVIEWED_HEAD),
+    previousSha:F31_LIVE_BASE,changes:F31_APP_PATHS,
+    verifiedPRGates:true,verifiedMainCI:true,verifiedReview:true};
+  const input={...good,baseline:{...baseline,sourceSha:F31_LIVE_BASE,
+    productionVersion:F31_LIVE_VERSION,deploymentReceiptId:8575924190,runId:49606038217},
+    pr:maintenancePr(989,SHA,HEAD),compare:{status:"ahead",total_commits:2,
+      commits:[{sha:F31_FAILED_MAIN},{sha:SHA}]},changes:F31_CUMULATIVE_PATHS,
+    maintenanceEvidence:{mode:F31_RETRY_MODE,segments:[prior],
+      finalChanges:F31_RETRY_PATHS,failedAttemptVerified:true}};
+  const result=admitV2Release(input);
+  assert.equal(result.sourceMode,F31_RETRY_MODE);
+  assert.equal(result.risk,"CRITICAL");
+  fail({...input,issueComments:[]});
+  fail({...input,mainCiPassed:false});
+  assert.throws(()=>admitV2Release({...input,maintenanceEvidence:{...input.maintenanceEvidence,
+    failedAttemptVerified:false}}),/F3 RELEASE STOP/);
+  assert.throws(()=>admitV2Release({...input,maintenanceEvidence:{...input.maintenanceEvidence,
+    segments:[{...prior,verifiedReview:false}]}}),/F3 RELEASE STOP/);
+  assert.throws(()=>admitV2Release({...input,changes:F31_CUMULATIVE_PATHS.slice(1)}),/F3 RELEASE STOP/);
+});
