@@ -89,8 +89,22 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
 // already been signed and are deliberately NOT accepted from today's live
 // Production baseline. Never admit workflow, schema or protected-runtime
 // changes through this generic maintenance path.
+// One-time migration of the already reviewed V3 release controller itself.
+// This is not a generic tooling allowlist: exact F2 signed baseline, PR,
+// three modified files, all existing gates, and a subsequent real app PR.
+export const V3_POLICY_BASE="d2ee9496f8b9071e083cb1a3778f14ef669265af";
+export const V3_POLICY_PATHS=Object.freeze([
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-release-v2-admission.mjs",
+  "tooling/ulc-linz-release-v2-admission.test.mjs",
+].sort());
+export const isV3PolicyBaseline=b=>b?.sourceSha===V3_POLICY_BASE&&b.runId===49641519903;
+const exactV3PolicyPaths=changes=>Array.isArray(changes)&&
+  changes.every(x=>x.status==="M")&&
+  JSON.stringify(changes.map(x=>x.path).sort())===JSON.stringify(V3_POLICY_PATHS);
 export function verifyV2MaintenancePrefix({
   baseline,mainSha,compare,segments,finalChanges,finalPr,reviewedAppSafePath,
+  allowReviewedAppPrefix=false,allowV3Transition=false,
 }={}){
   must(typeof reviewedAppSafePath==="function"&&
     baseline&&SHA.test(baseline.sourceSha||"")&&SHA.test(mainSha||"")&&
@@ -104,7 +118,15 @@ export function verifyV2MaintenancePrefix({
     finalPr?.merged===true&&typeof finalPr.merged_at==="string"&&
     finalPr.merge_commit_sha===mainSha&&finalPr.base?.ref==="main",
     "maintenance needs 1-6 independently reviewed squashes and final safe app");
+  must(typeof allowReviewedAppPrefix==="boolean", "invalid reviewed prefix mode");
+  if(allowReviewedAppPrefix){
+    must(finalPr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+      finalPr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
+      finalPr.user?.login==="martinirrgeher-cloud"&&SHA.test(finalPr.head?.sha||""),
+      "final reviewed app PR identity invalid");
+  }
   let previous=baseline.sourceSha;
+  let appPrefix=false,policyTransition=false;
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
@@ -116,14 +138,29 @@ export function verifyV2MaintenancePrefix({
       s.verifiedPRGates===true&&s.verifiedReview===true&&
       s.verifiedMainCI===true,
       "maintenance PR identity, linear ancestry, exact-head review or CI invalid");
-    must(Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
+    const testOnly=Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
       s.changes.every(x=>
         (x.status==="A"||x.status==="M")&&
         reviewedAppSafePath(x.path)&&
         (/^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path)||
          /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(x.path)))&&
-      s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/")),
-      "maintenance prefixes may only add/modify safe ULC tests and docs");
+      s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
+    const reviewedApp=allowReviewedAppPrefix&&Array.isArray(s.changes)&&
+      s.changes.length>0&&s.changes.length<=60&&s.changes.every(x=>
+        (x.status==="A"||x.status==="M")&&reviewedAppSafePath(x.path))&&
+      s.changes.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path)||
+        /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/src\//.test(x.path))&&
+      ["FAST","STANDARD"].includes(classifyReleaseChanges(s.changes,{
+        baseSha:previous,headSha:commit,
+      }).risk);
+    const transition=allowV3Transition&&allowReviewedAppPrefix&&i===0&&
+      isV3PolicyBaseline(baseline)&&pr.number===996&&
+      pr.head?.ref==="audit/ulc-release-v3-reviewed-app-chain-20261215"&&
+      exactV3PolicyPaths(s.changes);
+    must(testOnly||reviewedApp||transition,
+      "prefix must be independently reviewed safe ULC tests or noncritical app source");
+    appPrefix ||= reviewedApp;
+    policyTransition ||= transition;
     previous=commit;
   }
   must(finalChanges.length<=60&&
@@ -141,7 +178,8 @@ export function verifyV2MaintenancePrefix({
     version:1,lastLiveSource:baseline.sourceSha,
     sourceCommits:Object.freeze(segments.map(s=>s.pr.merge_commit_sha)),
     latestSource:mainSha,
-    sourceMode:"reviewed-source-only-maintenance-then-app",
+    sourceMode:policyTransition?"reviewed-v3-policy-transition":
+      appPrefix?"reviewed-bounded-app-chain":"reviewed-source-only-maintenance-then-app",
     seed:false,noProviderMutation:true,
   });
 }
@@ -159,7 +197,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     Array.isArray(compare.commits)&&compare.commits.length===1&&
     compare.commits[0]?.sha===mainSha;
-  // One signed-source PR, or a bounded reviewed test/docs maintenance chain.
+  // One signed-source PR, or a bounded independently reviewed noncritical chain.
   const retirement=maintenanceEvidence?.mode==="tp01-reviewed-critical-retirement"
     ?verifyReviewedRetirementBridge({
       baseline,mainSha,compare,finalPr:pr,
@@ -195,6 +233,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       segments:maintenanceEvidence.segments,
       finalChanges:maintenanceEvidence.finalChanges,
       reviewedAppSafePath:safePath,
+      allowReviewedAppPrefix:maintenanceEvidence.mode==="reviewed-bounded-app-chain"||
+        maintenanceEvidence.mode==="reviewed-v3-policy-transition",
+      allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
   must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
@@ -213,6 +254,23 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     /^[AMD]$/.test(x.status||"")&&typeof x.path==="string"&&
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
+  const v3Transition=maintenance?.sourceMode==="reviewed-v3-policy-transition";
+  if(maintenance?.sourceMode==="reviewed-bounded-app-chain"||v3Transition){
+    const policyChanges=v3Transition?changes.filter(x=>V3_POLICY_PATHS.includes(x.path)):[];
+    if(v3Transition)must(exactV3PolicyPaths(policyChanges),
+      "exact reviewed V3 policy transition missing from cumulative diff");
+    const appChanges=changes.filter(x=>!policyChanges.includes(x));
+    must(appChanges.every(x=>(x.status==="A"||x.status==="M")&&safePath(x.path)),
+      "cumulative reviewed app chain contains a protected path or deletion");
+    must(appChanges.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path))&&
+      ["FAST","STANDARD"].includes(classifyReleaseChanges(appChanges,{
+      baseSha:baseline.sourceSha,headSha:mainSha,
+    }).risk), "cumulative reviewed app chain is not a noncritical app release");
+    const segmentPaths=new Set([...maintenanceEvidence.segments.flatMap(s=>s.changes),
+      ...maintenanceEvidence.finalChanges].map(x=>x.path));
+    must(changes.every(x=>segmentPaths.has(x.path)),
+      "cumulative changed paths missing from exact reviewed segments");
+  }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
   if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2){
     must(changes.every(x=>safePath(x.path)),
@@ -234,6 +292,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!f3||risk==="CRITICAL","F3 must retain CRITICAL release risk");
   must(!f31Retry||risk==="CRITICAL","F3.1 recovery policy must retain CRITICAL release risk");
   must(!f2||risk==="CRITICAL","F2 exact policy bridge must retain CRITICAL release risk");
+  must(!v3Transition||risk==="CRITICAL","V3 policy transition must retain CRITICAL release risk");
   must(!vl05||risk==="CRITICAL",
     "VL05 additive schema chain must retain CRITICAL release risk");
   must(risk!=="NONE"||changes.some(x=>
