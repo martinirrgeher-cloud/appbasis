@@ -1,3 +1,4 @@
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -68,8 +69,9 @@ describe("A04 youth trainer-presence statistics", () => {
       expect(html).toContain('id="' + prefix + '-statistics-months"');
       expect(html).toContain('id="' + prefix + '-statistics-trainers"');
       expect(html).toContain('data-' + prefix + '-stats-tab="trainers"');
-      expect(script).toContain('["Trainer-Einsätze", report.summary.trainerAttendances]');
-      expect(script).toContain('training.trainerPresentCount + " Trainer"');
+      expect(script).toContain("youthSharedRenderStatistics(report, " + prefix + "Ui,");
+      expect(ULC_YOUTH_SHARED_SCRIPT).toContain('["Trainer-Einsätze", report.summary.trainerAttendances]');
+      expect(ULC_YOUTH_SHARED_SCRIPT).toContain('training.trainerPresentCount + " Trainer"');
       expect(script).toContain('requestJson("/api/modules/' + prefix + '/statistics?groupId="');
       expect(() => new Function(script)).not.toThrow();
     }

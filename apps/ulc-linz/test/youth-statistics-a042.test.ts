@@ -1,3 +1,4 @@
+import { ULC_YOUTH_SHARED_SCRIPT } from "../worker/youth-shared-script";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -152,9 +153,10 @@ describe("A04.2 scoped youth statistics", () => {
       expect(html).toContain('id="' + prefix + '-statistics-months"');
       expect(html).toContain('id="' + prefix + '-statistics-trainers"');
       expect(css).toContain("repeat(2,minmax(0,1fr))");
-      expect(script).toContain('athlete.attendancePercent');
-      expect(script).toContain('report.months');
-      expect(script).toContain('report.trainers');
+      expect(script).toContain("youthSharedRenderStatistics(report, " + prefix + "Ui,");
+      expect(ULC_YOUTH_SHARED_SCRIPT).toContain('athlete.attendancePercent');
+      expect(ULC_YOUTH_SHARED_SCRIPT).toContain('report.months');
+      expect(ULC_YOUTH_SHARED_SCRIPT).toContain('report.trainers');
       expect(() => new Function(script)).not.toThrow();
     }
     expect(ULC_LINZ_APP_SCRIPT).toContain("bootstrapU14()");

@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
   ULC_LINZ_APP_CORE_CSS, ULC_LINZ_APP_CSS, ULC_LINZ_APP_SCRIPT,
@@ -261,4 +262,59 @@ describe("B06 modular CSS without feature loss", () => {
     send("focusin");
     expect(warm).toHaveBeenCalledTimes(3);
   });
+  it("F2 batches synchronous startup navigation resets and keeps asynchronous permission refresh immediate", async () => {
+    const source = ULC_LINZ_APP_SCRIPT;
+    const start = source.indexOf("let ulcBootstrapNavigationBatch = false;");
+    const end = source.indexOf("async function bootstrapSelfRegistration()", start);
+    const navigationStart = source.indexOf("function refreshAppNavigation() {");
+    const guardEnd = source.indexOf("  const fixedSections", navigationStart);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    expect(guardEnd).toBeGreaterThan(navigationStart);
+    const acceptEnd = source.indexOf("\n}\n", source.indexOf("async function acceptSession(next)", start)) + 2;
+    const accept = source.slice(start, acceptEnd);
+    const guard = source.slice(navigationStart, guardEnd) + "draw(); }";
+    const draw = vi.fn();
+    const updateDependency = vi.fn();
+    const bootstraps = ["Countdown", "Masterdata", "VideoLabStatistics", "UserAdmin",
+      "SelfRegistration", "Kindertraining", "U12", "U14", "Kids", "ExerciseCatalog",
+      "TrainingBlocks", "TrainingPlans", "TrainingDocumentation"];
+    const started: string[] = [];
+    const releases: Array<() => void> = [];
+    const build = new Function("draw", "started", "releases", "updateDependency",
+      accept + "\n" + guard + "\n" +
+      "function setTrainingPlanSessionIdentity() {} function showView() {} function showAppSection() {} " +
+      "const elements = {}; const ulcPerf = { now: () => 0, record() {} }; " +
+      "function refreshTrainingBlockCatalogDependency() { updateDependency(); } " +
+      bootstraps.map(name => "function bootstrap" + name + "() { started.push('" + name +
+        "'); refreshAppNavigation(); return new Promise(resolve => releases.push(() => { refreshAppNavigation(); resolve(); })); }").join("\n") +
+      "\nreturn acceptSession;");
+    const login = build(draw, started, releases, updateDependency) as (next: unknown) => Promise<void>;
+    const pending = login({ identity: { identityId: "test" } });
+    expect(started).toEqual(bootstraps);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(updateDependency).not.toHaveBeenCalled();
+    releases[0]!();
+    expect(draw).toHaveBeenCalledTimes(2);
+    for (const release of releases.slice(1)) release();
+    await pending;
+    expect(draw).toHaveBeenCalledTimes(14);
+    expect(updateDependency).toHaveBeenCalledOnce();
+  });
+
+  it("F2 reports actual fingerprinted initial asset sizes without external services", async () => {
+    const js = await fetchAsset(ULC_LINZ_STATIC_ASSETS.js)!.text();
+    const css = await fetchAsset(ULC_LINZ_STATIC_ASSETS.css)!.text();
+    const html = await fetchAsset("/")!.text();
+    expect(js).toBe(ULC_LINZ_APP_SCRIPT);
+    expect(css).toBe(ULC_LINZ_APP_CORE_CSS);
+    expect(html).toContain(ULC_LINZ_STATIC_ASSETS.js);
+    const bytes = (value: string) => Buffer.byteLength(value, "utf8");
+    console.info("F2_INITIAL_ASSETS", JSON.stringify({
+      jsUtf8Bytes: bytes(js), jsGzipBytes: gzipSync(js).length,
+      cssUtf8Bytes: bytes(css), cssGzipBytes: gzipSync(css).length,
+      htmlUtf8Bytes: bytes(html), htmlGzipBytes: gzipSync(html).length,
+    }));
+  });
+
 });

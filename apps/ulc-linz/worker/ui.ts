@@ -3810,6 +3810,7 @@ async function handleSignOut() {
   }
 }
 
+let ulcBootstrapNavigationBatch = false;
 async function acceptSession(next) {
   if (
     next?.identity?.mustChangePassword === true ||
@@ -3827,21 +3828,33 @@ async function acceptSession(next) {
     elements.welcomeEyebrow.textContent = "Guten Tag, " + name;
   }
   const bootstrapStartedAt = ulcPerf.now();
-  await Promise.all([
-    bootstrapCountdown(),
-    bootstrapMasterdata(),
-    bootstrapVideoLabStatistics(),
-    bootstrapUserAdmin(),
-    bootstrapSelfRegistration(),
-    bootstrapKindertraining(),
-    bootstrapU12(),
-    bootstrapU14(),
-    bootstrapKids(),
-    bootstrapExerciseCatalog(),
-    bootstrapTrainingBlocks(),
-    bootstrapTrainingPlans(),
-    bootstrapTrainingDocumentation(),
-  ]);
+  // F2: the synchronous reset phase cannot paint or receive user input.
+  // Batch only the common navigation DOM refresh, not per-module state or
+  // server access checks. Flush before yielding; every async result still
+  // updates availability immediately using the same permission predicates.
+  let pending;
+  ulcBootstrapNavigationBatch = true;
+  try {
+    pending = Promise.all([
+      bootstrapCountdown(),
+      bootstrapMasterdata(),
+      bootstrapVideoLabStatistics(),
+      bootstrapUserAdmin(),
+      bootstrapSelfRegistration(),
+      bootstrapKindertraining(),
+      bootstrapU12(),
+      bootstrapU14(),
+      bootstrapKids(),
+      bootstrapExerciseCatalog(),
+      bootstrapTrainingBlocks(),
+      bootstrapTrainingPlans(),
+      bootstrapTrainingDocumentation(),
+    ]);
+  } finally {
+    ulcBootstrapNavigationBatch = false;
+    refreshAppNavigation();
+  }
+  await pending;
   refreshTrainingBlockCatalogDependency();
   ulcPerf.record("startup.modules", ulcPerf.now() - bootstrapStartedAt);
 }
@@ -3939,6 +3952,7 @@ function isAppNavigationAvailable(section) {
 }
 
 function refreshAppNavigation() {
+  if (ulcBootstrapNavigationBatch) return;
   const fixedSections = new Set(APP_NAV_FIXED);
   let secondaryAvailable = 0;
   for (const control of document.querySelectorAll("[data-nav-view]")) {
