@@ -53,7 +53,7 @@ if (baseUrl) {
   }
 }
 
-describeLocal("P4 protected production role admission on real disposable 73-table PostgreSQL", () => {
+describeLocal("P4 protected production role admission on real disposable 74-table PostgreSQL", () => {
   const admin = baseUrl ? createPostgresDatabase(baseUrl) : null;
   const secret = randomBytes(18).toString("hex");
   const erasureSecret = randomBytes(18).toString("hex");
@@ -136,9 +136,9 @@ describeLocal("P4 protected production role admission on real disposable 73-tabl
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as { owners: readonly { migrations: readonly string[] }[] };
     const migrations = manifest.owners.flatMap(x => x.migrations);
-    if (migrations.length !== 50 || new Set(migrations).size !== 50 ||
+    if (migrations.length !== 51 || new Set(migrations).size !== 51 ||
       !migrations.some(x => x.endsWith("0017_ulc_linz_training_subject_write_fence.sql"))) {
-      throw new Error("P4 requires exactly the published 50-migration v21 manifest.");
+      throw new Error("P4 requires exactly the published 51-migration v22 manifest.");
     }
     for (const path of migrations) {
       const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
@@ -149,7 +149,7 @@ describeLocal("P4 protected production role admission on real disposable 73-tabl
     const tables = await database().client.unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 73) throw new Error("P4 requires exactly 73 real tables with VideoLab schema v21.");
+    if (tables[0]?.count !== 74) throw new Error("P4 requires exactly 74 real tables with VideoLab schema v22.");
 
     // Grant only operations explicitly verified by the three production checks.
     // In particular NEVER GRANT any app access to the training-subject marker.
@@ -185,6 +185,8 @@ describeLocal("P4 protected production role admission on real disposable 73-tabl
         "GRANT " + operations + " ON public." + table + " TO " + applicationRole,
       );
     }
+
+    await database().client.unsafe("GRANT EXECUTE ON FUNCTION public.ulc_linz_video_statistic_delete(text,text) TO " + applicationRole);
 
     // Dedicated owner-specific privileges. Erasure never runs with the broad
     // migration database owner or the HTTP application's SQL identity.

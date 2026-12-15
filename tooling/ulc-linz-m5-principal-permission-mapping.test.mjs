@@ -34,7 +34,7 @@ test("maps sparse ULC replace-all rights to a complete grant/revoke state", () =
   assert.ok(result.revokes.includes(capability("kindertraining", "edit")));
   assert.ok(result.revokes.includes(capability("user_management", "view")));
   assert.ok(result.revokes.includes(capability("user_management", "edit")));
-  assert.equal(new Set([...result.grants, ...result.revokes]).size, 28);
+  assert.equal(new Set([...result.grants, ...result.revokes]).size, 30);
   assert.equal(Object.isFrozen(result), true);
   assert.equal(Object.isFrozen(result.grants), true);
   assert.equal(Object.isFrozen(result.revokes), true);

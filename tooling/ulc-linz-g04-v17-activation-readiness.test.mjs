@@ -28,13 +28,13 @@ const load = async () => {
 };
 const copy = (x) => structuredClone(x);
 
-test("G-04.2d historical v16 fixture has 64 tables; v17 proposal has 66; live owner is v21", async () => {
+test("G-04.2d historical v16 fixture has 64 tables; v17 proposal has 66; live owner is v22", async () => {
   const input = await load();
   assert.equal(input.v16Inventory.persistentTables.length,64);
   assert.equal(input.v16Export.excludedTables.length,62);
-  assert.equal(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.schemaVersion,21);
-  assert.equal(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.migrations.length,21);
-  assert.equal(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.migrations.at(-1),"apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql");
+  assert.equal(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.schemaVersion, 22);
+  assert.equal(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.migrations.length, 22);
+  assert.equal(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.migrations.at(-1),"apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql");
   assert.deepEqual(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.migrations.slice(0,16),
     input.canonicalOwner.migrations);
   assert.equal(ULC_LINZ_LIFECYCLE_DATABASE_OWNER.migrations[16],

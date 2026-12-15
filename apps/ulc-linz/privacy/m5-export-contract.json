@@ -409,6 +409,11 @@
       "owner": "ulc-linz-lifecycle",
       "table": "ulc_linz_video_athlete_selection",
       "privacyClass": "videolab-athlete-selection"
+    },
+    {
+      "owner": "ulc-linz-lifecycle",
+      "table": "ulc_linz_video_statistic_deleted",
+      "privacyClass": "pseudonymous-organization-scoped-measurement-digest-no-original-id-or-athlete-data"
     }
   ],
   "excludedPrivacyClasses": [
@@ -451,7 +456,8 @@
     "athlete-video-timing-results",
     "videolab-sync-authorization-state",
     "videolab-training-catalog-configuration",
-    "videolab-athlete-selection"
+    "videolab-athlete-selection",
+    "pseudonymous-organization-scoped-measurement-digest-no-original-id-or-athlete-data"
   ],
   "credentialFieldNames": [
     "password",

@@ -247,7 +247,7 @@ it("keeps trainer choice disabled when the roster refresh fails", async () => {
   expect(showMessage).toHaveBeenCalledWith({}, "Trainer und Athleten konnten nicht geladen werden.");
 });
 
-it("groups attendance permissions as Kindertraining, U12, U14 while preserving all nine selectors", () => {
+it("groups attendance permissions as Kindertraining, U12, U14 while preserving all ten selectors", () => {
   const script = ULC_USER_ADMIN_SCRIPT;
   const start = script.indexOf("function renderUserAdminAccess() {");
   const end = script.indexOf("\nfunction applyUserAdminPermissionProfile()", start);
@@ -289,7 +289,8 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
   expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
   expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
   const rows = accessList.children.filter(child => child.tag === "label");
-  expect(rows).toHaveLength(9);
+  expect(rows).toHaveLength(10);
+  expect(rows.find(row=>row.children[1]?.dataset.userAccessModule==="videolab_statistics")?.children[0]?.textContent).toBe("Statistik · Zeitmessung");
   expect(rows.map(row => [
     row.children[1]?.dataset.userAccessModule,
     row.children[0]?.textContent,

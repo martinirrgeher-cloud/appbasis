@@ -36,6 +36,17 @@ export function evaluateK2RestoreEvidence(evidence) {
   if (controls.mediaRestoreVerified !== true) return fail("media restore not proven");
   if (controls.legalRetentionApproved !== true || controls.deletionReconciliationVerified !== true)
     return fail("legal or deletion authority not proven");
+  // Even a v19/v21 archive predates future central deletions. A complete
+  // newer source proof is therefore required for every restore considered
+  // for promotion, not just archives that already contain the v22 table.
+  const statistics=controls.videoLabStatisticsReconciliation;
+  if (!statistics || statistics.authoritativeNewerSourceVerified !== true ||
+      statistics.sourceWritesFrozen !== true ||
+      statistics.allDeletionKeysReplayed !== true ||
+      statistics.writeFenceVerified !== true ||
+      statistics.residualMeasurements !== 0 ||
+      !HEX.test(statistics.authoritativeKeySetDigest || ""))
+    return fail("VideoLab statistics deletion reconciliation not proven");
   if (!controls.appChecks || typeof controls.appChecks !== "object" ||
       EXPECTED.some(k => controls.appChecks[k] !== true)) return fail("app checks incomplete");
   if (controls.roleChecks !== true || controls.rlsChecks !== true) return fail("role or RLS checks incomplete");

@@ -87,11 +87,14 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
     const paths = manifest.owners.flatMap(owner => owner.migrations);
     const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 50 || new Set(paths).size !== 50 ||
-        lifecycle?.schemaVersion !== 21 || lifecycle.migrations.length !== 21 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql")
+    if (paths.length !== 51 || new Set(paths).size !== 51 ||
+        lifecycle?.schemaVersion !== 22 || lifecycle.migrations.length !== 22 ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
+      // Rehearse the upgrade with real pre-existing role grants and revokes,
+      // not merely a fresh database whose permission tables are empty.
+      if(path===paths.at(-1)) await seedLegacyStatisticsRights();
       const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
       for (const statement of ddl.split("--> statement-breakpoint")) {
         if (statement.trim()) await client().unsafe(statement);
@@ -100,7 +103,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const tables = await client().unsafe(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    expect(Number(tables[0]?.n)).toBe(73);
+    expect(Number(tables[0]?.n)).toBe(74);
     expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
     const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
     expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
@@ -137,6 +140,47 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     if (root) await root.client.end();
   });
 
+  async function seedLegacyStatisticsRights() {
+    for(const role of ["admin","trainer","functionary","athlete","parent"]){
+      await client().unsafe("INSERT INTO appbasis_permission_role(role_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:"+role]);
+    }
+    for(const action of ["view","edit"]){
+      const cap="ulc-linz:module:athletes:"+action;
+      await client().unsafe("INSERT INTO appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING",[cap]);
+      await client().unsafe("INSERT INTO appbasis_permission_role_capability(role_id,capability_id) VALUES('ulc-linz:admin',$1) ON CONFLICT DO NOTHING",[cap]);
+    }
+    for(const [suffix,role,active,grants,revokes] of [
+      ["admin","admin",true,[],["edit"]],
+      ["trainer","trainer",true,["view","edit"],[]],
+      ["viewer","functionary",true,["view","edit"],["edit"]],
+      ["denied","trainer",true,[],[]],
+      ["inactive","trainer",false,["view","edit"],[]],
+      ["athlete","athlete",true,["view","edit"],[]],
+      ["parent","parent",true,["view","edit"],[]],
+    ] as const){
+      const id="vl-legacy-"+suffix;
+      await client().unsafe('INSERT INTO "user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[id,id+"@example.invalid"]);
+      await client().unsafe("INSERT INTO appbasis_permission_principal(principal_id) VALUES($1)",[id]);
+      await client().unsafe("INSERT INTO appbasis_permission_principal_role(principal_id,role_id) VALUES($1,$2)",[id,"ulc-linz:"+role]);
+      await client().unsafe("INSERT INTO ulc_linz_membership(identity_id,organization_id,subject_id,source_role,active,ended_at) VALUES($1,$2,$1,$3,$4,CASE WHEN $4::boolean THEN NULL ELSE now() END)",[id,ORGANIZATION,role,active]);
+      for(const action of grants) await client().unsafe("INSERT INTO appbasis_permission_principal_grant(principal_id,capability_id) VALUES($1,$2)",[id,"ulc-linz:module:athletes:"+action]);
+      for(const action of revokes) await client().unsafe("INSERT INTO appbasis_permission_principal_revoke(principal_id,capability_id) VALUES($1,$2)",[id,"ulc-linz:module:athletes:"+action]);
+    }
+  }
+
+  it("preserves effective legacy organization rights without granting statistics to athlete, parent or inactive members",async()=>{
+    const grants=await client().unsafe("SELECT principal_id,capability_id FROM appbasis_permission_principal_grant WHERE principal_id LIKE 'vl-legacy-%' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%' ORDER BY principal_id,capability_id");
+    expect(grants).toEqual([
+      {principal_id:"vl-legacy-trainer",capability_id:"ulc-linz:module:videolab_statistics:edit"},
+      {principal_id:"vl-legacy-trainer",capability_id:"ulc-linz:module:videolab_statistics:view"},
+      {principal_id:"vl-legacy-viewer",capability_id:"ulc-linz:module:videolab_statistics:view"},
+    ]);
+    const admin=await client().unsafe("SELECT capability_id FROM appbasis_permission_role_capability WHERE role_id='ulc-linz:admin' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%' ORDER BY capability_id");
+    expect(admin.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit","ulc-linz:module:videolab_statistics:view"]);
+    const revoked=await client().unsafe("SELECT capability_id FROM appbasis_permission_principal_revoke WHERE principal_id='vl-legacy-admin' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%'");
+    expect(revoked.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit"]);
+  });
+
   it("writes a current scoped run, supports replay and rejects older revisions", async () => {
     const repo = repository();
     const run = measurement("vl-current", ATHLETE);
@@ -147,6 +191,26 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const listed = await repo.list(ORGANIZATION, "2026-12-14", "2026-12-14");
     expect(listed.map(item => item.id)).toContain(run.id);
     expect(listed[0]?.marks).toEqual(run.marks);
+  });
+
+  it("permanently deletes only a scoped result and blocks all later revisions including concurrent replay", async () => {
+    const repo = repository();
+    const run = measurement("vl-permanent-delete", ATHLETE);
+    expect(await repo.save(ORGANIZATION, run)).toBe(true);
+    await repo.removePermanently(OTHER_ORGANIZATION, run.id);
+    expect(await count(run.id)).toBe(1);
+    const [replay, deletion] = await Promise.allSettled([
+      repo.save(ORGANIZATION, { ...run, revisionMs: run.revisionMs + 1 }),
+      repo.removePermanently(ORGANIZATION, run.id),
+    ]);
+    expect(deletion.status).toBe("fulfilled");
+    expect(["fulfilled","rejected"]).toContain(replay.status);
+    await repo.removePermanently(ORGANIZATION, run.id);
+    expect(await count(run.id)).toBe(0);
+    await expect(repo.save(ORGANIZATION, { ...run, revisionMs: run.revisionMs + 2 }))
+      .rejects.toThrow("VideoLab measurement permanently deleted.");
+    expect((await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).map(x=>x.id)).not.toContain(run.id);
+    expect(await repo.save(ORGANIZATION, measurement("vl-new-after-delete", ATHLETE))).toBe(true);
   });
 
   it("defaults to opt-in, denies cross-organization and stale checkbox changes, retains history when disabled",async()=>{

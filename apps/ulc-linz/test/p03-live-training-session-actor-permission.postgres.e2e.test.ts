@@ -129,8 +129,8 @@ if (!DATABASE_URL) {
         new URL("../appbasis.database.json", import.meta.url), "utf8",
       )) as Manifest;
       const migrations = manifest.owners.flatMap(owner => owner.migrations);
-      if (migrations.length !== 50 || new Set(migrations).size !== 50) {
-        throw new Error("P03-I requires the canonical 50 migrations");
+      if (migrations.length !== 51 || new Set(migrations).size !== 51) {
+        throw new Error("P03-I requires the canonical 51 migrations");
       }
       for (const file of migrations) {
         const sql = await readFile(new URL("../../../" + file, import.meta.url), "utf8");

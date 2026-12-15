@@ -2,6 +2,7 @@ import {
   PostgresAthleteMasterdataRepository,
 } from "@appbasis/athletes";
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
+import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
 import { createPostgresDatabase } from "@appbasis/database/postgres-runtime";
 import {
   createPostgresIdentityApplicationRuntime,
@@ -138,6 +139,7 @@ export interface GeneratedPostgresApplicationRuntime {
   permissions: PermissionStore;
   countdownAccess: UlcLinzCountdownAccessService;
   athletesAccess: UlcLinzAthletesAccessService;
+  videoLabStatisticsAccess?: UlcLinzAthletesAccessService;
   /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
   videoLab?: PostgresUlcVideoLabRepository;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
@@ -187,6 +189,7 @@ export interface GeneratedPostgresApplicationRuntime {
     | "reactivateAthlete"
     | "reactivateTrainer"
   > & {
+    endAthleteGroupMembership?(organizationId: string, athleteId: string, groupId: string): Promise<boolean>;
     createAthleteComplete(
       organizationId: string,
       input: {
@@ -314,6 +317,10 @@ export async function createGeneratedPostgresApplicationRuntime(
       memberships: scopes,
       subjectScopes: scopes,
       securityEvents,
+    });
+    const videoLabStatisticsAccess = createUlcLinzAthletesAccessService({
+      sql: applicationSql, permissions, memberships: scopes, subjectScopes: scopes,
+      securityEvents, moduleKey: "videolab_statistics",
     });
     const exerciseCatalogAccess = createUlcLinzExerciseCatalogAccessService({
       sql: applicationSql,
@@ -576,9 +583,15 @@ export async function createGeneratedPostgresApplicationRuntime(
           PostgresAthleteMasterdataRepository["createAthleteGroupMembership"]
         >[1],
       ) {
-        return athleteMasterdataRepository.createAthleteGroupMembership(
-          organizationId,
-          input,
+        // Serialize add/end requests for one athlete. The following INSERT
+        // sees the committed membership state after taking this row lock.
+        return applicationSql.begin((transaction) =>
+          createUlcAthleteGroupAssignment(transaction, organizationId, input),
+        );
+      },
+      endAthleteGroupMembership(organizationId: string, athleteId: string, groupId: string) {
+        return applicationSql.begin((transaction) =>
+          endUlcAthleteGroupAssignment(transaction, organizationId, athleteId, groupId),
         );
       },
       createTrainerGroupMembership(
@@ -778,6 +791,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       permissions,
       countdownAccess,
       athletesAccess,
+      videoLabStatisticsAccess,
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,

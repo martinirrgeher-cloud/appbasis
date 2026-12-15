@@ -118,8 +118,8 @@ suite("ULC P5 one-pass synthetic real-HTTP functional admission", () => {
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as {owners: readonly {migrations: readonly string[]}[]};
     const migrations = manifest.owners.flatMap(o => o.migrations);
-    if (migrations.length !== 50 || new Set(migrations).size !== 50) {
-      throw new Error("P5 requires the current exact 50 canonical migrations.");
+    if (migrations.length !== 51 || new Set(migrations).size !== 51) {
+      throw new Error("P5 requires the current exact 51 canonical migrations.");
     }
     for (const path of migrations) {
       const body = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
@@ -130,7 +130,7 @@ suite("ULC P5 one-pass synthetic real-HTTP functional admission", () => {
     const tables = await sql().unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== 73) throw new Error("P5 requires the complete current 73-table schema.");
+    if (tables[0]?.count !== 74) throw new Error("P5 requires the complete current 74-table schema.");
 
     trainerId = await createIdentity("p5.trainer", "ulc-linz:trainer-user");
     functionaryId = await createIdentity("p5.functionary", "ulc-linz:functionary-user");

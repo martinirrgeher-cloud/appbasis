@@ -128,7 +128,7 @@ export const ULC_VIDEOLAB_CATALOG_SCRIPT = String.raw`
    athleteCurrent=detail;var own=athleteEpoch;athleteStatus.textContent=notice||'VideoLab-Freigabe wird geladen…';
    try{var r=await requestJson('/api/modules/videolab/athlete-selection?'+new URLSearchParams({athleteId:detail.id}));if(own!==athleteEpoch)return;
      if(typeof r.enabled!=='boolean')throw Error('INVALID_SELECTION');
-     athleteSaved=r.enabled;athleteBox.checked=r.enabled;athleteBox.disabled=!detail.editable||r.canEdit!==true;athleteStatus.textContent=notice||'Nur freigegebene aktive Athleten erscheinen in VideoLab.';
+     athleteSaved=r.enabled;athleteBox.checked=r.enabled;athleteBox.disabled=!detail.editable||r.canEdit!==true;athleteStatus.textContent=notice;
    }catch(e){if(own===athleteEpoch)athleteStatus.textContent='VideoLab-Freigabe derzeit nicht verfügbar.';}
  }
  document.addEventListener('ulc-videolab-athlete-open',event=>void loadAthlete(event.detail));

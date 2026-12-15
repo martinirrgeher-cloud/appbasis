@@ -206,8 +206,9 @@ describe("ULC attendance access labels stay separate from actual capabilities", 
       { key: "u12", label: "U12" },
       { key: "u14", label: "U14" },
     ]);
-    expect(ULC_TRAINER_ACCESS_MODULES).toHaveLength(9);
-    expect(new Set(ULC_TRAINER_ACCESS_MODULES.map(m => m.key)).size).toBe(9);
+    expect(ULC_TRAINER_ACCESS_MODULES).toHaveLength(10);
+    expect(ULC_TRAINER_ACCESS_MODULES).toContainEqual({key:"videolab_statistics",label:"Statistik · Zeitmessung"});
+    expect(new Set(ULC_TRAINER_ACCESS_MODULES.map(m => m.key)).size).toBe(10);
     const { service, changes } = fixture("trainer");
     const snapshot = await service.read(ORG, USER);
     expect(snapshot.modules.slice(0, 3).map(m => [m.key, m.label, m.level])).toEqual([

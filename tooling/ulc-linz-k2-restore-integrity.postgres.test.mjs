@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
 import { ulcRestoreIntegritySql } from "./ulc-linz-k2-backup-plan.mjs";
+import { reconcileVideoLabStatisticsRestore } from "./ulc-linz-videolab-restore-reconciliation.mjs";
 
 // This test MUST NOT connect to Preview, production Neon, or a restored
 // quarantine. It creates and drops a disposable DB on the CI localhost PG18.
@@ -28,6 +29,8 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
   const admin = createPostgresDatabase(DATABASE_URL);
   let db = null;
   let created = false;
+  const sourceName=dbName.replace("ulc_k2_integrity_","ulc_k2_integrity_source_");
+  let sourceDb=null,sourceCreated=false;
   const query = (sql, parameters=[]) => db.client.unsafe(sql,parameters);
   const verified = async () => {
     const rows = await query(ulcRestoreIntegritySql("neondb"));
@@ -46,12 +49,14 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     ));
     assert.equal(manifest.owners.length,8);
     const all=manifest.owners.flatMap(owner=>owner.migrations);
-    assert.equal(all.length,50);
+    assert.equal(all.length,51);
     const videoLabV20="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
     const videoLabV21="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
     assert.equal(all.filter(path=>path===videoLabV20).length,1);
     assert.equal(all.filter(path=>path===videoLabV21).length,1);
-    const paths=all.filter(path=>path!==videoLabV20 && path!==videoLabV21);
+    const videoLabV22="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql";
+    assert.equal(all.filter(path=>path===videoLabV22).length,1);
+    const paths=all.filter(path=>path!==videoLabV20 && path!==videoLabV21 && path!==videoLabV22);
     assert.equal(paths.length,48);
     assert.equal(new Set(paths).size,48);
     for(const path of paths){
@@ -172,10 +177,55 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await query("ALTER TABLE public.ulc_linz_video_athlete_selection ENABLE TRIGGER ulc_linz_video_selection_subject_fence");
     await query("DROP TABLE public.ulc_linz_exercise_option");
     assert.equal(await verified(),true,"canonical v21 schema without optional T29 table must pass");
+    const statisticsSource=await readFile(new URL("../"+videoLabV22,import.meta.url),"utf8");
+    for(const stmt of statements(statisticsSource))await query(stmt);
+    assert.equal((await query("SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.count,74);
+    assert.equal(await verified(),true,"exact v22 restore must pass");
+    await query("ALTER TABLE public.ulc_linz_video_measurement DISABLE TRIGGER ulc_linz_video_measurement_z_statistics_fence");
+    assert.equal(await verified(),false,"disabled statistics deletion fence must fail");
+    await query("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_linz_video_measurement_z_statistics_fence");
+    assert.equal(await verified(),true);
     // Historical Preview archives intentionally have the old minimal scope.
     const preview=await query(ulcRestoreIntegritySql("appbasis_ulc_linz_preview"));
     assert.equal(preview[0]?.restored_integrity_ok,true);
+
+    // Rehearse a real older restored database and a distinct newer authoritative
+    // database, using only disposable localhost PostgreSQL databases.
+    await query("INSERT INTO public.appbasis_athlete(id,organization_id,first_name,last_name) VALUES('restore-vl-athlete','restore-vl-org','Test','Athlet')");
+    await query("INSERT INTO public.ulc_linz_video_athlete_selection(organization_id,athlete_id,enabled) VALUES('restore-vl-org','restore-vl-athlete',true)");
+    const catalog=JSON.stringify({disciplines:[{id:"d",name:"60 m",active:true}],schemas:[{id:"s",name:"Sprint",active:true,disciplineIds:["d"],labels:["Ziel"]}]});
+    await query("INSERT INTO public.ulc_linz_video_catalog(organization_id,revision,catalog) VALUES('restore-vl-org',1,$1::jsonb)",[catalog]);
+    const insertMeasurement=async id=>query("INSERT INTO public.ulc_linz_video_measurement(id,organization_id,athlete_id,discipline_id,catalog_revision,discipline,schema_id,schema_name,recorded_at,duration_ms,split_marks,client_revision_ms) VALUES($1,'restore-vl-org','restore-vl-athlete','d',1,'60 m','s','Sprint',now(),1000,'[{},{}]'::jsonb,1)",[id]);
+    await insertMeasurement("restore-deleted");
+    await insertMeasurement("restore-keep");
+    await db.client.end(); db=null;
+    await admin.client.unsafe("CREATE DATABASE "+sourceName+" TEMPLATE "+dbName);
+    sourceCreated=true;
+    const sourceUrl=new URL(DATABASE_URL); sourceUrl.pathname="/"+sourceName;
+    sourceDb=createPostgresDatabase(sourceUrl.toString());
+    db=createPostgresDatabase(target.toString());
+    await sourceDb.client.unsafe("SELECT public.ulc_linz_video_statistic_delete('restore-vl-org','restore-deleted')");
+    const controls={
+      kind:"disposable-postgres-test",authoritativeNewerSourceVerified:true,
+      sourceEndpointDistinct:true,sourceWritesFrozen:true,targetWritesFrozen:true,quarantineUnrouted:true,
+    };
+    await assert.rejects(reconcileVideoLabStatisticsRestore(sourceDb.client,db.client,{...controls,sourceWritesFrozen:false}),/authority unproven/);
+    const before=await query("SELECT id FROM public.ulc_linz_video_measurement ORDER BY id");
+    assert.deepEqual(before.map(x=>x.id),["restore-deleted","restore-keep"]);
+    const result=await reconcileVideoLabStatisticsRestore(sourceDb.client,db.client,controls);
+    assert.equal(result.authoritativeKeyCount,1);
+    assert.equal(result.erasedMeasurements,1);
+    assert.equal(result.residualMeasurements,0);
+    assert.equal(result.permitsPromotion,false);
+    assert.deepEqual((await query("SELECT id FROM public.ulc_linz_video_measurement ORDER BY id")).map(x=>x.id),["restore-keep"]);
+    await assert.rejects(insertMeasurement("restore-deleted"),/permanently deleted/);
+    await insertMeasurement("restore-new");
+    const repeat=await reconcileVideoLabStatisticsRestore(sourceDb.client,db.client,controls);
+    assert.equal(repeat.erasedMeasurements,0);
+    assert.equal(repeat.authoritativeKeySetDigest,result.authoritativeKeySetDigest);
   } finally {
+    if(sourceDb) await sourceDb.client.end().catch(()=>{});
+    if(sourceCreated) await admin.client.unsafe("DROP DATABASE "+sourceName+" WITH (FORCE)");
     if(db) await db.client.end().catch(()=>{});
     if(created) await admin.client.unsafe("DROP DATABASE "+dbName+" WITH (FORCE)");
     await admin.client.end().catch(()=>{});

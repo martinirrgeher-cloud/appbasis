@@ -2,7 +2,7 @@
  * Read-only P3 evidence overview. Not a release gate and never authorization
  * to deploy, restore, erase, or process real youth/athlete data.
  *
- * This consolidates the CURRENT 73-table M5 manifest evidence, the historic
+ * This consolidates the CURRENT 74-table M5 manifest evidence, the historic
  * 66-table P01 operator target and unresolved production contract conditions.
  * No provider access, SQL writes, credentials or personal records.
  */
@@ -43,11 +43,11 @@ export function evaluateUlcP3ReleaseInventory({
 
   const tables=inventory.persistentTables;
   const ids=tables.map(x=>x.id);
-  required(ids.length===73&&unique(ids)&&
-    manifest.owners.flatMap(owner=>owner.migrations??[]).length===50&&
-    inventory.repositorySchemaReview?.declaredTableCount===73&&
-    inventory.repositorySchemaReview?.declaredMigrationCount===50 &&
-    tables.every(x=>reviewedOwners.includes(x.owner)),"current 73-table/50-migration inventory");
+  required(ids.length===74&&unique(ids)&&
+    manifest.owners.flatMap(owner=>owner.migrations??[]).length===51&&
+    inventory.repositorySchemaReview?.declaredTableCount===74&&
+    inventory.repositorySchemaReview?.declaredMigrationCount===51 &&
+    tables.every(x=>reviewedOwners.includes(x.owner)),"current 74-table/51-migration inventory");
 
   const past=historicalP01.tableGroups.flatMap(g=>g.tables);
   required(historicalP01.baseline.tableCount===66&&past.length===66&&
@@ -55,7 +55,7 @@ export function evaluateUlcP3ReleaseInventory({
     historicalP01.runtimeActive===false&&historicalP01.legalApproval===false,
     "66-table P01 snapshot must remain historical and unapproved");
   const additionalSinceP01=ids.filter(x=>!past.includes(x)).sort();
-  required(additionalSinceP01.length===7,"historical-to-current schema delta");
+  required(additionalSinceP01.length===8,"historical-to-current schema delta");
   const byOwner=OWNER_IDS.map(owner=>{
     const rows=tables.filter(x=>x.owner===owner);
     const unresolved=rows.filter(x=>!REVIEWED_EVIDENCE.has(x.deletionEvidence)||
@@ -100,8 +100,8 @@ export function evaluateUlcP3ReleaseInventory({
   return Object.freeze({
     application:"ulc-linz",
     declaredOwners:8,
-    declaredMigrations:50,
-    currentTables:73,
+    declaredMigrations:51,
+    currentTables:74,
     historicalP01Tables:66,
     additionalSinceP01:Object.freeze(additionalSinceP01),
     byOwner:Object.freeze(byOwner),

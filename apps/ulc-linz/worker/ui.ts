@@ -348,11 +348,12 @@ ${ULC_START_HELP_HTML}
                   <div class="masterdata-athlete-body">
                     <section id="athlete-detail">
                       <p class="masterdata-athlete-note" id="athlete-detail-notes" hidden></p>
-                      <label class="setting-checkbox">
+                      <label class="setting-checkbox vl-athlete-setting">
                         <input id="vl-athlete-enabled" type="checkbox" disabled />
                         <span>Für VideoLab freigeben</span>
                       </label>
                       <p class="settings-note" id="vl-athlete-selection-status" role="status"></p>
+                      <div id="athlete-detail-groups" class="masterdata-detail-groups" aria-label="Aktive Trainingsgruppen"></div>
                       <div class="masterdata-athlete-actions" id="athlete-detail-actions">
                         <button class="button button--secondary" id="athlete-detail-edit" type="button"><span aria-hidden="true">✎</span> Bearbeiten</button>
                         <button class="button button--secondary" id="athlete-detail-contact-new" type="button"><span aria-hidden="true">＋</span> Kontakt</button>
@@ -842,7 +843,7 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
               <small>Nach dem Öffnen im Browser-Menü „App installieren“ wählen.</small>
               <button class="button button--primary" id="vl-connect" type="button">VideoLab verbinden und öffnen</button>
               <small id="vl-connect-status" role="status">Die Freigabe ist 24 Stunden gültig; benötigt Athleten-Bearbeitungsrecht.</small>
-              <button class="button button--secondary" type="button" data-open-view="video-statistics">Messungen ansehen</button>
+              <button class="button button--secondary" type="button" data-open-view="video-statistics" hidden disabled>Messungen ansehen</button>
             </article>
           </section>
         </section>
@@ -856,8 +857,8 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
             <label>Athlet <select id="vl-stats-athlete"><option value="">Alle Athleten</option></select></label>
             <label>Disziplin <select id="vl-stats-discipline"><option value="">Alle Disziplinen</option></select></label>
             <button class="button button--primary" id="vl-stats-load" type="button">Aktualisieren</button>
+            <p id="vl-stats-status" class="vl-hint" role="status">Noch keine Messungen geladen.</p>
           </div>
-          <p id="vl-stats-status" class="vl-hint" role="status">Noch keine Messungen geladen.</p>
           <div id="vl-stats-results"></div>
         </section>
 
@@ -1062,6 +1063,17 @@ input, select, textarea {
   padding: 0 10px;
   font-size: 16px;
 }
+/* Native checkboxes keep a compact square, not the generic full-width text-input geometry. */
+input[type="checkbox"]:not([data-calendar-weekday]) {
+  width: 18px; max-width: 18px; min-height: 18px; height: 18px;
+  padding: 0; flex: 0 0 18px; accent-color: var(--accent);
+}
+.setting-checkbox { display: flex; align-items: center; gap: 7px; min-height: 32px; }
+.vl-athlete-setting { width: fit-content; margin: 4px 0; }
+#vl-athlete-selection-status:empty { display: none; }
+.masterdata-detail-groups { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.masterdata-detail-groups > span { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+.masterdata-detail-groups button { min-width: 32px; min-height: 32px; padding: 0 5px; }
 textarea {
   min-height: 72px;
   padding-block: 9px;
@@ -2875,6 +2887,8 @@ let kidsAttendanceMenuRecheckUsed = false;
 let busy = false;
 let countdownReady = false;
 let masterdataReady = false;
+let videoLabStatisticsReady = false;
+let videoLabStatisticsEpoch = 0;
 let masterdataCanEdit = false;
 let masterdataOptionsEnabled = false;
 let masterdataCalendarAvailable = false;
@@ -3787,6 +3801,7 @@ async function acceptSession(next) {
   await Promise.all([
     bootstrapCountdown(),
     bootstrapMasterdata(),
+    bootstrapVideoLabStatistics(),
     bootstrapUserAdmin(),
     bootstrapSelfRegistration(),
     bootstrapKindertraining(),
@@ -3823,6 +3838,20 @@ ${ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT}${ULC_IRG_WEEKLY_CONTROLLER_SCRIPT}asy
     );
   }
   refreshControls();
+  refreshAppAvailability();
+}
+
+async function bootstrapVideoLabStatistics() {
+  const epoch = videoLabStatisticsEpoch;
+  videoLabStatisticsReady = false;
+  try {
+    const payload = await requestJson("/api/modules/videolab/statistics/access");
+    if (epoch !== videoLabStatisticsEpoch) return;
+    videoLabStatisticsReady = payload?.view === true;
+  } catch {
+    if (epoch !== videoLabStatisticsEpoch) return;
+    videoLabStatisticsReady = false;
+  }
   refreshAppAvailability();
 }
 
@@ -3875,7 +3904,7 @@ function isAppNavigationAvailable(section) {
   if (section === "training-plans") return trainingPlansReady;
   if (section === "training-documentation") return trainingDocumentationReady;
   if (section === "useful") return countdownReady || masterdataReady;
-  if (section === "video-statistics") return masterdataReady;
+  if (section === "video-statistics") return videoLabStatisticsReady;
   if (section === "countdown") return countdownReady;
   return false;
 }
@@ -4004,6 +4033,10 @@ function syncAppNavigationActive(section) {
 
 function refreshAppAvailability() {
   refreshAppNavigation();
+  for (const control of document.querySelectorAll('[data-open-view="video-statistics"]')) {
+    control.hidden = !videoLabStatisticsReady;
+    control.disabled = !videoLabStatisticsReady;
+  }
   // Home is a shortcut to the SAME server-derived module availability as
   // navigation. Hide unavailable cards completely, not just their buttons.
   // Initial cards are hidden until module access checks finish; no new
@@ -4146,7 +4179,7 @@ function showAppSection(section) {
     section === "home" ||
     (section === "useful" && (countdownReady || masterdataReady)) ||
     (section === "countdown" && countdownReady) ||
-    (section === "video-statistics" && masterdataReady) ||
+    (section === "video-statistics" && videoLabStatisticsReady) ||
     (section === "masterdata" && masterdataReady) ||
     (section === "users" && userAdminReady) ||
     (section === "registration" && selfRegistrationReady) ||
@@ -4819,6 +4852,8 @@ async function releaseWakeLock() {
 }
 
 function showView(view) {
+  videoLabStatisticsEpoch += 1;
+  videoLabStatisticsReady = false;
   // Every authentication-view transition invalidates VideoLab data and pending responses.
   document.dispatchEvent?.(new Event("ulc-videolab-session-reset"));
   if (view !== "app") {

@@ -505,12 +505,41 @@ function renderMasterdataAthleteOverlay(snapshot) {
       membership.athleteId === athlete.id &&
       (membership.endedOn === null || membership.endedOn === undefined),
   );
-  const groupNames = memberships
-    .map((membership) =>
-      snapshot.trainingGroups.find((group) => group.id === membership.groupId),
-    )
+  const activeGroups = Array.from(new Map(memberships
+    .map((membership) => snapshot.trainingGroups.find((group) => group.id === membership.groupId))
     .filter(Boolean)
-    .map((group) => group.name);
+    .map((group) => [group.id, group])).values());
+  const groupNames = activeGroups.map((group) => group.name);
+  const groupList = document.getElementById("athlete-detail-groups");
+  if (groupList) {
+    groupList.replaceChildren();
+    for (const group of activeGroups) {
+      const row = document.createElement("span");
+      row.textContent = group.name;
+      if (masterdataCanEdit && athlete.isActive !== false) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "button button--secondary masterdata-row__action";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", group.name + " entfernen");
+        remove.disabled = masterdataLoading;
+        remove.addEventListener("click", async () => {
+          if (!masterdataCanEdit || masterdataLoading || selectedMasterdataAthlete()?.id !== athlete.id) return;
+          if (!window.confirm("Gruppenzuordnung " + group.name + " beenden? Bisherige Trainingsdaten bleiben erhalten.")) return;
+          remove.disabled = true;
+          try {
+            await submitMasterdataForm("/api/modules/athletes/masterdata/athlete-group-memberships/end", {
+              athleteId: athlete.id, groupId: group.id,
+            }, null);
+          } finally {
+            if (remove.isConnected) remove.disabled = !masterdataCanEdit;
+          }
+        });
+        row.append(remove);
+      }
+      groupList.append(row);
+    }
+  }
 
   if (elements.athleteOverlayTitle) {
     elements.athleteOverlayTitle.textContent =
@@ -788,9 +817,14 @@ function renderMasterdataAssignmentOptions(snapshot) {
   );
   const activeGroups = snapshot.trainingGroups.filter((item) => item?.isActive !== false);
   for (const select of [elements.athleteGroupGroup, elements.trainerGroupGroup]) {
+    const assigned = select === elements.athleteGroupGroup && masterdataAthleteOverlayId
+      ? new Set((snapshot.athleteGroupMemberships || [])
+        .filter((m) => m.athleteId === masterdataAthleteOverlayId && m.endedOn == null)
+        .map((m) => m.groupId))
+      : new Set();
     replaceSelectOptions(
       select,
-      activeGroups,
+      activeGroups.filter((group) => !assigned.has(group.id)),
       "Gruppe auswählen",
       (item) => String(item?.id || ""),
       (item) => String(item?.name || ""),
@@ -1011,11 +1045,17 @@ async function createAthleteGroupMembership(event) {
     masterdataAthleteOverlayId ||
     elements.athleteGroupAthlete?.value ||
     "";
+  const groupId = elements.athleteGroupGroup?.value ?? "";
+  if ((masterdataSnapshot?.athleteGroupMemberships || []).some(
+      (m) => m.athleteId === athleteId && m.groupId === groupId && m.endedOn == null)) {
+    showMessage(elements.masterdataMessage, "Diese Gruppe ist dem Athleten bereits zugeordnet.");
+    return;
+  }
   const saved = await submitMasterdataForm(
     "/api/modules/athletes/masterdata/athlete-group-memberships",
     {
       athleteId,
-      groupId: elements.athleteGroupGroup?.value ?? "",
+      groupId,
       startedOn: elements.athleteGroupStartedOn?.value ?? "",
     },
     elements.athleteGroupForm,

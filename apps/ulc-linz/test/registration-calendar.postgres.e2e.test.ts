@@ -50,12 +50,12 @@ if (!databaseUrl) {
         "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql";
       const restoredFence =
         "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql";
-      if (!installed.includes(candidate) || installed.length !== 50 ||
-          new Set(installed).size !== 50 ||
+      if (!installed.includes(candidate) || installed.length !== 51 ||
+          new Set(installed).size !== 51 ||
           installed.indexOf(candidate) !== installed.indexOf(originalFence) - 1 ||
           installed.indexOf(restoredFence) !== installed.indexOf(originalFence) + 1 ||
-          installed.at(-3) !== restoredFence || installed.at(-2) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" || installed.at(-1) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql") {
-        throw new Error("G-04 current v20 calendar/fence release manifest is incomplete.");
+          installed.at(-4) !== restoredFence || installed.at(-3) !== "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" || installed.at(-2) !== "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" || installed.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql") {
+        throw new Error("G-04 current v22 calendar/fence release manifest is incomplete.");
       }
       for (const path of installed) {
         const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");

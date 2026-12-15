@@ -131,7 +131,7 @@ export async function assembleT31StageBridge({keepBuild=false}={}){
   let t29;
   let keep=false;
   try{
-    const bridge=await assembleUlcT19StageSource(bridgeRoot);
+    const bridge=await assembleUlcT19StageSource(bridgeRoot,"b37b30b509baf0b01a6df72d4aa4ea3986223de0");
     ensure(bridge.patchedStageOnlyFiles===4&&bridge.reviewedUiOverlayFiles===3&&
       bridge.databaseMigrations===0,"historical T22 Stage base changed");
     const before=await inventory(bridgeRoot);

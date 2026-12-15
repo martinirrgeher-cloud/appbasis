@@ -45,7 +45,7 @@ function fixture(phase="preflight"){
  };
 }
 test("T19 source consists of exact existing T18 Worker plus reviewed environment indicator and its test",()=>{
- const m=verifyUlcT19SourceHead();
+ const m=verifyUlcT19SourceHead("b37b30b509baf0b01a6df72d4aa4ea3986223de0");
  assert.equal(m.releaseId,RELEASE_ID);
  assert.equal(m.sourceBase,T18_LIVE_SOURCE_SHA);
  assert.equal(m.reviewedEnvSource,REVIEWED_ENV_SOURCE_SHA);

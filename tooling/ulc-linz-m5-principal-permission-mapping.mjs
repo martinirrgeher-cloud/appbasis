@@ -15,6 +15,7 @@ export const ULC_LINZ_M5_MANAGED_MODULE_KEYS = Object.freeze([
   "dropdown_settings",
   "data_import",
   "user_management",
+  "videolab_statistics",
 ]);
 
 const NON_ADMIN_SOURCE_ROLES = new Set(["trainer", "athlete", "parent", "functionary"]);

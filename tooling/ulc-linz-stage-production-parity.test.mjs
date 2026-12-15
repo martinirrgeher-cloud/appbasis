@@ -62,8 +62,9 @@ test("T24 isolated Stage and Production use the same complete application source
     assert.equal(STAGE_ONLY_PATCHES.length, 4);
     assert.equal(new Set(STAGE_ONLY_PATCHES.map(x => x.path)).size, 4);
 
-    const stage = await assembleUlcT19StageSource(stageRoot);
-    const production = await assembleUlcT23Source(prodRoot);
+    // Verify the immutable pre-F3 compatibility baseline, not unrelated current main.
+    const stage = await assembleUlcT19StageSource(stageRoot,"b37b30b509baf0b01a6df72d4aa4ea3986223de0");
+    const production = await assembleUlcT23Source(prodRoot,"b37b30b509baf0b01a6df72d4aa4ea3986223de0");
     assert.equal(stage.patchedStageOnlyFiles, 4);
     assert.equal(stage.reviewedUiOverlayFiles, 3);
     assert.equal(stage.databaseMigrations, 0);

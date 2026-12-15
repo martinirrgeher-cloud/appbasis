@@ -51,12 +51,14 @@ export function createUlcLinzAthletesAccessService({
   memberships,
   subjectScopes,
   securityEvents,
+  moduleKey = ATHLETES_MODULE_ID,
 }: {
   sql: UlcLinzAthletesAccessSqlClient;
   permissions: PermissionStore;
   memberships: UlcLinzMembershipResolver;
   subjectScopes: UlcLinzSubjectScopeResolver;
   securityEvents?: UlcLinzSecurityEventLogger;
+  moduleKey?: "athletes" | "videolab_statistics";
 }): UlcLinzAthletesAccessService {
   assertAthletesCapabilityContract();
 
@@ -68,6 +70,7 @@ export function createUlcLinzAthletesAccessService({
     if (identityId === null) {
       denyBeforeOrganization(
         securityEvents,
+        moduleKey,
         null,
         action,
         "identity-access-denied",
@@ -82,7 +85,7 @@ export function createUlcLinzAthletesAccessService({
         actorPrincipalId: identityId,
         organizationId: null,
         action,
-        targetId: ATHLETES_MODULE_ID,
+        targetId: moduleKey,
         reasonCode: "identity-access-denied",
       });
       throw error;
@@ -97,6 +100,7 @@ export function createUlcLinzAthletesAccessService({
     if (rows.length !== 1) {
       denyBeforeOrganization(
         securityEvents,
+        moduleKey,
         identityId,
         action,
         "membership-denied",
@@ -107,6 +111,7 @@ export function createUlcLinzAthletesAccessService({
     if (organizationId === null) {
       denyBeforeOrganization(
         securityEvents,
+        moduleKey,
         identityId,
         action,
         "membership-denied",
@@ -123,7 +128,7 @@ export function createUlcLinzAthletesAccessService({
       },
       {
         organizationId,
-        moduleKey: ATHLETES_MODULE_ID,
+        moduleKey,
         action,
         scope: "organization",
       },
@@ -137,7 +142,7 @@ export function createUlcLinzAthletesAccessService({
             capability: capabilityId(
               roleDataScope.principalPermissionMapping.capabilityNamespace +
                 ":" +
-                ATHLETES_MODULE_ID +
+                moduleKey +
                 ":" +
                 roleDataScope.principalPermissionMapping.editAction,
             ),
@@ -183,6 +188,7 @@ function optionalIdentifier(value: unknown): string | null {
 
 function denyBeforeOrganization(
   securityEvents: UlcLinzSecurityEventLogger | undefined,
+  moduleKey: string,
   identityId: string | null,
   action: "view" | "edit",
   reasonCode: "identity-access-denied" | "membership-denied",
@@ -192,7 +198,7 @@ function denyBeforeOrganization(
     actorPrincipalId: identityId,
     organizationId: null,
     action,
-    targetId: ATHLETES_MODULE_ID,
+    targetId: moduleKey,
     reasonCode,
   });
   throw new UlcLinzAuthorizationDeniedError();

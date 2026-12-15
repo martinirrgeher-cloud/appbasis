@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { PostgresAthleteMasterdataRepository } from "@appbasis/athletes";
+import { PostgresAthleteMasterdataRepository, type CreateAthleteGroupMembershipInput } from "@appbasis/athletes";
+import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "../worker/athlete-group-assignment-postgres";
 import { createPostgresDatabase } from "../../../packages/database/src/client.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -57,6 +58,10 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       const repository = new PostgresAthleteMasterdataRepository(
         connection.client,
       );
+      const assign = (org: string, input: Omit<CreateAthleteGroupMembershipInput,"organizationId">) =>
+        connection.client.begin(tx => createUlcAthleteGroupAssignment(tx,org,input));
+      const end = (org: string, athleteId: string, groupId: string) =>
+        connection.client.begin(tx => endUlcAthleteGroupAssignment(tx,org,athleteId,groupId));
 
       const groupOne = await repository.createTrainingGroup("verein-1", {
         name: "U14",
@@ -90,7 +95,7 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       });
 
       await expect(
-        repository.createAthleteGroupMembership("verein-1", {
+        assign("verein-1", {
           athleteId: athleteOne.id,
           groupId: groupOne.id,
           startedOn: "2026-09-01",
@@ -138,7 +143,20 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       ]);
 
       await expect(
-        repository.createAthleteGroupMembership("verein-1", {
+        assign("verein-1", {
+          athleteId: athleteOne.id,
+          groupId: groupOne.id,
+          startedOn: "2099-01-01",
+        }),
+      ).rejects.toThrow(/already active/);
+      await expect(end("verein-2", athleteOne.id, groupOne.id)).resolves.toBe(false);
+      await expect(end("verein-1", athleteOne.id, groupOne.id)).resolves.toBe(true);
+      await expect(end("verein-1", athleteOne.id, groupOne.id)).resolves.toBe(false);
+      const ended = await repository.readOrganizationSnapshot("verein-1");
+      expect(ended.athleteGroupMemberships.find(m=>m.athleteId===athleteOne.id && m.groupId===groupOne.id)?.endedOn).not.toBeNull();
+      // Reassigning after an ended membership retains the original membership history.
+      await expect(
+        assign("verein-1", {
           athleteId: athleteOne.id,
           groupId: groupOne.id,
           startedOn: "2099-01-01",
@@ -151,12 +169,12 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       });
 
       await expect(
-        repository.createAthleteGroupMembership("verein-1", {
+        assign("verein-1", {
           athleteId: athleteOne.id,
           groupId: groupTwo.id,
           startedOn: "2026-09-01",
         }),
-      ).rejects.toThrow(/invalid row count/);
+      ).rejects.toThrow(/unavailable/);
 
       const snapshot = await repository.readOrganizationSnapshot("verein-1");
       expect(snapshot.trainingGroups.map((entry) => entry.id)).toEqual([
@@ -457,7 +475,7 @@ async function applyManifestMigrations(
     await readFile(new URL("../appbasis.database.json", import.meta.url), "utf8"),
   ) as DatabaseManifest;
   const migrations = manifest.owners.flatMap((owner) => owner.migrations);
-  if (migrations.length !== 50 || new Set(migrations).size !== migrations.length) {
+  if (migrations.length !== 51 || new Set(migrations).size !== migrations.length) {
     throw new Error("ULC Stammdaten E2E requires the exact manifest-owned migration set.");
   }
 
