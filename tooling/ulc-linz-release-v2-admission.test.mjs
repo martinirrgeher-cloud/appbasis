@@ -22,6 +22,7 @@ import "./ulc-linz-production-only-f3.test.mjs";
 import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
+  V3_COORDINATED_MODE,V3_COORDINATED_PREFIX,V3_COORDINATED_FINAL,
 } from "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -708,4 +709,44 @@ test("one-time V3 migration is critical and only with a subsequent reviewed app 
   fail({...candidate,changes:[...policyPaths.slice(1),...app]});
   fail({...candidate,changes:policyPaths,maintenanceEvidence:undefined,
     compare:{status:"ahead",total_commits:1,commits:[{sha:genericMain}]}});
+});
+
+test("coordinated V3: admit exactly reviewed AP4/AP8 and combined final CI/policy, once",()=>{
+  const base={...baseline,sourceSha:"d2ee9496f8b9071e083cb1a3778f14ef669265af",runId:49641519903};
+  const commits=[V3_COORDINATED_PREFIX[0].merge,V3_COORDINATED_PREFIX[1].merge,
+    V3_COORDINATED_PREFIX[2].merge,genericMain];
+  const segments=V3_COORDINATED_PREFIX.map((pin,i)=>({
+    pr:maintenancePr(pin.number,commits[i],pin.head),
+    previousSha:i===0?base.sourceSha:commits[i-1],
+    changes:pin.paths,verifiedPRGates:true,verifiedReview:true,
+    verifiedMainCI:true,verifiedSourceTree:true,
+  }));
+  const finalPr=maintenancePr(997,genericMain,HEAD);
+  finalPr.head.ref="audit/ulc-r3-r4-scoped-ci-20261215";
+  const evidence={mode:V3_COORDINATED_MODE,segments,finalChanges:V3_COORDINATED_FINAL,
+    verifiedFinalSourceTree:true};
+  const changes=[...new Map([...segments.flatMap(x=>x.changes),...V3_COORDINATED_FINAL]
+    .map(x=>[x.path,x])).values()];
+  const candidate={...good,baseline:base,mainSha:genericMain,pr:finalPr,
+    compare:{status:"ahead",total_commits:4,commits:commits.map(sha=>({sha}))},
+    changes,maintenanceEvidence:evidence};
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,V3_COORDINATED_MODE);
+  assert.equal(plan.risk,"CRITICAL");
+  fail({...candidate,baseline:{...base,sourceSha:"e".repeat(40)}});
+  fail({...candidate,baseline:{...base,runId:1}});
+  fail({...candidate,pr:{...finalPr,number:998}});
+  fail({...candidate,maintenanceEvidence:{...evidence,verifiedFinalSourceTree:false}});
+  fail({...candidate,maintenanceEvidence:{...evidence,mode:"reviewed-v3-policy-transition"}});
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[segments[0],segments[2],segments[1]]}});
+  for(const flag of ["verifiedPRGates","verifiedReview","verifiedMainCI","verifiedSourceTree"]){
+    fail({...candidate,maintenanceEvidence:{...evidence,segments:[segments[0],{...segments[1],[flag]:false},segments[2]]}});
+  }
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[segments[0],{...segments[1],pr:{...segments[1].pr,
+    head:{...segments[1].pr.head,sha:"f".repeat(40)}}},segments[2]]}});
+  fail({...candidate,maintenanceEvidence:{...evidence,finalChanges:V3_COORDINATED_FINAL.slice(1)}});
+  fail({...candidate,changes:changes.slice(1)});
+  fail({...candidate,changes:[...changes,{path:"apps/ulc-linz/worker/postgres.ts",status:"M"}]});
+  fail({...candidate,changes:changes.map(x=>x.status==="D"?{...x,status:"M"}:x)});
+  fail({...candidate,issueComments:[summary("e".repeat(40))]});
 });
