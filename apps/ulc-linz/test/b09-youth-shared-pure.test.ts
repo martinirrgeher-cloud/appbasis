@@ -51,7 +51,7 @@ describe("B09 one stateless helper core shared by distinct U12/U14/Kids controll
       "youthSharedValidGroup", "youthSharedValidSnapshot",
       "youthSharedDialablePhone", "youthSharedStatisticsCsvValue",
       "youthSharedDisplayedAttendanceStatus", "youthSharedStatisticsDefaultRange",
-      "youthSharedStatisticsRows",
+      "youthSharedStatisticsRows", "youthSharedRenderStatistics",
     ]) {
       expect(ULC_YOUTH_SHARED_SCRIPT).toContain("function " + name + "(");
       expect(ULC_LINZ_APP_SCRIPT.split("function " + name + "(")).toHaveLength(2);
@@ -87,14 +87,24 @@ describe("B09 one stateless helper core shared by distinct U12/U14/Kids controll
     const netSavings = savedByWrappers - rowsStart;
     // Prior generated CSV row-building section was 2439 characters per controller.
     // Count the actual newly emitted shared implementation and call sites.
+    const renderStart = ULC_YOUTH_SHARED_SCRIPT.indexOf("function youthSharedRenderStatistics(");
+    expect(renderStart).toBeGreaterThan(rowsStart);
     const rowsSavings = 3 * 2439 -
-      (ULC_YOUTH_SHARED_SCRIPT.length - rowsStart) -
+      (renderStart - rowsStart) -
       [ULC_U12_SCRIPT, ULC_U14_SCRIPT, ULC_KIDS_SCRIPT].reduce((sum, script) => {
         const call = script.split("\n").find(line => line.includes("const rows = youthSharedStatisticsRows(saved.report);"));
         expect(call).toBeDefined();
         return sum + call!.length + 1;
       }, 0);
     expect(rowsSavings).toBeGreaterThan(4500);
+    const rendererCalls = [ULC_U12_SCRIPT, ULC_U14_SCRIPT, ULC_KIDS_SCRIPT].reduce((sum, script) => {
+      const call = script.split("\n").find(line => line.includes("return youthSharedRenderStatistics(report,"));
+      expect(call).toBeDefined();
+      return sum + call!.length + 1;
+    }, 0);
+    // Prior renderer: 6040 source characters per controller (minimum).
+    expect(3 * 6040 - (ULC_YOUTH_SHARED_SCRIPT.length - renderStart) - rendererCalls)
+      .toBeGreaterThan(11000);
     expect(netSavings).toBeGreaterThan(7_500);
     expect(ULC_YOUTH_SHARED_SCRIPT).not.toContain("requestJson(");
     expect(ULC_YOUTH_SHARED_SCRIPT).not.toContain("attendanceSessionGeneration");

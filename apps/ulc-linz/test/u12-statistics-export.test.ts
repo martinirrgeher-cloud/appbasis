@@ -73,4 +73,75 @@ describe("ULC Nachwuchsstatistik CSV-Export", () => {
     }
     expect(ULC_LINZ_APP_SCRIPT.split("function youthSharedStatisticsRows(")).toHaveLength(2);
   });
+  it("F2 renders all statistics in one shared implementation, preserving independent DOM targets and area labels", () => {
+    type Node = {
+      tag: string; className: string; textContent: string; children: Node[];
+      append: (...items: Node[]) => void; replaceChildren: () => void;
+    };
+    function node(tag: string): Node {
+      return { tag, className: "", textContent: "", children: [],
+        append(...items) { this.children.push(...items); },
+        replaceChildren() { this.children = []; this.textContent = ""; } };
+    }
+    const document = { createElement: node };
+    const makeUi = () => ({
+      statsSummary: node("summary"), statsCompleteness: node("completeness"),
+      statsMonths: node("months"), statsTrainings: node("trainings"),
+      statsAthletes: node("athletes"), statsCategories: node("categories"),
+      statsTrainers: node("trainers"),
+    });
+    const report = {
+      summary: { trainings: 1, attendance: 1, trainerAttendances: 2, categories: 1,
+        evaluatedStatuses: 2, openStatuses: 1, unidentifiedTrainerAttendances: 1 },
+      months: [{ month: "2026-12", trainings: 1, attendance: 1, trainerAttendances: 2 }],
+      trainings: [{ date: "2026-12-01", presentCount: 1, registeredCount: 3,
+        openCount: 1, categoryCount: 1, trainerPresentCount: 2 }],
+      athletes: [{ firstName: "A", lastName: "<Test>", attended: 1, evaluated: 2,
+        attendancePercent: 50, openCount: 1, categories: [{ label: "Sprint", count: 1 }] }],
+      categories: [{ label: "Sprint", trainings: 1, assignments: 1 }],
+      trainers: [{ firstName: "B", lastName: "Trainer", attended: 1 }],
+    };
+    const empty = { ...report, summary: { ...report.summary, trainings: 0,
+      attendance: 0, trainerAttendances: 0, categories: 0, evaluatedStatuses: 0,
+      openStatuses: 0, unidentifiedTrainerAttendances: 0 },
+      months: [], trainings: [], athletes: [], categories: [], trainers: [] };
+    const views = [["u12", "U12", ULC_U12_SCRIPT], ["u14", "U14", ULC_U14_SCRIPT],
+      ["kids", "Kids", ULC_KIDS_SCRIPT]] as const;
+    const rendered = views.map(([prefix, label, script]) => {
+      const ui = makeUi();
+      const appendStart = script.indexOf("function append" + label + "StatisticsLine(");
+      const appendEnd = script.indexOf("\nfunction " + prefix + "StatisticsCsvValue(", appendStart);
+      const renderStart = script.indexOf("function render" + label + "Statistics(");
+      const renderEnd = script.indexOf("\nasync function load" + label + "Statistics(", renderStart);
+      expect(appendStart).toBeGreaterThanOrEqual(0);
+      expect(appendEnd).toBeGreaterThan(appendStart);
+      expect(renderStart).toBeGreaterThan(appendEnd);
+      expect(renderEnd).toBeGreaterThan(renderStart);
+      const render = new Function("document", prefix + "Ui", "germanDate",
+        ULC_YOUTH_SHARED_SCRIPT + script.slice(appendStart, appendEnd) + "\n" +
+        script.slice(renderStart, renderEnd) + "\nreturn render" + label + "Statistics;")(
+          document, ui, (date: string) => date) as (report: unknown) => void;
+      render(report);
+      expect(ui.statsSummary.children).toHaveLength(4);
+      expect(ui.statsSummary.children[0]?.className).toBe(prefix + "-statistics-kpi");
+      expect(ui.statsCompleteness.textContent).toContain("2 von 3");
+      expect(ui.statsMonths.children).toHaveLength(1);
+      expect(ui.statsTrainings.children).toHaveLength(1);
+      expect(ui.statsAthletes.children[0]?.className).toBe(prefix + "-statistics-athlete");
+      expect(ui.statsAthletes.children[0]?.children[0]?.children[0]?.textContent).toBe("<Test> A");
+      expect(ui.statsCategories.children).toHaveLength(1);
+      expect(ui.statsTrainers.children).toHaveLength(2);
+      expect(() => render(null)).toThrow(label + "_STATISTICS_INVALID");
+      return { ui, label, render };
+    });
+    const first = rendered[0]!;
+    first.render(empty);
+    expect(first.ui.statsTrainings.children[0]?.textContent).toBe("Keine gespeicherten U12-Trainings im Zeitraum.");
+    for (const other of rendered.slice(1)) {
+      expect(other.ui.statsAthletes.children[0]?.tag).toBe("details");
+      other.render(empty);
+      expect(other.ui.statsAthletes.children[0]?.textContent).toBe("Keine " + other.label + "-Athleten im Zeitraum.");
+    }
+  });
+
 });

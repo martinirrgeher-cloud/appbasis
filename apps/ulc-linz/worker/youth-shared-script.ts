@@ -164,4 +164,139 @@ function youthSharedStatisticsRows(report) {
   }
   return rows;
 }
+
+function youthSharedRenderStatistics(report, ui, prefix, label, appendLine, formatDate) {
+  if (!report || !report.summary || !Array.isArray(report.trainings) ||
+      !Array.isArray(report.months) || !Array.isArray(report.athletes) ||
+      !Array.isArray(report.categories) || !Array.isArray(report.trainers)) {
+    throw new Error(label + "_STATISTICS_INVALID");
+  }
+  ui.statsSummary?.replaceChildren();
+  const assessed = report.summary.evaluatedStatuses;
+  const open = report.summary.openStatuses;
+  if (!Number.isSafeInteger(assessed) || assessed < 0 ||
+      !Number.isSafeInteger(open) || open < 0) {
+    throw new Error(label + "_STATISTICS_INVALID");
+  }
+  if (ui.statsCompleteness) {
+    const total = assessed + open;
+    ui.statsCompleteness.textContent =
+      "Status geklärt: " + assessed + " von " + total +
+      " vorhandenen Anwesenheitseinträgen · " + open + " offen. " +
+      "Nicht angelegte Einträge werden nicht als Fehlzeiten gewertet.";
+  }
+  const kpis = [
+    ["Trainings", report.summary.trainings],
+    ["Anwesenheiten", report.summary.attendance],
+    ["Trainer-Einsätze", report.summary.trainerAttendances],
+    ["Kategorien", report.summary.categories],
+  ];
+  for (const [label, count] of kpis) {
+    const card = document.createElement("div");
+    card.className = prefix + "-statistics-kpi";
+    const strong = document.createElement("strong");
+    strong.textContent = String(count);
+    const small = document.createElement("small");
+    small.textContent = label;
+    card.append(strong, small);
+    ui.statsSummary?.append(card);
+  }
+  ui.statsMonths?.replaceChildren();
+  ui.statsTrainings?.replaceChildren();
+  ui.statsAthletes?.replaceChildren();
+  ui.statsCategories?.replaceChildren();
+  ui.statsTrainers?.replaceChildren();
+  for (const month of report.months) {
+    const label = month.month.slice(5) + "." + month.month.slice(0, 4);
+    const average = month.trainings === 0 ? "–" :
+      (month.attendance / month.trainings).toLocaleString("de-AT", {
+        maximumFractionDigits: 1,
+      });
+    appendLine(ui.statsMonths, label,
+      month.attendance + " Anwesenheiten",
+      month.trainings + " Trainings · Ø " + average + " anwesend · " +
+        month.trainerAttendances + " Trainer-Einsätze");
+  }
+  for (const training of report.trainings) {
+    appendLine(
+      ui.statsTrainings, formatDate(training.date),
+      training.presentCount + " anwesend",
+      training.categoryCount + " Kategorien · " +
+        (training.registeredCount - training.openCount) + " / " +
+        training.registeredCount + " Status geklärt · " +
+        training.trainerPresentCount + " Trainer",
+    );
+  }
+  for (const athlete of report.athletes) {
+    const details = document.createElement("details");
+    details.className = prefix + "-statistics-athlete";
+    const summary = document.createElement("summary");
+    summary.className = "ab-disclosure";
+    const name = document.createElement("span");
+    name.textContent = athlete.lastName + " " + athlete.firstName;
+    const count = document.createElement("strong");
+    count.textContent = athlete.attended + " / " + athlete.evaluated +
+      (athlete.attendancePercent === null ? " · –" : " · " + athlete.attendancePercent + " %");
+    summary.append(name, count);
+    const contents = document.createElement("div");
+    contents.className = prefix + "-statistics-athlete__detail";
+    const explanation = document.createElement("small");
+    explanation.textContent = "Quote: anwesend / (anwesend + abwesend + entschuldigt). " +
+      "Offene und nicht vorhandene Einträge zählen nicht als Fehlzeit.";
+    contents.append(explanation);
+    if (athlete.openCount > 0) {
+      const openStatus = document.createElement("small");
+      openStatus.textContent = athlete.openCount + " vorhandene Einträge noch offen";
+      contents.append(openStatus);
+    }
+    if (!Array.isArray(athlete.categories) || athlete.categories.length === 0) {
+      const empty = document.createElement("small");
+      empty.textContent = "Keine standardisierten Trainingsinhalte zugeordnet.";
+      contents.append(empty);
+    } else {
+      for (const category of athlete.categories) {
+        const row = document.createElement("div");
+        const label = document.createElement("span");
+        label.textContent = category.label;
+        const value = document.createElement("strong");
+        value.textContent = category.count + " ×";
+        row.append(label, value);
+        contents.append(row);
+      }
+    }
+    details.append(summary, contents);
+    ui.statsAthletes?.append(details);
+  }
+  for (const category of report.categories) {
+    appendLine(
+      ui.statsCategories, category.label, category.trainings + " Trainings",
+      category.assignments + " Athleten-Zuordnungen",
+    );
+  }
+  for (const trainer of report.trainers) {
+    appendLine(ui.statsTrainers,
+      trainer.lastName + " " + trainer.firstName,
+      trainer.attended + " Trainings");
+  }
+  if (report.summary.unidentifiedTrainerAttendances > 0) {
+    appendLine(ui.statsTrainers, "Nicht mehr zuordenbar",
+      report.summary.unidentifiedTrainerAttendances + " Einsätze",
+      "Trainer ist nicht mehr in den Stammdaten vorhanden");
+  }
+  for (const [list, hasEntries, emptyText] of [
+    [ui.statsMonths, report.months.length > 0, "Keine Monatsdaten im Zeitraum."],
+    [ui.statsTrainings, report.trainings.length > 0, "Keine gespeicherten " + label + "-Trainings im Zeitraum."],
+    [ui.statsAthletes, report.athletes.length > 0, "Keine " + label + "-Athleten im Zeitraum."],
+    [ui.statsCategories, report.categories.length > 0, "Keine standardisierten Kategorien verwendet."],
+    [ui.statsTrainers, report.trainers.length > 0 ||
+      report.summary.unidentifiedTrainerAttendances > 0, "Keine Trainer-Einsätze im Zeitraum."],
+  ]) {
+    if (!hasEntries && list) {
+      const empty = document.createElement("p");
+      empty.className = prefix + "-statistics-state";
+      empty.textContent = emptyText;
+      list.append(empty);
+    }
+  }
+}
 `;
