@@ -612,7 +612,6 @@ export const ULC_EXERCISE_CATALOG_CSS = `
 }
 .exercise-catalog-overlay-header h2 { margin: 0; }
 .exercise-catalog-overlay-header .eyebrow { margin-bottom: 2px; }
-.exercise-catalog-overlay-close { flex: 0 0 var(--ab-touch-target); width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 0; }
 .exercise-catalog-filter-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

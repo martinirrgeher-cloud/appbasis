@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ULC_DESIGN_SYSTEM_CSS } from "../worker/design-system";
+import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS } from "../worker/design-system";
 import { renderAppBasisEmbeddedFoundationCss } from "../../../packages/ui/embedded-foundation";
 import appTheme from "../appbasis.theme.json";
 import {
@@ -89,11 +89,18 @@ describe("ULC UI-01: shared brand foundation with isolated youth-page pilot", ()
     for (const id of ["exercise-catalog-filter-close", "exercise-catalog-import-close", "exercise-catalog-close"]) {
       expect(ULC_LINZ_APP_HTML).toMatch(new RegExp('id="' + id + '"[^>]*aria-label="[^"]+" title="Schließen">✕</button>'));
     }
-    for (const selector of [".exercise-catalog-overlay-close", ".user-admin-dialog__close"]) {
-      expect(ULC_LINZ_APP_CSS).toContain(
-        selector + " { flex: 0 0 var(--ab-touch-target); width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 0; }",
-      );
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_DIALOG_CSS);
+    expect(ULC_DIALOG_CSS).toContain("--ulc-dialog-close-size: 32px;");
+    expect(ULC_DIALOG_CSS).toContain("width: var(--ab-touch-target);");
+    expect(ULC_DIALOG_CSS).toContain("height: var(--ab-touch-target);");
+    expect(ULC_DIALOG_CSS).toContain("font-size: 16px;");
+    expect(ULC_DIALOG_CSS).toContain("pointer-events: none;");
+    for (const selector of [".exercise-catalog-overlay-close", ".user-admin-dialog__close", ".masterdata-overlay-close", "#training-block-close", ".training-plan-icon-close", "#u12-details-close", "#u14-details-close", "#kids-details-close", "#countdown-settings-close", "#youth-category-close"]) {
+      expect(ULC_DIALOG_CSS).toContain(selector);
     }
+    expect(ULC_DIALOG_CSS).toContain("--ulc-dialog-scrim: rgb(15 23 42 / 48%);");
+    expect(ULC_DIALOG_CSS).toContain("border-radius: var(--ab-radius-card);");
+    expect(ULC_LINZ_APP_HTML).toContain('id="masterdata-import-close" type="button" aria-label="Importvorschau schließen" title="Schließen">✕</button>');
     expect(ULC_LINZ_APP_CSS).toContain(".user-admin-dialog__footer .button { min-height: var(--ab-touch-target); }");
     expect(ULC_LINZ_APP_CSS).toContain('input[type="checkbox"]:not([data-calendar-weekday]) {');
     expect(ULC_LINZ_APP_CSS).toContain(".exercise-catalog-check input { margin: 0; }");
