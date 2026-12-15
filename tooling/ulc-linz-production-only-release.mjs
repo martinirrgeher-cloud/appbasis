@@ -16,7 +16,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline}
+import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE}
   from "./ulc-linz-release-v2-admission.mjs";
 import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
@@ -195,6 +195,15 @@ async function automaticV2Plan(){
   // path-filtered policy run. Predecessor PRs are verified separately below.
   const v3Candidate=isV3PolicyBaseline(baseline)&&compare.status==="ahead"&&
     compare.total_commits>=2&&compare.total_commits<=7;
+  const v3CoordinatedCandidate=v3Candidate&&pr.number===997&&compare.total_commits===4;
+  // Verify actual squash file contents (including deletion and file-mode changes)
+  // against the independently reviewed PR HEAD, never just filenames.
+  const sourceTreeMatches=(reviewHead,mergedSha,files)=>{
+    must(SHA.test(reviewHead)&&SHA.test(mergedSha)&&Array.isArray(files)&&
+      files.length>0&&files.length<=150,"V3 source tree inventory invalid");
+    return git("diff","--name-only","--no-renames",reviewHead,mergedSha,"--",
+      ...files.map(x=>x.path))==="";
+  };
   const requiresSourcePolicy=files=>files.some(x=>
     x.path.startsWith("tooling/ulc-linz-production-only-")||
     x.path.startsWith("tooling/ulc-linz-release-v2-admission")||
@@ -421,8 +430,10 @@ async function automaticV2Plan(){
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
+      const verifiedSourceTree=v3CoordinatedCandidate
+        ?sourceTreeMatches(prior.head.sha,segmentSha,priorChanges):false;
       segments.push({pr:prior,previousSha:preceding,
-        changes:priorChanges,
+        changes:priorChanges,verifiedSourceTree,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
         verifiedVl05F1,verifiedVl05Findings,verifiedF3Finding,
@@ -431,8 +442,11 @@ async function automaticV2Plan(){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:v3Candidate&&segments[0]?.pr?.number===996
+        ?{mode:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+          v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
+      ...(v3CoordinatedCandidate?{verifiedFinalSourceTree:sourceTreeMatches(
+        pr.head.sha,sha,readChangedPaths(chain.at(-2)+".."+sha))}:{}),
       ...(reviewedRetirementCandidate
         ?{mode:"tp01-reviewed-critical-retirement"}:{}),
       ...(vl05Candidate?{mode:"vl05-reviewed-additive"}:{}),
