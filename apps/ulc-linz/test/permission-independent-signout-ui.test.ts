@@ -21,14 +21,16 @@ function viewSwitcher() {
   };
   const document = {
     body: { classList: { remove: vi.fn() } },
+    dispatchEvent: vi.fn(),
   };
   const closeCountdownSettings = vi.fn();
   const run = new Function(
     "elements", "document", "closeCountdownSettings",
-    ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn showView;",
-  )(elements, document, closeCountdownSettings) as (view: View) => void;
+    "let videoLabStatisticsEpoch=0, videoLabStatisticsReady=true;\n" +
+    ULC_LINZ_APP_SCRIPT.slice(start, end) + "\nreturn {showView, state:()=>({epoch:videoLabStatisticsEpoch,ready:videoLabStatisticsReady})};",
+  )(elements, document, closeCountdownSettings) as {showView:(view:View)=>void;state:()=>{epoch:number;ready:boolean}};
 
-  return { run, elements };
+  return { run:run.showView, state:run.state, elements, document };
 }
 
 describe("ULC session exit independent of module permissions", () => {
@@ -52,7 +54,7 @@ describe("ULC session exit independent of module permissions", () => {
   });
 
   it("shows sign-out in every app session even when all module routes are unavailable", () => {
-    const { run, elements } = viewSwitcher();
+    const { run, elements, state, document } = viewSwitcher();
     // No module-rights / navigation flags are involved in the decision.
     run("app");
     expect(elements.appView.hidden).toBe(false);
@@ -61,6 +63,9 @@ describe("ULC session exit independent of module permissions", () => {
     expect(elements.headerSignOut.hidden).toBe(true);
     run("login");
     expect(elements.headerSignOut.hidden).toBe(true);
+    expect(state()).toEqual({epoch:3,ready:false});
+    expect(document.dispatchEvent).toHaveBeenCalledTimes(3);
+    expect(document.dispatchEvent.mock.calls[0]?.[0]).toMatchObject({type:"ulc-videolab-session-reset"});
   });
 
   it("uses the existing server-side sign-out and respects in-flight write guards", () => {

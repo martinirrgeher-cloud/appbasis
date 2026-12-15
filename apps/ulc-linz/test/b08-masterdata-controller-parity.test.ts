@@ -13,7 +13,7 @@ import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-ed
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
     ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 45393, "7683dbfde7ca6003"],
-    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 46060, "06c397576bd72895"],
+    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 48115, "c52abdc8bb059282"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(checksum);
@@ -29,6 +29,14 @@ describe("B08 Masterdata controllers preserve original app script", () => {
     const previous = script.replaceAll(tabs, "").replace(open, "");
     expect(previous.length).toBe(45100);
     expect(controllerScriptFingerprint(previous)).toBe("89eb72e54826d9bf");
+  });
+
+  it("F3 exposes removal of active group assignments and prevents duplicate active memberships", () => {
+    const script = ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT;
+    expect(script).toContain('"/api/modules/athletes/masterdata/athlete-group-memberships/end"');
+    expect(script).toContain('group.name + " entfernen"');
+    expect(script).toContain('Bisherige Trainingsdaten bleiben erhalten.');
+    expect(script).toContain('m.athleteId === athleteId && m.groupId === groupId && m.endedOn == null');
   });
 
   it("keeps the original order in one lexical JS scope without separate browser modules", () => {
