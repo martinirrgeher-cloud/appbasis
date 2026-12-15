@@ -120,7 +120,7 @@ describe("F3.1 group assignment rejection remains visible inside the dialog", ()
     };
     const run = new Function("elements","document","masterdataSnapshot","masterdataReady",
       "masterdataLoading","showMessage","requestJson","setMasterdataSaveState","setMasterdataFormsDisabled",
-      helper+submit+"\\nreturn submitMasterdataForm;")(
+      helper+submit+";return submitMasterdataForm;")(
       elements,{createElement:()=>inline},{athleteGroupMemberships:memberships},true,false,
       show,request,saveState,disabled) as (path:string,body:object,form:object)=>Promise<boolean>;
     return {global,inline,form,request,saveState,disabled,run};
