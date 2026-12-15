@@ -51,7 +51,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                   <p class="eyebrow">Katalog</p>
                   <h2 id="exercise-catalog-filter-title">Filter</h2>
                 </div>
-                <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-filter-close" type="button" aria-label="Filter schließen">Schließen</button>
+                <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-filter-close" type="button" aria-label="Filter schließen" title="Schließen">✕</button>
               </header>
               <div class="exercise-catalog-filter-grid">
                 <label>Kategorie
@@ -106,7 +106,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                     <p class="eyebrow">Import</p>
                     <h2 id="exercise-catalog-import-title">Importvorschau</h2>
                   </div>
-                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-import-close" type="button" aria-label="Importvorschau schließen">Schließen</button>
+                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-import-close" type="button" aria-label="Importvorschau schließen" title="Schließen">✕</button>
                 </header>
                 <div class="exercise-catalog-import-body">
                   <p class="exercise-catalog-import-notice" id="exercise-catalog-import-notice">Vorschau: Erst nach ausdrücklicher Bestätigung werden gültige neue oder geänderte Übungen angewendet.</p>
@@ -128,7 +128,7 @@ export const ULC_EXERCISE_CATALOG_HTML = `
                     <p class="eyebrow" id="exercise-catalog-editor-eyebrow">Übung</p>
                     <h2 id="exercise-catalog-editor-title">Details</h2>
                   </div>
-                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-close" type="button" aria-label="Übungseditor schließen">Schließen</button>
+                  <button class="button button--secondary exercise-catalog-overlay-close" id="exercise-catalog-close" type="button" aria-label="Übungseditor schließen" title="Schließen">✕</button>
                 </header>
 
                 <nav class="exercise-catalog-editor-tabs" aria-label="Übungsbereiche">
@@ -407,7 +407,7 @@ export const ULC_EXERCISE_CATALOG_CSS = `
   font-size: .8rem;
   font-weight: 700;
 }
-.exercise-catalog-check input { width: 20px; min-height: 20px; margin: 0; }
+.exercise-catalog-check input { margin: 0; }
 .exercise-catalog-parameter-heading {
   display: grid;
   gap: 8px;
@@ -612,7 +612,7 @@ export const ULC_EXERCISE_CATALOG_CSS = `
 }
 .exercise-catalog-overlay-header h2 { margin: 0; }
 .exercise-catalog-overlay-header .eyebrow { margin-bottom: 2px; }
-.exercise-catalog-overlay-close { flex: 0 0 auto; }
+.exercise-catalog-overlay-close { flex: 0 0 var(--ab-touch-target); width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 0; }
 .exercise-catalog-filter-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
