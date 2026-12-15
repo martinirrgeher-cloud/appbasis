@@ -12,7 +12,7 @@ export const ULC_DESIGN_SYSTEM_CSS = renderAppBasisEmbeddedFoundationCss(appThem
  * Existing selectors/ARIA labels and event listeners remain the functional contract.
  * Specificity is intentional: independently loaded feature CSS must not change it.
  */
-const ULC_DIALOG_CLOSE_SELECTOR = "button.button:is(.masterdata-overlay-close, .exercise-catalog-overlay-close, .user-admin-dialog__close, .training-plan-icon-close, #masterdata-import-close, #registration-proxy-close, #countdown-settings-close, #training-block-close, #training-block-info-close, #u12-assignment-close, #u12-statistics-close, #u12-details-close, #u14-assignment-close, #u14-statistics-close, #u14-details-close, #kids-assignment-close, #kids-statistics-close, #kids-details-close, #youth-category-close):not([hidden])";
+const ULC_DIALOG_CLOSE_SELECTOR = "button.button:is(.ulc-list-close, .masterdata-overlay-close, .exercise-catalog-overlay-close, .user-admin-dialog__close, .training-plan-icon-close, #masterdata-import-close, #registration-proxy-close, #countdown-settings-close, #training-block-close, #training-block-info-close, #u12-assignment-close, #u12-statistics-close, #u12-details-close, #u14-assignment-close, #u14-statistics-close, #u14-details-close, #kids-assignment-close, #kids-statistics-close, #kids-details-close, #youth-category-close):not([hidden])";
 
 export const ULC_DIALOG_CSS = `
 :root {
@@ -169,6 +169,92 @@ export const ULC_PAGE_LAYOUT_CSS = `
   .app-section > .hero { padding-bottom: var(--ab-space-3); }
   .app-section .masterdata-panel { gap: var(--ab-space-3); }
   .app-section .exercise-catalog-list-card { padding: var(--ab-space-3); }
+}
+`;
+
+
+/** AP4.4: shared list commands and removable filter chips. */
+export const ULC_FILTER_ICON_HTML = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 5h18M6 12h12M10 19h4"/></svg>';
+
+export const ULC_LIST_INTERACTION_CSS = `
+.app-section .ulc-list-commandbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--ab-space-2);
+  margin-bottom: var(--ab-space-2);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.app-section .ulc-list-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: var(--ab-touch-target);
+  min-height: var(--ab-touch-target);
+  padding: 0 8px;
+}
+.ulc-list-filter-toggle svg { flex: 0 0 auto; }
+.ulc-list-filter-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--ab-brand-contrast); font-size: .7rem; font-weight: 800; }
+.ulc-list-filter-badge[hidden] { display: none; }
+.app-section .ulc-list-more { width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 0; font-size: 1.4rem; }
+.ulc-filter-chips { display: flex; flex-wrap: wrap; column-gap: var(--ab-space-2); margin: 0 0 var(--ab-space-2); }
+.ulc-filter-chips[hidden] { display: none; }
+.ulc-filter-chip { display: inline-flex; align-items: center; min-height: var(--ab-touch-target); padding: 0; border: 0; background: transparent; color: var(--accent); cursor: pointer; font-size: var(--ulc-detail-size); font-weight: 650; }
+.ulc-filter-chip span { padding: 6px 10px; border-radius: 999px; background: var(--ab-brand-soft); overflow-wrap: anywhere; }
+.ulc-list-dialog { width: min(460px, calc(100vw - 24px)); max-width: 100%; max-height: min(86dvh, 700px); padding: 0; border: 1px solid var(--border); border-radius: var(--ab-radius-card); color: var(--text); background: var(--card); overflow: auto; }
+.ulc-list-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.ulc-list-dialog::backdrop { background: var(--ulc-dialog-scrim); }
+.ulc-list-dialog-header { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: var(--ab-space-2); padding: 8px 12px; background: var(--card); border-bottom: 1px solid var(--border); }
+.ulc-list-dialog-header h2 { margin: 0; font-size: var(--ulc-section-title-size); }
+.ulc-list-dialog-body { display: grid; gap: var(--ab-space-2); padding: var(--ab-space-3); overflow-y: auto; }
+.ulc-list-dialog-body > .button { width: 100%; min-height: var(--ab-touch-target); text-align: left; }
+.ulc-list-dialog-body > label { min-width: 0; }
+.ulc-list-dialog-body .setting-checkbox { min-height: var(--ab-touch-target); }
+.ulc-list-dialog-footer { display: grid; grid-template-columns: 1fr 1.2fr; gap: var(--ab-space-2); padding: 8px 12px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--card); }
+.app-section .exercise-catalog-filter-sheet { grid-template-rows: auto minmax(0, 1fr) auto; }
+@media (max-width: 600px) {
+  .app-section .exercise-catalog-hero.ab-training-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .app-section .exercise-catalog-hero-actions { width: auto; flex-wrap: nowrap; gap: var(--ab-space-2); }
+  .ulc-list-dialog { margin: auto auto 0; width: 100%; max-width: 100%; border-radius: var(--ab-radius-card) var(--ab-radius-card) 0 0; }
+  .app-section .exercise-catalog-filter-sheet { left: 0; right: 0; bottom: 0; border-radius: var(--ab-radius-card) var(--ab-radius-card) 0 0; }
+  .app-section .exercise-catalog-filter-grid { grid-template-columns: minmax(0, 1fr); }
+}
+`;
+
+export const ULC_LIST_INTERACTION_SCRIPT = `
+function ulcRenderFilterChips(container, fields, focusTarget) {
+  if (!container) return;
+  container.replaceChildren();
+  for (const [control, defaultValue, label] of fields) {
+    if (!control) continue;
+    const value = String(control.value || "").trim();
+    if (!value || value === defaultValue) continue;
+    const selected = control.selectedOptions?.[0]?.textContent?.trim() || value;
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "ulc-filter-chip";
+    chip.setAttribute("aria-label", label + ": " + selected + " – Filter entfernen");
+    const text = document.createElement("span");
+    text.textContent = label + ": " + selected + " ×";
+    chip.append(text);
+    chip.addEventListener("click", () => {
+      control.value = defaultValue;
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+      focusTarget?.focus();
+    });
+    container.append(chip);
+  }
+  container.hidden = container.childElementCount === 0;
+}
+function ulcOpenListDialog(dialog) {
+  if (dialog && !dialog.open) dialog.showModal();
+}
+function ulcCloseListDialog(dialog) {
+  if (dialog?.open) dialog.close();
 }
 `;
 

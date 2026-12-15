@@ -1,4 +1,5 @@
 import { ULC_EXERCISE_OPTIONS_CATALOG_HTML } from "./exercise-catalog-options-ui";
+import { ULC_FILTER_ICON_HTML } from "./design-system";
 
 export const ULC_EXERCISE_CATALOG_HTML = `
           <section class="app-section" data-app-section="exercise-catalog" id="exercise-catalog" hidden>
@@ -10,26 +11,39 @@ export const ULC_EXERCISE_CATALOG_HTML = `
               </div>
               <div class="exercise-catalog-hero-actions">
                 <input id="exercise-catalog-import-file" type="file" accept=".xlsx,.xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/xml,text/xml,application/vnd.ms-excel" hidden />
-                <button class="button button--secondary" id="exercise-catalog-import-open" type="button" hidden disabled>Import prüfen</button>
-                <button class="button button--secondary" id="exercise-catalog-template" type="button" disabled>Importvorlage</button>
-                <button class="button button--secondary" id="exercise-catalog-export" type="button" disabled>Export</button>
+                <button class="button button--secondary ulc-list-more" id="exercise-catalog-actions-open" type="button" aria-haspopup="dialog" aria-controls="exercise-catalog-actions-dialog" aria-label="Weitere Aktionen" title="Weitere Aktionen">⋯</button>
                 <button class="button button--primary exercise-catalog-create-icon" id="exercise-catalog-new" type="button" aria-label="Neue Übung anlegen" title="Neue Übung" hidden>＋</button>
               </div>
             </section>
+
+            <dialog class="ulc-list-dialog" id="exercise-catalog-actions-dialog" aria-labelledby="exercise-catalog-actions-title">
+              <header class="ulc-list-dialog-header">
+                <h2 id="exercise-catalog-actions-title">Weitere Aktionen</h2>
+                <button class="button button--secondary ulc-list-close" id="exercise-catalog-actions-close" type="button" aria-label="Weitere Aktionen schließen" title="Schließen">✕</button>
+              </header>
+              <div class="ulc-list-dialog-body">
+                <button class="button button--secondary" id="exercise-catalog-export" type="button" disabled>Excel exportieren</button>
+                <button class="button button--secondary" id="exercise-catalog-import-open" type="button" hidden disabled>Excel importieren</button>
+                <button class="button button--secondary" id="exercise-catalog-template" type="button" disabled>Vorlage herunterladen</button>
+                <label class="setting-checkbox"><input type="checkbox" id="exercise-catalog-include-inactive" /> Inaktive anzeigen</label>
+              </div>
+            </dialog>
 
             <p class="message message--error" id="exercise-catalog-message" role="alert" hidden></p>
             <p class="message message--success" id="exercise-catalog-success" role="status" hidden></p>
             ${ULC_EXERCISE_OPTIONS_CATALOG_HTML}
 
-            <section class="card exercise-catalog-commandbar" aria-label="Übungskatalog durchsuchen">
+            <section class="card exercise-catalog-commandbar ulc-list-commandbar" aria-label="Übungskatalog durchsuchen">
               <label class="exercise-catalog-search">Suche
                 <input id="exercise-catalog-search" type="search" maxlength="160" placeholder="Name, Ziel, Unterkategorie, Material …" autocomplete="off" />
               </label>
-              <button class="button button--secondary exercise-catalog-filter-toggle" id="exercise-catalog-filter-toggle" type="button" aria-expanded="false" aria-controls="exercise-catalog-filter-sheet">
-                Filter
+              <button class="button button--secondary exercise-catalog-filter-toggle ulc-list-filter-toggle" id="exercise-catalog-filter-toggle" type="button" aria-label="Filter" title="Filter" aria-expanded="false" aria-controls="exercise-catalog-filter-sheet">
+                ${ULC_FILTER_ICON_HTML}
                 <span class="exercise-catalog-filter-badge" id="exercise-catalog-filter-badge" hidden>0</span>
               </button>
             </section>
+
+            <div class="ulc-filter-chips" id="exercise-catalog-active-filters" aria-label="Aktive Filter" hidden></div>
 
             <section class="exercise-catalog-workspace">
               <section class="card exercise-catalog-list-card">
@@ -1042,6 +1056,11 @@ Object.assign(elements, {
   exerciseCatalogSearch: document.querySelector("#exercise-catalog-search"),
   exerciseCatalogFilterToggle: document.querySelector("#exercise-catalog-filter-toggle"),
   exerciseCatalogFilterBadge: document.querySelector("#exercise-catalog-filter-badge"),
+  exerciseCatalogActiveFilters: document.querySelector("#exercise-catalog-active-filters"),
+  exerciseCatalogActionsOpen: document.querySelector("#exercise-catalog-actions-open"),
+  exerciseCatalogActionsDialog: document.querySelector("#exercise-catalog-actions-dialog"),
+  exerciseCatalogActionsClose: document.querySelector("#exercise-catalog-actions-close"),
+  exerciseCatalogIncludeInactive: document.querySelector("#exercise-catalog-include-inactive"),
   exerciseCatalogFilterScrim: document.querySelector("#exercise-catalog-filter-scrim"),
   exerciseCatalogFilterSheet: document.querySelector("#exercise-catalog-filter-sheet"),
   exerciseCatalogFilterClose: document.querySelector("#exercise-catalog-filter-close"),
@@ -1510,11 +1529,31 @@ function exerciseCatalogActiveFilterCount() {
   ].filter(Boolean).length;
 }
 
+function closeExerciseCatalogActions() {
+  ulcCloseListDialog(elements.exerciseCatalogActionsDialog);
+}
+
 function updateExerciseCatalogFilterBadge() {
   const count = exerciseCatalogActiveFilterCount();
   if (elements.exerciseCatalogFilterBadge) {
     elements.exerciseCatalogFilterBadge.textContent = String(count);
     elements.exerciseCatalogFilterBadge.hidden = count === 0;
+  }
+  if (elements.exerciseCatalogIncludeInactive) {
+    elements.exerciseCatalogIncludeInactive.checked =
+      (elements.exerciseCatalogStatusFilter?.value || "active") !== "active";
+  }
+  if (elements.exerciseCatalogActiveFilters) {
+    ulcRenderFilterChips(elements.exerciseCatalogActiveFilters, [
+      [elements.exerciseCatalogCategoryFilter, "", "Kategorie"],
+      [elements.exerciseCatalogSubcategoryFilter, "", "Unterkategorie"],
+      [elements.exerciseCatalogDifficultyFilter, "", "Schwierigkeit"],
+      [elements.exerciseCatalogGroupFilter, "", "Gruppe"],
+      [elements.exerciseCatalogMaterialFilter, "", "Material"],
+      [elements.exerciseCatalogFavoriteFilter, "all", "Favoriten"],
+      [elements.exerciseCatalogStatusFilter, "active", "Status"],
+      [elements.exerciseCatalogVideoFilter, "all", "Video / Link"],
+    ], elements.exerciseCatalogFilterToggle);
   }
 }
 
@@ -2089,6 +2128,7 @@ function resetExerciseCatalogSessionState() {
   exerciseCatalogBusy = false;
   closeExerciseCatalogEditor(true);
   closeExerciseCatalogImportPreview();
+  closeExerciseCatalogActions();
   setExerciseCatalogFilterOpen(false);
   resetExerciseCatalogUsagePanel();
   resetExerciseCatalogMediaPanel();
@@ -3670,6 +3710,23 @@ elements.exerciseCatalogFilterApply?.addEventListener("click", () => {
   setExerciseCatalogFilterOpen(false);
 });
 elements.exerciseCatalogFilterReset?.addEventListener("click", resetExerciseCatalogFilters);
+elements.exerciseCatalogActionsOpen?.addEventListener("click", () => {
+  if (!exerciseCatalogReady) return;
+  setExerciseCatalogFilterOpen(false);
+  ulcOpenListDialog(elements.exerciseCatalogActionsDialog);
+});
+elements.exerciseCatalogActionsClose?.addEventListener("click", closeExerciseCatalogActions);
+elements.exerciseCatalogActionsDialog?.addEventListener("click", (event) => {
+  const button = event.target.closest("button:not(:disabled)");
+  if (button && ["exercise-catalog-export", "exercise-catalog-import-open", "exercise-catalog-template"].includes(button.id)) {
+    closeExerciseCatalogActions();
+  }
+}, true);
+elements.exerciseCatalogIncludeInactive?.addEventListener("change", () => {
+  if (!elements.exerciseCatalogStatusFilter) return;
+  elements.exerciseCatalogStatusFilter.value = elements.exerciseCatalogIncludeInactive.checked ? "all" : "active";
+  elements.exerciseCatalogStatusFilter.dispatchEvent(new Event("change", { bubbles: true }));
+});
 elements.exerciseCatalogList?.addEventListener("click", handleExerciseCatalogListClick);
 elements.exerciseCatalogImportOpen?.addEventListener("click", () => {
   if (!exerciseCatalogCanEdit || exerciseCatalogBusy) return;

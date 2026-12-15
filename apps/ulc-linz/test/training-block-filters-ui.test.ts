@@ -4,20 +4,24 @@ import {
   ULC_TRAINING_BLOCKS_CSS,
   ULC_TRAINING_BLOCKS_SCRIPT,
 } from "../worker/training-blocks-ui";
+import { ULC_LIST_INTERACTION_CSS } from "../worker/design-system";
 
 describe("UI-03.1: compact training-block filtering", () => {
-  it("puts search and category ahead of optional group and status filters", () => {
+  it("puts search beside the filter trigger and keeps all filter controls in one dialog", () => {
     const html = ULC_TRAINING_BLOCKS_HTML;
     const positions = [
       html.indexOf('id="training-block-search"'),
+      html.indexOf('id="training-block-filter-open"'),
+      html.indexOf('id="training-block-filter-dialog"'),
       html.indexOf('id="training-block-category-filter"'),
-      html.indexOf('class="training-block-extra-filters"'),
       html.indexOf('id="training-block-audience-filter"'),
       html.indexOf('id="training-block-status-filter"'),
     ];
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(html).toContain('<summary class="ab-disclosure">Weitere Filter');
+    expect(html).toContain('aria-haspopup="dialog" aria-controls="training-block-filter-dialog"');
+    expect(html).toContain('id="training-block-active-filters"');
+    expect(html).toContain('id="training-block-filter-apply"');
     expect(html).toContain('id="training-block-filter-summary-state"');
     for (const id of [
       "training-block-search",
@@ -46,7 +50,7 @@ describe("UI-03.1: compact training-block filtering", () => {
   it("shows advanced-filter state and exact result counts even when the list is empty", () => {
     expect(ULC_TRAINING_BLOCKS_HTML).toContain('id="training-block-result-count" role="status" aria-live="polite"');
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain(
-      'const advancedCount = Number(audience !== "all") + Number(status !== "active");',
+      'const advancedCount = Number(category !== "all") + Number(audience !== "all") + Number(status !== "active");',
     );
     expect(ULC_TRAINING_BLOCKS_SCRIPT).toContain(
       'String(filtered.length) + " von " + String(trainingBlocks.length) + " Blöcken"',
@@ -74,10 +78,11 @@ describe("UI-03.1: compact training-block filtering", () => {
   });
 
   it("keeps phone-width filters and arrow interaction accessible", () => {
-    expect(ULC_TRAINING_BLOCKS_CSS).toContain(".training-block-extra-filters > summary {");
+    expect(ULC_LIST_INTERACTION_CSS).toContain(".ulc-list-dialog-header {");
     expect(ULC_TRAINING_BLOCKS_CSS).toContain("min-height: 44px;");
     expect(ULC_TRAINING_BLOCKS_CSS).toContain(".training-block-commandbar input,");
-    expect(ULC_TRAINING_BLOCKS_CSS).toContain(".training-block-extra-filters__fields {");
+    expect(ULC_LIST_INTERACTION_CSS).toContain(".ulc-list-dialog-body {");
+    expect(ULC_LIST_INTERACTION_CSS).toContain(".app-section .ulc-list-filter-toggle {");
     expect(ULC_TRAINING_BLOCKS_CSS).toContain("@media (max-width: 359px) {");
     expect(ULC_TRAINING_BLOCKS_CSS).toContain("#training-block-filter-reset[hidden] { display: none; }");
     expect(ULC_TRAINING_BLOCKS_HTML).toContain('<details class="training-block-more">');

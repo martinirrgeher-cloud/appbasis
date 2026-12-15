@@ -1,3 +1,5 @@
+import { ULC_FILTER_ICON_HTML } from "./design-system";
+
 export const ULC_TRAINING_BLOCKS_HTML = `
           <section class="app-section" data-app-section="training-blocks" id="training-blocks" hidden>
             <section class="hero training-blocks-hero ab-training-page-header">
@@ -11,35 +13,46 @@ export const ULC_TRAINING_BLOCKS_HTML = `
 
             <p class="message message--error" id="training-block-message" role="alert" hidden></p>
 
-            <section class="card training-block-commandbar" aria-label="Trainingsblöcke filtern">
+            <section class="card training-block-commandbar ulc-list-commandbar" aria-label="Trainingsblöcke filtern">
               <label>Suche
                 <input id="training-block-search" type="search" maxlength="160" placeholder="Block suchen …" autocomplete="off" />
               </label>
-              <label>Kategorie
-                <select id="training-block-category-filter">
-                  <option value="all">Alle Kategorien</option>
-                  <option value="uncategorized">Ohne Kategorie</option>
-                </select>
-              </label>
-              <details class="training-block-extra-filters">
-                <summary class="ab-disclosure">Weitere Filter <span class="training-block-extra-filters__state" id="training-block-filter-summary-state"></span></summary>
-                <div class="training-block-extra-filters__fields">
-                  <label>Gruppe
-                    <select id="training-block-audience-filter">
-                      <option value="all">Alle Gruppen</option>
-                      <option value="clubwide">Generell gültig</option>
-                    </select>
-                  </label>
-                  <label>Status
-                    <select id="training-block-status-filter">
-                      <option value="active">Aktiv</option>
-                      <option value="all">Alle</option>
-                      <option value="archived">Archiv</option>
-                    </select>
-                  </label>
-                </div>
-              </details>
+              <button class="button button--secondary ulc-list-filter-toggle" id="training-block-filter-open" type="button" aria-haspopup="dialog" aria-controls="training-block-filter-dialog" aria-label="Filter" title="Filter">
+                ${ULC_FILTER_ICON_HTML}<span class="ulc-list-filter-badge" id="training-block-filter-summary-state" hidden>0</span>
+              </button>
             </section>
+            <div class="ulc-filter-chips" id="training-block-active-filters" aria-label="Aktive Filter" hidden></div>
+            <dialog class="ulc-list-dialog" id="training-block-filter-dialog" aria-labelledby="training-block-filter-title">
+              <header class="ulc-list-dialog-header">
+                <h2 id="training-block-filter-title">Filter</h2>
+                <button class="button button--secondary ulc-list-close" id="training-block-filter-close" type="button" aria-label="Filter schließen" title="Schließen">✕</button>
+              </header>
+              <div class="ulc-list-dialog-body">
+                <label>Kategorie
+                  <select id="training-block-category-filter">
+                    <option value="all">Alle Kategorien</option>
+                    <option value="uncategorized">Ohne Kategorie</option>
+                  </select>
+                </label>
+                <label>Gruppe
+                  <select id="training-block-audience-filter">
+                    <option value="all">Alle Gruppen</option>
+                    <option value="clubwide">Generell gültig</option>
+                  </select>
+                </label>
+                <label>Status
+                  <select id="training-block-status-filter">
+                    <option value="active">Aktiv</option>
+                    <option value="all">Alle</option>
+                    <option value="archived">Archiv</option>
+                  </select>
+                </label>
+              </div>
+              <footer class="ulc-list-dialog-footer">
+                <button class="button button--secondary" id="training-block-filter-reset-sheet" type="button">Zurücksetzen</button>
+                <button class="button button--primary" id="training-block-filter-apply" type="button">Anwenden</button>
+              </footer>
+            </dialog>
             <div class="training-block-filter-feedback">
               <span id="training-block-result-count" role="status" aria-live="polite"></span>
               <button class="button button--secondary" id="training-block-filter-reset" type="button" hidden>Filter zurücksetzen</button>
@@ -176,37 +189,9 @@ export const ULC_TRAINING_BLOCKS_CSS = `
   margin-bottom: 10px;
   padding: 12px;
 }
-.training-block-commandbar > label,
-.training-block-extra-filters__fields > label { min-width: 0; }
+.training-block-commandbar > label { min-width: 0; }
 .training-block-commandbar input,
 .training-block-commandbar select { min-width: 0; width: 100%; }
-.training-block-extra-filters {
-  grid-column: 1 / -1;
-  min-width: 0;
-  border-top: 1px solid var(--border);
-  padding-top: 4px;
-}
-.training-block-extra-filters > summary {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  gap: 8px;
-  cursor: pointer;
-  font-size: .85rem;
-  font-weight: 750;
-}
-.training-block-extra-filters__state {
-  margin-left: auto;
-  color: var(--secondary);
-  font-size: .76rem;
-  font-weight: 650;
-}
-.training-block-extra-filters__fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding: 6px 0 4px;
-}
 .training-block-filter-feedback {
   display: flex;
   min-height: 32px;
@@ -662,7 +647,6 @@ body.training-block-editor-open { overflow: hidden; }
     gap: 8px;
     padding: 10px;
   }
-  .training-block-extra-filters { grid-column: 1 / -1; }
   .training-block-filter-feedback { flex-wrap: wrap; }
   .training-block-form-grid { grid-template-columns: 1fr; }
   .training-block-parameters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -722,9 +706,6 @@ body.training-block-editor-open { overflow: hidden; }
 }
 
 @media (max-width: 359px) {
-  .training-block-commandbar,
-  .training-block-extra-filters__fields { grid-template-columns: minmax(0, 1fr); }
-  .training-block-extra-filters { grid-column: 1; }
 }
 
 /* Category before exercise selection, still usable at phone width. */
@@ -755,6 +736,12 @@ const trainingBlockElements = Object.freeze({
   audienceFilter: document.querySelector("#training-block-audience-filter"),
   categoryFilter: document.querySelector("#training-block-category-filter"),
   filterSummaryState: document.querySelector("#training-block-filter-summary-state"),
+  activeFilters: document.querySelector("#training-block-active-filters"),
+  filterDialog: document.querySelector("#training-block-filter-dialog"),
+  filterOpen: document.querySelector("#training-block-filter-open"),
+  filterClose: document.querySelector("#training-block-filter-close"),
+  filterApply: document.querySelector("#training-block-filter-apply"),
+  filterResetSheet: document.querySelector("#training-block-filter-reset-sheet"),
   filterReset: document.querySelector("#training-block-filter-reset"),
   resultCount: document.querySelector("#training-block-result-count"),
   category: document.querySelector("#training-block-category"),
@@ -1206,6 +1193,10 @@ function renderTrainingBlockCategoryFilter() {
     ? previous : "all";
 }
 
+function closeTrainingBlockFilterDialog() {
+  ulcCloseListDialog(trainingBlockElements.filterDialog);
+}
+
 function resetTrainingBlockFilters() {
   if (trainingBlockElements.search) trainingBlockElements.search.value = "";
   if (trainingBlockElements.categoryFilter) trainingBlockElements.categoryFilter.value = "all";
@@ -1252,10 +1243,17 @@ function renderTrainingBlocks() {
     );
   });
 
-  const advancedCount = Number(audience !== "all") + Number(status !== "active");
+  const advancedCount = Number(category !== "all") + Number(audience !== "all") + Number(status !== "active");
   if (trainingBlockElements.filterSummaryState) {
-    trainingBlockElements.filterSummaryState.textContent =
-      advancedCount > 0 ? String(advancedCount) + " aktiv" : "";
+    trainingBlockElements.filterSummaryState.textContent = String(advancedCount);
+    trainingBlockElements.filterSummaryState.hidden = advancedCount === 0;
+  }
+  if (trainingBlockElements.activeFilters) {
+    ulcRenderFilterChips(trainingBlockElements.activeFilters, [
+      [trainingBlockElements.categoryFilter, "all", "Kategorie"],
+      [trainingBlockElements.audienceFilter, "all", "Gruppe"],
+      [trainingBlockElements.statusFilter, "active", "Status"],
+    ], trainingBlockElements.filterOpen);
   }
   const filtersActive = query !== "" || category !== "all" ||
     audience !== "all" || status !== "active";
@@ -2494,6 +2492,7 @@ function closeTrainingBlockEditor(force = false) {
 }
 
 function resetTrainingBlockSessionState() {
+  closeTrainingBlockFilterDialog();
   trainingBlockSessionGeneration += 1;
   trainingBlockAudienceRequestId += 1;
   trainingBlockOpenRequestId += 1;
@@ -3762,6 +3761,10 @@ trainingBlockElements.audienceFilter?.addEventListener("change", renderTrainingB
 trainingBlockElements.categoryFilter?.addEventListener("change", renderTrainingBlocks);
 trainingBlockElements.statusFilter?.addEventListener("change", renderTrainingBlocks);
 trainingBlockElements.filterReset?.addEventListener("click", resetTrainingBlockFilters);
+trainingBlockElements.filterOpen?.addEventListener("click", () => ulcOpenListDialog(trainingBlockElements.filterDialog));
+trainingBlockElements.filterClose?.addEventListener("click", closeTrainingBlockFilterDialog);
+trainingBlockElements.filterApply?.addEventListener("click", closeTrainingBlockFilterDialog);
+trainingBlockElements.filterResetSheet?.addEventListener("click", resetTrainingBlockFilters);
 trainingBlockElements.newButton?.addEventListener("click", newTrainingBlock);
 trainingBlockElements.save?.addEventListener("click", () => void saveTrainingBlock());
 trainingBlockElements.close?.addEventListener("click", () => closeTrainingBlockEditor());

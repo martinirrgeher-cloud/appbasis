@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS } from "../worker/design-system";
+import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS, ULC_LIST_INTERACTION_CSS, ULC_LIST_INTERACTION_SCRIPT } from "../worker/design-system";
 import { renderAppBasisEmbeddedFoundationCss } from "../../../packages/ui/embedded-foundation";
 import appTheme from "../appbasis.theme.json";
 import {
@@ -119,6 +119,20 @@ describe("ULC UI-01: shared brand foundation with isolated youth-page pilot", ()
     for (const id of ["athlete-show-inactive", "exercise-catalog-new", "exercise-catalog-filter-close", "masterdata-import-close"]) {
       expect(ULC_LINZ_APP_HTML).toContain('id="' + id + '"');
     }
+  });
+
+  it("AP4.4: shares filter chips and action sheets with preserved control IDs", () => {
+    expect(ULC_LINZ_APP_CSS).toContain(ULC_LIST_INTERACTION_CSS);
+    expect(ULC_LINZ_APP_SCRIPT).toContain(ULC_LIST_INTERACTION_SCRIPT);
+    expect(() => new Function(ULC_LIST_INTERACTION_SCRIPT)).not.toThrow();
+    for (const id of ["exercise-catalog-actions-open", "exercise-catalog-actions-dialog", "exercise-catalog-export", "exercise-catalog-import-open", "exercise-catalog-template", "exercise-catalog-active-filters", "training-block-active-filters", "training-block-filter-dialog"]) {
+      expect(ULC_LINZ_APP_HTML.split('id="' + id + '"')).toHaveLength(2);
+    }
+    expect(ULC_LINZ_APP_SCRIPT).toContain('elements.exerciseCatalogSubcategoryFilter, "", "Unterkategorie"');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('control.dispatchEvent(new Event("change", { bubbles: true }))');
+    expect(ULC_LIST_INTERACTION_SCRIPT).toContain("dialog.showModal()");
+    expect(ULC_LIST_INTERACTION_SCRIPT).toContain("dialog.close()");
+    expect(ULC_LIST_INTERACTION_SCRIPT).not.toContain("innerHTML");
   });
 
   it("uses exactly the same pilot design in U12, U14 and Kindertraining", () => {

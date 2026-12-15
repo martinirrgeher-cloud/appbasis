@@ -49,7 +49,7 @@ import { ULC_NETWORK_STATUS_HTML, ULC_NETWORK_STATUS_CSS, ULC_NETWORK_STATUS_SCR
 import { generatedPwaResponse } from "./pwa";
 import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
 import { ULC_ENVIRONMENT_HTML, ULC_ENVIRONMENT_CSS, ULC_ENVIRONMENT_SCRIPT } from "./environment-indicator-ui";
-import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
+import { ULC_DESIGN_SYSTEM_CSS, ULC_DIALOG_CSS, ULC_PAGE_LAYOUT_CSS, ULC_LIST_INTERACTION_CSS, ULC_LIST_INTERACTION_SCRIPT, ULC_TRAINING_PAGE_HEADER_CSS } from "./design-system";
 import { ULC_REGISTRATION_CALENDAR_CSS, ULC_REGISTRATION_CALENDAR_SCRIPT } from "./registration-calendar-ui";
 import { ULC_PERFORMANCE_SCRIPT } from "./performance-metrics";
 import { ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT } from "./self-registration-controller-script";
@@ -2451,7 +2451,8 @@ ${ULC_YOUTH_CATEGORY_CSS}
 ${ULC_REGISTRATION_CALENDAR_CSS}
 ${ULC_ENVIRONMENT_CSS}
 ${ULC_DIALOG_CSS}
-${ULC_PAGE_LAYOUT_CSS}`;
+${ULC_PAGE_LAYOUT_CSS}
+${ULC_LIST_INTERACTION_CSS}`;
 // Historical unversioned /app.css always preserves every rule in the original order.
 export const ULC_LINZ_APP_CSS = (
   Object.keys(ULC_LINZ_DEFERRED_CSS) as Array<keyof typeof ULC_LINZ_DEFERRED_CSS>
@@ -2478,6 +2479,7 @@ export const ULC_LINZ_DEFERRED_CSS_ASSETS = Object.freeze({
   youth: "/assets/ulc-css-youth-" + ulcStaticAssetFingerprint(ULC_LINZ_DEFERRED_CSS_CHUNKS.youth) + ".css",
 });
 export const ULC_LINZ_APP_SCRIPT = `${ULC_PERFORMANCE_SCRIPT}
+${ULC_LIST_INTERACTION_SCRIPT}
 const SETTINGS_KEY = "ulc-linz.countdown.settings.v1";
 const PREPARATION_SECONDS = 3;
 
@@ -4241,6 +4243,8 @@ function showAppSection(section) {
   const navStartedAt = typeof ulcPerf !== "undefined" && previous !== target
     ? ulcPerf.now() : null;
   if (target !== "countdown") closeCountdownSettings();
+  if (target !== "exercise-catalog" && typeof closeExerciseCatalogActions === "function") closeExerciseCatalogActions();
+  if (target !== "training-blocks" && typeof closeTrainingBlockFilterDialog === "function") closeTrainingBlockFilterDialog();
   document.body.classList.toggle("countdown-screen-active", target === "countdown");
   if (target === "countdown") syncCountdownViewportInsets();
   for (const candidate of document.querySelectorAll("[data-app-section]")) {
