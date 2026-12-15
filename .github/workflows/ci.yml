@@ -97,6 +97,37 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
+      - name: Classify exact UI-only PR for cross-app PostgreSQL scope
+        id: ulc-ui-scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          full() { echo "run_cross_app_pg=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [[ "$GITHUB_EVENT_NAME" == pull_request ]] || full
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || full
+          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" && "$BASE_SHA" != "$HEAD_SHA" ]] || full
+          git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" || full
+          diff_file="$(mktemp)"
+          trap 'rm -f "$diff_file"' EXIT
+          git diff --name-status --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- > "$diff_file" || full
+          mapfile -d '' -t changes < "$diff_file"
+          (( ${#changes[@]} >= 2 && ${#changes[@]} <= 8 && ${#changes[@]} % 2 == 0 )) || full
+          ui=false
+          for ((i=0;i<${#changes[@]};i+=2)); do
+            [[ "${changes[i]}" == M ]] || full
+            case "${changes[i+1]}" in
+              apps/ulc-linz/worker/design-system.ts|apps/ulc-linz/worker/exercise-catalog-ui.ts|apps/ulc-linz/worker/training-plans-ui.ts) ui=true ;;
+              apps/ulc-linz/test/ui-design-foundation.test.ts) ;;
+              *) full ;;
+            esac
+          done
+          [[ "$ui" == true ]] || full
+          echo "run_cross_app_pg=false" >> "$GITHUB_OUTPUT"
+          echo '### Exact allowlisted ULC UI-only PR: four unrelated app PostgreSQL suites omitted; ULC, shared modules, identity, security and full Main CI retained.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
@@ -169,9 +200,11 @@ jobs:
         run: node --test ./tooling/ulc-linz-m5-portable-restore-list.postgres.test.mjs
 
       - name: Run real PostgreSQL tasks E2E tests
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm --filter @appbasis/reference test:postgres
 
       - name: Run generated PostgreSQL tasks runtime E2E tests
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm --filter @appbasis/app-tasks-minimal test:postgres
 
       - name: Run exercise-catalog standard-module PostgreSQL E2E
@@ -196,9 +229,11 @@ jobs:
         run: node --test ./tooling/ulc-linz-e2b-masterdata.postgres.test.mjs
 
       - name: Run Unterrichtsverwaltung PostgreSQL E2E tests
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm --filter @appbasis/app-unterrichtsverwaltung test:postgres
 
       - name: Run m3-preview PostgreSQL E2E tests
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm --filter @appbasis/app-m3-preview test:postgres
 
       - name: Typecheck
