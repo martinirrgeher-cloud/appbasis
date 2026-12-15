@@ -50,6 +50,18 @@ const safePath=path=>typeof path==="string"&&
    /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/(?:src|test)\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|mjs)$/.test(path)||
    /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(path))&&
   !path.includes("//")&&!path.split("/").includes("..");
+// Exact existing process-only Markdown, not arbitrary docs/, AGENTS,
+// release contracts, new files, renames, deletions or executable paths.
+// The runner must separately prove unchanged regular-blob mode and
+// equality of the complete reviewed and squashed change inventory.
+const INERT_DOCS=new Set([
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  "docs/ULC-LINZ-PLUS-DELIVERY.md",
+]);
+export const isInertDocumentationChanges=changes=>
+  Array.isArray(changes)&&changes.length>0&&changes.length<=INERT_DOCS.size&&
+  new Set(changes.map(x=>x?.path)).size===changes.length&&
+  changes.every(x=>x?.status==="M"&&INERT_DOCS.has(x.path));
 const reviewOk=({pr,reviews,comments,issueComments})=>{
   must(Array.isArray(reviews)&&reviews.length<100&&
     Array.isArray(comments)&&comments.length<100&&
@@ -84,6 +96,17 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
   });
   return reviewed;
 };
+// No mandatory bot review for independently proven inert docs only.
+// Existing objections must never be treated as an absent review.
+export function verifyInertDocumentationReview({pr,reviews,comments,issueComments}={}){
+  must(SHA.test(pr?.head?.sha||"")&&Array.isArray(reviews)&&reviews.length<100&&
+    Array.isArray(comments)&&comments.length===0&&
+    Array.isArray(issueComments)&&issueComments.length<100&&
+    !reviews.some(r=>r.state==="CHANGES_REQUESTED"),"inert docs have unresolved review evidence");
+  const reports=issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]"&&
+    typeof x.body==="string"&&x.body.includes("<!-- codex-review-state:v1 "));
+  return !reports||reviewOk({pr,reviews,comments,issueComments});
+}
 // Generic, bounded maintenance is permitted only for independently
 // reviewed non-executable ULC tests/docs followed by a reviewed deployable
 // noncritical app update. Historical B26–B31 one-off release exceptions have
@@ -127,16 +150,19 @@ export function verifyV2MaintenancePrefix({
       "final reviewed app PR identity invalid");
   }
   let previous=baseline.sourceSha;
-  let appPrefix=false,policyTransition=false;
+  let appPrefix=false,policyTransition=false,docsPrefix=false;
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
+    const inertDocs=allowReviewedAppPrefix&&!allowV3Transition&&
+      isInertDocumentationChanges(s?.changes)&&s?.verifiedDocumentationTree===true&&
+      s?.verifiedDocumentationReview===true;
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
       pr?.merged===true&&typeof pr.merged_at==="string"&&
       pr.merge_commit_sha===commit&&pr.base?.ref==="main"&&
       pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
       pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
       pr.user?.login==="martinirrgeher-cloud"&&SHA.test(pr.head?.sha||"")&&
-      s.verifiedPRGates===true&&s.verifiedReview===true&&
+      s.verifiedPRGates===true&&(s.verifiedReview===true||inertDocs)&&
       s.verifiedMainCI===true,
       "maintenance PR identity, linear ancestry, exact-head review or CI invalid");
     const testOnly=Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
@@ -158,8 +184,9 @@ export function verifyV2MaintenancePrefix({
       isV3PolicyBaseline(baseline)&&pr.number===996&&
       pr.head?.ref==="audit/ulc-release-v3-reviewed-app-chain-20261215"&&
       exactV3PolicyPaths(s.changes);
-    must(testOnly||reviewedApp||transition,
-      "prefix must be independently reviewed safe ULC tests or noncritical app source");
+    must(testOnly||reviewedApp||transition||inertDocs,
+      "prefix must be proven inert docs or independently reviewed safe ULC tests/app source");
+    docsPrefix ||= inertDocs;
     appPrefix ||= reviewedApp;
     policyTransition ||= transition;
     previous=commit;
@@ -180,6 +207,7 @@ export function verifyV2MaintenancePrefix({
     sourceCommits:Object.freeze(segments.map(s=>s.pr.merge_commit_sha)),
     latestSource:mainSha,
     sourceMode:policyTransition?"reviewed-v3-policy-transition":
+      docsPrefix?"reviewed-inert-docs-and-app-chain":
       appPrefix?"reviewed-bounded-app-chain":"reviewed-source-only-maintenance-then-app",
     seed:false,noProviderMutation:true,
   });
@@ -347,11 +375,20 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
   const v3Transition=maintenance?.sourceMode==="reviewed-v3-policy-transition";
-  if(maintenance?.sourceMode==="reviewed-bounded-app-chain"||v3Transition){
+  const docsPrefix=maintenance?.sourceMode==="reviewed-inert-docs-and-app-chain";
+  if(maintenance?.sourceMode==="reviewed-bounded-app-chain"||v3Transition||docsPrefix){
     const policyChanges=v3Transition?changes.filter(x=>V3_POLICY_PATHS.includes(x.path)):[];
     if(v3Transition)must(exactV3PolicyPaths(policyChanges),
       "exact reviewed V3 policy transition missing from cumulative diff");
-    const appChanges=changes.filter(x=>!policyChanges.includes(x));
+    const inertPaths=new Set(docsPrefix?maintenanceEvidence.segments
+      .filter(s=>isInertDocumentationChanges(s.changes)&&
+        s.verifiedDocumentationTree===true&&s.verifiedDocumentationReview===true)
+      .flatMap(s=>s.changes.map(x=>x.path)):[]);
+    // Only the independently proven exact M-only docs are exempt from the
+    // app-path check; the full raw risk and all provider fences remain.
+    must(changes.every(x=>!inertPaths.has(x.path)||x.status==="M"),
+      "inert documentation has unexpected cumulative status");
+    const appChanges=changes.filter(x=>!policyChanges.includes(x)&&!inertPaths.has(x.path));
     must(appChanges.every(x=>(x.status==="A"||x.status==="M")&&safePath(x.path)),
       "cumulative reviewed app chain contains a protected path or deletion");
     must(appChanges.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path))&&
@@ -412,7 +449,7 @@ const WORKFLOW_RUNS=Object.freeze({
   policy:{path:".github/workflows/ulc-linz-production-only-source-policy.yml",
     names:["source-policy-no-provider"]},
 });
-function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
+function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs,docsOnly=false}){
   const cfg=WORKFLOW_RUNS[kind];
   must(cfg&&inventory&&Number.isSafeInteger(inventory.total_count)&&
     Array.isArray(inventory.workflow_runs)&&
@@ -468,8 +505,9 @@ function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
     "PR workflow jobs not complete: "+kind);
   for(const name of cfg.names){
     const hits=jobs.jobs.filter(x=>x.name===name);
+    const expected=docsOnly&&kind==="ci"&&name!=="PR scope"?"skipped":"success";
     must(hits.length===1&&hits[0].run_id===run.id&&
-      hits[0].status==="completed"&&hits[0].conclusion==="success"&&
+      hits[0].status==="completed"&&hits[0].conclusion===expected&&
       hits[0].run_attempt===1,
       "mandatory PR test failed/skipped/incomplete: "+name);
   }
@@ -481,13 +519,18 @@ function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
 // Export the same independent review contract for each historical source-only
 // PR; the protected release runner always reads the actual GitHub evidence.
 export const verifyV2SourceChainReview=evidence=>reviewOk(evidence);
-export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs}={}){
+export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs,
+  documentationChanges,verifiedDocumentationTree}={}){
   must(pr&&SHA.test(pr.head?.sha||"")&&
     typeof pr.head.ref==="string"&&pr.head.ref.length>0&&
     checks&&typeof checks==="object"&&
     typeof requirePolicy==="boolean",
     "PR evidence or policy applicability missing");
-  verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci});
+  const docsOnly=documentationChanges!==undefined||verifiedDocumentationTree!==undefined;
+  must(!docsOnly||(isInertDocumentationChanges(documentationChanges)&&
+    verifiedDocumentationTree===true&&requirePolicy===false),
+    "skipped jobs require independently verified inert documentation tree");
+  verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci,docsOnly});
   verifyV2Run({pr,kind:"risk",required:true,branchPrs,...checks.risk});
   verifyV2Run({pr,kind:"policy",required:requirePolicy,
     branchPrs,...checks.policy});
