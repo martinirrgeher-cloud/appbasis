@@ -276,12 +276,13 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       const org = "f3-membership-intervals";
       const group = await repository.createTrainingGroup(org, {name:"U14",shortName:"U14",sortOrder:1});
       const athlete = await repository.createAthlete(org, {firstName:"Test",lastName:"Interval",birthYear:2012});
-      const [{today, yesterday, tomorrow}] = await connection.client.unsafe(
+      const [dates] = await connection.client.unsafe(
         "SELECT to_char(CURRENT_DATE,'YYYY-MM-DD') AS today, to_char(CURRENT_DATE-1,'YYYY-MM-DD') AS yesterday, to_char(CURRENT_DATE+1,'YYYY-MM-DD') AS tomorrow");
-      const date = String(today), old = String(yesterday), next = String(tomorrow);
+      if (!dates) throw new Error("Missing database date fixture");
+      const date = String(dates.today), old = String(dates.yesterday), next = String(dates.tomorrow);
       const input = {athleteId:athlete.id, groupId:group.id};
       const assign = (startedOn:string, endedOn?:string) => connection.client.begin(
-        tx => createUlcAthleteGroupAssignment(tx,org,{...input,startedOn,endedOn}));
+        tx => createUlcAthleteGroupAssignment(tx,org,{...input,startedOn,...(endedOn === undefined ? {} : {endedOn})}));
       const end = () => connection.client.begin(tx=>endUlcAthleteGroupAssignment(tx,org,athlete.id,group.id));
       await assign(old);
       await expect(assign(date,date)).rejects.toThrow(/already active/);
