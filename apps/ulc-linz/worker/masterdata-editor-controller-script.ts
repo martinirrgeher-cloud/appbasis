@@ -610,10 +610,49 @@ function openNewMasterdataAthleteContact() {
   elements.athleteContactName?.focus();
 }
 
+function athleteGroupAssignmentMessageElement() {
+  const form = elements.athleteGroupForm;
+  if (!form) return elements.masterdataMessage;
+  let message = form.querySelector("#athlete-group-message");
+  if (!message) {
+    message = document.createElement("p");
+    message.id = "athlete-group-message";
+    message.className = "message message--error";
+    message.setAttribute("role", "alert");
+    message.hidden = true;
+    form.insertBefore(message, form.querySelector(".masterdata-form-actions"));
+  }
+  return message;
+}
+
+function athleteGroupAssignmentDateHint(body) {
+  const started = body?.startedOn || "";
+  const overlaps = (masterdataSnapshot?.athleteGroupMemberships || []).filter(
+    (m) => m.athleteId === body?.athleteId && m.groupId === body?.groupId &&
+      (m.endedOn == null || m.endedOn >= started),
+  );
+  if (overlaps.some((m) => m.endedOn == null)) {
+    return "Für diese Gruppe besteht bereits eine laufende oder zukünftige Zuordnung. Bitte prüfe die vorhandene Zuordnung.";
+  }
+  const lastEnd = overlaps.map((m) => m.endedOn).sort().at(-1);
+  if (lastEnd) {
+    const next = new Date(lastEnd + "T00:00:00Z");
+    if (Number.isFinite(next.getTime())) {
+      next.setUTCDate(next.getUTCDate() + 1);
+      const format = (value) => value.split("-").reverse().join(".");
+      return "Die Zuordnung überschneidet sich mit einer bisherigen Zuordnung derselben Gruppe (gültig bis einschließlich " +
+        format(lastEnd) + "). Wähle als neues Beginndatum frühestens den " +
+        format(next.toISOString().slice(0, 10)) + ".";
+    }
+  }
+  return "Die Gruppenzuordnung wurde abgelehnt. Bitte prüfe Trainingsgruppe, Beginndatum und bestehende Zuordnungen.";
+}
+
 function openNewMasterdataAthleteGroup() {
   const athlete = selectedMasterdataAthlete();
   if (!athlete || !masterdataCanEdit || athlete.isActive === false) return;
   elements.athleteGroupForm?.reset();
+  showMessage(athleteGroupAssignmentMessageElement(), "");
   renderMasterdataAssignmentOptions(masterdataSnapshot);
   if (elements.athleteGroupAthlete) {
     elements.athleteGroupAthlete.value = athlete.id;
@@ -1048,7 +1087,7 @@ async function createAthleteGroupMembership(event) {
   const groupId = elements.athleteGroupGroup?.value ?? "";
   if ((masterdataSnapshot?.athleteGroupMemberships || []).some(
       (m) => m.athleteId === athleteId && m.groupId === groupId && m.endedOn == null)) {
-    showMessage(elements.masterdataMessage, "Diese Gruppe ist dem Athleten bereits zugeordnet.");
+    showMessage(athleteGroupAssignmentMessageElement(), "Diese Gruppe ist dem Athleten bereits zugeordnet.");
     return;
   }
   const saved = await submitMasterdataForm(
@@ -1160,10 +1199,16 @@ for (const form of document.querySelectorAll(".masterdata-form")) {
 }
 
 async function submitMasterdataForm(path, body, form) {
-  if (!masterdataReady || masterdataLoading) return false;
+  const groupAssignment = path === "/api/modules/athletes/masterdata/athlete-group-memberships";
+  const errorTarget = groupAssignment ? athleteGroupAssignmentMessageElement() : elements.masterdataMessage;
+  if (!masterdataReady || masterdataLoading) {
+    if (groupAssignment) showMessage(errorTarget, "Stammdaten werden noch geladen. Bitte versuche es erneut.");
+    return false;
+  }
   setMasterdataFormsDisabled(true);
   setMasterdataSaveState("saving", "Speichert …");
   showMessage(elements.masterdataMessage, "");
+  if (groupAssignment) showMessage(errorTarget, "");
   showMessage(elements.masterdataSuccess, "");
   try {
     try {
@@ -1175,11 +1220,11 @@ async function submitMasterdataForm(path, body, form) {
       setMasterdataSaveState("error",
         error?.status === 400 ? "Eingaben prüfen" : "Speicherstand prüfen");
       showMessage(
-        elements.masterdataMessage,
+        errorTarget,
         error?.status === 403
           ? "Du darfst Stammdaten ansehen, aber nicht bearbeiten."
           : error?.status === 400
-            ? "Bitte prüfe die eingegebenen Stammdaten."
+            ? (groupAssignment ? athleteGroupAssignmentDateHint(body) : "Bitte prüfe die eingegebenen Stammdaten.")
             : "Die Stammdaten konnten nicht gespeichert werden.",
       );
       return false;

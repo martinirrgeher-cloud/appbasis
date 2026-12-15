@@ -297,6 +297,11 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       expect(snapshot.athleteGroupMemberships.filter(m=>m.athleteId===athlete.id&&m.groupId===group.id))
         .toEqual([expect.objectContaining({startedOn:old,endedOn:null})]);
       expect(await end()).toBe(true);
+      // A different group may start on the inclusive final day of the old one.
+      const other = await repository.createTrainingGroup(org, {name:"U12",shortName:"U12",sortOrder:2});
+      await expect(connection.client.begin(tx=>createUlcAthleteGroupAssignment(tx,org,{
+        athleteId:athlete.id,groupId:other.id,startedOn:date,
+      }))).resolves.toMatchObject({groupId:other.id,startedOn:date,endedOn:null});
       await expect(assign(date,date)).rejects.toThrow(/already active/);
       await expect(assign(old,date)).rejects.toThrow(/already active/);
       await expect(assign(next)).resolves.toMatchObject({startedOn:next,endedOn:null});
