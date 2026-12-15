@@ -363,8 +363,6 @@ jobs:
           node --check ./tooling/ulc-linz-m6-aggregate-readiness.mjs
           node --test ./tooling/ulc-linz-m6-aggregate-readiness.test.mjs
           node --test ./tooling/ulc-linz-m6-reconciliation-audit.test.mjs
-          node --check ./tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.mjs
-          node --test ./tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.test.mjs
 
       - name: Verify ULC P3-D private pilot and current privacy evidence (read-only)
         run: |

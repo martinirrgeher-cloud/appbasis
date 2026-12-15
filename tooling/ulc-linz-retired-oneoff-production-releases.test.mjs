@@ -771,6 +771,9 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
     "ulc-linz-g04-e6h-preview-release.test.mjs",
     "current-preview-refresh-workflow.test.ts",
     "m6-ulc-private-preingress-documentation-auth-smoke.yml",
+    "m6-ulc-application-hyperdrive-role-reconcile.yml",
+    "ulc-linz-m6-application-hyperdrive-role-reconcile.mjs",
+    "ulc-linz-m6-application-hyperdrive-role-reconcile.test.mjs",
     "t08-private-preingress-auth-smoke.mjs",
     "ulc-linz-m6-t08-private-preingress.test.mjs",
     "ulc-linz-p1-preview-69-reconcile.mjs",
@@ -785,6 +788,9 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
     "tooling/ulc-linz-g04-e6h-preview-release.test.mjs",
     "apps/ulc-linz/test/current-preview-refresh-workflow.test.ts",
     ".github/workflows/m6-ulc-private-preingress-documentation-auth-smoke.yml",
+    ".github/workflows/m6-ulc-application-hyperdrive-role-reconcile.yml",
+    "tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.mjs",
+    "tooling/ulc-linz-m6-application-hyperdrive-role-reconcile.test.mjs",
     "apps/ulc-linz/tooling/t08-private-preingress-auth-smoke.mjs",
     "tooling/ulc-linz-m6-t08-private-preingress.test.mjs",
     "tooling/ulc-linz-p1-preview-69-reconcile.mjs",
@@ -835,6 +841,15 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
     "tooling/ulc-linz-m6-production-composition-gate-workflow.test.mjs",
   ])assert.ok(existsSync(at(path)),"current documentation permission or composition guard missing: "+path);
   assert.ok(scripts.includes("./tooling/ulc-linz-m6-production-composition-gate-workflow.test.mjs"));
+  // The private one-purpose role repair is retired; retain explicit protected
+  // general binding recovery and canonical provider origin validation.
+  for(const path of [
+    ".github/workflows/m6-ulc-production-db-binding.yml",
+    "tooling/ulc-linz-m6-production-hyperdrive.mjs",
+    "tooling/ulc-linz-m6-production-hyperdrive.test.mjs",
+    "tooling/ulc-linz-m6-production-db-binding-workflow.test.mjs",
+  ])assert.ok(existsSync(at(path)),"current binding recovery guard missing: "+path);
+  const violations=[];
   const pending=["tooling","apps","modules","packages",".github/workflows"].map(at);
   while(pending.length){
     const dir=pending.pop();
@@ -851,8 +866,8 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
         continue; // This very test records the retired names in its negative guards.
       const source=readFileSync(full,"utf8");
       for(const retiredName of retiredNames)
-        assert.ok(!source.includes(retiredName),
-          "retired operator or guard still referenced by live source/test: "+full+" -> "+retiredName);
+        if(source.includes(retiredName))violations.push(full+" -> "+retiredName);
     }
   }
+  assert.deepEqual(violations,[],"retired operators still referenced by live source/test (complete inventory)");
 });
