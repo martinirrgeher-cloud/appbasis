@@ -1,6 +1,6 @@
 # ULC Linz – verbindlicher Release- und Rollback-Betrieb
 
-**Aktualisiert 13.12.2026 (B33, Source-only).** Diese Anleitung ersetzt den früher hier beschriebenen gekoppelten Stage→Production-Workflow `ulc-linz-worker-release.yml`. Dessen historischer Freigabeweg wurde in B30 stillgelegt. Ältere T-/K-/B-Runbooks und signierte Nachweise bleiben historische Belege, aber sind **keine aktuellen Startanleitungen**.
+**Operativer Stand: 13.12.2026 (B41 Audit, reine Dokumentation).** Diese Anleitung ersetzt den früher hier beschriebenen gekoppelten Stage→Production-Workflow `ulc-linz-worker-release.yml`. Dessen historischer Freigabeweg wurde in B30 stillgelegt. Ältere T-/K-/B-Runbooks und signierte Nachweise bleiben historische Belege, aber sind **keine aktuellen Startanleitungen**.
 
 ## Zwei getrennte dauerhafte Operatoren
 
@@ -21,13 +21,13 @@ Kein Release durch Merge, Push oder diese Dokumentation. Jeder Provider-Write er
 
 **Keine SQL-Migration, Rechte-/ACL-Änderung, Secret-Rotation, Hyperdrive-/Neon-/R2-Konfigurationsänderung, Datenlöschung oder Restore-Promotion über diesen Worker-only-Release.** Diese Vorgänge benötigen eigene Sicherheits- und Betreiberfreigaben.
 
-## Aktuelle wichtige Einschränkung: B32 bis zum nächsten Produktivrelease
+## Aktueller Produktionsstand und nächste Freigabe
 
-Der letzte **durch GitHub erfolgreich bestätigte** Production-only-Lauf `#49126433675` vom 13.12.2026 signierte Source `8b93b54a28a746dec07ba7b408f9a4355da3d146`. Danach wurden in B32/B32.2/B32.3 historische Workflows gelöscht, und parallel gab es Trainingsplan-Quelländerungen.
+Der letzte **erfolgreiche GitHub-Production-only-Lauf** ist [#49149427283](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49149427283) (13.12.2026), signierter Source `75860f4fc623bbc3040fbe77913338acfa5aaac1`. Preflight, Offline-Build, Worker-Version-Upload, 100%-Traffic-Switch, HTTP-Prüfungen und Receipt-Aufzeichnung waren PASS. Die alte Aussage, B32–B38 warteten noch auf Produktivsetzung, ist damit **überholt**. Für neue Releases dennoch echten Cloudflare-/Neon-Provider-Iststand und das jeweils jüngste signierte LIVE-Receipt read-only verifizieren.
 
-Der bestehende V2-Quellvertrag erlaubt nur klar definierte Wartungssequenzen. **Der neue kumulierte Stand ist nicht allein durch grüne CI für den nächsten Produktivlauf freigegeben.** Vor einem weiteren Production-GO muss der exakte heutige Main→Live-Diff gegen die V2-Admission inklusive Löschungen, PR-Reviews, GitHub-Workflow-Nachweisen und Risikogates **ohne Provider-Writes** erfolgreich geprüft werden. Keine erfundene neue Live-Baseline, keine pauschale Ausnahme für Workflowlöschungen und keine Testabschaltung.
+Nach diesem Erfolg wurden B40 [#962](https://github.com/martinirrgeher-cloud/appbasis/pull/962) und B32.5B [#965](https://github.com/martinirrgeher-cloud/appbasis/pull/965) nach `main` gemergt; **noch kein späterer erfolgreicher Production-only-Lauf war zum Zeitpunkt des B41-Audits belegt**. Der aktuelle neue `main`-Stand ist daher nicht mit dem letzten veröffentlichten Produktionsstand gleichzusetzen. B40 verlangt vor einer weiteren Freigabe eine authentifizierte Stage-/Workbook-Fachprüfung: Einblatt vs. kanonischer Sechsblatt-XLSX-Writer (B39 #961). Der V2-Runner muss den tatsächlichen kumulierten Diff inklusive geschütztem `worker/index.ts`, Review/PR-CI/Main-CI und Risiko fail-closed prüfen; keine pauschale SHA-Ausnahme.
 
-Der Branch `main` war zuletzt nicht GitHub-seitig geschützt; der Release-Runner erzwingt deshalb die vollständigen Source-/CI-/Review-Prüfungen selbst. Eine zusätzliche GitHub-Branch-Protection ist separat zu bewerten.
+`main` war beim B41-Readback weiterhin **nicht durch GitHub-Branch-Protection geschützt**. Repository-Regeln und die fehlenden Source-Policy-Importpfade sind eigene B42-Sicherheitsaufgaben; niemals statt der bestehenden Release-Runner-Sperren abschalten. Historische B12-/TP-01-Quellzulassung und `production-only/current.json` sind keine Ersatzquelle für den neuesten signierten Live-Receipt.
 
 ## Historische Belege und Datenschutz
 

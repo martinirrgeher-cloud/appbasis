@@ -1,6 +1,6 @@
 # B38 – Kanonischen Übungskatalog-Importvertrag v3 herstellen
 
-Status: SOURCE ONLY; kein Merge, kein Deployment, keine Datenbank-, SQL-, Secrets- oder Provider-Änderungen.
+**Status (B41-Nachtrag 13.12.2026):** B38 [PR #958](https://github.com/martinirrgeher-cloud/appbasis/pull/958) ist nach `main` gemergt und Bestandteil des später erfolgreich veröffentlichten [Production-only-Source-Standes `75860f4`](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49149427283). Die ursprüngliche Zeile „SOURCE ONLY / kein Merge“ war nur der PR-Erstellungsstatus. **Kein separater authentifizierter Browser-Fachtest allein aus dem Release-PASS ableitbar.** Keine B38-spezifischen Datenbank-/Secrets-/Provideränderungen.
 
 ## Befund am main (13.12.2026)
 

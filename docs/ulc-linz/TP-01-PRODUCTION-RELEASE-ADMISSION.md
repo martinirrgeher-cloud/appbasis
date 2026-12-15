@@ -1,4 +1,6 @@
-# TP-01 – einmalige kritische Production-only-V2-Quellzulassung (NO DEPLOY)
+# TP-01 – einmalige kritische Production-only-V2-Quellzulassung (historischer Nachweis)
+
+**B41-Nachtrag 13.12.2026:** Diese Liste enthält die **damals** einzeln geprüften 17+1/19-Commit-Ausnahmen, einschließlich des fehlgeschlagenen Preflights #49147370416. Danach wurde die Korrektur PR #964 gemergt, und der geschützte [Production-only-Release #49149427283](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/49149427283) veröffentlichte die Source `75860f4fc623bbc3040fbe77913338acfa5aaac1` mit PASS inklusive Signatur. **Die nachstehenden Anweisungen zum künftigen GO gelten heute nicht mehr als ausstehender Releaseauftrag**; die historische Beweiskette bleibt unverändert. Nachfolgende B40/B32.5B-Main-Commits sind gesondert freizugeben. Aktuelles Runbook: [tooling/ULC-LINZ-RELEASE.md](../../tooling/ULC-LINZ-RELEASE.md).
 
 **Stand:** 13.12.2026. **Letzter signierter Produktions-Source:** `8b93b54a28a746dec07ba7b408f9a4355da3d146` (Production-only Run #49126433675). **Geprüfter Main-Freeze:** `0715c94be08f2fd29b2523667addf1ff6afd11ae`. Der bestehende aktuelle Production-Receipt wird vor einem späteren Worker-Upload nochmals live und unabhängig verifiziert; keine historische `current.json`-Datei ersetzt ihn.
 
