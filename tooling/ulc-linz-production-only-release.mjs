@@ -16,7 +16,8 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE}
+import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+  isInertDocumentationChanges,verifyInertDocumentationReview}
   from "./ulc-linz-release-v2-admission.mjs";
 import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
@@ -136,6 +137,29 @@ export function verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files,
   return runGit("--literal-pathspecs","diff","--name-only","--no-renames",
     "--no-ext-diff","--ignore-submodules=none",reviewHead,mergedSha,"--",
     ...files.map(x=>x.path)).trim()==="";
+}
+export function verifyInertDocumentationTree({prNumber,reviewHead,mergedSha,previousSha,files,
+  runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
+  must(SHA.test(previousSha||"")&&isInertDocumentationChanges(files),
+    "R7 inert documentation inventory invalid");
+  must(verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files,runGit,fetchPullRef}),
+    "R7 inert documentation source tree mismatch");
+  const base=runGit("merge-base","--all",previousSha,reviewHead).trim();
+  must(SHA.test(base),"R7 ambiguous reviewed documentation base");
+  const pairs=list=>JSON.stringify(list.map(x=>[x.path,x.status]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+  const reviewed=readChangedPaths(base+".."+reviewHead,runGit);
+  const merged=readChangedPaths(previousSha+".."+mergedSha,runGit);
+  must(isInertDocumentationChanges(reviewed)&&isInertDocumentationChanges(merged)&&
+    pairs(reviewed)===pairs(files)&&pairs(merged)===pairs(files),
+    "R7 reviewed or merged documentation includes additional source changes");
+  for(const sha of [base,previousSha,reviewHead,mergedSha]){
+    for(const {path} of files){
+      const entry=runGit("--literal-pathspecs","ls-tree",sha,"--",path).trim();
+      must(/^100644 blob [a-f0-9]{40}\t/.test(entry)&&entry.split("\t")[1]===path,
+        "R7 inert documentation must remain a regular non-executable blob");
+    }
+  }
+  return true;
 }
 async function get(url,token){
   const response=await fetch(url,{headers:{
@@ -405,9 +429,22 @@ async function automaticV2Plan(){
           return [key,{inventory,jobs}];
         })));
       const priorPolicy=requiresSourcePolicy(priorChanges);
+      // The documentation exception is available only in the generic bounded
+      // app chain, never in the exact historical/critical transition modes.
+      const inertDocs=!v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&
+        !vl05Candidate&&!f3Candidate&&!f31RetryCandidate&&!f2Candidate&&
+        isInertDocumentationChanges(priorChanges);
+      const verifiedDocumentationTree=inertDocs&&verifyInertDocumentationTree({
+        prNumber:prior.number,reviewHead:prior.head.sha,mergedSha:segmentSha,
+        previousSha:preceding,files:priorChanges,
+      });
+      const verifiedDocumentationReview=inertDocs&&verifyInertDocumentationReview({
+        pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments,
+      });
       const verifiedPRGates=verifyV2PRGates({
         pr:prior,checks:oldChecks,requirePolicy:priorPolicy,
         branchPrs:oldBranchPrs,
+        ...(inertDocs?{documentationChanges:priorChanges,verifiedDocumentationTree}:{}),
       });
       // PR #955 has one historic P1. Do NOT pass it as clean review:
       // permit only this immutable, independently remediated finding,
@@ -451,13 +488,14 @@ async function automaticV2Plan(){
       const verifiedF3Finding=f3Candidate&&prior.number===986
         ?verifyF3KnownFinding({pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments}):false;
       const verifiedMergedReview=false;
-      const verifiedReview=knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding?false:
+      const verifiedReview=inertDocs||knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding?false:
         verifyV2SourceChainReview({
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         });
       must(verifiedPRGates===true&&
         (verifiedReview===true||verifiedMergedReview===true||
+          (verifiedDocumentationTree===true&&verifiedDocumentationReview===true)||
           knownP1===true||knownF11Finding===true||
           verifiedVl05F1===true||verifiedVl05Findings===true||verifiedF3Finding===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
@@ -468,6 +506,7 @@ async function automaticV2Plan(){
           mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,verifiedSourceTree,
+        verifiedDocumentationTree,verifiedDocumentationReview,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
         verifiedVl05F1,verifiedVl05Findings,verifiedF3Finding,
