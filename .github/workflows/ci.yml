@@ -334,9 +334,6 @@ jobs:
       - name: Test retained M6 pilot-smoke and standalone operator regressions
         run: node --test ./tooling/ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs
 
-      - name: Test ULC T08 pre-ingress HTTP authorization and cleanup contract
-        run: node --test ./tooling/ulc-linz-m6-t08-private-preingress.test.mjs
-
       - name: Test M5 restore credential preflight
         run: node --test ./tooling/ulc-linz-m5-restore-credential-preflight.test.mjs
 

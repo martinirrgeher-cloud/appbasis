@@ -78,3 +78,11 @@ test("M6 composition gate accepts historical and standalone preflight evidence f
     assert.equal(jq(run).status,1,"incorrect operator provenance must fail closed");
   }
 });
+
+// Former T08 cross-check: a production composition gate is not release authorization.
+test("composition requires ready but never grants release authorization", async () => {
+  const s = await readFile(new URL("../.github/workflows/m6-ulc-production-composition-gate.yml", import.meta.url), "utf8");
+  assert.ok(s.includes("node ./tooling/production-contract.mjs ulc-linz --require-ready"));
+  assert.ok(s.includes("productionReleaseAuthorized: false"));
+  assert.ok(s.includes("value?.compositionReady !== true"));
+});

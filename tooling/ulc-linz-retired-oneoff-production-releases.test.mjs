@@ -770,6 +770,9 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
     "ulc-linz-e6h-preview-runtime-refresh.yml",
     "ulc-linz-g04-e6h-preview-release.test.mjs",
     "current-preview-refresh-workflow.test.ts",
+    "m6-ulc-private-preingress-documentation-auth-smoke.yml",
+    "t08-private-preingress-auth-smoke.mjs",
+    "ulc-linz-m6-t08-private-preingress.test.mjs",
     "ulc-linz-p1-preview-69-reconcile.mjs",
     "ulc-linz-p1-preview-69-reconcile.test.mjs",
     "ulc-linz-b32-5b-release-assistant-retirement.test.mjs",
@@ -781,6 +784,9 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
     ".github/workflows/ulc-linz-e6h-preview-runtime-refresh.yml",
     "tooling/ulc-linz-g04-e6h-preview-release.test.mjs",
     "apps/ulc-linz/test/current-preview-refresh-workflow.test.ts",
+    ".github/workflows/m6-ulc-private-preingress-documentation-auth-smoke.yml",
+    "apps/ulc-linz/tooling/t08-private-preingress-auth-smoke.mjs",
+    "tooling/ulc-linz-m6-t08-private-preingress.test.mjs",
     "tooling/ulc-linz-p1-preview-69-reconcile.mjs",
     "tooling/ulc-linz-p1-preview-69-reconcile.test.mjs",
     "tooling/ulc-linz-b32-5b-release-assistant-retirement.test.mjs",
@@ -818,6 +824,17 @@ test("B42-P3/AP8: no live code/test may load retired operator or standalone guar
     "tooling/ulc-linz-g04-calendar-v17-preview.test.mjs",
     "tooling/ulc-linz-g04-direct-preview-preflight.test.mjs",
   ])assert.ok(ci.includes("./"+path),"retained Stage or calendar guard must run in CI: "+path);
+  // T08 was a one-time pre-ingress synthetic permission grant/revoke test.
+  // Keep the actual documentation authorization and real PostgreSQL regression tests.
+  for(const path of [
+    "apps/ulc-linz/test/training-documentation-access.test.ts",
+    "apps/ulc-linz/test/training-documentation-group-scope.test.ts",
+    "apps/ulc-linz/test/p4-documentation-real-membership.postgres.e2e.test.ts",
+    "apps/ulc-linz/test/training-documentation-write-actor.test.ts",
+    "apps/ulc-linz/test/training-documentation-postgres-write-guard.test.ts",
+    "tooling/ulc-linz-m6-production-composition-gate-workflow.test.mjs",
+  ])assert.ok(existsSync(at(path)),"current documentation permission or composition guard missing: "+path);
+  assert.ok(scripts.includes("./tooling/ulc-linz-m6-production-composition-gate-workflow.test.mjs"));
   const pending=["tooling","apps","modules","packages",".github/workflows"].map(at);
   while(pending.length){
     const dir=pending.pop();
