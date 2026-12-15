@@ -11,6 +11,11 @@ const controls = () => ({
   sourceEndpointDistinct: true, quarantineUnrouted: true, noLiveWrites: true,
   mediaRestoreVerified: true, legalRetentionApproved: true, deletionReconciliationVerified: true,
   roleChecks: true, rlsChecks: true,
+  videoLabStatisticsReconciliation: {
+    authoritativeNewerSourceVerified: true, sourceWritesFrozen: true,
+    allDeletionKeysReplayed: true, writeFenceVerified: true,
+    residualMeasurements: 0, authoritativeKeySetDigest: hex,
+  },
   appChecks: Object.fromEntries(["identity", "permissions", "athletes", "training", "attendance", "catalog", "audit"].map(k => [k, true])),
 });
 const sample = () => ({ source: snapshot(), restored: snapshot(), controls: controls() });
@@ -56,4 +61,17 @@ test("malformed hashes, names and negative rows block", () => {
   const e = sample(); e.source.tables[0].rows = -1; assert.equal(evaluate(e).decision, "BLOCK");
   const f = sample(); f.source.tables[0].name = "../secret"; assert.equal(evaluate(f).decision, "BLOCK");
   const g = sample(); g.source.backupKeyDigest = "secret"; assert.equal(evaluate(g).decision, "BLOCK");
+});
+
+test("VideoLab restoration never infers deletion reconciliation from backup parity", () => {
+  const absent=sample(); delete absent.controls.videoLabStatisticsReconciliation;
+  assert.equal(evaluate(absent).decision,"BLOCK");
+  for (const [k,v] of [
+    ["authoritativeNewerSourceVerified",false],["sourceWritesFrozen",false],
+    ["allDeletionKeysReplayed",false],["writeFenceVerified",false],
+    ["residualMeasurements",1],["authoritativeKeySetDigest","invalid"],
+  ]) {
+    const e=sample(); e.controls.videoLabStatisticsReconciliation[k]=v;
+    assert.equal(evaluate(e).decision,"BLOCK");
+  }
 });

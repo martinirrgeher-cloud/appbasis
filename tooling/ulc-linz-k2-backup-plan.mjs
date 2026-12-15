@@ -139,14 +139,30 @@ export function ulcRestoreIntegritySql(databaseName) {
     "position('ulc_linz_video_athlete_selection' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_measurement_write_fence()')))>0",
     "position('ulc_linz_video_athlete_selection' in pg_get_functiondef(to_regprocedure('public.ulc_linz_video_erase_marked_athlete()')))>0",
   ].join(" AND ");
-  const noSelection = selection+" IS NULL";
+  const statistics = "to_regclass('public.ulc_linz_video_statistic_deleted')";
+  const statDelete = "to_regprocedure('public.ulc_linz_video_statistic_delete(text,text)')";
+  const statFence = "to_regprocedure('public.ulc_linz_video_statistic_write_fence()')";
+  const noStatistics = statistics+" IS NULL AND "+statDelete+" IS NULL AND "+statFence+" IS NULL";
+  const statisticsShape = [
+    statistics+" IS NOT NULL",statDelete+" IS NOT NULL",statFence+" IS NOT NULL",
+    columnsMatch(statistics,[["measurement_key","bytea",true]]),
+    indexesMatch(statistics,["CREATE UNIQUE INDEX ulc_linz_video_statistic_deleted_pkey ON public.ulc_linz_video_statistic_deleted USING btree (measurement_key)"]),
+    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+statistics+" AND contype='c' AND convalidated AND position('octet_length(measurement_key)' in pg_get_constraintdef(oid))>0)=1",
+    "(SELECT count(*) FROM pg_catalog.pg_proc f WHERE f.oid IN ("+statDelete+","+statFence+") AND f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'] AND NOT has_function_privilege('public',f.oid,'EXECUTE'))=2",
+    "(SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgrelid="+videoMeasurement+" AND NOT t.tgisinternal AND t.tgname='ulc_linz_video_measurement_z_statistics_fence' AND t.tgtype=23 AND t.tgenabled IN ('O','A') AND t.tgfoid="+statFence+")=1",
+    "position('ulc_linz_video_statistic_deleted' in pg_get_functiondef("+statFence+"))>0",
+    "position('pg_advisory_xact_lock' in pg_get_functiondef("+statDelete+"))>0",
+  ].join(" AND ");
+  const noSelection = selection+" IS NULL AND "+noStatistics;
   const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL AND "+noSelection;
   const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
     publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
     publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+noSelection+") OR ("+
     publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+noSelection+") OR ("+
-    publicTables + "=73 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+") OR ("+
-    publicTables + "=74 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+"))";
+    publicTables + "=73 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
+    publicTables + "=74 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
+    publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
+    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
