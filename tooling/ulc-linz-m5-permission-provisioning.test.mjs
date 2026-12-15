@@ -13,19 +13,14 @@ test("defines the complete ULC capability catalog for the existing provisioning 
   const bundle = ULC_LINZ_M5_PERMISSION_PROVISIONING_BUNDLE;
 
   assert.equal(isCanonicalUlcLinzM5PermissionProvisioningBundle(bundle), true);
-  assert.equal(ULC_LINZ_M5_KNOWN_CAPABILITIES.length, 30);
-  assert.equal(new Set(ULC_LINZ_M5_KNOWN_CAPABILITIES).size, 30);
-  for (const moduleKey of ULC_LINZ_M5_MANAGED_MODULE_KEYS) {
-    assert.ok(
-      ULC_LINZ_M5_KNOWN_CAPABILITIES.includes(
-        `ulc-linz:module:${moduleKey}:view`,
-      ),
-    );
-    assert.ok(
-      ULC_LINZ_M5_KNOWN_CAPABILITIES.includes(
-        `ulc-linz:module:${moduleKey}:edit`,
-      ),
-    );
+  const expected = ULC_LINZ_M5_MANAGED_MODULE_KEYS.flatMap(moduleKey =>
+    ["view", "edit"].map(action => `ulc-linz:module:${moduleKey}:${action}`));
+  assert.equal(new Set(expected).size, expected.length, "duplicate managed module");
+  assert.deepEqual([...ULC_LINZ_M5_KNOWN_CAPABILITIES].sort(), expected.sort());
+  for (const moduleKey of ["athletes", "user_management", "videolab_statistics"]) {
+    for (const action of ["view", "edit"]) {
+      assert.ok(ULC_LINZ_M5_KNOWN_CAPABILITIES.includes(`ulc-linz:module:${moduleKey}:${action}`));
+    }
   }
 
   assert.deepEqual(

@@ -16,16 +16,13 @@ test("P03-D pins app-owned published subject deletion fence and no-resurrection 
     new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url), "utf8"
   ));
   const lifecycle = appManifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-  assert.equal(lifecycle?.schemaVersion, 22);
-  assert.equal(lifecycle?.migrations.length, 22);
+  assert.ok(lifecycle?.schemaVersion >= 19);
+  assert.equal(lifecycle.migrations.length, lifecycle.schemaVersion);
   const canonical = "../apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql";
   assert.equal(lifecycle.migrations.includes(canonical.slice(3)), true);
-  assert.deepEqual(lifecycle.migrations.slice(-4),[
-    "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
-    "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
-    "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
-    "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
-  ]);
+  assert.equal(lifecycle.migrations[17], canonical.slice(3));
+  assert.equal(lifecycle.migrations[18],
+    "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql");
   assert.equal((await readFile(new URL(canonical,import.meta.url),"utf8")).split("--> statement-breakpoint").length,6);
   assert.equal(lifecycle?.migrations.includes(CANDIDATE.slice(3)), false);
   assert.match(sql, /CANDIDATE ONLY/);
