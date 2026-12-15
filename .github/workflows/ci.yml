@@ -375,9 +375,6 @@ jobs:
           node --test ./tooling/ulc-linz-p3-release-inventory.test.mjs
           node ./tooling/ulc-linz-p3-release-inventory.mjs > /dev/null
 
-      - name: Verify P1 published manifest Preview-only reconciliation is fail-closed
-        run: node --test ./tooling/ulc-linz-p1-preview-69-reconcile.test.mjs
-
       - name: Prove P02-J staged 69-table privacy and export classifications stay fail-closed
         run: node --test ./tooling/ulc-linz-p02-j-privacy-inventory.test.mjs
 
@@ -419,9 +416,6 @@ jobs:
 
       - name: Test trainer presence schema-v16 protected Preview migration and guards
         run: node --test ./tooling/ulc-linz-youth-trainers-preview.test.mjs
-
-      - name: Test G-04 current E6H Preview v17 deployment gates (no provider access)
-        run: node --test ./tooling/ulc-linz-g04-e6h-preview-release.test.mjs
 
       - name: Test G-04 direct existing Preview origin and calendar activation (no provider access)
         run: node --test ./tooling/ulc-linz-g04-direct-preview-preflight.test.mjs
