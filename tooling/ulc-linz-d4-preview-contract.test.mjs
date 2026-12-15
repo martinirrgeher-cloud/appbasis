@@ -55,8 +55,8 @@ test("ULC Linz D4 migration plan includes all app-owned lifecycle and security m
     appId: "ulc-linz",
   });
 
-  assert.equal(plan.length, 50);
-  assert.equal(plan.at(-1)?.relativePath, "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql");
+  assert.equal(plan.length, 51);
+  assert.equal(plan.at(-1)?.relativePath, "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql");
   assert.deepEqual(
     plan
       .filter(({ ownerId }) => ownerId === "identity")
@@ -150,6 +150,7 @@ test("ULC Linz D4 migration plan includes all app-owned lifecycle and security m
       "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
       "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
       "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
+      "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
     ],
   );
 });
