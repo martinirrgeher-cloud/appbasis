@@ -718,7 +718,8 @@ test("coordinated V3: admit exactly reviewed AP4/AP8 and combined final CI/polic
   const segments=V3_COORDINATED_PREFIX.map((pin,i)=>({
     pr:maintenancePr(pin.number,commits[i],pin.head),
     previousSha:i===0?base.sourceSha:commits[i-1],
-    changes:pin.paths,verifiedPRGates:true,verifiedReview:true,
+    changes:pin.paths??readChangedPaths(commits[i-1]+".."+commits[i]),
+    verifiedPRGates:true,verifiedReview:true,
     verifiedMainCI:true,verifiedSourceTree:true,
   }));
   const finalPr=maintenancePr(997,genericMain,HEAD);
@@ -730,8 +731,21 @@ test("coordinated V3: admit exactly reviewed AP4/AP8 and combined final CI/polic
   const candidate={...good,baseline:base,mainSha:genericMain,pr:finalPr,
     compare:{status:"ahead",total_commits:4,commits:commits.map(sha=>({sha}))},
     changes,maintenanceEvidence:evidence};
+  assert.equal(segments[2].changes.length,31);
+  assert.equal(segments[2].changes.filter(x=>x.status==="D").length,15);
+  assert.equal(changes.length,48);
   const plan=admitV2Release(candidate);
   assert.equal(plan.sourceMode,V3_COORDINATED_MODE);
+  // Even if the cumulative list is changed in concert with the segment,
+  // the independently pinned AP8 digest rejects any substitution.
+  for(const substitute of [{path:"tooling/unreviewed-operator.mjs",status:"D"},
+    {...segments[2].changes.find(x=>x.status==="D"),status:"M"}]){
+    const original=segments[2].changes.find(x=>x.status==="D");
+    const replaceEntry=x=>x.path===original.path?substitute:x;
+    fail({...candidate,changes:changes.map(replaceEntry),
+      maintenanceEvidence:{...evidence,segments:[...segments.slice(0,2),
+        {...segments[2],changes:segments[2].changes.map(replaceEntry)}]}});
+  }
   assert.equal(plan.risk,"CRITICAL");
   fail({...candidate,baseline:{...base,sourceSha:"e".repeat(40)}});
   fail({...candidate,baseline:{...base,runId:1}});
