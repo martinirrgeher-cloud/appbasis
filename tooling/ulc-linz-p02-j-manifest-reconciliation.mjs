@@ -321,10 +321,79 @@ export function classifyUlc69ManifestState(row) {
   block("partial or drifted DDL: never replay without independent review");
 }
 
+// Current repository reporting: validate the independent reviewed owner inventory
+// and exact historical prefixes before returning the original non-executable plan.
+// Explicit historical callers retain buildUlc69ManifestProposal's strict version gates.
+export function projectReviewedUlc69Manifest({app,module,inventory,historicalApp,historicalModule}){
+  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const fields=({id,root,schemaVersion,migrations})=>({id,root,schemaVersion,migrations});
+  const validOwner=o=>o&&typeof o.root==="string"&&Array.isArray(o.migrations)&&
+    o.schemaVersion===o.migrations.length&&
+    o.migrations.every(p=>typeof p==="string"&&p.startsWith(o.root+"/")&&
+      p.endsWith(".sql")&&!p.includes("..")&&!p.includes("\\"));
+  if(app?.application!=="ulc-linz"||app.manifestVersion!==1||app.dialect!=="postgresql"||
+    inventory?.application!=="ulc-linz"||!Array.isArray(app.owners)||
+    !Array.isArray(inventory.persistentOwners)||
+    !equal(app.owners.map(o=>o.id),OWNERS)||
+    !app.owners.every(validOwner)||!inventory.persistentOwners.every(validOwner)||
+    !equal(app.owners.map(fields),inventory.persistentOwners.map(fields))) {
+    block("current reviewed owner manifest drift");
+  }
+  const paths=app.owners.flatMap(o=>o.migrations);
+  if(new Set(paths).size!==paths.length||
+    inventory.repositorySchemaReview?.declaredMigrationCount!==paths.length||
+    inventory.repositorySchemaReview?.expectedLifecycleSchemaVersion!==
+      app.owners.find(o=>o.id==="ulc-linz-lifecycle").schemaVersion) {
+    block("current reviewed migration count drift");
+  }
+  if(historicalApp?.application!=="ulc-linz"||
+    historicalApp.manifestVersion!==1||historicalApp.dialect!=="postgresql"||
+    !Array.isArray(historicalApp.owners)||
+    !equal(historicalApp.owners.map(o=>o.id),OWNERS)||
+    !historicalApp.owners.every(validOwner)||
+    historicalApp.owners.flatMap(o=>o.migrations).length!==44||
+    !historicalApp.owners.every((o,i)=>o.root===app.owners[i].root&&
+      equal(o.migrations,app.owners[i].migrations.slice(0,o.schemaVersion)))) {
+    block("historical 44-migration owner prefix drift");
+  }
+  const catalog=owner(historicalApp,"exercise-catalog",5,5);
+  const lifecycle=owner(historicalApp,"ulc-linz-lifecycle",18,18);
+  const activeCatalog=app.owners.find(o=>o.id==="exercise-catalog");
+  if(module?.moduleId!=="exercise-catalog"||
+    module.database?.schemaVersion!==activeCatalog.schemaVersion||
+    !equal(module.database?.migrations,activeCatalog.migrations)||
+    historicalModule?.moduleId!=="exercise-catalog"||
+    historicalModule.database?.schemaVersion!==5||
+    !equal(historicalModule.database?.migrations,catalog.migrations)||
+    catalog.migrations.at(-1)!==NEW_MIGRATIONS.catalog||
+    lifecycle.migrations.at(-2)!==NEW_MIGRATIONS.calendar||
+    lifecycle.migrations.at(-1)!==NEW_MIGRATIONS.fence){
+    block("historical catalog/calendar/fence drift");
+  }
+  // Reconstruct from the exact historical 41-file baseline using the existing
+  // strict proposal builder; never infer or replay a migration on a live DB.
+  const baseline=structuredClone(historicalApp);
+  const baselineModule=structuredClone(historicalModule);
+  const beforeCatalog=baseline.owners.find(o=>o.id==="exercise-catalog");
+  const beforeLifecycle=baseline.owners.find(o=>o.id==="ulc-linz-lifecycle");
+  beforeCatalog.schemaVersion=4;beforeCatalog.migrations.pop();
+  beforeLifecycle.schemaVersion=16;beforeLifecycle.migrations.splice(16);
+  baselineModule.database.schemaVersion=4;baselineModule.database.migrations.pop();
+  const proposal=buildUlc69ManifestProposal(baseline,baselineModule);
+  if(!equal(proposal.app,historicalApp)||!equal(proposal.module,historicalModule)){
+    block("historical proposal reconstruction drift");
+  }
+  return Object.freeze({...proposal,candidateOnly:false,published:true});
+}
+
 export async function loadUlc69ManifestProposal(){
-  const app=JSON.parse(await readFile(
-    new URL("../apps/ulc-linz/appbasis.database.json",import.meta.url),"utf8"));
-  const module=JSON.parse(await readFile(
-    new URL("../modules/exercise-catalog/appbasis.module.json",import.meta.url),"utf8"));
-  return buildUlc69ManifestProposal(app,module);
+  const load=async path=>JSON.parse(await readFile(new URL("../"+path,import.meta.url),"utf8"));
+  const [app,module,inventory,historicalApp,historicalModule]=await Promise.all([
+    "apps/ulc-linz/appbasis.database.json",
+    "modules/exercise-catalog/appbasis.module.json",
+    "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "apps/ulc-linz/release/p02-j-appbasis.database.v18.candidate.json",
+    "apps/ulc-linz/release/p02-j-exercise-catalog.v5.candidate.json",
+  ].map(load));
+  return projectReviewedUlc69Manifest({app,module,inventory,historicalApp,historicalModule});
 }
