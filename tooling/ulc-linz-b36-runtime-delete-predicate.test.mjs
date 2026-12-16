@@ -28,7 +28,12 @@ async function readinessDependencyUrl() {
 async function effectiveSQL(source,exportedFunction,errorCode) {
   const dependency='"./videolab-schema-readiness"';
   assert.ok(source.includes(dependency),"canonical schema readiness dependency missing");
-  const moduleUrl=asDataModule(source.replace(dependency,JSON.stringify(await readinessDependencyUrl())));
+  const profilesDependency='"./role-profile-schema-readiness"';
+  assert.ok(source.includes(profilesDependency),"canonical AP5.1 schema readiness dependency missing");
+  const profilesSource=await readFile(join(process.cwd(),root,"role-profile-schema-readiness.ts"),"utf8");
+  const moduleUrl=asDataModule(source
+    .replace(dependency,JSON.stringify(await readinessDependencyUrl()))
+    .replace(profilesDependency,JSON.stringify(asDataModule(profilesSource))));
   const exports=await import(moduleUrl);
   const fn=exports[exportedFunction];
   assert.equal(typeof fn,"function","real readiness function missing: "+exportedFunction);

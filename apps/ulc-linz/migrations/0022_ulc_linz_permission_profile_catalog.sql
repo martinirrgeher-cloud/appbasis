@@ -3,9 +3,8 @@
 CREATE TABLE public.ulc_linz_permission_profile_catalog (
   organization_id text NOT NULL CONSTRAINT ulc_role_profile_org_check CHECK (length(organization_id) BETWEEN 1 AND 200 AND organization_id=btrim(organization_id)),
   revision integer NOT NULL CONSTRAINT ulc_role_profile_revision_check CHECK (revision > 0),
-  profiles jsonb NOT NULL CONSTRAINT ulc_role_profile_array_check CHECK (
-    CASE WHEN jsonb_typeof(profiles)='array' THEN jsonb_array_length(profiles) BETWEEN 6 AND 500 ELSE false END
-  ),
+  profiles jsonb NOT NULL CONSTRAINT ulc_role_profile_array_check CHECK (jsonb_typeof(profiles)='array')
+    CONSTRAINT ulc_role_profile_array_size_check CHECK (jsonb_array_length(profiles) BETWEEN 6 AND 500),
   actor_principal_id text NOT NULL CONSTRAINT ulc_role_profile_actor_check CHECK (length(actor_principal_id) BETWEEN 1 AND 200 AND actor_principal_id=btrim(actor_principal_id)),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (organization_id, revision)

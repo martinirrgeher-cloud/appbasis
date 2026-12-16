@@ -185,7 +185,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
 
   it("AP5.1 seeds exact defaults and serializes concurrent profile saves without changing principal rights",async()=>{
     const structure=await client().unsafe("SELECT ("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+") AS ready");
-    expect(structure[0]?.ready).toBe(true);
+    // Metadata-only diagnostics for this isolated fixture. Never print data rows.
+    const constraints=await client().unsafe("SELECT conname,contype,convalidated,pg_get_constraintdef(oid,true) AS definition FROM pg_catalog.pg_constraint WHERE conrelid='public.ulc_linz_permission_profile_catalog'::regclass ORDER BY conname");
+    expect(structure[0]?.ready,JSON.stringify(constraints)).toBe(true);
     // Disposable PostgreSQL only. A similarly named but altered constraint
     // must not be accepted as the reviewed v23 relation.
     await client().begin(async tx=>{
