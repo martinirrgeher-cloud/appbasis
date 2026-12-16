@@ -33,7 +33,8 @@ const MODULE_KEYS = ULC_USER_ACCESS_MODULES.map(module => module.key);
 
 // Organization-level module APIs are deliberately inaccessible to athlete/parent
 // identities, even if someone gives them a capability. Only expose the
-// subject-safe documentation module and the personal countdown as editable.
+// subject-safe athlete documentation module and personal countdown as editable.
+// Parent documentation currently has no subject-safe runtime endpoint.
 export const ULC_PERMISSION_EDITABLE_BY_ROLE: Readonly<Record<UlcUserSourceRole, readonly string[]>> =
   Object.freeze({
     // The user-administration access service requires athletes:edit. Keep
@@ -43,7 +44,7 @@ export const ULC_PERMISSION_EDITABLE_BY_ROLE: Readonly<Record<UlcUserSourceRole,
     functionary: Object.freeze(["athletes", "exercise_catalog", "training_blocks",
       "training_planning", "training_documentation", "countdown", "videolab_statistics"]),
     athlete: Object.freeze(["training_documentation", "countdown"]),
-    parent: Object.freeze(["training_documentation", "countdown"]),
+    parent: Object.freeze(["countdown"]),
   });
 
 function preset(
@@ -83,8 +84,8 @@ export const ULC_PERMISSION_PRESETS: readonly UlcPermissionPreset[] = Object.fre
   preset("athlet", "Athlet", "Persönliche Trainingsdokumentation und Countdown", "athlete", {
     training_documentation: "view", countdown: "edit",
   }),
-  preset("eltern", "Eltern", "Einsicht in zugeordnete Trainingsdokumentation", "parent", {
-    training_documentation: "view", countdown: "view",
+  preset("eltern", "Eltern", "Countdown lesen; Eltern-Doku derzeit nicht verfügbar", "parent", {
+    countdown: "view",
   }),
 ]);
 

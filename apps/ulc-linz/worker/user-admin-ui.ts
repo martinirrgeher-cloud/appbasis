@@ -93,17 +93,19 @@ export const ULC_USER_ADMIN_HTML = `
       </div>
       <button class="button button--secondary user-admin-dialog__close" type="button" id="user-admin-access-close" aria-label="Modulrechte schließen" title="Schließen">✕</button>
     </header>
-    <p class="settings-note">Berechtigungsprofil als Vorlage wählen und danach einzelne Module anpassen. Funktionäre haben eine eigene Vereinsrolle ohne technische Administratorrechte.</p>
-    <label id="user-admin-profile-row" class="user-admin-profile-row" hidden>Berechtigungsprofil
+    <label id="user-admin-profile-row" class="user-admin-profile-row" hidden>Rollenvorlage
       <select id="user-admin-profile"><option value="">Individuelle Berechtigungen</option></select>
     </label>
+    <p id="user-admin-profile-status" class="settings-note" aria-live="polite"></p>
     <p id="user-admin-access-scope" class="settings-note"></p>
+    <p class="user-admin-access-legend">– Kein Zugriff · Auge: Lesen · Stift: Bearbeiten</p>
     <p id="user-admin-access-message" class="message message--error" role="alert" hidden></p>
     <form id="user-admin-access-form">
       <div class="user-admin-access-list" id="user-admin-access-list"></div>
-      <div class="user-admin-dialog__footer">
+      <div class="user-admin-dialog__footer user-admin-access-footer">
+        <p id="user-admin-access-pending" class="settings-note" role="status"></p>
         <button class="button button--secondary" type="button" id="user-admin-access-cancel">Abbrechen</button>
-        <button class="button button--primary" type="submit" id="user-admin-access-save">Speichern</button>
+        <button class="button button--primary" type="submit" id="user-admin-access-save" disabled>Speichern</button>
       </div>
     </form>
   </dialog>
@@ -155,7 +157,7 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-list { display: grid; gap: 0; min-width: 0; }
 .user-admin-profile-row { display: grid; gap: 5px; margin: 10px 0; }
 .user-admin-profile-row select { width: 100%; min-height: 42px; font-size: 16px; }
-.user-admin-access-row select:disabled { opacity: .75; }
+
 .user-admin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); min-width: 0; }
 .user-admin-row:last-child { border-bottom: 0; }
 .user-admin-row__identity { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
@@ -184,16 +186,28 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-access-list { display: grid; gap: 0; margin: 8px 0; }
 .user-admin-access-group-heading { margin: 14px 0 2px; padding: 2px 0; font-size: .9rem; font-weight: 700; }
 .user-admin-access-group-heading:first-child { margin-top: 0; }
-.user-admin-access-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 148px); gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.user-admin-access-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 2px 0; border-bottom: 1px solid var(--border); }
 .user-admin-access-row span { min-width: 0; overflow-wrap: anywhere; font-size: .9rem; }
-.user-admin-access-row select { min-height: 40px; }
+.user-admin-access-row[data-changed="true"] > span { font-weight: 700; }
+.user-admin-access-choices { display: grid; grid-template-columns: repeat(3, var(--ab-touch-target)); gap: 0; }
+.user-admin-access-choices .button { min-width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 2px; font-size: .72rem; white-space: nowrap; border-radius: 6px; }
+.user-admin-access-choices .button[aria-pressed="true"] { font-weight: 700; }
+.user-admin-access-row > select[hidden] { display: none; }
+.user-admin-access-choices .button::before, .user-admin-access-locked::before { content: ""; display: inline-block; width: 18px; height: 18px; background: currentColor; mask: var(--user-access-icon) center / contain no-repeat; pointer-events: none; }
+.user-admin-access-choices [data-user-access-choice="none"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012h14%22%2F%3E%3C%2Fsvg%3E"); }
+.user-admin-access-choices [data-user-access-choice="view"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M2%2012s3.5-6%2010-6%2010%206%2010%206-3.5%206-10%206S2%2012%202%2012Z%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%222.5%22%2F%3E%3C%2Fsvg%3E"); }
+.user-admin-access-choices [data-user-access-choice="edit"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m14%205%205%205M4%2020l5-1L20%208l-5-5L4%2014z%22%2F%3E%3C%2Fsvg%3E"); }
+.user-admin-access-locked::before { width: 13px; height: 13px; vertical-align: middle; margin-right: 4px; --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%225%22%20y%3D%2210%22%20width%3D%2214%22%20height%3D%2210%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M8%2010V7a4%204%200%200%201%208%200v3%22%2F%3E%3C%2Fsvg%3E"); }
+.user-admin-access-locked { text-align: right; color: var(--secondary); max-width: 146px; }
+.user-admin-access-footer > p { flex: 0 0 100%; margin: 0; }
+.user-admin-access-footer > .button { flex: 1; }
+.user-admin-access-legend { font-size: .76rem; color: var(--secondary); margin: 6px 0; }
 .user-admin-invite-actions { justify-content: flex-start; }
 @media (max-width: 390px) {
   .user-admin-dialog { width: calc(100vw - 12px); max-width: calc(100vw - 12px); max-height: calc(100dvh - 12px); padding: 12px; }
   .user-admin-dialog__header { top: -12px; }
   .user-admin-dialog__footer { bottom: -12px; }
   .user-admin-row__actions .button { padding: 6px 7px; }
-  .user-admin-access-row { grid-template-columns: minmax(0, 1fr) minmax(108px, 128px); }
 }
 `;
 
@@ -247,6 +261,8 @@ const userAdminElements = Object.freeze({
   accessScope: document.querySelector("#user-admin-access-scope"),
   profileRow: document.querySelector("#user-admin-profile-row"),
   profile: document.querySelector("#user-admin-profile"),
+  profileStatus: document.querySelector("#user-admin-profile-status"),
+  accessPending: document.querySelector("#user-admin-access-pending"),
   accessList: document.querySelector("#user-admin-access-list"),
   accessForm: document.querySelector("#user-admin-access-form"),
   accessSave: document.querySelector("#user-admin-access-save"),
@@ -678,14 +694,70 @@ async function changeUserAdminStatus(user, action) {
   }
 }
 
-function userAdminAccessHasChanges() {
-  if (!userAdminAccessSnapshot) return false;
-  const choices = new Map(
+function userAdminAccessChoices() {
+  return new Map(
     [...(userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || [])]
       .map(select => [select.dataset.userAccessModule, select.value]),
   );
-  return userAdminAccessSnapshot.modules.some(module =>
-    choices.get(module.key) !== module.level);
+}
+
+function userAdminAccessChangeCount() {
+  const snapshot = userAdminAccessSnapshot;
+  if (!snapshot) return 0;
+  const choices = userAdminAccessChoices();
+  return snapshot.modules.filter(module => choices.has(module.key) &&
+    choices.get(module.key) !== module.level).length;
+}
+
+function userAdminAccessHasChanges() {
+  return userAdminAccessChangeCount() > 0;
+}
+
+function matchingUserAdminProfile(snapshot, choices) {
+  const editable = snapshot.modules.filter(module => module.editable);
+  if (!snapshot.editable || !editable.length) return null;
+  const matches = (snapshot.profiles || []).filter(profile => {
+    if (profile.sourceRole !== snapshot.sourceRole) return false;
+    const levels = new Map(profile.modules.map(module => [module.key, module.level]));
+    return editable.every(module => levels.has(module.key) &&
+      choices.get(module.key) === levels.get(module.key));
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function updateUserAdminAccessDraft() {
+  const snapshot = userAdminAccessSnapshot;
+  const choices = userAdminAccessChoices();
+  const count = userAdminAccessChangeCount();
+  const profile = snapshot ? matchingUserAdminProfile(snapshot, choices) : null;
+  if (userAdminElements.profileStatus) {
+    userAdminElements.profileStatus.textContent = !snapshot?.editable ? "" :
+      (count ? "Entwurf: " : "Aktuell: ") + (profile ? profile.name : "Individuelle Berechtigungen");
+  }
+  if (userAdminElements.accessPending) {
+    userAdminElements.accessPending.textContent = !snapshot?.editable ? "" :
+      count ? count + (count === 1 ? " Änderung" : " Änderungen") + " · noch nicht gespeichert" :
+        "Keine ungespeicherten Änderungen";
+  }
+  if (userAdminElements.accessSave) userAdminElements.accessSave.disabled =
+    userAdminBusy || !snapshot?.editable || count === 0;
+  if (userAdminElements.profile) {
+    userAdminElements.profile.disabled = userAdminBusy || !snapshot?.editable;
+    userAdminElements.profile.value = profile?.id || "";
+  }
+  for (const select of userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || []) {
+    const module = snapshot?.modules.find(item => item.key === select.dataset.userAccessModule);
+    if (!module) continue;
+    const row = select.parentElement;
+    if (!row) continue;
+    row.dataset.changed = String(select.value !== module.level);
+    for (const button of row.querySelectorAll("[data-user-access-choice]")) {
+      const active = button.dataset.userAccessChoice === select.value;
+      button.setAttribute("aria-pressed", String(active));
+      button.className = "button button--" + (active ? "primary" : "secondary");
+      button.disabled = userAdminBusy || !snapshot.editable || !module.editable;
+    }
+  }
 }
 
 function closeUserAdminAccess(force = false) {
@@ -696,6 +768,7 @@ function closeUserAdminAccess(force = false) {
   userAdminAccessSnapshot = null;
   userAdminElements.accessList?.replaceChildren();
   showMessage(userAdminElements.accessMessage, "");
+  updateUserAdminAccessDraft();
 }
 
 async function openUserAdminAccess(identityId) {
@@ -766,7 +839,8 @@ function renderUserAdminAccess() {
       option.textContent = String(profile.name) + " – " + String(profile.description);
       profileSelect.append(option);
     }
-    profileSelect.value = "";
+    const match = matchingUserAdminProfile(snapshot, new Map(snapshot.modules.map(module => [module.key, module.level])));
+    profileSelect.value = match?.id || "";
   }
   userAdminElements.accessList.replaceChildren();
   // Separate three attendance-area permissions; never combine or elevate access.
@@ -781,7 +855,7 @@ function renderUserAdminAccess() {
       userAdminElements.accessList.append(heading);
       previousSection = section;
     }
-    const row = document.createElement("label");
+    const row = document.createElement("div");
     row.className = "user-admin-access-row";
     const name = document.createElement("span");
     name.textContent = String(module.label || module.key);
@@ -800,27 +874,67 @@ function renderUserAdminAccess() {
     select.value = module.level;
     select.disabled = module.editable !== true || snapshot.editable !== true;
     if (select.disabled) select.title = "Durch Rolle oder Kontostatus geschützt";
+    select.hidden = true;
     row.append(name, select);
+    if (select.disabled) {
+      const locked = document.createElement("span");
+      locked.className = "user-admin-access-locked";
+      const unavailable = snapshot.sourceRole === "parent" && module.key === "training_documentation";
+      const levelLabel = { none: "Kein Zugriff", view: "Lesen", edit: "Bearbeiten" };
+      locked.textContent = unavailable ? "Nicht verfügbar" : (levelLabel[module.level] || "Unbekannt") + " · geschützt";
+      locked.title = unavailable ? "Eltern-Doku serverseitig nicht verfügbar" : "Durch Rolle oder Kontostatus geschützt";
+      row.append(locked);
+    } else {
+      const choices = document.createElement("div");
+      choices.className = "user-admin-access-choices";
+      choices.setAttribute("role", "group");
+      choices.setAttribute("aria-label", name.textContent);
+      for (const [value, label] of [
+        ["none", "Kein Zugriff"],
+        ["view", "Lesen"],
+        ["edit", "Bearbeiten"],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.userAccessChoice = value;
+
+        button.title = label;
+        button.setAttribute("aria-label", name.textContent + ": " + label);
+        button.addEventListener("click", () => {
+          if (userAdminBusy || select.disabled || userAdminAccessSnapshot !== snapshot) return;
+          select.value = value;
+          updateUserAdminAccessDraft();
+        });
+        choices.append(button);
+      }
+      row.append(choices);
+    }
     userAdminElements.accessList.append(row);
   }
+  updateUserAdminAccessDraft();
 }
 
 function applyUserAdminPermissionProfile() {
   const snapshot = userAdminAccessSnapshot;
-  if (!snapshot?.editable) return;
+  if (!snapshot?.editable || userAdminBusy) return;
   const profile = snapshot.profiles?.find(item => item.id === userAdminElements.profile?.value);
-  if (!profile || profile.sourceRole !== snapshot.sourceRole) return;
+  if (!profile || profile.sourceRole !== snapshot.sourceRole) {
+    updateUserAdminAccessDraft();
+    return;
+  }
   const selections = new Map(profile.modules.map(item => [item.key, item.level]));
   for (const select of userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || []) {
     if (!select.disabled && selections.has(select.dataset.userAccessModule)) {
       select.value = selections.get(select.dataset.userAccessModule);
     }
   }
+  updateUserAdminAccessDraft();
 }
 
 async function saveUserAdminAccess(event) {
   event.preventDefault();
   if (!userAdminReady || userAdminBusy || !userAdminAccessSnapshot?.editable) return;
+  if (!userAdminAccessHasChanges()) return;
   const snapshot = userAdminAccessSnapshot;
   const generation = userAdminGeneration;
   const selects = [...(userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || [])];
@@ -948,7 +1062,7 @@ function updateUserAdminControls() {
   if (userAdminElements.resetClose) userAdminElements.resetClose.disabled = userAdminBusy;
   if (userAdminElements.share) userAdminElements.share.disabled = userAdminBusy;
   if (userAdminElements.copy) userAdminElements.copy.disabled = userAdminBusy;
-  if (userAdminElements.accessSave) userAdminElements.accessSave.disabled = userAdminBusy;
+  updateUserAdminAccessDraft();
   if (userAdminElements.resetConfirm) userAdminElements.resetConfirm.disabled = userAdminBusy;
   if (userAdminElements.resetCancel) userAdminElements.resetCancel.disabled = userAdminBusy;
 }
