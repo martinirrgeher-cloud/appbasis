@@ -45,6 +45,7 @@ import {
 import { ULC_START_HELP_CSS, ULC_START_HELP_HTML } from "./start-help-ui";
 import { ULC_VIDEOLAB_CSS, ULC_VIDEOLAB_SCRIPT } from "./videolab-ui";
 import { ULC_VIDEOLAB_CATALOG_HTML, ULC_VIDEOLAB_CATALOG_CSS, ULC_VIDEOLAB_CATALOG_SCRIPT } from "./videolab-catalog-ui";
+import { ULC_ROLE_PROFILE_HTML, ULC_ROLE_PROFILE_CSS, ULC_ROLE_PROFILE_SCRIPT } from "./role-profile-ui";
 import { ULC_NETWORK_STATUS_HTML, ULC_NETWORK_STATUS_CSS, ULC_NETWORK_STATUS_SCRIPT } from "./network-status-ui";
 import { generatedPwaResponse } from "./pwa";
 import { ULC_LINZ_PRIVACY_HTML } from "./privacy-info-ui";
@@ -332,9 +333,11 @@ ${ULC_START_HELP_HTML}
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="options" hidden>Auswahllisten</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="video-disciplines">Disziplinen</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="video-schemas">Intervallschemas</button>
+              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="role-profiles" hidden>Rollenvorlagen</button>
             </div>
 
             ${ULC_VIDEOLAB_CATALOG_HTML}
+            ${ULC_ROLE_PROFILE_HTML}
             <section class="masterdata-panel" data-masterdata-panel="options" hidden>
               <h2>Gemeinsame Auswahllisten</h2>
               <p class="settings-note">Hier werden die Auswahllisten des Übungskatalogs zentral gepflegt. Für diese Ansicht gelten ausschließlich die Stammdatenrechte.</p>
@@ -2072,6 +2075,7 @@ ${ULC_NETWORK_STATUS_CSS}
 ${ULC_START_HELP_CSS}
 ${ULC_VIDEOLAB_CSS}
 ${ULC_VIDEOLAB_CATALOG_CSS}
+${ULC_ROLE_PROFILE_CSS}
 
 .kindertraining-week-toolbar {
   display: grid;
@@ -4102,6 +4106,11 @@ function syncAppNavigationActive(section) {
 
 function refreshAppAvailability() {
   refreshAppNavigation();
+  const profileTab = document.querySelector('[data-masterdata-tab="role-profiles"]');
+  if (profileTab) {
+    profileTab.hidden = !(userAdminReady && masterdataReady);
+    if (profileTab.hidden && profileTab.classList.contains("is-active")) showMasterdataTab("athletes");
+  }
   for (const control of document.querySelectorAll('[data-open-view="video-statistics"]')) {
     control.hidden = !videoLabStatisticsReady;
     control.disabled = !videoLabStatisticsReady;
@@ -4929,6 +4938,7 @@ function showView(view) {
   videoLabStatisticsReady = false;
   // Every authentication-view transition invalidates VideoLab data and pending responses.
   document.dispatchEvent?.(new Event("ulc-videolab-session-reset"));
+  document.dispatchEvent?.(new Event("ulc-role-profiles-session-reset"));
   if (view !== "app") {
     closeCountdownSettings();
     document.body.classList.remove("countdown-screen-active");
@@ -5098,6 +5108,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 ${ULC_REGISTRATION_CALENDAR_SCRIPT}
 ${ULC_VIDEOLAB_SCRIPT}
 ${ULC_VIDEOLAB_CATALOG_SCRIPT}
+${ULC_ROLE_PROFILE_SCRIPT}
 `;
 
 /**
