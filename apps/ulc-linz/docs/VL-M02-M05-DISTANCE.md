@@ -1,0 +1,5 @@
+# VideoLab VL-M02–M05 (v17) — source candidate, no deployment
+
+One distance per time measurement; optional legacy rows unchanged. Central distance schemas are stored inside immutable catalog revisions and optionally associated with disciplines. The client must use the exact catalog revision for a run. Distances are in metres, not 3D or perspective-corrected. New clients negotiate single-distance-m-v1 before sending distance data. Null explicitly clears; absent fields from old clients preserve stored results. Existing subject, ACL and permanent-delete fences stay active. No video or calibration coordinates are uploaded.
+
+Migration 0022 (v23) only adds a nullable JSONB column, constraints and two validation triggers; table inventory unchanged. No seed data or role changes. Source-only draft; require full manifest/generator/release-policy/backup/restore checks, PG and browser tests and exact HEAD independent review before source merge. Separate protected database v23, ULC Worker and external VideoLab v17 release approvals; old time-only clients remain compatible.

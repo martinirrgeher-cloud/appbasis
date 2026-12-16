@@ -87,14 +87,14 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
     const paths = manifest.owners.flatMap(owner => owner.migrations);
     const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 51 || new Set(paths).size !== 51 ||
-        lifecycle?.schemaVersion !== 22 || lifecycle.migrations.length !== 22 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
+    if (paths.length !== 52 || new Set(paths).size !== 52 ||
+        lifecycle?.schemaVersion !== 23 || lifecycle.migrations.length !== 23 ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
       // Rehearse the upgrade with real pre-existing role grants and revokes,
       // not merely a fresh database whose permission tables are empty.
-      if(path===paths.at(-1)) await seedLegacyStatisticsRights();
+      if(path.endsWith("0021_ulc_linz_videolab_statistics_permission.sql")) await seedLegacyStatisticsRights();
       const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
       for (const statement of ddl.split("--> statement-breakpoint")) {
         if (statement.trim()) await client().unsafe(statement);
@@ -104,6 +104,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
     expect(Number(tables[0]?.n)).toBe(74);
+    expect(await repository().distanceAvailable()).toBe(true);
     expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
     const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
     expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
@@ -260,6 +261,26 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect(await repo.save(ORGANIZATION,{...measurement("vl-new-revision",REMAINING),discipline:"Sprint 60",catalogRevision:2})).toBe(true);
     expect(await repo.save(OTHER_ORGANIZATION,{...measurement("vl-foreign-revision",OTHER_ATHLETE),catalogRevision:2})).toBe(false);
     expect((await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).find(x=>x.id==="vl-offline-old")?.discipline).toBe("60 m");
+  });
+
+  it("stores, validates, preserves on legacy writes and explicitly removes one distance",async()=>{
+    const repo=repository(),catalog=await repo.listCatalog(ORGANIZATION);
+    // Reuse the exact current revision later only via old snapshot; no global test revision change.
+    const ds={id:"step3",name:"3. Schritt",active:true,disciplineIds:["d60"]};
+    const updated=await repo.saveCatalog(ORGANIZATION,catalog.revision,{disciplines:catalog.disciplines,schemas:catalog.schemas,distanceSchemas:[ds]});
+    expect(updated?.distanceSchemas).toEqual([ds]);
+    const run={...measurement("vl-distance-one",ATHLETE),catalogRevision:updated!.revision,discipline:updated!.disciplines[0]!.name,distancePolicy:"single-distance-m-v1" as const,distance:{schemaId:ds.id,schemaName:ds.name,meters:1.86}};
+    expect(await repo.save(ORGANIZATION,run)).toBe(true);
+    const get=async()=>(await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).find(x=>x.id===run.id)?.distance;
+    expect(await get()).toEqual(run.distance);
+    expect(await repo.save(ORGANIZATION,{...run,distance:{...run.distance,schemaId:"unknown"},revisionMs:run.revisionMs+1})).toBe(false);
+    const {distance,distancePolicy,...legacy}=run;
+    expect(await repo.save(ORGANIZATION,{...legacy,revisionMs:run.revisionMs+2})).toBe(true);
+    expect(await get()).toEqual(distance);
+    expect(await repo.save(ORGANIZATION,{...run,distance:null,revisionMs:run.revisionMs+3})).toBe(true);
+    expect(await get()).toBeNull();
+    await expect(client().unsafe("UPDATE ulc_linz_video_measurement SET distance_result=$2::jsonb WHERE id=$1",[run.id,JSON.stringify({...distance,schemaName:"wrong"})])).rejects.toThrow();
+    await repo.remove(ORGANIZATION,run.id);
   });
 
   it("authorizes only active membership and supports explicit grant revocation", async () => {
