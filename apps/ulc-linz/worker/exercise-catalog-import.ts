@@ -24,6 +24,8 @@ import {
   ULC_EXERCISE_CATALOG_PARAMETER_HEADERS,
 } from "./exercise-catalog-exchange";
 import { ULC_EXERCISE_DEFAULT_OPTIONS } from "./exercise-catalog-options";
+import { prepareUlcSingleSheetWorkbookIfPresent } from "./exercise-catalog-single-sheet";
+import type { UlcImportSimilarityRef } from "./exercise-catalog-import-similarities";
 import type {
   UlcExerciseCatalogOverview,
   UlcExerciseCatalogTrainingGroup,
@@ -98,11 +100,14 @@ export interface UlcExerciseCatalogImportPreviewRow {
   readonly reason: "new" | "changed" | "unchanged" | "invalid";
   readonly draft: UlcExerciseCatalogImportDraft;
   readonly issues: readonly UlcExerciseCatalogImportIssue[];
+  /** Present only for the single-sheet import. File-local refs are never IDs. */
+  readonly similarityTargets?: readonly UlcImportSimilarityRef[];
 }
 
 export interface UlcExerciseCatalogImportPreview {
   readonly contractVersion: typeof ULC_EXERCISE_CATALOG_EXCHANGE_VERSION;
   readonly applyAvailable: false;
+  readonly singleSheet?: true;
   readonly summary: {
     readonly rows: number;
     readonly create: number;
@@ -219,7 +224,15 @@ export async function previewUlcExerciseCatalogImport(
     );
   }
 
-  const workbook = await readWorkbook(bytes);
+  const incomingWorkbook=await readWorkbook(bytes);
+  let preparation: ReturnType<typeof prepareUlcSingleSheetWorkbookIfPresent>;
+  try {
+    preparation=prepareUlcSingleSheetWorkbookIfPresent(incomingWorkbook,catalog);
+  } catch(error) {
+    throw new UlcExerciseCatalogImportFileError("INVALID_EXCHANGE_CONTRACT",
+      error instanceof Error?error.message:"Die einblättrige Datei ist ungültig.");
+  }
+  const {workbook,similarities}=preparation;
   const contractVersion = validateWorkbookContract(workbook);
 
   const exerciseRows = dataRowsWithHeader(
@@ -378,8 +391,16 @@ export async function previewUlcExerciseCatalogImport(
   }
 
   const rows: UlcExerciseCatalogImportPreviewRow[] = [];
+  const sourceNames=new Map(exercises.map(source=>[source.recordKey,source.name] as const));
   for (const source of exercises) {
-    const rowIssues = [...source.issues];
+    const plan=similarities?.get(source.recordKey);
+    const rowIssues = [...source.issues,...(plan?.issues??[])];
+    const pending=plan?.targets.filter(target=>target.kind==="new")??[];
+    for(const target of pending) {
+      if(target.kind==="new")rowIssues.push(issue("warning","IMPORT_NEW_SIMILAR_EXERCISE",
+        "Ähnliche Übung aus dieser Datei: "+(sourceNames.get(target.recordKey)??"Unbekannt")+". Wird beim Import automatisch verknüpft.",
+        "Übungen",source.rowNumber,"Ähnliche Übung"));
+    }
     const resolvedGroups = resolveGroups(
       source,
       groupsByKey.get(source.recordKey) ?? [],
@@ -559,7 +580,7 @@ export async function previewUlcExerciseCatalogImport(
     const unchanged =
       normalized !== null &&
       existing !== null &&
-      sameImportableExercise(existing, normalized);
+      sameImportableExercise(existing, normalized) && pending.length===0;
     if (
       normalized !== null &&
       normalized.isActive === false &&
@@ -614,6 +635,7 @@ export async function previewUlcExerciseCatalogImport(
           existing?.id ?? null,
         ),
         issues: Object.freeze(rowIssues),
+        ...(plan===undefined?{}:{similarityTargets:plan.targets}),
       }),
     );
   }
@@ -622,6 +644,7 @@ export async function previewUlcExerciseCatalogImport(
   return Object.freeze({
     contractVersion: ULC_EXERCISE_CATALOG_EXCHANGE_VERSION,
     applyAvailable: false,
+    ...(similarities===undefined?{}:{singleSheet:true as const}),
     summary: Object.freeze({
       rows: rows.length,
       create: rows.filter((row) => row.action === "create").length,
@@ -689,7 +712,7 @@ export async function createUlcExerciseCatalogImportPreviewToken(
   });
   const stateDigest = await sha256Hex(new TextEncoder().encode(catalogState));
   const tokenSource = new TextEncoder().encode(
-    "appbasis.exercise-catalog.import-apply/v1\n" +
+    "appbasis.exercise-catalog.import-apply/v2\n" +
       fileDigest +
       "\n" +
       stateDigest,
@@ -1209,6 +1232,7 @@ async function readWorkbook(
     try {
       return await readXlsxWorkbook(bytes, {
         decodeDates: false,
+        maxColumnIndex: 1420,
       });
     } catch (error) {
       if (error instanceof XlsxReadError) {

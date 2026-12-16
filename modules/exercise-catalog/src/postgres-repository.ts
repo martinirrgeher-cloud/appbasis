@@ -79,15 +79,18 @@ export class PostgresExerciseCatalogRepository
   readonly #client: ExerciseCatalogPostgresClient;
   readonly #favoriteFenceMode: ExerciseCatalogFavoriteFenceMode;
   readonly #usageWriteMode: ExerciseCatalogUsageWriteMode;
+  readonly #catalogImportTransaction: ExerciseCatalogPostgresQueryClient | undefined;
 
   constructor(
     client: ExerciseCatalogPostgresClient,
     options: Readonly<{
       favoriteFenceMode?: ExerciseCatalogFavoriteFenceMode;
       usageWriteMode?: ExerciseCatalogUsageWriteMode;
+      catalogImportTransaction?: ExerciseCatalogPostgresQueryClient;
     }> = {},
   ) {
     this.#client = client;
+    this.#catalogImportTransaction=options.catalogImportTransaction;
     const mode = options.favoriteFenceMode ?? "legacy-unprotected";
     if (
       mode !== "legacy-unprotected" &&
@@ -114,6 +117,20 @@ export class PostgresExerciseCatalogRepository
     this.#usageWriteMode = usageMode;
   }
 
+  // Import-only binding: do not open a second connection or start a read-only
+  // nested transaction. The caller owns the outer transaction and its locks.
+  #catalogSnapshot<T>(read:(tx:ExerciseCatalogPostgresQueryClient)=>Promise<T>):Promise<T>{
+    if(this.#catalogImportTransaction)return read(this.#catalogImportTransaction);
+    return this.#client.begin(async tx=>{
+      await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      return read(tx);
+    });
+  }
+
+  #catalogMutation<T>(write:(tx:ExerciseCatalogPostgresQueryClient)=>Promise<T>):Promise<T>{
+    return this.#catalogImportTransaction?write(this.#catalogImportTransaction):this.#client.begin(write);
+  }
+
   async listItems(
     organizationId: string,
   ): Promise<readonly ExerciseCatalogItem[]> {
@@ -124,10 +141,7 @@ export class PostgresExerciseCatalogRepository
     organizationId: string,
     principalId: string,
   ) {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#catalogSnapshot(async (transaction) => {
       const items = await readItems(transaction, organizationId);
       const favoriteExerciseIds = await readFavoriteExerciseIds(
         transaction,
@@ -155,12 +169,9 @@ export class PostgresExerciseCatalogRepository
     principalId: string,
     exerciseId: string,
   ) {
-    return this.#client.begin(async (transaction) => {
+    return this.#catalogSnapshot(async (transaction) => {
       // Preserve the overview's item/favorite consistency without reading
       // any other exercise or principal's favorite entries.
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
       const item = (await readItems(transaction, organizationId, exerciseId))[0];
       if (item === undefined) {
         return Object.freeze({ item: undefined, isFavorite: false });
@@ -182,7 +193,7 @@ export class PostgresExerciseCatalogRepository
   }
 
   async createItem(item: ExerciseCatalogItem): Promise<ExerciseCatalogItem> {
-    await this.#client.begin(async (transaction) => {
+    await this.#catalogMutation(async (transaction) => {
       const rows = await transaction.unsafe(
         `INSERT INTO appbasis_exercise_catalog_item (
            id, organization_id, name, category_key, subcategory, difficulty_key,
@@ -210,7 +221,7 @@ export class PostgresExerciseCatalogRepository
     exerciseId: string,
     update: (current: ExerciseCatalogItem) => ExerciseCatalogItem,
   ): Promise<ExerciseCatalogItem | undefined> {
-    return this.#client.begin(async (transaction) => {
+    return this.#catalogMutation(async (transaction) => {
       const items = await readItems(
         transaction,
         organizationId,

@@ -66,8 +66,8 @@ const CONTRACTS = Object.freeze([
     name: "one-sheet import allows inactive options only on same old row",
     file: "exercise-catalog-single-sheet.ts",
     markers: [
-      "const stored=catalog.items.find(item=>NORMALIZE(item.name)===NORMALIZE(name));",
       "const retained=(kind:UlcExerciseOption",
+      "o.isActive||(stored&&predicate(o))",
       "stored?.equipment.includes(o.label)===true",
     ],
   },
@@ -151,6 +151,18 @@ export function assertK03cSharedFeatureContracts(trees) {
         assert.ok(source.includes(marker),
           "K03c parity drift in " + mode + "/" + contract.file +
           " (" + contract.name + "): " + marker);
+      if (contract.file === "exercise-catalog-single-sheet.ts") {
+        const markers = mode === "canonical" ? [
+          'const similarities=planUlcImportSimilarities(sources,catalog.items);',
+          'const planned=similarities.get("excel-zeile-"+row.rowNumber);',
+          'const source=planned.source;',
+          'const stored=source?.kind==="existing"?catalog.items.find(item=>item.id===source.id):undefined;',
+        ] : [
+          'const stored=catalog.items.find(item=>NORMALIZE(item.name)===NORMALIZE(name));',
+        ];
+        for (const marker of markers) assert.ok(source.includes(marker),
+          "K03c same-row inactive option guard missing in " + mode + ": " + marker);
+      }
       if (contract.file === "training-blocks-service.ts") {
         if (mode === "canonical") {
           const start = source.indexOf("    async update(");
@@ -286,6 +298,12 @@ test("B36 canonical source guards reject simulated unsafe Stage/Production varia
   signed.set("training-blocks-service.ts",
     signed.get("training-blocks-service.ts").replace(
       "previous.revision.category ?? null", "previous?.revision.category??null"));
+  // AP7 canonical selects a stored row by the typed, unambiguous plan.
+  // Keep the historical signed lookup as a separate synthetic control.
+  signed.set("exercise-catalog-single-sheet.ts",
+    signed.get("exercise-catalog-single-sheet.ts").replace(
+      'const stored=source?.kind==="existing"?catalog.items.find(item=>item.id===source.id):undefined;',
+      'const stored=catalog.items.find(item=>NORMALIZE(item.name)===NORMALIZE(name));'));
   const normal = { canonical, stage: signed, production: new Map(signed) };
   assert.equal(assertK03cSharedFeatureContracts(normal).length,CONTRACTS.length);
 
@@ -327,6 +345,22 @@ test("B36 canonical source guards reject simulated unsafe Stage/Production varia
   assert.throws(()=>assertK03cAdmissionBoundaries({
     ...normal,canonical:noCanonicalDeleteDenial,
   }),/canonical default DELETE denial absent/);
+
+  const wrongStoredExercise = new Map(canonical);
+  wrongStoredExercise.set("exercise-catalog-single-sheet.ts",
+    wrongStoredExercise.get("exercise-catalog-single-sheet.ts").replace(
+      'const stored=source?.kind==="existing"?catalog.items.find(item=>item.id===source.id):undefined;',
+      'const stored=catalog.items[0];'));
+  assert.throws(()=>assertK03cSharedFeatureContracts({
+    ...normal,canonical:wrongStoredExercise,
+  }),/K03c same-row inactive option guard missing in canonical/);
+  const unguardedInactiveOption = new Map(canonical);
+  unguardedInactiveOption.set("exercise-catalog-single-sheet.ts",
+    unguardedInactiveOption.get("exercise-catalog-single-sheet.ts").replace(
+      "o.isActive||(stored&&predicate(o))","true"));
+  assert.throws(()=>assertK03cSharedFeatureContracts({
+    ...normal,canonical:unguardedInactiveOption,
+  }),/K03c parity drift/);
 
   const damagedSigned = new Map(signed);
   damagedSigned.set("training-blocks-service.ts",

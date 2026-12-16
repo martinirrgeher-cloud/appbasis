@@ -48,6 +48,7 @@ import {
   ULC_EXERCISE_CATALOG_XLSX_CONTENT_TYPE,
   type UlcExerciseCatalogExchangeMode,
 } from "./exercise-catalog-exchange";
+import { createUlcExerciseCatalogSingleSheetWorkbook } from "./exercise-catalog-single-sheet";
 import {
   readUlcFilteredExportItemIds,
   selectUlcFilteredExportCatalog,
@@ -3775,7 +3776,9 @@ async function exerciseCatalogWorkbookResponse(
   if (selectedCatalog === null) {
     return invalidExerciseCatalogInput();
   }
-  const workbook = createUlcExerciseCatalogWorkbook(selectedCatalog, mode);
+  const workbook = runtime.exerciseCatalogOptions===undefined
+    ? createUlcExerciseCatalogWorkbook(selectedCatalog,mode)
+    : createUlcExerciseCatalogSingleSheetWorkbook(catalog,mode,selectedCatalog.items);
   const responseBytes = new Uint8Array(workbook.byteLength);
   responseBytes.set(workbook);
 
@@ -3862,6 +3865,7 @@ async function exerciseCatalogImportPreviewResponse(
         apply: {
           available:
             preview.summary.errors === 0 &&
+            (!preview.singleSheet || runtime.exerciseCatalogImportTransaction!==undefined) &&
             preview.summary.create + preview.summary.update > 0,
           previewToken,
         },
@@ -3954,25 +3958,23 @@ async function exerciseCatalogImportApplyResponse(
       request,
       ULC_EXERCISE_CATALOG_IMPORT_MAX_FILE_BYTES,
     );
-    const catalog = await runtime.exerciseCatalog.list(
-      access.organizationId,
-      access.actorPrincipalId,
-    );
-    const preview = await previewUlcExerciseCatalogImport(bytes, catalog);
-    const actualPreviewToken =
-      await createUlcExerciseCatalogImportPreviewToken(
-        bytes,
-        catalog,
-        access.organizationId,
-      );
-    const result = await applyUlcExerciseCatalogImportPreview({
-      preview,
-      expectedPreviewToken,
-      actualPreviewToken,
-      organizationId: access.organizationId,
-      actorPrincipalId: access.actorPrincipalId,
-      service: runtime.exerciseCatalog,
-    });
+    const run=async(service:Pick<GeneratedPostgresApplicationRuntime["exerciseCatalog"],"list"|"create"|"update">,atomic:boolean)=>{
+      const catalog=await service.list(access.organizationId,access.actorPrincipalId);
+      const preview=await previewUlcExerciseCatalogImport(bytes,catalog);
+      const actualPreviewToken=await createUlcExerciseCatalogImportPreviewToken(bytes,catalog,access.organizationId);
+      return applyUlcExerciseCatalogImportPreview({
+        preview,expectedPreviewToken,actualPreviewToken,organizationId:access.organizationId,
+        actorPrincipalId:access.actorPrincipalId,service,atomic,
+      });
+    };
+    const result=runtime.exerciseCatalogImportTransaction===undefined
+      ? await run(runtime.exerciseCatalog,false)
+      : await runtime.exerciseCatalogImportTransaction(access.organizationId,service=>run(service,true)).catch(error=>{
+        if(error instanceof UlcExerciseCatalogImportFileError || error instanceof UlcExerciseCatalogImportApplyError)throw error;
+        // Transport failure at COMMIT may have unknown outcome. Do not claim rollback.
+        throw new UlcExerciseCatalogImportApplyError("INVALID_IMPORT_PREVIEW",
+          "Der Import konnte nicht bestätigt werden. Bitte Katalog neu laden und Datei erneut prüfen.");
+      });
     return Response.json(
       { result },
       {

@@ -277,18 +277,20 @@ export function createUlcExerciseCatalogService({
         await options.withWriteLock(organizationId,updateWithCheckedOptionLock);
     },
 
-    deactivate(
+    async deactivate(
       organizationId: string,
       exerciseId: string,
     ): Promise<void> {
-      return repository.deactivate(organizationId, exerciseId);
+      const mutate=()=>repository.deactivate(organizationId,exerciseId);
+      return options===undefined?mutate():await options.withWriteLock(organizationId,mutate);
     },
 
-    reactivate(
+    async reactivate(
       organizationId: string,
       exerciseId: string,
     ): Promise<void> {
-      return repository.reactivate(organizationId, exerciseId);
+      const mutate=()=>repository.reactivate(organizationId,exerciseId);
+      return options===undefined?mutate():await options.withWriteLock(organizationId,mutate);
     },
 
     findDuplicateCandidates(

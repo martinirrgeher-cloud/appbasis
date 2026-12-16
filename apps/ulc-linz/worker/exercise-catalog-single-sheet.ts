@@ -23,6 +23,7 @@ import {
   ULC_EXERCISE_CATALOG_EXTENSION_HEADERS,
 } from "./exercise-catalog-exchange";
 import type { UlcExerciseCatalogOverview } from "./exercise-catalog-service";
+import { planUlcImportSimilarities, normalizeUlcImportExerciseName, type UlcImportSimilarityPlanRow } from "./exercise-catalog-import-similarities";
 
 type Mode = "template"|"export";
 type Row = XlsxSheetRow;
@@ -52,10 +53,10 @@ function active(catalog:UlcExerciseCatalogOverview,kind:Option["kind"]):readonly
 function uniq(values:readonly string[]):readonly string[]{
   return [...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,"de"));
 }
-function ensureUniqueLabels(values:readonly string[],kind:string):void{
+function ensureUniqueLabels(values:readonly string[],kind:string,normalize=NORMALIZE):void{
   const seen=new Set<string>();
   for(const name of values){
-    const normalized=NORMALIZE(name);
+    const normalized=normalize(name);
     if(seen.has(normalized))fail(kind+" enthält doppelte Bezeichnungen: "+name);
     seen.add(normalized);
   }
@@ -195,7 +196,10 @@ function singleSheetXml(catalog:UlcExerciseCatalogOverview,rows:string[][],count
     validationCount++;
     const values=lists[i]!;
     const src='$'+colName(start+i)+'$2:$'+colName(start+i)+'$'+(1+values.length);
-    return '<dataValidation type="list" allowBlank="1" showDropDown="0" showErrorMessage="1" errorStyle="stop" sqref="'+
+    // New exercise names are not yet in the stored dropdown. Permit free text
+    // only in the similarity columns; all other option lists stay restrictive.
+    const errorSettings=i===5?'showErrorMessage="0"':'showErrorMessage="1" errorStyle="stop"';
+    return '<dataValidation type="list" allowBlank="1" showDropDown="0" '+errorSettings+' sqref="'+
       colName(c)+'2:'+colName(c)+VALIDATION_ROWS+'"><formula1>'+esc(src)+'</formula1></dataValidation>';
   }).join("");
   const widths=h.map((x,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+
@@ -215,13 +219,14 @@ function singleSheetXml(catalog:UlcExerciseCatalogOverview,rows:string[][],count
 }
 export function createUlcExerciseCatalogSingleSheetWorkbook(
   catalog:UlcExerciseCatalogOverview,mode:Mode,
+  exportItems:readonly CatalogItem[]=catalog.items,
 ):Uint8Array{
-  const counts=slotCounts(catalog,mode);
+  const counts=slotCounts({...catalog,items:exportItems},mode);
   const headers=columnsFor(counts);
   const rows=[headers];
   if(mode==="export"){
-    ensureUniqueLabels(catalog.items.map(x=>x.name),"Übungsname");
-    for(const item of [...catalog.items].sort((a,b)=>a.name.localeCompare(b.name,"de")))
+    ensureUniqueLabels(catalog.items.map(x=>x.name),"Übungsname",normalizeUlcImportExerciseName);
+    for(const item of [...exportItems].sort((a,b)=>a.name.localeCompare(b.name,"de")))
       rows.push(valuesFor(item,catalog,counts));
   }
   const xml=singleSheetXml(catalog,rows,counts);
@@ -263,9 +268,14 @@ function requireSheetLayout(headers:readonly string[]):Counts{
   return counts;
 }
 function cell(cells:readonly string[],i:number):string{return (cells[i]??"").trim();}
+export interface UlcSingleSheetImportPreparation {
+  readonly workbook: ReadonlyMap<string,readonly Row[]>;
+  readonly similarities?: ReadonlyMap<string,UlcImportSimilarityPlanRow>;
+}
+
 function convertRows(
   rows:readonly Row[],catalog:UlcExerciseCatalogOverview,
-):ReadonlyMap<string,readonly Row[]>{
+):UlcSingleSheetImportPreparation{
   const headerRow=rows[0];
   if(!headerRow)throw Error("Die Datei hat keine Überschrift.");
   const headerCells=headerRow.cells.map(v=>(v??"").trim());
@@ -276,18 +286,30 @@ function convertRows(
   const gr:Row[]=[{rowNumber:1,cells:[...ULC_EXERCISE_CATALOG_GROUP_HEADERS]}];
   const pa:Row[]=[{rowNumber:1,cells:[...ULC_EXERCISE_CATALOG_PARAMETER_HEADERS]}];
   const ext:Row[]=[{rowNumber:1,cells:[...ULC_EXERCISE_CATALOG_EXTENSION_HEADERS]}];
+  // Pass one: collect every populated source row before resolving names.
+  const similarStart=BASICS.length+counts.material+counts.group+counts.video;
+  const sources=rows.slice(1).flatMap(row=>{
+    const cells=row.cells.slice(0,width).map(s=>(s??"").trim());
+    if(!cells.some(Boolean))return [];
+    const name=cell(cells,0);
+    if(!name)fail("Übungsname fehlt in Zeile "+row.rowNumber+".");
+    return [{
+      recordKey:"excel-zeile-"+row.rowNumber,rowNumber:row.rowNumber,name,
+      similarNames:cells.slice(similarStart,similarStart+counts.similar).filter(Boolean),
+    }];
+  });
+  const similarities=planUlcImportSimilarities(sources,catalog.items);
   // Inactive choices remain valid only on the SAME stored exercise row.
   // The spreadsheet dropdowns remain active-only; old exports can roundtrip.
-  const normalizedNames=new Set<string>();
   for(const row of rows.slice(1)){
     const cs=row.cells.slice(0,width).map(s=>(s??"").trim());
     if(!cs.some(Boolean))continue; // ignore hidden source lists
     const name=cell(cs,0);
     if(!name)fail("Übungsname fehlt in Zeile "+row.rowNumber+".");
-    if(normalizedNames.has(NORMALIZE(name)))
-      fail("Doppelter Übungsname in der Datei: "+name+".");
-    normalizedNames.add(NORMALIZE(name));
-    const stored=catalog.items.find(item=>NORMALIZE(item.name)===NORMALIZE(name));
+    const planned=similarities.get("excel-zeile-"+row.rowNumber);
+    if(!planned)throw Error("Ähnlichkeitsplanung fehlt für Zeile "+row.rowNumber+".");
+    const source=planned.source;
+    const stored=source?.kind==="existing"?catalog.items.find(item=>item.id===source.id):undefined;
     const retained=(kind:UlcExerciseOption["kind"],predicate:(o:UlcExerciseOption)=>boolean)=>
       options(catalog).filter(o=>o.kind===kind&&(o.isActive||(stored&&predicate(o))));
     const cats=retained("category",o=>stored?.categoryKey===o.key);
@@ -313,7 +335,7 @@ function convertRows(
     for(const material of equipment)byLabel(mats,material,"Material");
     const groups=gather(counts.group);
     const videos=gather(counts.video);
-    const similars=gather(counts.similar);
+    gather(counts.similar); // Already resolved by the complete file-local plan.
     const paramRows:Row[]=[];
     const key="excel-zeile-"+row.rowNumber;
     for(let n=0;n<counts.parameter;n++){
@@ -346,7 +368,7 @@ function convertRows(
       gr.push({rowNumber:row.rowNumber,cells:[key,"",name,resolved.id,resolved.name]});
     }
     for(const p of paramRows)pa.push(p);
-    const ids=similars.map(value=>byName(catalog.items,value,"Ähnliche Übung").id);
+    const ids=planned.targets.flatMap(ref=>ref.kind==="existing"?[ref.id]:[]);
     ext.push({rowNumber:row.rowNumber,cells:[
       key,difficulty,videos.slice(1).join("; "),ids.join("; "),
     ]});
@@ -361,12 +383,29 @@ function convertRows(
     {rowNumber:1,cells:["Hinweis","Wert"]},
     {rowNumber:2,cells:["AppBasis-Vertrag",ULC_EXERCISE_CATALOG_EXCHANGE_VERSION]},
   ]);
-  return m;
+  return {workbook:m,similarities};
 }
+
+export function prepareUlcSingleSheetWorkbookIfPresent(
+  workbook:ReadonlyMap<string,readonly Row[]>,
+  catalog:UlcExerciseCatalogOverview,
+):UlcSingleSheetImportPreparation{
+  if(workbook.size!==1||!workbook.has("Übungen"))return {workbook}; // v1-v3 unchanged
+  return convertRows(workbook.get("Übungen")!,catalog);
+}
+
+/** Compatibility with historical converter-only callers. Never silently drop
+ * unresolved references from a file when the caller cannot carry the plan. */
 export function convertUlcSingleSheetWorkbookIfPresent(
   workbook:ReadonlyMap<string,readonly Row[]>,
   catalog:UlcExerciseCatalogOverview,
 ):ReadonlyMap<string,readonly Row[]>{
-  if(workbook.size!==1||!workbook.has("Übungen"))return workbook; // v1-v3 unchanged
-  return convertRows(workbook.get("Übungen")!,catalog);
+  const prepared=prepareUlcSingleSheetWorkbookIfPresent(workbook,catalog);
+  for(const plan of prepared.similarities?.values()??[]){
+    const error=plan.issues.find(issue=>issue.level==="error");
+    if(error)fail("Zeile "+error.row+": "+error.message);
+    if(plan.targets.some(target=>target.kind==="new"))
+      fail("Neue Ähnlichkeitsverweise benötigen den zweiphasigen Import.");
+  }
+  return prepared.workbook;
 }

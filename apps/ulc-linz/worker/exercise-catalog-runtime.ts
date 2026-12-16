@@ -7,6 +7,7 @@ import {
   type ExerciseCatalogPrivateMedia,
   type ExerciseCatalogRepository,
   type ExerciseCatalogPostgresClient,
+  type ExerciseCatalogPostgresQueryClient,
   type ExerciseCatalogUsageEvent,
   type ExerciseCatalogUsageSummary,
   type RecordExerciseCatalogUsageInput,
@@ -51,11 +52,15 @@ export function createUlcExerciseCatalogRuntimeRepository({
   mode,
   sql,
   vocabulary,
+  catalogImportTransaction,
 }: {
   readonly mode: UlcExerciseCatalogRuntimeMode;
   readonly sql: UlcExerciseCatalogSqlClient & ExerciseCatalogPostgresClient;
   readonly vocabulary?: {list(org:string):Promise<readonly UlcExerciseOption[]>};
+  readonly catalogImportTransaction?: ExerciseCatalogPostgresQueryClient;
 }): UlcExerciseCatalogRepository {
+  if(catalogImportTransaction && mode!=="standard-module-protected-preview" && mode!=="standard-module-protected-production")
+    throw new Error("Atomic import requires protected catalog mode.");
   if (mode === "legacy") {
     return new PostgresUlcExerciseCatalogRepository(sql);
   }
@@ -78,6 +83,7 @@ export function createUlcExerciseCatalogRuntimeRepository({
       new PostgresExerciseCatalogRepository(sql, {
         favoriteFenceMode: "require-catalog-erasure-marker",
         usageWriteMode: "require-explicit-subject",
+        ...(catalogImportTransaction===undefined?{}:{catalogImportTransaction}),
       }),
       vocabulary,
     );
