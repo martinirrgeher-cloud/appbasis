@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,rmSync,renameSync,writeFileSync} fro
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -24,6 +24,7 @@ import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   V3_COORDINATED_MODE,V3_COORDINATED_PREFIX,V3_COORDINATED_FINAL,
+  AP57_MODE,AP57_BASELINE,AP57_PREFIX,AP57_FINAL,
 } from "./ulc-linz-release-v2-admission.mjs";
 
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
@@ -895,4 +896,90 @@ test("R7 documentation proof checks complete reviewed and merged inventories and
   mode="120000";assert.throws(()=>verifyInertDocumentationTree(request),/regular non-executable/);
   mode="100644";treeDiff=path;assert.throws(()=>verifyInertDocumentationTree(request),/source tree mismatch/);
   treeDiff="";refSha=before;assert.throws(()=>verifyInertDocumentationTree(request),/SHA differs/);
+});
+
+
+test("AP5/AP7: exact reviewed four-squash chain, inert docs and critical final policy only",()=>{
+  const commits=["1".repeat(40),"2".repeat(40),"3".repeat(40),genericMain];
+  const segments=AP57_PREFIX.map((pin,i)=>{
+    const source=maintenancePr(pin.number,commits[i],pin.head);
+    source.head.ref=pin.branch;
+    return {pr:source,previousSha:i===0?AP57_BASELINE.sourceSha:commits[i-1],
+      changes:pin.paths,verifiedPRGates:true,verifiedMainCI:true,verifiedSourceTree:true,
+      verifiedReview:!pin.documentation,verifiedDocumentationTree:pin.documentation,
+      verifiedDocumentationReview:pin.documentation};
+  });
+  const finalPr=maintenancePr(1000,genericMain,HEAD);
+  finalPr.head.ref="audit/ulc-r7-docs-admission-20261215";
+  const evidence={mode:AP57_MODE,segments,finalChanges:AP57_FINAL,verifiedFinalSourceTree:true};
+  const changes=[...segments.flatMap(x=>x.changes),...AP57_FINAL];
+  const candidate={...good,baseline:AP57_BASELINE,mainSha:genericMain,pr:finalPr,
+    compare:{status:"ahead",total_commits:4,commits:commits.map(sha=>({sha}))},
+    changes,maintenanceEvidence:evidence};
+  assert.equal(changes.length,28);
+  assert.equal(changes.filter(x=>x.status==="A").length,5);
+  assert.equal(admitV2Release(candidate).sourceMode,AP57_MODE);
+  assert.equal(admitV2Release(candidate).risk,"CRITICAL");
+  for(const field of Object.keys(AP57_BASELINE)){
+    fail({...candidate,baseline:{...AP57_BASELINE,[field]:null}});
+  }
+  for(const field of ["verifiedPRGates","verifiedMainCI","verifiedSourceTree",
+    "verifiedDocumentationTree","verifiedDocumentationReview"]){
+    fail({...candidate,maintenanceEvidence:{...evidence,
+      segments:[{...segments[0],[field]:false},...segments.slice(1)]}});
+  }
+  for(const i of [1,2]){
+    for(const field of ["verifiedPRGates","verifiedMainCI","verifiedSourceTree","verifiedReview"]){
+      fail({...candidate,maintenanceEvidence:{...evidence,
+        segments:segments.map((s,j)=>j===i?{...s,[field]:false}:s)}});
+    }
+    fail({...candidate,maintenanceEvidence:{...evidence,segments:segments.map((s,j)=>
+      j===i?{...s,pr:{...s.pr,head:{...s.pr.head,sha:"e".repeat(40)}}}:s)}});
+  }
+  fail({...candidate,maintenanceEvidence:{...evidence,segments:[segments[0],segments[2],segments[1]]}});
+  fail({...candidate,maintenanceEvidence:{...evidence,verifiedFinalSourceTree:false}});
+  fail({...candidate,maintenanceEvidence:{...evidence,finalChanges:AP57_FINAL.slice(1)}});
+  fail({...candidate,maintenanceEvidence:{...evidence,mode:"reviewed-bounded-app-chain"}});
+  fail({...candidate,pr:{...finalPr,number:1002}});
+  fail({...candidate,issueComments:[summary("e".repeat(40))]});
+  fail({...candidate,mainCiPassed:false});
+  fail({...candidate,changes:changes.slice(1)});
+  fail({...candidate,changes:[...changes,{path:"apps/ulc-linz/worker/auth.ts",status:"M"}]});
+  fail({...candidate,changes:changes.map(x=>x.status==="A"?{...x,status:"M"}:x)});
+  const wrong={...segments[2],changes:segments[2].changes.map((x,i)=>i===0?
+    {...x,path:"apps/ulc-linz/worker/auth.ts"}:x)};
+  fail({...candidate,changes:[...segments[0].changes,...segments[1].changes,...wrong.changes,...AP57_FINAL],
+    maintenanceEvidence:{...evidence,segments:[segments[0],segments[1],wrong]}});
+});
+
+test("AP5/AP7 source proof: exact original and squash inventories, retained SHA, regular added/modified blobs",()=>{
+  const before=AP57_BASELINE.sourceSha,previous="1".repeat(40),head="2".repeat(40),after="3".repeat(40);
+  const files=[{path:"apps/ulc-linz/worker/postgres.ts",status:"M"},
+    {path:"apps/ulc-linz/test/exercise-catalog-import-ap7.test.ts",status:"A"}];
+  const diff=files.map(x=>x.status+"\t"+x.path).join("\n");
+  let base=before,refSha=head,treeDiff="",reviewExtra="",mergeExtra="",mode="100644",unexpectedExisting=false;
+  const requests=[];
+  const fetchPullRef=ref=>requests.push(ref);
+  const runGit=(...args)=>{
+    if(args[0]==="rev-parse")return refSha;
+    if(args[0]==="merge-base")return base;
+    if(args[0]==="diff")return diff+(args.includes(before+".."+head)?reviewExtra:mergeExtra);
+    if(args[1]==="diff")return treeDiff;
+    if(args[1]==="ls-tree"){
+      const sha=args[2],path=args[4];
+      if(path===files[1].path&&(sha===before||sha===previous)&&!unexpectedExisting)return "";
+      return mode+" blob "+"a".repeat(40)+"\t"+path;
+    }
+    throw Error("unexpected fixture Git call");
+  };
+  const request={prNumber:1001,previousSha:previous,reviewHead:head,mergedSha:after,files,runGit,fetchPullRef};
+  assert.equal(verifyAp57SourceTree(request),true);
+  assert.deepEqual(requests,["refs/pull/1001/head"]);
+  base=previous;assert.throws(()=>verifyAp57SourceTree(request),/original review base/);base=before;
+  refSha=before;assert.throws(()=>verifyAp57SourceTree(request),/SHA differs/);refSha=head;
+  treeDiff=files[0].path;assert.throws(()=>verifyAp57SourceTree(request),/source tree mismatch/);treeDiff="";
+  reviewExtra="\nM\tAGENTS.md";assert.throws(()=>verifyAp57SourceTree(request),/inventory differs/);reviewExtra="";
+  mergeExtra="\nM\tAGENTS.md";assert.throws(()=>verifyAp57SourceTree(request),/inventory differs/);mergeExtra="";
+  mode="100755";assert.throws(()=>verifyAp57SourceTree(request),/regular non-executable/);mode="100644";
+  unexpectedExisting=true;assert.throws(()=>verifyAp57SourceTree(request),/exact add\/modify status/);
 });

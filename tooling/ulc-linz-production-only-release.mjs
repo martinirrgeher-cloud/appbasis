@@ -17,7 +17,8 @@ import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
-  isInertDocumentationChanges,verifyInertDocumentationReview}
+  isInertDocumentationChanges,verifyInertDocumentationReview,
+  AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
 import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
@@ -137,6 +138,33 @@ export function verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files,
   return runGit("--literal-pathspecs","diff","--name-only","--no-renames",
     "--no-ext-diff","--ignore-submodules=none",reviewHead,mergedSha,"--",
     ...files.map(x=>x.path)).trim()==="";
+}
+
+/** Exact reviewed-vs-squashed inventory and regular blob modes for the
+ * AP5/AP7 code and final policy PRs. Retained pull ref must still match. */
+export function verifyAp57SourceTree({prNumber,reviewHead,mergedSha,previousSha,files,
+  runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
+  must(SHA.test(previousSha||"")&&Array.isArray(files)&&files.length>0&&
+    files.every(x=>x.status==="M"||x.status==="A"),"AP5/AP7 source inventory invalid");
+  must(verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files,runGit,fetchPullRef}),
+    "AP5/AP7 source tree mismatch");
+  const base=runGit("merge-base","--all",previousSha,reviewHead).trim();
+  must(base===AP57_BASELINE.sourceSha,"AP5/AP7 original review base differs");
+  const pairs=list=>JSON.stringify(list.map(x=>[x.path,x.status])
+    .sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+  const reviewed=readChangedPaths(base+".."+reviewHead,runGit);
+  const merged=readChangedPaths(previousSha+".."+mergedSha,runGit);
+  must(pairs(reviewed)===pairs(files)&&pairs(merged)===pairs(files),
+    "AP5/AP7 reviewed or merged inventory differs");
+  for(const {path,status} of files){
+    for(const [sha,present] of [[base,status==="M"],[previousSha,status==="M"],
+      [reviewHead,true],[mergedSha,true]]){
+      const entry=runGit("--literal-pathspecs","ls-tree",sha,"--",path).trim();
+      must(present?/^100644 blob [a-f0-9]{40}\t/.test(entry)&&entry.split("\t")[1]===path:
+        entry==="","AP5/AP7 source must be a regular non-executable blob with exact add/modify status");
+    }
+  }
+  return true;
 }
 export function verifyInertDocumentationTree({prNumber,reviewHead,mergedSha,previousSha,files,
   runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
@@ -259,6 +287,7 @@ async function automaticV2Plan(){
   const v3Candidate=isV3PolicyBaseline(baseline)&&compare.status==="ahead"&&
     compare.total_commits>=2&&compare.total_commits<=7;
   const v3CoordinatedCandidate=v3Candidate&&pr.number===997&&compare.total_commits===4;
+  const ap57Candidate=isAp57CoordinatedCandidate({baseline,mainSha:sha,compare,finalPr:pr});
   // Actual reviewed-vs-squashed source trees are checked after retrieving
   // each retained PR ref; branch deletion cannot silently skip this fence.
   const requiresSourcePolicy=files=>files.some(x=>
@@ -430,10 +459,11 @@ async function automaticV2Plan(){
         })));
       const priorPolicy=requiresSourcePolicy(priorChanges);
       // The documentation exception is available only in the generic bounded
-      // app chain, never in the exact historical/critical transition modes.
+      // app chain or the specifically pinned AP5/AP7 documentation PR;
+      // never in the other exact historical/critical transition modes.
       const inertDocs=!v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&
         !vl05Candidate&&!f3Candidate&&!f31RetryCandidate&&!f2Candidate&&
-        isInertDocumentationChanges(priorChanges);
+        (!ap57Candidate||prior.number===998)&&isInertDocumentationChanges(priorChanges);
       const verifiedDocumentationTree=inertDocs&&verifyInertDocumentationTree({
         prNumber:prior.number,reviewHead:prior.head.sha,mergedSha:segmentSha,
         previousSha:preceding,files:priorChanges,
@@ -501,9 +531,12 @@ async function automaticV2Plan(){
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
-      const verifiedSourceTree=v3CoordinatedCandidate
-        ?verifyReviewedSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
-          mergedSha:segmentSha,files:priorChanges}):false;
+      const verifiedSourceTree=ap57Candidate
+        ?(inertDocs?verifiedDocumentationTree:verifyAp57SourceTree({prNumber:prior.number,
+          reviewHead:prior.head.sha,mergedSha:segmentSha,previousSha:preceding,files:priorChanges}))
+        :v3CoordinatedCandidate
+          ?verifyReviewedSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
+            mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,verifiedSourceTree,
         verifiedDocumentationTree,verifiedDocumentationReview,
@@ -515,9 +548,12 @@ async function automaticV2Plan(){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
+      ...(ap57Candidate?{verifiedFinalSourceTree:verifyAp57SourceTree({
+        prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
+        files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
       ...(v3CoordinatedCandidate?{verifiedFinalSourceTree:verifyReviewedSourceTree({
         prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,
         files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
