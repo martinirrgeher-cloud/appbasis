@@ -271,6 +271,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect(updated?.distanceSchemas).toEqual([ds]);
     const legacyCatalog=await repo.saveCatalog(ORGANIZATION,updated!.revision,{disciplines:updated!.disciplines,schemas:updated!.schemas});
     expect(legacyCatalog?.distanceSchemas).toEqual([ds]);
+    // Legacy edits must not create an invalid catalog by orphaning preserved distance associations.
+    await expect(repo.saveCatalog(ORGANIZATION,legacyCatalog!.revision,{disciplines:[],schemas:[]})).rejects.toThrow("INVALID_DISTANCE_SCHEMA");
+    expect(await repo.listCatalog(ORGANIZATION)).toEqual(legacyCatalog);
     await client().unsafe("ALTER TABLE public.ulc_linz_video_measurement DISABLE TRIGGER ulc_video_distance_fence");
     try{expect(await repo.distanceAvailable()).toBe(false);}finally{await client().unsafe("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_video_distance_fence");}
     expect(await repo.distanceAvailable()).toBe(true);

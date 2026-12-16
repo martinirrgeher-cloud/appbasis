@@ -235,7 +235,7 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(result.erasedMeasurements,1);
     assert.equal(result.residualMeasurements,0);
     assert.equal(result.permitsPromotion,false);
-    assert.deepEqual(await query("SELECT id,distance_result FROM public.ulc_linz_video_measurement ORDER BY id"),[{id:"restore-keep",distance_result:distance}]);
+    assert.deepEqual((await query("SELECT id,distance_result FROM public.ulc_linz_video_measurement ORDER BY id")).map(x=>({id:x.id,distance_result:x.distance_result})),[{id:"restore-keep",distance_result:distance}]);
     await assert.rejects(insertMeasurement("restore-deleted"),/permanently deleted/);
     await insertMeasurement("restore-new");
     const repeat=await reconcileVideoLabStatisticsRestore(sourceDb.client,db.client,controls);

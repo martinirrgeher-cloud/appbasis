@@ -301,7 +301,7 @@ export class PostgresUlcVideoLabRepository {
       EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=to_regclass('public.ulc_linz_video_measurement') AND a.attname='distance_result' AND a.atttypid='jsonb'::regtype AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull)
       AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_video_measurement') AND c.conname='ulc_video_distance_shape' AND c.contype='c' AND c.convalidated AND position('meters' in pg_catalog.pg_get_constraintdef(c.oid))>0 AND position('100000' in pg_catalog.pg_get_constraintdef(c.oid))>0)
       AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_video_catalog') AND c.conname='ulc_video_distance_catalog_shape' AND c.contype='c' AND c.convalidated AND position('distanceSchemas' in pg_catalog.pg_get_constraintdef(c.oid))>0 AND position('250' in pg_catalog.pg_get_constraintdef(c.oid))>0)
-      AND (SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid WHERE NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND NOT f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'] AND NOT has_function_privilege('public',f.oid,'EXECUTE') AND ((t.tgrelid=to_regclass('public.ulc_linz_video_measurement') AND t.tgname='ulc_video_distance_fence' AND t.tgtype=23 AND f.oid=to_regprocedure('public.ulc_video_distance_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='1c16cd1c8c354f75c0cdf12038b9f47e7e8f8bcf1e5f995ffe82cdb6393b26b7') OR (t.tgrelid=to_regclass('public.ulc_linz_video_catalog') AND t.tgname='ulc_video_distance_catalog_fence' AND t.tgtype=7 AND f.oid=to_regprocedure('public.ulc_video_distance_catalog_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='428ab427c790620367257bd8cbef0b70bdbf6c1af79c3ad0c00572c56a96d7e1')))=2 AS ready`);
+      AND (SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid WHERE NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND NOT f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'] AND NOT has_function_privilege('public',f.oid,'EXECUTE') AND ((t.tgrelid=to_regclass('public.ulc_linz_video_measurement') AND t.tgname='ulc_video_distance_fence' AND t.tgtype=23 AND f.oid=to_regprocedure('public.ulc_video_distance_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='1c16cd1c8c354f75c0cdf12038b9f47e7e8f8bcf1e5f995ffe82cdb6393b26b7') OR (t.tgrelid=to_regclass('public.ulc_linz_video_catalog') AND t.tgname='ulc_video_distance_catalog_fence' AND t.tgtype=7 AND f.oid=to_regprocedure('public.ulc_video_distance_catalog_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='7e3b5913d0c4112b3761393b2018ddd789aa1b5a2474325d05d58a033fd62dd2')))=2 AS ready`);
     return rows[0]?.ready===true;
   }
 
@@ -323,11 +323,18 @@ export class PostgresUlcVideoLabRepository {
     const catalog=parseVideoLabCatalog(draft);
     if(catalog.distanceSchemas!==undefined&&!(await this.distanceAvailable()))
       throw new VideoLabValidationError("DISTANCE_MIGRATION_REQUIRED");
-    const rows=await this.sql.unsafe(
-      "INSERT INTO ulc_linz_video_catalog(organization_id,revision,catalog) SELECT $1,$2::integer+1,$3::jsonb WHERE $2::integer=COALESCE((SELECT max(revision) FROM ulc_linz_video_catalog WHERE organization_id=$1),0) ON CONFLICT(organization_id,revision) DO NOTHING RETURNING revision,catalog",
-      [organizationId,expectedRevision,JSON.stringify(catalog)],
-    );
-    return rows.length?{...parseVideoLabCatalog(rows[0]?.catalog??catalog),revision:expectedRevision+1}:null;
+    try{
+      const rows=await this.sql.unsafe(
+        "INSERT INTO ulc_linz_video_catalog(organization_id,revision,catalog) SELECT $1,$2::integer+1,$3::jsonb WHERE $2::integer=COALESCE((SELECT max(revision) FROM ulc_linz_video_catalog WHERE organization_id=$1),0) ON CONFLICT(organization_id,revision) DO NOTHING RETURNING revision,catalog",
+        [organizationId,expectedRevision,JSON.stringify(catalog)],
+      );
+      return rows.length?{...parseVideoLabCatalog(rows[0]?.catalog??catalog),revision:expectedRevision+1}:null;
+    }catch(error){
+      const e=error as {code?:string;message?:string};
+      if(e.code==="23514"&&e.message==="VideoLab distance catalog associations invalid.")
+        throw new VideoLabValidationError("INVALID_DISTANCE_SCHEMA");
+      throw error;
+    }
   }
 
   async save(organizationId: string, input: VideoLabMeasurement): Promise<boolean> {

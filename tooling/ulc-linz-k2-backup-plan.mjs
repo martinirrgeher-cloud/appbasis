@@ -141,7 +141,7 @@ export function ulcRestoreIntegritySql(databaseName) {
   // Pin exact PL/pgSQL bodies of both reviewed 0022 functions; no reliance on trigger names alone.
   const distanceFences = [
     [videoMeasurement,"ulc_video_distance_fence",23,"1c16cd1c8c354f75c0cdf12038b9f47e7e8f8bcf1e5f995ffe82cdb6393b26b7"],
-    [videoCatalog,"ulc_video_distance_catalog_fence",7,"428ab427c790620367257bd8cbef0b70bdbf6c1af79c3ad0c00572c56a96d7e1"],
+    [videoCatalog,"ulc_video_distance_catalog_fence",7,"7e3b5913d0c4112b3761393b2018ddd789aa1b5a2474325d05d58a033fd62dd2"],
   ].map(([reg,fn,type,digest])=>"(SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid WHERE t.tgrelid="+reg+" AND NOT t.tgisinternal AND t.tgname='"+fn+"' AND t.tgtype="+type+" AND t.tgenabled IN ('O','A') AND f.oid=to_regprocedure('public."+fn+"()') AND NOT f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'] AND NOT has_function_privilege('public',f.oid,'EXECUTE') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='"+digest+"')=1").join(" AND ");
   const videoDistanceShape = [
     videoCommon,

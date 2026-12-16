@@ -30,6 +30,20 @@ BEGIN
       WHERE c.organization_id=NEW.organization_id AND c.revision=NEW.revision-1;
     IF previous IS NOT NULL THEN NEW.catalog:=jsonb_set(NEW.catalog,'{distanceSchemas}',previous,true); END IF;
   END IF;
+  IF NEW.catalog ? 'distanceSchemas' THEN
+    IF jsonb_typeof(NEW.catalog->'distanceSchemas') IS DISTINCT FROM 'array' OR jsonb_typeof(NEW.catalog->'disciplines') IS DISTINCT FROM 'array' THEN
+      RAISE EXCEPTION 'VideoLab distance catalog associations invalid.' USING ERRCODE='23514';
+    END IF;
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.catalog->'distanceSchemas') d(item)
+      WHERE jsonb_typeof(d.item->'disciplineIds') IS DISTINCT FROM 'array') THEN
+      RAISE EXCEPTION 'VideoLab distance catalog associations invalid.' USING ERRCODE='23514';
+    END IF;
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.catalog->'distanceSchemas') d(item)
+      CROSS JOIN LATERAL jsonb_array_elements_text(d.item->'disciplineIds') a(id)
+      WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.catalog->'disciplines') c(item) WHERE c.item->>'id'=a.id)) THEN
+      RAISE EXCEPTION 'VideoLab distance catalog associations invalid.' USING ERRCODE='23514';
+    END IF;
+  END IF;
   RETURN NEW;
 END $$;
 --> statement-breakpoint
