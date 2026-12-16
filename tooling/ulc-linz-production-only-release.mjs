@@ -39,6 +39,8 @@ import {isExactF3Chain,verifyF3KnownFinding,F3_MODE,
 import {isExactF2Chain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
+import { ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL, ULC_ROLE_PROFILE_BACKUP_PROBE_SQL }
+  from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -714,6 +716,8 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false}={}){
         "(" + ULC_VIDEOLAB_SCHEMA_PROBE_SQL + ") AS video_ready,",
         "(" + ULC_VIDEOLAB_SELECTION_PROBE_SQL + ") AS selection_ready,",
         "(" + ULC_VIDEOLAB_STATISTICS_PROBE_SQL + ") AS statistics_ready,",
+        "(" + ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL + ") AS role_profiles_ready,",
+        "(" + ULC_ROLE_PROFILE_BACKUP_PROBE_SQL + ") AS role_profiles_backup_ready,",
         "CASE WHEN to_regclass('public.ulc_linz_video_statistic_deleted') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','SELECT') AND NOT has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') END AS statistics_backup_ready,",
         "to_regclass('public.ulc_linz_video_athlete_selection') IS NOT NULL AS selection_exists,",
         "CASE WHEN to_regclass('public.ulc_linz_video_athlete_selection') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_athlete_selection','SELECT') END AS selection_backup_ready,",
@@ -726,7 +730,7 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false}={}){
       const x=rows?.[0];
       const tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
       must(rows.length===1&&tableCount!==null,
-        "Production DB70/73/74/75 exact role/calendar/option/VideoLab ACL or object drift");
+        "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or object drift");
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
         "JOIN public.appbasis_training_group g ON g.id=r.group_id",

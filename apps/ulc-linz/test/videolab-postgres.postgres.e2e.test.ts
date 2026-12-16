@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PostgresUlcRoleProfileCatalog, initialRoleProfiles, activeRoleProfiles } from "../worker/role-profile-catalog";
+import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../worker/role-profile-schema-readiness";
 import { readFile } from "node:fs/promises";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
@@ -183,6 +184,17 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
   });
 
   it("AP5.1 seeds exact defaults and serializes concurrent profile saves without changing principal rights",async()=>{
+    const structure=await client().unsafe("SELECT ("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+") AS ready");
+    expect(structure[0]?.ready).toBe(true);
+    // Disposable PostgreSQL only. A similarly named but altered constraint
+    // must not be accepted as the reviewed v23 relation.
+    await client().begin(async tx=>{
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog DROP CONSTRAINT ulc_role_profile_revision_check");
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog ADD CONSTRAINT ulc_role_profile_revision_check CHECK (revision >= 0)");
+      expect((await tx.unsafe("SELECT ("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+") AS ready"))[0]?.ready).toBe(false);
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog DROP CONSTRAINT ulc_role_profile_revision_check");
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog ADD CONSTRAINT ulc_role_profile_revision_check CHECK (revision > 0)");
+    });
     const service=new PostgresUlcRoleProfileCatalog(client());
     const initial=await service.read(ORGANIZATION);
     expect(initial).toEqual({available:true,revision:1,profiles:initialRoleProfiles()});
