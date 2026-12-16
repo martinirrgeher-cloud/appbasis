@@ -12,10 +12,16 @@ export const ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT = `function setMasterdataO
      document.querySelector('[data-masterdata-tab="options"].is-active'))
     showMasterdataTab("athletes");
 }
-function showMasterdataTab(tab) {
-  const available=masterdataOptionsEnabled
+function availableMasterdataTabs() {
+  const order=masterdataOptionsEnabled
     ? ["athletes","trainers","groups","options","video-disciplines","video-schemas"]
     : ["athletes","trainers","groups","video-disciplines","video-schemas"];
+  const profiles=document.querySelector('[data-masterdata-tab="role-profiles"]');
+  if(typeof userAdminReady!=="undefined"&&userAdminReady&&profiles&&!profiles.hidden)order.push("role-profiles");
+  return order;
+}
+function showMasterdataTab(tab) {
+  const available=availableMasterdataTabs();
   const target = available.includes(tab) ? tab : "athletes";
   for (const control of document.querySelectorAll("[data-masterdata-tab]")) {
     const selected = control.dataset.masterdataTab === target;
@@ -26,6 +32,7 @@ function showMasterdataTab(tab) {
     panel.hidden = panel.dataset.masterdataPanel !== target;
   }
   if(target==="video-disciplines" || target==="video-schemas") document.dispatchEvent(new CustomEvent("ulc-videolab-catalog-open",{detail:target}));
+  if(target==="role-profiles") document.dispatchEvent(new Event("ulc-role-profiles-open"));
   if(target==="options"){
     const root=document.querySelector('[data-exercise-options-source="masterdata"]');
     if(root)void loadExerciseOptionsPanel(root);
@@ -52,9 +59,7 @@ function bindMasterdataSwipe() {
     const dy = touch.clientY - masterdataSwipeStart.y;
     masterdataSwipeStart = null;
     if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
-    const order = masterdataOptionsEnabled
-      ? ["athletes","trainers","groups","options","video-disciplines","video-schemas"]
-      : ["athletes","trainers","groups","video-disciplines","video-schemas"];
+    const order = availableMasterdataTabs();
     const active = document.querySelector("[data-masterdata-tab].is-active")?.dataset.masterdataTab || "athletes";
     const index = order.indexOf(active);
     const target = dx < 0
