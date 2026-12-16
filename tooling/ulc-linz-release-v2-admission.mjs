@@ -50,6 +50,18 @@ const safePath=path=>typeof path==="string"&&
    /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/(?:src|test)\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|mjs)$/.test(path)||
    /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(path))&&
   !path.includes("//")&&!path.split("/").includes("..");
+// Exact existing process-only Markdown, not arbitrary docs/, AGENTS,
+// release contracts, new files, renames, deletions or executable paths.
+// The runner must separately prove unchanged regular-blob mode and
+// equality of the complete reviewed and squashed change inventory.
+const INERT_DOCS=new Set([
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  "docs/ULC-LINZ-PLUS-DELIVERY.md",
+]);
+export const isInertDocumentationChanges=changes=>
+  Array.isArray(changes)&&changes.length>0&&changes.length<=INERT_DOCS.size&&
+  new Set(changes.map(x=>x?.path)).size===changes.length&&
+  changes.every(x=>x?.status==="M"&&INERT_DOCS.has(x.path));
 const reviewOk=({pr,reviews,comments,issueComments})=>{
   must(Array.isArray(reviews)&&reviews.length<100&&
     Array.isArray(comments)&&comments.length<100&&
@@ -84,6 +96,17 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
   });
   return reviewed;
 };
+// No mandatory bot review for independently proven inert docs only.
+// Existing objections must never be treated as an absent review.
+export function verifyInertDocumentationReview({pr,reviews,comments,issueComments}={}){
+  must(SHA.test(pr?.head?.sha||"")&&Array.isArray(reviews)&&reviews.length<100&&
+    Array.isArray(comments)&&comments.length===0&&
+    Array.isArray(issueComments)&&issueComments.length<100&&
+    !reviews.some(r=>r.state==="CHANGES_REQUESTED"),"inert docs have unresolved review evidence");
+  const reports=issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]"&&
+    typeof x.body==="string"&&x.body.includes("<!-- codex-review-state:v1 "));
+  return !reports||reviewOk({pr,reviews,comments,issueComments});
+}
 // Generic, bounded maintenance is permitted only for independently
 // reviewed non-executable ULC tests/docs followed by a reviewed deployable
 // noncritical app update. Historical B26–B31 one-off release exceptions have
@@ -127,16 +150,19 @@ export function verifyV2MaintenancePrefix({
       "final reviewed app PR identity invalid");
   }
   let previous=baseline.sourceSha;
-  let appPrefix=false,policyTransition=false;
+  let appPrefix=false,policyTransition=false,docsPrefix=false;
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
+    const inertDocs=allowReviewedAppPrefix&&!allowV3Transition&&
+      isInertDocumentationChanges(s?.changes)&&s?.verifiedDocumentationTree===true&&
+      s?.verifiedDocumentationReview===true;
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
       pr?.merged===true&&typeof pr.merged_at==="string"&&
       pr.merge_commit_sha===commit&&pr.base?.ref==="main"&&
       pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
       pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
       pr.user?.login==="martinirrgeher-cloud"&&SHA.test(pr.head?.sha||"")&&
-      s.verifiedPRGates===true&&s.verifiedReview===true&&
+      s.verifiedPRGates===true&&(s.verifiedReview===true||inertDocs)&&
       s.verifiedMainCI===true,
       "maintenance PR identity, linear ancestry, exact-head review or CI invalid");
     const testOnly=Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
@@ -158,8 +184,9 @@ export function verifyV2MaintenancePrefix({
       isV3PolicyBaseline(baseline)&&pr.number===996&&
       pr.head?.ref==="audit/ulc-release-v3-reviewed-app-chain-20261215"&&
       exactV3PolicyPaths(s.changes);
-    must(testOnly||reviewedApp||transition,
-      "prefix must be independently reviewed safe ULC tests or noncritical app source");
+    must(testOnly||reviewedApp||transition||inertDocs,
+      "prefix must be proven inert docs or independently reviewed safe ULC tests/app source");
+    docsPrefix ||= inertDocs;
     appPrefix ||= reviewedApp;
     policyTransition ||= transition;
     previous=commit;
@@ -180,6 +207,7 @@ export function verifyV2MaintenancePrefix({
     sourceCommits:Object.freeze(segments.map(s=>s.pr.merge_commit_sha)),
     latestSource:mainSha,
     sourceMode:policyTransition?"reviewed-v3-policy-transition":
+      docsPrefix?"reviewed-inert-docs-and-app-chain":
       appPrefix?"reviewed-bounded-app-chain":"reviewed-source-only-maintenance-then-app",
     seed:false,noProviderMutation:true,
   });
@@ -272,6 +300,98 @@ export function verifyV3CoordinatedTransition({baseline,mainSha,compare,
   return Object.freeze({sourceMode:V3_COORDINATED_MODE});
 }
 
+/** One coordinated AP5/AP7 release from the signed V3 production receipt.
+ * No general protected-path exemption. The docs PR is independently
+ * proven inert; both functional PRs and final policy require full review.
+ * After the next signed receipt this exact baseline is inapplicable. */
+export const AP57_MODE="reviewed-ap5-ap7-coordinated";
+export const AP57_BASELINE=Object.freeze({
+  sourceSha:"87d8a198990708225b4c5dd8f5e07e15b3684b51",runId:49660673710,deploymentReceiptId:8582757564,
+  productionVersion:"98efce95-f25d-4699-9aab-35bff3011de1",
+  environment:"ulc-linz-production-only-evidence",
+});
+export const AP57_PREFIX=Object.freeze([
+  Object.freeze({number:998,head:"ab2192540609370f1b67fd0a071264992a782315",
+    branch:"audit/ulc-r5-r8-delivery-20261215",documentation:true,
+    paths:Object.freeze([
+      Object.freeze({path:".github/PULL_REQUEST_TEMPLATE.md",status:"M"}),
+      Object.freeze({path:"docs/ULC-LINZ-PLUS-DELIVERY.md",status:"M"}),
+    ])}),
+  Object.freeze({number:999,head:"19ddc175346cd332ef22f33ea9a2bc6ace15d7cc",
+    branch:"ulc/ap5-user-permissions",documentation:false,
+    paths:Object.freeze([
+      Object.freeze({path:"apps/ulc-linz/test/technical-admin-list-hidden.test.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/test/user-admin-access-roles.test.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/test/user-admin-invitations-ui.test.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/test/user-admin-ui.test.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/user-admin-permission-profiles.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/user-admin-ui.ts",status:"M"}),
+    ])}),
+  Object.freeze({number:1001,head:"a87d849377ce635a19e4e13e9e8e70d80f76daba",
+    branch:"feat/ulc-ap7-excel-cross-references-20261215",documentation:false,
+    paths:Object.freeze([
+      Object.freeze({path:"apps/ulc-linz/test/exercise-catalog-import-ap7.test.ts",status:"A"}),
+      Object.freeze({path:"apps/ulc-linz/test/exercise-catalog-import-similarities.test.ts",status:"A"}),
+      Object.freeze({path:"apps/ulc-linz/test/exercise-catalog.postgres.e2e.test.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/exercise-catalog-import-apply.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/exercise-catalog-import-similarities.ts",status:"A"}),
+      Object.freeze({path:"apps/ulc-linz/worker/exercise-catalog-import.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/exercise-catalog-options.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/exercise-catalog-runtime.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/exercise-catalog-service.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/exercise-catalog-single-sheet.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/index.ts",status:"M"}),
+      Object.freeze({path:"apps/ulc-linz/worker/postgres.ts",status:"M"}),
+      Object.freeze({path:"modules/athletes/src/index.ts",status:"M"}),
+      Object.freeze({path:"modules/athletes/src/postgres-training-group-lock.ts",status:"A"}),
+      Object.freeze({path:"modules/athletes/test/postgres-training-group-lock.test.ts",status:"A"}),
+      Object.freeze({path:"modules/exercise-catalog/src/postgres-repository.ts",status:"M"}),
+      Object.freeze({path:"tooling/ulc-linz-k03c-canonical-parity.test.mjs",status:"M"}),
+    ])}),
+]);
+export const AP57_FINAL=pathPairs([
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-release-v2-admission.mjs",
+  "tooling/ulc-linz-release-v2-admission.test.mjs",
+]);
+export function isAp57CoordinatedCandidate({baseline,mainSha,compare,finalPr}={}){
+  return Object.entries(AP57_BASELINE).every(([key,value])=>baseline?.[key]===value)&&
+    SHA.test(mainSha||"")&&compare?.status==="ahead"&&compare.total_commits===4&&
+    Array.isArray(compare.commits)&&compare.commits.length===4&&
+    compare.commits[3]?.sha===mainSha&&finalPr?.number===1000&&
+    finalPr.head?.ref==="audit/ulc-r7-docs-admission-20261215"&&
+    v3CoordinatedIdentity(finalPr,mainSha);
+}
+export function verifyAp57CoordinatedTransition({baseline,mainSha,compare,
+  finalPr,segments,finalChanges,verifiedFinalSourceTree,changes}={}){
+  must(isAp57CoordinatedCandidate({baseline,mainSha,compare,finalPr})&&
+    Array.isArray(segments)&&segments.length===AP57_PREFIX.length&&
+    verifiedFinalSourceTree===true&&exactPairs(finalChanges,AP57_FINAL),
+    "AP5/AP7 requires exact signed V3 baseline, three pinned PRs and final reviewed R7 policy");
+  let previous=baseline.sourceSha;
+  const seen=new Set([previous,mainSha]);
+  for(let i=0;i<AP57_PREFIX.length;i++){
+    const s=segments[i],pin=AP57_PREFIX[i],sha=compare.commits[i]?.sha;
+    must(SHA.test(sha||"")&&!seen.has(sha)&&s?.previousSha===previous&&
+      s.pr?.number===pin.number&&s.pr?.head?.sha===pin.head&&
+      s.pr.head.ref===pin.branch&&v3CoordinatedIdentity(s.pr,sha)&&
+      s.verifiedPRGates===true&&s.verifiedMainCI===true&&s.verifiedSourceTree===true&&
+      exactPairs(s.changes,pin.paths),
+      "AP5/AP7 predecessor differs from pinned PR, source tree, CI or ancestry");
+    must(pin.documentation
+      ?isInertDocumentationChanges(s.changes)&&s.verifiedDocumentationTree===true&&
+        s.verifiedDocumentationReview===true&&s.verifiedReview===false
+      :s.verifiedReview===true&&s.verifiedDocumentationTree!==true&&
+        s.verifiedDocumentationReview!==true,
+      "AP5/AP7 requires exact documentation proof or independent code review");
+    seen.add(sha);previous=sha;
+  }
+  const expected=[...AP57_PREFIX.flatMap(pin=>pin.paths),...AP57_FINAL];
+  must(new Set(expected.map(x=>x.path)).size===expected.length&&
+    exactPairs(changes,expected),"AP5/AP7 cumulative exact path/status mismatch");
+  return Object.freeze({sourceMode:AP57_MODE});
+}
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
   reviews,comments,issueComments,mainCiPassed,maintenanceEvidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
@@ -318,8 +438,12 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     ?verifyV3CoordinatedTransition({baseline,mainSha,compare,finalPr:pr,
       segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
       verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,changes}):null;
+  const ap57=maintenanceEvidence?.mode===AP57_MODE
+    ?verifyAp57CoordinatedTransition({baseline,mainSha,compare,finalPr:pr,
+      segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
+      verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,changes}):null;
   const maintenance=maintenanceEvidence===undefined||
-    retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null?null:
+    retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
       segments:maintenanceEvidence.segments,
@@ -329,7 +453,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
       allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
-  must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null,
+  must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -347,11 +471,20 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     !x.path.startsWith("/")&&!x.path.includes("..")),
     "unexpected changed source path/status");
   const v3Transition=maintenance?.sourceMode==="reviewed-v3-policy-transition";
-  if(maintenance?.sourceMode==="reviewed-bounded-app-chain"||v3Transition){
+  const docsPrefix=maintenance?.sourceMode==="reviewed-inert-docs-and-app-chain";
+  if(maintenance?.sourceMode==="reviewed-bounded-app-chain"||v3Transition||docsPrefix){
     const policyChanges=v3Transition?changes.filter(x=>V3_POLICY_PATHS.includes(x.path)):[];
     if(v3Transition)must(exactV3PolicyPaths(policyChanges),
       "exact reviewed V3 policy transition missing from cumulative diff");
-    const appChanges=changes.filter(x=>!policyChanges.includes(x));
+    const inertPaths=new Set(docsPrefix?maintenanceEvidence.segments
+      .filter(s=>isInertDocumentationChanges(s.changes)&&
+        s.verifiedDocumentationTree===true&&s.verifiedDocumentationReview===true)
+      .flatMap(s=>s.changes.map(x=>x.path)):[]);
+    // Only the independently proven exact M-only docs are exempt from the
+    // app-path check; the full raw risk and all provider fences remain.
+    must(changes.every(x=>!inertPaths.has(x.path)||x.status==="M"),
+      "inert documentation has unexpected cumulative status");
+    const appChanges=changes.filter(x=>!policyChanges.includes(x)&&!inertPaths.has(x.path));
     must(appChanges.every(x=>(x.status==="A"||x.status==="M")&&safePath(x.path)),
       "cumulative reviewed app chain contains a protected path or deletion");
     must(appChanges.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path))&&
@@ -364,7 +497,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "cumulative changed paths missing from exact reviewed segments");
   }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated){
+  if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -385,6 +518,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!f31Retry||risk==="CRITICAL","F3.1 recovery policy must retain CRITICAL release risk");
   must(!f2||risk==="CRITICAL","F2 exact policy bridge must retain CRITICAL release risk");
   must((!v3Transition&&!coordinated)||risk==="CRITICAL","V3 policy transition must retain CRITICAL release risk");
+  must(!ap57||risk==="CRITICAL","AP5/AP7 must retain CRITICAL release risk");
   must(!vl05||risk==="CRITICAL",
     "VL05 additive schema chain must retain CRITICAL release risk");
   must(risk!=="NONE"||changes.some(x=>
@@ -398,7 +532,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
-      vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
+      vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
 }
 
@@ -412,7 +546,7 @@ const WORKFLOW_RUNS=Object.freeze({
   policy:{path:".github/workflows/ulc-linz-production-only-source-policy.yml",
     names:["source-policy-no-provider"]},
 });
-function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
+function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs,docsOnly=false}){
   const cfg=WORKFLOW_RUNS[kind];
   must(cfg&&inventory&&Number.isSafeInteger(inventory.total_count)&&
     Array.isArray(inventory.workflow_runs)&&
@@ -468,8 +602,9 @@ function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
     "PR workflow jobs not complete: "+kind);
   for(const name of cfg.names){
     const hits=jobs.jobs.filter(x=>x.name===name);
+    const expected=docsOnly&&kind==="ci"&&name!=="PR scope"?"skipped":"success";
     must(hits.length===1&&hits[0].run_id===run.id&&
-      hits[0].status==="completed"&&hits[0].conclusion==="success"&&
+      hits[0].status==="completed"&&hits[0].conclusion===expected&&
       hits[0].run_attempt===1,
       "mandatory PR test failed/skipped/incomplete: "+name);
   }
@@ -481,13 +616,18 @@ function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs}){
 // Export the same independent review contract for each historical source-only
 // PR; the protected release runner always reads the actual GitHub evidence.
 export const verifyV2SourceChainReview=evidence=>reviewOk(evidence);
-export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs}={}){
+export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs,
+  documentationChanges,verifiedDocumentationTree}={}){
   must(pr&&SHA.test(pr.head?.sha||"")&&
     typeof pr.head.ref==="string"&&pr.head.ref.length>0&&
     checks&&typeof checks==="object"&&
     typeof requirePolicy==="boolean",
     "PR evidence or policy applicability missing");
-  verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci});
+  const docsOnly=documentationChanges!==undefined||verifiedDocumentationTree!==undefined;
+  must(!docsOnly||(isInertDocumentationChanges(documentationChanges)&&
+    verifiedDocumentationTree===true&&requirePolicy===false),
+    "skipped jobs require independently verified inert documentation tree");
+  verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci,docsOnly});
   verifyV2Run({pr,kind:"risk",required:true,branchPrs,...checks.risk});
   verifyV2Run({pr,kind:"policy",required:requirePolicy,
     branchPrs,...checks.policy});
