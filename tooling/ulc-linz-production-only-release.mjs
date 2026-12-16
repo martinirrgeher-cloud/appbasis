@@ -37,11 +37,12 @@ import {isExactF3Chain,verifyF3KnownFinding,F3_MODE,
   isExactF31RetryChain,verifyF31FailedAttempt,F31_FAILED_RUN,F31_RETRY_MODE}
   from "./ulc-linz-production-only-f3.mjs";
 import {isExactF2Chain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
-import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,ADDITIVE_DECLARATION,ADDITIVE_MIGRATION_PATH,
-  exactPaths,verifyAppliedAdditiveMigration,assertAdditiveState,APPEND_ONLY_SCHEMA_FILES}
+import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,isV24BootstrapCandidate,V24_BOOTSTRAP_MODE,V24_MIGRATION,ADDITIVE_DECLARATION,ADDITIVE_MIGRATION_PATH,
+  exactPaths,verifyAppliedAdditiveMigration,verifyV24ProfileReady,assertAdditiveState,APPEND_ONLY_SCHEMA_FILES}
   from "./ulc-linz-production-only-additive.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
+import {ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL,ULC_ROLE_PROFILE_BACKUP_PROBE_SQL} from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -318,7 +319,8 @@ async function automaticV2Plan(){
     compare.total_commits>=2&&compare.total_commits<=7;
   const v3CoordinatedCandidate=v3Candidate&&pr.number===997&&compare.total_commits===4;
   const ap57Candidate=isAp57CoordinatedCandidate({baseline,mainSha:sha,compare,finalPr:pr});
-  const additiveBootstrapCandidate=isV23BootstrapCandidate({baseline,mainSha:sha,compare,finalPr:pr});
+  const v24BootstrapCandidate=isV24BootstrapCandidate({baseline,mainSha:sha,compare,finalPr:pr});
+  const additiveBootstrapCandidate=v24BootstrapCandidate||isV23BootstrapCandidate({baseline,mainSha:sha,compare,finalPr:pr});
   const declarations=changes.filter(x=>ADDITIVE_DECLARATION.test(x.path));
   let additiveEvidence;
   if(declarations.length){
@@ -599,7 +601,7 @@ async function automaticV2Plan(){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(additiveBootstrapCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
@@ -714,7 +716,7 @@ async function canary(url){
   must(response.status===200,"canonical-build canary unavailable");
   return response.json().catch(()=>null);
 }
-async function protectedHttp(url,{expectNew=false,requireVideoLab=false}={}){
+async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireRoleProfiles=false}={}){
   const ask=async path=>fetch(url+path,{
     headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
   must((await ask("/api/health")).status===200,"live /api/health not 200");
@@ -734,6 +736,10 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false}={}){
     must(response.status===401||response.status===403,
       "unauthenticated VideoLab statistics API must deny");
   }
+  if(expectNew&&requireRoleProfiles){
+    const response=await ask("/api/admin/role-profiles");
+    must(response.status===401||response.status===403,"unauthenticated role-profile API must deny");
+  }
   const appJs=await ask("/app.js");
   must(appJs.status===200,"Production app.js missing");
   const js=await appJs.text();
@@ -745,9 +751,13 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false}={}){
   // but do not cause an unnecessary permanent one-shot failure either.
   return !expectNew||(js.includes("interaction.kids-day-visible")&&
     js.includes("youthSharedStatisticsDefaultRange")&&
-    !js.includes("function resetKindertrainingSelection("));
+    !js.includes("function resetKindertrainingSelection(")&&
+    (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset")));
 }
 async function dbReadOnly({workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
+  const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
+  const owner=manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
+  const profilesRequired=owner?.migrations?.includes(V24_MIGRATION.migrationPath)===true;
   const app=env("ULC_LINZ_PRODUCTION_DATABASE_URL");
   must(verifyT41ExactProductionUrls({
     applicationUrl:app,
@@ -769,6 +779,8 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false,additiveMigrati
         "(" + ULC_VIDEOLAB_SCHEMA_PROBE_SQL + ") AS video_ready,",
         "(" + ULC_VIDEOLAB_SELECTION_PROBE_SQL + ") AS selection_ready,",
         "(" + ULC_VIDEOLAB_STATISTICS_PROBE_SQL + ") AS statistics_ready,",
+        "(" + ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL + ") AS role_profiles_ready,",
+        "(" + ULC_ROLE_PROFILE_BACKUP_PROBE_SQL + ") AS role_profiles_backup_ready,",
         "CASE WHEN to_regclass('public.ulc_linz_video_statistic_deleted') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','SELECT') AND NOT has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') END AS statistics_backup_ready,",
         "to_regclass('public.ulc_linz_video_athlete_selection') IS NOT NULL AS selection_exists,",
         "CASE WHEN to_regclass('public.ulc_linz_video_athlete_selection') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_athlete_selection','SELECT') END AS selection_backup_ready,",
@@ -780,8 +792,9 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false,additiveMigrati
       ].join(" "));
       const x=rows?.[0];
       const tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
-      must(rows.length===1&&tableCount!==null,
-        "Production DB70/73/74/75 exact role/calendar/option/VideoLab ACL or object drift");
+      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76),
+        "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or source schema drift");
+      if(profilesRequired&&additiveMigration===null)await verifyV24ProfileReady(tx);
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
         "JOIN public.appbasis_training_group g ON g.id=r.group_id",
@@ -1122,7 +1135,8 @@ async function deploy(){
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
         const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
-          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"});
+          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"||s.additiveMigration?.kind==="v24-role-profiles",
+          requireRoleProfiles:JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json")).owners.find(x=>x.id==="ulc-linz-lifecycle")?.migrations?.includes(V24_MIGRATION.migrationPath)===true});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;
       }else stablePasses=0;

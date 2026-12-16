@@ -12,7 +12,7 @@ import {verifyVl05ReviewedChain} from "./ulc-linz-production-only-vl05.mjs";
 import {isExactVl06Release,VL06_MODE} from "./ulc-linz-production-only-vl06.mjs";
 import {verifyF3ReviewedChain,F3_MODE,verifyF31RetryChain,F31_RETRY_MODE} from "./ulc-linz-production-only-f3.mjs";
 import {verifyF2ReviewedChain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
-import {verifyReusableAdditive,verifyV23Bootstrap,V23_BOOTSTRAP_MODE,ADDITIVE_DECLARATION} from "./ulc-linz-production-only-additive.mjs";
+import {verifyReusableAdditive,verifyV23Bootstrap,V23_BOOTSTRAP_MODE,verifyV24Bootstrap,V24_BOOTSTRAP_MODE,ADDITIVE_DECLARATION} from "./ulc-linz-production-only-additive.mjs";
 // B35: historical one-off B14–B25 source-admission exceptions retired.
 // Immutable signed production receipts, reviewed PRs and V2 CI remain mandatory.
 const SHA=/^[a-f0-9]{40}$/;
@@ -443,7 +443,11 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     ?verifyAp57CoordinatedTransition({baseline,mainSha,compare,finalPr:pr,
       segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
       verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,changes}):null;
-  const additive=maintenanceEvidence?.mode===V23_BOOTSTRAP_MODE
+  const additive=maintenanceEvidence?.mode===V24_BOOTSTRAP_MODE
+    ?verifyV24Bootstrap({baseline,compare,mainSha,finalPr:pr,changes,
+      segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
+      verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree})
+    :maintenanceEvidence?.mode===V23_BOOTSTRAP_MODE
     ?verifyV23Bootstrap({baseline,compare,mainSha,finalPr:pr,changes,
       segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
       verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree})
