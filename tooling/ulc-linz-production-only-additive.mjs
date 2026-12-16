@@ -248,6 +248,13 @@ export const V24_BASELINE=Object.freeze({
   "productionVersion": "ef8a6821-8f67-4ad8-a814-2638f49de605",
   "environment": "ulc-linz-production-only-evidence"
 });
+// The last signed V23 deployment completed at this exact timestamp. An older
+// backup cannot prove the V23 source schema even if it is less than 48h old.
+export const V24_BACKUP_NOT_BEFORE="2026-12-16T21:56:30.841Z";
+export function isV24BackupCandidate(run){
+  const created=Date.parse(run?.created_at);
+  return run?.conclusion==="success"&&Number.isFinite(created)&&created>Date.parse(V24_BACKUP_NOT_BEFORE);
+}
 export const V24_MAIN="d1fb84d8a3df13a7cfa516d3377bf874d794d7ac";
 export const V24_HEAD="d8ab0fbdd8b1c17317d8a0fd276d0c7630578d7d";
 export const V24_BRANCH="feat/ulc-ap5-1-role-profile-management";

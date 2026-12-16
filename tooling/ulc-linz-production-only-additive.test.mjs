@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {parseAdditiveColumns,verifyReusableAdditive,verifyV23Bootstrap,verifyAppliedAdditiveMigration,
   assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE,
-  V24_BASELINE,V24_MAIN,V24_HEAD,V24_BRANCH,V24_POLICY_BRANCH,V24_PATHS,V24_POLICY_PATHS,V24_MIGRATION,V24_BOOTSTRAP_MODE,V24_PROFILE_READY_SQL,verifyV24ProfileReady}
+  V24_BASELINE,V24_MAIN,V24_HEAD,V24_BRANCH,V24_POLICY_BRANCH,V24_PATHS,V24_POLICY_PATHS,V24_MIGRATION,V24_BOOTSTRAP_MODE,V24_PROFILE_READY_SQL,verifyV24ProfileReady,isV24BackupCandidate,V24_BACKUP_NOT_BEFORE}
   from "./ulc-linz-production-only-additive.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
 import {projectReviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
@@ -138,4 +138,12 @@ test("V24 requires exact migration object, 76 tables and fixed metadata ACL proo
   assert.match(V24_PROFILE_READY_SQL,/neondb_owner/);assert.match(V24_PROFILE_READY_SQL,/attacl IS NOT NULL/);
   assert.match(V24_PROFILE_READY_SQL,/NOT a.is_grantable/);assert.match(V24_PROFILE_READY_SQL,/relrowsecurity/);
   assert.throws(()=>assertAdditiveState({additiveMigration:V24_MIGRATION},{additiveMigration:V24_MIGRATION,additiveMigrationVerified:false}),/ULC RELEASE V2 STOP/);
+});
+
+test("V24 cannot reuse a successful backup created before signed V23 production",()=>{
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"2026-12-16T14:28:26Z"}),false);
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:V24_BACKUP_NOT_BEFORE}),false);
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"2026-12-17T06:00:00Z"}),true);
+  assert.equal(isV24BackupCandidate({conclusion:"failure",created_at:"2026-12-17T06:00:00Z"}),false);
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"invalid"}),false);
 });

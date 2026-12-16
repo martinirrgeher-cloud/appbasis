@@ -38,7 +38,7 @@ import {isExactF3Chain,verifyF3KnownFinding,F3_MODE,
   from "./ulc-linz-production-only-f3.mjs";
 import {isExactF2Chain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
 import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,isV24BootstrapCandidate,V24_BOOTSTRAP_MODE,V24_MIGRATION,ADDITIVE_DECLARATION,ADDITIVE_MIGRATION_PATH,
-  exactPaths,verifyAppliedAdditiveMigration,verifyV24ProfileReady,assertAdditiveState,APPEND_ONLY_SCHEMA_FILES}
+  exactPaths,verifyAppliedAdditiveMigration,verifyV24ProfileReady,isV24BackupCandidate,assertAdditiveState,APPEND_ONLY_SCHEMA_FILES}
   from "./ulc-linz-production-only-additive.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
@@ -684,14 +684,15 @@ async function firstAttemptOnly(){
     !receipts.some(x=>x.sha===sha),
     "signed Production deployment for this main SHA already exists");
 }
-async function recentBackup(){
+async function recentBackup({v24=false}={}){
   const data=await github("/actions/workflows/ulc-linz-k2-encrypted-backup.yml"+
     "/runs?branch=main&status=completed&per_page=20");
   must(Array.isArray(data?.workflow_runs),"K2 source backup history unavailable");
   for(const run of data.workflow_runs){
     const age=Date.now()-Date.parse(run.created_at);
     if(run?.conclusion!=="success"||!Number.isFinite(age)||
-       age<0||age>48*60*60*1000)continue;
+       age<0||age>48*60*60*1000||
+       (v24&&!isV24BackupCandidate(run)))continue;
     const jobs=await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1");
     try{
       const proof=verifyT41EncryptedBackupJobs({run,jobs});
@@ -916,9 +917,9 @@ async function liveFence(s){
 async function preflight(){
   guard();await sourceAndMainFence();await firstAttemptOnly();
   authSecret();
-  const backupRunId=await recentBackup();
-  const live=await liveSnapshot();
   const plan=await readPlan();
+  const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
+  const live=await liveSnapshot();
   const [dbEvidence]=await Promise.all([dbReadOnly({workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null}),
     protectedHttp(K04_PRODUCTION_URL)]);
