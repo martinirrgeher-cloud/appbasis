@@ -193,7 +193,25 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await query(distanceStatements[0]);
     assert.equal(await verified(),false,"partial V23 must fail closed");
     for(const stmt of distanceStatements.slice(1))await query(stmt);
-    assert.equal(await verified(),true,"exact V23 restore must pass");
+    const definitions=await query("SELECT conname,pg_get_constraintdef(oid,true) AS definition FROM pg_constraint WHERE conname IN ('ulc_video_distance_shape','ulc_video_distance_catalog_shape') ORDER BY conname");
+    assert.equal(await verified(),true,"exact V23 restore must pass: "+JSON.stringify(definitions));
+    for(const [table,name,from,to] of [
+      ["ulc_linz_video_measurement","ulc_video_distance_shape"," > 0::numeric"," >= 0::numeric"],
+      ["ulc_linz_video_catalog","ulc_video_distance_catalog_shape"," <= 250"," < 250"],
+    ]){
+      const definition=String(definitions.find(row=>row.conname===name)?.definition);
+      const changed=definition.replace(from,to);
+      assert.notEqual(changed,definition);
+      await query("ALTER TABLE public."+table+" DROP CONSTRAINT "+name);
+      try{
+        await query("ALTER TABLE public."+table+" ADD CONSTRAINT "+name+" "+changed);
+        assert.equal(await verified(),false,"modified same-name valid constraint must fail: "+name);
+      }finally{
+        await query("ALTER TABLE public."+table+" DROP CONSTRAINT IF EXISTS "+name);
+        await query("ALTER TABLE public."+table+" ADD CONSTRAINT "+name+" "+definition);
+      }
+      assert.equal(await verified(),true);
+    }
     await query("ALTER TABLE public.ulc_linz_video_measurement DISABLE TRIGGER ulc_video_distance_fence");
     assert.equal(await verified(),false,"disabled distance fence must fail");
     await query("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_video_distance_fence");

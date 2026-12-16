@@ -136,7 +136,10 @@ export function ulcRestoreIntegritySql(databaseName) {
   const distanceTriggerCount = "(SELECT count(*) FROM pg_catalog.pg_trigger t WHERE NOT t.tgisinternal AND ((t.tgrelid="+videoMeasurement+" AND t.tgname='ulc_video_distance_fence') OR (t.tgrelid="+videoCatalog+" AND t.tgname='ulc_video_distance_catalog_fence')))";
   const noDistance = "(NOT "+distanceColumn+" AND "+distanceConstraints+"=0 AND NOT ("+distanceFunctionPresent+") AND "+distanceTriggerCount+"=0)";
   const checksCount = (reg,n)=>"(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+reg+" AND contype='c' AND convalidated)="+n;
-  const hasCheck = (reg,name,tokens)=>"EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid="+reg+" AND c.conname='"+name+"' AND c.contype='c' AND c.convalidated AND "+tokens.map(token=>"position('"+token+"' in pg_catalog.pg_get_constraintdef(c.oid))>0").join(" AND ")+")";
+  // Exact PostgreSQL deparse of migration 0022; whitespace only is ignored.
+  const measurementDistanceDefinition = "CHECK (distance_result IS NULL OR (jsonb_typeof(distance_result) = 'object'::text AND distance_result ?& ARRAY['schemaId'::text, 'schemaName'::text, 'meters'::text] AND (distance_result - ARRAY['schemaId'::text, 'schemaName'::text, 'meters'::text]) = '{}'::jsonb AND jsonb_typeof(distance_result -> 'schemaId'::text) = 'string'::text AND (distance_result ->> 'schemaId'::text) ~ '^[a-zA-Z0-9_-]{1,120}$'::text AND jsonb_typeof(distance_result -> 'schemaName'::text) = 'string'::text AND length(btrim(distance_result ->> 'schemaName'::text)) >= 1 AND length(btrim(distance_result ->> 'schemaName'::text)) <= 100 AND CASE WHEN jsonb_typeof(distance_result -> 'meters'::text) = 'number'::text THEN (distance_result ->> 'meters'::text)::numeric > 0::numeric AND (distance_result ->> 'meters'::text)::numeric <= 100000::numeric ELSE false END) IS TRUE)";
+  const catalogDistanceDefinition = "CHECK (NOT (catalog ? 'distanceSchemas'::text) OR (jsonb_typeof(catalog -> 'distanceSchemas'::text) = 'array'::text AND jsonb_array_length(catalog -> 'distanceSchemas'::text) <= 250) IS TRUE)";
+  const hasCheck = (reg,name,definition)=>"EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid="+reg+" AND c.conname='"+name+"' AND c.contype='c' AND c.convalidated AND pg_catalog.regexp_replace(pg_catalog.pg_get_constraintdef(c.oid,true),'[[:space:]]+(?=(?:[^'']*''[^'']*'')*[^'']*$)','','g')='"+definition.replace(/\s+/g,"").replaceAll("'","''")+"')";
   const videoShape = [videoCommon,columnsMatch(videoMeasurement,videoColumns.measurement),checksCount(videoCatalog,2),checksCount(videoMeasurement,7),noDistance].join(" AND ");
   // Pin exact PL/pgSQL bodies of both reviewed 0022 functions; no reliance on trigger names alone.
   const distanceFences = [
@@ -147,8 +150,8 @@ export function ulcRestoreIntegritySql(databaseName) {
     videoCommon,
     columnsMatch(videoMeasurement,[...videoColumns.measurement,["distance_result","jsonb",false]].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)),
     checksCount(videoCatalog,3),checksCount(videoMeasurement,8),
-    hasCheck(videoMeasurement,"ulc_video_distance_shape",["distance_result","schemaId","schemaName","meters","100000","jsonb_typeof"]),
-    hasCheck(videoCatalog,"ulc_video_distance_catalog_shape",["distanceSchemas","jsonb_typeof","jsonb_array_length","250"]),
+    hasCheck(videoMeasurement,"ulc_video_distance_shape",measurementDistanceDefinition),
+    hasCheck(videoCatalog,"ulc_video_distance_catalog_shape",catalogDistanceDefinition),
     distanceFences,
   ].join(" AND ");
   const selection = "to_regclass('public.ulc_linz_video_athlete_selection')";

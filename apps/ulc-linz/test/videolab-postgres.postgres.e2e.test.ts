@@ -104,7 +104,9 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
     expect(Number(tables[0]?.n)).toBe(74);
-    expect(await repository().distanceAvailable()).toBe(true);
+    // Emit only schema metadata on a mismatch, never a measurement or credentials.
+    const definitions=await client().unsafe("SELECT conname,pg_get_constraintdef(oid,true) AS definition FROM pg_constraint WHERE conname IN ('ulc_video_distance_shape','ulc_video_distance_catalog_shape') ORDER BY conname");
+    expect(await repository().distanceAvailable(),JSON.stringify(definitions)).toBe(true);
     expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
     const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
     expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
@@ -277,6 +279,25 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     await client().unsafe("ALTER TABLE public.ulc_linz_video_measurement DISABLE TRIGGER ulc_video_distance_fence");
     try{expect(await repo.distanceAvailable()).toBe(false);}finally{await client().unsafe("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_video_distance_fence");}
     expect(await repo.distanceAvailable()).toBe(true);
+    // Same-name, validated constraints with the same tokens but weaker semantics must fail.
+    const checkRows=await client().unsafe("SELECT c.conname,pg_get_constraintdef(c.oid,true) AS definition FROM pg_constraint c WHERE c.conrelid IN ('public.ulc_linz_video_measurement'::regclass,'public.ulc_linz_video_catalog'::regclass) AND c.conname IN ('ulc_video_distance_shape','ulc_video_distance_catalog_shape')");
+    for(const [table,name,from,to] of [
+      ["ulc_linz_video_measurement","ulc_video_distance_shape"," > 0::numeric"," >= 0::numeric"],
+      ["ulc_linz_video_catalog","ulc_video_distance_catalog_shape"," <= 250"," < 250"],
+    ] as const){
+      const definition=String(checkRows.find(row=>row.conname===name)?.definition);
+      const weakened=definition.replace(from,to);
+      expect(weakened).not.toBe(definition);
+      await client().unsafe("ALTER TABLE public."+table+" DROP CONSTRAINT "+name);
+      try{
+        await client().unsafe("ALTER TABLE public."+table+" ADD CONSTRAINT "+name+" "+weakened);
+        expect(await repo.distanceAvailable()).toBe(false);
+      }finally{
+        await client().unsafe("ALTER TABLE public."+table+" DROP CONSTRAINT IF EXISTS "+name);
+        await client().unsafe("ALTER TABLE public."+table+" ADD CONSTRAINT "+name+" "+definition);
+      }
+      expect(await repo.distanceAvailable()).toBe(true);
+    }
     const run={...measurement("vl-distance-one",ATHLETE),catalogRevision:updated!.revision,discipline:updated!.disciplines[0]!.name,distancePolicy:"single-distance-m-v1" as const,distance:{schemaId:ds.id,schemaName:ds.name,meters:1.86}};
     expect(await repo.save(ORGANIZATION,run)).toBe(true);
     const get=async()=>(await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).find(x=>x.id===run.id)?.distance;
