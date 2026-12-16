@@ -38,7 +38,7 @@ import {isExactF3Chain,verifyF3KnownFinding,F3_MODE,
   from "./ulc-linz-production-only-f3.mjs";
 import {isExactF2Chain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
 import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,ADDITIVE_DECLARATION,ADDITIVE_MIGRATION_PATH,
-  exactPaths,verifyAppliedAdditiveMigration,assertAdditiveState}
+  exactPaths,verifyAppliedAdditiveMigration,assertAdditiveState,APPEND_ONLY_SCHEMA_FILES}
   from "./ulc-linz-production-only-additive.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
@@ -331,6 +331,8 @@ async function automaticV2Plan(){
       baseManifest:JSON.parse(exactGitText(baseline.sourceSha,"apps/ulc-linz/appbasis.database.json")),
       targetManifest:JSON.parse(exactGitText(sha,"apps/ulc-linz/appbasis.database.json")),
       migrationText:exactGitText(sha,declaration.migrationPath),
+      schemaSources:Object.fromEntries(APPEND_ONLY_SCHEMA_FILES.filter(path=>changes.some(x=>x.path===path))
+        .map(path=>[path,{before:exactGitText(baseline.sourceSha,path),after:exactGitText(sha,path)}])),
       verifiedSourceTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
         mergedSha:sha,previousSha:baseline.sourceSha,files:changes})};
   }

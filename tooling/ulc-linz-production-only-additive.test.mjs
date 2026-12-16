@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {parseAdditiveColumns,verifyReusableAdditive,verifyV23Bootstrap,verifyAppliedAdditiveMigration,
-  assertAdditiveState,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE}
+  assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE}
   from "./ulc-linz-production-only-additive.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
 const sha="a".repeat(40),head="b".repeat(40),main="c".repeat(40);
@@ -28,7 +28,7 @@ test("reusable next-version additive lane: immutable source, owner append, CRITI
   assert.equal(plan.sourceMode,ADDITIVE_MODE);assert.equal(plan.risk,"CRITICAL");
   assert.equal(plan.additiveMigration.columns.length,2);
   assert.deepEqual(plan.additiveMigration.columns[0],{table:"ulc_linz_training_plan",column:"new_note",type:"text"});
-  for(const extra of ["tooling/ulc-linz-production-only-release.mjs",".github/workflows/ci.yml","apps/ulc-linz/worker/ui.ts","apps/ulc-linz/worker/user-admin.ts","apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql"])fail({...input,changes:[...changes,{path:extra,status:"M"}]});
+  for(const extra of ["tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.test.mjs","tooling/generated-database-manifest.mjs",".github/workflows/ci.yml","apps/ulc-linz/worker/ui.ts","apps/ulc-linz/worker/user-admin.ts","apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql"])fail({...input,changes:[...changes,{path:extra,status:"M"}]});
   fail({...input,changes:changes.map(x=>x.path===migrationPath?{...x,status:"M"}:x)});
   fail({...input,changes:changes.map(x=>x.path===declarationPath?{...x,status:"M"}:x)});
   fail({...input,additiveEvidence:{...evidence,verifiedSourceTree:false}});
@@ -42,7 +42,7 @@ test("strict additive grammar refuses writes, defaults, old definitions, ACL, se
   for(const sql of ["DROP TABLE public.ulc_linz_training_plan;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text DEFAULT 'x';",
     "ALTER TABLE public.ulc_linz_training_plan ADD COLUMN IF NOT EXISTS v text;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text NOT NULL;",
     "ALTER TABLE public.ulc_linz_user_permissions ADD COLUMN v text;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN role_id text;",
-    "ALTER TABLE public.appbasis_training_plan ADD COLUMN v text;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text; UPDATE public.ulc_linz_training_plan SET v='x';",
+    "ALTER TABLE public.appbasis_training_plan ADD COLUMN v text;","ALTER TABLE public.ulc_linz_video_measurement ADD COLUMN v text;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text; UPDATE public.ulc_linz_training_plan SET v='x';",
     "CREATE TABLE public.ulc_linz_new (id text);","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text /* x */;",
     "ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text; ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text;",
     "ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text, ADD COLUMN w text;"])assert.throws(()=>parseAdditiveColumns(sql),/ULC RELEASE V2 STOP/);
@@ -76,4 +76,17 @@ test("database proof is fixed read-only SQL, exact v23, strict nullable columns 
   assert.equal(assertAdditiveState({additiveMigration:migration},{additiveMigration:migration,additiveMigrationVerified:true}),true);
   assert.throws(()=>assertAdditiveState({additiveMigration:migration},{additiveMigration:migration}),/ULC RELEASE V2 STOP/);
   assert.throws(()=>assertAdditiveState({additiveMigration:migration},{additiveMigration:{...migration,toSchemaVersion:99},additiveMigrationVerified:true}),/ULC RELEASE V2 STOP/);
+});
+
+test("schema generator code cannot be smuggled through append-only support",()=>{
+  const previousMigration=baseManifest.owners[0].migrations.at(-1);
+  const before='  schemaVersion: 23,\n  migrations: [\n    "'+previousMigration+'",\n  ],\n';
+  const after=before.replace("schemaVersion: 23,","schemaVersion: 24,").replace('"'+previousMigration+'",','"'+previousMigration+'",\n    "'+migrationPath+'",');
+  const args={...declaration,previousMigration,before,after};
+  assert.equal(verifyAppendOnlySchemaSource(args),true);
+  assert.throws(()=>verifyAppendOnlySchemaSource({...args,after:after+"console.log('unrelated');"}),/ULC RELEASE V2 STOP/);
+  const path="tooling/generated-database-manifest.mjs";
+  const modified={...input,changes:[...changes,{path,status:"M"}],additiveEvidence:{...evidence,schemaSources:{[path]:{before,after}}}};
+  assert.equal(admitV2Release(modified).sourceMode,ADDITIVE_MODE);
+  fail({...modified,additiveEvidence:{...modified.additiveEvidence,schemaSources:{[path]:{before,after:after+"// unrelated change"}}}});
 });

@@ -216,7 +216,7 @@ export function parseAdditiveColumns(sql){
   must(parts.length>0&&parts.length<=20&&parts.every(Boolean),"one to twenty exact column additions required");
   const result=parts.map(part=>{
     const m=/^ALTER\s+TABLE\s+public\.(ulc_linz_[a-z][a-z0-9_]{0,52})\s+ADD\s+COLUMN\s+([a-z][a-z0-9_]{0,62})\s+(text|uuid|integer|bigint|boolean|date|timestamptz|jsonb|numeric)(?:\s+NULL)?$/i.exec(part);
-    must(m&&m[1]===m[1].toLowerCase()&&m[2]===m[2].toLowerCase()&&!SENSITIVE.test(m[1])&&!SENSITIVE.test(m[2]),
+    must(m&&m[1]===m[1].toLowerCase()&&m[2]===m[2].toLowerCase()&&!SENSITIVE.test(m[1])&&!SENSITIVE.test(m[2])&&!K2_EXACT_TABLE.test(m[1]),
       "only ordinary ULC-owned nullable column additions without defaults are supported");
     return Object.freeze({table:m[1],column:m[2],type:TYPE_NAMES[m[3].toLowerCase()]});
   });
@@ -224,8 +224,12 @@ export function parseAdditiveColumns(sql){
   return Object.freeze(result);
 }
 const MANIFEST="apps/ulc-linz/appbasis.database.json";
-const CATALOG_FILES=new Set([MANIFEST,"apps/ulc-linz/privacy/m5-data-inventory.json",
-  "tooling/generated-database-manifest.mjs","tooling/ulc-linz-database-contract.mjs"]);
+export const APPEND_ONLY_SCHEMA_FILES=Object.freeze(["tooling/generated-database-manifest.mjs","tooling/ulc-linz-database-contract.mjs"]);
+const CATALOG_FILES=new Set([MANIFEST,"apps/ulc-linz/privacy/m5-data-inventory.json",...APPEND_ONLY_SCHEMA_FILES]);
+const SCHEMA_TEST_FILES=new Set(["tooling/ulc-linz-app-generation.test.mjs","tooling/module-update-plan.test.mjs",
+  "tooling/ulc-linz-d4-preview-contract.test.mjs"]);
+// Existing exact K2 table contracts cannot be altered through this lane.
+const K2_EXACT_TABLE=/^ulc_linz_(?:video_|exercise_option$)/;
 const plainObject=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 export function verifyManifestAppend({baseManifest,targetManifest,migrationPath,fromSchemaVersion,toSchemaVersion}={}){
   must(plainObject(baseManifest)&&plainObject(targetManifest)&&
@@ -243,6 +247,22 @@ export function verifyManifestAppend({baseManifest,targetManifest,migrationPath,
   const expected={...baseManifest,owners:baseManifest.owners.map(o=>o===owner?
     {...o,schemaVersion:toSchemaVersion,migrations:[...o.migrations,migrationPath]}:o)};
   must(JSON.stringify(expected)===JSON.stringify(targetManifest),"other owners or existing migrations changed");
+  return true;
+}
+// Executable schema support files may change only by an exact version
+// increment and a new SQL path appended after the previous path.
+export function verifyAppendOnlySchemaSource({before,after,fromSchemaVersion,toSchemaVersion,previousMigration,migrationPath}={}){
+  must(typeof before==="string"&&typeof after==="string"&&ADDITIVE_MIGRATION_PATH.test(previousMigration||"")&&
+    ADDITIVE_MIGRATION_PATH.test(migrationPath||""),"schema support source evidence missing");
+  const marker="schemaVersion: "+fromSchemaVersion+",";
+  must(before.split(marker).length===2,"schema support version anchor is ambiguous");
+  const last='"'+previousMigration+'",';
+  must(before.split(last).length===2,"schema support migration anchor is ambiguous");
+  const line=before.split("\n").find(x=>x.trim()===last);
+  must(typeof line==="string","schema support append anchor must be a complete line");
+  const expected=before.replace(marker,"schemaVersion: "+toSchemaVersion+",")
+    .replace(line,line+"\n"+line.slice(0,line.indexOf('"'))+'"'+migrationPath+'",');
+  must(after===expected,"schema support code may only append the migration and increment owner version");
   return true;
 }
 export function verifyReusableAdditive({baseline,compare,mainSha,finalPr,changes,evidence,safePath}={}){
@@ -268,9 +288,13 @@ export function verifyReusableAdditive({baseline,compare,mainSha,finalPr,changes
         (/^apps\/ulc-linz\/worker\//.test(x.path)&&safePath(x.path))||
         /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.(?:ts|mjs)$/.test(x.path)||
         /^apps\/ulc-linz\/docs\/[a-zA-Z0-9_-]+\.md$/.test(x.path)||
-        /^tooling\/ulc-linz-[a-zA-Z0-9_-]+\.test\.mjs$/.test(x.path)||
+        (x.status==="M"&&SCHEMA_TEST_FILES.has(x.path))||
         (x.status==="M"&&CATALOG_FILES.has(x.path))
       ))),"unrelated, protected, deleted, workflow or policy source in additive release");
+  const previousMigration=evidence.baseManifest.owners.find(x=>x.id==="ulc-linz-lifecycle").migrations.at(-1);
+  for(const path of APPEND_ONLY_SCHEMA_FILES.filter(path=>changes.some(x=>x.path===path))){
+    verifyAppendOnlySchemaSource({...d,previousMigration,before:evidence.schemaSources?.[path]?.before,after:evidence.schemaSources?.[path]?.after});
+  }
   const columns=parseAdditiveColumns(evidence.migrationText);
   return Object.freeze({sourceMode:ADDITIVE_MODE,migration:Object.freeze({
     kind:d.kind,fromSchemaVersion:d.fromSchemaVersion,toSchemaVersion:d.toSchemaVersion,
@@ -291,6 +315,7 @@ SELECT EXISTS (
   JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
   JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
   WHERE n.nspname='public' AND c.relname=$1 AND c.relkind='r'
+    AND pg_catalog.pg_get_userbyid(c.relowner)='neondb_owner'
     AND a.attname=$2 AND a.attnum>0 AND NOT a.attisdropped
     AND pg_catalog.format_type(a.atttypid,a.atttypmod)=$3
     AND NOT a.attnotnull AND NOT a.atthasdef AND a.attgenerated='' AND a.attidentity=''
