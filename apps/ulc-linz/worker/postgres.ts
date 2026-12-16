@@ -1,5 +1,6 @@
 import {
   PostgresAthleteMasterdataRepository,
+  lockTrainingGroupsForRead,
 } from "@appbasis/athletes";
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
 import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
@@ -753,7 +754,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       async <T>(organizationId:string,callback:(service:Pick<ReturnType<typeof createUlcExerciseCatalogService>,"list"|"create"|"update">)=>Promise<T>):Promise<T>=>{
         return await exerciseCatalogOptions.withWriteLock(organizationId,async tx=>{
           const masterdata=new PostgresAthleteMasterdataRepository(tx);
-          await masterdata.lockTrainingGroupsForRead(organizationId);
+          await lockTrainingGroupsForRead(tx,organizationId);
           const assertScope=(org:string)=>{
             if(org!==organizationId)throw new Error("Catalog import organization boundary crossed.");
           };

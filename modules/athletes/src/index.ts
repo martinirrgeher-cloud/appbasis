@@ -63,6 +63,7 @@ export type {
   AthletesImportResultRow,
 } from "./import";
 export { PostgresAthleteMasterdataRepository } from "./postgres-masterdata-repository";
+export { lockTrainingGroupsForRead } from "./postgres-training-group-lock";
 export { reconcileAthleteMasterdataRestoredDatabase } from "./restore-reconciliation";
 export type {
   Athlete,

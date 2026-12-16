@@ -231,7 +231,10 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       },"export");
       const adapter:ExerciseCatalogPostgresClient={
         unsafe:(sql,params)=>client.unsafe(sql,params),
-        begin:callback=>client.begin(async tx=>callback({unsafe:(sql,params)=>tx.unsafe(sql,params)})),
+        async begin(callback){
+          const result=await client.begin(async tx=>({value:await callback({unsafe:(sql,params)=>tx.unsafe(sql,params)})}));
+          return result.value;
+        },
       };
       const masterdata={async readOrganizationSnapshot(){
         return {trainingGroups:[],athletes:[],athleteContacts:[],trainers:[],athleteGroupMemberships:[],trainerGroupMemberships:[]};
