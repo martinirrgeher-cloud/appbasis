@@ -197,7 +197,7 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(await verified(),true,"exact V23 restore must pass: "+JSON.stringify(definitions));
     for(const [table,name,from,to] of [
       ["ulc_linz_video_measurement","ulc_video_distance_shape"," > 0::numeric"," >= 0::numeric"],
-      ["ulc_linz_video_catalog","ulc_video_distance_catalog_shape"," <= 250"," < 250"],
+      ["ulc_linz_video_catalog","ulc_video_distance_catalog_shape"," <= 250"," <= 250 OR true"],
     ]){
       const definition=String(definitions.find(row=>row.conname===name)?.definition);
       const changed=definition.replace(from,to);

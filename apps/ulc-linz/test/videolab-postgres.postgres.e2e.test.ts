@@ -283,7 +283,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const checkRows=await client().unsafe("SELECT c.conname,pg_get_constraintdef(c.oid,true) AS definition FROM pg_constraint c WHERE c.conrelid IN ('public.ulc_linz_video_measurement'::regclass,'public.ulc_linz_video_catalog'::regclass) AND c.conname IN ('ulc_video_distance_shape','ulc_video_distance_catalog_shape')");
     for(const [table,name,from,to] of [
       ["ulc_linz_video_measurement","ulc_video_distance_shape"," > 0::numeric"," >= 0::numeric"],
-      ["ulc_linz_video_catalog","ulc_video_distance_catalog_shape"," <= 250"," < 250"],
+      ["ulc_linz_video_catalog","ulc_video_distance_catalog_shape"," <= 250"," <= 250 OR true"],
     ] as const){
       const definition=String(checkRows.find(row=>row.conname===name)?.definition);
       const weakened=definition.replace(from,to);
