@@ -9,6 +9,7 @@ import {
 } from "@appbasis/permissions";
 
 import roleDataScope from "./role-data-scope.json";
+import type { PostgresUlcPermissionProfileCatalog } from "./user-admin-profile-catalog";
 import {
   ULC_USER_ACCESS_MODULES,
   ULC_PERMISSION_EDITABLE_BY_ROLE,
@@ -61,6 +62,7 @@ export class UlcLinzTrainerUserAccessService {
     private readonly sql: UlcUserAccessSql,
     private readonly permissions: PermissionStore,
     private readonly administration: UserAccessAdministration,
+    private readonly profileCatalog?: Pick<PostgresUlcPermissionProfileCatalog, "activeForRole">,
   ) {}
 
   private async target(organizationId: string, userId: string) {
@@ -113,12 +115,20 @@ export class UlcLinzTrainerUserAccessService {
     const grants = new Set(found.principal.grants.map(String));
     const revokes = new Set(found.principal.revokes.map(String));
     const effective = (id: string) => !revokes.has(id) && (grants.has(id) || roleCaps.has(id));
+    // Do not re-enable static defaults on a persisted catalog failure. Manual
+    // account rights and readback after a committed save stay available.
+    let profiles: readonly UlcPermissionPreset[] = [];
+    if (!this.profileCatalog) profiles = permissionPresetsForRole(found.sourceRole);
+    else {
+      try { profiles = await this.profileCatalog.activeForRole(organizationId, found.sourceRole); }
+      catch { /* Fail closed: no stale or reactivated templates. */ }
+    }
     return Object.freeze({
       userId,
       username: found.username,
       sourceRole: found.sourceRole,
       editable: found.editable,
-      profiles: permissionPresetsForRole(found.sourceRole),
+      profiles,
       modules: Object.freeze(ULC_TRAINER_ACCESS_MODULES.map((module) => {
         const view = effective(moduleCapability(module.key, "view"));
         const edit = effective(moduleCapability(module.key, "edit"));

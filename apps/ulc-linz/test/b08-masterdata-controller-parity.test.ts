@@ -12,7 +12,7 @@ import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-ed
  */
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
-    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 49914, "3516f0e6d161d7c8"],
+    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 50135, "135dd67fbf2f95c9"],
     ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 50302, "308decde378f0034"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     expect(script.length).toBe(count);
@@ -21,7 +21,13 @@ describe("B08 Masterdata controllers preserve original app script", () => {
   });
 
   it("VL-04 adds only the two central catalog tabs and their open event to the existing controller", () => {
-    const script = ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT;
+    // Reverse only the AP5.1 navigation extension before applying the older VL-04 pin.
+    const script = ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT
+      .replace(/function availableMasterdataTabs\(\) \{\n[\s\S]*?\n\}\nfunction showMasterdataTab\(tab\) \{\n  const available=availableMasterdataTabs\(\);/, 'function showMasterdataTab(tab) {\n  const available=masterdataOptionsEnabled\n    ? ["athletes","trainers","groups","options","video-disciplines","video-schemas"]\n    : ["athletes","trainers","groups","video-disciplines","video-schemas"];')
+      .replace('  if(target==="role-profiles") document.dispatchEvent(new Event("ulc-role-profiles-open"));\n', '')
+      .replace('    const order = availableMasterdataTabs();', '    const order = masterdataOptionsEnabled\n      ? ["athletes","trainers","groups","options","video-disciplines","video-schemas"]\n      : ["athletes","trainers","groups","video-disciplines","video-schemas"];');
+    expect(script.length).toBe(49914);
+    expect(controllerScriptFingerprint(script)).toBe("3516f0e6d161d7c8");
     const tabs = ',"video-disciplines","video-schemas"';
     const open = '  if(target==="video-disciplines" || target==="video-schemas") document.dispatchEvent(new CustomEvent("ulc-videolab-catalog-open",{detail:target}));\n';
     expect(script.split(tabs)).toHaveLength(5); // both permission variants, both navigation paths
