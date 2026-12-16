@@ -123,6 +123,8 @@ import {
 } from "./athlete-user-provisioning";
 import { recordUlcLinzSecurityEvent } from "./security-events";
 import { UlcUserAccessError } from "./user-admin-access";
+import { UlcProfileCatalogError, ULC_PERMISSION_PROFILE_LIMIT } from "./user-admin-profile-catalog";
+import { ULC_USER_ACCESS_MODULES, ULC_PERMISSION_EDITABLE_BY_ROLE } from "./user-admin-permission-profiles";
 import { UlcFunctionaryProvisioningError } from "./functionary-user-provisioning";
 import { UlcUserAccountError } from "./user-admin-accounts";
 import { videoLabHttpResponse, videoLabPreflightResponse } from "./videolab-http";
@@ -427,6 +429,8 @@ export function createGeneratedWorker(
           response = await detailedYouthAreaResponse(request, runtime, url);
         } else if (url.pathname === "/api/auth/sign-out") {
           response = await identitySignOutResponse(request, runtime, url);
+        } else if (url.pathname === "/api/admin/role-profiles") {
+          response = await userProfileCatalogResponse(request, runtime, url);
         } else if (url.pathname === "/api/admin/users") {
           response = await userAdminOverviewResponse(request, runtime, url);
         } else if (/^\/api\/admin\/users\/[^/]+\/access$/.test(url.pathname)) {
@@ -2853,6 +2857,76 @@ async function identitySignOutResponse(
     secureCookies: url.protocol === "https:",
   });
   return identityHttp.signOut(request);
+}
+
+/** Same server-side organization administrator fence as account module rights. */
+async function userProfileCatalogResponse(
+  request: Request,
+  runtime: GeneratedPostgresApplicationRuntime,
+  url: URL,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST")
+    return methodNotAllowedFor("GET, POST", "Role template administration");
+  if ([...url.searchParams.keys()].length > 0)
+    return Response.json({ error: { code: "INVALID_REQUEST" } }, { status: 400 });
+  if (request.method === "POST") {
+    const origin = request.headers.get("origin");
+    if ((origin !== null && origin !== url.origin) ||
+        request.headers.get("sec-fetch-site") === "cross-site")
+      return Response.json({ error: { code: "INVALID_ORIGIN" } }, { status: 403 });
+    if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
+      return Response.json({ error: { code: "INVALID_REQUEST" } }, { status: 415 });
+  }
+  const identityHttp = createIdentityHttpHandlers({
+    identity: runtime.identity,
+    secureCookies: url.protocol === "https:",
+  });
+  const current = await identityHttp.resolveCurrentIdentity(request);
+  if (current instanceof Response) return current;
+  let access: Readonly<{ organizationId: string; actorPrincipalId: string }>;
+  try {
+    access = await runtime.trainerIdentityAccess.assertAdminAccess(current);
+  } catch (error) {
+    if (error instanceof UlcLinzAuthorizationDeniedError)
+      return Response.json({ error: { code: error.code } }, { status: 403 });
+    if (isPasswordChangeRequiredError(error)) return identityHttp.identityErrorResponse(error);
+    throw error;
+  }
+  if (!runtime.userProfileCatalog)
+    return Response.json({ error: { code: "PROFILE_CATALOG_UNAVAILABLE" } }, { status: 503 });
+  try {
+    let catalog;
+    if (request.method === "GET") catalog = await runtime.userProfileCatalog.read(access.organizationId);
+    else {
+      const reader=request.body?.getReader();
+      if(!reader)return Response.json({error:{code:"INVALID_REQUEST"}},{status:400});
+      const decoder=new TextDecoder("utf-8",{fatal:true});
+      let size=0,raw="";
+      try {
+        for(;;){
+          const chunk=await reader.read();
+          if(chunk.done)break;
+          size+=chunk.value.byteLength;
+          if(size>16384){await reader.cancel();return Response.json({error:{code:"INVALID_REQUEST"}},{status:413});}
+          raw+=decoder.decode(chunk.value,{stream:true});
+        }
+        raw+=decoder.decode();
+      }finally{reader.releaseLock();}
+      catalog=await runtime.userProfileCatalog.save(access.organizationId,access.actorPrincipalId,JSON.parse(raw));
+    }
+    return Response.json({catalog,modules:ULC_USER_ACCESS_MODULES,
+      editableByRole:ULC_PERMISSION_EDITABLE_BY_ROLE,limit:ULC_PERMISSION_PROFILE_LIMIT},
+      {headers:{"cache-control":"no-store"}});
+  }catch(error){
+    if(error instanceof SyntaxError||error instanceof TypeError)
+      return Response.json({error:{code:"INVALID_REQUEST"}},{status:400});
+    if(error instanceof UlcProfileCatalogError){
+      const status=error.code==="NOT_FOUND"?404:error.code==="CORRUPT"?503:
+        error.code==="STALE"||error.code==="DUPLICATE"?409:400;
+      return Response.json({error:{code:"PROFILE_"+error.code}},{status});
+    }
+    return Response.json({error:{code:"PROFILE_CATALOG_UNAVAILABLE"}},{status:503});
+  }
 }
 
 async function userAdminAccessResponse(

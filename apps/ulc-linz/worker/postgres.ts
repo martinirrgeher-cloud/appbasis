@@ -130,6 +130,7 @@ import { createUlcFunctionaryUserProvisioningService } from "./functionary-user-
 import { PostgresUlcLinzUserAdminOverview } from "./user-admin-overview";
 import { UlcLinzUserAccountService } from "./user-admin-accounts";
 import { UlcLinzTrainerUserAccessService } from "./user-admin-access";
+import { PostgresUlcPermissionProfileCatalog } from "./user-admin-profile-catalog";
 import {
   createPostgresUlcLinzSecurityEventLogger,
   type BufferedUlcLinzSecurityEventLogger,
@@ -157,6 +158,8 @@ export interface GeneratedPostgresApplicationRuntime {
   userAdminOverview: Pick<PostgresUlcLinzUserAdminOverview, "listUsers">;
   userAdminAccounts: Pick<UlcLinzUserAccountService, "resetTemporaryPassword" | "changeStatus">;
   userAdminAccess: Pick<UlcLinzTrainerUserAccessService, "read" | "update">;
+  /** Optional for existing test runtimes; always provided by PostgreSQL. */
+  userProfileCatalog?: Pick<PostgresUlcPermissionProfileCatalog, "read" | "save">;
   trainerIdentityLinks: Pick<
     PostgresUlcLinzTrainerIdentityLinks,
     "listBindings" | "bindTrainer"
@@ -306,6 +309,7 @@ export async function createGeneratedPostgresApplicationRuntime(
         );
       },
     };
+    const userProfileCatalog = new PostgresUlcPermissionProfileCatalog(applicationSql);
     const scopes = new PostgresUlcLinzScopePersistence(applicationSql);
     const securityEvents = createPostgresUlcLinzSecurityEventLogger(
       securityConnection.client,
@@ -843,7 +847,8 @@ export async function createGeneratedPostgresApplicationRuntime(
       trainerIdentityAccess,
       userAdminOverview: new PostgresUlcLinzUserAdminOverview(applicationSql),
       userAdminAccounts: new UlcLinzUserAccountService(applicationSql, identityRuntime.hashTemporaryPassword),
-      userAdminAccess: new UlcLinzTrainerUserAccessService(applicationSql, permissions, accessAdministration),
+      userProfileCatalog,
+      userAdminAccess: new UlcLinzTrainerUserAccessService(applicationSql, permissions, accessAdministration, userProfileCatalog),
       trainerIdentityLinks,
       trainerUserProvisioning,
       athleteUserProvisioning,
