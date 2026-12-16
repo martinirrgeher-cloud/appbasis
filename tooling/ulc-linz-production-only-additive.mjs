@@ -166,6 +166,42 @@ export const V23_POLICY_PATHS=Object.freeze([
   {
     "path": "tooling/ulc-linz-production-only-additive.test.mjs",
     "status": "A"
+  },
+  {
+    "path": "tooling/test-fixtures/ulc-linz-reviewed-lifecycle.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-lifecycle-schema-reconcile.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-lifecycle-schema-reconcile.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-lifecycle-schema-reconcile.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-p02-parity-rehearsal.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/exercise-catalog-schema.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/m5-data-inventory.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "tooling/test-fixtures/ulc-linz-v23-historical-manifest.json",
+    "status": "A"
   }
 ].map(Object.freeze));
 export const V23_MIGRATION=Object.freeze({kind:"v23-complex",fromSchemaVersion:22,
@@ -199,7 +235,7 @@ export function verifyV23Bootstrap({baseline,compare,mainSha,finalPr,segments,fi
     s.verifiedReview===true&&s.verifiedSourceTree===true&&exactPaths(s.changes,V23_PATHS),
     "V23 predecessor needs its exact reviewed and merged source tree and all CI");
   must(verifiedFinalSourceTree===true&&exactPaths(finalChanges,V23_POLICY_PATHS)&&
-    exactPaths(changes,[...V23_PATHS,...V23_POLICY_PATHS]),"V23 bootstrap policy scope/source tree differs");
+    exactPaths(changes,[...new Map([...V23_POLICY_PATHS,...V23_PATHS].map(x=>[x.path,x])).values()]),"V23 bootstrap policy scope/source tree differs");
   return Object.freeze({sourceMode:V23_BOOTSTRAP_MODE,migration:V23_MIGRATION});
 }
 export const ADDITIVE_DECLARATION=/^apps\/ulc-linz\/release-admissions\/v[1-9][0-9]{0,3}\.json$/;

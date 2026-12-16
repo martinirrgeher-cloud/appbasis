@@ -7,9 +7,10 @@ import { createPostgresDatabase } from "../packages/database/src/node-runtime.mj
 import { executeUlcLifecycleRepairTransaction } from "./ulc-linz-lifecycle-schema-preview.mjs";
 import {
   inspectUlcLifecycleSchema,
-  loadUlcLifecycleRepairPlan,
+  loadUlcLifecycleRepairPlanForManifest,
   ULC_LIFECYCLE_REPAIR_PATHS,
 } from "./ulc-linz-lifecycle-schema-reconcile.mjs";
+import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 
@@ -28,14 +29,9 @@ test("P04: three canonical lifecycle migrations reconcile an existing partial Pr
     await admin.client.unsafe("CREATE DATABASE " + name);
     created = true;
     database = createPostgresDatabase(url.toString());
-    const manifest = JSON.parse(await readFile(
-      new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url),
-      "utf8",
-    ));
-    const migrations = manifest.owners.flatMap(owner => owner.migrations);
-    const inventory=JSON.parse(await readFile(
-      new URL("../apps/ulc-linz/privacy/m5-data-inventory.json",import.meta.url),"utf8"));
-    assert.deepEqual(migrations,inventory.persistentOwners.flatMap(owner=>owner.migrations));
+    const {manifest}=await reviewedV23HistoricalManifest();
+    const migrations=manifest.owners.flatMap(owner=>owner.migrations);
+    assert.equal(migrations.length,52);
     assert.equal(new Set(migrations).size,migrations.length);
     // The v7 attribution trigger depends on a subject table deliberately
     // missing from this historical three-migration rehearsal baseline.
@@ -64,7 +60,7 @@ test("P04: three canonical lifecycle migrations reconcile an existing partial Pr
        VALUES ('p04-safe-neighbor', 'p04-org', 'Neighbor', 'Safe')`,
     );
 
-    const plan = await loadUlcLifecycleRepairPlan();
+    const plan = await loadUlcLifecycleRepairPlanForManifest((await reviewedV23HistoricalManifest()).manifest);
     assert.deepEqual(plan.map(migration => migration.path), ULC_LIFECYCLE_REPAIR_PATHS);
 
     // A failure inside the proposed transaction must leave all target DDL

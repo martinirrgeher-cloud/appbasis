@@ -6,6 +6,7 @@ import {parseAdditiveColumns,verifyReusableAdditive,verifyV23Bootstrap,verifyApp
   assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE}
   from "./ulc-linz-production-only-additive.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
+import {projectReviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 const sha="a".repeat(40),head="b".repeat(40),main="c".repeat(40);
 const trusted=(number,merge_commit_sha,sha,ref)=>({number,merged:true,merged_at:"2026-12-16T21:00:00Z",merge_commit_sha,base:{ref:"main"},
   head:{sha,ref,repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}},user:{login:"martinirrgeher-cloud"}});
@@ -52,7 +53,7 @@ test("V23 transition is exact one-use signed base, two independently reviewed tr
   const pr=trusted(1002,V23_MAIN,V23_HEAD,V23_BRANCH);
   const segment={pr,previousSha:V23_BASELINE.sourceSha,verifiedPRGates:true,verifiedMainCI:true,verifiedReview:true,verifiedSourceTree:true,changes:V23_PATHS};
   const ev={mode:V23_BOOTSTRAP_MODE,segments:[segment],finalChanges:V23_POLICY_PATHS,verifiedFinalSourceTree:true};
-  const x={...input,baseline:V23_BASELINE,pr:finalPr,compare:{status:"ahead",total_commits:2,commits:[{sha:V23_MAIN},{sha:main}]},changes:[...V23_PATHS,...V23_POLICY_PATHS],maintenanceEvidence:ev,additiveEvidence:undefined};
+  const x={...input,baseline:V23_BASELINE,pr:finalPr,compare:{status:"ahead",total_commits:2,commits:[{sha:V23_MAIN},{sha:main}]},changes:[...new Map([...V23_POLICY_PATHS,...V23_PATHS].map(x=>[x.path,x])).values()],maintenanceEvidence:ev,additiveEvidence:undefined};
   assert.equal(admitV2Release(x).sourceMode,V23_BOOTSTRAP_MODE);
   assert.deepEqual(admitV2Release(x).additiveMigration,V23_MIGRATION);
   fail({...x,baseline:{...V23_BASELINE,sourceSha:sha}});
@@ -89,4 +90,16 @@ test("schema generator code cannot be smuggled through append-only support",()=>
   const modified={...input,changes:[...changes,{path,status:"M"}],additiveEvidence:{...evidence,schemaSources:{[path]:{before,after}}}};
   assert.equal(admitV2Release(modified).sourceMode,ADDITIVE_MODE);
   fail({...modified,additiveEvidence:{...modified.additiveEvidence,schemaSources:{[path]:{before,after:after+"// unrelated change"}}}});
+});
+
+test("historical fixture projects only verified current inventory with exact V23 owner prefixes",()=>{
+  const historical=JSON.parse(readFileSync(new URL("./test-fixtures/ulc-linz-v23-historical-manifest.json",import.meta.url),"utf8"));
+  const app=structuredClone(historical);const o=app.owners.at(-1);
+  o.schemaVersion++;o.migrations.push(migrationPath);
+  const inventory={application:"ulc-linz",persistentOwners:structuredClone(app.owners),
+    repositorySchemaReview:{declaredMigrationCount:53,expectedLifecycleSchemaVersion:24}};
+  assert.deepEqual(projectReviewedV23HistoricalManifest({app,inventory,historical}),{manifest:historical,laterMigrations:[migrationPath]});
+  assert.throws(()=>projectReviewedV23HistoricalManifest({app,inventory:{...inventory,repositorySchemaReview:{...inventory.repositorySchemaReview,declaredMigrationCount:52}},historical}));
+  const drift=structuredClone(app);drift.owners.at(-1).migrations[0]="apps/ulc-linz/migrations/0000_ulc_linz_unreviewed.sql";
+  assert.throws(()=>projectReviewedV23HistoricalManifest({app:drift,inventory:{...inventory,persistentOwners:drift.owners},historical}));
 });

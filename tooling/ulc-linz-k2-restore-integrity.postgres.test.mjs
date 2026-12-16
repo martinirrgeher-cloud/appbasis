@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
 import { ulcRestoreIntegritySql } from "./ulc-linz-k2-backup-plan.mjs";
 import { reconcileVideoLabStatisticsRestore } from "./ulc-linz-videolab-restore-reconciliation.mjs";
+import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 
 // This test MUST NOT connect to Preview, production Neon, or a restored
 // quarantine. It creates and drops a disposable DB on the CI localhost PG18.
@@ -44,9 +45,7 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await admin.client.unsafe("CREATE DATABASE "+dbName);
     created=true;
     db=createPostgresDatabase(target.toString());
-    const manifest=JSON.parse(await readFile(
-      new URL("../apps/ulc-linz/appbasis.database.json",import.meta.url),"utf8",
-    ));
+    const {manifest,laterMigrations}=await reviewedV23HistoricalManifest();
     assert.equal(manifest.owners.length,8);
     const all=manifest.owners.flatMap(owner=>owner.migrations);
     assert.equal(all.length,52);
@@ -259,6 +258,13 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     const repeat=await reconcileVideoLabStatisticsRestore(sourceDb.client,db.client,controls);
     assert.equal(repeat.erasedMeasurements,0);
     assert.equal(repeat.authoritativeKeySetDigest,result.authoritativeKeySetDigest);
+    // Future reviewed owner appends must also preserve the actual current
+    // K2 structural contract; historical projection is not that proof.
+    for(const path of laterMigrations){
+      const sql=await readFile(new URL("../"+path,import.meta.url),"utf8");
+      for(const stmt of statements(sql))await query(stmt);
+    }
+    assert.equal(await verified(),true,"current reviewed owner appends must preserve K2 integrity");
   } finally {
     if(sourceDb) await sourceDb.client.end().catch(()=>{});
     if(sourceCreated) await admin.client.unsafe("DROP DATABASE "+sourceName+" WITH (FORCE)");
