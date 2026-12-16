@@ -38,7 +38,7 @@ describe("ULC Linz M5-E export contract", () => {
     );
     const classifiedTables = [...exportedTables, ...exportContract.excludedTables];
 
-    expect(inventoriedTables).toHaveLength(74);
+    expect(inventoriedTables).toHaveLength(75);
     expect(sortedUnique(classifiedTables.map(tableKey))).toEqual(
       sortedUnique(inventoriedTables.map(tableKey)),
     );
@@ -139,6 +139,7 @@ describe("ULC Linz M5-E export contract", () => {
         "training-blocks:appbasis_training_block_usage_subject",
         "training-blocks:appbasis_training_block_usage_subject_deletion",
         "training-blocks:appbasis_training_block_favorite_deletion",
+        "ulc-linz-lifecycle:ulc_linz_permission_profile_catalog",
         "ulc-linz-lifecycle:ulc_linz_membership",
         "ulc-linz-lifecycle:ulc_linz_subject_scope",
         "ulc-linz-lifecycle:ulc_linz_lifecycle_deletion",

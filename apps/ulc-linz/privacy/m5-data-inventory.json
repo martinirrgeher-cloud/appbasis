@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "application": "ulc-linz",
-  "scope": "repository-declared-schema-v23-review-not-runtime-evidence",
+  "scope": "repository-declared-schema-v24-review-not-runtime-evidence",
   "basis": {
     "databaseManifest": "apps/ulc-linz/appbasis.database.json",
     "appManifest": "apps/ulc-linz/appbasis.app.json",
@@ -148,7 +148,7 @@
     {
       "id": "ulc-linz-lifecycle",
       "root": "apps/ulc-linz",
-      "schemaVersion": 23,
+      "schemaVersion": 24,
       "migrations": [
         "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql",
         "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql",
@@ -172,7 +172,8 @@
         "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
         "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
         "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
-        "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql"
+        "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
+        "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql"
       ],
       "lifecycleStatus": "training-and-catalog-data-lifecycle-pending",
       "notes": [
@@ -799,6 +800,14 @@
       "retentionPolicy": "pending-controller-duration-and-permanent-offline-replay-policy",
       "deletionEvidence": "source-only-atomic-measurement-delete-and-digest-fence-database-rehearsal-pending",
       "retentionEvidence": "fail-closed-pending-retention-review-and-restore-no-resurrection-reconciliation"
+    },
+    {
+      "id": "ulc_linz_permission_profile_catalog",
+      "owner": "ulc-linz-lifecycle",
+      "privacyClass": "organization-role-template-configuration-and-audit-actor",
+      "retentionPolicy": "configuration-revision-history-and-actor-retention-pending-controller-review",
+      "deletionEvidence": "fail-closed-pending-free-text-and-actor-deletion-review",
+      "retentionEvidence": "fail-closed-pending-backup-restore-and-version-retention-review"
     }
   ],
   "runtimeModules": [
@@ -849,13 +858,13 @@
   },
   "repositorySchemaReview": {
     "reviewedAt": "2026-12-16",
-    "reviewKind": "repository-schema-v23-distance-source-classification-no-legal-or-production-approval",
+    "reviewKind": "repository-schema-v24-ap51-role-profiles-no-legal-or-production-approval",
     "sourceManifest": "apps/ulc-linz/appbasis.database.json",
-    "sourceManifestBlobSha": "45ab4f5db834876c22d5284f012b85bc741cd073",
-    "declaredMigrationCount": 52,
-    "declaredTableCount": 74,
-    "persistentTableInventoryCount": 74,
-    "expectedLifecycleSchemaVersion": 23,
+    "sourceManifestBlobSha": "3ef4a99a65c309cdafa3ee35469278ce7a8a5e0d",
+    "declaredMigrationCount": 53,
+    "declaredTableCount": 75,
+    "persistentTableInventoryCount": 75,
+    "expectedLifecycleSchemaVersion": 24,
     "previousInventoryScope": "current-materialized-v0.5",
     "previousRecordedMigrations": 41,
     "newlyRecordedMigrations": [
@@ -869,7 +878,8 @@
       "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
       "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
       "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
-      "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql"
+      "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
+      "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql"
     ],
     "migrationChanges": [
       {
@@ -1008,9 +1018,23 @@
           "distanceSchemas"
         ],
         "dataRisk": "one optional athlete-linked distance in metres and historical schema ID/name, versioned organization catalog configuration; no video, calibration coordinates or additional table; existing athlete and measurement deletion fences remain applicable; retention, backup/restore and subject export remain pending"
+      },
+      {
+        "migration": "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",
+        "tables": [
+          "ulc_linz_permission_profile_catalog"
+        ],
+        "columns": [
+          "organization_id",
+          "revision",
+          "profiles",
+          "actor_principal_id",
+          "created_at"
+        ],
+        "dataRisk": "configuration free text and pseudonymous audit actor; append-only scoped template snapshots; no technical role or principal rights mutation; retention and restore policy pending separate review"
       }
     ],
-    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation; videolab-central-catalog-version-retention; F3 digest retention and backup restore no-resurrection reconciliation, capability-owner migration approval; V23 athlete distance retention and subject export, exact backup/restore schema and distance replay verification pending",
+    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation; videolab-central-catalog-version-retention; F3 digest retention and backup restore no-resurrection reconciliation, capability-owner migration approval; V23 athlete distance retention and subject export, exact backup/restore schema and distance replay verification pending; AP5.1 catalog free text/audit actor retention and exact backup/restore integration",
     "readiness": "blocked-do-not-interpret-as-operator-approval",
     "historyV16MigrationChanges": [
       {

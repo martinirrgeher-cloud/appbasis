@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { PostgresUlcRoleProfileCatalog, initialRoleProfiles, activeRoleProfiles } from "../worker/role-profile-catalog";
+import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../worker/role-profile-schema-readiness";
 import { readFile } from "node:fs/promises";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
@@ -87,9 +89,10 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
     const paths = manifest.owners.flatMap(owner => owner.migrations);
     const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 52 || new Set(paths).size !== 52 ||
-        lifecycle?.schemaVersion !== 23 || lifecycle.migrations.length !== 23 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql")
+    if (paths.length !== 53 || new Set(paths).size !== 53 ||
+        lifecycle?.schemaVersion !== 24 || lifecycle.migrations.length !== 24 ||
+        paths.at(-2) !== "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql" ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
       // Rehearse the upgrade with real pre-existing role grants and revokes,
@@ -103,7 +106,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const tables = await client().unsafe(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    expect(Number(tables[0]?.n)).toBe(74);
+    expect(Number(tables[0]?.n)).toBe(75);
     // Emit only schema metadata on a mismatch, never a measurement or credentials.
     const definitions=await client().unsafe("SELECT conname,pg_get_constraintdef(oid,true) AS definition FROM pg_constraint WHERE conname IN ('ulc_video_distance_shape','ulc_video_distance_catalog_shape') ORDER BY conname");
     expect(await repository().distanceAvailable(),JSON.stringify(definitions)).toBe(true);
@@ -182,6 +185,50 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect(admin.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit","ulc-linz:module:videolab_statistics:view"]);
     const revoked=await client().unsafe("SELECT capability_id FROM appbasis_permission_principal_revoke WHERE principal_id='vl-legacy-admin' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%'");
     expect(revoked.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit"]);
+  });
+
+  it("AP5.1 seeds exact defaults and serializes concurrent profile saves without changing principal rights",async()=>{
+    const structure=await client().unsafe("SELECT ("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+") AS ready");
+    // Metadata-only diagnostics for this isolated fixture. Never print data rows.
+    const constraints=await client().unsafe("SELECT conname,contype,convalidated,pg_get_constraintdef(oid,true) AS definition FROM pg_catalog.pg_constraint WHERE conrelid='public.ulc_linz_permission_profile_catalog'::regclass ORDER BY conname");
+    expect(structure[0]?.ready,JSON.stringify(constraints)).toBe(true);
+    // Disposable PostgreSQL only. A similarly named but altered constraint
+    // must not be accepted as the reviewed v24 relation.
+    await client().begin(async tx=>{
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog DROP CONSTRAINT ulc_role_profile_revision_check");
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog ADD CONSTRAINT ulc_role_profile_revision_check CHECK (revision >= 0)");
+      expect((await tx.unsafe("SELECT ("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+") AS ready"))[0]?.ready).toBe(false);
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog DROP CONSTRAINT ulc_role_profile_revision_check");
+      await tx.unsafe("ALTER TABLE ulc_linz_permission_profile_catalog ADD CONSTRAINT ulc_role_profile_revision_check CHECK (revision > 0)");
+    });
+    const service=new PostgresUlcRoleProfileCatalog(client());
+    const initial=await service.read(ORGANIZATION);
+    expect(initial).toEqual({available:true,revision:1,profiles:initialRoleProfiles()});
+    const rights=async()=>Promise.all([
+      client().unsafe("SELECT principal_id,role_id FROM appbasis_permission_principal_role ORDER BY principal_id,role_id"),
+      client().unsafe("SELECT principal_id,capability_id FROM appbasis_permission_principal_grant ORDER BY principal_id,capability_id"),
+      client().unsafe("SELECT principal_id,capability_id FROM appbasis_permission_principal_revoke ORDER BY principal_id,capability_id"),
+    ]);
+    const before=await rights();
+    const template=initial.profiles.find(p=>p.id==="kindertrainer")!;
+    const custom={...template,id:randomUUID(),name:"AP5.1 Testvorlage"};
+    const concurrent=await Promise.allSettled([
+      service.save(ORGANIZATION,"vl-legacy-admin",{expectedRevision:1,profile:custom}),
+      service.save(ORGANIZATION,"vl-legacy-admin",{expectedRevision:1,profile:{...custom,id:randomUUID(),name:"AP5.1 Zweite Testvorlage"}}),
+    ]);
+    expect(concurrent.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+    const rejected=concurrent.find(x=>x.status==="rejected");
+    expect(rejected).toMatchObject({status:"rejected",reason:{code:"STALE"}});
+    const current=await service.read(ORGANIZATION);
+    expect(current.revision).toBe(2);
+    expect(current.profiles).toHaveLength(7);
+    const added=current.profiles.find(p=>p.name.startsWith("AP5.1"))!;
+    const inactive=await service.save(ORGANIZATION,"vl-legacy-admin",{expectedRevision:2,profile:{...added,active:false}});
+    expect(activeRoleProfiles(inactive,"trainer").map(p=>p.id)).not.toContain(added.id);
+    expect((await service.read(OTHER_ORGANIZATION)).profiles).toEqual(initialRoleProfiles());
+    expect(await rights()).toEqual(before);
+    const history=await client().unsafe("SELECT revision,actor_principal_id FROM ulc_linz_permission_profile_catalog WHERE organization_id=$1 ORDER BY revision",[ORGANIZATION]);
+    expect(history).toEqual([{revision:1,actor_principal_id:"system:ap5.1-initial"},{revision:2,actor_principal_id:"vl-legacy-admin"},{revision:3,actor_principal_id:"vl-legacy-admin"}]);
   });
 
   it("writes a current scoped run, supports replay and rejects older revisions", async () => {

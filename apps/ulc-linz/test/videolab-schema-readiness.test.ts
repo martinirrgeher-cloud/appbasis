@@ -69,3 +69,16 @@ it("admits v22 only with the separately validated deletion table, trigger and AC
   expect(ULC_VIDEOLAB_STATISTICS_PROBE_SQL).toContain("NOT has_table_privilege");
   expect(ULC_VIDEOLAB_STATISTICS_PROBE_SQL).toContain("ulc_linz_video_measurement_z_statistics_fence");
 });
+
+it("AP5.1 accepts v24 only with all previous objects and the exact new role profile proof",()=>{
+  expect(isUlcCurrentSchemaAccepted(75,false,true,true,true,true)).toBe(true);
+  expect(isUlcCurrentSchemaAccepted(76,true,true,true,true,true)).toBe(true);
+  expect(isUlcCurrentSchemaAccepted(76,true,true,true,true,null)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(76,true,true,true,true,false)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(76,true,true,true,false,true)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(75,true,true,true,true,true)).toBe(false);
+  expect(isUlcCurrentSchemaAccepted(75,true,true,true,true,false)).toBe(false);
+  expect(isUlcT54SchemaAccepted("production",76,true,true,true,true,true)).toBe(true);
+  expect(isUlcT54SchemaAccepted("preview",76,true,true,true,true,true)).toBe(false);
+  expect(isUlcT54SchemaAccepted("production",76,true,true,true,true,false)).toBe(false);
+});

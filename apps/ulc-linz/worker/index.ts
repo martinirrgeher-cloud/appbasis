@@ -123,6 +123,7 @@ import {
 } from "./athlete-user-provisioning";
 import { recordUlcLinzSecurityEvent } from "./security-events";
 import { UlcUserAccessError } from "./user-admin-access";
+import { activeRoleProfiles, roleProfileOptions, UlcRoleProfileError } from "./role-profile-catalog";
 import { UlcFunctionaryProvisioningError } from "./functionary-user-provisioning";
 import { UlcUserAccountError } from "./user-admin-accounts";
 import { videoLabHttpResponse, videoLabPreflightResponse } from "./videolab-http";
@@ -427,6 +428,8 @@ export function createGeneratedWorker(
           response = await detailedYouthAreaResponse(request, runtime, url);
         } else if (url.pathname === "/api/auth/sign-out") {
           response = await identitySignOutResponse(request, runtime, url);
+        } else if (url.pathname === "/api/admin/role-profiles") {
+          response = await roleProfileCatalogResponse(request, runtime, url);
         } else if (url.pathname === "/api/admin/users") {
           response = await userAdminOverviewResponse(request, runtime, url);
         } else if (/^\/api\/admin\/users\/[^/]+\/access$/.test(url.pathname)) {
@@ -2855,6 +2858,57 @@ async function identitySignOutResponse(
   return identityHttp.signOut(request);
 }
 
+async function roleProfileCatalogResponse(
+  request: Request,
+  runtime: GeneratedPostgresApplicationRuntime,
+  url: URL,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST")
+    return methodNotAllowedFor("GET, POST", "Role profile administration");
+  if ([...url.searchParams.keys()].length !== 0)
+    return Response.json({error:{code:"INVALID_REQUEST"}},{status:400});
+  const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+  const current=await identityHttp.resolveCurrentIdentity(request);
+  if(current instanceof Response)return current;
+  let access:Readonly<{organizationId:string;actorPrincipalId:string}>;
+  try {
+    // Masterdata edit alone does not grant access.
+    access=await runtime.trainerIdentityAccess.assertAdminAccess(current);
+  } catch(error) {
+    if(error instanceof UlcLinzAuthorizationDeniedError)
+      return Response.json({error:{code:error.code}},{status:403});
+    if(isPasswordChangeRequiredError(error))return identityHttp.identityErrorResponse(error);
+    throw error;
+  }
+  if(!runtime.roleProfiles)return Response.json({error:{code:"ROLE_PROFILE_UNAVAILABLE"}},{status:503});
+  try {
+    if(request.method==="GET"){
+      const catalog=await runtime.roleProfiles.read(access.organizationId);
+      return Response.json({catalog,...roleProfileOptions()});
+    }
+    const origin=request.headers.get("origin");
+    if(origin!==null&&origin!==url.origin)return Response.json({error:{code:"INVALID_ORIGIN"}},{status:403});
+    if(request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()!=="application/json"||
+       Number(request.headers.get("content-length")||"0")>16384)
+      return Response.json({error:{code:"INVALID_REQUEST"}},{status:400});
+    const raw=await request.text();
+    if(new TextEncoder().encode(raw).length>16384)
+      return Response.json({error:{code:"INVALID_REQUEST"}},{status:400});
+    const input:unknown=JSON.parse(raw);
+    const catalog=await runtime.roleProfiles.save(access.organizationId,access.actorPrincipalId,input);
+    return Response.json({catalog,...roleProfileOptions()});
+  } catch(error) {
+    if(error instanceof SyntaxError||error instanceof TypeError)
+      return Response.json({error:{code:"INVALID_REQUEST"}},{status:400});
+    if(error instanceof UlcRoleProfileError){
+      const status=error.code==="DENIED"?403:error.code==="UNAVAILABLE"?503:
+        error.code==="STALE"||error.code==="DUPLICATE"?409:400;
+      return Response.json({error:{code:"ROLE_PROFILE_"+error.code}},{status});
+    }
+    throw error;
+  }
+}
+
 async function userAdminAccessResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
@@ -2897,16 +2951,19 @@ async function userAdminAccessResponse(
   try {
     if (request.method === "GET") {
       const permissions = await runtime.userAdminAccess.read(access.organizationId, userId);
-      return Response.json({ permissions });
+      const catalog = await runtime.roleProfiles?.read(access.organizationId);
+      return Response.json({ permissions: catalog ? {...permissions, profiles: activeRoleProfiles(catalog, permissions.sourceRole)} : permissions });
     }
     const body: unknown = await request.json();
+    // Resolve templates BEFORE the existing rights transaction.
+    const catalog = await runtime.roleProfiles?.read(access.organizationId);
     const permissions = await runtime.userAdminAccess.update(
       access.organizationId,
       access.actorPrincipalId,
       userId,
       body as Parameters<GeneratedPostgresApplicationRuntime["userAdminAccess"]["update"]>[3],
     );
-    return Response.json({ permissions });
+    return Response.json({ permissions: catalog ? {...permissions, profiles: activeRoleProfiles(catalog, permissions.sourceRole)} : permissions });
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof TypeError) {
       return Response.json({ error: { code: "INVALID_REQUEST" } }, { status: 400 });

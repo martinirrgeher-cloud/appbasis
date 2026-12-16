@@ -16,6 +16,8 @@ function showMasterdataTab(tab) {
   const available=masterdataOptionsEnabled
     ? ["athletes","trainers","groups","options","video-disciplines","video-schemas","video-distance-schemas"]
     : ["athletes","trainers","groups","video-disciplines","video-schemas","video-distance-schemas"];
+  const roleTab=document.querySelector('[data-masterdata-tab="role-profiles"]');
+  if(roleTab&&!roleTab.hidden) available.push("role-profiles");
   const target = available.includes(tab) ? tab : "athletes";
   for (const control of document.querySelectorAll("[data-masterdata-tab]")) {
     const selected = control.dataset.masterdataTab === target;
@@ -26,6 +28,7 @@ function showMasterdataTab(tab) {
     panel.hidden = panel.dataset.masterdataPanel !== target;
   }
   if(target==="video-disciplines" || target==="video-schemas" || target==="video-distance-schemas") document.dispatchEvent(new CustomEvent("ulc-videolab-catalog-open",{detail:target}));
+  if(target==="role-profiles") document.dispatchEvent(new Event("ulc-role-profiles-open"));
   if(target==="options"){
     const root=document.querySelector('[data-exercise-options-source="masterdata"]');
     if(root)void loadExerciseOptionsPanel(root);
@@ -55,6 +58,8 @@ function bindMasterdataSwipe() {
     const order = masterdataOptionsEnabled
       ? ["athletes","trainers","groups","options","video-disciplines","video-schemas","video-distance-schemas"]
       : ["athletes","trainers","groups","video-disciplines","video-schemas","video-distance-schemas"];
+    const roleTab=document.querySelector('[data-masterdata-tab="role-profiles"]');
+    if(roleTab&&!roleTab.hidden) order.push("role-profiles");
     const active = document.querySelector("[data-masterdata-tab].is-active")?.dataset.masterdataTab || "athletes";
     const index = order.indexOf(active);
     const target = dx < 0

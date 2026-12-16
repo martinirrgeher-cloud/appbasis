@@ -210,6 +210,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
       "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
       "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
     ]);
+    expect(ulcOwner?.migrations[23]).toBe("apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql");
     expect(databaseManifest.owners.map((owner) => owner.id)).toEqual([
       "identity",
       "permissions",
@@ -350,7 +351,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
     expect(sortedTableKeys(inventory.persistentTables)).toEqual(
       sortedTableKeys(migrationTables),
     );
-    expect(inventory.persistentTables).toHaveLength(74);
+    expect(inventory.persistentTables).toHaveLength(75);
     for (const table of inventory.persistentTables) {
       expect(table.privacyClass.length).toBeGreaterThan(0);
       expect(table.retentionPolicy.length).toBeGreaterThan(0);

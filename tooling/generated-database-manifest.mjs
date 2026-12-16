@@ -28,7 +28,7 @@ const APP_DATABASE_OWNERS = Object.freeze({
   "ulc-linz": databaseOwner({
     id: "ulc-linz-lifecycle",
     root: "apps/ulc-linz",
-    schemaVersion: 23,
+    schemaVersion: 24,
     migrations: [
       "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql",
       "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql",
@@ -53,6 +53,7 @@ const APP_DATABASE_OWNERS = Object.freeze({
     "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
     "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
     "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
+    "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",
     ],
   }),
 });

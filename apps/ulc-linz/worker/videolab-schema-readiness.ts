@@ -127,8 +127,12 @@ export function isUlcCurrentSchemaAccepted(
   videoLabReady: unknown,
   selectionReady: unknown = false,
   statisticsReady: unknown = null,
+  roleProfilesReady: unknown = null,
 ): boolean {
-  if(statisticsReady===false)return false;
+  if(roleProfilesReady===false||statisticsReady===false)return false;
+  if(roleProfilesReady===true)return statisticsReady===true && videoLabReady===true && selectionReady===true &&
+    ((publicTables===75 && optionReady!==true)||(publicTables===76 && optionReady===true));
+  if(roleProfilesReady!=null)return false;
   if(statisticsReady===true)return videoLabReady===true && selectionReady===true &&
     ((publicTables===74 && optionReady!==true)||(publicTables===75 && optionReady===true));
   if(selectionReady===true)return videoLabReady===true &&
@@ -146,8 +150,11 @@ export function isUlcT54SchemaAccepted(
   videoLabReady: unknown,
   selectionReady: unknown = false,
   statisticsReady: unknown = null,
+  roleProfilesReady: unknown = null,
 ): boolean {
-  if(statisticsReady===false)return false;
+  if(roleProfilesReady===false||statisticsReady===false)return false;
+  if(roleProfilesReady===true)return target==="production" && publicTables===76 && optionReady===true && videoLabReady===true && selectionReady===true && statisticsReady===true;
+  if(roleProfilesReady!=null)return false;
   if (target === "preview") return publicTables === 70 && selectionReady!==true && statisticsReady!==true;
   if(statisticsReady===true)return publicTables===75 && optionReady===true && videoLabReady===true && selectionReady===true;
   if(selectionReady===true)return publicTables===74 && optionReady===true && videoLabReady===true;

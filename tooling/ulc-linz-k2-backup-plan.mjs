@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
 
 export const ULC_BACKUP_PREFIX = "appbasis/ulc-linz/pilot/db/";
 export const ULC_BACKUP_APP_ID = "ulc-linz";
@@ -180,7 +181,7 @@ export function ulcRestoreIntegritySql(databaseName) {
   ].join(" AND ");
   const noSelection = selection+" IS NULL AND "+noStatistics;
   const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL AND "+noSelection+" AND "+noDistance;
-  const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
+  const historicalTableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
     publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
     publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+noSelection+") OR ("+
     publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+noSelection+") OR ("+
@@ -190,6 +191,11 @@ export function ulcRestoreIntegritySql(databaseName) {
     publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
     publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
     publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
+  // V24 adds the exact AP5.1 table only on the complete V23 distance schema.
+  const profileShape="("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+")";
+  const tableShape="(("+profileShape+" IS NULL AND "+historicalTableShape+") OR ("+
+    profileShape+" IS TRUE AND (("+publicTables+"=75 AND "+optionReg+" IS NULL) OR ("+
+    publicTables+"=76 AND "+optionShape.join(" AND ")+")) AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
