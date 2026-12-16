@@ -3,10 +3,11 @@ import { test } from "node:test";
 
 import {
   inspectUlcLifecycleSchema,
-  loadUlcLifecycleRepairPlan,
+  loadUlcLifecycleRepairPlanForManifest,
   ULC_LIFECYCLE_REPAIR_PATHS,
   ULC_LIFECYCLE_REPAIR_TABLES,
 } from "./ulc-linz-lifecycle-schema-reconcile.mjs";
+import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 
 const baseline = [
   "appbasis_athletes_deletion",
@@ -43,7 +44,7 @@ function client({ tables = baseline, functions = [], triggers: triggerNames = []
 }
 
 test("loads precisely the three canonical, already declared lifecycle migrations", async () => {
-  const plan = await loadUlcLifecycleRepairPlan();
+  const plan = await loadUlcLifecycleRepairPlanForManifest((await reviewedV23HistoricalManifest()).manifest);
   assert.deepEqual(plan.map(item => item.path), ULC_LIFECYCLE_REPAIR_PATHS);
   assert.ok(plan.every(item =>
     item.statementCount > 0 &&

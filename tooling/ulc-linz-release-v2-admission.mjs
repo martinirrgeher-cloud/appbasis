@@ -12,6 +12,7 @@ import {verifyVl05ReviewedChain} from "./ulc-linz-production-only-vl05.mjs";
 import {isExactVl06Release,VL06_MODE} from "./ulc-linz-production-only-vl06.mjs";
 import {verifyF3ReviewedChain,F3_MODE,verifyF31RetryChain,F31_RETRY_MODE} from "./ulc-linz-production-only-f3.mjs";
 import {verifyF2ReviewedChain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
+import {verifyReusableAdditive,verifyV23Bootstrap,V23_BOOTSTRAP_MODE,ADDITIVE_DECLARATION} from "./ulc-linz-production-only-additive.mjs";
 // B35: historical one-off B14–B25 source-admission exceptions retired.
 // Immutable signed production receipts, reviewed PRs and V2 CI remain mandatory.
 const SHA=/^[a-f0-9]{40}$/;
@@ -393,7 +394,7 @@ export function verifyAp57CoordinatedTransition({baseline,mainSha,compare,
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -442,7 +443,13 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     ?verifyAp57CoordinatedTransition({baseline,mainSha,compare,finalPr:pr,
       segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
       verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,changes}):null;
-  const maintenance=maintenanceEvidence===undefined||
+  const additive=maintenanceEvidence?.mode===V23_BOOTSTRAP_MODE
+    ?verifyV23Bootstrap({baseline,compare,mainSha,finalPr:pr,changes,
+      segments:maintenanceEvidence.segments,finalChanges:maintenanceEvidence.finalChanges,
+      verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree})
+    :Array.isArray(changes)&&changes.some(x=>ADDITIVE_DECLARATION.test(x.path))
+      ?verifyReusableAdditive({baseline,compare,mainSha,finalPr:pr,changes,evidence:additiveEvidence,safePath}):null;
+  const maintenance=maintenanceEvidence===undefined||additive!==null||
     retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
@@ -453,7 +460,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
       allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
-  must(oneSquash||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
+  must(oneSquash||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -497,7 +504,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "cumulative changed paths missing from exact reviewed segments");
   }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -519,6 +526,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!f2||risk==="CRITICAL","F2 exact policy bridge must retain CRITICAL release risk");
   must((!v3Transition&&!coordinated)||risk==="CRITICAL","V3 policy transition must retain CRITICAL release risk");
   must(!ap57||risk==="CRITICAL","AP5/AP7 must retain CRITICAL release risk");
+  must(!additive||risk==="CRITICAL","migration-first must retain CRITICAL release risk");
   must(!vl05||risk==="CRITICAL",
     "VL05 additive schema chain must retain CRITICAL release risk");
   must(risk!=="NONE"||changes.some(x=>
@@ -530,7 +538,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
-    sourceMode:retirement?retirement.sourceMode:
+    ...(additive?{additiveMigration:additive.migration}:{}),
+    sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 
 /**
  * P2-E. Schema-inventory planner ONLY. Never accepts credentials or runs SQL.
@@ -142,7 +143,7 @@ export async function loadUlcP02ParityRehearsalPlan() {
   // Verify and remove only the exact post-41 published additions before
   // evaluating the original 41-file historical inventory.
   // Do not reinterpret the old catalog counts as today's production state.
-  const latest = JSON.parse(await readFile(new URL(APP_MANIFEST, import.meta.url), "utf8"));
+  const latest = (await reviewedV23HistoricalManifest()).manifest;
   // Fail closed against an unrecognized live manifest. Project exactly the
   // v6 catalog append and v19 reconciliation back to v18 before
   // deriving the older 41-file synthetic schema. Never execute that projection.

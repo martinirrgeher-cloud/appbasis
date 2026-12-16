@@ -59,6 +59,11 @@ export async function loadUlcLifecycleRepairPlan() {
   const manifest = JSON.parse(await readFile(
     new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url), "utf8",
   ));
+  return loadUlcLifecycleRepairPlanForManifest(manifest);
+}
+// Read-only historical fixture entry. Actual Preview operator still
+// uses loadUlcLifecycleRepairPlan() and its real current manifest.
+export async function loadUlcLifecycleRepairPlanForManifest(manifest) {
   const migrationCount=manifest?.owners?.reduce((count, owner) =>
     count+(Array.isArray(owner?.migrations)?owner.migrations.length:0),0);
   const lifecycle=manifest?.owners?.find(owner=>owner.id==="ulc-linz-lifecycle");
