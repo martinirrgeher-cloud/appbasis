@@ -269,6 +269,11 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const ds={id:"step3",name:"3. Schritt",active:true,disciplineIds:["d60"]};
     const updated=await repo.saveCatalog(ORGANIZATION,catalog.revision,{disciplines:catalog.disciplines,schemas:catalog.schemas,distanceSchemas:[ds]});
     expect(updated?.distanceSchemas).toEqual([ds]);
+    const legacyCatalog=await repo.saveCatalog(ORGANIZATION,updated!.revision,{disciplines:updated!.disciplines,schemas:updated!.schemas});
+    expect(legacyCatalog?.distanceSchemas).toEqual([ds]);
+    await client().unsafe("ALTER TABLE public.ulc_linz_video_measurement DISABLE TRIGGER ulc_video_distance_fence");
+    try{expect(await repo.distanceAvailable()).toBe(false);}finally{await client().unsafe("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_video_distance_fence");}
+    expect(await repo.distanceAvailable()).toBe(true);
     const run={...measurement("vl-distance-one",ATHLETE),catalogRevision:updated!.revision,discipline:updated!.disciplines[0]!.name,distancePolicy:"single-distance-m-v1" as const,distance:{schemaId:ds.id,schemaName:ds.name,meters:1.86}};
     expect(await repo.save(ORGANIZATION,run)).toBe(true);
     const get=async()=>(await repo.list(ORGANIZATION,"2026-12-14","2026-12-14")).find(x=>x.id===run.id)?.distance;

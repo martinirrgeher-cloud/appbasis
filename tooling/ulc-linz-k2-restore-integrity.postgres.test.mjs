@@ -49,14 +49,16 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     ));
     assert.equal(manifest.owners.length,8);
     const all=manifest.owners.flatMap(owner=>owner.migrations);
-    assert.equal(all.length,51);
+    assert.equal(all.length,52);
     const videoLabV20="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql";
     const videoLabV21="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql";
     assert.equal(all.filter(path=>path===videoLabV20).length,1);
     assert.equal(all.filter(path=>path===videoLabV21).length,1);
     const videoLabV22="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql";
     assert.equal(all.filter(path=>path===videoLabV22).length,1);
-    const paths=all.filter(path=>path!==videoLabV20 && path!==videoLabV21 && path!==videoLabV22);
+    const videoLabV23="apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql";
+    assert.equal(all.filter(path=>path===videoLabV23).length,1);
+    const paths=all.filter(path=>path!==videoLabV20 && path!==videoLabV21 && path!==videoLabV22 && path!==videoLabV23);
     assert.equal(paths.length,48);
     assert.equal(new Set(paths).size,48);
     for(const path of paths){
@@ -185,6 +187,20 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(await verified(),false,"disabled statistics deletion fence must fail");
     await query("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_linz_video_measurement_z_statistics_fence");
     assert.equal(await verified(),true);
+    // Partial V23 must not pass as either V22 or V23.
+    const distanceSource=await readFile(new URL("../"+videoLabV23,import.meta.url),"utf8");
+    const distanceStatements=statements(distanceSource);
+    await query(distanceStatements[0]);
+    assert.equal(await verified(),false,"partial V23 must fail closed");
+    for(const stmt of distanceStatements.slice(1))await query(stmt);
+    assert.equal(await verified(),true,"exact V23 restore must pass");
+    await query("ALTER TABLE public.ulc_linz_video_measurement DISABLE TRIGGER ulc_video_distance_fence");
+    assert.equal(await verified(),false,"disabled distance fence must fail");
+    await query("ALTER TABLE public.ulc_linz_video_measurement ENABLE TRIGGER ulc_video_distance_fence");
+    await query("ALTER TABLE public.ulc_linz_video_catalog DISABLE TRIGGER ulc_video_distance_catalog_fence");
+    assert.equal(await verified(),false,"disabled catalog distance fence must fail");
+    await query("ALTER TABLE public.ulc_linz_video_catalog ENABLE TRIGGER ulc_video_distance_catalog_fence");
+    assert.equal(await verified(),true);
     // Historical Preview archives intentionally have the old minimal scope.
     const preview=await query(ulcRestoreIntegritySql("appbasis_ulc_linz_preview"));
     assert.equal(preview[0]?.restored_integrity_ok,true);
@@ -193,11 +209,13 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     // database, using only disposable localhost PostgreSQL databases.
     await query("INSERT INTO public.appbasis_athlete(id,organization_id,first_name,last_name) VALUES('restore-vl-athlete','restore-vl-org','Test','Athlet')");
     await query("INSERT INTO public.ulc_linz_video_athlete_selection(organization_id,athlete_id,enabled) VALUES('restore-vl-org','restore-vl-athlete',true)");
-    const catalog=JSON.stringify({disciplines:[{id:"d",name:"60 m",active:true}],schemas:[{id:"s",name:"Sprint",active:true,disciplineIds:["d"],labels:["Ziel"]}]});
+    const catalog=JSON.stringify({disciplines:[{id:"d",name:"60 m",active:true}],schemas:[{id:"s",name:"Sprint",active:true,disciplineIds:["d"],labels:["Ziel"]}],distanceSchemas:[{id:"step3",name:"3. Schritt",active:true,disciplineIds:["d"]}]});
     await query("INSERT INTO public.ulc_linz_video_catalog(organization_id,revision,catalog) VALUES('restore-vl-org',1,$1::jsonb)",[catalog]);
     const insertMeasurement=async id=>query("INSERT INTO public.ulc_linz_video_measurement(id,organization_id,athlete_id,discipline_id,catalog_revision,discipline,schema_id,schema_name,recorded_at,duration_ms,split_marks,client_revision_ms) VALUES($1,'restore-vl-org','restore-vl-athlete','d',1,'60 m','s','Sprint',now(),1000,'[{},{}]'::jsonb,1)",[id]);
     await insertMeasurement("restore-deleted");
     await insertMeasurement("restore-keep");
+    const distance={schemaId:"step3",schemaName:"3. Schritt",meters:1.86};
+    await query("UPDATE public.ulc_linz_video_measurement SET distance_result=$1::jsonb",[JSON.stringify(distance)]);
     await db.client.end(); db=null;
     await admin.client.unsafe("CREATE DATABASE "+sourceName+" TEMPLATE "+dbName);
     sourceCreated=true;
@@ -217,7 +235,7 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(result.erasedMeasurements,1);
     assert.equal(result.residualMeasurements,0);
     assert.equal(result.permitsPromotion,false);
-    assert.deepEqual((await query("SELECT id FROM public.ulc_linz_video_measurement ORDER BY id")).map(x=>x.id),["restore-keep"]);
+    assert.deepEqual(await query("SELECT id,distance_result FROM public.ulc_linz_video_measurement ORDER BY id"),[{id:"restore-keep",distance_result:distance}]);
     await assert.rejects(insertMeasurement("restore-deleted"),/permanently deleted/);
     await insertMeasurement("restore-new");
     const repeat=await reconcileVideoLabStatisticsRestore(sourceDb.client,db.client,controls);

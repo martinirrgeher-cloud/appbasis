@@ -65,6 +65,7 @@ describe("VideoLab endpoint isolation", () => {
   const repository = {
     authorize: vi.fn(async () => ({ organizationId: "club", identityId: "trainer" })),
     selectionAvailable: vi.fn(async()=>true),
+    distanceAvailable: vi.fn(async()=>true),
     save: vi.fn(async () => true),
     remove: vi.fn(async () => undefined),
   } as unknown as PostgresUlcVideoLabRepository;
@@ -101,6 +102,17 @@ describe("VideoLab endpoint isolation", () => {
     } as unknown as PostgresUlcVideoLabRepository });
     expect(response.status).toBe(410);
     expect((await response.json() as {error: string}).error).toBe("MEASUREMENT_PERMANENTLY_DELETED");
+  });
+  it("negotiates the V23 distance policy and fails closed before migration",async()=>{
+    const payload={...valid,includeInStatistics:true,distancePolicy:"single-distance-m-v1",distance:{schemaId:"step3",schemaName:"3. Schritt",meters:1.86}};
+    const req=()=>new Request(url,{method:"POST",headers:{Authorization:"Bearer "+"a".repeat(64),Origin:"https://holy-base-908c.martin-irrgeher.workers.dev"},body:JSON.stringify(payload)});
+    const save=vi.fn(async()=>true);
+    const blocked={...repository,distanceAvailable:vi.fn(async()=>false),save} as unknown as PostgresUlcVideoLabRepository;
+    expect((await videoLabHttpResponse(req(),url,{...deps,repository:blocked})).status).toBe(426);
+    expect(save).not.toHaveBeenCalled();
+    const res=await videoLabHttpResponse(req(),url,deps);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({saved:true,distancePolicy:"single-distance-m-v1"});
   });
   it("does not grant statistics publishing through athlete-edit alone", async () => {
     const response = await videoLabHttpResponse(new Request(url, {

@@ -308,6 +308,10 @@ test("K2 restored production structural attestation is metadata-only and strict"
   assert.match(sql, /schemaname='public'\)\=73/);
   assert.match(sql, /schemaname='public'\)\=74/);
   assert.match(sql, /ulc_linz_video_selection_subject_fence/);
+  assert.match(sql, /distance_result/);
+  assert.match(sql, /ulc_video_distance_catalog_fence/);
+  assert.match(sql, /ulc_video_distance_fence/);
+  assert.match(sql, /pg_catalog\.sha256/);
   assert.match(sql, /ulc_video_measurement_catalog_fk/);
   assert.match(sql, /ulc_linz_video_measurement_subject_fence/);
   assert.match(sql, /ulc_linz_video_delete_on_athlete_marker/);

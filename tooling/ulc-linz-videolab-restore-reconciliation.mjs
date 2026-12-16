@@ -67,5 +67,5 @@ async function assertSchema(tx){
   const shape=await tx.unsafe(ulcRestoreIntegritySql("neondb"));
   const v22=await tx.unsafe("SELECT to_regclass('public.ulc_linz_video_statistic_deleted') IS NOT NULL AS present");
   if(shape.length!==1||shape[0]?.restored_integrity_ok!==true||v22[0]?.present!==true)
-    throw new Error(BLOCK+": v22 schema not verified");
+    throw new Error(BLOCK+": v22/v23 schema not verified");
 }
