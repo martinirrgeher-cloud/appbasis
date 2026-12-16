@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { canonicalTestMigrations } from "./canonical-test-schema";
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
 import {
   PostgresUlcVideoLabRepository,
@@ -85,12 +86,13 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const manifest = JSON.parse(await readFile(
       new URL("../appbasis.database.json", import.meta.url), "utf8",
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
-    const paths = manifest.owners.flatMap(owner => owner.migrations);
-    const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 51 || new Set(paths).size !== 51 ||
-        lifecycle?.schemaVersion !== 22 || lifecycle.migrations.length !== 22 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
-      throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
+    // Keep the historical v22 rehearsal and independently verify the full
+    // current canonical manifest, including later additions.
+    const currentPaths = await canonicalTestMigrations(manifest);
+    const end = currentPaths.indexOf("apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql");
+    const paths = currentPaths.slice(0,end+1);
+    if (end !== 50 || paths.length !== 51 || new Set(paths).size !== 51)
+      throw new Error("VL-DB-01 refuses unexpected v22 prefix.");
     for (const path of paths) {
       // Rehearse the upgrade with real pre-existing role grants and revokes,
       // not merely a fresh database whose permission tables are empty.
