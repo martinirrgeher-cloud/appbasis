@@ -148,7 +148,7 @@
     {
       "id": "ulc-linz-lifecycle",
       "root": "apps/ulc-linz",
-      "schemaVersion": 22,
+      "schemaVersion": 23,
       "migrations": [
         "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql",
         "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql",
@@ -171,7 +171,8 @@
         "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
         "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
         "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
-        "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql"
+        "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+        "apps/ulc-linz/migrations/0022_ulc_linz_permission_profile_catalog.sql"
       ],
       "lifecycleStatus": "training-and-catalog-data-lifecycle-pending",
       "notes": [
@@ -797,6 +798,14 @@
       "retentionPolicy": "pending-controller-duration-and-permanent-offline-replay-policy",
       "deletionEvidence": "source-only-atomic-measurement-delete-and-digest-fence-database-rehearsal-pending",
       "retentionEvidence": "fail-closed-pending-retention-review-and-restore-no-resurrection-reconciliation"
+    },
+    {
+      "id": "ulc_linz_permission_profile_catalog",
+      "owner": "ulc-linz-lifecycle",
+      "privacyClass": "organization-role-template-configuration-and-audit-actor",
+      "retentionPolicy": "configuration-revision-history-and-actor-retention-pending-controller-review",
+      "deletionEvidence": "fail-closed-pending-free-text-and-actor-deletion-review",
+      "retentionEvidence": "fail-closed-pending-backup-restore-and-version-retention-review"
     }
   ],
   "runtimeModules": [
@@ -846,14 +855,14 @@
     "productionReady": false
   },
   "repositorySchemaReview": {
-    "reviewedAt": "2026-12-15",
-    "reviewKind": "repository-schema-v22-f3-videolab-no-legal-or-production-approval",
+    "reviewedAt": "2026-12-16",
+    "reviewKind": "repository-schema-v23-ap51-role-profiles-no-legal-or-production-approval",
     "sourceManifest": "apps/ulc-linz/appbasis.database.json",
-    "sourceManifestBlobSha": "00e2ba7d286b4b86786ef32aa68c9de1ed6b9d3a",
-    "declaredMigrationCount": 51,
-    "declaredTableCount": 74,
-    "persistentTableInventoryCount": 74,
-    "expectedLifecycleSchemaVersion": 22,
+    "sourceManifestBlobSha": "606e009f62d2b9369f0d4cffb984d65b2025398b",
+    "declaredMigrationCount": 52,
+    "declaredTableCount": 75,
+    "persistentTableInventoryCount": 75,
+    "expectedLifecycleSchemaVersion": 23,
     "previousInventoryScope": "current-materialized-v0.5",
     "previousRecordedMigrations": 41,
     "newlyRecordedMigrations": [
@@ -866,7 +875,8 @@
       "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
       "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
       "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
-      "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql"
+      "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+      "apps/ulc-linz/migrations/0022_ulc_linz_permission_profile_catalog.sql"
     ],
     "migrationChanges": [
       {
@@ -993,9 +1003,23 @@
           "principal_id"
         ],
         "dataRisk": "scoped hashed replay suppression, no athlete or original measurement ID stored; independent view/edit capability migration; restore reconciliation and lawful retention of suppression digest require separate review"
+      },
+      {
+        "migration": "apps/ulc-linz/migrations/0022_ulc_linz_permission_profile_catalog.sql",
+        "tables": [
+          "ulc_linz_permission_profile_catalog"
+        ],
+        "columns": [
+          "organization_id",
+          "revision",
+          "profiles",
+          "actor_principal_id",
+          "created_at"
+        ],
+        "dataRisk": "configuration free text and pseudonymous audit actor; append-only scoped template snapshots; no technical role or principal rights mutation; retention and restore policy pending separate review"
       }
     ],
-    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation; videolab-central-catalog-version-retention; F3 digest retention and backup restore no-resurrection reconciliation, capability-owner migration approval",
+    "stillOpen": "privacy-and-retention-approval-cross-owner-lifecycle-freetext-revisions-real-sql-migration-apply-no-resurrection-backup-restore; documentation-v3-spontaneous-training-privacy-and-recovery-review; videolab-result-retention-subject-export-and-grant-restore-revocation; videolab-central-catalog-version-retention; F3 digest retention and backup restore no-resurrection reconciliation, capability-owner migration approval; AP5.1 catalog free text/audit actor retention and exact backup/restore integration",
     "readiness": "blocked-do-not-interpret-as-operator-approval",
     "historyV16MigrationChanges": [
       {

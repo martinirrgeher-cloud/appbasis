@@ -86,7 +86,9 @@ export const ULC_ROLE_PROFILE_SCRIPT = String.raw`
     if(!authorized()||loading||saving||dialog.open)return;
     const own=epoch;loading=true;catalog=null;render();status("Rollenvorlagen werden geladen…");
     try{
-      const payload=await requestJson("/api/admin/role-profiles");
+      const style=ulcLoadedStyles.has("fallback")||ulcLoadedStyles.has("users")?Promise.resolve():
+        ulcLoadStylesheet("users",ulcDeferredStylePaths.users).catch(()=>ulcLoadStylesheet("fallback","/app.css"));
+      const [payload]=await Promise.all([requestJson("/api/admin/role-profiles"),style]);
       if(own!==epoch||!authorized())return;
       loadPayload(payload);
       status(catalog.available?"":"Rollenvorlagenverwaltung noch nicht verfügbar.");

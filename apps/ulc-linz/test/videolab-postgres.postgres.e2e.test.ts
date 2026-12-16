@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { PostgresUlcRoleProfileCatalog, initialRoleProfiles, activeRoleProfiles } from "../worker/role-profile-catalog";
 import { readFile } from "node:fs/promises";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
@@ -87,14 +88,14 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     )) as { owners: { id: string; schemaVersion: number; migrations: string[] }[] };
     const paths = manifest.owners.flatMap(owner => owner.migrations);
     const lifecycle = manifest.owners.find(owner => owner.id === "ulc-linz-lifecycle");
-    if (paths.length !== 51 || new Set(paths).size !== 51 ||
-        lifecycle?.schemaVersion !== 22 || lifecycle.migrations.length !== 22 ||
-        paths.at(-1) !== "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql")
+    if (paths.length !== 52 || new Set(paths).size !== 52 ||
+        lifecycle?.schemaVersion !== 23 || lifecycle.migrations.length !== 23 ||
+        paths.at(-1) !== "apps/ulc-linz/migrations/0022_ulc_linz_permission_profile_catalog.sql")
       throw new Error("VL-DB-01 refuses unexpected v20 source manifest.");
     for (const path of paths) {
       // Rehearse the upgrade with real pre-existing role grants and revokes,
       // not merely a fresh database whose permission tables are empty.
-      if(path===paths.at(-1)) await seedLegacyStatisticsRights();
+      if(path==="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql") await seedLegacyStatisticsRights();
       const ddl = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
       for (const statement of ddl.split("--> statement-breakpoint")) {
         if (statement.trim()) await client().unsafe(statement);
@@ -103,7 +104,7 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     const tables = await client().unsafe(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    expect(Number(tables[0]?.n)).toBe(74);
+    expect(Number(tables[0]?.n)).toBe(75);
     expect(await repository().listCatalog(ORGANIZATION)).toEqual({revision:0,disciplines:[],schemas:[]});
     const catalog={disciplines:[{id:"d60",name:"60 m",active:true}],schemas:[{id:"vl-60",name:"Sprint 60 m",active:true,disciplineIds:["d60"],labels:["10 m","Ziel"]}]};
     expect((await repository().saveCatalog(ORGANIZATION,0,catalog))?.revision).toBe(1);
@@ -179,6 +180,37 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect(admin.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit","ulc-linz:module:videolab_statistics:view"]);
     const revoked=await client().unsafe("SELECT capability_id FROM appbasis_permission_principal_revoke WHERE principal_id='vl-legacy-admin' AND capability_id LIKE 'ulc-linz:module:videolab_statistics:%'");
     expect(revoked.map(x=>x.capability_id)).toEqual(["ulc-linz:module:videolab_statistics:edit"]);
+  });
+
+  it("AP5.1 seeds exact defaults and serializes concurrent profile saves without changing principal rights",async()=>{
+    const service=new PostgresUlcRoleProfileCatalog(client());
+    const initial=await service.read(ORGANIZATION);
+    expect(initial).toEqual({available:true,revision:1,profiles:initialRoleProfiles()});
+    const rights=async()=>Promise.all([
+      client().unsafe("SELECT principal_id,role_id FROM appbasis_permission_principal_role ORDER BY principal_id,role_id"),
+      client().unsafe("SELECT principal_id,capability_id FROM appbasis_permission_principal_grant ORDER BY principal_id,capability_id"),
+      client().unsafe("SELECT principal_id,capability_id FROM appbasis_permission_principal_revoke ORDER BY principal_id,capability_id"),
+    ]);
+    const before=await rights();
+    const template=initial.profiles.find(p=>p.id==="kindertrainer")!;
+    const custom={...template,id:randomUUID(),name:"AP5.1 Testvorlage"};
+    const concurrent=await Promise.allSettled([
+      service.save(ORGANIZATION,"vl-legacy-admin",{expectedRevision:1,profile:custom}),
+      service.save(ORGANIZATION,"vl-legacy-admin",{expectedRevision:1,profile:{...custom,id:randomUUID(),name:"AP5.1 Zweite Testvorlage"}}),
+    ]);
+    expect(concurrent.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+    const rejected=concurrent.find(x=>x.status==="rejected");
+    expect(rejected).toMatchObject({status:"rejected",reason:{code:"STALE"}});
+    const current=await service.read(ORGANIZATION);
+    expect(current.revision).toBe(2);
+    expect(current.profiles).toHaveLength(7);
+    const added=current.profiles.find(p=>p.name.startsWith("AP5.1"))!;
+    const inactive=await service.save(ORGANIZATION,"vl-legacy-admin",{expectedRevision:2,profile:{...added,active:false}});
+    expect(activeRoleProfiles(inactive,"trainer").map(p=>p.id)).not.toContain(added.id);
+    expect((await service.read(OTHER_ORGANIZATION)).profiles).toEqual(initialRoleProfiles());
+    expect(await rights()).toEqual(before);
+    const history=await client().unsafe("SELECT revision,actor_principal_id FROM ulc_linz_permission_profile_catalog WHERE organization_id=$1 ORDER BY revision",[ORGANIZATION]);
+    expect(history).toEqual([{revision:1,actor_principal_id:"system:ap5.1-initial"},{revision:2,actor_principal_id:"vl-legacy-admin"},{revision:3,actor_principal_id:"vl-legacy-admin"}]);
   });
 
   it("writes a current scoped run, supports replay and rejects older revisions", async () => {
