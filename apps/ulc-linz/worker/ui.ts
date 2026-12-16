@@ -332,6 +332,7 @@ ${ULC_START_HELP_HTML}
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="options" hidden>Auswahllisten</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="video-disciplines">Disziplinen</button>
               <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="video-schemas">Intervallschemas</button>
+              <button class="masterdata-tab" type="button" role="tab" aria-selected="false" data-masterdata-tab="video-distance-schemas">Distanzschemas</button>
             </div>
 
             ${ULC_VIDEOLAB_CATALOG_HTML}

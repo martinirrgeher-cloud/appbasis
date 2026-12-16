@@ -8,11 +8,12 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
+import { postgresTestImage } from "./postgres-test-image.mjs";
 import { createPortableRestoreList } from "./ulc-linz-m5-portable-restore-list.mjs";
 
 const execFileAsync = promisify(execFile);
 const databaseUrl = process.env.DATABASE_URL;
-const postgresImage = "postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15";
+const postgresImage = postgresTestImage;
 
 if (!databaseUrl) {
   test("M5 portable restore PostgreSQL regression requires DATABASE_URL", { skip: true }, () => {});

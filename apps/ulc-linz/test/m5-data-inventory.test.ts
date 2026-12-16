@@ -141,7 +141,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
 
     expect(inventory.schemaVersion).toBe(2);
     expect(inventory.application).toBe("ulc-linz");
-    expect(inventory.scope).toBe("repository-declared-schema-v22-review-not-runtime-evidence");
+    expect(inventory.scope).toBe("repository-declared-schema-v23-review-not-runtime-evidence");
     expect(databaseManifest.application).toBe(inventory.application);
     expect(appManifest.appId).toBe(inventory.application);
     expect(appManifest.modules).toEqual([
@@ -189,8 +189,8 @@ describe("ULC Linz M5 C/D data inventory", () => {
       owner.id === "ulc-linz-lifecycle"
     );
     expect(ulcOwner).toBeDefined();
-    expect(ulcOwner?.schemaVersion).toBe(22);
-    expect(ulcOwner?.migrations).toHaveLength(22);
+    expect(ulcOwner?.schemaVersion).toBe(23);
+    expect(ulcOwner?.migrations).toHaveLength(23);
     expect(ulcOwner?.migrations.slice(9)).toEqual([
       "apps/ulc-linz/migrations/0009_ulc_linz_functionary_role.sql",
       "apps/ulc-linz/migrations/0010_ulc_linz_registration_notes.sql",
@@ -205,6 +205,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
       "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
       "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
       "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+      "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
     ]);
     expect(databaseManifest.owners.map((owner) => owner.id)).toEqual([
       "identity",
@@ -235,7 +236,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
         (owner) => owner.id === "ulc-linz-lifecycle",
       ),
     ).toMatchObject({
-      schemaVersion: 22,
+      schemaVersion: 23,
       lifecycleStatus: "training-and-catalog-data-lifecycle-pending",
       notes: expect.arrayContaining([
         "app-owned-training-session-and-attendance-lifecycle-pending",

@@ -65,6 +65,7 @@ describe("VideoLab endpoint isolation", () => {
   const repository = {
     authorize: vi.fn(async () => ({ organizationId: "club", identityId: "trainer" })),
     selectionAvailable: vi.fn(async()=>true),
+    distanceAvailable: vi.fn(async()=>true),
     save: vi.fn(async () => true),
     remove: vi.fn(async () => undefined),
   } as unknown as PostgresUlcVideoLabRepository;
@@ -101,6 +102,17 @@ describe("VideoLab endpoint isolation", () => {
     } as unknown as PostgresUlcVideoLabRepository });
     expect(response.status).toBe(410);
     expect((await response.json() as {error: string}).error).toBe("MEASUREMENT_PERMANENTLY_DELETED");
+  });
+  it("negotiates the V23 distance policy and fails closed before migration",async()=>{
+    const payload={...valid,includeInStatistics:true,distancePolicy:"single-distance-m-v1",distance:{schemaId:"step3",schemaName:"3. Schritt",meters:1.86}};
+    const req=()=>new Request(url,{method:"POST",headers:{Authorization:"Bearer "+"a".repeat(64),Origin:"https://holy-base-908c.martin-irrgeher.workers.dev"},body:JSON.stringify(payload)});
+    const save=vi.fn(async()=>true);
+    const blocked={...repository,distanceAvailable:vi.fn(async()=>false),save} as unknown as PostgresUlcVideoLabRepository;
+    expect((await videoLabHttpResponse(req(),url,{...deps,repository:blocked})).status).toBe(426);
+    expect(save).not.toHaveBeenCalled();
+    const res=await videoLabHttpResponse(req(),url,deps);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({saved:true,distancePolicy:"single-distance-m-v1"});
   });
   it("does not grant statistics publishing through athlete-edit alone", async () => {
     const response = await videoLabHttpResponse(new Request(url, {
@@ -227,7 +239,8 @@ describe("VL-04 central catalog",()=>{
   it("only lets the same-origin editor change the catalog",async()=>{
     const url=new URL("https://ulc.example/api/modules/videolab/catalog");
     const saveCatalog=vi.fn(async()=>({...catalog,revision:1}));
-    const deps={repository:{listCatalog:vi.fn(async()=>({...catalog,revision:0})),saveCatalog} as unknown as PostgresUlcVideoLabRepository,
+    const distanceAvailable=vi.fn(async()=>false);
+    const deps={repository:{listCatalog:vi.fn(async()=>({...catalog,revision:0})),saveCatalog,distanceAvailable} as unknown as PostgresUlcVideoLabRepository,
       authorize:vi.fn(async()=>({organizationId:"club",canEdit:true})),
       currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
     const req=(origin?:string)=>new Request(url,{method:"POST",...(origin?{headers:{Origin:origin}}:{}),body:JSON.stringify({...catalog,revision:0})});
@@ -236,13 +249,13 @@ describe("VL-04 central catalog",()=>{
     expect(saveCatalog).not.toHaveBeenCalled();
     expect((await videoLabHttpResponse(req(),url,deps)).status).toBe(200);
     expect(saveCatalog).toHaveBeenCalledWith("club",0,catalog);
-    const conflict={...deps,repository:{saveCatalog:vi.fn(async()=>null)} as unknown as PostgresUlcVideoLabRepository};
+    const conflict={...deps,repository:{saveCatalog:vi.fn(async()=>null),distanceAvailable} as unknown as PostgresUlcVideoLabRepository};
     expect((await videoLabHttpResponse(req(),url,conflict)).status).toBe(409);
   });
   it("returns athletes and the central catalog to the matching grant organization",async()=>{
     const url=new URL("https://ulc.example/api/modules/videolab/masterdata");
     const listCatalog=vi.fn(async()=>({...catalog,revision:1})),listAthletes=vi.fn(async()=>[{id:"athlete"}]);
-    const deps={repository:{authorize:vi.fn(async()=>({organizationId:"club",identityId:"trainer"})),listCatalog,listAthletes,selectionAvailable:vi.fn(async()=>true)} as unknown as PostgresUlcVideoLabRepository,
+    const deps={repository:{authorize:vi.fn(async()=>({organizationId:"club",identityId:"trainer"})),listCatalog,listAthletes,selectionAvailable:vi.fn(async()=>true),distanceAvailable:vi.fn(async()=>false)} as unknown as PostgresUlcVideoLabRepository,
       authorize:vi.fn(async()=>({organizationId:"wrong",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
     const res=await videoLabHttpResponse(new Request(url,{headers:{Authorization:"Bearer "+"a".repeat(64),Origin:"https://holy-base-908c.martin-irrgeher.workers.dev"}}),url,deps);
     expect(res.status).toBe(200);expect(listCatalog).toHaveBeenCalledWith("club");expect(listAthletes).toHaveBeenCalledWith("club");
@@ -267,5 +280,22 @@ describe("VL-06 athlete masterdata preference",()=>{
     expect(setAthleteSelection).toHaveBeenCalledWith("club","a1",true,false);
     setAthleteSelection.mockResolvedValueOnce(false);
     expect((await videoLabHttpResponse(req(),url,deps)).status).toBe(409);
+  });
+});
+
+
+describe("VL-M04 optional distance result",()=>{
+  it("validates the explicit protocol and finite positive metric value",()=>{
+    const base={...valid,distancePolicy:"single-distance-m-v1",distance:{schemaId:"d3",schemaName:"3. Schritt",meters:1.86}};
+    expect(parseVideoLabMeasurement(base).distance).toEqual(base.distance);
+    expect(parseVideoLabMeasurement({...base,distance:null}).distance).toBeNull();
+    for(const meters of [0,-1,Infinity,NaN,100001,"1.86"])expect(()=>parseVideoLabMeasurement({...base,distance:{...base.distance,meters}})).toThrow();
+    expect(()=>parseVideoLabMeasurement({...valid,distance:base.distance})).toThrow();
+    expect(()=>parseVideoLabMeasurement({...valid,distancePolicy:"single-distance-m-v1"})).toThrow();
+  });
+  it("validates distance catalog definitions independently of interval schemas",()=>{
+    const draft={disciplines:[{id:"sprint",name:"Sprint",active:true}],schemas:[],distanceSchemas:[{id:"step3",name:"3. Schritt",active:true,disciplineIds:["sprint"]}]};
+    expect(parseVideoLabCatalog(draft)).toEqual(draft);
+    expect(()=>parseVideoLabCatalog({...draft,distanceSchemas:[{...draft.distanceSchemas[0],disciplineIds:["other"]}]})).toThrow();
   });
 });

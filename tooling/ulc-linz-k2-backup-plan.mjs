@@ -108,13 +108,12 @@ export function ulcRestoreIntegritySql(databaseName) {
     " AND t.tgname='"+trigger+"' AND t.tgtype="+type+" AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')"+
     " AND n.nspname='public' AND f.proname='"+fn+"' AND f.pronargs=0 AND f.prosecdef"+
     " AND NOT has_function_privilege('public',f.oid,'EXECUTE'))=1").join(" AND ");
-  const videoShape = [
+  const videoCommon = [
     videoCatalog+" IS NOT NULL", videoMeasurement+" IS NOT NULL", videoGrant+" IS NOT NULL",
     columnsMatch(videoCatalog,videoColumns.catalog),
     indexesMatch(videoCatalog,["CREATE UNIQUE INDEX ulc_linz_video_catalog_pkey ON public.ulc_linz_video_catalog USING btree (organization_id, revision)"]),
-    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoCatalog+" AND contype='c' AND convalidated)=2",
     "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND confrelid="+videoCatalog+" AND contype='f' AND convalidated AND conname='ulc_video_measurement_catalog_fk')=1",
-    columnsMatch(videoMeasurement,videoColumns.measurement), columnsMatch(videoGrant,videoColumns.grant),
+    columnsMatch(videoGrant,videoColumns.grant),
     indexesMatch(videoMeasurement,[
       "CREATE UNIQUE INDEX ulc_linz_video_measurement_pkey ON public.ulc_linz_video_measurement USING btree (id)",
       "CREATE INDEX ulc_video_measurement_org_athlete_idx ON public.ulc_linz_video_measurement USING btree (organization_id, athlete_id, recorded_at DESC)",
@@ -124,10 +123,36 @@ export function ulcRestoreIntegritySql(databaseName) {
       "CREATE UNIQUE INDEX ulc_linz_video_sync_grant_pkey ON public.ulc_linz_video_sync_grant USING btree (token_hash)",
       "CREATE INDEX ulc_video_sync_grant_expiry_idx ON public.ulc_linz_video_sync_grant USING btree (expires_at)",
     ]),
-    "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND contype='c' AND convalidated)=7",
     "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoGrant+" AND contype='c' AND convalidated)=1",
     "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+videoMeasurement+" AND contype='f' AND confrelid=to_regclass('public.appbasis_athlete') AND confdeltype='c')=1",
     videoFenceSql,
+  ].join(" AND ");
+
+  // V23 shares the table count with v22. Never use count alone to attest it.
+  const distanceColumn = "EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid="+videoMeasurement+" AND a.attname='distance_result' AND a.attnum>0 AND NOT a.attisdropped)";
+  const distanceConstraints = "(SELECT count(*) FROM pg_catalog.pg_constraint c WHERE (c.conrelid="+videoMeasurement+" AND c.conname='ulc_video_distance_shape') OR (c.conrelid="+videoCatalog+" AND c.conname='ulc_video_distance_catalog_shape'))";
+  const distanceFns = ["ulc_video_distance_fence","ulc_video_distance_catalog_fence"];
+  const distanceFunctionPresent = distanceFns.map(fn=>"to_regprocedure('public."+fn+"()') IS NOT NULL").join(" OR ");
+  const distanceTriggerCount = "(SELECT count(*) FROM pg_catalog.pg_trigger t WHERE NOT t.tgisinternal AND ((t.tgrelid="+videoMeasurement+" AND t.tgname='ulc_video_distance_fence') OR (t.tgrelid="+videoCatalog+" AND t.tgname='ulc_video_distance_catalog_fence')))";
+  const noDistance = "(NOT "+distanceColumn+" AND "+distanceConstraints+"=0 AND NOT ("+distanceFunctionPresent+") AND "+distanceTriggerCount+"=0)";
+  const checksCount = (reg,n)=>"(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid="+reg+" AND contype='c' AND convalidated)="+n;
+  // Exact PostgreSQL deparse of migration 0022; whitespace only is ignored.
+  const measurementDistanceDefinition = "CHECK (distance_result IS NULL OR (jsonb_typeof(distance_result) = 'object'::text AND distance_result ?& ARRAY['schemaId'::text, 'schemaName'::text, 'meters'::text] AND (distance_result - ARRAY['schemaId'::text, 'schemaName'::text, 'meters'::text]) = '{}'::jsonb AND jsonb_typeof(distance_result -> 'schemaId'::text) = 'string'::text AND (distance_result ->> 'schemaId'::text) ~ '^[a-zA-Z0-9_-]{1,120}$'::text AND jsonb_typeof(distance_result -> 'schemaName'::text) = 'string'::text AND length(btrim(distance_result ->> 'schemaName'::text)) >= 1 AND length(btrim(distance_result ->> 'schemaName'::text)) <= 100 AND\nCASE\n    WHEN jsonb_typeof(distance_result -> 'meters'::text) = 'number'::text THEN ((distance_result ->> 'meters'::text)::numeric) > 0::numeric AND ((distance_result ->> 'meters'::text)::numeric) <= 100000::numeric\n    ELSE false\nEND) IS TRUE)";
+  const catalogDistanceDefinition = "CHECK (NOT catalog ? 'distanceSchemas'::text OR (jsonb_typeof(catalog -> 'distanceSchemas'::text) = 'array'::text AND jsonb_array_length(catalog -> 'distanceSchemas'::text) <= 250) IS TRUE)";
+  const hasCheck = (reg,name,definition)=>"EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid="+reg+" AND c.conname='"+name+"' AND c.contype='c' AND c.convalidated AND pg_catalog.regexp_replace(pg_catalog.pg_get_constraintdef(c.oid,true),'[[:space:]]+(?=(?:[^'']*''[^'']*'')*[^'']*$)','','g')='"+definition.replace(/\s+/g,"").replaceAll("'","''")+"')";
+  const videoShape = [videoCommon,columnsMatch(videoMeasurement,videoColumns.measurement),checksCount(videoCatalog,2),checksCount(videoMeasurement,7),noDistance].join(" AND ");
+  // Pin exact PL/pgSQL bodies of both reviewed 0022 functions; no reliance on trigger names alone.
+  const distanceFences = [
+    [videoMeasurement,"ulc_video_distance_fence",23,"1c16cd1c8c354f75c0cdf12038b9f47e7e8f8bcf1e5f995ffe82cdb6393b26b7"],
+    [videoCatalog,"ulc_video_distance_catalog_fence",7,"7e3b5913d0c4112b3761393b2018ddd789aa1b5a2474325d05d58a033fd62dd2"],
+  ].map(([reg,fn,type,digest])=>"(SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid WHERE t.tgrelid="+reg+" AND NOT t.tgisinternal AND t.tgname='"+fn+"' AND t.tgtype="+type+" AND t.tgenabled IN ('O','A') AND f.oid=to_regprocedure('public."+fn+"()') AND NOT f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'] AND NOT has_function_privilege('public',f.oid,'EXECUTE') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='"+digest+"')=1").join(" AND ");
+  const videoDistanceShape = [
+    videoCommon,
+    columnsMatch(videoMeasurement,[...videoColumns.measurement,["distance_result","jsonb",false]].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)),
+    checksCount(videoCatalog,3),checksCount(videoMeasurement,8),
+    hasCheck(videoMeasurement,"ulc_video_distance_shape",measurementDistanceDefinition),
+    hasCheck(videoCatalog,"ulc_video_distance_catalog_shape",catalogDistanceDefinition),
+    distanceFences,
   ].join(" AND ");
   const selection = "to_regclass('public.ulc_linz_video_athlete_selection')";
   const selectionShape = [
@@ -154,7 +179,7 @@ export function ulcRestoreIntegritySql(databaseName) {
     "position('pg_advisory_xact_lock' in pg_get_functiondef("+statDelete+"))>0",
   ].join(" AND ");
   const noSelection = selection+" IS NULL AND "+noStatistics;
-  const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL AND "+noSelection;
+  const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL AND "+noSelection+" AND "+noDistance;
   const tableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
     publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
     publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+noSelection+") OR ("+
@@ -162,7 +187,9 @@ export function ulcRestoreIntegritySql(databaseName) {
     publicTables + "=73 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
     publicTables + "=74 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
     publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
-    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
+    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
+    publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
+    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,

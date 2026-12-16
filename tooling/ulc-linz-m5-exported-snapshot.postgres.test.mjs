@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
+import { postgresTestImage } from "./postgres-test-image.mjs";
 import {
   applyRepositoryMigrationPlan,
   loadRepositoryMigrationPlan,
@@ -16,7 +17,7 @@ import { holdUlcLinzM5ExportedSnapshot } from "./ulc-linz-m5-exported-snapshot.m
 
 const databaseUrl = process.env.DATABASE_URL;
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const postgresImage = "postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15";
+const postgresImage = postgresTestImage;
 
 if (typeof databaseUrl !== "string" || databaseUrl.length === 0) {
   throw new Error("DATABASE_URL is required for the M5 exported snapshot PostgreSQL regression test.");

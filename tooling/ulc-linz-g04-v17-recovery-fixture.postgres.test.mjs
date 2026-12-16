@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
+import { postgresTestImage } from "./postgres-test-image.mjs";
 import {
   applyRepositoryMigrationPlan,
   loadRepositoryMigrationPlan,
@@ -16,8 +17,7 @@ import { readUlcLinzRestoreFingerprint } from "./ulc-linz-m5-restore-fingerprint
 import { readDataDigest, readProtectedAcl, verifyTargetEmpty } from "./ulc-linz-g04-v16-actual-recovery.mjs";
 
 // CI-only synthetic rehearsal. Never accept preview, production or a remote DB.
-const postgresImage =
-  "postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15";
+const postgresImage = postgresTestImage;
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 export function requireG04SyntheticCiDatabase(value, environment = process.env) {

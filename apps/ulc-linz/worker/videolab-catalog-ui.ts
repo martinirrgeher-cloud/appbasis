@@ -1,6 +1,6 @@
 /* VL-06: use the existing athlete/trainer masterdata list and dialog design. */
-function catalogPanel(kind:"disciplines"|"schemas",tab:string,title:string,singular:string,hint:string){
-  const schema=kind==="schemas";
+function catalogPanel(kind:"disciplines"|"schemas"|"distanceSchemas",tab:string,title:string,singular:string,hint:string){
+  const schema=kind==="schemas",associations=kind!=="disciplines";
   return `
 <section class="masterdata-panel" data-masterdata-panel="${tab}" hidden>
   <div class="section-heading masterdata-list-heading">
@@ -18,8 +18,8 @@ function catalogPanel(kind:"disciplines"|"schemas",tab:string,title:string,singu
         <form class="card masterdata-form masterdata-overlay-form" data-vl-catalog-form="${kind}">
           <div class="settings-grid">
             <label>Bezeichnung<input name="name" maxlength="100" required /></label>
-            ${schema?`<label>Messpunkte (ein Name je Zeile)<textarea name="labels" rows="5" placeholder="30 m&#10;60 m&#10;Ziel"></textarea></label>
-            <fieldset><legend>Disziplinen (keine Auswahl = alle)</legend><div class="vl-catalog-associations" data-vl-catalog-associations></div></fieldset>`:""}
+            ${schema?`<label>Messpunkte (ein Name je Zeile)<textarea name="labels" rows="5" placeholder="30 m&#10;60 m&#10;Ziel"></textarea></label>`:""}
+            ${associations?`<fieldset><legend>Disziplinen (keine Auswahl = alle)</legend><div class="vl-catalog-associations" data-vl-catalog-associations></div></fieldset>`:""}
             <label class="setting-checkbox"><input name="active" type="checkbox" checked /> <span>Aktiv</span></label>
           </div>
           <p class="settings-note" data-vl-catalog-status role="status"></p>
@@ -31,18 +31,19 @@ function catalogPanel(kind:"disciplines"|"schemas",tab:string,title:string,singu
 </section>`;
 }
 export const ULC_VIDEOLAB_CATALOG_HTML=catalogPanel("disciplines","video-disciplines","Disziplinen","Disziplin","Disziplin antippen, um sie zu bearbeiten.")+
-  catalogPanel("schemas","video-schemas","Intervallschemas","Schema","Schema antippen, um Messpunkte und Disziplinen zu bearbeiten.");
+  catalogPanel("schemas","video-schemas","Intervallschemas","Schema","Schema antippen, um Messpunkte und Disziplinen zu bearbeiten.")+
+  catalogPanel("distanceSchemas","video-distance-schemas","Distanzschemas","Schema","Schema antippen, um Bezeichnung und Disziplinen zu bearbeiten.");
 export const ULC_VIDEOLAB_CATALOG_CSS=`
 .vl-catalog-associations{display:grid;gap:6px;max-height:200px;overflow:auto}
 `;
 export const ULC_VIDEOLAB_CATALOG_SCRIPT = String.raw`
 (function(){
- var catalog=null, canEdit=false, saving=false, loading=null, epoch=0;
- var kinds=['disciplines','schemas'], forms=new Map(), activeEdits=new Map(), overlays=new Map(), returnFocus=null;
+ var catalog=null, canEdit=false, distanceReady=false, saving=false, loading=null, epoch=0;
+ var kinds=['disciplines','schemas','distanceSchemas'], forms=new Map(), activeEdits=new Map(), overlays=new Map(), returnFocus=null;
  function el(tag,text){var node=document.createElement(tag);if(text!==undefined)node.textContent=String(text);return node;}
  function status(msg){document.querySelectorAll('[data-vl-catalog-status]').forEach(n=>n.textContent=msg);}
  function control(kind){return document.querySelector('[data-vl-catalog-new="'+kind+'"]');}
- function setControls(){kinds.forEach(kind=>{var b=control(kind);if(b)b.disabled=!canEdit||!catalog||saving;});}
+ function setControls(){kinds.forEach(kind=>{var b=control(kind);if(b)b.disabled=!canEdit||!catalog||saving||(kind==='distanceSchemas'&&!distanceReady);});}
  function close(kind,restoreFocus=true){var form=forms.get(kind),overlay=overlays.get(kind);if(!form||!overlay)return;var wasOpen=!overlay.hidden;overlay.hidden=true;form.reset();activeEdits.delete(kind);if(wasOpen&&!activeEdits.size){document.body.classList.remove('masterdata-athlete-overlay-open');if(restoreFocus)returnFocus?.focus?.();returnFocus=null;}}
  function render(){
   setControls();
@@ -50,22 +51,22 @@ export const ULC_VIDEOLAB_CATALOG_SCRIPT = String.raw`
    var list=document.querySelector('[data-vl-catalog-list="'+kind+'"]');if(!list)return;list.replaceChildren();
    if(!catalog)return;
    var showInactive=document.querySelector('[data-vl-catalog-inactive="'+kind+'"]')?.checked;
-   var items=catalog[kind].filter(item=>showInactive||item.active).sort((a,b)=>a.name.localeCompare(b.name,'de-AT'));
+   var items=(catalog[kind]||[]).filter(item=>showInactive||item.active).sort((a,b)=>a.name.localeCompare(b.name,'de-AT'));
    var count=document.querySelector('[data-vl-catalog-count="'+kind+'"]');if(count)count.textContent='('+items.length+')';
    if(!items.length){var empty=el('div','Noch keine Einträge vorhanden.');empty.className='masterdata-empty';list.append(empty);return;}
    items.forEach(item=>{
     var row=el('article');row.className='masterdata-row';var title=el('strong',item.name);
     var right=el('span',item.active?'':'Inaktiv');right.className='masterdata-row__right';
     var meta=el('span','');meta.className='masterdata-row__secondary';
-    if(kind==='schemas'){var names=item.disciplineIds.map(id=>catalog.disciplines.find(d=>d.id===id)?.name||id);meta.textContent=(names.length?names.join(', '):'Alle Disziplinen')+' · '+(item.labels.length?item.labels.join(' → '):'Freie Messpunkte');}
+    if(kind!=='disciplines'){var names=item.disciplineIds.map(id=>catalog.disciplines.find(d=>d.id===id)?.name||id);meta.textContent=(names.length?names.join(', '):'Alle Disziplinen')+(kind==='schemas'?' · '+(item.labels.length?item.labels.join(' → '):'Freie Messpunkte'):'');}
     row.append(title,right,meta);
-    if(canEdit&&!saving){row.classList.add('masterdata-row--interactive');row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',item.name+' öffnen');row.addEventListener('click',()=>open(kind,item));row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(kind,item);}});}
+    if(canEdit&&!saving&&(kind!=='distanceSchemas'||distanceReady)){row.classList.add('masterdata-row--interactive');row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',item.name+' öffnen');row.addEventListener('click',()=>open(kind,item));row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(kind,item);}});}
     list.append(row);
    });
   });
  }
  function open(kind,item){
-  if(!canEdit||saving||!catalog)return;
+  if(!canEdit||saving||!catalog||(kind==='distanceSchemas'&&!distanceReady))return;
   var form=forms.get(kind);if(!form)return;
   if(activeEdits.size)return status('Bitte zuerst die offene Bearbeitung abschließen.');
   activeEdits.set(kind,{id:item?.id||crypto.randomUUID(),revision:catalog.revision});
@@ -73,8 +74,8 @@ export const ULC_VIDEOLAB_CATALOG_SCRIPT = String.raw`
   returnFocus=document.activeElement;overlay.querySelector('[data-vl-catalog-title]').textContent=item?item.name:'Neu anlegen';
   form.elements.namedItem('name').value=item?.name||'';
   form.elements.namedItem('active').checked=item?.active!==false;
-  if(kind==='schemas'){
-   form.elements.namedItem('labels').value=(item?.labels||[]).join('\n');
+  if(kind==='schemas')form.elements.namedItem('labels').value=(item?.labels||[]).join('\n');
+  if(kind!=='disciplines'){
    var host=form.querySelector('[data-vl-catalog-associations]');host.replaceChildren();
    catalog.disciplines.slice().sort((a,b)=>a.name.localeCompare(b.name,'de-AT')).forEach(d=>{
     var label=el('label');label.className='setting-checkbox';var box=el('input');box.type='checkbox';box.value=d.id;box.name='disciplineId';box.checked=Boolean(item?.disciplineIds.includes(d.id));label.append(box,el('span',d.name+(d.active?'':' (inaktiv)')));host.append(label);
@@ -86,22 +87,23 @@ export const ULC_VIDEOLAB_CATALOG_SCRIPT = String.raw`
   if(loading)return loading;
   if(activeEdits.size)return;
   var ownEpoch=epoch;status('Stammdaten werden geladen…');
-  loading=(async()=>{try{var r=await requestJson('/api/modules/videolab/catalog');if(ownEpoch!==epoch)return;catalog=r.catalog;canEdit=r.canEdit===true;status(canEdit?'':'Nur Lesezugriff.');render();}
-  catch(e){if(ownEpoch!==epoch)return;catalog=null;canEdit=false;render();status('VideoLab-Stammdaten sind nicht verfügbar.');}
+  loading=(async()=>{try{var r=await requestJson('/api/modules/videolab/catalog');if(ownEpoch!==epoch)return;catalog=r.catalog;canEdit=r.canEdit===true;distanceReady=r.distancePolicy==='single-distance-m-v1';status(canEdit?'':'Nur Lesezugriff.');render();}
+  catch(e){if(ownEpoch!==epoch)return;catalog=null;canEdit=false;distanceReady=false;render();status('VideoLab-Stammdaten sind nicht verfügbar.');}
   finally{if(ownEpoch===epoch)loading=null;}})();return loading;
  }
  async function submit(kind,event){
   event.preventDefault();var form=forms.get(kind),edit=activeEdits.get(kind);
-  if(!canEdit||saving||!catalog||!edit)return;
+  if(!canEdit||saving||!catalog||!edit||(kind==='distanceSchemas'&&!distanceReady))return;
   var item={id:edit.id,name:form.elements.namedItem('name').value.trim(),active:form.elements.namedItem('active').checked};
   if(!item.name)return status('Bitte eine Bezeichnung eingeben.');
-  if(kind==='schemas'){item.labels=form.elements.namedItem('labels').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);item.disciplineIds=Array.from(form.querySelectorAll('input[name=disciplineId]:checked')).map(x=>x.value);}
-  var draft={revision:edit.revision,disciplines:catalog.disciplines.slice(),schemas:catalog.schemas.slice()};
+  if(kind==='schemas')item.labels=form.elements.namedItem('labels').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(kind!=='disciplines')item.disciplineIds=Array.from(form.querySelectorAll('input[name=disciplineId]:checked')).map(x=>x.value);
+  var draft={revision:edit.revision,disciplines:catalog.disciplines.slice(),schemas:catalog.schemas.slice(),...(distanceReady?{distanceSchemas:(catalog.distanceSchemas||[]).slice()}: {})};
   var pos=draft[kind].findIndex(x=>x.id===item.id);if(pos===-1)draft[kind].push(item);else draft[kind][pos]=item;
   if(draft[kind].some(x=>x.id!==item.id&&x.name.normalize('NFC').toLocaleLowerCase('de-AT')===item.name.normalize('NFC').toLocaleLowerCase('de-AT')))return status('Diese Bezeichnung ist bereits vergeben.');
   if(kind==='schemas'&&(item.labels.length>98||item.labels.some(x=>x.length>70)))return status('Maximal 98 Messpunkte mit je 70 Zeichen.');
   var ownEpoch=epoch;saving=true;setControls();var submitButton=form.querySelector('[type=submit]');submitButton.disabled=true;status('Wird gespeichert…');
-  try{var r=await requestJson('/api/modules/videolab/catalog',{method:'POST',body:JSON.stringify(draft)});if(epoch!==ownEpoch)return;catalog=r.catalog;canEdit=r.canEdit===true;close(kind);render();status('Gespeichert.');}
+  try{var r=await requestJson('/api/modules/videolab/catalog',{method:'POST',body:JSON.stringify(draft)});if(epoch!==ownEpoch)return;catalog=r.catalog;canEdit=r.canEdit===true;distanceReady=r.distancePolicy==='single-distance-m-v1';close(kind);render();status('Gespeichert.');}
   catch(e){if(epoch!==ownEpoch)return;status(e.status===409?'Zwischenzeitlich geändert. Eingaben sichern, abbrechen und neu öffnen.':'Speichern fehlgeschlagen. Eingaben bleiben erhalten.');}
   finally{if(epoch===ownEpoch){saving=false;submitButton.disabled=false;setControls();render();}}
  }
@@ -142,6 +144,6 @@ export const ULC_VIDEOLAB_CATALOG_SCRIPT = String.raw`
      athleteSaved=enabled;athleteBox.checked=enabled;athleteBox.disabled=false;athleteStatus.textContent='Gespeichert.';
    }catch(e){if(own===athleteEpoch)void loadAthlete(detail,e.status===409?'Zwischenzeitlich geändert – aktueller Stand geladen.':'Speichern fehlgeschlagen – aktueller Stand geladen.');}
  });
- document.addEventListener('ulc-videolab-session-reset',()=>{epoch++;catalog=null;canEdit=false;loading=null;saving=false;kinds.forEach(kind=>{close(kind,false);var btn=forms.get(kind)?.querySelector('[type=submit]');if(btn)btn.disabled=false;});render();status('');});
+ document.addEventListener('ulc-videolab-session-reset',()=>{epoch++;catalog=null;canEdit=false;distanceReady=false;loading=null;saving=false;kinds.forEach(kind=>{close(kind,false);var btn=forms.get(kind)?.querySelector('[type=submit]');if(btn)btn.disabled=false;});render();status('');});
 })();
 `;
