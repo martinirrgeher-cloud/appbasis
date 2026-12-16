@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createUlcExerciseCatalogItem } from "../worker/exercise-catalog-domain";
+import { ULC_EXERCISE_DEFAULT_OPTIONS, type UlcExerciseOption } from "../worker/exercise-catalog-options";
 import { createUlcExerciseCatalogSingleSheetWorkbook } from "../worker/exercise-catalog-single-sheet";
 import { createUlcExerciseCatalogImportPreviewToken, previewUlcExerciseCatalogImport } from "../worker/exercise-catalog-import";
 import { applyUlcExerciseCatalogImportPreview } from "../worker/exercise-catalog-import-apply";
@@ -69,6 +70,27 @@ describe("AP7 XLSX to two-phase apply",()=>{
       preview:good,expectedPreviewToken:token,actualPreviewToken:changed,organizationId:org,
       actorPrincipalId:actor,service,atomic:true,
     })).rejects.toMatchObject({code:"STALE_IMPORT_PREVIEW"});
+  });
+
+  it("retains a retired material only on the unambiguously matched existing exercise",async()=>{
+    const material:UlcExerciseOption={
+      kind:"material",key:"ap7_retired",label:"Alter Kegel",parentKey:null,unit:"",
+      inputType:null,sortOrder:100,revision:1,isActive:true,
+    };
+    const stored={...item("stored-a","A-Skip"),equipment:[material.label]};
+    const activeVocabulary=[...ULC_EXERCISE_DEFAULT_OPTIONS,material];
+    const retiredVocabulary=[...ULC_EXERCISE_DEFAULT_OPTIONS,{...material,isActive:false}];
+    const catalog={items:[stored],trainingGroups:[],vocabulary:retiredVocabulary};
+    const bytesFor=(name:string)=>createUlcExerciseCatalogSingleSheetWorkbook({
+      items:[{...stored,name}],trainingGroups:[],vocabulary:activeVocabulary,
+    },"export");
+    const same=await previewUlcExerciseCatalogImport(bytesFor("A-Skip"),catalog);
+    expect(same.summary).toMatchObject({skip:1,errors:0,update:0});
+    await expect(previewUlcExerciseCatalogImport(bytesFor("B-Skip"),catalog))
+      .rejects.toMatchObject({code:"INVALID_EXCHANGE_CONTRACT"});
+    const ambiguous={...catalog,items:[stored,{...stored,id:"stored-other",name:"a-skip"}]};
+    await expect(previewUlcExerciseCatalogImport(bytesFor("A-Skip"),ambiguous))
+      .rejects.toMatchObject({code:"INVALID_EXCHANGE_CONTRACT"});
   });
 
   it("throws instead of returning partial success when phase 2 fails",async()=>{
