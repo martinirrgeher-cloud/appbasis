@@ -169,6 +169,7 @@ export const ULC_ROLE_PROFILE_SCRIPT = String.raw`
   }
   function reset(){
     epoch++;enabled=false;tab.hidden=true;payload=null;loading=null;busy=false;close(true);
+    if(tab.classList.contains('is-active'))showMasterdataTab('athletes');
     byId('role-profile-search').value='';byId('role-profile-inactive').checked=false;render();tell('');
   }
   document.addEventListener('ulc-role-profiles-availability',e=>{

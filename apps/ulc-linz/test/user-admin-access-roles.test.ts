@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { PostgresUlcPermissionProfileCatalog } from "../worker/user-admin-profile-catalog";
 import { capabilityId, InMemoryPermissionStore, principalId, roleId } from "@appbasis/permissions";
 import {
   UlcLinzTrainerUserAccessService,
@@ -20,6 +21,7 @@ type SourceRole = "admin" | "trainer" | "athlete" | "parent" | "functionary";
 
 function fixture(role: SourceRole, opts: {
   active?: boolean; blocked?: boolean; accountRole?: string; extraGrants?: string[];
+  catalog?: Pick<PostgresUlcPermissionProfileCatalog, "activeForRole">;
 } = {}) {
   const changes: unknown[] = [];
   const grants = (opts.extraGrants ?? []).map(capabilityId);
@@ -50,6 +52,7 @@ function fixture(role: SourceRole, opts: {
         return { roleIds, grants: access.grants, revokes: access.revokes };
       },
     },
+    opts.catalog,
   );
   return { service, changes, queries };
 }
@@ -238,5 +241,25 @@ describe("ULC attendance access labels stay separate from actual capabilities", 
     expect(access.grants).toContain("ulc-linz:module:u12:edit");
     expect(access.grants).not.toContain("ulc-linz:module:u14:edit");
     expect(access.revokes).not.toContain("ulc-linz:module:u12:edit");
+  });
+});
+
+describe("AP5.1 user module rights consume only the live scoped template catalog",()=>{
+  it("uses custom presets and does not change account grants on read",async()=>{
+    const custom={...permissionPresetsForRole("trainer")[0]!,id:"custom",name:"Assistenztrainer"};
+    const {service,changes}=fixture("trainer",{catalog:{async activeForRole(org,role){
+      expect(org).toBe(ORG);expect(role).toBe("trainer");return [custom];
+    }}});
+    const result=await service.read(ORG,USER);
+    expect(result.profiles).toEqual([custom]);expect(changes).toHaveLength(0);
+  });
+  it("does not restore disabled presets or disable manual rights if the catalog is unavailable",async()=>{
+    for(const catalog of [{async activeForRole(){return [];}},{async activeForRole(){throw Error("unavailable");}}]){
+      const {service,changes}=fixture("trainer",{catalog});
+      const result=await service.read(ORG,USER);
+      expect(result.profiles).toEqual([]);expect(result.editable).toBe(true);
+      expect(result.modules.find(x=>x.key==="kindertraining")?.level).toBe("edit");
+      expect(changes).toHaveLength(0);
+    }
   });
 });
