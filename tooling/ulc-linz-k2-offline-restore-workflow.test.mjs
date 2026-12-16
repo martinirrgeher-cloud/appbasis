@@ -5,6 +5,7 @@ import test from "node:test";
 
 import { assertUlcBackupKey, ulcReleaseBackupPlan } from "./ulc-linz-k2-backup-plan.mjs";
 import { normalizeUlcOfflineRestoreBackupKey } from "./ulc-linz-k2-offline-restore-input.mjs";
+import { postgresTestImage } from "./postgres-test-image.mjs";
 
 const workflow = readFileSync(
   new URL("../.github/workflows/ulc-linz-k2-offline-restore.yml", import.meta.url),
@@ -119,10 +120,19 @@ test("the ONLY actual pg_restore is inside a disposable, unnetworked and read-on
   assert.match(restore, /--tmpfs \/tmp:rw,nosuid,nodev/);
   assert.match(restore, /--pids-limit 256 --memory 2g --cpus 2/);
   assert.match(restore, /--user postgres -i/);
-  const image = restore.match(/postgres:18\.\d+-alpine@sha256:[a-f0-9]{64}/)?.[0];
-  assert.ok(image, "restore must use a pinned PostgreSQL 18 minor release");
+  // Repository aliases may differ; require an official registry, the same version
+  // and the exact same immutable digest. Never accept a tag-only or foreign image.
+  const officialImage = /^(?:public\.ecr\.aws\/docker\/library\/|docker\.io\/library\/)?(postgres:18\.\d+-alpine@sha256:[a-f0-9]{64})$/;
+  const restoreImages = [...restore.matchAll(/^\s*(\S+postgres:18\.\d+-alpine@sha256:[a-f0-9]{64}|postgres:18\.\d+-alpine@sha256:[a-f0-9]{64})\s+\\\s*$/gm)];
+  assert.equal(restoreImages.length, 1, "restore must use exactly one pinned PostgreSQL 18 minor release");
+  const restoreIdentity = officialImage.exec(restoreImages[0][1])?.[1];
+  assert.ok(restoreIdentity, "restore must use an official PostgreSQL image");
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  assert.ok(ci.includes(`image: ${image}\n`), "CI must exercise the same restore image");
+  const ciImages = [...ci.matchAll(/^\s*image:\s+(\S+postgres:18\.\d+-alpine@sha256:[a-f0-9]{64}|postgres:18\.\d+-alpine@sha256:[a-f0-9]{64})\s*$/gm)];
+  assert.equal(ciImages.length, 1, "CI must use exactly one pinned PostgreSQL service image");
+  const ciImage = ciImages[0][1];
+  assert.equal(ciImage, postgresTestImage, "all synthetic pg_dump/pg_restore helpers must use the exact CI service image");
+  assert.equal(officialImage.exec(ciImage)?.[1], restoreIdentity, "CI must exercise the same immutable official restore image");
   assert.match(restore, /< "\$WORK\/database\.pgdump"/);
   assert.match(restore, /initdb -D "\$PGDATA"/);
   assert.match(restore, /pg_ctl -D "\$PGDATA"/);
