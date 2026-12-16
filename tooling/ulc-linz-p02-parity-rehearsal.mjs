@@ -136,7 +136,7 @@ export function evaluateUlcP02ParityInventory({ productionTables, previewTables 
  */
 export async function loadUlcP02ParityRehearsalPlan() {
   // This is intentionally a HISTORICAL 51→64→66→68 rehearsal.
-  // The canonical repository now publishes 51 files, including a later
+  // The canonical repository now publishes 52 files, including a later
   // documentation v3 migration and the training-block tombstone guard,
   // neither of which existed in this historical snapshot.
   // Verify and remove only the exact post-41 published additions before
@@ -147,6 +147,14 @@ export async function loadUlcP02ParityRehearsalPlan() {
   // v6 catalog append and v19 reconciliation back to v18 before
   // deriving the older 41-file synthetic schema. Never execute that projection.
   const current = structuredClone(latest);
+  // AP5.1 is an explicitly pinned additional configuration table. Only
+  // project its exact owner/version/path out of this historical rehearsal.
+  const lifecycleV23=current.owners?.find(o=>o.id==="ulc-linz-lifecycle");
+  if(current.owners?.flatMap(o=>o.migrations??[]).length!==52 ||
+      lifecycleV23?.schemaVersion!==23 || lifecycleV23.migrations?.length!==23 ||
+      lifecycleV23.migrations.at(-1)!=="apps/ulc-linz/migrations/0022_ulc_linz_permission_profile_catalog.sql") block("AP5.1 v23 manifest drift");
+  lifecycleV23.migrations.pop();
+  lifecycleV23.schemaVersion=22;
   const lifecycleV22=current.owners?.find(o=>o.id==="ulc-linz-lifecycle");
   if(current.owners?.flatMap(o=>o.migrations??[]).length!==51 ||
       lifecycleV22?.schemaVersion!==22 || lifecycleV22.migrations?.length!==22 ||
