@@ -1,0 +1,320 @@
+/** Migration-first Worker admission. No DDL, credential or provider writes.
+ * A reusable, deliberately narrow v1 lane accepts only new nullable columns
+ * on ordinary ULC-owned tables. New tables, ACLs, existing-object changes,
+ * arbitrary SQL and release infrastructure remain on separate critical gates.
+ * The already reviewed complex V23 is a one-time exact signed-base bootstrap.
+ */
+import {createHash} from "node:crypto";
+export const ADDITIVE_MODE="reviewed-additive-column-migration-first";
+export const V23_BOOTSTRAP_MODE="reviewed-v23-additive-bootstrap";
+export const V23_BASELINE=Object.freeze({
+  sourceSha:"0f09ccaf76d7fe2987ac07c6dfd155b47a4164c7",runId:49885751192,
+  deploymentReceiptId:8611172822,productionVersion:"a92511dc-10c2-4885-a007-0ff735bb5553",
+  environment:"ulc-linz-production-only-evidence",
+});
+export const V23_MAIN="f00200e014d82031b6374309885236c04ee969f9";
+export const V23_HEAD="3f150277fe88696c59fa8ec91abc88014fe6c45c";
+export const V23_BRANCH="feat/ulc-videolab-distance-v23-20261216";
+export const V23_POLICY_BRANCH="security/ulc-additive-release-admission-20261216";
+export const V23_PATHS=Object.freeze([
+  {
+    "path": ".github/workflows/ci.yml",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/appbasis.database.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/docs/VL-M02-M05-DISTANCE.md",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/athletes-masterdata.postgres.e2e.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/b08-masterdata-controller-parity.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/exercise-catalog-schema.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/m5-data-inventory.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/videolab-postgres.postgres.e2e.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/videolab-sync.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/masterdata-catalog-controller-script.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/ui.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-catalog-ui.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-http.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-postgres.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-ui.ts",
+    "status": "M"
+  },
+  {
+    "path": "tooling/generated-database-manifest.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/postgres-test-image.mjs",
+    "status": "A"
+  },
+  {
+    "path": "tooling/ulc-linz-database-contract.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-g04-v17-recovery-fixture.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-backup-plan.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-backup-plan.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-offline-restore-workflow.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-lifecycle-schema-reconcile.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-m5-exported-snapshot.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-m5-portable-restore-list.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-p02-j-manifest-reconciliation.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-p02-parity-rehearsal.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-videolab-restore-reconciliation.mjs",
+    "status": "M"
+  }
+].map(Object.freeze));
+export const V23_POLICY_PATHS=Object.freeze([
+  {
+    "path": "tooling/ulc-linz-production-only-release.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-release-v2-admission.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-release-v2-admission.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ULC-LINZ-RELEASE.md",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.mjs",
+    "status": "A"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.test.mjs",
+    "status": "A"
+  }
+].map(Object.freeze));
+export const V23_MIGRATION=Object.freeze({kind:"v23-complex",fromSchemaVersion:22,
+  toSchemaVersion:23,migrationPath:"apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
+  migrationBlob:"2a5808c67c139649f28bd6c4ebc4ac3cede5ee6e"});
+const SHA=/^[a-f0-9]{40}$/;
+const HEX=/^[a-f0-9]{64}$/;
+const stop=reason=>{throw Error("ULC RELEASE V2 STOP: additive: "+reason);};
+const must=(v,s)=>{if(!v)stop(s);};
+const pairs=xs=>Array.isArray(xs)?xs.map(x=>[x?.path,x?.status]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0):null;
+export const exactPaths=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&
+  a.length===b.length&&new Set(a.map(x=>x?.path)).size===a.length&&
+  JSON.stringify(pairs(a))===JSON.stringify(pairs(b));
+const trusted=p=>p?.merged===true&&typeof p.merged_at==="string"&&p.base?.ref==="main"&&
+  p.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+  p.head.repo.owner?.login==="martinirrgeher-cloud"&&p.user?.login==="martinirrgeher-cloud"&&SHA.test(p.head.sha||"");
+export function isV23BootstrapCandidate({baseline,compare,mainSha,finalPr}={}){
+  return Object.entries(V23_BASELINE).every(([key,value])=>baseline?.[key]===value)&&
+    SHA.test(mainSha||"")&&mainSha!==V23_MAIN&&
+    compare?.status==="ahead"&&compare.total_commits===2&&
+    Array.isArray(compare.commits)&&compare.commits.length===2&&
+    compare.commits[0]?.sha===V23_MAIN&&compare.commits[1]?.sha===mainSha&&
+    trusted(finalPr)&&finalPr.head.ref===V23_POLICY_BRANCH&&finalPr.merge_commit_sha===mainSha;
+}
+export function verifyV23Bootstrap({baseline,compare,mainSha,finalPr,segments,finalChanges,verifiedFinalSourceTree,changes}={}){
+  must(isV23BootstrapCandidate({baseline,compare,mainSha,finalPr})&&Array.isArray(segments)&&segments.length===1,
+    "signed base or exact V23 two-squash ancestry differs");
+  const s=segments[0],p=s?.pr;
+  must(trusted(p)&&p.number===1002&&p.head.sha===V23_HEAD&&p.head.ref===V23_BRANCH&&p.merge_commit_sha===V23_MAIN&&
+    s.previousSha===V23_BASELINE.sourceSha&&s.verifiedPRGates===true&&s.verifiedMainCI===true&&
+    s.verifiedReview===true&&s.verifiedSourceTree===true&&exactPaths(s.changes,V23_PATHS),
+    "V23 predecessor needs its exact reviewed and merged source tree and all CI");
+  must(verifiedFinalSourceTree===true&&exactPaths(finalChanges,V23_POLICY_PATHS)&&
+    exactPaths(changes,[...V23_PATHS,...V23_POLICY_PATHS]),"V23 bootstrap policy scope/source tree differs");
+  return Object.freeze({sourceMode:V23_BOOTSTRAP_MODE,migration:V23_MIGRATION});
+}
+export const ADDITIVE_DECLARATION=/^apps\/ulc-linz\/release-admissions\/v[1-9][0-9]{0,3}\.json$/;
+export const ADDITIVE_MIGRATION_PATH=/^apps\/ulc-linz\/migrations\/[0-9]{4}_ulc_linz_[a-z0-9_]+\.sql$/;
+const SENSITIVE=/(?:^|_)(?:auth|identity|permissions?|roles?|users?|accounts?|admin|access|audit|security|logs?|tokens?|grants?|credentials?|secrets?|privacy|retention|deletions?|deleted|erase|markers?|fences?|scope|sessions?|passwords?|recovery)(?:_|$)/i;
+const TYPE_NAMES=Object.freeze({text:"text",uuid:"uuid",integer:"integer",bigint:"bigint",boolean:"boolean",date:"date",timestamptz:"timestamp with time zone",jsonb:"jsonb",numeric:"numeric"});
+// Strict grammar, no parser fallback, no defaults, no writes, no dollar bodies,
+// no SQL identifiers supplied by an operator, no existing-object mutation.
+export function parseAdditiveColumns(sql){
+  must(typeof sql==="string"&&sql.length>0&&sql.length<=65536,"migration text missing or excessive");
+  const normalized=sql.split(/\r?\n/).map(line=>line.replace(/--.*$/,"")).join("\n").trim();
+  must(normalized.endsWith(";"),"every DDL statement must be terminated");
+  const parts=normalized.slice(0,-1).split(";").map(x=>x.trim());
+  must(parts.length>0&&parts.length<=20&&parts.every(Boolean),"one to twenty exact column additions required");
+  const result=parts.map(part=>{
+    const m=/^ALTER\s+TABLE\s+public\.(ulc_linz_[a-z][a-z0-9_]{0,52})\s+ADD\s+COLUMN\s+([a-z][a-z0-9_]{0,62})\s+(text|uuid|integer|bigint|boolean|date|timestamptz|jsonb|numeric)(?:\s+NULL)?$/i.exec(part);
+    must(m&&m[1]===m[1].toLowerCase()&&m[2]===m[2].toLowerCase()&&!SENSITIVE.test(m[1])&&!SENSITIVE.test(m[2]),
+      "only ordinary ULC-owned nullable column additions without defaults are supported");
+    return Object.freeze({table:m[1],column:m[2],type:TYPE_NAMES[m[3].toLowerCase()]});
+  });
+  must(new Set(result.map(x=>x.table+"."+x.column)).size===result.length,"duplicate column");
+  return Object.freeze(result);
+}
+const MANIFEST="apps/ulc-linz/appbasis.database.json";
+const CATALOG_FILES=new Set([MANIFEST,"apps/ulc-linz/privacy/m5-data-inventory.json",
+  "tooling/generated-database-manifest.mjs","tooling/ulc-linz-database-contract.mjs"]);
+const plainObject=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+export function verifyManifestAppend({baseManifest,targetManifest,migrationPath,fromSchemaVersion,toSchemaVersion}={}){
+  must(plainObject(baseManifest)&&plainObject(targetManifest)&&
+    baseManifest.application==="ulc-linz"&&baseManifest.manifestVersion===1&&baseManifest.dialect==="postgresql"&&
+    Array.isArray(baseManifest.owners)&&baseManifest.owners.filter(x=>x.id==="ulc-linz-lifecycle").length===1,
+    "invalid base owner manifest");
+  const owner=baseManifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
+  must(owner.root==="apps/ulc-linz"&&owner.schemaVersion===fromSchemaVersion&&
+    Number.isInteger(fromSchemaVersion)&&fromSchemaVersion>=23&&fromSchemaVersion<9999&&
+    toSchemaVersion===fromSchemaVersion+1&&Array.isArray(owner.migrations)&&
+    owner.migrations.length===fromSchemaVersion&&!owner.migrations.includes(migrationPath)&&
+    ADDITIVE_MIGRATION_PATH.test(migrationPath)&&
+    migrationPath.startsWith("apps/ulc-linz/migrations/"+String(fromSchemaVersion).padStart(4,"0")+"_"),
+    "expected exact next ULC owner migration");
+  const expected={...baseManifest,owners:baseManifest.owners.map(o=>o===owner?
+    {...o,schemaVersion:toSchemaVersion,migrations:[...o.migrations,migrationPath]}:o)};
+  must(JSON.stringify(expected)===JSON.stringify(targetManifest),"other owners or existing migrations changed");
+  return true;
+}
+export function verifyReusableAdditive({baseline,compare,mainSha,finalPr,changes,evidence,safePath}={}){
+  must(typeof safePath==="function"&&trusted(finalPr)&&finalPr.merge_commit_sha===mainSha&&
+    SHA.test(baseline?.sourceSha||"")&&compare?.status==="ahead"&&compare.total_commits===1&&
+    Array.isArray(compare.commits)&&compare.commits.length===1&&compare.commits[0]?.sha===mainSha&&
+    evidence?.verifiedSourceTree===true,"exact reviewed one-squash source tree required");
+  const d=evidence.declaration;
+  must(plainObject(d)&&Object.keys(d).sort().join(",")==="fromSchemaVersion,kind,migrationPath,migrationSha256,toSchemaVersion,version"&&
+    d.version===1&&d.kind==="ulc-additive-column-v1"&&HEX.test(d.migrationSha256||"")&&
+    typeof evidence.migrationText==="string"&&createHash("sha256").update(evidence.migrationText).digest("hex")===d.migrationSha256,
+    "migration declaration or actual immutable SQL digest differs");
+  const decl="apps/ulc-linz/release-admissions/v"+d.toSchemaVersion+".json";
+  must(evidence.declarationPath===decl&&ADDITIVE_DECLARATION.test(decl),"wrong versioned declaration path");
+  verifyManifestAppend({...d,baseManifest:evidence.baseManifest,targetManifest:evidence.targetManifest});
+  const required=[{path:decl,status:"A"},{path:d.migrationPath,status:"A"},{path:MANIFEST,status:"M"}];
+  must(Array.isArray(changes)&&changes.length>=4&&changes.length<=150&&new Set(changes.map(x=>x.path)).size===changes.length&&
+    required.every(r=>changes.some(x=>x.path===r.path&&x.status===r.status)),
+    "required exact added migration/declaration and modified owner manifest");
+  must(changes.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path)&&safePath(x.path))&&
+    changes.every(x=>required.some(r=>r.path===x.path&&r.status===x.status)||
+      ((x.status==="A"||x.status==="M")&&(
+        (/^apps\/ulc-linz\/worker\//.test(x.path)&&safePath(x.path))||
+        /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.(?:ts|mjs)$/.test(x.path)||
+        /^apps\/ulc-linz\/docs\/[a-zA-Z0-9_-]+\.md$/.test(x.path)||
+        /^tooling\/ulc-linz-[a-zA-Z0-9_-]+\.test\.mjs$/.test(x.path)||
+        (x.status==="M"&&CATALOG_FILES.has(x.path))
+      ))),"unrelated, protected, deleted, workflow or policy source in additive release");
+  const columns=parseAdditiveColumns(evidence.migrationText);
+  return Object.freeze({sourceMode:ADDITIVE_MODE,migration:Object.freeze({
+    kind:d.kind,fromSchemaVersion:d.fromSchemaVersion,toSchemaVersion:d.toSchemaVersion,
+    migrationPath:d.migrationPath,migrationSha256:d.migrationSha256,columns})});
+}
+
+// Exact already reviewed PostgreSQL V23 capability query. Deliberately not a
+// configurable SQL probe or a query loaded from a future migration declaration.
+export const V23_DISTANCE_READY_SQL = String.raw`SELECT
+      EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=to_regclass('public.ulc_linz_video_measurement') AND a.attname='distance_result' AND a.atttypid='jsonb'::regtype AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull)
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_video_measurement') AND c.conname='ulc_video_distance_shape' AND c.contype='c' AND c.convalidated AND pg_catalog.regexp_replace(pg_catalog.pg_get_constraintdef(c.oid,true),'[[:space:]]+(?=(?:[^'']*''[^'']*'')*[^'']*$)','','g')='CHECK(distance_resultISNULLOR(jsonb_typeof(distance_result)=''object''::textANDdistance_result?&ARRAY[''schemaId''::text,''schemaName''::text,''meters''::text]AND(distance_result-ARRAY[''schemaId''::text,''schemaName''::text,''meters''::text])=''{}''::jsonbANDjsonb_typeof(distance_result->''schemaId''::text)=''string''::textAND(distance_result->>''schemaId''::text)~''^[a-zA-Z0-9_-]{1,120}$''::textANDjsonb_typeof(distance_result->''schemaName''::text)=''string''::textANDlength(btrim(distance_result->>''schemaName''::text))>=1ANDlength(btrim(distance_result->>''schemaName''::text))<=100ANDCASEWHENjsonb_typeof(distance_result->''meters''::text)=''number''::textTHEN((distance_result->>''meters''::text)::numeric)>0::numericAND((distance_result->>''meters''::text)::numeric)<=100000::numericELSEfalseEND)ISTRUE)')
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_video_catalog') AND c.conname='ulc_video_distance_catalog_shape' AND c.contype='c' AND c.convalidated AND pg_catalog.regexp_replace(pg_catalog.pg_get_constraintdef(c.oid,true),'[[:space:]]+(?=(?:[^'']*''[^'']*'')*[^'']*$)','','g')='CHECK(NOTcatalog?''distanceSchemas''::textOR(jsonb_typeof(catalog->''distanceSchemas''::text)=''array''::textANDjsonb_array_length(catalog->''distanceSchemas''::text)<=250)ISTRUE)')
+      AND (SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid WHERE NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND NOT f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'] AND NOT has_function_privilege('public',f.oid,'EXECUTE') AND ((t.tgrelid=to_regclass('public.ulc_linz_video_measurement') AND t.tgname='ulc_video_distance_fence' AND t.tgtype=23 AND f.oid=to_regprocedure('public.ulc_video_distance_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='1c16cd1c8c354f75c0cdf12038b9f47e7e8f8bcf1e5f995ffe82cdb6393b26b7') OR (t.tgrelid=to_regclass('public.ulc_linz_video_catalog') AND t.tgname='ulc_video_distance_catalog_fence' AND t.tgtype=7 AND f.oid=to_regprocedure('public.ulc_video_distance_catalog_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='7e3b5913d0c4112b3761393b2018ddd789aa1b5a2474325d05d58a033fd62dd2')))=2 AS ready`;
+
+export const ADDITIVE_COLUMN_PROBE_SQL=String.raw`
+SELECT EXISTS (
+  SELECT 1 FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+  WHERE n.nspname='public' AND c.relname=$1 AND c.relkind='r'
+    AND a.attname=$2 AND a.attnum>0 AND NOT a.attisdropped
+    AND pg_catalog.format_type(a.atttypid,a.atttypmod)=$3
+    AND NOT a.attnotnull AND NOT a.atthasdef AND a.attgenerated='' AND a.attidentity=''
+    AND pg_catalog.has_column_privilege(current_user,c.oid,a.attname,'SELECT')
+    AND pg_catalog.has_column_privilege(current_user,c.oid,a.attname,'INSERT')
+    AND pg_catalog.has_column_privilege(current_user,c.oid,a.attname,'UPDATE')
+) AS ready`;
+export async function verifyAppliedAdditiveMigration(tx,{migration,tableCount}={}){
+  must(migration&&tableCount===75,"current production 75-table shape required");
+  must(migration.kind==="v23-complex"?
+    JSON.stringify(migration)===JSON.stringify(V23_MIGRATION):
+    migration.kind==="ulc-additive-column-v1"&&Array.isArray(migration.columns)&&migration.columns.length>0&&migration.columns.length<=20,
+    "unrecognized or incomplete migration proof");
+  const ready=async(sql,params)=>{const rows=await tx.unsafe(sql,params);
+    must(Array.isArray(rows)&&rows.length===1&&rows[0].ready===true,"live migration attestation failed");};
+  await ready(V23_DISTANCE_READY_SQL,[]);
+  if(migration.kind==="ulc-additive-column-v1"){
+    for(const c of migration.columns)await ready(ADDITIVE_COLUMN_PROBE_SQL,[c.table,c.column,c.type]);
+  }
+  return true;
+}
+export function assertAdditiveState(plan,state){
+  const migration=plan?.additiveMigration??null;
+  must(JSON.stringify(migration)===JSON.stringify(state?.additiveMigration??null)&&
+    (migration===null||state?.additiveMigrationVerified===true),"live preflight proof is missing or differs from reviewed source");
+  return true;
+}

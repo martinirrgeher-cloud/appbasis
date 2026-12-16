@@ -19,6 +19,7 @@ import "./ulc-linz-scoped-production-lifecycle.test.mjs";
 import "./ulc-linz-f11-reviewed-cumulative-bridge.test.mjs";
 import "./ulc-linz-production-only-vl05.test.mjs";
 import "./ulc-linz-production-only-f3.test.mjs";
+import "./ulc-linz-production-only-additive.test.mjs";
 import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
