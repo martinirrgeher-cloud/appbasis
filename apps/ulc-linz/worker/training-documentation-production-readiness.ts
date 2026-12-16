@@ -1,3 +1,4 @@
+import { ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL } from "./role-profile-schema-readiness";
 import { ULC_VIDEOLAB_STATISTICS_PROBE_SQL, ULC_VIDEOLAB_SELECTION_PROBE_SQL, ULC_VIDEOLAB_SCHEMA_PROBE_SQL, isUlcCurrentSchemaAccepted, isUlcT54SchemaAccepted } from "./videolab-schema-readiness";
 /**
  * P3-B candidate: read-only, exact production-role admission for the existing
@@ -56,6 +57,7 @@ async function assertUlcProtectedTrainingDocumentationReadiness(
         ULC_VIDEOLAB_SCHEMA_PROBE_SQL + " AS videolab_schema_ready,",
         ULC_VIDEOLAB_SELECTION_PROBE_SQL + " AS videolab_selection_ready,",
         ULC_VIDEOLAB_STATISTICS_PROBE_SQL + " AS videolab_statistics_ready,",
+        ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL + " AS role_profiles_ready,",
         // T29: only exact 70-table source with options ACL and parameter UPDATE.
         "CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL",
         "  OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL",
@@ -122,8 +124,8 @@ async function assertUlcProtectedTrainingDocumentationReadiness(
           "appbasis_ulc_linz_preview_application" : "ulc_linz_application") ||
         // Canonical Stage T54 may NEVER inherit historical 69-table admission.
         // Production retains its independently signed original 69/70 gate.
-        (target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready)) ||
-        !isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready) ||
+        (target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready)) ||
+        !isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready) ||
         row?.documentation_exists !== true ||
         row?.revision_exists !== true ||
         row?.marker_exists !== true ||
