@@ -31,17 +31,18 @@ function owner(manifest,id,version,count) {
 }
 
 export function buildUlc69ManifestProposal(appManifest,catalogModule) {
-  // Compatibility for explicitly supplied historical v20–v22 manifests.
+  // Compatibility for explicitly supplied historical v20–v23 manifests.
   // Validate their exact known suffix before projecting to v19, never to SQL.
   const count=appManifest?.owners?.flatMap(x=>x.migrations??[]).length;
   if(appManifest?.application==="ulc-linz"&&appManifest.manifestVersion===1&&
-    [49,50,51].includes(count)){
+    [49,50,51,52].includes(count)){
     const review=structuredClone(appManifest);
     const lifecycle=review.owners.find(x=>x.id==="ulc-linz-lifecycle");
     const suffix=[
       "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
       "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
       "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+      "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
     ].slice(0,count-48);
     if(lifecycle?.schemaVersion!==19+suffix.length||
       lifecycle.migrations.length!==lifecycle.schemaVersion||

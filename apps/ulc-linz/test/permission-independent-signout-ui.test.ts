@@ -64,8 +64,11 @@ describe("ULC session exit independent of module permissions", () => {
     run("login");
     expect(elements.headerSignOut.hidden).toBe(true);
     expect(state()).toEqual({epoch:3,ready:false});
-    expect(document.dispatchEvent).toHaveBeenCalledTimes(3);
-    expect(document.dispatchEvent.mock.calls[0]?.[0]).toMatchObject({type:"ulc-videolab-session-reset"});
+    expect(document.dispatchEvent.mock.calls.map(call=>call[0]?.type)).toEqual([
+      "ulc-videolab-session-reset","ulc-role-profiles-session-reset",
+      "ulc-videolab-session-reset","ulc-role-profiles-session-reset",
+      "ulc-videolab-session-reset","ulc-role-profiles-session-reset",
+    ]);
   });
 
   it("uses the existing server-side sign-out and respects in-flight write guards", () => {

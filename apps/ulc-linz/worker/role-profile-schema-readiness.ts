@@ -1,4 +1,4 @@
-/** AP5.1: exact v23 metadata and minimal runtime/backup ACL.
+/** AP5.1: exact v24 metadata and minimal runtime/backup ACL.
  * NULL = historical absence; FALSE = present but unsafe.
  * No table data is read, and restore structure is independent of owner ACL.
  */
@@ -25,9 +25,16 @@ CASE WHEN to_regclass('public.ulc_linz_permission_profile_catalog') IS NULL THEN
   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid=to_regclass('public.ulc_linz_permission_profile_catalog') AND NOT tgisinternal)
 END
 `;
+// Pin the reviewed V23 distance predicate before admitting the added V24 relation.
+const ULC_ROLE_PROFILE_V23_DISTANCE_PROBE_SQL=String.raw`
+      EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=to_regclass('public.ulc_linz_video_measurement') AND a.attname='distance_result' AND a.atttypid='jsonb'::regtype AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull)
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_video_measurement') AND c.conname='ulc_video_distance_shape' AND c.contype='c' AND c.convalidated AND pg_catalog.regexp_replace(pg_catalog.pg_get_constraintdef(c.oid,true),'[[:space:]]+(?=(?:[^'']*''[^'']*'')*[^'']*$)','','g')='CHECK(distance_resultISNULLOR(jsonb_typeof(distance_result)=''object''::textANDdistance_result?&ARRAY[''schemaId''::text,''schemaName''::text,''meters''::text]AND(distance_result-ARRAY[''schemaId''::text,''schemaName''::text,''meters''::text])=''{}''::jsonbANDjsonb_typeof(distance_result->''schemaId''::text)=''string''::textAND(distance_result->>''schemaId''::text)~''^[a-zA-Z0-9_-]{1,120}$''::textANDjsonb_typeof(distance_result->''schemaName''::text)=''string''::textANDlength(btrim(distance_result->>''schemaName''::text))>=1ANDlength(btrim(distance_result->>''schemaName''::text))<=100ANDCASEWHENjsonb_typeof(distance_result->''meters''::text)=''number''::textTHEN((distance_result->>''meters''::text)::numeric)>0::numericAND((distance_result->>''meters''::text)::numeric)<=100000::numericELSEfalseEND)ISTRUE)')
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_video_catalog') AND c.conname='ulc_video_distance_catalog_shape' AND c.contype='c' AND c.convalidated AND pg_catalog.regexp_replace(pg_catalog.pg_get_constraintdef(c.oid,true),'[[:space:]]+(?=(?:[^'']*''[^'']*'')*[^'']*$)','','g')='CHECK(NOTcatalog?''distanceSchemas''::textOR(jsonb_typeof(catalog->''distanceSchemas''::text)=''array''::textANDjsonb_array_length(catalog->''distanceSchemas''::text)<=250)ISTRUE)')
+      AND (SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc f ON f.oid=t.tgfoid WHERE NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND NOT f.prosecdef AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'] AND NOT has_function_privilege('public',f.oid,'EXECUTE') AND ((t.tgrelid=to_regclass('public.ulc_linz_video_measurement') AND t.tgname='ulc_video_distance_fence' AND t.tgtype=23 AND f.oid=to_regprocedure('public.ulc_video_distance_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='1c16cd1c8c354f75c0cdf12038b9f47e7e8f8bcf1e5f995ffe82cdb6393b26b7') OR (t.tgrelid=to_regclass('public.ulc_linz_video_catalog') AND t.tgname='ulc_video_distance_catalog_fence' AND t.tgtype=7 AND f.oid=to_regprocedure('public.ulc_video_distance_catalog_fence()') AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='7e3b5913d0c4112b3761393b2018ddd789aa1b5a2474325d05d58a033fd62dd2')))=2`;
 export const ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL=String.raw`
 CASE WHEN to_regclass('public.ulc_linz_permission_profile_catalog') IS NULL THEN NULL ELSE
   (${ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL}) IS TRUE
+  AND (${ULC_ROLE_PROFILE_V23_DISTANCE_PROBE_SQL}) IS TRUE
   AND has_table_privilege(current_user,to_regclass('public.ulc_linz_permission_profile_catalog'),'SELECT')
   AND has_table_privilege(current_user,to_regclass('public.ulc_linz_permission_profile_catalog'),'INSERT')
   AND NOT has_table_privilege(current_user,to_regclass('public.ulc_linz_permission_profile_catalog'),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

@@ -141,7 +141,9 @@ describe("ULC Linz M5 C/D data inventory", () => {
 
     expect(inventory.schemaVersion).toBe(2);
     expect(inventory.application).toBe("ulc-linz");
-    expect(inventory.scope).toBe("repository-declared-schema-v22-review-not-runtime-evidence");
+    const currentVersion=databaseManifest.owners.find(owner=>owner.id==="ulc-linz-lifecycle")?.schemaVersion;
+    expect(currentVersion).toBeGreaterThanOrEqual(23);
+    expect(inventory.scope).toBe(`repository-declared-schema-v${currentVersion}-review-not-runtime-evidence`);
     expect(databaseManifest.application).toBe(inventory.application);
     expect(appManifest.appId).toBe(inventory.application);
     expect(appManifest.modules).toEqual([
@@ -189,9 +191,10 @@ describe("ULC Linz M5 C/D data inventory", () => {
       owner.id === "ulc-linz-lifecycle"
     );
     expect(ulcOwner).toBeDefined();
-    expect(ulcOwner?.schemaVersion).toBe(22);
-    expect(ulcOwner?.migrations).toHaveLength(22);
-    expect(ulcOwner?.migrations.slice(9)).toEqual([
+    expect(ulcOwner?.schemaVersion).toBe(currentVersion);
+    expect(ulcOwner?.migrations).toHaveLength(currentVersion!);
+    expect(new Set(ulcOwner?.migrations).size).toBe(currentVersion);
+    expect(ulcOwner?.migrations.slice(9,23)).toEqual([
       "apps/ulc-linz/migrations/0009_ulc_linz_functionary_role.sql",
       "apps/ulc-linz/migrations/0010_ulc_linz_registration_notes.sql",
       "apps/ulc-linz/migrations/0011_ulc_linz_youth_training_content.sql",
@@ -205,7 +208,9 @@ describe("ULC Linz M5 C/D data inventory", () => {
       "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
       "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
       "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+      "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
     ]);
+    expect(ulcOwner?.migrations[23]).toBe("apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql");
     expect(databaseManifest.owners.map((owner) => owner.id)).toEqual([
       "identity",
       "permissions",
@@ -235,7 +240,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
         (owner) => owner.id === "ulc-linz-lifecycle",
       ),
     ).toMatchObject({
-      schemaVersion: 22,
+      schemaVersion: currentVersion,
       lifecycleStatus: "training-and-catalog-data-lifecycle-pending",
       notes: expect.arrayContaining([
         "app-owned-training-session-and-attendance-lifecycle-pending",
@@ -346,7 +351,7 @@ describe("ULC Linz M5 C/D data inventory", () => {
     expect(sortedTableKeys(inventory.persistentTables)).toEqual(
       sortedTableKeys(migrationTables),
     );
-    expect(inventory.persistentTables).toHaveLength(74);
+    expect(inventory.persistentTables).toHaveLength(75);
     for (const table of inventory.persistentTables) {
       expect(table.privacyClass.length).toBeGreaterThan(0);
       expect(table.retentionPolicy.length).toBeGreaterThan(0);

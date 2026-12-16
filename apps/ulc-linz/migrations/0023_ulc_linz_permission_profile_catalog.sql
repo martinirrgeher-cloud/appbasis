@@ -1,5 +1,5 @@
 -- AP5.1: versioned organization-owned templates, NOT technical roles or grants.
--- SOURCE ONLY. Execute only through a separately approved schema-v23 operator.
+-- SOURCE ONLY. Execute only through a separately approved schema-v24 operator.
 CREATE TABLE public.ulc_linz_permission_profile_catalog (
   organization_id text NOT NULL CONSTRAINT ulc_role_profile_org_check CHECK (length(organization_id) BETWEEN 1 AND 200 AND organization_id=btrim(organization_id)),
   revision integer NOT NULL CONSTRAINT ulc_role_profile_revision_check CHECK (revision > 0),

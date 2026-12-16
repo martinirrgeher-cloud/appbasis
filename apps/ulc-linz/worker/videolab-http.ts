@@ -6,6 +6,7 @@ import {
   VideoLabMeasurementDeletedError,
   parseVideoLabMeasurement,
   parseVideoLabCatalog,
+  VIDEO_LAB_DISTANCE_POLICY,
 } from "./videolab-postgres";
 
 const VIDEO_LAB_ORIGIN = "https://holy-base-908c.martin-irrgeher.workers.dev";
@@ -103,7 +104,11 @@ export async function videoLabHttpResponse(
     if (origin === VIDEO_LAB_ORIGIN) return reply({error:"ORIGIN_DENIED"},403);
     const scope=await deps.authorize(request.method==="POST"?"edit":"view");
     if(scope instanceof Response)return scope;
-    if(request.method==="GET")return reply({catalog:await repo.listCatalog(scope.organizationId),canEdit:scope.canEdit});
+    if(request.method==="GET"){
+      const catalog=await repo.listCatalog(scope.organizationId);
+      const ready=await repo.distanceAvailable();
+      return reply({catalog:ready?{...catalog,distanceSchemas:catalog.distanceSchemas??[]}:catalog,canEdit:scope.canEdit,...(ready?{distancePolicy:VIDEO_LAB_DISTANCE_POLICY}:{})});
+    }
     if(!scope.canEdit)return reply({error:"PERMISSION_DENIED"},403);
     if(Number(request.headers.get("content-length")||"0")>262144)return reply({error:"TOO_LARGE"},413);
     const raw=await request.text();
@@ -113,7 +118,8 @@ export async function videoLabHttpResponse(
       const catalog=parseVideoLabCatalog(body);
       const saved=await repo.saveCatalog(scope.organizationId,body.revision,catalog);
       if(!saved)return reply({error:"CATALOG_REVISION_CONFLICT"},409);
-      return reply({catalog:saved,canEdit:true});
+      const ready=await repo.distanceAvailable();
+      return reply({catalog:ready?{...saved,distanceSchemas:saved.distanceSchemas??[]}:saved,canEdit:true,...(ready?{distancePolicy:VIDEO_LAB_DISTANCE_POLICY}:{})});
     } catch(error) {
       if(error instanceof VideoLabValidationError || error instanceof SyntaxError)
         return reply({error:error instanceof VideoLabValidationError?error.code:"INVALID_JSON"},400);
@@ -196,10 +202,10 @@ export async function videoLabHttpResponse(
 
   if (sub === "/masterdata" && request.method === "GET") {
     if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
-    const [athletes,catalog]=await Promise.all([
-      repo.listAthletes(grant.organizationId),repo.listCatalog(grant.organizationId),
+    const [athletes,catalog,distanceReady]=await Promise.all([
+      repo.listAthletes(grant.organizationId),repo.listCatalog(grant.organizationId),repo.distanceAvailable(),
     ]);
-    return reply({organizationId:grant.organizationId,athletes,catalog,selectionPolicy:"explicit-athlete-opt-in-v1",statisticsPolicy:"explicit-publish-v1"},200,external);
+    return reply({organizationId:grant.organizationId,athletes,catalog:distanceReady?{...catalog,distanceSchemas:catalog.distanceSchemas??[]}:catalog,selectionPolicy:"explicit-athlete-opt-in-v1",statisticsPolicy:"explicit-publish-v1",...(distanceReady?{distancePolicy:VIDEO_LAB_DISTANCE_POLICY}:{})},200,external);
   }
   if (sub === "/athletes" && request.method === "GET") {
     if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
@@ -217,9 +223,11 @@ export async function videoLabHttpResponse(
       if(input?.includeInStatistics!==true)return reply({error:"EXPLICIT_STATISTICS_REQUIRED"},426,external);
       const measurement = parseVideoLabMeasurement(input);
       if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);
+      if(measurement.distancePolicy===VIDEO_LAB_DISTANCE_POLICY&&!(await repo.distanceAvailable()))
+        return reply({error:"DISTANCE_MIGRATION_REQUIRED"},426,external);
       const saved = await repo.save(grant.organizationId, measurement);
       if (!saved) return reply({ error: "ATHLETE_OR_CATALOG_MISMATCH_OR_OLD_REVISION" }, 409, external);
-      return reply({ saved: true, id: measurement.id }, 200, external);
+      return reply({ saved: true, id: measurement.id,...(measurement.distancePolicy===VIDEO_LAB_DISTANCE_POLICY?{distancePolicy:VIDEO_LAB_DISTANCE_POLICY}:{}) }, 200, external);
     } catch (error) {
       if (error instanceof VideoLabMeasurementDeletedError)
         return reply({ error: "MEASUREMENT_PERMANENTLY_DELETED" }, 410, external);

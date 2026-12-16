@@ -35,7 +35,7 @@ function fixture(available=true){
 describe("AP5.1 role profile catalog",()=>{
   it("preserves exact existing defaults and initial SQL migration seed",async()=>{
     expect(initialRoleProfiles().map(({active,...p})=>p)).toEqual(ULC_PERMISSION_PRESETS);
-    const sql=await readFile(new URL("../migrations/0022_ulc_linz_permission_profile_catalog.sql",import.meta.url),"utf8");
+    const sql=await readFile(new URL("../migrations/0023_ulc_linz_permission_profile_catalog.sql",import.meta.url),"utf8");
     expect(JSON.parse(sql.split("$ap51$")[1]!)).toEqual(initialRoleProfiles());
     expect(sql).not.toMatch(/GRANT\s+(?:UPDATE|DELETE|ALL)/i);
     expect(sql).not.toMatch(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(?:public\.)?appbasis_permission_/i);

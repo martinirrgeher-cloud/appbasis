@@ -150,14 +150,6 @@ export function permanentProductionDbShape(row,{workerFirst=false,f3WorkerFirst=
   // F3 must deploy against exact v21, before the separately authorized
   // additive v22 migration. No partial statistics schema can pass.
   const statisticsAbsent=row.statistics_ready==null&&row.statistics_backup_ready!==true;
-  // AP5.1: no arbitrary extra relation, partial schema or widened ACL.
-  const profilesAbsent=row.role_profiles_ready==null&&row.role_profiles_backup_ready!==true;
-  if(!profilesAbsent){
-    return !workerFirst&&!f3WorkerFirst&&row.tables===76&&row.video_objects===11&&
-      row.video_ready===true&&row.video_backup_ready===true&&row.selection_exists===true&&
-      row.selection_ready===true&&row.selection_backup_ready===true&&row.statistics_ready===true&&
-      row.statistics_backup_ready===true&&row.role_profiles_ready===true&&row.role_profiles_backup_ready===true?76:null;
-  }
   if(f3WorkerFirst){
     return !workerFirst&&row.tables===74&&row.video_objects===11&&row.video_ready===true&&
       row.video_backup_ready===true&&row.selection_exists===true&&row.selection_ready===true&&

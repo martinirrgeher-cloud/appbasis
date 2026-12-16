@@ -82,13 +82,6 @@ test("VL05 exact DB70 before worker-first activation; DB73 only after full proof
   assert.equal(permanentProductionDbShape(v20,{f3WorkerFirst:true}),null);
   assert.equal(permanentProductionDbShape(v22,{f3WorkerFirst:true}),null);
   assert.equal(permanentProductionDbShape(v22),75);
-  const v23={...v22,tables:76,role_profiles_ready:true,role_profiles_backup_ready:true};
-  assert.equal(permanentProductionDbShape(v23),76);
-  for(const candidate of [{...v23,role_profiles_ready:false},{...v23,role_profiles_ready:null},
-    {...v23,role_profiles_backup_ready:false},{...v23,statistics_ready:false},{...v23,tables:75},
-    {...v22,role_profiles_ready:false}])assert.equal(permanentProductionDbShape(candidate),null);
-  assert.equal(permanentProductionDbShape(v23,{f3WorkerFirst:true}),null);
-  assert.equal(permanentProductionDbShape(v23,{workerFirst:true}),null);
   assert.equal(permanentProductionDbShape({...v22,statistics_ready:false}),null);
   assert.equal(permanentProductionDbShape({...v22,statistics_backup_ready:false}),null);
   assert.equal(permanentProductionDbShape({...old,statistics_ready:false}),null);

@@ -10,18 +10,35 @@ import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-ed
  * Only unreachable list actions and repeated successful-write refresh logic
  * were refactored; source changes require independent behavior review.
  */
+const AP51_ADDITIONS = ["  const roleTab=document.querySelector('[data-masterdata-tab=\"role-profiles\"]');\n  if(roleTab&&!roleTab.hidden) available.push(\"role-profiles\");\n",
+  "  if(target===\"role-profiles\") document.dispatchEvent(new Event(\"ulc-role-profiles-open\"));\n",
+  "    const roleTab=document.querySelector('[data-masterdata-tab=\"role-profiles\"]');\n    if(roleTab&&!roleTab.hidden) order.push(\"role-profiles\");\n"] as const;
+function beforeAP51(script: string): string {
+  for(const addition of AP51_ADDITIONS) {
+    expect(script.split(addition)).toHaveLength(2);
+    script=script.replace(addition,"");
+  }
+  return script;
+}
+
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
-    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 49914, "3516f0e6d161d7c8"],
+    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 50051, "8122e0a6e07b2084"],
     ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 50302, "308decde378f0034"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
-    expect(script.length).toBe(count);
-    expect(controllerScriptFingerprint(script)).toBe(checksum);
+    const historical = _area === "Stammdaten-Import und Traineridentität" ? beforeAP51(script) : script;
+    expect(historical.length).toBe(count);
+    expect(controllerScriptFingerprint(historical)).toBe(checksum);
     expect(ULC_LINZ_APP_SCRIPT.split(script)).toHaveLength(2);
   });
 
-  it("VL-04 adds only the two central catalog tabs and their open event to the existing controller", () => {
-    const script = ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT;
+  it("VL-M03 extends only the central catalog tab navigation and open event", () => {
+    const current = beforeAP51(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT);
+    expect(current.split(',"video-distance-schemas"')).toHaveLength(5);
+    expect(current.split(' || target==="video-distance-schemas"')).toHaveLength(2);
+    const script = current.replaceAll(',"video-distance-schemas"',"").replace(' || target==="video-distance-schemas"',"");
+    expect(script.length).toBe(49914);
+    expect(controllerScriptFingerprint(script)).toBe("3516f0e6d161d7c8");
     const tabs = ',"video-disciplines","video-schemas"';
     const open = '  if(target==="video-disciplines" || target==="video-schemas") document.dispatchEvent(new CustomEvent("ulc-videolab-catalog-open",{detail:target}));\n';
     expect(script.split(tabs)).toHaveLength(5); // both permission variants, both navigation paths

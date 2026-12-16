@@ -70,7 +70,7 @@ it("admits v22 only with the separately validated deletion table, trigger and AC
   expect(ULC_VIDEOLAB_STATISTICS_PROBE_SQL).toContain("ulc_linz_video_measurement_z_statistics_fence");
 });
 
-it("AP5.1 accepts v23 only with all previous objects and the exact new role profile proof",()=>{
+it("AP5.1 accepts v24 only with all previous objects and the exact new role profile proof",()=>{
   expect(isUlcCurrentSchemaAccepted(75,false,true,true,true,true)).toBe(true);
   expect(isUlcCurrentSchemaAccepted(76,true,true,true,true,true)).toBe(true);
   expect(isUlcCurrentSchemaAccepted(76,true,true,true,true,null)).toBe(false);

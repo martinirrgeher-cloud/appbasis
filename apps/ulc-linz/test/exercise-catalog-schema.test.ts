@@ -118,8 +118,9 @@ describe("ULC E6A exercise catalog schema", () => {
         candidate.id === "ulc-linz-lifecycle",
     );
 
-    expect(owner?.schemaVersion).toBe(22);
-    expect(owner?.migrations).toHaveLength(22);
+    expect(owner?.schemaVersion).toBeGreaterThanOrEqual(23);
+    expect(owner?.migrations).toHaveLength(owner.schemaVersion);
+    expect(new Set(owner.migrations).size).toBe(owner.schemaVersion);
     expect(owner?.migrations?.[7]).toBe(
       "apps/ulc-linz/migrations/0007_ulc_linz_exercise_catalog.sql",
     );
@@ -144,13 +145,14 @@ describe("ULC E6A exercise catalog schema", () => {
     expect(owner?.migrations?.[14]).toBe(
       "apps/ulc-linz/migrations/0014_ulc_linz_youth_group_categories.sql",
     );
-    expect(owner?.migrations?.slice(-6)).toEqual([
+    expect(owner?.migrations?.slice(16,23)).toEqual([
       "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql",
       "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql",
       "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
       "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
       "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
       "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+      "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
     ]);
   });
 });

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 
 /**
  * P2-E. Schema-inventory planner ONLY. Never accepts credentials or runs SQL.
@@ -142,19 +143,18 @@ export async function loadUlcP02ParityRehearsalPlan() {
   // Verify and remove only the exact post-41 published additions before
   // evaluating the original 41-file historical inventory.
   // Do not reinterpret the old catalog counts as today's production state.
-  const latest = JSON.parse(await readFile(new URL(APP_MANIFEST, import.meta.url), "utf8"));
+  const latest = (await reviewedV23HistoricalManifest()).manifest;
   // Fail closed against an unrecognized live manifest. Project exactly the
   // v6 catalog append and v19 reconciliation back to v18 before
   // deriving the older 41-file synthetic schema. Never execute that projection.
   const current = structuredClone(latest);
-  // AP5.1 is an explicitly pinned additional configuration table. Only
-  // project its exact owner/version/path out of this historical rehearsal.
   const lifecycleV23=current.owners?.find(o=>o.id==="ulc-linz-lifecycle");
-  if(current.owners?.flatMap(o=>o.migrations??[]).length!==52 ||
-      lifecycleV23?.schemaVersion!==23 || lifecycleV23.migrations?.length!==23 ||
-      lifecycleV23.migrations.at(-1)!=="apps/ulc-linz/migrations/0022_ulc_linz_permission_profile_catalog.sql") block("AP5.1 v23 manifest drift");
-  lifecycleV23.migrations.pop();
-  lifecycleV23.schemaVersion=22;
+  if(current.owners?.flatMap(o=>o.migrations??[]).length===52) {
+    if(lifecycleV23?.schemaVersion!==23 || lifecycleV23.migrations?.length!==23 ||
+       lifecycleV23.migrations.at(-1)!=="apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql") block("VideoLab v23 manifest drift");
+    lifecycleV23.migrations.pop();
+    lifecycleV23.schemaVersion=22;
+  }
   const lifecycleV22=current.owners?.find(o=>o.id==="ulc-linz-lifecycle");
   if(current.owners?.flatMap(o=>o.migrations??[]).length!==51 ||
       lifecycleV22?.schemaVersion!==22 || lifecycleV22.migrations?.length!==22 ||

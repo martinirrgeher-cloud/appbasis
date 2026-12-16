@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {parseAdditiveColumns,verifyReusableAdditive,verifyV23Bootstrap,verifyAppliedAdditiveMigration,
+  assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE}
+  from "./ulc-linz-production-only-additive.mjs";
+import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
+import {projectReviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
+const sha="a".repeat(40),head="b".repeat(40),main="c".repeat(40);
+const trusted=(number,merge_commit_sha,sha,ref)=>({number,merged:true,merged_at:"2026-12-16T21:00:00Z",merge_commit_sha,base:{ref:"main"},
+  head:{sha,ref,repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}},user:{login:"martinirrgeher-cloud"}});
+const summary=commit=>({user:{login:"chatgpt-codex-connector[bot]"},body:"<!-- codex-review-state:v1 "+JSON.stringify({code_review:{commit_sha:commit,status:"completed",has_any_findings:false,has_unresolved_findings:false}})+" -->"});
+const migrationPath="apps/ulc-linz/migrations/0023_ulc_linz_example.sql";
+const declarationPath="apps/ulc-linz/release-admissions/v24.json";
+const migrationText="-- additive\nALTER TABLE public.ulc_linz_training_plan ADD COLUMN new_note text;\nALTER TABLE public.ulc_linz_training_plan ADD COLUMN new_data jsonb NULL;\n";
+const baseManifest={manifestVersion:1,application:"ulc-linz",dialect:"postgresql",owners:[{id:"ulc-linz-lifecycle",root:"apps/ulc-linz",schemaVersion:23,migrations:Array.from({length:23},(_,i)=>"apps/ulc-linz/migrations/"+String(i).padStart(4,"0")+"_ulc_linz_test.sql")}]};
+const targetManifest={...baseManifest,owners:[{...baseManifest.owners[0],schemaVersion:24,migrations:[...baseManifest.owners[0].migrations,migrationPath]}]};
+const declaration={version:1,kind:"ulc-additive-column-v1",fromSchemaVersion:23,toSchemaVersion:24,migrationPath,migrationSha256:createHash("sha256").update(migrationText).digest("hex")};
+const evidence={declarationPath,declaration,baseManifest,targetManifest,migrationText,verifiedSourceTree:true};
+const changes=[{path:declarationPath,status:"A"},{path:migrationPath,status:"A"},{path:"apps/ulc-linz/appbasis.database.json",status:"M"},{path:"apps/ulc-linz/worker/training-plan-ui.ts",status:"M"}];
+const baseline={...V23_BASELINE,sourceSha:sha};
+const compare={status:"ahead",total_commits:1,commits:[{sha:main}]};
+const finalPr=trusted(1100,main,head,"feat/test");
+const input={baseline,compare,mainSha:main,pr:finalPr,changes,reviews:[],comments:[],issueComments:[summary(head)],mainCiPassed:true,additiveEvidence:evidence};
+const fail=x=>assert.throws(()=>admitV2Release(x),/ULC RELEASE V2 STOP/);
+test("reusable next-version additive lane: immutable source, owner append, CRITICAL risk and independent review",()=>{
+  const plan=admitV2Release(input);
+  assert.equal(plan.sourceMode,ADDITIVE_MODE);assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.additiveMigration.columns.length,2);
+  assert.deepEqual(plan.additiveMigration.columns[0],{table:"ulc_linz_training_plan",column:"new_note",type:"text"});
+  for(const extra of ["tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.test.mjs","tooling/generated-database-manifest.mjs",".github/workflows/ci.yml","apps/ulc-linz/worker/ui.ts","apps/ulc-linz/worker/user-admin.ts","apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql"])fail({...input,changes:[...changes,{path:extra,status:"M"}]});
+  fail({...input,changes:changes.map(x=>x.path===migrationPath?{...x,status:"M"}:x)});
+  fail({...input,changes:changes.map(x=>x.path===declarationPath?{...x,status:"M"}:x)});
+  fail({...input,additiveEvidence:{...evidence,verifiedSourceTree:false}});
+  fail({...input,additiveEvidence:{...evidence,migrationText:migrationText+"-- drift"}});
+  fail({...input,additiveEvidence:{...evidence,targetManifest:{...targetManifest,owners:[...targetManifest.owners,{id:"foreign"}]}}});
+  fail({...input,mainCiPassed:false});fail({...input,issueComments:[]});
+  fail({...input,additiveEvidence:undefined});
+});
+test("strict additive grammar refuses writes, defaults, old definitions, ACL, security tables, multiple SQL shapes",()=>{
+  assert.equal(parseAdditiveColumns(migrationText).length,2);
+  for(const sql of ["DROP TABLE public.ulc_linz_training_plan;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text DEFAULT 'x';",
+    "ALTER TABLE public.ulc_linz_training_plan ADD COLUMN IF NOT EXISTS v text;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text NOT NULL;",
+    "ALTER TABLE public.ulc_linz_user_permissions ADD COLUMN v text;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN role_id text;",
+    "ALTER TABLE public.appbasis_training_plan ADD COLUMN v text;","ALTER TABLE public.ulc_linz_video_measurement ADD COLUMN v text;","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text; UPDATE public.ulc_linz_training_plan SET v='x';",
+    "CREATE TABLE public.ulc_linz_new (id text);","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text /* x */;",
+    "ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text; ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text;",
+    "ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text","ALTER TABLE public.ulc_linz_training_plan ADD COLUMN v text, ADD COLUMN w text;"])assert.throws(()=>parseAdditiveColumns(sql),/ULC RELEASE V2 STOP/);
+});
+test("V23 transition is exact one-use signed base, two independently reviewed trees and exact path/status scope",()=>{
+  const finalPr=trusted(1101,main,head,V23_POLICY_BRANCH);
+  const pr=trusted(1002,V23_MAIN,V23_HEAD,V23_BRANCH);
+  const segment={pr,previousSha:V23_BASELINE.sourceSha,verifiedPRGates:true,verifiedMainCI:true,verifiedReview:true,verifiedSourceTree:true,changes:V23_PATHS};
+  const ev={mode:V23_BOOTSTRAP_MODE,segments:[segment],finalChanges:V23_POLICY_PATHS,verifiedFinalSourceTree:true};
+  const x={...input,baseline:V23_BASELINE,pr:finalPr,compare:{status:"ahead",total_commits:2,commits:[{sha:V23_MAIN},{sha:main}]},changes:[...new Map([...V23_POLICY_PATHS,...V23_PATHS].map(x=>[x.path,x])).values()],maintenanceEvidence:ev,additiveEvidence:undefined};
+  assert.equal(admitV2Release(x).sourceMode,V23_BOOTSTRAP_MODE);
+  assert.deepEqual(admitV2Release(x).additiveMigration,V23_MIGRATION);
+  fail({...x,baseline:{...V23_BASELINE,sourceSha:sha}});
+  fail({...x,changes:[...x.changes,{path:"apps/ulc-linz/migrations/0023_unreviewed.sql",status:"A"}]});
+  for(const flag of ["verifiedPRGates","verifiedMainCI","verifiedReview","verifiedSourceTree"])fail({...x,maintenanceEvidence:{...ev,segments:[{...segment,[flag]:false}]}});
+  fail({...x,maintenanceEvidence:{...ev,verifiedFinalSourceTree:false}});
+  fail({...x,pr:{...finalPr,head:{...finalPr.head,ref:"other"}}});
+  fail({...x,issueComments:[]});
+});
+test("database proof is fixed read-only SQL, exact v23, strict nullable columns and bound preflight state",async()=>{
+  const worker=readFileSync(new URL("../apps/ulc-linz/worker/videolab-postgres.ts",import.meta.url),"utf8");
+  assert.ok(worker.includes(V23_DISTANCE_READY_SQL),"shared V23 attestation must match runtime");
+  const migration=admitV2Release(input).additiveMigration;
+  const calls=[];const tx={unsafe:async(sql,params)=>{calls.push({sql,params});return [{ready:true}];}};
+  assert.equal(await verifyAppliedAdditiveMigration(tx,{migration,tableCount:75}),true);
+  assert.deepEqual(calls.map(x=>x.sql),[V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,ADDITIVE_COLUMN_PROBE_SQL]);
+  assert.deepEqual(calls[1].params,["ulc_linz_training_plan","new_note","text"]);
+  await assert.rejects(verifyAppliedAdditiveMigration(tx,{migration,tableCount:74}),/ULC RELEASE V2 STOP/);
+  let count=0;await assert.rejects(verifyAppliedAdditiveMigration({unsafe:async()=>[{ready:++count===1}]},{migration,tableCount:75}),/live migration attestation failed/);
+  await assert.rejects(verifyAppliedAdditiveMigration({unsafe:async()=>[{ready:false}]},{migration:V23_MIGRATION,tableCount:75}),/live migration attestation failed/);
+  assert.equal(assertAdditiveState({additiveMigration:migration},{additiveMigration:migration,additiveMigrationVerified:true}),true);
+  assert.throws(()=>assertAdditiveState({additiveMigration:migration},{additiveMigration:migration}),/ULC RELEASE V2 STOP/);
+  assert.throws(()=>assertAdditiveState({additiveMigration:migration},{additiveMigration:{...migration,toSchemaVersion:99},additiveMigrationVerified:true}),/ULC RELEASE V2 STOP/);
+});
+
+test("schema generator code cannot be smuggled through append-only support",()=>{
+  const previousMigration=baseManifest.owners[0].migrations.at(-1);
+  const before='  schemaVersion: 23,\n  migrations: [\n    "'+previousMigration+'",\n  ],\n';
+  const after=before.replace("schemaVersion: 23,","schemaVersion: 24,").replace('"'+previousMigration+'",','"'+previousMigration+'",\n    "'+migrationPath+'",');
+  const args={...declaration,previousMigration,before,after};
+  assert.equal(verifyAppendOnlySchemaSource(args),true);
+  assert.throws(()=>verifyAppendOnlySchemaSource({...args,after:after+"console.log('unrelated');"}),/ULC RELEASE V2 STOP/);
+  const path="tooling/generated-database-manifest.mjs";
+  const modified={...input,changes:[...changes,{path,status:"M"}],additiveEvidence:{...evidence,schemaSources:{[path]:{before,after}}}};
+  assert.equal(admitV2Release(modified).sourceMode,ADDITIVE_MODE);
+  fail({...modified,additiveEvidence:{...modified.additiveEvidence,schemaSources:{[path]:{before,after:after+"// unrelated change"}}}});
+});
+
+test("historical fixture projects only verified current inventory with exact V23 owner prefixes",()=>{
+  const historical=JSON.parse(readFileSync(new URL("./test-fixtures/ulc-linz-v23-historical-manifest.json",import.meta.url),"utf8"));
+  const app=structuredClone(historical);const o=app.owners.at(-1);
+  o.schemaVersion++;o.migrations.push(migrationPath);
+  const inventory={application:"ulc-linz",persistentOwners:structuredClone(app.owners),
+    repositorySchemaReview:{declaredMigrationCount:53,expectedLifecycleSchemaVersion:24}};
+  assert.deepEqual(projectReviewedV23HistoricalManifest({app,inventory,historical}),{manifest:historical,laterMigrations:[migrationPath]});
+  assert.throws(()=>projectReviewedV23HistoricalManifest({app,inventory:{...inventory,repositorySchemaReview:{...inventory.repositorySchemaReview,declaredMigrationCount:52}},historical}));
+  const drift=structuredClone(app);drift.owners.at(-1).migrations[0]="apps/ulc-linz/migrations/0000_ulc_linz_unreviewed.sql";
+  assert.throws(()=>projectReviewedV23HistoricalManifest({app:drift,inventory:{...inventory,persistentOwners:drift.owners},historical}));
+});

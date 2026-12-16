@@ -37,10 +37,11 @@ import {isExactF3Chain,verifyF3KnownFinding,F3_MODE,
   isExactF31RetryChain,verifyF31FailedAttempt,F31_FAILED_RUN,F31_RETRY_MODE}
   from "./ulc-linz-production-only-f3.mjs";
 import {isExactF2Chain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
+import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,ADDITIVE_DECLARATION,ADDITIVE_MIGRATION_PATH,
+  exactPaths,verifyAppliedAdditiveMigration,assertAdditiveState,APPEND_ONLY_SCHEMA_FILES}
+  from "./ulc-linz-production-only-additive.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
-import { ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL, ULC_ROLE_PROFILE_BACKUP_PROBE_SQL }
-  from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
 import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
@@ -142,6 +143,33 @@ export function verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files,
     ...files.map(x=>x.path)).trim()==="";
 }
 
+/** Migration-first admits only identical complete reviewed and squash trees,
+ * exact linear ancestry, and regular source blobs. No mutable branch lookup. */
+export function verifyAdditiveSourceTree({prNumber,reviewHead,mergedSha,previousSha,files,
+  runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
+  must(SHA.test(previousSha||"")&&Array.isArray(files)&&files.length>0&&files.every(x=>x.status==="A"||x.status==="M"),
+    "additive reviewed source inventory invalid");
+  must(verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files,runGit,fetchPullRef})&&
+    runGit("merge-base","--all",previousSha,reviewHead).trim()===previousSha&&
+    runGit("rev-parse",reviewHead+"^{tree}").trim()===runGit("rev-parse",mergedSha+"^{tree}").trim()&&
+    exactPaths(readChangedPaths(previousSha+".."+reviewHead,runGit),files)&&
+    exactPaths(readChangedPaths(previousSha+".."+mergedSha,runGit),files),
+    "additive review base, entire tree or path inventory differs");
+  for(const {path,status} of files)for(const [sha,present] of [[previousSha,status==="M"],[reviewHead,true],[mergedSha,true]]){
+    const entry=runGit("--literal-pathspecs","ls-tree",sha,"--",path).trim();
+    must(present?/^100644 blob [a-f0-9]{40}\t/.test(entry)&&entry.split("\t")[1]===path:entry==="",
+      "additive migration requires regular non-executable source blobs");
+  }
+  return true;
+}
+function exactGitText(sha,path){
+  must(SHA.test(sha)&&typeof path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes(".."),
+    "invalid immutable migration source locator");
+  const result=spawnSync("git",["show",sha+":"+path],{cwd:ROOT,encoding:"utf8",timeout:10000,
+    maxBuffer:1024*1024,stdio:["ignore","pipe","pipe"]});
+  must(!result.error&&result.status===0&&typeof result.stdout==="string","immutable migration file missing");
+  return result.stdout;
+}
 /** Exact reviewed-vs-squashed inventory and regular blob modes for the
  * AP5/AP7 code and final policy PRs. Retained pull ref must still match. */
 export function verifyAp57SourceTree({prNumber,reviewHead,mergedSha,previousSha,files,
@@ -290,6 +318,24 @@ async function automaticV2Plan(){
     compare.total_commits>=2&&compare.total_commits<=7;
   const v3CoordinatedCandidate=v3Candidate&&pr.number===997&&compare.total_commits===4;
   const ap57Candidate=isAp57CoordinatedCandidate({baseline,mainSha:sha,compare,finalPr:pr});
+  const additiveBootstrapCandidate=isV23BootstrapCandidate({baseline,mainSha:sha,compare,finalPr:pr});
+  const declarations=changes.filter(x=>ADDITIVE_DECLARATION.test(x.path));
+  let additiveEvidence;
+  if(declarations.length){
+    must(declarations.length===1&&declarations[0].status==="A"&&compare.status==="ahead"&&
+      compare.total_commits===1&&compare.commits?.[0]?.sha===sha,"one new additive declaration and one squash required");
+    const declarationPath=declarations[0].path;
+    const declaration=JSON.parse(exactGitText(sha,declarationPath));
+    must(ADDITIVE_MIGRATION_PATH.test(declaration?.migrationPath||""),"invalid migration path");
+    additiveEvidence={declarationPath,declaration,
+      baseManifest:JSON.parse(exactGitText(baseline.sourceSha,"apps/ulc-linz/appbasis.database.json")),
+      targetManifest:JSON.parse(exactGitText(sha,"apps/ulc-linz/appbasis.database.json")),
+      migrationText:exactGitText(sha,declaration.migrationPath),
+      schemaSources:Object.fromEntries(APPEND_ONLY_SCHEMA_FILES.filter(path=>changes.some(x=>x.path===path))
+        .map(path=>[path,{before:exactGitText(baseline.sourceSha,path),after:exactGitText(sha,path)}])),
+      verifiedSourceTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
+        mergedSha:sha,previousSha:baseline.sourceSha,files:changes})};
+  }
   // Actual reviewed-vs-squashed source trees are checked after retrieving
   // each retained PR ref; branch deletion cannot silently skip this fence.
   const requiresSourcePolicy=files=>files.some(x=>
@@ -533,7 +579,10 @@ async function automaticV2Plan(){
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
-      const verifiedSourceTree=ap57Candidate
+      const verifiedSourceTree=additiveBootstrapCandidate
+        ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
+          mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
+        :ap57Candidate
         ?(inertDocs?verifiedDocumentationTree:verifyAp57SourceTree({prNumber:prior.number,
           reviewHead:prior.head.sha,mergedSha:segmentSha,previousSha:preceding,files:priorChanges}))
         :v3CoordinatedCandidate
@@ -550,9 +599,12 @@ async function automaticV2Plan(){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
+      ...(additiveBootstrapCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
+        prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
+        files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
       ...(ap57Candidate?{verifiedFinalSourceTree:verifyAp57SourceTree({
         prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
         files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
@@ -578,7 +630,7 @@ async function automaticV2Plan(){
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
   return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
-    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence});
+    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence});
 }
 async function readPlan(){
   // B33: the operator explicitly opts into V2. No historical V1 manifest
@@ -611,6 +663,7 @@ async function sourceAndMainFence(allowGenerated=false){
   must(dirty.length===0||(allowGenerated&&dirty.length===1&&
     dirty[0]===expected),
     "V2 source was modified after independent review");
+  return plan;
 }
 async function firstAttemptOnly(){
   // A fresh reviewed main is reusable; a failed/partial release is never
@@ -694,7 +747,7 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false}={}){
     js.includes("youthSharedStatisticsDefaultRange")&&
     !js.includes("function resetKindertrainingSelection("));
 }
-async function dbReadOnly({workerFirst=false,f3WorkerFirst=false}={}){
+async function dbReadOnly({workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
   const app=env("ULC_LINZ_PRODUCTION_DATABASE_URL");
   must(verifyT41ExactProductionUrls({
     applicationUrl:app,
@@ -716,8 +769,6 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false}={}){
         "(" + ULC_VIDEOLAB_SCHEMA_PROBE_SQL + ") AS video_ready,",
         "(" + ULC_VIDEOLAB_SELECTION_PROBE_SQL + ") AS selection_ready,",
         "(" + ULC_VIDEOLAB_STATISTICS_PROBE_SQL + ") AS statistics_ready,",
-        "(" + ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL + ") AS role_profiles_ready,",
-        "(" + ULC_ROLE_PROFILE_BACKUP_PROBE_SQL + ") AS role_profiles_backup_ready,",
         "CASE WHEN to_regclass('public.ulc_linz_video_statistic_deleted') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','SELECT') AND NOT has_table_privilege('ulc_linz_backup','public.ulc_linz_video_statistic_deleted','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') END AS statistics_backup_ready,",
         "to_regclass('public.ulc_linz_video_athlete_selection') IS NOT NULL AS selection_exists,",
         "CASE WHEN to_regclass('public.ulc_linz_video_athlete_selection') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ulc_linz_backup') THEN false ELSE has_table_privilege('ulc_linz_backup','public.ulc_linz_video_athlete_selection','SELECT') END AS selection_backup_ready,",
@@ -730,7 +781,7 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false}={}){
       const x=rows?.[0];
       const tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
       must(rows.length===1&&tableCount!==null,
-        "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or object drift");
+        "Production DB70/73/74/75 exact role/calendar/option/VideoLab ACL or object drift");
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
         "JOIN public.appbasis_training_group g ON g.id=r.group_id",
@@ -741,7 +792,9 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false}={}){
       ].join(" "));
       must(days.length===1&&days[0].tuesday===true,
         "Production Kindertraining Tuesday schedule not authorized");
-      return {tableCount,role:"ulc_linz_application",tuesday:true};
+      const additiveMigrationVerified=additiveMigration!==null
+        ?await verifyAppliedAdditiveMigration(tx,{migration:additiveMigration,tableCount}):false;
+      return {tableCount,role:"ulc_linz_application",tuesday:true,additiveMigrationVerified};
     });
   }finally{await db.client.end().catch(()=>{});}
 }
@@ -838,8 +891,9 @@ async function assertOriginsStillBound(s) {
   return true;
 }
 async function liveFence(s){
-  await sourceAndMainFence(s.phase==="built"||
+  const plan=await sourceAndMainFence(s.phase==="built"||
     s.phase==="uploaded"||s.phase==="deployed");
+  assertAdditiveState(plan,s);
   await firstAttemptOnly();
   const actual=await liveSnapshot();
   assertPermanentImmutableLive({before:s,after:actual});
@@ -852,7 +906,8 @@ async function preflight(){
   const backupRunId=await recentBackup();
   const live=await liveSnapshot();
   const plan=await readPlan();
-  await Promise.all([dbReadOnly({workerFirst:plan.sourceMode===VL05_MODE,f3WorkerFirst:plan.sourceMode===F3_MODE}),
+  const [dbEvidence]=await Promise.all([dbReadOnly({workerFirst:plan.sourceMode===VL05_MODE,
+    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null}),
     protectedHttp(K04_PRODUCTION_URL)]);
   const ids=[
     live.productionBindings.find(x=>x.name==="HYPERDRIVE")?.id,
@@ -880,6 +935,8 @@ async function preflight(){
     baselineSha:plan.baseline.sourceSha,
     reviewedSourceSha:plan.reviewed.sourceSha,releaseId:plan.releaseId,
     sourceMode:plan.sourceMode,
+    ...(plan.additiveMigration?{additiveMigration:plan.additiveMigration,
+      additiveMigrationVerified:dbEvidence.additiveMigrationVerified}:{}),
     backupRunId,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
   await writeFile(STATE,JSON.stringify(preflightState)+"\n",
@@ -1065,7 +1122,7 @@ async function deploy(){
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
         const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
-          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE});
+          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;
       }else stablePasses=0;

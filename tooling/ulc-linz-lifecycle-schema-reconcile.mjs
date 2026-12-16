@@ -59,6 +59,11 @@ export async function loadUlcLifecycleRepairPlan() {
   const manifest = JSON.parse(await readFile(
     new URL("../apps/ulc-linz/appbasis.database.json", import.meta.url), "utf8",
   ));
+  return loadUlcLifecycleRepairPlanForManifest(manifest);
+}
+// Read-only historical fixture entry. Actual Preview operator still
+// uses loadUlcLifecycleRepairPlan() and its real current manifest.
+export async function loadUlcLifecycleRepairPlanForManifest(manifest) {
   const migrationCount=manifest?.owners?.reduce((count, owner) =>
     count+(Array.isArray(owner?.migrations)?owner.migrations.length:0),0);
   const lifecycle=manifest?.owners?.find(owner=>owner.id==="ulc-linz-lifecycle");
@@ -131,10 +136,15 @@ export async function loadUlcLifecycleRepairPlan() {
     catalog?.schemaVersion===6 && catalog?.migrations?.length===6 &&
     catalog.migrations[4]==="modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql" &&
     catalog.migrations[5]==="modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
-  const publishedV22CatalogV6=(migrationCount===51 && documentationV3Shape &&
+  const publishedV22ToV24CatalogV6=(documentationV3Shape &&
     blocks?.schemaVersion===7 && blocks?.migrations?.length===7 &&
     blocks.migrations[6]==="modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql" &&
-    lifecycle?.schemaVersion===22 && lifecycle?.migrations?.length===22 &&
+    ((migrationCount===51 && lifecycle?.schemaVersion===22 && lifecycle?.migrations?.length===22) ||
+     (migrationCount===52 && lifecycle?.schemaVersion===23 && lifecycle?.migrations?.length===23 &&
+      lifecycle.migrations[22]==="apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql") ||
+     (migrationCount===53 && lifecycle?.schemaVersion===24 && lifecycle?.migrations?.length===24 &&
+      lifecycle.migrations[22]==="apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql" &&
+      lifecycle.migrations[23]==="apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql")) &&
     lifecycle.migrations[16]==="apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql" &&
     lifecycle.migrations[17]==="apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
     lifecycle.migrations[18]==="apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
@@ -144,24 +154,10 @@ export async function loadUlcLifecycleRepairPlan() {
     catalog?.schemaVersion===6 && catalog?.migrations?.length===6 &&
     catalog.migrations[4]==="modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql" &&
     catalog.migrations[5]==="modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
-  const publishedV23CatalogV6=(migrationCount===52 && documentationV3Shape &&
-    blocks?.schemaVersion===7 && blocks?.migrations?.length===7 &&
-    blocks.migrations[6]==="modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql" &&
-    lifecycle?.schemaVersion===23 && lifecycle?.migrations?.length===23 &&
-    lifecycle.migrations[16]==="apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql" &&
-    lifecycle.migrations[17]==="apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql" &&
-    lifecycle.migrations[18]==="apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql" &&
-    lifecycle.migrations[19]==="apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql" &&
-    lifecycle.migrations[20]==="apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql" &&
-    lifecycle.migrations[21]==="apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql" &&
-    lifecycle.migrations[22]==="apps/ulc-linz/migrations/0022_ulc_linz_permission_profile_catalog.sql" &&
-    catalog?.schemaVersion===6 && catalog?.migrations?.length===6 &&
-    catalog.migrations[4]==="modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql" &&
-    catalog.migrations[5]==="modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql");
-  const published=publishedV18 || publishedV19 || publishedV19CatalogV6 || publishedV20CatalogV6 || publishedV21CatalogV6 || publishedV22CatalogV6 || publishedV23CatalogV6;
+  const published=publishedV18 || publishedV19 || publishedV19CatalogV6 || publishedV20CatalogV6 || publishedV21CatalogV6 || publishedV22ToV24CatalogV6;
   if (manifest.application !== "ulc-linz" || !Array.isArray(manifest.owners) ||
       !(migrationCount===41 || published)) {
-    fail("expected historical 41 or exact published 45/46/47/48/49/50/51/52-migration ULC owner manifest changed");
+    fail("expected historical 41 or exact published 45/46/47/48/49/50/51/52/53-migration ULC owner manifest changed");
   }
   requiredOwner(manifest, "training-blocks", ULC_LIFECYCLE_REPAIR_PATHS.slice(0, 2));
   requiredOwner(manifest, "training-documentation", ULC_LIFECYCLE_REPAIR_PATHS.slice(2));
