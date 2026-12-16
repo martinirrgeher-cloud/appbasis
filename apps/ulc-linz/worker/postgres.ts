@@ -130,6 +130,7 @@ import { createUlcFunctionaryUserProvisioningService } from "./functionary-user-
 import { PostgresUlcLinzUserAdminOverview } from "./user-admin-overview";
 import { UlcLinzUserAccountService } from "./user-admin-accounts";
 import { UlcLinzTrainerUserAccessService } from "./user-admin-access";
+import { PostgresUlcRoleProfileCatalog } from "./role-profile-catalog";
 import {
   createPostgresUlcLinzSecurityEventLogger,
   type BufferedUlcLinzSecurityEventLogger,
@@ -157,6 +158,8 @@ export interface GeneratedPostgresApplicationRuntime {
   userAdminOverview: Pick<PostgresUlcLinzUserAdminOverview, "listUsers">;
   userAdminAccounts: Pick<UlcLinzUserAccountService, "resetTemporaryPassword" | "changeStatus">;
   userAdminAccess: Pick<UlcLinzTrainerUserAccessService, "read" | "update">;
+  /** Optional for existing test runtimes; always wired in PostgreSQL. */
+  roleProfiles?: Pick<PostgresUlcRoleProfileCatalog, "read" | "save">;
   trainerIdentityLinks: Pick<
     PostgresUlcLinzTrainerIdentityLinks,
     "listBindings" | "bindTrainer"
@@ -844,6 +847,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       userAdminOverview: new PostgresUlcLinzUserAdminOverview(applicationSql),
       userAdminAccounts: new UlcLinzUserAccountService(applicationSql, identityRuntime.hashTemporaryPassword),
       userAdminAccess: new UlcLinzTrainerUserAccessService(applicationSql, permissions, accessAdministration),
+      roleProfiles: new PostgresUlcRoleProfileCatalog(applicationSql),
       trainerIdentityLinks,
       trainerUserProvisioning,
       athleteUserProvisioning,
