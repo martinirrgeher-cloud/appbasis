@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {parseAdditiveColumns,verifyReusableAdditive,verifyV23Bootstrap,verifyAppliedAdditiveMigration,
-  assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE}
+  assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE,
+  V24_BASELINE,V24_MAIN,V24_HEAD,V24_BRANCH,V24_POLICY_BRANCH,V24_PATHS,V24_POLICY_PATHS,V24_MIGRATION,V24_BOOTSTRAP_MODE,V24_PROFILE_READY_SQL,verifyV24ProfileReady,isV24BackupCandidate,V24_BACKUP_NOT_BEFORE}
   from "./ulc-linz-production-only-additive.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
 import {projectReviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
@@ -102,4 +103,47 @@ test("historical fixture projects only verified current inventory with exact V23
   assert.throws(()=>projectReviewedV23HistoricalManifest({app,inventory:{...inventory,repositorySchemaReview:{...inventory.repositorySchemaReview,declaredMigrationCount:52}},historical}));
   const drift=structuredClone(app);drift.owners.at(-1).migrations[0]="apps/ulc-linz/migrations/0000_ulc_linz_unreviewed.sql";
   assert.throws(()=>projectReviewedV23HistoricalManifest({app:drift,inventory:{...inventory,persistentOwners:drift.owners},historical}));
+});
+
+test("AP5.1 V24 critical transition is exact one-use and preserves all predecessor and policy gates",()=>{
+  const finalPr=trusted(1102,main,head,V24_POLICY_BRANCH);
+  const pr=trusted(1004,V24_MAIN,V24_HEAD,V24_BRANCH);
+  const segment={pr,previousSha:V24_BASELINE.sourceSha,verifiedPRGates:true,verifiedMainCI:true,verifiedReview:true,verifiedSourceTree:true,changes:V24_PATHS};
+  const ev={mode:V24_BOOTSTRAP_MODE,segments:[segment],finalChanges:V24_POLICY_PATHS,verifiedFinalSourceTree:true};
+  const x={...input,baseline:V24_BASELINE,pr:finalPr,compare:{status:"ahead",total_commits:2,commits:[{sha:V24_MAIN},{sha:main}]},
+    changes:[...new Map([...V24_POLICY_PATHS,...V24_PATHS].map(x=>[x.path,x])).values()],maintenanceEvidence:ev,additiveEvidence:undefined};
+  const plan=admitV2Release(x);
+  assert.equal(plan.sourceMode,V24_BOOTSTRAP_MODE);assert.equal(plan.risk,"CRITICAL");assert.deepEqual(plan.additiveMigration,V24_MIGRATION);
+  fail({...x,baseline:{...V24_BASELINE,sourceSha:sha}});
+  fail({...x,compare:{...x.compare,commits:[{sha},{sha:main}]}});
+  fail({...x,changes:[...x.changes,{path:"apps/ulc-linz/migrations/0024_ulc_linz_unreviewed.sql",status:"A"}]});
+  for(const flag of ["verifiedPRGates","verifiedMainCI","verifiedReview","verifiedSourceTree"])
+    fail({...x,maintenanceEvidence:{...ev,segments:[{...segment,[flag]:false}]}});
+  fail({...x,maintenanceEvidence:{...ev,verifiedFinalSourceTree:false}});
+  fail({...x,maintenanceEvidence:{...ev,finalChanges:V24_POLICY_PATHS.slice(1)}});
+  fail({...x,pr:{...finalPr,head:{...finalPr.head,ref:"other"}}});
+  fail({...x,issueComments:[]});fail({...x,mainCiPassed:false});
+  const sql=readFileSync(new URL("../"+V24_MIGRATION.migrationPath,import.meta.url));
+  assert.equal(createHash("sha1").update("blob "+sql.length+"\0").update(sql).digest("hex"),V24_MIGRATION.migrationBlob);
+});
+test("V24 requires exact migration object, 76 tables and fixed metadata ACL proof",async()=>{
+  const calls=[];const tx={unsafe:async(sql,params)=>{calls.push({sql,params});return [{ready:true}];}};
+  assert.equal(await verifyAppliedAdditiveMigration(tx,{migration:V24_MIGRATION,tableCount:76}),true);
+  assert.deepEqual(calls.map(x=>x.sql),[V24_PROFILE_READY_SQL]);
+  for(const tableCount of [74,75,77])await assert.rejects(verifyAppliedAdditiveMigration(tx,{migration:V24_MIGRATION,tableCount}),/ULC RELEASE V2 STOP/);
+  await assert.rejects(verifyAppliedAdditiveMigration(tx,{migration:{...V24_MIGRATION,migrationBlob:sha},tableCount:76}),/ULC RELEASE V2 STOP/);
+  await assert.rejects(verifyV24ProfileReady({unsafe:async()=>[{ready:false}]}),/ULC RELEASE V2 STOP/);
+  await assert.rejects(verifyV24ProfileReady({unsafe:async()=>[]}),/ULC RELEASE V2 STOP/);
+  assert.equal(await verifyV24ProfileReady(tx),true);
+  assert.match(V24_PROFILE_READY_SQL,/neondb_owner/);assert.match(V24_PROFILE_READY_SQL,/attacl IS NOT NULL/);
+  assert.match(V24_PROFILE_READY_SQL,/NOT a.is_grantable/);assert.match(V24_PROFILE_READY_SQL,/relrowsecurity/);
+  assert.throws(()=>assertAdditiveState({additiveMigration:V24_MIGRATION},{additiveMigration:V24_MIGRATION,additiveMigrationVerified:false}),/ULC RELEASE V2 STOP/);
+});
+
+test("V24 cannot reuse a successful backup created before signed V23 production",()=>{
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"2026-12-16T14:28:26Z"}),false);
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:V24_BACKUP_NOT_BEFORE}),false);
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"2026-12-17T06:00:00Z"}),true);
+  assert.equal(isV24BackupCandidate({conclusion:"failure",created_at:"2026-12-17T06:00:00Z"}),false);
+  assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"invalid"}),false);
 });

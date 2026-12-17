@@ -150,6 +150,8 @@ export function permanentProductionDbShape(row,{workerFirst=false,f3WorkerFirst=
   // F3 must deploy against exact v21, before the separately authorized
   // additive v22 migration. No partial statistics schema can pass.
   const statisticsAbsent=row.statistics_ready==null&&row.statistics_backup_ready!==true;
+  const profilesAbsent=row.role_profiles_ready==null&&row.role_profiles_backup_ready!==true;
+  if(!profilesAbsent&&!(row.tables===76&&row.role_profiles_ready===true&&row.role_profiles_backup_ready===true&&!workerFirst&&!f3WorkerFirst))return null;
   if(f3WorkerFirst){
     return !workerFirst&&row.tables===74&&row.video_objects===11&&row.video_ready===true&&
       row.video_backup_ready===true&&row.selection_exists===true&&row.selection_ready===true&&
@@ -159,7 +161,8 @@ export function permanentProductionDbShape(row,{workerFirst=false,f3WorkerFirst=
   if(!workerFirst&&row.video_objects===11&&row.video_ready===true&&row.video_backup_ready===true){
     if(row.tables===73&&row.selection_exists!==true&&row.selection_ready!==true&&statisticsAbsent)return 73;
     if(row.tables===74&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true&&statisticsAbsent)return 74;
-    if(row.tables===75&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true&&row.statistics_ready===true&&row.statistics_backup_ready===true)return 75;
+    if(row.tables===75&&profilesAbsent&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true&&row.statistics_ready===true&&row.statistics_backup_ready===true)return 75;
+    if(row.tables===76&&row.role_profiles_ready===true&&row.role_profiles_backup_ready===true&&row.selection_exists===true&&row.selection_ready===true&&row.selection_backup_ready===true&&row.statistics_ready===true&&row.statistics_backup_ready===true)return 76;
   }
   return null;
 }

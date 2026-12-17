@@ -5,6 +5,7 @@
  * The already reviewed complex V23 is a one-time exact signed-base bootstrap.
  */
 import {createHash} from "node:crypto";
+import {ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL,ULC_ROLE_PROFILE_BACKUP_PROBE_SQL} from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
 export const ADDITIVE_MODE="reviewed-additive-column-migration-first";
 export const V23_BOOTSTRAP_MODE="reviewed-v23-additive-bootstrap";
 export const V23_BASELINE=Object.freeze({
@@ -238,6 +239,206 @@ export function verifyV23Bootstrap({baseline,compare,mainSha,finalPr,segments,fi
     exactPaths(changes,[...new Map([...V23_POLICY_PATHS,...V23_PATHS].map(x=>[x.path,x])).values()]),"V23 bootstrap policy scope/source tree differs");
   return Object.freeze({sourceMode:V23_BOOTSTRAP_MODE,migration:V23_MIGRATION});
 }
+// AP5.1 critical, one-time transition. No general new-table admission.
+export const V24_BOOTSTRAP_MODE="reviewed-ap51-v24-migration-first";
+export const V24_BASELINE=Object.freeze({
+  "sourceSha": "ce5643856b343c4e8a3bfda44c8ccfbf9087507a",
+  "runId": 49914303634,
+  "deploymentReceiptId": 8614605535,
+  "productionVersion": "ef8a6821-8f67-4ad8-a814-2638f49de605",
+  "environment": "ulc-linz-production-only-evidence"
+});
+// The last signed V23 deployment completed at this exact timestamp. An older
+// backup cannot prove the V23 source schema even if it is less than 48h old.
+export const V24_BACKUP_NOT_BEFORE="2026-12-16T21:56:30.841Z";
+export function isV24BackupCandidate(run){
+  const created=Date.parse(run?.created_at);
+  return run?.conclusion==="success"&&Number.isFinite(created)&&created>Date.parse(V24_BACKUP_NOT_BEFORE);
+}
+export const V24_MAIN="d1fb84d8a3df13a7cfa516d3377bf874d794d7ac";
+export const V24_HEAD="d8ab0fbdd8b1c17317d8a0fd276d0c7630578d7d";
+export const V24_BRANCH="feat/ulc-ap5-1-role-profile-management";
+export const V24_POLICY_BRANCH="security/ulc-ap51-v24-release-admission-20261217";
+export const V24_PATHS=Object.freeze([
+  {
+    "path": "apps/ulc-linz/appbasis.database.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/appbasis.production.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/privacy/m5-export-contract.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/b08-masterdata-controller-parity.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/m5-data-inventory.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/m5-export-contract.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/permission-independent-signout-ui.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/role-profile-catalog.test.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/test/videolab-postgres.postgres.e2e.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/videolab-schema-readiness.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/index.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/masterdata-catalog-controller-script.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/postgres.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/role-profile-catalog.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/worker/role-profile-schema-readiness.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/worker/role-profile-ui.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/training-documentation-production-readiness.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/ui.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-schema-readiness.ts",
+    "status": "M"
+  },
+  {
+    "path": "tooling/generated-database-manifest.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/production-contract.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-b36-runtime-delete-predicate.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-database-contract.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k03c-canonical-parity.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-backup-plan.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-backup-plan.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-lifecycle-schema-reconcile.mjs",
+    "status": "M"
+  }
+].map(Object.freeze));
+export const V24_POLICY_PATHS=Object.freeze([
+  {
+    "path": "tooling/ulc-linz-production-only-additive.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-release.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-release-v2-admission.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-vl05.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-vl05.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ULC-LINZ-RELEASE.md",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.test.mjs",
+    "status": "M"
+  }
+].map(Object.freeze));
+export const V24_MIGRATION=Object.freeze({kind:"v24-role-profiles",fromSchemaVersion:23,toSchemaVersion:24,
+  migrationPath:"apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",
+  migrationBlob:"32b468e9deaa27f2365569a149e85ae9bc309dd7"});
+export function isV24BootstrapCandidate({baseline,compare,mainSha,finalPr}={}){
+  return Object.entries(V24_BASELINE).every(([key,value])=>baseline?.[key]===value)&&
+    SHA.test(mainSha||"")&&mainSha!==V24_MAIN&&compare?.status==="ahead"&&
+    compare.total_commits===2&&Array.isArray(compare.commits)&&compare.commits.length===2&&
+    compare.commits[0]?.sha===V24_MAIN&&compare.commits[1]?.sha===mainSha&&
+    trusted(finalPr)&&finalPr.head.ref===V24_POLICY_BRANCH&&finalPr.merge_commit_sha===mainSha;
+}
+export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,finalChanges,verifiedFinalSourceTree,changes}={}){
+  must(isV24BootstrapCandidate({baseline,compare,mainSha,finalPr})&&Array.isArray(segments)&&segments.length===1,
+    "signed base or exact AP5.1 V24 two-squash ancestry differs");
+  const s=segments[0],p=s?.pr;
+  must(trusted(p)&&p.number===1004&&p.head.sha===V24_HEAD&&p.head.ref===V24_BRANCH&&p.merge_commit_sha===V24_MAIN&&
+    s.previousSha===V24_BASELINE.sourceSha&&s.verifiedPRGates===true&&s.verifiedMainCI===true&&
+    s.verifiedReview===true&&s.verifiedSourceTree===true&&exactPaths(s.changes,V24_PATHS),
+    "AP5.1 predecessor needs exact reviewed and merged source tree and all CI");
+  must(verifiedFinalSourceTree===true&&exactPaths(finalChanges,V24_POLICY_PATHS)&&
+    exactPaths(changes,[...new Map([...V24_POLICY_PATHS,...V24_PATHS].map(x=>[x.path,x])).values()]),
+    "AP5.1 critical transition policy scope/source tree differs");
+  return Object.freeze({sourceMode:V24_BOOTSTRAP_MODE,migration:V24_MIGRATION});
+}
+
 export const ADDITIVE_DECLARATION=/^apps\/ulc-linz\/release-admissions\/v[1-9][0-9]{0,3}\.json$/;
 export const ADDITIVE_MIGRATION_PATH=/^apps\/ulc-linz\/migrations\/[0-9]{4}_ulc_linz_[a-z0-9_]+\.sql$/;
 const SENSITIVE=/(?:^|_)(?:auth|identity|permissions?|roles?|users?|accounts?|admin|access|audit|security|logs?|tokens?|grants?|credentials?|secrets?|privacy|retention|deletions?|deleted|erase|markers?|fences?|scope|sessions?|passwords?|recovery)(?:_|$)/i;
@@ -359,8 +560,37 @@ SELECT EXISTS (
     AND pg_catalog.has_column_privilege(current_user,c.oid,a.attname,'INSERT')
     AND pg_catalog.has_column_privilege(current_user,c.oid,a.attname,'UPDATE')
 ) AS ready`;
+// Additional V24 exact ownership and ACL metadata; the runtime probe also
+// attests the unchanged V23 distance predicates. Never read profile rows.
+export const V24_PROFILE_READY_SQL=String.raw`SELECT
+  (${ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL}) IS TRUE
+  AND (${ULC_ROLE_PROFILE_BACKUP_PROBE_SQL}) IS TRUE
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+    WHERE c.oid=to_regclass('public.ulc_linz_permission_profile_catalog')
+      AND pg_catalog.pg_get_userbyid(c.relowner)='neondb_owner'
+      AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid)
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attacl IS NOT NULL)
+      AND (SELECT count(*) FROM pg_catalog.aclexplode(COALESCE(c.relacl,pg_catalog.acldefault('r',c.relowner))) a
+        WHERE a.grantee<>c.relowner)=3
+      AND (SELECT count(*) FROM pg_catalog.aclexplode(COALESCE(c.relacl,pg_catalog.acldefault('r',c.relowner))) a
+        WHERE a.grantor=c.relowner AND NOT a.is_grantable
+          AND ((a.grantee=to_regrole('ulc_linz_application') AND a.privilege_type IN ('SELECT','INSERT'))
+            OR (a.grantee=to_regrole('ulc_linz_backup') AND a.privilege_type='SELECT')))=3
+  ) AS ready`;
+export async function verifyV24ProfileReady(tx){
+  const rows=await tx.unsafe(V24_PROFILE_READY_SQL,[]);
+  must(Array.isArray(rows)&&rows.length===1&&rows[0].ready===true,"live V24 profile structure/owner/ACL attestation failed");
+  return true;
+}
+
 export async function verifyAppliedAdditiveMigration(tx,{migration,tableCount}={}){
-  must(migration&&tableCount===75,"current production 75-table shape required");
+  must(migration&&[75,76].includes(tableCount),"current production exact 75/76-table shape required");
+  if(migration.kind==="v24-role-profiles"){
+    must(tableCount===76&&JSON.stringify(migration)===JSON.stringify(V24_MIGRATION),"exact V24 migration proof required");
+    return verifyV24ProfileReady(tx);
+  }
+  if(migration.kind==="v23-complex")must(tableCount===75,"V23 requires exactly 75 tables");
   must(migration.kind==="v23-complex"?
     JSON.stringify(migration)===JSON.stringify(V23_MIGRATION):
     migration.kind==="ulc-additive-column-v1"&&Array.isArray(migration.columns)&&migration.columns.length>0&&migration.columns.length<=20,
@@ -368,6 +598,7 @@ export async function verifyAppliedAdditiveMigration(tx,{migration,tableCount}={
   const ready=async(sql,params)=>{const rows=await tx.unsafe(sql,params);
     must(Array.isArray(rows)&&rows.length===1&&rows[0].ready===true,"live migration attestation failed");};
   await ready(V23_DISTANCE_READY_SQL,[]);
+  if(tableCount===76)await verifyV24ProfileReady(tx);
   if(migration.kind==="ulc-additive-column-v1"){
     for(const c of migration.columns)await ready(ADDITIVE_COLUMN_PROBE_SQL,[c.table,c.column,c.type]);
   }
