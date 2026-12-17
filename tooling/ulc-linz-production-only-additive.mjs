@@ -451,6 +451,39 @@ export const V24_RESTORE_RECOVERY_PATHS=Object.freeze([
     "status": "M"
   }
 ].map(Object.freeze));
+export const V24_RESTORE_RECOVERY_MAIN="f0798a783472b393f3f1a42dcb9e3951beb87a5f";
+export const V24_RESTORE_RECOVERY_HEAD="2d09c01675abc16e7dcd348b051e8b4d99fd9995";
+export const V24_PRIVACY_BRANCH="security/ulc-ap51-privacy-retention-20261217";
+export const V24_PRIVACY_PATHS=Object.freeze([
+  {
+    "path": "tooling/ulc-linz-role-profile-retention.mjs",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/privacy/AP51-ROLLENVORLAGEN-DATENSCHUTZ-20261217.md",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ULC-LINZ-RELEASE.md",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.test.mjs",
+    "status": "M"
+  }
+].map(Object.freeze));
 export function isV24BootstrapCandidate({baseline,compare,mainSha,finalPr}={}){
   if(!Object.entries(V24_BASELINE).every(([key,value])=>baseline?.[key]===value)||
     !SHA.test(mainSha||"")||mainSha===V24_MAIN||compare?.status!=="ahead"||
@@ -459,7 +492,9 @@ export function isV24BootstrapCandidate({baseline,compare,mainSha,finalPr}={}){
     !trusted(finalPr)||finalPr.merge_commit_sha!==mainSha)return false;
   return (compare.total_commits===2&&finalPr.head.ref===V24_POLICY_BRANCH)||
     (compare.total_commits===3&&compare.commits[1]?.sha===V24_POLICY_MAIN&&
-      mainSha!==V24_POLICY_MAIN&&finalPr.head.ref===V24_RESTORE_RECOVERY_BRANCH);
+      mainSha!==V24_POLICY_MAIN&&finalPr.head.ref===V24_RESTORE_RECOVERY_BRANCH)||
+    (compare.total_commits===4&&compare.commits[1]?.sha===V24_POLICY_MAIN&&compare.commits[2]?.sha===V24_RESTORE_RECOVERY_MAIN&&
+      mainSha!==V24_RESTORE_RECOVERY_MAIN&&finalPr.head.ref===V24_PRIVACY_BRANCH);
 }
 export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,finalChanges,verifiedFinalSourceTree,changes}={}){
   must(isV24BootstrapCandidate({baseline,compare,mainSha,finalPr})&&Array.isArray(segments)&&segments.length===compare.total_commits-1,
@@ -469,7 +504,8 @@ export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,fi
     s.previousSha===V24_BASELINE.sourceSha&&s.verifiedPRGates===true&&s.verifiedMainCI===true&&
     s.verifiedReview===true&&s.verifiedSourceTree===true&&exactPaths(s.changes,V24_PATHS),
     "AP5.1 predecessor needs exact reviewed and merged source tree and all CI");
-  const recovery=compare.total_commits===3;
+  const recovery=compare.total_commits>=3;
+  const privacy=compare.total_commits===4;
   if(recovery){
     const t=segments[1],q=t?.pr;
     must(trusted(q)&&q.number===1007&&q.head.sha===V24_POLICY_HEAD&&q.head.ref===V24_POLICY_BRANCH&&q.merge_commit_sha===V24_POLICY_MAIN&&
@@ -477,8 +513,15 @@ export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,fi
       t.verifiedSourceTree===true&&exactPaths(t.changes,V24_POLICY_PATHS),
       "AP5.1 recovery requires exact independently reviewed prior policy and all CI");
   }
-  const expectedFinal=recovery?V24_RESTORE_RECOVERY_PATHS:V24_POLICY_PATHS;
-  const expected=[...V24_PATHS,...V24_POLICY_PATHS,...(recovery?V24_RESTORE_RECOVERY_PATHS:[])];
+  if(privacy){
+    const t=segments[2],q=t?.pr;
+    must(trusted(q)&&q.number===1008&&q.head.sha===V24_RESTORE_RECOVERY_HEAD&&q.head.ref===V24_RESTORE_RECOVERY_BRANCH&&q.merge_commit_sha===V24_RESTORE_RECOVERY_MAIN&&
+      t.previousSha===V24_POLICY_MAIN&&t.verifiedPRGates===true&&t.verifiedMainCI===true&&t.verifiedReview===true&&
+      t.verifiedSourceTree===true&&exactPaths(t.changes,V24_RESTORE_RECOVERY_PATHS),
+      "AP5.1 privacy requires exact independently reviewed prior restore recovery and all CI");
+  }
+  const expectedFinal=privacy?V24_PRIVACY_PATHS:recovery?V24_RESTORE_RECOVERY_PATHS:V24_POLICY_PATHS;
+  const expected=[...V24_PATHS,...V24_POLICY_PATHS,...(recovery?V24_RESTORE_RECOVERY_PATHS:[]),...(privacy?V24_PRIVACY_PATHS:[])];
   must(verifiedFinalSourceTree===true&&exactPaths(finalChanges,expectedFinal)&&
     exactPaths(changes,[...new Map(expected.map(x=>[x.path,x])).values()]),
     "AP5.1 critical transition policy scope/source tree differs");
