@@ -15,7 +15,7 @@ const ap9Paths=new Set([".github/workflows/ci.yml",".github/workflows/ulc-linz-c
   "tooling/ulc-linz-backup-freshness.test.mjs","tooling/ulc-linz-canonical-origin-audit.mjs",
   "tooling/ulc-linz-canonical-origin-audit.test.mjs","tooling/ulc-linz-k2-offline-restore-workflow.test.mjs",
   "tooling/ulc-linz-legacy-bindings-audit.mjs","tooling/ulc-linz-legacy-bindings-audit.test.mjs"]);
-const transitionPaths=new Set([".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"]);
+const transitionPaths=new Set(["apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts",".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"]);
 const transitionAdds=new Set(["tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs"]);
 const ap9Adds=new Set(["tooling/ulc-linz-backup-freshness.mjs","tooling/ulc-linz-backup-freshness.test.mjs"]);
 const valid=changes=>Array.isArray(changes)&&changes.length>0&&changes.length<=150&&
@@ -32,7 +32,7 @@ export const maybeOpsMaintenance=changes=>isCiMaintenance(changes)||
 const isAp9=s=>s.previousSha==="6b778225fac98965d0186da29846462e1bf488b2"&&
   s.pr.number===1005&&s.pr.merge_commit_sha==="e3337f0d4f66d018f062224532d91df04d998934"&&
   s.pr.head.sha==="26e5c61ecd435761bae3e8f123f1a77ae9202f1d"&&exact(s.changes,ap9Paths,ap9Adds);
-const isTransition=s=>s.previousSha==="e3337f0d4f66d018f062224532d91df04d998934"&&
+const isTransition=s=>s.pr.number===1013&&s.previousSha==="e3337f0d4f66d018f062224532d91df04d998934"&&
   s.pr.head.ref==="audit/ulc-ap10-b-reviewed-release-20261217"&&exact(s.changes,transitionPaths,transitionAdds);
 const identity=(pr,sha)=>pr?.merged===true&&typeof pr.merged_at==="string"&&
   Number.isSafeInteger(pr.number)&&pr.number>0&&pr.merge_commit_sha===sha&&
@@ -89,7 +89,7 @@ export function assertBoundMigrationEvidence({expected,proof,verifiedRun,artifac
     HEX.test(expected.migrationSha256||"")&&HEX.test(expected.oldSchemaSha256||"")&&
     HEX.test(expected.targetSchemaSha256||"")&&expected.oldSchemaSha256!==expected.targetSchemaSha256&&
     Number.isSafeInteger(expected.fromVersion)&&expected.fromVersion>0&&expected.toVersion===expected.fromVersion+1&&
-    HEX.test(artifactSha256||"")&&proof.artifactSha256===artifactSha256&&
+    HEX.test(artifactSha256||"")&&verifiedRun.artifactSha256===artifactSha256&&
     ["previousSource","candidateSource","migrationSha256","oldSchemaSha256","targetSchemaSha256","fromVersion","toVersion"].every(k=>proof[k]===expected[k])&&
     Number.isSafeInteger(verifiedRun.id)&&verifiedRun.id>0&&proof.runId===verifiedRun.id&&
     verifiedRun.headSha===expected.candidateSource&&verifiedRun.conclusion==="success"&&

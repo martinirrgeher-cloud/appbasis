@@ -1,6 +1,12 @@
 import { canonicalTestMigrations, canonicalTestTableCount } from "./canonical-test-schema";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
@@ -11,11 +17,13 @@ import {
 } from "../worker/training-block-erasure-role-readiness";
 import {
   assertUlcProtectedCatalogProductionReadiness,
+  assertUlcProtectedCatalogT54ProductionReadiness,
   UlcProtectedCatalogUnavailableError,
   type UlcProtectedCatalogPreviewReadinessClient,
 } from "../worker/exercise-catalog-protected-runtime-readiness";
 import {
   assertUlcVerifiedBlockUsageProductionReadiness,
+  assertUlcVerifiedBlockUsageT54ProductionReadiness,
   UlcVerifiedBlockUsageUnavailableError,
 } from "../worker/training-block-verified-runtime-readiness";
 import {
@@ -24,6 +32,7 @@ import {
 } from "../worker/training-block-legacy-rights-cutover";
 import {
   assertUlcTrainingDocumentationProductionReadiness,
+  assertUlcTrainingDocumentationT54ProductionReadiness,
   UlcTrainingDocumentationProductionUnavailableError,
 } from "../worker/training-documentation-production-readiness";
 
@@ -41,6 +50,43 @@ const baseUrl = process.env.DATABASE_URL;
 const databaseName = "neondb";
 const applicationRole = "ulc_linz_application";
 const describeLocal = baseUrl ? describe : describe.skip;
+// Dedicated run in the existing PG job, never in the normal P4 suite.
+const historicalRehearsal=process.env.AP10_V24_READINESS_REHEARSAL==="1";
+if(historicalRehearsal&&!baseUrl)throw new Error("AP10 rehearsal requires isolated CI PostgreSQL");
+// Actual last signed V23 Worker receipt 8614605535, not a reconstruction.
+const V23="ce5643856b343c4e8a3bfda44c8ccfbf9087507a";
+const V24_SQL="apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql";
+const root=fileURLToPath(new URL("../../../",import.meta.url));
+function historicalText(path:string):string {
+  return execFileSync("git",["show",V23+":"+path],{cwd:root,encoding:"utf8",maxBuffer:2*1024*1024});
+}
+// Execute the real retained TS readiness modules with their original SQL and
+// dependency, not copied predicates. Only their extension is adapted for Node.
+async function oldReadinessModules() {
+  const dir=await mkdtemp(join(tmpdir(),"ulc-ap10-readiness-"));
+  const names=["videolab-schema-readiness","exercise-catalog-protected-runtime-readiness",
+    "training-block-verified-runtime-readiness","training-documentation-production-readiness"];
+  try {
+    for(const name of names) {
+      const source=historicalText("apps/ulc-linz/worker/"+name+".ts");
+      const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,
+        module:ts.ModuleKind.CommonJS},reportDiagnostics:true});
+      if(compiled.diagnostics?.some(x=>x.category===ts.DiagnosticCategory.Error))
+        throw new Error("AP10 historical TS transpilation failed: "+name);
+      await writeFile(join(dir,name+".cjs"),compiled.outputText.replaceAll(
+        '"./videolab-schema-readiness"','"./videolab-schema-readiness.cjs"'));
+    }
+    const requireOld=createRequire(import.meta.url);
+    const catalog=requireOld(join(dir,names[1]+".cjs")) as typeof import("../worker/exercise-catalog-protected-runtime-readiness");
+    const blocks=requireOld(join(dir,names[2]+".cjs")) as typeof import("../worker/training-block-verified-runtime-readiness");
+    const documentation=requireOld(join(dir,names[3]+".cjs")) as typeof import("../worker/training-documentation-production-readiness");
+    return [
+      catalog.assertUlcProtectedCatalogT54ProductionReadiness,
+      blocks.assertUlcVerifiedBlockUsageT54ProductionReadiness,
+      documentation.assertUlcTrainingDocumentationT54ProductionReadiness,
+    ] as const;
+  } finally { await rm(dir,{recursive:true,force:true}); }
+}
 
 if (baseUrl) {
   const base = new URL(baseUrl);
@@ -140,8 +186,15 @@ describeLocal("P4 protected production role admission on real disposable canonic
     if (!migrations.some(x => x.endsWith("0017_ulc_linz_training_subject_write_fence.sql"))) {
       throw new Error("P4 requires the published training subject write fence.");
     }
-    for (const path of migrations) {
+    if(historicalRehearsal) {
+      const old=JSON.parse(historicalText("apps/ulc-linz/appbasis.database.json")) as
+        {owners:{migrations:string[]}[]};
+      expect(migrations.at(-1)).toBe(V24_SQL);
+      expect(migrations.slice(0,-1)).toEqual(old.owners.flatMap(o=>o.migrations));
+    }
+    for (const path of historicalRehearsal?migrations.slice(0,-1):migrations) {
       const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
+      if(historicalRehearsal)expect(sql).toBe(historicalText(path));
       for (const statement of sql.split("--> statement-breakpoint")) {
         if (statement.trim()) await database().client.unsafe(statement);
       }
@@ -149,7 +202,8 @@ describeLocal("P4 protected production role admission on real disposable canonic
     const tables = await database().client.unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== await canonicalTestTableCount()) throw new Error("PostgreSQL schema differs from reviewed table inventory.");
+    if (tables[0]?.count !== (await canonicalTestTableCount())-(historicalRehearsal?1:0))
+      throw new Error("PostgreSQL schema differs from reviewed table inventory.");
 
     // Grant only operations explicitly verified by the three production checks.
     // In particular NEVER GRANT any app access to the training-subject marker.
@@ -236,6 +290,35 @@ describeLocal("P4 protected production role admission on real disposable canonic
       }
     }
   }, 120_000);
+
+  it.skipIf(!historicalRehearsal)("AP10 historical V24 readiness regression", async () => {
+    // Reproduce the actual production-only T29/T54 overlay in the disposable
+    // neondb with its non-owning app role. Grant only the pre-existing rights
+    // required by T29 itself. No provider, network or live credentials.
+    await database().client.unsafe("GRANT UPDATE ON public.appbasis_exercise_catalog_parameter, "+
+      "public.ulc_linz_exercise_parameter, public.ulc_linz_exercise_catalog_item TO "+applicationRole);
+    await database().client.unsafe(historicalText("tooling/ulc-linz-t29-exercise-options-migration.sql"));
+    await database().client.unsafe(historicalText("apps/ulc-linz/proposals/t54/migrations/option-delete-privilege.sql"));
+    const count=async()=>Number((await database().client.unsafe(
+      "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.count);
+    expect(await count()).toBe(75);
+    const oldChecks=await oldReadinessModules();
+    const sql=adapter(ordinaryApp());
+    for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
+    // Exact reviewed V24 SQL applied to the already-existing isolated schema.
+    const migration=await readFile(new URL("../../../"+V24_SQL,import.meta.url),"utf8");
+    for(const statement of migration.split("--> statement-breakpoint"))
+      if(statement.trim())await database().client.unsafe(statement);
+    expect(await count()).toBe(76);
+    // Historical negative outcome is a successful regression test, NOT
+    // migration-first compatibility PASS. The old Worker needs a bridge.
+    for(const check of oldChecks)await expect(check(sql)).rejects.toThrow();
+    for(const check of [assertUlcProtectedCatalogT54ProductionReadiness,
+      assertUlcVerifiedBlockUsageT54ProductionReadiness,
+      assertUlcTrainingDocumentationT54ProductionReadiness] as const)
+      await expect(check(sql)).resolves.toBeUndefined();
+    console.log("AP10 historical V23 on 75 PASS; V23 on 76 DENIED; current V24 on 76 PASS (readiness only; migration-first STOP)");
+  },120_000);
 
   it("admits only the dedicated erasure SQL user; rejects app and generic owner", async () => {
     await expect(assertUlcDedicatedBlockErasureRoleReady(

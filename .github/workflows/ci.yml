@@ -152,6 +152,11 @@ jobs:
       - name: Run ULC lifecycle PostgreSQL E2E tests
         run: pnpm --filter @appbasis/app-ulc-linz test:postgres
 
+      - name: AP10 reproduce historical V24 readiness incompatibility on isolated PostgreSQL
+        env:
+          AP10_V24_READINESS_REHEARSAL: "1"
+        run: pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "AP10 historical V24 readiness regression"
+
       - name: Rehearse missing ULC lifecycle migrations on disposable PostgreSQL
         run: node --test ./tooling/ulc-linz-lifecycle-schema-reconcile.postgres.test.mjs
 

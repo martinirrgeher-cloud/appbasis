@@ -32,8 +32,8 @@ test("AP10-B bounded CI maintenance requires exact critical GO and verified tree
 test("AP10-B migration evidence binds both Worker sources, exact SQL/schema, run and rollback",()=>{
   const expected={previousSource:a,candidateSource:b,migrationSha256:h,oldSchemaSha256:"1".repeat(64),
     targetSchemaSha256:"2".repeat(64),fromVersion:24,toVersion:25};
-  const verifiedRun={id:123,headSha:b,conclusion:"success",attempt:1,isolated:true,artifactVerified:true};
-  const proof={...expected,artifactSha256:h,runId:123,oldTables:76,newTables:77,
+  const verifiedRun={id:123,headSha:b,conclusion:"success",attempt:1,isolated:true,artifactVerified:true,artifactSha256:h};
+  const proof={...expected,runId:123,oldTables:76,newTables:77,
     oldWorkerOnOldSchema:true,oldWorkerOnNewSchema:true,newWorkerOnNewSchema:true,
     exactDisposableSchema:true,unchangedPrivileges:true,oldWorkerProtectedRoutes:true,
     newWorkerProtectedRoutes:true,rollbackCompatible:true};
@@ -41,9 +41,9 @@ test("AP10-B migration evidence binds both Worker sources, exact SQL/schema, run
   assert.equal(assertBoundMigrationEvidence(good),true);
   for(const [key,value] of Object.entries({candidateSource:c,migrationSha256:"3".repeat(64),
     targetSchemaSha256:"4".repeat(64),runId:124,oldWorkerOnNewSchema:false,rollbackCompatible:false,
-    oldWorkerProtectedRoutes:false,artifactSha256:"5".repeat(64)}))
+    oldWorkerProtectedRoutes:false}))
     assert.throws(()=>assertBoundMigrationEvidence({...good,proof:{...proof,[key]:value}}),/STOP/);
-  for(const delta of [{conclusion:"failure"},{headSha:c},{artifactVerified:false},{isolated:false},{attempt:2}])
+  for(const delta of [{conclusion:"failure"},{headSha:c},{artifactVerified:false},{artifactSha256:"5".repeat(64)},{isolated:false},{attempt:2}])
     assert.throws(()=>assertBoundMigrationEvidence({...good,verifiedRun:{...verifiedRun,...delta}}),/STOP/);
 });
 
@@ -51,7 +51,7 @@ test("AP10 initial policy transition admits only the exact independently proven 
   const base="6b778225fac98965d0186da29846462e1bf488b2", ap9="e3337f0d4f66d018f062224532d91df04d998934";
   const ap9Paths=[".github/workflows/ci.yml",".github/workflows/ulc-linz-canonical-origin-audit.yml",".github/workflows/ulc-linz-k2-offline-restore.yml","docs/ULC-LINZ-CANONICAL-URL.md","tooling/ULC-LINZ-RELEASE.md","tooling/ulc-linz-backup-freshness.mjs","tooling/ulc-linz-backup-freshness.test.mjs","tooling/ulc-linz-canonical-origin-audit.mjs","tooling/ulc-linz-canonical-origin-audit.test.mjs","tooling/ulc-linz-k2-offline-restore-workflow.test.mjs","tooling/ulc-linz-legacy-bindings-audit.mjs","tooling/ulc-linz-legacy-bindings-audit.test.mjs"].map(path=>({path,status:path.startsWith("tooling/ulc-linz-backup-freshness")?"A":"M"}));
   const transitionAdds=new Set(["tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs"]);
-  const transitionPaths=[".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"].map(path=>({path,status:transitionAdds.has(path)?"A":"M"}));
+  const transitionPaths=["apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts",".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"].map(path=>({path,status:transitionAdds.has(path)?"A":"M"}));
   const first={...s,previousSha:base,changes:ap9Paths,pr:{...pr(ap9,1005),head:{...pr(ap9,1005).head,sha:"26e5c61ecd435761bae3e8f123f1a77ae9202f1d"}}};
   const second={...s,previousSha:ap9,changes:transitionPaths,pr:{...pr(b,1013),head:{...pr(b,1013).head,ref:"audit/ulc-ap10-b-reviewed-release-20261217"}}};
   const changes=[...new Map([...ap9Paths,...transitionPaths,...app].map(x=>[x.path,x])).values()];
@@ -59,6 +59,7 @@ test("AP10 initial policy transition admits only the exact independently proven 
   assert.equal(verifyReviewedOpsChain(candidate).sourceMode,OPS_MODE);
   const bad=x=>assert.throws(()=>verifyReviewedOpsChain({...candidate,...x}),/ULC RELEASE V2 STOP/);
   bad({segments:[{...first,pr:{...first.pr,number:1006}},second]});
+  bad({segments:[first,{...second,pr:{...second.pr,number:1014}}]});
   bad({segments:[first,{...second,pr:{...second.pr,head:{...second.pr.head,ref:"other"}}}]});
   bad({segments:[first,{...second,changes:transitionPaths.slice(1)}]});
   bad({segments:[first,{...second,verifiedSourceTree:false}]});
