@@ -362,7 +362,11 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     x.path==="docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"||
     x.path==="tooling/fixtures/ulc-linz-production-only-first-release.json"||
     x.path==="releases/ulc-linz/production-only/current.json");
-  const opsCandidate=compare.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
+  // Do not reclassify any historical pre-AP10 migration/recovery chain.
+  const opsBaseline=(reconciled&&baseline.sourceSha==="6b778225fac98965d0186da29846462e1bf488b2")||
+    git("merge-base","--all","e3337f0d4f66d018f062224532d91df04d998934",baseline.sourceSha)==="e3337f0d4f66d018f062224532d91df04d998934";
+  const opsCandidate=opsBaseline&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
+    declarations.length===0&&compare.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
     compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===sha&&
     compare.commits.slice(0,-1).some((commit,i)=>maybeOpsMaintenance(readChangedPaths(
@@ -602,10 +606,9 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
-      const verifiedSourceTree=opsCandidate
-        ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
-          mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
-        :additiveBootstrapCandidate
+      const verifiedSourceTree=opsCandidate&&inertDocs
+        ?verifiedDocumentationTree
+        :opsCandidate||additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :ap57Candidate

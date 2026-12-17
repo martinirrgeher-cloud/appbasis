@@ -43,7 +43,7 @@ const safeApp=(changes,safePath,base,head)=>valid(changes)&&changes.length<=60&&
   changes.every(x=>safePath(x.path))&&changes.some(x=>x.path.startsWith("apps/ulc-linz/worker/"))&&
   ["FAST","STANDARD"].includes(classifyReleaseChanges(changes,{baseSha:base,headSha:head}).risk);
 export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalPr,finalChanges,
-  verifiedFinalSourceTree,changes,safePath,confirmation}={}){
+  verifiedFinalSourceTree,changes,safePath,isInertDocs=()=>false,confirmation}={}){
   must(SHA.test(baseline?.sourceSha||"")&&SHA.test(mainSha||"")&&
     exactCriticalGo(confirmation,mainSha)&&typeof safePath==="function"&&
     compare?.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
@@ -61,13 +61,16 @@ export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalP
   }};
   for(let i=0;i<segments.length;i++){
     const s=segments[i],sha=compare.commits[i]?.sha;
+    const docs=isInertDocs(s?.changes)&&s?.verifiedDocumentationTree===true&&s?.verifiedDocumentationReview===true;
     must(SHA.test(sha||"")&&!seen.has(sha)&&s?.previousSha===previous&&identity(s.pr,sha)&&
-      s.verifiedPRGates===true&&s.verifiedReview===true&&s.verifiedMainCI===true&&s.verifiedSourceTree===true,
+      s.verifiedPRGates===true&&(s.verifiedReview===true||docs)&&s.verifiedMainCI===true&&s.verifiedSourceTree===true,
       "ops predecessor identity, exact tree, review or CI missing");
     const initial=isTransition(s),maintenance=isCiMaintenance(s.changes)||isAp9(s)||initial;
     must(!initial||(!transition&&i===1&&isAp9(segments[0])&&baseline.sourceSha===segments[0].previousSha),
       "AP10 policy introduction requires exact previously reviewed AP9 predecessor");
-    must(maintenance||safeApp(s.changes,safePath,previous,sha),"unlisted or protected ops predecessor");
+    const testOnly=valid(s.changes)&&s.changes.every(x=>safePath(x.path)&&
+      /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path));
+    must(maintenance||docs||testOnly||safeApp(s.changes,safePath,previous,sha),"unlisted or protected ops predecessor");
     transition||=initial;ops||=maintenance;accumulate(s.changes);seen.add(sha);previous=sha;
   }
   must(ops&&!seen.has(mainSha)&&safeApp(finalChanges,safePath,previous,mainSha),

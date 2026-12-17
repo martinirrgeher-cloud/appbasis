@@ -457,7 +457,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const ops=maintenanceEvidence?.mode===OPS_MODE?verifyReviewedOpsChain({
     baseline,mainSha,compare,segments:maintenanceEvidence.segments,finalPr:pr,
     finalChanges:maintenanceEvidence.finalChanges,verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,
-    changes,safePath,confirmation}):null;
+    changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation}):null;
   const maintenance=maintenanceEvidence===undefined||ops!==null||additive!==null||
     retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null?null:
     verifyV2MaintenancePrefix({
