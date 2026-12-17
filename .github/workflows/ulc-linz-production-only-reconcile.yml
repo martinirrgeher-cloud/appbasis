@@ -1,0 +1,71 @@
+# One-time AP5.1 receipt only. No Cloudflare write token, no DDL, no Wrangler.
+name: ULC – AP5.1 Release-Nachweis (nur Receipt)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Independent receipt-only approval: ULC-AP51-RECEIPT-ONLY-APPROVED"
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+jobs:
+  receipt-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'ULC-AP51-RECEIPT-ONLY-APPROVED'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: m4-dr
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RECONCILE_OPERATOR_GO: ${{ inputs.confirmation }}
+      EXPECTED_MAIN_SHA: ${{ github.sha }}
+      ULC_RELEASE_V2_PLAN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Offline exact policy tests and independent GO before provider access
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$GITHUB_ACTOR" = "martinirrgeher-cloud"
+          test "$RECONCILE_OPERATOR_GO" = "ULC-AP51-RECEIPT-ONLY-APPROVED"
+          test "$GITHUB_SHA" = "$EXPECTED_MAIN_SHA"
+          pnpm install --frozen-lockfile
+          node --check tooling/ulc-linz-production-only-reconcile.mjs
+          node --test tooling/ulc-linz-production-only-contract.test.mjs tooling/ulc-linz-production-only-workflow.test.mjs
+          test -z "$(git status --porcelain)"
+      - name: Verify exact original upload, reviewed source and twice strict LIVE (read only)
+        env: &read_only
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-production-only-release.mjs reconcile-check
+      - name: Recheck exact LIVE and sign receipt ONLY (no provider writes)
+        env: *read_only
+        run: node tooling/ulc-linz-production-only-release.mjs reconcile-record
+      - name: Cleanup private temporary reconciliation state
+        if: always()
+        run: node tooling/ulc-linz-production-only-release.mjs cleanup

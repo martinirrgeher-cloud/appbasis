@@ -10,6 +10,10 @@
  * CLI: preflight | build | upload | deploy | record | cleanup
  */
 import {createHash,createHmac} from "node:crypto";
+import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconcileOperator,
+  assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
+  isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
+import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
@@ -261,10 +265,9 @@ function authSecret(){
     "signed Production Better Auth secret fingerprint changed");
   return s;
 }
-async function automaticV2Plan(){
+async function automaticV2Plan(sha=env("GITHUB_SHA")){
   // No handwritten follow-up manifest: derive the source and release baseline
   // only from the latest GitHub bot-signed successful live deployment.
-  const sha=env("GITHUB_SHA");
   must(SHA.test(sha),"V2 main SHA missing");
   const history=await github("/deployments?environment="+
     encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
@@ -279,18 +282,29 @@ async function automaticV2Plan(){
     Number.isSafeInteger(receipt.id)&&receipt.id>0&&
     Number.isSafeInteger(payload?.runId)&&payload.runId>0,
     "V2 last Production receipt lacks signed identity");
-  const baseline={sourceSha:receipt.sha,
+  const liveBaseline={sourceSha:receipt.sha,
     productionVersion:payload.productionVersion,
     deploymentReceiptId:receipt.id,runId:payload.runId,
     environment:PERMANENT_EVIDENCE};
-  const [statuses,run,jobs,compare,associated]=await Promise.all([
+  const [statuses,run,jobs,associated]=await Promise.all([
     github("/deployments/"+receipt.id+"/statuses?per_page=100"),
     github("/actions/runs/"+payload.runId),
     github("/actions/runs/"+payload.runId+"/jobs?per_page=100&page=1"),
-    github("/compare/"+receipt.sha+"..."+sha),
     github("/commits/"+sha+"/pulls?per_page=100"),
   ]);
-  assertPreviousProductionReceipt({plan:{baseline},receipt,statuses,run,jobs});
+  assertPreviousProductionReceipt({plan:{baseline:liveBaseline},receipt,statuses,run,jobs});
+  // A receipt-only policy commit is NOT deployed code. Prove its entire
+  // exact reviewed tooling-only tree separately before treating it as the
+  // source-admission anchor. Retain the actual live SHA for all provider
+  // and cumulative-diff fences; never rewrite the signed live baseline.
+  const reconciled=payload.kind===RECONCILE_KIND;
+  const policySha=reconciled?payload.reconciliationSourceSha:null;
+  if(reconciled){
+    await verifyReconciliationPolicy(policySha);
+    must(git("merge-base","--all",policySha,sha)===policySha,"reviewed receipt-only policy is not an ancestor of target");
+  }
+  const baseline=reconciled?{...liveBaseline,sourceSha:policySha}:liveBaseline;
+  const compare=await github("/compare/"+baseline.sourceSha+"..."+sha);
   must(Array.isArray(associated)&&associated.length<100,
     "V2 merged PR inventory unavailable or truncated");
   const matches=associated.filter(x=>x.merge_commit_sha===sha&&
@@ -631,8 +645,16 @@ async function automaticV2Plan(){
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
-  return admitV2Release({baseline,mainSha:sha,pr,compare,changes,
+  const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence});
+  if(!reconciled)return admitted;
+  const fullChanges=readChangedPaths(liveBaseline.sourceSha+".."+sha);
+  // Preserve all cumulative paths and critical risk; only the proven
+  // tooling-only predecessor is excluded from app-source classification.
+  return Object.freeze({...admitted,baseline:Object.freeze(liveBaseline),
+    admissionPolicySha:policySha,sourceDiffPaths:Object.freeze(fullChanges.map(x=>x.path).sort()),
+    risk:classifyReleaseChanges(fullChanges,{baseSha:liveBaseline.sourceSha,headSha:sha}).risk});
+
 }
 async function readPlan(){
   // B33: the operator explicitly opts into V2. No historical V1 manifest
@@ -717,35 +739,32 @@ async function canary(url){
   must(response.status===200,"canonical-build canary unavailable");
   return response.json().catch(()=>null);
 }
-async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireRoleProfiles=false,v24OldWorkerRecovery=false}={}){
+async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireRoleProfiles=false,v24OldWorkerRecovery=false,retryTransientRuntime=false}={}){
+  must(!retryTransientRuntime||expectNew,"transient runtime retry is only permitted in new Worker smoke");
   must(!expectNew||!v24OldWorkerRecovery,"old Worker recovery must never apply to new Worker smoke");
   const ask=async path=>fetch(url+path,{
     headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
   must((await ask("/api/health")).status===200,"live /api/health not 200");
-  for(const path of ["/api/modules/training-plans",
+  const routes=["/api/modules/training-plans",
     "/api/modules/training-documentation",
     "/api/modules/exercise-catalog/options",
     "/api/modules/kindertraining/calendar",
-    "/api/modules/kids/session"]){
+    "/api/modules/kids/session",
+    ...(expectNew&&requireVideoLab?["/api/modules/videolab/statistics"]:[]),
+    ...(expectNew&&requireRoleProfiles?["/api/admin/role-profiles"]:[])];
+  for(const path of routes){
     const response=await ask(path);
-    const body=v24OldWorkerRecovery&&response.status===500&&
+    const body=(v24OldWorkerRecovery||retryTransientRuntime)&&response.status===500&&
       response.headers.get("content-type")?.includes("application/json")
       ?await response.json().catch(()=>null):null;
+    if(isRetryableRolloutRuntime({status:response.status,body,expectNew,retryTransientRuntime})){
+      console.log("New Worker runtime not yet ready: "+path+" HTTP 500; reset stable count, NOT LIVE PASS");
+      return false;
+    }
     must(isV24OldWorkerDenied({status:response.status,body,recovery:v24OldWorkerRecovery,expectNew}),
       "unauthenticated protected API regression "+path+" HTTP "+response.status);
     if(v24OldWorkerRecovery&&response.status===500)
       console.log("AP5.1 exact OLD V23 Worker fails closed on V24: "+path+" HTTP 500; NOT LIVE PASS");
-  }
-  // For a VL05 activation, verify the new protected API before declaring LIVE.
-  // The earlier signed worker does not contain this route.
-  if(expectNew&&requireVideoLab){
-    const response=await ask("/api/modules/videolab/statistics");
-    must(response.status===401||response.status===403,
-      "unauthenticated VideoLab statistics API must deny");
-  }
-  if(expectNew&&requireRoleProfiles){
-    const response=await ask("/api/admin/role-profiles");
-    must(response.status===401||response.status===403,"unauthenticated role-profile API must deny");
   }
   const appJs=await ask("/app.js");
   must(appJs.status===200,"Production app.js missing");
@@ -1157,7 +1176,7 @@ async function deploy(){
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
         const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
-          expectNew:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"||s.additiveMigration?.kind==="v24-role-profiles",
+          expectNew:true,retryTransientRuntime:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"||s.additiveMigration?.kind==="v24-role-profiles",
           requireRoleProfiles:JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json")).owners.find(x=>x.id==="ulc-linz-lifecycle")?.migrations?.includes(V24_MIGRATION.migrationPath)===true});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;
@@ -1226,15 +1245,153 @@ async function record(){
     databaseWrites:0,pending:"User Production Functional Acceptance",
   }));
 }
+// Receipt-only policy admission: a single, exactly reviewed non-runtime
+// squash immediately after the actually deployed source. It can never
+// grant a new release on its own.
+async function verifyReconciliationPolicy(sha){
+  const linked=await github("/commits/"+sha+"/pulls?per_page=100");
+  must(Array.isArray(linked)&&linked.length===1&&linked[0].merge_commit_sha===sha,"unique merged reconciliation PR required");
+  const pr=await github("/pulls/"+linked[0].number);
+  const changes=readChangedPaths(AP51_LIVE.sourceSha+".."+sha);
+  const parents=git("rev-list","--parents","-n","1",sha).split(/\s+/);
+  const [reviews,comments,issueComments,branchPrs]=await Promise.all([
+    github("/pulls/"+pr.number+"/reviews?per_page=100"),
+    github("/pulls/"+pr.number+"/comments?per_page=100"),
+    github("/issues/"+pr.number+"/comments?per_page=100"),
+    github("/pulls?state=all&head="+encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+"&per_page=100&page=1"),
+  ]);
+  const configs={ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",policy:"ulc-linz-production-only-source-policy.yml"};
+  const checks=Object.fromEntries(await Promise.all(Object.entries(configs).map(async([key,file])=>{
+    const inventory=await github("/actions/workflows/"+file+"/runs?event=pull_request&head_sha="+pr.head.sha+"&per_page=100&page=1");
+    must(inventory.total_count===1&&inventory.workflow_runs?.length===1,"exact reconciliation PR check inventory required");
+    const jobs=await github("/actions/runs/"+inventory.workflow_runs[0].id+"/jobs?per_page=100&page=1");
+    return [key,{inventory,jobs}];
+  })));
+  const prGates=verifyV2PRGates({pr,checks,requirePolicy:true,branchPrs});
+  const review=verifyV2SourceChainReview({pr,reviews,comments,issueComments});
+  const treeVerified=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:AP51_LIVE.sourceSha,files:changes});
+  const mainCI=Boolean(await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN")}));
+  assertReconcilePolicy({sha,parents,pr,changes,treeVerified,prGates,review,mainCI});
+  return true;
+}
+async function readReconcileJournal(){
+  const p=AP51_LIVE;
+  const [run,jobs,artifact]=await Promise.all([
+    github("/actions/runs/"+p.originalRunId),
+    github("/actions/runs/"+p.originalRunId+"/jobs?per_page=100&page=1"),
+    github("/actions/artifacts/"+p.artifactId),
+  ]);
+  assertReconcileOriginalRun({run,jobs,artifact});
+  const response=await fetch("https://api.github.com/repos/"+env("GITHUB_REPOSITORY")+
+    "/actions/artifacts/"+p.artifactId+"/zip",{headers:{Authorization:"Bearer "+env("GH_TOKEN"),
+      Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},
+      redirect:"follow",signal:AbortSignal.timeout(30000)});
+  must(response.ok,"original recovery artifact download failed");
+  const bytes=Buffer.from(await response.arrayBuffer());
+  must(bytes.length===artifact.size_in_bytes&&"sha256:"+createHash("sha256").update(bytes).digest("hex")===p.artifactDigest,
+    "original recovery artifact archive digest differs");
+  await mkdir(DIR,{recursive:true,mode:0o700});
+  const zip=join(DIR,"reconcile-original.zip");
+  try{
+    await writeFile(zip,bytes,{mode:0o600});
+    must(runCommandZip(zip,"-Z1").trim()==="recovery-journal.json","unexpected archive member");
+    const journal=JSON.parse(runCommandZip(zip,"-p","recovery-journal.json"));
+    assertReconcileJournal(journal);
+  }finally{await rm(zip,{force:true});}
+}
+function runCommandZip(path,flag,member){
+  return run("unzip",[flag,path,...(member?[member]:[])],{timeout:10000});
+}
+async function reconcileLiveSnapshot(){
+  const p=AP51_LIVE;
+  const [prodTraffic,stageTraffic,stageWorker,productionWorker,stageBindings,productionBindings,oldBindings,prodCanary]=await Promise.all([
+    cf("/workers/scripts/"+K04_PRODUCTION_WORKER+"/deployments"),
+    cf("/workers/scripts/"+K04_STAGE_WORKER+"/deployments"),
+    worker(K04_STAGE_WORKER),worker(K04_PRODUCTION_WORKER),
+    bindings(K04_STAGE_WORKER,p.stageVersion),bindings(K04_PRODUCTION_WORKER,p.productionVersion),
+    bindings(K04_PRODUCTION_WORKER,p.priorProductionVersion),canary(K04_PRODUCTION_URL),
+  ]);
+  assertReconcileTraffic({production:prodTraffic,stage:stageTraffic});
+  const stageVersion=trafficVersion(stageTraffic),productionVersion=trafficVersion(prodTraffic);
+  assertPermanentLiveBaseline({plan:{baseline:{sourceSha:p.sourceSha,productionVersion:p.productionVersion}},
+    stageWorker,productionWorker,stageVersion,productionVersion,stageBindings,productionBindings,prodCanary});
+  assertPermanentAfterDeploy({before:{stageVersion:p.stageVersion,productionVersion:p.priorProductionVersion,stageBindings,productionBindings:oldBindings},
+    after:{stageVersion,productionVersion,stageBindings,productionBindings},version:p.productionVersion,mainSha:p.sourceSha,canary:prodCanary});
+  const ids=[...["HYPERDRIVE","SECURITY_LOG_HYPERDRIVE"].map(n=>stageBindings.find(x=>x.name===n)?.id),
+    ...["HYPERDRIVE","SECURITY_LOG_HYPERDRIVE"].map(n=>productionBindings.find(x=>x.name===n)?.id)];
+  must(ids.every(x=>typeof x==="string"&&x.length>0)&&new Set(ids).size===4,"four exact Hyperdrives required");
+  const origins=await Promise.all(ids.map(id=>cf("/hyperdrive/configs/"+id)));
+  const stageOrigins=origins.slice(0,2).map(providerOrigin),productionOrigins=origins.slice(2).map(providerOrigin);
+  assertPermanentStageOriginIsolation({stageBindings,productionBindings,stageOrigins,productionOrigins});
+  assertT54ProductionHyperdriveReadback({applicationResponse:origins[2],securityLogResponse:origins[3],
+    applicationUrl:env("ULC_LINZ_PRODUCTION_DATABASE_URL"),securityLogUrl:env("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"),
+    applicationId:ids[2],securityLogId:ids[3]});
+  return {stageVersion,productionVersion,stageBindings,productionBindings,stageOrigins,productionOrigins,prodCanary};
+}
+async function reconcileProof(){
+  assertReconcileOperator(process.env);
+  const p=AP51_LIVE,sha=env("GITHUB_SHA");
+  must(git("rev-parse","HEAD")===sha&&git("status","--porcelain")===""&&
+    (await github("/branches/main"))?.commit?.sha===sha,"reconciliation checkout/main drift");
+  await verifyReconciliationPolicy(sha);
+  // Prove the original exact five-squash source independently against the
+  // last genuine signed V23 release. A new/partial receipt is a STOP.
+  const original=await automaticV2Plan(p.sourceSha);
+  must(original.reviewed.sourceSha===p.sourceSha&&original.reviewed.reviewHeadSha===p.reviewedHead&&
+    original.baseline.deploymentReceiptId===p.priorReceiptId&&original.baseline.sourceSha===p.priorSourceSha&&
+    original.baseline.productionVersion===p.priorProductionVersion&&original.sourceMode===V24_BOOTSTRAP_MODE&&
+    JSON.stringify(original.additiveMigration)===JSON.stringify(V24_MIGRATION),"original reviewed release or prior receipt differs");
+  await readReconcileJournal();
+  const [backupRun,backupJobs]=await Promise.all([github("/actions/runs/"+p.backupRunId),github("/actions/runs/"+p.backupRunId+"/jobs?per_page=100&page=1")]);
+  must(isV24BackupCandidate(backupRun)&&verifyT41EncryptedBackupJobs({run:backupRun,jobs:backupJobs}).encryptedR2BackupVerified===true,"original release backup not verified");
+  const freshBackup=await recentBackup({v24:true});
+  authSecret();
+  const db=await dbReadOnly({additiveMigration:V24_MIGRATION});
+  must(db.tableCount===76&&db.additiveMigrationVerified===true,"V24 live DB evidence missing");
+  const before=await reconcileLiveSnapshot();
+  must(await protectedHttp(K04_PRODUCTION_URL,{expectNew:true,requireVideoLab:true,requireRoleProfiles:true}),"first strict LIVE browser/API check failed");
+  await new Promise(resolve=>setTimeout(resolve,3000));
+  const after=await reconcileLiveSnapshot();
+  assertPermanentImmutableLive({before,after});
+  must(await protectedHttp(K04_PRODUCTION_URL,{expectNew:true,requireVideoLab:true,requireRoleProfiles:true}),"second strict LIVE browser/API check failed");
+  assertPermanentImmutableLive({before:after,after:await reconcileLiveSnapshot()});
+  must((await github("/branches/main"))?.commit?.sha===sha,"main drift before receipt");
+  const history=await github("/deployments?environment="+encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
+  must(Array.isArray(history)&&history.length===1&&history[0].id===p.priorReceiptId,"receipt baseline changed; no duplicate or partial receipt retry");
+  console.log("AP5.1 exact already deployed Worker, 2 strict LIVE API/browser passes, V24 DB, source, original artifact, auth, backup, Stage and origins verified; no provider writes");
+  return freshBackup;
+}
+async function reconcileCheck(){await reconcileProof();}
+async function reconcileRecord(){
+  const freshBackup=await reconcileProof(),p=AP51_LIVE;
+  // The only write in this entire workflow is a new GitHub evidence
+  // record for the actual deployed source, never the tooling-only SHA.
+  const receipt=await github("/deployments",{method:"POST",body:{
+    ref:p.sourceSha,auto_merge:false,required_contexts:[],environment:PERMANENT_EVIDENCE,
+    description:"AP5.1 exact already deployed Worker; verified receipt-only reconciliation",transient_environment:false,production_environment:true,
+    payload:{kind:RECONCILE_KIND,mainSha:p.sourceSha,runId:Number(env("GITHUB_RUN_ID")),
+      reconciliationSourceSha:env("GITHUB_SHA"),priorProductionVersion:p.priorProductionVersion,
+      productionVersion:p.productionVersion,stageVersion:p.stageVersion,stageUnchanged:true,
+      sourceReviewedSha:p.reviewedHead,bundleDigest:p.bundleDigest,existingBackupRunId:p.backupRunId,reconciliationBackupRunId:freshBackup,
+      originalFailedRunId:p.originalRunId,originalArtifactDigest:p.artifactDigest,originalDeploymentId:p.deploymentId,priorReceiptId:p.priorReceiptId,
+      databaseWrites:0,roleChanges:0,secretChanges:0,stageTrafficChanges:0,workerUploads:0,productionTrafficChanges:0,prodIngressWorkersDev:true,
+      pending:"Operator Fachabnahme 10/10 PASS; Stage mirror separate GO"},
+  }});
+  must(Number.isSafeInteger(receipt?.id)&&receipt.id>0&&receipt.sha===p.sourceSha&&receipt.environment===PERMANENT_EVIDENCE&&receipt.creator?.login==="github-actions[bot]","receipt-only evidence creation failed");
+  await github("/deployments/"+receipt.id+"/statuses",{method:"POST",body:{state:"success",auto_inactive:false,
+    description:"AP5.1 existing Production Worker verified LIVE (receipt only)",environment_url:K04_PRODUCTION_URL}});
+  console.log("AP5.1 RECEIPT ONLY SIGNED "+JSON.stringify({receiptId:receipt.id,sourceSha:p.sourceSha,productionVersion:p.productionVersion,reconciliationSourceSha:env("GITHUB_SHA"),providerWrites:0}));
+}
 async function cleanup(){
   for(const name of [STAGE_CONFIG,PROD_CONFIG])
     await rm(join(APP,name),{force:true});
   await rm(join(DIR,"auth.json"),{force:true});
   await rm(DIR,{recursive:true,force:true});
 }
-const modes=Object.freeze({preflight,build,upload,deploy,record,cleanup});
+const modes=Object.freeze({preflight,build,upload,deploy,record,cleanup,"reconcile-check":reconcileCheck,"reconcile-record":reconcileRecord});
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const name=process.argv[2];must(Object.hasOwn(modes,name),"unknown mode");
-  if(name!=="cleanup")guard();
+  if(name==="reconcile-check"||name==="reconcile-record")assertReconcileOperator(process.env);
+  else if(name!=="cleanup")guard();
   await modes[name]();
 }

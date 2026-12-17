@@ -60,6 +60,7 @@ test("B12 runner guards exact main, SHA-reviewed source and signed last release"
   // Guard the real shared parser, not the old rename-aware --name-only bug.
   assert.ok(runner.includes('runGit("diff","--name-status","--no-renames",range)'));
   assert.ok(runner.includes('const changes=readChangedPaths(baseline.sourceSha+".."+sha)'));
+  assert.ok(runner.includes('const fullChanges=readChangedPaths(liveBaseline.sourceSha+".."+sha)'));
   assert.ok(runner.includes('const actual=readChangedPaths(plan.baseline.sourceSha+".."+sha)'));
   assert.ok(!runner.includes('git("diff","--name-only"'));
   assert.ok(runner.includes('sourcePr')===false); // use named immutable PR readback variable
@@ -149,4 +150,28 @@ test("AP5.1 V24 recovery is read-only old-Worker preflight only, new LIVE checks
   assert.ok(deploy.includes("expectNew:true"));
   assert.ok(!deploy.includes("v24OldWorkerRecovery"));
   assert.ok(deploy.includes("stablePasses>=2"));
+});
+
+test("AP5.1 receipt-only workflow has no deploy, upload, DDL or provider write token",()=>{
+  const w=text(".github/workflows/ulc-linz-production-only-reconcile.yml");
+  assert.match(w,/^on:\n  workflow_dispatch:/m);
+  assert.match(w,/environment: m4-dr/);
+  assert.match(w,/group: m6-ulc-production-runtime-config/);
+  assert.match(w,/ULC-AP51-RECEIPT-ONLY-APPROVED/);
+  assert.doesNotMatch(w,/CLOUDFLARE_API_WRITE_TOKEN|wrangler|\.mjs (?:upload|deploy|preflight|build|record)\b/i);
+  assert.match(w,/\.mjs reconcile-check/);
+  assert.match(w,/\.mjs reconcile-record/);
+  const proof=runner.slice(runner.indexOf("async function reconcileProof(){"),runner.indexOf("async function cleanup(){"));
+  assert.equal((proof.match(/await protectedHttp\(K04_PRODUCTION_URL,\{expectNew:true,requireVideoLab:true,requireRoleProfiles:true\}\)/g)||[]).length,2);
+  assert.ok(proof.includes("assertPermanentImmutableLive"));
+  assert.ok(proof.includes("await readReconcileJournal()"));
+  assert.ok(proof.includes("ref:p.sourceSha"));
+  assert.ok(proof.includes("reconciliationSourceSha:env(\"GITHUB_SHA\")"));
+  assert.doesNotMatch(proof,/wrangler|CLOUDFLARE_API_WRITE_TOKEN|retryTransientRuntime:true/);
+  const smoke=runner.slice(runner.indexOf("async function protectedHttp("),runner.indexOf("async function dbReadOnly("));
+  assert.match(smoke,/if\(isRetryableRolloutRuntime[\s\S]*?return false;/);
+  const deploy=runner.slice(runner.indexOf("async function deploy(){"),runner.indexOf("async function record(){"));
+  assert.match(deploy,/expectNew:true,retryTransientRuntime:true/);
+  assert.match(deploy,/stablePasses=browserVisible\?stablePasses\+1:0/);
+  assert.match(deploy,/must\(stablePasses===2/);
 });

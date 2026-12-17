@@ -221,3 +221,40 @@ test("B12 writes only scrubbed irreversible-recovery metadata",()=>{
   stop(()=>createPermanentRecoveryJournal({...data,phase:"force-retry"}));
   stop(()=>createPermanentRecoveryJournal({...data,sourceSha:"invalid"}));
 });
+
+test("receipt-only AP5.1 provenance pins actual deployed source and never accepts a failed receipt job",async()=>{
+  const {AP51_LIVE:p,RECONCILE_KIND,RECONCILE_WORKFLOW,assertReconcileJournal,assertReconcileTraffic,assertReconciledReceipt}=await import("./ulc-linz-production-only-reconcile.mjs");
+  const j={schema:1,kind:"ulc-permanent-production-recovery",worker:"appbasis-ulc-linz-production",phase:"traffic-command-returned",runId:p.originalRunId,sourceSha:p.sourceSha,previousProductionVersion:p.priorProductionVersion,stageVersion:p.stageVersion,newProductionVersion:p.productionVersion,bundleDigest:p.bundleDigest,backupRunId:p.backupRunId,receiptId:null,observedAt:p.observedAt};
+  assert.equal(assertReconcileJournal(j),true);
+  for(const bad of [{...j,phase:"uploaded"},{...j,receiptId:1},{...j,bundleDigest:HASH},{...j,extra:"unexpected"}])
+    assert.throws(()=>assertReconcileJournal(bad),/RECEIPT ONLY STOP/);
+  const prod={success:true,result:{deployments:[{id:p.deploymentId,versions:[{version_id:p.productionVersion,percentage:100}]}]}};
+  const stage={success:true,result:{deployments:[{versions:[{version_id:p.stageVersion,percentage:100}]}]}};
+  assert.equal(assertReconcileTraffic({production:prod,stage}),true);
+  assert.throws(()=>assertReconcileTraffic({production:{...prod,result:{deployments:[]}},stage}),/RECEIPT ONLY STOP/);
+  const b={sourceSha:p.sourceSha,productionVersion:p.productionVersion,environment:PERMANENT_EVIDENCE,runId:111,deploymentReceiptId:222};
+  const payload={kind:RECONCILE_KIND,mainSha:p.sourceSha,productionVersion:p.productionVersion,priorProductionVersion:p.priorProductionVersion,stageVersion:p.stageVersion,stageUnchanged:true,sourceReviewedSha:p.reviewedHead,bundleDigest:p.bundleDigest,existingBackupRunId:p.backupRunId,reconciliationBackupRunId:333,originalFailedRunId:p.originalRunId,originalArtifactDigest:p.artifactDigest,originalDeploymentId:p.deploymentId,priorReceiptId:p.priorReceiptId,databaseWrites:0,roleChanges:0,secretChanges:0,stageTrafficChanges:0,workerUploads:0,productionTrafficChanges:0,prodIngressWorkersDev:true,reconciliationSourceSha:NEW,runId:b.runId};
+  const receipt={id:b.deploymentReceiptId,environment:b.environment,sha:b.sourceSha,creator:{login:"github-actions[bot]"},payload};
+  const statuses=[{state:"success",creator:{login:"github-actions[bot]"}}];
+  const run={id:b.runId,head_sha:NEW,head_branch:"main",path:".github/workflows/"+RECONCILE_WORKFLOW,actor:{login:"martinirrgeher-cloud"},repository:{full_name:"martinirrgeher-cloud/appbasis"},status:"completed",conclusion:"success",run_attempt:1,event:"workflow_dispatch"};
+  const job={name:"receipt-only",conclusion:"success",run_attempt:1,steps:["Verify exact original upload, reviewed source and twice strict LIVE (read only)","Recheck exact LIVE and sign receipt ONLY (no provider writes)"].map(name=>({name,status:"completed",conclusion:"success"}))};
+  const input={plan:{baseline:b},receipt,statuses,run,jobs:{total_count:1,jobs:[job]}};
+  assert.equal(assertPreviousProductionReceipt(input),true);
+  for(const bad of [{...input,receipt:{...receipt,sha:NEW}},{...input,run:{...run,head_sha:p.sourceSha}},{...input,run:{...run,conclusion:"failure"}},
+    {...input,receipt:{...receipt,payload:{...payload,workerUploads:1}}},{...input,receipt:{...receipt,payload:{...payload,originalArtifactDigest:"wrong"}}},
+    {...input,jobs:{total_count:1,jobs:[{...job,steps:job.steps.slice(0,1)}]}},{...input,statuses:[{...statuses[0],state:"failure"}]}])
+    assert.throws(()=>assertPreviousProductionReceipt(bad),/RECEIPT ONLY STOP/);
+});
+
+test("rollout retry never counts generic runtime error as PASS; migration-first requires old-worker compatibility",async()=>{
+  const {isRetryableRolloutRuntime,assertMigrationFirstCompatibility}=await import("./ulc-linz-production-only-reconcile.mjs");
+  const body={error:{code:"INTERNAL_ERROR",message:"The generated application request failed."}};
+  const x={status:500,body,expectNew:true,retryTransientRuntime:true};
+  assert.equal(isRetryableRolloutRuntime(x),true);
+  for(const bad of [{...x,status:200},{...x,status:503},{...x,expectNew:false},{...x,retryTransientRuntime:false},{...x,body:{error:{code:"OTHER",message:body.error.message}}}])
+    assert.equal(isRetryableRolloutRuntime(bad),false);
+  const proof={previousSource:SHA,candidateSource:NEW,oldTables:75,newTables:76,oldWorkerOnOldSchema:true,oldWorkerOnNewSchema:true,newWorkerOnNewSchema:true,exactDisposableSchema:true,unchangedPrivileges:true};
+  assert.equal(assertMigrationFirstCompatibility(proof),true);
+  for(const flag of ["oldWorkerOnOldSchema","oldWorkerOnNewSchema","newWorkerOnNewSchema","exactDisposableSchema","unchangedPrivileges"])
+    assert.throws(()=>assertMigrationFirstCompatibility({...proof,[flag]:false}),/RECEIPT ONLY STOP/);
+});

@@ -49,10 +49,12 @@ jobs:
       - name: Install pinned dependencies BEFORE import-chain tests
         run: pnpm install --frozen-lockfile
       - name: Parse EXACT workflow YAML without executing it
-        run: ruby -e "require 'yaml'; YAML.parse_file(ARGV.fetch(0))" .github/workflows/ulc-linz-production-only-release.yml
+        run: |
+          ruby -e "require 'yaml'; ARGV.each { |p| YAML.parse_file(p) }" .github/workflows/ulc-linz-production-only-release.yml .github/workflows/ulc-linz-production-only-reconcile.yml
       - name: Test provider-free operator, source, route, saved-state and deployment fences
         run: |
           set -euo pipefail
+          node --check tooling/ulc-linz-production-only-reconcile.mjs
           node --check tooling/ulc-linz-production-only-contract.mjs
           node --check tooling/ulc-linz-production-only-release.mjs
           node --check tooling/ulc-linz-release-v2-admission.mjs
