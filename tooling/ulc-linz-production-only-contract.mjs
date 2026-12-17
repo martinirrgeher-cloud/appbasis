@@ -13,6 +13,8 @@ import {
   assertK05ImmutableLive,
 } from "./ulc-linz-k05-production-first-contract.mjs";
 
+import {RECONCILE_KIND,assertReconciledReceipt} from "./ulc-linz-production-only-reconcile.mjs";
+
 export const PERMANENT_WORKFLOW="ulc-linz-production-only-release.yml";
 export const PERMANENT_GO="ULC-PRODUCTION-ONLY-APPROVED";
 export const PERMANENT_EVIDENCE="ulc-linz-production-only-evidence";
@@ -50,6 +52,7 @@ export function assertPermanentPlan(){
  * not a local statement, a canary alone, or a proposed new GitHub deployment. */
 export function assertPreviousProductionReceipt({plan,receipt,statuses,run,jobs}={}){
   const b=plan?.baseline,details=receipt?.payload;
+  if(details?.kind===RECONCILE_KIND)return assertReconciledReceipt({plan,receipt,statuses,run,jobs});
   const isK05=b?.environment==="ulc-linz-k05-production-first-evidence";
   const expectedWorkflow=".github/workflows/"+(isK05
     ?"ulc-linz-k05-production-first-release.yml":PERMANENT_WORKFLOW);
