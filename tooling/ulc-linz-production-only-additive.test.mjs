@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {parseAdditiveColumns,verifyReusableAdditive,verifyV23Bootstrap,verifyAppliedAdditiveMigration,
   assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE,
-  V24_BASELINE,V24_MAIN,V24_HEAD,V24_BRANCH,V24_POLICY_BRANCH,V24_PATHS,V24_POLICY_PATHS,V24_MIGRATION,V24_BOOTSTRAP_MODE,V24_PROFILE_READY_SQL,verifyV24ProfileReady,isV24BackupCandidate,V24_BACKUP_NOT_BEFORE}
+  V24_BASELINE,V24_MAIN,V24_HEAD,V24_BRANCH,V24_POLICY_BRANCH,V24_PATHS,V24_POLICY_PATHS,V24_MIGRATION,V24_BOOTSTRAP_MODE,V24_PROFILE_READY_SQL,verifyV24ProfileReady,isV24BackupCandidate,V24_BACKUP_NOT_BEFORE,V24_POLICY_MAIN,V24_POLICY_HEAD,V24_RESTORE_RECOVERY_BRANCH,V24_RESTORE_RECOVERY_PATHS}
   from "./ulc-linz-production-only-additive.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
 import {projectReviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
@@ -146,4 +146,23 @@ test("V24 cannot reuse a successful backup created before signed V23 production"
   assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"2026-12-17T06:00:00Z"}),true);
   assert.equal(isV24BackupCandidate({conclusion:"failure",created_at:"2026-12-17T06:00:00Z"}),false);
   assert.equal(isV24BackupCandidate({conclusion:"success",created_at:"invalid"}),false);
+});
+
+test("AP5.1 offline restore recovery admits exactly three reviewed squashes, not any extra policy or workflow",()=>{
+  const finalPr=trusted(1103,main,head,V24_RESTORE_RECOVERY_BRANCH);
+  const pr=trusted(1004,V24_MAIN,V24_HEAD,V24_BRANCH);
+  const policy=trusted(1007,V24_POLICY_MAIN,V24_POLICY_HEAD,V24_POLICY_BRANCH);
+  const gate={verifiedPRGates:true,verifiedMainCI:true,verifiedReview:true,verifiedSourceTree:true};
+  const first={pr,previousSha:V24_BASELINE.sourceSha,...gate,changes:V24_PATHS};
+  const second={pr:policy,previousSha:V24_MAIN,...gate,changes:V24_POLICY_PATHS};
+  const ev={mode:V24_BOOTSTRAP_MODE,segments:[first,second],finalChanges:V24_RESTORE_RECOVERY_PATHS,verifiedFinalSourceTree:true};
+  const x={...input,baseline:V24_BASELINE,pr:finalPr,compare:{status:"ahead",total_commits:3,commits:[{sha:V24_MAIN},{sha:V24_POLICY_MAIN},{sha:main}]},
+    changes:[...new Map([...V24_PATHS,...V24_POLICY_PATHS,...V24_RESTORE_RECOVERY_PATHS].map(y=>[y.path,y])).values()],maintenanceEvidence:ev,additiveEvidence:undefined};
+  assert.equal(admitV2Release(x).sourceMode,V24_BOOTSTRAP_MODE);
+  for(const flag of Object.keys(gate))fail({...x,maintenanceEvidence:{...ev,segments:[first,{...second,[flag]:false}]}});
+  fail({...x,maintenanceEvidence:{...ev,segments:[first,{...second,pr:{...policy,head:{...policy.head,sha:head}}}]}});
+  fail({...x,maintenanceEvidence:{...ev,finalChanges:V24_RESTORE_RECOVERY_PATHS.slice(1)}});
+  fail({...x,compare:{...x.compare,commits:[{sha:V24_MAIN},{sha},{sha:main}]}});
+  fail({...x,changes:[...x.changes,{path:".github/workflows/another.yml",status:"M"}]});
+  fail({...x,issueComments:[]});
 });

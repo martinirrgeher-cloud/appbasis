@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
-import { ulcRestoreIntegritySql } from "./ulc-linz-k2-backup-plan.mjs";
+import { ulcRestoreIntegritySql, ulcOfflineRestoreFenceAclSql, ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS } from "./ulc-linz-k2-backup-plan.mjs";
 import { reconcileVideoLabStatisticsRestore } from "./ulc-linz-videolab-restore-reconciliation.mjs";
 import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 
@@ -218,6 +218,23 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(await verified(),false,"disabled catalog distance fence must fail");
     await query("ALTER TABLE public.ulc_linz_video_catalog ENABLE TRIGGER ulc_video_distance_catalog_fence");
     assert.equal(await verified(),true);
+    // K2 pg_dump/pg_restore use --no-acl; reproduce the default PUBLIC EXECUTE
+    // state, and prove that the *unchanged* integrity check rejects it until
+    // the offline-only fixed deny reconstruction runs. No source ACL proof.
+    for(const sig of ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS)await query("GRANT EXECUTE ON FUNCTION "+sig+" TO PUBLIC");
+    assert.equal(await verified(),false,"ACL-stripped restore must fail strict proof before reconstruction");
+    await query(ulcOfflineRestoreFenceAclSql());
+    assert.equal(await verified(),true,"fixed offline ACL reconstruction must satisfy exact V23 proof");
+    await query("ALTER TABLE public.ulc_linz_video_catalog DISABLE TRIGGER ulc_video_distance_catalog_fence");
+    await query(ulcOfflineRestoreFenceAclSql());
+    assert.equal(await verified(),false,"ACL reconstruction must never conceal a disabled fence");
+    await query("ALTER TABLE public.ulc_linz_video_catalog ENABLE TRIGGER ulc_video_distance_catalog_fence");
+    assert.equal(await verified(),true);
+    await query("CREATE FUNCTION public.k2_unrelated_function() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+    await query(ulcOfflineRestoreFenceAclSql());
+    assert.equal((await query("SELECT has_function_privilege('public','public.k2_unrelated_function()','EXECUTE') AS allowed"))[0]?.allowed,true);
+    await query("DROP FUNCTION public.k2_unrelated_function()");
+    await assert.rejects(admin.client.unsafe(ulcOfflineRestoreFenceAclSql()),/requires a disposable restore database/);
     // Historical Preview archives intentionally have the old minimal scope.
     const preview=await query(ulcRestoreIntegritySql("appbasis_ulc_linz_preview"));
     assert.equal(preview[0]?.restored_integrity_ok,true);

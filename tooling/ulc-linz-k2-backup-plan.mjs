@@ -29,6 +29,35 @@ export function ulcRequiredOwnerSchemaSql() {
 
 
 /**
+ * The K2 archive and isolated restore deliberately omit source ACLs. PostgreSQL
+ * therefore assigns default PUBLIC EXECUTE to restored functions. Reconstruct
+ * ONLY the fixed reviewed deny-EXECUTE fence permissions in the disposable DB,
+ * before the unchanged structural attestation. This is not a source ACL proof,
+ * not a role restoration, and not a production/quarantine promotion operation.
+ * Historical schemas may lack later functions; the structure gate independently
+ * rejects any missing required function, altered definition or disabled trigger.
+ */
+export const ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS=Object.freeze([
+  "public.ulc_linz_video_measurement_write_fence()",
+  "public.ulc_linz_video_erase_marked_athlete()",
+  "public.ulc_video_distance_fence()",
+  "public.ulc_video_distance_catalog_fence()",
+  "public.ulc_linz_video_athlete_selection_fence()",
+  "public.ulc_linz_video_statistic_delete(text,text)",
+  "public.ulc_linz_video_statistic_write_fence()"
+]);
+export function ulcOfflineRestoreFenceAclSql(){
+  const signatures=ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS.map(x=>"'"+x+"'").join(",");
+  return "DO $k2_offline_acl$ DECLARE signature text; BEGIN " +
+    "IF current_database()<>'ulc_k2_recovered' AND current_database() !~ '^ulc_k2_integrity_[0-9a-f]{12}$' THEN " +
+    "RAISE EXCEPTION 'K2 offline ACL reconstruction requires a disposable restore database'; END IF; " +
+    "FOREACH signature IN ARRAY ARRAY["+signatures+"] LOOP " +
+    "IF pg_catalog.to_regprocedure(signature) IS NOT NULL THEN " +
+    "EXECUTE 'REVOKE EXECUTE ON FUNCTION ' || signature || ' FROM PUBLIC'; END IF; " +
+    "END LOOP; END; $k2_offline_acl$;";
+}
+
+/**
  * Read-only structural integrity attestation for an isolated K2 restore.
  * It never scans or returns personal rows. For both the historical 69-table and current 70-table neondb
  * production layout, require all eight app owners, all five published write
@@ -421,6 +450,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       process.stdout.write(assertUlcBackupBucket(process.env.APPBASIS_ULC_R2_BUCKET) + "\n");
     } else if (command === "schema-sql") {
       process.stdout.write(ulcRequiredOwnerSchemaSql() + "\n");
+    } else if (command === "offline-fence-acl-sql") {
+      process.stdout.write(ulcOfflineRestoreFenceAclSql() + "\n");
     } else if (command === "restore-integrity-sql") {
       process.stdout.write(ulcRestoreIntegritySql(process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME) + "\n");
     } else if (command === "source") {
@@ -446,7 +477,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       );
       process.stdout.write("ok\n");
     } else {
-      throw new Error("Expected plan, endpoint, bucket, schema-sql, restore-integrity-sql, source, targets, key or lifecycle.");
+      throw new Error("Expected plan, endpoint, bucket, schema-sql, offline-fence-acl-sql, restore-integrity-sql, source, targets, key or lifecycle.");
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : "ULC backup input error.");
