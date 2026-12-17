@@ -194,3 +194,12 @@ test("offline restore reconstructs only reviewed function denials, after pg_rest
   assert.ok(a>=0&&b>a&&c>b);
   assert.match(restore,/test "\$STRUCTURE" = t/);
 });
+
+test("AP9 reports actual public table count and elapsed restore duration, without a new schema allowlist",()=>{
+ const restore=step("Restore actual ULC dump in network-disabled disposable PostgreSQL 18");
+ assert.match(restore,/SELECT count\(\*\) FROM pg_catalog\.pg_tables/);
+ assert.match(restore,/ULC K2 restored public tables: \$TABLE_COUNT/);
+ assert.match(restore,/RESTORE_STARTED=\$SECONDS/);
+ assert.match(restore,/SECONDS-RESTORE_STARTED/);
+ assert.ok(restore.indexOf('test "$STRUCTURE" = t')<restore.indexOf("TABLE_COUNT="));
+});

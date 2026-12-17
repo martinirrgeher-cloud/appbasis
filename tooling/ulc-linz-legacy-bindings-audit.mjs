@@ -96,12 +96,51 @@ export function classifyKnownPreviewNeonTarget(
     "MATCHES_PREVIEW_MAIN" : "HOST_MATCH_DATABASE_DIFFERENT";
 }
 
-export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,output=process.stdout}) {
+// Exact production host is already pinned by the M6 release contract.
+// Preview host is hash-pinned above. Roles and database names reflect the
+// protected T54/B31 Stage contract. Unknown targets must remain a failure.
+export function assertVerifiedStageIsolation({productionBindings,stageBindings,productionConfigs,stageConfigs,stageHostHashes=KNOWN_PREVIEW_MAIN_ENDPOINT_SHA256}={}) {
+ const prodHost="ep-crimson-boat-b1aqfjwf.c-5.eu-central-1.aws.neon.tech";
+ const names=["HYPERDRIVE","SECURITY_LOG_HYPERDRIVE"];
+ const prodRoles=["ulc_linz_application","ulc_linz_security_log_ingest"];
+ const stageRoles=["appbasis_ulc_linz_preview_application","appbasis_ulc_linz_preview_security_log"];
+ ensure([productionBindings,stageBindings,productionConfigs,stageConfigs].every(Array.isArray) &&
+   productionConfigs.length===2&&stageConfigs.length===2,"Stage isolation metadata incomplete");
+ const plain=(rows,name,value)=>{const b=unique(rows,name);return b?.type==="plain_text"&&b.text===value;};
+ ensure(plain(productionBindings,"APPBASIS_BASE_URL",CANONICAL_ORIGIN)&&
+   plain(stageBindings,"APPBASIS_BASE_URL",LEGACY_ORIGIN)&&
+   plain(stageBindings,"APPBASIS_RUNTIME_ENVIRONMENT","generated-preview-ulc-linz")&&
+   !productionBindings.some(b=>b?.name==="APPBASIS_RUNTIME_ENVIRONMENT")&&
+   [productionBindings,stageBindings].every(rows=>unique(rows,"BETTER_AUTH_SECRET")?.type==="secret_text"),
+   "Stage or Production runtime/auth binding drift");
+ const ids=[];
+ for(let i=0;i<2;i++){
+  for(const [rows,config,role,isStage] of [
+   [productionBindings,productionConfigs[i],prodRoles[i],false],
+   [stageBindings,stageConfigs[i],stageRoles[i],true]
+  ]){
+   const b=unique(rows,names[i]), x=config?.result, o=x?.origin;
+   ensure(config?.success===true&&b?.type==="hyperdrive"&&typeof b.id==="string"&&b.id.length>0&&
+     x?.id===b.id&&x.caching?.disabled===true&&o?.user===role&&Number(o.port??5432)===5432,
+     "Stage or Production Hyperdrive identity/role/cache drift");
+   ensure(isStage
+     ?classifyKnownPreviewNeonTarget(config,{allowedHostHashes:stageHostHashes,expectedDatabase:"appbasis_ulc_linz_preview"})==="MATCHES_PREVIEW_MAIN"
+     :o.host===prodHost&&o.database==="neondb",
+     "Stage or Production physical Neon origin drift");
+   ids.push(b.id);
+  }
+ }
+ ensure(new Set(ids).size===4&&
+   stageConfigs[0].result.origin.host===stageConfigs[1].result.origin.host,
+   "Stage or Production origin aliases or inconsistent audit endpoint");
+ return true;
+}
+export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,output=process.stdout,requireStageIsolation=false}) {
  ensure(ACCOUNT.test(accountId||""),"Cloudflare account ID invalid");
  ensure(typeof apiToken==="string"&&apiToken.length>=16,"Cloudflare read credential missing");
  const headers={Authorization:"Bearer "+apiToken};
  async function provider(path) {
-  const r=await fetchImpl(API+"/accounts/"+accountId+path,{method:"GET",headers,redirect:"manual"});
+  const r=await fetchImpl(API+"/accounts/"+accountId+path,{method:"GET",headers,redirect:"manual",signal:AbortSignal.timeout(30000)});
   ensure(r?.status===200,"Cloudflare GET unavailable");
   let v;try{v=await r.json();}catch{throw new Error("Cloudflare JSON invalid");}
   ensure(v?.success===true,"Cloudflare API read invalid");
@@ -128,13 +167,30 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
  ensure(appCanonical.length===1,"canonical application binding missing");
  let physicalOriginComparison="UNKNOWN";
  let knownPreviewTarget="UNKNOWN";
+ let stageIsolationVerified=false;
  if(appLegacy.length===1) {
   const [canonicalConfig,legacyConfig]=await Promise.all([
    provider("/hyperdrive/configs/"+encodeURIComponent(appCanonical[0].id)),
    provider("/hyperdrive/configs/"+encodeURIComponent(appLegacy[0].id)),
   ]);
   physicalOriginComparison=compareHyperdriveOrigins(canonicalConfig,legacyConfig);
-  knownPreviewTarget=classifyKnownPreviewNeonTarget(legacyConfig);
+  knownPreviewTarget=classifyKnownPreviewNeonTarget(legacyConfig,{expectedDatabase:"appbasis_ulc_linz_preview"});
+ }
+ if(requireStageIsolation){
+  const readAll=async s=>Promise.all(["HYPERDRIVE","SECURITY_LOG_HYPERDRIVE"].map(name=>{
+   const binding=unique(s.details.result.resources.bindings,name);
+   ensure(binding?.type==="hyperdrive"&&typeof binding.id==="string"&&binding.id.length>0,"required active binding missing");
+   return provider("/hyperdrive/configs/"+encodeURIComponent(binding.id));
+  }));
+  const [productionConfigs,stageConfigs]=await Promise.all([readAll(canonical),readAll(legacy)]);
+  stageIsolationVerified=assertVerifiedStageIsolation({
+   productionBindings:canonical.details.result.resources.bindings,
+   stageBindings:legacy.details.result.resources.bindings,
+   productionConfigs,stageConfigs,
+  });
+  const [prodAfter,stageAfter]=await Promise.all([state(CANONICAL_WORKER),state(LEGACY_WORKER)]);
+  ensure(prodAfter.versionId===canonical.versionId&&stageAfter.versionId===legacy.versionId,
+    "active versions changed during Stage isolation audit");
  }
  const canonicalSource=canonical.details.result?.annotations?.["workers/message"];
  const legacySource=legacy.details.result?.annotations?.["workers/message"];
@@ -142,6 +198,7 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
   ...comparison,
   physicalApplicationOrigin:physicalOriginComparison,
   knownPreviewTarget,
+  stageIsolationVerified,
   canonicalReleaseTagged:typeof canonicalSource==="string"&&canonicalSource.startsWith(marker),
   legacyProductionTagged:typeof legacySource==="string"&&legacySource.startsWith(marker),
   canonicalWorker:CANONICAL_WORKER,legacyWorker:LEGACY_WORKER,
@@ -154,6 +211,7 @@ export async function inspectLegacyBindings({fetchImpl=fetch,accountId,apiToken,
   "- Application Hyperdrive Neon origin comparison: **"+summary.physicalApplicationOrigin+"**",
   "- Historical Worker points to independently inventoried Neon preview main: **"+summary.knownPreviewTarget+"** (schema readiness NOT inferred)",
   "- Security log database binding: **"+summary.securityLogDatabaseBinding+"**",
+  "- Strict Stage isolation: "+(summary.stageIsolationVerified?"PASS":"NOT_REQUESTED"),
   "- Canonical configured base URL: "+summary.canonicalConfiguredBaseUrl,
   "- Historical configured base URL: **"+summary.legacyConfiguredBaseUrl+"**",
   "- Auth secret binding on historical Worker: "+summary.authenticationSecretBinding,

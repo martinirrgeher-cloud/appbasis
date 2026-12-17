@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import {summarizeBindingComparison,inspectLegacyBindings,compareHyperdriveOrigins,classifyKnownPreviewNeonTarget} from "./ulc-linz-legacy-bindings-audit.mjs";
+import {summarizeBindingComparison,inspectLegacyBindings,compareHyperdriveOrigins,classifyKnownPreviewNeonTarget,assertVerifiedStageIsolation} from "./ulc-linz-legacy-bindings-audit.mjs";
 import {CANONICAL_WORKER,LEGACY_WORKER,CANONICAL_ORIGIN,LEGACY_ORIGIN} from "./ulc-linz-canonical-origin-audit.mjs";
 const prodVersion="11111111-1111-4111-8111-111111111111";
 const oldVersion="22222222-2222-4222-8222-222222222222";
@@ -99,4 +99,28 @@ test("preview-main mapping requires independent endpoint hash and exact database
  assert.equal(classifyKnownPreviewNeonTarget(mk("ep-other.c-1.eu-central-1.aws.neon.test","neondb"),options),"OTHER_TARGET");
  assert.equal(classifyKnownPreviewNeonTarget({success:true,result:{origin:null}},options),"UNKNOWN");
  assert.equal(classifyKnownPreviewNeonTarget(mk(host,"neondb"),{allowedHostHashes:["invalid"]}),"UNKNOWN");
+});
+
+test("AP9 Stage proof rejects shared binding, wrong role, runtime and physical origin",()=>{
+ const p=structuredClone(prod.result.resources.bindings);
+ const s=structuredClone(old.result.resources.bindings);
+ s[1].id="stage-log-id";
+ s.push({name:"APPBASIS_RUNTIME_ENVIRONMENT",type:"plain_text",text:"generated-preview-ulc-linz"});
+ const cfg=(id,host,database,user)=>({success:true,result:{id,caching:{disabled:true},origin:{host,database,user,port:5432}}});
+ const ph="ep-crimson-boat-b1aqfjwf.c-5.eu-central-1.aws.neon.tech";
+ const sh="ep-synthetic-stage.c-1.eu-central-1.aws.neon.test";
+ const args={productionBindings:p,stageBindings:s,stageHostHashes:[createHash("sha256").update(sh).digest("hex")],
+  productionConfigs:[cfg("prod-app-id",ph,"neondb","ulc_linz_application"),cfg("log-id",ph,"neondb","ulc_linz_security_log_ingest")],
+  stageConfigs:[cfg("legacy-app-id",sh,"appbasis_ulc_linz_preview","appbasis_ulc_linz_preview_application"),cfg("stage-log-id",sh,"appbasis_ulc_linz_preview","appbasis_ulc_linz_preview_security_log")]};
+ assert.equal(assertVerifiedStageIsolation(args),true);
+ assert.throws(()=>assertVerifiedStageIsolation({...args,stageHostHashes:undefined}),/physical Neon origin drift/);
+ for(const mutate of [
+  x=>x.stageConfigs[0].result.origin.host=ph,
+  x=>x.stageConfigs[1].result.origin.user="ulc_linz_security_log_ingest",
+  x=>x.stageConfigs[0].result.origin.database="neondb",
+  x=>x.stageConfigs[0].result.caching.disabled=false,
+  x=>x.stageBindings[1].id="log-id",
+  x=>x.stageBindings.pop(),
+  x=>x.productionConfigs[1].result.origin.host=sh,
+ ]){const x=structuredClone(args);mutate(x);assert.throws(()=>assertVerifiedStageIsolation(x));}
 });

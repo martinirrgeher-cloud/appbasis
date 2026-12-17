@@ -88,7 +88,7 @@ async function requireResponse(response, label, allow404 = false) {
 }
 
 export async function inspectCloudflareOrigins({
-  fetchImpl = fetch, accountId, apiToken, output = process.stdout,
+  fetchImpl = fetch, accountId, apiToken, output = process.stdout, verifyStageIsolation,
 }) {
   ensure(ID.test(accountId || ""), "Cloudflare account ID invalid");
   ensure(typeof apiToken === "string" && apiToken.length >= 16,
@@ -98,7 +98,7 @@ export async function inspectCloudflareOrigins({
     const url = API_BASE + "/accounts/" + accountId + path;
     // Do not change method, pass arbitrary paths, log the provider payload,
     // or forward protected authentication headers to either public origin.
-    const response = await fetchImpl(url, { method: "GET", headers, redirect: "manual" });
+    const response = await fetchImpl(url, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(30000) });
     return requireResponse(response, path, allow404);
   }
   const [account,canonical,legacy] = await Promise.all([
@@ -108,7 +108,7 @@ export async function inspectCloudflareOrigins({
   ]);
   async function publicRead(url, expectJson = false) {
     const response = await fetchImpl(url, {
-      method: "GET", redirect: "manual",
+      method: "GET", redirect: "manual", signal: AbortSignal.timeout(30000),
       headers: { Accept: expectJson ? "application/json" : "text/html" },
     });
     let body;
@@ -127,10 +127,24 @@ export async function inspectCloudflareOrigins({
     publicRead(LEGACY_ORIGIN + "/"),
     publicRead(LEGACY_ORIGIN + "/api/health", true),
   ]);
-  const result = inspectCanonicalOrigin({
+  let result = inspectCanonicalOrigin({
     account, canonical, legacy, canonicalPage, canonicalHealth,
     legacyPage, legacyHealth,
   });
+  // A second public login is acceptable ONLY as the explicitly verified Stage.
+  // Never infer isolation from HTML, a different Hyperdrive ID or a tag alone.
+  if (verifyStageIsolation !== undefined) {
+    ensure(typeof verifyStageIsolation === "function", "invalid Stage verifier");
+    ensure(result.legacyStatus === "SECOND_PUBLIC_ENTRY" &&
+      legacy?.result?.subdomain?.previews_enabled === false &&
+      Array.isArray(legacy.result.references?.domains) &&
+      legacy.result.references.domains.length === 0 &&
+      typeof legacyPage.body === "string" && legacyPage.body.includes('id="login-form"') &&
+      legacyHealth.status === 200 && legacyHealth.body?.status === "ok" &&
+      legacyHealth.body?.appId === "ulc-linz", "expected Stage entry not healthy or routing drift");
+    ensure(await verifyStageIsolation() === true, "Stage isolation not proven");
+    result = Object.freeze({...result, legacyStatus:"VERIFIED_STAGE_ENTRY", needsLegacyRemediation:false});
+  }
   const lines = [
     "### ULC Linz canonical-origin audit (read only)",
     "- Canonical production entry: " + result.canonicalOrigin,
@@ -154,6 +168,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   inspectCloudflareOrigins({
     accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
     apiToken: process.env.CLOUDFLARE_API_TOKEN,
+    verifyStageIsolation: async () => {
+      const {inspectLegacyBindings} = await import("./ulc-linz-legacy-bindings-audit.mjs");
+      const proof = await inspectLegacyBindings({
+        accountId:process.env.CLOUDFLARE_ACCOUNT_ID,
+        apiToken:process.env.CLOUDFLARE_API_TOKEN,
+        requireStageIsolation:true,
+      });
+      return proof.stageIsolationVerified === true;
+    },
   }).catch((error) => {
     // Do not log request errors or API responses which could contain tokens.
     console.error(error instanceof Error ? error.message : "ULC origin audit failed");

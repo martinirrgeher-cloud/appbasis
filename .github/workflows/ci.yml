@@ -329,7 +329,7 @@ jobs:
         run: node --test ./tooling/ulc-linz-t27-next-production-state.test.mjs
 
       - name: Verify the one canonical ULC production hostname and GET-only dual-Worker monitor
-        run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs
+        run: node --test ./tooling/ulc-linz-canonical-origin-audit.test.mjs ./tooling/ulc-linz-legacy-bindings-audit.test.mjs ./tooling/ulc-linz-backup-freshness.test.mjs
 
       - name: Validate historical class-A release plans and state checker (OFFLINE)
         run: node --test ./tooling/ulc-linz-standard-release.test.mjs
