@@ -5,6 +5,7 @@
  */
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {OPS_MODE,verifyReviewedOpsChain} from "./ulc-linz-production-only-maintenance.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyReviewedF11CumulativeBridge}
   from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
@@ -394,7 +395,7 @@ export function verifyAp57CoordinatedTransition({baseline,mainSha,compare,
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,confirmation}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -453,7 +454,11 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree})
     :Array.isArray(changes)&&changes.some(x=>ADDITIVE_DECLARATION.test(x.path))
       ?verifyReusableAdditive({baseline,compare,mainSha,finalPr:pr,changes,evidence:additiveEvidence,safePath}):null;
-  const maintenance=maintenanceEvidence===undefined||additive!==null||
+  const ops=maintenanceEvidence?.mode===OPS_MODE?verifyReviewedOpsChain({
+    baseline,mainSha,compare,segments:maintenanceEvidence.segments,finalPr:pr,
+    finalChanges:maintenanceEvidence.finalChanges,verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,
+    changes,safePath,confirmation}):null;
+  const maintenance=maintenanceEvidence===undefined||ops!==null||additive!==null||
     retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
@@ -464,7 +469,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
       allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
-  must(oneSquash||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
+  must(oneSquash||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -508,7 +513,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "cumulative changed paths missing from exact reviewed segments");
   }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -520,6 +525,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!ops||risk==="CRITICAL","reviewed maintenance must preserve CRITICAL release risk");
   must(!retirement||risk==="CRITICAL",
     "pinned historical critical workflow and security changes must remain CRITICAL");
   must(!f11||risk==="CRITICAL",
@@ -543,7 +549,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });

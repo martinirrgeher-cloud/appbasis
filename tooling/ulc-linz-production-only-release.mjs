@@ -14,6 +14,7 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {OPS_MODE,maybeOpsMaintenance} from "./ulc-linz-production-only-maintenance.mjs";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
@@ -361,7 +362,13 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     x.path==="docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"||
     x.path==="tooling/fixtures/ulc-linz-production-only-first-release.json"||
     x.path==="releases/ulc-linz/production-only/current.json");
-  const requirePolicy=requiresSourcePolicy(v3Candidate
+  const opsCandidate=compare.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
+    compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
+    compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===sha&&
+    compare.commits.slice(0,-1).some((commit,i)=>maybeOpsMaintenance(readChangedPaths(
+      (i===0?baseline.sourceSha:compare.commits[i-1].sha)+".."+commit.sha)));
+  // Each protected predecessor still requires its own source-policy run below.
+  const requirePolicy=requiresSourcePolicy(v3Candidate||opsCandidate
     ?readChangedPaths(sha+"^1.."+sha):changes);
   const checkConfigs={
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
@@ -595,7 +602,10 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
-      const verifiedSourceTree=additiveBootstrapCandidate
+      const verifiedSourceTree=opsCandidate
+        ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
+          mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
+        :additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :ap57Candidate
@@ -615,9 +625,12 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
+      ...(opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
+        prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
+        files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
       ...(additiveBootstrapCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
         prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
         files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
@@ -646,7 +659,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
   const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,
-    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence});
+    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,
+    confirmation:env("PRODUCTION_OPERATOR_GO")});
   if(!reconciled)return admitted;
   const fullChanges=readChangedPaths(liveBaseline.sourceSha+".."+sha);
   // Preserve all cumulative paths and critical risk; only the proven

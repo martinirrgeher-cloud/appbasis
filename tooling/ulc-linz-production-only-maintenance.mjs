@@ -1,0 +1,97 @@
+/** Bounded reviewed maintenance. Pure; no provider access or DDL. */
+import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {assertMigrationFirstCompatibility} from "./ulc-linz-production-only-reconcile.mjs";
+export const OPS_MODE="reviewed-ops-and-app-chain";
+export const CRITICAL_GO_PREFIX="ULC-PRODUCTION-ONLY-APPROVED:";
+const SHA=/^[a-f0-9]{40}$/;
+const HEX=/^[a-f0-9]{64}$/;
+const must=(ok,why)=>{if(!ok)throw Error("ULC RELEASE V2 STOP: "+why);};
+export const exactCriticalGo=(confirmation,sha)=>SHA.test(sha||"")&&confirmation===CRITICAL_GO_PREFIX+sha;
+const ciPaths=new Set([".github/workflows/ci.yml","tooling/ci-exact-head-contract.test.mjs",
+  "tooling/ci-ulc-scope.mjs","docs/ULC-LINZ-PLUS-DELIVERY.md"]);
+const ap9Paths=new Set([".github/workflows/ci.yml",".github/workflows/ulc-linz-canonical-origin-audit.yml",
+  ".github/workflows/ulc-linz-k2-offline-restore.yml","docs/ULC-LINZ-CANONICAL-URL.md",
+  "tooling/ULC-LINZ-RELEASE.md","tooling/ulc-linz-backup-freshness.mjs",
+  "tooling/ulc-linz-backup-freshness.test.mjs","tooling/ulc-linz-canonical-origin-audit.mjs",
+  "tooling/ulc-linz-canonical-origin-audit.test.mjs","tooling/ulc-linz-k2-offline-restore-workflow.test.mjs",
+  "tooling/ulc-linz-legacy-bindings-audit.mjs","tooling/ulc-linz-legacy-bindings-audit.test.mjs"]);
+const transitionPaths=new Set([".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"]);
+const transitionAdds=new Set(["tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs"]);
+const ap9Adds=new Set(["tooling/ulc-linz-backup-freshness.mjs","tooling/ulc-linz-backup-freshness.test.mjs"]);
+const valid=changes=>Array.isArray(changes)&&changes.length>0&&changes.length<=150&&
+  new Set(changes.map(x=>x?.path)).size===changes.length&&
+  changes.every(x=>typeof x.path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(x.path)&&
+    !x.path.startsWith("/")&&!x.path.includes("//")&&!x.path.split("/").includes("..")&&["A","M"].includes(x.status));
+const exact=(changes,paths,adds)=>valid(changes)&&changes.length===paths.size&&
+  changes.every(x=>paths.has(x.path)&&x.status===(adds.has(x.path)?"A":"M"));
+export const isCiMaintenance=changes=>valid(changes)&&changes.length<=ciPaths.size&&
+  changes.every(x=>x.status==="M"&&ciPaths.has(x.path))&&
+  changes.some(x=>x.path!=="docs/ULC-LINZ-PLUS-DELIVERY.md");
+export const maybeOpsMaintenance=changes=>isCiMaintenance(changes)||
+  exact(changes,ap9Paths,ap9Adds)||exact(changes,transitionPaths,transitionAdds);
+const isAp9=s=>s.previousSha==="6b778225fac98965d0186da29846462e1bf488b2"&&
+  s.pr.number===1005&&s.pr.merge_commit_sha==="e3337f0d4f66d018f062224532d91df04d998934"&&
+  s.pr.head.sha==="26e5c61ecd435761bae3e8f123f1a77ae9202f1d"&&exact(s.changes,ap9Paths,ap9Adds);
+const isTransition=s=>s.previousSha==="e3337f0d4f66d018f062224532d91df04d998934"&&
+  s.pr.head.ref==="audit/ulc-ap10-b-reviewed-release-20261217"&&exact(s.changes,transitionPaths,transitionAdds);
+const identity=(pr,sha)=>pr?.merged===true&&typeof pr.merged_at==="string"&&
+  Number.isSafeInteger(pr.number)&&pr.number>0&&pr.merge_commit_sha===sha&&
+  pr.base?.ref==="main"&&pr.user?.login==="martinirrgeher-cloud"&&
+  pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+  pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&SHA.test(pr.head?.sha||"");
+const safeApp=(changes,safePath,base,head)=>valid(changes)&&changes.length<=60&&
+  changes.every(x=>safePath(x.path))&&changes.some(x=>x.path.startsWith("apps/ulc-linz/worker/"))&&
+  ["FAST","STANDARD"].includes(classifyReleaseChanges(changes,{baseSha:base,headSha:head}).risk);
+export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalPr,finalChanges,
+  verifiedFinalSourceTree,changes,safePath,confirmation}={}){
+  must(SHA.test(baseline?.sourceSha||"")&&SHA.test(mainSha||"")&&
+    exactCriticalGo(confirmation,mainSha)&&typeof safePath==="function"&&
+    compare?.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
+    compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
+    compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===mainSha&&
+    Array.isArray(segments)&&segments.length===compare.total_commits-1&&
+    identity(finalPr,mainSha)&&verifiedFinalSourceTree===true,
+    "ops maintenance requires bounded exact reviewed chain and explicit SHA-bound critical Production GO");
+  let previous=baseline.sourceSha,ops=false,transition=false;
+  const seen=new Set([previous]),cumulative=new Map();
+  const accumulate=list=>{for(const x of list){
+    const old=cumulative.get(x.path);
+    must(!(old&&x.status==="A"),"unexpected repeated addition in reviewed ops chain");
+    cumulative.set(x.path,old==="A"?"A":x.status);
+  }};
+  for(let i=0;i<segments.length;i++){
+    const s=segments[i],sha=compare.commits[i]?.sha;
+    must(SHA.test(sha||"")&&!seen.has(sha)&&s?.previousSha===previous&&identity(s.pr,sha)&&
+      s.verifiedPRGates===true&&s.verifiedReview===true&&s.verifiedMainCI===true&&s.verifiedSourceTree===true,
+      "ops predecessor identity, exact tree, review or CI missing");
+    const initial=isTransition(s),maintenance=isCiMaintenance(s.changes)||isAp9(s)||initial;
+    must(!initial||(!transition&&i===1&&isAp9(segments[0])&&baseline.sourceSha===segments[0].previousSha),
+      "AP10 policy introduction requires exact previously reviewed AP9 predecessor");
+    must(maintenance||safeApp(s.changes,safePath,previous,sha),"unlisted or protected ops predecessor");
+    transition||=initial;ops||=maintenance;accumulate(s.changes);seen.add(sha);previous=sha;
+  }
+  must(ops&&!seen.has(mainSha)&&safeApp(finalChanges,safePath,previous,mainSha),
+    "ops-only or protected final update cannot trigger a Worker release");
+  accumulate(finalChanges);
+  must(valid(changes)&&changes.length===cumulative.size&&changes.every(x=>cumulative.get(x.path)===x.status),
+    "ops cumulative path/status inventory differs from reviewed segments");
+  return Object.freeze({sourceMode:OPS_MODE});
+}
+
+// Validates evidence fields only; independently verify the actual isolated CI
+// run and artifact bytes first. No rehearsal, DDL, or authorization here.
+export function assertBoundMigrationEvidence({expected,proof,verifiedRun,artifactSha256}={}){
+  must(expected&&proof&&verifiedRun&&SHA.test(expected.previousSource||"")&&
+    SHA.test(expected.candidateSource||"")&&expected.previousSource!==expected.candidateSource&&
+    HEX.test(expected.migrationSha256||"")&&HEX.test(expected.oldSchemaSha256||"")&&
+    HEX.test(expected.targetSchemaSha256||"")&&expected.oldSchemaSha256!==expected.targetSchemaSha256&&
+    Number.isSafeInteger(expected.fromVersion)&&expected.fromVersion>0&&expected.toVersion===expected.fromVersion+1&&
+    HEX.test(artifactSha256||"")&&proof.artifactSha256===artifactSha256&&
+    ["previousSource","candidateSource","migrationSha256","oldSchemaSha256","targetSchemaSha256","fromVersion","toVersion"].every(k=>proof[k]===expected[k])&&
+    Number.isSafeInteger(verifiedRun.id)&&verifiedRun.id>0&&proof.runId===verifiedRun.id&&
+    verifiedRun.headSha===expected.candidateSource&&verifiedRun.conclusion==="success"&&
+    verifiedRun.attempt===1&&verifiedRun.isolated===true&&verifiedRun.artifactVerified===true&&
+    proof.oldWorkerProtectedRoutes===true&&proof.newWorkerProtectedRoutes===true&&proof.rollbackCompatible===true,
+    "migration evidence missing, stale, wrong source/schema/SQL, unverified artifact or incompatible rollback");
+  return assertMigrationFirstCompatibility(proof);
+}

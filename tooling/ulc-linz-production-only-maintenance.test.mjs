@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {OPS_MODE,exactCriticalGo,isCiMaintenance,verifyReviewedOpsChain,assertBoundMigrationEvidence} from "./ulc-linz-production-only-maintenance.mjs";
+const a="a".repeat(40),b="b".repeat(40),c="c".repeat(40),d="d".repeat(40),h="e".repeat(64);
+const pr=(sha,n)=>({number:n,merged:true,merged_at:"2026-12-17T20:00:00Z",merge_commit_sha:sha,
+  base:{ref:"main"},head:{sha:d,repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}},
+  user:{login:"martinirrgeher-cloud"}});
+const ci=[{path:".github/workflows/ci.yml",status:"M"}],app=[{path:"apps/ulc-linz/worker/u12-ui.ts",status:"M"}];
+const s={pr:pr(b,101),previousSha:a,changes:ci,verifiedPRGates:true,verifiedReview:true,verifiedMainCI:true,verifiedSourceTree:true};
+const good={baseline:{sourceSha:a},mainSha:c,compare:{status:"ahead",total_commits:2,commits:[{sha:b},{sha:c}]},
+  segments:[s],finalPr:pr(c,102),finalChanges:app,verifiedFinalSourceTree:true,changes:[...ci,...app],
+  safePath:p=>p==="apps/ulc-linz/worker/u12-ui.ts",confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+c};
+test("AP10-B bounded CI maintenance requires exact critical GO and verified tree, then real app",()=>{
+  assert.equal(verifyReviewedOpsChain(good).sourceMode,OPS_MODE);
+  assert.equal(exactCriticalGo(good.confirmation,c),true);
+  assert.equal(exactCriticalGo(good.confirmation,b),false);
+  const bad=x=>assert.throws(()=>verifyReviewedOpsChain({...good,...x}),/ULC RELEASE V2 STOP/);
+  bad({confirmation:"ULC-PRODUCTION-ONLY-APPROVED"});bad({verifiedFinalSourceTree:false});
+  bad({changes:app});bad({finalChanges:ci});bad({finalPr:{...good.finalPr,merged:false}});
+  for(const field of ["verifiedPRGates","verifiedReview","verifiedMainCI","verifiedSourceTree"])
+    bad({segments:[{...s,[field]:false}]});
+  for(const changes of [[{path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"}],
+    [{path:".github/workflows/ulc-linz-production-only-release.yml",status:"M"}],
+    [{path:".github/workflows/ci.yml",status:"D"}],[{path:"tooling/ci-ulc-scope.mjs",status:"A"}],
+    [...ci,{path:"apps/ulc-linz/worker/ui.ts",status:"M"}]]) {
+    assert.equal(isCiMaintenance(changes),false);
+    bad({segments:[{...s,changes}],changes:[...changes,...app]});
+  }
+  bad({segments:[{...s,previousSha:d}]});
+  bad({segments:[{...s,pr:{...s.pr,head:{...s.pr.head,repo:{full_name:"other/repo"}}}}]});
+});
+test("AP10-B migration evidence binds both Worker sources, exact SQL/schema, run and rollback",()=>{
+  const expected={previousSource:a,candidateSource:b,migrationSha256:h,oldSchemaSha256:"1".repeat(64),
+    targetSchemaSha256:"2".repeat(64),fromVersion:24,toVersion:25};
+  const verifiedRun={id:123,headSha:b,conclusion:"success",attempt:1,isolated:true,artifactVerified:true};
+  const proof={...expected,artifactSha256:h,runId:123,oldTables:76,newTables:77,
+    oldWorkerOnOldSchema:true,oldWorkerOnNewSchema:true,newWorkerOnNewSchema:true,
+    exactDisposableSchema:true,unchangedPrivileges:true,oldWorkerProtectedRoutes:true,
+    newWorkerProtectedRoutes:true,rollbackCompatible:true};
+  const good={expected,proof,verifiedRun,artifactSha256:h};
+  assert.equal(assertBoundMigrationEvidence(good),true);
+  for(const [key,value] of Object.entries({candidateSource:c,migrationSha256:"3".repeat(64),
+    targetSchemaSha256:"4".repeat(64),runId:124,oldWorkerOnNewSchema:false,rollbackCompatible:false,
+    oldWorkerProtectedRoutes:false,artifactSha256:"5".repeat(64)}))
+    assert.throws(()=>assertBoundMigrationEvidence({...good,proof:{...proof,[key]:value}}),/STOP/);
+  for(const delta of [{conclusion:"failure"},{headSha:c},{artifactVerified:false},{isolated:false},{attempt:2}])
+    assert.throws(()=>assertBoundMigrationEvidence({...good,verifiedRun:{...verifiedRun,...delta}}),/STOP/);
+});
