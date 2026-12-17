@@ -158,7 +158,10 @@ test("AP5.1 receipt-only workflow has no deploy, upload, DDL or provider write t
   assert.match(w,/environment: m4-dr/);
   assert.match(w,/group: m6-ulc-production-runtime-config/);
   assert.match(w,/ULC-AP51-RECEIPT-ONLY-APPROVED/);
-  assert.doesNotMatch(w,/CLOUDFLARE_API_WRITE_TOKEN|wrangler|\.mjs (?:upload|deploy|preflight|build|record)\b/i);
+  // Comments are not executable workflow configuration. Retain all checks
+  // on every non-comment line, including env definitions and shell commands.
+  const executable=w.split("\n").filter(line=>!/^\s*#/.test(line)).join("\n");
+  assert.doesNotMatch(executable,/CLOUDFLARE_API_WRITE_TOKEN|wrangler|\.mjs (?:upload|deploy|preflight|build|record)\b/i);
   assert.match(w,/\.mjs reconcile-check/);
   assert.match(w,/\.mjs reconcile-record/);
   const proof=runner.slice(runner.indexOf("async function reconcileProof(){"),runner.indexOf("async function cleanup(){"));
