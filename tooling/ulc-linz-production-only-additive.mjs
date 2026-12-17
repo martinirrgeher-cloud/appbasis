@@ -484,6 +484,75 @@ export const V24_PRIVACY_PATHS=Object.freeze([
     "status": "M"
   }
 ].map(Object.freeze));
+export const V24_PRIVACY_MAIN="9f0b731c7f30c4acbb185b6cd5f067f571dd96d8";
+export const V24_PRIVACY_HEAD="667e37255d09e0be0fd41dde30c4114b635ceb58";
+export const V24_WORKER_RECOVERY_BRANCH="security/ulc-ap51-v24-worker-transition-recovery-20261217";
+export const V24_WORKER_RECOVERY_PATHS=Object.freeze([
+  {
+    "path": "tooling/ulc-linz-production-only-additive.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-release.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-workflow.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ULC-LINZ-RELEASE.md",
+    "status": "M"
+  }
+].map(Object.freeze));
+export const V24_FAILED_PREFLIGHT_RUN=50136613090;
+export const V24_FAILED_PREFLIGHT_JOB=154597754032;
+
+// One-time, exact failed attempt: no upload, traffic change or new receipt.
+// This is NOT a successful old Worker health check and is not used after
+// switching traffic. Source/DB/origin/backup/receipt fences remain required.
+export function isV24OldWorkerRecovery({plan,live,dbEvidence,previousMainSha,run,jobs}={}){
+  if(plan?.sourceMode!==V24_BOOTSTRAP_MODE||
+    !Object.entries(V24_BASELINE).every(([key,value])=>plan?.baseline?.[key]===value)||
+    JSON.stringify(plan.additiveMigration)!==JSON.stringify(V24_MIGRATION)||
+    previousMainSha!==V24_PRIVACY_MAIN||!SHA.test(plan.reviewed?.sourceSha||"")||
+    plan.reviewed.sourceSha===V24_PRIVACY_MAIN||
+    live?.productionVersion!==V24_BASELINE.productionVersion||
+    dbEvidence?.tableCount!==76||dbEvidence.role!=="ulc_linz_application"||
+    dbEvidence.additiveMigrationVerified!==true||
+    run?.id!==V24_FAILED_PREFLIGHT_RUN||run.head_sha!==V24_PRIVACY_MAIN||
+    run.path!==".github/workflows/ulc-linz-production-only-release.yml"||
+    run.repository?.full_name!=="martinirrgeher-cloud/appbasis"||
+    run.head_branch!=="main"||run.event!=="workflow_dispatch"||run.run_attempt!==1||
+    run.status!=="completed"||run.conclusion!=="failure"||
+    jobs?.total_count!==1||jobs.jobs?.length!==1)return false;
+  const job=jobs.jobs[0];
+  if(job.id!==V24_FAILED_PREFLIGHT_JOB||job.run_id!==run.id||
+    job.head_sha!==V24_PRIVACY_MAIN||job.name!=="production-only-worker"||
+    job.status!=="completed"||job.conclusion!=="failure"||
+    !Array.isArray(job.steps))return false;
+  const exactStep=(number,name,conclusion)=>job.steps.filter(s=>s.number===number&&s.name===name&&s.status==="completed"&&s.conclusion===conclusion).length===1;
+  return exactStep(6,"Offline Admission, source pins, exact permanent tests and Wrangler CLI syntax","success")&&
+    exactStep(7,"READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup","failure")&&
+    exactStep(8,"OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)","skipped")&&
+    exactStep(9,"Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)","skipped")&&
+    exactStep(10,"Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON","skipped")&&
+    exactStep(11,"Sign independent Permanent Production-only LIVE receipt; user Fachabnahme and Stage mirroring still separate","skipped");
+}
+// Only the existing old Worker's exact generic fail-closed JSON envelope.
+// No 2xx, redirect, HTML/CDN error, 502/503 or arbitrary response accepted.
+export function isV24OldWorkerDenied({status,body,recovery=false,expectNew=false}={}){
+  if(status===401||status===403)return true;
+  return recovery===true&&expectNew===false&&status===500&&
+    body!==null&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===1&&
+    body.error!==null&&typeof body.error==="object"&&!Array.isArray(body.error)&&
+    Object.keys(body.error).length===2&&body.error.code==="INTERNAL_ERROR"&&
+    body.error.message==="The generated application request failed.";
+}
 export function isV24BootstrapCandidate({baseline,compare,mainSha,finalPr}={}){
   if(!Object.entries(V24_BASELINE).every(([key,value])=>baseline?.[key]===value)||
     !SHA.test(mainSha||"")||mainSha===V24_MAIN||compare?.status!=="ahead"||
@@ -494,7 +563,9 @@ export function isV24BootstrapCandidate({baseline,compare,mainSha,finalPr}={}){
     (compare.total_commits===3&&compare.commits[1]?.sha===V24_POLICY_MAIN&&
       mainSha!==V24_POLICY_MAIN&&finalPr.head.ref===V24_RESTORE_RECOVERY_BRANCH)||
     (compare.total_commits===4&&compare.commits[1]?.sha===V24_POLICY_MAIN&&compare.commits[2]?.sha===V24_RESTORE_RECOVERY_MAIN&&
-      mainSha!==V24_RESTORE_RECOVERY_MAIN&&finalPr.head.ref===V24_PRIVACY_BRANCH);
+      mainSha!==V24_RESTORE_RECOVERY_MAIN&&finalPr.head.ref===V24_PRIVACY_BRANCH)||
+    (compare.total_commits===5&&compare.commits[1]?.sha===V24_POLICY_MAIN&&compare.commits[2]?.sha===V24_RESTORE_RECOVERY_MAIN&&
+      compare.commits[3]?.sha===V24_PRIVACY_MAIN&&mainSha!==V24_PRIVACY_MAIN&&finalPr.head.ref===V24_WORKER_RECOVERY_BRANCH);
 }
 export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,finalChanges,verifiedFinalSourceTree,changes}={}){
   must(isV24BootstrapCandidate({baseline,compare,mainSha,finalPr})&&Array.isArray(segments)&&segments.length===compare.total_commits-1,
@@ -505,7 +576,8 @@ export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,fi
     s.verifiedReview===true&&s.verifiedSourceTree===true&&exactPaths(s.changes,V24_PATHS),
     "AP5.1 predecessor needs exact reviewed and merged source tree and all CI");
   const recovery=compare.total_commits>=3;
-  const privacy=compare.total_commits===4;
+  const privacy=compare.total_commits>=4;
+  const workerRecovery=compare.total_commits===5;
   if(recovery){
     const t=segments[1],q=t?.pr;
     must(trusted(q)&&q.number===1007&&q.head.sha===V24_POLICY_HEAD&&q.head.ref===V24_POLICY_BRANCH&&q.merge_commit_sha===V24_POLICY_MAIN&&
@@ -520,8 +592,15 @@ export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,fi
       t.verifiedSourceTree===true&&exactPaths(t.changes,V24_RESTORE_RECOVERY_PATHS),
       "AP5.1 privacy requires exact independently reviewed prior restore recovery and all CI");
   }
-  const expectedFinal=privacy?V24_PRIVACY_PATHS:recovery?V24_RESTORE_RECOVERY_PATHS:V24_POLICY_PATHS;
-  const expected=[...V24_PATHS,...V24_POLICY_PATHS,...(recovery?V24_RESTORE_RECOVERY_PATHS:[]),...(privacy?V24_PRIVACY_PATHS:[])];
+  if(workerRecovery){
+    const t=segments[3],q=t?.pr;
+    must(trusted(q)&&q.number===1009&&q.head.sha===V24_PRIVACY_HEAD&&q.head.ref===V24_PRIVACY_BRANCH&&q.merge_commit_sha===V24_PRIVACY_MAIN&&
+      t.previousSha===V24_RESTORE_RECOVERY_MAIN&&t.verifiedPRGates===true&&t.verifiedMainCI===true&&t.verifiedReview===true&&
+      t.verifiedSourceTree===true&&exactPaths(t.changes,V24_PRIVACY_PATHS),
+      "AP5.1 Worker recovery requires exact independently reviewed privacy predecessor and all CI");
+  }
+  const expectedFinal=workerRecovery?V24_WORKER_RECOVERY_PATHS:privacy?V24_PRIVACY_PATHS:recovery?V24_RESTORE_RECOVERY_PATHS:V24_POLICY_PATHS;
+  const expected=[...V24_PATHS,...V24_POLICY_PATHS,...(recovery?V24_RESTORE_RECOVERY_PATHS:[]),...(privacy?V24_PRIVACY_PATHS:[]),...(workerRecovery?V24_WORKER_RECOVERY_PATHS:[])];
   must(verifiedFinalSourceTree===true&&exactPaths(finalChanges,expectedFinal)&&
     exactPaths(changes,[...new Map(expected.map(x=>[x.path,x])).values()]),
     "AP5.1 critical transition policy scope/source tree differs");

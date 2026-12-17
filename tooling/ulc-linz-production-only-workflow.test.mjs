@@ -136,3 +136,17 @@ test("B12 recovery artifact is sanitized, always retained before cleanup",()=>{
   assert.match(runner,/await rm\(secretFile,\{force:true\}\)/);
   assert.match(runner,/\"mode\".*cleanup|cleanup\(\)/s);
 });
+
+test("AP5.1 V24 recovery is read-only old-Worker preflight only, new LIVE checks stay strict",()=>{
+  const preflight=runner.slice(runner.indexOf("async function preflight(){"),runner.indexOf("async function digest(dir)"));
+  const deploy=runner.slice(runner.indexOf("async function deploy(){"),runner.indexOf("async function record(){"));
+  assert.match(preflight,/plan\.sourceMode===V24_BOOTSTRAP_MODE&&git\("rev-parse","HEAD\^"\)\.trim\(\)===V24_PRIVACY_MAIN/);
+  assert.ok(preflight.indexOf("dbEvidence=await dbReadOnly(dbOptions)")<preflight.indexOf("isV24OldWorkerRecovery({"));
+  assert.ok(preflight.includes("must(v24OldWorkerRecovery,"));
+  assert.ok(preflight.includes("await protectedHttp(K04_PRODUCTION_URL,{v24OldWorkerRecovery})"));
+  assert.ok(preflight.includes("Promise.all([dbReadOnly(dbOptions),protectedHttp(K04_PRODUCTION_URL)])"));
+  assert.ok(runner.includes("must(!expectNew||!v24OldWorkerRecovery"));
+  assert.ok(deploy.includes("expectNew:true"));
+  assert.ok(!deploy.includes("v24OldWorkerRecovery"));
+  assert.ok(deploy.includes("stablePasses>=2"));
+});

@@ -37,7 +37,7 @@ import {isExactF3Chain,verifyF3KnownFinding,F3_MODE,
   isExactF31RetryChain,verifyF31FailedAttempt,F31_FAILED_RUN,F31_RETRY_MODE}
   from "./ulc-linz-production-only-f3.mjs";
 import {isExactF2Chain,F2_MODE} from "./ulc-linz-production-only-f2.mjs";
-import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,isV24BootstrapCandidate,V24_BOOTSTRAP_MODE,V24_MIGRATION,ADDITIVE_DECLARATION,ADDITIVE_MIGRATION_PATH,
+import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,isV24BootstrapCandidate,V24_BOOTSTRAP_MODE,V24_MIGRATION,V24_PRIVACY_MAIN,V24_FAILED_PREFLIGHT_RUN,isV24OldWorkerRecovery,isV24OldWorkerDenied,ADDITIVE_DECLARATION,ADDITIVE_MIGRATION_PATH,
   exactPaths,verifyAppliedAdditiveMigration,verifyV24ProfileReady,isV24BackupCandidate,assertAdditiveState,APPEND_ONLY_SCHEMA_FILES}
   from "./ulc-linz-production-only-additive.mjs";
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
@@ -717,7 +717,8 @@ async function canary(url){
   must(response.status===200,"canonical-build canary unavailable");
   return response.json().catch(()=>null);
 }
-async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireRoleProfiles=false}={}){
+async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireRoleProfiles=false,v24OldWorkerRecovery=false}={}){
+  must(!expectNew||!v24OldWorkerRecovery,"old Worker recovery must never apply to new Worker smoke");
   const ask=async path=>fetch(url+path,{
     headers:{"Cache-Control":"no-cache"},signal:AbortSignal.timeout(30000)});
   must((await ask("/api/health")).status===200,"live /api/health not 200");
@@ -727,8 +728,13 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
     "/api/modules/kindertraining/calendar",
     "/api/modules/kids/session"]){
     const response=await ask(path);
-    must(response.status===401||response.status===403,
+    const body=v24OldWorkerRecovery&&response.status===500&&
+      response.headers.get("content-type")?.includes("application/json")
+      ?await response.json().catch(()=>null):null;
+    must(isV24OldWorkerDenied({status:response.status,body,recovery:v24OldWorkerRecovery,expectNew}),
       "unauthenticated protected API regression "+path+" HTTP "+response.status);
+    if(v24OldWorkerRecovery&&response.status===500)
+      console.log("AP5.1 exact OLD V23 Worker fails closed on V24: "+path+" HTTP 500; NOT LIVE PASS");
   }
   // For a VL05 activation, verify the new protected API before declaring LIVE.
   // The earlier signed worker does not contain this route.
@@ -920,9 +926,24 @@ async function preflight(){
   const plan=await readPlan();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot();
-  const [dbEvidence]=await Promise.all([dbReadOnly({workerFirst:plan.sourceMode===VL05_MODE,
-    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null}),
-    protectedHttp(K04_PRODUCTION_URL)]);
+  const dbOptions={workerFirst:plan.sourceMode===VL05_MODE,
+    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
+  let dbEvidence;
+  // Only the exact fifth reviewed AP5.1 squash can enter this recovery:
+  // old signed V23 refuses 76 tables, even for unauthenticated requests.
+  // Never weaken normal baseline checks or the new-Worker LIVE checks.
+  if(plan.sourceMode===V24_BOOTSTRAP_MODE&&git("rev-parse","HEAD^").trim()===V24_PRIVACY_MAIN){
+    dbEvidence=await dbReadOnly(dbOptions);
+    const [run,jobs]=await Promise.all([
+      github("/actions/runs/"+V24_FAILED_PREFLIGHT_RUN),
+      github("/actions/runs/"+V24_FAILED_PREFLIGHT_RUN+"/jobs?per_page=100&page=1"),
+    ]);
+    const v24OldWorkerRecovery=isV24OldWorkerRecovery({plan,live,dbEvidence,previousMainSha:git("rev-parse","HEAD^").trim(),run,jobs});
+    must(v24OldWorkerRecovery,"AP5.1 exact prior failed preflight / signed old Worker / applied V24 proof missing");
+    await protectedHttp(K04_PRODUCTION_URL,{v24OldWorkerRecovery});
+  }else{
+    [dbEvidence]=await Promise.all([dbReadOnly(dbOptions),protectedHttp(K04_PRODUCTION_URL)]);
+  }
   const ids=[
     live.productionBindings.find(x=>x.name==="HYPERDRIVE")?.id,
     live.productionBindings.find(x=>x.name==="SECURITY_LOG_HYPERDRIVE")?.id,

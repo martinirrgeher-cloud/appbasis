@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {parseAdditiveColumns,verifyReusableAdditive,verifyV23Bootstrap,verifyAppliedAdditiveMigration,
   assertAdditiveState,verifyAppendOnlySchemaSource,V23_DISTANCE_READY_SQL,ADDITIVE_COLUMN_PROBE_SQL,V23_BASELINE,V23_MAIN,V23_HEAD,V23_BRANCH,V23_POLICY_BRANCH,V23_PATHS,V23_POLICY_PATHS,V23_MIGRATION,V23_BOOTSTRAP_MODE,ADDITIVE_MODE,
-  V24_BASELINE,V24_MAIN,V24_HEAD,V24_BRANCH,V24_POLICY_BRANCH,V24_PATHS,V24_POLICY_PATHS,V24_MIGRATION,V24_BOOTSTRAP_MODE,V24_PROFILE_READY_SQL,verifyV24ProfileReady,isV24BackupCandidate,V24_BACKUP_NOT_BEFORE,V24_POLICY_MAIN,V24_POLICY_HEAD,V24_RESTORE_RECOVERY_BRANCH,V24_RESTORE_RECOVERY_PATHS,V24_RESTORE_RECOVERY_MAIN,V24_RESTORE_RECOVERY_HEAD,V24_PRIVACY_BRANCH,V24_PRIVACY_PATHS}
+  V24_BASELINE,V24_MAIN,V24_HEAD,V24_BRANCH,V24_POLICY_BRANCH,V24_PATHS,V24_POLICY_PATHS,V24_MIGRATION,V24_BOOTSTRAP_MODE,V24_PROFILE_READY_SQL,verifyV24ProfileReady,isV24BackupCandidate,V24_BACKUP_NOT_BEFORE,V24_POLICY_MAIN,V24_POLICY_HEAD,V24_RESTORE_RECOVERY_BRANCH,V24_RESTORE_RECOVERY_PATHS,V24_RESTORE_RECOVERY_MAIN,V24_RESTORE_RECOVERY_HEAD,V24_PRIVACY_BRANCH,V24_PRIVACY_PATHS,V24_PRIVACY_MAIN,V24_PRIVACY_HEAD,V24_WORKER_RECOVERY_BRANCH,V24_WORKER_RECOVERY_PATHS,V24_FAILED_PREFLIGHT_RUN,V24_FAILED_PREFLIGHT_JOB,isV24OldWorkerRecovery,isV24OldWorkerDenied}
   from "./ulc-linz-production-only-additive.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
 import {projectReviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
@@ -183,4 +183,63 @@ test("AP5.1 privacy maintenance admits only the pinned fourth independently revi
   fail({...x,compare:{...x.compare,commits:[{sha:V24_MAIN},{sha:V24_POLICY_MAIN},{sha},{sha:main}]}});
   fail({...x,changes:[...x.changes,{path:".github/workflows/another.yml",status:"M"}]});
   fail({...x,issueComments:[]});
+});
+
+test("AP5.1 Worker recovery admits exactly the fifth independently reviewed squash",()=>{
+  const finalPr=trusted(1105,main,head,V24_WORKER_RECOVERY_BRANCH);
+  const gate={verifiedPRGates:true,verifiedMainCI:true,verifiedReview:true,verifiedSourceTree:true};
+  const first={pr:trusted(1004,V24_MAIN,V24_HEAD,V24_BRANCH),previousSha:V24_BASELINE.sourceSha,...gate,changes:V24_PATHS};
+  const second={pr:trusted(1007,V24_POLICY_MAIN,V24_POLICY_HEAD,V24_POLICY_BRANCH),previousSha:V24_MAIN,...gate,changes:V24_POLICY_PATHS};
+  const third={pr:trusted(1008,V24_RESTORE_RECOVERY_MAIN,V24_RESTORE_RECOVERY_HEAD,V24_RESTORE_RECOVERY_BRANCH),previousSha:V24_POLICY_MAIN,...gate,changes:V24_RESTORE_RECOVERY_PATHS};
+  const fourth={pr:trusted(1009,V24_PRIVACY_MAIN,V24_PRIVACY_HEAD,V24_PRIVACY_BRANCH),previousSha:V24_RESTORE_RECOVERY_MAIN,...gate,changes:V24_PRIVACY_PATHS};
+  const ev={mode:V24_BOOTSTRAP_MODE,segments:[first,second,third,fourth],finalChanges:V24_WORKER_RECOVERY_PATHS,verifiedFinalSourceTree:true};
+  const x={...input,baseline:V24_BASELINE,pr:finalPr,compare:{status:"ahead",total_commits:5,commits:[{sha:V24_MAIN},{sha:V24_POLICY_MAIN},{sha:V24_RESTORE_RECOVERY_MAIN},{sha:V24_PRIVACY_MAIN},{sha:main}]},
+    changes:[...new Map([...V24_PATHS,...V24_POLICY_PATHS,...V24_RESTORE_RECOVERY_PATHS,...V24_PRIVACY_PATHS,...V24_WORKER_RECOVERY_PATHS].map(y=>[y.path,y])).values()],maintenanceEvidence:ev,additiveEvidence:undefined};
+  assert.equal(admitV2Release(x).sourceMode,V24_BOOTSTRAP_MODE);
+  for(const flag of Object.keys(gate))fail({...x,maintenanceEvidence:{...ev,segments:[first,second,third,{...fourth,[flag]:false}]}});
+  fail({...x,maintenanceEvidence:{...ev,segments:[first,second,third,{...fourth,pr:{...fourth.pr,head:{...fourth.pr.head,sha:head}}}]}});
+  fail({...x,maintenanceEvidence:{...ev,finalChanges:V24_WORKER_RECOVERY_PATHS.slice(1)}});
+  fail({...x,compare:{...x.compare,commits:[{sha:V24_MAIN},{sha:V24_POLICY_MAIN},{sha:V24_RESTORE_RECOVERY_MAIN},{sha},{sha:main}]}});
+  fail({...x,changes:[...x.changes,{path:".github/workflows/another.yml",status:"M"}]});
+  fail({...x,issueComments:[]});
+});
+
+test("old V23 fail-closed preflight requires exact V24 proof, signed baseline, no earlier upload",()=>{
+  const plan={sourceMode:V24_BOOTSTRAP_MODE,baseline:V24_BASELINE,additiveMigration:V24_MIGRATION,reviewed:{sourceSha:main}};
+  const run={id:V24_FAILED_PREFLIGHT_RUN,head_sha:V24_PRIVACY_MAIN,path:".github/workflows/ulc-linz-production-only-release.yml",repository:{full_name:"martinirrgeher-cloud/appbasis"},head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};
+  const steps=[
+    [6,"Offline Admission, source pins, exact permanent tests and Wrangler CLI syntax","success"],
+    [7,"READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup","failure"],
+    [8,"OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)","skipped"],
+    [9,"Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)","skipped"],
+    [10,"Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON","skipped"],
+    [11,"Sign independent Permanent Production-only LIVE receipt; user Fachabnahme and Stage mirroring still separate","skipped"],
+  ].map(([number,name,conclusion])=>({number,name,conclusion,status:"completed"}));
+  const job={id:V24_FAILED_PREFLIGHT_JOB,run_id:run.id,head_sha:V24_PRIVACY_MAIN,name:"production-only-worker",status:"completed",conclusion:"failure",steps};
+  const x={plan,live:{productionVersion:V24_BASELINE.productionVersion},dbEvidence:{tableCount:76,role:"ulc_linz_application",additiveMigrationVerified:true},previousMainSha:V24_PRIVACY_MAIN,run,jobs:{total_count:1,jobs:[job]}};
+  assert.equal(isV24OldWorkerRecovery(x),true);
+  for(const bad of [
+    {...x,plan:{...plan,sourceMode:ADDITIVE_MODE}},
+    {...x,plan:{...plan,baseline:{...V24_BASELINE,sourceSha:sha}}},
+    {...x,plan:{...plan,additiveMigration:{...V24_MIGRATION,kind:"wrong"}}},
+    {...x,previousMainSha:sha},
+    {...x,live:{productionVersion:"wrong"}},
+    {...x,dbEvidence:{...x.dbEvidence,tableCount:75}},
+    {...x,dbEvidence:{...x.dbEvidence,additiveMigrationVerified:false}},
+    {...x,run:{...run,run_attempt:2}},
+    {...x,run:{...run,head_sha:sha}},
+    {...x,jobs:{total_count:2,jobs:[job,job]}},
+    {...x,jobs:{total_count:1,jobs:[{...job,steps:steps.map(s=>s.number===9?{...s,conclusion:"success"}:s)}]}},
+    {...x,jobs:{total_count:1,jobs:[{...job,steps:steps.slice(0,-1)}]}},
+  ])assert.equal(isV24OldWorkerRecovery(bad),false);
+});
+test("only exact old fail-closed JSON may pass one-time preflight; new Worker is always strict",()=>{
+  const body={error:{code:"INTERNAL_ERROR",message:"The generated application request failed."}};
+  assert.equal(isV24OldWorkerDenied({status:500,body,recovery:true}),true);
+  assert.equal(isV24OldWorkerDenied({status:500,body}),false);
+  assert.equal(isV24OldWorkerDenied({status:500,body,recovery:true,expectNew:true}),false);
+  for(const status of [200,204,302,404,502,503,504])assert.equal(isV24OldWorkerDenied({status,body,recovery:true}),false);
+  for(const wrong of [null,{}, {error:{code:"OTHER",message:body.error.message}}, {error:{...body.error,secret:"unexpected"}}, {...body,data:[]}])
+    assert.equal(isV24OldWorkerDenied({status:500,body:wrong,recovery:true}),false);
+  for(const status of [401,403])assert.equal(isV24OldWorkerDenied({status,expectNew:true}),true);
 });
