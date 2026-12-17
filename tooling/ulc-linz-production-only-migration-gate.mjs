@@ -3,7 +3,9 @@
  */
 import {createHash} from "node:crypto";
 import {spawnSync,execFileSync} from "node:child_process";
-import {appendFileSync} from "node:fs";
+import {appendFileSync,mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {assertPreviousProductionReceipt,PERMANENT_EVIDENCE} from "./ulc-linz-production-only-contract.mjs";
 const ROOT=fileURLToPath(new URL("../",import.meta.url));
@@ -60,6 +62,15 @@ export function planMigrationReadiness({previousSource,candidateSource,oldManife
     oldSchemaSourceSha256:sourceDigest(previousSource,oldManifest),
     targetSchemaSourceSha256:sourceDigest(candidateSource,targetManifest)};
 }
+export function verifyReadinessReport(report){
+  const cases=Array.isArray(report?.testResults)?report.testResults.flatMap(x=>
+    Array.isArray(x.assertionResults)?x.assertionResults:[]):[];
+  const passed=cases.filter(x=>x.status==="passed");
+  must(report?.success===true&&report.numPassedTests===1&&report.numFailedTests===0&&
+    passed.length===1&&passed[0].title==="AP10 candidate migration readiness gate"&&
+    !cases.some(x=>x.status==="failed"),"actual selected candidate test did not pass (skip is not PASS)");
+  return true;
+}
 async function run(){
   const {GITHUB_REPOSITORY:repo,GITHUB_EVENT_NAME:event,EVENT_BASE_SHA:base,EVENT_HEAD_SHA:head,GH_TOKEN:token}=process.env;
   must(repo===REPO&&["pull_request","push"].includes(event)&&SHA.test(base||"")&&SHA.test(head||"")&&
@@ -95,12 +106,29 @@ async function run(){
   must(["postgres:","postgresql:"].includes(local.protocol)&&["localhost","127.0.0.1"].includes(local.hostname)&&
     local.port==="5432"&&local.username==="postgres"&&local.pathname==="/appbasis_identity_e2e",
     "refusing non-disposable database");
-  const child=spawnSync("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run","--maxWorkers=1",
-    "./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts","-t","AP10 candidate migration readiness gate"],{
-    cwd:ROOT,stdio:"inherit",timeout:180000,env:{...process.env,GH_TOKEN:"",GITHUB_TOKEN:"",
-      AP10_V24_READINESS_REHEARSAL:"0",AP10_MIGRATION_BASE_SHA:previous,AP10_MIGRATION_SQL_PATH:plan.migrationPath}});
-  must(!child.error&&child.status===0,"old or new Worker readiness failed; Worker-first bridge before DB GO");
-  const summary="AP10 isolated readiness only: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId})+
+  git("diff","--quiet","HEAD","--");
+  const dir=mkdtempSync(join(tmpdir(),"ulc-ap10-ci-"));
+  const reportFile=join(dir,"readiness.json");
+  let reportSha256;
+  try {
+    const child=spawnSync("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run","--maxWorkers=1",
+      "./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts","-t","AP10 candidate migration readiness gate",
+      "--reporter=json","--outputFile="+reportFile],{
+      cwd:ROOT,stdio:"inherit",timeout:180000,env:{...process.env,GH_TOKEN:"",GITHUB_TOKEN:"",
+        AP10_V24_READINESS_REHEARSAL:"0",AP10_MIGRATION_BASE_SHA:previous,AP10_MIGRATION_SQL_PATH:plan.migrationPath}});
+    must(!child.error&&child.status===0,"old or new Worker readiness failed; Worker-first bridge before DB GO");
+    const reportBytes=readFileSync(reportFile);
+    verifyReadinessReport(JSON.parse(reportBytes.toString("utf8")));
+    reportSha256=hash(reportBytes);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+  git("diff","--quiet","HEAD","--");
+  const [latest,latestStatuses]=await Promise.all([
+    get("/deployments?environment="+encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1"),
+    get("/deployments/"+id+"/statuses?per_page=100")]);
+  must(Array.isArray(latest)&&latest.length===1&&latest[0].id===id&&latest[0].sha===previous&&
+    Array.isArray(latestStatuses)&&latestStatuses[0]?.state==="success"&&
+    latestStatuses[0]?.creator?.login==="github-actions[bot]","signed receipt drifted during rehearsal");
+  const summary="AP10 isolated readiness only: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256})+
     "\nOld/old, old/target, candidate/target readiness PASS; full protected HTTP, complete ACL/rollback and separate DB GO still mandatory.\n";
   console.log(summary);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
