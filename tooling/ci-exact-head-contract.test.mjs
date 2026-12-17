@@ -120,3 +120,11 @@ test("AP10 historical migration regression remains in existing PostgreSQL job", 
   const pg=workflow.split("  identity-postgres-e2e:")[1].split("  quality-gate:")[0];
   assert.match(pg,/name: AP10 reproduce historical V24 readiness incompatibility on isolated PostgreSQL\n\s+env:\n\s+AP10_V24_READINESS_REHEARSAL: "1"\n\s+run: pnpm --filter @appbasis\/app-ulc-linz exec vitest run --maxWorkers=1 \.\/test\/p4-three-protected-modules-real-role\.postgres\.e2e\.test\.ts -t "AP10 historical V24 readiness regression"/);
 });
+
+test("AP10 candidate migration gate stays read-only and in existing PostgreSQL CI",async()=>{
+  const workflow=await readFile(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  const pg=workflow.split("  identity-postgres-e2e:")[1].split("  quality-gate:")[0];
+  assert.match(pg,/actions: read\n\s+deployments: read/);
+  assert.match(pg,/run: node tooling\/ulc-linz-production-only-migration-gate\.mjs/);
+  assert.doesNotMatch(pg,/deployments: write|secrets\.CLOUDFLARE/);
+});

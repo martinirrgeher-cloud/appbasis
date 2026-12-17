@@ -72,6 +72,10 @@ jobs:
     if: ${{ always() && (needs.pr-scope.result != 'success' || needs.pr-scope.outputs.run_heavy == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
     env:
       CI: true
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/appbasis_identity_e2e
@@ -156,6 +160,13 @@ jobs:
         env:
           AP10_V24_READINESS_REHEARSAL: "1"
         run: pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "AP10 historical V24 readiness regression"
+
+      - name: AP10 verify migration readiness against last signed Worker (isolated PostgreSQL)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: node tooling/ulc-linz-production-only-migration-gate.mjs
 
       - name: Rehearse missing ULC lifecycle migrations on disposable PostgreSQL
         run: node --test ./tooling/ulc-linz-lifecycle-schema-reconcile.postgres.test.mjs

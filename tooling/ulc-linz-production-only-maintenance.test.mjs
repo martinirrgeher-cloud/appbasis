@@ -50,8 +50,8 @@ test("AP10-B migration evidence binds both Worker sources, exact SQL/schema, run
 test("AP10 initial policy transition admits only the exact independently proven AP9 predecessor and combined transition, then a real app",()=>{
   const base="6b778225fac98965d0186da29846462e1bf488b2", ap9="e3337f0d4f66d018f062224532d91df04d998934";
   const ap9Paths=[".github/workflows/ci.yml",".github/workflows/ulc-linz-canonical-origin-audit.yml",".github/workflows/ulc-linz-k2-offline-restore.yml","docs/ULC-LINZ-CANONICAL-URL.md","tooling/ULC-LINZ-RELEASE.md","tooling/ulc-linz-backup-freshness.mjs","tooling/ulc-linz-backup-freshness.test.mjs","tooling/ulc-linz-canonical-origin-audit.mjs","tooling/ulc-linz-canonical-origin-audit.test.mjs","tooling/ulc-linz-k2-offline-restore-workflow.test.mjs","tooling/ulc-linz-legacy-bindings-audit.mjs","tooling/ulc-linz-legacy-bindings-audit.test.mjs"].map(path=>({path,status:path.startsWith("tooling/ulc-linz-backup-freshness")?"A":"M"}));
-  const transitionAdds=new Set(["tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs"]);
-  const transitionPaths=["apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts",".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"].map(path=>({path,status:transitionAdds.has(path)?"A":"M"}));
+  const transitionAdds=new Set(["tooling/ulc-linz-production-only-migration-gate.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs"]);
+  const transitionPaths=["apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts",".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-migration-gate.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"].map(path=>({path,status:transitionAdds.has(path)?"A":"M"}));
   const first={...s,previousSha:base,changes:ap9Paths,pr:{...pr(ap9,1005),head:{...pr(ap9,1005).head,sha:"26e5c61ecd435761bae3e8f123f1a77ae9202f1d"}}};
   const second={...s,previousSha:ap9,changes:transitionPaths,pr:{...pr(b,1013),head:{...pr(b,1013).head,ref:"audit/ulc-ap10-b-reviewed-release-20261217"}}};
   const changes=[...new Map([...ap9Paths,...transitionPaths,...app].map(x=>[x.path,x])).values()];
@@ -65,4 +65,29 @@ test("AP10 initial policy transition admits only the exact independently proven 
   bad({segments:[first,{...second,verifiedSourceTree:false}]});
   bad({changes:changes.slice(1)});
   bad({baseline:{sourceSha:ap9},compare:{status:"ahead",total_commits:2,commits:[{sha:b},{sha:c}]},segments:[second]});
+});
+
+test("AP10 migration readiness planner admits exactly one immutable ULC append, no historical/foreign SQL drift",async()=>{
+  const {planMigrationReadiness,touchesMigration}=await import("./ulc-linz-production-only-migration-gate.mjs");
+  const previous="a".repeat(40),candidate="b".repeat(40),first="apps/ulc-linz/migrations/0000_first.sql",
+    next="apps/ulc-linz/migrations/0001_next.sql";
+  const manifest={application:"ulc-linz",manifestVersion:1,dialect:"postgresql",
+    owners:[{id:"ulc-linz-lifecycle",root:"apps/ulc-linz",schemaVersion:1,migrations:[first]}]};
+  const target={...manifest,owners:[{...manifest.owners[0],schemaVersion:2,migrations:[first,next]}]};
+  const good={previousSource:previous,candidateSource:candidate,oldManifest:manifest,targetManifest:target,
+    readText:(_sha,path)=>path};
+  const result=planMigrationReadiness(good);
+  assert.equal(result.migrationPath,next);
+  assert.equal(result.fromVersion,1);assert.equal(result.toVersion,2);
+  assert.match(result.migrationSha256,/^[a-f0-9]{64}$/);
+  assert.notEqual(result.oldSchemaSourceSha256,result.targetSchemaSourceSha256);
+  const bad=x=>assert.throws(()=>planMigrationReadiness({...good,...x}),/AP10 MIGRATION READINESS STOP/);
+  bad({targetManifest:manifest});bad({previousSource:candidate});
+  bad({readText:(sha,path)=>path===first?sha:path});
+  bad({targetManifest:{...target,owners:[{...target.owners[0],schemaVersion:3,migrations:[first,next,"other.sql"]}]}});
+  bad({oldManifest:{...manifest,owners:[{...manifest.owners[0],id:"foreign"}]},
+    targetManifest:{...target,owners:[{...target.owners[0],id:"foreign"}]}});
+  bad({readText:(sha,path)=>path.includes("t29-exercise-options")?sha:path});
+  assert.equal(touchesMigration([next]),true);assert.equal(touchesMigration(["packages/identity/drizzle/next.sql"]),true);
+  assert.equal(touchesMigration(["apps/ulc-linz/worker/u12-ui.ts"]),false);
 });
