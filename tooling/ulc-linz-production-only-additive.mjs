@@ -418,23 +418,69 @@ export const V24_POLICY_PATHS=Object.freeze([
 export const V24_MIGRATION=Object.freeze({kind:"v24-role-profiles",fromSchemaVersion:23,toSchemaVersion:24,
   migrationPath:"apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",
   migrationBlob:"32b468e9deaa27f2365569a149e85ae9bc309dd7"});
+export const V24_POLICY_MAIN="8037da81fa11cea2ce8c2006a2a479ad8c7eeb05";
+export const V24_POLICY_HEAD="59bbeb260b596404330f1d18debb06656bf53778";
+export const V24_RESTORE_RECOVERY_BRANCH="security/ulc-ap51-k2-offline-restore-recovery-20261217";
+export const V24_RESTORE_RECOVERY_PATHS=Object.freeze([
+  {
+    "path": "tooling/ulc-linz-k2-backup-plan.mjs",
+    "status": "M"
+  },
+  {
+    "path": ".github/workflows/ulc-linz-k2-offline-restore.yml",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-offline-restore-workflow.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-additive.test.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ULC-LINZ-RELEASE.md",
+    "status": "M"
+  }
+].map(Object.freeze));
 export function isV24BootstrapCandidate({baseline,compare,mainSha,finalPr}={}){
-  return Object.entries(V24_BASELINE).every(([key,value])=>baseline?.[key]===value)&&
-    SHA.test(mainSha||"")&&mainSha!==V24_MAIN&&compare?.status==="ahead"&&
-    compare.total_commits===2&&Array.isArray(compare.commits)&&compare.commits.length===2&&
-    compare.commits[0]?.sha===V24_MAIN&&compare.commits[1]?.sha===mainSha&&
-    trusted(finalPr)&&finalPr.head.ref===V24_POLICY_BRANCH&&finalPr.merge_commit_sha===mainSha;
+  if(!Object.entries(V24_BASELINE).every(([key,value])=>baseline?.[key]===value)||
+    !SHA.test(mainSha||"")||mainSha===V24_MAIN||compare?.status!=="ahead"||
+    !Array.isArray(compare.commits)||compare.commits.length!==compare.total_commits||
+    compare.commits[0]?.sha!==V24_MAIN||compare.commits.at(-1)?.sha!==mainSha||
+    !trusted(finalPr)||finalPr.merge_commit_sha!==mainSha)return false;
+  return (compare.total_commits===2&&finalPr.head.ref===V24_POLICY_BRANCH)||
+    (compare.total_commits===3&&compare.commits[1]?.sha===V24_POLICY_MAIN&&
+      mainSha!==V24_POLICY_MAIN&&finalPr.head.ref===V24_RESTORE_RECOVERY_BRANCH);
 }
 export function verifyV24Bootstrap({baseline,compare,mainSha,finalPr,segments,finalChanges,verifiedFinalSourceTree,changes}={}){
-  must(isV24BootstrapCandidate({baseline,compare,mainSha,finalPr})&&Array.isArray(segments)&&segments.length===1,
-    "signed base or exact AP5.1 V24 two-squash ancestry differs");
+  must(isV24BootstrapCandidate({baseline,compare,mainSha,finalPr})&&Array.isArray(segments)&&segments.length===compare.total_commits-1,
+    "signed base or exact AP5.1 V24 reviewed ancestry differs");
   const s=segments[0],p=s?.pr;
   must(trusted(p)&&p.number===1004&&p.head.sha===V24_HEAD&&p.head.ref===V24_BRANCH&&p.merge_commit_sha===V24_MAIN&&
     s.previousSha===V24_BASELINE.sourceSha&&s.verifiedPRGates===true&&s.verifiedMainCI===true&&
     s.verifiedReview===true&&s.verifiedSourceTree===true&&exactPaths(s.changes,V24_PATHS),
     "AP5.1 predecessor needs exact reviewed and merged source tree and all CI");
-  must(verifiedFinalSourceTree===true&&exactPaths(finalChanges,V24_POLICY_PATHS)&&
-    exactPaths(changes,[...new Map([...V24_POLICY_PATHS,...V24_PATHS].map(x=>[x.path,x])).values()]),
+  const recovery=compare.total_commits===3;
+  if(recovery){
+    const t=segments[1],q=t?.pr;
+    must(trusted(q)&&q.number===1007&&q.head.sha===V24_POLICY_HEAD&&q.head.ref===V24_POLICY_BRANCH&&q.merge_commit_sha===V24_POLICY_MAIN&&
+      t.previousSha===V24_MAIN&&t.verifiedPRGates===true&&t.verifiedMainCI===true&&t.verifiedReview===true&&
+      t.verifiedSourceTree===true&&exactPaths(t.changes,V24_POLICY_PATHS),
+      "AP5.1 recovery requires exact independently reviewed prior policy and all CI");
+  }
+  const expectedFinal=recovery?V24_RESTORE_RECOVERY_PATHS:V24_POLICY_PATHS;
+  const expected=[...V24_PATHS,...V24_POLICY_PATHS,...(recovery?V24_RESTORE_RECOVERY_PATHS:[])];
+  must(verifiedFinalSourceTree===true&&exactPaths(finalChanges,expectedFinal)&&
+    exactPaths(changes,[...new Map(expected.map(x=>[x.path,x])).values()]),
     "AP5.1 critical transition policy scope/source tree differs");
   return Object.freeze({sourceMode:V24_BOOTSTRAP_MODE,migration:V24_MIGRATION});
 }

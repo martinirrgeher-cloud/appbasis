@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { assertUlcBackupKey, ulcReleaseBackupPlan } from "./ulc-linz-k2-backup-plan.mjs";
+import { assertUlcBackupKey, ulcReleaseBackupPlan, ulcOfflineRestoreFenceAclSql, ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS } from "./ulc-linz-k2-backup-plan.mjs";
 import { normalizeUlcOfflineRestoreBackupKey } from "./ulc-linz-k2-offline-restore-input.mjs";
 import { postgresTestImage } from "./postgres-test-image.mjs";
 
@@ -179,4 +179,18 @@ test("manual backup key whitespace is normalized only at ASCII boundaries", () =
 test("offline restore does not receive live Neon source URL or request Neon credentials", () => {
   assert.doesNotMatch(workflow, /secrets\.APPBASIS_ULC_SOURCE_DATABASE_URL/);
   assert.doesNotMatch(workflow, /ulc-linz-k2-backup-plan\.mjs source/);
+});
+
+test("offline restore reconstructs only reviewed function denials, after pg_restore and before strict attestation",()=>{
+  const restore=step("Restore actual ULC dump in network-disabled disposable PostgreSQL 18");
+  const sql=ulcOfflineRestoreFenceAclSql();
+  assert.equal(ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS.length,7);
+  for(const name of ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS)assert.ok(sql.includes(name));
+  assert.match(sql,/current_database\(\)<>'ulc_k2_recovered'/);
+  assert.match(sql,/REVOKE EXECUTE ON FUNCTION/);
+  assert.doesNotMatch(sql,/GRANT |ALTER ROLE|CREATE ROLE|DROP FUNCTION|DROP TABLE|UPDATE |DELETE FROM/);
+  assert.match(restore,/--env ULC_OFFLINE_FENCE_ACL_SQL/);
+  const a=restore.indexOf("pg_restore --single-transaction"),b=restore.indexOf('--command="$ULC_OFFLINE_FENCE_ACL_SQL"'),c=restore.indexOf('--command="$ULC_RESTORE_INTEGRITY_SQL"');
+  assert.ok(a>=0&&b>a&&c>b);
+  assert.match(restore,/test "\$STRUCTURE" = t/);
 });

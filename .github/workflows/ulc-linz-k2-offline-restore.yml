@@ -183,13 +183,14 @@ jobs:
           umask 077
           export ULC_REQUIRED_SCHEMA_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs schema-sql)"
           export ULC_RESTORE_INTEGRITY_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs restore-integrity-sql)"
+          export ULC_OFFLINE_FENCE_ACL_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs offline-fence-acl-sql)"
           # Stdin streams the dump directly into an unnetworked, read-only-rootfs
           # container with volatile /tmp. No target Neon URL or Docker volume mount.
           docker run --rm --network none --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g \
             --pids-limit 256 --memory 2g --cpus 2 \
             --user postgres -i \
-            --env ULC_REQUIRED_SCHEMA_SQL --env ULC_RESTORE_INTEGRITY_SQL \
+            --env ULC_REQUIRED_SCHEMA_SQL --env ULC_RESTORE_INTEGRITY_SQL --env ULC_OFFLINE_FENCE_ACL_SQL \
             postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 \
             sh -ceu '
               umask 077
@@ -240,10 +241,14 @@ jobs:
                 echo "ULC K2 offline recovery missing one or more eight canonical owners." >&2
                 exit 1
               }
+              # Both archive and restore omit ACLs. Rebuild fixed fence denials only
+              # inside this disposable DB; never claim the archive preserved ACLs.
+              psql --set ON_ERROR_STOP=1 --dbname=ulc_k2_recovered \
+                --command="$ULC_OFFLINE_FENCE_ACL_SQL" >/dev/null
               STRUCTURE="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
                 --dbname=ulc_k2_recovered --command="$ULC_RESTORE_INTEGRITY_SQL")"
               test "$STRUCTURE" = t || {
-                echo "ULC K2 offline recovery failed 69/70-table and write-fence checks." >&2
+                echo "ULC K2 offline recovery failed exact supported table shape or write-fence checks." >&2
                 exit 1
               }
               OPERATIONS="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
@@ -257,7 +262,7 @@ jobs:
             echo '### ULC K2 real encrypted backup – isolated offline PostgreSQL restore PASS'
             echo '- Authentic ULC EU-R2 ciphertext, SHA-256, AES-256-GCM and manifest validated'
             echo '- Actual PostgreSQL 18 restore succeeded in a network-disabled, disposable container'
-            echo '- Eight ULC data owners, strict historical 69 / current T29 70 public tables, five write fences and operations audit table verified'
+            echo '- Eight ULC data owners, exact supported 69-76-table schema, write fences and operations audit table verified; fixed fence PUBLIC denials reconstructed in isolation'
             echo '- No Neon, Cloudflare Worker, R2 object or live app writes performed'
             echo '- This does not establish source/restore row-count parity, ACL role separation, media recovery or legal deletion reconciliation'
           } >> "$GITHUB_STEP_SUMMARY"
