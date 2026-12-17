@@ -283,53 +283,54 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
       for(const stmt of statements(sql))await query(stmt);
     }
     assert.equal(await verified(),true,"current reviewed owner appends must preserve K2 integrity");
-    // AP5.1: actual owner-only maintenance, in this same isolated CI DB.
-    // No production endpoint, no real data, no role/grant changes.
-    const profileMigration=await readFile(new URL("../apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",import.meta.url),"utf8");
-    const defaults=JSON.parse(profileMigration.match(/\$ap51\$([\s\S]*?)\$ap51\$/)[1]);
-    const privateText=defaults.map((p,i)=>i===0?{...p,name:"Synthetic private name",description:"Synthetic private note"}:p);
-    const table="public.ulc_linz_permission_profile_catalog";
-    for(const [org,rev,profiles,actor,age] of [
-      ["retention-test",1,defaults,"expired-actor","13 months"],
-      ["retention-test",2,privateText,"erase-actor","2 months"],
-      ["retention-test",3,privateText,"erase-actor","1 month"],
-      ["retention-neighbor",1,defaults,"expired-actor","13 months"],
-    ])await query("INSERT INTO "+table+"(organization_id,revision,profiles,actor_principal_id,created_at) VALUES($1,$2,$3::jsonb,$4,now()-$5::interval)",[org,rev,JSON.stringify(profiles),actor,age]);
-    const plan={organizationId:"retention-test",expectedRevision:3,privateDecisionRef:"private-test-case-001",
-      expireHistory:true,expireActors:true,deleteRevisions:[2],eraseActorIds:["erase-actor"],
-      redactions:[{id:defaults[0].id,name:defaults[0].name,description:defaults[0].description}]};
-    const run=(p,options={})=>runUlcRoleProfileMaintenance(db.client,p,{...options,disposableTest:true});
-    const applyOptions=d=>({mode:"apply",confirmation:"AP5.1 RETENTION APPLY GO",approvedDigest:d});
-    const before=await query("SELECT organization_id,revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id IN ('retention-test','retention-neighbor') ORDER BY organization_id,revision");
-    const preview=await run(plan);
-    assert.deepEqual({deleted:preview.historyRowsToDelete,masks:preview.actorRowsToMask,newRevision:preview.createsRedactedRevision,applied:preview.applied},{deleted:3,masks:0,newRevision:true,applied:false});
-    assert.deepEqual(await query("SELECT organization_id,revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id IN ('retention-test','retention-neighbor') ORDER BY organization_id,revision"),before);
-    await assert.rejects(run(plan,{mode:"apply",approvedDigest:preview.previewDigest}),/separate exact apply approval/);
-    await assert.rejects(run(plan,applyOptions("a".repeat(64))),/preview drift/);
-    await assert.rejects(run({...plan,expectedRevision:2,deleteRevisions:[]}),/stale current revision/);
-    assert.throws(()=>normalizeRoleProfileRetentionPlan({...plan,deleteRevisions:[3]}),/only exact earlier revisions/);
-    assert.throws(()=>normalizeRoleProfileRetentionPlan({...plan,redactions:[{...plan.redactions[0],active:false}]}),/invalid explicit text replacement/);
-    await query("UPDATE "+table+" SET actor_principal_id='changed-actor' WHERE organization_id='retention-test' AND revision=2");
-    await assert.rejects(run(plan,applyOptions(preview.previewDigest)),/preview drift/);
-    await query("UPDATE "+table+" SET actor_principal_id='erase-actor' WHERE organization_id='retention-test' AND revision=2");
-    const applied=await run(plan,applyOptions(preview.previewDigest));
-    assert.equal(applied.applied,true);assert.equal(applied.currentRevision,4);assert.equal(applied.permitsRestorePromotion,false);
-    const after=await query("SELECT organization_id,revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id IN ('retention-test','retention-neighbor') ORDER BY organization_id,revision");
-    assert.equal(after.length,2);
-    assert.deepEqual(after.find(x=>x.organization_id==="retention-neighbor"),before.find(x=>x.organization_id==="retention-neighbor"));
-    const retained=after.find(x=>x.organization_id==="retention-test");
-    assert.equal(retained.revision,4);assert.equal(retained.actor_principal_id,"system:retention-redacted");
-    assert.deepEqual(retained.profiles,defaults,"sanitized current template preserves all non-text fields");
-    const neighborPlan={organizationId:"retention-neighbor",expectedRevision:1,privateDecisionRef:"private-test-case-002",
-      expireHistory:true,expireActors:true,deleteRevisions:[],eraseActorIds:[],redactions:[]};
-    const neighborPreview=await run(neighborPlan);
-    assert.equal(neighborPreview.historyRowsToDelete,0,"never expire the latest template");
-    assert.equal(neighborPreview.actorRowsToMask,1,"age limit includes latest actor");
-    await run(neighborPlan,applyOptions(neighborPreview.previewDigest));
-    const neighbor=await query("SELECT revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id='retention-neighbor'");
-    assert.deepEqual(neighbor.map(x=>({...x})),[{revision:1,profiles:defaults,actor_principal_id:"system:retention-redacted"}]);
-    assert.equal(await verified(),true,"maintenance preserves strict V24 structure");
-
+    {
+      // AP5.1: actual owner-only maintenance, in this same isolated CI DB.
+      // No production endpoint, no real data, no role/grant changes.
+      const profileMigration=await readFile(new URL("../apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",import.meta.url),"utf8");
+      const defaults=JSON.parse(profileMigration.match(/\$ap51\$([\s\S]*?)\$ap51\$/)[1]);
+      const privateText=defaults.map((p,i)=>i===0?{...p,name:"Synthetic private name",description:"Synthetic private note"}:p);
+      const table="public.ulc_linz_permission_profile_catalog";
+      for(const [org,rev,profiles,actor,age] of [
+        ["retention-test",1,defaults,"expired-actor","13 months"],
+        ["retention-test",2,privateText,"erase-actor","2 months"],
+        ["retention-test",3,privateText,"erase-actor","1 month"],
+        ["retention-neighbor",1,defaults,"expired-actor","13 months"],
+      ])await query("INSERT INTO "+table+"(organization_id,revision,profiles,actor_principal_id,created_at) VALUES($1,$2,$3::jsonb,$4,now()-$5::interval)",[org,rev,JSON.stringify(profiles),actor,age]);
+      const plan={organizationId:"retention-test",expectedRevision:3,privateDecisionRef:"private-test-case-001",
+        expireHistory:true,expireActors:true,deleteRevisions:[2],eraseActorIds:["erase-actor"],
+        redactions:[{id:defaults[0].id,name:defaults[0].name,description:defaults[0].description}]};
+      const run=(p,options={})=>runUlcRoleProfileMaintenance(db.client,p,{...options,disposableTest:true});
+      const applyOptions=d=>({mode:"apply",confirmation:"AP5.1 RETENTION APPLY GO",approvedDigest:d});
+      const before=await query("SELECT organization_id,revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id IN ('retention-test','retention-neighbor') ORDER BY organization_id,revision");
+      const preview=await run(plan);
+      assert.deepEqual({deleted:preview.historyRowsToDelete,masks:preview.actorRowsToMask,newRevision:preview.createsRedactedRevision,applied:preview.applied},{deleted:3,masks:0,newRevision:true,applied:false});
+      assert.deepEqual(await query("SELECT organization_id,revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id IN ('retention-test','retention-neighbor') ORDER BY organization_id,revision"),before);
+      await assert.rejects(run(plan,{mode:"apply",approvedDigest:preview.previewDigest}),/separate exact apply approval/);
+      await assert.rejects(run(plan,applyOptions("a".repeat(64))),/preview drift/);
+      await assert.rejects(run({...plan,expectedRevision:2,deleteRevisions:[]}),/stale current revision/);
+      assert.throws(()=>normalizeRoleProfileRetentionPlan({...plan,deleteRevisions:[3]}),/only exact earlier revisions/);
+      assert.throws(()=>normalizeRoleProfileRetentionPlan({...plan,redactions:[{...plan.redactions[0],active:false}]}),/invalid explicit text replacement/);
+      await query("UPDATE "+table+" SET actor_principal_id='changed-actor' WHERE organization_id='retention-test' AND revision=2");
+      await assert.rejects(run(plan,applyOptions(preview.previewDigest)),/preview drift/);
+      await query("UPDATE "+table+" SET actor_principal_id='erase-actor' WHERE organization_id='retention-test' AND revision=2");
+      const applied=await run(plan,applyOptions(preview.previewDigest));
+      assert.equal(applied.applied,true);assert.equal(applied.currentRevision,4);assert.equal(applied.permitsRestorePromotion,false);
+      const after=await query("SELECT organization_id,revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id IN ('retention-test','retention-neighbor') ORDER BY organization_id,revision");
+      assert.equal(after.length,2);
+      assert.deepEqual(after.find(x=>x.organization_id==="retention-neighbor"),before.find(x=>x.organization_id==="retention-neighbor"));
+      const retained=after.find(x=>x.organization_id==="retention-test");
+      assert.equal(retained.revision,4);assert.equal(retained.actor_principal_id,"system:retention-redacted");
+      assert.deepEqual(retained.profiles,defaults,"sanitized current template preserves all non-text fields");
+      const neighborPlan={organizationId:"retention-neighbor",expectedRevision:1,privateDecisionRef:"private-test-case-002",
+        expireHistory:true,expireActors:true,deleteRevisions:[],eraseActorIds:[],redactions:[]};
+      const neighborPreview=await run(neighborPlan);
+      assert.equal(neighborPreview.historyRowsToDelete,0,"never expire the latest template");
+      assert.equal(neighborPreview.actorRowsToMask,1,"age limit includes latest actor");
+      await run(neighborPlan,applyOptions(neighborPreview.previewDigest));
+      const neighbor=await query("SELECT revision,profiles,actor_principal_id FROM "+table+" WHERE organization_id='retention-neighbor'");
+      assert.deepEqual(neighbor.map(x=>({...x})),[{revision:1,profiles:defaults,actor_principal_id:"system:retention-redacted"}]);
+      assert.equal(await verified(),true,"maintenance preserves strict V24 structure");
+    }
   } finally {
     if(sourceDb) await sourceDb.client.end().catch(()=>{});
     if(sourceCreated) await admin.client.unsafe("DROP DATABASE "+sourceName+" WITH (FORCE)");
