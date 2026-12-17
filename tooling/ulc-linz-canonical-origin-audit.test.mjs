@@ -124,3 +124,22 @@ test("current permanent Production-only release targets the one canonical Worker
  assert.ok(docs.includes(CANONICAL_ORIGIN+"/"));
  assert.ok(docs.includes(LEGACY_ORIGIN+"/"));
 });
+
+test("AP9 accepts a public Stage only after the independent strict proof",async()=>{
+ const fetchImpl=async(url)=>{
+  const reply=(body,status=200)=>({status,json:async()=>body,text:async()=>body,headers:{get:()=>null}});
+  if(url.endsWith("/workers/subdomain"))return reply(account);
+  if(url.endsWith("/workers/workers/"+CANONICAL_WORKER))return reply(canonical);
+  if(url.endsWith("/workers/workers/"+LEGACY_WORKER))return reply(legacy);
+  if(url===CANONICAL_ORIGIN+"/")return reply(canonicalPage.body);
+  if(url===CANONICAL_ORIGIN+"/api/health")return reply(canonicalHealth.body);
+  if(url===LEGACY_ORIGIN+"/")return reply(sample.legacyPage.body);
+  if(url===LEGACY_ORIGIN+"/api/health")return reply(legacyHealth.body);
+  throw Error("unexpected URL");
+ };
+ const options={fetchImpl,accountId:"a".repeat(32),apiToken:"a".repeat(32),output:{write(){}}};
+ await assert.rejects(inspectCloudflareOrigins({...options,verifyStageIsolation:async()=>false}),/isolation not proven/);
+ const result=await inspectCloudflareOrigins({...options,verifyStageIsolation:async()=>true});
+ assert.equal(result.legacyStatus,"VERIFIED_STAGE_ENTRY");
+ assert.equal(result.needsLegacyRemediation,false);
+});

@@ -1,6 +1,6 @@
 # ULC Linz: eine verbindliche Produktivadresse
 
-Stand: 05.12.2026. Gilt für Betreiber, Trainer, Benutzer, Release- und Abnahmeteams.
+Stand: AP9 – aktualisierter Source-Vertrag. Gilt für Betreiber, Trainer, Benutzer, Release- und Abnahmeteams.
 
 ## Verbindlicher produktiver Einstieg
 
@@ -23,10 +23,10 @@ Die URL ohne `-production` ist **ein anderer workers.dev-Hostname**. Sie war in 
 ## Dauerhafte Kontrollen
 
 1. **Getrennte Cloudflare-Worker-Basis:** `tooling/ulc-linz-canonical-origin-audit.mjs` vergleicht den tatsächlichen Cloudflare-Account-Subdomain-Eintrag, die beiden Worker-Namen sowie **öffentlich lesend** die Login-/Health-Antworten. Es nutzt nur HTTP GET und niemals Passwörter, Sessions oder schreibende Provider-Methoden.
-2. **Automatik:** `.github/workflows/ulc-linz-canonical-origin-audit.yml` läuft bei relevanten Änderungen auf `main`, einmal täglich und bei expliziter manueller Ausführung. **Ein zweiter aktiv erreichbarer Einstieg wird als FAIL/Warnung sichtbar**, bis er nach Bestandsprüfung sicher umgeleitet oder geschlossen ist.
+2. **Automatik:** `.github/workflows/ulc-linz-canonical-origin-audit.yml` läuft bei relevanten Änderungen auf `main`, einmal täglich und bei expliziter manueller Ausführung. **Die bewusst getrennte Stage-App darf erreichbar bleiben.** PASS erfordert zusätzlich den exakten Stage-Runtime-, Rollen-, Datenbank- und Hyperdrive-Nachweis. Jede unbekannte zweite App bleibt FAIL.
 3. **Release-Fail-Closed:** `tooling/ulc-linz-canonical-origin-audit.test.mjs` stellt die festgelegte Produktivadresse und die Trennung von Cloudflare-Bearer-Token und öffentlichem GET sicher. Ändert sich einer der beiden Worker-Namen, schlagen Verträge fehl. Die schon vorhandenen geschützten Release-Workflows prüfen aktive Cloudflare-Version, Bindings und 100-%-Traffic vor jedem Schreibvorgang. **Keine** generischen Main-Deploys verwenden.
 4. **Abnahme-Nachweise:** Jede UI-Abnahme muss **explizit** die vollständige URL mit `-production` (ohne Kennwörter/Tokens) und den GitHub-Workflow-Nachweis festhalten. Browser-Lesezeichen, E-Mail-/Messenger-Anmeldelinks, PWA und Vereinsanleitungen anpassen. Eine gültige Sitzung auf der bisherigen URL ist kein Testnachweis der Produktivversion.
-5. **Behandlung des bisherigen Workers:** **Niemals blind überschreiben, deaktivieren oder umleiten.** Vorher Provider-Inventar, Bindings, laufende Sitzungen und tatsächliche Nutzung nur lesend klären; speziell eine mögliche andere Datenbank/Authentifizierung ist ein STOP. Eine spätere Umstellung der alten `workers.dev`-Adresse muss gesondert reversible und freigegeben sein. Der Monitor bleibt bis zu `ABSENT`, `DISABLED` oder verifiziertem `REDIRECT_TO_CANONICAL` rot.
+5. **Behandlung des bisherigen Workers:** **Niemals blind überschreiben, deaktivieren oder umleiten.** Vorher Provider-Inventar, Bindings, laufende Sitzungen und tatsächliche Nutzung nur lesend klären; speziell eine mögliche andere Datenbank/Authentifizierung ist ein STOP. Eine spätere Umstellung der alten `workers.dev`-Adresse muss gesondert reversible und freigegeben sein. Der aktuelle Betriebsmonitor erwartet die getrennte Stage-App: `VERIFIED_STAGE_ENTRY` erfordert nachgewiesene physische Isolation; unbekannte oder nicht erreichbare Stage bleibt FAIL. Historische ABSENT/DISABLED/REDIRECT-Bewertungen allein sind kein aktueller Stage-PASS.
 6. **Benutzer und Datenschutz:** Kein Passwort-Reset aufgrund eines URL-Fehlers. Vorhandene Browser-Tabs mit laufenden Sitzungen nicht automatisch schließen; Benutzer aktiv über die neue Produktivadresse informieren. PWA/Lesezeichen für produktive Nutzung **neu** auf dem kanonischen Host anlegen.
 
 ## Zusätzliche Cloudflare-Bindings-Diagnose
@@ -40,7 +40,7 @@ Datenbankadressen oder Geheimnisse.
 
 Der Better-Auth-Secret-Binding-Typ wird nur auf Vorhandensein geprüft. **Die
 Secret-Werte sind nicht auslesbar; Gleichheit darf nie behauptet werden**.
-Unterschiedliche Hyperdrive-Binding-IDs beweisen zunächst nur getrennte Cloudflare-Konfigurationen, nicht zwingend unterschiedliche physische Neon-Datenbanken. Eine abweichende Bindung ist ein STOP für die Abschaltung der alten Version, bis die tatsächlichen Neon-Ziele sowie etwaige Testdaten und noch laufende Sitzungen geprüft sind.
+Unterschiedliche Hyperdrive-Binding-IDs beweisen zunächst nur getrennte Cloudflare-Konfigurationen, nicht zwingend unterschiedliche physische Neon-Datenbanken. AP9 prüft zusätzlich die vier tatsächlichen Hyperdrive-Ziele, Produktions- und Stage-Datenbanknamen, Rollen, deaktiviertes Caching, erwartete Runtime und eine unveränderte aktive Version. Secret-Gleichheit bleibt unverifizierbar. Kein Abschalten der Stage.
 Ist die Datenbankbindung identisch, sind Runtime-/Auth-/Origin-Unterschiede
 gesondert zu untersuchen; dieselbe Bindung ist kein Beweis identischer Passwörter.
 
