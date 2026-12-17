@@ -29,6 +29,14 @@ Explizite Betreiberentscheidungen bleiben erforderlich für fachliche Änderunge
 - Für Code-/Konfigurations-/Workflow-PRs bleiben die erforderlichen Jobs bestehen. Nur bei exakter Base-/Head-Ancestry und dem engen R3/R4-UI-M-Pfadkorridor können vier fachfremde PostgreSQL-Suiten innerhalb des PostgreSQL-Jobs entfallen. Unbekannte Pfade, Add/Delete/Rename, geschützte UI-/Auth-/DB-/Workflow-Pfade und Main-Pushes erhalten die vollständige Prüfung. Keine ULC-, Shared-, Security- oder Quality-Gate-Abschwächung.
 - Laufzeitgewinn nur anhand realer geeigneter Läufe messen; keine Schätzung als gemessenen PASS ausgeben.
 
+## AP10-A – begrenzte ULC-lokale CI-Prüfung
+
+- Der gemeinsame Klassifizierer in `tooling/ci-ulc-scope.mjs` wird in beiden bestehenden CI-Jobs auf dem exakten PR-HEAD verwendet. Nur ausdrücklich gelistete, bestehende reguläre ULC-UI-/Controllerdateien und passende Testdateien (maximal zwölf M-Pfade, mindestens eine Quelldatei) sind zulässig. Keine Annahme reiner CSS-Änderungen. Add/Delete/Rename, Moduswechsel, unbekannte Pfade, nicht-ancestrale Basen sowie Änderungen an Klassifizierer oder Workflow ergeben Full CI. Kein reduzierter Main-Push.
+- Für diesen engen PR-Korridor: alle ULC-Unit-/Integrationstests, alle Shared-Workspace-Tests, alle ULC-/Identity-/Permissions-/Restore-/Shared-PG-Tests, alle Repository-/Security-/AP9-/Browser-/Build-Gates bleiben. Nur vier fachfremde PG-Suiten, fremde App-Unit-Suiten und fremde Typechecks entfallen. ULC-Typecheck umfasst auch die PostgreSQL-Testkonfiguration.
+- Die drei bestehenden Jobnamen, exakte HEAD-Prüfung und vollständige Main-CI bleiben. Kein zusätzlicher Workflow, keine Änderung der Release-Risikostufe oder Source-Admission. Kritische Änderungen am CI-Vertrag selbst benötigen weiterhin eine überprüfte Zulassung; eine CI-Erleichterung ist kein Deployment-GO.
+- B36 bleibt seriell, da ein Test temporär den Arbeitsbaum verändert. Unabhängige Offline-/Source-Policy-/geschützte Release-Sicherheitsprüfungen bleiben bis zum nachgewiesenen gleichwertigen Evidence-Verfahren getrennt. Keine historisch benannten Tests allein wegen ihres Alters entfernen.
+- Zielmessung erst anhand eines tatsächlich geeigneten PRs nach Integration; der CI-Änderungs-PR selbst muss Full CI ausführen. Vergleich Wall-Clock (kritischer Pfad), nicht Summe paralleler Jobs.
+
 ## R7 – ein bestehender Produktivoperator
 
 Der [geschützte Production-only-Workflow](https://github.com/martinirrgeher-cloud/appbasis/actions/workflows/ulc-linz-production-only-release.yml) bleibt der einzige reguläre Worker-Releasepfad: Branch `main`, ein Eingabefeld `confirmation=ULC-PRODUCTION-ONLY-APPROVED`, geschützte Umgebung `m4-dr`. Vor Übergabe den exakten aktuellen vollständigen Main-SHA, PR-/Main-CI und die kumulierte Zulassung seit dem letzten signierten Live-Receipt prüfen. Kein neuer Operator oder manuelles Versionsfeld.
