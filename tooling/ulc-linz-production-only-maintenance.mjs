@@ -16,6 +16,11 @@ const ap9Paths=new Set([".github/workflows/ci.yml",".github/workflows/ulc-linz-c
   "tooling/ulc-linz-canonical-origin-audit.test.mjs","tooling/ulc-linz-k2-offline-restore-workflow.test.mjs",
   "tooling/ulc-linz-legacy-bindings-audit.mjs","tooling/ulc-linz-legacy-bindings-audit.test.mjs"]);
 const transitionPaths=new Set(["tooling/ULC-LINZ-RELEASE.md","apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts",".github/workflows/ci.yml",".github/workflows/ulc-linz-production-only-release.yml","docs/ULC-LINZ-PLUS-DELIVERY.md","tooling/ci-exact-head-contract.test.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-migration-gate.mjs","tooling/ulc-linz-production-only-contract.mjs","tooling/ulc-linz-production-only-contract.test.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-workflow.test.mjs","tooling/ulc-linz-release-v2-admission.mjs","tooling/ulc-linz-release-v2-admission.test.mjs"]);
+// One source-only follow-up to the exact AP10 introduction; not a new
+// reusable authorization for security-sensitive test or release code.
+const ap105Paths=new Set(["apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-migration-gate.mjs"]);
+const ap105Base="eace9b2ffdff474408278490a6cb7190643105e2";
+const ap105Branch="audit/ulc-ap10-5-canonical-http-20261218";
 const transitionAdds=new Set(["tooling/ulc-linz-production-only-migration-gate.mjs","tooling/ci-ulc-scope.mjs","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs"]);
 const ap9Adds=new Set(["tooling/ulc-linz-backup-freshness.mjs","tooling/ulc-linz-backup-freshness.test.mjs"]);
 const valid=changes=>Array.isArray(changes)&&changes.length>0&&changes.length<=150&&
@@ -28,12 +33,15 @@ export const isCiMaintenance=changes=>valid(changes)&&changes.length<=ciPaths.si
   changes.every(x=>x.status==="M"&&ciPaths.has(x.path))&&
   changes.some(x=>x.path!=="docs/ULC-LINZ-PLUS-DELIVERY.md");
 export const maybeOpsMaintenance=changes=>isCiMaintenance(changes)||
-  exact(changes,ap9Paths,ap9Adds)||exact(changes,transitionPaths,transitionAdds);
+  exact(changes,ap9Paths,ap9Adds)||exact(changes,transitionPaths,transitionAdds)||
+  exact(changes,ap105Paths,new Set());
 const isAp9=s=>s.previousSha==="6b778225fac98965d0186da29846462e1bf488b2"&&
   s.pr.number===1005&&s.pr.merge_commit_sha==="e3337f0d4f66d018f062224532d91df04d998934"&&
   s.pr.head.sha==="26e5c61ecd435761bae3e8f123f1a77ae9202f1d"&&exact(s.changes,ap9Paths,ap9Adds);
 const isTransition=s=>s.pr.number===1013&&s.previousSha==="e3337f0d4f66d018f062224532d91df04d998934"&&
   s.pr.head.ref==="audit/ulc-ap10-b-reviewed-release-20261217"&&exact(s.changes,transitionPaths,transitionAdds);
+const isAp105=s=>s.previousSha===ap105Base&&s.pr.head.ref===ap105Branch&&
+  exact(s.changes,ap105Paths,new Set());
 const identity=(pr,sha)=>pr?.merged===true&&typeof pr.merged_at==="string"&&
   Number.isSafeInteger(pr.number)&&pr.number>0&&pr.merge_commit_sha===sha&&
   pr.base?.ref==="main"&&pr.user?.login==="martinirrgeher-cloud"&&
@@ -65,9 +73,12 @@ export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalP
     must(SHA.test(sha||"")&&!seen.has(sha)&&s?.previousSha===previous&&identity(s.pr,sha)&&
       s.verifiedPRGates===true&&(s.verifiedReview===true||docs)&&s.verifiedMainCI===true&&s.verifiedSourceTree===true,
       "ops predecessor identity, exact tree, review or CI missing");
-    const initial=isTransition(s),maintenance=isCiMaintenance(s.changes)||isAp9(s)||initial;
+    const initial=isTransition(s),followup=isAp105(s),
+      maintenance=isCiMaintenance(s.changes)||isAp9(s)||initial||followup;
     must(!initial||(!transition&&i===1&&isAp9(segments[0])&&baseline.sourceSha===segments[0].previousSha),
       "AP10 policy introduction requires exact previously reviewed AP9 predecessor");
+    must(!followup||(transition&&i===2&&segments[1].pr.merge_commit_sha===ap105Base),
+      "AP10.5 requires the exact reviewed AP9/AP10 introduction chain");
     const testOnly=valid(s.changes)&&s.changes.every(x=>safePath(x.path)&&
       /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path));
     must(maintenance||docs||testOnly||safeApp(s.changes,safePath,previous,sha),"unlisted or protected ops predecessor");
