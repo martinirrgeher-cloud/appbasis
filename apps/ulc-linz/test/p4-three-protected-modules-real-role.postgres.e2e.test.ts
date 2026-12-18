@@ -10,6 +10,7 @@ import * as ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
+import { createPostgresIdentityApplicationRuntime } from "@appbasis/identity/postgres-runtime";
 import { PostgresTrainingBlockRepository } from "@appbasis/training-blocks";
 import {
   assertUlcDedicatedBlockErasureRoleReady,
@@ -126,12 +127,117 @@ function outerTransactionBody(source:string):string {
 // process. No reconstructed HTTP handler, injected runtime or remote fetch.
 // Current dependency links may be reused ONLY for identical tracked trees;
 // otherwise the exact archived lockfile/workspace must install successfully.
+// Fixed public-table effective ACL inventory from the read-only V24 production
+// metadata audit on 2026-12-18. Test-only SQL, never a production grant plan.
+// No owner privileges or wildcard grants. Historical overlay/catalog are
+// installed by their own exact SQL; a new baseline needs reviewed ACL evidence.
+const AP10_TABLE_ACL = [
+  ["SELECT, INSERT, UPDATE, DELETE", [
+    "account",
+    "appbasis_athlete",
+    "appbasis_athlete_contact",
+    "appbasis_athlete_group_membership",
+    "appbasis_athletes_deletion",
+    "appbasis_exercise_catalog_audience",
+    "appbasis_exercise_catalog_favorite",
+    "appbasis_exercise_catalog_item",
+    "appbasis_exercise_catalog_parameter",
+    "appbasis_exercise_catalog_private_media",
+    "appbasis_exercise_catalog_similarity",
+    "appbasis_exercise_catalog_usage",
+    "appbasis_exercise_catalog_video",
+    "appbasis_identity_operation",
+    "appbasis_identity_security_state",
+    "appbasis_permission_administration_audit",
+    "appbasis_permission_capability",
+    "appbasis_permission_principal",
+    "appbasis_permission_principal_grant",
+    "appbasis_permission_principal_revoke",
+    "appbasis_permission_principal_role",
+    "appbasis_permission_role",
+    "appbasis_permission_role_capability",
+    "appbasis_person",
+    "appbasis_trainer",
+    "appbasis_trainer_group_membership",
+    "appbasis_training_block",
+    "appbasis_training_block_favorite",
+    "appbasis_training_block_revision",
+    "appbasis_training_block_revision_item",
+    "appbasis_training_block_revision_item_parameter",
+    "appbasis_training_group",
+    "appbasis_training_plan",
+    "appbasis_training_plan_revision",
+    "appbasis_training_plan_revision_item",
+    "session",
+    "ulc_linz_exercise_catalog_item",
+    "ulc_linz_exercise_favorite",
+    "ulc_linz_exercise_group",
+    "ulc_linz_exercise_option",
+    "ulc_linz_exercise_parameter",
+    "ulc_linz_lifecycle_audit",
+    "ulc_linz_lifecycle_deletion",
+    "ulc_linz_membership",
+    "ulc_linz_subject_scope",
+    "ulc_linz_training_attendance",
+    "ulc_linz_training_module_group",
+    "ulc_linz_training_session",
+    "ulc_linz_training_trainer_attendance",
+    "ulc_linz_video_measurement",
+    "user",
+    "verification",
+  ]],
+  ["SELECT", [
+    "appbasis_exercise_catalog_favorite_deletion",
+    "appbasis_training_block_favorite_deletion",
+    "appbasis_training_block_usage_subject_deletion",
+    "appbasis_training_documentation_subject_deletion",
+    "appbasis_training_plan_subject_deletion",
+  ]],
+  ["SELECT, INSERT", [
+    "appbasis_exercise_catalog_usage_subject",
+    "appbasis_training_block_usage",
+    "appbasis_training_block_usage_subject",
+    "appbasis_training_documentation_revision",
+    "ulc_linz_permission_profile_catalog",
+    "ulc_linz_trainer_identity_audit",
+    "ulc_linz_training_registration_change",
+    "ulc_linz_video_catalog",
+  ]],
+  ["SELECT, INSERT, UPDATE", [
+    "appbasis_training_documentation",
+    "ulc_linz_registration_calendar_exception",
+    "ulc_linz_registration_calendar_rule",
+    "ulc_linz_training_registration",
+    "ulc_linz_video_athlete_selection",
+    "ulc_linz_youth_content_category",
+    "ulc_linz_youth_group_category",
+  ]],
+  ["", [
+    "ulc_linz_security_event_log",
+    "ulc_linz_training_subject_deletion",
+    "ulc_linz_video_statistic_deleted",
+  ]],
+  ["SELECT, INSERT, DELETE", [
+    "ulc_linz_video_sync_grant",
+  ]],
+] as const;
+const AP10_PRIVILEGES=["SELECT","INSERT","UPDATE","DELETE","TRUNCATE","REFERENCES","TRIGGER","MAINTAIN"] as const;
+const AP10_FIXTURE={
+  origin:"https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev",
+  secret:"ap10-local-only-synthetic-identity-secret-2026",
+  temporaryPassword:"AP10-Synthetic-Temporary-Pass-2026!",
+  newPassword:"AP10-Synthetic-Final-Pass-2026!",
+  org:"ap10-synthetic-verein",athlete:"ap10-fixture-athlete",
+  group:"ap10-fixture-group",date:"2026-11-23",nextDate:"2026-11-24",
+} as const;
 const HTTP_TEST_TITLE="AP10 exact canonical Worker protected HTTP";
 const HTTP_TEST_SOURCE=`
 import { expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { createCanonicalUlcWorker } from "../worker/canonical-protected";
 
-const origin="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+const fixture=${JSON.stringify(AP10_FIXTURE)};
+const origin=fixture.origin;
 function local(name:string,role:string) {
   const url=new URL(process.env[name]??"");
   if(!["postgres:","postgresql:"].includes(url.protocol)||
@@ -143,17 +249,57 @@ function local(name:string,role:string) {
 it("AP10 exact canonical Worker protected HTTP",async()=>{
   const sha=process.env.AP10_HTTP_SHA;
   const mode=process.env.AP10_HTTP_MODE;
+  const phase=process.env.AP10_HTTP_PHASE;
+  expect(["old/old","old/target","candidate/target","rollback/target","nullable-column"]).toContain(phase);
   expect(sha).toMatch(/^[a-f0-9]{40}$/);
   expect(["compatible","incompatible"]).toContain(mode);
   const env={APPBASIS_BASE_URL:origin,APPBASIS_BUILD_SHA:sha,
     HYPERDRIVE:{connectionString:local("AP10_HTTP_APP","ulc_linz_application")},
     SECURITY_LOG_HYPERDRIVE:{connectionString:local("AP10_HTTP_AUDIT","ulc_ap10_fixture_audit")},
-    BETTER_AUTH_SECRET:"ap10-local-only-synthetic-identity-secret-2026"};
+    BETTER_AUTH_SECRET:fixture.secret};
   const worker=createCanonicalUlcWorker();
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async()=>{throw Error("AP10 prohibits external HTTP");};
   try {
-    const send=(path:string)=>worker.fetch(new Request(origin+path),env);
+    const send=(path:string,{method="GET",cookie,data}:{
+      method?:string;cookie?:string;data?:unknown
+    }={})=>{
+      const headers:Record<string,string>={};
+      if(cookie)headers.cookie=cookie;
+      if(data!==undefined)headers["content-type"]="application/json";
+      return worker.fetch(new Request(origin+path,{method,headers,
+        ...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
+    };
+    const sessionCookie=(response:Response)=>{
+      const value=response.headers.get("set-cookie")?.split(";")[0];
+      if(!value||!/^(?:__Secure-|__Host-)?better-auth\\.session_token=.+$/.test(value))
+        throw Error("AP10 expected genuine session cookie");
+      return value;
+    };
+    const login=async(role:string)=>{
+      const first=phase==="old/old";
+      const r=await send("/api/auth/sign-in",{method:"POST",
+        data:{username:"ap10."+role,password:first?fixture.temporaryPassword:fixture.newPassword}});
+      expect(r.status,role+" sign-in").toBe(200);
+      expect(await r.json()).toMatchObject({access:first?"password-change-required":"full"});
+      let cookie=sessionCookie(r);
+      if(first){
+        const previous=cookie;
+        const changed=await send("/api/auth/change-required-password",{method:"POST",cookie,
+          data:{currentPassword:fixture.temporaryPassword,newPassword:fixture.newPassword,idempotencyKey:randomUUID()}});
+        expect(changed.status,role+" password change").toBe(200);
+        expect(await changed.json()).toMatchObject({access:"full"});
+        cookie=sessionCookie(changed);
+        expect((await send("/api/auth/session",{cookie:previous})).status).toBe(401);
+      }
+      expect((await send("/api/auth/session",{cookie})).status,role+" session").toBe(200);
+      return cookie;
+    };
+    const read=async(path:string,cookie:string)=>{
+      const r=await send(path,{cookie});
+      expect(r.status,path).toBe(200);
+      return r.json();
+    };
     const build=await send("/api/health/canonical-build");
     expect(build.status).toBe(200);
     expect(await build.json()).toMatchObject({kind:"ulc-linz-k04-canonical",gitSha:sha});
@@ -170,6 +316,55 @@ it("AP10 exact canonical Worker protected HTTP",async()=>{
         expect([401,403],path).toContain(result.status);
       }
     }
+    // A real sign-in must also fail before any protected route is reached
+    // with an incompatible schema. This is not a successful authentication.
+    if(mode==="incompatible"){
+      const rejected=await send("/api/auth/sign-in",{method:"POST",
+        data:{username:"ap10.trainer",password:fixture.newPassword}});
+      expect(rejected.status).toBe(500);
+      expect(await rejected.json()).toMatchObject({error:{code:"INTERNAL_ERROR"}});
+      return;
+    }
+    const trainer=await login("trainer");
+    const functionary=await login("functionary");
+    const planPath="/api/modules/training-plans";
+    const docsPath="/api/modules/training-documentation";
+    const blocksPath="/api/modules/training-blocks";
+    const optionsPath="/api/modules/exercise-catalog/options";
+    const calendar="/api/modules/kindertraining/calendar?groupId="+fixture.group+"&weekStart="+fixture.date;
+    const session="/api/modules/kindertraining/session?groupId="+fixture.group+"&sessionDate="+fixture.date;
+    for(const [path,moduleId] of [[planPath,"training_planning"],[docsPath,"training_documentation"],[blocksPath,"training_blocks"]]){
+      const payload=await read(path,trainer);
+      expect(payload,path).toMatchObject({module:{moduleId},access:{view:true,edit:true}});
+      if(path===planPath||path===docsPath)
+        expect(payload.subjects,path).toEqual(expect.arrayContaining([expect.objectContaining({id:fixture.athlete})]));
+    }
+    expect(await read(optionsPath,trainer)).toMatchObject({access:{view:true,edit:true},options:expect.anything()});
+    expect(await read(calendar,trainer)).toMatchObject({groupId:fixture.group,weekStart:fixture.date,dates:expect.any(Array)});
+    expect(await read(session,trainer)).toMatchObject({snapshot:{group:{id:fixture.group},
+      sessionDate:fixture.date,participants:expect.arrayContaining([expect.objectContaining({athleteId:fixture.athlete})])}});
+    expect(await read(planPath,functionary)).toMatchObject({access:{view:true,edit:false}});
+    expect((await send(session,{cookie:functionary})).status).toBe(403);
+    expect((await send(calendar.replace(fixture.group,"ap10-unassigned-group"),{cookie:trainer})).status).toBe(403);
+    const planInput=(date:string)=>({subjectId:fixture.athlete,planDate:date,note:"AP10 synthetic plan "+date,items:[]});
+    const denied=await send(planPath,{method:"POST",cookie:functionary,data:planInput(fixture.date)});
+    expect(denied.status).toBe(403);
+    const loadPlan=async(date:string)=>{
+      const data=await read(planPath+"/day?subjectId="+fixture.athlete+"&planDate="+date,trainer);
+      expect(data.plan).toMatchObject({subjectId:fixture.athlete,revision:{note:planInput(date).note}});
+      return data.plan.id;
+    };
+    // Persist a record before migration and another afterwards. Repeated
+    // old Worker and nullable-column checks read the same persisted rows.
+    if(phase==="old/old"||phase==="candidate/target"){
+      const date=phase==="old/old"?fixture.date:fixture.nextDate;
+      const r=await send(planPath,{method:"POST",cookie:trainer,data:planInput(date)});
+      expect(r.status,"persist "+date).toBe(201);
+      const data=await r.json();
+      expect(data.plan.id).toBe(await loadPlan(date));
+    }
+    await loadPlan(fixture.date);
+    if(["candidate/target","rollback/target","nullable-column"].includes(phase))await loadPlan(fixture.nextDate);
   }finally{globalThis.fetch=originalFetch;}
 },60_000);
 `;
@@ -211,7 +406,7 @@ async function canonicalHttp(sha:string,appUrl:URL,auditUrl:URL,compatible:boole
   execFileSync(process.execPath,[join(appDir,"node_modules/vitest/vitest.mjs"),"run",
     "--maxWorkers=1","test/ap10-generated-canonical-http.test.ts",
     "--reporter=json","--outputFile="+report],{cwd:appDir,stdio:"inherit",timeout:75_000,
-    env:{...childEnv(),AP10_HTTP_SHA:sha,AP10_HTTP_MODE:compatible?"compatible":"incompatible",
+    env:{...childEnv(),AP10_HTTP_SHA:sha,AP10_HTTP_MODE:compatible?"compatible":"incompatible",AP10_HTTP_PHASE:phase,
       AP10_HTTP_APP:appUrl.toString(),AP10_HTTP_AUDIT:auditUrl.toString()}});
   const result=JSON.parse(await readFile(report,"utf8"));
   const cases=result.testResults?.flatMap((x:{assertionResults:unknown[]})=>x.assertionResults);
@@ -220,7 +415,7 @@ async function canonicalHttp(sha:string,appUrl:URL,auditUrl:URL,compatible:boole
   expect(result.numFailedTests).toBe(0);
   expect(cases).toHaveLength(1);
   expect(cases[0]).toMatchObject({title:HTTP_TEST_TITLE,status:"passed"});
-  console.log("AP10 canonical Worker HTTP "+phase+" "+sha+" "+(compatible?"protected DENIED as expected":"INCOMPATIBLE DENIED as expected"));
+  console.log("AP10 canonical Worker HTTP "+phase+" "+sha+" "+(compatible?"authenticated protected read/write and role-denial PASS":"INCOMPATIBLE anonymous and sign-in DENIED as expected"));
 }
 
 if (baseUrl) {
@@ -310,7 +505,7 @@ describeLocal("P4 protected production role admission on real disposable canonic
       throw new Error("P4 refuses an existing database or login role: no destructive reuse.");
     }
     await admin.client.unsafe(
-      "CREATE ROLE " + applicationRole + " LOGIN PASSWORD '" + secret + "'",
+      "CREATE ROLE " + applicationRole + (migrationRehearsal?" LOGIN NOINHERIT":" LOGIN") + " PASSWORD '" + secret + "'",
     );
     createdRole = true;
     await admin.client.unsafe(
@@ -407,6 +602,9 @@ describeLocal("P4 protected production role admission on real disposable canonic
       // The exact canonical production origin also requires the calendar
       // fence and dedicated log-ingest binding, not an owner connection.
       await database().client.unsafe("GRANT SELECT, INSERT, UPDATE ON public.ulc_linz_registration_calendar_rule, public.ulc_linz_registration_calendar_exception TO "+applicationRole);
+      // Only for the migration rehearsal: supply the actual V24 public-table
+      // rights on existing base objects, not a superuser or all-table grant.
+      await grantFixtureApplicationAcl();
       await admin.client.unsafe("GRANT ulc_linz_security_event_ingest TO "+auditRole);
     }
     app = createPostgresDatabase(appUrl.toString());
@@ -527,6 +725,85 @@ describeLocal("P4 protected production role admission on real disposable canonic
     // own reviewed ACL evidence; this check preserves existing security.
   }
 
+  function expectedFixtureAcl(){
+    const expected=new Map<string,string>();
+    for(const [rights,tables] of AP10_TABLE_ACL)for(const table of tables)expected.set(table,rights);
+    return expected;
+  }
+  async function fixtureTables(){
+    const rows=await database().client.unsafe("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename");
+    return rows.map(row=>String(row.tablename));
+  }
+  async function grantFixtureApplicationAcl(){
+    const expected=expectedFixtureAcl();
+    for(const table of await fixtureTables()){
+      const rights=expected.get(table);
+      if(rights===undefined)throw Error("AP10 missing reviewed table ACL: "+table);
+      // The exact migration/overlay owns its own grants; do not mask drift.
+      if(rights&&table!=="ulc_linz_permission_profile_catalog"&&table!=="ulc_linz_exercise_option")
+        await database().client.unsafe('GRANT '+rights+' ON public."'+table+'" TO '+applicationRole);
+    }
+    await database().client.unsafe("GRANT USAGE, SELECT ON SEQUENCE public.appbasis_permission_administration_audit_event_id_seq, public.ulc_linz_lifecycle_audit_event_id_seq TO "+applicationRole);
+    await database().client.unsafe("GRANT USAGE ON SEQUENCE public.ulc_linz_trainer_identity_audit_event_id_seq TO "+applicationRole);
+  }
+  async function assertFixtureApplicationAcl(){
+    const expected=expectedFixtureAcl();
+    for(const table of await fixtureTables()){
+      const rights=expected.get(table);
+      if(rights===undefined)throw Error("AP10 missing reviewed baseline table ACL: "+table);
+      const rows=await ordinaryApp().client.unsafe(
+        "SELECT privilege,has_table_privilege(current_user,$1,privilege) AS allowed FROM unnest(ARRAY["+AP10_PRIVILEGES.map(p=>"'"+p+"'").join(",")+"]::text[]) WITH ORDINALITY AS p(privilege,ord) ORDER BY ord",
+        ['public."'+table+'"'],
+      );
+      expect(rows.filter(r=>r.allowed===true).map(r=>String(r.privilege)),table).toEqual(rights?rights.split(", "):[]);
+    }
+  }
+  async function seedAuthenticatedFixture(){
+    if(!isolatedUrl)throw Error("AP10 isolated provisioning connection missing");
+    const f=AP10_FIXTURE;
+    const sql=database().client;
+    const identity=await createPostgresIdentityApplicationRuntime({
+      connectionString:isolatedUrl.toString(),baseURL:f.origin,secret:f.secret,
+    });
+    try {
+      for(const module of ["training_planning","exercise_catalog","training_blocks","training_documentation","kindertraining"])
+        for(const action of ["view","edit"])
+          await sql.unsafe("INSERT INTO appbasis_permission_capability(capability_id) VALUES ($1)",
+            ["ulc-linz:module:"+module+":"+action]);
+      for(const role of ["trainer","functionary"]){
+        const user=await identity.provisioningIdentity.createInitialUser({
+          username:"ap10."+role,temporaryPassword:f.temporaryPassword,displayName:"Synthetic AP10 "+role,
+        },{provisioningOwner:"ulc-linz:"+role+"-user",actorPrincipalId:"ap10-fixture-provisioner",
+          reason:"AP10 isolated canonical HTTP rehearsal"});
+        const id=user.identityId,roleId="ulc-linz:"+role;
+        await sql.unsafe("INSERT INTO appbasis_permission_role(role_id) VALUES ($1)",[roleId]);
+        for(const module of ["training_planning","exercise_catalog","training_blocks","training_documentation","kindertraining"])
+          for(const action of ["view","edit"])
+            if(role==="trainer"||action==="view"&&module!=="kindertraining")
+              await sql.unsafe("INSERT INTO appbasis_permission_role_capability(role_id,capability_id) VALUES ($1,$2)",
+                [roleId,"ulc-linz:module:"+module+":"+action]);
+        await sql.unsafe("INSERT INTO ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES ($1,$2,$3,$4)",
+          [id,f.org,id+"-subject",role]);
+        await sql.unsafe("INSERT INTO appbasis_permission_principal(principal_id) VALUES ($1)",[id]);
+        await sql.unsafe("INSERT INTO appbasis_permission_principal_role(principal_id,role_id) VALUES ($1,$2)",[id,roleId]);
+        if(role==="trainer"){
+          await sql.unsafe("INSERT INTO appbasis_trainer(id,organization_id,first_name,last_name) VALUES ($1,$2,$3,$4)",
+            [id+"-subject",f.org,"Synthetic","AP10 Trainer"]);
+          await sql.unsafe("INSERT INTO appbasis_training_group(id,organization_id,name) VALUES ($1,$2,$3)",
+            [f.group,f.org,"AP10 Synthetic Group"]);
+          await sql.unsafe("INSERT INTO appbasis_trainer_group_membership(organization_id,trainer_id,group_id) VALUES ($1,$2,$3)",
+            [f.org,id+"-subject",f.group]);
+        }
+      }
+      await sql.unsafe("INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES ($1,$2,$3,$4)",
+        [f.athlete,f.org,"Synthetic","AP10 Athlete"]);
+      await sql.unsafe("INSERT INTO appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES ($1,$2,$3,$4::date)",
+        [f.org,f.athlete,f.group,"2026-01-01"]);
+      await sql.unsafe("INSERT INTO ulc_linz_training_module_group(organization_id,module_id,group_id) VALUES ($1,'kindertraining',$2)",
+        [f.org,f.group]);
+    }finally{await identity.close();}
+  }
+
   async function rehearseMigration(expectOldCompatible:boolean) {
     // Reproduce production-only T29/T54 overlay in disposable neondb with
     // non-owning app role. Only pre-existing privileges required by T29.
@@ -545,6 +822,8 @@ describeLocal("P4 protected production role admission on real disposable canonic
     const sql=adapter(ordinaryApp());
     for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
     if(!appUrl||!auditUrl||!oldSource)throw Error("AP10 isolated HTTP bindings missing");
+    await assertFixtureApplicationAcl();
+    await seedAuthenticatedFixture();
     await canonicalHttp(oldSource,appUrl,auditUrl,true,"old/old");
     const beforeSecurity=await captureFixtureSecurity();
     const migration=await targetText(migrationPath??"");
@@ -554,6 +833,7 @@ describeLocal("P4 protected production role admission on real disposable canonic
     });
     assertExistingFixtureSecurityUnchanged(beforeSecurity,await captureFixtureSecurity());
     expect(await count()).toBe(countFromInventory(await targetText(inventoryPath))+1);
+    if(historicalRehearsal)await assertFixtureApplicationAcl();
     // Historical negative outcome is NOT migration-first compatibility PASS.
     for(const check of oldChecks) {
       if(expectOldCompatible)await expect(check(sql)).resolves.toBeUndefined();
@@ -574,7 +854,7 @@ describeLocal("P4 protected production role admission on real disposable canonic
   }
   it.skipIf(!historicalRehearsal)("AP10 historical V24 readiness regression", async () => {
     await rehearseMigration(false);
-    console.log("AP10 historical V23 on 75 PASS; V23 on 76 DENIED; signed V24 on 76 PASS (readiness and protected HTTP admission; migration-first STOP)");
+    console.log("AP10 historical V23 on 75 PASS; V23 on 76 DENIED; signed V24 on 76 PASS (readiness and authenticated protected HTTP; migration-first STOP)");
     // Positive control: an ordinary nullable column on the same local V24
     // database must leave existing ACLs and signed V24 readiness unchanged.
     // No repository migration or production permission changes here.
@@ -596,11 +876,11 @@ describeLocal("P4 protected production role admission on real disposable canonic
     }
     assertExistingFixtureSecurityUnchanged(before,await captureFixtureSecurity());
     for(const check of signedChecks)await expect(check(adapter(ordinaryApp()))).resolves.toBeUndefined();
-    console.log("AP10 signed V24 synthetic nullable-column readiness/HTTP admission PASS; existing fixture security unchanged; deliberate ACL drift DENIED");
+    console.log("AP10 signed V24 synthetic nullable-column readiness/authenticated HTTP PASS; existing fixture security unchanged; deliberate ACL drift DENIED");
   },360_000);
   it.skipIf(!candidateRehearsal)("AP10 candidate migration readiness gate", async()=>{
     await rehearseMigration(true);
-    console.log("AP10 exact signed-source old/old, old/target and candidate/target plus old/target repeat readiness/anonymous HTTP admission PASS; existing fixture security unchanged; authenticated HTTP, complete production ACL and DB GO remain separate");
+    console.log("AP10 exact signed-source old/old, old/target and candidate/target plus old/target repeat readiness/authenticated HTTP PASS; existing fixture security unchanged; production binding, new object ACL and DB GO remain separate");
   },360_000);
 
   it("admits only the dedicated erasure SQL user; rejects app and generic owner", async () => {

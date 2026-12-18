@@ -68,13 +68,14 @@ test("AP10 initial policy transition admits only the exact independently proven 
   const ap10="eace9b2ffdff474408278490a6cb7190643105e2";
   const followupPaths=["apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts","tooling/ulc-linz-production-only-maintenance.mjs","tooling/ulc-linz-production-only-maintenance.test.mjs","tooling/ulc-linz-production-only-migration-gate.mjs"].map(path=>({path,status:"M"}));
   const exactSecond={...second,pr:{...second.pr,merge_commit_sha:ap10}};
+  const ap105="d74d88bc5e2ca49b585aa7390097969ec180d0ae";
   const third={...s,previousSha:ap10,changes:followupPaths,
-    pr:{...pr(b,1015),head:{...pr(b,1015).head,ref:"audit/ulc-ap10-5-canonical-http-20261218"}}};
+    pr:{...pr(ap105,1014),head:{...pr(ap105,1014).head,sha:"252096882eef4eb63c090fe7f94a0294b1edc2f2",ref:"audit/ulc-ap10-5-canonical-http-20261218"}}};
   const cumulative=new Map();
   for(const entry of [...ap9Paths,...transitionPaths,...followupPaths,...app]){
     if(cumulative.get(entry.path)?.status!=="A")cumulative.set(entry.path,entry);
   }
-  const extended={...candidate,compare:{status:"ahead",total_commits:4,commits:[{sha:ap9},{sha:ap10},{sha:b},{sha:c}]},
+  const extended={...candidate,compare:{status:"ahead",total_commits:4,commits:[{sha:ap9},{sha:ap10},{sha:ap105},{sha:c}]},
     segments:[first,exactSecond,third],changes:[...cumulative.values()]};
   assert.equal(verifyReviewedOpsChain(extended).sourceMode,OPS_MODE);
   const deny=x=>assert.throws(()=>verifyReviewedOpsChain({...extended,...x}),/ULC RELEASE V2 STOP/);
@@ -83,8 +84,18 @@ test("AP10 initial policy transition admits only the exact independently proven 
   deny({segments:[first,exactSecond,{...third,changes:followupPaths.slice(1)}]});
   deny({segments:[first,exactSecond,{...third,verifiedReview:false}]});
   deny({segments:[first,exactSecond,{...third,verifiedMainCI:false}]});
-  deny({baseline:{sourceSha:ap10},compare:{status:"ahead",total_commits:2,commits:[{sha:b},{sha:c}]},
+  deny({baseline:{sourceSha:ap10},compare:{status:"ahead",total_commits:2,commits:[{sha:ap105},{sha:c}]},
     segments:[third],changes:[...followupPaths,...app]});
+  deny({segments:[first,exactSecond,{...third,pr:{...third.pr,number:1015}}]});
+  deny({segments:[first,exactSecond,{...third,pr:{...third.pr,head:{...third.pr.head,sha:d}}}]});
+  const authChanges=[...followupPaths,{path:"tooling/ULC-LINZ-RELEASE.md",status:"M"}];
+  const fourth={...s,previousSha:ap105,changes:authChanges,pr:{...pr(b,1015),head:{...pr(b,1015).head,ref:"audit/ulc-ap10-5-authenticated-http-20261218"}}};
+  const last={...extended,compare:{status:"ahead",total_commits:5,commits:[{sha:ap9},{sha:ap10},{sha:ap105},{sha:b},{sha:c}]},segments:[first,exactSecond,third,fourth]};
+  assert.equal(verifyReviewedOpsChain(last).sourceMode,OPS_MODE);
+  for(const delta of [{previousSha:d},{verifiedReview:false},{verifiedMainCI:false},{changes:authChanges.slice(1)},
+      {pr:{...fourth.pr,head:{...fourth.pr.head,ref:"other"}}}])
+    assert.throws(()=>verifyReviewedOpsChain({...last,segments:[first,exactSecond,third,{...fourth,...delta}]}),/STOP/);
+  assert.throws(()=>verifyReviewedOpsChain({...last,finalChanges:authChanges}),/STOP/);
 });
 
 test("AP10 migration readiness planner admits exactly one immutable ULC append, no historical/foreign SQL drift",async()=>{
