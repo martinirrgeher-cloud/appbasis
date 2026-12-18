@@ -228,7 +228,7 @@ const AP10_FIXTURE={
   temporaryPassword:"AP10-Synthetic-Temporary-Pass-2026!",
   newPassword:"AP10-Synthetic-Final-Pass-2026!",
   org:"ap10-synthetic-verein",athlete:"ap10-fixture-athlete",
-  group:"ap10-fixture-group",date:"2026-11-23",nextDate:"2026-11-24",
+  group:"ap10-fixture-group",unassignedGroup:"ap10-unassigned-group",date:"2026-11-23",nextDate:"2026-11-24",
 } as const;
 const HTTP_TEST_TITLE="AP10 exact canonical Worker protected HTTP";
 const HTTP_TEST_SOURCE=`
@@ -349,7 +349,17 @@ it("AP10 exact canonical Worker protected HTTP",async()=>{
       sessionDate:fixture.date,participants:expect.arrayContaining([expect.objectContaining({athleteId:fixture.athlete})])}});
     expect(await read(planPath,functionary)).toMatchObject({access:{view:true,edit:false}});
     expect((await send(session,{cookie:functionary})).status).toBe(403);
-    expect((await send(calendar.replace(fixture.group,"ap10-unassigned-group"),{cookie:trainer})).status).toBe(403);
+    // The existing group-scope contract intentionally conceals whether a
+    // forbidden group exists. Test an actual unassigned group and one absent
+    // group, with identical not-found responses (no roster/calendar payload).
+    for(const route of [calendar,session]){
+      for(const group of [fixture.unassignedGroup,"ap10-absent-group"]){
+        const hidden=await send(route.replace(fixture.group,group),{cookie:trainer});
+        expect(hidden.status,"group scope concealment").toBe(404);
+        expect(await hidden.json()).toEqual({error:{code:"TRAINING_GROUP_NOT_FOUND",
+          message:"The training group was not found."}});
+      }
+    }
     const planInput=(date:string)=>({subjectId:fixture.athlete,planDate:date,note:"AP10 synthetic plan "+date,items:[]});
     const denied=await send(planPath,{method:"POST",cookie:functionary,data:planInput(fixture.date)});
     expect(denied.status).toBe(403);
@@ -795,6 +805,8 @@ describeLocal("P4 protected production role admission on real disposable canonic
             [id+"-subject",f.org,"Synthetic","AP10 Trainer"]);
           await sql.unsafe("INSERT INTO appbasis_training_group(id,organization_id,name) VALUES ($1,$2,$3)",
             [f.group,f.org,"AP10 Synthetic Group"]);
+          await sql.unsafe("INSERT INTO appbasis_training_group(id,organization_id,name) VALUES ($1,$2,$3)",
+            [f.unassignedGroup,f.org,"AP10 Unassigned Group"]);
           await sql.unsafe("INSERT INTO appbasis_trainer_group_membership(organization_id,trainer_id,group_id) VALUES ($1,$2,$3)",
             [f.org,id+"-subject",f.group]);
         }
