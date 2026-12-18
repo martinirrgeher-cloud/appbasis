@@ -168,6 +168,11 @@ jobs:
           EVENT_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: node tooling/ulc-linz-production-only-migration-gate.mjs
 
+      - name: AP10.6 prove isolated one-time database approval and restricted executor
+        run: |
+          node --test ./tooling/ulc-linz-ap106-migration-envelope.test.mjs
+          node --test ./tooling/ulc-linz-ap106-migration-gate.postgres.test.mjs
+
       - name: Rehearse missing ULC lifecycle migrations on disposable PostgreSQL
         run: node --test ./tooling/ulc-linz-lifecycle-schema-reconcile.postgres.test.mjs
 
