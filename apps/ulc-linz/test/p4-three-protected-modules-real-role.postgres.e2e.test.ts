@@ -268,7 +268,11 @@ it("AP10 exact canonical Worker protected HTTP",async()=>{
       if(cookie)headers.cookie=cookie;
       if(data!==undefined)headers["content-type"]="application/json";
       return worker.fetch(new Request(origin+path,{method,headers,
-        ...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
+        ...(data===undefined?{}:{body:JSON.stringify(data)})}),env).then(response=>{
+        // Diagnostics contain only fixed synthetic paths and status, no auth body/cookie.
+        console.log("AP10 fixture "+phase+" "+method+" "+path+" "+response.status);
+        return response;
+      });
     };
     const sessionCookie=(response:Response)=>{
       const value=response.headers.get("set-cookie")?.split(";")[0];
@@ -405,7 +409,7 @@ async function canonicalHttp(sha:string,appUrl:URL,auditUrl:URL,compatible:boole
   await rm(report,{force:true});
   execFileSync(process.execPath,[join(appDir,"node_modules/vitest/vitest.mjs"),"run",
     "--maxWorkers=1","test/ap10-generated-canonical-http.test.ts",
-    "--reporter=json","--outputFile="+report],{cwd:appDir,stdio:"inherit",timeout:75_000,
+    "--reporter=default","--reporter=json","--outputFile="+report],{cwd:appDir,stdio:"inherit",timeout:75_000,
     env:{...childEnv(),AP10_HTTP_SHA:sha,AP10_HTTP_MODE:compatible?"compatible":"incompatible",AP10_HTTP_PHASE:phase,
       AP10_HTTP_APP:appUrl.toString(),AP10_HTTP_AUDIT:auditUrl.toString()}});
   const result=JSON.parse(await readFile(report,"utf8"));
