@@ -109,7 +109,7 @@ async function run(){
   git("diff","--quiet","HEAD","--");
   const dir=mkdtempSync(join(tmpdir(),"ulc-ap10-ci-"));
   const reportFile=join(dir,"readiness.json");
-  let reportSha256;
+  let reportSha256,readinessProjection;
   try {
     const child=spawnSync("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run","--maxWorkers=1",
       "./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts","-t","AP10 candidate migration readiness gate",
@@ -118,8 +118,13 @@ async function run(){
         AP10_V24_READINESS_REHEARSAL:"0",AP10_MIGRATION_BASE_SHA:previous,AP10_MIGRATION_SQL_PATH:plan.migrationPath}});
     must(!child.error&&child.status===0,"old or new Worker readiness/HTTP admission failed; Worker-first bridge before DB GO");
     const reportBytes=readFileSync(reportFile);
-    verifyReadinessReport(JSON.parse(reportBytes.toString("utf8")));
+    const report=JSON.parse(reportBytes.toString("utf8"));
+    verifyReadinessReport(report);
     reportSha256=hash(reportBytes);
+    const passed=report.testResults.flatMap(r=>r.assertionResults??[]).find(c=>c.status==="passed");
+    // Publish only the validated synthetic test projection, not the raw reporter output.
+    readinessProjection=JSON.stringify({title:passed.title,status:passed.status,numPassedTests:report.numPassedTests,
+      numFailedTests:report.numFailedTests,readinessReportSha256:reportSha256});
   } finally {rmSync(dir,{recursive:true,force:true});}
   git("diff","--quiet","HEAD","--");
   const [latest,latestStatuses]=await Promise.all([
@@ -128,8 +133,9 @@ async function run(){
   must(Array.isArray(latest)&&latest.length===1&&latest[0].id===id&&latest[0].sha===previous&&
     Array.isArray(latestStatuses)&&latestStatuses[0]?.state==="success"&&
     latestStatuses[0]?.creator?.login==="github-actions[bot]","signed receipt drifted during rehearsal");
-  const summary="AP10 isolated readiness and authenticated protected HTTP: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256})+
+  const summary="AP10 isolated readiness and authenticated protected HTTP: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256,readinessProjectionSha256:hash(readinessProjection)})+
     "\nOld/old, old/target, candidate/target and repeated old/target readiness and authenticated protected HTTP PASS; persisted synthetic plans and role denials verified; existing disposable-fixture security metadata unchanged; live binding/readback, reviewed new-object ACLs and separate DB GO mandatory.\n";
+  console.log("AP106 CI TEST PROJECTION: "+readinessProjection);
   console.log(summary);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
 }
