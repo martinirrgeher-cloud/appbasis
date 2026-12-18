@@ -1,11 +1,11 @@
 # ULC Linz – sparsamer Lieferprozess mit ChatGPT Plus
 
-Gilt zusammen mit [AGENTS.md](../AGENTS.md), [CURRENT-GATE.md](../CURRENT-GATE.md) und dem [kanonischen Release-Runbook](../tooling/ULC-LINZ-RELEASE.md). Operative Aufgaben, Abnahmen und Nachweislinks ausschließlich in [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716); keine volatilen PR-/CI-/Live-Pins in dieser Anleitung.
+Gilt zusammen mit [AGENTS.md](../AGENTS.md), [CURRENT-GATE.md](../CURRENT-GATE.md) und dem [kanonischen Release-Runbook](../tooling/ULC-LINZ-RELEASE.md). Die Werkzeug- und Kontingentregeln in AGENTS.md haben Vorrang. Operative Aufgaben, Abnahmen und Nachweislinks ausschließlich in [#716](https://github.com/martinirrgeher-cloud/appbasis/issues/716); keine volatilen PR-/CI-/Live-Pins in dieser Anleitung.
 
 ## Ein nutzbares Paket, ein technischer Durchlauf
 
 1. **Abgrenzen:** aktuellen Main, letzten signierten Live-Receipt, aktive Priorität, betroffene Verträge und parallele PRs prüfen. Fachliches Ziel, Nicht-Ziele, Risiken und konkrete Abnahmekriterien festlegen. Bei UI-Änderungen die vereinbarte Designvorschau vor Implementierung abnehmen lassen.
-2. **Umsetzen:** ChatGPT bearbeitet den vollständigen Scope direkt, wenn verfügbare Tools ausreichen. Codex-Implementierung nur bei tatsächlichem Bedarf, gebündelt statt je Datei oder Fehler; keine parallelen Agenten für dieselbe Aufgabe.
+2. **Umsetzen:** ChatGPT plant, analysiert und steuert den Scope; einfache Dokumentationsänderungen direkt über GitHub. Notwendige Programmierung gezielt und gebündelt mit Codex im freigegebenen Werkzeugumfang; keine parallelen Agenten für dieselbe Aufgabe.
 3. **Vorprüfen:** betroffene Tests, Fehlerpfade, Rechte, Persistenz, Retirement-/Release- und nachgelagerte Vertragsgrenzen prüfen. Erst dann finalen Draft-PR erstellen. Bei FAIL die vollständige Ursache und absehbare Folgefehler gemeinsam korrigieren, nicht blind neu starten.
 4. **CI und Review:** erforderliche CI des exakten finalen HEAD abwarten. Für fachliche Code-/SQL-/Auth-/Persistenz-/Datenschutz-/Provider-Änderungen einmal unabhängigen Codex-Review anfordern (Draft ready oder gezielter Review-Auftrag, nicht beides). Re-Review nur nach wesentlicher Korrektur. Reines Markdown ohne Code-/Konfigurationsänderung braucht keinen Codex-Review.
 5. **Technische Integration:** exakten HEAD, Main, notwendige CI, Review und offene Findings, Merge-/Push-Nebeneffekte sowie die gesamte kommende Live→Main-Releasezulassung prüfen. Sichere delegierte Squash-Merges ohne weitere Betreiberfrage durchführen, danach Main-Push-CI prüfen. Bei kritischer nicht delegierter Änderung, fehlender Zulassung oder Drift STOP. Mehrere kompatible fachliche Pakete möglichst zusammen veröffentlichen.
@@ -15,11 +15,11 @@ Gilt zusammen mit [AGENTS.md](../AGENTS.md), [CURRENT-GATE.md](../CURRENT-GATE.m
 
 | Vorgang | Verbindliche Vorgehensweise |
 | --- | --- |
-| Analyse / Umsetzung | ChatGPT direkt; Codex/Work nur wenn nötig. |
+| Analyse / Umsetzung | ChatGPT für Planung und Analyse; Codex für notwendige Implementierung. Browser und höhere Reasoning-Stufen nur gemäß AGENTS.md. |
 | Review | Ein unabhängiger Review pro finalem fachlichen PR; erneuter Review nur nach wesentlichem Fix. |
 | Technische CI / sichere Merges | Selbstständig prüfen und dokumentieren; kein Betreiber-PASS für Maschinenprüfungen. |
 | FAIL | Root Cause und Folgepfade prüfen, Korrekturen bündeln; bei wiederholtem gleichartigem FAIL Prüfstrategie ändern. |
-| Budget | Vor größeren Agentenaufträgen tatsächliche Nutzung prüfen; keine erzwungenen Modell-Upgrades, Credits oder API-Kosten. |
+| Budget | Vor größeren Agentenaufträgen tatsächliche Nutzung prüfen, soweit einsehbar; keine erzwungenen Modell-Upgrades, Credits oder API-Kosten. |
 
 Explizite Betreiberentscheidungen bleiben erforderlich für fachliche Änderungen außerhalb des Auftrags, kritische Policy-/Autorisierungsfreischaltung, Production-/Stage-Deployment, Upload/Traffic, Ingress, Echtdaten, Datenbank-, Rollen-, Rechte-, Secrets-, Provider-, Lösch-, Retention- und Restore-Mutationen sowie neue Kosten. Keine Freigabe aus einem allgemeinen „weiter“ ableiten. Kein Merge mit unbekannten Seiteneffekten.
 
@@ -61,4 +61,4 @@ Vorhandene maschinenlesbare Evidence wiederverwenden, nicht den Signatur- oder R
 
 ## Ressourcen- und Nachweisgrenzen
 
-Codex-/Work-Kontingente sind dynamisch; keine garantierten Aufgabenmengen oder automatisch messbaren Verbrauchseinsparungen. GitHub Actions sind getrennte Ressourcen. Vor größeren Aufträgen Settings → Usage prüfen. Keine stündlichen Agentenschleifen. Der bestehende Codex-Notify-Workflow meldet Bot-Aktivität, startet aber keinen Review; keine doppelte Review-Anforderung und keine Änderung externer Review-Einstellungen ohne tatsächlichen Zugriff.
+ChatGPT-/Codex-Kontingente sind dynamisch; keine garantierten Aufgabenmengen oder automatisch messbaren Verbrauchseinsparungen. GitHub Actions sind getrennte Ressourcen. Vor größeren Aufträgen Restkontingent prüfen, soweit einsehbar; sonst offen benennen. Keine stündlichen Agentenschleifen. Der bestehende Codex-Notify-Workflow meldet Bot-Aktivität, startet aber keinen Review; keine doppelte Review-Anforderung und keine Änderung externer Review-Einstellungen ohne tatsächlichen Zugriff.
