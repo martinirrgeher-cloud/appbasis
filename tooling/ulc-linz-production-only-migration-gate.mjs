@@ -129,7 +129,7 @@ async function run(){
     Array.isArray(latestStatuses)&&latestStatuses[0]?.state==="success"&&
     latestStatuses[0]?.creator?.login==="github-actions[bot]","signed receipt drifted during rehearsal");
   const summary="AP10 isolated readiness only: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256})+
-    "\nOld/old, old/target, candidate/target readiness PASS; full protected HTTP, complete ACL/rollback and separate DB GO still mandatory.\n";
+    "\nOld/old, old/target, candidate/target and repeated old/target readiness PASS; existing disposable-fixture security metadata unchanged; full protected HTTP, complete production ACL/rollback and separate DB GO still mandatory.\n";
   console.log(summary);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
 }

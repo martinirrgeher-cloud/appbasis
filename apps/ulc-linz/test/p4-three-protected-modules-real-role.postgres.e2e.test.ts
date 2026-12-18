@@ -325,6 +325,82 @@ describeLocal("P4 protected production role admission on real disposable canonic
     }
   }, 120_000);
 
+  // This inventory is of the disposable fixture, not a readback of production.
+  // OIDs are intentionally stable across the two reads of the SAME database.
+  type SecurityRow={kind:string;object_id:string;relation_id:string;state:string};
+  async function captureFixtureSecurity():Promise<SecurityRow[]> {
+    const rows=await database().client.unsafe(`
+      SELECT 'role' AS kind,r.oid::text AS object_id,'' AS relation_id,
+        jsonb_build_array(r.rolname,r.rolsuper,r.rolinherit,r.rolcreaterole,r.rolcreatedb,
+          r.rolcanlogin,r.rolreplication,r.rolbypassrls,r.rolconnlimit,r.rolvaliduntil,r.rolconfig)::text AS state
+      FROM pg_catalog.pg_roles r
+      UNION ALL
+      SELECT 'membership',m.oid::text,'',
+        jsonb_build_array(m.roleid,m.member,m.grantor,m.admin_option,m.inherit_option,m.set_option)::text
+      FROM pg_catalog.pg_auth_members m
+      UNION ALL
+      SELECT 'role-setting',s.setdatabase::text||':'||s.setrole::text,'',s.setconfig::text
+      FROM pg_catalog.pg_db_role_setting s WHERE s.setdatabase IN (0,
+        (SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()))
+      UNION ALL
+      SELECT 'default-acl',d.oid::text,'',jsonb_build_array(d.defaclrole,d.defaclnamespace,d.defaclobjtype,d.defaclacl)::text
+      FROM pg_catalog.pg_default_acl d
+      UNION ALL
+      SELECT 'schema',n.oid::text,'',jsonb_build_array(n.nspname,n.nspowner,n.nspacl)::text
+      FROM pg_catalog.pg_namespace n WHERE n.nspname='public'
+      UNION ALL
+      SELECT 'relation',c.oid::text,c.oid::text,
+        jsonb_build_array(c.relname,c.relkind,c.relowner,c.relacl,c.relrowsecurity,c.relforcerowsecurity)::text
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f')
+      UNION ALL
+      SELECT 'column',a.attrelid::text||':'||a.attnum::text,a.attrelid::text,COALESCE(a.attacl::text,'')
+      FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped
+      UNION ALL
+      SELECT 'routine',p.oid::text,'',jsonb_build_array(p.proname,p.proowner,p.proacl,p.prosecdef,p.proconfig,
+        pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(CASE WHEN p.prokind IN ('f','p') THEN pg_catalog.pg_get_functiondef(p.oid) ELSE p.prosrc END,'UTF8')),'hex'))::text
+      FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
+      UNION ALL
+      SELECT 'trigger',t.oid::text,t.tgrelid::text,
+        jsonb_build_array(t.tgenabled,pg_catalog.pg_get_triggerdef(t.oid))::text
+      FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND NOT t.tgisinternal
+      UNION ALL
+      SELECT 'policy',p.oid::text,p.polrelid::text,
+        jsonb_build_array(p.polname,p.polcmd,p.polpermissive,p.polroles,
+          pg_catalog.pg_get_expr(p.polqual,p.polrelid),pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid))::text
+      FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid=p.polrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
+      ORDER BY kind,object_id
+    `);
+    const captured=rows.map(row=>({kind:String(row.kind),object_id:String(row.object_id),
+      relation_id:String(row.relation_id),state:String(row.state)}));
+    if(captured.length===0||new Set(captured.map(row=>row.kind+":"+row.object_id)).size!==captured.length)
+      throw new Error("AP10 fixture security inventory missing or ambiguous");
+    return captured;
+  }
+  function assertExistingFixtureSecurityUnchanged(before:SecurityRow[],after:SecurityRow[]) {
+    const key=(r:SecurityRow)=>r.kind+":"+r.object_id;
+    const previous=new Map(before.map(r=>[key(r),rstate(r)]));
+    const current=new Map(after.map(r=>[key(r),rstate(r)]));
+    const oldRelations=new Set(before.filter(r=>r.kind==="relation").map(r=>r.object_id));
+    function rstate(r:SecurityRow){return JSON.stringify([r.relation_id,r.state]);}
+    for(const [id,value] of previous)
+      if(current.get(id)!==value)throw new Error("AP10 fixture security metadata changed: "+id);
+    for(const row of after) {
+      if(previous.has(key(row)))continue;
+      if(["role","membership","role-setting","default-acl","schema"].includes(row.kind)||
+        (row.kind==="column"&&row.state!=="")||
+        (["trigger","policy"].includes(row.kind)&&oldRelations.has(row.relation_id)))
+        throw new Error("AP10 fixture security metadata changed: unexpected "+row.kind);
+    }
+    // New objects (including deliberate V24 catalog grants) need their
+    // own reviewed ACL evidence; this check preserves existing security.
+  }
+
   async function rehearseMigration(expectOldCompatible:boolean) {
     // Reproduce production-only T29/T54 overlay in disposable neondb with
     // non-owning app role. Only pre-existing privileges required by T29.
@@ -342,9 +418,13 @@ describeLocal("P4 protected production role admission on real disposable canonic
     const oldChecks=await sourceReadinessModules(oldSource??"");
     const sql=adapter(ordinaryApp());
     for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
+    const beforeSecurity=await captureFixtureSecurity();
     const migration=await targetText(migrationPath??"");
-    for(const statement of migration.split("--> statement-breakpoint"))
-      if(statement.trim())await database().client.unsafe(statement);
+    await database().client.begin(async tx=>{
+      for(const statement of migration.split("--> statement-breakpoint"))
+        if(statement.trim())await tx.unsafe(statement);
+    });
+    assertExistingFixtureSecurityUnchanged(beforeSecurity,await captureFixtureSecurity());
     expect(await count()).toBe(countFromInventory(await targetText(inventoryPath))+1);
     // Historical negative outcome is NOT migration-first compatibility PASS.
     for(const check of oldChecks) {
@@ -355,14 +435,38 @@ describeLocal("P4 protected production role admission on real disposable canonic
       [assertUlcProtectedCatalogT54ProductionReadiness,assertUlcVerifiedBlockUsageT54ProductionReadiness,
         assertUlcTrainingDocumentationT54ProductionReadiness] as const;
     for(const check of newChecks)await expect(check(sql)).resolves.toBeUndefined();
+    // Reopen the previous readiness path after candidate checks. This is
+    // not HTTP rollback: the same earlier readiness predicates must pass.
+    if(expectOldCompatible)
+      for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
   }
   it.skipIf(!historicalRehearsal)("AP10 historical V24 readiness regression", async () => {
     await rehearseMigration(false);
     console.log("AP10 historical V23 on 75 PASS; V23 on 76 DENIED; signed V24 on 76 PASS (readiness only; migration-first STOP)");
+    // Positive control: an ordinary nullable column on the same local V24
+    // database must leave existing ACLs and signed V24 readiness unchanged.
+    // No repository migration, production permission, or HTTP proof here.
+    const before=await captureFixtureSecurity();
+    await database().client.unsafe("ALTER TABLE public.ulc_linz_training_attendance ADD COLUMN ap10_fixture_nullable text");
+    assertExistingFixtureSecurityUnchanged(before,await captureFixtureSecurity());
+    const signedChecks=await sourceReadinessModules(V24);
+    for(const check of signedChecks)await expect(check(adapter(ordinaryApp()))).resolves.toBeUndefined();
+    // Negative control: direct ACL drift on an existing relation must be
+    // detected independently of readiness, and restored before cleanup.
+    await database().client.unsafe("GRANT UPDATE ON public.ulc_linz_permission_profile_catalog TO "+applicationRole);
+    try {
+      const afterGrant=await captureFixtureSecurity();
+      expect(()=>assertExistingFixtureSecurityUnchanged(before,afterGrant)).toThrow(/fixture security metadata changed/);
+    } finally {
+      await database().client.unsafe("REVOKE UPDATE ON public.ulc_linz_permission_profile_catalog FROM "+applicationRole);
+    }
+    assertExistingFixtureSecurityUnchanged(before,await captureFixtureSecurity());
+    for(const check of signedChecks)await expect(check(adapter(ordinaryApp()))).resolves.toBeUndefined();
+    console.log("AP10 signed V24 synthetic nullable-column readiness PASS; existing fixture security unchanged; deliberate ACL drift DENIED");
   },120_000);
   it.skipIf(!candidateRehearsal)("AP10 candidate migration readiness gate", async()=>{
     await rehearseMigration(true);
-    console.log("AP10 exact signed-source old/old, old/target and candidate/target readiness PASS; HTTP/complete ACL and DB GO remain separate");
+    console.log("AP10 exact signed-source old/old, old/target and candidate/target plus old/target repeat readiness PASS; existing fixture security unchanged; HTTP/complete production ACL and DB GO remain separate");
   },120_000);
 
   it("admits only the dedicated erasure SQL user; rejects app and generic owner", async () => {
