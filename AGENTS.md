@@ -2,6 +2,17 @@
 
 Diese Regeln gelten für menschliche Entwickler, ChatGPT und Codex.
 
+## Verbindlicher Vorrang: Kontingentschonende Werkzeugwahl (Betreiberweisung 18.12.2026)
+
+- Oberstes Delivery-Ziel: maximaler nutzbarer Entwicklungsfortschritt bei minimalem Kontingentverbrauch, ohne Abstriche an Qualität oder Sicherheit. Diese Werkzeugregeln haben Vorrang vor entgegenstehenden Autonomie- und Delivery-Regeln dieser Datei.
+- ChatGPT übernimmt Planung, Analyse, Projektsteuerung, gezielte lesende Prüfungen und einfache dokumentarische GitHub-Änderungen über vorhandene Schnittstellen. Keine eigenständige umfangreiche Programmierung in ChatGPT oder Wechsel in ressourcenintensive Arbeitsmodi.
+- Codex gezielt für notwendige Implementierung und erforderliche Reviews einsetzen; Aufträge bündeln und Kontext auf relevante Dateien und Verträge begrenzen. Bestehende Freigaben gelten nur für ihren konkreten Umfang.
+- Vor Browser-/Work-/Agenten-Einsatz oder höherer Reasoning-Stufe zuerst prüfen, ob GitHub-/Provider-API, vorhandene Actions, bestehende Nachweise oder einfache direkte Bearbeitung genügen. Browser insbesondere nicht eigenständig für Monitoring-Konfiguration starten, wenn eine einfachere Schnittstelle genügt.
+- Ein „weiter“, „GO“ oder „PASS“ ist keine pauschale Freigabe für ressourcenintensive Werkzeuge. Ist ein solcher Einsatz außerhalb der konkret erteilten Freigabe erforderlich, vorher Zweck, günstigere Alternativen und erwarteten Umfang kurz benennen und Zustimmung einholen. Kein automatischer Moduswechsel oder Handoff zur Umgehung dieser Regel.
+- Bereits bestandene Nachweise bei unverändertem Prüfpfad wiederverwenden; keine redundanten Reviews, Polling-Schleifen, parallelen Doppelarbeiten oder unnötigen Vollanalysen. Pflichtprüfungen und getrennte Betreiberfreigaben bleiben unverändert.
+- Ist das Restkontingent nicht einsehbar, keine Prüfung vortäuschen. Bei erkennbarem Budgetproblem ressourcenintensive Arbeit stoppen und eine kompakte Übergabe liefern.
+- Gilt auch nach Chatwechseln und Handoffs. Autonomer Paketdurchlauf bedeutet selbstständige Arbeit innerhalb des freigegebenen Werkzeug- und Risikoumfangs, nicht unbegrenzten Ressourceneinsatz.
+
 ## Operativer Arbeitsstart
 
 - Vor jeder Änderung, Weiterentwicklung oder Merge-Entscheidung zuerst die **aktive Priorität am Anfang** von `CURRENT-GATE.md` lesen. Historische Abschnitte der langen Datei nur bei tatsächlicher Relevanz gezielt öffnen; nicht pauschal die gesamte Historie in den Agentenkontext laden.
