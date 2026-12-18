@@ -1,5 +1,5 @@
 /** CI-only migration readiness gate: GitHub GET and disposable PostgreSQL.
- * No cloud credentials, provider operations, database GO or authenticated HTTP proof.
+ * No cloud credentials, provider operations, database GO or production HTTP/ACL readback.
  */
 import {createHash} from "node:crypto";
 import {spawnSync,execFileSync} from "node:child_process";
@@ -128,8 +128,8 @@ async function run(){
   must(Array.isArray(latest)&&latest.length===1&&latest[0].id===id&&latest[0].sha===previous&&
     Array.isArray(latestStatuses)&&latestStatuses[0]?.state==="success"&&
     latestStatuses[0]?.creator?.login==="github-actions[bot]","signed receipt drifted during rehearsal");
-  const summary="AP10 isolated readiness and anonymous protected HTTP admission: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256})+
-    "\nOld/old, old/target, candidate/target and repeated old/target readiness and anonymous protected HTTP admission PASS; existing disposable-fixture security metadata unchanged; authenticated protected HTTP, complete production ACL/rollback and separate DB GO still mandatory.\n";
+  const summary="AP10 isolated readiness and authenticated protected HTTP: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256})+
+    "\nOld/old, old/target, candidate/target and repeated old/target readiness and authenticated protected HTTP PASS; persisted synthetic plans and role denials verified; existing disposable-fixture security metadata unchanged; live binding/readback, reviewed new-object ACLs and separate DB GO mandatory.\n";
   console.log(summary);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
 }
