@@ -1,5 +1,5 @@
 /** CI-only migration readiness gate: GitHub GET and disposable PostgreSQL.
- * No cloud credentials, provider operations, database GO or full HTTP proof.
+ * No cloud credentials, provider operations, database GO or authenticated HTTP proof.
  */
 import {createHash} from "node:crypto";
 import {spawnSync,execFileSync} from "node:child_process";
@@ -114,9 +114,9 @@ async function run(){
     const child=spawnSync("pnpm",["--filter","@appbasis/app-ulc-linz","exec","vitest","run","--maxWorkers=1",
       "./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts","-t","AP10 candidate migration readiness gate",
       "--reporter=json","--outputFile="+reportFile],{
-      cwd:ROOT,stdio:"inherit",timeout:180000,env:{...process.env,GH_TOKEN:"",GITHUB_TOKEN:"",
+      cwd:ROOT,stdio:"inherit",timeout:420000,env:{...process.env,GH_TOKEN:"",GITHUB_TOKEN:"",
         AP10_V24_READINESS_REHEARSAL:"0",AP10_MIGRATION_BASE_SHA:previous,AP10_MIGRATION_SQL_PATH:plan.migrationPath}});
-    must(!child.error&&child.status===0,"old or new Worker readiness failed; Worker-first bridge before DB GO");
+    must(!child.error&&child.status===0,"old or new Worker readiness/HTTP admission failed; Worker-first bridge before DB GO");
     const reportBytes=readFileSync(reportFile);
     verifyReadinessReport(JSON.parse(reportBytes.toString("utf8")));
     reportSha256=hash(reportBytes);
@@ -128,8 +128,8 @@ async function run(){
   must(Array.isArray(latest)&&latest.length===1&&latest[0].id===id&&latest[0].sha===previous&&
     Array.isArray(latestStatuses)&&latestStatuses[0]?.state==="success"&&
     latestStatuses[0]?.creator?.login==="github-actions[bot]","signed receipt drifted during rehearsal");
-  const summary="AP10 isolated readiness only: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256})+
-    "\nOld/old, old/target, candidate/target and repeated old/target readiness PASS; existing disposable-fixture security metadata unchanged; full protected HTTP, complete production ACL/rollback and separate DB GO still mandatory.\n";
+  const summary="AP10 isolated readiness and anonymous protected HTTP admission: "+JSON.stringify({...plan,receiptId:id,receiptRunId:runId,readinessReportSha256:reportSha256})+
+    "\nOld/old, old/target, candidate/target and repeated old/target readiness and anonymous protected HTTP admission PASS; existing disposable-fixture security metadata unchanged; authenticated protected HTTP, complete production ACL/rollback and separate DB GO still mandatory.\n";
   console.log(summary);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
 }

@@ -1,6 +1,6 @@
 import { canonicalTestMigrations, canonicalTestTableCount } from "./canonical-test-schema";
 import { randomBytes } from "node:crypto";
-import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -122,10 +122,113 @@ function outerTransactionBody(source:string):string {
   return source.replace(/^BEGIN;[ \t]*$/m,"").replace(/\nCOMMIT;[ \t\r\n]*$/,"");
 }
 
+// Run the actual historical canonical Worker in an isolated child Vitest
+// process. No reconstructed HTTP handler, injected runtime or remote fetch.
+// Current dependency links may be reused ONLY for identical tracked trees;
+// otherwise the exact archived lockfile/workspace must install successfully.
+const HTTP_TEST_TITLE="AP10 exact canonical Worker protected HTTP";
+const HTTP_TEST_SOURCE=`
+import { expect, it } from "vitest";
+import { createCanonicalUlcWorker } from "../worker/canonical-protected";
+
+const origin="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+function local(name:string,role:string) {
+  const url=new URL(process.env[name]??"");
+  if(!["postgres:","postgresql:"].includes(url.protocol)||
+    !["localhost","127.0.0.1"].includes(url.hostname)||url.port!=="5432"||
+    url.pathname!=="/neondb"||url.username!==role||!url.password||url.search||url.hash)
+    throw Error("AP10 refuses a non-isolated Worker binding");
+  return url.toString();
+}
+it("AP10 exact canonical Worker protected HTTP",async()=>{
+  const sha=process.env.AP10_HTTP_SHA;
+  const mode=process.env.AP10_HTTP_MODE;
+  expect(sha).toMatch(/^[a-f0-9]{40}$/);
+  expect(["compatible","incompatible"]).toContain(mode);
+  const env={APPBASIS_BASE_URL:origin,APPBASIS_BUILD_SHA:sha,
+    HYPERDRIVE:{connectionString:local("AP10_HTTP_APP","ulc_linz_application")},
+    SECURITY_LOG_HYPERDRIVE:{connectionString:local("AP10_HTTP_AUDIT","ulc_ap10_fixture_audit")},
+    BETTER_AUTH_SECRET:"ap10-local-only-synthetic-identity-secret-2026"};
+  const worker=createCanonicalUlcWorker();
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async()=>{throw Error("AP10 prohibits external HTTP");};
+  try {
+    const send=(path:string)=>worker.fetch(new Request(origin+path),env);
+    const build=await send("/api/health/canonical-build");
+    expect(build.status).toBe(200);
+    expect(await build.json()).toMatchObject({kind:"ulc-linz-k04-canonical",gitSha:sha});
+    expect((await send("/api/health")).status).toBe(200);
+    for(const path of ["/api/auth/session","/api/modules/training-plans",
+      "/api/modules/training-documentation","/api/modules/training-blocks",
+      "/api/modules/exercise-catalog/options","/api/modules/kindertraining/calendar",
+      "/api/modules/kindertraining/session"]) {
+      const result=await send(path);
+      if(mode==="incompatible"){
+        expect(result.status,path).toBe(500);
+        expect(await result.json(),path).toMatchObject({error:{code:"INTERNAL_ERROR"}});
+      }else{
+        expect([401,403],path).toContain(result.status);
+      }
+    }
+  }finally{globalThis.fetch=originalFetch;}
+},60_000);
+`;
+const archiveDirs=new Map<string,string>();
+const gitRef=(ref:string)=>execFileSync("git",["rev-parse",ref],{cwd:root,encoding:"utf8"}).trim();
+const childEnv=()=>({PATH:process.env.PATH,HOME:process.env.HOME,
+  TMPDIR:process.env.TMPDIR,CI:"true"});
+async function archivedWorker(sha:string):Promise<string>{
+  if(!SHA.test(sha)||gitRef(sha)!==sha)throw Error("AP10 exact Worker SHA required");
+  const cached=archiveDirs.get(sha);
+  if(cached)return cached;
+  const dir=await mkdtemp(join(tmpdir(),"ulc-ap10-worker-"));
+  archiveDirs.set(sha,dir);
+  const bytes=execFileSync("git",["archive","--format=tar",sha],
+    {cwd:root,maxBuffer:64*1024*1024});
+  execFileSync("tar",["-xf","-","-C",dir],{input:bytes});
+  const shared=["packages","modules","package.json","pnpm-lock.yaml","pnpm-workspace.yaml",
+    ".npmrc","tsconfig.base.json","apps/ulc-linz/package.json"];
+  const identical=shared.every(path=>gitRef(sha+":"+path)===gitRef("HEAD:"+path));
+  if(identical){
+    execFileSync("git",["diff","--quiet","HEAD","--",...shared],{cwd:root});
+    const untracked=execFileSync("git",["ls-files","--others","--exclude-standard","--","packages","modules"],{cwd:root,encoding:"utf8"});
+    if(untracked.trim())throw Error("AP10 refuses untracked shared dependency sources");
+    await symlink(join(root,"node_modules"),join(dir,"node_modules"),"dir");
+    await symlink(join(root,"apps/ulc-linz/node_modules"),join(dir,"apps/ulc-linz/node_modules"),"dir");
+  }else{
+    execFileSync("pnpm",["install","--frozen-lockfile","--ignore-scripts","--prefer-offline"],
+      {cwd:dir,env:childEnv(),stdio:"inherit",timeout:120_000});
+  }
+  await writeFile(join(dir,"apps/ulc-linz/test/ap10-generated-canonical-http.test.ts"),
+    HTTP_TEST_SOURCE,{flag:"wx"});
+  return dir;
+}
+async function canonicalHttp(sha:string,appUrl:URL,auditUrl:URL,compatible:boolean,phase:string){
+  const dir=await archivedWorker(sha);
+  const appDir=join(dir,"apps/ulc-linz");
+  const report=join(dir,"ap10-http-report.json");
+  await rm(report,{force:true});
+  execFileSync(process.execPath,[join(appDir,"node_modules/vitest/vitest.mjs"),"run",
+    "--maxWorkers=1","test/ap10-generated-canonical-http.test.ts",
+    "--reporter=json","--outputFile="+report],{cwd:appDir,stdio:"inherit",timeout:75_000,
+    env:{...childEnv(),AP10_HTTP_SHA:sha,AP10_HTTP_MODE:compatible?"compatible":"incompatible",
+      AP10_HTTP_APP:appUrl.toString(),AP10_HTTP_AUDIT:auditUrl.toString()}});
+  const result=JSON.parse(await readFile(report,"utf8"));
+  const cases=result.testResults?.flatMap((x:{assertionResults:unknown[]})=>x.assertionResults);
+  expect(result.success).toBe(true);
+  expect(result.numPassedTests).toBe(1);
+  expect(result.numFailedTests).toBe(0);
+  expect(cases).toHaveLength(1);
+  expect(cases[0]).toMatchObject({title:HTTP_TEST_TITLE,status:"passed"});
+  console.log("AP10 canonical Worker HTTP "+phase+" "+sha+" "+(compatible?"protected DENIED as expected":"INCOMPATIBLE DENIED as expected"));
+}
+
 if (baseUrl) {
   const base = new URL(baseUrl);
   if (
-    !["localhost", "127.0.0.1", "::1"].includes(base.hostname) ||
+    !["postgres:", "postgresql:"].includes(base.protocol) ||
+    !["localhost", "127.0.0.1"].includes(base.hostname) ||
+    base.search !== "" || base.hash !== "" ||
     base.port !== "5432" ||
     base.username !== "postgres" ||
     base.pathname !== "/appbasis_identity_e2e"
@@ -139,9 +242,13 @@ describeLocal("P4 protected production role admission on real disposable canonic
   const secret = randomBytes(18).toString("hex");
   const erasureSecret = randomBytes(18).toString("hex");
   const erasureRole = "ulc_linz_erasure";
+  const auditRole = "ulc_ap10_fixture_audit";
+  const auditSecret = randomBytes(18).toString("hex");
   const isolatedUrl = baseUrl ? new URL(baseUrl) : null;
   const appUrl = baseUrl ? new URL(baseUrl) : null;
   const erasureUrl = baseUrl ? new URL(baseUrl) : null;
+  const auditUrl = baseUrl ? new URL(baseUrl) : null;
+  if(auditUrl){auditUrl.pathname="/"+databaseName;auditUrl.username=auditRole;auditUrl.password=auditSecret;}
   if (isolatedUrl) isolatedUrl.pathname = "/" + databaseName;
   if (appUrl) {
     appUrl.pathname = "/" + databaseName;
@@ -161,6 +268,7 @@ describeLocal("P4 protected production role admission on real disposable canonic
   let createdDatabase = false;
   let createdRole = false;
   let createdErasureRole = false;
+  let createdAuditRole = false;
   function database(): Database {
     if (!owner) throw new Error("P4 disposable schema was not initialized.");
     return owner;
@@ -193,11 +301,12 @@ describeLocal("P4 protected production role admission on real disposable canonic
     const existing = await admin.client.unsafe(
       "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1) AS db, " +
       "EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $2) AS principal, " +
-      "EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $3) AS erasure",
-      [databaseName, applicationRole, erasureRole],
+      "EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $3) AS erasure, " +
+      "EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $4) AS audit",
+      [databaseName, applicationRole, erasureRole, auditRole],
     );
     if (existing[0]?.db !== false || existing[0]?.principal !== false ||
-        existing[0]?.erasure !== false) {
+        existing[0]?.erasure !== false || (migrationRehearsal && existing[0]?.audit !== false)) {
       throw new Error("P4 refuses an existing database or login role: no destructive reuse.");
     }
     await admin.client.unsafe(
@@ -209,6 +318,10 @@ describeLocal("P4 protected production role admission on real disposable canonic
       " LOGIN NOINHERIT PASSWORD '" + erasureSecret + "'",
     );
     createdErasureRole = true;
+    if(migrationRehearsal){
+      await admin.client.unsafe("CREATE ROLE "+auditRole+" LOGIN PASSWORD '"+auditSecret+"'");
+      createdAuditRole=true;
+    }
     await admin.client.unsafe("CREATE DATABASE " + databaseName);
     createdDatabase = true;
     owner = createPostgresDatabase(isolatedUrl.toString());
@@ -290,6 +403,12 @@ describeLocal("P4 protected production role admission on real disposable canonic
         "GRANT " + operations + " ON public." + table + " TO " + erasureRole,
       );
     }
+    if(migrationRehearsal){
+      // The exact canonical production origin also requires the calendar
+      // fence and dedicated log-ingest binding, not an owner connection.
+      await database().client.unsafe("GRANT SELECT, INSERT, UPDATE ON public.ulc_linz_registration_calendar_rule, public.ulc_linz_registration_calendar_exception TO "+applicationRole);
+      await admin.client.unsafe("GRANT ulc_linz_security_event_ingest TO "+auditRole);
+    }
     app = createPostgresDatabase(appUrl.toString());
     erasure = createPostgresDatabase(erasureUrl.toString());
     const current = await ordinaryApp().client.unsafe(
@@ -301,6 +420,9 @@ describeLocal("P4 protected production role admission on real disposable canonic
   }, 120_000);
 
   afterAll(async () => {
+    // Remove only test-created archives, not installed shared dependencies.
+    for(const dir of archiveDirs.values())await rm(dir,{recursive:true,force:true});
+    archiveDirs.clear();
     // Disconnect before a database drop. Never drop a pre-existing database.
     if (app) { await app.client.end(); app = null; }
     if (erasure) { await erasure.client.end(); erasure = null; }
@@ -314,6 +436,10 @@ describeLocal("P4 protected production role admission on real disposable canonic
         if (createdRole) {
           await admin.client.unsafe("DROP ROLE " + applicationRole);
           createdRole = false;
+        }
+        if(createdAuditRole){
+          await admin.client.unsafe("DROP ROLE "+auditRole);
+          createdAuditRole=false;
         }
         if (createdErasureRole) {
           await admin.client.unsafe("DROP ROLE " + erasureRole);
@@ -418,6 +544,8 @@ describeLocal("P4 protected production role admission on real disposable canonic
     const oldChecks=await sourceReadinessModules(oldSource??"");
     const sql=adapter(ordinaryApp());
     for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
+    if(!appUrl||!auditUrl||!oldSource)throw Error("AP10 isolated HTTP bindings missing");
+    await canonicalHttp(oldSource,appUrl,auditUrl,true,"old/old");
     const beforeSecurity=await captureFixtureSecurity();
     const migration=await targetText(migrationPath??"");
     await database().client.begin(async tx=>{
@@ -431,26 +559,32 @@ describeLocal("P4 protected production role admission on real disposable canonic
       if(expectOldCompatible)await expect(check(sql)).resolves.toBeUndefined();
       else await expect(check(sql)).rejects.toThrow();
     }
+    await canonicalHttp(oldSource,appUrl,auditUrl,expectOldCompatible,"old/target");
     const newChecks=historicalRehearsal?await sourceReadinessModules(V24):
       [assertUlcProtectedCatalogT54ProductionReadiness,assertUlcVerifiedBlockUsageT54ProductionReadiness,
         assertUlcTrainingDocumentationT54ProductionReadiness] as const;
     for(const check of newChecks)await expect(check(sql)).resolves.toBeUndefined();
-    // Reopen the previous readiness path after candidate checks. This is
-    // not HTTP rollback: the same earlier readiness predicates must pass.
+    const candidate=historicalRehearsal?V24:gitRef("HEAD");
+    await canonicalHttp(candidate,appUrl,auditUrl,true,"candidate/target");
+    // Run the previous exact Worker again AFTER the candidate. A known
+    // incompatible historical rollback must still fail closed.
     if(expectOldCompatible)
       for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
+    await canonicalHttp(oldSource,appUrl,auditUrl,expectOldCompatible,"rollback/target");
   }
   it.skipIf(!historicalRehearsal)("AP10 historical V24 readiness regression", async () => {
     await rehearseMigration(false);
-    console.log("AP10 historical V23 on 75 PASS; V23 on 76 DENIED; signed V24 on 76 PASS (readiness only; migration-first STOP)");
+    console.log("AP10 historical V23 on 75 PASS; V23 on 76 DENIED; signed V24 on 76 PASS (readiness and protected HTTP admission; migration-first STOP)");
     // Positive control: an ordinary nullable column on the same local V24
     // database must leave existing ACLs and signed V24 readiness unchanged.
-    // No repository migration, production permission, or HTTP proof here.
+    // No repository migration or production permission changes here.
     const before=await captureFixtureSecurity();
     await database().client.unsafe("ALTER TABLE public.ulc_linz_training_attendance ADD COLUMN ap10_fixture_nullable text");
     assertExistingFixtureSecurityUnchanged(before,await captureFixtureSecurity());
     const signedChecks=await sourceReadinessModules(V24);
     for(const check of signedChecks)await expect(check(adapter(ordinaryApp()))).resolves.toBeUndefined();
+    if(!appUrl||!auditUrl)throw Error("AP10 isolated HTTP bindings missing");
+    await canonicalHttp(V24,appUrl,auditUrl,true,"nullable-column");
     // Negative control: direct ACL drift on an existing relation must be
     // detected independently of readiness, and restored before cleanup.
     await database().client.unsafe("GRANT UPDATE ON public.ulc_linz_permission_profile_catalog TO "+applicationRole);
@@ -462,12 +596,12 @@ describeLocal("P4 protected production role admission on real disposable canonic
     }
     assertExistingFixtureSecurityUnchanged(before,await captureFixtureSecurity());
     for(const check of signedChecks)await expect(check(adapter(ordinaryApp()))).resolves.toBeUndefined();
-    console.log("AP10 signed V24 synthetic nullable-column readiness PASS; existing fixture security unchanged; deliberate ACL drift DENIED");
-  },120_000);
+    console.log("AP10 signed V24 synthetic nullable-column readiness/HTTP admission PASS; existing fixture security unchanged; deliberate ACL drift DENIED");
+  },360_000);
   it.skipIf(!candidateRehearsal)("AP10 candidate migration readiness gate", async()=>{
     await rehearseMigration(true);
-    console.log("AP10 exact signed-source old/old, old/target and candidate/target plus old/target repeat readiness PASS; existing fixture security unchanged; HTTP/complete production ACL and DB GO remain separate");
-  },120_000);
+    console.log("AP10 exact signed-source old/old, old/target and candidate/target plus old/target repeat readiness/anonymous HTTP admission PASS; existing fixture security unchanged; authenticated HTTP, complete production ACL and DB GO remain separate");
+  },360_000);
 
   it("admits only the dedicated erasure SQL user; rejects app and generic owner", async () => {
     await expect(assertUlcDedicatedBlockErasureRoleReady(
