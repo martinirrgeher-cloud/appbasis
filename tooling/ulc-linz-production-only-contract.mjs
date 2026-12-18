@@ -14,6 +14,7 @@ import {
 } from "./ulc-linz-k05-production-first-contract.mjs";
 
 import {RECONCILE_KIND,assertReconciledReceipt} from "./ulc-linz-production-only-reconcile.mjs";
+import {exactCriticalGo} from "./ulc-linz-production-only-maintenance.mjs";
 
 export const PERMANENT_WORKFLOW="ulc-linz-production-only-release.yml";
 export const PERMANENT_GO="ULC-PRODUCTION-ONLY-APPROVED";
@@ -37,7 +38,7 @@ export function assertPermanentOperator(env){
     /^[1-9]\d*$/.test(String(env?.GITHUB_RUN_ID||""))&&
     env?.GITHUB_WORKFLOW_REF?.endsWith(
       "/"+PERMANENT_WORKFLOW+"@refs/heads/main")&&
-    env?.PRODUCTION_OPERATOR_GO===PERMANENT_GO,
+    (env?.PRODUCTION_OPERATOR_GO===PERMANENT_GO||exactCriticalGo(env?.PRODUCTION_OPERATOR_GO,env?.GITHUB_SHA)),
     "independent first-attempt Production-only approval on exact main required");
   return true;
 }

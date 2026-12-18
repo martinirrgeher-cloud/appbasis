@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Independent Production Worker approval: ULC-PRODUCTION-ONLY-APPROVED"
+        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA)"
         required: true
         type: string
 
@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   production-only-worker:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED' || inputs.confirmation == format('ULC-PRODUCTION-ONLY-APPROVED:{0}', github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: m4-dr
@@ -43,7 +43,9 @@ jobs:
           test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_RUN_ATTEMPT" = "1"
-          test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED"
+          if [[ "$PRODUCTION_OPERATOR_GO" != "ULC-PRODUCTION-ONLY-APPROVED" ]]; then
+            test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED:$GITHUB_SHA"
+          fi
           test "$EXPECTED_MAIN_SHA" = "$GITHUB_SHA"
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$GITHUB_WORKFLOW_REF" == *"/ulc-linz-production-only-release.yml@refs/heads/main" ]]

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync, chmodSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
+import { classifyUlcScope } from "./ci-ulc-scope.mjs";
 
 const EXPECTED_EXACT_HEAD_REF =
   "ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}";
@@ -48,21 +49,35 @@ test("B43: deduplicated Preview tests remain mandatory in the full Quality Gate"
   assert.doesNotMatch(scripts["verify:generated-preview-migrations"], /\.\/apps\/tasks-minimal\/tooling\/apply-generated-preview-migrations\.test\.mjs/);
 });
 
-test("R3/R4: exact UI scope only skips four unrelated PostgreSQL steps", async () => {
+test("AP10-A: both jobs use the same guarded classifier and retain the full fallback", async () => {
   const workflow = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const marker = "      - name: Classify exact UI-only PR for cross-app PostgreSQL scope\n";
-  const block = workflow.split(marker)[1]?.split("      - name: Set up pnpm\n")[0];
-  assert.ok(block);
-  const script = block.split("        run: |\n")[1].trimEnd().split("\n").map(line => {
-    assert.ok(line.startsWith("          "));
-    return line.slice(10);
-  }).join("\n");
+  const marker = "      - name: Classify exact ULC-local PR (fail closed)\n";
+  const parts = workflow.split(marker);
+  assert.equal(parts.length, 3);
+  const blocks = parts.slice(1).map(part => part.split("      - name: Install dependencies\n")[0]);
+  assert.equal(blocks[0], blocks[1]);
+  assert.match(blocks[0], /git diff --quiet "\$BASE_SHA" "\$HEAD_SHA" -- \.github\/workflows\/ci\.yml tooling\/ci-ulc-scope\.mjs \|\| full/);
+  assert.match(blocks[0], /node tooling\/ci-ulc-scope\.mjs/);
+  assert.match(blocks[0], /GITHUB_EVENT_NAME.*pull_request.*\|\| full/);
   const names = ["Run real PostgreSQL tasks E2E tests", "Run generated PostgreSQL tasks runtime E2E tests",
-    "Run Unterrichtsverwaltung PostgreSQL E2E tests", "Run m3-preview PostgreSQL E2E tests"];
+    "Run Unterrichtsverwaltung PostgreSQL E2E tests", "Run m3-preview PostgreSQL E2E tests", "Typecheck", "Test"];
   for (const name of names) {
     assert.ok(workflow.includes("      - name: "+name+"\n        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'\n"));
   }
-  assert.equal(workflow.split("if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'").length-1,4);
+  assert.equal(workflow.split("if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'").length-1,6);
+  assert.equal(workflow.split("if: steps.ulc-ui-scope.outputs.run_cross_app_pg == 'false'").length-1,2);
+  assert.ok(workflow.includes("run: pnpm --filter @appbasis/app-ulc-linz --fail-if-no-match typecheck"));
+  assert.ok(workflow.includes("run: pnpm -r --filter './modules/*' --filter './packages/*' --filter @appbasis/app-ulc-linz --fail-if-no-match --if-present test"));
+  for (const name of ["Run real PostgreSQL identity E2E tests", "Run real PostgreSQL permissions E2E tests",
+    "Run ULC lifecycle PostgreSQL E2E tests", "Verify repository and toolchain",
+    "Verify the one canonical ULC production hostname and GET-only dual-Worker monitor",
+    "Test ULC youth offline autosave in real Chromium", "Build"]) {
+    assert.ok(workflow.includes("      - name: "+name+"\n"));
+    assert.doesNotMatch(workflow.split("      - name: "+name+"\n")[1].split("\n\n")[0], /if: steps\.ulc-ui-scope/);
+  }
+});
+
+test("AP10-A: actual Git diff rejects unknown, nonregular, mixed and non-PR changes", () => {
   const dir=mkdtempSync(join(tmpdir(),"ulc-ci-scope-"));
   const git=(...args)=>{
     const r=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
@@ -70,32 +85,46 @@ test("R3/R4: exact UI scope only skips four unrelated PostgreSQL steps", async (
     return r.stdout.trim();
   };
   const ui="apps/ulc-linz/worker/design-system.ts";
+  const blocks="apps/ulc-linz/worker/training-blocks-ui.ts";
   const testPath="apps/ulc-linz/test/ui-design-foundation.test.ts";
   const protectedPath="apps/ulc-linz/worker/ui.ts";
   const write=(path,data)=>{mkdirSync(dirname(join(dir,path)),{recursive:true});writeFileSync(join(dir,path),data);};
   try{
     git("init","-q");git("config","user.email","ci@example.invalid");git("config","user.name","CI fixture");
-    for(const path of [ui,testPath,protectedPath])write(path,"initial");
+    for(const path of [ui,blocks,testPath,protectedPath])write(path,"initial");
     git("add",".");git("commit","-qm","base");
     const base=git("rev-parse","HEAD");
     const commit=()=>{git("add","-A");git("commit","-qm","change");return git("rev-parse","HEAD");};
     const run=(head,expected,event="pull_request",baseSha=base)=>{
-      const output=join(dir,"output"),summary=join(dir,"summary");
-      writeFileSync(output,"");writeFileSync(summary,"");
-      const r=spawnSync("bash",["-c",script],{cwd:dir,encoding:"utf8",env:{
-        ...process.env,GITHUB_EVENT_NAME:event,GITHUB_OUTPUT:output,GITHUB_STEP_SUMMARY:summary,
-        BASE_SHA:baseSha,HEAD_SHA:head
-      }});
-      assert.equal(r.status,0,r.stderr);
-      assert.equal(readFileSync(output,"utf8").trim(),"run_cross_app_pg="+expected);
-      rmSync(output);rmSync(summary);
+      assert.equal(classifyUlcScope({event,base:baseSha,head,cwd:dir}),expected);
     };
+    const reset=()=>git("reset","--hard",base);
     write(ui,"changed");write(testPath,"changed");const head=commit();
-    run(head,"false");run(head,"true","push");run(base,"true");run(head,"true","pull_request","bad");
-    write(protectedPath,"changed");run(commit(),"true");
-    git("reset","--hard",base);write(testPath,"test only");run(commit(),"true");
-    git("reset","--hard",base);write(ui,"changed");write("package.json","{}");run(commit(),"true");
-    git("reset","--hard",base);renameSync(join(dir,ui),join(dir,"renamed.ts"));run(commit(),"true");
-    git("reset","--hard",base);rmSync(join(dir,ui));run(commit(),"true");
+    run(head,"ulc-local");run(head,"full","push");run(base,"full");run(head,"full","pull_request","bad");
+    write(protectedPath,"changed");run(commit(),"full");
+    reset();write(blocks,"changed");run(commit(),"ulc-local");
+    reset();write(testPath,"test only");run(commit(),"full");
+    reset();write(ui,"changed");write("package.json","{}");run(commit(),"full");
+    reset();renameSync(join(dir,ui),join(dir,"renamed.ts"));run(commit(),"full");
+    reset();rmSync(join(dir,ui));run(commit(),"full");
+    reset();chmodSync(join(dir,ui),0o755);run(commit(),"full");
+    reset();rmSync(join(dir,ui));symlinkSync("/tmp",join(dir,ui));run(commit(),"full");
+    reset();write(ui,"changed");write("apps/ulc-linz/worker/unlisted-ui.ts","new");run(commit(),"full");
+    reset();write(ui,"first branch");const other=commit();
+    reset();write(ui,"second branch");run(commit(),"full","pull_request",other);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test("AP10 historical migration regression remains in existing PostgreSQL job", async()=>{
+  const workflow=await readFile(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  const pg=workflow.split("  identity-postgres-e2e:")[1].split("  quality-gate:")[0];
+  assert.match(pg,/name: AP10 reproduce historical V24 readiness incompatibility on isolated PostgreSQL\n\s+env:\n\s+AP10_V24_READINESS_REHEARSAL: "1"\n\s+run: pnpm --filter @appbasis\/app-ulc-linz exec vitest run --maxWorkers=1 \.\/test\/p4-three-protected-modules-real-role\.postgres\.e2e\.test\.ts -t "AP10 historical V24 readiness regression"/);
+});
+
+test("AP10 candidate migration gate stays read-only and in existing PostgreSQL CI",async()=>{
+  const workflow=await readFile(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  const pg=workflow.split("  identity-postgres-e2e:")[1].split("  quality-gate:")[0];
+  assert.match(pg,/actions: read\n\s+deployments: read/);
+  assert.match(pg,/run: node tooling\/ulc-linz-production-only-migration-gate\.mjs/);
+  assert.doesNotMatch(pg,/deployments: write|secrets\.CLOUDFLARE/);
 });

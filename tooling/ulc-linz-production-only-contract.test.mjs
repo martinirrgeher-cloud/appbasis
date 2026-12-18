@@ -72,6 +72,8 @@ test("B12 is single-input, exact-main, first-attempt, Production-only",()=>{
     GITHUB_WORKFLOW_REF:"martinirrgeher-cloud/appbasis/.github/workflows/"+
       PERMANENT_WORKFLOW+"@refs/heads/main",PRODUCTION_OPERATOR_GO:PERMANENT_GO};
   assert.equal(assertPermanentOperator(env),true);
+  assert.equal(assertPermanentOperator({...env,PRODUCTION_OPERATOR_GO:PERMANENT_GO+":"+env.GITHUB_SHA}),true);
+  stop(()=>assertPermanentOperator({...env,PRODUCTION_OPERATOR_GO:PERMANENT_GO+":"+"f".repeat(40)}));
   for(const key of ["GITHUB_REPOSITORY","GITHUB_EVENT_NAME",
     "GITHUB_REF","GITHUB_RUN_ATTEMPT","GITHUB_RUN_ID",
     "GITHUB_SHA","EXPECTED_MAIN_SHA","GITHUB_WORKFLOW_REF",

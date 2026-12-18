@@ -72,6 +72,10 @@ jobs:
     if: ${{ always() && (needs.pr-scope.result != 'success' || needs.pr-scope.outputs.run_heavy == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
     env:
       CI: true
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/appbasis_identity_e2e
@@ -97,37 +101,6 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      - name: Classify exact UI-only PR for cross-app PostgreSQL scope
-        id: ulc-ui-scope
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          full() { echo "run_cross_app_pg=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          [[ "$GITHUB_EVENT_NAME" == pull_request ]] || full
-          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || full
-          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" && "$BASE_SHA" != "$HEAD_SHA" ]] || full
-          git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" || full
-          diff_file="$(mktemp)"
-          trap 'rm -f "$diff_file"' EXIT
-          git diff --name-status --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- > "$diff_file" || full
-          mapfile -d '' -t changes < "$diff_file"
-          (( ${#changes[@]} >= 2 && ${#changes[@]} <= 8 && ${#changes[@]} % 2 == 0 )) || full
-          ui=false
-          for ((i=0;i<${#changes[@]};i+=2)); do
-            [[ "${changes[i]}" == M ]] || full
-            case "${changes[i+1]}" in
-              apps/ulc-linz/worker/design-system.ts|apps/ulc-linz/worker/exercise-catalog-ui.ts|apps/ulc-linz/worker/training-plans-ui.ts) ui=true ;;
-              apps/ulc-linz/test/ui-design-foundation.test.ts) ;;
-              *) full ;;
-            esac
-          done
-          [[ "$ui" == true ]] || full
-          echo "run_cross_app_pg=false" >> "$GITHUB_OUTPUT"
-          echo '### Exact allowlisted ULC UI-only PR: four unrelated app PostgreSQL suites omitted; ULC, shared modules, identity, security and full Main CI retained.' >> "$GITHUB_STEP_SUMMARY"
-
       - name: Set up pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
@@ -140,6 +113,23 @@ jobs:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+
+      - name: Classify exact ULC-local PR (fail closed)
+        id: ulc-ui-scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          full() { echo "run_cross_app_pg=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [[ "$GITHUB_EVENT_NAME" == pull_request ]] || full
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || full
+          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || full
+          git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" || full
+          # Never let a change to the classifier or CI workflow narrow its own tests.
+          git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- .github/workflows/ci.yml tooling/ci-ulc-scope.mjs || full
+          node tooling/ci-ulc-scope.mjs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -165,6 +155,18 @@ jobs:
 
       - name: Run ULC lifecycle PostgreSQL E2E tests
         run: pnpm --filter @appbasis/app-ulc-linz test:postgres
+
+      - name: AP10 reproduce historical V24 readiness incompatibility on isolated PostgreSQL
+        env:
+          AP10_V24_READINESS_REHEARSAL: "1"
+        run: pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "AP10 historical V24 readiness regression"
+
+      - name: AP10 verify migration readiness against last signed Worker (isolated PostgreSQL)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: node tooling/ulc-linz-production-only-migration-gate.mjs
 
       - name: Rehearse missing ULC lifecycle migrations on disposable PostgreSQL
         run: node --test ./tooling/ulc-linz-lifecycle-schema-reconcile.postgres.test.mjs
@@ -237,7 +239,12 @@ jobs:
         run: pnpm --filter @appbasis/app-m3-preview test:postgres
 
       - name: Typecheck
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm run typecheck
+
+      - name: Typecheck exact ULC-local application
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg == 'false'
+        run: pnpm --filter @appbasis/app-ulc-linz --fail-if-no-match typecheck
 
   quality-gate:
     name: Quality gate
@@ -272,6 +279,23 @@ jobs:
       # Fail fast before expensive install, browser and PostgreSQL jobs:
       # only built-in Node and Git are used in this isolated source proof.
       # Never substitute this for full CI or final review.
+      - name: Classify exact ULC-local PR (fail closed)
+        id: ulc-ui-scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          full() { echo "run_cross_app_pg=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [[ "$GITHUB_EVENT_NAME" == pull_request ]] || full
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || full
+          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || full
+          git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" || full
+          # Never let a change to the classifier or CI workflow narrow its own tests.
+          git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- .github/workflows/ci.yml tooling/ci-ulc-scope.mjs || full
+          node tooling/ci-ulc-scope.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -463,7 +487,12 @@ jobs:
         run: node --test ./tooling/ulc-linz-g04-v17-activation-readiness.test.mjs
 
       - name: Test
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm run test
+
+      - name: Test ULC and all shared workspace packages
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg == 'false'
+        run: pnpm -r --filter './modules/*' --filter './packages/*' --filter @appbasis/app-ulc-linz --fail-if-no-match --if-present test
 
       - name: Test ULC youth offline autosave in real Chromium
         run: node --test ./tooling/ulc-linz-g02-browser-smoke.test.mjs

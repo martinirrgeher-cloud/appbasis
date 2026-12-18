@@ -1,6 +1,12 @@
 import { canonicalTestMigrations, canonicalTestTableCount } from "./canonical-test-schema";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
@@ -11,11 +17,13 @@ import {
 } from "../worker/training-block-erasure-role-readiness";
 import {
   assertUlcProtectedCatalogProductionReadiness,
+  assertUlcProtectedCatalogT54ProductionReadiness,
   UlcProtectedCatalogUnavailableError,
   type UlcProtectedCatalogPreviewReadinessClient,
 } from "../worker/exercise-catalog-protected-runtime-readiness";
 import {
   assertUlcVerifiedBlockUsageProductionReadiness,
+  assertUlcVerifiedBlockUsageT54ProductionReadiness,
   UlcVerifiedBlockUsageUnavailableError,
 } from "../worker/training-block-verified-runtime-readiness";
 import {
@@ -24,6 +32,7 @@ import {
 } from "../worker/training-block-legacy-rights-cutover";
 import {
   assertUlcTrainingDocumentationProductionReadiness,
+  assertUlcTrainingDocumentationT54ProductionReadiness,
   UlcTrainingDocumentationProductionUnavailableError,
 } from "../worker/training-documentation-production-readiness";
 
@@ -41,6 +50,77 @@ const baseUrl = process.env.DATABASE_URL;
 const databaseName = "neondb";
 const applicationRole = "ulc_linz_application";
 const describeLocal = baseUrl ? describe : describe.skip;
+// Dedicated runs in the existing PG job, never in the normal P4 suite.
+const historicalRehearsal=process.env.AP10_V24_READINESS_REHEARSAL==="1";
+const candidateBase=process.env.AP10_MIGRATION_BASE_SHA;
+const candidateMigration=process.env.AP10_MIGRATION_SQL_PATH;
+const candidateRehearsal=!!candidateBase||!!candidateMigration;
+const migrationRehearsal=historicalRehearsal||candidateRehearsal;
+const SHA=/^[a-f0-9]{40}$/;
+if(migrationRehearsal&&!baseUrl)throw new Error("AP10 rehearsal requires isolated CI PostgreSQL");
+if(historicalRehearsal&&candidateRehearsal||candidateRehearsal&&
+    (!SHA.test(candidateBase??"")||!/^apps\/ulc-linz\/migrations\/[0-9]{4}_[a-z0-9_]+\.sql$/.test(candidateMigration??"")))
+  throw new Error("AP10 invalid rehearsal source or migration path");
+// Actual signed V23 and V24 Worker sources, not reconstructed predicates.
+const V23="ce5643856b343c4e8a3bfda44c8ccfbf9087507a";
+const V24="686cde6fc670fd22f627dbdb11dd51bccfbff2e7";
+const V24_SQL="apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql";
+const oldSource=historicalRehearsal?V23:candidateBase;
+const migrationPath=historicalRehearsal?V24_SQL:candidateMigration;
+const root=fileURLToPath(new URL("../../../",import.meta.url));
+function gitText(sha:string,path:string):string {
+  if(!SHA.test(sha)||!path||path.includes("..")||!/^[-a-zA-Z0-9_./]+$/.test(path))
+    throw new Error("AP10 invalid immutable source locator");
+  return execFileSync("git",["show",sha+":"+path],{cwd:root,encoding:"utf8",maxBuffer:2*1024*1024});
+}
+const oldText=(path:string)=>gitText(oldSource??"",path);
+const targetText=async(path:string)=>historicalRehearsal?gitText(V24,path):
+  readFile(new URL("../../../"+path,import.meta.url),"utf8");
+type SchemaManifest={owners:{migrations:string[]}[]};
+const manifestPath="apps/ulc-linz/appbasis.database.json";
+const inventoryPath="apps/ulc-linz/privacy/m5-data-inventory.json";
+const countFromInventory=(text:string):number=>{
+  const n=JSON.parse(text).repositorySchemaReview.declaredTableCount;
+  if(!Number.isSafeInteger(n)||n<1)throw new Error("AP10 invalid historical table inventory");
+  return n;
+};
+// Execute retained TS readiness modules with original SQL and dependencies,
+// never copied predicates. Unknown dependency structures fail closed.
+async function sourceReadinessModules(sha:string) {
+  const dir=await mkdtemp(join(tmpdir(),"ulc-ap10-readiness-"));
+  const names=["videolab-schema-readiness","exercise-catalog-protected-runtime-readiness",
+    "training-block-verified-runtime-readiness","training-documentation-production-readiness"];
+  try {
+    const sourceFiles=new Map(names.map(name=>[name,gitText(sha,"apps/ulc-linz/worker/"+name+".ts")]));
+    if([...sourceFiles.values()].some(s=>s.includes('from "./role-profile-schema-readiness"')))
+      sourceFiles.set("role-profile-schema-readiness",gitText(sha,"apps/ulc-linz/worker/role-profile-schema-readiness.ts"));
+    for(const [name,source] of sourceFiles) {
+      const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,
+        module:ts.ModuleKind.CommonJS},reportDiagnostics:true});
+      if(compiled.diagnostics?.some(x=>x.category===ts.DiagnosticCategory.Error))
+        throw new Error("AP10 historical TS transpilation failed: "+name);
+      let code=compiled.outputText;
+      for(const dependency of sourceFiles.keys())code=code.replaceAll('"./'+dependency+'"','"./'+dependency+'.cjs"');
+      await writeFile(join(dir,name+".cjs"),code);
+    }
+    const requireOld=createRequire(import.meta.url);
+    const catalog=requireOld(join(dir,names[1]+".cjs")) as typeof import("../worker/exercise-catalog-protected-runtime-readiness");
+    const blocks=requireOld(join(dir,names[2]+".cjs")) as typeof import("../worker/training-block-verified-runtime-readiness");
+    const documentation=requireOld(join(dir,names[3]+".cjs")) as typeof import("../worker/training-documentation-production-readiness");
+    return [
+      catalog.assertUlcProtectedCatalogT54ProductionReadiness,
+      blocks.assertUlcVerifiedBlockUsageT54ProductionReadiness,
+      documentation.assertUlcTrainingDocumentationT54ProductionReadiness,
+    ] as const;
+  } finally { await rm(dir,{recursive:true,force:true}); }
+}
+// Archived T29/T54 files contain one explicit outer transaction. Preserve
+// the SQL body, let postgres.js own BEGIN/COMMIT to avoid UNSAFE_TRANSACTION.
+function outerTransactionBody(source:string):string {
+  if((source.match(/^BEGIN;[ \t]*$/gm)??[]).length!==1||
+    !/\nCOMMIT;[ \t\r\n]*$/.test(source))throw new Error("AP10 unknown overlay transaction shape");
+  return source.replace(/^BEGIN;[ \t]*$/m,"").replace(/\nCOMMIT;[ \t\r\n]*$/,"");
+}
 
 if (baseUrl) {
   const base = new URL(baseUrl);
@@ -133,15 +213,20 @@ describeLocal("P4 protected production role admission on real disposable canonic
     createdDatabase = true;
     owner = createPostgresDatabase(isolatedUrl.toString());
 
-    const manifest = JSON.parse(await readFile(
-      new URL("../appbasis.database.json", import.meta.url), "utf8",
-    )) as { owners: readonly { migrations: readonly string[] }[] };
-    const migrations = await canonicalTestMigrations(manifest);
+    const manifest = JSON.parse(await targetText(manifestPath)) as SchemaManifest;
+    const migrations=historicalRehearsal?manifest.owners.flatMap(o=>o.migrations):
+      await canonicalTestMigrations(manifest);
     if (!migrations.some(x => x.endsWith("0017_ulc_linz_training_subject_write_fence.sql"))) {
       throw new Error("P4 requires the published training subject write fence.");
     }
-    for (const path of migrations) {
-      const sql = await readFile(new URL("../../../" + path, import.meta.url), "utf8");
+    if(migrationRehearsal) {
+      const old=JSON.parse(oldText(manifestPath)) as SchemaManifest;
+      expect(migrations.at(-1)).toBe(migrationPath);
+      expect(migrations.slice(0,-1)).toEqual(old.owners.flatMap(o=>o.migrations));
+    }
+    for (const path of migrationRehearsal?migrations.slice(0,-1):migrations) {
+      const sql=await targetText(path);
+      if(migrationRehearsal)expect(sql).toBe(oldText(path));
       for (const statement of sql.split("--> statement-breakpoint")) {
         if (statement.trim()) await database().client.unsafe(statement);
       }
@@ -149,7 +234,10 @@ describeLocal("P4 protected production role admission on real disposable canonic
     const tables = await database().client.unsafe(
       "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'",
     );
-    if (tables[0]?.count !== await canonicalTestTableCount()) throw new Error("PostgreSQL schema differs from reviewed table inventory.");
+    const expectedCount=migrationRehearsal?countFromInventory(oldText(inventoryPath)):
+      await canonicalTestTableCount();
+    if (tables[0]?.count !== expectedCount)
+      throw new Error("PostgreSQL schema differs from reviewed table inventory.");
 
     // Grant only operations explicitly verified by the three production checks.
     // In particular NEVER GRANT any app access to the training-subject marker.
@@ -236,6 +324,150 @@ describeLocal("P4 protected production role admission on real disposable canonic
       }
     }
   }, 120_000);
+
+  // This inventory is of the disposable fixture, not a readback of production.
+  // OIDs are intentionally stable across the two reads of the SAME database.
+  type SecurityRow={kind:string;object_id:string;relation_id:string;state:string};
+  async function captureFixtureSecurity():Promise<SecurityRow[]> {
+    const rows=await database().client.unsafe(`
+      SELECT 'role' AS kind,r.oid::text AS object_id,'' AS relation_id,
+        jsonb_build_array(r.rolname,r.rolsuper,r.rolinherit,r.rolcreaterole,r.rolcreatedb,
+          r.rolcanlogin,r.rolreplication,r.rolbypassrls,r.rolconnlimit,r.rolvaliduntil,r.rolconfig)::text AS state
+      FROM pg_catalog.pg_roles r
+      UNION ALL
+      SELECT 'membership',m.oid::text,'',
+        jsonb_build_array(m.roleid,m.member,m.grantor,m.admin_option,m.inherit_option,m.set_option)::text
+      FROM pg_catalog.pg_auth_members m
+      UNION ALL
+      SELECT 'role-setting',s.setdatabase::text||':'||s.setrole::text,'',s.setconfig::text
+      FROM pg_catalog.pg_db_role_setting s WHERE s.setdatabase IN (0,
+        (SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()))
+      UNION ALL
+      SELECT 'default-acl',d.oid::text,'',jsonb_build_array(d.defaclrole,d.defaclnamespace,d.defaclobjtype,d.defaclacl)::text
+      FROM pg_catalog.pg_default_acl d
+      UNION ALL
+      SELECT 'schema',n.oid::text,'',jsonb_build_array(n.nspname,n.nspowner,n.nspacl)::text
+      FROM pg_catalog.pg_namespace n WHERE n.nspname='public'
+      UNION ALL
+      SELECT 'relation',c.oid::text,c.oid::text,
+        jsonb_build_array(c.relname,c.relkind,c.relowner,c.relacl,c.relrowsecurity,c.relforcerowsecurity)::text
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f')
+      UNION ALL
+      SELECT 'column',a.attrelid::text||':'||a.attnum::text,a.attrelid::text,COALESCE(a.attacl::text,'')
+      FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped
+      UNION ALL
+      SELECT 'routine',p.oid::text,'',jsonb_build_array(p.proname,p.proowner,p.proacl,p.prosecdef,p.proconfig,
+        pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(CASE WHEN p.prokind IN ('f','p') THEN pg_catalog.pg_get_functiondef(p.oid) ELSE p.prosrc END,'UTF8')),'hex'))::text
+      FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
+      UNION ALL
+      SELECT 'trigger',t.oid::text,t.tgrelid::text,
+        jsonb_build_array(t.tgenabled,pg_catalog.pg_get_triggerdef(t.oid))::text
+      FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND NOT t.tgisinternal
+      UNION ALL
+      SELECT 'policy',p.oid::text,p.polrelid::text,
+        jsonb_build_array(p.polname,p.polcmd,p.polpermissive,p.polroles,
+          pg_catalog.pg_get_expr(p.polqual,p.polrelid),pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid))::text
+      FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid=p.polrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
+      ORDER BY kind,object_id
+    `);
+    const captured=rows.map(row=>({kind:String(row.kind),object_id:String(row.object_id),
+      relation_id:String(row.relation_id),state:String(row.state)}));
+    if(captured.length===0||new Set(captured.map(row=>row.kind+":"+row.object_id)).size!==captured.length)
+      throw new Error("AP10 fixture security inventory missing or ambiguous");
+    return captured;
+  }
+  function assertExistingFixtureSecurityUnchanged(before:SecurityRow[],after:SecurityRow[]) {
+    const key=(r:SecurityRow)=>r.kind+":"+r.object_id;
+    const previous=new Map(before.map(r=>[key(r),rstate(r)]));
+    const current=new Map(after.map(r=>[key(r),rstate(r)]));
+    const oldRelations=new Set(before.filter(r=>r.kind==="relation").map(r=>r.object_id));
+    function rstate(r:SecurityRow){return JSON.stringify([r.relation_id,r.state]);}
+    for(const [id,value] of previous)
+      if(current.get(id)!==value)throw new Error("AP10 fixture security metadata changed: "+id);
+    for(const row of after) {
+      if(previous.has(key(row)))continue;
+      if(["role","membership","role-setting","default-acl","schema"].includes(row.kind)||
+        (row.kind==="column"&&row.state!=="")||
+        (["trigger","policy"].includes(row.kind)&&oldRelations.has(row.relation_id)))
+        throw new Error("AP10 fixture security metadata changed: unexpected "+row.kind);
+    }
+    // New objects (including deliberate V24 catalog grants) need their
+    // own reviewed ACL evidence; this check preserves existing security.
+  }
+
+  async function rehearseMigration(expectOldCompatible:boolean) {
+    // Reproduce production-only T29/T54 overlay in disposable neondb with
+    // non-owning app role. Only pre-existing privileges required by T29.
+    await database().client.unsafe("GRANT UPDATE ON public.appbasis_exercise_catalog_parameter, "+
+      "public.ulc_linz_exercise_parameter, public.ulc_linz_exercise_catalog_item TO "+applicationRole);
+    for(const path of ["tooling/ulc-linz-t29-exercise-options-migration.sql",
+      "apps/ulc-linz/proposals/t54/migrations/option-delete-privilege.sql"]) {
+      const source=oldText(path);
+      expect(await targetText(path)).toBe(source);
+      await database().client.begin(async tx=>{await tx.unsafe(outerTransactionBody(source));});
+    }
+    const count=async()=>Number((await database().client.unsafe(
+      "SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.count);
+    expect(await count()).toBe(countFromInventory(oldText(inventoryPath))+1);
+    const oldChecks=await sourceReadinessModules(oldSource??"");
+    const sql=adapter(ordinaryApp());
+    for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
+    const beforeSecurity=await captureFixtureSecurity();
+    const migration=await targetText(migrationPath??"");
+    await database().client.begin(async tx=>{
+      for(const statement of migration.split("--> statement-breakpoint"))
+        if(statement.trim())await tx.unsafe(statement);
+    });
+    assertExistingFixtureSecurityUnchanged(beforeSecurity,await captureFixtureSecurity());
+    expect(await count()).toBe(countFromInventory(await targetText(inventoryPath))+1);
+    // Historical negative outcome is NOT migration-first compatibility PASS.
+    for(const check of oldChecks) {
+      if(expectOldCompatible)await expect(check(sql)).resolves.toBeUndefined();
+      else await expect(check(sql)).rejects.toThrow();
+    }
+    const newChecks=historicalRehearsal?await sourceReadinessModules(V24):
+      [assertUlcProtectedCatalogT54ProductionReadiness,assertUlcVerifiedBlockUsageT54ProductionReadiness,
+        assertUlcTrainingDocumentationT54ProductionReadiness] as const;
+    for(const check of newChecks)await expect(check(sql)).resolves.toBeUndefined();
+    // Reopen the previous readiness path after candidate checks. This is
+    // not HTTP rollback: the same earlier readiness predicates must pass.
+    if(expectOldCompatible)
+      for(const check of oldChecks)await expect(check(sql)).resolves.toBeUndefined();
+  }
+  it.skipIf(!historicalRehearsal)("AP10 historical V24 readiness regression", async () => {
+    await rehearseMigration(false);
+    console.log("AP10 historical V23 on 75 PASS; V23 on 76 DENIED; signed V24 on 76 PASS (readiness only; migration-first STOP)");
+    // Positive control: an ordinary nullable column on the same local V24
+    // database must leave existing ACLs and signed V24 readiness unchanged.
+    // No repository migration, production permission, or HTTP proof here.
+    const before=await captureFixtureSecurity();
+    await database().client.unsafe("ALTER TABLE public.ulc_linz_training_attendance ADD COLUMN ap10_fixture_nullable text");
+    assertExistingFixtureSecurityUnchanged(before,await captureFixtureSecurity());
+    const signedChecks=await sourceReadinessModules(V24);
+    for(const check of signedChecks)await expect(check(adapter(ordinaryApp()))).resolves.toBeUndefined();
+    // Negative control: direct ACL drift on an existing relation must be
+    // detected independently of readiness, and restored before cleanup.
+    await database().client.unsafe("GRANT UPDATE ON public.ulc_linz_permission_profile_catalog TO "+applicationRole);
+    try {
+      const afterGrant=await captureFixtureSecurity();
+      expect(()=>assertExistingFixtureSecurityUnchanged(before,afterGrant)).toThrow(/fixture security metadata changed/);
+    } finally {
+      await database().client.unsafe("REVOKE UPDATE ON public.ulc_linz_permission_profile_catalog FROM "+applicationRole);
+    }
+    assertExistingFixtureSecurityUnchanged(before,await captureFixtureSecurity());
+    for(const check of signedChecks)await expect(check(adapter(ordinaryApp()))).resolves.toBeUndefined();
+    console.log("AP10 signed V24 synthetic nullable-column readiness PASS; existing fixture security unchanged; deliberate ACL drift DENIED");
+  },120_000);
+  it.skipIf(!candidateRehearsal)("AP10 candidate migration readiness gate", async()=>{
+    await rehearseMigration(true);
+    console.log("AP10 exact signed-source old/old, old/target and candidate/target plus old/target repeat readiness PASS; existing fixture security unchanged; HTTP/complete production ACL and DB GO remain separate");
+  },120_000);
 
   it("admits only the dedicated erasure SQL user; rejects app and generic owner", async () => {
     await expect(assertUlcDedicatedBlockErasureRoleReady(
