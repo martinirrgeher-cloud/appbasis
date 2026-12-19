@@ -945,6 +945,9 @@ function createTrainingPlanOverviewReader(client: {
       const rows = await client.unsafe(
         `SELECT
            plan.id AS plan_id,
+           (SELECT to_jsonb(rev) -> 'focuses' FROM appbasis_training_plan_revision rev
+            WHERE rev.organization_id = plan.organization_id AND rev.plan_id = plan.id
+              AND rev.revision = plan.current_revision) AS focuses,
            plan.subject_id,
            to_char(plan.plan_date, 'YYYY-MM-DD') AS plan_date,
            COALESCE(
@@ -967,7 +970,7 @@ function createTrainingPlanOverviewReader(client: {
            AND plan.subject_id IN (${subjectPlaceholders})
            AND plan.plan_date >= ${fromPlaceholder}::date
            AND plan.plan_date <= ${toPlaceholder}::date
-         GROUP BY plan.id, plan.subject_id, plan.plan_date
+         GROUP BY plan.id, plan.subject_id, plan.plan_date, plan.organization_id, plan.current_revision
          ORDER BY plan.subject_id ASC, plan.plan_date ASC, plan.id ASC`,
         [organizationId, ...subjectIds, fromDate, toDate],
       );
@@ -975,6 +978,7 @@ function createTrainingPlanOverviewReader(client: {
         rows.map((row) =>
           Object.freeze({
             subjectId: trainingPlanOverviewString(row.subject_id, "subject id"),
+            ...(Array.isArray(row.focuses) && { focusNames: row.focuses.map(f => trainingPlanOverviewString(f.name,"focus")) }),
             planDate: trainingPlanOverviewDate(row.plan_date),
             planId: trainingPlanOverviewString(row.plan_id, "plan id"),
             durationMinutes: trainingPlanOverviewInteger(
@@ -988,6 +992,34 @@ function createTrainingPlanOverviewReader(client: {
           }),
         ),
       );
+    },
+    async listIntentions(organizationId: string, groupIds: readonly string[], from: string, to: string,
+      subjectId?: string) {
+      if (!groupIds.length) return [];
+      const rows = await client.unsafe(
+        `SELECT m.athlete_id, g.id AS group_id, g.name AS group_name, d.day::date::text AS day,
+                COALESCE(r.intention,'unknown') AS intention
+         FROM appbasis_training_group g
+         JOIN appbasis_athlete_group_membership m ON m.organization_id = g.organization_id AND m.group_id = g.id
+         JOIN generate_series($2::date::timestamp, $3::date::timestamp, interval '1 day') AS d(day)
+           ON m.started_on <= d.day AND (m.ended_on IS NULL OR m.ended_on >= d.day)
+         LEFT JOIN ulc_linz_training_session s ON s.organization_id = g.organization_id AND s.group_id = g.id
+           AND s.session_date = d.day::date AND s.module_id = 'kindertraining'
+         LEFT JOIN ulc_linz_training_registration r ON r.organization_id = s.organization_id
+           AND r.session_id = s.id AND r.athlete_id = m.athlete_id
+         WHERE g.organization_id = $1 AND g.attendance_mode = 'self_registration' AND g.is_active
+           AND g.id IN (SELECT jsonb_array_elements_text($4::jsonb))
+           AND ($5::text IS NULL OR m.athlete_id = $5)
+           AND (s.state IS NULL OR s.state = 'scheduled')
+         ORDER BY g.name, d.day`,
+        [organizationId, from, to, JSON.stringify(groupIds), subjectId ?? null]);
+      return rows.map(row => ({
+        subjectId: trainingPlanOverviewString(row.athlete_id, "subject"),
+        groupId: trainingPlanOverviewString(row.group_id, "group"),
+        groupName: trainingPlanOverviewString(row.group_name, "group name"),
+        date: trainingPlanOverviewDate(row.day),
+        intention: trainingPlanOverviewString(row.intention, "intention"),
+      }));
     },
     async listAttendanceSummaries(
       organizationId: string,

@@ -1,4 +1,5 @@
 export interface TrainingBlockExerciseRevision {
+  readonly prescription?: import("./training-block").BlockPrescription;
   readonly itemId: string;
   readonly exerciseId: string;
   readonly note: string | null;

@@ -1284,7 +1284,8 @@ async function readChildren(
 
   const itemRows = await client.unsafe(
     `SELECT item.organization_id, item.block_id, item.revision, item.item_id,
-            item.exercise_id, item.sort_order, item.note
+            item.exercise_id, item.sort_order, item.note,
+            to_jsonb(item) -> 'prescription' AS prescription
      FROM appbasis_training_block_revision_item AS item${currentJoin}
      WHERE item.organization_id = $1${itemFilter}
      ORDER BY item.block_id ASC, item.revision DESC, item.sort_order ASC, item.item_id ASC`,
@@ -1336,6 +1337,7 @@ async function readChildren(
     list.push(
       Object.freeze({
         itemId: currentItemId,
+        ...(row.prescription != null && { prescription: row.prescription as import("./training-block").BlockPrescription }),
         exerciseId: requiredString(row.exercise_id, "exercise id"),
         note: optionalString(row.note, "item note"),
         parameterOverrides: Object.freeze(
@@ -1379,6 +1381,7 @@ async function insertRevision(
   if (rows.length !== 1) throw new Error("Training block revision insert failed.");
 
   if (revision.exercises.length > 0) {
+    const prescribed = revision.exercises.some(item => item.prescription);
     const itemPayload = revision.exercises.map((exercise) => ({
       organization_id: revision.organizationId,
       block_id: revision.blockId,
@@ -1386,15 +1389,16 @@ async function insertRevision(
       item_id: exercise.itemId,
       exercise_id: exercise.exerciseId,
       sort_order: exercise.sortOrder,
+      prescription: exercise.prescription,
       note: exercise.note,
     }));
     await transaction.unsafe(
       `INSERT INTO appbasis_training_block_revision_item (
          organization_id, block_id, revision, item_id, exercise_id,
-         sort_order, note
+         sort_order, note${prescribed ? ", prescription" : ""}
        )
        SELECT payload.organization_id, payload.block_id, payload.revision,
-              payload.item_id, payload.exercise_id, payload.sort_order, payload.note
+              payload.item_id, payload.exercise_id, payload.sort_order, payload.note${prescribed ? ", payload.prescription" : ""}
        FROM jsonb_to_recordset($1::jsonb) AS payload(
          organization_id text,
          block_id text,
@@ -1402,7 +1406,7 @@ async function insertRevision(
          item_id text,
          exercise_id text,
          sort_order integer,
-         note text
+         note text, prescription jsonb
        )`,
       [JSON.stringify(itemPayload)],
     );

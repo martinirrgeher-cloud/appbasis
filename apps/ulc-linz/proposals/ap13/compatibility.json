@@ -1,0 +1,11 @@
+{
+  "status": "source-only",
+  "automaticApply": false,
+  "requiresSeparateApproval": true,
+  "owners": [
+    {"module": "training-plans", "from": 3, "to": 4, "requires": ["appbasis_training_plan_revision_item.set_details"], "adds": ["appbasis_training_plan_revision.focuses"], "candidate": "training-plans-v4.sql"},
+    {"module": "training-blocks", "from": 7, "to": 8, "adds": ["appbasis_training_block_revision_item.prescription"], "candidate": "training-blocks-v8.sql"},
+    {"module": "training-documentation", "from": 3, "to": 3, "jsonContract": "sets-v1"},
+    {"app": "ulc-linz", "from": 24, "to": 24, "registration": "existing"}
+  ]
+}

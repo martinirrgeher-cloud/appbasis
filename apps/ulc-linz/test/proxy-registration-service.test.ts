@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AthleteMasterdataSnapshot } from "@appbasis/athletes";
 import {
   createUlcSelfRegistrationService,
@@ -206,4 +206,43 @@ describe("A02.2 athlete colleague proxy registration", () => {
       intention: "maybe", expectedRevision: 3,
     })).rejects.toThrow("cancelled sessions");
   });
+});
+
+it("AP13 uses one roster snapshot for Irrgeher, excludes foreign athletes and checks current membership",async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-19T12:00Z"));
+  try {
+  const data = fixture();
+  let reads = 0;
+  let expired = false;
+  const service = createUlcSelfRegistrationService({
+    masterdata:{async readOrganizationSnapshot() {
+      reads++;
+      return {...data,trainingGroups:data.trainingGroups.map(g => g.id === GROUP ? {...g,name:"Gruppe Irrgeher"} : g),
+        athleteGroupMemberships:data.athleteGroupMemberships.map(m => expired && m.athleteId === ACTOR ?
+          {...m,endedOn:"2026-11-05"} : m)};
+    }},
+    sessions:{
+      async readSession(_org,_module,_group,date) {
+        const session = storedSession();
+        return date === DATE ? {...session,registrations:session.registrations.map(r => ({
+          ...r,updatedAt:"2026-11-04T10:00:00Z",note:"Später",
+        }))} : null;
+      },
+      async ensureScheduledSession(){throw Error("unexpected write");},
+      async saveRegistration(){throw Error("unexpected write");},
+    },
+  });
+  const result = await service.listWeek(ORG,ACTOR,"2026-11-02");
+  expect(reads).toBe(1);
+  expect(result.weeks).toHaveLength(1);
+  const week = result.weeks[0]!;
+  expect(week.compact).toBe(true);
+  expect(week.days).toHaveLength(7);
+  expect(week.days[2]?.options.map(o => o.athlete.id)).toEqual([ACTOR,TARGET]);
+  expect(week.days[2]?.options[1]).toMatchObject({intention:"maybe",actor:"identity-target",note:"Später"});
+  expect(week.days[3]?.options[1]?.intention).toBe("unknown");
+  expired = true;
+  expect((await service.listWeek(ORG,ACTOR,"2026-11-02")).weeks).toEqual([]);
+  await expect(service.listProxyOptions(ORG,ACTOR,GROUP,DATE)).rejects.toBeInstanceOf(UlcSelfRegistrationNotFoundError);
+  } finally { vi.useRealTimers(); }
 });

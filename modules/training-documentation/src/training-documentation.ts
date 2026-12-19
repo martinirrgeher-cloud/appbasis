@@ -5,7 +5,31 @@ export type TrainingAttendanceStatus =
   | "absent"
   | "open";
 
-export interface TrainingDocumentationExerciseInput {
+type SetRow = Readonly<{ repetitions: string | null; amount: string | null; unit: string | null }>;
+
+interface SetPrescription {
+  readonly plannedSetDetails?: readonly SetRow[];
+  readonly actualSetDetails?: readonly SetRow[];
+}
+
+function normalizeSetRows(rows: readonly SetRow[]) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > 30) {
+    throw new TrainingDocumentationValidationError("Invalid set count.");
+  }
+  return Object.freeze(rows.map(row => {
+    if (!row || typeof row !== "object" || Array.isArray(row) ||
+        Object.keys(row).some(k => !["repetitions","amount","unit"].includes(k))) {
+      throw new TrainingDocumentationValidationError("Invalid set row.");
+    }
+    return Object.freeze({
+      repetitions: optionalText(row.repetitions, "Repetitions", 80),
+      amount: optionalText(row.amount, "Amount", 80),
+      unit: optionalText(row.unit, "Unit", 80),
+    });
+  }));
+}
+
+export interface TrainingDocumentationExerciseInput extends SetPrescription {
   readonly kind: "exercise";
   readonly sourceItemId?: string | null;
   readonly sourceExerciseId?: string | null;
@@ -58,7 +82,7 @@ export interface CreateTrainingDocumentationDraftInput {
   readonly attendance?: readonly TrainingDocumentationAttendanceInput[];
 }
 
-export interface TrainingDocumentationExerciseDraft {
+export interface TrainingDocumentationExerciseDraft extends SetPrescription {
   readonly kind: "exercise";
   readonly sourceItemId: string | null;
   readonly sourceExerciseId: string | null;
@@ -297,7 +321,19 @@ function normalizeExercise(
   input: TrainingDocumentationExerciseInput,
   sortOrder: number,
 ): TrainingDocumentationExerciseDraft {
+  const planned = input.plannedSetDetails;
+  const actual = input.actualSetDetails;
+  if ((planned !== undefined || actual !== undefined) &&
+      (!Array.isArray(planned) || !Array.isArray(actual) ||
+       planned.length !== actual.length || input.plannedSets !== String(planned.length) ||
+       input.actualSets !== String(actual.length) || input.actualAmount || input.actualUnit ||
+       input.actualRepetitions || input.plannedAmount || input.plannedUnit || input.plannedRepetitions)) {
+    throw new TrainingDocumentationValidationError("Inconsistent individual sets.");
+  }
   return Object.freeze({
+    ...(planned && actual && {
+      plannedSetDetails: normalizeSetRows(planned), actualSetDetails: normalizeSetRows(actual),
+    }),
     kind: "exercise",
     sourceItemId: optionalIdentifier(
       input.sourceItemId,

@@ -37,8 +37,14 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <label class="training-plan-primary-select">Trainingsgruppe
                     <select id="training-plan-overview-group"></select>
                   </label>
-                  <label>Anwesenheit
+                  <label>Anmeldung / Ist
                     <select id="training-plan-overview-attendance-filter">
+                      <optgroup label="Anmeldung">
+                        <option value="rsvp-attending">Komme</option>
+                        <option value="rsvp-maybe">Vielleicht</option>
+                        <option value="rsvp-not_attending">Nein</option>
+                        <option value="rsvp-unknown">Offen (Anmeldung)</option>
+                      </optgroup>
                       <option value="all">Alle</option>
                       <option value="present">Anwesend</option>
                       <option value="excused">Entschuldigt</option>
@@ -58,8 +64,14 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <label>Athlet
                     <select id="training-plan-subject"></select>
                   </label>
-                  <label>Anwesenheit
+                  <label>Anmeldung / Ist
                     <select id="training-plan-attendance-filter">
+                      <optgroup label="Anmeldung">
+                        <option value="rsvp-attending">Komme</option>
+                        <option value="rsvp-maybe">Vielleicht</option>
+                        <option value="rsvp-not_attending">Nein</option>
+                        <option value="rsvp-unknown">Offen (Anmeldung)</option>
+                      </optgroup>
                       <option value="all">Alle</option>
                       <option value="present">Anwesend</option>
                       <option value="excused">Entschuldigt</option>
@@ -105,6 +117,8 @@ export const ULC_TRAINING_PLANS_HTML = `
                       <span id="training-plan-item-count">0</span>
                     </div>
                     <div class="training-plan-add-actions">
+                      <button type="button" class="button button--secondary" id="plan-focus">＋ Schwerpunkt</button>
+                      <button type="button" class="button button--secondary" id="plan-history">Vorlage laden</button>
                       <button class="button button--secondary training-plan-add-button" id="training-plan-add-exercise" type="button"><span aria-hidden="true">＋</span> Übung</button>
                       <button class="button button--secondary training-plan-add-button" id="training-plan-add-block" type="button"><span aria-hidden="true">＋</span> Block</button>
                     </div>
@@ -156,6 +170,7 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <button class="button button--secondary training-plan-icon-close" id="training-plan-distribute-close" type="button" aria-label="Verteilen schließen">✕</button>
                 </header>
                 <div class="training-plan-picker-body">
+                  <label>Zieldatum<input type="date" id="plan-target-date"></label>
                   <p class="settings-note">Bestehende Tagespläne werden nicht überschrieben.</p>
                   <div class="training-plan-distribute-list" id="training-plan-distribute-list"></div>
                   <button class="button button--primary" id="training-plan-distribute-confirm" type="button">Auf Auswahl kopieren</button>
@@ -211,6 +226,7 @@ export const ULC_TRAINING_PLANS_HTML = `
                       <select id="training-plan-save-template-audience"></select>
                     </label>
                   </div>
+                  <label id="plan-replace-label" hidden><input type="checkbox" id="plan-replace"> Auswahl im Plan durch neuen Block ersetzen</label>
                   <p class="settings-note">Es wird immer eine neue Blockvorlage angelegt. Eine bestehende Quellvorlage wird nicht überschrieben.</p>
                   <button class="button" id="training-plan-save-template-confirm" type="button">Neue Vorlage anlegen</button>
                 </div>
@@ -445,6 +461,13 @@ export const ULC_TRAINING_PLANS_CSS = `
   padding-inline: 0;
   font-size: 1.05rem;
 }
+.plan-history { max-width:min(92vw,480px); border:0; border-radius:14px }
+.plan-history pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit }
+.plan-focus { min-width:0; border-left:3px solid var(--primary,#2165a5); padding:6px; margin-block:6px }
+.plan-focus > summary { cursor:pointer; padding:8px; font-weight:700; overflow-wrap:anywhere }
+.plan-focus-tools { display:flex; flex-wrap:wrap; gap:5px; align-items:center }
+.plan-focus-tools input, .plan-focus-tools select { max-width:100%; min-width:0 }
+.plan-focus-tools button { min-height:36px }
 .training-plan-distribute-button { gap: 5px; }
 .training-plan-leave-actions {
   display: grid;

@@ -71,7 +71,7 @@ export function createUlcLinzSelfRegistrationAccessService({
        INNER JOIN appbasis_athlete AS athlete
          ON athlete.id = membership.subject_id
         AND athlete.organization_id = membership.organization_id
-       WHERE membership.identity_id = $1`,
+       WHERE membership.identity_id = $1 AND membership.ended_at IS NULL`,
       [identityId],
     );
     if (rows.length !== 1 || rows[0] === undefined) {

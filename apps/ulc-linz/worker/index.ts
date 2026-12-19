@@ -1420,6 +1420,13 @@ async function selfRegistrationResponse(
           { headers: { "cache-control": "private, no-store" } },
         );
       }
+      if (url.searchParams.has("weekStart")) {
+        if ([...url.searchParams].length !== 1) throw new InvalidSelfRegistrationRequestError();
+        const week = await runtime.selfRegistration.listWeek(
+          access.organizationId, access.athleteId, url.searchParams.get("weekStart")!,
+        );
+        return Response.json(week, { headers: { "cache-control": "private, no-store" } });
+      }
       const sessionDate = selfRegistrationQuery(url);
       const options = await runtime.selfRegistration.listOptions(
         access.organizationId,

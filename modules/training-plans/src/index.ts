@@ -28,6 +28,7 @@ export type {
   TrainingPlanBlockDraft,
   TrainingPlanBlockInput,
   TrainingPlanDraft,
+  TrainingPlanFocus,
   TrainingPlanExerciseDraft,
   TrainingPlanExerciseInput,
   TrainingPlanExerciseSetInput,

@@ -334,6 +334,7 @@ export class PostgresTrainingPlanRepository
       );
       const rows = await transaction.unsafe(
         `SELECT organization_id, plan_id, revision, note,
+                to_jsonb(appbasis_training_plan_revision) -> 'focuses' AS focuses,
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS revision_created_at
          FROM appbasis_training_plan_revision
          WHERE organization_id = $1
@@ -376,6 +377,7 @@ export class PostgresTrainingPlanRepository
       );
       const rows = await transaction.unsafe(
         `SELECT organization_id, plan_id, revision, note,
+                to_jsonb(appbasis_training_plan_revision) -> 'focuses' AS focuses,
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS revision_created_at
          FROM appbasis_training_plan_revision
          WHERE organization_id = $1
@@ -741,6 +743,7 @@ async function readCurrentPlans(
             to_char(plan.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
             to_char(plan.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at,
             revision.note AS revision_note,
+            to_jsonb(revision) -> 'focuses' AS focuses,
             to_char(revision.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS revision_created_at
      FROM appbasis_training_plan AS plan
      INNER JOIN appbasis_training_plan_revision AS revision
@@ -785,6 +788,7 @@ async function readCurrentPlans(
             organizationId,
             planId,
             revision,
+            ...storedFocuses(row.focuses),
             note: optionalString(row.revision_note, "revision note"),
             items:
               itemMap.get(revisionKey(planId, revision)) ??
@@ -1020,9 +1024,9 @@ async function insertRevision(
 ): Promise<void> {
   const rows = await transaction.unsafe(
     `INSERT INTO appbasis_training_plan_revision (
-       organization_id, plan_id, revision, note, created_at
+       organization_id, plan_id, revision, note, created_at${revision.focuses ? ", focuses" : ""}
      )
-     VALUES ($1, $2, $3, $4, $5::timestamptz)
+     VALUES ($1, $2, $3, $4, $5::timestamptz${revision.focuses ? ", $6::jsonb" : ""})
      RETURNING revision`,
     [
       revision.organizationId,
@@ -1030,6 +1034,7 @@ async function insertRevision(
       revision.revision,
       revision.note,
       revision.createdAt,
+      ...(revision.focuses ? [JSON.stringify(revision.focuses)] : []),
     ],
   );
   if (rows.length !== 1) {
@@ -1175,6 +1180,7 @@ function revisionFromRow(
     organizationId: expectedOrganizationId,
     planId,
     revision,
+    ...storedFocuses(row.focuses),
     note: optionalString(row.note, "revision note"),
     items: cloneItems(items),
     createdAt: normalizedTimestamp(
@@ -1201,6 +1207,12 @@ function cloneExerciseWithSets(item: TrainingPlanExerciseRevision): TrainingPlan
       ? {setDetails: Object.freeze(item.setDetails.map((row) => Object.freeze({...row})))}
       : {}),
   });
+}
+
+function storedFocuses(value: unknown) {
+  if (value == null) return {};
+  if (!Array.isArray(value)) throw new Error("Invalid stored focuses");
+  return { focuses: Object.freeze(value.map(entry => Object.freeze({ ...entry }))) };
 }
 
 function cloneItems(

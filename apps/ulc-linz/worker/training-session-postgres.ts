@@ -328,7 +328,7 @@ export class PostgresUlcTrainingSessionRepository {
               intention,
               revision,
               updated_by_identity_id,
-              note
+              updated_at, note
        FROM ulc_linz_training_registration
        WHERE organization_id = $1
          AND session_id = $2
@@ -831,7 +831,7 @@ export class PostgresUlcTrainingSessionRepository {
               intention,
               revision,
               updated_by_identity_id,
-              note
+              updated_at, note
        FROM ulc_linz_training_registration
        WHERE organization_id = $1
          AND session_id = $2
@@ -941,6 +941,15 @@ export class PostgresUlcTrainingSessionRepository {
            -- Self-registration keeps its established contract. The proxy path
            -- additionally re-checks both athlete memberships and the actor's
            -- canonical active identity inside the exact write statement.
+           AND ($8::text IS NULL OR EXISTS (
+             SELECT 1 FROM appbasis_athlete_group_membership AS live
+             WHERE live.organization_id = session.organization_id
+               AND live.group_id = session.group_id
+               AND live.athlete_id = coalesce($8::text, $3)
+               AND live.started_on <= (now() AT TIME ZONE 'Europe/Vienna')::date
+               AND (live.ended_on IS NULL OR live.ended_on >= (now() AT TIME ZONE 'Europe/Vienna')::date)
+             FOR SHARE
+           ))
            AND ($8::text IS NULL OR (
              $8::text <> $3
              AND EXISTS (
@@ -1008,7 +1017,7 @@ export class PostgresUlcTrainingSessionRepository {
                    intention,
                    revision,
                    updated_by_identity_id,
-                   note
+                   updated_at, note
        ),
        inserted_registration AS (
          INSERT INTO ulc_linz_training_registration (
@@ -1030,7 +1039,7 @@ export class PostgresUlcTrainingSessionRepository {
                    intention,
                    revision,
                    updated_by_identity_id,
-                   note
+                   updated_at, note
        ),
        saved_registration AS MATERIALIZED (
          SELECT * FROM updated_registration
@@ -1065,6 +1074,7 @@ export class PostgresUlcTrainingSessionRepository {
               registration.intention,
               registration.revision,
               registration.updated_by_identity_id,
+              registration.updated_at,
               registration.note,
               (SELECT count(*)::int FROM inserted_change) AS change_count
        FROM saved_registration AS registration`,
@@ -1123,7 +1133,9 @@ function registrationFromRow(
   ) {
     blocked();
   }
-  return registration;
+  if (row.updated_at == null) return registration;
+  const updatedAt = (row.updated_at instanceof Date ? row.updated_at : new Date(String(row.updated_at))).toISOString();
+  return Object.freeze({ ...registration, updatedAt });
 }
 
 function attendanceSummaryFromRow(

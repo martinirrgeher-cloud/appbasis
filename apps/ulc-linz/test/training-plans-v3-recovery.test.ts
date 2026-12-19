@@ -194,3 +194,15 @@ describe("K03d T52 recovery isolation against stale T51 tabs", () => {
     expect(app.data.has(V3_KEY)).toBe(false);
   });
 });
+
+it("AP13 isolates structured recovery from tabs unable to preserve empty sections", () => {
+  const app = harness();
+  app.setSession("user-1");
+  const focuses = [{name:"Leer",start:0},{name:"Kraft",start:0}];
+  app.setDraft({note:"",items:[DETAILED],focuses});
+  app.write({id:"plan-1",currentRevision:3});
+  expect(app.data.has(V3_KEY)).toBe(false);
+  expect(app.read()?.draft).toEqual({note:"",items:[DETAILED],focuses});
+  app.setSession("user-2");
+  expect(app.read()).toBeNull();
+});

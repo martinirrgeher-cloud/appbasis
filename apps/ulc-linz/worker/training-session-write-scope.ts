@@ -134,7 +134,7 @@ export async function assertUlcLiveRegistrationScope(
   const sessions = await sql.unsafe(
     `SELECT group_id, session_date::text AS session_date
      FROM ulc_linz_training_session
-     WHERE organization_id = $1 AND id = $2 AND state = 'scheduled'
+     WHERE organization_id = $1 AND id = $2 AND state = 'scheduled' AND module_id = 'kindertraining'
      FOR SHARE`,
     [organizationId, sessionId],
   );
@@ -151,6 +151,18 @@ export async function assertUlcLiveRegistrationScope(
   });
 
   const actingAthlete = proxyId ?? athleteId;
+  // A past or future assignment on the training day alone is insufficient.
+  const current = await sql.unsafe(
+    `SELECT athlete_id FROM appbasis_athlete_group_membership
+     WHERE organization_id = $1 AND group_id = $2 AND athlete_id = $3
+       AND started_on <= (now() AT TIME ZONE 'Europe/Vienna')::date
+       AND (ended_on IS NULL OR ended_on >= (now() AT TIME ZONE 'Europe/Vienna')::date)
+     FOR SHARE`,
+    [organizationId, groupId, actingAthlete],
+  );
+  if (current.length !== 1 || current[0]?.athlete_id !== actingAthlete) {
+    throw new UlcTrainingScopeWriteBlockedError();
+  }
   // Both the membership's role and the explicit self-scope must remain live.
   // Their row locks prevent concurrent UPDATE/DELETE revocation mid-write.
   const memberships = await sql.unsafe(
