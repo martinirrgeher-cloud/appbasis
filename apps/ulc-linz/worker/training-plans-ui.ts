@@ -1,3 +1,4 @@
+import { ULC_FILTER_ICON_HTML } from "./design-system";
 import { ULC_TRAINING_PLAN_MODEL_SCRIPT } from "./training-plan-model-controller-script";
 import { ULC_TRAINING_PLAN_OVERVIEW_SCRIPT } from "./training-plan-overview-controller-script";
 import { ULC_TRAINING_PLAN_EDITOR_SCRIPT } from "./training-plan-editor-controller-script";
@@ -23,10 +24,10 @@ export const ULC_TRAINING_PLANS_HTML = `
               </div>
 
               <div class="training-plan-weekbar">
-                <div class="training-plan-week-nav" aria-label="Woche wechseln">
-                  <button class="button button--secondary" id="training-plan-week-prev" type="button" aria-label="Vorherige Woche">←</button>
+                <div class="training-plan-week-nav ulc-date-nav" aria-label="Woche wechseln">
+                  <button class="button button--secondary" id="training-plan-week-prev" type="button" aria-label="Vorherige Woche">‹</button>
                   <button class="button button--secondary" id="training-plan-week-today" type="button">Diese Woche</button>
-                  <button class="button button--secondary" id="training-plan-week-next" type="button" aria-label="Nächste Woche">→</button>
+                  <button class="button button--secondary" id="training-plan-week-next" type="button" aria-label="Nächste Woche">›</button>
                 </div>
                 <strong id="training-plan-week-label"></strong>
               </div>
@@ -47,6 +48,7 @@ export const ULC_TRAINING_PLANS_HTML = `
                     </select>
                   </label>
                 </div>
+                <div class="ulc-filter-chips" id="training-plan-overview-chips" aria-label="Aktive Filter" hidden></div>
                 <nav class="training-plan-day-tabs" id="training-plan-overview-days" aria-label="Trainingstag auswählen"></nav>
                 <div class="training-plan-overview" id="training-plan-overview" aria-live="polite"></div>
               </section>
@@ -67,6 +69,7 @@ export const ULC_TRAINING_PLANS_HTML = `
                     </select>
                   </label>
                 </div>
+                <div class="ulc-filter-chips" id="training-plan-athlete-chips" aria-label="Aktive Filter" hidden></div>
                 <section class="training-plan-week" id="training-plan-week" aria-live="polite"></section>
               </section>
             </section>
@@ -170,14 +173,18 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <button class="button button--secondary training-plan-icon-close" id="training-plan-picker-close" type="button" aria-label="Auswahl schließen" title="Schließen">✕</button>
                 </header>
                 <div class="training-plan-picker-body">
-                  <div class="training-plan-picker-filters">
+                  <div class="training-plan-picker-filters ulc-list-commandbar">
                     <label class="training-plan-picker-search">Suchen
                       <input id="training-plan-picker-search" type="search" maxlength="160" placeholder="Name, Kategorie oder Gruppe …" autocomplete="off" />
                     </label>
-                    <label id="training-plan-picker-category-wrap" hidden>Kategorie
-                      <select id="training-plan-picker-category"></select>
-                    </label>
+                    <button class="button button--secondary ulc-list-filter-toggle" id="training-plan-picker-filter" type="button" aria-label="Kategorie filtern" aria-controls="training-plan-picker-category-wrap" aria-expanded="false" hidden>
+                      ${ULC_FILTER_ICON_HTML}
+                    </button>
                   </div>
+                  <label id="training-plan-picker-category-wrap" hidden>Kategorie
+                    <select id="training-plan-picker-category"></select>
+                  </label>
+                  <div class="ulc-filter-chips" id="training-plan-picker-chips" aria-label="Aktive Filter" hidden></div>
                   <p class="settings-note" id="training-plan-picker-hint"></p>
                   <div class="training-plan-picker-list" id="training-plan-picker-list" aria-live="polite"></div>
                   <button class="button button--secondary" id="training-plan-picker-manual" type="button" hidden>Freie Übung ohne Katalogbezug</button>
@@ -227,11 +234,7 @@ export const ULC_TRAINING_PLANS_CSS = `
   color: var(--secondary);
   font-size: .86rem;
 }
-.training-plan-week-nav {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
+.training-plan-week-nav { flex: 1 1 auto; max-width: 340px; }
 .training-plan-week {
   display: grid;
   grid-auto-flow: column;
@@ -494,16 +497,19 @@ export const ULC_TRAINING_PLANS_CSS = `
   padding: 12px 12px max(16px, env(safe-area-inset-bottom));
   overflow: auto;
 }
-.training-plan-picker-list { display: grid; gap: 7px; }
+.training-plan-picker-list { display: grid; min-width: 0; }
+.training-plan-picker-option:last-child { border-bottom: 0; }
+.training-plan-picker-search:has(+ [hidden]) { grid-column: 1 / -1; }
 .training-plan-picker-option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   width: 100%;
-  min-height: 52px;
+  min-height: var(--ulc-list-row-min);
   align-items: center;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-bottom: 1px solid var(--border);
   padding: 9px 10px;
   background: var(--card);
   color: inherit;
@@ -522,7 +528,7 @@ body.training-plan-picker-open { overflow: hidden; }
   display: flex;
   justify-content: flex-start;
 }
-.training-plan-items { display: grid; gap: 10px; }
+.training-plan-items { display: grid; gap: var(--ab-space-1); }
 .training-plan-item {
   display: grid;
   gap: 10px;
@@ -697,9 +703,9 @@ body.training-plan-picker-open { overflow: hidden; }
 .training-plan-day-tab strong { font-size: .78rem; }
 .training-plan-day-tab span { margin-top: 1px; font-size: .68rem; }
 .training-plan-day-tab[aria-selected="true"] {
-  border-color: #93c5fd;
-  background: #dbeafe;
-  color: #1d4ed8;
+  border-color: var(--accent);
+  background: var(--ab-brand-soft);
+  color: var(--accent);
 }
 .training-plan-overview {
   display: grid;
@@ -742,12 +748,6 @@ body.training-plan-picker-open { overflow: hidden; }
 }
 .training-plan-group-row__status strong { font-size: .78rem; }
 .training-plan-group-row__status span { color: var(--secondary); font-size: .68rem; }
-.training-plan-picker-filters {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, .45fr);
-  gap: 8px;
-  align-items: end;
-}
 .training-plan-picker-filters label { min-width: 0; }
 .training-plan-item > summary,
 .training-plan-child > summary {
@@ -758,6 +758,8 @@ body.training-plan-picker-open { overflow: hidden; }
 .training-plan-child > summary::-webkit-details-marker { display: none; }
 .training-plan-item-summary,
 .training-plan-child-summary {
+  min-height: var(--ab-touch-target);
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr);
   gap: 8px;
@@ -797,7 +799,6 @@ body.training-plan-picker-open { overflow: hidden; }
   }
   .training-plan-toolbar > label:first-child { grid-column: 1 / -1; }
   .training-plan-toolbar > strong { margin-top: -2px; font-size: .78rem; }
-  .training-plan-week-nav { justify-content: end; gap: 4px; }
   .training-plan-week-nav .button { min-width: var(--touch); min-height: var(--touch); padding: 7px 9px; }
   .training-plan-week { grid-auto-columns: minmax(124px, 42vw); gap: 7px; }
   .training-plan-day,
@@ -833,11 +834,10 @@ body.training-plan-picker-open { overflow: hidden; }
   .training-plan-add-button { min-height: var(--touch); }
   .training-plan-weekbar { align-items: stretch; flex-direction: column-reverse; }
   .training-plan-weekbar > strong { text-align: left; }
-  .training-plan-week-nav { justify-content: space-between; }
+  .training-plan-week-nav { max-width: none; }
   .training-plan-athlete-controls,
   .training-plan-group-controls { grid-template-columns: 1fr; }
   .training-plan-primary-select { max-width: none; }
-  .training-plan-picker-filters { grid-template-columns: 1fr; }
   .training-plan-group-row { min-height: 54px; padding: 8px 9px; }
   .training-plan-header { padding: 10px 11px; }
   .training-plan-footer { padding: 8px 10px max(8px, env(safe-area-inset-bottom)); }

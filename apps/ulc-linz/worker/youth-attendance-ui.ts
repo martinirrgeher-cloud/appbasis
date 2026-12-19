@@ -44,10 +44,8 @@ function areaUi(source: string, prefix: "u14" | "kids", area: "u14" | "kindertra
   .kids-date-nav {
     grid-column: 1;
     grid-row: 1;
-    grid-template-columns: 40px minmax(0, 1fr) 40px;
     gap: 3px;
   }
-  .kids-date-arrow { min-width: 40px; min-height: 44px; }
   .kids-date-field select { font-size: .78rem; text-overflow: clip; }
   .kids-date-shortcuts {
     grid-column: 2;

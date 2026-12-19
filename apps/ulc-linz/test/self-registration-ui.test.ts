@@ -270,7 +270,7 @@ describe("ULC weekly self-registration and account switching", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain("prefetched.has(sessionDate)");
     expect(ULC_LINZ_APP_SCRIPT).toContain("Array.from({ length: 7 }");
     expect(ULC_LINZ_APP_SCRIPT).toContain("offset * 7");
-    expect(ULC_LINZ_APP_CSS).toContain(".registration-week-nav {");
+    expect(ULC_LINZ_APP_CSS).toContain(".ulc-date-nav {");
     expect(ULC_LINZ_APP_CSS).toContain(".registration-day__head {");
   });
 

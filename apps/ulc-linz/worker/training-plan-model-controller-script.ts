@@ -44,6 +44,7 @@ const trainingPlanElements = Object.freeze({
   pickerTitle: document.querySelector("#training-plan-picker-title"),
   pickerClose: document.querySelector("#training-plan-picker-close"),
   pickerSearch: document.querySelector("#training-plan-picker-search"),
+  pickerFilter: document.querySelector("#training-plan-picker-filter"),
   pickerCategoryWrap: document.querySelector("#training-plan-picker-category-wrap"),
   pickerCategory: document.querySelector("#training-plan-picker-category"),
   pickerHint: document.querySelector("#training-plan-picker-hint"),

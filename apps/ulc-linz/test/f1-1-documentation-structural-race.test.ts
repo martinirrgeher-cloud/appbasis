@@ -179,7 +179,7 @@ describe("F1.1 P1 structural action isolation", () => {
 
   it("blocks exercise removal before any draft mutation during structure reservation", () => {
     const script = ULC_TRAINING_DOCUMENTATION_SCRIPT;
-    const from = script.indexOf("function trainingDocumentationExerciseElement(");
+    const from = script.indexOf("const trainingDocumentationExpansion =");
     const to = script.indexOf("function trainingDocumentationPerformedControl(", from);
     expect(from).toBeGreaterThanOrEqual(0);
     expect(to).toBeGreaterThan(from);
@@ -194,6 +194,7 @@ describe("F1.1 P1 structural action isolation", () => {
       let dirtyCalls = 0;
       const document = {createElement: tag => ({
         tag, children:[], events:{}, textContent:"", disabled:false,
+        setAttribute(name,value){this[name]=value;},
         append(...nodes){this.children.push(...nodes);},
         addEventListener(type,handler){this.events[type]=handler;}
       })};

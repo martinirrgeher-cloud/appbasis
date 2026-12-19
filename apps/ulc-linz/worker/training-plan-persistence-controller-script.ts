@@ -1148,6 +1148,9 @@ trainingPlanElements.overviewAttendanceFilter?.addEventListener("change", () => 
     value === "none"
       ? value
       : "all";
+  ulcRenderFilterChips(document.querySelector("#training-plan-overview-chips"), [
+    [trainingPlanElements.overviewAttendanceFilter, "all", "Anwesenheit"],
+  ], trainingPlanElements.overviewAttendanceFilter);
   renderTrainingPlanOverview();
 });
 trainingPlanElements.overviewDays?.addEventListener("click", (event) => {
@@ -1233,6 +1236,9 @@ trainingPlanElements.attendanceFilter?.addEventListener("change", () => {
     value === "none"
       ? value
       : "all";
+  ulcRenderFilterChips(document.querySelector("#training-plan-athlete-chips"), [
+    [trainingPlanElements.attendanceFilter, "all", "Anwesenheit"],
+  ], trainingPlanElements.attendanceFilter);
   renderTrainingPlanWeek();
 });
 trainingPlanElements.week?.addEventListener("click", (event) => {
@@ -1313,6 +1319,13 @@ trainingPlanElements.addBlock?.addEventListener("click", () => {
   void openTrainingPlanPicker("block");
 });
 trainingPlanElements.pickerClose?.addEventListener("click", closeTrainingPlanPicker);
+trainingPlanElements.pickerFilter?.addEventListener("click", () => {
+  const { pickerCategoryWrap, pickerCategory, pickerFilter } = trainingPlanElements;
+  if (!pickerCategoryWrap || trainingPlanPickerMode !== "exercise") return;
+  pickerCategoryWrap.hidden = !pickerCategoryWrap.hidden;
+  pickerFilter.setAttribute("aria-expanded", String(!pickerCategoryWrap.hidden));
+  if (!pickerCategoryWrap.hidden) pickerCategory?.focus();
+});
 trainingPlanElements.pickerSearch?.addEventListener("input", renderTrainingPlanPicker);
 trainingPlanElements.pickerCategory?.addEventListener("change", renderTrainingPlanPicker);
 trainingPlanElements.pickerList?.addEventListener("click", handleTrainingPlanPickerClick);
