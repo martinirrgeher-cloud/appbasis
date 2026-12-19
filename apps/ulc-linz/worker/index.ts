@@ -1420,8 +1420,15 @@ async function selfRegistrationResponse(
           { headers: { "cache-control": "private, no-store" } },
         );
       }
+      if (url.searchParams.has("weekStart")) {
+        if ([...url.searchParams].length !== 1) throw new InvalidSelfRegistrationRequestError();
+        const week = await runtime.selfRegistration.listWeek(
+          access.organizationId, access.athleteId, url.searchParams.get("weekStart")!,
+        );
+        return Response.json(week, { headers: { "cache-control": "private, no-store" } });
+      }
       const sessionDate = selfRegistrationQuery(url);
-      const options = await runtime.selfRegistration.listOptions(
+      const options = access.athleteId === null ? [] : await runtime.selfRegistration.listOptions(
         access.organizationId,
         access.athleteId,
         sessionDate,
@@ -1436,6 +1443,7 @@ async function selfRegistrationResponse(
       throw new InvalidSelfRegistrationRequestError();
     }
     const body = await selfRegistrationJsonBody(request, proxy);
+    if (!proxy && access.athleteId === null) throw new InvalidSelfRegistrationRequestError();
     const option = proxy
       ? await runtime.selfRegistration.saveProxy(
           access.organizationId,
@@ -1445,7 +1453,7 @@ async function selfRegistrationResponse(
         )
       : await runtime.selfRegistration.save(
           access.organizationId,
-          access.athleteId,
+          access.athleteId!,
           access.actorPrincipalId,
           body,
         );
@@ -1472,6 +1480,11 @@ async function selfRegistrationResponse(
           headers: { "cache-control": "private, no-store" },
         },
       );
+    }
+    if (error instanceof Error && "code" in error &&
+        (error.code === "ULC_TRAINING_ACTOR_WRITE_BLOCKED" || error.code === "ULC_TRAINING_SCOPE_WRITE_BLOCKED")) {
+      return Response.json({ error: { code: "REGISTRATION_ACCESS_DENIED" } },
+        { status: 403, headers: { "cache-control": "private, no-store" } });
     }
     if (error instanceof UlcSelfRegistrationNotFoundError) {
       return Response.json(

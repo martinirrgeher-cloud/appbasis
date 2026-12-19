@@ -1632,7 +1632,25 @@ body.masterdata-athlete-overlay-open { overflow: hidden; }
 .ulc-week-title small { margin-top: 2px; color: var(--secondary); font-size: .7rem; }
 .ulc-week-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .ulc-week-actions .button { min-height: var(--ab-touch-target); padding: 5px 8px; font-size: .8rem; }
-.registration-list { display: grid; gap: 12px; }
+.registration-list { display: grid; gap: 12px; grid-template-columns:minmax(0,1fr) }
+.compact-week { display:grid; gap:6px; grid-template-columns:minmax(0,1fr) auto; align-items:center; min-width:0 }
+.compact-week > strong,.compact-day,.compact-matrix { grid-column:1/-1 }
+.compact-week select { min-width:0; width:100% }
+.compact-week > button { padding:7px; font-size:.78rem }
+.compact-day { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px; background:white; align-items:center; border-radius:10px; padding:6px; font-size:.78rem }
+.compact-day > :is(input,details),.compact-status + input + small { grid-column:1/-1; overflow-wrap:anywhere; min-width:0 }
+.compact-day details { font-size:.7rem; color:#465164 }
+.compact-status { display:grid; grid-template-columns:1fr 1.18fr .8fr 32px; gap:3px }
+.compact-matrix { overflow-x:auto }
+.compact-matrix table { width:100%; font-size:.78rem }
+.compact-matrix th { text-align:left; overflow-wrap:anywhere; min-width:64px }
+.compact-matrix tr:first-child th { min-width:32px }
+[data-rsvp] { border-radius:7px; border:0; color:#293344; background:#e8ebef; padding:3px; font-size:.75rem; font-weight:650 }
+button[data-rsvp] { min-height:38px; width:100%; padding:0; min-width:0 }
+[data-rsvp="attending"] { background:#bcf0ce; color:#10522c }
+[data-rsvp="maybe"] { background:#ffe491; color:#634000 }
+[data-rsvp="not_attending"] { background:#ffd0d0; color:#841f2e }
+@media(max-width:370px) { .compact-day > strong,.compact-status { grid-column:1/-1 } }
 .registration-day { min-width: 0; }
 .registration-day > .registration-card { margin-bottom: var(--ab-space-1); }
 .registration-day__head {
@@ -3538,6 +3556,8 @@ async function handlePasswordChange(event) {
 
 function resetAttendanceSessionState() {
   attendanceSessionGeneration += 1;
+  compactWeeks = [];
+  registrationTargets.clear();
   kidsAttendanceMenuRecheckUsed = false;
   backgroundAttendanceSaves.clear();
   failedBackgroundAttendanceSaves.clear();
@@ -3992,7 +4012,7 @@ function findAttendanceTrainingGroup(kind) {
     if (kind === "kindertraining") return name === "kindertraining";
     // Attendance remains available in both modes. Self-registration changes
     // who submits intentions; trainers must still record actual attendance.
-    if (kind === "irrgeher") return /\\b(?:irrgeher|irge)\\b/i.test(name);
+    if (kind === "irrgeher") return group.id === "ulc-linz-irg";
     return false;
   }) || null;
 }

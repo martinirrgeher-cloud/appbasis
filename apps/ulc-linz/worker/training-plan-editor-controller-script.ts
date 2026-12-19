@@ -23,7 +23,12 @@ export const ULC_TRAINING_PLAN_EDITOR_SCRIPT = `function renderTrainingPlanItems
   }
   refreshTrainingPlanTemplateControls();
 
-  if (trainingPlanDraft.items.length === 0) {
+  for (const id of ["plan-focus","plan-history"]) {
+    const button = document.querySelector("#"+id);
+    if (button) { button.hidden = !editable; button.disabled = !structural; }
+  }
+  const focuses = trainingPlanDraft.focuses || [];
+  if (trainingPlanDraft.items.length === 0 && !focuses.length) {
     const empty = document.createElement("p");
     empty.className = "settings-note";
     empty.textContent = editable
@@ -33,10 +38,20 @@ export const ULC_TRAINING_PLAN_EDITOR_SCRIPT = `function renderTrainingPlanItems
     return;
   }
 
+  let parent = container;
+  let next = 0;
+  function boundaries(index) {
+    while (focuses[next]?.start === index) {
+      parent = renderPlanFocus(container, focuses[next], next, structural);
+      next++;
+    }
+  }
   trainingPlanDraft.items.forEach((item, index) => {
+    boundaries(index);
     const card = document.createElement("details");
     card.className = "training-plan-item";
-    card.open = item.itemId === null;
+    card.open = expandedPlanItems.has(item);
+    card.ontoggle = () => card.open ? expandedPlanItems.add(item) : expandedPlanItems.delete(item);
 
     const summary = document.createElement("summary");
     summary.className = "training-plan-item-summary ab-disclosure";
@@ -87,9 +102,209 @@ export const ULC_TRAINING_PLAN_EDITOR_SCRIPT = `function renderTrainingPlanItems
       );
     }
     card.append(editor);
-    container.append(card);
+    parent.append(card);
+    planFocusTarget(item, index, structural, parent, card);
   });
+  boundaries(trainingPlanDraft.items.length);
 }
+
+let trainingPlanInsertFocus = null;
+let trainingPlanSelection = null;
+const closedFocuses = new WeakSet();
+const expandedPlanItems = new WeakSet();
+
+function insertPlanItem(item, focus = trainingPlanInsertFocus) {
+  const { items, focuses = [] } = trainingPlanDraft;
+  const target = focuses.indexOf(focus);
+  const position = focuses[target + 1]?.start ?? items.length;
+  items.splice(position, 0, item);
+  for (const later of focuses.slice(target + 1)) later.start++;
+}
+
+function removePlanItem(index) {
+  for (const section of trainingPlanDraft.focuses || []) {
+    if (section.start > index) section.start--;
+  }
+  return trainingPlanDraft.items.splice(index, 1)[0];
+}
+
+function movePlanFocus(index, delta) {
+  if (trainingPlanSaveBusy || trainingPlanConflict || trainingPlanTemplateBusy || trainingPlanSaveBackBusy) return;
+  const { focuses, items } = trainingPlanDraft;
+  const parts = focuses.map((focus, i) => ({
+    focus, contents: items.slice(focus.start, focuses[i + 1]?.start ?? items.length),
+  }));
+  items.length = focuses[0].start;
+  parts.splice(index + delta, 0, parts.splice(index, 1)[0]);
+  trainingPlanDraft.focuses = parts.map(({focus, contents}) => {
+    focus.start = items.length;
+    items.push(...contents);
+    return focus;
+  });
+  markTrainingPlanDirty(true);
+}
+
+function renderPlanFocus(container, focus, i, enabled) {
+  const { focuses, items } = trainingPlanDraft;
+  const section = document.createElement("details");
+  section.className = "plan-focus";
+  section.open = !closedFocuses.has(focus);
+  section.ontoggle = () => section.open ? closedFocuses.delete(focus) : closedFocuses.add(focus);
+  const heading = document.createElement("summary");
+  const end = focuses[i+1]?.start ?? items.length;
+  const title = () => { heading.textContent = focus.name + " · " + (end - focus.start); };
+  title();
+  section.append(heading);
+  container.append(section);
+  if (!trainingPlansCanEdit) return section;
+  const tools = document.createElement("div");
+  tools.className = "plan-focus-tools";
+  const name = document.createElement("input");
+  name.maxLength = 120;
+  name.value = focus.name;
+  name.setAttribute("aria-label", "Schwerpunkt");
+  name.disabled = trainingPlanConflict;
+  name.oninput = () => { focus.name = name.value; title(); markTrainingPlanDirty(); };
+  tools.append(name, trainingPlanActionButtons(i, focuses.length, enabled,
+    () => movePlanFocus(i,-1), () => movePlanFocus(i,1), () => {
+      if (trainingPlanSaveBusy || trainingPlanConflict || trainingPlanTemplateBusy || trainingPlanSaveBackBusy) return;
+      if (end > focus.start && !confirm("Schwerpunkt entfernen und Inhalte behalten?")) return;
+      focuses.splice(i,1);
+      markTrainingPlanDirty(true);
+    }));
+  function action(label, run) {
+    const button = trainingPlanMiniButton(label, label, run);
+    button.className = "button button--secondary";
+    button.disabled = !enabled;
+    tools.append(button);
+  }
+  action("+ Übung", () => openTrainingPlanPicker("exercise", focus));
+  action("+ Block", () => openTrainingPlanPicker("block", focus));
+  const candidates = items.slice(focus.start,end).filter(item => item.kind === "exercise");
+  if (candidates.length) action("Als Block speichern", async () => {
+    const selected = candidates.filter(item => section.querySelector(
+      '[data-select-exercise="' + items.indexOf(item) + '"]')?.checked);
+    if (!selected.length) return showMessage(trainingPlanElements.editorMessage, "Bitte Übungen im Schwerpunkt auswählen.");
+    const draft = trainingPlanDraft;
+    if (trainingPlanDirty && !await saveTrainingPlanUntilClean()) return;
+    if (draft !== trainingPlanDraft || !selected.every(item => item.itemId && draft.items.includes(item))) return;
+    await openTrainingPlanSaveTemplate({kind:"block", itemId:selected[0].itemId, name:focus.name}, selected);
+  });
+  section.append(tools);
+  return section;
+}
+
+function planFocusTarget(item, index, enabled, parent, card) {
+  const { focuses = [] } = trainingPlanDraft;
+  if (!focuses.length || !trainingPlansCanEdit) return;
+  const controls = document.createElement("div");
+  controls.className = "plan-focus-tools";
+  if (item.kind === "exercise" && parent !== trainingPlanElements.items) {
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.dataset.selectExercise = String(index);
+    label.append(check, " Für Block");
+    controls.append(label);
+  }
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "Verschieben in");
+  select.disabled = !enabled;
+  select.add(new Option("Ohne Schwerpunkt", "-1"));
+  focuses.forEach((f,i) => {
+    select.add(new Option(f.name, String(i)));
+    if (f.start <= index) select.value = String(i);
+  });
+  select.onchange = () => {
+    if (trainingPlanSaveBusy || trainingPlanConflict) return;
+    insertPlanItem(removePlanItem(index), focuses[Number(select.value)] || null);
+    markTrainingPlanDirty(true);
+  };
+  controls.append(select);
+  card.after(controls);
+}
+
+async function loadPlanHistory() {
+  const draft = trainingPlanDraft;
+  const subject = trainingPlanSelectedSubjectId;
+  const version = trainingPlanChangeVersion;
+  if (!draft || trainingPlanConflict || trainingPlanSaveBusy || !trainingPlansCanEdit) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "plan-history";
+  const date = document.createElement("input");
+  date.type = "date";
+  date.max = trainingPlanAddDays(trainingPlanEditorDate,-1);
+  date.setAttribute("aria-label", "Vorlagendatum");
+  const preview = document.createElement("pre");
+  const actions = document.createElement("div");
+  actions.className = "plan-focus-tools";
+  const button = (label, run) => {
+    const control = trainingPlanMiniButton(label,label,run);
+    control.className = "button button--secondary";
+    return control;
+  };
+  dialog.append("Früherer Plan · ", date, preview, actions, button("Schließen", () => dialog.close()));
+  trainingPlanElements.items.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  date.onchange = async () => {
+    actions.replaceChildren();
+    const day = date.value;
+    if (!day || !date.validity.valid) { preview.textContent = "Früheres Datum wählen."; return; }
+    preview.textContent = "Lädt …";
+    try {
+      const {plan} = await requestJson("/api/modules/training-plans/day?subjectId=" +
+        encodeURIComponent(subject) + "&planDate=" + encodeURIComponent(day));
+      if (date.value !== day || draft !== trainingPlanDraft || !dialog.open) return;
+      if (!isTrainingPlanSnapshot(plan) || plan.subjectId !== subject || plan.planDate !== day) {
+        preview.textContent = "Kein Plan verfügbar."; return;
+      }
+      const source = trainingPlanDraftFromSnapshot(plan);
+      const lines = [day + " · Version " + plan.currentRevision, source.note];
+      for (let i=0; i<=source.items.length; i++) {
+        for (const f of source.focuses.filter(f => f.start === i)) lines.push("▸ " + f.name);
+        const item = source.items[i];
+        if (item) lines.push(item.name + " · " + trainingPlanItemCompactSummary(item),
+          ...(item.exercises || []).map(x => "  " + x.name + " · " + trainingPlanItemCompactSummary(x)));
+      }
+      preview.textContent = lines.join("\\n");
+      const occupied = !!(trainingPlanSelected || draft.note || draft.items.length || draft.focuses?.length);
+      function apply(append) {
+        if (draft !== trainingPlanDraft || trainingPlanConflict || trainingPlanSaveBusy ||
+            trainingPlanChangeVersion !== version || date.value !== day || !trainingPlansCanEdit) return;
+        if (occupied && !confirm(append ? "Tagesplan ergänzen?" : "Tagesplan ersetzen?")) return;
+        const count = source.items.length + (append ? draft.items.length : 0);
+        const exercises = trainingPlanExerciseCount(source.items) + (append ? trainingPlanExerciseCount(draft.items) : 0);
+        if (count > 200 || exercises > 500 || (append && draft.historySources?.length >= 12)) {
+          preview.textContent = "Zu viele Inhalte für einen Tagesplan."; return;
+        }
+        const note = [append && draft.note, source.note].filter(Boolean).join("\\n");
+        if (note.length > 3000) { preview.textContent = "Gemeinsame Notiz ist zu lang."; return; }
+        for (const item of source.items) {
+          item.itemId = null;
+          for (const child of item.exercises || []) child.itemId = null;
+        }
+        const offset = append ? draft.items.length : 0;
+        const sections = append ? [...(draft.focuses || [])] : [];
+        if (sections.length && (source.focuses[0]?.start ?? source.items.length) > 0) {
+          sections.push({name:day, start:offset});
+        }
+        if (sections.length + source.focuses.length > 200) { preview.textContent = "Zu viele Schwerpunkte."; return; }
+        draft.historySources = [...(append ? draft.historySources || [] : []),
+          {planId:plan.id, revision:plan.currentRevision}];
+        draft.focuses = sections.concat(source.focuses.map(f => ({...f,start:f.start+offset})));
+        draft.items = append ? draft.items.concat(source.items) : source.items;
+        draft.note = note;
+        trainingPlanElements.note.value = note;
+        dialog.close();
+        markTrainingPlanDirty(true);
+      }
+      if (occupied) actions.append(button("Ergänzen", () => apply(true)));
+      actions.append(button(occupied ? "Ersetzen" : "Übernehmen", () => apply(false)));
+    } catch { preview.textContent = "Vorlage konnte nicht geladen werden."; }
+  };
+}
+
 
 function trainingPlanItemCompactSummary(item) {
   if (item.kind === "block") {
@@ -225,7 +440,8 @@ function trainingPlanBlockFields(
   item.exercises.forEach((exercise, childIndex) => {
     const child = document.createElement("details");
     child.className = "training-plan-child";
-    child.open = exercise.itemId === null;
+    child.open = expandedPlanItems.has(exercise);
+    child.ontoggle = () => child.open ? expandedPlanItems.add(exercise) : expandedPlanItems.delete(exercise);
 
     const summary = document.createElement("summary");
     summary.className = "training-plan-child-summary ab-disclosure";
@@ -542,7 +758,6 @@ function trainingPlanCanSaveBlockTemplate(item) {
     !trainingPlanSaveBackBusy &&
     trainingPlanSelected !== null &&
     item?.kind === "block" &&
-    !item.exercises.some((exercise) => Array.isArray(exercise.setDetails) && exercise.setDetails.length) &&
     typeof item.itemId === "string" &&
     item.itemId.length > 0;
 }
@@ -599,6 +814,7 @@ function closeTrainingPlanSaveTemplate(force) {
   if (!force && trainingPlanSaveBackBusy) return false;
   trainingPlanSaveBackOperation += 1;
   trainingPlanSaveBackBusy = false;
+  trainingPlanSelection = null;
   trainingPlanSaveBackItemId = null;
   trainingPlanSaveBackAudiences = [];
   if (trainingPlanElements.saveTemplate) {
@@ -615,8 +831,11 @@ function closeTrainingPlanSaveTemplate(force) {
   return true;
 }
 
-async function openTrainingPlanSaveTemplate(item) {
+async function openTrainingPlanSaveTemplate(item, selection = null) {
   if (!trainingPlanCanSaveBlockTemplate(item)) return;
+  trainingPlanSelection = selection;
+  document.querySelector("#plan-replace-label").hidden = !selection;
+  document.querySelector("#plan-replace").checked = false;
   trainingPlanSaveBackItemId = item.itemId;
   trainingPlanSaveBackBusy = true;
   const operation = ++trainingPlanSaveBackOperation;
@@ -736,6 +955,7 @@ async function saveTrainingPlanBlockTemplate() {
         body: JSON.stringify({
           planId: selectedPlan.id,
           blockItemId: itemId,
+          ...(trainingPlanSelection && { exerciseIds: trainingPlanSelection.map(item => item.itemId) }),
           expectedRevision: selectedPlan.currentRevision,
           audienceId,
           name,
@@ -767,8 +987,21 @@ async function saveTrainingPlanBlockTemplate() {
           }) || left.id.localeCompare(right.id),
       );
     renderTrainingPlanBlockTemplates();
+    const selected = trainingPlanSelection;
+    const replace = selected && document.querySelector("#plan-replace").checked;
     closeTrainingPlanSaveTemplate(true);
     trainingPlanSetSaveState("saved", "Vorlage angelegt");
+    if (replace && trainingPlanSelected === selectedPlan && !trainingPlanDirty && !trainingPlanConflict &&
+        selected.every(item => trainingPlanDraft.items.includes(item))) {
+      const first = trainingPlanDraft.items.indexOf(selected[0]);
+      for (const item of selected.slice(1).reverse()) removePlanItem(trainingPlanDraft.items.indexOf(item));
+      trainingPlanDraft.items[first] = {
+        kind:"block", itemId:null, sourceBlockId:template.id, sourceBlockRevision:template.currentRevision,
+        name:template.name, durationMinutes:template.durationMinutes, note:"",
+        exercises:selected.map(item => ({...item,itemId:null})),
+      };
+      markTrainingPlanDirty(true);
+    }
   } catch (error) {
     if (operation !== trainingPlanSaveBackOperation) return;
     let message = "Die Blockvorlage konnte nicht angelegt werden.";
@@ -811,6 +1044,7 @@ function trainingPlanBlockDraftFromTemplate(template) {
       repetitions: exercise.repetitions || "",
       amount: exercise.amount || "",
       unit: exercise.unit || "",
+      setDetails: exercise.setDetails?.map(row => ({...row})) || null,
       comment: exercise.comment || "",
     })),
   };
@@ -831,6 +1065,7 @@ async function addTrainingPlanBlockTemplate() {
   if (summary === null) return false;
 
   const editorDate = trainingPlanEditorDate;
+  const originalDraft = trainingPlanDraft;
   trainingPlanTemplateBusy = true;
   refreshTrainingPlanTemplateControls();
   renderTrainingPlanItems();
@@ -852,13 +1087,13 @@ async function addTrainingPlanBlockTemplate() {
       throw new Error("INVALID_TRAINING_PLAN_BLOCK_TEMPLATE");
     }
     if (
-      trainingPlanEditorDate !== editorDate ||
+      trainingPlanDraft !== originalDraft || trainingPlanEditorDate !== editorDate ||
       !trainingPlanDraft
     ) {
       return false;
     }
 
-    trainingPlanDraft.items.push(
+    insertPlanItem(
       trainingPlanBlockDraftFromTemplate(template),
     );
     if (trainingPlanElements.blockTemplate) {

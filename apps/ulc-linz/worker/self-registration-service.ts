@@ -1,3 +1,4 @@
+import { IRG_GROUP_ID } from "./self-registration-access";
 import type {
   AthleteMasterdataSnapshot,
   TrainingGroup,
@@ -71,7 +72,7 @@ export class UlcSelfRegistrationWindowError extends Error {
 
 export type UlcSelfRegistrationCalendarReader = Pick<
   PostgresUlcRegistrationCalendarRepository, "readRule" | "readException"
->;
+> & Partial<Pick<PostgresUlcRegistrationCalendarRepository, "readWeekExceptions">>;
 
 async function registrationWindowFor(
   calendar: UlcSelfRegistrationCalendarReader | undefined,
@@ -106,7 +107,7 @@ async function registerAtomically(
     organizationId: string; groupId: string; sessionDate: string;
     athleteId: string; intention: UlcTrainingRegistrationIntention;
     expectedRevision: number | null; actorIdentityId: string;
-    proxyActorAthleteId?: string | undefined;
+    proxyActorAthleteId?: string | null | undefined;
     note?: string | null | undefined;
   },
 ) {
@@ -169,6 +170,55 @@ export function createUlcSelfRegistrationService({
   registrationCalendar?: UlcSelfRegistrationCalendarReader;
 }) {
   return Object.freeze({
+    // A single authenticated request and organization snapshot for the week.
+    async listWeek(organizationId: string, athleteId: string | null, monday: string) {
+      const base = await resolveContext(masterdata, organizationId, athleteId, monday);
+      const day = new Date(base.sessionDate + "T12:00:00Z");
+      if (day.getUTCDay() !== 1) throw new UlcTrainingValidationError("Monday required.");
+      const actor = base.snapshot.athletes.find(a => a.id === athleteId && a.organizationId === organizationId);
+      const groups = base.snapshot.trainingGroups.filter(group =>
+        group.organizationId === organizationId && group.isActive &&
+        group.attendanceMode === "self_registration" && currentMember(base, group.id));
+      const weeks = [];
+      for (const group of groups) {
+        const compact = group.id === IRG_GROUP_ID;
+        const days = [];
+        const [rule, exceptions] = await Promise.all([
+          registrationCalendar?.readRule(organizationId, group.id),
+          registrationCalendar?.readWeekExceptions?.(organizationId, group.id, monday),
+        ]);
+        for (let offset = 0; offset < 7; offset++) {
+          const sessionDate = new Date(day.getTime() + offset * 86400000).toISOString().slice(0,10);
+          const context = { ...base, sessionDate };
+          if (!hasMembership(context, group.id)) continue;
+          const [snapshot, exception] = await Promise.all([
+            sessions.readSession(organizationId, MODULE_ID, group.id, sessionDate),
+            exceptions ? exceptions.get(sessionDate) : registrationCalendar?.readException(organizationId, group.id, sessionDate),
+          ]);
+          if (snapshot && (snapshot.session.organizationId !== organizationId ||
+              snapshot.session.moduleId !== MODULE_ID || snapshot.session.groupId !== group.id ||
+              snapshot.session.sessionDate !== sessionDate)) {
+            throw new UlcTrainingValidationError("Unexpected session scope.");
+          }
+          const window = evaluateUlcRegistrationSchedule({
+            schedule: rule?.schedule ?? null, calendarException: exception?.kind ?? null,
+            sessionDate, serverNow: new Date(), sessionState: snapshot?.session.state ?? null,
+            hasExistingRegistration: !!snapshot?.registrations.length,
+          });
+          if (!window.visible) continue;
+          const members = actor ? [actor] : [];
+          if (compact) members.push(...resolveProxyGroup(context, group.id).colleagues);
+          const options = members.map(person => ({
+            ...optionFromSnapshot(group, person.id, sessionDate, snapshot),
+            registrationWindow: window,
+            athlete: { id: person.id, firstName: person.firstName, lastName: person.lastName },
+          }));
+          days.push({ sessionDate, options });
+        }
+        weeks.push({ group: groupOption(group), compact, days });
+      }
+      return { monday, athleteId, weeks };
+    },
     async listOptions(
       organizationId: string,
       athleteId: string,
@@ -187,11 +237,11 @@ export function createUlcSelfRegistrationService({
             context.organizationId, MODULE_ID, group.id, context.sessionDate,
           );
           const option = optionFromSnapshot(
-            group, context.athleteId, context.sessionDate, snapshot,
+            group, athleteId, context.sessionDate, snapshot,
           );
           const window = await registrationWindowFor(
             registrationCalendar, context.organizationId,
-            group.id, context.sessionDate, snapshot, context.athleteId,
+            group.id, context.sessionDate, snapshot, athleteId,
           );
           if (window !== null && !window.visible) return null;
           return window === null ? option :
@@ -207,7 +257,7 @@ export function createUlcSelfRegistrationService({
     // self-registration group. Both memberships are checked again at write.
     async listProxyOptions(
       organizationId: string,
-      actorAthleteId: string,
+      actorAthleteId: string | null,
       groupId: string,
       sessionDate: string,
     ): Promise<UlcProxyRegistrationRoster> {
@@ -264,7 +314,7 @@ export function createUlcSelfRegistrationService({
 
     async saveProxy(
       organizationId: string,
-      actorAthleteId: string,
+      actorAthleteId: string | null,
       actorIdentityId: string,
       input: {
         readonly groupId: string;
@@ -315,6 +365,7 @@ export function createUlcSelfRegistrationService({
         }),
         intention: registration.intention,
         revision: registration.revision,
+        ...(registration.updatedAt && { updatedAt: registration.updatedAt, actor: registration.updatedByIdentityId }),
         ...(registration.note !== undefined ? { note: registration.note } : {}),
       });
     },
@@ -349,7 +400,7 @@ export function createUlcSelfRegistrationService({
       if (group.attendanceMode !== "self_registration") {
         throw new UlcSelfRegistrationModeError();
       }
-      if (!hasMembership(context, group.id)) {
+      if (!currentMember(context, group.id) || !hasMembership(context, group.id)) {
         throw new UlcSelfRegistrationNotFoundError();
       }
       const intention = requiredIntention(input.intention);
@@ -365,7 +416,7 @@ export function createUlcSelfRegistrationService({
           ) : null;
       const window = await registrationWindowFor(
         registrationCalendar, context.organizationId, group.id,
-        context.sessionDate, existing, context.athleteId,
+        context.sessionDate, existing, athleteId,
       );
       if (window !== null && !window.mayEdit) {
         throw new UlcSelfRegistrationWindowError(window.reason);
@@ -375,7 +426,7 @@ export function createUlcSelfRegistrationService({
           organizationId: context.organizationId,
           groupId: group.id,
           sessionDate: context.sessionDate,
-          athleteId: context.athleteId,
+          athleteId,
           intention,
           expectedRevision,
           actorIdentityId: actor,
@@ -388,6 +439,7 @@ export function createUlcSelfRegistrationService({
         sessionState: "scheduled",
         intention: registration.intention,
         revision: registration.revision,
+        ...(registration.updatedAt && { updatedAt: registration.updatedAt, actor: registration.updatedByIdentityId }),
         ...(registration.note !== undefined ? { note: registration.note } : {}),
       });
     },
@@ -396,7 +448,7 @@ export function createUlcSelfRegistrationService({
 
 interface ResolvedContext {
   readonly organizationId: string;
-  readonly athleteId: string;
+  readonly athleteId: string | null;
   readonly sessionDate: string;
   readonly snapshot: AthleteMasterdataSnapshot;
 }
@@ -404,11 +456,11 @@ interface ResolvedContext {
 async function resolveContext(
   masterdata: UlcSelfRegistrationMasterdataReader,
   organizationId: string,
-  athleteId: string,
+  athleteId: string | null,
   sessionDate: string,
 ): Promise<ResolvedContext> {
   const organization = requiredIdentifier(organizationId, "Organization id");
-  const athlete = requiredIdentifier(athleteId, "Athlete id");
+  const athlete = athleteId === null ? null : requiredIdentifier(athleteId, "Athlete id");
   const date = isoDate(sessionDate);
   const snapshot = await masterdata.readOrganizationSnapshot(organization);
   const matches = snapshot.athletes.filter(
@@ -417,7 +469,7 @@ async function resolveContext(
       candidate.organizationId === organization &&
       candidate.isActive === true,
   );
-  if (matches.length !== 1) throw new UlcSelfRegistrationNotFoundError();
+  if (athlete !== null && matches.length !== 1) throw new UlcSelfRegistrationNotFoundError();
   return Object.freeze({
     organizationId: organization,
     athleteId: athlete,
@@ -437,7 +489,7 @@ function resolveProxyGroup(
       candidate.id === groupId &&
       candidate.isActive,
   );
-  if (group === undefined || !hasMembership(context, group.id)) {
+  if (group === undefined || !currentMember(context, group.id) || !hasMembership(context, group.id)) {
     throw new UlcSelfRegistrationNotFoundError();
   }
   if (group.attendanceMode !== "self_registration") {
@@ -447,6 +499,7 @@ function resolveProxyGroup(
     (athlete) => athlete.organizationId === context.organizationId &&
       athlete.isActive === true &&
       athlete.id !== context.athleteId &&
+      currentMember({ ...context, athleteId: athlete.id }, group.id) &&
       hasMembership({ ...context, athleteId: athlete.id }, group.id),
   ).sort(
     (a, b) => a.lastName.localeCompare(b.lastName, "de") ||
@@ -466,7 +519,7 @@ function eligibleGroups(
           group.organizationId === context.organizationId &&
           group.isActive === true &&
           group.attendanceMode === "self_registration" &&
-          hasMembership(context, group.id),
+          currentMember(context, group.id) && hasMembership(context, group.id),
       )
       .slice()
       .sort(
@@ -478,10 +531,17 @@ function eligibleGroups(
   );
 }
 
+function currentMember(context: ResolvedContext, groupId: string) {
+  const sessionDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(new Date());
+  return hasMembership({ ...context, sessionDate }, groupId);
+}
+
 function hasMembership(
   context: ResolvedContext,
   groupId: string,
 ): boolean {
+  // null is issued exclusively by the authenticated staff access service.
+  if (context.athleteId === null) return groupId === IRG_GROUP_ID;
   const matches = context.snapshot.athleteGroupMemberships.filter(
     (membership) =>
       membership.organizationId === context.organizationId &&
@@ -529,6 +589,7 @@ function optionFromSnapshot(
     sessionState: snapshot.session.state,
     intention: registration?.intention ?? "unknown",
     revision: registration?.revision ?? null,
+    ...(registration?.updatedAt && { updatedAt: registration.updatedAt, actor: registration.updatedByIdentityId }),
     ...(registration?.note !== undefined ? { note: registration.note } : {}),
   });
 }

@@ -247,3 +247,28 @@ describe("ULC training documentation adapter", () => {
     expect(day.documentation?.id).toBe(created.id);
   });
 });
+
+it("AP13 keeps plan and actual sets separate and resolves the source revision after replanning",async () => {
+  const focuses = [{name:"Warmup",start:0},{name:"Sprint",start:0}];
+  const setDetails = [{amount:"80",unit:"m",repetitions:"2"},{amount:"40",unit:"m",repetitions:"3"}];
+  const source = PLAN.revision.items[0]!;
+  if (source.kind !== "exercise") throw Error();
+  const plan = {...PLAN,revision:{...PLAN.revision,focuses,items:[{...source,
+    sets:"2",repetitions:null,amount:null,unit:null,setDetails}]}};
+  const documentation = documentationService();
+  const service = createUlcTrainingDocumentationService({documentation,plans:planService(plan)});
+  const created = await service.start("org-1","athlete-1",PLAN.planDate,"actor",true);
+  const item = created.revision.items[0]!;
+  if (item.kind !== "exercise") throw Error();
+  expect(item.plannedSetDetails).toEqual(setDetails);
+  const actualSetDetails = setDetails.map(row => ({...row,amount:"35"}));
+  const saved = await service.update("org-1",created.id,1,{items:[{...item,actualSetDetails}]});
+  expect(saved?.revision.items[0]).toMatchObject({plannedSetDetails:setDetails, actualSetDetails});
+  await expect(service.update("org-1",created.id,2,{items:[]})).rejects.toThrow();
+  const revised = createUlcTrainingDocumentationService({documentation, plans:{
+    ...planService({...PLAN,currentRevision:4}),async findRevision(org,id,revision) {
+      expect([org,id,revision]).toEqual(["org-1",PLAN.id,3]);
+      return plan.revision;
+    }}});
+  expect((await revised.readDay("org-1","athlete-1",PLAN.planDate)).sourceFocuses).toEqual(focuses);
+});

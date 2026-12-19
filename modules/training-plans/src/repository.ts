@@ -1,4 +1,4 @@
-import type { TrainingPlanExerciseSet } from "./training-plan";
+import type { TrainingPlanFocus, TrainingPlanExerciseSet } from "./training-plan";
 
 export interface TrainingPlanExerciseRevision {
   readonly kind: "exercise";
@@ -31,6 +31,7 @@ export type TrainingPlanItemRevision =
   | TrainingPlanExerciseRevision;
 
 export interface TrainingPlanRevision {
+  readonly focuses?: readonly TrainingPlanFocus[];
   readonly organizationId: string;
   readonly planId: string;
   readonly revision: number;

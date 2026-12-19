@@ -43,7 +43,14 @@ export type TrainingPlanItemInput =
   | TrainingPlanBlockInput
   | TrainingPlanExerciseInput;
 
+/** Ordered boundaries in the top-level list. Equal offsets preserve empty sections. */
+export interface TrainingPlanFocus {
+  readonly name: string;
+  readonly start: number;
+}
+
 export interface CreateTrainingPlanDraftInput {
+  readonly focuses?: readonly TrainingPlanFocus[];
   readonly subjectId: string;
   readonly planDate: string;
   readonly note?: string | null;
@@ -79,6 +86,7 @@ export type TrainingPlanItemDraft =
   | TrainingPlanExerciseDraft;
 
 export interface TrainingPlanDraft {
+  readonly focuses?: readonly TrainingPlanFocus[];
   readonly subjectId: string;
   readonly planDate: string;
   readonly note: string | null;
@@ -125,8 +133,28 @@ export function normalizeTrainingPlanDraft(
     subjectId: requiredIdentifier(input.subjectId, "Training plan subject"),
     planDate: normalizeTrainingPlanDate(input.planDate),
     note: optionalText(input.note, "Training plan note", 3000),
+    ...normalizeFocuses(input.focuses, items.length),
     items: Object.freeze(normalizedItems),
   });
+}
+
+function normalizeFocuses(value: unknown, length: number) {
+  if (value === undefined) return {};
+  if (!Array.isArray(value) || value.length > MAX_TOP_LEVEL_ITEMS) {
+    throw new TrainingPlanValidationError("Invalid training focuses.");
+  }
+  if (!value.length) return {};
+  let previous = 0;
+  const focuses = value.map((entry: unknown) => {
+    if (!isRecord(entry) || Object.keys(entry).length !== 2 ||
+        typeof entry.start !== "number" || !Number.isSafeInteger(entry.start) ||
+        entry.start < previous || entry.start > length) {
+      throw new TrainingPlanValidationError("Invalid focus boundary.");
+    }
+    previous = entry.start;
+    return Object.freeze({ name: requiredText(entry.name, "Training focus", 120), start: previous });
+  });
+  return { focuses: Object.freeze(focuses) };
 }
 
 function normalizeItem(

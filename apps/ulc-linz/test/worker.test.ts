@@ -406,6 +406,9 @@ function runtime(
     },
   },
   selfRegistration: GeneratedPostgresApplicationRuntime["selfRegistration"] = {
+    async listWeek(_organizationId, athleteId, monday) {
+      return { monday, athleteId, weeks: [] };
+    },
     async listProxyOptions(_organizationId, _actorAthleteId, groupId, sessionDate) {
       return {
         group: { id: groupId, name: "Leistungsgruppe", shortName: "LG" },

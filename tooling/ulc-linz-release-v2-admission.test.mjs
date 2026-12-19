@@ -986,3 +986,84 @@ test("AP5/AP7 source proof: exact original and squash inventories, retained SHA,
   mode="100755";assert.throws(()=>verifyAp57SourceTree(request),/regular non-executable/);mode="100644";
   unexpectedExisting=true;assert.throws(()=>verifyAp57SourceTree(request),/exact add\/modify status/);
 });
+
+import {AP13_BASE,AP13_MODE,ap13Changes,ap13OwnerContract,planAp13Migration,verifyAp13Ready}
+  from "./ulc-linz-production-only-ap13.mjs";
+
+test("AP13 binds a single reviewed critical squash to the exact AP12 receipt, gates and GO",()=>{
+  const candidate={...good,baseline:AP13_BASE,changes:ap13Changes(),
+    pr:{...pr,number:1021,head:{...pr.head,ref:"codex/ap13"}},
+    compare:{...compare,commits:[{sha:SHA,parents:[{sha:AP13_BASE.sourceSha}]}]},
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA,
+    ap13Evidence:{verifiedFinalSourceTree:true,verifiedFinalPRGates:true,verifiedOwnerContract:true}};
+  const result=admitV2Release(candidate);
+  assert.equal(result.sourceMode,AP13_MODE);
+  assert.equal(result.risk,"CRITICAL");
+  assert.equal(result.additiveMigration,undefined);
+  for(const key of Object.keys(AP13_BASE))fail({...candidate,baseline:{...AP13_BASE,[key]:baseline[key]===AP13_BASE[key]?null:baseline[key]}});
+  for(const key of Object.keys(candidate.ap13Evidence))
+    fail({...candidate,ap13Evidence:{...candidate.ap13Evidence,[key]:false}});
+  for(const patch of [{mainCiPassed:false},{issueComments:[]},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+HEAD},
+    {compare},{pr:{...pr,number:1021}},{pr},{changes:candidate.changes.slice(1)},
+    {changes:[...candidate.changes,{status:"A",path:".github/workflows/extra.yml"}]},
+    {changes:candidate.changes.map((x,i)=>i?x:{...x,status:"D"})}])fail({...candidate,...patch});
+});
+
+test("AP13 owner history reconciles T52 once and never schedules it for production",async()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+  const model=ap13OwnerContract(read);
+  const {manifest,privacy,contract}=model;
+  assert.deepEqual(contract.migrations.map(m=>[m.owner,m.version]),[["training-plans",4],["training-blocks",8]]);
+  assert.equal(contract.automaticApply,false);
+  assert.equal(contract.documentation,"sets-v1");
+  assert.equal(contract.rollbackAfterStructuredWrites,"stop-writes-forward-fix");
+  assert.equal(manifest.owners.flatMap(o=>o.migrations).length,model.projectedMigrationCount);
+  for(const owner of manifest.owners){
+    assert.equal(owner.schemaVersion,owner.migrations.length);
+    assert.deepEqual(owner.migrations,privacy.persistentOwners.find(o=>o.id===owner.id).migrations);
+  }
+  for(const m of [contract.physicalPredecessor,...contract.migrations]){
+    assert.equal(manifest.owners.flatMap(o=>o.migrations).filter(p=>p===m.path).length,1);
+    assert.throws(()=>ap13OwnerContract(p=>read(p)+(p===m.path?" ":"")),/digest/);
+  }
+  const inventory=model.tables.map(relname=>({relname,ready:true}));
+  for(const rows of [inventory.slice(1),inventory.map((r,i)=>i?r:{...r,ready:false}),
+    inventory.map((r,i)=>i?r:{...r,relname:"foreign"})])
+    await assert.rejects(verifyAp13Ready({unsafe:async()=>rows},model),/inventory/);
+  await assert.rejects(verifyAp13Ready({unsafe:async sql=>sql.includes("AS ready")?inventory:
+    [{definition:"CHECK (true)"}]},model),/set_details/);
+});
+
+test("AP13 rejects partial upgrades, changed checks, missing writer fences and grant drift",async()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+  const model=ap13OwnerContract(read);
+  const checks={
+    set_details:"f1bbcceabc8b3f23a47f5b00c33fb8116a027968be805ccbd42b2efae0e531ab",
+    focuses:"7d9a0f8f0215d81a53ea80493b198e4672c56d0a3f5401f09466d14d11fbdf1d",
+    prescription:"25f48fcb6b1056515b72418c4b88357d6708ba78fd5db8942a52ce297de0183e",
+  };
+  function catalog(fault,old=false){
+    return {unsafe:async(sql,args)=>{
+      assert.match(sql,/^SELECT /);
+      if(sql.includes("AS digest"))return [{digest:fault===args[1]?"changed":checks[args[1]]}];
+      if(sql.includes("AS valid"))return [
+        ...["SELECT","INSERT","UPDATE","DELETE"].map(privilege_type=>({
+          rolname:"ulc_linz_application",privilege_type,valid:fault!=="grant"})),
+        {rolname:"ulc_linz_backup",privilege_type:"SELECT",valid:true}];
+      if(sql.includes("p.prosrc")){
+        const i=args[1].includes("plan")?0:1;
+        if(old||fault==="missing"+i)return [];
+        return [{ready:fault!=="disabled"+i,prosrc:fault==="body"+i?"RETURN NEW":model.bodies[i]}];
+      }
+      if(sql.includes("UNION ALL"))return fault==="partial"?[{}]:[];
+      assert.match(sql,/has_table_privilege/);
+      return model.tables.map(relname=>({relname,ready:true}));
+    }};
+  }
+  assert.deepEqual(await planAp13Migration(catalog(null,true),read),model.contract.migrations);
+  await assert.rejects(planAp13Migration(catalog("partial",true),read),/partial/);
+  await assert.rejects(planAp13Migration(catalog(null),read),/existing/);
+  assert.equal(await verifyAp13Ready(catalog(null),model),true);
+  for(const fault of [...Object.keys(checks),"grant","missing0","missing1","disabled0","disabled1","body0","body1"])
+    await assert.rejects(verifyAp13Ready(catalog(fault),model),/AP13/);
+});

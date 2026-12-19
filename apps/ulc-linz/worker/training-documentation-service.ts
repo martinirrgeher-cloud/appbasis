@@ -42,6 +42,7 @@ export class UlcTrainingDocumentationDetailedSetsUnsupportedError extends Error 
 export interface UlcTrainingDocumentationDay {
   readonly subject: UlcTrainingPlanSubject;
   readonly plan: TrainingPlanSnapshot | null;
+  readonly sourceFocuses?: TrainingPlanSnapshot["revision"]["focuses"];
   readonly documentation: TrainingDocumentationSnapshot | null;
   readonly attendanceStatus: "present" | "excused" | "absent" | "open";
 }
@@ -110,7 +111,12 @@ export function createUlcTrainingDocumentationService({
           ),
           attendance(organizationId, subjectId, sessionDate),
         ]);
+      const source = plan && existing?.sourcePlanId === plan.id && existing.sourcePlanRevision !== null
+        ? existing.sourcePlanRevision === plan.currentRevision
+          ? plan.revision : await plans.findRevision(organizationId, plan.id, existing.sourcePlanRevision)
+        : undefined;
       return Object.freeze({
+        ...(source?.focuses && { sourceFocuses: source.focuses }),
         subject: selectedSubject,
         plan: plan ?? null,
         documentation: existing ?? null,
@@ -123,6 +129,7 @@ export function createUlcTrainingDocumentationService({
       subjectId: string,
       sessionDate: string,
       authenticatedIdentityId?: string,
+      individualSets = false,
     ): Promise<TrainingDocumentationSnapshot> {
       const [selectedSubject, plan, attendanceStatus] = await Promise.all([
         subject(organizationId, subjectId),
@@ -133,7 +140,7 @@ export function createUlcTrainingDocumentationService({
         ),
         attendance(organizationId, subjectId, sessionDate),
       ]);
-      if (plan && hasDetailedSets(plan)) {
+      if (!individualSets && plan && hasDetailedSets(plan)) {
         // Preserve an already created document; do not silently create a
         // new one by flattening heterogeneous planned repetitions and loads.
         const existing = await documentation.findCurrentBySubjectDate(
@@ -273,6 +280,7 @@ function documentationItemsFromPlan(
           sourceItemId: item.itemId,
           sourceExerciseId: item.sourceExerciseId,
           name: item.name,
+          ...(item.setDetails && { plannedSetDetails: item.setDetails, actualSetDetails: item.setDetails }),
           plannedSets: item.sets,
           plannedRepetitions: item.repetitions,
           plannedAmount: item.amount,
@@ -303,6 +311,7 @@ function documentationItemsFromPlan(
               sourceItemId: exercise.itemId,
               sourceExerciseId: exercise.sourceExerciseId,
               name: exercise.name,
+              ...(exercise.setDetails && { plannedSetDetails: exercise.setDetails, actualSetDetails: exercise.setDetails }),
               plannedSets: exercise.sets,
               plannedRepetitions: exercise.repetitions,
               plannedAmount: exercise.amount,

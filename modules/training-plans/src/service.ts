@@ -37,6 +37,7 @@ export type UpdateTrainingPlanItemInput =
   | UpdateTrainingPlanExerciseInput;
 
 export interface UpdateTrainingPlanDraftInput {
+  readonly focuses?: TrainingPlanRevision["focuses"];
   readonly note?: string | null;
   readonly items?: readonly UpdateTrainingPlanItemInput[];
 }
@@ -303,6 +304,9 @@ export class TrainingPlanService {
       throw new TrainingPlanConflictError(expected, current.currentRevision);
     }
 
+    if (current.revision.focuses && input.focuses === undefined) {
+      throw new TrainingPlanValidationError("Explicit focus boundaries required.");
+    }
     const rawItems = input.items ?? [];
     if (!Array.isArray(rawItems)) {
       throw new TrainingPlanValidationError(
@@ -313,6 +317,7 @@ export class TrainingPlanService {
       subjectId: current.subjectId,
       planDate: current.planDate,
       ...(input.note === undefined ? {} : { note: input.note }),
+      ...(input.focuses && { focuses: input.focuses }),
       items: rawItems,
     });
     const currentKinds = currentItemKinds(current.revision.items);
@@ -345,6 +350,7 @@ export class TrainingPlanService {
       organizationId: organization,
       planId: id,
       revision: expected + 1,
+      ...(draft.focuses && { focuses: draft.focuses }),
       note: draft.note,
       items: Object.freeze(items),
       createdAt: normalizedTimestamp(this.#now()),
@@ -412,6 +418,7 @@ export class TrainingPlanService {
         "Training plan subject",
       ),
       planDate: normalizeTrainingPlanDate(targetDate),
+      ...(source.revision.focuses && { focuses: source.revision.focuses }),
       note: source.revision.note,
       items: source.revision.items.map(copyItemInput),
     });
@@ -478,6 +485,7 @@ export class TrainingPlanService {
       organizationId: organization,
       planId,
       revision: 1,
+      ...(draft.focuses && { focuses: draft.focuses }),
       note: draft.note,
       items: this.#materializeCreateItems(
         draft.items,
@@ -752,6 +760,7 @@ export class TrainingPlanService {
     const input = {
       subjectId,
       planDate,
+      ...(revision.focuses && { focuses: revision.focuses }),
       note: revision.note,
       items: revision.items.map(copyItemInput),
     };
@@ -796,6 +805,7 @@ export class TrainingPlanService {
       organizationId,
       planId,
       revision: number,
+      ...(normalized.focuses && { focuses: normalized.focuses }),
       note: normalized.note,
       items: cloneItems(revision.items),
       createdAt: normalizedStoredTimestamp(revision.createdAt),

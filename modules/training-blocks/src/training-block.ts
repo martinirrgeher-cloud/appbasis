@@ -9,13 +9,48 @@ export interface TrainingBlockParameterOverride {
   readonly sortOrder: number;
 }
 
+export interface BlockPrescription {
+  readonly name: string;
+  readonly sets: string | null;
+  readonly repetitions: string | null;
+  readonly amount: string | null;
+  readonly unit: string | null;
+  readonly setDetails?: readonly Readonly<{
+    repetitions: string | null; amount: string | null; unit: string | null;
+  }>[];
+}
+
+function prescription(value: BlockPrescription): BlockPrescription {
+  const invalid = () => { throw new TrainingBlockValidationError("Invalid block prescription."); };
+  const values = (row: Omit<BlockPrescription, "sets" | "name">) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) invalid();
+    return Object.freeze({
+      repetitions: optionalText(row.repetitions, "Repetitions", 80),
+      amount: optionalText(row.amount, "Amount", 80),
+      unit: optionalText(row.unit, "Unit", 80),
+    });
+  };
+  const compact = values(value);
+  const sets = optionalText(value.sets, "Sets", 80);
+  const rows = value.setDetails;
+  if (rows !== undefined && (!Array.isArray(rows) || rows.length < 1 || rows.length > 30 ||
+      String(rows.length) !== sets || Object.values(compact).some(v => v !== null))) invalid();
+  if (rows?.some(row => !row || (row.unit && !row.amount))) invalid();
+  return Object.freeze({
+    name: requiredText(value.name, "Exercise", 160), sets, ...compact,
+    ...(rows && { setDetails: Object.freeze(rows.map(values)) }),
+  });
+}
+
 export interface TrainingBlockExerciseInput {
+  readonly prescription?: BlockPrescription;
   readonly exerciseId: string;
   readonly note?: string | null;
   readonly parameterOverrides?: readonly TrainingBlockParameterOverrideInput[];
 }
 
 export interface TrainingBlockExerciseDraft {
+  readonly prescription?: BlockPrescription;
   readonly exerciseId: string;
   readonly note: string | null;
   readonly parameterOverrides: readonly TrainingBlockParameterOverride[];
@@ -114,6 +149,7 @@ function normalizeExercise(
   }
 
   return Object.freeze({
+    ...(input.prescription !== undefined && { prescription: prescription(input.prescription) }),
     exerciseId: requiredIdentifier(
       input.exerciseId,
       "Training block exercise id",

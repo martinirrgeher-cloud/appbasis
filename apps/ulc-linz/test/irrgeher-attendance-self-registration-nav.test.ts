@@ -20,7 +20,7 @@ function lookup(groups: Group[], ready = true) {
 }
 
 const irrgeher = (attendanceMode: Mode): Group =>
-  ({ id: "irrgeher-test", name: "Gruppe Irrgeher", attendanceMode });
+  ({ id: "ulc-linz-irg", name: "Gruppe Irrgeher", attendanceMode });
 
 describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", () => {
   it.each(["trainer_roll_call", "self_registration"] as const)(
@@ -36,7 +36,7 @@ describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", 
   );
 
   it("does not invent access or select a different group", () => {
-    expect(lookup([{ id: "other", name: "Andere Gruppe",
+    expect(lookup([{ id: "other", name: "Gruppe Irrgeher",
       attendanceMode: "self_registration" }])("irrgeher")).toBeNull();
     expect(lookup([irrgeher("self_registration")], false)("irrgeher")).toBeNull();
     expect(lookup([irrgeher("trainer_roll_call")])("unrelated")).toBeNull();

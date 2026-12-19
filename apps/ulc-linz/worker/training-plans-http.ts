@@ -23,6 +23,7 @@ import {
   UlcTrainingBlockReferenceError,
 } from "./training-blocks-service";
 import {
+  type HistorySources,
   UlcTrainingPlanUsageIncompleteError,
   UlcTrainingPlanUsageReconciliationUnavailableError,
   UlcTrainingPlanReferenceError,
@@ -37,11 +38,15 @@ const CREATE_FIELDS = Object.freeze([
   "subjectId",
   "planDate",
   "note",
+  "historySources",
+  "focuses",
   "items",
 ]);
 const UPDATE_FIELDS = Object.freeze([
   "expectedRevision",
   "note",
+  "historySources",
+  "focuses",
   "items",
 ]);
 const COPY_FIELDS = Object.freeze([
@@ -52,6 +57,7 @@ const COPY_FIELDS = Object.freeze([
 const SAVE_BLOCK_TEMPLATE_FIELDS = Object.freeze([
   "planId",
   "blockItemId",
+  "exerciseIds",
   "expectedRevision",
   "audienceId",
   "name",
@@ -194,7 +200,8 @@ export async function trainingPlansHttpResponse(
             Array.isArray(exercise.setDetails) && exercise.setDetails.length > 0,
           ),
     );
-    if (hasDetailedSets && request.headers.get("X-ULC-Training-Plan-Contract") !== "t52-v3") {
+    if ((current.revision.focuses && body.input.focuses === undefined) ||
+        hasDetailedSets && request.headers.get("X-ULC-Training-Plan-Contract") !== "t52-v3") {
       return privateJson({
         error: {
           code: "ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED",
@@ -363,6 +370,11 @@ async function trainingPlanBlockTemplateSaveResponse(
           body.planId,
           "Training plan id",
         ),
+        ...(body.exerciseIds === undefined ? {} : {
+          exerciseIds: Array.isArray(body.exerciseIds)
+            ? body.exerciseIds.map(id => normalizeTrainingPlanIdentifier(id, "Exercise item id"))
+            : [],
+        }),
         blockItemId: normalizeTrainingPlanIdentifier(
           body.blockItemId,
           "Training plan block item id",
@@ -458,6 +470,7 @@ async function trainingPlansOverviewResponse(
       access.organizationId,
       groupId,
       weekStart,
+      access.registrationGroups?.includes(groupId) ?? false,
     );
     return privateJson({ overview });
   } catch (error) {
@@ -531,7 +544,7 @@ async function trainingPlansWeekResponse(
       throw new UlcTrainingPlanReferenceError("subject", subjectId);
     }
     const weekEnd = addCalendarDays(weekStart, 6);
-    const [plans, attendance] = await Promise.all([
+    const [plans, attendance, registrations] = await Promise.all([
       runtime.trainingPlans.listForSubjectDateRange(
         access.organizationId,
         subjectId,
@@ -544,8 +557,12 @@ async function trainingPlansWeekResponse(
         weekStart,
         weekEnd,
       ),
+      access.registrationGroups?.length ? runtime.trainingPlans.listSubjectIntentions?.(
+        access.organizationId, access.registrationGroups, subjectId, weekStart, weekEnd,
+      ) : undefined,
     ]);
     return privateJson({
+      ...(registrations && { registrations }),
       subjectId,
       weekStart,
       weekEnd,
@@ -569,6 +586,7 @@ async function authorizeTrainingPlansRequest(
       organizationId: string;
       actorPrincipalId: string;
       canEdit: boolean;
+      registrationGroups?: readonly string[];
     }>
 > {
   const identityHttp = createIdentityHttpHandlers({
@@ -595,6 +613,17 @@ async function authorizeTrainingPlansRequest(
       action === "view"
         ? await runtime.trainingPlansAccess.assertViewAccess(current)
         : await runtime.trainingPlansAccess.assertEditAccess(current);
+    if (["/api/modules/training-plans/overview","/api/modules/training-plans/week"].includes(url.pathname) && runtime.kindertrainingAccess) {
+      try {
+        const scope = await runtime.kindertrainingAccess.assertViewAccess(current);
+        if (scope.organizationId === trainingPlanAccess.organizationId &&
+            scope.actorPrincipalId === trainingPlanAccess.actorPrincipalId) {
+          return { ...trainingPlanAccess, registrationGroups: scope.scope === "trainer" ? scope.groupIds : ["ulc-linz-irg"] };
+        }
+      } catch (error) {
+        if (!(error instanceof UlcLinzAuthorizationDeniedError)) throw error;
+      }
+    }
     if (!requireTrainingBlocksEdit) return trainingPlanAccess;
 
     const trainingBlockAccess =
@@ -715,18 +744,32 @@ function trainingPlanWeekQuery(
   return Object.freeze({ subjectId, weekStart });
 }
 
+function historySources(value: unknown): HistorySources {
+  if (value === undefined) return {};
+  if (!Array.isArray(value) || value.length > 12) throw new InvalidTrainingPlanRequestError();
+  return { historySources: value.map(ref => {
+    if (!isPlainObject(ref) || Object.keys(ref).length !== 2 || typeof ref.planId !== "string") {
+      throw new InvalidTrainingPlanRequestError();
+    }
+    return { planId: normalizeTrainingPlanIdentifier(ref.planId,"Source plan"), revision: requiredRevision(ref.revision) };
+  }) };
+}
+
 async function trainingPlanCreateBody(
   request: Request,
-): Promise<CreateTrainingPlanDraftInput> {
+): Promise<CreateTrainingPlanDraftInput & HistorySources> {
   const body = await trainingPlanJsonObject(
     request,
     CREATE_FIELDS,
     ["subjectId", "planDate"],
   );
+  if ("focuses" in body && !Array.isArray(body.focuses)) throw new InvalidTrainingPlanRequestError();
   assertTrainingPlanItems(body.items, false);
   return {
     subjectId: body.subjectId as string,
     planDate: body.planDate as string,
+    ...historySources(body.historySources),
+    ...(Array.isArray(body.focuses) && { focuses: body.focuses as NonNullable<CreateTrainingPlanDraftInput["focuses"]> }),
     ...(body.note === undefined ? {} : { note: body.note as string | null }),
     ...(body.items === undefined
       ? {}
@@ -738,17 +781,20 @@ async function trainingPlanUpdateBody(
   request: Request,
 ): Promise<{
   readonly expectedRevision: number;
-  readonly input: UpdateTrainingPlanDraftInput;
+  readonly input: UpdateTrainingPlanDraftInput & HistorySources;
 }> {
   const body = await trainingPlanJsonObject(
     request,
     UPDATE_FIELDS,
     ["expectedRevision", "note", "items"],
   );
+  if ("focuses" in body && !Array.isArray(body.focuses)) throw new InvalidTrainingPlanRequestError();
   assertTrainingPlanItems(body.items, true);
   return Object.freeze({
     expectedRevision: requiredRevision(body.expectedRevision),
     input: {
+      ...historySources(body.historySources),
+      ...(Array.isArray(body.focuses) && { focuses: body.focuses as NonNullable<CreateTrainingPlanDraftInput["focuses"]> }),
       note: body.note as string | null,
       items:
         body.items as NonNullable<UpdateTrainingPlanDraftInput["items"]>,
@@ -940,6 +986,7 @@ function trainingPlanClientSnapshot(
     revision: Object.freeze({
       revision: plan.revision.revision,
       note: plan.revision.note,
+      focuses: plan.revision.focuses,
       items: plan.revision.items,
       createdAt: plan.revision.createdAt,
     }),

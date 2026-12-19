@@ -1558,6 +1558,7 @@ describe("ULC training plan block template save-back", () => {
           exercises: [
             {
               exerciseId: "exercise-1",
+              prescription: { name: "30 m", sets: "4", repetitions: "3", amount: "40", unit: "m" },
               note: "Locker anlaufen",
               parameterOverrides: [
                 { key: "sets", value: "4" },
@@ -2149,4 +2150,22 @@ describe("ULC training plan adapter", () => {
       referenceId: INACTIVE_ATHLETE.id,
     });
   });
+});
+
+it("AP13 selects only ordered exercises of one persisted focus and never mutates the source",async () => {
+  const base = createService();
+  const setDetails = [{amount:"12",unit:"kg",repetitions:"8"},{amount:"15",unit:"kg",repetitions:"6"}];
+  const plan = await base.service.create("org-1",{subjectId:ACTIVE_ATHLETE.id,planDate:"2026-12-01",
+    focuses:[{name:"A",start:0},{name:"B",start:2}],
+    items:["Lift","Jump","Run"].map(name => ({kind:"exercise",name,sourceExerciseId:"exercise-1",sets:"2",setDetails}))});
+  const [a,b,c] = plan.revision.items.map(i => i.itemId) as [string,string,string];
+  const save = (exerciseIds:string[]) => base.service.saveBlockAsTemplate("org-1",{
+    planId:plan.id,blockItemId:exerciseIds[0]!,expectedRevision:1,audienceId:ACTIVE_GROUP.id,exerciseIds});
+  for (const invalid of [[a,c],[b,a],[a,a]]) await expect(save(invalid)).rejects.toThrow();
+  await save([a,b]);
+  expect(base.getCreatedBlockInputs()).toMatchObject([{input:{name:"A",exercises:[
+    {prescription:{name:"Lift",setDetails}},{prescription:{name:"Jump",setDetails}}]}}]);
+  expect(await base.plans.findCurrent("org-1",plan.id)).toEqual(plan);
+  await expect(base.service.create("org-1",{subjectId:SECOND_ATHLETE.id,planDate:"2026-12-02",
+    historySources:[{planId:plan.id,revision:1}]})).rejects.toThrow();
 });
