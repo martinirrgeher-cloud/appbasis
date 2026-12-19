@@ -2,10 +2,10 @@
 
 Gilt für Menschen, ChatGPT und Codex, auch nach Chatwechseln und Handoffs. Sicherheits- und Releaseverträge bleiben verbindlich.
 
-## 1. Werkzeugwahl und Kontingent (Betreiberweisung 18.12.2026)
+## 1. Werkzeugwahl und Kontingent (Betreiberweisung 19.12.2026)
 
 - Maximaler nutzbarer Fortschritt bei minimalem Kontingentverbrauch, ohne Qualitäts- oder Sicherheitsverlust. Diese Regeln haben Vorrang vor entgegenstehenden Delivery- und Autonomieregeln.
-- ChatGPT: Planung, Analyse, Projektsteuerung, gezielte Prüfungen und einfache dokumentarische GitHub-Änderungen. Keine eigenständige umfangreiche Programmierung. Codex: notwendige Implementierung und Reviews, gebündelt mit relevanten Dateien, Verträgen und Tests.
+- ChatGPT: Planung, Analyse, Projektsteuerung, gezielte Implementierung und Reviews über GitHub; Änderungen gebündelt und risikogerecht prüfen. Codex ausschließlich für sicherheitskritische Änderungen oder deren unabhängiges Review, nach ausdrücklicher Werkzeugfreigabe. Bis zur technisch abgenommenen AP17-Umstellung bleiben bestehende verpflichtende Review- und Release-Gates unverändert; bei Konflikt STOP statt Umgehung.
 - Einfachste geeignete Schnittstelle zuerst: GitHub-/Provider-API, bestehende Actions und Nachweise vor Browser oder zusätzlichen Agenten. Routinearbeit mit ressourcenschonendem Modell; höhere Reasoning-Stufen nur bei belegtem Bedarf.
 - Kein eigenständiger ressourcenintensiver Moduswechsel oder Handoff. „Weiter“, „GO“ und „PASS“ sind keine pauschale Werkzeugfreigabe. Außerhalb des konkret freigegebenen Umfangs vorab Zweck, günstigere Alternativen und Umfang nennen und Zustimmung einholen.
 - Vor größeren Agentenaufträgen Restbudget prüfen, soweit einsehbar; sonst offen benennen. Bei Budgetproblemen teure Arbeit stoppen und kompakt übergeben. Keine Credits, API-Kosten, Plan-Upgrades oder zusätzlichen Dienstleister ohne Zustimmung.
@@ -32,6 +32,8 @@ Gilt für Menschen, ChatGPT und Codex, auch nach Chatwechseln und Handoffs. Sich
 - Administrative Recovery: starke eigene Berechtigung, Audit, Reason, Session-Revoke, kurzlebige temporäre Credentials und erzwungener Passwortwechsel. Keine Secrets im Repository; kritische Änderungen auditierbar und freigabegerecht.
 
 ## 5. Qualität, CI und Fehlerbehandlung
+
+- AP17-Ziel: normale App-Änderungen mit gezieltem Diff-Review und erforderlicher CI ohne Codex; Auth, Rechte, Datenschutz, SQL/Migrationen, sicherheitsrelevante Persistenz, Backup/Restore, Provider- und Release-Schutz bleiben unabhängig zu prüfen. Unklare Risikoklasse gilt als kritisch. Diese Zielregel aktiviert keine Ausnahme von bestehenden maschinellen Gates. Selbstprüfung ist kein unabhängiges Review.
 
 - Vor externem Lauf statische, lokale und vertragliche Prüfung ausschöpfen: Eingaben/Wertebereiche, Parser, Validatoren, Fehlerpfade, Rechte, Persistenz, DB-Constraints, Runtime, Seiteneffekte und nachgelagerte Verbraucher/Gates entlang des tatsächlichen Pfads.
 - Vor Codex/Review klären: Fehler behoben? Welche Schritte werden erstmals erreichbar? Welche Folgefehler sind vorher prüfbar? CI, Evidence und Codex bestätigen Ergebnisse, sie ersetzen keine Ursachenanalyse.
