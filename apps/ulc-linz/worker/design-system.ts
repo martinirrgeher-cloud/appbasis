@@ -289,8 +289,8 @@ export const ULC_TRAINING_PAGE_HEADER_CSS = `
   .exercise-catalog-hero-actions .button:not([hidden]) { min-height: 40px; }
   .exercise-catalog-hero-actions #exercise-catalog-new { margin-left: auto; }
   #training-block-new:not([hidden]) { flex: 0 0 40px; min-height: 40px; }
-  .training-documentation-hero > .button { align-self: flex-start; min-height: 40px; white-space: normal; }
+  .training-documentation-hero > .button { align-self: flex-start; min-height: var(--ab-touch-target); white-space: normal; }
   .training-plan-week-nav { min-width: 0; }
-  .training-plan-week-nav .button { min-height: 40px; }
+  .training-plan-week-nav .button { min-height: var(--ab-touch-target); }
 }
 `;

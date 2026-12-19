@@ -505,6 +505,9 @@ function refreshKindertrainingWeekControls() {
       kindertrainingWeekDirtyDates.size === 0;
   }
   if (elements.kindertrainingWeekState) {
+    elements.kindertrainingWeekState.dataset.state = kindertrainingWeekSaving
+      ? "saving"
+      : kindertrainingWeekDirtyDates.size > 0 ? "dirty" : "saved";
     elements.kindertrainingWeekState.textContent = kindertrainingWeekSaving
       ? "Änderungen werden gespeichert …"
       : kindertrainingWeekDirtyDates.size > 0

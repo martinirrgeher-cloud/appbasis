@@ -6,7 +6,8 @@ import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "../worker/irrgeher-weekly-cont
 
 /**
  * B07 extraction originally preserved emitted browser JS byte-for-byte.
- * Self-registration still pins its B06 value; ANW-01 intentionally changed
+ * AP12 adds registration day disclosures and the weekly save-state marker.
+ * ANW-01 changed
  * the weekly controller to defer its first read until view navigation.
  * Pin BOTH reviewed emitted fragments and their order in the shared scope.
  * These FNV checks detect accidental drift, not cryptographic signing.
@@ -14,8 +15,8 @@ import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "../worker/irrgeher-weekly-cont
 
 describe("B07/ANW-01 canonical controller integrity", () => {
   it.each([
-    ["Selbstanmeldung", ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT, 30948, "64e4ef67daf8f7e1"],
-    ["Irrgeher-Wochenanwesenheit", ULC_IRG_WEEKLY_CONTROLLER_SCRIPT, 36843, "34adf30044093582"],
+    ["Selbstanmeldung", ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT, 31211, "218c4f2edcaeb7d4"],
+    ["Irrgeher-Wochenanwesenheit", ULC_IRG_WEEKLY_CONTROLLER_SCRIPT, 37005, "3d7d6251b616e5bb"],
   ] as const)("pins reviewed emitted controller bytes for %s", (_name, script, count, hash) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(hash);

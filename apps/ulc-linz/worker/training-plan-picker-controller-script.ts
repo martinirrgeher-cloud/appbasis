@@ -17,9 +17,11 @@ export const ULC_TRAINING_PLAN_PICKER_SCRIPT = `async function openTrainingPlanP
   if (trainingPlanElements.pickerManual) {
     trainingPlanElements.pickerManual.hidden = mode !== "exercise";
   }
-  if (trainingPlanElements.pickerCategoryWrap) {
-    trainingPlanElements.pickerCategoryWrap.hidden = mode !== "exercise";
+  if (trainingPlanElements.pickerFilter) {
+    trainingPlanElements.pickerFilter.hidden = mode !== "exercise";
+    trainingPlanElements.pickerFilter.setAttribute("aria-expanded", "false");
   }
+  if (trainingPlanElements.pickerCategoryWrap) trainingPlanElements.pickerCategoryWrap.hidden = true;
   if (trainingPlanElements.pickerCategory) {
     trainingPlanElements.pickerCategory.value = "";
   }
@@ -119,6 +121,9 @@ function renderTrainingPlanPicker() {
   if (!container || trainingPlanPickerMode === null) return;
   container.replaceChildren();
 
+  ulcRenderFilterChips(document.querySelector("#training-plan-picker-chips"), [
+    [trainingPlanPickerMode === "exercise" ? trainingPlanElements.pickerCategory : null, "", "Kategorie"],
+  ], trainingPlanElements.pickerFilter);
   const query = (trainingPlanElements.pickerSearch?.value || "")
     .trim()
     .toLocaleLowerCase("de");

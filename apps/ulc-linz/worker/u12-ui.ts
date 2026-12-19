@@ -12,7 +12,7 @@ export const ULC_U12_HTML = `
               <option value="">Gruppe wird geladen</option>
             </select>
             <div class="u12-date-toolbar ab-surface" aria-label="Trainingstermin">
-              <div class="u12-date-nav">
+              <div class="u12-date-nav ulc-date-nav">
                 <button class="u12-date-arrow" type="button" id="u12-prev" aria-label="Vorheriger Tag">‹</button>
                 <label class="u12-date-field" for="u12-date">
                   <span>Trainingstag</span>
@@ -109,8 +109,8 @@ export const ULC_U12_HTML = `
                 <label for="u12-statistics-to">Bis
                   <input id="u12-statistics-to" type="date" required />
                 </label>
-                <button type="submit" class="button button--primary" aria-label="Zeitraum auswerten" title="Zeitraum auswerten">↻</button>
-                <button type="button" class="button button--secondary" id="u12-statistics-export" disabled title="Alle fünf Statistikbereiche als CSV exportieren">CSV</button>
+                <button type="submit" class="button button--primary" aria-label="Zeitraum auswerten" title="Zeitraum auswerten">Auswerten</button>
+                <button type="button" class="button button--secondary" id="u12-statistics-export" disabled title="Alle fünf Statistikbereiche als CSV exportieren">CSV ↓</button>
               </form>
               <p class="message message--error" id="u12-statistics-error" role="alert" hidden></p>
               <p class="u12-statistics-state" id="u12-statistics-state" role="status"></p>
@@ -163,27 +163,24 @@ export const ULC_U12_CSS = `
 .u12-attendance-toolbar { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:3px 1px 0; min-width:0; }
 .u12-attendance-toolbar > strong { font-size:1rem; font-weight:800; letter-spacing:-.015em; }
 .u12-attendance-toolbar__actions { display:flex; align-items:center; gap:5px; }
-.u12-statistics-open { min-height:42px; padding:0 10px; font-size:.82rem; }
+.u12-statistics-open { min-height:var(--ab-touch-target); padding:0 10px; font-size:.82rem; }
 .u12-content-shell { position:relative; min-width:0; }
 .u12-category-shortcut { position:absolute; top:6px; right:9px; width:44px; min-width:44px; height:44px; padding:0; border:0; border-radius:9px; background:transparent; color:var(--secondary); font-size:1.1rem; cursor:pointer; z-index:1; }
 .u12-category-shortcut:hover, .u12-category-shortcut:focus-visible { background:color-mix(in srgb, var(--accent) 10%, transparent); color:var(--accent); }
 .u12-category-shortcut[hidden] { display:none !important; }
 .u12-category-shortcut:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .u12-date-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:5px; padding:6px var(--ab-space-2); border-radius:var(--ab-radius-card); background:var(--card); border:1px solid var(--border); min-width:0; box-shadow:0 2px 8px rgba(15,23,42,.035); }
-.u12-date-nav { display:grid; grid-template-columns:36px minmax(0,1fr) 36px; align-items:center; gap:3px; min-width:0; }
-.u12-date-arrow { min-width:36px; height:42px; border:0; border-radius:9px; background:var(--muted); color:var(--text); font-size:1.2rem; font-weight:800; cursor:pointer; }
 .u12-date-field { display:grid; gap:0; min-width:0; text-align:center; }
 .u12-date-field span { font-size:.62rem; font-weight:750; color:var(--secondary); letter-spacing:.03em; }
-.u12-date-field input, .u12-date-field select { display:block; box-sizing:border-box; width:100%; min-width:0; min-height:38px; padding:0 1px; text-align:center; font-size:.8rem; font-weight:780; background:transparent; border:0; color:var(--text); }
+.u12-date-field input, .u12-date-field select { display:block; box-sizing:border-box; width:100%; min-width:0; min-height:var(--ab-touch-target); padding:0 1px; text-align:center; font-size:.8rem; font-weight:780; background:transparent; border:0; color:var(--text); }
 .u12-date-shortcuts { display:flex; justify-content:center; gap:2px; align-items:center; }
-.u12-date-shortcuts button { min-height:var(--ab-touch-target); border:0; background:transparent; color:var(--accent); padding:3px 5px; font-size:.73rem; font-weight:750; border-radius:8px; cursor:pointer; }
+.u12-date-shortcuts button { min-width:var(--ab-touch-target); min-height:var(--ab-touch-target); border:0; background:transparent; color:var(--accent); padding:3px 5px; font-size:.73rem; font-weight:750; border-radius:8px; cursor:pointer; }
 .u12-date-shortcuts button[aria-pressed="true"] { background:var(--muted); color:var(--secondary); }
 .u12-week, .u12-days { display:grid; gap:8px; min-width:0; max-width:100%; }
 .u12-info { width:44px; min-width:44px; height:44px; padding:0; border:0; border-radius:9px; background:transparent; color:var(--secondary); font-size:1.1rem; font-weight:750; cursor:pointer; }
 .u12-info:hover { background:var(--muted); color:var(--accent); }
 .u12-info--emergency { color:var(--accent); border-color:var(--accent); }
 .u12-info:focus-visible, .u12-contact-call:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.u12-person__toggle { display: flex; gap: 10px; flex: 1 1 auto; align-items: center; min-width: 0; cursor: pointer; }
 .u12-details-dialog { box-sizing:border-box; width: min(96vw, 480px); max-height: min(85dvh, 690px); border-radius: 16px; border: 1px solid var(--border); padding: 18px; color: inherit; background: var(--surface, #fff); overflow-y: auto; }
 .u12-details-dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .u12-details-header { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
@@ -221,17 +218,20 @@ export const ULC_U12_CSS = `
 .u12-content-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .u12-content-assign { min-height:42px; font-size:.82rem; }
 .u12-content-assign:disabled { opacity:.5; cursor:not-allowed; }
-/* Compact header/controls follow the common 42px touch-target layout. */
+/* Keep the statistics controls reachable while scrolling. */
 .u12-statistics-dialog { box-sizing:border-box; width:min(96vw,640px); max-width:640px; max-height:calc(100dvh - 20px); padding:0; border:1px solid var(--border); border-radius:14px; color:var(--text); background:var(--card); overflow-y:auto; overscroll-behavior:contain; }
 .u12-statistics-dialog::backdrop { background:rgba(0,0,0,.55); }
 .u12-statistics-header { position:sticky; top:0; z-index:3; display:flex; align-items:center; justify-content:space-between; padding:8px 10px; border-bottom:1px solid var(--border); background:var(--card); }
 .u12-statistics-header h2 { margin:0; font-size:1.1rem; line-height:1.3; }
 .u12-statistics-header small { font-size:.74rem; color:var(--secondary); }
-.u12-statistics-close { min-width:42px; min-height:42px; padding:0; }
-.u12-statistics-filter { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) 42px; gap:6px; align-items:end; margin:0; padding:8px 10px; }
+.u12-statistics-close { min-width:var(--ab-touch-target); min-height:var(--ab-touch-target); padding:0; }
+.u12-statistics-filter { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto auto; gap:6px; align-items:end; margin:0; padding:8px 10px; }
 .u12-statistics-filter label { display:grid; gap:3px; min-width:0; font-size:.73rem; font-weight:700; color:var(--secondary); }
-.u12-statistics-filter input { box-sizing:border-box; display:block; width:100%; min-width:0; min-height:42px; padding:5px 4px; border:1px solid var(--border); border-radius:8px; background:var(--card); color:var(--text); font-size:.8rem; }
-.u12-statistics-filter button { min-height:42px; padding:0; font-size:1.15rem; }
+.u12-statistics-filter input { box-sizing:border-box; display:block; width:100%; min-width:0; min-height:var(--ab-touch-target); padding:5px 4px; border:1px solid var(--border); border-radius:8px; background:var(--card); color:var(--text); font-size:.8rem; }
+.u12-statistics-filter button { min-height:var(--ab-touch-target); padding:0 10px; font-size:.82rem; }
+@media(max-width:600px) {
+  .u12-statistics-filter { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 .u12-statistics-state { margin:0 10px 5px; font-size:.75rem; color:var(--secondary); }
 .u12-statistics-dialog .message { margin:5px 10px; }
 .u12-statistics-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:4px 10px 8px; }
@@ -259,10 +259,8 @@ export const ULC_U12_CSS = `
 .u12-statistics-athlete__detail { padding:3px 10px 9px; border-top:1px solid var(--border); display:grid; gap:5px; font-size:.75rem; }
 .u12-statistics-athlete__detail > div { display:flex; justify-content:space-between; gap:6px; }
 @media(max-width:370px) { .u12-statistics-filter input { font-size:.76rem; } .u12-statistics-tabs button { font-size:.75rem; } }
-.u12-person { display:grid !important; grid-template-columns:minmax(0,1fr) 108px; column-gap:8px; }
 .u12-person__identity { grid-column:1; min-width:0; display:flex; align-items:center; gap:6px; }
-.u12-person__toggle { grid-column:2; justify-self:end; width:108px; min-width:108px; }
-.u12-person__toggle .u12-person__answer { width:100%; min-width:0; }
+.u12-person__toggle { display:flex; align-items:center; grid-column:2; justify-self:end; width:108px; cursor:pointer; }
 .u12-person__contents { grid-column:1 / -1; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:3px 4px; padding:1px 2px 3px; font-size:.7rem; color:var(--secondary); }
 .u12-person__contents[hidden] { display:none !important; }
 .u12-person__contents-label { flex:0 0 auto; font-weight:700; }
@@ -338,20 +336,20 @@ export const ULC_U12_CSS = `
 .u12-person { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) 108px; gap:2px 8px; min-height:50px; padding:7px 4px; border-bottom:1px solid var(--border); cursor:default; }
 .u12-person:last-child { border-bottom: 0; }
 .u12-person__name { min-width:0; font-size:.84rem; font-weight:750; overflow-wrap:anywhere; }
-.u12-person__answer { position:relative; display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; gap:7px; min-width:90px; min-height:44px; box-sizing:border-box; border:1px solid var(--border-strong); border-radius:999px; padding:0 12px; background:var(--muted); color:var(--text); font-weight:750; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
-.u12-person__answer::before { content:"–"; display:grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--card); color:var(--secondary); font-size:.85rem; }
-.u12-person__answer input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+.u12-person__answer { position:relative; display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; gap:7px; width:100%; min-height:var(--ab-touch-target); box-sizing:border-box; border:1px solid transparent; border-radius:var(--control-radius); padding:0 8px; background:transparent; color:var(--text); font-weight:750; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
+.u12-person__answer::before { content:"–"; display:grid; place-items:center; width:18px; height:18px; border:1px solid var(--border-strong); border-radius:5px; background:var(--card); color:var(--secondary); font-size:.85rem; }
+.u12-person__answer input[type="checkbox"] { position:absolute; inset:0; width:100%; max-width:none; height:100%; margin:0; opacity:0; cursor:pointer; }
 .u12-person__answer span { font-size:.8rem; min-width:26px; text-align:left; }
-.u12-person__answer:has(input:checked) { background:var(--ab-brand-soft); border-color:var(--accent); color:var(--accent); }
+.u12-person__answer:has(input:checked) { color:var(--accent); }
 .u12-person__answer:has(input:checked)::before { content:"✓"; background:var(--accent); color:var(--ab-brand-contrast); }
-.u12-person__answer[data-attendance-status="open"] { background:var(--card); border-style:dashed; color:var(--secondary); }
-.u12-person__answer[data-attendance-status="open"]::before { content:"?"; }
+.u12-person__answer[data-attendance-status="open"] { color:var(--secondary); }
+.u12-person__answer[data-attendance-status="open"]::before { content:"?"; border-style:dashed; }
 .u12-person__answer[data-attendance-status="excused"] { background:var(--muted); color:var(--secondary); }
 .u12-person__answer[data-attendance-status="excused"]::before { content:"E"; }
 .u12-person__answer:has(input:focus-visible) { outline:3px solid var(--accent); outline-offset:2px; }
 .u12-person:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 7px; }
 @media (max-width: 370px) {
-  .u12-date-nav { gap: 5px; }
+  .u12-date-toolbar { grid-template-columns:minmax(0,1fr); }
   .u12-savebar { padding: 10px; }
   .u12-savebar button { padding: 9px 10px; font-size: .8rem; }
 }

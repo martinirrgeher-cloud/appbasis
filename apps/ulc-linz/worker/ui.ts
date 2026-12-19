@@ -731,7 +731,7 @@ ${ULC_START_HELP_HTML}
           </div>
 
           <section class="app-section" data-app-section="registration" id="registration" hidden>
-            <section class="hero">
+            <section class="hero ab-training-page-header">
               <p class="eyebrow">Training</p>
               <h1>Trainingsanmeldung</h1>
               <p class="summary">Gib für deine Trainingsgruppen an, ob du kommst.</p>
@@ -741,15 +741,15 @@ ${ULC_START_HELP_HTML}
             <p class="message message--success" id="registration-success" role="status" hidden></p>
 
             <section class="card registration-week-toolbar">
-              <div class="registration-week-nav">
+              <div class="registration-week-nav ulc-date-nav">
                 <button class="button button--secondary registration-week-arrow" id="registration-week-prev" type="button" aria-label="Vorherige Woche">‹</button>
-                <div class="registration-week-title">
+                <div class="registration-week-title ulc-week-title">
                   <strong id="registration-week-label" role="status" aria-live="polite" aria-atomic="true">Diese Woche</strong>
                   <small>Montag bis Sonntag</small>
                 </div>
                 <button class="button button--secondary registration-week-arrow" id="registration-week-next" type="button" aria-label="Nächste Woche">›</button>
               </div>
-              <div class="registration-week-actions">
+              <div class="registration-week-actions ulc-week-actions">
                 <button class="button button--secondary" id="registration-week-current" type="button">Aktuelle Woche</button>
                 <button class="button button--secondary" id="registration-reload" type="button">↻ Neu laden</button>
               </div>
@@ -801,15 +801,15 @@ ${ULC_KIDS_HTML}
                   <option value="">Gruppe wählen</option>
                 </select>
               </label>
-              <div class="kindertraining-week-nav">
+              <div class="kindertraining-week-nav ulc-date-nav">
                 <button class="button button--secondary kindertraining-week-arrow" id="kindertraining-week-prev" type="button" aria-label="Vorherige Woche">‹</button>
-                <div class="kindertraining-week-title">
+                <div class="kindertraining-week-title ulc-week-title">
                   <strong id="kindertraining-week-label">Diese Woche</strong>
                   <small>Montag bis Sonntag</small>
                 </div>
                 <button class="button button--secondary kindertraining-week-arrow" id="kindertraining-week-next" type="button" aria-label="Nächste Woche">›</button>
               </div>
-              <div class="kindertraining-week-actions">
+              <div class="kindertraining-week-actions ulc-week-actions">
                 <button class="button button--secondary" id="kindertraining-week-current" type="button">Aktuelle Woche</button>
                 <button class="button button--secondary" id="kindertraining-week-reload" type="button">↻ Neu laden</button>
               </div>
@@ -818,7 +818,7 @@ ${ULC_KIDS_HTML}
             <section class="kindertraining-week" id="kindertraining-week" hidden>
               <div class="card kindertraining-week-savebar">
                 <div>
-                  <strong id="kindertraining-week-state">Gespeichert</strong>
+                  <strong id="kindertraining-week-state" class="app-save-state" data-state="saved" role="status" aria-live="polite" aria-atomic="true">Gespeichert</strong>
                   <small>Änderungen werden automatisch gespeichert.</small>
                 </div>
                 <button class="button button--secondary" id="kindertraining-week-save" type="button" disabled>💾 Jetzt speichern</button>
@@ -1598,36 +1598,51 @@ body.masterdata-athlete-overlay-open { overflow: hidden; }
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
 }
+.kindertraining-week-toolbar,
 .registration-week-toolbar {
   display: grid;
   gap: 8px;
   margin-bottom: 10px;
   padding: 10px;
 }
-.registration-week-nav {
+.ulc-date-nav {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: var(--ab-touch-target) minmax(0, 1fr) var(--ab-touch-target);
+  min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: var(--ab-space-1);
 }
-.registration-week-arrow { min-width: 44px; padding-inline: 0; font-size: 1.25rem; }
-.registration-week-title { min-width: 0; text-align: center; }
-.registration-week-title strong,
-.registration-week-title small { display: block; }
-.registration-week-title small { margin-top: 2px; color: var(--secondary); font-size: .7rem; }
-.registration-week-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.registration-week-actions .button { min-height: 40px; }
+.ulc-date-nav > button {
+  min-width: var(--ab-touch-target);
+  min-height: var(--ab-touch-target);
+  padding-inline: 0;
+  font-size: 1.15rem;
+}
+.ulc-date-nav > button:not(:nth-child(2)) {
+  border: 0;
+  border-radius: var(--control-radius);
+  background: var(--muted);
+  color: var(--text);
+  cursor: pointer;
+}
+.ulc-date-nav > button:nth-child(2) { font-size: .85rem; }
+.ulc-week-title { min-width: 0; text-align: center; }
+.ulc-week-title strong,
+.ulc-week-title small { display: block; }
+.ulc-week-title small { margin-top: 2px; color: var(--secondary); font-size: .7rem; }
+.ulc-week-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ulc-week-actions .button { min-height: var(--ab-touch-target); padding: 5px 8px; font-size: .8rem; }
 .registration-list { display: grid; gap: 12px; }
-.registration-day { display: grid; gap: 7px; }
+.registration-day { min-width: 0; }
+.registration-day > .registration-card { margin-bottom: var(--ab-space-1); }
 .registration-day__head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  min-height: var(--ab-touch-target);
   padding: 0 2px;
 }
 .registration-day__head strong { font-size: .88rem; }
-.registration-day__head span { color: var(--secondary); font-size: .72rem; }
+.registration-day__head span { margin-left: auto; color: var(--secondary); font-size: .72rem; }
 .registration-card {
   display: grid;
   gap: 10px;
@@ -1752,15 +1767,20 @@ body.masterdata-athlete-overlay-open { overflow: hidden; }
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
-.kindertraining-participants { display: grid; gap: 6px; }
+.kindertraining-participants {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: var(--ab-radius-card);
+  background: var(--card);
+}
 .kindertraining-participant {
   display: grid;
-  gap: 6px;
-  padding: 8px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--control-radius);
-  background: white;
+  gap: var(--ab-space-2);
+  padding: var(--ab-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+.kindertraining-participant + .kindertraining-participant { border-top: 1px solid var(--border); }
 .kindertraining-participant__identity { display: grid; gap: 3px; }
 .kindertraining-participant__identity strong { font-size: .9rem; }
 .kindertraining-participant__identity span { color: var(--secondary); font-size: .72rem; }
@@ -2078,48 +2098,6 @@ ${ULC_VIDEOLAB_CSS}
 ${ULC_VIDEOLAB_CATALOG_CSS}
 ${ULC_ROLE_PROFILE_CSS}
 
-.kindertraining-week-toolbar {
-  display: grid;
-  gap: 10px;
-  margin-bottom: 10px;
-  padding: 12px;
-}
-
-.kindertraining-week-nav {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
-  align-items: center;
-  gap: 8px;
-}
-
-.kindertraining-week-arrow {
-  min-width: 44px;
-  padding-inline: 0;
-  font-size: 1.25rem;
-}
-
-.kindertraining-week-title {
-  min-width: 0;
-  text-align: center;
-}
-
-.kindertraining-week-title strong,
-.kindertraining-week-title small {
-  display: block;
-}
-
-.kindertraining-week-title small {
-  margin-top: 2px;
-  color: var(--secondary);
-  font-size: .7rem;
-}
-
-.kindertraining-week-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
 .kindertraining-week {
   display: grid;
   gap: 10px;
@@ -2132,16 +2110,13 @@ ${ULC_ROLE_PROFILE_CSS}
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 7px 9px;
 }
 
-.kindertraining-week-savebar strong,
+.kindertraining-week-savebar > div { min-width: 0; }
 .kindertraining-week-savebar small {
   display: block;
-}
-
-.kindertraining-week-savebar small {
   margin-top: 2px;
   color: var(--secondary);
   font-size: .7rem;
@@ -2450,14 +2425,8 @@ ${ULC_LINZ_DEFERRED_CSS_MARKERS.users}
 .app-category-shortcut:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .kindertraining-head { display:flex; align-items:center; justify-content:space-between; gap:7px; min-width:0; margin:0 0 8px; }
 .kindertraining-head h1 { margin:0; font-size:1.45rem; line-height:1.25; }
-.kindertraining-week-toolbar { gap:6px; padding:8px 9px; margin-bottom:7px; }
 .kindertraining-week-toolbar > label { font-size:.76rem; }
-.kindertraining-week-toolbar select { min-height:40px; }
-.kindertraining-week-nav { grid-template-columns:40px minmax(0,1fr) 40px; gap:5px; }
-.kindertraining-week-arrow { min-width:40px; min-height:40px; }
-.kindertraining-week-actions { gap:5px; }
-.kindertraining-week-actions button { min-height:38px; padding:5px 8px; font-size:.8rem; }
-.kindertraining-week-savebar { gap:6px; padding:7px 9px; }
+.kindertraining-week-toolbar select { min-height:var(--ab-touch-target); min-width:0; max-width:100%; }
 @media (max-width:375px) { .kindertraining-week-actions button { font-size:.75rem; padding:4px 6px; } }
 
 #app-nav-attendance[aria-expanded="true"] { background: var(--ab-brand-soft); color: var(--ab-brand-primary); }

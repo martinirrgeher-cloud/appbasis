@@ -204,6 +204,10 @@ function visibleSelfRegistrationDates(dates, options) {
 function renderSelfRegistration() {
   const container = elements.registrationList;
   if (!container) return;
+  const collapsed = new Set(Array.from(
+    container.querySelectorAll("details[data-session-date]:not([open])"),
+    (day) => day.dataset.sessionDate,
+  ));
   container.replaceChildren();
 
   if (selfRegistrationLoading) {
@@ -228,11 +232,13 @@ function renderSelfRegistration() {
   }
 
   for (const sessionDate of visibleSelfRegistrationDates(dates, selfRegistrationOptions)) {
-    const day = document.createElement("section");
+    const day = document.createElement("details");
     day.className = "registration-day";
+    day.dataset.sessionDate = sessionDate;
+    day.open = !collapsed.has(sessionDate);
 
-    const dayHead = document.createElement("div");
-    dayHead.className = "registration-day__head";
+    const dayHead = document.createElement("summary");
+    dayHead.className = "registration-day__head ab-disclosure";
     const dayName = document.createElement("strong");
     dayName.textContent = germanWeekday(sessionDate);
     const dayDate = document.createElement("span");

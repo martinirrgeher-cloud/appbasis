@@ -115,8 +115,8 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(150px, .6fr) auto;
   gap: 10px;
   align-items: end;
-  margin-bottom: 12px;
-  padding: 14px;
+  margin-bottom: var(--ab-space-2);
+  padding: var(--ab-space-2);
 }
 
 .training-documentation-toolbar label,
@@ -136,6 +136,9 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 .training-documentation-note-card textarea,
 .training-documentation-field input,
 .training-documentation-field textarea {
+  min-height: var(--ab-touch-target);
+  min-width: 0;
+  box-sizing: border-box;
   width: 100%;
 }
 
@@ -149,8 +152,7 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 }
 
 .training-documentation-summary,
-.training-documentation-note-card,
-.training-documentation-item {
+.training-documentation-note-card {
   padding: 14px;
 }
 
@@ -221,24 +223,42 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 }
 
 .training-documentation-item {
-  display: grid;
-  gap: 12px;
+  min-width: 0;
+  padding: var(--ab-space-2);
 }
-
 .training-documentation-item__head {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--ab-space-2);
+  align-items: center;
 }
-
-.training-documentation-item__head h3,
-.training-documentation-item__head h4 {
+.training-documentation-item__head :is(h3, h4) {
+  flex: 1 1 140px;
+  min-width: 0;
   margin: 0;
 }
-
-.training-documentation-item__head small {
-  color: var(--secondary);
+.training-documentation-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--ab-space-2);
+  width: 100%;
+  min-height: var(--ab-touch-target);
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: .9rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.training-documentation-toggle small { display: block; color: var(--secondary); }
+.training-documentation-body:not([hidden]) {
+  display: grid;
+  gap: var(--ab-space-2);
+  margin-top: var(--ab-space-2);
+  overflow-wrap: anywhere;
 }
 
 .training-documentation-grid {
@@ -266,7 +286,8 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
 .training-documentation-actual {
   display: grid;
   gap: 8px;
-  padding-top: 2px;
+  padding: var(--ab-space-2);
+  border-left: 3px solid var(--accent);
 }
 
 .training-documentation-group-label {
@@ -293,7 +314,9 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
   background: var(--surface, #fff);
 }
 
+.training-documentation-performed input { margin: 0; }
 .training-documentation-performed {
+  min-height: var(--ab-touch-target);
   display: inline-flex;
   gap: 7px;
   align-items: center;
@@ -354,19 +377,10 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
   }
 
   .training-documentation-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ab-space-2);
   }
-
-  .training-documentation-toolbar label:first-child {
-    grid-column: 1 / -1;
-  }
-  .training-documentation-toolbar label:nth-child(2) {
-    grid-column: 1 / -1;
-  }
-  .training-documentation-toolbar button {
-    grid-column: 2;
-    min-width: 0;
-  }
+  .training-documentation-toolbar button { padding-inline: 4px; }
 
   .training-documentation-grid {
     grid-template-columns: 1fr;
@@ -385,10 +399,6 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
   .training-documentation-section-heading small {
     max-width: none;
     text-align: left;
-  }
-
-  .training-documentation-item__head {
-    gap: 8px;
   }
 
   .training-documentation-savebar {
@@ -435,10 +445,6 @@ export const ULC_TRAINING_DOCUMENTATION_CSS = `
     white-space: normal;
     line-height: 1.3;
   }
-  .training-documentation-item__head { flex-wrap: wrap; }
-  .training-documentation-item__head > * { min-width: 0; }
-  .training-documentation-item__head h3,
-  .training-documentation-item__head h4 { overflow-wrap: anywhere; }
 }
 
 `;
@@ -1063,24 +1069,45 @@ function renderTrainingDocumentationItems() {
   });
 }
 
+// Expansion belongs to the draft object, never to the saved revision or row index.
+const trainingDocumentationExpansion = new WeakMap();
+
+function trainingDocumentationItemHeader(card, item, itemIndex, childIndex, completed) {
+  const head = document.createElement("div");
+  head.className = "training-documentation-item__head";
+  const title = document.createElement(childIndex === null ? "h3" : "h4");
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "training-documentation-toggle ab-disclosure-toggle";
+  const copy = document.createElement("span");
+  const kind = document.createElement("small");
+  kind.textContent = item.kind === "block" ? "Block" : childIndex === null ? "Übung" : "Übung im Block";
+  copy.append(kind, item.name);
+  toggle.append(copy);
+  title.append(toggle);
+  const body = document.createElement("div");
+  body.id = "training-documentation-body-" + itemIndex + (childIndex === null ? "" : "-" + childIndex);
+  body.className = "training-documentation-body";
+  toggle.setAttribute("aria-controls", body.id);
+  body.hidden = !(trainingDocumentationExpansion.get(item) ?? (itemIndex === 0 && childIndex === null));
+  toggle.setAttribute("aria-expanded", String(!body.hidden));
+  toggle.addEventListener("click", () => {
+    body.hidden = !body.hidden;
+    trainingDocumentationExpansion.set(item, !body.hidden);
+    toggle.setAttribute("aria-expanded", String(!body.hidden));
+  });
+  head.append(title, trainingDocumentationPerformedControl(
+    item, completed, () => markTrainingDocumentationDirty(),
+  ));
+  card.append(head, body);
+  return { head, body };
+}
+
 function trainingDocumentationBlockElement(item, itemIndex, completed) {
   const card = document.createElement("section");
   card.className = "card training-documentation-item";
 
-  const head = document.createElement("div");
-  head.className = "training-documentation-item__head";
-  const copy = document.createElement("div");
-  const eyebrow = document.createElement("small");
-  eyebrow.textContent = "Block";
-  const title = document.createElement("h3");
-  title.textContent = item.name;
-  copy.append(eyebrow, title);
-  head.append(copy, trainingDocumentationPerformedControl(
-    item,
-    completed,
-    () => markTrainingDocumentationDirty(),
-  ));
-  card.append(head);
+  const { body } = trainingDocumentationItemHeader(card, item, itemIndex, null, completed);
 
   const planned = document.createElement("div");
   planned.className = "training-documentation-planned";
@@ -1090,7 +1117,7 @@ function trainingDocumentationBlockElement(item, itemIndex, completed) {
       ? String(item.plannedDurationMinutes) + " min"
       : "ohne Dauer") +
     (item.plannedNote ? " · " + item.plannedNote : "");
-  card.append(planned);
+  body.append(planned);
 
   const actual = document.createElement("div");
   actual.className = "training-documentation-actual";
@@ -1123,7 +1150,7 @@ function trainingDocumentationBlockElement(item, itemIndex, completed) {
     ),
   );
   actual.append(actualLabel, grid);
-  card.append(actual);
+  body.append(actual);
 
   if (Array.isArray(item.exercises) && item.exercises.length > 0) {
     const exercises = document.createElement("div");
@@ -1138,7 +1165,7 @@ function trainingDocumentationBlockElement(item, itemIndex, completed) {
         ),
       );
     });
-    card.append(exercises);
+    body.append(exercises);
   }
   return card;
 }
@@ -1155,19 +1182,7 @@ function trainingDocumentationExerciseElement(
       ? "card training-documentation-item"
       : "training-documentation-exercise";
 
-  const head = document.createElement("div");
-  head.className = "training-documentation-item__head";
-  const copy = document.createElement("div");
-  const eyebrow = document.createElement("small");
-  eyebrow.textContent = childIndex === null ? "Übung" : "Übung im Block";
-  const title = document.createElement(childIndex === null ? "h3" : "h4");
-  title.textContent = item.name;
-  copy.append(eyebrow, title);
-  head.append(copy, trainingDocumentationPerformedControl(
-    item,
-    completed,
-    () => markTrainingDocumentationDirty(),
-  ));
+  const { head, body } = trainingDocumentationItemHeader(card, item, itemIndex, childIndex, completed);
   if (childIndex === null && trainingDocumentationDay?.documentation?.sourcePlanId === null &&
       !completed && trainingDocumentationCanEdit) {
     const remove = document.createElement("button");
@@ -1190,12 +1205,11 @@ function trainingDocumentationExerciseElement(
     });
     head.append(remove);
   }
-  card.append(head);
 
   const planned = document.createElement("div");
   planned.className = "training-documentation-planned";
   planned.textContent = trainingDocumentationPlannedExerciseLabel(item);
-  card.append(planned);
+  body.append(planned);
 
   const actual = document.createElement("div");
   actual.className = "training-documentation-actual";
@@ -1238,7 +1252,7 @@ function trainingDocumentationExerciseElement(
       },
     ),
   );
-  card.append(actual);
+  body.append(actual);
   return card;
 }
 
@@ -1950,7 +1964,9 @@ trainingDocumentationElements.addExercise?.addEventListener("click", () => {
     showMessage(trainingDocumentationElements.message, "Bitte einen gültigen Übungsnamen eingeben (max. 120 Zeichen).");
     return;
   }
-  trainingDocumentationDraft.items.push({ kind: "exercise", name, performed: true });
+  const added = { kind: "exercise", name, performed: true };
+  trainingDocumentationExpansion.set(added, true);
+  trainingDocumentationDraft.items.push(added);
   if (trainingDocumentationElements.newExercise) trainingDocumentationElements.newExercise.value = "";
   markTrainingDocumentationDirty();
   renderTrainingDocumentationItems();
