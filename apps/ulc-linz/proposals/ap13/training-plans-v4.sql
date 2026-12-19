@@ -29,3 +29,5 @@ $guard$;
 CREATE TRIGGER appbasis_training_plan_writer_guard
 BEFORE INSERT ON appbasis_training_plan_revision
 FOR EACH ROW EXECUTE FUNCTION appbasis_training_plan_require_v4();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION public.appbasis_training_plan_require_v4() FROM PUBLIC;

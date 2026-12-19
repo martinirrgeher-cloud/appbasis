@@ -2,10 +2,31 @@
   "status": "source-only",
   "automaticApply": false,
   "requiresSeparateApproval": true,
-  "owners": [
-    {"module": "training-plans", "from": 3, "to": 4, "requires": ["appbasis_training_plan_revision_item.set_details"], "adds": ["appbasis_training_plan_revision.focuses"], "candidate": "training-plans-v4.sql"},
-    {"module": "training-blocks", "from": 7, "to": 8, "adds": ["appbasis_training_block_revision_item.prescription"], "candidate": "training-blocks-v8.sql"},
-    {"module": "training-documentation", "from": 3, "to": 3, "jsonContract": "sets-v1"},
-    {"app": "ulc-linz", "from": 24, "to": 24, "registration": "existing"}
-  ]
+  "physicalPredecessor": {
+    "owner": "training-plans",
+    "version": 3,
+    "path": "apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql",
+    "sha256": "77175d869b6d19e2aff5d5aaaa192837b6cca36e61772a0dabc48b5bd9645b16"
+  },
+  "migrations": [
+    {
+      "owner": "training-plans",
+      "version": 4,
+      "path": "apps/ulc-linz/proposals/ap13/training-plans-v4.sql",
+      "sha256": "fe6c383902f61c6911cbe06e829dd5e67004efde95255743e670dff8a1ce4663"
+    },
+    {
+      "owner": "training-blocks",
+      "version": 8,
+      "path": "apps/ulc-linz/proposals/ap13/training-blocks-v8.sql",
+      "sha256": "2b3f2330f959edc6d071d778c0791005f20bc043fd4863495c137c4dd35ea16b"
+    }
+  ],
+  "unchanged": {
+    "training-documentation": 3,
+    "ulc-linz-lifecycle": 24
+  },
+  "documentation": "sets-v1",
+  "tableCount": 76,
+  "rollbackAfterStructuredWrites": "stop-writes-forward-fix"
 }

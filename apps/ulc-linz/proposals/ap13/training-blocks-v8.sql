@@ -36,3 +36,5 @@ $guard$;
 CREATE TRIGGER appbasis_training_block_writer_guard
 BEFORE INSERT ON appbasis_training_block_revision
 FOR EACH ROW EXECUTE FUNCTION appbasis_training_block_require_v8();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION public.appbasis_training_block_require_v8() FROM PUBLIC;

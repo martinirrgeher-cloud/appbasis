@@ -395,8 +395,10 @@ export function verifyAp57CoordinatedTransition({baseline,mainSha,compare,
   return Object.freeze({sourceMode:AP57_MODE});
 }
 
+import {AP13_MODE,verifyAp13Admission} from "./ulc-linz-production-only-ap13.mjs";
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,confirmation}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,confirmation}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -515,8 +517,13 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     must(changes.every(x=>segmentPaths.has(x.path)),
       "cumulative changed paths missing from exact reviewed segments");
   }
+  const ap13=pr.number===1021;
+  if(ap13){
+    must(!maintenanceEvidence&&!additiveEvidence&&oneSquash,"AP13 requires a single isolated squash");
+    verifyAp13Admission({baseline,mainSha,pr,compare,changes,confirmation,evidence:ap13Evidence});
+  }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -528,6 +535,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!ap13||risk==="CRITICAL","AP13 must retain CRITICAL risk");
   must(!ops||risk==="CRITICAL","reviewed maintenance must preserve CRITICAL release risk");
   must(!retirement||risk==="CRITICAL",
     "pinned historical critical workflow and security changes must remain CRITICAL");
@@ -552,7 +560,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
