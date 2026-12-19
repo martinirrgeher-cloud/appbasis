@@ -743,7 +743,7 @@ async function readCurrentPlans(
             to_char(plan.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
             to_char(plan.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at,
             revision.note AS revision_note,
-            to_jsonb(revision) -> 'focuses' AS focuses,
+            to_jsonb(revision.*) -> 'focuses' AS focuses,
             to_char(revision.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS revision_created_at
      FROM appbasis_training_plan AS plan
      INNER JOIN appbasis_training_plan_revision AS revision
@@ -1026,7 +1026,8 @@ async function insertRevision(
     `INSERT INTO appbasis_training_plan_revision (
        organization_id, plan_id, revision, note, created_at${revision.focuses ? ", focuses" : ""}
      )
-     VALUES ($1, $2, $3, $4, $5::timestamptz${revision.focuses ? ", $6::jsonb" : ""})
+     SELECT $1, $2, $3, $4, $5::timestamptz${revision.focuses ? ", $6::jsonb" : ""}
+     FROM set_config('appbasis.plan_writer', 'v4', true)
      RETURNING revision`,
     [
       revision.organizationId,

@@ -1,3 +1,4 @@
+import type { UlcLinzKindertrainingAccessService } from "./kindertraining-access";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import type { PermissionStore } from "@appbasis/permissions";
 
@@ -14,6 +15,7 @@ import {
   type UlcLinzSecurityEventLogger,
 } from "./security-events";
 
+export const IRG_GROUP_ID = "ulc-linz-irg";
 const MODULE_ID = "kindertraining";
 
 type SqlParameter = string | number | boolean | null;
@@ -28,7 +30,7 @@ export interface UlcLinzSelfRegistrationAccessSqlClient {
 export interface UlcLinzSelfRegistrationAccessScope {
   readonly organizationId: string;
   readonly actorPrincipalId: string;
-  readonly athleteId: string;
+  readonly athleteId: string | null;
 }
 
 export interface UlcLinzSelfRegistrationAccessService {
@@ -46,7 +48,9 @@ export function createUlcLinzSelfRegistrationAccessService({
   memberships,
   subjectScopes,
   securityEvents,
+  staff,
 }: {
+  staff?: UlcLinzKindertrainingAccessService;
   sql: UlcLinzSelfRegistrationAccessSqlClient;
   permissions: PermissionStore;
   memberships: UlcLinzMembershipResolver;
@@ -68,7 +72,7 @@ export function createUlcLinzSelfRegistrationAccessService({
               membership.active,
               athlete.is_active AS athlete_active
        FROM ulc_linz_membership AS membership
-       INNER JOIN appbasis_athlete AS athlete
+       LEFT JOIN appbasis_athlete AS athlete
          ON athlete.id = membership.subject_id
         AND athlete.organization_id = membership.organization_id
        WHERE membership.identity_id = $1 AND membership.ended_at IS NULL`,
@@ -79,6 +83,18 @@ export function createUlcLinzSelfRegistrationAccessService({
     }
     const row = rows[0];
     const organizationId = requiredIdentifier(row.organization_id);
+    if (staff && row.active === true && (row.source_role === "trainer" || row.source_role === "admin")) {
+      // Staff may see the matrix only with effective edit rights for this group.
+      const scope = await staff.assertEditAccess(current);
+      const scopes = action === "view" ? [scope, await staff.assertViewAccess(current)] : [scope];
+      if (scopes.some(grant => grant.organizationId !== organizationId || grant.actorPrincipalId !== identityId ||
+          (row.source_role === "trainer"
+            ? grant.scope !== "trainer" || !grant.groupIds.includes(IRG_GROUP_ID)
+            : grant.scope !== "organization"))) {
+        deny(securityEvents, identityId, organizationId, action);
+      }
+      return Object.freeze({ organizationId, actorPrincipalId: identityId, athleteId: null });
+    }
     const athleteId = requiredIdentifier(row.athlete_id);
     if (
       row.source_role !== "athlete" ||

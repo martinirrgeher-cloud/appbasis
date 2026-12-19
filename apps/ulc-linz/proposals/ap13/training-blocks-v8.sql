@@ -15,3 +15,24 @@ ALTER TABLE appbasis_training_block_revision_item
         ELSE false END
     )
   );
+--> statement-breakpoint
+-- Capability marker is local to this transaction, never a permission grant.
+-- Reject pre-AP13 writers before they can advance a structured revision.
+CREATE FUNCTION appbasis_training_block_require_v8() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $guard$
+BEGIN
+  IF NEW.revision > 1 AND
+     current_setting('appbasis.block_writer', true) IS DISTINCT FROM 'v8' AND
+     EXISTS (SELECT 1 FROM public.appbasis_training_block_revision_item AS previous_row
+             WHERE previous_row.organization_id = NEW.organization_id
+               AND previous_row.block_id = NEW.block_id AND previous_row.revision = NEW.revision - 1
+               AND previous_row.prescription IS NOT NULL) THEN
+    RAISE EXCEPTION 'Structured training block requires a v8 writer' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$guard$;
+--> statement-breakpoint
+CREATE TRIGGER appbasis_training_block_writer_guard
+BEFORE INSERT ON appbasis_training_block_revision
+FOR EACH ROW EXECUTE FUNCTION appbasis_training_block_require_v8();

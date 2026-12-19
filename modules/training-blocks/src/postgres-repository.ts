@@ -1363,7 +1363,8 @@ async function insertRevision(
        organization_id, block_id, revision, name, audience_id, audience_ids,
        category, duration_minutes, note, created_at
      )
-     VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10::timestamptz)
+     SELECT $1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10::timestamptz
+     FROM set_config('appbasis.block_writer', 'v8', true)
      RETURNING revision`,
     [
       revision.organizationId,

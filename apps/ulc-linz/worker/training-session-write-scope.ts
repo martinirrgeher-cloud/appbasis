@@ -1,3 +1,5 @@
+import { assertUlcLiveTrainingWriterActor } from "./training-session-write-actor";
+import { IRG_GROUP_ID } from "./self-registration-access";
 import type { UlcTrainingSessionSqlClient } from "./training-session-postgres";
 
 /**
@@ -120,14 +122,14 @@ export async function assertUlcLiveRegistrationScope(
     readonly sessionId: string;
     readonly athleteId: string;
     readonly actorIdentityId: string;
-    readonly proxyActorAthleteId?: string | undefined;
+    readonly proxyActorAthleteId?: string | null | undefined;
   },
 ): Promise<void> {
   const organizationId = requiredId(input.organizationId);
   const sessionId = requiredId(input.sessionId);
   const athleteId = requiredId(input.athleteId);
   const identityId = requiredId(input.actorIdentityId);
-  const proxyId = input.proxyActorAthleteId === undefined
+  const proxyId = input.proxyActorAthleteId == null
     ? undefined : requiredId(input.proxyActorAthleteId);
   if (proxyId === athleteId) throw new UlcTrainingScopeWriteBlockedError();
 
@@ -150,19 +152,27 @@ export async function assertUlcLiveRegistrationScope(
     requireSelfRegistration: true,
   });
 
-  const actingAthlete = proxyId ?? athleteId;
-  // A past or future assignment on the training day alone is insufficient.
-  const current = await sql.unsafe(
-    `SELECT athlete_id FROM appbasis_athlete_group_membership
-     WHERE organization_id = $1 AND group_id = $2 AND athlete_id = $3
-       AND started_on <= (now() AT TIME ZONE 'Europe/Vienna')::date
-       AND (ended_on IS NULL OR ended_on >= (now() AT TIME ZONE 'Europe/Vienna')::date)
-     FOR SHARE`,
-    [organizationId, groupId, actingAthlete],
-  );
-  if (current.length !== 1 || current[0]?.athlete_id !== actingAthlete) {
-    throw new UlcTrainingScopeWriteBlockedError();
+  for (const actingAthlete of proxyId ? [athleteId, proxyId] : [athleteId]) {
+    // A past or future assignment on the training day alone is insufficient.
+    const current = await sql.unsafe(
+      `SELECT athlete_id FROM appbasis_athlete_group_membership
+       WHERE organization_id = $1 AND group_id = $2 AND athlete_id = $3
+         AND started_on <= (now() AT TIME ZONE 'Europe/Vienna')::date
+         AND (ended_on IS NULL OR ended_on >= (now() AT TIME ZONE 'Europe/Vienna')::date)
+       FOR SHARE`,
+      [organizationId, groupId, actingAthlete],
+    );
+    if (current.length !== 1 || current[0]?.athlete_id !== actingAthlete) {
+      throw new UlcTrainingScopeWriteBlockedError();
+    }
   }
+  if (input.proxyActorAthleteId === null) {
+    if (groupId !== IRG_GROUP_ID) throw new UlcTrainingScopeWriteBlockedError();
+    return assertUlcLiveTrainingWriterActor(sql, {
+      organizationId, groupId, moduleId: "kindertraining", authenticatedIdentityId: identityId,
+    });
+  }
+  const actingAthlete = proxyId ?? athleteId;
   // Both the membership's role and the explicit self-scope must remain live.
   // Their row locks prevent concurrent UPDATE/DELETE revocation mid-write.
   const memberships = await sql.unsafe(

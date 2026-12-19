@@ -91,6 +91,38 @@ export async function assertUlcLiveTrainingWriterActor(
     ? roleDataScope.runtimeRoleIds.admin
     : roleDataScope.runtimeRoleIds.trainer;
 
+  await assertEditCapability(sql, identityId, expectedRole, capability);
+
+  if (sourceRole === "trainer") {
+    const trainerId = validId(membership[0].subject_id);
+    matchOne(await sql.unsafe(
+      `SELECT id FROM appbasis_trainer
+       WHERE id = $1 AND organization_id = $2 AND is_active = true
+       FOR SHARE`,
+      [trainerId, organizationId],
+    ), "id", trainerId);
+    matchOne(await sql.unsafe(
+      `SELECT trainer_id FROM appbasis_trainer_group_membership
+       WHERE organization_id = $1 AND group_id = $2 AND trainer_id = $3
+       FOR SHARE`,
+      [organizationId, groupId, trainerId],
+    ), "trainer_id", trainerId);
+  }
+}
+
+export async function assertLiveAthleteRegistrationEdit(sql: UlcTrainingSessionSqlClient, identityId: string) {
+  matchOne(await sql.unsafe(
+    `SELECT principal_id FROM appbasis_permission_principal
+     WHERE principal_id = $1 FOR SHARE`,
+    [identityId],
+  ), "principal_id", identityId);
+  const mapping = roleDataScope.principalPermissionMapping;
+  await assertEditCapability(sql, identityId, roleDataScope.runtimeRoleIds.athlete,
+    mapping.capabilityNamespace + ":kindertraining:" + mapping.editAction);
+}
+
+async function assertEditCapability(sql: UlcTrainingSessionSqlClient, identityId: string,
+  expectedRole: string, capability: string) {
   // Existing access contract requires exactly ONE matching role.
   // FOR SHARE here protects the existing row; principal-parent lock
   // protects the set against canonical role replacement.
@@ -132,21 +164,5 @@ export async function assertUlcLiveTrainingWriterActor(
   );
   if (grants.length !== 1 && roleCaps.length !== 1) {
     throw new UlcTrainingActorWriteBlockedError();
-  }
-
-  if (sourceRole === "trainer") {
-    const trainerId = validId(membership[0].subject_id);
-    matchOne(await sql.unsafe(
-      `SELECT id FROM appbasis_trainer
-       WHERE id = $1 AND organization_id = $2 AND is_active = true
-       FOR SHARE`,
-      [trainerId, organizationId],
-    ), "id", trainerId);
-    matchOne(await sql.unsafe(
-      `SELECT trainer_id FROM appbasis_trainer_group_membership
-       WHERE organization_id = $1 AND group_id = $2 AND trainer_id = $3
-       FOR SHARE`,
-      [organizationId, groupId, trainerId],
-    ), "trainer_id", trainerId);
   }
 }

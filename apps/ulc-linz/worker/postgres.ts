@@ -368,6 +368,7 @@ export async function createGeneratedPostgresApplicationRuntime(
     });
     const selfRegistrationAccess =
       createUlcLinzSelfRegistrationAccessService({
+        staff: kindertrainingAccess,
         sql: applicationSql,
         permissions,
         memberships: scopes,
@@ -923,7 +924,7 @@ export async function assertUlcProtectedReadinessInPairs(
   }
 }
 
-function createTrainingPlanOverviewReader(client: {
+export function createTrainingPlanOverviewReader(client: {
   unsafe(
     query: string,
     parameters?: Array<string | number | boolean | null>,
@@ -1001,8 +1002,12 @@ function createTrainingPlanOverviewReader(client: {
                 COALESCE(r.intention,'unknown') AS intention
          FROM appbasis_training_group g
          JOIN appbasis_athlete_group_membership m ON m.organization_id = g.organization_id AND m.group_id = g.id
+         JOIN appbasis_athlete a ON a.organization_id = m.organization_id AND a.id = m.athlete_id AND a.is_active
          JOIN generate_series($2::date::timestamp, $3::date::timestamp, interval '1 day') AS d(day)
            ON m.started_on <= d.day AND (m.ended_on IS NULL OR m.ended_on >= d.day)
+         LEFT JOIN ulc_linz_registration_calendar_rule rule ON rule.organization_id = g.organization_id AND rule.group_id = g.id
+         LEFT JOIN ulc_linz_registration_calendar_exception ex ON ex.organization_id = g.organization_id
+           AND ex.group_id = g.id AND ex.session_date = d.day::date
          LEFT JOIN ulc_linz_training_session s ON s.organization_id = g.organization_id AND s.group_id = g.id
            AND s.session_date = d.day::date AND s.module_id = 'kindertraining'
          LEFT JOIN ulc_linz_training_registration r ON r.organization_id = s.organization_id
@@ -1011,6 +1016,9 @@ function createTrainingPlanOverviewReader(client: {
            AND g.id IN (SELECT jsonb_array_elements_text($4::jsonb))
            AND ($5::text IS NULL OR m.athlete_id = $5)
            AND (s.state IS NULL OR s.state = 'scheduled')
+           AND ex.kind IS DISTINCT FROM 'cancelled'
+           AND (rule.group_id IS NULL OR ex.kind = 'extra' OR s.id IS NOT NULL OR
+                (rule.weekdays_mask & (1 << (extract(isodow FROM d.day)::int - 1))) <> 0)
          ORDER BY g.name, d.day`,
         [organizationId, from, to, JSON.stringify(groupIds), subjectId ?? null]);
       return rows.map(row => ({

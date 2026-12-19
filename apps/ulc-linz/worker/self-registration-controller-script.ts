@@ -80,7 +80,7 @@ async function loadSelfRegistration(
     const response = await requestJson("/api/modules/kindertraining/registration?weekStart=" +
       encodeURIComponent(weekStart));
     if (generation !== attendanceSessionGeneration) return;
-    if (response?.monday !== weekStart || !Array.isArray(response.weeks) || !response.athleteId) {
+    if (response?.monday !== weekStart || !Array.isArray(response.weeks) || (response.athleteId !== null && !response.athleteId)) {
       throw new Error("INVALID_WEEK");
     }
     const compact = [];
@@ -225,21 +225,25 @@ function renderCompactWeek(container, week, dates) {
   const groupId = week.group.id;
   const people = new Map();
   for (const day of week.days) for (const {athlete} of day.options) people.set(athlete.id,athlete);
-  const target = registrationTargets.get(groupId) || week.self;
+  const previous = registrationTargets.get(groupId);
+  const target = people.has(previous) ? previous : week.self || people.keys().next().value;
   const panel = registrationNode("section", "", "compact-week");
   panel.append(registrationNode("strong", week.group.name));
   const select = registrationNode("select");
   select.setAttribute("aria-label","Anmeldung für");
   const display = person => person.firstName + " " + person.lastName;
   for (const person of people.values()) select.add(new Option(display(person), person.id));
-  if (!people.has(target)) select.add(new Option(target === week.self ? "Ich" : "Nicht zugeordnet", target));
-  select.value = target;
+  select.disabled = !target;
+  if (!target) select.add(new Option("Keine Auswahl für diese Woche", ""));
+  else if (!people.has(target)) select.add(new Option("Ich", target));
+  select.value = target || "";
   select.onchange = () => { registrationTargets.set(groupId, select.value); renderSelfRegistration(); };
   const lookup = (date,id) => week.days.find(day => day.sessionDate === date)?.options.find(o => o.athlete.id === id);
   const matrix = registrationNode("div","","compact-matrix");
   matrix.hidden = true;
   const toggle = registrationNode("button","Gruppenmatrix","button button--secondary");
   toggle.type = "button";
+  toggle.disabled = !people.size;
   toggle.onclick = () => { matrix.hidden = !matrix.hidden; toggle.setAttribute("aria-expanded",String(!matrix.hidden)); };
   panel.append(select,toggle,matrix);
   const table = registrationNode("table");

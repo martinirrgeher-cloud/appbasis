@@ -20,7 +20,7 @@ import {
   assertUlcLiveRegistrationScope,
   assertUlcLiveTrainingGroupScope,
 } from "./training-session-write-scope";
-import { assertUlcLiveTrainingWriterActor } from "./training-session-write-actor";
+import { assertUlcLiveTrainingWriterActor, assertLiveAthleteRegistrationEdit } from "./training-session-write-actor";
 
 type SqlParameter = string | number | boolean | null;
 
@@ -879,9 +879,13 @@ export class PostgresUlcTrainingSessionRepository {
     intention: UlcTrainingRegistrationIntention,
     expectedRevision: number | null,
     actorIdentityId: string,
-    proxyActorAthleteId?: string,
+    proxyActorAthleteId?: string | null,
     note?: string | null,
   ): Promise<UlcTrainingRegistration> {
+    // undefined = self, string = athlete proxy, null = authenticated staff.
+    if (proxyActorAthleteId === null && this.#writeGuardMode !== "require-live-training-actor-transaction") {
+      throw new UlcTrainingValidationError("Staff registration requires live authorization.");
+    }
     if (this.#writeGuardMode !== "legacy") {
       if (!this.#insideGuardedTransaction) {
         return this.#withGuardedTransaction((scoped) => scoped.saveRegistration(
@@ -891,11 +895,14 @@ export class PostgresUlcTrainingSessionRepository {
       }
       await this.#assertWritableAthletes(
         organizationId,
-        proxyActorAthleteId === undefined
+        proxyActorAthleteId == null
           ? [athleteId] : [athleteId, proxyActorAthleteId],
       );
       if (this.#writeGuardMode === "require-live-athlete-group-transaction" ||
           this.#writeGuardMode === "require-live-training-actor-transaction") {
+        if (this.#writeGuardMode === "require-live-training-actor-transaction" && proxyActorAthleteId !== null) {
+          await assertLiveAthleteRegistrationEdit(this.#sql, actorIdentityId);
+        }
         await assertUlcLiveRegistrationScope(this.#sql, {
           organizationId, sessionId, athleteId, actorIdentityId,
           proxyActorAthleteId,
@@ -927,7 +934,7 @@ export class PostgresUlcTrainingSessionRepository {
     const normalizedNote = noteSupplied
       ? normalizeUlcRegistrationNote(note)
       : null;
-    const proxyActor = proxyActorAthleteId === undefined
+    const proxyActor = proxyActorAthleteId == null
       ? null
       : requiredInputIdentifier(proxyActorAthleteId, "Proxy actor athlete id");
 

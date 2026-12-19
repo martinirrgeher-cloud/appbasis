@@ -616,9 +616,9 @@ async function authorizeTrainingPlansRequest(
     if (["/api/modules/training-plans/overview","/api/modules/training-plans/week"].includes(url.pathname) && runtime.kindertrainingAccess) {
       try {
         const scope = await runtime.kindertrainingAccess.assertViewAccess(current);
-        if (scope.scope === "trainer" && scope.organizationId === trainingPlanAccess.organizationId &&
+        if (scope.organizationId === trainingPlanAccess.organizationId &&
             scope.actorPrincipalId === trainingPlanAccess.actorPrincipalId) {
-          return { ...trainingPlanAccess, registrationGroups: scope.groupIds };
+          return { ...trainingPlanAccess, registrationGroups: scope.scope === "trainer" ? scope.groupIds : ["ulc-linz-irg"] };
         }
       } catch (error) {
         if (!(error instanceof UlcLinzAuthorizationDeniedError)) throw error;

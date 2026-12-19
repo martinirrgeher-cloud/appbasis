@@ -9,7 +9,7 @@ import { UlcTrainingValidationError } from "../worker/training-session-domain";
 import type { UlcTrainingSessionSnapshot } from "../worker/training-session-postgres";
 
 const ORG = "verein-1";
-const GROUP = "performance-1";
+const GROUP = "ulc-linz-irg";
 const ACTOR = "athlete-actor";
 const TARGET = "athlete-target";
 const DATE = "2026-11-04";
@@ -217,7 +217,7 @@ it("AP13 uses one roster snapshot for Irrgeher, excludes foreign athletes and ch
   const service = createUlcSelfRegistrationService({
     masterdata:{async readOrganizationSnapshot() {
       reads++;
-      return {...data,trainingGroups:data.trainingGroups.map(g => g.id === GROUP ? {...g,name:"Gruppe Irrgeher"} : g),
+      return {...data,trainingGroups:data.trainingGroups.map(g => g.id === GROUP ? {...g,name:"Umbenannt"} : g),
         athleteGroupMemberships:data.athleteGroupMemberships.map(m => expired && m.athleteId === ACTOR ?
           {...m,endedOn:"2026-11-05"} : m)};
     }},
@@ -241,6 +241,11 @@ it("AP13 uses one roster snapshot for Irrgeher, excludes foreign athletes and ch
   expect(week.days[2]?.options.map(o => o.athlete.id)).toEqual([ACTOR,TARGET]);
   expect(week.days[2]?.options[1]).toMatchObject({intention:"maybe",actor:"identity-target",note:"Später"});
   expect(week.days[3]?.options[1]?.intention).toBe("unknown");
+  const staff = await service.listWeek(ORG,null,"2026-11-02");
+  expect(staff.athleteId).toBeNull();
+  expect(staff.weeks.map(w => w.group.id)).toEqual([GROUP]);
+  expect(staff.weeks[0]?.days[2]?.options.map(o => o.athlete.id)).toEqual([ACTOR,TARGET]);
+  await expect(service.listProxyOptions(ORG,null,"other",DATE)).rejects.toBeInstanceOf(UlcSelfRegistrationNotFoundError);
   expired = true;
   expect((await service.listWeek(ORG,ACTOR,"2026-11-02")).weeks).toEqual([]);
   await expect(service.listProxyOptions(ORG,ACTOR,GROUP,DATE)).rejects.toBeInstanceOf(UlcSelfRegistrationNotFoundError);

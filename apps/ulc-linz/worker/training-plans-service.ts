@@ -573,7 +573,7 @@ export function createUlcTrainingPlanService({
               durationMinutes: plan?.durationMinutes ?? 0,
               exerciseCount: plan?.exerciseCount ?? 0,
               ...(plan?.focusNames && { focusNames: plan.focusNames }),
-              ...(registrations && snapshot.athleteGroupMemberships?.some(m =>
+              ...(registrations?.has(athlete.id + "|" + date) && snapshot.athleteGroupMemberships?.some(m =>
                 m.organizationId === organizationId && m.groupId === groupId &&
                 m.athleteId === athlete.id && m.startedOn <= date && (!m.endedOn || m.endedOn >= date))
                 ? { intention: registrations.get(athlete.id + "|" + date) ?? "unknown" } : {}),

@@ -1,0 +1,9 @@
+# AP13 – Versionsgrenzen
+
+Beide SQL-Dateien sind Entwürfe. Der aktive Manifeststand bleibt bei Plan v2, Block v7 und ULC v24. Vor einer getrennt freizugebenden Aktivierung muss zuerst der T52-Kandidat für Plan v3 mit `set_details` vorliegen. Danach folgen Plan v4 und Block v8 beim jeweiligen Moduleigentümer. Inventar, Restore-Vertrag, Rollenrechte und Worker-Readiness für diesen Stand müssen vor einer Freigabe gemeinsam nachgewiesen werden. Die v7-Lifecycle-Evidence gilt nicht für v8.
+
+Der neue Reader liest fehlende Spalten als leere Zusatzinformation. Alte flache Revisionen bleiben unverändert. Strukturierte Inserts benötigen die neuen Spalten und schlagen ohne sie atomar fehl. Der Plan-Client muss bestehende Schwerpunkte explizit mitsenden. Block-Metadatenänderungen behalten Vorschriften bei gleicher Item-Identität. Die Trigger verlangen beim Fortschreiben strukturierter Revisionen eine transaktionslokale Versionsangabe des Writers. Diese Angabe ersetzt keine Autorisierung.
+
+Kein Mischbetrieb oder Rollback auf alte Writer nach Freischaltung. Die Trigger schützen die direkte Folgerevision, aber weder eine Kopie unter neuer ID durch einen alten Worker noch alte Writer für Dokumentations-JSON. Doku bleibt auf v3 und benötigt einen kompatiblen Worker für `sets-v1`. Bei Problemen Schreibzugriff anhalten und kompatiblen Worker bereitstellen. Keine Spalten entfernen.
+
+Restores offline mit vollständigem Schema einschließlich Triggern und historischen Revisionen durchführen. Bei Altbeständen Versionsfolge beachten. Vor Freigabe Schwerpunkte einschließlich gleicher Startpositionen, Satzdetails, Doku-Quellrevisionen sowie vorhandene Löschmarker und Wiederherstellungsabgleiche prüfen. Der isolierte Test `test/ap13.postgres.e2e.test.ts` nutzt eine eigene Wegwerfdatenbank. Er ersetzt keine produktive Restore- oder Lifecycle-Abnahme.

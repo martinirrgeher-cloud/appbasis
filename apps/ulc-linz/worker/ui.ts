@@ -4012,7 +4012,7 @@ function findAttendanceTrainingGroup(kind) {
     if (kind === "kindertraining") return name === "kindertraining";
     // Attendance remains available in both modes. Self-registration changes
     // who submits intentions; trainers must still record actual attendance.
-    if (kind === "irrgeher") return /\\b(?:irrgeher|irge)\\b/i.test(name);
+    if (kind === "irrgeher") return group.id === "ulc-linz-irg";
     return false;
   }) || null;
 }

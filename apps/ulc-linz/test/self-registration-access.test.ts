@@ -41,7 +41,8 @@ function currentIdentity(): UlcLinzCurrentIdentity {
 }
 
 function accessService(input: {
-  sourceRole?: "athlete" | "trainer";
+  sourceRole?: "athlete" | "trainer" | "admin";
+  staff?: import("../worker/kindertraining-access").UlcLinzKindertrainingAccessService;
   active?: boolean;
   athleteActive?: boolean;
   rowCount?: number;
@@ -54,7 +55,7 @@ function accessService(input: {
   const sql: UlcLinzSelfRegistrationAccessSqlClient = {
     async unsafe(query, parameters) {
       expect(query).toContain("membership.subject_id AS athlete_id");
-      expect(query).toContain("INNER JOIN appbasis_athlete AS athlete");
+      expect(query).toContain("LEFT JOIN appbasis_athlete AS athlete");
       expect(parameters).toEqual([IDENTITY_ID]);
       const row = {
         organization_id: ORGANIZATION_ID,
@@ -69,6 +70,7 @@ function accessService(input: {
 
   return createUlcLinzSelfRegistrationAccessService({
     sql,
+    ...(input.staff && { staff: input.staff }),
     permissions: new InMemoryPermissionStore({
       knownCapabilities: [view, edit],
       roles: [
@@ -145,4 +147,24 @@ describe("ULC athlete self-registration access", () => {
       ).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
     }
   });
+});
+
+it("AP13 authorizes unlinked staff only with matching organization, assignment and effective edit", async () => {
+  const base = { organizationId: ORGANIZATION_ID, actorPrincipalId: IDENTITY_ID };
+  const trainer = { ...base, scope: "trainer" as const, trainerId: "trainer", groupIds: ["ulc-linz-irg"] };
+  const admin = { ...base, scope: "organization" as const };
+  for (const scope of [trainer, admin]) {
+    const sourceRole = scope.scope === "trainer" ? "trainer" : "admin";
+    const staff = { async assertViewAccess(){ return scope; }, async assertEditAccess(){ return scope; } };
+    const access = accessService({ sourceRole, athleteActive: false, staff });
+    await expect(access.assertViewAccess(currentIdentity())).resolves.toEqual({...base,athleteId:null});
+    await expect(access.assertEditAccess(currentIdentity())).resolves.toEqual({...base,athleteId:null});
+    for (const bad of [{...trainer,groupIds:["foreign"]},{...scope,organizationId:"foreign"},null]) {
+      const denied = accessService({sourceRole,staff:{...staff,async assertEditAccess(){
+        if (!bad) throw new UlcLinzAuthorizationDeniedError();
+        return bad;
+      }}});
+      await expect(denied.assertViewAccess(currentIdentity())).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
+    }
+  }
 });
