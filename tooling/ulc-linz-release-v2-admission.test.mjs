@@ -25,6 +25,7 @@ import "./ulc-linz-production-only-ap12.test.mjs";
 import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
   admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
+  requiresIndependentReview,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   V3_COORDINATED_MODE,V3_COORDINATED_PREFIX,V3_COORDINATED_FINAL,
   AP57_MODE,AP57_BASELINE,AP57_PREFIX,AP57_FINAL,
@@ -985,4 +986,24 @@ test("AP5/AP7 source proof: exact original and squash inventories, retained SHA,
   mergeExtra="\nM\tAGENTS.md";assert.throws(()=>verifyAp57SourceTree(request),/inventory differs/);mergeExtra="";
   mode="100755";assert.throws(()=>verifyAp57SourceTree(request),/regular non-executable/);mode="100644";
   unexpectedExisting=true;assert.throws(()=>verifyAp57SourceTree(request),/exact add\/modify status/);
+});
+
+test("AP17 review classification fails closed outside narrow presentation and inert docs",()=>{
+  const css={path:"apps/ulc-linz/src/styles.css",status:"M"};
+  const doc={path:"docs/ULC-LINZ-PLUS-DELIVERY.md",status:"M"};
+  assert.equal(requiresIndependentReview([css]),false);
+  assert.equal(requiresIndependentReview([doc]),false);
+  for(const changes of [
+    undefined,[],[null],[css,css],
+    [{...css,status:"A"}],[{...css,status:"D"}],
+    [{...css,path:"apps/ulc-linz/src/auth.css"}],
+    [{...css,path:"apps/ulc-linz/src/../styles.css"}],
+    [css,{path:"apps/ulc-linz/worker/index.ts",status:"M"}],
+    [{path:"modules/training-plans/src/calculation.ts",status:"M"}],
+    [{path:"modules/training-plans/migrations/004.sql",status:"A",content:"ALTER TABLE public.plans ADD COLUMN IF NOT EXISTS note text;"}],
+    [{path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"}],
+    [{path:".github/workflows/ci.yml",status:"M"}],
+    [{path:"AGENTS.md",status:"M"}],
+    [{path:"unknown.txt",status:"M"}],
+  ])assert.equal(requiresIndependentReview(changes),true,JSON.stringify(changes));
 });
