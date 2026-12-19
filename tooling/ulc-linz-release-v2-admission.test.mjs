@@ -991,7 +991,7 @@ test("AP5/AP7 source proof: exact original and squash inventories, retained SHA,
 test("AP17 review classification fails closed outside narrow presentation and inert docs",()=>{
   const css={path:"apps/ulc-linz/src/styles.css",status:"M"};
   const doc={path:"docs/ULC-LINZ-PLUS-DELIVERY.md",status:"M"};
-  assert.equal(requiresIndependentReview([css]),false);
+  assert.equal(requiresIndependentReview([css]),true);
   assert.equal(requiresIndependentReview([doc]),false);
   for(const changes of [
     undefined,[],[null],[css,css],
@@ -1006,4 +1006,24 @@ test("AP17 review classification fails closed outside narrow presentation and in
     [{path:"AGENTS.md",status:"M"}],
     [{path:"unknown.txt",status:"M"}],
   ])assert.equal(requiresIndependentReview(changes),true,JSON.stringify(changes));
+});
+
+test("AP17 single layout squash requires full source, tree, CI and clean review inventory",()=>{
+  for(const path of ["apps/ulc-linz/worker/u12-ui.ts","apps/ulc-linz/src/styles.css"]){
+    const css=".toolbar { gap:8px; padding:2px; }";
+    const before=path.endsWith(".ts")?"export const ULC_U12_CSS = `"+css+"`;\nrun();":css;
+    const after=before.replace("8px","6px");
+    const presentation={base:baseline.sourceSha,head:HEAD,main:SHA,verifiedTree:true,
+      verifiedPRGates:true,sources:{[path]:{before,after}}};
+    const input={...good,changes:[{path,status:"M"}],issueComments:[],presentation};
+    assert.equal(admitV2Release(input).reviewBasis,"verified-layout-diff");
+    for(const override of [{verifiedTree:false},{verifiedPRGates:false},{head:SHA},
+      {main:HEAD},{base:HEAD},{sources:null}])fail({...input,presentation:{...presentation,...override}});
+    for(const bad of [before,after+"fetch()",after.replace("6px","99px"),
+      after.replace("gap","display"),after.replace("6px","url(x)")])
+      fail({...input,presentation:{...presentation,sources:{[path]:{before,after:bad}}}});
+    for(const override of [{mainCiPassed:false},{comments:[{original_commit_id:HEAD}]},
+      {reviews:[{state:"CHANGES_REQUESTED"}]},{issueComments:[summary(SHA)]},
+      {issueComments:undefined},{compare:{...compare,total_commits:2}}])fail({...input,...override});
+  }
 });
