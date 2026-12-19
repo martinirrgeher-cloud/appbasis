@@ -23,7 +23,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+import {presentationPath,requiresIndependentReview,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
@@ -661,7 +661,20 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
-  const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,
+  let presentation;
+  if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&compare.total_commits===1&&
+    changes.length>0&&changes.length<=150&&changes.every(x=>x.status==="M"&&presentationPath(x.path))){
+    const base=baseline.sourceSha,head=pr.head.sha;
+    const sources=Object.fromEntries(changes.map(({path})=>[path,{
+      before:exactGitText(base,path),after:exactGitText(sha,path),
+    }]));
+    if(!requiresIndependentReview(changes,sources)){
+      presentation={base,head,main:sha,sources,verifiedPRGates:verifiedFinalPRGates,
+        verifiedTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:head,
+          mergedSha:sha,previousSha:base,files:changes})};
+    }
+  }
+  const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,
     confirmation:env("PRODUCTION_OPERATOR_GO")});
   if(!reconciled)return admitted;
