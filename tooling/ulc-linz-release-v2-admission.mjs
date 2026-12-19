@@ -65,20 +65,32 @@ export const isInertDocumentationChanges=changes=>
   Array.isArray(changes)&&changes.length>0&&changes.length<=INERT_DOCS.size&&
   new Set(changes.map(x=>x?.path)).size===changes.length&&
   changes.every(x=>x?.status==="M"&&INERT_DOCS.has(x.path));
-// AP17: conservative review classification, separate from deployment risk.
-// Only existing static presentation assets and the exact inert documentation
-// allowlist qualify initially. Executable source requires independent review
-// until its security boundary can be established beyond filename heuristics.
-// This predicate does not itself authorize a merge or release.
-export function requiresIndependentReview(changes){
+// AP17 changes review requirements only. Compare immutable blobs, never PR patches.
+export const presentationPath=path=>typeof path==="string"&&!SENSITIVE_COMPONENT.test(path)&&
+  !path.includes("..")&&!path.includes("//")&&
+  /^apps\/ulc-linz\/(?:src\/[a-zA-Z0-9_./-]+\.css|worker\/[a-z0-9-]+-ui\.ts)$/.test(path);
+
+function layoutOnly(path,before,after){
+  if(typeof before!=="string"||typeof after!=="string"||before===after)return false;
+  function normalize(source){
+    if(source.includes("\uFFFD")||source.includes("\0"))return null;
+    const layout=css=>css.replace(/([;{]\s*(?:gap|row-gap|column-gap|padding|border-radius)\s*:\s*)(?:[0-9]|[12][0-9]|3[0-2])px(?=\s*[;}])/g,"$1\x00px");
+    if(path.endsWith(".css"))return layout(source);
+    return source.replace(/^export const [A-Z0-9_]+_CSS = \x60([^\x60$\\]*)\x60;/gm,
+      block=>layout(block));
+  }
+  const normalized=normalize(before);
+  return normalized!==null&&normalized===normalize(after);
+}
+
+export function requiresIndependentReview(changes,sources){
   if(!Array.isArray(changes)||changes.length===0||changes.length>150)return true;
   try{
     if(isInertDocumentationChanges(changes))return false;
-    const classification=classifyReleaseChanges(changes);
-    if(classification.risk!=="FAST")return true;
-    return !changes.every(x=>x.status==="M"&&
-      /^apps\/ulc-linz\/src\/[a-zA-Z0-9_./-]+\.css$/.test(x.path)&&
-      !SENSITIVE_COMPONENT.test(x.path)&&!x.path.includes(".."));
+    if(classifyReleaseChanges(changes).risk!=="FAST"||
+      new Set(changes.map(x=>x.path)).size!==changes.length)return true;
+    return !changes.every(({status,path})=>status==="M"&&presentationPath(path)&&
+      layoutOnly(path,sources?.[path]?.before,sources?.[path]?.after));
   }catch{return true;}
 }
 const reviewOk=({pr,reviews,comments,issueComments})=>{
@@ -412,7 +424,7 @@ export function verifyAp57CoordinatedTransition({baseline,mainSha,compare,
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,confirmation}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,confirmation,presentation}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -496,7 +508,13 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     SHA.test(pr.head?.sha||"")&&
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
-  must(reviewOk({pr,reviews,comments,issueComments}),
+  const layout=oneSquash&&!maintenanceEvidence&&!additiveEvidence&&
+    presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&
+    presentation.base===baseline.sourceSha&&presentation.head===pr.head.sha&&presentation.main===mainSha&&
+    !isInertDocumentationChanges(changes)&&!requiresIndependentReview(changes,presentation.sources);
+  must(reviewOk({pr,reviews,comments,issueComments})||
+    (layout&&comments.length===0&&reviews.length===0&&
+      !issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]")),
     "missing independent review of exact merged PR head");
   must(Array.isArray(changes)&&changes.length>0&&changes.length<=150,
     "missing or excessive release diff");
@@ -533,7 +551,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
   if(!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
-    must(changes.every(x=>safePath(x.path)),
+    must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
       baseSha:baseline.sourceSha,headSha:mainSha,
@@ -567,6 +585,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
+    ...(layout?{reviewBasis:"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
     sourceMode:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
