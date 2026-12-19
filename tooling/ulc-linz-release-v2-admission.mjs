@@ -65,6 +65,22 @@ export const isInertDocumentationChanges=changes=>
   Array.isArray(changes)&&changes.length>0&&changes.length<=INERT_DOCS.size&&
   new Set(changes.map(x=>x?.path)).size===changes.length&&
   changes.every(x=>x?.status==="M"&&INERT_DOCS.has(x.path));
+// AP17: conservative review classification, separate from deployment risk.
+// Only existing static presentation assets and the exact inert documentation
+// allowlist qualify initially. Executable source requires independent review
+// until its security boundary can be established beyond filename heuristics.
+// This predicate does not itself authorize a merge or release.
+export function requiresIndependentReview(changes){
+  if(!Array.isArray(changes)||changes.length===0||changes.length>150)return true;
+  try{
+    if(isInertDocumentationChanges(changes))return false;
+    const classification=classifyReleaseChanges(changes);
+    if(classification.risk!=="FAST")return true;
+    return !changes.every(x=>x.status==="M"&&
+      /^apps\/ulc-linz\/src\/[a-zA-Z0-9_./-]+\.css$/.test(x.path)&&
+      !SENSITIVE_COMPONENT.test(x.path)&&!x.path.includes(".."));
+  }catch{return true;}
+}
 const reviewOk=({pr,reviews,comments,issueComments})=>{
   must(Array.isArray(reviews)&&reviews.length<100&&
     Array.isArray(comments)&&comments.length<100&&
