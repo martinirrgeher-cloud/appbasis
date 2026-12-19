@@ -29,6 +29,15 @@ Für jeden weiteren Release gilt weiterhin: den tatsächlichen letzten signierte
 
 Den tatsächlichen Main-Branch-Schutz live prüfen; die unabhängigen Source-/CI-/Review-Prüfungen des Release-Runners bleiben erforderlich. Stage ist separat freizugeben und zu verifizieren.
 
+### AP12 – einmalige kumulierte Recovery nach Run 50498061619
+
+Der fehlgeschlagene Lauf bleibt gesperrt. Der signierte Receipt `8644775682` aus Run `50150942525` belegt den Worker `686cde6fc670fd22f627dbdb11dd51bccfbff2e7`. Der Abgleich #1011 (`6b778225fac98965d0186da29846462e1bf488b2`) bildet nur den Startpunkt für die folgenden acht Squashes und genau einen Recovery-Squash. Die allgemeine Wartungsgrenze bleibt unverändert.
+
+- Je PR gelten dessen eigener Diff und die damaligen CI-, Risiko- und gegebenenfalls Policy-Läufe. Der Runner prüft die vollständigen Git-Bäume und die Risikomanifeste von #1011, #1005 und #1013 bis #1019. Die SQL-Datei von #1016 gehört ausschließlich zum gepinnten Testbestand. Für #1019 bleibt die geschützte UI auf den geprüften Tree beschränkt.
+- Nur #1017 und #1018 dürfen in dieser Kette die beiden schweren PR-Jobs als übersprungen ausweisen. Bei #1017 scheiterte der Review auf einem überholten Commit am Kontingent. Ausschließlich der genaue Markdown-Diff mit den beiden ursprünglichen Bot-Belegen und ohne Reviews oder Inline-Kommentare fällt unter die Dokumentationsregel. Das ist kein Review-PASS. Für #1018 ist der erfolgreiche Review belegt.
+- Der abschließende PR von `codex/ap12-release-recovery` darf nur die sechs vorgesehenen Tooling-, Test- und Runbook-Dateien ändern. Der Review des exakten PR-HEAD, sämtliche PR-Gates einschließlich Source-Policy, Tree-Gleichheit, Squash direkt nach #1019 und erfolgreiche Main-CI bleiben Pflicht.
+- Der gesamte Diff ab dem ausgelieferten Worker bleibt **CRITICAL**. Nur nach separater Freigabe gilt im Production-only-Workflow auf `main` die Bestätigung `ULC-PRODUCTION-ONLY-APPROVED:<vollständige neue Main-SHA>` mit der frisch verifizierten SHA des Recovery-Squash. Jede Abweichung stoppt die Zulassung. Die geschützte Umgebung, Backup-, Live-, DB-, Origin- und Traffic-Prüfungen bleiben verbindlich.
+
 ## Historische Belege und Datenschutz
 
 - [B31 Stage-Release/Rollback](../docs/ulc-linz/B31-CANONICAL-STAGE-RELEASE-ROLLBACK.md), [B15 Release-V2](../docs/ulc-linz/B15-RELEASE-V2.md), [B32 Retirement](../docs/ulc-linz/B32-LEGACY-PREVIEW-OPERATOR-RETIREMENT.md) und [B33 Vertragsabgleich](../docs/ulc-linz/B33-CONTRACT-CONSOLIDATION.md).

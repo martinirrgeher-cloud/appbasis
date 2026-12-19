@@ -14,6 +14,8 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
+  requiresSourcePolicy,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,maybeOpsMaintenance} from "./ulc-linz-production-only-maintenance.mjs";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
@@ -326,10 +328,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   // The latest independently verified signed live receipt anchors source ancestry.
   // Mandatory PR checks MUST pass on the final reviewed PR HEAD. A clean
   // main push CI does not prove a failing PR was ever safe to merge.
-  // Source-policy is path-filtered, so it is mandatory only for the exact
-  // initial V2 installation or changes to that protected source surface.
-  // For the single V3 migration baseline, each exact PR must prove its own
-  // path-filtered policy run. Predecessor PRs are verified separately below.
+  // GitHub filters the policy workflow by PR, independently of cumulative risk.
   const v3Candidate=isV3PolicyBaseline(baseline)&&compare.status==="ahead"&&
     compare.total_commits>=2&&compare.total_commits<=7;
   const v3CoordinatedCandidate=v3Candidate&&pr.number===997&&compare.total_commits===4;
@@ -355,13 +354,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   }
   // Actual reviewed-vs-squashed source trees are checked after retrieving
   // each retained PR ref; branch deletion cannot silently skip this fence.
-  const requiresSourcePolicy=files=>files.some(x=>
-    x.path.startsWith("tooling/ulc-linz-production-only-")||
-    x.path.startsWith("tooling/ulc-linz-release-v2-admission")||
-    x.path.startsWith(".github/workflows/ulc-linz-production-only-")||
-    x.path==="docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"||
-    x.path==="tooling/fixtures/ulc-linz-production-only-first-release.json"||
-    x.path==="releases/ulc-linz/production-only/current.json");
+  const ap12Candidate=reconciled&&isAp12Recovery({baseline,compare,mainSha:sha});
   // Do not reclassify any historical pre-AP10 migration/recovery chain.
   const opsBaseline=(reconciled&&baseline.sourceSha==="6b778225fac98965d0186da29846462e1bf488b2")||
     git("merge-base","--all","e3337f0d4f66d018f062224532d91df04d998934",baseline.sourceSha)==="e3337f0d4f66d018f062224532d91df04d998934";
@@ -372,8 +365,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     compare.commits.slice(0,-1).some((commit,i)=>maybeOpsMaintenance(readChangedPaths(
       (i===0?baseline.sourceSha:compare.commits[i-1].sha)+".."+commit.sha)));
   // Each protected predecessor still requires its own source-policy run below.
-  const requirePolicy=requiresSourcePolicy(v3Candidate||opsCandidate
-    ?readChangedPaths(sha+"^1.."+sha):changes);
+  const requirePolicy=requiresSourcePolicy(readChangedPaths(sha+"^1.."+sha));
   const checkConfigs={
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
     policy:"ulc-linz-production-only-source-policy.yml",
@@ -406,13 +398,11 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   must(Array.isArray(branchPrs)&&branchPrs.length>0&&
     branchPrs.length<100,
     "V2 historical PR identity inventory empty or truncated");
-  verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
+  const verifiedFinalPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
   // Permanent, bounded source-only maintenance prefix. This is only READ
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
-  // Old B26–B31 pinned source-policy exceptions are deliberately retired;
-  // the pure admission layer permits only reviewed non-executable ULC
-  // tests/docs and an independently reviewed noncritical final app update.
+  // An exact critical recovery never extends the generic maintenance bound.
   const reviewedRetirementCandidate=
     isExactRetirementPrefix({baseline,compare})&&
     compare.commits.at(-1)?.sha===sha;
@@ -432,13 +422,14 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     run:await github("/actions/runs/"+F31_FAILED_RUN),
     jobs:await github("/actions/runs/"+F31_FAILED_RUN+"/jobs?per_page=100&page=1"),
   }):false;
-  const maintenanceCandidate=f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
+  const maintenanceCandidate=ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
     Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&
     compare.commits.at(-1)?.sha===sha);
+  const fullChanges=readChangedPaths(liveBaseline.sourceSha+".."+sha);
   let maintenanceEvidence;
   if(maintenanceCandidate){
     const chain=f11Candidate
@@ -539,7 +530,11 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       const inertDocs=!v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&
         !vl05Candidate&&!f3Candidate&&!f31RetryCandidate&&!f2Candidate&&
         (!ap57Candidate||prior.number===998)&&isInertDocumentationChanges(priorChanges);
-      const verifiedDocumentationTree=inertDocs&&verifyInertDocumentationTree({
+      const pinnedDocs=ap12Candidate&&ap12Docs(prior,priorChanges);
+      const verifiedDocumentationTree=pinnedDocs
+        ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
+          mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
+        :inertDocs&&verifyInertDocumentationTree({
         prNumber:prior.number,reviewHead:prior.head.sha,mergedSha:segmentSha,
         previousSha:preceding,files:priorChanges,
       });
@@ -549,7 +544,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       const verifiedPRGates=verifyV2PRGates({
         pr:prior,checks:oldChecks,requirePolicy:priorPolicy,
         branchPrs:oldBranchPrs,
-        ...(inertDocs?{documentationChanges:priorChanges,verifiedDocumentationTree}:{}),
+        ...(inertDocs||pinnedDocs?{documentationChanges:priorChanges,verifiedDocumentationTree}:{}),
       });
       // PR #955 has one historic P1. Do NOT pass it as clean review:
       // permit only this immutable, independently remediated finding,
@@ -598,17 +593,19 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         });
+      const quotaOnly=pinnedDocs&&isAp12QuotaOnly({pr:prior,changes:priorChanges,
+        reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments});
       must(verifiedPRGates===true&&
-        (verifiedReview===true||verifiedMergedReview===true||
+        (verifiedReview===true||verifiedMergedReview===true||quotaOnly||
           (verifiedDocumentationTree===true&&verifiedDocumentationReview===true)||
           knownP1===true||knownF11Finding===true||
           verifiedVl05F1===true||verifiedVl05Findings===true||verifiedF3Finding===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
-      const verifiedSourceTree=opsCandidate&&inertDocs
+      const verifiedSourceTree=pinnedDocs||(opsCandidate&&inertDocs)
         ?verifiedDocumentationTree
-        :opsCandidate||additiveBootstrapCandidate
+        :ap12Candidate||opsCandidate||additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :ap57Candidate
@@ -619,6 +616,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
             mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,verifiedSourceTree,
+        ...(ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
         verifiedDocumentationTree,verifiedDocumentationReview,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
@@ -628,10 +626,12 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
-      ...(opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
+      ...(ap12Candidate?{liveSourceSha:liveBaseline.sourceSha,liveChanges:fullChanges,
+        finalTree:git("rev-parse",sha+"^{tree}"),finalPolicyRequired:requirePolicy,verifiedFinalPRGates}:{}),
+      ...(ap12Candidate||opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
         prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
         files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
       ...(additiveBootstrapCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
@@ -665,7 +665,6 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,
     confirmation:env("PRODUCTION_OPERATOR_GO")});
   if(!reconciled)return admitted;
-  const fullChanges=readChangedPaths(liveBaseline.sourceSha+".."+sha);
   // Preserve all cumulative paths and critical risk; only the proven
   // tooling-only predecessor is excluded from app-source classification.
   return Object.freeze({...admitted,baseline:Object.freeze(liveBaseline),
@@ -699,6 +698,7 @@ async function sourceAndMainFence(allowGenerated=false){
     .map(change=>change.path).sort();
   must(JSON.stringify(actual)===JSON.stringify(plan.sourceDiffPaths),
     "V2 reviewed source drift");
+  must((await github("/branches/main")).commit?.sha===sha,"main drifted during source checks");
   const dirty=git("status","--porcelain").split("\n").filter(Boolean);
   const expected="?? apps/ulc-linz/"+PROD_CONFIG;
   must(dirty.length===0||(allowGenerated&&dirty.length===1&&
@@ -866,8 +866,14 @@ async function assertSignedPreviousProductionVersion(plan,liveVersion){
   ]);
   assertPreviousProductionReceipt({plan,receipt,statuses,run,jobs});
 }
-async function liveSnapshot(){
-  const plan=await readPlan();
+// Use the plan just revalidated by this phase's source fence. A second full
+// historical walk here would exhaust the Actions token on long chains. Recheck
+// latest receipt identity before the independent signed receipt/live proof.
+async function liveSnapshot(plan){
+  const latest=await github("/deployments?environment="+
+    encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
+  must(Array.isArray(latest)&&latest.length===1&&latest[0].id===plan.baseline.deploymentReceiptId&&
+    latest[0].sha===plan.baseline.sourceSha,"signed baseline changed during source checks");
   const [stageWorker,productionWorker,stageVersion,productionVersion,
     prodCanary]=await Promise.all([
     worker(K04_STAGE_WORKER),worker(K04_PRODUCTION_WORKER),
@@ -951,17 +957,16 @@ async function liveFence(s){
     s.phase==="uploaded"||s.phase==="deployed");
   assertAdditiveState(plan,s);
   await firstAttemptOnly();
-  const actual=await liveSnapshot();
+  const actual=await liveSnapshot(plan);
   assertPermanentImmutableLive({before:s,after:actual});
   await assertOriginsStillBound(s);
   return actual;
 }
 async function preflight(){
-  guard();await sourceAndMainFence();await firstAttemptOnly();
+  guard();const plan=await sourceAndMainFence();await firstAttemptOnly();
   authSecret();
-  const plan=await readPlan();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
-  const live=await liveSnapshot();
+  const live=await liveSnapshot(plan);
   const dbOptions={workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
   let dbEvidence;
@@ -1126,7 +1131,7 @@ async function upload(){
     await journal({...s,newVersion},"upload-version-observed");
     must(UUID.test(newVersion)&&newVersion!==s.productionVersion,
       "new uploaded Production Worker version invalid");
-    const current=await liveSnapshot();
+    const current=await liveSnapshot(await readPlan());
     assertPermanentImmutableLive({before:s,after:current});
     const newBindings=await bindings(K04_PRODUCTION_WORKER,newVersion);
     assertPermanentNewBindings({before:s.productionBindings,
@@ -1289,6 +1294,11 @@ async function verifyReconciliationPolicy(sha){
   const treeVerified=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:AP51_LIVE.sourceSha,files:changes});
   const mainCI=Boolean(await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN")}));
   assertReconcilePolicy({sha,parents,pr,changes,treeVerified,prGates,review,mainCI});
+  if(sha===AP12_HISTORY[0].merge){
+    verifyAp12Segment(AP12_HISTORY[0],{pr,previousSha:AP51_LIVE.sourceSha,changes,
+      tree:git("rev-parse",sha+"^{tree}"),verifiedSourceTree:treeVerified,
+      verifiedPRGates:prGates,verifiedMainCI:mainCI,verifiedReview:review,policyRequired:true});
+  }
   return true;
 }
 async function readReconcileJournal(){

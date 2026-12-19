@@ -5,6 +5,7 @@
  */
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,verifyReviewedOpsChain} from "./ulc-linz-production-only-maintenance.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyReviewedF11CumulativeBridge}
@@ -454,7 +455,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree})
     :Array.isArray(changes)&&changes.some(x=>ADDITIVE_DECLARATION.test(x.path))
       ?verifyReusableAdditive({baseline,compare,mainSha,finalPr:pr,changes,evidence:additiveEvidence,safePath}):null;
-  const ops=maintenanceEvidence?.mode===OPS_MODE?verifyReviewedOpsChain({
+  const ops=maintenanceEvidence?.mode===AP12_MODE
+    ?verifyAp12Recovery({baseline,mainSha,compare,pr,changes,maintenanceEvidence,confirmation})
+    :maintenanceEvidence?.mode===OPS_MODE?verifyReviewedOpsChain({
     baseline,mainSha,compare,segments:maintenanceEvidence.segments,finalPr:pr,
     finalChanges:maintenanceEvidence.finalChanges,verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,
     changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation}):null;
@@ -643,7 +646,7 @@ export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs,
     typeof requirePolicy==="boolean",
     "PR evidence or policy applicability missing");
   const docsOnly=documentationChanges!==undefined||verifiedDocumentationTree!==undefined;
-  must(!docsOnly||(isInertDocumentationChanges(documentationChanges)&&
+  must(!docsOnly||((isInertDocumentationChanges(documentationChanges)||ap12Docs(pr,documentationChanges))&&
     verifiedDocumentationTree===true&&requirePolicy===false),
     "skipped jobs require independently verified inert documentation tree");
   verifyV2Run({pr,kind:"ci",required:true,branchPrs,...checks.ci,docsOnly});
