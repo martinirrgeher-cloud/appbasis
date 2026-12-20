@@ -26,7 +26,7 @@
     "fromVersion": 24,
     "version": 25,
     "path": "apps/ulc-linz/proposals/ap14/migrations/0024_ulc_linz_irrgeher_staff_permission.sql",
-    "sha256": "6b8441e72238884637e69fc9e9d691ccd4a2ea042ffb8d309fea5a43e1805ec3"
+    "sha256": "e63db94f25cfb103fc56b2f2a9e52cc56be60c8b0e99a2bea6be1431b7944102"
   },
   "changes": {
     "addedCapabilities": [

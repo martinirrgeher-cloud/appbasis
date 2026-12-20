@@ -71,14 +71,14 @@ else describe("AP14 V24 and isolated V25 candidate",()=>{
       INSERT INTO appbasis_trainer(id,organization_id,first_name,last_name) VALUES ('t','club','B','Coach');
       INSERT INTO appbasis_trainer_group_membership(organization_id,trainer_id,group_id) VALUES ('club','t','ulc-linz-irg');
       INSERT INTO ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES ('coach','club','t','trainer');
-      INSERT INTO appbasis_permission_principal(principal_id) VALUES ('coach'),('view-only'),('edit-only'),('neither'),('admin-revoked'),('admin-inherited'),('athlete-user');
+      INSERT INTO appbasis_permission_principal(principal_id) VALUES ('coach'),('view-only'),('edit-only'),('neither'),('admin-revoked'),('admin-inherited'),('admin-direct'),('admin-direct-edit'),('admin-direct-view'),('athlete-user');
       INSERT INTO appbasis_permission_role(role_id) VALUES ('ulc-linz:trainer'),('ulc-linz:admin'),('ulc-linz:athlete') ON CONFLICT DO NOTHING;
       INSERT INTO appbasis_permission_capability(capability_id) VALUES ('ulc-linz:module:kindertraining:view'),('ulc-linz:module:kindertraining:edit') ON CONFLICT DO NOTHING;
       INSERT INTO appbasis_permission_principal_role(principal_id,role_id) VALUES
-        ('coach','ulc-linz:trainer'),('view-only','ulc-linz:trainer'),('edit-only','ulc-linz:trainer'),('neither','ulc-linz:trainer'),('admin-revoked','ulc-linz:admin'),('admin-inherited','ulc-linz:admin'),('athlete-user','ulc-linz:athlete');
+        ('coach','ulc-linz:trainer'),('view-only','ulc-linz:trainer'),('edit-only','ulc-linz:trainer'),('neither','ulc-linz:trainer'),('admin-revoked','ulc-linz:admin'),('admin-inherited','ulc-linz:admin'),('admin-direct','ulc-linz:admin'),('admin-direct-edit','ulc-linz:admin'),('admin-direct-view','ulc-linz:admin'),('athlete-user','ulc-linz:athlete');
       INSERT INTO appbasis_permission_role_capability(role_id,capability_id) VALUES ('ulc-linz:admin','ulc-linz:module:kindertraining:view'),('ulc-linz:admin','ulc-linz:module:kindertraining:edit'),('ulc-linz:athlete','ulc-linz:module:kindertraining:edit');
       INSERT INTO appbasis_permission_principal_grant(principal_id,capability_id) VALUES
-        ('coach','ulc-linz:module:kindertraining:view'),('coach','ulc-linz:module:kindertraining:edit'),('view-only','ulc-linz:module:kindertraining:view'),('edit-only','ulc-linz:module:kindertraining:edit');
+        ('coach','ulc-linz:module:kindertraining:view'),('coach','ulc-linz:module:kindertraining:edit'),('view-only','ulc-linz:module:kindertraining:view'),('edit-only','ulc-linz:module:kindertraining:edit'),('admin-direct','ulc-linz:module:kindertraining:view'),('admin-direct','ulc-linz:module:kindertraining:edit'),('admin-direct-edit','ulc-linz:module:kindertraining:edit'),('admin-direct-view','ulc-linz:module:kindertraining:view');
       INSERT INTO appbasis_permission_principal_revoke(principal_id,capability_id) VALUES ('admin-revoked','ulc-linz:module:kindertraining:edit');
     `);
   },120000);
@@ -111,7 +111,8 @@ else describe("AP14 V24 and isolated V25 candidate",()=>{
     const {session}=await repo.ensureScheduledSession("club","kindertraining","ulc-linz-irg",String(day));
     const write=(state:"maybe"|"attending"|"not_attending",revision:number|null)=>repo.saveRegistration("club",session.id,"shared",state,revision,"coach",null);
     expect(await write("maybe",null)).toMatchObject({revision:1});
-    const ids=["coach","view-only","edit-only","neither","admin-revoked","admin-inherited","athlete-user"];
+    await sql.unsafe("UPDATE appbasis_permission_role SET state='inactive' WHERE role_id='ulc-linz:admin'");
+    const ids=["coach","view-only","edit-only","neither","admin-revoked","admin-inherited","admin-direct","admin-direct-edit","admin-direct-view","athlete-user"];
     const legacy=await Promise.all(ids.map(async id=>[await allowed(id,old("view")),await allowed(id,old("edit"))]));
     const candidate=await readFile(new URL("../proposals/ap14/migrations/0024_ulc_linz_irrgeher_staff_permission.sql",import.meta.url),"utf8");
     // Abort immediately if any canonical writer already holds a permission row lock.
@@ -154,9 +155,20 @@ else describe("AP14 V24 and isolated V25 candidate",()=>{
       const staff=id!=="athlete-user";
       expect([await allowed(id,irg("view")),await allowed(id,irg("edit"))]).toEqual([staff&&before[0]&&before[1],staff&&before[1]]);
     }
+    // P2: inactive role inheritance cannot replace explicit rights or grant
+    // a view where only one of the two prerequisite direct grants exists.
+    expect([await allowed("admin-direct",irg("view")),await allowed("admin-direct",irg("edit"))]).toEqual([true,true]);
+    expect([await allowed("admin-direct-edit",irg("view")),await allowed("admin-direct-edit",irg("edit"))]).toEqual([false,true]);
+    expect([await allowed("admin-direct-view",irg("view")),await allowed("admin-direct-view",irg("edit"))]).toEqual([false,false]);
+    expect([await allowed("admin-inherited",irg("view")),await allowed("admin-inherited",irg("edit"))]).toEqual([false,false]);
     expect(await sql.unsafe("SELECT capability_id FROM appbasis_permission_principal_grant WHERE principal_id='admin-inherited'")).toHaveLength(0);
+    expect(await sql.unsafe("SELECT capability_id FROM appbasis_permission_principal_revoke WHERE principal_id='admin-inherited'")).toHaveLength(0);
+    await sql.unsafe("UPDATE appbasis_permission_role SET state='active' WHERE role_id='ulc-linz:admin'");
+    expect([await allowed("admin-inherited",irg("view")),await allowed("admin-inherited",irg("edit"))]).toEqual([true,true]);
+    expect([await allowed("admin-revoked",irg("view")),await allowed("admin-revoked",irg("edit"))]).toEqual([false,false]);
     await sql.unsafe("DELETE FROM appbasis_permission_role_capability WHERE role_id='ulc-linz:admin' AND capability_id='ulc-linz:module:irrgeher:edit'");
     expect(await allowed("admin-inherited",irg("edit"))).toBe(false);
+    expect(await allowed("admin-direct",irg("edit"))).toBe(true);
     expect(await allowed("admin-inherited",old("edit"))).toBe(true);
     await sql.unsafe("INSERT INTO appbasis_permission_principal_revoke(principal_id,capability_id) VALUES ('coach','ulc-linz:module:kindertraining:edit')");
     expect(await write("attending",1)).toMatchObject({revision:2});
