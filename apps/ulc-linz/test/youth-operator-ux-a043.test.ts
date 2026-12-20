@@ -19,11 +19,13 @@ describe("Operator refinement: youth attendance and navigation", () => {
       'data-attendance-target="kids"',
       'data-attendance-target="u12"',
       'data-attendance-target="u14"',
-      'data-attendance-target="kindertraining"',
+      'data-attendance-group="irrgeher" data-attendance-target="registration"',
     ];
     expect(targets.map((target) => section.indexOf(target)))
       .toEqual([...targets.map((target) => section.indexOf(target))].sort((a, b) => a - b));
     expect(targets.every((target) => section.includes(target))).toBe(true);
+    expect(section.match(/data-attendance-target="/g)).toHaveLength(4);
+    expect(section).not.toContain('data-attendance-target="kindertraining"');
     expect(section).not.toMatch(/<small>Anwesenheit/);
     expect(ULC_LINZ_APP_SCRIPT).toContain('choice.hidden = !available;');
     expect(ULC_LINZ_APP_SCRIPT).toContain('choice.disabled = !available;');
