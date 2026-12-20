@@ -24,7 +24,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {presentationPath,requiresIndependentReview,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+import {presentationPath,requiresIndependentReview,AP14_MODE,AP14_BRANCH,AP14_MAIN,AP14_BASE,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
@@ -436,7 +436,9 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     run:await github("/actions/runs/"+F31_FAILED_RUN),
     jobs:await github("/actions/runs/"+F31_FAILED_RUN+"/jobs?per_page=100&page=1"),
   }):false;
-  const maintenanceCandidate=ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
+  const ap14Candidate=pr.head.ref===AP14_BRANCH;
+  if(ap14Candidate)must(!reconciled&&requirePolicy&&baseline.sourceSha===AP14_BASE.sourceSha&&compare.status==="ahead"&&compare.total_commits===2&&compare.commits?.[0]?.sha===AP14_MAIN&&compare.commits?.[1]?.sha===sha&&branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,"AP14 requires unique policy PR after exact source squash");
+  const maintenanceCandidate=ap14Candidate||ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
@@ -619,7 +621,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
       const verifiedSourceTree=pinnedDocs||(opsCandidate&&inertDocs)
         ?verifiedDocumentationTree
-        :ap13Recovery||ap12Candidate||opsCandidate||additiveBootstrapCandidate
+        :ap14Candidate||ap13Recovery||ap12Candidate||opsCandidate||additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :ap57Candidate
@@ -640,7 +642,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:ap14Candidate?AP14_MODE:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(ap12Candidate?{liveSourceSha:liveBaseline.sourceSha,liveChanges:fullChanges,
@@ -671,6 +673,15 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
+  }
+  if(ap14Candidate){
+    ap13OwnerContract(path=>exactGitText(sha,path));
+    maintenanceEvidence={...maintenanceEvidence,verifiedFinalPRGates,finalPolicyRequired:requirePolicy,
+      verifiedOwnerContract:true,reviewBase:git("merge-base","--all",AP14_MAIN,pr.head.sha).trim(),
+      squashParent:git("show","-s","--format=%P",sha).trim(),
+      appTree:git("rev-parse",sha+":apps/ulc-linz").trim(),
+      verifiedFinalSourceTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
+        mergedSha:sha,previousSha:AP14_MAIN,files:maintenanceEvidence.finalChanges})};
   }
   if(ap13Recovery){
     must(maintenanceEvidence?.mode===AP13_MODE&&branchPrs.length===1&&
@@ -1050,7 +1061,7 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
-  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE,
+  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
   let dbEvidence;

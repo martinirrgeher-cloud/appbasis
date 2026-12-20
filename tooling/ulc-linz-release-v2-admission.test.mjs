@@ -1259,3 +1259,27 @@ test("AP17 policy bootstrap requires the exact signed AP13.2 baseline, review an
     {ap13Evidence:{}},{ap131Evidence:{}},{ap132Evidence:{}},{presentation:{}},
     {compare:{...candidate.compare,commits:[{sha:SHA,parents:[{sha:PREVIOUS}]}]}}])fail({...candidate,...override});
 });
+
+import {AP14_MODE,AP14_BRANCH,AP14_BASE,AP14_MAIN,AP14_HEAD,AP14_APP_TREE,AP14_SOURCE_PATHS,AP14_POLICY_PATHS} from "./ulc-linz-release-v2-admission.mjs";
+test("AP14 exact worker-first admission includes both reviews and leaves V25 unactivated",()=>{
+  const prior={...maintenancePr(1027,AP14_MAIN,AP14_HEAD),head:{sha:AP14_HEAD,ref:"ap14-ap15/masterdata"}};
+  const segment={pr:prior,previousSha:AP14_BASE.sourceSha,changes:AP14_SOURCE_PATHS,verifiedPRGates:true,
+    verifiedReview:true,verifiedMainCI:true,verifiedSourceTree:true};
+  const evidence={mode:AP14_MODE,segments:[segment],finalChanges:AP14_POLICY_PATHS,
+    verifiedFinalPRGates:true,verifiedFinalSourceTree:true,finalPolicyRequired:true,verifiedOwnerContract:true,
+    reviewBase:AP14_MAIN,squashParent:AP14_MAIN,appTree:AP14_APP_TREE};
+  const candidate={...good,baseline:AP14_BASE,pr:{...pr,head:{sha:HEAD,ref:AP14_BRANCH}},
+    compare:{status:"ahead",total_commits:2,commits:[{sha:AP14_MAIN,parents:[{sha:AP14_BASE.sourceSha}]},{sha:SHA,parents:[{sha:AP14_MAIN}]}]},
+    changes:[...AP14_SOURCE_PATHS,...AP14_POLICY_PATHS],maintenanceEvidence:evidence,
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA};
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,AP14_MODE);assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.additiveMigration,undefined);
+  for(const key of Object.keys(AP14_BASE))fail({...candidate,baseline:{...AP14_BASE,[key]:null}});
+  for(const key of Object.keys(evidence))fail({...candidate,maintenanceEvidence:{...evidence,[key]:null}});
+  for(const key of Object.keys(segment))fail({...candidate,maintenanceEvidence:{...evidence,segments:[{...segment,[key]:null}]}});
+  for(const override of [{pr},{compare},{mainCiPassed:false},{issueComments:[]},
+    {issueComments:[summary(PREVIOUS)]},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED"},
+    {changes:candidate.changes.slice(1)},{changes:[...candidate.changes,{path:"apps/ulc-linz/appbasis.database.json",status:"M"}]},
+    {maintenanceEvidence:undefined},{presentation:{}},{additiveEvidence:{}}])fail({...candidate,...override});
+});
