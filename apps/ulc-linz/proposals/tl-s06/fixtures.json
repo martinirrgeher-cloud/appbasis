@@ -1,0 +1,177 @@
+{
+  "masterdata": {
+    "audience": "ulc-linz:timinglab:v1",
+    "organizationId": "org-test",
+    "partitionId": "synthetic-session",
+    "groups": [
+      {
+        "id": "g1",
+        "name": "Gruppe 1"
+      },
+      {
+        "id": "g2",
+        "name": "Gruppe 2"
+      }
+    ],
+    "athletes": [
+      {
+        "id": "a1",
+        "firstName": "Test",
+        "lastName": "Eins",
+        "groupIds": [
+          "g1",
+          "g2"
+        ]
+      }
+    ],
+    "catalog": {
+      "revision": 7,
+      "disciplines": [
+        {
+          "id": "sprint",
+          "name": "Sprint",
+          "active": true
+        }
+      ],
+      "schemas": [
+        {
+          "id": "one",
+          "name": "Zwischenzeit",
+          "active": true,
+          "labels": [
+            "Marke",
+            "Ziel"
+          ],
+          "disciplineIds": [
+            "sprint"
+          ]
+        }
+      ],
+      "distanceSchemas": [
+        {
+          "id": "track",
+          "name": "Bahn",
+          "active": true,
+          "disciplineIds": []
+        }
+      ]
+    },
+    "canPublish": true
+  },
+  "publish": {
+    "audience": "ulc-linz:timinglab:v1",
+    "confirm": "training-complete",
+    "attempts": [
+      {
+        "id": "run-0001",
+        "source": "light-gate",
+        "assignment": "athlete",
+        "organizationId": "org-test",
+        "athleteId": "a1",
+        "groupId": "g1",
+        "date": "2026-12-20",
+        "catalogRevision": 7,
+        "disciplineId": "sprint",
+        "schemaId": "one",
+        "distanceSchemaId": "track",
+        "courseMm": 60000,
+        "generalNote": "Synthetische Einheit",
+        "individualNote": "Versuch 1",
+        "splits": [
+          {
+            "distanceMm": 20000,
+            "elapsedMs": 3012,
+            "sectionMs": 3012
+          },
+          {
+            "distanceMm": 59980,
+            "elapsedMs": 8456,
+            "sectionMs": 5444
+          }
+        ]
+      }
+    ]
+  },
+  "created": {
+    "results": [
+      {
+        "id": "run-0001",
+        "status": "created"
+      }
+    ]
+  },
+  "retry": {
+    "results": [
+      {
+        "id": "run-0001",
+        "status": "duplicate"
+      }
+    ]
+  },
+  "denied": {
+    "error": "denied"
+  },
+  "range": {
+    "from": "2026-12-01",
+    "to": "2026-12-31"
+  },
+  "delete": {
+    "organizationId": "org-test",
+    "partitionId": "synthetic-session",
+    "id": "run-0001",
+    "confirm": true
+  },
+  "handshake": {
+    "type": "timinglab-ready",
+    "audience": "ulc-linz:timinglab:v1"
+  },
+  "link": {
+    "appOrigin": "https://timing.invalid",
+    "token": "<ephemeral-token>",
+    "expires": 1797768600000,
+    "partitionId": "synthetic-session",
+    "organizationId": "org-test",
+    "audience": "ulc-linz:timinglab:v1"
+  },
+  "statistics": {
+    "organizationId": "org-test",
+    "partitionId": "synthetic-session",
+    "canDelete": true,
+    "measurements": [
+      {
+        "id": "run-0001",
+        "source": "light-gate",
+        "assignment": "athlete",
+        "organizationId": "org-test",
+        "athleteId": "a1",
+        "groupId": "g1",
+        "date": "2026-12-20",
+        "catalogRevision": 7,
+        "disciplineId": "sprint",
+        "schemaId": "one",
+        "distanceSchemaId": "track",
+        "courseMm": 60000,
+        "generalNote": "Synthetische Einheit",
+        "individualNote": "Versuch 1",
+        "splits": [
+          {
+            "distanceMm": 20000,
+            "elapsedMs": 3012,
+            "sectionMs": 3012
+          },
+          {
+            "distanceMm": 59980,
+            "elapsedMs": 8456,
+            "sectionMs": 5444
+          }
+        ],
+        "firstName": "Test",
+        "lastName": "Eins",
+        "method": "Lichtschranke",
+        "schema": "Zwischenzeit",
+        "discipline": "Sprint",
+        "distanceSchema": "Bahn"
+      }
+    ]
+  }
+}

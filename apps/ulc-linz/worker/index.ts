@@ -126,6 +126,8 @@ import { UlcUserAccessError } from "./user-admin-access";
 import { activeRoleProfiles, roleProfileOptions, UlcRoleProfileError } from "./role-profile-catalog";
 import { UlcFunctionaryProvisioningError } from "./functionary-user-provisioning";
 import { UlcUserAccountError } from "./user-admin-accounts";
+import { timingLabHttp } from "./timinglab-http";
+import { prefix as timingPrefix, type TimingLab } from "./timinglab";
 import { videoLabHttpResponse, videoLabPreflightResponse } from "./videolab-http";
 import { generatedUiResponse } from "./ui";
 import {
@@ -227,10 +229,15 @@ export function createGeneratedWorker(
   runtimeFactory: GeneratedRuntimeFactory =
     createGeneratedPostgresApplicationRuntime,
   timingOptions: UlcB04WorkerTimingOptions = {},
+  isolatedTimingLab?: TimingLab,
 ) {
   return Object.freeze({
     async fetch(request: Request, env: unknown): Promise<Response> {
       const url = new URL(request.url);
+      // TL-S06: isolated injection only. No environment binding can enable live publication.
+      if (url.pathname.startsWith(timingPrefix + "/")) {
+        return timingLabHttp(request, isolatedTimingLab);
+      }
       const videoPreflight = videoLabPreflightResponse(request, url);
       if (videoPreflight !== null) return videoPreflight;
       const staticUiResponse = generatedUiResponse(request);
