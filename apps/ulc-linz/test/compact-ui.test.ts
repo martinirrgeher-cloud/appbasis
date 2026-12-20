@@ -18,7 +18,7 @@ describe("ULC E4D.5 compact mobile layout", () => {
     expect(primary).not.toContain('data-nav-view="registration"');
     expect(primary).not.toContain('data-nav-view="training-plans"');
     expect(ULC_LINZ_APP_HTML).toContain(
-      'data-nav-view="registration" data-nav-priority="1" hidden disabled>Anmeldung',
+      'data-attendance-target="registration" hidden disabled',
     );
     expect(ULC_LINZ_APP_HTML).toContain(
       'data-nav-view="training-plans" data-nav-priority="3" hidden disabled>Planung',

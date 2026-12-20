@@ -254,8 +254,7 @@ function isTrainingPlanSavedBlockTemplate(value) {
     value.currentRevision === 1 &&
     typeof value.name === "string" &&
     value.name.length > 0 &&
-    typeof value.audienceId === "string" &&
-    value.audienceId.length > 0 &&
+    (value.audienceId === null || (typeof value.audienceId === "string" && value.audienceId.length > 0)) &&
     typeof value.audienceName === "string" &&
     value.audienceName.length > 0 &&
     (value.durationMinutes === null ||

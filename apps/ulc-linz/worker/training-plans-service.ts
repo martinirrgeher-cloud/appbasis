@@ -34,6 +34,7 @@ export interface UlcTrainingPlanSubject {
   readonly firstName: string;
   readonly lastName: string;
   readonly displayName: string;
+  readonly groupIds?: readonly string[];
 }
 
 interface RegistrationSummary {
@@ -182,7 +183,7 @@ export interface UlcTrainingPlanBlockTemplateAudience {
 }
 
 export interface HistorySources {
-  readonly historySources?: readonly { planId: string; revision: number }[];
+  readonly historySources?: readonly { planId: string; revision: number; subjectId?:string; planDate?:string }[];
 }
 
 export interface SaveTrainingPlanBlockTemplateInput {
@@ -190,7 +191,11 @@ export interface SaveTrainingPlanBlockTemplateInput {
   readonly blockItemId: string;
   readonly exerciseIds?: readonly string[];
   readonly expectedRevision: number;
-  readonly audienceId: string;
+  readonly audienceId?: string;
+  readonly audienceIds?: readonly string[];
+  readonly category?: string | null;
+  readonly durationMinutes?: number | null;
+  readonly note?: string | null;
   readonly name?: string;
 }
 
@@ -198,7 +203,8 @@ export interface UlcTrainingPlanSavedBlockTemplate {
   readonly id: string;
   readonly currentRevision: number;
   readonly name: string;
-  readonly audienceId: string;
+  readonly audienceId: string | null;
+  readonly note?: string | null;
   readonly audienceName: string;
   readonly durationMinutes: number | null;
   readonly exerciseCount: number;
@@ -291,7 +297,7 @@ export interface UlcTrainingPlanService {
     blockTemplates: readonly UlcTrainingPlanBlockTemplateSummary[];
   }>>;
   listSubjects(
-    organizationId: string,
+    organizationId: string, date?: string,
   ): Promise<readonly UlcTrainingPlanSubject[]>;
   listOverviewGroups(
     organizationId: string,
@@ -386,6 +392,7 @@ export function createUlcTrainingPlanService({
   attendance,
   blocks,
   overview,
+  focusCategories,
   verifiedUsageBooking,
 }: {
   plans: TrainingPlanService;
@@ -394,6 +401,7 @@ export function createUlcTrainingPlanService({
   attendance: UlcTrainingPlanAttendanceReader;
   blocks: UlcTrainingPlanBlockReader;
   overview?: UlcTrainingPlanOverviewReader;
+  focusCategories?: (organizationId:string)=>Promise<readonly string[]>;
   /** Deliberately absent from the current runtime until schema v6 and lifecycle gates pass. */
   verifiedUsageBooking?: UlcTrainingPlanVerifiedUsageBooking;
 }): UlcTrainingPlanService {
@@ -431,11 +439,20 @@ export function createUlcTrainingPlanService({
     );
   }
 
-  async function listSubjects(
-    organizationId: string,
-  ): Promise<readonly UlcTrainingPlanSubject[]> {
-    return activeSubjects(
-      await masterdata.readOrganizationSnapshot(organizationId), organizationId);
+  async function listSubjects(organizationId: string, date?: string): Promise<readonly UlcTrainingPlanSubject[]> {
+    const snapshot = await masterdata.readOrganizationSnapshot(organizationId);
+    const subjects = activeSubjects(snapshot, organizationId);
+    if (!date) return subjects;
+    const groups = new Set(activeOverviewGroups(snapshot, organizationId).map(group => group.id));
+    const byAthlete = new Map<string, Set<string>>();
+    for (const m of snapshot.athleteGroupMemberships ?? []) {
+      if (m.organizationId !== organizationId || !groups.has(m.groupId) ||
+          m.startedOn > date || (m.endedOn !== null && m.endedOn < date)) continue;
+      const ids = byAthlete.get(m.athleteId) ?? new Set<string>();
+      ids.add(m.groupId);
+      byAthlete.set(m.athleteId, ids);
+    }
+    return subjects.map(subject => ({...subject, groupIds:[...(byAthlete.get(subject.id) ?? [])]}));
   }
 
   async function listOverviewGroups(
@@ -784,17 +801,34 @@ export function createUlcTrainingPlanService({
     }
   }
 
-  async function verifiedHistory(org: string, draft: TrainingPlanDraft, input: HistorySources) {
+  async function verifiedHistory(org: string, draft: TrainingPlanDraft, input: HistorySources,
+    current?: TrainingPlanSnapshot) {
     const history: TrainingPlanRevision[] = [];
     for (const ref of input.historySources ?? []) {
       const source = await plans.findCurrent(org, ref.planId);
-      if (!source || source.subjectId !== draft.subjectId || source.planDate >= draft.planDate) {
+      // Old local backups only identified earlier plans of the same athlete.
+      const legacy = ref.subjectId === undefined && ref.planDate === undefined;
+      if (!source || source.organizationId !== org || source.id !== ref.planId ||
+          (source.subjectId === draft.subjectId && source.planDate === draft.planDate) ||
+          (legacy ? source.subjectId !== draft.subjectId || source.planDate >= draft.planDate :
+            source.subjectId !== ref.subjectId || source.planDate !== ref.planDate)) {
         throw new TrainingPlanValidationError("Invalid history scope.");
       }
-      const revision = source.currentRevision === ref.revision ? source.revision :
-        await plans.findRevision(org, source.id, ref.revision);
-      if (!revision) throw new TrainingPlanValidationError("Missing historical revision.");
-      history.push(revision);
+      await assertActiveSubject(org, source.subjectId);
+      if (source.currentRevision !== ref.revision)
+        throw new TrainingPlanConflictError(ref.revision, source.currentRevision);
+      history.push(source.revision);
+    }
+    if (focusCategories && draft.focuses?.length) {
+      const active = new Set(await focusCategories(org));
+      // Preserve historical labels, but do not turn one old name into a new category.
+      const retained = [current?.revision, ...history].flatMap(r => (r?.focuses ?? []).map(f => f.name));
+      for (const {name} of draft.focuses) {
+        if (active.has(name)) continue;
+        const index = retained.indexOf(name);
+        if (index < 0) throw new TrainingPlanValidationError("Unknown training focus category.");
+        retained.splice(index, 1);
+      }
     }
     return history;
   }
@@ -840,6 +874,7 @@ export function createUlcTrainingPlanService({
       );
     }
 
+    await assertActiveSubject(organizationId, current.subjectId);
     const planBlock = input.exerciseIds !== undefined
       ? selectedFocusExercises(current.revision, input.blockItemId, input.exerciseIds)
       : current.revision.items.find(
@@ -867,15 +902,14 @@ export function createUlcTrainingPlanService({
         )
         .map((item) => [item.id, item] as const),
     );
-    const audience = audiences.find(
-      (candidate) => candidate.id === input.audienceId,
-    );
-    if (audience === undefined) {
-      throw new UlcTrainingPlanTemplateSaveError(
-        "audience-unavailable",
-        input.audienceId,
-      );
-    }
+    const ids = input.audienceIds ?? (input.audienceId ? [input.audienceId] : undefined);
+    if (!ids || (input.audienceIds && input.audienceId !== undefined) ||
+        new Set(ids).size !== ids.length) throw new TrainingPlanValidationError("Invalid audiences.");
+    const names = ids.map(id => {
+      const audience = audiences.find(candidate => candidate.id === id);
+      if (!audience) throw new UlcTrainingPlanTemplateSaveError("audience-unavailable", id);
+      return audience.name;
+    });
 
     const exercises = planBlock.exercises.map((exercise) =>
       trainingBlockExerciseFromPlan(
@@ -885,9 +919,10 @@ export function createUlcTrainingPlanService({
     );
     const created = await blocks.create(organizationId, {
       name: input.name ?? planBlock.name,
-      audienceId: audience.id,
-      durationMinutes: planBlock.durationMinutes,
-      note: planBlock.note,
+      ...(input.audienceIds ? { audienceIds: ids } : { audienceId: ids[0]! }),
+      ...(input.category !== undefined && { category: input.category }),
+      durationMinutes: input.durationMinutes === undefined ? planBlock.durationMinutes : input.durationMinutes,
+      note: input.note === undefined ? planBlock.note : input.note,
       exercises,
     });
 
@@ -895,8 +930,9 @@ export function createUlcTrainingPlanService({
       id: created.id,
       currentRevision: created.currentRevision,
       name: created.revision.name,
-      audienceId: audience.id,
-      audienceName: audience.name,
+      audienceId: ids[0] ?? null,
+      audienceName: names.join(", ") || "Vereinsweit",
+      ...(input.audienceIds && {note:created.revision.note}),
       durationMinutes: created.revision.durationMinutes,
       exerciseCount: created.revision.exercises.length,
     });
@@ -1164,6 +1200,7 @@ export function createUlcTrainingPlanService({
         );
       }
 
+      await assertActiveSubject(organizationId, current.subjectId);
       const rawItems = input.items ?? [];
       const draft = normalizeTrainingPlanDraft({
         subjectId: current.subjectId,
@@ -1181,7 +1218,7 @@ export function createUlcTrainingPlanService({
         current,
         draft.items,
         rawItems,
-        await verifiedHistory(organizationId, draft, input),
+        await verifiedHistory(organizationId, draft, input, current),
       );
       const saved = await plans.update(
         organizationId,
@@ -1213,6 +1250,9 @@ export function createUlcTrainingPlanService({
           source.currentRevision,
         );
       }
+      if (source.organizationId !== organizationId || source.id !== sourcePlanId)
+        throw new TrainingPlanValidationError("Invalid copy source.");
+      await assertActiveSubject(organizationId, source.subjectId);
       await assertActiveSubject(organizationId, targetSubjectId);
       const saved = await plans.copyCurrentTo(
         organizationId,

@@ -44,7 +44,7 @@ describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", 
 
   it("keeps coach attendance separate from athlete self-registration", () => {
     expect(ULC_LINZ_APP_HTML).toContain('data-attendance-group="irrgeher"');
-    expect(ULC_LINZ_APP_HTML).toContain('data-nav-view="registration"');
+    expect(ULC_LINZ_APP_HTML).toContain('data-attendance-target="registration" hidden disabled');
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       'findAttendanceTrainingGroup(choice.dataset.attendanceGroup || "") !== null',
     );

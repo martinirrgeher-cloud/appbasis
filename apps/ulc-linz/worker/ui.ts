@@ -163,12 +163,14 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
               <strong>U14</strong>
             </button>
             <button class="app-nav__attendance-item" type="button" data-attendance-target="kindertraining" data-attendance-group="irrgeher" hidden disabled>
-              <strong>Gruppe Irrgeher</strong>
+              <strong>Gruppe Irrgeher</strong> · Ist-Anwesenheit
+            </button>
+            <button class="app-nav__attendance-item" type="button" data-attendance-target="registration" hidden disabled>
+              <strong>Anmeldung</strong>
             </button>
           </div>
           ${ULC_YOUTH_CATEGORY_HTML}
           <div class="app-nav__overflow" id="app-nav-overflow" aria-label="Weitere Bereiche" hidden>
-            <button class="app-nav__link" type="button" data-nav-view="registration" data-nav-priority="1" hidden disabled>Anmeldung</button>
             <button class="app-nav__link" type="button" data-nav-view="training-plans" data-nav-priority="3" hidden disabled>Planung</button>
             <section class="app-nav__group" data-nav-group="training" aria-label="Trainingsinhalte" hidden>
               <h3 class="app-nav__group-title">Trainingsinhalte</h3>
@@ -737,6 +739,7 @@ ${ULC_START_HELP_HTML}
               <p class="summary">Gib für deine Trainingsgruppen an, ob du kommst.</p>
             </section>
 
+            <button type="button" class="button button--secondary" id="irg-show-actual" hidden>Gruppe Irrgeher · Ist-Anwesenheit</button>
             <p class="message message--error" id="registration-message" role="alert" hidden></p>
             <p class="message message--success" id="registration-success" role="status" hidden></p>
 
@@ -792,6 +795,7 @@ ${ULC_KIDS_HTML}
                 aria-label="Kindertraining-Kategorien bearbeiten" title="Kindertraining-Kategorien">⚙</button>
             </header>
 
+            <button type="button" class="button button--secondary" id="irg-show-registration" data-open-view="registration" hidden>Gruppe Irrgeher · Anmeldung</button>
             <p class="message message--error" id="kindertraining-message" role="alert" hidden></p>
             <p class="message message--success" id="kindertraining-success" role="status" hidden></p>
 
@@ -3174,7 +3178,11 @@ elements.kindertrainingWeekNext?.addEventListener("click", () => void moveKinder
 elements.kindertrainingWeekCurrent?.addEventListener("click", () => void moveKindertrainingWeek(0));
 elements.kindertrainingWeekReload?.addEventListener("click", () => void reloadKindertrainingWeek());
 elements.kindertrainingWeekSave?.addEventListener("click", () => void saveKindertrainingWeek());
-elements.kindertrainingGroup?.addEventListener("change", () => void handleKindertrainingWeekGroupChange());
+document.querySelector("#irg-show-actual")?.addEventListener("click", () => void navigateToAttendanceGroup("irrgeher"));
+elements.kindertrainingGroup?.addEventListener("change", async () => {
+  await handleKindertrainingWeekGroupChange();
+  syncIrrgeherViews();
+});
 elements.kindertrainingWeekDays?.addEventListener("click", handleKindertrainingWeekClick);
 elements.kindertrainingWeekDays?.addEventListener("change", handleKindertrainingWeekChange);
 elements.kindertrainingWeekDays?.addEventListener("input", handleKindertrainingWeekInput);
@@ -3409,7 +3417,9 @@ for (const control of document.querySelectorAll("[data-attendance-target]")) {
   control.addEventListener("click", () => {
     if (control.disabled || control.hidden) return;
     setAppNavAttendanceOpen(false);
-    if (control.dataset.attendanceTarget === "u12") {
+    if (control.dataset.attendanceTarget === "registration") {
+      void navigateAppSection("registration");
+    } else if (control.dataset.attendanceTarget === "u12") {
       void navigateAppSection("u12");
     } else if (control.dataset.attendanceTarget === "u14") {
       void navigateAppSection("u14");
@@ -3953,7 +3963,7 @@ function isAppNavigationAvailable(section) {
   if (section === "masterdata") return masterdataReady;
   if (section === "users") return userAdminReady;
   if (section === "registration") return selfRegistrationReady;
-  if (section === "attendance") return u12Ready || u14Ready || kidsReady ||
+  if (section === "attendance") return selfRegistrationReady || u12Ready || u14Ready || kidsReady ||
     (kindertrainingReady &&
       (findAttendanceTrainingGroup("kindertraining") !== null ||
        findAttendanceTrainingGroup("irrgeher") !== null));
@@ -4057,6 +4067,7 @@ async function navigateToAttendanceGroup(kind) {
   } else if (kindertrainingLoadedGroupId !== group.id) {
     await loadKindertrainingWeek();
   }
+  syncIrrgeherViews();
 }
 
 function setAppNavMoreOpen(open) {
@@ -4077,7 +4088,7 @@ function setAppNavMoreOpen(open) {
 
 function syncAppNavigationActive(section) {
   const navigationSection = section === "countdown" ? "useful" :
-    (["u12", "u14", "kids", "kindertraining"].includes(section)) ? "attendance" : section;
+    (["u12", "u14", "kids", "kindertraining", "registration"].includes(section)) ? "attendance" : section;
   for (const control of document.querySelectorAll("[data-nav-view]")) {
     control.classList.toggle(
       "is-active",
@@ -4094,7 +4105,16 @@ function syncAppNavigationActive(section) {
   }
 }
 
+function syncIrrgeherViews() {
+  const group = findAttendanceTrainingGroup("irrgeher");
+  const both = selfRegistrationReady && group?.attendanceMode === "self_registration";
+  document.querySelector("#irg-show-actual").hidden = !both;
+  document.querySelector("#irg-show-registration").hidden =
+    !both || elements.kindertrainingGroup?.value !== group.id;
+}
+
 function refreshAppAvailability() {
+  syncIrrgeherViews();
   refreshAppNavigation();
   const profileTab = document.querySelector('[data-masterdata-tab="role-profiles"]');
   if (profileTab) {
@@ -4114,7 +4134,8 @@ function refreshAppAvailability() {
   }
   for (const choice of document.querySelectorAll("[data-attendance-target]")) {
     const target = choice.dataset.attendanceTarget || "";
-    const available = target === "u12" ? u12Ready :
+    const available = target === "registration" ? selfRegistrationReady :
+      target === "u12" ? u12Ready :
       target === "u14" ? u14Ready :
       target === "kids" ? kidsReady :
       target === "categories" ? (u12Ready || kindertrainingReady || u14Ready) :

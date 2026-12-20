@@ -578,8 +578,12 @@ async function navigateTrainingPlanGroupAthlete(delta) {
   await openTrainingPlanFromOverview(target.subject.id, date);
 }
 
+let distributionPeople = [];
 function closeTrainingPlanDistribution() {
   if (trainingPlanDistributeBusy) return false;
+  distributionPeople = [];
+  const group = document.querySelector("#plan-target-group");
+  if (group) group.transferToken = null;
   if (trainingPlanElements.distribute) {
     trainingPlanElements.distribute.hidden = true;
   }
@@ -597,7 +601,7 @@ function renderTrainingPlanDistribution() {
   date.disabled = trainingPlanDistributeBusy;
   if (!date.value) return;
 
-  for (const subject of trainingPlanSubjects) {
+  for (const subject of distributionPeople) {
     if (subject.id === trainingPlanSelectedSubjectId && date.value === trainingPlanEditorDate) continue;
     const row = { subject };
     const cell = trainingPlanOverview?.rows.find(r => r.subject.id === subject.id)
@@ -676,8 +680,13 @@ async function openTrainingPlanDistribution() {
     trainingPlanElements.save?.focus();
     return;
   }
-  document.querySelector("#plan-target-date").value = trainingPlanEditorDate;
-  renderTrainingPlanDistribution();
+  const date = document.querySelector("#plan-target-date");
+  const group = document.querySelector("#plan-target-group");
+  date.value = trainingPlanEditorDate;
+  void installPlanTransferFilter(group,date,people => {
+    distributionPeople = people;
+    renderTrainingPlanDistribution();
+  }, message => { trainingPlanElements.distributeList.textContent = message; });
   if (trainingPlanElements.distribute) {
     trainingPlanElements.distribute.hidden = false;
   }
@@ -695,7 +704,7 @@ async function distributeTrainingPlan() {
       "input[type='checkbox']:checked:not(:disabled)",
     ) || []),
   ].map((input) => input.value);
-  if (selected.length === 0) return;
+  if (!selected.length || selected.some(id => !distributionPeople.some(person => person.id === id))) return;
 
   const sourcePlanId = trainingPlanSelected.id;
   const expectedSourceRevision = trainingPlanSelected.currentRevision;
@@ -703,6 +712,7 @@ async function distributeTrainingPlan() {
   if (!targetDate) return;
   const generation = trainingPlanSessionGeneration;
   trainingPlanDistributeBusy = true;
+  document.querySelector("#plan-target-group").disabled = true;
   if (trainingPlanElements.distributeConfirm) {
     trainingPlanElements.distributeConfirm.disabled = true;
   }
@@ -780,6 +790,7 @@ async function distributeTrainingPlan() {
   } finally {
     if (generation !== trainingPlanSessionGeneration) return;
     trainingPlanDistributeBusy = false;
+    document.querySelector("#plan-target-group").disabled = false;
     if (trainingPlanElements.distributeConfirm) {
       trainingPlanElements.distributeConfirm.disabled = false;
     }
@@ -1342,11 +1353,13 @@ trainingPlanElements.note?.addEventListener("input", () => {
   markTrainingPlanDirty();
 });
 document.querySelector("#plan-history")?.addEventListener("click", loadPlanHistory);
-document.querySelector("#plan-target-date")?.addEventListener("change", renderTrainingPlanDistribution);
-document.querySelector("#plan-focus")?.addEventListener("click", () => {
-  if (!trainingPlansCanEdit || trainingPlanConflict || trainingPlanSaveBusy || !trainingPlanDraft) return;
+document.querySelector("#plan-focus")?.addEventListener("change", event => {
+  const name = event.target.value;
+  if (!trainingPlansCanEdit || trainingPlanConflict || trainingPlanSaveBusy || !trainingPlanDraft ||
+      !trainingBlockAvailableCategories().some(c => c.label === name)) return;
   const focuses = trainingPlanDraft.focuses ||= [];
-  focuses.push({name:"Schwerpunkt " + (focuses.length+1), start:trainingPlanDraft.items.length});
+  if (focuses.length >= 200) return;
+  focuses.push({name, start:trainingPlanDraft.items.length});
   markTrainingPlanDirty(true);
 });
 trainingPlanElements.addExercise?.addEventListener("click", () => {
@@ -1381,7 +1394,13 @@ trainingPlanElements.addTemplate?.addEventListener("click", () => {
 trainingPlanElements.saveTemplateName?.addEventListener("input", () => {
   refreshTrainingPlanSaveBackControls();
 });
-trainingPlanElements.saveTemplateAudience?.addEventListener("change", () => {
+trainingPlanElements.saveTemplateAudience?.addEventListener("click", event => {
+  const button = event.target.closest("[data-training-block-audience-id]");
+  if (!button || button.disabled || trainingPlanSaveBackBusy || !planOptionsReady) return;
+  const id = button.dataset.trainingBlockAudienceId;
+  if (id === "__clubwide__") planAudienceIds.clear();
+  else if (planAudienceIds.has(id)) planAudienceIds.delete(id);
+  else planAudienceIds.add(id);
   refreshTrainingPlanSaveBackControls();
 });
 trainingPlanElements.saveTemplateCancel?.addEventListener("click", () => {
