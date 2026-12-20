@@ -21,7 +21,7 @@ function extractRuntimeFunction(start: string, next: string) {
 }
 
 const trainingGroups: TrainingGroup[] = [
-  { id: "group-irrgeher", name: "Gruppe Irrgeher", attendanceMode: "trainer_roll_call" },
+  { id: "ulc-linz-irg", name: "Gruppe Irrgeher", attendanceMode: "trainer_roll_call" },
   { id: "group-kinder", name: "Kindertraining", attendanceMode: "trainer_roll_call" },
   { id: "group-self", name: "Preview Selbstanmeldung", attendanceMode: "self_registration" },
 ];
@@ -77,7 +77,7 @@ describe("ULC attendance: group overlay instead of an intermediate page", () => 
       (kind: string) => TrainingGroup | null;
 
     const lookup = makeLookup(trainingGroups, true);
-    expect(lookup("irrgeher")?.id).toBe("group-irrgeher");
+    expect(lookup("irrgeher")?.id).toBe("ulc-linz-irg");
     expect(lookup("kindertraining")?.id).toBe("group-kinder");
     expect(lookup("unknown")).toBeNull();
 
@@ -86,9 +86,9 @@ describe("ULC attendance: group overlay instead of an intermediate page", () => 
     // Switching who submits registration must never hide the trainer's
     // actual-attendance page for the same server-authorized group.
     const selfRegistration = makeLookup([
-      { id: "self-irrgeher", name: "Gruppe Irrgeher", attendanceMode: "self_registration" },
+      { id: "ulc-linz-irg", name: "Gruppe Irrgeher", attendanceMode: "self_registration" },
     ], true);
-    expect(selfRegistration("irrgeher")?.id).toBe("self-irrgeher");
+    expect(selfRegistration("irrgeher")?.id).toBe("ulc-linz-irg");
     const unrelatedGroup = makeLookup([
       { id: "other", name: "Preview Selbstanmeldung", attendanceMode: "self_registration" },
     ], true);
@@ -104,7 +104,7 @@ describe("ULC attendance: group overlay instead of an intermediate page", () => 
       "findAttendanceTrainingGroup", "kindertrainingLoading", "kindertrainingWeekSaving",
       "elements", "navigateAppSection", "handleKindertrainingWeekGroupChange",
       "kindertrainingLoadedGroupId", "loadKindertrainingWeek",
-      source + "\nreturn navigateToAttendanceGroup;",
+      "const syncIrrgeherViews=()=>{};\n" + source + "\nreturn navigateToAttendanceGroup;",
     ) as (
       find: (kind: string) => TrainingGroup | null,
       loading: boolean,
@@ -121,11 +121,11 @@ describe("ULC attendance: group overlay instead of an intermediate page", () => 
     const handleChange = vi.fn(async () => undefined);
     const load = vi.fn(async () => undefined);
     const find = (kind: string) => trainingGroups.find((g) =>
-      kind === "irrgeher" && g.id === "group-irrgeher") || null;
+      kind === "irrgeher" && g.id === "ulc-linz-irg") || null;
 
     await makeNavigate(find, false, false, elements, navigate, handleChange, "", load)("irrgeher");
     expect(navigate).toHaveBeenCalledWith("kindertraining", { deferKindertrainingLoad: true });
-    expect(elements.kindertrainingGroup.value).toBe("group-irrgeher");
+    expect(elements.kindertrainingGroup.value).toBe("ulc-linz-irg");
     expect(handleChange).toHaveBeenCalledOnce();
     expect(load).not.toHaveBeenCalled();
 

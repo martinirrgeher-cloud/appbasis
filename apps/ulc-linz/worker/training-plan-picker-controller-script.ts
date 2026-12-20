@@ -1,5 +1,6 @@
 /** B10: one ordered fragment of the SAME classic browser script; not a separate runtime module. */
-export const ULC_TRAINING_PLAN_PICKER_SCRIPT = `async function openTrainingPlanPicker(mode) {
+export const ULC_TRAINING_PLAN_PICKER_SCRIPT = `async function openTrainingPlanPicker(mode, focus = null) {
+  trainingPlanInsertFocus = focus;
   const generation = trainingPlanSessionGeneration;
   if (
     !trainingPlanDraft ||
@@ -318,7 +319,7 @@ async function handleTrainingPlanPickerClick(event) {
         candidate.isActive,
     );
     if (!item || !trainingPlanDraft || trainingPlanSaveBusy) return;
-    trainingPlanDraft.items.push(trainingPlanExerciseDraftFromCatalog(item));
+    insertPlanItem(trainingPlanExerciseDraftFromCatalog(item));
     markTrainingPlanDirty(true);
     trainingPlanSetSaveState("dirty", "Übung hinzugefügt");
     trainingPlanPickerRecordAdded("exercise:" + item.id);
@@ -387,7 +388,7 @@ function trainingPlanRemoveItem(index) {
     trainingPlanTemplateBusy ||
     trainingPlanSaveBackBusy
   ) return;
-  trainingPlanDraft.items.splice(index, 1);
+  removePlanItem(index);
   markTrainingPlanDirty(true);
 }
 

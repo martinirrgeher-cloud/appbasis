@@ -34,9 +34,20 @@ export interface UlcTrainingPlanSubject {
   readonly firstName: string;
   readonly lastName: string;
   readonly displayName: string;
+  readonly groupIds?: readonly string[];
+}
+
+interface RegistrationSummary {
+  readonly subjectId: string;
+  readonly groupId: string;
+  readonly groupName: string;
+  readonly date: string;
+  readonly intention: string;
 }
 
 export interface UlcTrainingPlanOverviewCell {
+  readonly intention?: string;
+  readonly focusNames?: readonly string[];
   readonly planDate: string;
   readonly planId: string | null;
   readonly durationMinutes: number;
@@ -50,6 +61,7 @@ export interface UlcTrainingPlanOverviewSummary {
   readonly planId: string;
   readonly durationMinutes: number;
   readonly exerciseCount: number;
+  readonly focusNames?: readonly string[];
 }
 
 export interface UlcTrainingPlanOverviewReader {
@@ -59,6 +71,8 @@ export interface UlcTrainingPlanOverviewReader {
     fromDate: string,
     toDate: string,
   ): PromiseLike<readonly UlcTrainingPlanOverviewSummary[]>;
+  listIntentions?(organizationId: string, groupIds: readonly string[], from: string, to: string,
+    subjectId?: string): Promise<readonly RegistrationSummary[]>;
   listAttendanceSummaries(
     organizationId: string,
     groupId: string,
@@ -168,11 +182,20 @@ export interface UlcTrainingPlanBlockTemplateAudience {
   readonly shortName: string | null;
 }
 
+export interface HistorySources {
+  readonly historySources?: readonly { planId: string; revision: number; subjectId?:string; planDate?:string }[];
+}
+
 export interface SaveTrainingPlanBlockTemplateInput {
   readonly planId: string;
   readonly blockItemId: string;
+  readonly exerciseIds?: readonly string[];
   readonly expectedRevision: number;
-  readonly audienceId: string;
+  readonly audienceId?: string;
+  readonly audienceIds?: readonly string[];
+  readonly category?: string | null;
+  readonly durationMinutes?: number | null;
+  readonly note?: string | null;
   readonly name?: string;
 }
 
@@ -180,7 +203,8 @@ export interface UlcTrainingPlanSavedBlockTemplate {
   readonly id: string;
   readonly currentRevision: number;
   readonly name: string;
-  readonly audienceId: string;
+  readonly audienceId: string | null;
+  readonly note?: string | null;
   readonly audienceName: string;
   readonly durationMinutes: number | null;
   readonly exerciseCount: number;
@@ -273,7 +297,7 @@ export interface UlcTrainingPlanService {
     blockTemplates: readonly UlcTrainingPlanBlockTemplateSummary[];
   }>>;
   listSubjects(
-    organizationId: string,
+    organizationId: string, date?: string,
   ): Promise<readonly UlcTrainingPlanSubject[]>;
   listOverviewGroups(
     organizationId: string,
@@ -284,10 +308,13 @@ export interface UlcTrainingPlanService {
       shortName: string | null;
     }>[]
   >;
+  listSubjectIntentions?(organization: string, groups: readonly string[], subject: string, start: string, end: string):
+    Promise<readonly RegistrationSummary[]>;
   groupWeekOverview(
     organizationId: string,
     groupId: string,
     weekStart: string,
+    includeRegistration?: boolean,
   ): Promise<UlcTrainingPlanGroupWeekOverview>;
   listForSubjectDateRange(
     organizationId: string,
@@ -327,13 +354,13 @@ export interface UlcTrainingPlanService {
   ): Promise<TrainingPlanSnapshot | undefined>;
   create(
     organizationId: string,
-    input: CreateTrainingPlanDraftInput,
+    input: CreateTrainingPlanDraftInput & HistorySources,
   ): Promise<TrainingPlanSnapshot>;
   update(
     organizationId: string,
     planId: string,
     expectedRevision: number,
-    input: UpdateTrainingPlanDraftInput,
+    input: UpdateTrainingPlanDraftInput & HistorySources,
   ): Promise<TrainingPlanSnapshot | undefined>;
   copyCurrentTo(
     organizationId: string,
@@ -365,6 +392,7 @@ export function createUlcTrainingPlanService({
   attendance,
   blocks,
   overview,
+  focusCategories,
   verifiedUsageBooking,
 }: {
   plans: TrainingPlanService;
@@ -373,6 +401,7 @@ export function createUlcTrainingPlanService({
   attendance: UlcTrainingPlanAttendanceReader;
   blocks: UlcTrainingPlanBlockReader;
   overview?: UlcTrainingPlanOverviewReader;
+  focusCategories?: (organizationId:string)=>Promise<readonly string[]>;
   /** Deliberately absent from the current runtime until schema v6 and lifecycle gates pass. */
   verifiedUsageBooking?: UlcTrainingPlanVerifiedUsageBooking;
 }): UlcTrainingPlanService {
@@ -410,11 +439,20 @@ export function createUlcTrainingPlanService({
     );
   }
 
-  async function listSubjects(
-    organizationId: string,
-  ): Promise<readonly UlcTrainingPlanSubject[]> {
-    return activeSubjects(
-      await masterdata.readOrganizationSnapshot(organizationId), organizationId);
+  async function listSubjects(organizationId: string, date?: string): Promise<readonly UlcTrainingPlanSubject[]> {
+    const snapshot = await masterdata.readOrganizationSnapshot(organizationId);
+    const subjects = activeSubjects(snapshot, organizationId);
+    if (!date) return subjects;
+    const groups = new Set(activeOverviewGroups(snapshot, organizationId).map(group => group.id));
+    const byAthlete = new Map<string, Set<string>>();
+    for (const m of snapshot.athleteGroupMemberships ?? []) {
+      if (m.organizationId !== organizationId || !groups.has(m.groupId) ||
+          m.startedOn > date || (m.endedOn !== null && m.endedOn < date)) continue;
+      const ids = byAthlete.get(m.athleteId) ?? new Set<string>();
+      ids.add(m.groupId);
+      byAthlete.set(m.athleteId, ids);
+    }
+    return subjects.map(subject => ({...subject, groupIds:[...(byAthlete.get(subject.id) ?? [])]}));
   }
 
   async function listOverviewGroups(
@@ -432,6 +470,7 @@ export function createUlcTrainingPlanService({
     organizationId: string,
     groupId: string,
     weekStart: string,
+    includeRegistration = false,
   ): Promise<UlcTrainingPlanGroupWeekOverview> {
     const start = requiredOverviewMonday(weekStart);
     const weekEnd = addOverviewDays(start, 6);
@@ -500,11 +539,15 @@ export function createUlcTrainingPlanService({
               planDate: plan.planDate,
               planId: plan.id,
               durationMinutes: trainingPlanTotalDuration(plan),
+              focusNames: plan.revision.focuses?.map(f => f.name),
               exerciseCount: trainingPlanExerciseTotal(plan),
             }),
           ),
           Object.freeze([]),
         ];
+    const registrations = includeRegistration && group.attendanceMode === "self_registration" &&
+      overview?.listIntentions ? new Map((await overview.listIntentions(organizationId, [groupId], start, weekEnd))
+        .map(row => [row.subjectId + "|" + row.date, row.intention])) : null;
     const plansBySubjectDate = new Map(
       summaries.map(
         (plan) => [plan.subjectId + "\u0000" + plan.planDate, plan] as const,
@@ -546,6 +589,11 @@ export function createUlcTrainingPlanService({
               planId: plan?.planId ?? null,
               durationMinutes: plan?.durationMinutes ?? 0,
               exerciseCount: plan?.exerciseCount ?? 0,
+              ...(plan?.focusNames && { focusNames: plan.focusNames }),
+              ...(registrations?.has(athlete.id + "|" + date) && snapshot.athleteGroupMemberships?.some(m =>
+                m.organizationId === organizationId && m.groupId === groupId &&
+                m.athleteId === athlete.id && m.startedOn <= date && (!m.endedOn || m.endedOn >= date))
+                ? { intention: registrations.get(athlete.id + "|" + date) ?? "unknown" } : {}),
               attendanceStatuses,
             });
           }),
@@ -676,6 +724,7 @@ export function createUlcTrainingPlanService({
     current: TrainingPlanSnapshot | null,
     items: readonly TrainingPlanItemDraft[],
     rawItems: readonly UpdateTrainingPlanItemInput[] | null,
+    history: readonly TrainingPlanRevision[],
   ): Promise<void> {
     const currentBlocks = new Map(
       current === null
@@ -731,6 +780,10 @@ export function createUlcTrainingPlanService({
         );
       }
 
+      // A historically edited block can differ from its original catalog revision.
+      // Only accept the exact saved snapshot belonging to this athlete.
+      if (history.some(rev => rev.items.some(old =>
+        old.kind === "block" && blockDraftMatchesTemplate(item, old)))) continue;
       const template = await findBlockTemplate(
         organizationId,
         item.sourceBlockId,
@@ -746,6 +799,38 @@ export function createUlcTrainingPlanService({
         );
       }
     }
+  }
+
+  async function verifiedHistory(org: string, draft: TrainingPlanDraft, input: HistorySources,
+    current?: TrainingPlanSnapshot) {
+    const history: TrainingPlanRevision[] = [];
+    for (const ref of input.historySources ?? []) {
+      const source = await plans.findCurrent(org, ref.planId);
+      // Old local backups only identified earlier plans of the same athlete.
+      const legacy = ref.subjectId === undefined && ref.planDate === undefined;
+      if (!source || source.organizationId !== org || source.id !== ref.planId ||
+          (source.subjectId === draft.subjectId && source.planDate === draft.planDate) ||
+          (legacy ? source.subjectId !== draft.subjectId || source.planDate >= draft.planDate :
+            source.subjectId !== ref.subjectId || source.planDate !== ref.planDate)) {
+        throw new TrainingPlanValidationError("Invalid history scope.");
+      }
+      await assertActiveSubject(org, source.subjectId);
+      if (source.currentRevision !== ref.revision)
+        throw new TrainingPlanConflictError(ref.revision, source.currentRevision);
+      history.push(source.revision);
+    }
+    if (focusCategories && draft.focuses?.length) {
+      const active = new Set(await focusCategories(org));
+      // Preserve historical labels, but do not turn one old name into a new category.
+      const retained = [current?.revision, ...history].flatMap(r => (r?.focuses ?? []).map(f => f.name));
+      for (const {name} of draft.focuses) {
+        if (active.has(name)) continue;
+        const index = retained.indexOf(name);
+        if (index < 0) throw new TrainingPlanValidationError("Unknown training focus category.");
+        retained.splice(index, 1);
+      }
+    }
+    return history;
   }
 
   async function listBlockTemplateAudiences(
@@ -789,7 +874,10 @@ export function createUlcTrainingPlanService({
       );
     }
 
-    const planBlock = current.revision.items.find(
+    await assertActiveSubject(organizationId, current.subjectId);
+    const planBlock = input.exerciseIds !== undefined
+      ? selectedFocusExercises(current.revision, input.blockItemId, input.exerciseIds)
+      : current.revision.items.find(
       (item) =>
         item.kind === "block" &&
         item.itemId === input.blockItemId,
@@ -814,15 +902,14 @@ export function createUlcTrainingPlanService({
         )
         .map((item) => [item.id, item] as const),
     );
-    const audience = audiences.find(
-      (candidate) => candidate.id === input.audienceId,
-    );
-    if (audience === undefined) {
-      throw new UlcTrainingPlanTemplateSaveError(
-        "audience-unavailable",
-        input.audienceId,
-      );
-    }
+    const ids = input.audienceIds ?? (input.audienceId ? [input.audienceId] : undefined);
+    if (!ids || (input.audienceIds && input.audienceId !== undefined) ||
+        new Set(ids).size !== ids.length) throw new TrainingPlanValidationError("Invalid audiences.");
+    const names = ids.map(id => {
+      const audience = audiences.find(candidate => candidate.id === id);
+      if (!audience) throw new UlcTrainingPlanTemplateSaveError("audience-unavailable", id);
+      return audience.name;
+    });
 
     const exercises = planBlock.exercises.map((exercise) =>
       trainingBlockExerciseFromPlan(
@@ -832,9 +919,10 @@ export function createUlcTrainingPlanService({
     );
     const created = await blocks.create(organizationId, {
       name: input.name ?? planBlock.name,
-      audienceId: audience.id,
-      durationMinutes: planBlock.durationMinutes,
-      note: planBlock.note,
+      ...(input.audienceIds ? { audienceIds: ids } : { audienceId: ids[0]! }),
+      ...(input.category !== undefined && { category: input.category }),
+      durationMinutes: input.durationMinutes === undefined ? planBlock.durationMinutes : input.durationMinutes,
+      note: input.note === undefined ? planBlock.note : input.note,
       exercises,
     });
 
@@ -842,8 +930,9 @@ export function createUlcTrainingPlanService({
       id: created.id,
       currentRevision: created.currentRevision,
       name: created.revision.name,
-      audienceId: audience.id,
-      audienceName: audience.name,
+      audienceId: ids[0] ?? null,
+      audienceName: names.join(", ") || "Vereinsweit",
+      ...(input.audienceIds && {note:created.revision.note}),
       durationMinutes: created.revision.durationMinutes,
       exerciseCount: created.revision.exercises.length,
     });
@@ -1014,6 +1103,9 @@ export function createUlcTrainingPlanService({
     listSubjects,
     listOverviewGroups,
     groupWeekOverview,
+    async listSubjectIntentions(organization: string, groups: readonly string[], subject: string, start: string, end: string) {
+      return await overview?.listIntentions?.(organization, groups, start, end, subject) ?? [];
+    },
     listForSubjectDateRange(
       organizationId: string,
       subjectId: string,
@@ -1068,7 +1160,7 @@ export function createUlcTrainingPlanService({
     },
     async create(
       organizationId: string,
-      input: CreateTrainingPlanDraftInput,
+      input: CreateTrainingPlanDraftInput & HistorySources,
     ) {
       const draft = normalizeTrainingPlanDraft(input);
       await assertActiveSubject(organizationId, draft.subjectId);
@@ -1081,6 +1173,7 @@ export function createUlcTrainingPlanService({
         null,
         draft.items,
         null,
+        await verifiedHistory(organizationId, draft, input),
       );
       const saved = await plans.create(organizationId, input);
       await bookNewBlockTemplateUsage(organizationId, null, saved);
@@ -1090,7 +1183,7 @@ export function createUlcTrainingPlanService({
       organizationId: string,
       planId: string,
       expectedRevision: number,
-      input: UpdateTrainingPlanDraftInput,
+      input: UpdateTrainingPlanDraftInput & HistorySources,
     ) {
       const expected = requiredRevision(expectedRevision);
       const current = await plans.findCurrent(organizationId, planId);
@@ -1107,10 +1200,12 @@ export function createUlcTrainingPlanService({
         );
       }
 
+      await assertActiveSubject(organizationId, current.subjectId);
       const rawItems = input.items ?? [];
       const draft = normalizeTrainingPlanDraft({
         subjectId: current.subjectId,
         planDate: current.planDate,
+        ...(input.focuses && { focuses: input.focuses }),
         ...(input.note === undefined ? {} : { note: input.note }),
         items: rawItems,
       });
@@ -1123,6 +1218,7 @@ export function createUlcTrainingPlanService({
         current,
         draft.items,
         rawItems,
+        await verifiedHistory(organizationId, draft, input, current),
       );
       const saved = await plans.update(
         organizationId,
@@ -1154,6 +1250,9 @@ export function createUlcTrainingPlanService({
           source.currentRevision,
         );
       }
+      if (source.organizationId !== organizationId || source.id !== sourcePlanId)
+        throw new TrainingPlanValidationError("Invalid copy source.");
+      await assertActiveSubject(organizationId, source.subjectId);
       await assertActiveSubject(organizationId, targetSubjectId);
       const saved = await plans.copyCurrentTo(
         organizationId,
@@ -1222,18 +1321,23 @@ export async function trainingPlanUsageEventId(
   return "training-plan-" + hex;
 }
 
+function selectedFocusExercises(revision: TrainingPlanRevision, first: string, ids: readonly string[]) {
+  const index = revision.items.findIndex(item => item.itemId === first);
+  const sections = revision.focuses ?? [];
+  const focus = sections.find((entry, i) =>
+    entry.start <= index && index < (sections[i + 1]?.start ?? revision.items.length));
+  if (!focus || ids[0] !== first || ids.length > 200) return undefined;
+  const end = sections[sections.indexOf(focus) + 1]?.start ?? revision.items.length;
+  const exercises = revision.items.slice(focus.start, end)
+    .filter((item): item is TrainingPlanExerciseRevision => item.kind === "exercise" && ids.includes(item.itemId));
+  if (ids.length !== exercises.length || exercises.some((item, i) => item.itemId !== ids[i])) return undefined;
+  return { kind: "block" as const, name: focus.name, exercises, durationMinutes: null, note: null };
+}
+
 function trainingBlockExerciseFromPlan(
   exercise: TrainingPlanExerciseRevision,
   catalogById: ReadonlyMap<string, ExerciseCatalogItem>,
 ): NonNullable<CreateTrainingBlockDraftInput["exercises"]>[number] {
-  // A block template has one weight/repetition prescription per exercise.
-  // Never collapse distinct planned sets or quietly discard their values.
-  if (exercise.setDetails?.length) {
-    throw new UlcTrainingPlanTemplateSaveError(
-      "parameter-ambiguous",
-      exercise.itemId,
-    );
-  }
   if (exercise.sourceExerciseId === null) {
     throw new UlcTrainingPlanTemplateSaveError(
       "manual-exercise",
@@ -1302,6 +1406,7 @@ function trainingBlockExerciseFromPlan(
     if (
       parameter.isRequired &&
       parameter.defaultValue === null &&
+      !exercise.setDetails &&
       !overrides.some((override) => override.key === parameter.key)
     ) {
       throw new UlcTrainingPlanTemplateSaveError(
@@ -1314,6 +1419,11 @@ function trainingBlockExerciseFromPlan(
   return Object.freeze({
     exerciseId: catalog.id,
     note: exercise.comment,
+    prescription: {
+      name: exercise.name, sets: exercise.sets, repetitions: exercise.repetitions,
+      amount: exercise.amount, unit: exercise.unit,
+      ...(exercise.setDetails && { setDetails: exercise.setDetails }),
+    },
     parameterOverrides: Object.freeze(
       overrides.map((override) => Object.freeze(override)),
     ),
@@ -1358,7 +1468,7 @@ function blockDraftMatchesTemplate(
       exercise.repetitions === (expected.repetitions ?? null) &&
       exercise.amount === (expected.amount ?? null) &&
       exercise.unit === (expected.unit ?? null) &&
-      !exercise.setDetails?.length &&
+      JSON.stringify(exercise.setDetails) === JSON.stringify(expected.setDetails) &&
       exercise.comment === (expected.comment ?? null);
   });
 }
@@ -1398,6 +1508,10 @@ function materializeBlockTemplate(
     const exercise = catalogById.get(occurrence.exerciseId);
     if (exercise === undefined) return null;
 
+    if (occurrence.prescription) {
+      exercises.push({ sourceExerciseId: exercise.id, ...occurrence.prescription, comment: occurrence.note });
+      continue;
+    }
     const overrides = new Map(
       occurrence.parameterOverrides.map((value) => [
         value.key,
@@ -1561,6 +1675,7 @@ function materializeBlockTemplate(
           repetitions: exercise.repetitions,
           amount: exercise.amount,
           unit: exercise.unit,
+          ...(exercise.setDetails && { setDetails: exercise.setDetails }),
           comment: exercise.comment,
         }),
       ),

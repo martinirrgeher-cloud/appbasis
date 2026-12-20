@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,rmSync,renameSync,writeFileSync} fro
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -986,6 +986,205 @@ test("AP5/AP7 source proof: exact original and squash inventories, retained SHA,
   mergeExtra="\nM\tAGENTS.md";assert.throws(()=>verifyAp57SourceTree(request),/inventory differs/);mergeExtra="";
   mode="100755";assert.throws(()=>verifyAp57SourceTree(request),/regular non-executable/);mode="100644";
   unexpectedExisting=true;assert.throws(()=>verifyAp57SourceTree(request),/exact add\/modify status/);
+});
+
+import {AP13_BASE,AP13_MODE,ap13Changes,ap13OwnerContract,planAp13Migration,verifyAp13Ready}
+  from "./ulc-linz-production-only-ap13.mjs";
+
+test("AP13 binds a single reviewed critical squash to the exact AP12 receipt, gates and GO",()=>{
+  const candidate={...good,baseline:AP13_BASE,changes:ap13Changes(),
+    pr:{...pr,number:1021,head:{...pr.head,ref:"codex/ap13"}},
+    compare:{...compare,commits:[{sha:SHA,parents:[{sha:AP13_BASE.sourceSha}]}]},
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA,
+    ap13Evidence:{verifiedFinalSourceTree:true,verifiedFinalPRGates:true,verifiedOwnerContract:true}};
+  const result=admitV2Release(candidate);
+  assert.equal(result.sourceMode,AP13_MODE);
+  assert.equal(result.risk,"CRITICAL");
+  assert.equal(result.additiveMigration,undefined);
+  for(const key of Object.keys(AP13_BASE))fail({...candidate,baseline:{...AP13_BASE,[key]:baseline[key]===AP13_BASE[key]?null:baseline[key]}});
+  for(const key of Object.keys(candidate.ap13Evidence))
+    fail({...candidate,ap13Evidence:{...candidate.ap13Evidence,[key]:false}});
+  for(const patch of [{mainCiPassed:false},{issueComments:[]},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+HEAD},
+    {compare},{pr:{...pr,number:1021}},{pr},{changes:candidate.changes.slice(1)},
+    {changes:[...candidate.changes,{status:"A",path:".github/workflows/extra.yml"}]},
+    {changes:candidate.changes.map((x,i)=>i?x:{...x,status:"D"})}])fail({...candidate,...patch});
+});
+
+test("AP13 owner history reconciles T52 once and never schedules it for production",async()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+  const model=ap13OwnerContract(read);
+  const {manifest,privacy,contract}=model;
+  assert.deepEqual(contract.migrations.map(m=>[m.owner,m.version]),[["training-plans",4],["training-blocks",8]]);
+  assert.equal(contract.automaticApply,false);
+  assert.equal(contract.documentation,"sets-v1");
+  assert.equal(contract.rollbackAfterStructuredWrites,"stop-writes-forward-fix");
+  assert.equal(manifest.owners.flatMap(o=>o.migrations).length,model.projectedMigrationCount);
+  for(const owner of manifest.owners){
+    assert.equal(owner.schemaVersion,owner.migrations.length);
+    assert.deepEqual(owner.migrations,privacy.persistentOwners.find(o=>o.id===owner.id).migrations);
+  }
+  for(const m of [contract.physicalPredecessor,...contract.migrations]){
+    assert.equal(manifest.owners.flatMap(o=>o.migrations).filter(p=>p===m.path).length,1);
+    assert.throws(()=>ap13OwnerContract(p=>read(p)+(p===m.path?" ":"")),/digest/);
+  }
+  const inventory=model.tables.map(relname=>({relname,ready:true}));
+  for(const rows of [inventory.slice(1),inventory.map((r,i)=>i?r:{...r,ready:false}),
+    inventory.map((r,i)=>i?r:{...r,relname:"foreign"})])
+    await assert.rejects(verifyAp13Ready({unsafe:async()=>rows},model),/inventory/);
+  await assert.rejects(verifyAp13Ready({unsafe:async sql=>sql.includes("AS ready")?inventory:
+    [{definition:"CHECK (true)"}]},model),/set_details/);
+});
+
+test("AP13 rejects partial upgrades, changed checks, missing writer fences and grant drift",async()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+  const model=ap13OwnerContract(read);
+  const checks={
+    set_details:"7239855dea595d2b80c1bc9d27237e09c87134dce5b1a6eb56de796fcad4dce9",
+    focuses:"eeb0f46224c2367550655652d9eafb9bdbd4560bc7dc1139b6dd55fd2e191e72",
+    prescription:"c1b30e3eeb1161609951466766c7bdb56a97cd0d9a09a6395b325e2cee803e19",
+  };
+  function catalog(fault,old=false){
+    return {unsafe:async(sql,args)=>{
+      assert.match(sql,/^SELECT /);
+      if(sql.includes("AS digest")){
+        assert.ok(sql.includes("sha256(convert_to(pg_get_constraintdef(k.oid,true),'UTF8'))"));
+        return [{digest:fault===args[1]?"changed":checks[args[1]]}];
+      }
+      if(sql.includes("AS valid"))return [
+        ...["SELECT","INSERT","UPDATE","DELETE"].map(privilege_type=>({
+          rolname:"ulc_linz_application",privilege_type,valid:fault!=="grant"})),
+        {rolname:"ulc_linz_backup",privilege_type:"SELECT",valid:true}];
+      if(sql.includes("p.prosrc")){
+        const i=args[1].includes("plan")?0:1;
+        if(old||fault==="missing"+i)return [];
+        return [{ready:fault!=="disabled"+i,prosrc:fault==="body"+i?"RETURN NEW":model.bodies[i]}];
+      }
+      if(sql.includes("UNION ALL"))return fault==="partial"?[{}]:[];
+      assert.match(sql,/has_table_privilege/);
+      return model.tables.map(relname=>({relname,ready:true}));
+    }};
+  }
+  assert.deepEqual(await planAp13Migration(catalog(null,true),read),model.contract.migrations);
+  await assert.rejects(planAp13Migration(catalog("partial",true),read),/partial/);
+  await assert.rejects(planAp13Migration(catalog(null),read),/existing/);
+  assert.equal(await verifyAp13Ready(catalog(null),model),true);
+  for(const fault of [...Object.keys(checks),"grant","missing0","missing1","disabled0","disabled1","body0","body1"])
+    await assert.rejects(verifyAp13Ready(catalog(fault),model),/AP13/);
+});
+
+test("AP13 recovery admits only the pinned #1021 and one verified tooling squash",()=>{
+  const squash="631bb57c699d68b5875856056dbeb0a39beb6235";
+  const prior={...pr,number:1021,merge_commit_sha:squash,
+    head:{ref:"codex/ap13",sha:"3035cd81e28a918bde6a04bcbaa6ed87169a5848"}};
+  const segment={pr:prior,previousSha:AP13_BASE.sourceSha,tree:"4fe9ba09472b8ab7b658a844593e1c5a96117820",
+    changes:ap13Changes(),verifiedSourceTree:true,verifiedMainCI:true,verifiedPRGates:true,
+    policyRequired:true,verifiedReview:true};
+  const finalChanges=["production-only-ap13","production-only-release","release-v2-admission",
+    "release-v2-admission.test"].map(name=>({status:"M",path:"tooling/ulc-linz-"+name+".mjs"}));
+  const evidence={mode:AP13_MODE,segments:[segment],finalChanges,recoveryPr:1022,
+    reviewParent:squash,reviewHead:HEAD,verifiedFinalSourceTree:true,verifiedFinalPRGates:true,
+    finalPolicyRequired:true,verifiedOwnerContract:true};
+  const commits=[{sha:squash,parents:[{sha:AP13_BASE.sourceSha}]},{sha:SHA,parents:[{sha:squash}]}];
+  const candidate={...good,baseline:AP13_BASE,changes:ap13Changes(),maintenanceEvidence:evidence,
+    pr:{...pr,number:1022,head:{ref:"codex/ap13-readiness-recovery",sha:HEAD}},
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA,compare:{status:"ahead",total_commits:2,commits}};
+  const result=admitV2Release(candidate);
+  assert.equal(result.sourceMode,AP13_MODE);
+  assert.equal(result.risk,"CRITICAL");
+  assert.equal(result.reviewed.reviewHeadSha,HEAD);
+  assert.equal(result.sourceDiffPaths.length,ap13Changes().length);
+  const rejectEvidence=patch=>fail({...candidate,maintenanceEvidence:{...evidence,...patch}});
+  const rejectFirst=patch=>rejectEvidence({segments:[{...segment,...patch}]});
+  for(const key of Object.keys(AP13_BASE))fail({...candidate,baseline:{...AP13_BASE,[key]:null}});
+  for(const key of Object.keys(evidence))rejectEvidence({[key]:undefined});
+  for(const key of Object.keys(segment))rejectFirst({[key]:undefined});
+  for(const patch of [{number:1023},{head:{...prior.head,sha:HEAD}},{merge_commit_sha:SHA}])
+    rejectFirst({pr:{...prior,...patch}});
+  rejectFirst({tree:HEAD});
+  rejectFirst({changes:ap13Changes().slice(1)});
+  rejectEvidence({segments:[segment,segment]});
+  rejectEvidence({reviewParent:AP13_BASE.sourceSha});
+  rejectEvidence({recoveryPr:1023});
+  rejectEvidence({reviewHead:SHA});
+  for(const diff of [finalChanges.slice(1),[...finalChanges,{status:"M",path:"apps/ulc-linz/worker/index.ts"}],
+    [{status:"M",path:"tooling/other.mjs"},...finalChanges.slice(1)],
+    [{...finalChanges[0],status:"A"},...finalChanges.slice(1)]])rejectEvidence({finalChanges:diff});
+  for(const chain of [[commits[1]],commits.toReversed(),[...commits,commits[1]],
+    [{...commits[0],sha:HEAD},commits[1]],[commits[0],{sha:SHA,parents:[{sha:HEAD}]}],
+    [commits[0],{sha:SHA,parents:[{sha:squash},{sha:HEAD}]}]])
+    fail({...candidate,compare:{status:"ahead",commits:chain,total_commits:chain.length}});
+  for(const patch of [{mainCiPassed:false},{issueComments:[]},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+squash},
+    {changes:candidate.changes.slice(1)},{pr:{...candidate.pr,head:{ref:"other",sha:HEAD}}},
+    {pr:{...candidate.pr,merge_commit_sha:squash}}])fail({...candidate,...patch});
+});
+
+import {AP132_BASE,AP132_APP_TREE,AP132_MODE,AP132_BRANCH,AP132_PATHS} from "./ulc-linz-release-v2-admission.mjs";
+import {AP131_BASE,AP131_APP_TREE,AP131_MODE,AP131_BRANCH,AP131_PATHS} from "./ulc-linz-release-v2-admission.mjs";
+
+for(const [branch,base,tree,paths,mode,proof,otherProof] of [
+  [AP131_BRANCH,AP131_BASE,AP131_APP_TREE,AP131_PATHS,AP131_MODE,"ap131Evidence","ap132Evidence"],
+  [AP132_BRANCH,AP132_BASE,AP132_APP_TREE,AP132_PATHS,AP132_MODE,"ap132Evidence","ap131Evidence"],
+])test(branch+" binds CRITICAL admission to one reviewed squash after the exact signed receipt",()=>{
+  const parent=base.sourceSha;
+  const changes=paths.map(path=>({path,status:"M"}));
+  const evidence={prNumber:pr.number,reviewHead:HEAD,
+    ...(branch===AP132_BRANCH?{reviewBase:parent}:{reviewParent:parent}),squashParent:parent,
+    appTree:tree,verifiedFinalPRGates:true,verifiedFinalSourceTree:true,finalPolicyRequired:true};
+  const candidate={...good,baseline:base,pr:{...pr,head:{sha:HEAD,ref:branch}},
+    compare:{...compare,commits:[{sha:SHA,parents:[{sha:parent}]}]},changes,
+    [proof]:evidence,confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA};
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,mode);
+  assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.additiveMigration,undefined);
+  for(const key of Object.keys(base))fail({...candidate,baseline:{...base,[key]:baseline[key]===base[key]?null:baseline[key]}});
+  for(const key of Object.keys(evidence))fail({...candidate,[proof]:{...evidence,[key]:null}});
+  for(const override of [{pr},{compare},{mainCiPassed:false},{issueComments:[summary(PREVIOUS)]},
+    {confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+HEAD},{compare:{...candidate.compare,total_commits:2}},
+    {changes:changes.slice(1)},{changes:[...changes,{path:".github/workflows/extra.yml",status:"M"}]},
+    {changes:[{...changes[0],status:"A"},...changes.slice(1)]},{[proof]:undefined},
+    {[otherProof]:evidence},{ap13Evidence:{}},{maintenanceEvidence:{}},{additiveEvidence:{}}])fail({...candidate,...override});
+});
+
+test("AP13.2 derives the signed base from a real multi-commit reviewed PR and exact squash",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"ulc-ap132-base-"));
+  const g=(...args)=>{
+    const child=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
+    assert.equal(child.status,0,child.stderr||String(child.error));
+    return child.stdout.trim();
+  };
+  try{
+    g("init","-q","-b","main");
+    g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
+    writeFileSync(join(dir,"app.ts"),"before");
+    g("add","-A");g("commit","-qm","signed base");
+    const previousSha=g("rev-parse","HEAD");
+    g("checkout","-qb","feature");
+    writeFileSync(join(dir,"app.ts"),"intermediate");
+    g("add","-A");g("commit","-qm","first review commit");
+    const directParent=g("rev-parse","HEAD");
+    writeFileSync(join(dir,"app.ts"),"final");
+    g("add","-A");g("commit","-qm","second review commit");
+    const reviewHead=g("rev-parse","HEAD");
+    assert.equal(g("show","-s","--format=%P",reviewHead),directParent);
+    assert.notEqual(directParent,previousSha);
+    g("update-ref","refs/pull/42/head",reviewHead);
+    g("checkout","-q","main");
+    g("merge","--squash","feature");g("commit","-qm","one squash");
+    const mergedSha=g("rev-parse","HEAD");
+    const request={prNumber:42,reviewHead,mergedSha,previousSha,
+      files:[{path:"app.ts",status:"M"}],runGit:g,
+      fetchPullRef:ref=>g("fetch","--no-tags","--refmap=",".",ref)};
+    assert.equal(verifyAp132ReviewBase(request),previousSha);
+    assert.equal(g("show","-s","--format=%P",mergedSha),previousSha);
+    assert.throws(()=>verifyAp132ReviewBase({...request,previousSha:directParent}),/squash parent differs from signed review base/);
+    assert.throws(()=>verifyAp132ReviewBase({...request,previousSha:mergedSha}),/base, entire tree or path inventory differs/);
+    writeFileSync(join(dir,"app.ts"),"drift");
+    g("add","-A");g("commit","-qm","tree drift");
+    assert.throws(()=>verifyAp132ReviewBase({...request,mergedSha:g("rev-parse","HEAD")}),/base, entire tree or path inventory differs/);
+    g("update-ref","refs/pull/42/head",directParent);
+    assert.throws(()=>verifyAp132ReviewBase(request),/retained reviewed PR ref SHA differs/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 test("AP17 review classification fails closed outside narrow presentation and inert docs",()=>{

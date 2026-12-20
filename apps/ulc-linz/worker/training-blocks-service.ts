@@ -369,6 +369,7 @@ export function createUlcTrainingBlockService({
         note: source.revision.note,
         exercises: source.revision.exercises.map((exercise) => ({
           exerciseId: exercise.exerciseId,
+          ...(exercise.prescription && { prescription: exercise.prescription }),
           note: exercise.note,
           parameterOverrides: exercise.parameterOverrides.map((override) => ({
             key: override.key,
@@ -392,9 +393,13 @@ export function createUlcTrainingBlockService({
         expectedRevision,
       );
       if (previous === undefined) return undefined;
+      const retained = new Map(previous.revision.exercises.map(item => [item.itemId, item.prescription]));
       await assertReferences(
         organizationId,
-        input,
+        { ...input, exercises: (input.exercises ?? []).map(item => {
+          const prescription = item.itemId && retained.get(item.itemId);
+          return prescription ? { ...item, prescription } : item;
+        }) },
         previous.revision.category ?? null,
       );
       return blocks.update(
@@ -482,6 +487,17 @@ function validateParameterOverrides(
   }
 
   for (const definition of exercise.parameters) {
+    const rows = occurrence.prescription?.setDetails;
+    if (rows && !overrides.has(definition.key) &&
+        (definition.key === "repetitions" ||
+          (definition.inputType === "number" && definition.key !== "sets" &&
+            exercise.parameters.filter(p => p.inputType === "number" && p.unit === definition.unit &&
+              p.key !== "sets" && p.key !== "repetitions").length === 1))) {
+      const values = rows.map(row => definition.key === "repetitions" ? row.repetitions :
+        (row.unit ?? "") === definition.unit ? row.amount : null);
+      for (const value of values) if (value !== null) validateParameterValue(exercise.id, definition, value);
+      if (values.every(value => value !== null)) continue;
+    }
     if (
       definition.isRequired &&
       definition.defaultValue === null &&

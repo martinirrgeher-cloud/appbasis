@@ -43,6 +43,7 @@ export interface UlcTrainingRegistration {
   readonly athleteId: string;
   readonly intention: UlcTrainingRegistrationIntention;
   readonly revision: number;
+  readonly updatedAt?: string;
   readonly updatedByIdentityId: string;
   readonly note?: string | null;
 }

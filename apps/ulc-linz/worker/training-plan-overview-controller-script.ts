@@ -16,7 +16,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
   trainingPlanSaveBackItemId = null;
   trainingPlanSaveBackAudiences = [];
   trainingPlanWeekPlans = [];
-  trainingPlanWeekAttendance = [];
+  trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
   trainingPlanWeekLoaded = false;
   void closeTrainingPlanEditor(true);
   refreshAppAvailability();
@@ -96,6 +96,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
     trainingPlanWeekPlans = [];
     trainingPlanWeekAttendance = [];
     trainingPlanWeekLoaded = false;
+    trainingPlanRegistrations = [];
     renderTrainingPlanSubjects();
     renderTrainingPlanOverviewGroups();
     renderTrainingPlanBlockTemplates();
@@ -228,7 +229,7 @@ async function refreshTrainingPlanDependencies() {
     ) {
       trainingPlanSelectedSubjectId = trainingPlanSubjects[0]?.id || "";
       trainingPlanWeekPlans = [];
-      trainingPlanWeekAttendance = [];
+      trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
       trainingPlanWeekLoaded = false;
     }
     if (
@@ -491,6 +492,9 @@ function renderTrainingPlanOverview() {
   const visibleRows = trainingPlanOverview.rows.filter((row) => {
     const cell = row.cells[trainingPlanOverviewDayIndex];
     if (!cell) return false;
+    if (trainingPlanOverviewAttendanceFilter.startsWith("rsvp-")) {
+      return !!cell.intention && "rsvp-"+cell.intention === trainingPlanOverviewAttendanceFilter;
+    }
     if (trainingPlanOverviewAttendanceFilter === "all") return true;
     if (trainingPlanOverviewAttendanceFilter === "none") {
       return cell.attendanceStatuses.length === 0;
@@ -535,13 +539,24 @@ function renderTrainingPlanOverview() {
         ].filter(Boolean).join(" · ")
       : "Noch kein Trainingsplan";
     main.append(name, detail);
+    if (cell.focusNames?.length) {
+      const sections = document.createElement("small");
+      sections.textContent = cell.focusNames.join(" · ");
+      main.append(sections);
+    }
+    if (cell.intention) {
+      const badge = document.createElement("small");
+      badge.dataset.rsvp = cell.intention;
+      badge.textContent = "Anmeldung · " + intentionLabels[cell.intention];
+      main.append(badge);
+    }
 
     const status = document.createElement("span");
     status.className = "training-plan-group-row__status";
     const statusTitle = document.createElement("strong");
     statusTitle.textContent = cell.planId ? "Plan" : trainingPlansCanEdit ? "＋ Plan" : "—";
     const statusDetail = document.createElement("span");
-    statusDetail.textContent = trainingPlanAttendanceCompactLabel(
+    statusDetail.textContent = "Ist · " + trainingPlanAttendanceCompactLabel(
       cell.attendanceStatuses,
     );
     status.append(statusTitle, statusDetail);
@@ -570,6 +585,9 @@ function trainingPlanVisibleOverviewRows() {
   return trainingPlanOverview.rows.filter((row) => {
     const cell = row.cells[trainingPlanOverviewDayIndex];
     if (!cell) return false;
+    if (trainingPlanOverviewAttendanceFilter.startsWith("rsvp-")) {
+      return !!cell.intention && "rsvp-"+cell.intention === trainingPlanOverviewAttendanceFilter;
+    }
     if (trainingPlanOverviewAttendanceFilter === "all") return true;
     if (trainingPlanOverviewAttendanceFilter === "none") {
       return cell.attendanceStatuses.length === 0;
@@ -603,6 +621,7 @@ async function openTrainingPlanFromOverview(subjectId, date) {
     trainingPlanWeekPlans = [];
     trainingPlanWeekAttendance = [];
     trainingPlanWeekLoaded = false;
+    trainingPlanRegistrations = [];
   }
   trainingPlanSelectedSubjectId = subjectId;
   if (trainingPlanElements.subject) {
@@ -792,6 +811,12 @@ async function loadTrainingPlanWeek() {
     ) {
       return false;
     }
+    const registrations = payload.registrations ?? [];
+    if (!Array.isArray(registrations) || !registrations.every(row =>
+        row?.subjectId === subjectId && typeof row.groupName === "string" &&
+        typeof row.groupId === "string" && row.date >= weekStart && row.date <= payload.weekEnd &&
+        Object.hasOwn(intentionLabels, row.intention))) throw Error("Invalid registrations");
+    trainingPlanRegistrations = registrations;
     trainingPlanWeekPlans = payload.plans.slice();
     trainingPlanWeekAttendance = payload.attendance.slice();
     trainingPlanWeekLoaded = true;
@@ -806,7 +831,7 @@ async function loadTrainingPlanWeek() {
       return false;
     }
     trainingPlanWeekPlans = [];
-    trainingPlanWeekAttendance = [];
+    trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
     showMessage(
       trainingPlanElements.message,
       error?.status === 400
@@ -852,10 +877,13 @@ function renderTrainingPlanWeek() {
   let renderedDays = 0;
   for (let index = 0; index < 7; index += 1) {
     const date = trainingPlanAddDays(trainingPlanWeekStart, index);
+    const registrations = trainingPlanRegistrations.filter(row => row.date === date && row.subjectId === trainingPlanSelectedSubjectId);
     const attendance = trainingPlanAttendanceForDate(date);
     if (
       trainingPlanWeekLoaded &&
-      !trainingPlanAttendanceMatchesFilter(attendance)
+      (trainingPlanAttendanceFilter.startsWith("rsvp-")
+        ? !registrations.some(row => "rsvp-"+row.intention === trainingPlanAttendanceFilter)
+        : !trainingPlanAttendanceMatchesFilter(attendance))
     ) {
       continue;
     }
@@ -897,6 +925,12 @@ function renderTrainingPlanWeek() {
             ? "Öffnen und Training anlegen."
             : "Kein Training eingetragen.";
     summary.append(title, detail);
+    for (const row of registrations) {
+      const badge = document.createElement("small");
+      badge.dataset.rsvp = row.intention;
+      badge.textContent = row.groupName + " · Anmeldung " + intentionLabels[row.intention];
+      summary.append(badge);
+    }
 
     button.append(headline, attendanceSummary, summary);
     card.append(button);
@@ -977,6 +1011,7 @@ function trainingPlanSummary(plan) {
   const itemCount = plan.revision.items.length;
   const exerciseCount = trainingPlanExerciseCount(plan.revision.items);
   const values = [];
+  for (const focus of plan.revision.focuses || []) values.push(focus.name);
   if (itemCount > 0) {
     values.push(String(itemCount) + " Inhalt(e)");
     values.push(String(exerciseCount) + " Übung(en)");
@@ -1145,6 +1180,7 @@ async function closeTrainingPlanEditor(force) {
 function trainingPlanDraftFromSnapshot(plan) {
   return {
     note: plan.revision.note || "",
+    focuses: (plan.revision.focuses || []).map(f => ({...f})),
     items: plan.revision.items.map(trainingPlanCloneItem),
   };
 }

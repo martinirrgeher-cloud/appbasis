@@ -20,7 +20,7 @@ function lookup(groups: Group[], ready = true) {
 }
 
 const irrgeher = (attendanceMode: Mode): Group =>
-  ({ id: "irrgeher-test", name: "Gruppe Irrgeher", attendanceMode });
+  ({ id: "ulc-linz-irg", name: "Gruppe Irrgeher", attendanceMode });
 
 describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", () => {
   it.each(["trainer_roll_call", "self_registration"] as const)(
@@ -36,7 +36,7 @@ describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", 
   );
 
   it("does not invent access or select a different group", () => {
-    expect(lookup([{ id: "other", name: "Andere Gruppe",
+    expect(lookup([{ id: "other", name: "Gruppe Irrgeher",
       attendanceMode: "self_registration" }])("irrgeher")).toBeNull();
     expect(lookup([irrgeher("self_registration")], false)("irrgeher")).toBeNull();
     expect(lookup([irrgeher("trainer_roll_call")])("unrelated")).toBeNull();
@@ -44,7 +44,7 @@ describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", 
 
   it("keeps coach attendance separate from athlete self-registration", () => {
     expect(ULC_LINZ_APP_HTML).toContain('data-attendance-group="irrgeher"');
-    expect(ULC_LINZ_APP_HTML).toContain('data-nav-view="registration"');
+    expect(ULC_LINZ_APP_HTML).toContain('data-attendance-target="registration" hidden disabled');
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       'findAttendanceTrainingGroup(choice.dataset.attendanceGroup || "") !== null',
     );
@@ -57,8 +57,9 @@ describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", 
     const nav = ULC_LINZ_APP_SCRIPT.slice(start, end);
     expect(nav).toContain('navigateAppSection("kindertraining", { deferKindertrainingLoad: true })');
     expect(nav).toContain("handleKindertrainingWeekGroupChange()");
-    expect(ULC_LINZ_APP_SCRIPT).toContain(
-      'group?.attendanceMode === "self_registration"',
-    );
+    expect(ULC_LINZ_APP_HTML.match(/data-attendance-target="/g)).toHaveLength(4);
+    expect(ULC_LINZ_APP_HTML).toContain('data-attendance-group="irrgeher" data-attendance-target="registration"');
+    expect(ULC_LINZ_APP_HTML).not.toContain('irg-show-');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('void navigateAppSection("registration")');
   });
 });

@@ -14,6 +14,7 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {AP13_MODE,AP13_SQUASH,AP13_RECOVERY_BRANCH,ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
 import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
   requiresSourcePolicy,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,maybeOpsMaintenance} from "./ulc-linz-production-only-maintenance.mjs";
@@ -23,7 +24,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {presentationPath,requiresIndependentReview,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+import {presentationPath,requiresIndependentReview,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
@@ -169,6 +170,15 @@ export function verifyAdditiveSourceTree({prNumber,reviewHead,mergedSha,previous
       "additive migration requires regular non-executable source blobs");
   }
   return true;
+}
+/** AP13.2 may have multiple reviewed PR commits; the release itself still
+ * requires one direct, identical squash of the signed production baseline. */
+export function verifyAp132ReviewBase(request={}){
+  must(verifyAdditiveSourceTree(request),"AP13.2 reviewed source tree mismatch");
+  const runGit=request.runGit??git;
+  must(runGit("show","-s","--format=%P",request.mergedSha).trim()===request.previousSha,
+    "AP13.2 squash parent differs from signed review base");
+  return runGit("merge-base","--all",request.previousSha,request.reviewHead).trim();
 }
 function exactGitText(sha,path){
   must(SHA.test(sha)&&typeof path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes(".."),
@@ -358,7 +368,11 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   // Do not reclassify any historical pre-AP10 migration/recovery chain.
   const opsBaseline=(reconciled&&baseline.sourceSha==="6b778225fac98965d0186da29846462e1bf488b2")||
     git("merge-base","--all","e3337f0d4f66d018f062224532d91df04d998934",baseline.sourceSha)==="e3337f0d4f66d018f062224532d91df04d998934";
-  const opsCandidate=opsBaseline&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
+  const ap13Recovery=pr.head?.ref===AP13_RECOVERY_BRANCH;
+  if(ap13Recovery)must(!reconciled&&compare.total_commits===2&&
+    compare.commits?.[0]?.sha===AP13_SQUASH&&compare.commits[1]?.sha===sha&&
+    pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha,"AP13 recovery requires the exact source PR and first squash");
+  const opsCandidate=opsBaseline&&!ap13Recovery&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
     declarations.length===0&&compare.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
     compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===sha&&
@@ -605,7 +619,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
       const verifiedSourceTree=pinnedDocs||(opsCandidate&&inertDocs)
         ?verifiedDocumentationTree
-        :ap12Candidate||opsCandidate||additiveBootstrapCandidate
+        :ap13Recovery||ap12Candidate||opsCandidate||additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :ap57Candidate
@@ -616,7 +630,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
             mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,verifiedSourceTree,
-        ...(ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
+        ...(ap13Recovery||ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
         verifiedDocumentationTree,verifiedDocumentationReview,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
@@ -626,12 +640,12 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(ap12Candidate?{liveSourceSha:liveBaseline.sourceSha,liveChanges:fullChanges,
         finalTree:git("rev-parse",sha+"^{tree}"),finalPolicyRequired:requirePolicy,verifiedFinalPRGates}:{}),
-      ...(ap12Candidate||opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
+      ...(ap13Recovery||ap12Candidate||opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
         prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
         files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
       ...(additiveBootstrapCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
@@ -658,11 +672,50 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
   }
+  if(ap13Recovery){
+    must(maintenanceEvidence?.mode===AP13_MODE&&branchPrs.length===1&&
+      branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
+      "AP13 recovery branch must identify one PR");
+    ap13OwnerContract(path=>exactGitText(sha,path));
+    maintenanceEvidence={...maintenanceEvidence,recoveryPr:branchPrs[0].number,
+      reviewHead:branchPrs[0].head.sha,reviewParent:git("show","-s","--format=%P",pr.head.sha),
+      finalPolicyRequired:requirePolicy,verifiedFinalPRGates,verifiedOwnerContract:true};
+  }
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
+  let ap13Evidence;
+  if(pr.number===1021){
+    must(!reconciled&&requirePolicy,"AP13 requires direct signed baseline and source policy");
+    const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
+      mergedSha:sha,previousSha:baseline.sourceSha,files:changes});
+    const start="c410cce0ffef0624c36815126c7315775c84fc78";
+    must(git("merge-base","--all",start,pr.head.sha)===start&&
+      readChangedPaths(start+".."+pr.head.sha).every(x=>x.path.startsWith("tooling/")||
+        x.path.startsWith("apps/ulc-linz/proposals/ap13/")),"AP13 approved app source drift");
+    ap13OwnerContract(path=>exactGitText(sha,path));
+    ap13Evidence={verifiedFinalPRGates,verifiedFinalSourceTree,verifiedOwnerContract:true};
+  }
+  let ap131Evidence,ap132Evidence;
+  if(pr.head.ref===AP131_BRANCH||pr.head.ref===AP132_BRANCH){
+    must(!reconciled&&requirePolicy&&pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha&&
+      branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
+      "AP13 patch requires one unambiguous source PR and direct signed baseline");
+    const sourceRequest={prNumber:pr.number,reviewHead:pr.head.sha,
+      mergedSha:sha,previousSha:baseline.sourceSha,files:changes};
+    const ap132=pr.head.ref===AP132_BRANCH;
+    const reviewBase=ap132?verifyAp132ReviewBase(sourceRequest):undefined;
+    const verifiedFinalSourceTree=ap132?reviewBase===baseline.sourceSha:verifyAdditiveSourceTree(sourceRequest);
+    const patchEvidence={verifiedFinalPRGates,verifiedFinalSourceTree,finalPolicyRequired:requirePolicy,
+      prNumber:branchPrs[0].number,reviewHead:branchPrs[0].head.sha,
+      ...(ap132?{reviewBase}:{reviewParent:git("show","-s","--format=%P",pr.head.sha)}),
+      squashParent:git("show","-s","--format=%P",sha),
+      appTree:git("rev-parse",sha+":apps/ulc-linz")};
+    if(ap132)ap132Evidence=patchEvidence;
+    else ap131Evidence=patchEvidence;
+  }
   let presentation;
-  if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&compare.total_commits===1&&
+  if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&compare.total_commits===1&&
     changes.length>0&&changes.length<=150&&changes.every(x=>x.status==="M"&&presentationPath(x.path))){
     const base=baseline.sourceSha,head=pr.head.sha;
     const sources=Object.fromEntries(changes.map(({path})=>[path,{
@@ -675,7 +728,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     }
   }
   const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,
-    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,
+    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO")});
   if(!reconciled)return admitted;
   // Preserve all cumulative paths and critical risk; only the proven
@@ -810,7 +863,7 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
     !js.includes("function resetKindertrainingSelection(")&&
     (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset")));
 }
-async function dbReadOnly({workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
+async function dbReadOnly({ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
   const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
   const owner=manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
   const profilesRequired=owner?.migrations?.includes(V24_MIGRATION.migrationPath)===true;
@@ -851,6 +904,10 @@ async function dbReadOnly({workerFirst=false,f3WorkerFirst=false,additiveMigrati
       must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76),
         "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or source schema drift");
       if(profilesRequired&&additiveMigration===null)await verifyV24ProfileReady(tx);
+      if(ap13){
+        must(tableCount===76&&profilesRequired&&additiveMigration===null,"AP13 requires V24 and 76 tables");
+        await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)));
+      }
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
         "JOIN public.appbasis_training_group g ON g.id=r.group_id",
@@ -980,7 +1037,8 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
-  const dbOptions={workerFirst:plan.sourceMode===VL05_MODE,
+  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE,
+    workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
   let dbEvidence;
   // Only the exact fifth reviewed AP5.1 squash can enter this recovery:

@@ -37,8 +37,14 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <label class="training-plan-primary-select">Trainingsgruppe
                     <select id="training-plan-overview-group"></select>
                   </label>
-                  <label>Anwesenheit
+                  <label>Anmeldung / Ist
                     <select id="training-plan-overview-attendance-filter">
+                      <optgroup label="Anmeldung">
+                        <option value="rsvp-attending">Komme</option>
+                        <option value="rsvp-maybe">Vielleicht</option>
+                        <option value="rsvp-not_attending">Nein</option>
+                        <option value="rsvp-unknown">Offen (Anmeldung)</option>
+                      </optgroup>
                       <option value="all">Alle</option>
                       <option value="present">Anwesend</option>
                       <option value="excused">Entschuldigt</option>
@@ -58,8 +64,14 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <label>Athlet
                     <select id="training-plan-subject"></select>
                   </label>
-                  <label>Anwesenheit
+                  <label>Anmeldung / Ist
                     <select id="training-plan-attendance-filter">
+                      <optgroup label="Anmeldung">
+                        <option value="rsvp-attending">Komme</option>
+                        <option value="rsvp-maybe">Vielleicht</option>
+                        <option value="rsvp-not_attending">Nein</option>
+                        <option value="rsvp-unknown">Offen (Anmeldung)</option>
+                      </optgroup>
                       <option value="all">Alle</option>
                       <option value="present">Anwesend</option>
                       <option value="excused">Entschuldigt</option>
@@ -85,7 +97,6 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <div class="training-plan-header-actions">
                     <button class="button button--secondary training-plan-mini" id="training-plan-prev-athlete" type="button" aria-label="Vorheriger Athlet" title="Vorheriger Athlet">←</button>
                     <button class="button button--secondary training-plan-mini" id="training-plan-next-athlete" type="button" aria-label="Nächster Athlet" title="Nächster Athlet">→</button>
-                    <button class="button button--secondary training-plan-distribute-button" id="training-plan-distribute-open" type="button" aria-label="Plan verteilen" title="Plan verteilen"><span aria-hidden="true">↗</span><span>Verteilen</span></button>
                     <button class="button button--secondary training-plan-document-button" id="training-plan-document-open" type="button" aria-label="Training dokumentieren" title="Training dokumentieren"><span aria-hidden="true">✓</span><span>Dokumentieren</span></button>
                     <button class="button button--primary training-plan-save-icon" id="training-plan-save" type="button" hidden aria-label="Jetzt speichern" title="Jetzt speichern, falls Autosave fehlschlägt"><span aria-hidden="true">💾</span></button>
                     <button class="button button--secondary training-plan-icon-close" id="training-plan-close" type="button" aria-label="Tagesplan schließen" title="Schließen">✕</button>
@@ -105,6 +116,9 @@ export const ULC_TRAINING_PLANS_HTML = `
                       <span id="training-plan-item-count">0</span>
                     </div>
                     <div class="training-plan-add-actions">
+                      <button type="button" class="button button--secondary" id="training-plan-distribute-open">Kopieren nach</button>
+                      <button type="button" class="button button--secondary" id="plan-history">Übernehmen von</button>
+                      <select id="plan-focus" aria-label="Schwerpunkt hinzufügen"></select>
                       <button class="button button--secondary training-plan-add-button" id="training-plan-add-exercise" type="button"><span aria-hidden="true">＋</span> Übung</button>
                       <button class="button button--secondary training-plan-add-button" id="training-plan-add-block" type="button"><span aria-hidden="true">＋</span> Block</button>
                     </div>
@@ -152,13 +166,15 @@ export const ULC_TRAINING_PLANS_HTML = `
             <div class="training-plan-picker-backdrop" id="training-plan-distribute" hidden>
               <section class="training-plan-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="training-plan-distribute-title">
                 <header class="training-plan-header">
-                  <div><p class="eyebrow">Gruppenplanung</p><h2 id="training-plan-distribute-title">Plan verteilen</h2></div>
+                  <div><p class="eyebrow">Gruppenplanung</p><h2 id="training-plan-distribute-title">Kopieren nach</h2></div>
                   <button class="button button--secondary training-plan-icon-close" id="training-plan-distribute-close" type="button" aria-label="Verteilen schließen">✕</button>
                 </header>
                 <div class="training-plan-picker-body">
+                  <label>Trainingsgruppe<select id="plan-target-group"></select></label>
+                  <label>Zieldatum<input type="date" id="plan-target-date"></label>
                   <p class="settings-note">Bestehende Tagespläne werden nicht überschrieben.</p>
+                  <button class="button button--primary" id="training-plan-distribute-confirm" type="button">Auf Athlet kopieren</button>
                   <div class="training-plan-distribute-list" id="training-plan-distribute-list"></div>
-                  <button class="button button--primary" id="training-plan-distribute-confirm" type="button">Auf Auswahl kopieren</button>
                 </div>
               </section>
             </div>
@@ -207,10 +223,15 @@ export const ULC_TRAINING_PLANS_HTML = `
                     <label>Name
                       <input id="training-plan-save-template-name" type="text" maxlength="120" autocomplete="off">
                     </label>
-                    <label>Trainingsgruppe
-                      <select id="training-plan-save-template-audience"></select>
-                    </label>
+                    <label>Kategorie<select id="plan-block-category"></select></label>
+                    <label>Dauer (Minuten, optional)<input id="plan-block-duration" type="number" min="1" max="2147483647" step="1"></label>
                   </div>
+                  <fieldset class="training-block-audience-field"><legend>Trainingsgruppen</legend>
+                    <div class="training-block-audience-picker" id="training-plan-save-template-audience"></div>
+                  </fieldset>
+                  <label>Notiz (optional)<textarea id="plan-block-note" maxlength="3000"></textarea></label>
+                  <details id="plan-exercise-selection"><summary>Übungen auswählen</summary><div></div></details>
+                  <label id="plan-replace-label" hidden><input type="checkbox" id="plan-replace"> Auswahl im Plan durch neuen Block ersetzen</label>
                   <p class="settings-note">Es wird immer eine neue Blockvorlage angelegt. Eine bestehende Quellvorlage wird nicht überschrieben.</p>
                   <button class="button" id="training-plan-save-template-confirm" type="button">Neue Vorlage anlegen</button>
                 </div>
@@ -237,25 +258,21 @@ export const ULC_TRAINING_PLANS_CSS = `
 .training-plan-week-nav { flex: 1 1 auto; max-width: 340px; }
 .training-plan-week {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(154px, 1fr);
-  gap: 10px;
-  overflow-x: auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
   padding: 2px 1px 10px;
-  scroll-snap-type: x proximity;
 }
 .training-plan-day {
-  min-height: 164px;
+  min-height: var(--touch);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
-  scroll-snap-align: start;
 }
 .training-plan-day__button {
   width: 100%;
-  min-height: 164px;
+  min-height: var(--touch);
   border: 0;
   padding: 12px;
   background: transparent;
@@ -278,7 +295,7 @@ export const ULC_TRAINING_PLANS_CSS = `
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 12px;
+  margin-top: 4px;
 }
 .training-plan-attendance-badge {
   display: inline-flex;
@@ -312,7 +329,8 @@ export const ULC_TRAINING_PLANS_CSS = `
   color: var(--secondary);
 }
 .training-plan-day__summary {
-  margin-top: 12px;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
   color: var(--secondary);
   font-size: .8rem;
   line-height: 1.45;
@@ -445,6 +463,19 @@ export const ULC_TRAINING_PLANS_CSS = `
   padding-inline: 0;
   font-size: 1.05rem;
 }
+#plan-focus { grid-column:1 / -1; max-width:100%; min-width:0; flex:1 1 11rem; min-height:44px }
+.plan-history select, .plan-history input, #plan-block-category { width:100%; min-width:0; max-width:100%; min-height:44px }
+#plan-exercise-selection label, #plan-replace-label:not([hidden]) { display:flex; gap:8px; align-items:center; min-height:44px }
+#plan-exercise-selection input, #plan-replace { width:auto }
+#training-plan-save-template-audience { display:flex; gap:6px; flex-wrap:wrap }
+#training-plan-save-template-audience button[aria-pressed=true] { background:var(--primary,#2165a5); color:white }
+.plan-history { width:min(92vw,480px); max-width:92vw; max-height:90dvh; overflow:auto; border:0; border-radius:14px }
+.plan-history pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit }
+.plan-focus { min-width:0; border-left:3px solid var(--primary,#2165a5); padding:6px; margin-block:6px }
+.plan-focus > summary { cursor:pointer; padding:8px; font-weight:700; overflow-wrap:anywhere }
+.plan-focus-tools { display:flex; flex-wrap:wrap; gap:5px; align-items:center }
+.plan-focus-tools input, .plan-focus-tools select { max-width:100%; min-width:0 }
+.plan-focus-tools button { min-height:36px }
 .training-plan-distribute-button { gap: 5px; }
 .training-plan-leave-actions {
   display: grid;
@@ -617,7 +648,13 @@ body.training-plan-picker-open { overflow: hidden; }
   flex: 0 0 auto;
 }
 .training-plan-header-actions { display: flex; align-items: center; gap: 6px; }
-.training-plan-distribute-list { display: grid; gap: 6px; margin: 8px 0 12px; }
+#training-plan-distribute .training-plan-picker-body {
+  grid-template-rows: auto auto auto auto minmax(0,1fr);
+  max-height: min(calc(88dvh - 76px), 744px);
+  gap: 6px;
+}
+#training-plan-distribute .settings-note { margin: 0; }
+.training-plan-distribute-list { overflow-y: auto; min-height: min(64px,12dvh); overscroll-behavior: contain; display: grid; gap: 6px; margin: 8px 0 12px; }
 .training-plan-distribute-row {
   display: grid;
   grid-template-columns: auto minmax(0,1fr) auto;
@@ -783,14 +820,6 @@ body.training-plan-picker-open { overflow: hidden; }
 }
 .training-plan-item[open] > summary,
 .training-plan-child[open] > summary { margin-bottom: 8px; }
-@media (min-width: 900px) {
-  .training-plan-week {
-    grid-auto-flow: initial;
-    grid-auto-columns: initial;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    overflow: visible;
-  }
-}
 @media (max-width: 480px) {
   .training-plan-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -800,9 +829,6 @@ body.training-plan-picker-open { overflow: hidden; }
   .training-plan-toolbar > label:first-child { grid-column: 1 / -1; }
   .training-plan-toolbar > strong { margin-top: -2px; font-size: .78rem; }
   .training-plan-week-nav .button { min-width: var(--touch); min-height: var(--touch); padding: 7px 9px; }
-  .training-plan-week { grid-auto-columns: minmax(124px, 42vw); gap: 7px; }
-  .training-plan-day,
-  .training-plan-day__button { min-height: 128px; }
   .training-plan-day__button { padding: 9px; }
   .training-plan-grid { grid-template-columns: 1fr; }
   .training-plan-exercise-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

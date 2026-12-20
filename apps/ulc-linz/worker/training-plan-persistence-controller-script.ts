@@ -307,6 +307,7 @@ async function performTrainingPlanSave() {
     trainingPlanSelected = saved;
     replaceTrainingPlanWeekSnapshot(saved);
     if (trainingPlanChangeVersion === version) {
+      delete draft.historySources;
       trainingPlanDirty = false;
       trainingPlanClearLeaveBackup(subjectId, planDate);
       trainingPlanSetSaveState("saved", "Gespeichert");
@@ -376,6 +377,8 @@ async function performTrainingPlanSave() {
 function trainingPlanDraftPayload(draft, includeIds) {
   return {
     note: trainingPlanOptionalText(draft.note),
+    ...(draft.historySources && { historySources: draft.historySources }),
+    ...(draft.focuses && { focuses: draft.focuses }),
     items: draft.items.map((item) => {
       if (item.kind === "exercise") {
         return trainingPlanExercisePayload(item, includeIds, true);
@@ -469,6 +472,7 @@ function replaceTrainingPlanOverviewSummary(saved) {
   );
   if (!cell) return;
   cell.planId = saved.id;
+  cell.focusNames = saved.revision.focuses?.map(f => f.name) || [];
   cell.durationMinutes = saved.revision.items.reduce(
     (total, item) =>
       total +
@@ -551,9 +555,8 @@ function refreshTrainingPlanGroupEditorActions() {
       !groupMode || index < 0 || index >= rows.length - 1 || trainingPlanSaveBusy;
   }
   if (trainingPlanElements.distributeOpen) {
-    trainingPlanElements.distributeOpen.hidden = !groupMode;
+    trainingPlanElements.distributeOpen.hidden = !trainingPlansCanEdit;
     trainingPlanElements.distributeOpen.disabled =
-      !groupMode ||
       !trainingPlansCanEdit ||
       trainingPlanSaveBusy ||
       trainingPlanTemplateBusy ||
@@ -575,8 +578,12 @@ async function navigateTrainingPlanGroupAthlete(delta) {
   await openTrainingPlanFromOverview(target.subject.id, date);
 }
 
+let distributionPeople = [];
 function closeTrainingPlanDistribution() {
   if (trainingPlanDistributeBusy) return false;
+  distributionPeople = [];
+  const group = document.querySelector("#plan-target-group");
+  if (group) group.transferToken = null;
   if (trainingPlanElements.distribute) {
     trainingPlanElements.distribute.hidden = true;
   }
@@ -587,17 +594,24 @@ function renderTrainingPlanDistribution() {
   const container = trainingPlanElements.distributeList;
   if (!container) return;
   container.replaceChildren();
+  container.onchange = () => {
+    const count = container.querySelectorAll("input:checked:not(:disabled)").length;
+    trainingPlanElements.distributeConfirm.textContent =
+      count > 1 ? "Auf Athleten kopieren" : "Auf Athlet kopieren";
+  };
+  container.onchange();
   if (trainingPlanElements.distributeClose) {
     trainingPlanElements.distributeClose.disabled = trainingPlanDistributeBusy;
   }
-  if (!trainingPlanOverview || !trainingPlanEditorDate) return;
-  const dayIndex = trainingPlanOverview.dates.indexOf(trainingPlanEditorDate);
-  if (dayIndex < 0) return;
+  const date = document.querySelector("#plan-target-date");
+  date.disabled = trainingPlanDistributeBusy;
+  if (!date.value) return;
 
-  for (const row of trainingPlanVisibleOverviewRows()) {
-    if (row.subject.id === trainingPlanSelectedSubjectId) continue;
-    const cell = row.cells[dayIndex];
-    if (!cell) continue;
+  for (const subject of distributionPeople) {
+    if (subject.id === trainingPlanSelectedSubjectId && date.value === trainingPlanEditorDate) continue;
+    const row = { subject };
+    const cell = trainingPlanOverview?.rows.find(r => r.subject.id === subject.id)
+      ?.cells.find(c => c.planDate === date.value) || {attendanceStatuses: []};
     const label = document.createElement("label");
     label.className = "training-plan-distribute-row";
     const checkbox = document.createElement("input");
@@ -653,7 +667,7 @@ async function openTrainingDocumentationFromPlan() {
 }
 
 async function openTrainingPlanDistribution() {
-  if (!trainingPlanOverview || !trainingPlanEditorDate || !trainingPlansCanEdit) {
+  if (!trainingPlanEditorDate || !trainingPlansCanEdit) {
     return;
   }
   if ((trainingPlanDirty || trainingPlanSaveInFlight) &&
@@ -672,7 +686,13 @@ async function openTrainingPlanDistribution() {
     trainingPlanElements.save?.focus();
     return;
   }
-  renderTrainingPlanDistribution();
+  const date = document.querySelector("#plan-target-date");
+  const group = document.querySelector("#plan-target-group");
+  date.value = trainingPlanEditorDate;
+  void installPlanTransferFilter(group,date,people => {
+    distributionPeople = people;
+    renderTrainingPlanDistribution();
+  }, message => { trainingPlanElements.distributeList.textContent = message; });
   if (trainingPlanElements.distribute) {
     trainingPlanElements.distribute.hidden = false;
   }
@@ -682,7 +702,7 @@ async function distributeTrainingPlan() {
   if (
     !trainingPlanSelected ||
     !trainingPlanEditorDate ||
-    !trainingPlanOverview ||
+    !trainingPlansCanEdit ||
     trainingPlanDistributeBusy
   ) return;
   const selected = [
@@ -690,12 +710,15 @@ async function distributeTrainingPlan() {
       "input[type='checkbox']:checked:not(:disabled)",
     ) || []),
   ].map((input) => input.value);
-  if (selected.length === 0) return;
+  if (!selected.length || selected.some(id => !distributionPeople.some(person => person.id === id))) return;
 
   const sourcePlanId = trainingPlanSelected.id;
   const expectedSourceRevision = trainingPlanSelected.currentRevision;
-  const targetDate = trainingPlanEditorDate;
+  const targetDate = document.querySelector("#plan-target-date").value;
+  if (!targetDate) return;
+  const generation = trainingPlanSessionGeneration;
   trainingPlanDistributeBusy = true;
+  document.querySelector("#plan-target-group").disabled = true;
   if (trainingPlanElements.distributeConfirm) {
     trainingPlanElements.distributeConfirm.disabled = true;
   }
@@ -706,6 +729,7 @@ async function distributeTrainingPlan() {
   let completed = false;
   try {
     for (const subjectId of selected) {
+      if (generation !== trainingPlanSessionGeneration) return;
       try {
         const payload = await requestTrainingPlanCopyWithUsageRecovery(
           sourcePlanId,
@@ -714,10 +738,16 @@ async function distributeTrainingPlan() {
           targetDate,
         );
         const plan = payload?.plan;
-        if (!isTrainingPlanSnapshot(plan)) {
+        if (!isTrainingPlanSnapshot(plan) || plan.subjectId !== subjectId || plan.planDate !== targetDate) {
           throw new Error("INVALID_TRAINING_PLAN_COPY");
         }
+        if (generation !== trainingPlanSessionGeneration) return;
         replaceTrainingPlanOverviewSummary(plan);
+        if (subjectId === trainingPlanSelectedSubjectId && targetDate >= trainingPlanWeekStart &&
+            targetDate <= trainingPlanAddDays(trainingPlanWeekStart,6)) {
+          replaceTrainingPlanWeekSnapshot(plan);
+          renderTrainingPlanWeek();
+        }
         copied += 1;
       } catch (error) {
         if (
@@ -730,6 +760,7 @@ async function distributeTrainingPlan() {
         throw error;
       }
     }
+    if (generation !== trainingPlanSessionGeneration) return;
     renderTrainingPlanOverview();
     completed = true;
     showMessage(
@@ -743,6 +774,7 @@ async function distributeTrainingPlan() {
       "success",
     );
   } catch (error) {
+    if (generation !== trainingPlanSessionGeneration) return;
     if (
       error?.status === 409 &&
       error?.code === "TRAINING_PLAN_CONFLICT"
@@ -762,7 +794,9 @@ async function distributeTrainingPlan() {
       );
     }
   } finally {
+    if (generation !== trainingPlanSessionGeneration) return;
     trainingPlanDistributeBusy = false;
+    document.querySelector("#plan-target-group").disabled = false;
     if (trainingPlanElements.distributeConfirm) {
       trainingPlanElements.distributeConfirm.disabled = false;
     }
@@ -835,6 +869,8 @@ function resetTrainingPlanSessionState() {
   // Never carry a private, owner-bound retry into a different login.
   trainingPlanUsageRecovery = null;
   trainingPlanDistributionUsageRecovery.clear();
+  trainingPlanInsertFocus = null;
+  trainingPlanSelection = null;
   trainingPlanWeekRequestId += 1;
   trainingPlanDayRequestId += 1;
   trainingPlanSaveBackOperation += 1;
@@ -852,7 +888,7 @@ function resetTrainingPlanSessionState() {
   trainingPlanSelectedSubjectId = "";
   trainingPlanWeekStart = trainingPlanMonday(new Date());
   trainingPlanWeekPlans = [];
-  trainingPlanWeekAttendance = [];
+  trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
   trainingPlanWeekLoading = false;
   trainingPlanWeekLoaded = false;
   trainingPlanPickerLoading = false;
@@ -884,6 +920,7 @@ function setTrainingPlanSessionIdentity(identityId) {
   // Reject backups from other sessions in BOTH generations. An old T51 tab
   // may still be open, but can never read the new T52/v3 backup key.
   for (const key of [
+    TRAINING_PLAN_FOCUS_BACKUP_KEY,
     TRAINING_PLAN_LEAVE_BACKUP_KEY,
     TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY,
   ]) {
@@ -919,9 +956,13 @@ function trainingPlanLegacyBackupHasIndividualSets(items) {
 }
 
 function trainingPlanReadLeaveBackup() {
-  let selectedKey = TRAINING_PLAN_LEAVE_BACKUP_KEY;
+  let selectedKey = TRAINING_PLAN_FOCUS_BACKUP_KEY;
   try {
     let raw = localStorage.getItem(selectedKey);
+    if (!raw) {
+      selectedKey = TRAINING_PLAN_LEAVE_BACKUP_KEY;
+      raw = localStorage.getItem(selectedKey);
+    }
     // Migrate only if no v3 draft already exists. Never allow the obsolete
     // T51 backup to overwrite a newer T52/v3 draft for the same day.
     const fromLegacy = !raw;
@@ -1000,6 +1041,8 @@ function trainingPlanRestoreLeaveBackup(plan, date) {
   try {
     return {
       draft: {
+        ...(backup.draft.historySources && { historySources: backup.draft.historySources }),
+        ...(backup.draft.focuses && { focuses: backup.draft.focuses }),
         note: backup.draft.note,
         items: backup.draft.items.map(trainingPlanCloneItem),
       },
@@ -1021,7 +1064,7 @@ function trainingPlanWriteLeaveBackup(existing) {
   ) return;
   try {
     localStorage.setItem(
-      TRAINING_PLAN_LEAVE_BACKUP_KEY,
+      trainingPlanDraft.focuses !== undefined || trainingPlanDraft.historySources ? TRAINING_PLAN_FOCUS_BACKUP_KEY : TRAINING_PLAN_LEAVE_BACKUP_KEY,
       JSON.stringify({
         version: 3,
         identityId: trainingPlanSessionIdentityId,
@@ -1043,6 +1086,7 @@ function trainingPlanClearLeaveBackup(subjectId, planDate) {
   // would leave a stale T51 copy to be silently replayed next time.
   if (!trainingPlanSessionIdentityId || !subjectId || !planDate) return;
   for (const key of [
+    TRAINING_PLAN_FOCUS_BACKUP_KEY,
     TRAINING_PLAN_LEAVE_BACKUP_KEY,
     TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY,
   ]) {
@@ -1141,6 +1185,7 @@ trainingPlanElements.overviewGroup?.addEventListener("change", () => {
 trainingPlanElements.overviewAttendanceFilter?.addEventListener("change", () => {
   const value = trainingPlanElements.overviewAttendanceFilter?.value || "all";
   trainingPlanOverviewAttendanceFilter =
+    ["rsvp-attending","rsvp-maybe","rsvp-not_attending","rsvp-unknown"].includes(value) ||
     value === "present" ||
     value === "excused" ||
     value === "absent" ||
@@ -1182,7 +1227,7 @@ trainingPlanElements.subject?.addEventListener("change", () => {
     }
     trainingPlanSelectedSubjectId = nextSubjectId;
     trainingPlanWeekPlans = [];
-    trainingPlanWeekAttendance = [];
+    trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
     trainingPlanWeekLoaded = false;
     await loadTrainingPlanWeek();
   })();
@@ -1193,7 +1238,7 @@ trainingPlanElements.weekPrev?.addEventListener("click", () => {
     trainingPlanWeekStart = trainingPlanAddDays(trainingPlanWeekStart, -7);
     trainingPlanOverviewDayIndex = trainingPlanDefaultOverviewDayIndex();
     trainingPlanWeekPlans = [];
-    trainingPlanWeekAttendance = [];
+    trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
     trainingPlanWeekLoaded = false;
     trainingPlanOverview = null;
     renderTrainingPlanMode();
@@ -1206,7 +1251,7 @@ trainingPlanElements.weekToday?.addEventListener("click", () => {
     trainingPlanWeekStart = trainingPlanMonday(new Date());
     trainingPlanOverviewDayIndex = trainingPlanDefaultOverviewDayIndex();
     trainingPlanWeekPlans = [];
-    trainingPlanWeekAttendance = [];
+    trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
     trainingPlanWeekLoaded = false;
     trainingPlanOverview = null;
     renderTrainingPlanMode();
@@ -1219,7 +1264,7 @@ trainingPlanElements.weekNext?.addEventListener("click", () => {
     trainingPlanWeekStart = trainingPlanAddDays(trainingPlanWeekStart, 7);
     trainingPlanOverviewDayIndex = trainingPlanDefaultOverviewDayIndex();
     trainingPlanWeekPlans = [];
-    trainingPlanWeekAttendance = [];
+    trainingPlanWeekAttendance = []; trainingPlanRegistrations = [];
     trainingPlanWeekLoaded = false;
     trainingPlanOverview = null;
     renderTrainingPlanMode();
@@ -1229,6 +1274,7 @@ trainingPlanElements.weekNext?.addEventListener("click", () => {
 trainingPlanElements.attendanceFilter?.addEventListener("change", () => {
   const value = trainingPlanElements.attendanceFilter?.value || "all";
   trainingPlanAttendanceFilter =
+    ["rsvp-attending","rsvp-maybe","rsvp-not_attending","rsvp-unknown"].includes(value) ||
     value === "present" ||
     value === "excused" ||
     value === "absent" ||
@@ -1312,6 +1358,16 @@ trainingPlanElements.note?.addEventListener("input", () => {
   trainingPlanDraft.note = trainingPlanElements.note?.value || "";
   markTrainingPlanDirty();
 });
+document.querySelector("#plan-history")?.addEventListener("click", loadPlanHistory);
+document.querySelector("#plan-focus")?.addEventListener("change", event => {
+  const name = event.target.value;
+  if (!trainingPlansCanEdit || trainingPlanConflict || trainingPlanSaveBusy || !trainingPlanDraft ||
+      !trainingBlockAvailableCategories().some(c => c.label === name)) return;
+  const focuses = trainingPlanDraft.focuses ||= [];
+  if (focuses.length >= 200) return;
+  focuses.push({name, start:trainingPlanDraft.items.length});
+  markTrainingPlanDirty(true);
+});
 trainingPlanElements.addExercise?.addEventListener("click", () => {
   void openTrainingPlanPicker("exercise");
 });
@@ -1331,7 +1387,7 @@ trainingPlanElements.pickerCategory?.addEventListener("change", renderTrainingPl
 trainingPlanElements.pickerList?.addEventListener("click", handleTrainingPlanPickerClick);
 trainingPlanElements.pickerManual?.addEventListener("click", () => {
   if (!trainingPlanDraft || trainingPlanSaveBusy) return;
-  trainingPlanDraft.items.push(newTrainingPlanExerciseDraft());
+  insertPlanItem(newTrainingPlanExerciseDraft());
   closeTrainingPlanPicker();
   markTrainingPlanDirty(true);
 });
@@ -1344,7 +1400,13 @@ trainingPlanElements.addTemplate?.addEventListener("click", () => {
 trainingPlanElements.saveTemplateName?.addEventListener("input", () => {
   refreshTrainingPlanSaveBackControls();
 });
-trainingPlanElements.saveTemplateAudience?.addEventListener("change", () => {
+trainingPlanElements.saveTemplateAudience?.addEventListener("click", event => {
+  const button = event.target.closest("[data-training-block-audience-id]");
+  if (!button || button.disabled || trainingPlanSaveBackBusy || !planOptionsReady) return;
+  const id = button.dataset.trainingBlockAudienceId;
+  if (id === "__clubwide__") planAudienceIds.clear();
+  else if (planAudienceIds.has(id)) planAudienceIds.delete(id);
+  else planAudienceIds.add(id);
   refreshTrainingPlanSaveBackControls();
 });
 trainingPlanElements.saveTemplateCancel?.addEventListener("click", () => {

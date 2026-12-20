@@ -1,6 +1,6 @@
 # AP17 – CI scope implementation plan (20.12.2026)
 
-Status: preparation, not activated. AP13.2 first. No Codex implementation.
+Status: preparation, not activated. AP13.2 completed (Production run 50648586961, operator 6/6 PASS). No Codex implementation.
 
 ## AP17.3 dependency inventory
 Use the actual workspace manifests, lockfile, imports, generated artifacts and test fixtures to derive transitive dependencies and reverse consumers. Record explicit non-import dependencies (SQL, browser fixtures, release scripts, workflow contracts). Unknown dependency or missing inventory means full CI. Existing ci-ulc-scope allowlist remains active until replacement is independently reviewed.
@@ -60,3 +60,9 @@ Manifest-only reverse consumers: identity/database all seven apps; permissions s
 - Build currently recursive across workspace. Candidate closure is advisory only.
 - Root configuration, SQL, generated artifacts, fixtures and tooling are not covered by manifest closure. No certification of complete indirect dependency inventory; all checks remain required.
 - Shadow planner and negative fixtures at 2d7e24d96952e0fedaf2f3fd677aaa3bd37e1bd7 remain unexecuted. Next: reconcile current main after AP13.2, run targeted local tests and inspect remaining non-import dependency paths before proposing any actual skip.
+
+
+## Reconciliation after AP13.2
+- Main `2c63723b10211b2b1d7b19e4549546dfe2832206` is the new parent/source base. Preserve all AP13/AP13.1/AP13.2 admission and app changes, especially the exact multi-commit review-base regression. AP17 release exceptions cannot apply when AP13 evidence is present.
+- Prior targeted CI 50640671156 PASS on `e0efcf135a0bcb59acd6f61587fcd5e58e9fafb0`; new merged source needs its targeted release-admission tests. The temporary branch-only workflow stays until that proof, then remove before final PR.
+- CI routing still unchanged, preview advisory only. Before Main merge, design exact reviewed policy transition from the actual signed AP13.2 production baseline; a tooling-only squash must not strand the next app release. No policy waiver effective before independent exact-HEAD review and operator approval.

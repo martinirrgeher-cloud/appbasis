@@ -162,13 +162,12 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
             <button class="app-nav__attendance-item" type="button" data-attendance-target="u14" hidden disabled>
               <strong>U14</strong>
             </button>
-            <button class="app-nav__attendance-item" type="button" data-attendance-target="kindertraining" data-attendance-group="irrgeher" hidden disabled>
+            <button class="app-nav__attendance-item" type="button" data-attendance-group="irrgeher" data-attendance-target="registration" hidden disabled>
               <strong>Gruppe Irrgeher</strong>
             </button>
           </div>
           ${ULC_YOUTH_CATEGORY_HTML}
           <div class="app-nav__overflow" id="app-nav-overflow" aria-label="Weitere Bereiche" hidden>
-            <button class="app-nav__link" type="button" data-nav-view="registration" data-nav-priority="1" hidden disabled>Anmeldung</button>
             <button class="app-nav__link" type="button" data-nav-view="training-plans" data-nav-priority="3" hidden disabled>Planung</button>
             <section class="app-nav__group" data-nav-group="training" aria-label="Trainingsinhalte" hidden>
               <h3 class="app-nav__group-title">Trainingsinhalte</h3>
@@ -1632,7 +1631,35 @@ body.masterdata-athlete-overlay-open { overflow: hidden; }
 .ulc-week-title small { margin-top: 2px; color: var(--secondary); font-size: .7rem; }
 .ulc-week-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .ulc-week-actions .button { min-height: var(--ab-touch-target); padding: 5px 8px; font-size: .8rem; }
-.registration-list { display: grid; gap: 12px; }
+.registration-list { display: grid; gap: 12px; grid-template-columns:minmax(0,1fr) }
+.compact-week { display:grid; gap:6px; grid-template-columns:minmax(0,1fr) auto; align-items:center; min-width:0 }
+.compact-week > strong,.compact-day,.compact-matrix { grid-column:1/-1 }
+.compact-week select { min-width:0; width:100% }
+.compact-week > button { padding:7px; font-size:.78rem }
+.compact-day { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px; background:white; align-items:center; border-radius:10px; padding:6px; font-size:.78rem }
+.compact-day > :is(input,details),.compact-status + input + small { grid-column:1/-1; overflow-wrap:anywhere; min-width:0 }
+.compact-day details { font-size:.7rem; color:#465164 }
+.compact-status { display:grid; grid-template-columns:1fr 1.18fr .8fr 32px; gap:3px }
+.compact-overlay { width:min(94vw,680px); max-height:90dvh; padding:12px; border:0; border-radius:16px }
+.compact-overlay::backdrop { background:rgb(15 23 42 / .52) }
+.compact-overlay header { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px }
+.compact-overlay header button { min-width:44px; min-height:44px }
+.compact-matrix { overflow:auto; max-height:68dvh; overscroll-behavior:contain }
+.compact-matrix th:first-child { position:sticky; left:0; z-index:1; background:var(--card); min-width:92px }
+.compact-matrix button { min-width:40px; min-height:40px }
+.compact-day > small { grid-column:1/-1; overflow-wrap:anywhere }
+.compact-save:empty { display:none }
+.compact-save button { margin-left:6px }
+.compact-matrix button[aria-busy="true"] { outline:2px dashed currentColor }
+.compact-matrix table { width:100%; font-size:.78rem }
+.compact-matrix th { text-align:left; overflow-wrap:anywhere; min-width:64px }
+.compact-matrix tr:first-child th { min-width:32px }
+[data-rsvp] { border-radius:7px; border:0; color:#293344; background:#e8ebef; padding:3px; font-size:.75rem; font-weight:650 }
+button[data-rsvp] { min-height:38px; width:100%; padding:0; min-width:0 }
+[data-rsvp="attending"] { background:#bcf0ce; color:#10522c }
+[data-rsvp="maybe"] { background:#ffe491; color:#634000 }
+[data-rsvp="not_attending"] { background:#ffd0d0; color:#841f2e }
+@media(max-width:370px) { .compact-day > strong,.compact-status { grid-column:1/-1 } }
 .registration-day { min-width: 0; }
 .registration-day > .registration-card { margin-bottom: var(--ab-space-1); }
 .registration-day__head {
@@ -3156,7 +3183,7 @@ elements.kindertrainingWeekNext?.addEventListener("click", () => void moveKinder
 elements.kindertrainingWeekCurrent?.addEventListener("click", () => void moveKindertrainingWeek(0));
 elements.kindertrainingWeekReload?.addEventListener("click", () => void reloadKindertrainingWeek());
 elements.kindertrainingWeekSave?.addEventListener("click", () => void saveKindertrainingWeek());
-elements.kindertrainingGroup?.addEventListener("change", () => void handleKindertrainingWeekGroupChange());
+elements.kindertrainingGroup?.addEventListener("change", handleKindertrainingWeekGroupChange);
 elements.kindertrainingWeekDays?.addEventListener("click", handleKindertrainingWeekClick);
 elements.kindertrainingWeekDays?.addEventListener("change", handleKindertrainingWeekChange);
 elements.kindertrainingWeekDays?.addEventListener("input", handleKindertrainingWeekInput);
@@ -3180,7 +3207,7 @@ window.addEventListener("beforeunload", (event) => {
   // this open tab. Protect them just as the existing youth attendance drafts.
   // Do not try an asynchronous write during page unload.
   if (selfRegistrationSavingKeys.size > 0 || selfRegistrationProxy?.saving ||
-      selfRegistrationNoteDrafts.size > 0 ||
+      compactFailures.size > 0 || selfRegistrationNoteDrafts.size > 0 ||
       (selfRegistrationProxy?.noteDrafts?.size || 0) > 0 ||
       u12Saving || u12DirtyDates.size > 0 ||
       u14Saving || u14DirtyDates.size > 0 ||
@@ -3303,6 +3330,10 @@ function backgroundFlushAttendanceOnLeave(section, dirty, failed, flush) {
 
 async function navigateAppSection(section, { deferKindertrainingLoad = false } = {}) {
   const current = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection || "home";
+  if (current === "registration" && section !== current && selfRegistrationSavingKeys.size) {
+    showMessage(elements.registrationMessage,"Anmeldung wird gespeichert. Bitte kurz warten.");
+    return;
+  }
   if (current === "u12" && section !== "u12") {
     backgroundFlushAttendanceOnLeave("u12",
       u12Saving || u12DirtyDates.size > 0, u12AutoSaveFailed || u12Conflict,
@@ -3391,7 +3422,9 @@ for (const control of document.querySelectorAll("[data-attendance-target]")) {
   control.addEventListener("click", () => {
     if (control.disabled || control.hidden) return;
     setAppNavAttendanceOpen(false);
-    if (control.dataset.attendanceTarget === "u12") {
+    if (control.dataset.attendanceTarget === "registration") {
+      void navigateAppSection("registration");
+    } else if (control.dataset.attendanceTarget === "u12") {
       void navigateAppSection("u12");
     } else if (control.dataset.attendanceTarget === "u14") {
       void navigateAppSection("u14");
@@ -3538,6 +3571,9 @@ async function handlePasswordChange(event) {
 
 function resetAttendanceSessionState() {
   attendanceSessionGeneration += 1;
+  resetCompactSaves();
+  compactWeeks = [];
+  registrationTargets.clear();
   kidsAttendanceMenuRecheckUsed = false;
   backgroundAttendanceSaves.clear();
   failedBackgroundAttendanceSaves.clear();
@@ -3766,9 +3802,9 @@ async function handleSignOut() {
     return;
   }
 
-  if ((selfRegistrationNoteDrafts.size > 0 ||
+  if ((selfRegistrationNoteDrafts.size > 0 || compactFailures.size > 0 ||
        (selfRegistrationProxy?.noteDrafts?.size || 0) > 0) &&
-      !window.confirm("Ungespeicherte Anmeldehinweise verwerfen und abmelden?")) {
+      !window.confirm("Ungespeicherte Anmeldungen oder Hinweise verwerfen und abmelden?")) {
     return;
   }
 
@@ -3933,10 +3969,8 @@ function isAppNavigationAvailable(section) {
   if (section === "masterdata") return masterdataReady;
   if (section === "users") return userAdminReady;
   if (section === "registration") return selfRegistrationReady;
-  if (section === "attendance") return u12Ready || u14Ready || kidsReady ||
-    (kindertrainingReady &&
-      (findAttendanceTrainingGroup("kindertraining") !== null ||
-       findAttendanceTrainingGroup("irrgeher") !== null));
+  if (section === "attendance") return selfRegistrationReady || u12Ready || u14Ready || kidsReady ||
+    (kindertrainingReady && findAttendanceTrainingGroup("kindertraining") !== null);
   if (section === "kindertraining") return kindertrainingReady;
   if (section === "u12") return u12Ready;
   if (section === "u14") return u14Ready;
@@ -3992,7 +4026,7 @@ function findAttendanceTrainingGroup(kind) {
     if (kind === "kindertraining") return name === "kindertraining";
     // Attendance remains available in both modes. Self-registration changes
     // who submits intentions; trainers must still record actual attendance.
-    if (kind === "irrgeher") return /\\b(?:irrgeher|irge)\\b/i.test(name);
+    if (kind === "irrgeher") return group.id === "ulc-linz-irg";
     return false;
   }) || null;
 }
@@ -4057,7 +4091,7 @@ function setAppNavMoreOpen(open) {
 
 function syncAppNavigationActive(section) {
   const navigationSection = section === "countdown" ? "useful" :
-    (["u12", "u14", "kids", "kindertraining"].includes(section)) ? "attendance" : section;
+    (["u12", "u14", "kids", "kindertraining", "registration"].includes(section)) ? "attendance" : section;
   for (const control of document.querySelectorAll("[data-nav-view]")) {
     control.classList.toggle(
       "is-active",
@@ -4094,7 +4128,8 @@ function refreshAppAvailability() {
   }
   for (const choice of document.querySelectorAll("[data-attendance-target]")) {
     const target = choice.dataset.attendanceTarget || "";
-    const available = target === "u12" ? u12Ready :
+    const available = target === "registration" ? selfRegistrationReady :
+      target === "u12" ? u12Ready :
       target === "u14" ? u14Ready :
       target === "kids" ? kidsReady :
       target === "categories" ? (u12Ready || kindertrainingReady || u14Ready) :
@@ -4284,19 +4319,21 @@ function showAppSection(section) {
 }
 
 function prepareKindertrainingView() {
+  const choices = kindertrainingGroups.filter(group => group.id !== "ulc-linz-irg");
   if (elements.kindertrainingDate && !elements.kindertrainingDate.value) {
     elements.kindertrainingDate.value = localIsoDate(new Date());
   }
   if (
     elements.kindertrainingGroup &&
     !elements.kindertrainingGroup.value &&
-    kindertrainingGroups.length === 1
+    choices.length === 1
   ) {
-    elements.kindertrainingGroup.value = kindertrainingGroups[0].id;
+    elements.kindertrainingGroup.value = choices[0].id;
   }
 }
 
 function renderKindertrainingGroups() {
+  const choices = kindertrainingGroups.filter(group => group.id !== "ulc-linz-irg");
   const select = elements.kindertrainingGroup;
   if (!select) return;
   const selected = select.value;
@@ -4305,7 +4342,7 @@ function renderKindertrainingGroups() {
   placeholder.value = "";
   placeholder.textContent = "Gruppe wählen";
   select.append(placeholder);
-  for (const group of kindertrainingGroups) {
+  for (const group of choices) {
     const option = document.createElement("option");
     option.value = group.id;
     option.textContent =
@@ -4314,16 +4351,16 @@ function renderKindertrainingGroups() {
         : group.name;
     select.append(option);
   }
-  if (kindertrainingGroups.some((group) => group.id === selected)) {
+  if (choices.some((group) => group.id === selected)) {
     select.value = selected;
-  } else if (kindertrainingGroups.length === 1) {
-    select.value = kindertrainingGroups[0].id;
+  } else if (choices.length === 1) {
+    select.value = choices[0].id;
   }
-  select.disabled = !kindertrainingReady || kindertrainingGroups.length === 0;
+  select.disabled = !kindertrainingReady || choices.length === 0;
   syncKindertrainingCategoryShortcut();
   if (elements.kindertrainingLoad) {
     elements.kindertrainingLoad.disabled =
-      !kindertrainingReady || kindertrainingGroups.length === 0;
+      !kindertrainingReady || choices.length === 0;
   }
 }
 

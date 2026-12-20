@@ -1,0 +1,32 @@
+{
+  "status": "source-only",
+  "automaticApply": false,
+  "requiresSeparateApproval": true,
+  "physicalPredecessor": {
+    "owner": "training-plans",
+    "version": 3,
+    "path": "apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql",
+    "sha256": "77175d869b6d19e2aff5d5aaaa192837b6cca36e61772a0dabc48b5bd9645b16"
+  },
+  "migrations": [
+    {
+      "owner": "training-plans",
+      "version": 4,
+      "path": "apps/ulc-linz/proposals/ap13/training-plans-v4.sql",
+      "sha256": "fe6c383902f61c6911cbe06e829dd5e67004efde95255743e670dff8a1ce4663"
+    },
+    {
+      "owner": "training-blocks",
+      "version": 8,
+      "path": "apps/ulc-linz/proposals/ap13/training-blocks-v8.sql",
+      "sha256": "2b3f2330f959edc6d071d778c0791005f20bc043fd4863495c137c4dd35ea16b"
+    }
+  ],
+  "unchanged": {
+    "training-documentation": 3,
+    "ulc-linz-lifecycle": 24
+  },
+  "documentation": "sets-v1",
+  "tableCount": 76,
+  "rollbackAfterStructuredWrites": "stop-writes-forward-fix"
+}

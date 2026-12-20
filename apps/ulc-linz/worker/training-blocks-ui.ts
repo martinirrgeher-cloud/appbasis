@@ -1322,6 +1322,7 @@ function trainingBlockDraftFromSnapshot(block) {
     exercises: block.revision.exercises.map((exercise) => ({
       itemId: exercise.itemId,
       exerciseId: exercise.exerciseId,
+      prescription: exercise.prescription,
       note: exercise.note || "",
       parameterOverrides: exercise.parameterOverrides.map((value) => ({
         key: value.key,
@@ -1648,6 +1649,10 @@ function renderTrainingBlockAudienceOptions() {
     trainingBlockSaveBusy ||
     trainingBlockSelected?.isActive === false;
 
+  renderAudienceChips(container, trainingBlockAudiences, selected, disabled, audience => trainingBlockAudienceLabel(audience.id));
+}
+
+function renderAudienceChips(container, audiences, selected, disabled, label) {
   const clubwide = document.createElement("button");
   clubwide.type = "button";
   clubwide.className = "training-block-audience-chip";
@@ -1657,7 +1662,7 @@ function renderTrainingBlockAudienceOptions() {
   clubwide.textContent = "Generell gültig";
   container.append(clubwide);
 
-  for (const audience of trainingBlockAudiences
+  for (const audience of audiences
     .slice()
     .sort((left, right) =>
       left.name.localeCompare(right.name, "de", { sensitivity: "base" }),
@@ -1671,7 +1676,7 @@ function renderTrainingBlockAudienceOptions() {
       selected.has(audience.id) ? "true" : "false",
     );
     button.disabled = disabled;
-    button.textContent = trainingBlockAudienceLabel(audience.id);
+    button.textContent = label(audience);
     container.append(button);
   }
 }
@@ -1775,6 +1780,9 @@ function trainingBlockParameterValueByKey(draft, item, key) {
 }
 
 function trainingBlockExerciseCompactSummary(draft, item) {
+  if (draft.prescription) return trainingPlanItemCompactSummary({
+    ...draft.prescription, kind:"exercise", comment:draft.note,
+  });
   const sets = trainingBlockParameterValueByKey(draft, item, "sets");
   const repetitions =
     trainingBlockParameterValueByKey(draft, item, "repetitions");
@@ -1878,7 +1886,16 @@ function renderTrainingBlockExercises() {
     editorSummary.textContent = trainingBlockExerciseCompactSummary(draft, item);
     editor.append(editorSummary);
 
-    if (item) {
+    if (draft.prescription) {
+      for (const [i,row] of (draft.prescription.setDetails || []).entries()) {
+        const detail = document.createElement("p");
+        detail.textContent = "Satz "+(i+1)+" · "+[row.repetitions && row.repetitions+" Wdh.", row.amount,row.unit].filter(Boolean).join(" ");
+        editor.append(detail);
+      }
+      const help = document.createElement("small");
+      help.textContent = "Planwerte im Tagesplan ändern und als neue Vorlage sichern.";
+      editor.append(help);
+    } else if (item) {
       const prescription = document.createElement("div");
       prescription.className =
         "training-block-parameters training-block-parameters--prescription";
@@ -1928,7 +1945,7 @@ function renderTrainingBlockExercises() {
     noteLabel.append(noteInput);
     editor.append(noteLabel);
 
-    if (item) {
+    if (item && !draft.prescription) {
       const currentKeys = new Set([
         ...item.parameters.map((parameter) => parameter.key),
         "sets",
@@ -2167,6 +2184,9 @@ function trainingBlockParameterError(payload) {
       }
     }
 
+    // Retained per-set prescriptions are checked against the live catalog on the server.
+    if (exercise.itemId && trainingBlockDraft?.exercises.some(
+      item => item.itemId === exercise.itemId && item.prescription?.setDetails)) continue;
     for (const definition of item.parameters) {
       if (
         definition.isRequired &&

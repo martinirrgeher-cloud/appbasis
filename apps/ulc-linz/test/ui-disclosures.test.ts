@@ -80,8 +80,8 @@ describe("UI-02.1: shared leading disclosure arrows", () => {
     expect(ULC_TRAINING_PLANS_SCRIPT).toContain("summary.append(summaryMain);");
     expect(ULC_TRAINING_PLANS_SCRIPT).toContain("summary.append(main);");
     expect(ULC_TRAINING_PLANS_CSS).toContain("grid-template-columns: 12px minmax(0, 1fr);");
-    expect(ULC_TRAINING_PLANS_SCRIPT).toContain('card.open = item.itemId === null');
-    expect(ULC_TRAINING_PLANS_SCRIPT).toContain('child.open = exercise.itemId === null');
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain('card.open = expandedPlanItems.has(item)');
+    expect(ULC_TRAINING_PLANS_SCRIPT).toContain('child.open = expandedPlanItems.has(exercise)');
   });
 
   it("keeps overflow actions as intentional three-dot menus, not accordions", () => {

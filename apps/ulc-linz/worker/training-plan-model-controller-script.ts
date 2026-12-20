@@ -83,6 +83,7 @@ let trainingPlanSelectedSubjectId = "";
 let trainingPlanWeekStart = trainingPlanMonday(new Date());
 let trainingPlanWeekPlans = [];
 let trainingPlanWeekAttendance = [];
+let trainingPlanRegistrations = [];
 let trainingPlanAttendanceFilter = "all";
 let trainingPlanWeekLoading = false;
 let trainingPlanWeekLoaded = false;
@@ -121,6 +122,7 @@ let trainingPlanSessionIdentityId = "";
 // draft to those tabs: their clone function drops setDetails irreversibly.
 const TRAINING_PLAN_LEGACY_LEAVE_BACKUP_KEY =
   "appbasis.training-plan.leave-backup.v1";
+const TRAINING_PLAN_FOCUS_BACKUP_KEY = "appbasis.training-plan.leave-backup.ap13";
 const TRAINING_PLAN_LEAVE_BACKUP_KEY =
   "appbasis.training-plan.leave-backup.v3";
 
@@ -252,8 +254,7 @@ function isTrainingPlanSavedBlockTemplate(value) {
     value.currentRevision === 1 &&
     typeof value.name === "string" &&
     value.name.length > 0 &&
-    typeof value.audienceId === "string" &&
-    value.audienceId.length > 0 &&
+    (value.audienceId === null || (typeof value.audienceId === "string" && value.audienceId.length > 0)) &&
     typeof value.audienceName === "string" &&
     value.audienceName.length > 0 &&
     (value.durationMinutes === null ||
@@ -329,6 +330,10 @@ function isTrainingPlanSnapshot(value) {
     value.revision.revision === value.currentRevision &&
     (value.revision.note === null || typeof value.revision.note === "string") &&
     Array.isArray(value.revision.items) &&
+    (value.revision.focuses === undefined || (Array.isArray(value.revision.focuses) &&
+      value.revision.focuses.every((f,i,all) => typeof f?.name === "string" &&
+        Number.isSafeInteger(f.start) && f.start >= (all[i-1]?.start ?? 0) &&
+        f.start <= value.revision.items.length))) &&
     value.revision.items.every(isTrainingPlanItem) &&
     typeof value.revision.createdAt === "string";
 }

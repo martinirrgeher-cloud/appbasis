@@ -74,7 +74,7 @@ describe("ULC E7B6 training plan block template UI", () => {
   });
 
   it("preserves accessible icon actions in a wrapping mobile header", () => {
-    expect(ULC_TRAINING_PLANS_HTML).toContain('aria-label="Plan verteilen"');
+    expect(ULC_TRAINING_PLANS_HTML).toContain('id="training-plan-distribute-open">Kopieren nach');
     expect(ULC_TRAINING_PLANS_HTML).toContain('aria-label="Training dokumentieren"');
     expect(ULC_TRAINING_PLANS_HTML).toContain('id="training-plan-save"');
     expect(ULC_TRAINING_PLANS_HTML).toContain('id="training-plan-close"');
@@ -93,10 +93,10 @@ describe("ULC E7B6 training plan block template UI", () => {
     expect(ULC_TRAINING_PLANS_HTML).toContain(
       'id="training-plan-attendance-filter"',
     );
-    expect(ULC_TRAINING_PLANS_CSS).toContain(
-      "grid-template-columns: repeat(7, minmax(0, 1fr));",
-    );
-    expect(ULC_TRAINING_PLANS_CSS).toContain("overflow-x: auto;");
+    expect(ULC_TRAINING_PLANS_CSS).toMatch(/\.training-plan-week \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(ULC_TRAINING_PLANS_CSS).not.toMatch(/\.training-plan-week \{[^}]*(repeat\(7|grid-auto-columns)/);
+    expect(ULC_TRAINING_PLANS_HTML.indexOf('id="training-plan-distribute-confirm"'))
+      .toBeLessThan(ULC_TRAINING_PLANS_HTML.indexOf('id="training-plan-distribute-list"'));
     expect(ULC_TRAINING_PLANS_CSS).toContain("min-height: var(--touch);");
   });
 
@@ -435,7 +435,7 @@ describe("ULC E7B6 training plan block template UI", () => {
     expect(ULC_TRAINING_PLANS_SCRIPT).toContain("names.slice(0, 3).join");
     expect(ULC_TRAINING_PLANS_SCRIPT).toContain("item.comment || null");
     expect(ULC_TRAINING_PLANS_HTML).toContain("training-plan-save-icon");
-    expect(ULC_TRAINING_PLANS_HTML).toContain("↗");
+    expect(ULC_TRAINING_PLANS_HTML).toContain("Übernehmen von");
     expect(ULC_TRAINING_PLANS_HTML).toContain(
       'id="training-plan-document-open"',
     );
@@ -633,7 +633,7 @@ describe("ULC E7B6 training plan block template UI", () => {
       "expectedRevision: selectedPlan.currentRevision",
     );
     expect(ULC_TRAINING_PLANS_SCRIPT).toContain(
-      "audienceId,\n          name,",
+      "audienceIds: [...planAudienceIds],",
     );
     expect(ULC_TRAINING_PLANS_SCRIPT).not.toContain(
       "organizationId",
@@ -726,4 +726,18 @@ describe("ULC E7B6 training plan block template UI", () => {
     );
   });
 
+});
+
+it("AP13.1 uses only a valid context or an unambiguous membership for both transfers", () => {
+  const script = ULC_LINZ_APP_SCRIPT;
+  const choose = new Function(script.slice(script.indexOf("function defaultTransferGroup("),
+    script.indexOf("async function installPlanTransferFilter(")) + "\nreturn defaultTransferGroup;")();
+  const groups = [{id:"A"}, {id:"B"}];
+  const multi = {groupIds:["A","B"]};
+  expect(choose(groups,multi,"B")).toBe("B");
+  expect(choose(groups,multi,"")).toBe("");
+  expect(choose(groups,multi,"foreign")).toBe("");
+  expect(choose(groups,{groupIds:["A"]},"B")).toBe("A");
+  expect(choose(groups,undefined,"A")).toBe("");
+  expect(script.match(/void installPlanTransferFilter\(/g)).toHaveLength(2);
 });

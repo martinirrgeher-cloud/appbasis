@@ -23,6 +23,7 @@ import {
   UlcTrainingBlockReferenceError,
 } from "./training-blocks-service";
 import {
+  type HistorySources,
   UlcTrainingPlanUsageIncompleteError,
   UlcTrainingPlanUsageReconciliationUnavailableError,
   UlcTrainingPlanReferenceError,
@@ -37,11 +38,15 @@ const CREATE_FIELDS = Object.freeze([
   "subjectId",
   "planDate",
   "note",
+  "historySources",
+  "focuses",
   "items",
 ]);
 const UPDATE_FIELDS = Object.freeze([
   "expectedRevision",
   "note",
+  "historySources",
+  "focuses",
   "items",
 ]);
 const COPY_FIELDS = Object.freeze([
@@ -52,8 +57,9 @@ const COPY_FIELDS = Object.freeze([
 const SAVE_BLOCK_TEMPLATE_FIELDS = Object.freeze([
   "planId",
   "blockItemId",
+  "exerciseIds",
   "expectedRevision",
-  "audienceId",
+  "audienceId", "audienceIds", "category", "durationMinutes", "note",
   "name",
 ]);
 
@@ -64,6 +70,16 @@ export async function trainingPlansHttpResponse(
 ): Promise<Response> {
   if (url.pathname === "/api/modules/training-plans") {
     return trainingPlansModuleResponse(request, runtime, url);
+  }
+  if (url.pathname === "/api/modules/training-plans/transfer-options") {
+    if (request.method !== "GET") return methodNotAllowedFor("GET", "transfer options");
+    const access = await authorizeTrainingPlansRequest(request, runtime, url, "edit");
+    if (access instanceof Response) return access;
+    try {
+      if ([...url.searchParams.keys()].length !== 1) return invalidTrainingPlanInput();
+      const date = normalizeTrainingPlanDate(url.searchParams.get("date"));
+      return privateJson({date, subjects:await runtime.trainingPlans.listSubjects(access.organizationId,date)});
+    } catch (error) { return trainingPlanErrorResponse(error); }
   }
   if (url.pathname === "/api/modules/training-plans/week") {
     return trainingPlansWeekResponse(request, runtime, url);
@@ -175,6 +191,8 @@ export async function trainingPlansHttpResponse(
     }
 
     const body = await trainingPlanUpdateBody(request);
+    const denied = await authorizeHistory(request, runtime, url, access, body.input);
+    if (denied) return denied;
     const current = await runtime.trainingPlans.findCurrent(
       access.organizationId,
       planId,
@@ -194,7 +212,8 @@ export async function trainingPlansHttpResponse(
             Array.isArray(exercise.setDetails) && exercise.setDetails.length > 0,
           ),
     );
-    if (hasDetailedSets && request.headers.get("X-ULC-Training-Plan-Contract") !== "t52-v3") {
+    if ((current.revision.focuses && body.input.focuses === undefined) ||
+        hasDetailedSets && request.headers.get("X-ULC-Training-Plan-Contract") !== "t52-v3") {
       return privateJson({
         error: {
           code: "ULC_TRAINING_PLAN_CLIENT_UPDATE_REQUIRED",
@@ -265,6 +284,8 @@ async function trainingPlansModuleResponse(
     }
 
     const input = await trainingPlanCreateBody(request);
+    const denied = await authorizeHistory(request, runtime, url, access, input);
+    if (denied) return denied;
     const plan = await runtime.trainingPlans.create(
       access.organizationId,
       input,
@@ -345,13 +366,17 @@ async function trainingPlanBlockTemplateSaveResponse(
         "planId",
         "blockItemId",
         "expectedRevision",
-        "audienceId",
       ],
     );
     if (
       typeof body.planId !== "string" ||
       typeof body.blockItemId !== "string" ||
-      typeof body.audienceId !== "string" ||
+      (body.audienceIds === undefined ? typeof body.audienceId !== "string" :
+        body.audienceId !== undefined || !Array.isArray(body.audienceIds) ||
+        body.audienceIds.length > 100 || body.audienceIds.some(id => typeof id !== "string")) ||
+      (body.note != null && typeof body.note !== "string") ||
+      (body.durationMinutes != null && typeof body.durationMinutes !== "number") ||
+      (body.category != null && typeof body.category !== "string") ||
       (body.name !== undefined && typeof body.name !== "string")
     ) {
       throw new InvalidTrainingPlanRequestError();
@@ -363,15 +388,22 @@ async function trainingPlanBlockTemplateSaveResponse(
           body.planId,
           "Training plan id",
         ),
+        ...(body.exerciseIds === undefined ? {} : {
+          exerciseIds: Array.isArray(body.exerciseIds)
+            ? body.exerciseIds.map(id => normalizeTrainingPlanIdentifier(id, "Exercise item id"))
+            : [],
+        }),
         blockItemId: normalizeTrainingPlanIdentifier(
           body.blockItemId,
           "Training plan block item id",
         ),
         expectedRevision: requiredRevision(body.expectedRevision),
-        audienceId: normalizeTrainingPlanIdentifier(
-          body.audienceId,
-          "Training plan block template audience",
-        ),
+        ...(Array.isArray(body.audienceIds)
+          ? { audienceIds:body.audienceIds.map(id=>normalizeTrainingPlanIdentifier(id,"Audience")) }
+          : { audienceId:normalizeTrainingPlanIdentifier(body.audienceId,"Audience") }),
+        ...(body.category !== undefined && {category:body.category}),
+        ...(body.durationMinutes !== undefined && {durationMinutes:body.durationMinutes}),
+        ...(body.note !== undefined && {note:body.note}),
         ...(body.name === undefined ? {} : { name: body.name }),
       },
     );
@@ -458,6 +490,7 @@ async function trainingPlansOverviewResponse(
       access.organizationId,
       groupId,
       weekStart,
+      access.registrationGroups?.includes(groupId) ?? false,
     );
     return privateJson({ overview });
   } catch (error) {
@@ -531,7 +564,7 @@ async function trainingPlansWeekResponse(
       throw new UlcTrainingPlanReferenceError("subject", subjectId);
     }
     const weekEnd = addCalendarDays(weekStart, 6);
-    const [plans, attendance] = await Promise.all([
+    const [plans, attendance, registrations] = await Promise.all([
       runtime.trainingPlans.listForSubjectDateRange(
         access.organizationId,
         subjectId,
@@ -544,8 +577,12 @@ async function trainingPlansWeekResponse(
         weekStart,
         weekEnd,
       ),
+      access.registrationGroups?.length ? runtime.trainingPlans.listSubjectIntentions?.(
+        access.organizationId, access.registrationGroups, subjectId, weekStart, weekEnd,
+      ) : undefined,
     ]);
     return privateJson({
+      ...(registrations && { registrations }),
       subjectId,
       weekStart,
       weekEnd,
@@ -555,6 +592,15 @@ async function trainingPlansWeekResponse(
   } catch (error) {
     return trainingPlanErrorResponse(error);
   }
+}
+
+async function authorizeHistory(request: Request, runtime: GeneratedPostgresApplicationRuntime,
+  url: URL, target: { organizationId:string; actorPrincipalId:string }, input: HistorySources) {
+  if (!input.historySources?.length) return;
+  const source = await authorizeTrainingPlansRequest(request, runtime, url, "view");
+  if (source instanceof Response) return source;
+  if (source.organizationId !== target.organizationId || source.actorPrincipalId !== target.actorPrincipalId)
+    return privateJson({error:{code:"ULC_AUTHORIZATION_DENIED"}},{status:403});
 }
 
 async function authorizeTrainingPlansRequest(
@@ -569,6 +615,7 @@ async function authorizeTrainingPlansRequest(
       organizationId: string;
       actorPrincipalId: string;
       canEdit: boolean;
+      registrationGroups?: readonly string[];
     }>
 > {
   const identityHttp = createIdentityHttpHandlers({
@@ -595,6 +642,25 @@ async function authorizeTrainingPlansRequest(
       action === "view"
         ? await runtime.trainingPlansAccess.assertViewAccess(current)
         : await runtime.trainingPlansAccess.assertEditAccess(current);
+    // Planning has organization scope. A transfer requires both permissions
+    // for the same principal, independently of any client-side group filter.
+    if (action === "edit" && (url.pathname.endsWith("/copy") || url.pathname.endsWith("/transfer-options"))) {
+      const view = await runtime.trainingPlansAccess.assertViewAccess(current);
+      if (view.organizationId !== trainingPlanAccess.organizationId ||
+          view.actorPrincipalId !== trainingPlanAccess.actorPrincipalId)
+        return privateJson({error:{code:"ULC_AUTHORIZATION_DENIED"}},{status:403});
+    }
+    if (["/api/modules/training-plans/overview","/api/modules/training-plans/week"].includes(url.pathname) && runtime.kindertrainingAccess) {
+      try {
+        const scope = await runtime.kindertrainingAccess.assertViewAccess(current);
+        if (scope.organizationId === trainingPlanAccess.organizationId &&
+            scope.actorPrincipalId === trainingPlanAccess.actorPrincipalId) {
+          return { ...trainingPlanAccess, registrationGroups: scope.scope === "trainer" ? scope.groupIds : ["ulc-linz-irg"] };
+        }
+      } catch (error) {
+        if (!(error instanceof UlcLinzAuthorizationDeniedError)) throw error;
+      }
+    }
     if (!requireTrainingBlocksEdit) return trainingPlanAccess;
 
     const trainingBlockAccess =
@@ -715,18 +781,36 @@ function trainingPlanWeekQuery(
   return Object.freeze({ subjectId, weekStart });
 }
 
+function historySources(value: unknown): HistorySources {
+  if (value === undefined) return {};
+  if (!Array.isArray(value) || value.length > 12) throw new InvalidTrainingPlanRequestError();
+  return { historySources: value.map(ref => {
+    if (!isPlainObject(ref) || Object.keys(ref).some(k=>!["planId","revision","subjectId","planDate"].includes(k)) || typeof ref.planId !== "string") {
+      throw new InvalidTrainingPlanRequestError();
+    }
+    return { planId: normalizeTrainingPlanIdentifier(ref.planId,"Source plan"), revision: requiredRevision(ref.revision),
+      ...(ref.subjectId !== undefined || ref.planDate !== undefined ? {
+        subjectId: normalizeTrainingPlanIdentifier(ref.subjectId,"Source athlete"),
+        planDate: normalizeTrainingPlanDate(ref.planDate),
+      } : {}) };
+  }) };
+}
+
 async function trainingPlanCreateBody(
   request: Request,
-): Promise<CreateTrainingPlanDraftInput> {
+): Promise<CreateTrainingPlanDraftInput & HistorySources> {
   const body = await trainingPlanJsonObject(
     request,
     CREATE_FIELDS,
     ["subjectId", "planDate"],
   );
+  if ("focuses" in body && !Array.isArray(body.focuses)) throw new InvalidTrainingPlanRequestError();
   assertTrainingPlanItems(body.items, false);
   return {
     subjectId: body.subjectId as string,
     planDate: body.planDate as string,
+    ...historySources(body.historySources),
+    ...(Array.isArray(body.focuses) && { focuses: body.focuses as NonNullable<CreateTrainingPlanDraftInput["focuses"]> }),
     ...(body.note === undefined ? {} : { note: body.note as string | null }),
     ...(body.items === undefined
       ? {}
@@ -738,17 +822,20 @@ async function trainingPlanUpdateBody(
   request: Request,
 ): Promise<{
   readonly expectedRevision: number;
-  readonly input: UpdateTrainingPlanDraftInput;
+  readonly input: UpdateTrainingPlanDraftInput & HistorySources;
 }> {
   const body = await trainingPlanJsonObject(
     request,
     UPDATE_FIELDS,
     ["expectedRevision", "note", "items"],
   );
+  if ("focuses" in body && !Array.isArray(body.focuses)) throw new InvalidTrainingPlanRequestError();
   assertTrainingPlanItems(body.items, true);
   return Object.freeze({
     expectedRevision: requiredRevision(body.expectedRevision),
     input: {
+      ...historySources(body.historySources),
+      ...(Array.isArray(body.focuses) && { focuses: body.focuses as NonNullable<CreateTrainingPlanDraftInput["focuses"]> }),
       note: body.note as string | null,
       items:
         body.items as NonNullable<UpdateTrainingPlanDraftInput["items"]>,
@@ -940,6 +1027,7 @@ function trainingPlanClientSnapshot(
     revision: Object.freeze({
       revision: plan.revision.revision,
       note: plan.revision.note,
+      focuses: plan.revision.focuses,
       items: plan.revision.items,
       createdAt: plan.revision.createdAt,
     }),

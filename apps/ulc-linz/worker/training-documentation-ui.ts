@@ -39,6 +39,7 @@ export const ULC_TRAINING_DOCUMENTATION_HTML = `
                   <span class="training-documentation-attendance" id="training-documentation-attendance">Anwesenheit: offen</span>
                   <span class="training-documentation-progress" id="training-documentation-progress">Durchgeführt: –</span>
                 </div>
+                <div id="documentation-preview"></div>
                 <div class="training-documentation-actions">
                   <button class="button button--primary" id="training-documentation-start" type="button">Dokumentation starten</button>
                   <button class="button button--secondary" id="training-documentation-refresh-attendance" type="button" hidden>Anwesenheit übernehmen</button>
@@ -867,6 +868,7 @@ async function loadTrainingDocumentationDay(force = false, existingReservation =
         subject: payload.subject,
         sessionDate,
         plan: payload.plan,
+        sourceFocuses: payload.sourceFocuses,
         documentation: payload.documentation,
         attendanceStatus: payload.attendanceStatus,
       };
@@ -918,6 +920,31 @@ function renderTrainingDocumentationDay() {
     return;
   }
 
+  const preview = document.querySelector("#documentation-preview");
+  if (preview) {
+    preview.replaceChildren();
+    if (day.plan && !day.documentation) {
+      const plan = day.plan.revision;
+      if (plan.note) preview.append(document.createTextNode(plan.note));
+      renderDocumentationStructure(preview, plan.items, plan.focuses, item => {
+        const card = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = item.name + " · " + trainingPlanItemCompactSummary(item);
+        card.append(summary);
+        for (const e of item.exercises || [item]) {
+          const line = document.createElement("p");
+          line.textContent = e.name + " · " + trainingPlanItemCompactSummary(e);
+          card.append(line);
+          for (const row of e.setDetails || []) {
+            const set = document.createElement("div");
+            set.textContent = [row.repetitions, row.amount, row.unit].filter(Boolean).join(" · ");
+            card.append(set);
+          }
+        }
+        return card;
+      });
+    }
+  }
   const subjectLabel = day.subject.displayName;
   const dateLabel =
     typeof trainingPlanDateLabel === "function"
@@ -1046,7 +1073,7 @@ function renderTrainingDocumentationItems() {
   const items = trainingDocumentationDraft?.items || [];
   const completed =
     trainingDocumentationDay?.documentation?.status === "completed";
-  if (items.length === 0) {
+  if (!items.length && !trainingDocumentationDay?.sourceFocuses?.length) {
     const empty = document.createElement("section");
     empty.className = "card training-documentation-item";
     empty.textContent = trainingDocumentationDay?.documentation?.sourcePlanId === null
@@ -1056,17 +1083,27 @@ function renderTrainingDocumentationItems() {
     return;
   }
 
-  items.forEach((item, index) => {
-    if (item.kind === "block") {
-      container.append(
-        trainingDocumentationBlockElement(item, index, completed),
-      );
-    } else {
-      container.append(
-        trainingDocumentationExerciseElement(item, index, null, completed),
-      );
+  renderDocumentationStructure(container, items, trainingDocumentationDay?.sourceFocuses,
+    (item,index) => item.kind === "block" ? trainingDocumentationBlockElement(item,index,completed)
+      : trainingDocumentationExerciseElement(item,index,null,completed));
+}
+
+function renderDocumentationStructure(container, items, focuses = [], create) {
+  let parent = container;
+  let next = 0;
+  for (let i=0; i<=items.length; i++) {
+    while (focuses[next]?.start === i) {
+      const section = document.createElement("details");
+      section.className = "plan-focus";
+      section.open = true;
+      const title = document.createElement("summary");
+      title.textContent = focuses[next++].name;
+      section.append(title);
+      container.append(section);
+      parent = section;
     }
-  });
+    if (items[i]) parent.append(create(items[i], i));
+  }
 }
 
 // Expansion belongs to the draft object, never to the saved revision or row index.
@@ -1224,7 +1261,15 @@ function trainingDocumentationExerciseElement(
     ["Menge", "actualAmount"],
     ["Einheit", "actualUnit"],
   ];
-  for (const [label, key] of fields) {
+  if (item.actualSetDetails) {
+    item.actualSetDetails.forEach((row,i) => {
+      for (const [key,label] of [["repetitions","Wdh."],["amount","Menge"],["unit","Einheit"]]) {
+        grid.append(trainingDocumentationInputField("Satz "+(i+1)+" · "+label,row[key],"text",completed,
+          value => { row[key] = value || null; markTrainingDocumentationDirty(); }));
+      }
+    });
+  }
+  for (const [label, key] of item.actualSetDetails ? [] : fields) {
     grid.append(
       trainingDocumentationInputField(
         label,
@@ -1313,6 +1358,9 @@ function trainingDocumentationInputField(
 
 function trainingDocumentationPlannedExerciseLabel(item) {
   const parts = [];
+  for (const [i,row] of (item.plannedSetDetails || []).entries()) {
+    parts.push("Satz "+(i+1)+" · "+[row.repetitions && row.repetitions+" Wdh.",row.amount,row.unit].filter(Boolean).join(" "));
+  }
   if (item.plannedSets) parts.push("Sätze " + item.plannedSets);
   if (item.plannedRepetitions) {
     parts.push("Wdh. " + item.plannedRepetitions);
@@ -1399,6 +1447,7 @@ async function startTrainingDocumentation() {
         "/api/modules/training-documentation/start",
         {
           method: "POST",
+          headers: {"X-ULC-Documentation":"sets-v1"},
           body: JSON.stringify({ subjectId: day.subject.id, sessionDate }),
         },
       );
@@ -1408,6 +1457,12 @@ async function startTrainingDocumentation() {
           payload.documentation?.sessionDate !== sessionDate) {
         throw new Error("INVALID_TRAINING_DOCUMENTATION_START");
       }
+      if (payload.documentation.sourcePlanId && (payload.documentation.sourcePlanId !== day.plan?.id ||
+          payload.documentation.sourcePlanRevision !== day.plan.currentRevision)) {
+        await loadTrainingDocumentationDay(true,reservation);
+        return;
+      }
+      day.sourceFocuses = payload.documentation.sourcePlanId ? day.plan?.revision.focuses : undefined;
       day.documentation = payload.documentation;
       trainingDocumentationDraft =
         trainingDocumentationDraftFromSnapshot(payload.documentation);

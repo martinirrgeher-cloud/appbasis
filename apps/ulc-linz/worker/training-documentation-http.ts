@@ -205,6 +205,7 @@ async function dayResponse(
     );
     return privateJson({
       subject: day.subject,
+      sourceFocuses: day.sourceFocuses,
       plan: day.plan === null ? null : clientPlan(day.plan),
       documentation:
         day.documentation === null
@@ -254,6 +255,7 @@ async function startResponse(
       subjectId,
       sessionDate,
       access.actorPrincipalId,
+      request.headers.get("X-ULC-Documentation") === "sets-v1",
     );
     return privateJson(
       { documentation: clientDocumentation(documentation) },
@@ -322,7 +324,7 @@ function assertItems(value: unknown): void {
           "sourceItemId",
           "sourceExerciseId",
           "name",
-          "plannedSets",
+          "plannedSetDetails", "actualSetDetails", "plannedSets",
           "plannedRepetitions",
           "plannedAmount",
           "plannedUnit",
@@ -372,7 +374,7 @@ function assertItems(value: unknown): void {
             "sourceItemId",
             "sourceExerciseId",
             "name",
-            "plannedSets",
+            "plannedSetDetails", "actualSetDetails", "plannedSets",
             "plannedRepetitions",
             "plannedAmount",
             "plannedUnit",
@@ -524,6 +526,7 @@ function clientPlan(plan: TrainingPlanSnapshot): Readonly<Record<string, unknown
     revision: Object.freeze({
       revision: plan.revision.revision,
       note: plan.revision.note,
+      focuses: plan.revision.focuses,
       items: plan.revision.items,
     }),
   });

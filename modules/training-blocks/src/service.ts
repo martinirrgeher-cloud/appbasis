@@ -462,6 +462,7 @@ export class TrainingBlockService {
       note: source.revision.note,
       exercises: source.revision.exercises.map((exercise) => ({
         exerciseId: exercise.exerciseId,
+        ...(exercise.prescription && { prescription: exercise.prescription }),
         note: exercise.note,
         parameterOverrides: exercise.parameterOverrides.map((override) => ({
           key: override.key,
@@ -536,6 +537,14 @@ export class TrainingBlockService {
           );
         }
         nextItemIds.add(itemId);
+      }
+      const prior = current.revision.exercises.find(item => item.itemId === itemId);
+      if (prior?.prescription && !exercise.prescription) {
+        if (prior.exerciseId !== exercise.exerciseId ||
+            JSON.stringify(prior.parameterOverrides) !== JSON.stringify(exercise.parameterOverrides)) {
+          throw new TrainingBlockValidationError("Cannot overwrite a planned prescription.");
+        }
+        return Object.freeze({ ...exercise, itemId, prescription: prior.prescription });
       }
       return Object.freeze({ ...exercise, itemId });
     });
@@ -764,6 +773,7 @@ export class TrainingBlockService {
       note: revision.note,
       exercises: revision.exercises.map((exercise) => ({
         exerciseId: exercise.exerciseId,
+        ...(exercise.prescription && { prescription: exercise.prescription }),
         note: exercise.note,
         parameterOverrides: exercise.parameterOverrides.map((override) => ({
           key: override.key,
@@ -836,6 +846,7 @@ function compareRevisionSnapshots(
     if (left.sortOrder !== right.sortOrder) reorderedItemIds.push(itemId);
     if (
       left.exerciseId !== right.exerciseId ||
+      JSON.stringify(left.prescription) !== JSON.stringify(right.prescription) ||
       left.note !== right.note ||
       JSON.stringify(left.parameterOverrides) !== JSON.stringify(right.parameterOverrides)
     ) {

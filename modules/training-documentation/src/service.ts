@@ -277,6 +277,15 @@ export class TrainingDocumentationService {
       items: input.items ?? current.revision.items,
       attendance: input.attendance ?? current.revision.attendance,
     });
+    if (current.sourcePlanId !== null) {
+      // Clients must preserve the identity, order and prescribed rows of a sourced document.
+      const structure = (items: typeof content.items) => JSON.stringify(items.map(item =>
+        item.kind === "exercise" ? [item.kind, item.sourceItemId, item.plannedSetDetails] :
+          [item.kind, item.sourceItemId, item.exercises.map(e => [e.sourceItemId, e.plannedSetDetails])]));
+      if (structure(content.items) !== structure(current.revision.items)) {
+        throw new TrainingDocumentationValidationError("Source plan structure changed.");
+      }
+    }
     return this.#append(current, "draft", null, content, authenticatedIdentityId);
   }
 

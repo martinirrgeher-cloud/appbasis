@@ -175,6 +175,7 @@ function catalogItem(
 }
 
 function createService(input: {
+  categories?: string[];
   athletes?: readonly Athlete[];
   exercises?: readonly ExerciseCatalogItem[];
   ids?: readonly string[];
@@ -260,6 +261,7 @@ function createService(input: {
       usageAttempts.length = 0;
     },
     service: createUlcTrainingPlanService({
+      ...(input.categories && {focusCategories: async () => input.categories!}),
       plans,
       ...(input.verifiedUsageBooking === undefined
         ? {}
@@ -1558,6 +1560,7 @@ describe("ULC training plan block template save-back", () => {
           exercises: [
             {
               exerciseId: "exercise-1",
+              prescription: { name: "30 m", sets: "4", repetitions: "3", amount: "40", unit: "m" },
               note: "Locker anlaufen",
               parameterOverrides: [
                 { key: "sets", value: "4" },
@@ -2149,4 +2152,91 @@ describe("ULC training plan adapter", () => {
       referenceId: INACTIVE_ATHLETE.id,
     });
   });
+});
+
+it("AP13 selects only ordered exercises of one persisted focus and never mutates the source",async () => {
+  const base = createService();
+  const setDetails = [{amount:"12",unit:"kg",repetitions:"8"},{amount:"15",unit:"kg",repetitions:"6"}];
+  const plan = await base.service.create("org-1",{subjectId:ACTIVE_ATHLETE.id,planDate:"2026-12-01",
+    focuses:[{name:"A",start:0},{name:"B",start:2}],
+    items:["Lift","Jump","Run"].map(name => ({kind:"exercise",name,sourceExerciseId:"exercise-1",sets:"2",setDetails}))});
+  const [a,b,c] = plan.revision.items.map(i => i.itemId) as [string,string,string];
+  const save = (exerciseIds:string[]) => base.service.saveBlockAsTemplate("org-1",{
+    planId:plan.id,blockItemId:exerciseIds[0]!,expectedRevision:1,audienceId:ACTIVE_GROUP.id,exerciseIds});
+  for (const invalid of [[a,c],[b,a],[a,a]]) await expect(save(invalid)).rejects.toThrow();
+  await save([a,b]);
+  expect(base.getCreatedBlockInputs()).toMatchObject([{input:{name:"A",exercises:[
+    {prescription:{name:"Lift",setDetails}},{prescription:{name:"Jump",setDetails}}]}}]);
+  expect(await base.plans.findCurrent("org-1",plan.id)).toEqual(plan);
+  await expect(base.service.create("org-1",{subjectId:SECOND_ATHLETE.id,planDate:"2026-12-02",
+    historySources:[{planId:plan.id,revision:1}]})).rejects.toThrow();
+});
+
+it("AP13.1 keeps historical focus labels but restricts new ones to active categories",async()=>{
+  const categories=["Kraft","Tempo"];
+  const {service}=createService({categories});
+  const input={subjectId:ACTIVE_ATHLETE.id,planDate:"2026-12-10",focuses:[{name:"Tempo",start:0}]};
+  const plan=await service.create("org-1",input);
+  categories.pop();
+  await expect(service.create("org-1",{...input,planDate:"2026-12-11"})).rejects.toThrow(/category/);
+  const updated=await service.update("org-1",plan.id,1,{focuses:[...input.focuses,{name:"Kraft",start:0}]});
+  expect(updated?.revision.focuses).toEqual([{name:"Tempo",start:0},{name:"Kraft",start:0}]);
+  await expect(service.update("org-1",plan.id,2,{focuses:[...input.focuses,...input.focuses]})).rejects.toThrow(/category/);
+});
+
+it("AP13.1 binds transfers to active subjects, day, tenant and current revision",async()=>{
+  const athletes=[ACTIVE_ATHLETE,SECOND_ATHLETE];
+  const {service}=createService({athletes});
+  const src=await service.create("org-1",{subjectId:ACTIVE_ATHLETE.id,planDate:"2026-12-10",
+    items:[{kind:"exercise",name:"Lauf"}]});
+  const ref={planId:src.id,revision:1,subjectId:src.subjectId,planDate:src.planDate};
+  const target={subjectId:SECOND_ATHLETE.id,planDate:"2026-12-10",historySources:[ref],
+    items:[{kind:"exercise" as const,name:"Lauf"}]};
+  for(const patch of [{subjectId:FOREIGN_ATHLETE.id},{planDate:"2026-12-09"},{planId:"unknown"}])
+    await expect(service.create("org-1",{...target,historySources:[{...ref,...patch}]})).rejects.toThrow();
+  await expect(service.create("org-2",target)).rejects.toThrow();
+  await expect(service.create("org-1",{...target,subjectId:src.subjectId})).rejects.toThrow(/history/);
+  const saved=await service.create("org-1",target);
+  expect(saved.revision.items[0]?.itemId).not.toBe(src.revision.items[0]?.itemId);
+  await expect(service.copyCurrentTo("org-1",src.id,1,target.subjectId,target.planDate)).rejects.toThrow(/occupied/);
+  await service.update("org-1",src.id,1,{note:"Neu"});
+  await expect(service.update("org-1",saved.id,1,{historySources:[ref]})).rejects.toMatchObject({currentRevision:2});
+  athletes.shift();
+  await expect(service.copyCurrentTo("org-1",src.id,2,target.subjectId,"2026-12-11")).rejects.toMatchObject({referenceType:"subject"});
+  await expect(service.update("org-1",saved.id,1,{historySources:[{...ref,revision:2}]})).rejects.toMatchObject({referenceType:"subject"});
+});
+
+it("AP13.1 filters memberships by organization, active groups and effective date",async()=>{
+  const second={...ACTIVE_GROUP,id:"second"};
+  const memberships=[ACTIVE_GROUP,second,INACTIVE_GROUP].map(g=>({organizationId:"org-1",groupId:g.id,
+    athleteId:ACTIVE_ATHLETE.id,startedOn:"2026-01-01",endedOn:g===second?"2026-12-10":null}));
+  const {service}=createService({groups:[ACTIVE_GROUP,second,INACTIVE_GROUP],memberships});
+  for(const day of ["2026-12-10","2026-12-11"]){
+    const people=await service.listSubjects("org-1",day);
+    expect(people).toHaveLength(2);
+    expect(people.find(p=>p.id===ACTIVE_ATHLETE.id)?.groupIds).toEqual(
+      day==="2026-12-10"?[ACTIVE_GROUP.id,second.id]:[ACTIVE_GROUP.id]);
+  }
+});
+
+it("AP13.1 saves ordered direct exercises across an existing block, with full metadata or clubwide",async()=>{
+  const second={...ACTIVE_GROUP,id:"second",name:"Sprint"};
+  const base=createService({groups:[ACTIVE_GROUP,second,INACTIVE_GROUP]});
+  const setDetails=[{amount:"200",unit:"m",repetitions:"2"},{amount:"1",unit:"km",repetitions:"1"}];
+  const exercise=(name:string)=>({kind:"exercise" as const,name,sourceExerciseId:"exercise-1",sets:"2",setDetails});
+  const plan=await base.service.create("org-1",{subjectId:ACTIVE_ATHLETE.id,planDate:"2026-12-11",
+    focuses:[{name:"Tempo",start:0}],items:[exercise("A"),{kind:"block",name:"Alt",exercises:[]},exercise("B"),exercise("C")]});
+  const ids=plan.revision.items.filter(i=>i.kind==="exercise").map(i=>i.itemId);
+  const save=(audienceIds:string[],exerciseIds=ids)=>base.service.saveBlockAsTemplate("org-1",{
+    planId:plan.id,expectedRevision:1,blockItemId:exerciseIds[0]!,exerciseIds,audienceIds,
+    name:"Intervalle",category:"speed",durationMinutes:17,note:"Pause"});
+  await expect(save([INACTIVE_GROUP.id])).rejects.toThrow();
+  await expect(save(["foreign"])).rejects.toThrow();
+  await save([ACTIVE_GROUP.id,second.id]);
+  await expect(save([],ids.slice(1))).resolves.toMatchObject({audienceId:null,exerciseCount:2});
+  const [all,part]=base.getCreatedBlockInputs();
+  expect(all).toMatchObject({input:{name:"Intervalle",category:"speed",durationMinutes:17,note:"Pause",
+    audienceIds:[ACTIVE_GROUP.id,second.id],exercises:["A","B","C"].map(name=>({prescription:{name,setDetails}}))}});
+  expect(part).toMatchObject({input:{audienceIds:[]}});
+  expect(await base.plans.findCurrent("org-1",plan.id)).toEqual(plan);
 });
