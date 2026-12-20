@@ -79,6 +79,45 @@ export function verifyAp13Admission({baseline,mainSha,pr,compare,changes,confirm
   must(changes.map(x=>x.status+"\t"+x.path).join("\n")===inventory,"unexpected squash diff");
 }
 
+export const AP13_SQUASH="631bb57c699d68b5875856056dbeb0a39beb6235";
+export const AP13_RECOVERY_BRANCH="codex/ap13-readiness-recovery";
+const reviewedHead="3035cd81e28a918bde6a04bcbaa6ed87169a5848";
+const reviewedTree="4fe9ba09472b8ab7b658a844593e1c5a96117820";
+const recoveryPaths=[
+  "tooling/ulc-linz-production-only-ap13.mjs",
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-release-v2-admission.mjs",
+  "tooling/ulc-linz-release-v2-admission.test.mjs",
+];
+
+// Only the second diff is M-only. The cumulative diff must still be exactly
+// #1021 (including the A status of this file), with no other paths.
+export function verifyAp13Recovery({baseline,mainSha,pr,compare,changes,confirmation,evidence}){
+  const first=evidence.segments?.[0],prior=first?.pr;
+  const [a,b]=compare?.commits??[];
+  must(Object.entries(AP13_BASE).every(([k,v])=>baseline?.[k]===v)&&
+    compare?.status==="ahead"&&compare.total_commits===2&&compare.commits?.length===2&&
+    a?.sha===AP13_SQUASH&&a.parents?.length===1&&a.parents[0].sha===baseline.sourceSha&&
+    b?.sha===mainSha&&mainSha!==AP13_SQUASH&&b.parents?.length===1&&b.parents[0].sha===AP13_SQUASH&&
+    confirmation==="ULC-PRODUCTION-ONLY-APPROVED:"+mainSha,"recovery receipt, ancestry or GO drift");
+  must(Array.isArray(evidence.segments)&&evidence.segments.length===1&&first?.previousSha===baseline.sourceSha&&
+    prior?.number===1021&&prior.merged===true&&typeof prior.merged_at==="string"&&prior.base?.ref==="main"&&
+    prior.user?.login==="martinirrgeher-cloud"&&prior.merge_commit_sha===AP13_SQUASH&&
+    prior.head?.ref==="codex/ap13"&&prior.head.sha===reviewedHead&&first.tree===reviewedTree&&
+    first.verifiedReview===true&&first.verifiedMainCI===true&&first.verifiedPRGates===true&&
+    first.policyRequired===true&&first.verifiedSourceTree===true,"missing exact reviewed #1021");
+  must(pr.head?.ref===AP13_RECOVERY_BRANCH&&pr.number>1021&&pr.number===evidence.recoveryPr&&
+    pr.head.sha===evidence.reviewHead&&pr.head.sha!==reviewedHead&&pr.head.sha!==mainSha&&
+    evidence.reviewParent===AP13_SQUASH&&
+    evidence.finalPolicyRequired===true&&evidence.verifiedFinalPRGates===true&&
+    evidence.verifiedFinalSourceTree===true&&evidence.verifiedOwnerContract===true,
+    "recovery PR, policy, source tree or owner contract drift");
+  must([first.changes,changes].every(diff=>Array.isArray(diff)&&
+    diff.map(x=>x.status+"\t"+x.path).join("\n")===inventory)&&
+    Array.isArray(evidence.finalChanges)&&evidence.finalChanges.length===recoveryPaths.length&&
+    evidence.finalChanges.every((x,i)=>x.status==="M"&&x.path===recoveryPaths[i]),"unexpected recovery diff");
+}
+
 // ULC-only overlay. The shared v2/v7 manifests remain the immutable reconstruction
 // base. T52 is part of the restore history, never part of the production delta.
 export function ap13OwnerContract(read){
@@ -128,15 +167,15 @@ export async function planAp13Migration(tx,read){
 
 }
 
-// pg_get_constraintdef fingerprints from the three pinned statements. A name
-// match alone cannot distinguish the intended CHECK from CHECK (true).
+// Pretty deparse stabilizes nested AND after logical restore. Pin the exact
+// UTF-8 output for each CHECK, including all operators and limits.
 const columns=[
   ["plan_revision_item","set_details","appbasis_training_plan_set_details_valid",
-    "f1bbcceabc8b3f23a47f5b00c33fb8116a027968be805ccbd42b2efae0e531ab"],
+    "7239855dea595d2b80c1bc9d27237e09c87134dce5b1a6eb56de796fcad4dce9"],
   ["plan_revision","focuses","training_plan_focuses_shape",
-    "7d9a0f8f0215d81a53ea80493b198e4672c56d0a3f5401f09466d14d11fbdf1d"],
+    "eeb0f46224c2367550655652d9eafb9bdbd4560bc7dc1139b6dd55fd2e191e72"],
   ["block_revision_item","prescription","training_block_prescription_shape",
-    "25f48fcb6b1056515b72418c4b88357d6708ba78fd5db8942a52ce297de0183e"],
+    "c1b30e3eeb1161609951466766c7bdb56a97cd0d9a09a6395b325e2cee803e19"],
 ];
 const prefix="appbasis_training_";
 export async function verifyAp13Ready(tx,{tables,bodies},{predecessor=false}={}){
@@ -148,7 +187,7 @@ export async function verifyAp13Ready(tx,{tables,bodies},{predecessor=false}={})
   must(rows.length===76&&rows.every((r,i)=>r.ready===true&&r.relname===tables[i]),"owner/backup inventory");
   for(const [suffix,column,check,digest] of columns){
     if(predecessor&&column!=="set_details")continue;
-    const result=await tx.unsafe(`SELECT encode(sha256(convert_to(pg_get_constraintdef(k.oid),'UTF8')),'hex') AS digest
+    const result=await tx.unsafe(`SELECT encode(sha256(convert_to(pg_get_constraintdef(k.oid,true),'UTF8')),'hex') AS digest
       FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
       JOIN pg_constraint k ON k.conrelid=c.oid AND a.attnum=ANY(k.conkey)
       WHERE c.relnamespace='public'::regnamespace AND c.relname=$1 AND a.attname=$2
