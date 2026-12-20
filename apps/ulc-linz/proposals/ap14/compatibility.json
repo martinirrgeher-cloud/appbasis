@@ -1,0 +1,43 @@
+{
+  "status": "source-only",
+  "automaticApply": false,
+  "requiresSeparateApproval": true,
+  "livePredecessor": {
+    "sourceSha": "6ae58cd5ebe58eec2813f0f66370730ee899737c",
+    "productionVersion": "44fe75a1-b724-449d-aa33-b650da3bf90c",
+    "deploymentReceiptId": 8711345243,
+    "runId": 50679122678
+  },
+  "canonicalManifest": {
+    "path": "apps/ulc-linz/appbasis.database.json",
+    "sha256": "385934ff1b33ff12131ec4033b8460827254a56f527e4d31937be9d0e4b58480"
+  },
+  "independentInventory": {
+    "path": "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "sha256": "1407ce3169bfce4c7b94567611a98e7019c5c58eb5ebd729e9fdbb6c67dbee37"
+  },
+  "physicalPredecessor": {
+    "path": "apps/ulc-linz/proposals/ap13/compatibility.json",
+    "sha256": "3cde448a2531f211c568ea6fdb7e87cd3ba48da181c5bc1e101007cc970e1064",
+    "tableCount": 76
+  },
+  "migration": {
+    "owner": "ulc-linz-lifecycle",
+    "fromVersion": 24,
+    "version": 25,
+    "path": "apps/ulc-linz/proposals/ap14/migrations/0024_ulc_linz_irrgeher_staff_permission.sql",
+    "sha256": "6b8441e72238884637e69fc9e9d691ccd4a2ea042ffb8d309fea5a43e1805ec3"
+  },
+  "changes": {
+    "addedCapabilities": [
+      "ulc-linz:module:irrgeher:view",
+      "ulc-linz:module:irrgeher:edit"
+    ],
+    "persistentTableDelta": 0,
+    "columnDelta": 0,
+    "aclDelta": 0,
+    "existingCapabilityDelta": 0,
+    "ownerManifestProjection": true
+  },
+  "rollback": "current AP14 Worker supports pre/post schema; after independent rights or 11-module profiles written no rollback to pre-AP14 Worker; forward-fix only"
+}
