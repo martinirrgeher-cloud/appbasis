@@ -367,6 +367,7 @@ it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while pr
   elements.profile.value = "kindertrainer";
   render.applyUserAdminPermissionProfile();
   expect(elements.profileStatus.textContent).toBe("Entwurf: Kindertrainer");
-  expect(render.userAdminAccessChangeCount()).toBe(3);
+  expect(render.userAdminAccessChangeCount()).toBe(4);
+  expect(rows.find(row => row.children[1]?.dataset.userAccessModule === "irrgeher")?.children[1]?.value).toBe("edit");
   expect(elements.accessSave.disabled).toBe(false);
 });
