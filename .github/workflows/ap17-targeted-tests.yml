@@ -1,0 +1,27 @@
+name: AP17 targeted offline tests
+on:
+  push:
+    branches:
+      - ap17/risk-based-development
+    paths:
+      - '.github/workflows/ap17-targeted-tests.yml'
+      - 'tooling/ap17-ci-scope-preview*.mjs'
+      - 'tooling/ulc-linz-release-v2-admission*.mjs'
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+      - name: Test advisory scope
+        run: node --test tooling/ap17-ci-scope-preview.test.mjs
+      - name: Test release admission
+        if: always()
+        run: node --test tooling/ulc-linz-release-v2-admission.test.mjs
