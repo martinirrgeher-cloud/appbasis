@@ -50,3 +50,13 @@ Finish AP13.2, reconcile AP17 branch with current main and release baseline, imp
 | xlsx | none |
 
 Manifest-only reverse consumers: identity/database all seven apps; permissions six; tasks four; exercise-catalog two; other ULC modules and xlsx one. Not a complete execution dependency proof: inspect relative imports, generated sources, fixtures, SQL and tooling before enabling skips. Direct textual .test.mjs/.test.ts path comparison across root package scripts and CI YAML returned no identical normalized paths; indirect script/filter/test discovery overlap remains unverified. No deduplication authorized by this result.
+
+## Indirect CI dependency findings
+- AP10 historical V24 readiness rehearsal invokes p4-three-protected-modules-real-role.postgres.e2e.test.ts, also in ULC test:postgres, but with AP10_V24_READINESS_REHEARSAL=1, maxWorkers=1 and a named test filter. Not proven redundant; retain.
+- Current migration gate uses signed Worker and exact event base/head; retain unconditionally.
+- Three real Chromium scripts are standalone tooling tests, not inferred by workspace manifests. Retain all until source/fixture coverage verified.
+- verify:repo expands into toolchain, modules, apps, migrations, adoption, preview contracts, db check, legacy audit and whitespace. Treat as cross-workspace until each command's dependencies are certified.
+- B36 serial contract suite remains required; no demonstrated duplicate elimination.
+- Build currently recursive across workspace. Candidate closure is advisory only.
+- Root configuration, SQL, generated artifacts, fixtures and tooling are not covered by manifest closure. No certification of complete indirect dependency inventory; all checks remain required.
+- Shadow planner and negative fixtures at 2d7e24d96952e0fedaf2f3fd677aaa3bd37e1bd7 remain unexecuted. Next: reconcile current main after AP13.2, run targeted local tests and inspect remaining non-import dependency paths before proposing any actual skip.
