@@ -6,6 +6,7 @@
  */
 export const ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT = `async function bootstrapSelfRegistration() {
   const generation = attendanceSessionGeneration;
+  resetCompactSaves();
   compactWeeks = [];
   registrationTargets.clear();
   selfRegistrationReady = false;
@@ -68,6 +69,7 @@ async function loadSelfRegistration(
   const dates = registrationWeekDates(weekStart);
   const wasReady = selfRegistrationReady;
   if (selfRegistrationSavingKeys.size) return;
+  const previous = compactFailures.size ? compactWeeks : [];
   compactWeeks = [];
   selfRegistrationLoading = true;
   showMessage(elements.registrationMessage, "");
@@ -120,6 +122,10 @@ async function loadSelfRegistration(
     if (generation !== attendanceSessionGeneration) return;
     selfRegistrationOptions = [];
     selfRegistrationWeekLoaded = false;
+    if (!error?.status && ![...compactFailures.values()].some(f => [403,404].includes(f.status))) {
+      // A transport failure leaves the last confirmation visible but read-only.
+      compactWeeks = previous;
+    }
     if (!wasReady || error?.status === 403) {
       selfRegistrationReady = false;
     }
@@ -240,12 +246,22 @@ function renderCompactWeek(container, week, dates) {
   select.onchange = () => { registrationTargets.set(groupId, select.value); renderSelfRegistration(); };
   const lookup = (date,id) => week.days.find(day => day.sessionDate === date)?.options.find(o => o.athlete.id === id);
   const matrix = registrationNode("div","","compact-matrix");
-  matrix.hidden = true;
+  const overlay = registrationNode("dialog","","compact-overlay");
+  overlay.setAttribute("aria-label","Gruppenmatrix");
+  const header = registrationNode("header");
+  const close = registrationNode("button","×","button button--secondary");
+  close.type = "button";
+  close.setAttribute("aria-label","Gruppenmatrix schließen");
+  header.append(registrationNode("strong","Gruppenmatrix"),registrationNode("span",isoRegistrationWeekLabel(dates[0])),close);
+  overlay.append(header,matrix);
+  close.onclick = () => overlay.close();
   const toggle = registrationNode("button","Gruppenmatrix","button button--secondary");
   toggle.type = "button";
   toggle.disabled = !people.size;
-  toggle.onclick = () => { matrix.hidden = !matrix.hidden; toggle.setAttribute("aria-expanded",String(!matrix.hidden)); };
-  panel.append(select,toggle,matrix);
+  toggle.setAttribute("aria-haspopup","dialog");
+  toggle.onclick = () => { overlay.showModal(); close.focus(); };
+  overlay.onclose = () => { if (toggle.isConnected) toggle.focus(); };
+  panel.append(select,toggle,overlay);
   const table = registrationNode("table");
   const head = table.insertRow();
   head.append(registrationNode("th","Athlet"));
@@ -258,11 +274,21 @@ function renderCompactWeek(container, week, dates) {
       const cell = row.insertCell();
       if (!o) { cell.textContent = "·"; continue; }
       const cancelled = o.sessionState === "cancelled" || o.registrationWindow.reason === "cancelled";
-      const link = registrationNode("button",cancelled ? "–" : intentionSigns[o.intention]);
+      const key = JSON.stringify([groupId,date,person.id]);
+      const link = registrationNode("button");
       link.type = "button";
-      link.dataset.rsvp = cancelled ? "unknown" : o.intention;
-      link.setAttribute("aria-label",display(person)+" "+date+" "+(cancelled ? "Abgesagt" : intentionLabels[o.intention]));
+      const update = () => {
+        const value = cancelled ? "unknown" : compactIntention(key,o);
+        link.textContent = intentionSigns[value];
+        link.dataset.rsvp = value;
+        link.setAttribute("aria-busy",String(compactPending.has(key)));
+        link.setAttribute("aria-label",display(person)+" "+date+" "+(cancelled ? "Abgesagt" : intentionLabels[value])+
+          (compactFailures.has(key) ? " · nicht bestätigt" : ""));
+      };
+      compactViews.set(key,update);
+      update();
       link.onclick = () => {
+        overlay.close();
         registrationTargets.set(groupId,person.id);
         renderSelfRegistration();
         const day = [...container.querySelectorAll(".compact-day")].find(node =>
@@ -284,8 +310,7 @@ function renderCompactWeek(container, week, dates) {
     panel.append(day);
     if (!o) { day.append(registrationNode("small","Kein Training / keine Zuordnung")); continue; }
     const key = JSON.stringify([groupId,date,target]);
-    const busy = selfRegistrationSavingKeys.has(key);
-    const locked = busy || o.sessionState === "cancelled" || !o.registrationWindow.mayEdit;
+    const locked = !selfRegistrationWeekLoaded || o.sessionState === "cancelled" || !o.registrationWindow.mayEdit;
     const draft = selfRegistrationNoteDrafts.get(key);
     const note = registrationNode("input");
     note.type = "text";
@@ -296,21 +321,18 @@ function renderCompactWeek(container, week, dates) {
     note.disabled = locked;
     note.hidden = draft === undefined;
     note.oninput = () => {
-      if (note.value.trim() === (o.note || "")) selfRegistrationNoteDrafts.delete(key);
-      else selfRegistrationNoteDrafts.set(key,note.value);
-    };
-    note.onchange = () => {
-      if (selfRegistrationNoteDrafts.has(key)) void saveCompactRegistration(week,o,key,o.intention);
+      // Retain even a revert to the old value while a different note is in flight.
+      selfRegistrationNoteDrafts.set(key,note.value);
+      saveCompactRegistration(week,o,key,compactIntention(key,o));
     };
     const controls = registrationNode("div","","compact-status");
+    const buttons = new Map();
     for (const value of ["attending","maybe","not_attending"]) {
-      const active = o.intention === value;
       const button = registrationNode("button",intentionLabels[value]);
       button.type = "button";
       button.disabled = locked;
-      button.dataset.rsvp = active ? value : "unknown";
-      button.setAttribute("aria-pressed",String(active));
-      button.onclick = () => saveCompactRegistration(week,o,key,active ? "unknown" : value);
+      buttons.set(value,button);
+      button.onclick = () => saveCompactRegistration(week,o,key,compactIntention(key,o) === value ? "unknown" : value);
       controls.append(button);
     }
     const pen = registrationNode("button","✎");
@@ -322,55 +344,151 @@ function renderCompactWeek(container, week, dates) {
     day.append(controls,note);
     const reason = registrationWindowExplanation(o.registrationWindow);
     if (reason) day.append(registrationNode("small",reason));
-    if (o.updatedAt && o.actor) {
-      const info = registrationNode("details");
-      info.append(registrationNode("summary","Änderung"),registrationNode("small",
-        new Date(o.updatedAt).toLocaleString("de-AT")+" · "+o.actor));
-      day.append(info);
-    }
+    const status = registrationNode("small","","compact-save");
+    status.setAttribute("role","status");
+    const info = registrationNode("details");
+    const audit = registrationNode("small");
+    info.append(registrationNode("summary","Änderung"),audit);
+    day.append(status,info);
+    const updateMatrix = compactViews.get(key);
+    const update = () => {
+      updateMatrix();
+      for (const [value,button] of buttons) {
+        const active = compactIntention(key,o) === value;
+        button.dataset.rsvp = active ? value : "unknown";
+        button.setAttribute("aria-pressed",String(active));
+      }
+      pen.dataset.rsvp = note.value ? "attending" : "unknown";
+      pen.setAttribute("aria-label",note.value ? "Hinweis vorhanden" : "Hinweis");
+      info.hidden = !o.updatedAt;
+      if (o.updatedAt) audit.textContent = new Date(o.updatedAt).toLocaleString("de-AT")+" · "+(o.actor || "Benutzer nicht verfügbar");
+      status.textContent = compactPending.has(key) ? "Wird gespeichert …" : "";
+      const failure = compactFailures.get(key);
+      if (failure) {
+        status.textContent = (failure.status === 409 ? "Versionskonflikt. " : "") +
+          "Nicht bestätigt: " + intentionLabels[failure.intention] + ". Server: " + intentionLabels[o.intention] +
+          (selfRegistrationNoteDrafts.has(key) ? " · Hinweis: " + (o.note || "–") : "");
+        const retry = registrationNode("button","Erneut versuchen","button button--secondary");
+        retry.type = "button";
+        retry.disabled = locked || selfRegistrationConflictReloadPending;
+        if (selfRegistrationConflictReloadPending) {
+          note.disabled = true;
+          for (const button of buttons.values()) button.disabled = true;
+        }
+        retry.onclick = () => saveCompactRegistration(week,o,key,failure.intention);
+        const discard = registrationNode("button","Verwerfen","button button--secondary");
+        discard.type = "button";
+        discard.disabled = selfRegistrationConflictReloadPending;
+        discard.onclick = () => {
+          compactFailures.delete(key);
+          if (!compactFailures.size) showMessage(elements.registrationMessage,"");
+          selfRegistrationNoteDrafts.delete(key);
+          note.value = o.note || "";
+          update();
+        };
+        status.append(retry,discard);
+      }
+    };
+    compactViews.set(key,update);
+    update();
   }
   container.append(panel);
 }
 
-async function saveCompactRegistration(week,option,key,intention) {
-  if (selfRegistrationSavingKeys.has(key) || selfRegistrationLoading || !compactWeeks.includes(week) ||
+const compactPending = new Map();
+const compactFailures = new Map();
+const compactViews = new Map();
+
+function resetCompactSaves() {
+  for (const pending of compactPending.values()) clearTimeout(pending.timer);
+  compactPending.clear();
+  compactFailures.clear();
+  compactViews.clear();
+}
+
+function compactIntention(key, option) {
+  return compactPending.get(key)?.intention ?? option.intention;
+}
+
+// One serial writer per group/day/athlete. The option remains the last
+// confirmed server snapshot. Editing never mutates its revision or audit.
+function saveCompactRegistration(week,option,key,intention) {
+  if (!selfRegistrationWeekLoaded || selfRegistrationLoading || !compactWeeks.includes(week) ||
+      (compactFailures.has(key) && selfRegistrationConflictReloadPending) ||
       !option.registrationWindow.mayEdit || option.sessionState === "cancelled") return;
-  const generation = attendanceSessionGeneration;
+  const pending = compactPending.get(key) || {
+    generation:attendanceSessionGeneration, timer:null, sending:false, version:0,
+  };
+  compactPending.set(key,pending);
+  compactFailures.delete(key);
+  if (!compactFailures.size) showMessage(elements.registrationMessage,"");
+  selfRegistrationSavingKeys.add(key);
+  pending.intention = intention;
+  pending.version++;
+  clearTimeout(pending.timer);
+  pending.timer = setTimeout(() => {
+    pending.timer = null;
+    if (!pending.sending) void flushCompactRegistration(week,option,key,pending);
+  },300);
+  compactViews.get(key)?.();
+  refreshAppAvailability();
+}
+
+async function flushCompactRegistration(week,option,key,pending) {
+  const current = () => pending.generation === attendanceSessionGeneration &&
+    compactPending.get(key) === pending && compactWeeks.includes(week);
+  if (!current()) return;
   const target = option.athlete.id;
   const proxy = target !== week.self;
+  const {intention,version} = pending;
   const note = selfRegistrationNoteDrafts.get(key);
-  selfRegistrationSavingKeys.add(key);
-  showMessage(elements.registrationMessage,"");
-  renderSelfRegistration();
-  refreshAppAvailability();
+  const revision = option.revision;
+  pending.sending = true;
   try {
-    const payload = await requestJson("/api/modules/kindertraining/registration" + (proxy ? "/proxy" : ""), {
-      method:"POST", body:JSON.stringify({
-        groupId:week.group.id,sessionDate:option.sessionDate,intention,expectedRevision:option.revision,
-        ...(proxy && {targetAthleteId:target}), ...(note !== undefined && {note:note.trim() || null}),
-      }),
-    });
-    if (generation !== attendanceSessionGeneration) return;
-    const saved = payload?.option;
-    if (saved?.intention !== intention || saved.revision !== (option.revision ?? 0)+1 ||
-        (proxy ? saved.athlete?.id !== target :
-          saved.group?.id !== week.group.id || saved.sessionDate !== option.sessionDate)) throw Error("Invalid confirmation");
-    Object.assign(option,saved);
-    selfRegistrationNoteDrafts.delete(key);
-    updateRegistrationSummary(week.group.id,target,option.sessionDate,intention);
+    if (intention !== option.intention || (note !== undefined && note.trim() !== (option.note || ""))) {
+      const payload = await requestJson("/api/modules/kindertraining/registration" + (proxy ? "/proxy" : ""), {
+        method:"POST", body:JSON.stringify({
+          groupId:week.group.id,sessionDate:option.sessionDate,intention,expectedRevision:revision,
+          ...(proxy && {targetAthleteId:target}), ...(note !== undefined && {note:note.trim() || null}),
+        }),
+      });
+      if (!current()) return;
+      const saved = payload?.option;
+      if (saved?.intention !== intention || saved.revision !== (revision ?? 0)+1 ||
+          (note !== undefined && (saved.note ?? "") !== note.trim()) ||
+          (proxy ? saved.athlete?.id !== target :
+            saved.group?.id !== week.group.id || saved.sessionDate !== option.sessionDate)) throw Error("Invalid confirmation");
+      Object.assign(option,saved);
+      updateRegistrationSummary(week.group.id,target,option.sessionDate,intention);
+    }
+    if (version === pending.version) selfRegistrationNoteDrafts.delete(key);
   } catch (error) {
-    if (generation !== attendanceSessionGeneration) return;
-    selfRegistrationConflictReloadPending = [403,404,409].includes(error?.status) || selfRegistrationConflictReloadPending;
-    showMessage(elements.registrationMessage,"Anmeldung nicht bestätigt. Bitte prüfen und erneut versuchen.");
+    if (!current()) return;
+    compactFailures.set(key,{intention:pending.intention,status:error?.status});
+    clearTimeout(pending.timer);
+    selfRegistrationConflictReloadPending = true;
   } finally {
-    if (generation === attendanceSessionGeneration) {
-      selfRegistrationSavingKeys.delete(key);
-      renderSelfRegistration();
-      refreshAppAvailability();
-      if (selfRegistrationConflictReloadPending && !selfRegistrationSavingKeys.size) {
-        selfRegistrationConflictReloadPending = false;
-        await loadSelfRegistration();
-        showMessage(elements.registrationMessage,"Änderung nicht gespeichert. Aktuellen Stand prüfen.");
+    if (current()) {
+      pending.sending = false;
+      if (!compactFailures.has(key) && version !== pending.version) {
+        if (pending.timer === null) void flushCompactRegistration(week,option,key,pending);
+      } else {
+        compactPending.delete(key);
+        selfRegistrationSavingKeys.delete(key);
+        compactViews.get(key)?.();
+        if (!selfRegistrationSavingKeys.size && !compactFailures.size)
+          showMessage(elements.registrationMessage,"");
+        refreshAppAvailability();
+        if (selfRegistrationConflictReloadPending && !selfRegistrationSavingKeys.size) {
+          selfRegistrationConflictReloadPending = false;
+          // Even a transport error may have committed. Retry only from a new weekly read.
+          await loadSelfRegistration();
+          if (pending.generation === attendanceSessionGeneration) {
+            showMessage(elements.registrationMessage,!selfRegistrationReady ? "Kein Zugriff auf die Anmeldung." :
+              selfRegistrationWeekLoaded ? "Änderung nicht bestätigt. Bitte Serverstand prüfen." :
+              "Änderung nicht bestätigt. Bitte Woche neu laden.");
+          }
+        }
       }
     }
   }
@@ -392,6 +510,7 @@ function visibleSelfRegistrationDates(dates, options) {
 }
 
 function renderSelfRegistration() {
+  compactViews.clear();
   const container = elements.registrationList;
   if (!container) return;
   const collapsed = new Set(Array.from(
@@ -909,10 +1028,11 @@ async function handleSelfRegistrationClick(event) {
 
 async function moveSelfRegistrationWeek(offset) {
   if (selfRegistrationLoading || selfRegistrationSavingKeys.size > 0) return;
-  if (selfRegistrationNoteDrafts.size > 0 &&
-      !window.confirm("Ungespeicherte Anmeldehinweise verwerfen und die Woche wechseln?")) {
+  if ((selfRegistrationNoteDrafts.size > 0 || compactFailures.size > 0) &&
+      !window.confirm("Ungespeicherte Anmeldungen oder Hinweise verwerfen und die Woche wechseln?")) {
     return;
   }
+  compactFailures.clear();
   selfRegistrationNoteDrafts.clear();
   selfRegistrationWeekStart =
     offset === 0

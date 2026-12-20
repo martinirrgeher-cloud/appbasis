@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ULC_LINZ_APP_CSS,
@@ -57,7 +57,7 @@ describe("ULC weekly self-registration and account switching", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain('...(noteChanged ? { note: noteDraft } : {})');
     expect(ULC_LINZ_APP_SCRIPT).toContain("selfRegistrationNoteDrafts.delete(optionKey)");
     expect(ULC_LINZ_APP_SCRIPT).toContain("selfRegistrationNoteDrafts.clear()");
-    expect(ULC_LINZ_APP_SCRIPT).toContain("Ungespeicherte Anmeldehinweise");
+    expect(ULC_LINZ_APP_SCRIPT).toContain("Ungespeicherte Anmeldungen oder Hinweise");
     expect(ULC_LINZ_APP_SCRIPT).toContain("state.noteDrafts.delete(id)");
     expect(ULC_LINZ_APP_SCRIPT).toContain("participant.registrationNote");
     expect(ULC_LINZ_APP_SCRIPT).toContain('dayNote.textContent = "Hinweis: "');
@@ -79,7 +79,7 @@ describe("ULC weekly self-registration and account switching", () => {
     expect(lock).toBeGreaterThan(draftGuard);
     expect(revoke).toBeGreaterThan(lock);
     expect(signOut).toContain("selfRegistrationProxy?.noteDrafts?.size");
-    expect(signOut).toContain("Ungespeicherte Anmeldehinweise verwerfen und abmelden?");
+    expect(signOut).toContain("Ungespeicherte Anmeldungen oder Hinweise verwerfen und abmelden?");
     expect(ULC_LINZ_APP_SCRIPT).toContain("function requestCloseSelfRegistrationProxy()");
     const closeStart = ULC_LINZ_APP_SCRIPT.indexOf("function requestCloseSelfRegistrationProxy()");
     const closeEnd = ULC_LINZ_APP_SCRIPT.indexOf("function closeSelfRegistrationProxy()", closeStart);
@@ -396,5 +396,91 @@ describe("ULC weekly self-registration and account switching", () => {
     );
     expect(ULC_LINZ_APP_CSS).toContain(".kindertraining-week-savebar {");
     expect(ULC_LINZ_APP_CSS).toContain("position: sticky;");
+  });
+});
+
+describe("AP13.2 compact registration writes", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  function setup() {
+    vi.useFakeTimers();
+    const start = ULC_LINZ_APP_SCRIPT.indexOf("const compactPending =");
+    const end = ULC_LINZ_APP_SCRIPT.indexOf("function updateRegistrationSummary(",start);
+    const requests = vi.fn();
+    const reload = vi.fn();
+    const summary = vi.fn();
+    const week = {group:{id:"irg"},self:"a"};
+    const option = {athlete:{id:"a"},sessionDate:"2026-12-14",revision:2,intention:"unknown",
+      note:"alt",registrationWindow:{mayEdit:true}};
+    const state = new Function("requestJson","loadSelfRegistration","updateRegistrationSummary","week",`
+      const elements={}, showMessage=()=>{}, refreshAppAvailability=()=>{};
+      const selfRegistrationSavingKeys=new Set(), selfRegistrationNoteDrafts=new Map(), compactWeeks=[week];
+      let attendanceSessionGeneration=1, selfRegistrationConflictReloadPending=false;
+      let selfRegistrationWeekLoaded=true, selfRegistrationReady=true, selfRegistrationLoading=false;
+      ${ULC_LINZ_APP_SCRIPT.slice(start,end)}
+      return {save:saveCompactRegistration, status:compactIntention, failures:compactFailures,
+        notes:selfRegistrationNoteDrafts, busy:selfRegistrationSavingKeys,
+        logout:()=>{ attendanceSessionGeneration++; resetCompactSaves(); }};
+    `)(requests,reload,summary,week);
+    const save = (intention:string) => state.save(week,option,"a",intention);
+    const confirmation = (intention:string,revision:number,note="alt") =>
+      ({option:{...option,group:week.group,intention,revision,note}});
+    return {state,week,option,requests,reload,summary,save,confirmation};
+  }
+
+  it("coalesces clicks, protects the debounce and serializes the newest status and note",async () => {
+    const {state,save,option,requests,confirmation,summary} = setup();
+    let finish!: (value:unknown)=>void;
+    requests.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}))
+      .mockResolvedValueOnce(confirmation("unknown",4,"neu"));
+    for (const status of ["attending","maybe","not_attending"]) save(status);
+    expect(state.status("a",option)).toBe("not_attending");
+    expect(state.busy.has("a")).toBe(true);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(requests).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(JSON.parse(requests.mock.calls[0]![1].body)).toMatchObject({expectedRevision:2,intention:"not_attending"});
+    state.notes.set("a","neu");
+    save("unknown");
+    await vi.advanceTimersByTimeAsync(350);
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(summary).not.toHaveBeenCalled();
+    finish(confirmation("not_attending",3));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(JSON.parse(requests.mock.calls[1]![1].body)).toMatchObject({expectedRevision:3,note:"neu",intention:"unknown"});
+    expect(option).toMatchObject({revision:4,intention:"unknown",note:"neu"});
+    expect(state.busy.size+state.notes.size).toBe(0);
+  });
+
+  it.each([403,404,409,undefined])("revalidates before retry after %s without inventing an audit",async status=>{
+    const {state,option,requests,reload,summary,save} = setup();
+    requests.mockRejectedValueOnce({status});
+    state.notes.set("a","Entwurf");
+    save("maybe");
+    await vi.advanceTimersByTimeAsync(301);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(state.failures.get("a").intention).toBe("maybe");
+    expect(state.notes.get("a")).toBe("Entwurf");
+    expect(option.revision).toBe(2);
+    expect(summary).not.toHaveBeenCalled();
+    expect(state.busy.size).toBe(0);
+  });
+
+  it("keeps dates independent and ignores late replies after account changes", async () => {
+    const {state,option,requests,week,save,summary,confirmation} = setup();
+    let finish!: (value:unknown)=>void;
+    requests.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}))
+      .mockResolvedValueOnce({option:{athlete:{id:"b"},revision:3,intention:"maybe"}});
+    save("attending");
+    const other = {...option,athlete:{id:"b"},sessionDate:"2026-12-15"};
+    state.save(week,other,"b","maybe");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(requests.mock.calls[1]![0]).toMatch(/registration\/proxy$/);
+    expect(other.revision).toBe(3);
+    expect(state.busy.size).toBe(1);
+    state.logout();
+    finish(confirmation("attending",3));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(option.revision).toBe(2);
+    expect(summary).toHaveBeenCalledTimes(1);
   });
 });

@@ -93,10 +93,10 @@ describe("ULC E7B6 training plan block template UI", () => {
     expect(ULC_TRAINING_PLANS_HTML).toContain(
       'id="training-plan-attendance-filter"',
     );
-    expect(ULC_TRAINING_PLANS_CSS).toContain(
-      "grid-template-columns: repeat(7, minmax(0, 1fr));",
-    );
-    expect(ULC_TRAINING_PLANS_CSS).toContain("overflow-x: auto;");
+    expect(ULC_TRAINING_PLANS_CSS).toMatch(/\.training-plan-week \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(ULC_TRAINING_PLANS_CSS).not.toMatch(/\.training-plan-week \{[^}]*(repeat\(7|grid-auto-columns)/);
+    expect(ULC_TRAINING_PLANS_HTML.indexOf('id="training-plan-distribute-confirm"'))
+      .toBeLessThan(ULC_TRAINING_PLANS_HTML.indexOf('id="training-plan-distribute-list"'));
     expect(ULC_TRAINING_PLANS_CSS).toContain("min-height: var(--touch);");
   });
 

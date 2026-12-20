@@ -24,7 +24,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+import {AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
@@ -687,20 +687,22 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     ap13OwnerContract(path=>exactGitText(sha,path));
     ap13Evidence={verifiedFinalPRGates,verifiedFinalSourceTree,verifiedOwnerContract:true};
   }
-  let ap131Evidence;
-  if(pr.head.ref===AP131_BRANCH){
+  let ap131Evidence,ap132Evidence;
+  if(pr.head.ref===AP131_BRANCH||pr.head.ref===AP132_BRANCH){
     must(!reconciled&&requirePolicy&&pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha&&
       branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
-      "AP13.1 requires one unambiguous source PR and direct signed baseline");
+      "AP13 patch requires one unambiguous source PR and direct signed baseline");
     const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
       mergedSha:sha,previousSha:baseline.sourceSha,files:changes});
-    ap131Evidence={verifiedFinalPRGates,verifiedFinalSourceTree,finalPolicyRequired:requirePolicy,
+    const patchEvidence={verifiedFinalPRGates,verifiedFinalSourceTree,finalPolicyRequired:requirePolicy,
       prNumber:branchPrs[0].number,reviewHead:branchPrs[0].head.sha,
       reviewParent:git("show","-s","--format=%P",pr.head.sha),squashParent:git("show","-s","--format=%P",sha),
       appTree:git("rev-parse",sha+":apps/ulc-linz")};
+    if(pr.head.ref===AP132_BRANCH)ap132Evidence=patchEvidence;
+    else ap131Evidence=patchEvidence;
   }
   const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,
-    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,
+    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO")});
   if(!reconciled)return admitted;
   // Preserve all cumulative paths and critical risk; only the proven
@@ -1009,7 +1011,8 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
-  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE,workerFirst:plan.sourceMode===VL05_MODE,
+  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE,
+    workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
   let dbEvidence;
   // Only the exact fifth reviewed AP5.1 squash can enter this recovery:

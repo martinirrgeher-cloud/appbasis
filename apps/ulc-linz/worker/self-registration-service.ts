@@ -22,7 +22,12 @@ import type {
 
 const MODULE_ID = "kindertraining" as const;
 
-export interface UlcSelfRegistrationOption {
+interface RegistrationAudit {
+  readonly updatedAt?: string;
+  readonly actor?: string;
+}
+
+export interface UlcSelfRegistrationOption extends RegistrationAudit {
   readonly group: Readonly<{
     id: string;
     name: string;
@@ -36,7 +41,7 @@ export interface UlcSelfRegistrationOption {
   readonly registrationWindow?: UlcRegistrationScheduleEvaluation;
 }
 
-export interface UlcProxyRegistrationOption {
+export interface UlcProxyRegistrationOption extends RegistrationAudit {
   readonly athlete: Readonly<{ id: string; firstName: string; lastName: string }>;
   readonly intention: UlcTrainingRegistrationIntention;
   readonly revision: number | null;
@@ -164,11 +169,38 @@ export function createUlcSelfRegistrationService({
   masterdata,
   sessions,
   registrationCalendar,
+  actorNames,
 }: {
   masterdata: UlcSelfRegistrationMasterdataReader;
   sessions: UlcSelfRegistrationSessionStore;
   registrationCalendar?: UlcSelfRegistrationCalendarReader;
+  actorNames?: (org: string, group: string, ids: string[]) => Promise<ReadonlyMap<string,string>>;
 }) {
+  const unknown = "Benutzer nicht verfügbar";
+  async function names(org: string, group: string, ids: string[]) {
+    const result = new Map<string,string>();
+    if (!actorNames || !ids.length || group !== IRG_GROUP_ID) return result;
+    try {
+      const resolved = await actorNames(org,group,ids);
+      for (const id of ids) {
+        const name = resolved.get(id)?.trim();
+        if (name && !name.includes("@") && name !== id) result.set(id,name);
+      }
+    } catch {
+      // A lookup failure must never turn a committed registration into a failed write.
+    }
+    return result;
+  }
+
+  async function audit(org: string, group: string, registration: {
+    updatedAt?: string; updatedByIdentityId: string;
+  }) {
+    if (!registration.updatedAt) return {};
+    const id = registration.updatedByIdentityId;
+    const actors = await names(org,group,[id]);
+    return {updatedAt:registration.updatedAt,actor:actors.get(id) ?? unknown};
+  }
+
   return Object.freeze({
     // A single authenticated request and organization snapshot for the week.
     async listWeek(organizationId: string, athleteId: string | null, monday: string) {
@@ -183,6 +215,7 @@ export function createUlcSelfRegistrationService({
       for (const group of groups) {
         const compact = group.id === IRG_GROUP_ID;
         const days = [];
+        const actors = new Map<string, {actor?: string}[]>();
         const [rule, exceptions] = await Promise.all([
           registrationCalendar?.readRule(organizationId, group.id),
           registrationCalendar?.readWeekExceptions?.(organizationId, group.id, monday),
@@ -208,12 +241,25 @@ export function createUlcSelfRegistrationService({
           if (!window.visible) continue;
           const members = actor ? [actor] : [];
           if (compact) members.push(...resolveProxyGroup(context, group.id).colleagues);
-          const options = members.map(person => ({
-            ...optionFromSnapshot(group, person.id, sessionDate, snapshot),
-            registrationWindow: window,
-            athlete: { id: person.id, firstName: person.firstName, lastName: person.lastName },
-          }));
+          const options = members.map(person => {
+            let actorId = "";
+            const option = {
+              ...optionFromSnapshot(group, person.id, sessionDate, snapshot, id => { actorId = id; }),
+              registrationWindow: window,
+              athlete: { id: person.id, firstName: person.firstName, lastName: person.lastName },
+            };
+            if (compact && actorId) {
+              const entries = actors.get(actorId) ?? [];
+              entries.push(option);
+              actors.set(actorId,entries);
+            }
+            return option;
+          });
           days.push({ sessionDate, options });
+        }
+        const resolved = await names(organizationId, group.id, [...actors.keys()]);
+        for (const [id,entries] of actors) {
+          for (const entry of entries) entry.actor = resolved.get(id) ?? unknown;
         }
         weeks.push({ group: groupOption(group), compact, days });
       }
@@ -365,7 +411,7 @@ export function createUlcSelfRegistrationService({
         }),
         intention: registration.intention,
         revision: registration.revision,
-        ...(registration.updatedAt && { updatedAt: registration.updatedAt, actor: registration.updatedByIdentityId }),
+        ...await audit(organizationId,group.id,registration),
         ...(registration.note !== undefined ? { note: registration.note } : {}),
       });
     },
@@ -439,7 +485,7 @@ export function createUlcSelfRegistrationService({
         sessionState: "scheduled",
         intention: registration.intention,
         revision: registration.revision,
-        ...(registration.updatedAt && { updatedAt: registration.updatedAt, actor: registration.updatedByIdentityId }),
+        ...await audit(organizationId,group.id,registration),
         ...(registration.note !== undefined ? { note: registration.note } : {}),
       });
     },
@@ -564,6 +610,7 @@ function optionFromSnapshot(
   athleteId: string,
   sessionDate: string,
   snapshot: UlcTrainingSessionSnapshot | null,
+  collectActor?: (id: string) => void,
 ): UlcSelfRegistrationOption {
   if (snapshot === null) {
     return Object.freeze({
@@ -583,13 +630,14 @@ function optionFromSnapshot(
     );
   }
   const registration = registrations[0];
+  if (registration?.updatedAt) collectActor?.(registration.updatedByIdentityId);
   return Object.freeze({
     group: groupOption(group),
     sessionDate,
     sessionState: snapshot.session.state,
     intention: registration?.intention ?? "unknown",
     revision: registration?.revision ?? null,
-    ...(registration?.updatedAt && { updatedAt: registration.updatedAt, actor: registration.updatedByIdentityId }),
+    ...(registration?.updatedAt && { updatedAt: registration.updatedAt }),
     ...(registration?.note !== undefined ? { note: registration.note } : {}),
   });
 }

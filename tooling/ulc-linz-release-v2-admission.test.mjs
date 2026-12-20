@@ -1117,25 +1117,29 @@ test("AP13 recovery admits only the pinned #1021 and one verified tooling squash
     {pr:{...candidate.pr,merge_commit_sha:squash}}])fail({...candidate,...patch});
 });
 
+import {AP132_BASE,AP132_APP_TREE,AP132_MODE,AP132_BRANCH,AP132_PATHS} from "./ulc-linz-release-v2-admission.mjs";
 import {AP131_BASE,AP131_APP_TREE,AP131_MODE,AP131_BRANCH,AP131_PATHS} from "./ulc-linz-release-v2-admission.mjs";
 
-test("AP13.1 binds CRITICAL admission to one exact reviewed squash after the AP13 receipt",()=>{
-  const parent=AP131_BASE.sourceSha;
-  const changes=AP131_PATHS.map(path=>({path,status:"M"}));
+for(const [branch,base,tree,paths,mode,proof,otherProof] of [
+  [AP131_BRANCH,AP131_BASE,AP131_APP_TREE,AP131_PATHS,AP131_MODE,"ap131Evidence","ap132Evidence"],
+  [AP132_BRANCH,AP132_BASE,AP132_APP_TREE,AP132_PATHS,AP132_MODE,"ap132Evidence","ap131Evidence"],
+])test(branch+" binds CRITICAL admission to one reviewed squash after the exact signed receipt",()=>{
+  const parent=base.sourceSha;
+  const changes=paths.map(path=>({path,status:"M"}));
   const evidence={prNumber:pr.number,reviewHead:HEAD,reviewParent:parent,squashParent:parent,
-    appTree:AP131_APP_TREE,verifiedFinalPRGates:true,verifiedFinalSourceTree:true,finalPolicyRequired:true};
-  const candidate={...good,baseline:AP131_BASE,pr:{...pr,head:{sha:HEAD,ref:AP131_BRANCH}},
+    appTree:tree,verifiedFinalPRGates:true,verifiedFinalSourceTree:true,finalPolicyRequired:true};
+  const candidate={...good,baseline:base,pr:{...pr,head:{sha:HEAD,ref:branch}},
     compare:{...compare,commits:[{sha:SHA,parents:[{sha:parent}]}]},changes,
-    ap131Evidence:evidence,confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA};
+    [proof]:evidence,confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA};
   const plan=admitV2Release(candidate);
-  assert.equal(plan.sourceMode,AP131_MODE);
+  assert.equal(plan.sourceMode,mode);
   assert.equal(plan.risk,"CRITICAL");
   assert.equal(plan.additiveMigration,undefined);
-  for(const key of Object.keys(AP131_BASE))fail({...candidate,baseline:{...AP131_BASE,[key]:baseline[key]===AP131_BASE[key]?null:baseline[key]}});
-  for(const key of Object.keys(evidence))fail({...candidate,ap131Evidence:{...evidence,[key]:null}});
+  for(const key of Object.keys(base))fail({...candidate,baseline:{...base,[key]:baseline[key]===base[key]?null:baseline[key]}});
+  for(const key of Object.keys(evidence))fail({...candidate,[proof]:{...evidence,[key]:null}});
   for(const override of [{pr},{compare},{mainCiPassed:false},{issueComments:[summary(PREVIOUS)]},
     {confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+HEAD},{compare:{...candidate.compare,total_commits:2}},
     {changes:changes.slice(1)},{changes:[...changes,{path:".github/workflows/extra.yml",status:"M"}]},
-    {changes:[{...changes[0],status:"A"},...changes.slice(1)]},{ap131Evidence:undefined},
-    {ap13Evidence:{}},{maintenanceEvidence:{}},{additiveEvidence:{}}])fail({...candidate,...override});
+    {changes:[{...changes[0],status:"A"},...changes.slice(1)]},{[proof]:undefined},
+    {[otherProof]:evidence},{ap13Evidence:{}},{maintenanceEvidence:{}},{additiveEvidence:{}}])fail({...candidate,...override});
 });

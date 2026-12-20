@@ -429,8 +429,35 @@ export const AP131_PATHS=Object.freeze([
   "tooling/ulc-linz-release-v2-admission.test.mjs",
 ]);
 
+export const AP132_MODE="reviewed-ap13-2-single-squash";
+export const AP132_BRANCH="codex/ap13-2";
+export const AP132_BASE=Object.freeze({
+  sourceSha:"e6214378b599302623b7b47bb61dcf20de072672",
+  productionVersion:"e4998999-cfd1-44f4-948d-a5a3c803255c",
+  deploymentReceiptId:8703936321,runId:50620828401,
+  environment:"ulc-linz-production-only-evidence",
+});
+export const AP132_APP_TREE="2be076924221f1d39350e5b31cebca900368ae3c";
+export const AP132_PATHS=Object.freeze([
+  "apps/ulc-linz/test/b07-controller-source-parity.test.ts",
+  "apps/ulc-linz/test/irrgeher-attendance-self-registration-nav.test.ts",
+  "apps/ulc-linz/test/proxy-registration-service.test.ts",
+  "apps/ulc-linz/test/self-registration-ui.test.ts",
+  "apps/ulc-linz/test/training-plans-ui.test.ts",
+  "apps/ulc-linz/test/u12-ui.test.ts",
+  "apps/ulc-linz/worker/postgres.ts",
+  "apps/ulc-linz/worker/self-registration-controller-script.ts",
+  "apps/ulc-linz/worker/self-registration-service.ts",
+  "apps/ulc-linz/worker/training-plan-persistence-controller-script.ts",
+  "apps/ulc-linz/worker/training-plans-ui.ts",
+  "apps/ulc-linz/worker/ui.ts",
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-release-v2-admission.mjs",
+  "tooling/ulc-linz-release-v2-admission.test.mjs",
+]);
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,confirmation}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,confirmation}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -560,21 +587,25 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     verifyAp13Admission({baseline,mainSha,pr,compare,changes,confirmation,evidence:ap13Evidence});
   }
   const ap131=pr.head.ref===AP131_BRANCH;
-  if(ap131){
-    const e=ap131Evidence;
+  const ap132=pr.head.ref===AP132_BRANCH;
+  if(ap131||ap132){
+    const e=ap132?ap132Evidence:ap131Evidence;
+    const pin=ap132?AP132_BASE:AP131_BASE;
+    const inventory=ap132?AP132_PATHS:AP131_PATHS;
+    must(!(ap132?ap131Evidence:ap132Evidence),"mixed AP13 patch evidence");
     must(!ap13&&!ap13Evidence&&!maintenanceEvidence&&!additiveEvidence&&oneSquash&&
-      Object.entries(AP131_BASE).every(([key,value])=>baseline[key]===value)&&
+      Object.entries(pin).every(([key,value])=>baseline[key]===value)&&
       compare.commits[0].parents?.length===1&&compare.commits[0].parents[0].sha===baseline.sourceSha&&
       confirmation==="ULC-PRODUCTION-ONLY-APPROVED:"+mainSha,
-      "AP13.1 requires direct signed AP13 baseline, isolated squash and SHA GO");
+      "AP13 patch requires exact signed predecessor, isolated squash and SHA GO");
     must(e?.prNumber===pr.number&&e.reviewHead===pr.head.sha&&e.reviewParent===baseline.sourceSha&&
-      e.squashParent===baseline.sourceSha&&e.appTree===AP131_APP_TREE&&
+      e.squashParent===baseline.sourceSha&&e.appTree===(ap132?AP132_APP_TREE:AP131_APP_TREE)&&
       e.verifiedFinalPRGates===true&&e.verifiedFinalSourceTree===true&&e.finalPolicyRequired===true&&
-      paths.length===AP131_PATHS.length&&paths.every((path,i)=>path===AP131_PATHS[i])&&
-      changes.every(x=>x.status==="M"),"AP13.1 PR, source tree, gates or inventory drift");
+      paths.length===inventory.length&&paths.every((path,i)=>path===inventory[i])&&
+      changes.every(x=>x.status==="M"),"AP13 patch PR, source tree, gates or inventory drift");
   }
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -586,6 +617,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!ap132||risk==="CRITICAL","AP13.2 must retain CRITICAL risk");
   must(!ap131||risk==="CRITICAL","AP13.1 must retain CRITICAL risk");
   must(!ap13||risk==="CRITICAL","AP13 must retain CRITICAL risk");
   must(!ops||risk==="CRITICAL","reviewed maintenance must preserve CRITICAL release risk");
@@ -612,7 +644,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });

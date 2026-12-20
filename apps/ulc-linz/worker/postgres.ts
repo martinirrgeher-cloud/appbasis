@@ -713,6 +713,34 @@ export async function createGeneratedPostgresApplicationRuntime(
       sessions: trainingSessions,
     });
     const selfRegistration = createUlcSelfRegistrationService({
+      async actorNames(org, group, ids) {
+        // Only actors of already authorized options, never the account directory.
+        const rows = await applicationSql.unsafe(
+          `SELECT m.identity_id, u.username
+             FROM ulc_linz_membership m JOIN "user" u ON u.id = m.identity_id
+            WHERE m.organization_id = $1 AND m.active AND m.ended_at IS NULL
+              AND NOT coalesce(u.banned,false)
+              AND m.identity_id IN (SELECT jsonb_array_elements_text($3::jsonb))
+              AND (m.source_role = 'admin' OR
+                (m.source_role = 'trainer' AND EXISTS (
+                  SELECT 1 FROM appbasis_trainer_group_membership tg
+                  JOIN appbasis_trainer t ON t.organization_id = tg.organization_id AND t.id = tg.trainer_id
+                  WHERE tg.organization_id = $1 AND tg.group_id = $2 AND t.id = m.subject_id AND t.is_active
+                )) OR
+                (m.source_role = 'athlete' AND EXISTS (
+                  SELECT 1 FROM appbasis_athlete_group_membership ag
+                  JOIN appbasis_athlete a ON a.organization_id = ag.organization_id AND a.id = ag.athlete_id
+                  WHERE ag.organization_id = $1 AND ag.group_id = $2 AND a.id = m.subject_id AND a.is_active
+                    AND ag.started_on <= (now() AT TIME ZONE 'Europe/Vienna')::date
+                    AND (ag.ended_on IS NULL OR ag.ended_on >= (now() AT TIME ZONE 'Europe/Vienna')::date)
+                )))`, [org,group,JSON.stringify(ids)]);
+        const result = new Map<string,string>();
+        for (const row of rows) {
+          if (typeof row.identity_id === "string" && typeof row.username === "string")
+            result.set(row.identity_id,row.username);
+        }
+        return result;
+      },
       masterdata: athleteMasterdata,
       sessions: trainingSessions,
       ...(registrationCalendar === null ? {} : { registrationCalendar }),
