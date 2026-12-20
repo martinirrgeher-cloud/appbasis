@@ -1416,7 +1416,7 @@ async function selfRegistrationResponse(
           access.organizationId, access.athleteId, groupId, sessionDate,
         );
         return Response.json(
-          { roster },
+          { roster: access.canEdit === false ? {...roster,canEdit:false} : roster },
           { headers: { "cache-control": "private, no-store" } },
         );
       }
@@ -1425,7 +1425,8 @@ async function selfRegistrationResponse(
         const week = await runtime.selfRegistration.listWeek(
           access.organizationId, access.athleteId, url.searchParams.get("weekStart")!,
         );
-        return Response.json(week, { headers: { "cache-control": "private, no-store" } });
+        const payload = access.canEdit === false ? {...week,weeks:week.weeks.map(group=>({...group,days:group.days.map(day=>({...day,options:day.options.map(option=>({...option,registrationWindow:{...option.registrationWindow,mayEdit:false}}))}))}))} : week;
+        return Response.json(payload, { headers: { "cache-control": "private, no-store" } });
       }
       const sessionDate = selfRegistrationQuery(url);
       const options = access.athleteId === null ? [] : await runtime.selfRegistration.listOptions(

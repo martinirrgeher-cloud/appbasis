@@ -5,6 +5,7 @@ import {
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
 import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
 import { PostgresUlcGroupMasterdata } from "./group-masterdata-postgres";
+import { createUlcLinzYouthModuleAccessService } from "./youth-module-access";
 import { createPostgresDatabase } from "@appbasis/database/postgres-runtime";
 import {
   createPostgresIdentityApplicationRuntime,
@@ -371,6 +372,9 @@ export async function createGeneratedPostgresApplicationRuntime(
     const selfRegistrationAccess =
       createUlcLinzSelfRegistrationAccessService({
         staff: kindertrainingAccess,
+        irrgeherStaff: createUlcLinzYouthModuleAccessService("irrgeher", {
+          sql: applicationSql, permissions, memberships: scopes, subjectScopes: scopes, securityEvents,
+        }),
         sql: applicationSql,
         permissions,
         memberships: scopes,

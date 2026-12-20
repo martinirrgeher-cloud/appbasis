@@ -43,6 +43,8 @@ function currentIdentity(): UlcLinzCurrentIdentity {
 function accessService(input: {
   sourceRole?: "athlete" | "trainer" | "admin";
   staff?: import("../worker/kindertraining-access").UlcLinzKindertrainingAccessService;
+  irrgeherStaff?: import("../worker/kindertraining-access").UlcLinzKindertrainingAccessService;
+  ready?: boolean;
   active?: boolean;
   athleteActive?: boolean;
   rowCount?: number;
@@ -71,8 +73,9 @@ function accessService(input: {
   return createUlcLinzSelfRegistrationAccessService({
     sql,
     ...(input.staff && { staff: input.staff }),
+    ...(input.irrgeherStaff && {irrgeherStaff:input.irrgeherStaff}),
     permissions: new InMemoryPermissionStore({
-      knownCapabilities: [view, edit],
+      knownCapabilities: [view, edit, ...(input.ready ? [capabilityId("ulc-linz:module:irrgeher:view"),capabilityId("ulc-linz:module:irrgeher:edit")] : [])],
       roles: [
         {
           roleId: roleId("ulc-linz:athlete"),
@@ -167,4 +170,19 @@ it("AP13 authorizes unlinked staff only with matching organization, assignment a
       await expect(denied.assertViewAccess(currentIdentity())).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
     }
   }
+});
+
+it("AP14 preserves legacy access before migration, then makes new staff permission authoritative", async () => {
+  const scope={organizationId:ORGANIZATION_ID,actorPrincipalId:IDENTITY_ID,scope:"trainer" as const,trainerId:"t",groupIds:["ulc-linz-irg"]};
+  const allow={async assertViewAccess(){return scope},async assertEditAccess(){return scope}};
+  const deny={async assertViewAccess(){throw new UlcLinzAuthorizationDeniedError()},async assertEditAccess(){throw new UlcLinzAuthorizationDeniedError()}};
+  const previous=accessService({sourceRole:"trainer",staff:allow,irrgeherStaff:deny});
+  await expect(previous.assertViewAccess(currentIdentity())).resolves.toMatchObject({athleteId:null});
+  const migrated=accessService({sourceRole:"trainer",staff:allow,irrgeherStaff:deny,ready:true});
+  await expect(migrated.assertViewAccess(currentIdentity())).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
+  const readonly=accessService({sourceRole:"trainer",staff:deny,irrgeherStaff:{...deny,assertViewAccess:allow.assertViewAccess},ready:true});
+  await expect(readonly.assertViewAccess(currentIdentity())).resolves.toMatchObject({athleteId:null,canEdit:false});
+  await expect(readonly.assertEditAccess(currentIdentity())).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
+  const foreign=accessService({sourceRole:"trainer",staff:allow,irrgeherStaff:{...allow,async assertViewAccess(){return {...scope,groupIds:["foreign"]}}},ready:true});
+  await expect(foreign.assertViewAccess(currentIdentity())).rejects.toBeInstanceOf(UlcLinzAuthorizationDeniedError);
 });

@@ -843,8 +843,8 @@ function renderUserAdminAccess() {
     profileSelect.value = match?.id || "";
   }
   userAdminElements.accessList.replaceChildren();
-  // Separate three attendance-area permissions; never combine or elevate access.
-  const attendanceModules = new Set(["kindertraining", "u12", "u14"]);
+  // Separate attendance-area permissions; never combine or elevate access.
+  const attendanceModules = new Set(["kindertraining", "u12", "u14", "irrgeher"]);
   let previousSection = null;
   for (const module of snapshot.modules) {
     const section = attendanceModules.has(module.key) ? "attendance" : "other";

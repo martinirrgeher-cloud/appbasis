@@ -19,13 +19,13 @@ const known = ULC_TRAINER_ACCESS_MODULES.flatMap(m => [
 type SourceRole = "admin" | "trainer" | "athlete" | "parent" | "functionary";
 
 function fixture(role: SourceRole, opts: {
-  active?: boolean; blocked?: boolean; accountRole?: string; extraGrants?: string[];
+  active?: boolean; blocked?: boolean; accountRole?: string; extraGrants?: string[]; beforeIrgMigration?:boolean;
 } = {}) {
   const changes: unknown[] = [];
   const grants = (opts.extraGrants ?? []).map(capabilityId);
   const r = roleId("ulc-linz:" + role);
   const permissions = new InMemoryPermissionStore({
-    knownCapabilities: known,
+    knownCapabilities: opts.beforeIrgMigration ? known.filter(c=>!c.includes(':irrgeher:')) : known,
     roles: [{ roleId: r, capabilities: role === "admin" ? known : role === "trainer" ? [
       capabilityId("ulc-linz:module:kindertraining:view"),
       capabilityId("ulc-linz:module:kindertraining:edit"),
@@ -214,9 +214,9 @@ describe("ULC attendance access labels stay separate from actual capabilities", 
       { key: "u12", label: "U12" },
       { key: "u14", label: "U14" },
     ]);
-    expect(ULC_TRAINER_ACCESS_MODULES).toHaveLength(10);
+    expect(ULC_TRAINER_ACCESS_MODULES).toHaveLength(11);
     expect(ULC_TRAINER_ACCESS_MODULES).toContainEqual({key:"videolab_statistics",label:"Statistik · Zeitmessung"});
-    expect(new Set(ULC_TRAINER_ACCESS_MODULES.map(m => m.key)).size).toBe(10);
+    expect(new Set(ULC_TRAINER_ACCESS_MODULES.map(m => m.key)).size).toBe(11);
     const { service, changes } = fixture("trainer");
     const snapshot = await service.read(ORG, USER);
     expect(snapshot.modules.slice(0, 3).map(m => [m.key, m.label, m.level])).toEqual([
@@ -239,4 +239,17 @@ describe("ULC attendance access labels stay separate from actual capabilities", 
     expect(access.grants).not.toContain("ulc-linz:module:u14:edit");
     expect(access.revokes).not.toContain("ulc-linz:module:u12:edit");
   });
+});
+
+it("AP14 independently manages Irrgeher staff access only once the migration is ready", async()=>{
+  const legacy=fixture("trainer",{beforeIrgMigration:true});
+  const before=await legacy.service.read(ORG,USER);
+  expect(before.modules.find(m=>m.key==="irrgeher")).toMatchObject({level:"edit",editable:false});
+  await expect(legacy.service.update(ORG,ACTOR,USER,{modules:before.modules.map(m=>({key:m.key,level:m.key==="irrgeher"?"none":m.level})),expectedGrants:before.expectedGrants,expectedRevokes:before.expectedRevokes})).rejects.toMatchObject({code:"DENIED"});
+  const f=fixture("trainer");
+  const snapshot=await f.service.read(ORG,USER);
+  expect(snapshot.modules.find(m=>m.key==="irrgeher")).toMatchObject({label:"Irrgeher",editable:true,level:"none"});
+  await f.service.update(ORG,ACTOR,USER,{modules:snapshot.modules.map(m=>({key:m.key,level:m.key==="irrgeher"?"view":m.level})),expectedGrants:snapshot.expectedGrants,expectedRevokes:snapshot.expectedRevokes});
+  expect(JSON.stringify(f.changes)).toContain("ulc-linz:module:irrgeher:view");
+  expect(JSON.stringify(f.changes)).not.toContain("ulc-linz:module:irrgeher:edit");
 });

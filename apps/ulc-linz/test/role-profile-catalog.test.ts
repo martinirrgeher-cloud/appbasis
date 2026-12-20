@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import {
   PostgresUlcRoleProfileCatalog, initialRoleProfiles, activeRoleProfiles,
-  parseRoleProfile, validateRoleProfiles,
+  parseRoleProfile, validateRoleProfiles, upgradeLegacyRoleProfile,
 } from "../worker/role-profile-catalog";
 import { ULC_PERMISSION_PRESETS } from "../worker/user-admin-permission-profiles";
 import { ULC_ROLE_PROFILE_HTML, ULC_ROLE_PROFILE_SCRIPT } from "../worker/role-profile-ui";
@@ -36,7 +36,9 @@ describe("AP5.1 role profile catalog",()=>{
   it("preserves exact existing defaults and initial SQL migration seed",async()=>{
     expect(initialRoleProfiles().map(({active,...p})=>p)).toEqual(ULC_PERMISSION_PRESETS);
     const sql=await readFile(new URL("../migrations/0023_ulc_linz_permission_profile_catalog.sql",import.meta.url),"utf8");
-    expect(JSON.parse(sql.split("$ap51$")[1]!)).toEqual(initialRoleProfiles());
+    const legacy=JSON.parse(sql.split("$ap51$")[1]!);
+    expect(validateRoleProfiles(legacy.map(upgradeLegacyRoleProfile))).toEqual(initialRoleProfiles());
+    expect(()=>parseRoleProfile(legacy[0])).toThrow();
     expect(sql).not.toMatch(/GRANT\s+(?:UPDATE|DELETE|ALL)/i);
     expect(sql).not.toMatch(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(?:public\.)?appbasis_permission_/i);
   });
@@ -85,4 +87,14 @@ describe("AP5.1 role profile catalog",()=>{
     expect(ULC_ROLE_PROFILE_SCRIPT).toContain('ulc-role-profiles-session-reset');
     expect(()=>new Function(ULC_ROLE_PROFILE_SCRIPT)).not.toThrow();
   });
+});
+
+it("reads immutable AP5.1 profiles and derives the old effective Irrgeher staff choice",async()=>{
+  const {service,store}=fixture();
+  const old=initialRoleProfiles().map(p=>({...p,modules:p.modules.filter(m=>m.key!=="irrgeher")}));
+  store.set("org",{revision:3,profiles:old});
+  const catalog=await service.read("org");
+  expect(catalog.revision).toBe(3);
+  expect(catalog.profiles.find(p=>p.id==="kindertrainer")?.modules.find(m=>m.key==="irrgeher")?.level).toBe("edit");
+  expect(catalog.profiles.find(p=>p.id==="leistungstrainer")?.modules.find(m=>m.key==="irrgeher")?.level).toBe("none");
 });

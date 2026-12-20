@@ -1,6 +1,7 @@
 import type { UlcLinzKindertrainingAccessService } from "./kindertraining-access";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
-import type { PermissionStore } from "@appbasis/permissions";
+import { can, capabilityId, principalId, type PermissionStore } from "@appbasis/permissions";
+import { irrgeherPermissionReady } from "./irrgeher-permissions";
 
 import {
   assertUlcLinzModuleAccess,
@@ -31,6 +32,7 @@ export interface UlcLinzSelfRegistrationAccessScope {
   readonly organizationId: string;
   readonly actorPrincipalId: string;
   readonly athleteId: string | null;
+  readonly canEdit?: boolean;
 }
 
 export interface UlcLinzSelfRegistrationAccessService {
@@ -49,8 +51,10 @@ export function createUlcLinzSelfRegistrationAccessService({
   subjectScopes,
   securityEvents,
   staff,
+  irrgeherStaff,
 }: {
   staff?: UlcLinzKindertrainingAccessService;
+  irrgeherStaff?: UlcLinzKindertrainingAccessService;
   sql: UlcLinzSelfRegistrationAccessSqlClient;
   permissions: PermissionStore;
   memberships: UlcLinzMembershipResolver;
@@ -84,16 +88,20 @@ export function createUlcLinzSelfRegistrationAccessService({
     const row = rows[0];
     const organizationId = requiredIdentifier(row.organization_id);
     if (staff && row.active === true && (row.source_role === "trainer" || row.source_role === "admin")) {
-      // Staff may see the matrix only with effective edit rights for this group.
-      const scope = await staff.assertEditAccess(current);
-      const scopes = action === "view" ? [scope, await staff.assertViewAccess(current)] : [scope];
+      // Before migration retain AP13 exactly. Afterwards the independent staff
+      // permission is authoritative; never fall back following a denial.
+      const separate = irrgeherStaff && await irrgeherPermissionReady(permissions);
+      const scopes = separate
+        ? [await (action === "view" ? irrgeherStaff!.assertViewAccess(current) : irrgeherStaff!.assertEditAccess(current))]
+        : action === "view" ? [await staff.assertEditAccess(current), await staff.assertViewAccess(current)] : [await staff.assertEditAccess(current)];
       if (scopes.some(grant => grant.organizationId !== organizationId || grant.actorPrincipalId !== identityId ||
           (row.source_role === "trainer"
             ? grant.scope !== "trainer" || !grant.groupIds.includes(IRG_GROUP_ID)
             : grant.scope !== "organization"))) {
         deny(securityEvents, identityId, organizationId, action);
       }
-      return Object.freeze({ organizationId, actorPrincipalId: identityId, athleteId: null });
+      const canEdit = separate && action === "view" ? await can(permissions,{principalId:principalId(identityId),capability:capabilityId("ulc-linz:module:irrgeher:edit")}) : true;
+      return Object.freeze({ organizationId, actorPrincipalId: identityId, athleteId: null, ...(canEdit ? {} : {canEdit:false}) });
     }
     const athleteId = requiredIdentifier(row.athlete_id);
     if (

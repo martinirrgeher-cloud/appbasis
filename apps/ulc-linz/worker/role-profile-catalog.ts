@@ -67,6 +67,17 @@ export function parseRoleProfile(value:unknown):UlcRoleProfile {
 export function initialRoleProfiles():readonly UlcRoleProfile[] {
   return ULC_PERMISSION_PRESETS.map(p=>({...p,active:true}));
 }
+/** AP5.1 stored snapshots are immutable. Adapt their one older module shape
+ * at read time; all new writes still require the complete current schema. */
+export function upgradeLegacyRoleProfile(value:unknown):unknown {
+  const x=record(value);
+  if(!Array.isArray(x.modules) || x.modules.length!==ULC_USER_ACCESS_MODULES.length-1) return value;
+  if(x.modules.some(m=>record(m).key==="irrgeher"))return value;
+  const legacy=x.modules.find(m=>record(m).key==="kindertraining");
+  // Old staff needed edit for matrix read; never turn a historical view-only profile into access.
+  const level=(x.sourceRole==="trainer"||x.sourceRole==="admin") && legacy && record(legacy).level==="edit" ? "edit" : "none";
+  return {...x,modules:[...x.modules,{key:"irrgeher",level}]};
+}
 export function validateRoleProfiles(value:unknown):readonly UlcRoleProfile[] {
   if(!Array.isArray(value)||value.length<BUILTIN_IDS.size||value.length>MAX_PROFILES)return invalid();
   const profiles=value.map(parseRoleProfile);
@@ -101,7 +112,8 @@ export class PostgresUlcRoleProfileCatalog {
     const row=rows[0];
     if(rows.length!==1||!row||typeof row.revision!=="number"||
       !Number.isInteger(row.revision)||row.revision<1)return invalid();
-    return {available:true,revision:row.revision,profiles:validateRoleProfiles(row.profiles)};
+    const profiles=Array.isArray(row.profiles)?row.profiles.map(upgradeLegacyRoleProfile):row.profiles;
+    return {available:true,revision:row.revision,profiles:validateRoleProfiles(profiles)};
   }
   async save(organizationId:string,actorPrincipalId:string,input:unknown):Promise<UlcRoleProfileCatalog> {
     if(!identifier(organizationId)||!identifier(actorPrincipalId))return invalid();

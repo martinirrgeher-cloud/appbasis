@@ -753,7 +753,7 @@ function renderSelfRegistrationProxy() {
     selector.value = previousId;
   }
   const selected = options.find((option) => option.athlete.id === selector.value);
-  const policyLocked = state.roster?.registrationWindow?.mayEdit === false;
+  const policyLocked = state.roster?.canEdit === false || state.roster?.registrationWindow?.mayEdit === false;
   selector.disabled = state.loading || state.saving || options.length === 0;
   const noteInput = elements.registrationProxyNote;
   const noteSave = elements.registrationProxyNoteSave;
@@ -847,7 +847,7 @@ async function saveSelfRegistrationProxy(intention) {
   const id = elements.registrationProxyAthlete?.value || "";
   if (!state || !state.roster || state.saving || state.loading ||
       state.roster.sessionState === "cancelled" ||
-      state.roster.registrationWindow?.mayEdit === false ||
+      state.roster.canEdit === false || state.roster.registrationWindow?.mayEdit === false ||
       !["unknown", "attending", "not_attending", "maybe"].includes(intention)) return;
   const selected = state.roster.options.find((option) => option.athlete.id === id);
   if (!selected) return;
