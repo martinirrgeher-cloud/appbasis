@@ -14,7 +14,7 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {AP13_MODE,ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
+import {AP13_MODE,AP13_SQUASH,AP13_RECOVERY_BRANCH,ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
 import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
   requiresSourcePolicy,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,maybeOpsMaintenance} from "./ulc-linz-production-only-maintenance.mjs";
@@ -359,7 +359,11 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   // Do not reclassify any historical pre-AP10 migration/recovery chain.
   const opsBaseline=(reconciled&&baseline.sourceSha==="6b778225fac98965d0186da29846462e1bf488b2")||
     git("merge-base","--all","e3337f0d4f66d018f062224532d91df04d998934",baseline.sourceSha)==="e3337f0d4f66d018f062224532d91df04d998934";
-  const opsCandidate=opsBaseline&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
+  const ap13Recovery=pr.head?.ref===AP13_RECOVERY_BRANCH;
+  if(ap13Recovery)must(!reconciled&&compare.total_commits===2&&
+    compare.commits?.[0]?.sha===AP13_SQUASH&&compare.commits[1]?.sha===sha&&
+    pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha,"AP13 recovery requires the exact source PR and first squash");
+  const opsCandidate=opsBaseline&&!ap13Recovery&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
     declarations.length===0&&compare.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
     compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===sha&&
@@ -606,7 +610,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
       const verifiedSourceTree=pinnedDocs||(opsCandidate&&inertDocs)
         ?verifiedDocumentationTree
-        :ap12Candidate||opsCandidate||additiveBootstrapCandidate
+        :ap13Recovery||ap12Candidate||opsCandidate||additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :ap57Candidate
@@ -617,7 +621,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
             mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,verifiedSourceTree,
-        ...(ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
+        ...(ap13Recovery||ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
         verifiedDocumentationTree,verifiedDocumentationReview,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
@@ -627,12 +631,12 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(ap12Candidate?{liveSourceSha:liveBaseline.sourceSha,liveChanges:fullChanges,
         finalTree:git("rev-parse",sha+"^{tree}"),finalPolicyRequired:requirePolicy,verifiedFinalPRGates}:{}),
-      ...(ap12Candidate||opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
+      ...(ap13Recovery||ap12Candidate||opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
         prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
         files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),
       ...(additiveBootstrapCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
@@ -658,6 +662,15 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
+  }
+  if(ap13Recovery){
+    must(maintenanceEvidence?.mode===AP13_MODE&&branchPrs.length===1&&
+      branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
+      "AP13 recovery branch must identify one PR");
+    ap13OwnerContract(path=>exactGitText(sha,path));
+    maintenanceEvidence={...maintenanceEvidence,recoveryPr:branchPrs[0].number,
+      reviewHead:branchPrs[0].head.sha,reviewParent:git("show","-s","--format=%P",pr.head.sha),
+      finalPolicyRequired:requirePolicy,verifiedFinalPRGates,verifiedOwnerContract:true};
   }
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),

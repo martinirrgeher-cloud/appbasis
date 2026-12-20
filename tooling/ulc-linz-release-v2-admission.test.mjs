@@ -1038,14 +1038,17 @@ test("AP13 rejects partial upgrades, changed checks, missing writer fences and g
   const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
   const model=ap13OwnerContract(read);
   const checks={
-    set_details:"f1bbcceabc8b3f23a47f5b00c33fb8116a027968be805ccbd42b2efae0e531ab",
-    focuses:"7d9a0f8f0215d81a53ea80493b198e4672c56d0a3f5401f09466d14d11fbdf1d",
-    prescription:"25f48fcb6b1056515b72418c4b88357d6708ba78fd5db8942a52ce297de0183e",
+    set_details:"7239855dea595d2b80c1bc9d27237e09c87134dce5b1a6eb56de796fcad4dce9",
+    focuses:"eeb0f46224c2367550655652d9eafb9bdbd4560bc7dc1139b6dd55fd2e191e72",
+    prescription:"c1b30e3eeb1161609951466766c7bdb56a97cd0d9a09a6395b325e2cee803e19",
   };
   function catalog(fault,old=false){
     return {unsafe:async(sql,args)=>{
       assert.match(sql,/^SELECT /);
-      if(sql.includes("AS digest"))return [{digest:fault===args[1]?"changed":checks[args[1]]}];
+      if(sql.includes("AS digest")){
+        assert.ok(sql.includes("sha256(convert_to(pg_get_constraintdef(k.oid,true),'UTF8'))"));
+        return [{digest:fault===args[1]?"changed":checks[args[1]]}];
+      }
       if(sql.includes("AS valid"))return [
         ...["SELECT","INSERT","UPDATE","DELETE"].map(privilege_type=>({
           rolname:"ulc_linz_application",privilege_type,valid:fault!=="grant"})),
@@ -1066,4 +1069,50 @@ test("AP13 rejects partial upgrades, changed checks, missing writer fences and g
   assert.equal(await verifyAp13Ready(catalog(null),model),true);
   for(const fault of [...Object.keys(checks),"grant","missing0","missing1","disabled0","disabled1","body0","body1"])
     await assert.rejects(verifyAp13Ready(catalog(fault),model),/AP13/);
+});
+
+test("AP13 recovery admits only the pinned #1021 and one verified tooling squash",()=>{
+  const squash="631bb57c699d68b5875856056dbeb0a39beb6235";
+  const prior={...pr,number:1021,merge_commit_sha:squash,
+    head:{ref:"codex/ap13",sha:"3035cd81e28a918bde6a04bcbaa6ed87169a5848"}};
+  const segment={pr:prior,previousSha:AP13_BASE.sourceSha,tree:"4fe9ba09472b8ab7b658a844593e1c5a96117820",
+    changes:ap13Changes(),verifiedSourceTree:true,verifiedMainCI:true,verifiedPRGates:true,
+    policyRequired:true,verifiedReview:true};
+  const finalChanges=["production-only-ap13","production-only-release","release-v2-admission",
+    "release-v2-admission.test"].map(name=>({status:"M",path:"tooling/ulc-linz-"+name+".mjs"}));
+  const evidence={mode:AP13_MODE,segments:[segment],finalChanges,recoveryPr:1022,
+    reviewParent:squash,reviewHead:HEAD,verifiedFinalSourceTree:true,verifiedFinalPRGates:true,
+    finalPolicyRequired:true,verifiedOwnerContract:true};
+  const commits=[{sha:squash,parents:[{sha:AP13_BASE.sourceSha}]},{sha:SHA,parents:[{sha:squash}]}];
+  const candidate={...good,baseline:AP13_BASE,changes:ap13Changes(),maintenanceEvidence:evidence,
+    pr:{...pr,number:1022,head:{ref:"codex/ap13-readiness-recovery",sha:HEAD}},
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA,compare:{status:"ahead",total_commits:2,commits}};
+  const result=admitV2Release(candidate);
+  assert.equal(result.sourceMode,AP13_MODE);
+  assert.equal(result.risk,"CRITICAL");
+  assert.equal(result.reviewed.reviewHeadSha,HEAD);
+  assert.equal(result.sourceDiffPaths.length,ap13Changes().length);
+  const rejectEvidence=patch=>fail({...candidate,maintenanceEvidence:{...evidence,...patch}});
+  const rejectFirst=patch=>rejectEvidence({segments:[{...segment,...patch}]});
+  for(const key of Object.keys(AP13_BASE))fail({...candidate,baseline:{...AP13_BASE,[key]:null}});
+  for(const key of Object.keys(evidence))rejectEvidence({[key]:undefined});
+  for(const key of Object.keys(segment))rejectFirst({[key]:undefined});
+  for(const patch of [{number:1023},{head:{...prior.head,sha:HEAD}},{merge_commit_sha:SHA}])
+    rejectFirst({pr:{...prior,...patch}});
+  rejectFirst({tree:HEAD});
+  rejectFirst({changes:ap13Changes().slice(1)});
+  rejectEvidence({segments:[segment,segment]});
+  rejectEvidence({reviewParent:AP13_BASE.sourceSha});
+  rejectEvidence({recoveryPr:1023});
+  rejectEvidence({reviewHead:SHA});
+  for(const diff of [finalChanges.slice(1),[...finalChanges,{status:"M",path:"apps/ulc-linz/worker/index.ts"}],
+    [{status:"M",path:"tooling/other.mjs"},...finalChanges.slice(1)],
+    [{...finalChanges[0],status:"A"},...finalChanges.slice(1)]])rejectEvidence({finalChanges:diff});
+  for(const chain of [[commits[1]],commits.toReversed(),[...commits,commits[1]],
+    [{...commits[0],sha:HEAD},commits[1]],[commits[0],{sha:SHA,parents:[{sha:HEAD}]}],
+    [commits[0],{sha:SHA,parents:[{sha:squash},{sha:HEAD}]}]])
+    fail({...candidate,compare:{status:"ahead",commits:chain,total_commits:chain.length}});
+  for(const patch of [{mainCiPassed:false},{issueComments:[]},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+squash},
+    {changes:candidate.changes.slice(1)},{pr:{...candidate.pr,head:{ref:"other",sha:HEAD}}},
+    {pr:{...candidate.pr,merge_commit_sha:squash}}])fail({...candidate,...patch});
 });

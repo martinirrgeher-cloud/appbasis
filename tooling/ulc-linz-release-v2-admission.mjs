@@ -395,7 +395,7 @@ export function verifyAp57CoordinatedTransition({baseline,mainSha,compare,
   return Object.freeze({sourceMode:AP57_MODE});
 }
 
-import {AP13_MODE,verifyAp13Admission} from "./ulc-linz-production-only-ap13.mjs";
+import {AP13_MODE,verifyAp13Admission,verifyAp13Recovery} from "./ulc-linz-production-only-ap13.mjs";
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
   reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,confirmation}={}){
@@ -463,7 +463,12 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     baseline,mainSha,compare,segments:maintenanceEvidence.segments,finalPr:pr,
     finalChanges:maintenanceEvidence.finalChanges,verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,
     changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation}):null;
-  const maintenance=maintenanceEvidence===undefined||ops!==null||additive!==null||
+  const ap13Recovery=maintenanceEvidence?.mode===AP13_MODE;
+  if(ap13Recovery){
+    must(!additiveEvidence&&!ap13Evidence,"AP13 recovery must be isolated");
+    verifyAp13Recovery({baseline,mainSha,pr,compare,changes,confirmation,evidence:maintenanceEvidence});
+  }
+  const maintenance=ap13Recovery||maintenanceEvidence===undefined||ops!==null||additive!==null||
     retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
@@ -474,7 +479,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
       allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
-  must(oneSquash||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
+  must(oneSquash||ap13Recovery||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -517,8 +522,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     must(changes.every(x=>segmentPaths.has(x.path)),
       "cumulative changed paths missing from exact reviewed segments");
   }
-  const ap13=pr.number===1021;
-  if(ap13){
+  const ap13=pr.number===1021||ap13Recovery;
+  if(pr.number===1021){
     must(!maintenanceEvidence&&!additiveEvidence&&oneSquash,"AP13 requires a single isolated squash");
     verifyAp13Admission({baseline,mainSha,pr,compare,changes,confirmation,evidence:ap13Evidence});
   }
