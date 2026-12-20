@@ -601,7 +601,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       compare.commits[0].parents?.length===1&&compare.commits[0].parents[0].sha===baseline.sourceSha&&
       confirmation==="ULC-PRODUCTION-ONLY-APPROVED:"+mainSha,
       "AP13 patch requires exact signed predecessor, isolated squash and SHA GO");
-    must(e?.prNumber===pr.number&&e.reviewHead===pr.head.sha&&e.reviewParent===baseline.sourceSha&&
+    must(e?.prNumber===pr.number&&e.reviewHead===pr.head.sha&&
+      (ap132?e.reviewBase:e.reviewParent)===baseline.sourceSha&&
       e.squashParent===baseline.sourceSha&&e.appTree===(ap132?AP132_APP_TREE:AP131_APP_TREE)&&
       e.verifiedFinalPRGates===true&&e.verifiedFinalSourceTree===true&&e.finalPolicyRequired===true&&
       paths.length===inventory.length&&paths.every((path,i)=>path===inventory[i])&&

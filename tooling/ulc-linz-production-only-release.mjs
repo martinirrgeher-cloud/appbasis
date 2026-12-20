@@ -171,6 +171,15 @@ export function verifyAdditiveSourceTree({prNumber,reviewHead,mergedSha,previous
   }
   return true;
 }
+/** AP13.2 may have multiple reviewed PR commits; the release itself still
+ * requires one direct, identical squash of the signed production baseline. */
+export function verifyAp132ReviewBase(request={}){
+  must(verifyAdditiveSourceTree(request),"AP13.2 reviewed source tree mismatch");
+  const runGit=request.runGit??git;
+  must(runGit("show","-s","--format=%P",request.mergedSha).trim()===request.previousSha,
+    "AP13.2 squash parent differs from signed review base");
+  return runGit("merge-base","--all",request.previousSha,request.reviewHead).trim();
+}
 function exactGitText(sha,path){
   must(SHA.test(sha)&&typeof path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes(".."),
     "invalid immutable migration source locator");
@@ -692,13 +701,17 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     must(!reconciled&&requirePolicy&&pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha&&
       branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
       "AP13 patch requires one unambiguous source PR and direct signed baseline");
-    const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
-      mergedSha:sha,previousSha:baseline.sourceSha,files:changes});
+    const sourceRequest={prNumber:pr.number,reviewHead:pr.head.sha,
+      mergedSha:sha,previousSha:baseline.sourceSha,files:changes};
+    const ap132=pr.head.ref===AP132_BRANCH;
+    const reviewBase=ap132?verifyAp132ReviewBase(sourceRequest):undefined;
+    const verifiedFinalSourceTree=ap132?reviewBase===baseline.sourceSha:verifyAdditiveSourceTree(sourceRequest);
     const patchEvidence={verifiedFinalPRGates,verifiedFinalSourceTree,finalPolicyRequired:requirePolicy,
       prNumber:branchPrs[0].number,reviewHead:branchPrs[0].head.sha,
-      reviewParent:git("show","-s","--format=%P",pr.head.sha),squashParent:git("show","-s","--format=%P",sha),
+      ...(ap132?{reviewBase}:{reviewParent:git("show","-s","--format=%P",pr.head.sha)}),
+      squashParent:git("show","-s","--format=%P",sha),
       appTree:git("rev-parse",sha+":apps/ulc-linz")};
-    if(pr.head.ref===AP132_BRANCH)ap132Evidence=patchEvidence;
+    if(ap132)ap132Evidence=patchEvidence;
     else ap131Evidence=patchEvidence;
   }
   const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,
