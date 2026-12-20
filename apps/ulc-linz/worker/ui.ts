@@ -107,6 +107,11 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
       </header>
 
       ${ULC_ENVIRONMENT_HTML}
+      <section id="ios-install-hint" class="card" hidden aria-label="App installieren" style="margin: 8px; padding: 12px;">
+        <strong>ULC Linz installieren</strong>
+        <p>Teilen-Menü öffnen, „Zum Home-Bildschirm“ auswählen und „Hinzufügen“ bestätigen.</p>
+        <button id="ios-install-dismiss" class="button button--secondary" type="button">Verstanden</button>
+      </section>
 
       <main class="gate-shell" id="login-view">
         <section class="card gate-card">
@@ -5104,6 +5109,17 @@ const ulcInstallButton = document.querySelector("#app-install");
 let ulcDeferredInstallPrompt = null;
 const ulcIsStandalone = () => window.matchMedia("(display-mode: standalone)").matches ||
   navigator.standalone === true;
+const ulcIosHint = document.querySelector("#ios-install-hint");
+const ulcIosDismissKey = "ulc-ios-install-dismissed-v1";
+let ulcIosDismissed = false;
+try { ulcIosDismissed = localStorage.getItem(ulcIosDismissKey) === "1"; } catch {}
+if (ulcIosHint && /iPhone/i.test(navigator.userAgent) && !ulcIsStandalone() && !ulcIosDismissed) {
+  ulcIosHint.hidden = false;
+}
+document.querySelector("#ios-install-dismiss")?.addEventListener("click", () => {
+  if (ulcIosHint) ulcIosHint.hidden = true;
+  try { localStorage.setItem(ulcIosDismissKey, "1"); } catch {}
+});
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   ulcDeferredInstallPrompt = event;
@@ -5119,6 +5135,7 @@ ulcInstallButton?.addEventListener("click", async () => {
   }
 });
 window.addEventListener("appinstalled", () => {
+  if (ulcIosHint) ulcIosHint.hidden = true;
   ulcDeferredInstallPrompt = null;
   if (ulcInstallButton) ulcInstallButton.hidden = true;
 });
