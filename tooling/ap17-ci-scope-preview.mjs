@@ -50,13 +50,21 @@ export function dependencyClosure(manifests, changedPaths){
 export function previewScope(input){
   const full={scope:"full",reason:"unproven or nonlocal change",required:["all"],activation:false};
   try {
-    if(classifyUlcScope(input)!=="ulc-local")return full;
+    if(input?.event!=="pull_request"||! /^[0-9a-f]{40}$/.test(input.base??"")||! /^[0-9a-f]{40}$/.test(input.head??"")||input.base===input.head)return full;
     const git=(...args)=>execFileSync("git",args,{cwd:input.cwd??process.cwd(),encoding:"utf8",maxBuffer:4*1024*1024});
+    if(git("rev-parse","HEAD").trim()!==input.head)return full;
+    git("merge-base","--is-ancestor",input.base,input.head);
+    const raw=git("diff","--raw","--no-renames","--no-abbrev","-z",input.base,input.head,"--").split("\0");
+    if(raw.pop()!==""||!raw.length||raw.length%2||raw.length>300)return full;
+    for(let i=0;i<raw.length;i+=2){
+      if(!/^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M$/.test(raw[i])||
+        !/^(apps|modules|packages)\/[a-z0-9-]+\/(?:src|worker|test)\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|css)$/.test(raw[i+1]))return full;
+    }
     const paths=git("ls-tree","-r","--name-only",input.head).split("\n").filter(p=>/^(apps|modules|packages)\/[^/]+\/package\.json$/.test(p));
     const manifests=paths.map(path=>({root:path.slice(0,-13),manifest:JSON.parse(git("show",input.head+":"+path))}));
     const changedPaths=git("diff","--name-only","-z",input.base,input.head,"--").split("\0").filter(Boolean);
     const graph=dependencyClosure(manifests,changedPaths);
-    return {scope:"ulc-local-candidate",reason:"manifest closure only; non-import dependencies not certified",
+    return {scope:classifyUlcScope(input)==="ulc-local"?"ulc-local-candidate":"workspace-candidate",reason:"manifest closure only; non-import dependencies not certified",
       required:["all"],candidate:graph,activation:false};
   } catch {return full;}
 }
