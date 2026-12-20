@@ -24,3 +24,29 @@ Use successful full CI baseline and equivalent candidate runs for DOC, FAST, STA
 
 ## Activation
 Finish AP13.2, reconcile AP17 branch with current main and release baseline, implement and validate dependency graph and CI routing, independently review exact final HEAD, obtain required operator gates. No deployment or policy activation from this document.
+
+## Manifest inventory – 20.12.2026
+18 package manifests inspected on main, recursive tree not truncated. Names below omit @appbasis/ prefix. Declared workspace edges (including dev/peer/optional):
+
+| Package | Direct dependencies |
+|---|---|
+| app-exercise-catalog-minimal | database, exercise-catalog, identity, permissions |
+| app-m3-preview | database, identity, permissions, tasks |
+| app-minimal | identity |
+| reference | database, identity, permissions, tasks |
+| app-tasks-minimal | database, identity, permissions, tasks |
+| app-ulc-linz | athletes, countdown, database, exercise-catalog, identity, permissions, training-blocks, training-documentation, training-plans, xlsx |
+| app-unterrichtsverwaltung | database, identity, permissions, tasks |
+| athletes | xlsx |
+| countdown | none |
+| exercise-catalog | none |
+| tasks | none |
+| training-blocks | database |
+| training-documentation | database |
+| training-plans | database |
+| database | none |
+| identity | database |
+| permissions | database |
+| xlsx | none |
+
+Manifest-only reverse consumers: identity/database all seven apps; permissions six; tasks four; exercise-catalog two; other ULC modules and xlsx one. Not a complete execution dependency proof: inspect relative imports, generated sources, fixtures, SQL and tooling before enabling skips. Direct textual .test.mjs/.test.ts path comparison across root package scripts and CI YAML returned no identical normalized paths; indirect script/filter/test discovery overlap remains unverified. No deduplication authorized by this result.
