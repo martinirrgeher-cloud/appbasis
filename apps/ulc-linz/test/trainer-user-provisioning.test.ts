@@ -34,6 +34,7 @@ function identityState(identityId = "identity-1") {
 function permissionStore(
   roles: readonly string[] = [],
   grants: readonly string[] = [],
+  irgReady = false,
 ): PermissionStore {
   return {
     async findPrincipal(requestedPrincipalId) {
@@ -47,14 +48,19 @@ function permissionStore(
     async findRole() {
       return null;
     },
-    async isKnownCapability() {
-      return true;
+    async isKnownCapability(id) {
+      return irgReady || !String(id).includes(":irrgeher:");
     },
   };
 }
 
+function trainerGrants(irgReady: boolean) {
+  return [...(irgReady ? ["ulc-linz:module:irrgeher:edit", "ulc-linz:module:irrgeher:view"] : []),
+    "ulc-linz:module:kindertraining:edit", "ulc-linz:module:kindertraining:view"];
+}
+
 describe("ULC trainer user provisioning", () => {
-  it("creates an identity, binds the selected trainer and grants only Kindertraining access", async () => {
+  it.each([false,true])("creates an identity and grants canonical trainer defaults (Irrgeher ready: %s)", async (irgReady) => {
     let identityInput: unknown = null;
     let bindInput: unknown = null;
     let accessInput: unknown = null;
@@ -90,7 +96,7 @@ describe("ULC trainer user provisioning", () => {
     const service = createUlcLinzTrainerUserProvisioningService({
       identityProvisioning,
       sql,
-      permissions: permissionStore(),
+      permissions: permissionStore([], [], irgReady),
       accessAdministration: {
         async replacePrincipalAccess(
           targetPrincipalId,
@@ -166,10 +172,7 @@ describe("ULC trainer user provisioning", () => {
       targetPrincipalId: principalId("identity-1"),
       roles: [roleId("ulc-linz:trainer")],
       overrides: {
-        grants: [
-          capabilityId("ulc-linz:module:kindertraining:edit"),
-          capabilityId("ulc-linz:module:kindertraining:view"),
-        ],
+        grants: trainerGrants(irgReady).map(capabilityId),
         revokes: [],
       },
       audit: {
@@ -189,7 +192,7 @@ describe("ULC trainer user provisioning", () => {
     ).toBe(true);
   });
 
-  it("is idempotent after the trainer link and permission state already match", async () => {
+  it.each([false,true])("is idempotent with matching trainer state (Irrgeher ready: %s)", async (irgReady) => {
     let bindCalls = 0;
     let accessCalls = 0;
     const service = createUlcLinzTrainerUserProvisioningService({
@@ -226,10 +229,8 @@ describe("ULC trainer user provisioning", () => {
       },
       permissions: permissionStore(
         ["ulc-linz:trainer"],
-        [
-          "ulc-linz:module:kindertraining:edit",
-          "ulc-linz:module:kindertraining:view",
-        ],
+        trainerGrants(irgReady),
+        irgReady,
       ),
       accessAdministration: {
         async replacePrincipalAccess() {
@@ -262,7 +263,7 @@ describe("ULC trainer user provisioning", () => {
     expect(accessCalls).toBe(0);
   });
 
-  it("treats a concurrently committed canonical trainer access update as idempotent success", async () => {
+  it.each([false,true])("reconciles concurrent canonical access (Irrgeher ready: %s)", async (irgReady) => {
     let permissionReads = 0;
     const permissions: PermissionStore = {
       async findPrincipal(requestedPrincipalId) {
@@ -275,8 +276,7 @@ describe("ULC trainer user provisioning", () => {
             permissionReads === 1
               ? []
               : [
-                  capabilityId("ulc-linz:module:kindertraining:edit"),
-                  capabilityId("ulc-linz:module:kindertraining:view"),
+                  ...trainerGrants(irgReady).map(capabilityId),
                 ],
           revokes: [],
         };
@@ -284,8 +284,8 @@ describe("ULC trainer user provisioning", () => {
       async findRole() {
         return null;
       },
-      async isKnownCapability() {
-        return true;
+      async isKnownCapability(id) {
+        return irgReady || !String(id).includes(":irrgeher:");
       },
     };
     const service = createUlcLinzTrainerUserProvisioningService({
