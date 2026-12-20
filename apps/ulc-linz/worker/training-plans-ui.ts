@@ -173,8 +173,8 @@ export const ULC_TRAINING_PLANS_HTML = `
                   <label>Trainingsgruppe<select id="plan-target-group"></select></label>
                   <label>Zieldatum<input type="date" id="plan-target-date"></label>
                   <p class="settings-note">Bestehende Tagespläne werden nicht überschrieben.</p>
+                  <button class="button button--primary" id="training-plan-distribute-confirm" type="button">Auf Athlet kopieren</button>
                   <div class="training-plan-distribute-list" id="training-plan-distribute-list"></div>
-                  <button class="button button--primary" id="training-plan-distribute-confirm" type="button">Auf Auswahl kopieren</button>
                 </div>
               </section>
             </div>
@@ -258,25 +258,21 @@ export const ULC_TRAINING_PLANS_CSS = `
 .training-plan-week-nav { flex: 1 1 auto; max-width: 340px; }
 .training-plan-week {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(154px, 1fr);
-  gap: 10px;
-  overflow-x: auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
   padding: 2px 1px 10px;
-  scroll-snap-type: x proximity;
 }
 .training-plan-day {
-  min-height: 164px;
+  min-height: var(--touch);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
-  scroll-snap-align: start;
 }
 .training-plan-day__button {
   width: 100%;
-  min-height: 164px;
+  min-height: var(--touch);
   border: 0;
   padding: 12px;
   background: transparent;
@@ -299,7 +295,7 @@ export const ULC_TRAINING_PLANS_CSS = `
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 12px;
+  margin-top: 4px;
 }
 .training-plan-attendance-badge {
   display: inline-flex;
@@ -333,7 +329,8 @@ export const ULC_TRAINING_PLANS_CSS = `
   color: var(--secondary);
 }
 .training-plan-day__summary {
-  margin-top: 12px;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
   color: var(--secondary);
   font-size: .8rem;
   line-height: 1.45;
@@ -651,7 +648,13 @@ body.training-plan-picker-open { overflow: hidden; }
   flex: 0 0 auto;
 }
 .training-plan-header-actions { display: flex; align-items: center; gap: 6px; }
-.training-plan-distribute-list { display: grid; gap: 6px; margin: 8px 0 12px; }
+#training-plan-distribute .training-plan-picker-body {
+  grid-template-rows: auto auto auto auto minmax(0,1fr);
+  max-height: min(calc(88dvh - 76px), 744px);
+  gap: 6px;
+}
+#training-plan-distribute .settings-note { margin: 0; }
+.training-plan-distribute-list { overflow-y: auto; min-height: min(64px,12dvh); overscroll-behavior: contain; display: grid; gap: 6px; margin: 8px 0 12px; }
 .training-plan-distribute-row {
   display: grid;
   grid-template-columns: auto minmax(0,1fr) auto;
@@ -817,14 +820,6 @@ body.training-plan-picker-open { overflow: hidden; }
 }
 .training-plan-item[open] > summary,
 .training-plan-child[open] > summary { margin-bottom: 8px; }
-@media (min-width: 900px) {
-  .training-plan-week {
-    grid-auto-flow: initial;
-    grid-auto-columns: initial;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    overflow: visible;
-  }
-}
 @media (max-width: 480px) {
   .training-plan-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -834,9 +829,6 @@ body.training-plan-picker-open { overflow: hidden; }
   .training-plan-toolbar > label:first-child { grid-column: 1 / -1; }
   .training-plan-toolbar > strong { margin-top: -2px; font-size: .78rem; }
   .training-plan-week-nav .button { min-width: var(--touch); min-height: var(--touch); padding: 7px 9px; }
-  .training-plan-week { grid-auto-columns: minmax(124px, 42vw); gap: 7px; }
-  .training-plan-day,
-  .training-plan-day__button { min-height: 128px; }
   .training-plan-day__button { padding: 9px; }
   .training-plan-grid { grid-template-columns: 1fr; }
   .training-plan-exercise-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -57,8 +57,9 @@ describe("G-04.7 attendance navigation preserves Irrgeher in both group modes", 
     const nav = ULC_LINZ_APP_SCRIPT.slice(start, end);
     expect(nav).toContain('navigateAppSection("kindertraining", { deferKindertrainingLoad: true })');
     expect(nav).toContain("handleKindertrainingWeekGroupChange()");
-    expect(ULC_LINZ_APP_SCRIPT).toContain(
-      'group?.attendanceMode === "self_registration"',
-    );
+    expect(ULC_LINZ_APP_HTML.match(/data-attendance-target="/g)).toHaveLength(4);
+    expect(ULC_LINZ_APP_HTML).toContain('data-attendance-group="irrgeher" data-attendance-target="registration"');
+    expect(ULC_LINZ_APP_HTML).not.toContain('irg-show-');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('void navigateAppSection("registration")');
   });
 });

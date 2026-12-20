@@ -214,7 +214,12 @@ it("AP13 uses one roster snapshot for Irrgeher, excludes foreign athletes and ch
   const data = fixture();
   let reads = 0;
   let expired = false;
+  const lookups: string[][] = [];
   const service = createUlcSelfRegistrationService({
+    async actorNames(org,group,ids) {
+      lookups.push([org,group,...ids]);
+      return new Map([["identity-target",lookups.length === 1 ? "sport.test" : "private@example.invalid"]]);
+    },
     masterdata:{async readOrganizationSnapshot() {
       reads++;
       return {...data,trainingGroups:data.trainingGroups.map(g => g.id === GROUP ? {...g,name:"Umbenannt"} : g),
@@ -239,9 +244,13 @@ it("AP13 uses one roster snapshot for Irrgeher, excludes foreign athletes and ch
   expect(week.compact).toBe(true);
   expect(week.days).toHaveLength(7);
   expect(week.days[2]?.options.map(o => o.athlete.id)).toEqual([ACTOR,TARGET]);
-  expect(week.days[2]?.options[1]).toMatchObject({intention:"maybe",actor:"identity-target",note:"Später"});
+  expect(week.days[2]?.options[1]).toMatchObject({intention:"maybe",actor:"sport.test",note:"Später"});
   expect(week.days[3]?.options[1]?.intention).toBe("unknown");
   const staff = await service.listWeek(ORG,null,"2026-11-02");
+  expect(lookups).toEqual([[ORG,GROUP,"identity-target"],[ORG,GROUP,"identity-target"]]);
+  expect(JSON.stringify(result)).not.toContain("identity-target");
+  expect(JSON.stringify(staff)).not.toContain("@");
+  expect(JSON.stringify(staff)).toContain("Benutzer nicht verfügbar");
   expect(staff.athleteId).toBeNull();
   expect(staff.weeks.map(w => w.group.id)).toEqual([GROUP]);
   expect(staff.weeks[0]?.days[2]?.options.map(o => o.athlete.id)).toEqual([ACTOR,TARGET]);
@@ -250,4 +259,35 @@ it("AP13 uses one roster snapshot for Irrgeher, excludes foreign athletes and ch
   expect((await service.listWeek(ORG,ACTOR,"2026-11-02")).weeks).toEqual([]);
   await expect(service.listProxyOptions(ORG,ACTOR,GROUP,DATE)).rejects.toBeInstanceOf(UlcSelfRegistrationNotFoundError);
   } finally { vi.useRealTimers(); }
+});
+
+it("AP13.2 resolves self and proxy audit names only for the authorized group without leaking IDs", async () => {
+  const updatedAt = "2026-11-04T10:00:00Z";
+  const names = vi.fn(async (_org:string,_group:string,_ids:string[]) =>
+    new Map([[IDENTITY,"sport.user"]]));
+  const service = createUlcSelfRegistrationService({
+    actorNames:names,
+    masterdata:{async readOrganizationSnapshot(){ return fixture(); }},
+    sessions:{
+      async readSession(){ return storedSession(); },
+      async ensureScheduledSession(){ return storedSession(); },
+      async saveRegistration(organizationId,sessionId,athleteId,intention,_revision,updatedByIdentityId){
+        return {organizationId,sessionId,athleteId,intention,revision:4,updatedByIdentityId,updatedAt};
+      },
+    },
+  });
+  const input = {groupId:GROUP,sessionDate:DATE,intention:"attending" as const,expectedRevision:3};
+  const own = await service.save(ORG,ACTOR,IDENTITY,input);
+  const proxy = await service.saveProxy(ORG,ACTOR,IDENTITY,{...input,targetAthleteId:TARGET});
+  for (const result of [own,proxy]) {
+    expect(result).toMatchObject({updatedAt,actor:"sport.user"});
+    expect(JSON.stringify(result)).not.toContain(IDENTITY);
+  }
+  expect(names.mock.calls).toEqual([[ORG,GROUP,[IDENTITY]],[ORG,GROUP,[IDENTITY]]]);
+  names.mockResolvedValueOnce(new Map()).mockRejectedValueOnce(Error("lookup unavailable"));
+  for (let i=0;i<2;i++) {
+    await expect(service.save(ORG,ACTOR,IDENTITY,input)).resolves.toMatchObject({
+      actor:"Benutzer nicht verfügbar",updatedAt,
+    });
+  }
 });

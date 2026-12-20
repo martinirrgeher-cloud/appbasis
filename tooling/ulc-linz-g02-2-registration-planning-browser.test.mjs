@@ -83,6 +83,7 @@ const setup = [
   "let u12DirtyDates = new Set(), u14DirtyDates = new Set(), kidsDirtyDates = new Set();",
   "let selfRegistrationSavingKeys = new Set(), selfRegistrationConflictReloadPending = false;",
   "let selfRegistrationNoteDrafts = new Map(), selfRegistrationProxy = null;",
+  "const compactFailures = new Map();",
   "let selfRegistrationReady = true, selfRegistrationLoading = false;",
   "let attendanceSessionGeneration = 1;",
   'const date1 = "2026-11-08", date2 = "2026-11-09", groupId = "group-a";',
@@ -156,6 +157,10 @@ async function browserScenarios() {
   check(document.documentElement.scrollWidth <= document.documentElement.clientWidth,
     "Mobile test fixture overflows horizontally");
   check(!warning(), "Clean registration and plan warn on unload");
+  compactFailures.set(groupId + "|" + date1, true);
+  check(warning(), "Failed compact registration save not protected");
+  compactFailures.clear();
+  check(!warning(), "Cleared compact failure still warns");
   trainingPlanDistributeBusy = true;
   check(warning(), "In-flight plan distribution not guarded");
   trainingPlanDistributeBusy = false;

@@ -41,8 +41,9 @@ describe("ULC mobile list and status layout", () => {
       ".training-plan-attendance-badge {\n    max-width: 100%;",
     );
     expect(ULC_TRAINING_PLANS_CSS).toContain(
-      "scroll-snap-type: x proximity;",
+      ".training-plan-week {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);",
     );
+    expect(ULC_TRAINING_PLANS_CSS).not.toMatch(/\.training-plan-week \{[^}]*(scroll-snap-type|grid-auto-columns)/);
   });
 
   it("does not truncate training-block metadata or shrink touch targets", () => {

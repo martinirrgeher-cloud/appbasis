@@ -594,6 +594,12 @@ function renderTrainingPlanDistribution() {
   const container = trainingPlanElements.distributeList;
   if (!container) return;
   container.replaceChildren();
+  container.onchange = () => {
+    const count = container.querySelectorAll("input:checked:not(:disabled)").length;
+    trainingPlanElements.distributeConfirm.textContent =
+      count > 1 ? "Auf Athleten kopieren" : "Auf Athlet kopieren";
+  };
+  container.onchange();
   if (trainingPlanElements.distributeClose) {
     trainingPlanElements.distributeClose.disabled = trainingPlanDistributeBusy;
   }
