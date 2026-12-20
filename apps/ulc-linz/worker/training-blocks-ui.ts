@@ -1649,6 +1649,10 @@ function renderTrainingBlockAudienceOptions() {
     trainingBlockSaveBusy ||
     trainingBlockSelected?.isActive === false;
 
+  renderAudienceChips(container, trainingBlockAudiences, selected, disabled, audience => trainingBlockAudienceLabel(audience.id));
+}
+
+function renderAudienceChips(container, audiences, selected, disabled, label) {
   const clubwide = document.createElement("button");
   clubwide.type = "button";
   clubwide.className = "training-block-audience-chip";
@@ -1658,7 +1662,7 @@ function renderTrainingBlockAudienceOptions() {
   clubwide.textContent = "Generell gültig";
   container.append(clubwide);
 
-  for (const audience of trainingBlockAudiences
+  for (const audience of audiences
     .slice()
     .sort((left, right) =>
       left.name.localeCompare(right.name, "de", { sensitivity: "base" }),
@@ -1672,7 +1676,7 @@ function renderTrainingBlockAudienceOptions() {
       selected.has(audience.id) ? "true" : "false",
     );
     button.disabled = disabled;
-    button.textContent = trainingBlockAudienceLabel(audience.id);
+    button.textContent = label(audience);
     container.append(button);
   }
 }

@@ -32,11 +32,11 @@ describe("ULC A03: one training date, one binary trainer name list", () => {
     expect(ULC_LINZ_APP_HTML).toContain('id="app-nav-attendance-menu"');
     expect(ULC_LINZ_APP_HTML).not.toContain('data-nav-view="u12"');
     expect(ULC_LINZ_APP_HTML).not.toContain('data-nav-view="kindertraining"');
-    expect(ULC_LINZ_APP_SCRIPT).toContain('if (section === "attendance") return u12Ready ||');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('if (section === "attendance") return selfRegistrationReady || u12Ready || u14Ready || kidsReady ||');
     expect(ULC_LINZ_APP_SCRIPT).toContain('findAttendanceTrainingGroup("irrgeher")');
     expect(ULC_LINZ_APP_SCRIPT).toContain('choice.disabled = !available;');
     expect(ULC_LINZ_APP_SCRIPT).toContain('current = document.querySelector("[data-app-section]:not([hidden])")');
-    expect(ULC_LINZ_APP_SCRIPT).toContain('["u12", "u14", "kids", "kindertraining"].includes(section)');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('["u12", "u14", "kids", "kindertraining", "registration"].includes(section)');
     expect(ULC_U12_HTML).toContain('id="u12-group" aria-label="Zugeordnete U12-Gruppe" hidden');
     expect(ULC_U12_HTML).toContain('id="u12-group-label"');
     expect(ULC_U12_HTML).toContain('id="u12-add-athlete" hidden');

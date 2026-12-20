@@ -104,7 +104,7 @@ describe("ULC attendance: group overlay instead of an intermediate page", () => 
       "findAttendanceTrainingGroup", "kindertrainingLoading", "kindertrainingWeekSaving",
       "elements", "navigateAppSection", "handleKindertrainingWeekGroupChange",
       "kindertrainingLoadedGroupId", "loadKindertrainingWeek",
-      source + "\nreturn navigateToAttendanceGroup;",
+      "const syncIrrgeherViews=()=>{};\n" + source + "\nreturn navigateToAttendanceGroup;",
     ) as (
       find: (kind: string) => TrainingGroup | null,
       loading: boolean,

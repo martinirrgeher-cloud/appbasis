@@ -808,6 +808,10 @@ export async function createGeneratedPostgresApplicationRuntime(
       exerciseCatalog: new PostgresExerciseCatalogRepository(applicationSql),
       attendance: trainingSessions,
       blocks: trainingBlocks,
+      ...(exerciseCatalogOptions && {
+        focusCategories: async (org: string) => (await exerciseCatalogOptions.list(org))
+          .filter(option => option.kind === "category" && option.isActive).map(option => option.label),
+      }),
       overview: createTrainingPlanOverviewReader(applicationSql),
       ...(verifiedBlockUsageMode
         ? {

@@ -27,6 +27,8 @@ export const ULC_TRAINING_PLAN_EDITOR_SCRIPT = `function renderTrainingPlanItems
     const button = document.querySelector("#"+id);
     if (button) { button.hidden = !editable; button.disabled = !structural; }
   }
+  const picker = document.querySelector("#plan-focus");
+  if (picker) renderFocusOptions(picker);
   const focuses = trainingPlanDraft.focuses || [];
   if (trainingPlanDraft.items.length === 0 && !focuses.length) {
     const empty = document.createElement("p");
@@ -144,6 +146,20 @@ function movePlanFocus(index, delta) {
   markTrainingPlanDirty(true);
 }
 
+function renderFocusOptions(select, current) {
+  select.replaceChildren();
+  const categories = exerciseCatalogReady ? trainingBlockAvailableCategories() : [];
+  if (!current) select.add(new Option(categories.length ? "＋ Schwerpunkt" : "Keine Kategorie verfügbar", ""));
+  else if (!categories.some(c => c.label === current)) {
+    const historical = new Option(current, current);
+    historical.disabled = true;
+    select.add(historical);
+  }
+  for (const {key,label} of categories) select.add(new Option(categoryLabel(key),label));
+  select.value = current || "";
+  if (!categories.length) select.disabled = true;
+}
+
 function renderPlanFocus(container, focus, i, enabled) {
   const { focuses, items } = trainingPlanDraft;
   const section = document.createElement("details");
@@ -159,12 +175,11 @@ function renderPlanFocus(container, focus, i, enabled) {
   if (!trainingPlansCanEdit) return section;
   const tools = document.createElement("div");
   tools.className = "plan-focus-tools";
-  const name = document.createElement("input");
-  name.maxLength = 120;
-  name.value = focus.name;
+  const name = document.createElement("select");
   name.setAttribute("aria-label", "Schwerpunkt");
-  name.disabled = trainingPlanConflict;
-  name.oninput = () => { focus.name = name.value; title(); markTrainingPlanDirty(); };
+  name.disabled = !enabled;
+  renderFocusOptions(name,focus.name);
+  name.onchange = () => { focus.name = name.value; title(); markTrainingPlanDirty(); };
   tools.append(name, trainingPlanActionButtons(i, focuses.length, enabled,
     () => movePlanFocus(i,-1), () => movePlanFocus(i,1), () => {
       if (trainingPlanSaveBusy || trainingPlanConflict || trainingPlanTemplateBusy || trainingPlanSaveBackBusy) return;
@@ -182,9 +197,7 @@ function renderPlanFocus(container, focus, i, enabled) {
   action("+ Block", () => openTrainingPlanPicker("block", focus));
   const candidates = items.slice(focus.start,end).filter(item => item.kind === "exercise");
   if (candidates.length) action("Als Block speichern", async () => {
-    const selected = candidates.filter(item => section.querySelector(
-      '[data-select-exercise="' + items.indexOf(item) + '"]')?.checked);
-    if (!selected.length) return showMessage(trainingPlanElements.editorMessage, "Bitte Übungen im Schwerpunkt auswählen.");
+    const selected = candidates;
     const draft = trainingPlanDraft;
     if (trainingPlanDirty && !await saveTrainingPlanUntilClean()) return;
     if (draft !== trainingPlanDraft || !selected.every(item => item.itemId && draft.items.includes(item))) return;
@@ -199,14 +212,6 @@ function planFocusTarget(item, index, enabled, parent, card) {
   if (!focuses.length || !trainingPlansCanEdit) return;
   const controls = document.createElement("div");
   controls.className = "plan-focus-tools";
-  if (item.kind === "exercise" && parent !== trainingPlanElements.items) {
-    const label = document.createElement("label");
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.dataset.selectExercise = String(index);
-    label.append(check, " Für Block");
-    controls.append(label);
-  }
   const select = document.createElement("select");
   select.setAttribute("aria-label", "Verschieben in");
   select.disabled = !enabled;
@@ -224,17 +229,77 @@ function planFocusTarget(item, index, enabled, parent, card) {
   card.after(controls);
 }
 
+function defaultTransferGroup(groups, subject, context) {
+  const valid = groups.filter(group => subject?.groupIds.includes(group.id));
+  if (valid.some(group => group.id === context)) return context;
+  return valid.length === 1 ? valid[0].id : "";
+}
+
+// Both dialogs begin in the editor's group. Re-evaluate memberships for
+// the chosen day without using a filter value as a permission or a scope.
+async function installPlanTransferFilter(group, date, render, error) {
+  const draft = trainingPlanDraft;
+  const editorDate = trainingPlanEditorDate;
+  const athlete = trainingPlanSelectedSubjectId;
+  const token = {};
+  group.transferToken = token;
+  let generation = 0;
+  let subjects = [];
+  const current = () => group.transferToken === token && draft === trainingPlanDraft &&
+    athlete === trainingPlanSelectedSubjectId && editorDate === trainingPlanEditorDate;
+  group.replaceChildren(new Option("Gruppe auswählen",""));
+  for (const g of trainingPlanOverviewGroups) group.add(new Option(g.name,g.id));
+  group.add(new Option("Alle Berechtigten","*"));
+  const filter = () => {
+    if (!current()) return;
+    render(subjects.filter(s => (group.value === "*" || s.groupIds.includes(group.value)) &&
+      (s.id !== athlete || date.value !== editorDate)));
+  };
+  const load = async initial => {
+    const id = ++generation;
+    subjects = [];
+    group.disabled = true;
+    date.disabled = initial;
+    render([]);
+    const day = initial ? editorDate : date.value;
+    try {
+      if (!day || !date.validity.valid) return;
+      const data = await requestJson("/api/modules/training-plans/transfer-options?date=" + encodeURIComponent(day));
+      if (!current() || generation !== id) return;
+      if (data.date !== day || !Array.isArray(data.subjects) ||
+          !data.subjects.every(s => isTrainingPlanSubject(s) && Array.isArray(s.groupIds))) throw Error("TRANSFER_OPTIONS");
+      if (initial) {
+        const context = trainingPlanViewMode === "group" ? trainingPlanSelectedOverviewGroupId : "";
+        group.value = defaultTransferGroup(trainingPlanOverviewGroups, data.subjects.find(s => s.id === athlete),context);
+      }
+      subjects = data.subjects;
+      group.disabled = false;
+      filter();
+    } catch {
+      if (current() && generation === id) error("Auswahl konnte nicht geladen werden.");
+    } finally {
+      if (current() && generation === id) date.disabled = false;
+    }
+  };
+  group.onchange = filter;
+  date.onchange = () => load(false);
+  await load(true);
+}
+
 async function loadPlanHistory() {
   const draft = trainingPlanDraft;
-  const subject = trainingPlanSelectedSubjectId;
+  const group = document.createElement("select");
+  group.setAttribute("aria-label","Trainingsgruppe");
+  const athlete = document.createElement("select");
+  athlete.setAttribute("aria-label","Quellathlet");
   const version = trainingPlanChangeVersion;
   if (!draft || trainingPlanConflict || trainingPlanSaveBusy || !trainingPlansCanEdit) return;
   const dialog = document.createElement("dialog");
   dialog.className = "plan-history";
   const date = document.createElement("input");
   date.type = "date";
-  date.max = trainingPlanAddDays(trainingPlanEditorDate,-1);
-  date.setAttribute("aria-label", "Vorlagendatum");
+  date.value = trainingPlanEditorDate;
+  date.setAttribute("aria-label", "Quelldatum");
   const preview = document.createElement("pre");
   const actions = document.createElement("div");
   actions.className = "plan-focus-tools";
@@ -243,19 +308,34 @@ async function loadPlanHistory() {
     control.className = "button button--secondary";
     return control;
   };
-  dialog.append("Früherer Plan · ", date, preview, actions, button("Schließen", () => dialog.close()));
+  dialog.append("Übernehmen von",group,"Quelldatum",date,"Quellathlet",athlete,preview,actions,
+    button("Schließen", () => dialog.close()));
   trainingPlanElements.items.append(dialog);
   dialog.onclose = () => dialog.remove();
   dialog.showModal();
-  date.onchange = async () => {
+  let request = 0;
+  const reset = () => {
+    request++;
     actions.replaceChildren();
+    preview.textContent = "";
+  };
+  void installPlanTransferFilter(group,date,people => {
+    reset();
+    athlete.replaceChildren(new Option("Athlet auswählen",""));
+    for (const person of people) athlete.add(new Option(person.displayName,person.id));
+    athlete.disabled = !people.length;
+  }, message => { preview.textContent = message; });
+  athlete.onchange = async () => {
+    reset();
+    const id = request;
     const day = date.value;
-    if (!day || !date.validity.valid) { preview.textContent = "Früheres Datum wählen."; return; }
+    const subject = athlete.value;
+    if (!subject || !day || !date.validity.valid) return;
     preview.textContent = "Lädt …";
     try {
       const {plan} = await requestJson("/api/modules/training-plans/day?subjectId=" +
         encodeURIComponent(subject) + "&planDate=" + encodeURIComponent(day));
-      if (date.value !== day || draft !== trainingPlanDraft || !dialog.open) return;
+      if (request !== id || date.value !== day || draft !== trainingPlanDraft || !dialog.open) return;
       if (!isTrainingPlanSnapshot(plan) || plan.subjectId !== subject || plan.planDate !== day) {
         preview.textContent = "Kein Plan verfügbar."; return;
       }
@@ -269,9 +349,16 @@ async function loadPlanHistory() {
       }
       preview.textContent = lines.join("\\n");
       const occupied = !!(trainingPlanSelected || draft.note || draft.items.length || draft.focuses?.length);
+      const boundary = document.createElement("select");
+      if (draft.focuses?.length && (source.focuses[0]?.start ?? source.items.length) > 0) {
+        boundary.required = true;
+        boundary.setAttribute("aria-label","Schwerpunkt für Inhalte ohne Zuordnung beim Ergänzen");
+        renderFocusOptions(boundary);
+        actions.append("Beim Ergänzen ohne Schwerpunkt zuordnen:",boundary);
+      }
       function apply(append) {
         if (draft !== trainingPlanDraft || trainingPlanConflict || trainingPlanSaveBusy ||
-            trainingPlanChangeVersion !== version || date.value !== day || !trainingPlansCanEdit) return;
+            trainingPlanChangeVersion !== version || request !== id || date.value !== day || !trainingPlansCanEdit) return;
         if (occupied && !confirm(append ? "Tagesplan ergänzen?" : "Tagesplan ersetzen?")) return;
         const count = source.items.length + (append ? draft.items.length : 0);
         const exercises = trainingPlanExerciseCount(source.items) + (append ? trainingPlanExerciseCount(draft.items) : 0);
@@ -287,11 +374,12 @@ async function loadPlanHistory() {
         const offset = append ? draft.items.length : 0;
         const sections = append ? [...(draft.focuses || [])] : [];
         if (sections.length && (source.focuses[0]?.start ?? source.items.length) > 0) {
-          sections.push({name:day, start:offset});
+          if (!boundary.value) { boundary.reportValidity(); return; }
+          sections.push({name:boundary.value, start:offset});
         }
         if (sections.length + source.focuses.length > 200) { preview.textContent = "Zu viele Schwerpunkte."; return; }
         draft.historySources = [...(append ? draft.historySources || [] : []),
-          {planId:plan.id, revision:plan.currentRevision}];
+          {planId:plan.id, revision:plan.currentRevision, subjectId:subject, planDate:day}];
         draft.focuses = sections.concat(source.focuses.map(f => ({...f,start:f.start+offset})));
         draft.items = append ? draft.items.concat(source.items) : source.items;
         draft.note = note;
@@ -301,7 +389,7 @@ async function loadPlanHistory() {
       }
       if (occupied) actions.append(button("Ergänzen", () => apply(true)));
       actions.append(button(occupied ? "Ersetzen" : "Übernehmen", () => apply(false)));
-    } catch { preview.textContent = "Vorlage konnte nicht geladen werden."; }
+    } catch { if (id === request) preview.textContent = "Vorlage konnte nicht geladen werden."; }
   };
 }
 
@@ -782,38 +870,28 @@ function refreshTrainingPlanSaveBackButtons() {
   }
 }
 
+let planTemplateOrigin = null;
+let planAudienceIds = new Set();
+let planOptionsReady = false;
 function renderTrainingPlanSaveBackAudiences() {
-  const select = trainingPlanElements.saveTemplateAudience;
-  if (!select) return;
-  select.replaceChildren();
-  if (trainingPlanSaveBackAudiences.length === 0) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "Keine aktive Trainingsgruppe verfügbar";
-    select.append(option);
-    select.value = "";
-    return;
-  }
-  const placeholder = document.createElement("option");
-  placeholder.value = "";
-  placeholder.textContent = "Trainingsgruppe auswählen";
-  select.append(placeholder);
-  for (const audience of trainingPlanSaveBackAudiences) {
-    const option = document.createElement("option");
-    option.value = audience.id;
-    option.textContent =
-      audience.shortName && audience.shortName !== audience.name
-        ? audience.name + " (" + audience.shortName + ")"
-        : audience.name;
-    select.append(option);
-  }
-  select.value = "";
+  const container = trainingPlanElements.saveTemplateAudience;
+  if (!container) return;
+  container.replaceChildren();
+  renderAudienceChips(container, trainingPlanSaveBackAudiences, planAudienceIds,
+    !planOptionsReady || trainingPlanSaveBackBusy, audience => audience.name);
+}
+
+function selectedPlanExercises() {
+  if (!trainingPlanSelection) return null;
+  const checks = document.querySelectorAll("#plan-exercise-selection input");
+  return trainingPlanSelection.filter((item,index) => checks[index]?.checked);
 }
 
 function closeTrainingPlanSaveTemplate(force) {
   if (!force && trainingPlanSaveBackBusy) return false;
   trainingPlanSaveBackOperation += 1;
   trainingPlanSaveBackBusy = false;
+  planTemplateOrigin = null;
   trainingPlanSelection = null;
   trainingPlanSaveBackItemId = null;
   trainingPlanSaveBackAudiences = [];
@@ -833,9 +911,33 @@ function closeTrainingPlanSaveTemplate(force) {
 
 async function openTrainingPlanSaveTemplate(item, selection = null) {
   if (!trainingPlanCanSaveBlockTemplate(item)) return;
+  planTemplateOrigin = {draft:trainingPlanDraft,version:trainingPlanChangeVersion,selectedPlan:trainingPlanSelected};
   trainingPlanSelection = selection;
   document.querySelector("#plan-replace-label").hidden = !selection;
-  document.querySelector("#plan-replace").checked = false;
+  document.querySelector("#plan-replace").checked = !!selection;
+  planAudienceIds = new Set();
+  planOptionsReady = false;
+  const category = document.querySelector("#plan-block-category");
+  category.replaceChildren(new Option("Ohne Kategorie",""));
+  for (const option of trainingBlockAvailableCategories()) {
+    category.add(new Option(option.label, option.key, false, !!selection && option.label === item.name));
+  }
+  document.querySelector("#plan-block-duration").value = item.durationMinutes ?? "";
+  document.querySelector("#plan-block-note").value = item.note || "";
+  const choices = document.querySelector("#plan-exercise-selection");
+  choices.hidden = !selection;
+  choices.open = false;
+  const list = choices.querySelector("div");
+  list.replaceChildren();
+  for (const exercise of selection || []) {
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = true;
+    check.onchange = refreshTrainingPlanSaveBackControls;
+    label.append(check,exercise.name);
+    list.append(label);
+  }
   trainingPlanSaveBackItemId = item.itemId;
   trainingPlanSaveBackBusy = true;
   const operation = ++trainingPlanSaveBackOperation;
@@ -868,13 +970,7 @@ async function openTrainingPlanSaveTemplate(item, selection = null) {
       trainingPlanSaveBackItemId !== item.itemId
     ) return;
     trainingPlanSaveBackAudiences = payload.audiences.slice();
-    renderTrainingPlanSaveBackAudiences();
-    if (trainingPlanSaveBackAudiences.length === 0) {
-      showMessage(
-        trainingPlanElements.saveTemplateMessage,
-        "Es ist keine aktive Trainingsgruppe für eine Blockvorlage verfügbar.",
-      );
-    }
+    planOptionsReady = true;
   } catch (error) {
     if (operation !== trainingPlanSaveBackOperation) return;
     trainingPlanSaveBackAudiences = [];
@@ -896,22 +992,15 @@ async function openTrainingPlanSaveTemplate(item, selection = null) {
 }
 
 function refreshTrainingPlanSaveBackControls() {
-  const audienceId =
-    trainingPlanElements.saveTemplateAudience?.value || "";
   const name = (trainingPlanElements.saveTemplateName?.value || "").trim();
-  const blocked =
-    trainingPlanSaveBackBusy ||
-    trainingPlanSaveBackItemId === null ||
-    audienceId.length === 0 ||
-    name.length === 0;
+  const blocked = trainingPlanSaveBackBusy || !planOptionsReady ||
+    trainingPlanSaveBackItemId === null || !name || selectedPlanExercises()?.length === 0;
+  renderTrainingPlanSaveBackAudiences();
+  for (const control of document.querySelectorAll("#plan-block-category,#plan-block-duration,#plan-block-note,#plan-replace,#plan-exercise-selection input"))
+    control.disabled = trainingPlanSaveBackBusy;
   if (trainingPlanElements.saveTemplateName) {
     trainingPlanElements.saveTemplateName.disabled =
       trainingPlanSaveBackBusy;
-  }
-  if (trainingPlanElements.saveTemplateAudience) {
-    trainingPlanElements.saveTemplateAudience.disabled =
-      trainingPlanSaveBackBusy ||
-      trainingPlanSaveBackAudiences.length === 0;
   }
   if (trainingPlanElements.saveTemplateConfirm) {
     trainingPlanElements.saveTemplateConfirm.disabled = blocked;
@@ -933,13 +1022,20 @@ async function saveTrainingPlanBlockTemplate() {
     trainingPlanSelected === null
   ) return;
 
-  const audienceId =
-    trainingPlanElements.saveTemplateAudience?.value || "";
   const name = (trainingPlanElements.saveTemplateName?.value || "").trim();
-  if (audienceId.length === 0 || name.length === 0) return;
-
-  const itemId = trainingPlanSaveBackItemId;
-  const selectedPlan = trainingPlanSelected;
+  const selected = selectedPlanExercises();
+  const duration = document.querySelector("#plan-block-duration");
+  if (!planOptionsReady || !name || selected?.length === 0 || !duration.reportValidity()) return;
+  const itemId = selected?.[0]?.itemId || trainingPlanSaveBackItemId;
+  const replace = selected && document.querySelector("#plan-replace").checked;
+  if (!planTemplateOrigin) return;
+  const {draft, version, selectedPlan} = planTemplateOrigin;
+  const unchanged = () => draft === trainingPlanDraft && version === trainingPlanChangeVersion &&
+    selectedPlan === trainingPlanSelected && !trainingPlanDirty && !trainingPlanConflict;
+  if (!unchanged()) {
+    showMessage(trainingPlanElements.saveTemplateMessage, "Plan geändert. Bitte Auswahl erneut öffnen.");
+    return;
+  }
   const operation = ++trainingPlanSaveBackOperation;
   trainingPlanSaveBackBusy = true;
   refreshTrainingPlanTemplateControls();
@@ -955,9 +1051,12 @@ async function saveTrainingPlanBlockTemplate() {
         body: JSON.stringify({
           planId: selectedPlan.id,
           blockItemId: itemId,
-          ...(trainingPlanSelection && { exerciseIds: trainingPlanSelection.map(item => item.itemId) }),
+          ...(selected && { exerciseIds: selected.map(item => item.itemId) }),
           expectedRevision: selectedPlan.currentRevision,
-          audienceId,
+          audienceIds: [...planAudienceIds],
+          category: document.querySelector("#plan-block-category").value || null,
+          durationMinutes: duration.value ? Number(duration.value) : null,
+          note: document.querySelector("#plan-block-note").value.trim() || null,
           name,
         }),
       },
@@ -987,17 +1086,16 @@ async function saveTrainingPlanBlockTemplate() {
           }) || left.id.localeCompare(right.id),
       );
     renderTrainingPlanBlockTemplates();
-    const selected = trainingPlanSelection;
-    const replace = selected && document.querySelector("#plan-replace").checked;
     closeTrainingPlanSaveTemplate(true);
+    if (!unchanged()) return;
     trainingPlanSetSaveState("saved", "Vorlage angelegt");
-    if (replace && trainingPlanSelected === selectedPlan && !trainingPlanDirty && !trainingPlanConflict &&
+    if (replace &&
         selected.every(item => trainingPlanDraft.items.includes(item))) {
       const first = trainingPlanDraft.items.indexOf(selected[0]);
       for (const item of selected.slice(1).reverse()) removePlanItem(trainingPlanDraft.items.indexOf(item));
       trainingPlanDraft.items[first] = {
         kind:"block", itemId:null, sourceBlockId:template.id, sourceBlockRevision:template.currentRevision,
-        name:template.name, durationMinutes:template.durationMinutes, note:"",
+        name:template.name, durationMinutes:template.durationMinutes, note:template.note || "",
         exercises:selected.map(item => ({...item,itemId:null})),
       };
       markTrainingPlanDirty(true);

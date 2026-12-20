@@ -979,7 +979,7 @@ describe("generated identity+permissions Worker entrypoint", () => {
   it("opens the authenticated app on the dashboard and gates each module navigation independently", () => {
     expect(ULC_LINZ_APP_HTML).toContain('data-nav-view="home"');
     expect(ULC_LINZ_APP_HTML).toContain('data-nav-view="masterdata" data-nav-priority="7" hidden disabled');
-    expect(ULC_LINZ_APP_HTML).toContain('data-nav-view="registration" data-nav-priority="1" hidden disabled');
+    expect(ULC_LINZ_APP_HTML).toContain('data-attendance-target="registration" hidden disabled');
     expect(ULC_LINZ_APP_HTML).toContain('data-nav-view="attendance" data-nav-priority="2" aria-expanded="false"');
     expect(ULC_LINZ_APP_HTML).toContain('id="app-nav-attendance-menu"');
     expect(ULC_LINZ_APP_HTML).toContain('data-nav-view="useful" data-nav-priority="8" hidden disabled');
@@ -6764,6 +6764,9 @@ describe("U12 runtime API", () => {
       ...base,
       trainingPlansAccess: {
         ...base.trainingPlansAccess,
+        async assertViewAccess() {
+          return { organizationId:"verein-server", actorPrincipalId:currentIdentity.identity.identityId, canEdit:true };
+        },
         async assertEditAccess() {
           return {
             organizationId: "verein-server",
@@ -7484,4 +7487,43 @@ describe("pilot attendance save: guarded HTTP responses", () => {
       expect(JSON.stringify(body)).not.toContain("identity-worker");
     });
   }
+});
+
+describe("AP13.1 transfer scope",()=>{
+  it.each(["view","edit","other org","other actor"])("denies %s before any transfer",async mode=>{
+    const base=runtime();
+    let called=false;
+    const worker=createGeneratedWorker(()=>({...base,
+      trainingPlansAccess:{
+        async assertEditAccess(current){
+          if(mode==="edit")throw new UlcLinzAuthorizationDeniedError();
+          return base.trainingPlansAccess.assertEditAccess(current);
+        },
+        async assertViewAccess(current){
+          if(mode==="view")throw new UlcLinzAuthorizationDeniedError();
+          const access=await base.trainingPlansAccess.assertViewAccess(current);
+          return {...access,...(mode==="other org"&&{organizationId:"foreign"}),
+            ...(mode==="other actor"&&{actorPrincipalId:"other"})};
+        },
+      },
+      trainingPlans:{...base.trainingPlans,
+        async copyCurrentTo(){called=true;return undefined;},
+        async listSubjects(){called=true;return [];},
+        async create(){called=true;throw Error("unexpected create");},
+      },
+    }));
+    for(const [suffix,body] of [
+      ["/transfer-options?date=2026-12-10",null],
+      ["/plan-1/copy",{expectedSourceRevision:1,targetSubjectId:"b",targetDate:"2026-12-10"}],
+      ["",{subjectId:"b",planDate:"2026-12-10",items:[],historySources:[
+        {planId:"plan-1",subjectId:"a",planDate:"2026-12-10",revision:1}]}],
+    ] as const){
+      const response=await worker.fetch(new Request("https://ulc.example.test/api/modules/training-plans"+suffix,{
+        headers:{cookie:currentIdentity.sessionToken,"content-type":"application/json"},
+        ...(body&&{method:"POST",body:JSON.stringify(body)}),
+      }),validEnv);
+      expect(response.status,suffix).toBe(403);
+    }
+    expect(called).toBe(false);
+  });
 });
