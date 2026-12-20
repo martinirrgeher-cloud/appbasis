@@ -526,6 +526,203 @@ export const AP17_PATHS=Object.freeze([
   Object.freeze({path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"}),
 ]);
 
+// AP14 Worker-first: exact already-reviewed app squash plus one policy-only squash.
+// V25 remains a proposal. No SQL or permission activation through this admission.
+export const AP14_MODE="reviewed-ap14-worker-first";
+export const AP14_BRANCH="ap14/worker-release-policy";
+export const AP14_BASE=Object.freeze({
+  sourceSha:"5bb76c007605af96de4ee36a51198511144e1465",
+  productionVersion:"47a91537-c7b9-411f-979d-329c296bb858",
+  deploymentReceiptId:8708433480,runId:50656280260,
+  environment:"ulc-linz-production-only-evidence",
+});
+export const AP14_MAIN="5ac857ba9d3884b3a67e2cbb12995f5626348aa5";
+export const AP14_HEAD="a9d93119ea60058891f490d166b6799ab595a24a";
+export const AP14_APP_TREE="9bcf74dce45ede8124a3c0c936e2d4531d813c36";
+export const AP14_SOURCE_PATHS=Object.freeze([
+  {
+    "path": "apps/ulc-linz/package.json",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/proposals/ap14/README.md",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/proposals/ap14/migrations/0024_ulc_linz_irrgeher_staff_permission.sql",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/test/ap14.postgres.e2e.test.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/test/b07-controller-source-parity.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/b08-masterdata-controller-parity.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/group-masterdata-postgres.test.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/test/group-masterdata-ui.test.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/test/role-profile-catalog.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/self-registration-access.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/trainer-user-provisioning.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/u12-athlete-return.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/user-admin-access-roles.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/user-admin-invitations-ui.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/test/videolab-sync.test.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/group-masterdata-postgres.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/worker/index.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/irrgeher-permissions.ts",
+    "status": "A"
+  },
+  {
+    "path": "apps/ulc-linz/worker/masterdata-catalog-controller-script.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/masterdata-editor-controller-script.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/postgres.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/role-profile-catalog.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/self-registration-access.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/self-registration-controller-script.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/trainer-user-provisioning.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/training-session-write-actor.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/training-session-write-scope.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/ui.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/user-admin-access.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/user-admin-permission-profiles.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/user-admin-ui.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-http.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/videolab-ui.ts",
+    "status": "M"
+  },
+  {
+    "path": "apps/ulc-linz/worker/youth-module-access.ts",
+    "status": "M"
+  }
+].map(Object.freeze));
+export const AP14_POLICY_PATHS=Object.freeze([
+  {
+    "path": "tooling/ULC-LINZ-RELEASE.md",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-production-only-release.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-release-v2-admission.mjs",
+    "status": "M"
+  },
+  {
+    "path": "tooling/ulc-linz-release-v2-admission.test.mjs",
+    "status": "M"
+  }
+].map(Object.freeze));
+function ap14ExactPaths(actual,expected){
+  return Array.isArray(actual)&&actual.length===expected.length&&
+    expected.every(x=>actual.some(y=>y.path===x.path&&y.status===x.status));
+}
+function verifyAp14WorkerAdmission({baseline,mainSha,pr,compare,changes,confirmation,evidence}){
+  must(Object.entries(AP14_BASE).every(([key,value])=>baseline[key]===value)&&
+    compare?.status==="ahead"&&compare.total_commits===2&&compare.commits?.length===2&&
+    compare.commits[0]?.sha===AP14_MAIN&&compare.commits[1]?.sha===mainSha&&
+    compare.commits[0].parents?.length===1&&compare.commits[0].parents[0]?.sha===AP14_BASE.sourceSha&&
+    compare.commits[1].parents?.length===1&&compare.commits[1].parents[0]?.sha===AP14_MAIN&&
+    confirmation==="ULC-PRODUCTION-ONLY-APPROVED:"+mainSha&&pr?.head?.ref===AP14_BRANCH,
+    "AP14 requires exact signed predecessor, two squashes and SHA GO");
+  const s=evidence?.segments?.[0];
+  must(evidence?.segments?.length===1&&s?.pr?.number===1027&&
+    s.pr.head?.sha===AP14_HEAD&&s.pr.head?.ref==="ap14-ap15/masterdata"&&
+    s.pr.merged===true&&s.pr.merge_commit_sha===AP14_MAIN&&s.pr.base?.ref==="main"&&
+    s.pr.user?.login==="martinirrgeher-cloud"&&s.previousSha===AP14_BASE.sourceSha&&
+    s.verifiedReview===true&&s.verifiedPRGates===true&&s.verifiedMainCI===true&&
+    s.verifiedSourceTree===true&&ap14ExactPaths(s.changes,AP14_SOURCE_PATHS)&&
+    evidence.verifiedFinalSourceTree===true&&evidence.verifiedFinalPRGates===true&&
+    evidence.finalPolicyRequired===true&&evidence.appTree===AP14_APP_TREE&&
+    evidence.verifiedOwnerContract===true&&
+    evidence.reviewBase===AP14_MAIN&&evidence.squashParent===AP14_MAIN&&
+    ap14ExactPaths(evidence.finalChanges,AP14_POLICY_PATHS)&&
+    ap14ExactPaths(changes,[...AP14_SOURCE_PATHS,...AP14_POLICY_PATHS]),
+    "AP14 reviewed source or policy, tree, gates or path inventory drift");
+}
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
   reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,confirmation,presentation}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
@@ -597,7 +794,12 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     must(!additiveEvidence&&!ap13Evidence,"AP13 recovery must be isolated");
     verifyAp13Recovery({baseline,mainSha,pr,compare,changes,confirmation,evidence:maintenanceEvidence});
   }
-  const maintenance=ap13Recovery||maintenanceEvidence===undefined||ops!==null||additive!==null||
+  const ap14=maintenanceEvidence?.mode===AP14_MODE;
+  if(ap14){
+    must(!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!presentation,"AP14 evidence must be isolated");
+    verifyAp14WorkerAdmission({baseline,mainSha,pr,compare,changes,confirmation,evidence:maintenanceEvidence});
+  }
+  const maintenance=ap14||ap13Recovery||maintenanceEvidence===undefined||ops!==null||additive!==null||
     retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
@@ -608,7 +810,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
       allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
-  must(oneSquash||ap13Recovery||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
+  must(oneSquash||ap14||ap13Recovery||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -697,7 +899,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "AP17 policy PR, source tree, gates or inventory drift");
   }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -709,6 +911,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!ap14||risk==="CRITICAL","AP14 must retain CRITICAL risk");
   must(!ap17||risk==="CRITICAL","AP17 policy must retain CRITICAL risk");
   must(!ap132||risk==="CRITICAL","AP13.2 must retain CRITICAL risk");
   must(!ap131||risk==="CRITICAL","AP13.1 must retain CRITICAL risk");
@@ -738,7 +941,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(layout?{reviewBasis:"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
