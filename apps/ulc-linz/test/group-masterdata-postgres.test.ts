@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { InMemoryPermissionStore, principalId, roleId } from "@appbasis/permissions";
 import type { AthleteMasterdataSnapshot, AthleteMasterdataPostgresClient } from "@appbasis/athletes";
 import type { UlcLinzCurrentIdentity } from "../worker/authorization";
 import { PostgresUlcGroupMasterdata, filterGroupMasterdata, assertOwnMasterdataGroup } from "../worker/group-masterdata-postgres";
@@ -43,14 +42,13 @@ const snapshot: AthleteMasterdataSnapshot = {
 };
 function fixture(options: {role?: string; active?:boolean; groupIds?:string[]; personGroups?:string[]} = {}) {
   const calls: {query:string; args:unknown[]|undefined}[] = [];
-  const role = roleId("ulc-linz:"+(options.role ?? "trainer"));
-  const permissions = new InMemoryPermissionStore({knownCapabilities:[],roles:[{roleId:role,capabilities:[]}],principals:[
-    {principalId:principalId("identity"),roleIds:[role],grants:[],revokes:[]},
-  ]});
   let transactions=0;
   const tx: AthleteMasterdataPostgresClient = {
     async unsafe(query,args) {
       calls.push({query,args});
+      if(query.includes("FROM appbasis_permission_principal WHERE")) return [{principal_id:"identity"}];
+      if(query.includes("FROM appbasis_permission_principal_role")) return [{role_id:"ulc-linz:"+(options.role??"trainer")}];
+      if(query.includes("FROM appbasis_permission_role WHERE")) return [{role_id:"ulc-linz:trainer"}];
       if(query.includes("FROM ulc_linz_membership")) return [{organization_id:"club",source_role:"trainer",active:options.active??true,subject_id:"t",today:scope.today}];
       if(query.includes("FROM appbasis_trainer WHERE") && query.includes("FOR SHARE")) return [{id:"t"}];
       if(query.includes("FROM appbasis_trainer_group_membership tm")) return (options.groupIds??["own"]).map(group_id=>({group_id}));
@@ -61,7 +59,7 @@ function fixture(options: {role?: string; active?:boolean; groupIds?:string[]; p
     },
   };
   const sql = {unsafe:tx.unsafe, async begin<T>(fn:(client:AthleteMasterdataPostgresClient)=>Promise<T>) {transactions++; return fn(tx);}};
-  return {service:new PostgresUlcGroupMasterdata(sql,permissions),calls,transactions:()=>transactions};
+  return {service:new PostgresUlcGroupMasterdata(sql),calls,transactions:()=>transactions};
 }
 
 describe("AP14 bounded group masterdata",()=>{

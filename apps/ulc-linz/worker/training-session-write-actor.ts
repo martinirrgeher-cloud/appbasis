@@ -48,6 +48,8 @@ export async function assertUlcLiveTrainingWriterActor(
     readonly moduleId: UlcTrainingModule;
     readonly groupId: string;
     readonly authenticatedIdentityId: string;
+    /** Only the existing staff self-registration path may select Irrgeher rights. */
+    readonly irrgeherRegistration?: true;
   },
 ): Promise<void> {
   const organizationId = validId(input.organizationId);
@@ -58,11 +60,7 @@ export async function assertUlcLiveTrainingWriterActor(
       input.moduleId !== "kindertraining") {
     throw new UlcTrainingActorWriteBlockedError();
   }
-  const capability = validId(
-    roleDataScope.principalPermissionMapping.capabilityNamespace +
-    ":" + input.moduleId + ":" +
-    roleDataScope.principalPermissionMapping.editAction,
-  );
+  if(input.irrgeherRegistration && (input.moduleId!=="kindertraining" || groupId!=="ulc-linz-irg")) throw new UlcTrainingActorWriteBlockedError();
 
   // Lock parent before reading child override/role rows. The existing
   // PostgresPrincipalAccessAdministration and RoleAdministration lock it FOR UPDATE.
@@ -91,6 +89,14 @@ export async function assertUlcLiveTrainingWriterActor(
     ? roleDataScope.runtimeRoleIds.admin
     : roleDataScope.runtimeRoleIds.trainer;
 
+  let permissionModule: string = input.moduleId;
+  if(input.irrgeherRegistration) {
+    // Same transaction as the committed registration write. No fallback after denial.
+    const known=await sql.unsafe("SELECT capability_id FROM appbasis_permission_capability WHERE capability_id IN ('ulc-linz:module:irrgeher:view','ulc-linz:module:irrgeher:edit') ORDER BY capability_id FOR SHARE");
+    if(known.length===2 && known[0]?.capability_id==="ulc-linz:module:irrgeher:edit" && known[1]?.capability_id==="ulc-linz:module:irrgeher:view") permissionModule="irrgeher";
+    else if(known.length!==0) throw new UlcTrainingActorWriteBlockedError();
+  }
+  const capability=validId(roleDataScope.principalPermissionMapping.capabilityNamespace+":"+permissionModule+":"+roleDataScope.principalPermissionMapping.editAction);
   await assertEditCapability(sql, identityId, expectedRole, capability);
 
   if (sourceRole === "trainer") {

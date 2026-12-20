@@ -15,7 +15,6 @@ import {
   type UpdateTrainerInput,
 } from "@appbasis/athletes";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
-import { principalId, roleId, type PermissionStore } from "@appbasis/permissions";
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
 
@@ -67,13 +66,18 @@ export function filterGroupMasterdata(snapshot: AthleteMasterdataSnapshot, scope
 }
 
 export class PostgresUlcGroupMasterdata {
-  constructor(private readonly sql: TransactionSql, private readonly permissions: PermissionStore) {}
+  constructor(private readonly sql: TransactionSql) {}
 
   private async resolve(tx: AthleteMasterdataPostgresClient, current: UlcLinzCurrentIdentity): Promise<UlcGroupMasterdataScope> {
     assertIdentityActionAllowed(current, "application");
     const identityId = checkedId(current.identity.identityId);
-    const principal = await this.permissions.findPrincipal(principalId(identityId));
-    if (!principal || principal.roleIds.length !== 1 || principal.roleIds[0] !== roleId("ulc-linz:trainer")) return denied();
+    // Same principal-parent lock as the canonical permission administrator.
+    const principal=await tx.unsafe("SELECT principal_id FROM appbasis_permission_principal WHERE principal_id=$1 FOR SHARE",[identityId]);
+    if(principal.length!==1 || principal[0]?.principal_id!==identityId)return denied();
+    const roles=await tx.unsafe("SELECT role_id FROM appbasis_permission_principal_role WHERE principal_id=$1 ORDER BY role_id FOR SHARE",[identityId]);
+    if(roles.length!==1 || roles[0]?.role_id!=="ulc-linz:trainer")return denied();
+    const role=await tx.unsafe("SELECT role_id FROM appbasis_permission_role WHERE role_id=$1 AND state='active' FOR SHARE",["ulc-linz:trainer"]);
+    if(role.length!==1 || role[0]?.role_id!=="ulc-linz:trainer")return denied();
     // Lock membership and trainer, so deactivation or rebinding cannot race a scoped write.
     const rows = await tx.unsafe(
       `SELECT m.organization_id,m.source_role,m.active,m.subject_id,

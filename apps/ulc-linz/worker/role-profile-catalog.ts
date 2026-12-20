@@ -98,7 +98,7 @@ export function roleProfileOptions() {
   }))};
 }
 export class PostgresUlcRoleProfileCatalog {
-  constructor(private readonly sql:UlcUserAccessSql) {}
+  constructor(private readonly sql:UlcUserAccessSql, private readonly irrgeherReady:()=>Promise<boolean> = async()=>true) {}
   async read(organizationId:string):Promise<UlcRoleProfileCatalog> {
     if(!identifier(organizationId))return invalid();
     // Worker-first rollout: only a genuinely absent relation may use the
@@ -121,7 +121,11 @@ export class PostgresUlcRoleProfileCatalog {
     keys(body,["expectedRevision","profile"]);
     const expected=body.expectedRevision;
     if(typeof expected!=="number"||!Number.isInteger(expected)||expected<0||expected>=2147483647)return invalid();
-    const profile=parseRoleProfile(body.profile);
+    const submitted=parseRoleProfile(body.profile);
+    const ready=await this.irrgeherReady();
+    const legacyShape=(p:UlcRoleProfile)=>({...p,modules:p.modules.filter(m=>m.key!=="irrgeher")});
+    const profile=ready?submitted:parseRoleProfile(upgradeLegacyRoleProfile(legacyShape(submitted)));
+    if(!ready && JSON.stringify(submitted)!==JSON.stringify(profile))throw new UlcRoleProfileError("UNAVAILABLE");
     const current=await this.read(organizationId);
     if(!current.available)throw new UlcRoleProfileError("UNAVAILABLE");
     if(current.revision!==expected)throw new UlcRoleProfileError("STALE");
@@ -140,7 +144,7 @@ export class PostgresUlcRoleProfileCatalog {
       "INSERT INTO "+TABLE+" (organization_id,revision,profiles,actor_principal_id) "+
       "SELECT $1,$2::integer+1,$3::jsonb,$4 WHERE $2::integer=COALESCE((SELECT max(revision) FROM "+TABLE+
       " WHERE organization_id=$1),0) ON CONFLICT(organization_id,revision) DO NOTHING RETURNING revision",
-      [organizationId,expected,JSON.stringify(profiles),actorPrincipalId]);
+      [organizationId,expected,JSON.stringify(ready?profiles:profiles.map(legacyShape)),actorPrincipalId]);
     if(rows.length===0)throw new UlcRoleProfileError("STALE");
     if(rows.length!==1||rows[0]?.revision!==expected+1)return invalid();
     return {available:true,revision:expected+1,profiles};

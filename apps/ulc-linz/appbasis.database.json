@@ -109,8 +109,7 @@
         "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
         "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
         "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
-        "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",
-        "apps/ulc-linz/migrations/0024_ulc_linz_irrgeher_staff_permission.sql"
+        "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql"
       ]
     }
   ]
