@@ -4,6 +4,7 @@ import {
 } from "@appbasis/athletes";
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
 import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
+import { PostgresUlcGroupMasterdata } from "./group-masterdata-postgres";
 import { createPostgresDatabase } from "@appbasis/database/postgres-runtime";
 import {
   createPostgresIdentityApplicationRuntime,
@@ -141,6 +142,7 @@ export interface GeneratedPostgresApplicationRuntime {
   permissions: PermissionStore;
   countdownAccess: UlcLinzCountdownAccessService;
   athletesAccess: UlcLinzAthletesAccessService;
+  groupMasterdata?: PostgresUlcGroupMasterdata;
   videoLabStatisticsAccess?: UlcLinzAthletesAccessService;
   /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
   videoLab?: PostgresUlcVideoLabRepository;
@@ -865,6 +867,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       permissions,
       countdownAccess,
       athletesAccess,
+      groupMasterdata: new PostgresUlcGroupMasterdata(applicationSql, permissions),
       videoLabStatisticsAccess,
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       exerciseCatalogAccess,
