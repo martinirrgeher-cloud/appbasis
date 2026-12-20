@@ -24,7 +24,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {presentationPath,requiresIndependentReview,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+import {presentationPath,requiresIndependentReview,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
@@ -714,8 +714,21 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     if(ap132)ap132Evidence=patchEvidence;
     else ap131Evidence=patchEvidence;
   }
+  let ap17Evidence;
+  if(pr.head.ref===AP17_BRANCH){
+    must(!reconciled&&requirePolicy&&pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha&&
+      branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
+      "AP17 policy requires unique reviewed source PR and direct signed baseline");
+    const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
+      mergedSha:sha,previousSha:baseline.sourceSha,files:changes});
+    ap17Evidence={prNumber:pr.number,reviewHead:pr.head.sha,verifiedFinalSourceTree,
+      reviewBase:git("merge-base","--all",baseline.sourceSha,pr.head.sha),
+      squashParent:git("show","-s","--format=%P",sha),appTree:git("rev-parse",sha+":apps/ulc-linz"),
+      verifiedFinalPRGates,finalPolicyRequired:requirePolicy};
+    ap13OwnerContract(path=>exactGitText(sha,path));
+  }
   let presentation;
-  if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&compare.total_commits===1&&
+  if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&compare.total_commits===1&&
     changes.length>0&&changes.length<=150&&changes.every(x=>x.status==="M"&&presentationPath(x.path))){
     const base=baseline.sourceSha,head=pr.head.sha;
     const sources=Object.fromEntries(changes.map(({path})=>[path,{
@@ -728,7 +741,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     }
   }
   const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,
-    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,
+    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO")});
   if(!reconciled)return admitted;
   // Preserve all cumulative paths and critical risk; only the proven
@@ -1037,7 +1050,7 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
-  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE,
+  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
   let dbEvidence;

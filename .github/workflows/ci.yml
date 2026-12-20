@@ -243,14 +243,6 @@ jobs:
         if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm --filter @appbasis/app-m3-preview test:postgres
 
-      - name: Typecheck
-        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
-        run: pnpm run typecheck
-
-      - name: Typecheck exact ULC-local application
-        if: steps.ulc-ui-scope.outputs.run_cross_app_pg == 'false'
-        run: pnpm --filter @appbasis/app-ulc-linz --fail-if-no-match typecheck
-
   quality-gate:
     name: Quality gate
     needs: pr-scope
@@ -303,6 +295,14 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
+        run: pnpm run typecheck
+
+      - name: Typecheck exact ULC-local application
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg == 'false'
+        run: pnpm --filter @appbasis/app-ulc-linz --fail-if-no-match typecheck
 
       - name: Verify repository and toolchain
         run: pnpm run verify:repo

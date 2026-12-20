@@ -1238,3 +1238,24 @@ test("AP17 single layout squash requires full source, tree, CI and clean review 
   ];
   for(const [path,before] of cases)assert.equal(requiresIndependentReview([{path,status:"M"}],{[path]:{before,after:before.replace("8px","6px")}}),true,path);
 });
+
+import {AP17_BRANCH,AP17_MODE,AP17_BASE,AP17_PATHS} from "./ulc-linz-release-v2-admission.mjs";
+test("AP17 policy bootstrap requires the exact signed AP13.2 baseline, review and unchanged app tree",()=>{
+  const base=AP17_BASE.sourceSha;
+  const evidence={prNumber:pr.number,reviewHead:HEAD,reviewBase:base,squashParent:base,
+    appTree:AP132_APP_TREE,verifiedFinalPRGates:true,verifiedFinalSourceTree:true,finalPolicyRequired:true};
+  const candidate={...good,baseline:AP17_BASE,pr:{...pr,head:{sha:HEAD,ref:AP17_BRANCH}},
+    compare:{...compare,commits:[{sha:SHA,parents:[{sha:base}]}]},
+    changes:AP17_PATHS,ap17Evidence:evidence,confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA};
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,AP17_MODE);assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.reviewBasis,undefined);assert.equal(plan.additiveMigration,undefined);
+  for(const key of Object.keys(AP17_BASE))fail({...candidate,baseline:{...AP17_BASE,[key]:null}});
+  for(const key of Object.keys(evidence))fail({...candidate,ap17Evidence:{...evidence,[key]:null}});
+  for(const override of [{pr},{compare},{mainCiPassed:false},{issueComments:[]},
+    {issueComments:[summary(PREVIOUS)]},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+HEAD},
+    {changes:AP17_PATHS.slice(1)},{changes:[...AP17_PATHS,{path:"apps/ulc-linz/worker/ui.ts",status:"M"}]},
+    {changes:AP17_PATHS.map(x=>({...x,status:"M"}))},{ap17Evidence:undefined},
+    {ap13Evidence:{}},{ap131Evidence:{}},{ap132Evidence:{}},{presentation:{}},
+    {compare:{...candidate.compare,commits:[{sha:SHA,parents:[{sha:PREVIOUS}]}]}}])fail({...candidate,...override});
+});

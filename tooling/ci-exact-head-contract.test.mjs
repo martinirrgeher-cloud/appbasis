@@ -128,3 +128,18 @@ test("AP10 candidate migration gate stays read-only and in existing PostgreSQL C
   assert.match(pg,/run: node tooling\/ulc-linz-production-only-migration-gate\.mjs/);
   assert.doesNotMatch(pg,/deployments: write|secrets\.CLOUDFLARE/);
 });
+
+test("AP17 TypeScript checks move to Quality without skipping any scope", async()=>{
+  const workflow=await readFile(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  const pg=workflow.split("  identity-postgres-e2e:")[1].split("  quality-gate:")[0];
+  const quality=workflow.split("  quality-gate:")[1];
+  assert.ok(pg&&quality);
+  const gate="if: ${{ always() && (needs.pr-scope.result != 'success' || needs.pr-scope.outputs.run_heavy == 'true') }}";
+  assert.ok(pg.includes(gate)&&quality.includes(gate));
+  assert.doesNotMatch(pg,/\btypecheck\b/);
+  assert.match(quality,/name: Typecheck\n\s+if: steps\.ulc-ui-scope\.outputs\.run_cross_app_pg != 'false'\n\s+run: pnpm run typecheck/);
+  assert.match(quality,/name: Typecheck exact ULC-local application\n\s+if: steps\.ulc-ui-scope\.outputs\.run_cross_app_pg == 'false'\n\s+run: pnpm --filter @appbasis\/app-ulc-linz --fail-if-no-match typecheck/);
+  assert.equal((workflow.match(/name: Typecheck(?:\n| exact ULC-local application\n)/g)||[]).length,2);
+  assert.ok(quality.indexOf("name: Install dependencies")<quality.indexOf("name: Typecheck"));
+  assert.ok(quality.indexOf("name: Typecheck")<quality.indexOf("name: Build"));
+});

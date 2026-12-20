@@ -503,8 +503,31 @@ export const AP132_PATHS=Object.freeze([
   "tooling/ulc-linz-release-v2-admission.test.mjs",
 ]);
 
+// One-time reviewed policy bootstrap: exact signed AP13.2 predecessor, no
+// app, schema, package or provider-source changes. Subsequent policy changes
+// are not admitted by this exception.
+export const AP17_MODE="reviewed-ap17-policy-single-squash";
+export const AP17_BRANCH="ap17/risk-based-development";
+export const AP17_BASE=Object.freeze({
+  sourceSha:"2c63723b10211b2b1d7b19e4549546dfe2832206",
+  productionVersion:"6a911bf7-0ab4-45a6-91f4-d5e38f228a9d",
+  deploymentReceiptId:8707466160,runId:50648586961,
+  environment:"ulc-linz-production-only-evidence",
+});
+export const AP17_PATHS=Object.freeze([
+  Object.freeze({path:".github/workflows/ci.yml",status:"M"}),
+  Object.freeze({path:"AGENTS.md",status:"M"}),
+  Object.freeze({path:"docs/ulc-linz/AP17-CI-SCOPE-PLAN.md",status:"A"}),
+  Object.freeze({path:"tooling/ap17-ci-scope-preview.mjs",status:"A"}),
+  Object.freeze({path:"tooling/ap17-ci-scope-preview.test.mjs",status:"A"}),
+  Object.freeze({path:"tooling/ci-exact-head-contract.test.mjs",status:"M"}),
+  Object.freeze({path:"tooling/ulc-linz-production-only-release.mjs",status:"M"}),
+  Object.freeze({path:"tooling/ulc-linz-release-v2-admission.mjs",status:"M"}),
+  Object.freeze({path:"tooling/ulc-linz-release-v2-admission.test.mjs",status:"M"}),
+]);
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,confirmation,presentation}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,confirmation,presentation}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -593,7 +616,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     SHA.test(pr.head?.sha||"")&&
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
-  const layout=oneSquash&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&
+  const layout=oneSquash&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
     presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&
     presentation.base===baseline.sourceSha&&presentation.head===pr.head.sha&&presentation.main===mainSha&&
     !isInertDocumentationChanges(changes)&&!requiresIndependentReview(changes,presentation.sources);
@@ -658,8 +681,23 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       paths.length===inventory.length&&paths.every((path,i)=>path===inventory[i])&&
       changes.every(x=>x.status==="M"),"AP13 patch PR, source tree, gates or inventory drift");
   }
+  const ap17=pr.head.ref===AP17_BRANCH;
+  if(ap17){
+    must(!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!presentation&&
+      oneSquash&&Object.entries(AP17_BASE).every(([key,value])=>baseline[key]===value)&&
+      compare.commits[0].parents?.length===1&&compare.commits[0].parents[0].sha===baseline.sourceSha&&
+      confirmation==="ULC-PRODUCTION-ONLY-APPROVED:"+mainSha,
+      "AP17 requires exact signed predecessor, direct reviewed squash and SHA GO");
+    must(ap17Evidence?.prNumber===pr.number&&ap17Evidence.reviewHead===pr.head.sha&&
+      ap17Evidence.reviewBase===baseline.sourceSha&&ap17Evidence.squashParent===baseline.sourceSha&&
+      ap17Evidence.appTree===AP132_APP_TREE&&ap17Evidence.verifiedFinalSourceTree===true&&
+      ap17Evidence.verifiedFinalPRGates===true&&ap17Evidence.finalPolicyRequired===true&&
+      changes.length===AP17_PATHS.length&&AP17_PATHS.every(expected=>
+        changes.some(actual=>actual.path===expected.path&&actual.status===expected.status)),
+      "AP17 policy PR, source tree, gates or inventory drift");
+  }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -671,6 +709,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!ap17||risk==="CRITICAL","AP17 policy must retain CRITICAL risk");
   must(!ap132||risk==="CRITICAL","AP13.2 must retain CRITICAL risk");
   must(!ap131||risk==="CRITICAL","AP13.1 must retain CRITICAL risk");
   must(!ap13||risk==="CRITICAL","AP13 must retain CRITICAL risk");
@@ -699,7 +738,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(layout?{reviewBasis:"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
