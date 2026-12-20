@@ -523,6 +523,7 @@ ${ULC_START_HELP_HTML}
                         <label>Nachname<input id="trainer-last-name" maxlength="80" required /></label>
                         <label>Telefon<input id="trainer-phone" maxlength="80" inputmode="tel" /></label>
                         <label>E-Mail<input id="trainer-email" type="email" maxlength="320" /></label>
+                        <label id="trainer-create-group-field" hidden>Trainingsgruppe<select id="trainer-create-group"></select></label>
                         <label>Notiz<input id="trainer-notes" maxlength="3000" /></label>
                       </div>
                       <div class="masterdata-form-actions">
@@ -2739,6 +2740,8 @@ const elements = {
   athleteContactSubmitButton: document.querySelector("#athlete-contact-submit-button"),
   athleteContactEditCancel: document.querySelector("#athlete-contact-edit-cancel"),
   trainerForm: document.querySelector("#trainer-form"),
+  trainerCreateGroup: document.querySelector("#trainer-create-group"),
+  trainerCreateGroupField: document.querySelector("#trainer-create-group-field"),
   trainerFirstName: document.querySelector("#trainer-first-name"),
   trainerLastName: document.querySelector("#trainer-last-name"),
   trainerPhone: document.querySelector("#trainer-phone"),
@@ -2916,6 +2919,8 @@ let masterdataReady = false;
 let videoLabStatisticsReady = false;
 let videoLabStatisticsEpoch = 0;
 let masterdataCanEdit = false;
+let masterdataGroupEditIds = [];
+let masterdataGroupOnly = false;
 let masterdataOptionsEnabled = false;
 let masterdataCalendarAvailable = false;
 let attendanceSessionGeneration = 0;
@@ -3636,6 +3641,8 @@ function resetMasterdataSessionState() {
   masterdataSessionGeneration += 1;
   masterdataReady = false;
   masterdataCanEdit = false;
+  masterdataGroupEditIds = [];
+  masterdataGroupOnly = false;
   setMasterdataOptionsEnabled(false);
   masterdataCalendarAvailable = false;
   masterdataLoading = false;
@@ -3936,6 +3943,8 @@ async function bootstrapVideoLabStatistics() {
 async function bootstrapMasterdata() {
   masterdataReady = false;
   masterdataCanEdit = false;
+  masterdataGroupEditIds = [];
+  masterdataGroupOnly = false;
   setMasterdataOptionsEnabled(false);
   refreshAppAvailability();
   showMessage(elements.masterdataMessage, "");
@@ -3947,12 +3956,16 @@ async function bootstrapMasterdata() {
       payload?.module?.capabilities?.edit === "athletes:edit" &&
       payload?.access?.view === true;
     masterdataCanEdit = masterdataReady && payload?.access?.edit === true;
+    masterdataGroupEditIds = masterdataReady && payload?.access?.groupEdit === true && Array.isArray(payload?.access?.groupIds) ? payload.access.groupIds.filter(id=>typeof id==="string") : [];
+    masterdataGroupOnly = masterdataReady && payload?.access?.groupOnly === true;
     if (!masterdataReady) throw new Error("INVALID_MASTERDATA_CONTRACT");
     // Capability arrives with existing auth bootstrap; no extra login GET.
     setMasterdataOptionsEnabled(payload?.module?.optionsEnabled===true);
   } catch (error) {
     masterdataReady = false;
     masterdataCanEdit = false;
+  masterdataGroupEditIds = [];
+  masterdataGroupOnly = false;
     setMasterdataOptionsEnabled(false);
     showMessage(
       elements.masterdataMessage,
@@ -4209,10 +4222,10 @@ function refreshAppAvailability() {
       !masterdataReady || !masterdataCanEdit || masterdataExchangeBusy;
   }
   if (elements.masterdataTemplate) {
-    elements.masterdataTemplate.disabled = !masterdataReady || masterdataExchangeBusy;
+    elements.masterdataTemplate.disabled = !masterdataReady || masterdataGroupOnly || masterdataExchangeBusy;
   }
   if (elements.masterdataExport) {
-    elements.masterdataExport.disabled = !masterdataReady || masterdataExchangeBusy;
+    elements.masterdataExport.disabled = !masterdataReady || masterdataGroupOnly || masterdataExchangeBusy;
   }
   if (elements.masterdataImportApply) {
     const changes =
@@ -4230,11 +4243,14 @@ function refreshAppAvailability() {
     elements.masterdataImportLog.disabled =
       masterdataExchangeBusy || masterdataImportResultData === null;
   }
+  if(elements.athleteNew) elements.athleteNew.disabled = !masterdataReady || !masterdataCanCreatePerson();
+  if(elements.trainerNew) elements.trainerNew.disabled = !masterdataReady || !masterdataCanCreatePerson();
+  if(elements.groupNew) elements.groupNew.disabled = !masterdataReady || !masterdataCanEdit;
   if (elements.masterdataAccessLabel) {
     elements.masterdataAccessLabel.textContent = masterdataReady
       ? masterdataCanEdit
         ? "Lesen und Bearbeiten freigeschaltet."
-        : "Nur Lesen freigeschaltet."
+        : masterdataGroupEditIds.length ? "Personen in eigenen Gruppen bearbeiten." : "Nur Lesen freigeschaltet."
       : "Für deinen Benutzer derzeit nicht freigeschaltet.";
   }
 }

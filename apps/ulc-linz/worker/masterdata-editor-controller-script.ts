@@ -4,7 +4,22 @@
  * and intentionally retains the current authorization, CAS and form behavior.
  * Do not turn into a separate browser JS module without a shared-state audit.
  */
-export const ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT = `function openMasterdataEntityOverlay(action) {
+export const ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT = `function masterdataCanCreatePerson() {
+  return masterdataCanEdit || (typeof masterdataGroupEditIds !== "undefined" && masterdataGroupEditIds.length > 0);
+}
+function masterdataCanEditGroup(groupId) {
+  return masterdataCanEdit || (typeof masterdataGroupEditIds !== "undefined" && masterdataGroupEditIds.includes(groupId));
+}
+function masterdataCanEditPerson(type, item) {
+  if (!item || item.isActive === false) return false;
+  if (masterdataCanEdit) return true;
+  if (!masterdataCanCreatePerson() || !masterdataSnapshot) return false;
+  const today=localDateValue(new Date());
+  const memberships=type==="athlete" ? masterdataSnapshot.athleteGroupMemberships : masterdataSnapshot.trainerGroupMemberships;
+  return (memberships || []).some(m=>masterdataCanEditGroup(m.groupId) &&
+    (type==="athlete" ? m.athleteId===item.id && m.startedOn<=today && (m.endedOn==null || m.endedOn>=today) : m.trainerId===item.id));
+}
+function openMasterdataEntityOverlay(action) {
   if (action?.type === "athlete") {
     openMasterdataAthleteOverlay(action.id);
     return;
@@ -37,7 +52,7 @@ function openMasterdataTrainerOverlay(trainerId) {
 }
 
 function openNewMasterdataTrainer() {
-  if (!masterdataCanEdit) return;
+  if (!masterdataCanCreatePerson()) return;
   masterdataTrainerOverlayId = null;
   masterdataEdit = null;
   elements.trainerForm?.reset();
@@ -104,17 +119,17 @@ function renderMasterdataTrainerOverlay(snapshot) {
     elements.trainerDetailNotes.textContent = notes;
     elements.trainerDetailNotes.hidden = notes.length === 0;
   }
-  const editable = masterdataCanEdit && trainer.isActive !== false;
+  const editable = masterdataCanEditPerson("trainer",trainer);
   for (const control of [
     elements.trainerDetailEdit,
     elements.trainerDetailGroup,
-    elements.trainerDetailUser,
   ]) {
     if (control) control.disabled = !editable;
   }
+  if (elements.trainerDetailUser) elements.trainerDetailUser.disabled = !masterdataCanEdit || trainer.isActive === false;
   if (elements.trainerDetailDeactivate) {
-    elements.trainerDetailDeactivate.hidden = trainer.isActive === false;
-    elements.trainerDetailDeactivate.disabled = !editable;
+    elements.trainerDetailDeactivate.hidden = trainer.isActive === false || !masterdataCanEdit;
+    elements.trainerDetailDeactivate.disabled = !masterdataCanEdit || trainer.isActive === false;
   }
   if (elements.trainerDetailReactivate) {
     elements.trainerDetailReactivate.hidden = trainer.isActive !== false || !masterdataCanEdit;
@@ -128,7 +143,7 @@ function renderMasterdataTrainerOverlay(snapshot) {
 
 function openNewMasterdataTrainerGroup() {
   const trainer = selectedMasterdataTrainer();
-  if (!trainer || !masterdataCanEdit || trainer.isActive === false) return;
+  if (!masterdataCanEditPerson("trainer",trainer)) return;
   elements.trainerGroupForm?.reset();
   renderMasterdataAssignmentOptions(masterdataSnapshot);
   if (elements.trainerGroupTrainer) elements.trainerGroupTrainer.value = trainer.id;
@@ -316,13 +331,13 @@ function openMasterdataAthleteOverlay(athleteId) {
 }
 
 function openNewMasterdataAthlete(context = null) {
-  if (!masterdataCanEdit || !masterdataSnapshot) return;
+  if (!masterdataCanCreatePerson() || !masterdataSnapshot) return;
   const source = context?.source;
   const fromU12 = source === "u12";
   const fromYouth = ["u12", "u14", "kids"].includes(source);
   const areaUi = source === "u14" ? u14Ui : source === "kids" ? kidsUi : u12Ui;
   const validGroup = masterdataSnapshot.trainingGroups.some((group) =>
-    group.id === context?.groupId && group.isActive !== false);
+    group.id === context?.groupId && group.isActive !== false && masterdataCanEditGroup(group.id));
   if (fromYouth && !validGroup) {
     showMessage(areaUi.message, "Die Trainingsgruppe ist in den Stammdaten nicht verfügbar.");
     return;
@@ -338,12 +353,13 @@ function openNewMasterdataAthlete(context = null) {
   showMessage(elements.athleteCreateMessage, "");
   replaceSelectOptions(
     elements.athleteCreateGroup,
-    masterdataSnapshot.trainingGroups.filter((group) => group.isActive !== false),
-    "Ohne Gruppe",
+    masterdataSnapshot.trainingGroups.filter((group) => group.isActive !== false && masterdataCanEditGroup(group.id)),
+    masterdataCanEdit ? "Ohne Gruppe" : "Gruppe auswählen",
     (group) => group.id,
     (group) => group.name,
   );
   if (elements.athleteCreateGroup) {
+    elements.athleteCreateGroup.required = !masterdataCanEdit;
     elements.athleteCreateGroup.value = fromYouth ? context.groupId : "";
     elements.athleteCreateGroup.disabled = fromYouth;
   }
@@ -516,7 +532,7 @@ function renderMasterdataAthleteOverlay(snapshot) {
     for (const group of activeGroups) {
       const row = document.createElement("span");
       row.textContent = group.name;
-      if (masterdataCanEdit && athlete.isActive !== false) {
+      if (masterdataCanEditPerson("athlete",athlete) && masterdataCanEditGroup(group.id)) {
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "button button--secondary masterdata-row__action";
@@ -524,7 +540,7 @@ function renderMasterdataAthleteOverlay(snapshot) {
         remove.setAttribute("aria-label", group.name + " entfernen");
         remove.disabled = masterdataLoading;
         remove.addEventListener("click", async () => {
-          if (!masterdataCanEdit || masterdataLoading || selectedMasterdataAthlete()?.id !== athlete.id) return;
+          if (!masterdataCanEditPerson("athlete",athlete) || !masterdataCanEditGroup(group.id) || masterdataLoading || selectedMasterdataAthlete()?.id !== athlete.id) return;
           if (!window.confirm("Gruppenzuordnung " + group.name + " beenden? Bisherige Trainingsdaten bleiben erhalten.")) return;
           remove.disabled = true;
           try {
@@ -532,7 +548,7 @@ function renderMasterdataAthleteOverlay(snapshot) {
               athleteId: athlete.id, groupId: group.id,
             }, null);
           } finally {
-            if (remove.isConnected) remove.disabled = !masterdataCanEdit;
+            if (remove.isConnected) remove.disabled = !masterdataCanEditPerson("athlete",athlete) || !masterdataCanEditGroup(group.id);
           }
         });
         row.append(remove);
@@ -560,18 +576,18 @@ function renderMasterdataAthleteOverlay(snapshot) {
     elements.athleteDetailNotes.hidden = notes.length === 0;
   }
 
-  const editable = masterdataCanEdit && athlete.isActive !== false;
+  const editable = masterdataCanEditPerson("athlete",athlete);
   for (const control of [
     elements.athleteDetailEdit,
     elements.athleteDetailContactNew,
     elements.athleteDetailGroupNew,
-    elements.athleteDetailUser,
   ]) {
     if (control) control.disabled = !editable;
   }
+  if (elements.athleteDetailUser) elements.athleteDetailUser.disabled = !masterdataCanEdit || athlete.isActive === false;
   if (elements.athleteDetailDeactivate) {
-    elements.athleteDetailDeactivate.hidden = athlete.isActive === false;
-    elements.athleteDetailDeactivate.disabled = !editable;
+    elements.athleteDetailDeactivate.hidden = athlete.isActive === false || !masterdataCanEdit;
+    elements.athleteDetailDeactivate.disabled = !masterdataCanEdit || athlete.isActive === false;
   }
 
   if (elements.athleteDetailReactivate) {
@@ -591,7 +607,7 @@ function renderMasterdataAthleteOverlay(snapshot) {
 
 function openNewMasterdataAthleteContact() {
   const athlete = selectedMasterdataAthlete();
-  if (!athlete || !masterdataCanEdit || athlete.isActive === false) return;
+  if (!masterdataCanEditPerson("athlete",athlete)) return;
   masterdataContactEdit = null;
   elements.athleteContactForm?.reset();
   if (elements.athleteContactPriority) elements.athleteContactPriority.value = "1";
@@ -650,7 +666,7 @@ function athleteGroupAssignmentDateHint(body) {
 
 function openNewMasterdataAthleteGroup() {
   const athlete = selectedMasterdataAthlete();
-  if (!athlete || !masterdataCanEdit || athlete.isActive === false) return;
+  if (!masterdataCanEditPerson("athlete",athlete)) return;
   elements.athleteGroupForm?.reset();
   showMessage(athleteGroupAssignmentMessageElement(), "");
   renderMasterdataAssignmentOptions(masterdataSnapshot);
@@ -731,6 +747,7 @@ function beginMasterdataEdit(action) {
   const id = typeof action?.id === "string" ? action.id : "";
   const item = action?.item;
   if (!["athlete", "trainer", "group"].includes(type) || !id || !item) return;
+  if (type === "group" ? !masterdataCanEdit : !masterdataCanEditPerson(type,item)) return;
 
   cancelMasterdataEdit();
   masterdataEdit = { type, id };
@@ -815,6 +832,13 @@ function refreshMasterdataEditMode() {
     elements.athleteEditCancel.hidden = masterdataAthleteOverlayMode !== "athlete";
   }
 
+  const needsTrainerGroup = !masterdataCanEdit && masterdataCanCreatePerson() && !trainerEditing;
+  if (elements.trainerCreateGroupField) elements.trainerCreateGroupField.hidden = !needsTrainerGroup;
+  if (elements.trainerCreateGroup) {
+    elements.trainerCreateGroup.required = needsTrainerGroup;
+    elements.trainerCreateGroup.disabled = !needsTrainerGroup;
+    if (needsTrainerGroup && masterdataSnapshot) replaceSelectOptions(elements.trainerCreateGroup,masterdataSnapshot.trainingGroups.filter(g=>g.isActive!==false && masterdataCanEditGroup(g.id)),"Gruppe auswählen",g=>g.id,g=>g.name);
+  }
   if (elements.trainerFormTitle) {
     elements.trainerFormTitle.textContent = trainerEditing ? "Trainer bearbeiten" : "Trainer anlegen";
   }
@@ -854,7 +878,7 @@ function renderMasterdataAssignmentOptions(snapshot) {
     (item) => String(item?.id || ""),
     (item) => String(item?.lastName || "") + ", " + String(item?.firstName || ""),
   );
-  const activeGroups = snapshot.trainingGroups.filter((item) => item?.isActive !== false);
+  const activeGroups = snapshot.trainingGroups.filter((item) => item?.isActive !== false && masterdataCanEditGroup(item.id));
   for (const select of [elements.athleteGroupGroup, elements.trainerGroupGroup]) {
     const assigned = select === elements.athleteGroupGroup && masterdataAthleteOverlayId
       ? new Set((snapshot.athleteGroupMemberships || [])
@@ -925,7 +949,7 @@ function readMasterdataNewAthleteContacts() {
 
 async function createMasterdataAthlete(event) {
   event.preventDefault();
-  if (masterdataQuickCreateSaving || !masterdataCanEdit || !masterdataReady) return;
+  if (masterdataQuickCreateSaving || !masterdataCanCreatePerson() || !masterdataReady) return;
   const birthYearRaw = elements.athleteBirthYear?.value.trim() || "";
   const editId = masterdataEdit?.type === "athlete" ? masterdataEdit.id : null;
   const athleteInput = {
@@ -952,6 +976,9 @@ async function createMasterdataAthlete(event) {
     (elements.athleteCreateGroup?.value || "");
   const startedOn = youthSource ? context.startedOn :
     (elements.athleteCreateStartedOn?.value || "");
+  if (!masterdataCanEdit && !masterdataCanEditGroup(groupId)) {
+    showMessage(elements.athleteCreateMessage,"Bitte eine eigene Trainingsgruppe wählen."); return;
+  }
   const contacts = readMasterdataNewAthleteContacts();
   if (groupId && (!masterdataSnapshot?.trainingGroups.some(
       (group) => group.id === groupId && group.isActive !== false,
@@ -1033,6 +1060,9 @@ async function createMasterdataAthlete(event) {
 async function createMasterdataTrainer(event) {
   event.preventDefault();
   const editId = masterdataEdit?.type === "trainer" ? masterdataEdit.id : null;
+  if (!masterdataCanCreatePerson()) return;
+  const groupId = elements.trainerCreateGroup?.value || "";
+  if (!editId && !masterdataCanEdit && !masterdataCanEditGroup(groupId)) {showMessage(elements.masterdataMessage,"Bitte eine eigene Trainingsgruppe wählen.");return;}
   const saved = await submitMasterdataForm(
     editId
       ? "/api/modules/athletes/masterdata/trainers/" + encodeURIComponent(editId) + "/update"
@@ -1043,6 +1073,7 @@ async function createMasterdataTrainer(event) {
       phone: emptyToNull(elements.trainerPhone?.value),
       email: emptyToNull(elements.trainerEmail?.value),
       notes: emptyToNull(elements.trainerNotes?.value),
+      ...(!editId && !masterdataCanEdit ? {groupId} : {}),
     },
     elements.trainerForm,
   );
