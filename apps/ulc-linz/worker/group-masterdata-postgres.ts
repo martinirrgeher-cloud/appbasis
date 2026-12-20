@@ -17,6 +17,7 @@ import {
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
+import { recordAp15PersonCreation } from "./ap15-review-postgres";
 
 interface TransactionSql extends AthleteMasterdataPostgresClient {
   begin<T>(callback: (tx: AthleteMasterdataPostgresClient) => Promise<T>): Promise<T>;
@@ -66,7 +67,7 @@ export function filterGroupMasterdata(snapshot: AthleteMasterdataSnapshot, scope
 }
 
 export class PostgresUlcGroupMasterdata {
-  constructor(private readonly sql: TransactionSql) {}
+  constructor(private readonly sql: TransactionSql,private readonly ap15PersonEvents=false) {}
 
   private async resolve(tx: AthleteMasterdataPostgresClient, current: UlcLinzCurrentIdentity): Promise<UlcGroupMasterdataScope> {
     assertIdentityActionAllowed(current, "application");
@@ -157,6 +158,7 @@ export class PostgresUlcGroupMasterdata {
         if (!created) throw new Error("Athlete contact creation failed; rollback.");
         contacts.push(created);
       }
+      if(this.ap15PersonEvents)await recordAp15PersonCreation(tx,{organizationId:scope.organizationId,identityId:current.identity.identityId},"athlete",athlete.id);
       return {athlete,groupMembership,contacts};
     });
   }
@@ -166,6 +168,7 @@ export class PostgresUlcGroupMasterdata {
       const groupId = assertOwnMasterdataGroup(scope,input.groupId);
       const trainer = await repository.createTrainer(scope.organizationId,input.trainer);
       const groupMembership = await repository.createTrainerGroupMembership(scope.organizationId,{trainerId:trainer.id,groupId});
+      if(this.ap15PersonEvents)await recordAp15PersonCreation(tx,{organizationId:scope.organizationId,identityId:current.identity.identityId},"trainer",trainer.id);
       return {trainer,groupMembership};
     });
   }

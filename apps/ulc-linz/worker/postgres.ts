@@ -5,6 +5,8 @@ import {
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
 import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
 import { PostgresUlcGroupMasterdata } from "./group-masterdata-postgres";
+import { ap15PersonEventsReady, recordAp15PersonCreation, type Ap15Sql } from "./ap15-review-postgres";
+import { assertAp15Access } from "./ap15-access";
 import { createUlcLinzYouthModuleAccessService } from "./youth-module-access";
 import { createPostgresDatabase } from "@appbasis/database/postgres-runtime";
 import {
@@ -144,6 +146,8 @@ export interface GeneratedPostgresApplicationRuntime {
   countdownAccess: UlcLinzCountdownAccessService;
   athletesAccess: UlcLinzAthletesAccessService;
   groupMasterdata?: PostgresUlcGroupMasterdata;
+  /** AP15 routes additionally require the separately approved review schema. */
+  ap15Sql?: Ap15Sql;
   videoLabStatisticsAccess?: UlcLinzAthletesAccessService;
   /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
   videoLab?: PostgresUlcVideoLabRepository;
@@ -180,11 +184,9 @@ export interface GeneratedPostgresApplicationRuntime {
     PostgresAthleteMasterdataRepository,
     | "readOrganizationSnapshot"
     | "createTrainingGroup"
-    | "createAthlete"
     | "createAthleteContact"
     | "updateAthleteContact"
     | "deleteAthleteContact"
-    | "createTrainer"
     | "updateTrainingGroup"
     | "updateAthlete"
     | "updateAthleteIfUnchanged"
@@ -196,6 +198,8 @@ export interface GeneratedPostgresApplicationRuntime {
     | "reactivateAthlete"
     | "reactivateTrainer"
   > & {
+    createAthlete(organizationId:string,input:Parameters<PostgresAthleteMasterdataRepository["createAthlete"]>[1],actorIdentityId?:string):ReturnType<PostgresAthleteMasterdataRepository["createAthlete"]>;
+    createTrainer(organizationId:string,input:Parameters<PostgresAthleteMasterdataRepository["createTrainer"]>[1],actorIdentityId?:string):ReturnType<PostgresAthleteMasterdataRepository["createTrainer"]>;
     endAthleteGroupMembership?(organizationId: string, athleteId: string, groupId: string): Promise<boolean>;
     createAthleteComplete(
       organizationId: string,
@@ -207,6 +211,7 @@ export interface GeneratedPostgresApplicationRuntime {
           PostgresAthleteMasterdataRepository["createAthleteContact"]
         >[2][];
       },
+      actorIdentityId?:string,
     ): Promise<{
       athlete: Awaited<ReturnType<PostgresAthleteMasterdataRepository["createAthlete"]>>;
       groupMembership: Awaited<ReturnType<PostgresAthleteMasterdataRepository["createAthleteGroupMembership"]>> | null;
@@ -452,8 +457,15 @@ export async function createGeneratedPostgresApplicationRuntime(
       createAthlete(
         organizationId: string,
         input: Parameters<PostgresAthleteMasterdataRepository["createAthlete"]>[1],
+        actorIdentityId?:string,
       ) {
-        return athleteMasterdataRepository.createAthlete(organizationId, input);
+        if(!actorIdentityId)return athleteMasterdataRepository.createAthlete(organizationId,input);
+        return applicationSql.begin(async transaction=>{
+          if(await ap15PersonEventsReady(transaction))await assertAp15Access(transaction,actorIdentityId,"existing-edit","masterdata",organizationId);
+          const athlete=await new PostgresAthleteMasterdataRepository(transaction).createAthlete(organizationId,input);
+          await recordAp15PersonCreation(transaction,{organizationId,identityId:actorIdentityId},"athlete",athlete.id);
+          return athlete;
+        });
       },
       createAthleteComplete(
         organizationId: string,
@@ -465,10 +477,12 @@ export async function createGeneratedPostgresApplicationRuntime(
             PostgresAthleteMasterdataRepository["createAthleteContact"]
           >[2][];
         },
+        actorIdentityId?:string,
       ) {
         // All steps use the established athletes repository's validation and
         // its organization-bound SQL. Any error rolls back the entire create.
         return applicationSql.begin(async (transaction) => {
+          if(actorIdentityId&&await ap15PersonEventsReady(transaction))await assertAp15Access(transaction,actorIdentityId,"existing-edit","masterdata",organizationId);
           const repository = new PostgresAthleteMasterdataRepository(transaction);
           const athlete = await repository.createAthlete(organizationId, input.athlete);
           const groupMembership = input.groupId === null ? null :
@@ -487,6 +501,7 @@ export async function createGeneratedPostgresApplicationRuntime(
             }
             contacts.push(contact);
           }
+          if(actorIdentityId)await recordAp15PersonCreation(transaction,{organizationId,identityId:actorIdentityId},"athlete",athlete.id);
           return { athlete, groupMembership, contacts };
         });
       },
@@ -532,8 +547,15 @@ export async function createGeneratedPostgresApplicationRuntime(
       createTrainer(
         organizationId: string,
         input: Parameters<PostgresAthleteMasterdataRepository["createTrainer"]>[1],
+        actorIdentityId?:string,
       ) {
-        return athleteMasterdataRepository.createTrainer(organizationId, input);
+        if(!actorIdentityId)return athleteMasterdataRepository.createTrainer(organizationId,input);
+        return applicationSql.begin(async transaction=>{
+          if(await ap15PersonEventsReady(transaction))await assertAp15Access(transaction,actorIdentityId,"existing-edit","masterdata",organizationId);
+          const trainer=await new PostgresAthleteMasterdataRepository(transaction).createTrainer(organizationId,input);
+          await recordAp15PersonCreation(transaction,{organizationId,identityId:actorIdentityId},"trainer",trainer.id);
+          return trainer;
+        });
       },
       updateTrainingGroup(
         organizationId: string,
@@ -871,7 +893,8 @@ export async function createGeneratedPostgresApplicationRuntime(
       permissions,
       countdownAccess,
       athletesAccess,
-      groupMasterdata: new PostgresUlcGroupMasterdata(applicationSql),
+      groupMasterdata: new PostgresUlcGroupMasterdata(applicationSql,true),
+      ap15Sql: applicationSql,
       videoLabStatisticsAccess,
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       exerciseCatalogAccess,

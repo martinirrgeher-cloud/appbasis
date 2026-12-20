@@ -45,6 +45,7 @@ import {
 import { ULC_START_HELP_CSS, ULC_START_HELP_HTML } from "./start-help-ui";
 import { ULC_VIDEOLAB_CSS, ULC_VIDEOLAB_SCRIPT } from "./videolab-ui";
 import { ULC_VIDEOLAB_CATALOG_HTML, ULC_VIDEOLAB_CATALOG_CSS, ULC_VIDEOLAB_CATALOG_SCRIPT } from "./videolab-catalog-ui";
+import { ULC_AP15_ADMIN_HTML, ULC_AP15_ADMIN_CSS, ULC_AP15_ADMIN_SCRIPT } from "./ap15-admin-ui";
 import { ULC_ROLE_PROFILE_HTML, ULC_ROLE_PROFILE_CSS, ULC_ROLE_PROFILE_SCRIPT } from "./role-profile-ui";
 import { ULC_NETWORK_STATUS_HTML, ULC_NETWORK_STATUS_CSS, ULC_NETWORK_STATUS_SCRIPT } from "./network-status-ui";
 import { generatedPwaResponse } from "./pwa";
@@ -212,6 +213,7 @@ ${ULC_NETWORK_STATUS_HTML}
               <p class="summary">Dein Vereinsbereich für Training und Organisation.</p>
             </section>
 
+            ${ULC_AP15_ADMIN_HTML}
             <section class="dashboard-grid" aria-label="ULC Linz Funktionen">
               <article class="card dashboard-card dashboard-card--primary" id="registration-dashboard" data-dashboard-view="registration" hidden>
                 <div>
@@ -2124,6 +2126,7 @@ ${ULC_NETWORK_STATUS_CSS}
 ${ULC_START_HELP_CSS}
 ${ULC_VIDEOLAB_CSS}
 ${ULC_VIDEOLAB_CATALOG_CSS}
+${ULC_AP15_ADMIN_CSS}
 ${ULC_ROLE_PROFILE_CSS}
 
 .kindertraining-week {
@@ -3898,6 +3901,7 @@ async function acceptSession(next) {
     refreshAppNavigation();
   }
   await pending;
+  if(userAdminReady)document.dispatchEvent(new Event("ulc-ap15-home-open"));
   refreshTrainingBlockCatalogDependency();
   ulcPerf.record("startup.modules", ulcPerf.now() - bootstrapStartedAt);
 }
@@ -4320,6 +4324,7 @@ function showAppSection(section) {
   if (navStartedAt !== null) {
     ulcPerf.record(ulcPerf.navigationLabel(target), ulcPerf.now() - navStartedAt);
   }
+  if (target === "home" && userAdminReady) document.dispatchEvent(new Event("ulc-ap15-home-open"));
   if (target === "video-statistics") document.dispatchEvent(new Event("ulc-videolab-statistics-open"));
   if (target === "masterdata") void loadMasterdata();
   if (target === "users") void prepareUserAdminView();
@@ -4962,6 +4967,7 @@ function showView(view) {
   // Every authentication-view transition invalidates VideoLab data and pending responses.
   document.dispatchEvent?.(new Event("ulc-videolab-session-reset"));
   document.dispatchEvent?.(new Event("ulc-role-profiles-session-reset"));
+  document.dispatchEvent?.(new Event("ulc-ap15-session-reset"));
   if (view !== "app") {
     closeCountdownSettings();
     document.body.classList.remove("countdown-screen-active");
@@ -5131,6 +5137,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 ${ULC_REGISTRATION_CALENDAR_SCRIPT}
 ${ULC_VIDEOLAB_SCRIPT}
 ${ULC_VIDEOLAB_CATALOG_SCRIPT}
+${ULC_AP15_ADMIN_SCRIPT}
 ${ULC_ROLE_PROFILE_SCRIPT}
 `;
 

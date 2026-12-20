@@ -1,0 +1,21 @@
+{
+  "status": "source-only",
+  "tables": [
+    {
+      "name": "ulc_linz_masterdata_review",
+      "purpose": "Tenant-scoped canonical proposal review and revision guards",
+      "fields": ["organization_id", "value_kind", "value_id", "created_by", "created_at", "created_revision", "status", "reviewed_by", "reviewed_at", "reviewed_revision", "target_value_id"],
+      "actorIdentity": "nullable user FK; ON DELETE SET NULL; redact after 12 months",
+      "retention": "review outcome retained for canonical mutation guards; actor links redacted",
+      "access": "authorized trainer create, authorized tenant administrator review, lifecycle cleanup"
+    },
+    {
+      "name": "ulc_linz_person_created_event",
+      "purpose": "Recent manual person creations for authorized tenant administrator",
+      "fields": ["organization_id", "person_kind", "person_id", "athlete_id", "trainer_id", "created_by", "created_at"],
+      "actorIdentity": "nullable user FK; ON DELETE SET NULL",
+      "retention": "12 months maximum; person FK ON DELETE CASCADE; no copied names or groups",
+      "access": "authorized same-tenant person creation and administrator read; lifecycle cleanup"
+    }
+  ]
+}

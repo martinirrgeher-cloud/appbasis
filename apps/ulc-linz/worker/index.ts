@@ -126,7 +126,13 @@ import { UlcUserAccessError } from "./user-admin-access";
 import { activeRoleProfiles, roleProfileOptions, UlcRoleProfileError } from "./role-profile-catalog";
 import { UlcFunctionaryProvisioningError } from "./functionary-user-provisioning";
 import { UlcUserAccountError } from "./user-admin-accounts";
+import type { VideoLabCatalogDraft } from "./videolab-postgres";
 import { videoLabHttpResponse, videoLabPreflightResponse } from "./videolab-http";
+import { AP15_PATHS, ap15HttpResponse, ap15Ready } from "./ap15-http";
+import { saveAp15GuardedExistingOption, saveAp15GuardedExistingVideo } from "./ap15-legacy-guard";
+import { Ap15ReviewConflict } from "./ap15-review-postgres";
+import { Ap15AccessDenied } from "./ap15-access";
+import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import { generatedUiResponse } from "./ui";
 import {
   createGeneratedPostgresApplicationRuntime,
@@ -304,7 +310,24 @@ export function createGeneratedWorker(
           ulcP03Ready = true;
           ulcP03InitEnd = performance.now();
         }
-        if (url.pathname.startsWith("/api/modules/videolab/")) {
+        if (AP15_PATHS.has(url.pathname)) {
+          if (!runtime.ap15Sql) {
+            response = Response.json({error:{code:"AP15_NOT_AVAILABLE"}},{status:503,headers:{"cache-control":"private, no-store"}});
+          } else {
+            const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+            const current=await identityHttp.resolveCurrentIdentity(request);
+            if(current instanceof Response) response=current;
+            else {
+              try {
+                assertIdentityActionAllowed(current,"application");
+                response=await ap15HttpResponse(request,url,runtime.ap15Sql,current.identity.identityId,runtime.exerciseCatalogOptions!==undefined);
+              } catch(error) {
+                if(isPasswordChangeRequiredError(error))response=identityHttp.identityErrorResponse(error);
+                else throw error;
+              }
+            }
+          }
+        } else if (url.pathname.startsWith("/api/modules/videolab/")) {
           const activeRuntime = runtime;
           const identityHttp = createIdentityHttpHandlers({
             identity: runtime.identity,
@@ -315,6 +338,14 @@ export function createGeneratedWorker(
             authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
             authorizeStatistics: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode, "videolab_statistics"),
             currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
+            ...(activeRuntime.ap15Sql===undefined?{}:{saveCatalog:async(org:string,expected:number,draft:VideoLabCatalogDraft)=>{
+              if(!activeRuntime.videoLab)return Response.json({error:"UNAVAILABLE"},{status:503});
+              if(!(await ap15Ready(activeRuntime.ap15Sql!)))return activeRuntime.videoLab.saveCatalog(org,expected,draft);
+              const current=await identityHttp.resolveCurrentIdentity(request);
+              if(current instanceof Response)return current;
+              assertIdentityActionAllowed(current,"application");
+              return saveAp15GuardedExistingVideo(activeRuntime.ap15Sql!,current.identity.identityId,org,expected,draft);
+            }}),
             grantCanReadMasterdata: (grant) => can(activeRuntime.permissions, {
               principalId: principalId(grant.identityId),
               capability: capabilityId(
@@ -3715,7 +3746,14 @@ async function exerciseCatalogOptionsHttpResponse(
     const body=await exerciseCatalogJsonBody(
       request,["action","kind","key","label","parentKey","inputType","unit","expectedRevision"],
       ["action","kind","label"]);
-    const option=await runtime.exerciseCatalogOptions.save(access.organizationId,body);
+    let option;
+    if(runtime.ap15Sql&&await ap15Ready(runtime.ap15Sql)){
+      const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+      const current=await identityHttp.resolveCurrentIdentity(request);
+      if(current instanceof Response)return current;
+      assertIdentityActionAllowed(current,"application");
+      option=await saveAp15GuardedExistingOption(runtime.ap15Sql,current.identity.identityId,access.organizationId,location==="catalog"?"exercise-catalog":"masterdata",body);
+    }else option=await runtime.exerciseCatalogOptions.save(access.organizationId,body);
     return Response.json({
       option,
       options:await runtime.exerciseCatalogOptions.list(access.organizationId),
@@ -3724,6 +3762,8 @@ async function exerciseCatalogOptionsHttpResponse(
   }catch(error){
     const conflict=ulcWriteLockConflictHttpResponse(error);
     if(conflict!==null)return conflict;
+    if(error instanceof Ap15AccessDenied)return Response.json({error:{code:error.code}},{status:403,headers:{"cache-control":"private, no-store"}});
+    if(error instanceof Ap15ReviewConflict)return Response.json({error:{code:error.code}},{status:409,headers:{"cache-control":"private, no-store"}});
     if(error instanceof UlcExerciseOptionConflictError)
       return Response.json({error:{code:error.code}},
         {status:409,headers:{"cache-control":"private, no-store"}});
@@ -5262,6 +5302,13 @@ async function athletesMasterdataMutationResponse(
   if (global instanceof Response && scoped === null) return global;
   const access = global instanceof Response ? {organizationId:scoped!.scope.organizationId,canEdit:false} : global;
   const groupService = runtime.groupMasterdata;
+  let ap15ActorIdentityId:string|undefined;
+  if(runtime.ap15Sql&&!scoped&&["athletes/create-complete","athletes","trainers"].includes(route)){
+    const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+    const current=await identityHttp.resolveCurrentIdentity(request);
+    if(current instanceof Response)return current;
+    ap15ActorIdentityId=current.identity.identityId;
+  }
 
   try {
     if (route === "training-groups") {
@@ -5354,7 +5401,7 @@ async function athletesMasterdataMutationResponse(
         };
       if (scoped && (completeInput.groupId === null || completeInput.startedOn === null)) return invalidAthletesMasterdata();
       const athlete = scoped ? await groupService!.createAthlete(scoped.current, {...completeInput,groupId:completeInput.groupId!,startedOn:completeInput.startedOn!}) :
-        await runtime.athleteMasterdata.createAthleteComplete(access.organizationId, completeInput);
+        await (ap15ActorIdentityId===undefined?runtime.athleteMasterdata.createAthleteComplete(access.organizationId,completeInput):runtime.athleteMasterdata.createAthleteComplete(access.organizationId,completeInput,ap15ActorIdentityId));
       return Response.json(athlete, { status: 201 });
     }
 
@@ -5377,6 +5424,7 @@ async function athletesMasterdataMutationResponse(
             ? {}
             : { notes: body.notes as string | null }),
         },
+        ...((ap15ActorIdentityId===undefined?[]:[ap15ActorIdentityId]) as [string?]),
       );
       return Response.json({ athlete }, { status: 201 });
     }
@@ -5404,7 +5452,7 @@ async function athletesMasterdataMutationResponse(
             : { notes: body.notes as string | null }),
         };
       if (scoped) return Response.json(await groupService!.createTrainer(scoped.current,{trainer:trainerInput,groupId:body.groupId as string}),{status:201});
-      const trainer = await runtime.athleteMasterdata.createTrainer(access.organizationId,trainerInput);
+      const trainer = await (ap15ActorIdentityId===undefined?runtime.athleteMasterdata.createTrainer(access.organizationId,trainerInput):runtime.athleteMasterdata.createTrainer(access.organizationId,trainerInput,ap15ActorIdentityId));
       return Response.json({ trainer }, { status: 201 });
     }
 

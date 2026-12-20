@@ -442,6 +442,32 @@ export class PostgresUlcLinzScopePersistence
     return rows.length;
   }
 
+  /** AP15: erase old actor links while retaining non-personal review fences.
+   * Person-created dashboard entries use the existing 12-month audit horizon.
+   * Called only by the existing non-request retention executor.
+   */
+  async purgeExpiredAp15Metadata(): Promise<number> {
+    const flags=await this.sql.unsafe("SELECT to_regclass('public.ulc_linz_masterdata_review') IS NOT NULL AS review,to_regclass('public.ulc_linz_person_created_event') IS NOT NULL AS person");
+    if(flags.length!==1)throw new Error("AP15_SCHEMA_UNKNOWN");
+    if(flags[0]?.review===false&&flags[0]?.person===false)return 0;
+    if(flags[0]?.review!==true||flags[0]?.person!==true)throw new Error("AP15_SCHEMA_INCOMPLETE");
+    const now=validNow(this.now()).toISOString();
+    const rows=await this.sql.unsafe(
+      `WITH erased AS (
+         UPDATE public.ulc_linz_masterdata_review SET
+           created_by=CASE WHEN created_at<$1::timestamptz-interval '12 months' THEN NULL ELSE created_by END,
+           reviewed_by=CASE WHEN reviewed_at<$1::timestamptz-interval '12 months' THEN NULL ELSE reviewed_by END
+         WHERE (created_by IS NOT NULL AND created_at<$1::timestamptz-interval '12 months') OR
+               (reviewed_by IS NOT NULL AND reviewed_at<$1::timestamptz-interval '12 months')
+         RETURNING value_id
+       ), removed AS (
+         DELETE FROM public.ulc_linz_person_created_event WHERE created_at<$1::timestamptz-interval '12 months' RETURNING person_id
+       ) SELECT (SELECT count(*) FROM erased)+(SELECT count(*) FROM removed) AS count`,[now]);
+    const count=Number(rows[0]?.count);
+    if(rows.length!==1||!Number.isSafeInteger(count)||count<0)throw new Error("AP15_PURGE_RESULT_INVALID");
+    return count;
+  }
+
   async purgeExpiredLifecycleAuditEvents(): Promise<number> {
     const now = validNow(this.now()).toISOString();
     const rows = await this.sql.unsafe(

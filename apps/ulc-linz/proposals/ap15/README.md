@@ -1,28 +1,30 @@
-# AP15 – reviewable masterdata proposals (source work in progress)
+# AP15 – reviewable masterdata proposals (source checkpoint)
 
-Operator decision: newly proposed values are immediately available to all authorized
-trainers. Trainers get only a create-only proposal path, never the existing
-whole-catalog or destructive edit endpoint. AP14 group boundaries and separate
-VideoLab publishing permission remain unchanged.
+Trainer proposals become canonical and immediately available to authorized readers.
+The first-party create-only route uses live tenant membership and capability
+checks; administrator decisions confirm, rename, merge or reject. Existing
+whole-catalog and option mutation routes enforce AP15 ownership/revision guards.
+Historical VideoLab catalog revisions and training snapshots are not rewritten.
+Incompatible reference merges are refused rather than silently losing data.
 
-This source checkpoint contains pure VideoLab catalog decisions, transaction
-primitives for review metadata and person-creation events, and canonical catalog
-adapters for VideoLab create/review and option create/confirm/rename/reject.
-No route or frontend
-currently calls these primitives. The V26 SQL file is a source-only candidate,
-not included in automatic migrations or production admission.
+The admin dashboard lists pending proposals and recent manual athlete/trainer
+creations (including AP14 group creation). No historical backfill and no Excel
+bulk-import event coverage at this checkpoint. The iOS installation hint is not
+part of this change (operator confirmed it is already displayed).
 
-Remaining implementation:
-- integrate first-party session authorization inside the canonical write transaction;
-  trainer-only creation and admin-only decisions, with revocation and tenant tests;
-- complete option adapter tests and implement verified reference merging for all option kinds;
-- test VideoLab revision CAS and complete existing full-catalog writer
-  conflict handling; preserve all historical catalog revisions and measurements;
-- connect admin dashboard, review actions and recent-person creation paths; resolve
-  actor names and group memberships only on authorized reads, no historical backfill;
-- update independent privacy/inventory/retention and schema compatibility contracts;
-  include account/person deletion policy and migration/rollback rehearsal;
-- run complete repository tests and independent exact-HEAD review before a merge;
-  separate database and production approvals remain mandatory.
+The two V26 tables are a source-only candidate; both must be present for AP15
+activation. V25 remains supported; a partially applied schema fails closed.
+Deletion and retention remove person events and actor identity links, not
+canonical option/review outcomes. The privacy overlay is a proposed supplement,
+not a replacement for the pinned independent inventory.
 
-No live DB or provider mutation is authorized by this source checkpoint.
+Before merge/release:
+- Complete repository typecheck, unit and disposable PostgreSQL tests, including
+  existing authorization and historical reference regression checks.
+- Complete Excel-import event coverage if recent-person reporting must include
+  bulk-created people.
+- Finalize independent inventory/K2 backup and restore, least-privilege app and
+  lifecycle role grants, signed V25/V26 compatibility/release admission, and
+  isolated rehearsal. The canonical manifest remains unchanged at this stage.
+- Independent exact-HEAD review and separate source merge, database and production
+  approvals are mandatory. No live database or provider write is authorized.

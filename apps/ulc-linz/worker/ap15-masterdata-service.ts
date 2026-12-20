@@ -11,6 +11,7 @@ import {
   type Ap15VideoKind,
 } from "./ap15-videolab-catalog";
 import { PostgresUlcVideoLabRepository } from "./videolab-postgres";
+import { mergeAp15CurrentOptionReferences } from "./ap15-option-merge";
 import {
   PostgresUlcExerciseOptionRepository, parseUlcExerciseOptionMutation,
   type UlcExerciseOptionKind,
@@ -88,17 +89,17 @@ export class Ap15MasterdataService {
       return {ref:{kind:option.kind,id:option.key,revision:option.revision},value:option};
     });
   }
-  /** These three actions reuse the canonical option validations and locks.
-   * Merge requires a distinct reference-compatibility implementation and is
-   * intentionally absent here until all legacy and standard references are covered.
-   */
+  /** Use existing T29 write locks; merge references before retiring the source. */
   decideOption(actor: Ap15Actor, ref: {kind:UlcExerciseOptionKind; id:string; createdRevision:number},
-    action:"confirm"|"rename"|"reject", expectedRevision:number, name?:string) {
+    action:"confirm"|"rename"|"reject"|"merge", expectedRevision:number, name?:string, target?:{id:string;revision:number}) {
     const expected=revision(expectedRevision);
-    if (action!=="confirm" && action!=="rename" && action!=="reject")
+    if (action!=="confirm" && action!=="rename" && action!=="reject" && action!=="merge")
       throw new Ap15ReviewConflict("AP15_INVALID_STATUS");
     if (action==="rename" ? typeof name!=="string" : name!==undefined)
       throw new Ap15ReviewConflict("AP15_INVALID_NAME");
+    if (action==="merge" ? !target || typeof target.id!=="string" : target!==undefined)
+      throw new Ap15ReviewConflict("AP15_INVALID_MERGE_TARGET");
+    if (target) revision(target.revision);
     return this.reviews.resolve(actor,ref,statusOf(action),tx=>this.auth.review(tx,actor),async tx=>{
       const repo=optionsIn(tx);
       return repo.withWriteLock(actor.organizationId,async()=>{
@@ -106,6 +107,13 @@ export class Ap15MasterdataService {
         const item=rows.find(x=>x.kind===ref.kind&&x.key===ref.id&&x.isActive);
         if (!item || item.revision!==expected) return conflict();
         if (action==="confirm") return {revision:item.revision,value:item};
+        if (action==="merge") {
+          const destination=rows.find(x=>x.kind===ref.kind&&x.key===target!.id&&x.revision===target!.revision);
+          if (!destination) return conflict();
+          await mergeAp15CurrentOptionReferences(tx,actor.organizationId,item,destination);
+          const retired=await repo.save(actor.organizationId,{action:"deactivate",kind:ref.kind,key:ref.id,label:item.label,expectedRevision:expected});
+          return {revision:retired.revision,targetId:destination.key,value:retired};
+        }
         const updated=await repo.save(actor.organizationId,{
           action:action==="rename"?"rename":"deactivate",kind:ref.kind,key:ref.id,
           label:action==="rename"?name:item.label,expectedRevision:expected,

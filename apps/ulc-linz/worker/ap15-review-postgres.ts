@@ -25,7 +25,7 @@ export interface Ap15Pending {
   kind: Ap15ValueKind;
   id: string;
   createdRevision: number;
-  createdBy: string;
+  createdBy: string | null;
   createdAt: string;
 }
 export class Ap15ReviewConflict extends Error {
@@ -55,7 +55,7 @@ function pending(row: Record<string, unknown>): Ap15Pending {
   if (!Number.isFinite(date.getTime())) throw new Ap15ReviewConflict("AP15_INVALID_TIMESTAMP");
   return {
     kind: kind(row.value_kind), id: id(row.value_id), createdRevision: revision(row.created_revision),
-    createdBy: id(row.created_by), createdAt: date.toISOString(),
+    createdBy: row.created_by===null?null:id(row.created_by), createdAt: date.toISOString(),
   };
 }
 
@@ -126,7 +126,7 @@ export class PostgresAp15Review {
     return this.sql.begin(async tx => {
       const result = await create(tx);
       const rows = await tx.unsafe(
-        "INSERT INTO public.ulc_linz_person_created_event(organization_id,person_kind,person_id,created_by) VALUES($1,$2,$3,$4) RETURNING person_id",
+        "INSERT INTO public.ulc_linz_person_created_event(organization_id,person_kind,person_id,created_by,athlete_id,trainer_id) VALUES($1,$2,$3,$4,CASE WHEN $2='athlete' THEN $3 ELSE NULL END,CASE WHEN $2='trainer' THEN $3 ELSE NULL END) RETURNING person_id",
         [org,personKind,id(result.id),identity],
       );
       if (rows.length !== 1) throw new Ap15ReviewConflict("AP15_PERSON_EVENT_NOT_WRITTEN");
@@ -143,4 +143,23 @@ export class PostgresAp15Review {
     );
     return rows.map(pending);
   }
+}
+
+
+/** Compatibility path for existing person-create transactions; neither
+ * event table is assumed present on V25. Partial V26 is rejected. */
+export async function ap15PersonEventsReady(tx:Ap15Transaction):Promise<boolean>{
+  const tables=await tx.unsafe("SELECT to_regclass('public.ulc_linz_masterdata_review') IS NOT NULL AS review, to_regclass('public.ulc_linz_person_created_event') IS NOT NULL AS person");
+  if(tables.length!==1)throw new Ap15ReviewConflict("AP15_SCHEMA_UNKNOWN");
+  if(tables[0]?.review===false&&tables[0]?.person===false)return false;
+  if(tables[0]?.review!==true||tables[0]?.person!==true)throw new Ap15ReviewConflict("AP15_SCHEMA_INCOMPLETE");
+  return true;
+}
+export async function recordAp15PersonCreation(tx:Ap15Transaction,actor:Ap15Actor,personKind:Ap15PersonKind,personId:string):Promise<void>{
+  if(!(await ap15PersonEventsReady(tx)))return;
+  if(personKind!=="athlete"&&personKind!=="trainer")throw new Ap15ReviewConflict("AP15_INVALID_PERSON_KIND");
+  const rows=await tx.unsafe(
+    "INSERT INTO public.ulc_linz_person_created_event(organization_id,person_kind,person_id,created_by,athlete_id,trainer_id) VALUES($1,$2,$3,$4,CASE WHEN $2='athlete' THEN $3 ELSE NULL END,CASE WHEN $2='trainer' THEN $3 ELSE NULL END) RETURNING person_id",
+    [id(actor.organizationId),personKind,id(personId),id(actor.identityId)]);
+  if(rows.length!==1)throw new Ap15ReviewConflict("AP15_PERSON_EVENT_NOT_WRITTEN");
 }

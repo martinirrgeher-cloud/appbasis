@@ -11,6 +11,13 @@ const EXERCISE_OPTIONS_ENDPOINTS={
 };
 const exerciseOptionRoots=[...document.querySelectorAll("[data-exercise-options-source]")];
 const exerciseOptionCaches={catalog:[],masterdata:[]};
+const exerciseOptionProposal={catalog:false,masterdata:false};
+const exerciseOptionProposalBase={catalog:"/api/modules/exercise-catalog/ap15",masterdata:"/api/modules/athletes/ap15"};
+let exerciseOptionEpoch=0;
+document.addEventListener("ulc-ap15-session-reset",()=>{
+ exerciseOptionEpoch++;exerciseOptionProposal.catalog=false;exerciseOptionProposal.masterdata=false;
+ exerciseOptionCaches.catalog=[];exerciseOptionCaches.masterdata=[];exerciseOptionSaving=false;
+});
 let exerciseOptionSaving=false;
 function exerciseOptionMessage(root,kind,text){
  const element=root.querySelector("[data-exercise-options-"+kind+"]");
@@ -66,7 +73,7 @@ function renderExerciseOptionsPanel(root){
  if(toggle)toggle.textContent=option?.isActive?"Deaktivieren":"Wieder aktivieren";
  for(const button of root.querySelectorAll("button")){
    button.disabled=exerciseOptionSaving||
-     (source==="catalog"?!exerciseCatalogCanEdit:!masterdataCanEdit)||
+     (!(source==="catalog"?exerciseCatalogCanEdit:masterdataCanEdit)&&!(button.hasAttribute("data-exercise-options-create-submit")&&exerciseOptionProposal[source]))||
      ((button.hasAttribute("data-exercise-options-rename-submit")||
        button.hasAttribute("data-exercise-options-edit-unit-submit")||
        button.hasAttribute("data-exercise-options-toggle")||
@@ -75,6 +82,10 @@ function renderExerciseOptionsPanel(root){
 }
 async function loadExerciseOptionsPanel(root){
  const source=root.dataset.exerciseOptionsSource;
+ const own=exerciseOptionEpoch;
+ const proposal=await requestJson(exerciseOptionProposalBase[source]+"/access").catch(()=>null);
+ if(own!==exerciseOptionEpoch)return;
+ exerciseOptionProposal[source]=proposal?.canPropose===true&&proposal?.optionsEnabled===true;
  if(source==="catalog"&&exerciseCatalogVocabulary.length){
    exerciseOptionCaches.catalog=exerciseCatalogVocabulary.slice();
    renderExerciseOptionsPanel(root);return;
@@ -82,6 +93,7 @@ async function loadExerciseOptionsPanel(root){
  if(source==="masterdata"&&!masterdataReady)return;
  try {
    const payload=await requestJson(EXERCISE_OPTIONS_ENDPOINTS[source]);
+   if(own!==exerciseOptionEpoch)return;
    if(!Array.isArray(payload?.options))throw new Error("INVALID_EXERCISE_OPTIONS");
    exerciseOptionCaches[source]=payload.options;
    if(source==="catalog")applyExerciseCatalogVocabulary(payload.options);
@@ -95,7 +107,7 @@ async function loadExerciseOptionsPanel(root){
 async function saveExerciseOptionsPanel(root,action){
  const source=root.dataset.exerciseOptionsSource;
  if(exerciseOptionSaving||
-    !(source==="catalog"?exerciseCatalogCanEdit:masterdataCanEdit))return;
+    (!(source==="catalog"?exerciseCatalogCanEdit:masterdataCanEdit)&&!(action==="create"&&exerciseOptionProposal[source])))return;
  const kind=exerciseOptionKinds(root);
  const selectedKey=root.querySelector("[data-exercise-options-existing]")?.value;
  const existing=(exerciseOptionCaches[source]||[]).find(o=>o.kind===kind&&o.key===selectedKey);
@@ -118,13 +130,21 @@ async function saveExerciseOptionsPanel(root,action){
    if(action==="updateUnit")
      data.unit=root.querySelector("[data-exercise-options-edit-unit]")?.value.trim()||"";
  }
+ const own=exerciseOptionEpoch;
+ const proposal=action==="create"&&exerciseOptionProposal[source];
  exerciseOptionSaving=true;
  exerciseOptionMessage(root,"error","");exerciseOptionMessage(root,"success","");
  renderExerciseOptionsPanel(root);
  try {
-   const response=await requestJson(EXERCISE_OPTIONS_ENDPOINTS[source],{
+   let response;
+   if(proposal){
+     await requestJson(exerciseOptionProposalBase[source]+"/options",{method:"POST",body:JSON.stringify({payload:data})});
+     if(own!==exerciseOptionEpoch)return;
+     response=await requestJson(EXERCISE_OPTIONS_ENDPOINTS[source]);
+   }else response=await requestJson(EXERCISE_OPTIONS_ENDPOINTS[source],{
      method:"POST",body:JSON.stringify(data),
    });
+   if(own!==exerciseOptionEpoch)return;
    if(!Array.isArray(response?.options))throw new Error("INVALID_EXERCISE_OPTION_SAVE");
    exerciseOptionCaches[source]=response.options;
    if(source==="catalog")applyExerciseCatalogVocabulary(response.options);
@@ -139,7 +159,7 @@ async function saveExerciseOptionsPanel(root,action){
      if(newLabel)newLabel.value="";
    }
    exerciseOptionMessage(root,"success",{
-     create:"Eintrag hinzugefügt.",
+     create:proposal?"Eintrag sofort verfügbar – Admin-Prüfung offen.":"Eintrag hinzugefügt.",
      rename:"Eintrag umbenannt.",
      activate:"Eintrag wieder aktiviert.",
      deactivate:"Eintrag deaktiviert. Bestehende Übungen bleiben unverändert.",
@@ -147,13 +167,13 @@ async function saveExerciseOptionsPanel(root,action){
      delete:"Ungenutzter Eintrag gelöscht.",
    }[action]||"Änderung gespeichert.");
  }catch(error){
+   if(own!==exerciseOptionEpoch)return;
    exerciseOptionMessage(root,"error",error?.status===409
      ?"Eintrag wird noch verwendet, hat Unterkategorien oder wurde zwischenzeitlich geändert. Bitte prüfen und neu laden."
      :error?.status===403?"Keine Bearbeitungsberechtigung."
      :"Der Eintrag konnte nicht gespeichert werden.");
  }finally{
-   exerciseOptionSaving=false;
-   renderExerciseOptionsPanel(root);
+   if(own===exerciseOptionEpoch){exerciseOptionSaving=false;renderExerciseOptionsPanel(root);}
  }
 }
 for(const root of exerciseOptionRoots){
