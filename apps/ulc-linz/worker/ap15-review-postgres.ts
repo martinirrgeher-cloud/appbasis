@@ -86,12 +86,14 @@ export class PostgresAp15Review {
     actor: Ap15Actor,
     ref: {kind: Ap15ValueKind; id: string; createdRevision: number},
     status: Ap15DecisionStatus,
+    authorize: (tx: Ap15Transaction) => Promise<void>,
     apply: (tx: Ap15Transaction, review: Ap15Pending) => Promise<{revision: number; targetId?: string; value: T}>,
   ): PromiseLike<T> {
     const org = id(actor.organizationId), identity = id(actor.identityId);
     const valueKind = kind(ref.kind), valueId = id(ref.id), expected = revision(ref.createdRevision);
     if (!statuses.includes(status)) throw new Ap15ReviewConflict("AP15_INVALID_STATUS");
     return this.sql.begin(async tx => {
+      await authorize(tx);
       const rows = await tx.unsafe(
         "SELECT value_kind,value_id,created_revision,created_by,created_at FROM public.ulc_linz_masterdata_review WHERE organization_id=$1 AND value_kind=$2 AND value_id=$3 AND created_revision=$4 AND status='pending' FOR UPDATE",
         [org,valueKind,valueId,expected],

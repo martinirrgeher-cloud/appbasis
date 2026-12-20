@@ -42,12 +42,20 @@ describe("AP15 same-transaction write primitives",()=>{
   });
   it("locks pending review then applies catalog mutation then marks resolved",async()=>{
     const events: string[]=[];
-    const result=await new PostgresAp15Review(fake(events)).resolve({organizationId:"club",identityId:"admin"},{kind:"discipline",id:"d",createdRevision:2},"merged",async(tx,review)=>{
+    const result=await new PostgresAp15Review(fake(events)).resolve({organizationId:"club",identityId:"admin"},{kind:"discipline",id:"d",createdRevision:2},"merged",async()=>{events.push("authorize");},async(tx,review)=>{
       expect(review.createdBy).toBe("trainer");await tx.unsafe("CHANGE_VALUE",["club"]);
       return {revision:3,targetId:"target",value:"merged"};
     });
     expect(result).toBe("merged");
-    expect(events).toEqual(["begin","SELECT:club","CHANGE_VALUE:club","UPDATE:club","commit"]);
+    expect(events).toEqual(["begin","authorize","SELECT:club","CHANGE_VALUE:club","UPDATE:club","commit"]);
+  });
+  it("denies before fetching pending review or writing anything",async()=>{
+    const events: string[]=[];
+    try {
+      await new PostgresAp15Review(fake(events)).resolve(actor,{kind:"discipline",id:"d",createdRevision:2},"confirmed",async()=>{throw new Error("DENIED");},async()=>{throw new Error("must not reach canonical callback");});
+      throw new Error("expected deny");
+    } catch(e) {expect((e as Error).message).toBe("DENIED");}
+    expect(events).toEqual(["begin","rollback"]);
   });
   it("records person event in same transaction as creation",async()=>{
     const events: string[]=[];

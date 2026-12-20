@@ -5,17 +5,18 @@ trainers. Trainers get only a create-only proposal path, never the existing
 whole-catalog or destructive edit endpoint. AP14 group boundaries and separate
 VideoLab publishing permission remain unchanged.
 
-This first source checkpoint contains pure VideoLab catalog decisions and transaction
-primitives for review metadata and person-creation events. No route or frontend
+This source checkpoint contains pure VideoLab catalog decisions, transaction
+primitives for review metadata and person-creation events, and canonical catalog
+adapters for VideoLab create/review and option create/confirm/rename/reject.
+No route or frontend
 currently calls these primitives. The V26 SQL file is a source-only candidate,
 not included in automatic migrations or production admission.
 
 Remaining implementation:
 - integrate first-party session authorization inside the canonical write transaction;
   trainer-only creation and admin-only decisions, with revocation and tenant tests;
-- use existing option write-lock and validators with the same transaction for value
-  creation + event; implement verified reference merging for all option kinds;
-- integrate VideoLab revision CAS, pending review and existing full-catalog writer
+- complete option adapter tests and implement verified reference merging for all option kinds;
+- test VideoLab revision CAS and complete existing full-catalog writer
   conflict handling; preserve all historical catalog revisions and measurements;
 - connect admin dashboard, review actions and recent-person creation paths; resolve
   actor names and group memberships only on authorized reads, no historical backfill;
