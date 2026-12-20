@@ -43,6 +43,7 @@ import {
   ULC_KIDS_HTML, ULC_KIDS_CSS, ULC_KIDS_SCRIPT,
 } from "./youth-attendance-ui";
 import { ULC_START_HELP_CSS, ULC_START_HELP_HTML } from "./start-help-ui";
+import { timingCard, timingStats, timingScript } from "./timinglab-ui";
 import { ULC_VIDEOLAB_CSS, ULC_VIDEOLAB_SCRIPT } from "./videolab-ui";
 import { ULC_VIDEOLAB_CATALOG_HTML, ULC_VIDEOLAB_CATALOG_CSS, ULC_VIDEOLAB_CATALOG_SCRIPT } from "./videolab-catalog-ui";
 import { ULC_ROLE_PROFILE_HTML, ULC_ROLE_PROFILE_CSS, ULC_ROLE_PROFILE_SCRIPT } from "./role-profile-ui";
@@ -863,6 +864,7 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
                 <button class="button button--primary" type="button" data-open-view="countdown">Countdown öffnen</button>
               </article>
 
+            ${timingCard}
             <article class="card utility-card">
               <div><p class="eyebrow">Videoanalyse</p><h2>VideoLab – Zeitmessung</h2>
                 <p>Installierbare Handy-App. Nur ausdrücklich bestätigte Messungen freigegebener Athleten werden in die Vereinsstatistik aufgenommen. Videos bleiben am Gerät.</p>
@@ -887,7 +889,9 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
             <button class="button button--primary" id="vl-stats-load" type="button">Aktualisieren</button>
             <p id="vl-stats-status" class="vl-hint" role="status">Noch keine Messungen geladen.</p>
           </div>
+          <h2>Messmethode · VideoLab</h2>
           <div id="vl-stats-results"></div>
+          ${timingStats}
         </section>
 
           ${ULC_USER_ADMIN_HTML}
@@ -5118,6 +5122,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 
 ${ULC_REGISTRATION_CALENDAR_SCRIPT}
 ${ULC_VIDEOLAB_SCRIPT}
+${timingScript}
 ${ULC_VIDEOLAB_CATALOG_SCRIPT}
 ${ULC_ROLE_PROFILE_SCRIPT}
 `;

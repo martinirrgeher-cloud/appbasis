@@ -1,0 +1,14 @@
+{
+  "owner": "ulc-linz",
+  "component": "timinglab",
+  "schemaVersion": 1,
+  "candidate": "timinglab-v1.sql",
+  "migration": "additive",
+  "activated": false,
+  "previousWorkerCompatible": true,
+  "currentWorkerWithoutSchema": "disabled",
+  "newTables": ["ulc_linz_timing_grant", "ulc_linz_timing_attempt"],
+  "foreignTablesChanged": [],
+  "releaseRisk": "CRITICAL",
+  "productionAuthorized": false
+}
