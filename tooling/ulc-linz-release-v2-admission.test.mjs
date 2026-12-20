@@ -1011,7 +1011,7 @@ test("AP17 review classification fails closed outside narrow presentation and in
 test("AP17 single layout squash requires full source, tree, CI and clean review inventory",()=>{
   for(const path of ["apps/ulc-linz/worker/u12-ui.ts","apps/ulc-linz/src/styles.css"]){
     const css=".toolbar { gap:8px; padding:2px; }";
-    const before=path.endsWith(".ts")?"export const ULC_U12_CSS = `"+css+"`;\nrun();":css;
+    const before=path.endsWith(".ts")?"export const ULC_U12_CSS = `"+css+"`;":css;
     const after=before.replace("8px","6px");
     const presentation={base:baseline.sourceSha,head:HEAD,main:SHA,verifiedTree:true,
       verifiedPRGates:true,sources:{[path]:{before,after}}};
@@ -1026,4 +1026,16 @@ test("AP17 single layout squash requires full source, tree, CI and clean review 
       {reviews:[{state:"CHANGES_REQUESTED"}]},{issueComments:[summary(SHA)]},
       {issueComments:undefined},{compare:{...compare,total_commits:2}}])fail({...input,...override});
   }
+});
+
+ test("AP17 rejects ambiguous CSS and executable template contexts",()=>{
+  const cases=[
+    ["apps/ulc-linz/src/styles.css",'.x { content: "{ gap:8px; }"; }'],
+    ["apps/ulc-linz/src/styles.css",'/* .x { gap:8px; } */'],
+    ["apps/ulc-linz/src/styles.css",'.x { background:url(x); gap:8px; }'],
+    ["apps/ulc-linz/src/styles.css",'@media screen { .x { gap:8px; } }'],
+    ["apps/ulc-linz/worker/u12-ui.ts",'/*\nexport const ULC_CSS = `.x { gap:8px; }`;\n*/'],
+    ["apps/ulc-linz/worker/u12-ui.ts",'export const ULC_CSS = `.x { gap:8px; }`;\nrun();'],
+  ];
+  for(const [path,before] of cases)assert.equal(requiresIndependentReview([{path,status:"M"}],{[path]:{before,after:before.replace("8px","6px")}}),true,path);
 });

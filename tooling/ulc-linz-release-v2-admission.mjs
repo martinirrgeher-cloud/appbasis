@@ -73,11 +73,27 @@ export const presentationPath=path=>typeof path==="string"&&!SENSITIVE_COMPONENT
 function layoutOnly(path,before,after){
   if(typeof before!=="string"||typeof after!=="string"||before===after)return false;
   function normalize(source){
-    if(source.includes("\uFFFD")||source.includes("\0"))return null;
-    const layout=css=>css.replace(/([;{]\s*(?:gap|row-gap|column-gap|padding|border-radius)\s*:\s*)(?:[0-9]|[12][0-9]|3[0-2])px(?=\s*[;}])/g,"$1\x00px");
-    if(path.endsWith(".css"))return layout(source);
-    return source.replace(/^export const [A-Z0-9_]+_CSS = \x60([^\x60$\\]*)\x60;/gm,
-      block=>layout(block));
+    // Deliberately narrow grammar: no strings, comments, escapes, functions,
+    // at-rules or nested blocks. Unknown syntax requires independent review.
+    let css=source, prefix="", suffix="";
+    if(!path.endsWith(".css")){
+      const match=/^(\s*export const [A-Z0-9_]+_CSS = \x60)([^\x60]*)(\x60;\s*)$/.exec(source);
+      if(!match)return null;
+      [,prefix,css,suffix]=match;
+    }
+    if(!/^[a-zA-Z0-9_ \t\r\n.#,:;{}%+\-]*$/.test(css))return null;
+    const rules=/\s*[^{};:]+(?:[:][^{};]+)?\{([^{}]*)\}/gy;
+    let pos=0, match;
+    while(pos<css.length&&css.slice(pos).trim()){
+      rules.lastIndex=pos;
+      match=rules.exec(css);
+      if(!match)return null;
+      for(const declaration of match[1].split(";")){
+        if(declaration.trim()&&!/^\s*[a-zA-Z-]+\s*:\s*[a-zA-Z0-9_.#%+\- \t\r\n]+\s*$/.test(declaration))return null;
+      }
+      pos=rules.lastIndex;
+    }
+    return prefix+css.replace(/([;{]\s*(?:gap|row-gap|column-gap|padding|border-radius)\s*:\s*)(?:[0-9]|[12][0-9]|3[0-2])px(?=\s*[;}])/g,"$1\x00px")+suffix;
   }
   const normalized=normalize(before);
   return normalized!==null&&normalized===normalize(after);
