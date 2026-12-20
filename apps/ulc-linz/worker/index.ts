@@ -315,11 +315,11 @@ export function createGeneratedWorker(
             authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
             authorizeStatistics: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode, "videolab_statistics"),
             currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
-            grantCanEdit: (grant) => can(activeRuntime.permissions, {
+            grantCanReadMasterdata: (grant) => can(activeRuntime.permissions, {
               principalId: principalId(grant.identityId),
               capability: capabilityId(
                 roleDataScope.principalPermissionMapping.capabilityNamespace +
-                ":athletes:" + roleDataScope.principalPermissionMapping.editAction,
+                ":athletes:" + roleDataScope.principalPermissionMapping.viewAction,
               ),
             }),
             grantCanEditStatistics: (grant) => can(activeRuntime.permissions, {
