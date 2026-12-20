@@ -20,7 +20,7 @@ export interface VideoLabHttpDependencies {
   authorize(mode: "view" | "edit"): Promise<Response | Scope>;
   authorizeStatistics?(mode: "view" | "edit"): Promise<Response | Scope>;
   currentIdentity(): Promise<Response | Current>;
-  grantCanEdit(grant: { organizationId: string; identityId: string }): Promise<boolean>;
+  grantCanReadMasterdata(grant: { organizationId: string; identityId: string }): Promise<boolean>;
   grantCanEditStatistics?(grant: { organizationId: string; identityId: string }): Promise<boolean>;
 }
 
@@ -79,14 +79,16 @@ export async function videoLabHttpResponse(
   const sub = url.pathname.slice(VIDEO_LAB_API_PREFIX.length);
 
   if (sub === "/link" && request.method === "POST") {
-    // Creating a bearer token requires a current first-party ULC login with athlete edit rights.
+    // Pairing reads only already-authorized masterdata; publishing and catalog edits remain separate.
     if (origin === VIDEO_LAB_ORIGIN) return reply({ error: "ORIGIN_DENIED" }, 403);
-    const scope = await deps.authorize("edit");
+    const scope = await deps.authorize("view");
     if (scope instanceof Response) return scope;
     const current = await deps.currentIdentity();
     if (current instanceof Response) return current;
     const identityId = current.identity.identityId;
     if (typeof identityId !== "string" || !identityId) return reply({ error: "IDENTITY_DENIED" }, 403);
+    if (!(await deps.grantCanReadMasterdata({ organizationId: scope.organizationId, identityId })))
+      return reply({ error: "LINK_PERMISSION_REVOKED" }, 403);
     const grant = await repo.issueGrant(scope.organizationId, identityId);
     if (!grant) return reply({ error: "ACCOUNT_NOT_ELIGIBLE" }, 403);
     const fragment = new URLSearchParams({
@@ -198,7 +200,7 @@ export async function videoLabHttpResponse(
   if (!match || !match[1]) return reply({ error: "LINK_REQUIRED" }, 401, external);
   const grant = await repo.authorize(match[1]);
   if (!grant) return reply({ error: "LINK_EXPIRED" }, 401, external);
-  if (!(await deps.grantCanEdit(grant))) return reply({ error: "LINK_PERMISSION_REVOKED" }, 403, external);
+  if (!(await deps.grantCanReadMasterdata(grant))) return reply({ error: "LINK_PERMISSION_REVOKED" }, 403, external);
 
   if (sub === "/masterdata" && request.method === "GET") {
     if(!(await repo.selectionAvailable()))return reply({error:"VIDEOLAB_SELECTION_MIGRATION_REQUIRED"},503,external);

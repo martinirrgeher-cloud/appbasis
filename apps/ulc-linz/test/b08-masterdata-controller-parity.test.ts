@@ -5,6 +5,7 @@ import { ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT } from "../worker/masterdata-c
 import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-editor-controller-script";
 
 /**
+ * AP14 changes the scoped person editor and catalog row actions.
  * Exact fingerprints of evaluated Masterdata controller JS (AP4.5 approved list-only filtering).
  * The B08 assembly order and authenticated module boundaries are preserved.
  * Only unreachable list actions and repeated successful-write refresh logic
@@ -23,8 +24,8 @@ function beforeAP51(script: string): string {
 
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
-    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 50051, "8122e0a6e07b2084"],
-    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 50302, "308decde378f0034"],
+    ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 50090, "38ba94ef069e82c1"],
+    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 53046, "609e85d53d93644b"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     const historical = _area === "Stammdaten-Import und Traineridentität" ? beforeAP51(script) : script;
     expect(historical.length).toBe(count);
@@ -33,7 +34,9 @@ describe("B08 Masterdata controllers preserve original app script", () => {
   });
 
   it("VL-M03 extends only the central catalog tab navigation and open event", () => {
-    const current = beforeAP51(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT);
+    const current = beforeAP51(ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT)
+      .replace('    if (masterdataCanEditPerson("athlete",athlete)) {', '    if (masterdataCanEdit && athlete?.isActive !== false) {')
+      .replace("      actions.append(edit);\n      if (masterdataCanEdit) actions.append(remove);", "      actions.append(edit, remove);");
     expect(current.split(',"video-distance-schemas"')).toHaveLength(5);
     expect(current.split(' || target==="video-distance-schemas"')).toHaveLength(2);
     const script = current.replaceAll(',"video-distance-schemas"',"").replace(' || target==="video-distance-schemas"',"");

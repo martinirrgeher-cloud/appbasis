@@ -15,7 +15,7 @@ import {
   type UlcLinzSecurityEventLogger,
 } from "./security-events";
 
-export type UlcLinzYouthModuleId = "u12" | "u14";
+export type UlcLinzYouthModuleId = "u12" | "u14" | "irrgeher";
 
 type SqlParameter = string | number | boolean | null;
 
@@ -203,12 +203,13 @@ export function createUlcLinzYouthModuleAccessService(moduleId: UlcLinzYouthModu
 
 function assertYouthCapabilityContract(moduleId: UlcLinzYouthModuleId): void {
   const mapping = roleDataScope.principalPermissionMapping;
+  const templateModuleId = moduleId === "irrgeher" ? "kindertraining" : moduleId;
   if (
     !roleDataScope.permissionTemplates.kindertrainer.view.includes(
-      moduleId,
+      templateModuleId,
     ) ||
     !roleDataScope.permissionTemplates.kindertrainer.edit.includes(
-      moduleId,
+      templateModuleId,
     ) ||
     mapping.capabilityNamespace !== "ulc-linz:module" ||
     mapping.viewAction !== "view" ||

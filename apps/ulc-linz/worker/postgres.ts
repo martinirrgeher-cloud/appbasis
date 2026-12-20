@@ -4,6 +4,8 @@ import {
 } from "@appbasis/athletes";
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
 import { createUlcAthleteGroupAssignment, endUlcAthleteGroupAssignment } from "./athlete-group-assignment-postgres";
+import { PostgresUlcGroupMasterdata } from "./group-masterdata-postgres";
+import { createUlcLinzYouthModuleAccessService } from "./youth-module-access";
 import { createPostgresDatabase } from "@appbasis/database/postgres-runtime";
 import {
   createPostgresIdentityApplicationRuntime,
@@ -141,6 +143,7 @@ export interface GeneratedPostgresApplicationRuntime {
   permissions: PermissionStore;
   countdownAccess: UlcLinzCountdownAccessService;
   athletesAccess: UlcLinzAthletesAccessService;
+  groupMasterdata?: PostgresUlcGroupMasterdata;
   videoLabStatisticsAccess?: UlcLinzAthletesAccessService;
   /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
   videoLab?: PostgresUlcVideoLabRepository;
@@ -369,6 +372,9 @@ export async function createGeneratedPostgresApplicationRuntime(
     const selfRegistrationAccess =
       createUlcLinzSelfRegistrationAccessService({
         staff: kindertrainingAccess,
+        irrgeherStaff: createUlcLinzYouthModuleAccessService("irrgeher", {
+          sql: applicationSql, permissions, memberships: scopes, subjectScopes: scopes, securityEvents,
+        }),
         sql: applicationSql,
         permissions,
         memberships: scopes,
@@ -865,6 +871,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       permissions,
       countdownAccess,
       athletesAccess,
+      groupMasterdata: new PostgresUlcGroupMasterdata(applicationSql),
       videoLabStatisticsAccess,
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       exerciseCatalogAccess,
@@ -880,7 +887,12 @@ export async function createGeneratedPostgresApplicationRuntime(
       userAdminOverview: new PostgresUlcLinzUserAdminOverview(applicationSql),
       userAdminAccounts: new UlcLinzUserAccountService(applicationSql, identityRuntime.hashTemporaryPassword),
       userAdminAccess: new UlcLinzTrainerUserAccessService(applicationSql, permissions, accessAdministration),
-      roleProfiles: new PostgresUlcRoleProfileCatalog(applicationSql),
+      roleProfiles: new PostgresUlcRoleProfileCatalog(applicationSql, async()=>{
+        const rows=await applicationSql.unsafe("SELECT capability_id FROM appbasis_permission_capability WHERE capability_id IN ('ulc-linz:module:irrgeher:view','ulc-linz:module:irrgeher:edit') ORDER BY capability_id");
+        if(rows.length===0)return false;
+        if(rows.length===2 && rows[0]?.capability_id==='ulc-linz:module:irrgeher:edit' && rows[1]?.capability_id==='ulc-linz:module:irrgeher:view')return true;
+        throw new Error('Incomplete Irrgeher permission migration');
+      }),
       trainerIdentityLinks,
       trainerUserProvisioning,
       athleteUserProvisioning,

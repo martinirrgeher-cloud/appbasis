@@ -13,6 +13,7 @@ import {
 } from "@appbasis/permissions";
 
 import roleDataScope from "./role-data-scope.json";
+import { irrgeherPermissionReady } from "./irrgeher-permissions";
 import {
   type PostgresUlcLinzTrainerIdentityLinks,
   type UlcLinzTrainerIdentityBinding,
@@ -334,7 +335,7 @@ async function ensureTrainerAccess({
   if (current === null) blocked();
 
   const trainerRole = roleId(roleDataScope.runtimeRoleIds.trainer);
-  const grants = trainerCapabilities();
+  const grants = trainerCapabilities(await irrgeherPermissionReady(permissions));
   if (
     !(
       current.roleIds.length === 0 ||
@@ -408,7 +409,7 @@ function isStalePrincipalAccess(error: unknown): boolean {
   );
 }
 
-function trainerCapabilities() {
+function trainerCapabilities(irgReady: boolean) {
   const mapping = roleDataScope.principalPermissionMapping;
   return Object.freeze(
     [
@@ -418,6 +419,7 @@ function trainerCapabilities() {
       capabilityId(
         `${mapping.capabilityNamespace}:kindertraining:${mapping.editAction}`,
       ),
+      ...(irgReady ? [capabilityId("ulc-linz:module:irrgeher:view"),capabilityId("ulc-linz:module:irrgeher:edit")] : []),
     ].sort((left, right) => String(left).localeCompare(String(right))),
   );
 }

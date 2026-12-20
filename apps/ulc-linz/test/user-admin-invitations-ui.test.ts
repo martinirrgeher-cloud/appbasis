@@ -289,7 +289,7 @@ it("keeps trainer choice disabled when the roster refresh fails", async () => {
   expect(showMessage).toHaveBeenCalledWith({}, "Trainer und Athleten konnten nicht geladen werden.");
 });
 
-it("groups attendance permissions as Kindertraining, U12, U14 while preserving all ten selectors", () => {
+it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while preserving all eleven selectors", () => {
   const script = ULC_USER_ADMIN_SCRIPT;
   const start = script.indexOf("function userAdminAccessChoices() {");
   const end = script.indexOf("\nasync function saveUserAdminAccess(", start);
@@ -340,20 +340,20 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
   expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
   expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
   const rows = accessList.children.filter(child => child.tag === "div");
-  expect(rows).toHaveLength(10);
+  expect(rows).toHaveLength(11);
   expect(rows.find(row=>row.children[1]?.dataset.userAccessModule==="videolab_statistics")?.children[0]?.textContent).toBe("Statistik · Zeitmessung");
   expect(rows.map(row => [
     row.children[1]?.dataset.userAccessModule,
     row.children[0]?.textContent,
   ])).toEqual(ULC_USER_ACCESS_MODULES.map(module => [module.key, module.label]));
-  expect(rows.slice(0, 3).map(row => row.children[0]?.textContent)).toEqual([
-    "Kindertraining", "U12", "U14",
+  expect(rows.slice(0, 4).map(row => row.children[0]?.textContent)).toEqual([
+    "Kindertraining", "U12", "U14", "Irrgeher",
   ]);
   expect(rows[1]?.children[1]?.value).toBe("edit");
   expect(rows[0]?.children[1]?.value).toBe("none");
   expect(rows[2]?.children[1]?.value).toBe("none");
   expect(accessList.children[0]?.textContent).toBe("Anwesenheit");
-  expect(accessList.children[4]?.textContent).toBe("Weitere Module");
+  expect(accessList.children[5]?.textContent).toBe("Weitere Module");
   expect(elements.accessSave.disabled).toBe(true);
   expect(elements.profileStatus.textContent).toContain("Individuelle");
   const u12 = rows[1]!;
@@ -367,6 +367,7 @@ it("groups attendance permissions as Kindertraining, U12, U14 while preserving a
   elements.profile.value = "kindertrainer";
   render.applyUserAdminPermissionProfile();
   expect(elements.profileStatus.textContent).toBe("Entwurf: Kindertrainer");
-  expect(render.userAdminAccessChangeCount()).toBe(3);
+  expect(render.userAdminAccessChangeCount()).toBe(4);
+  expect(rows.find(row => row.children[1]?.dataset.userAccessModule === "irrgeher")?.children[1]?.value).toBe("edit");
   expect(elements.accessSave.disabled).toBe(false);
 });

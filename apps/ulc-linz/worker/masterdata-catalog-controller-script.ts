@@ -805,7 +805,7 @@ function renderMasterdataAthleteContacts(snapshot, athleteId = masterdataAthlete
     ].filter(Boolean).join(" · ");
     row.append(title, meta);
 
-    if (masterdataCanEdit && athlete?.isActive !== false) {
+    if (masterdataCanEditPerson("athlete",athlete)) {
       const actions = document.createElement("div");
       actions.className = "masterdata-row__actions";
 
@@ -825,7 +825,8 @@ function renderMasterdataAthleteContacts(snapshot, athleteId = masterdataAthlete
       remove.setAttribute("aria-label", "Kontakt löschen");
       remove.addEventListener("click", () => void deleteMasterdataAthleteContact(contact));
 
-      actions.append(edit, remove);
+      actions.append(edit);
+      if (masterdataCanEdit) actions.append(remove);
       row.append(actions);
     }
     container.append(row);

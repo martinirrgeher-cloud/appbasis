@@ -315,11 +315,11 @@ export function createGeneratedWorker(
             authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
             authorizeStatistics: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode, "videolab_statistics"),
             currentIdentity: () => identityHttp.resolveCurrentIdentity(request),
-            grantCanEdit: (grant) => can(activeRuntime.permissions, {
+            grantCanReadMasterdata: (grant) => can(activeRuntime.permissions, {
               principalId: principalId(grant.identityId),
               capability: capabilityId(
                 roleDataScope.principalPermissionMapping.capabilityNamespace +
-                ":athletes:" + roleDataScope.principalPermissionMapping.editAction,
+                ":athletes:" + roleDataScope.principalPermissionMapping.viewAction,
               ),
             }),
             grantCanEditStatistics: (grant) => can(activeRuntime.permissions, {
@@ -1416,7 +1416,7 @@ async function selfRegistrationResponse(
           access.organizationId, access.athleteId, groupId, sessionDate,
         );
         return Response.json(
-          { roster },
+          { roster: access.canEdit === false ? {...roster,canEdit:false} : roster },
           { headers: { "cache-control": "private, no-store" } },
         );
       }
@@ -1425,7 +1425,8 @@ async function selfRegistrationResponse(
         const week = await runtime.selfRegistration.listWeek(
           access.organizationId, access.athleteId, url.searchParams.get("weekStart")!,
         );
-        return Response.json(week, { headers: { "cache-control": "private, no-store" } });
+        const payload = access.canEdit === false ? {...week,weeks:week.weeks.map(group=>({...group,days:group.days.map(day=>({...day,options:day.options.map(option=>({...option,registrationWindow:{...option.registrationWindow,mayEdit:false}}))}))}))} : week;
+        return Response.json(payload, { headers: { "cache-control": "private, no-store" } });
       }
       const sessionDate = selfRegistrationQuery(url);
       const options = access.athleteId === null ? [] : await runtime.selfRegistration.listOptions(
@@ -4937,8 +4938,11 @@ async function athletesModuleResponse(
     return athletesMethodNotAllowed();
   }
 
-  const access = await authorizeAthletesRequest(request, runtime, url, "view");
-  if (access instanceof Response) return access;
+  const global = await authorizeAthletesRequest(request, runtime, url, "view");
+  const scoped = (global instanceof Response ? global.status === 403 : !global.canEdit)
+    ? await resolveGroupMasterdata(request, runtime, url) : null;
+  if (global instanceof Response && (global.status !== 403 || scoped === null)) return global;
+  const access = global instanceof Response ? {organizationId: scoped!.scope.organizationId, canEdit:false} : global;
 
   return Response.json({
     module: {
@@ -4950,6 +4954,7 @@ async function athletesModuleResponse(
       view: true,
       edit: access.canEdit,
       organizationId: access.organizationId,
+      ...(scoped === null ? {} : { groupEdit: true, groupIds: scoped.scope.groupIds, groupOnly: global instanceof Response }),
     },
   });
 }
@@ -5193,6 +5198,19 @@ async function athletesImportApplyResponse(
   }
 }
 
+async function resolveGroupMasterdata(request:Request,runtime:GeneratedPostgresApplicationRuntime,url:URL) {
+  if (!runtime.groupMasterdata) return null;
+  const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+  const current=await identityHttp.resolveCurrentIdentity(request);
+  if(current instanceof Response)return null;
+  try {
+    return {current,scope:await runtime.groupMasterdata.access(current)};
+  } catch(error) {
+    if(error instanceof UlcLinzAuthorizationDeniedError || isPasswordChangeRequiredError(error))return null;
+    throw error;
+  }
+}
+
 async function athletesMasterdataResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
@@ -5203,7 +5221,18 @@ async function athletesMasterdataResponse(
   }
 
   const access = await authorizeAthletesRequest(request, runtime, url, "view");
-  if (access instanceof Response) return access;
+  if (access instanceof Response) {
+    if (access.status !== 403) return access;
+    const scoped = await resolveGroupMasterdata(request, runtime, url);
+    if (!scoped) return access;
+    try {
+      const result = await runtime.groupMasterdata!.read(scoped.current);
+      return Response.json({masterdata:result.masterdata}, {headers:{"cache-control":"private, no-store"}});
+    } catch (error) {
+      if (error instanceof UlcLinzAuthorizationDeniedError) return access;
+      throw error;
+    }
+  }
 
   const masterdata = await runtime.athleteMasterdata.readOrganizationSnapshot(
     access.organizationId,
@@ -5223,11 +5252,16 @@ async function athletesMasterdataMutationResponse(
     return athletesMutationMethodNotAllowed();
   }
 
-  const access = await authorizeAthletesRequest(request, runtime, url, "edit");
-  if (access instanceof Response) return access;
-
+  const global = await authorizeAthletesRequest(request, runtime, url, "edit");
   const base = "/api/modules/athletes/masterdata/";
   const route = url.pathname.slice(base.length);
+  const scopedRoutes = new Set(["athletes/create-complete","trainers","athlete-contacts","athlete-group-memberships","athlete-group-memberships/end","trainer-group-memberships"]);
+  const scopedAllowed = scopedRoutes.has(route) || /^(athletes|trainers|athlete-contacts)\/[^/]+\/update$/.test(route);
+  const scoped = global instanceof Response && global.status === 403 && scopedAllowed
+    ? await resolveGroupMasterdata(request, runtime, url) : null;
+  if (global instanceof Response && scoped === null) return global;
+  const access = global instanceof Response ? {organizationId:scoped!.scope.organizationId,canEdit:false} : global;
+  const groupService = runtime.groupMasterdata;
 
   try {
     if (route === "training-groups") {
@@ -5300,9 +5334,7 @@ async function athletesMasterdataMutationResponse(
               (typeof contact.priority === "number" && Number.isInteger(contact.priority)));
         })
       ) throw new InvalidAthletesRequestError();
-      const athlete = await runtime.athleteMasterdata.createAthleteComplete(
-        access.organizationId,
-        {
+      const completeInput = {
           athlete: {
             firstName: body.firstName,
             lastName: body.lastName,
@@ -5319,8 +5351,10 @@ async function athletesMasterdataMutationResponse(
             priority?: number;
             notes?: string | null;
           }[],
-        },
-      );
+        };
+      if (scoped && (completeInput.groupId === null || completeInput.startedOn === null)) return invalidAthletesMasterdata();
+      const athlete = scoped ? await groupService!.createAthlete(scoped.current, {...completeInput,groupId:completeInput.groupId!,startedOn:completeInput.startedOn!}) :
+        await runtime.athleteMasterdata.createAthleteComplete(access.organizationId, completeInput);
       return Response.json(athlete, { status: 201 });
     }
 
@@ -5354,10 +5388,9 @@ async function athletesMasterdataMutationResponse(
         "phone",
         "email",
         "notes",
-      ]);
-      const trainer = await runtime.athleteMasterdata.createTrainer(
-        access.organizationId,
-        {
+        ...(scoped ? ["groupId"] : []),
+      ], scoped ? ["firstName","lastName","groupId"] : []);
+      const trainerInput = {
           firstName: body.firstName as string,
           lastName: body.lastName as string,
           ...(body.phone === undefined
@@ -5369,8 +5402,9 @@ async function athletesMasterdataMutationResponse(
           ...(body.notes === undefined
             ? {}
             : { notes: body.notes as string | null }),
-        },
-      );
+        };
+      if (scoped) return Response.json(await groupService!.createTrainer(scoped.current,{trainer:trainerInput,groupId:body.groupId as string}),{status:201});
+      const trainer = await runtime.athleteMasterdata.createTrainer(access.organizationId,trainerInput);
       return Response.json({ trainer }, { status: 201 });
     }
 
@@ -5388,10 +5422,7 @@ async function athletesMasterdataMutationResponse(
         ],
         ["athleteId", "contactName", "phone"],
       );
-      const contact = await runtime.athleteMasterdata.createAthleteContact(
-        access.organizationId,
-        body.athleteId as string,
-        {
+      const contactInput = {
           contactName: body.contactName as string,
           ...(body.relationship === undefined
             ? {}
@@ -5406,8 +5437,8 @@ async function athletesMasterdataMutationResponse(
           ...(body.notes === undefined
             ? {}
             : { notes: body.notes as string | null }),
-        },
-      );
+        };
+      const contact = scoped ? await groupService!.createContact(scoped.current,body.athleteId as string,contactInput) : await runtime.athleteMasterdata.createAthleteContact(access.organizationId,body.athleteId as string,contactInput);
       if (contact === null) return athletesNotFound();
       return Response.json({ contact }, { status: 201 });
     }
@@ -5417,7 +5448,7 @@ async function athletesMasterdataMutationResponse(
       if (typeof body.athleteId !== "string" || !validRequestIdentifier(body.athleteId) ||
           typeof body.groupId !== "string" || !validRequestIdentifier(body.groupId)) return invalidAthletesMasterdata();
       if (!runtime.athleteMasterdata.endAthleteGroupMembership) return Response.json({ error: "UNAVAILABLE" }, { status: 503 });
-      const ended = await runtime.athleteMasterdata.endAthleteGroupMembership(access.organizationId, body.athleteId, body.groupId);
+      const ended = scoped ? await groupService!.endAthleteGroup(scoped.current,body.athleteId,body.groupId) : await runtime.athleteMasterdata.endAthleteGroupMembership(access.organizationId, body.athleteId, body.groupId);
       return ended ? Response.json({ ended: true }) : athletesNotFound();
     }
 
@@ -5428,18 +5459,15 @@ async function athletesMasterdataMutationResponse(
         "startedOn",
         "endedOn",
       ]);
-      const membership =
-        await runtime.athleteMasterdata.createAthleteGroupMembership(
-          access.organizationId,
-          {
+      const input = {
             athleteId: body.athleteId as string,
             groupId: body.groupId as string,
             startedOn: body.startedOn as string,
             ...(body.endedOn === undefined
               ? {}
               : { endedOn: body.endedOn as string | null }),
-          },
-        );
+          };
+      const membership = scoped ? await groupService!.addAthleteGroup(scoped.current,input) : await runtime.athleteMasterdata.createAthleteGroupMembership(access.organizationId,input);
       return Response.json({ membership }, { status: 201 });
     }
 
@@ -5448,14 +5476,11 @@ async function athletesMasterdataMutationResponse(
         "trainerId",
         "groupId",
       ]);
-      const membership =
-        await runtime.athleteMasterdata.createTrainerGroupMembership(
-          access.organizationId,
-          {
+      const input = {
             trainerId: body.trainerId as string,
             groupId: body.groupId as string,
-          },
-        );
+          };
+      const membership = scoped ? await groupService!.addTrainerGroup(scoped.current,input) : await runtime.athleteMasterdata.createTrainerGroupMembership(access.organizationId,input);
       return Response.json({ membership }, { status: 201 });
     }
 
@@ -5483,19 +5508,15 @@ async function athletesMasterdataMutationResponse(
           "notes",
         ],
       );
-      const contact = await runtime.athleteMasterdata.updateAthleteContact(
-        access.organizationId,
-        body.athleteId as string,
-        id,
-        {
+      const input = {
           contactName: body.contactName as string,
           relationship: body.relationship as string | null,
           phone: body.phone as string,
           isEmergency: body.isEmergency as boolean,
           priority: body.priority as number,
           notes: body.notes as string | null,
-        },
-      );
+        };
+      const contact = scoped ? await groupService!.updateContact(scoped.current,body.athleteId as string,id,input) : await runtime.athleteMasterdata.updateAthleteContact(access.organizationId,body.athleteId as string,id,input);
       if (contact === null) return athletesNotFound();
       return Response.json({ contact });
     }
@@ -5527,16 +5548,13 @@ async function athletesMasterdataMutationResponse(
           ["firstName", "lastName", "birthYear", "notes"],
           ["firstName", "lastName", "birthYear", "notes"],
         );
-        const athlete = await runtime.athleteMasterdata.updateAthlete(
-          access.organizationId,
-          id,
-          {
+        const input = {
             firstName: body.firstName as string,
             lastName: body.lastName as string,
             birthYear: body.birthYear as number | null,
             notes: body.notes as string | null,
-          },
-        );
+          };
+        const athlete = scoped ? await groupService!.updateAthlete(scoped.current,id,input) : await runtime.athleteMasterdata.updateAthlete(access.organizationId,id,input);
         if (athlete === null) return athletesNotFound();
         return Response.json({ athlete });
       }
@@ -5547,17 +5565,14 @@ async function athletesMasterdataMutationResponse(
           ["firstName", "lastName", "phone", "email", "notes"],
           ["firstName", "lastName", "phone", "email", "notes"],
         );
-        const trainer = await runtime.athleteMasterdata.updateTrainer(
-          access.organizationId,
-          id,
-          {
+        const input = {
             firstName: body.firstName as string,
             lastName: body.lastName as string,
             phone: body.phone as string | null,
             email: body.email as string | null,
             notes: body.notes as string | null,
-          },
-        );
+          };
+        const trainer = scoped ? await groupService!.updateTrainer(scoped.current,id,input) : await runtime.athleteMasterdata.updateTrainer(access.organizationId,id,input);
         if (trainer === null) return athletesNotFound();
         return Response.json({ trainer });
       }
@@ -5621,6 +5636,10 @@ async function athletesMasterdataMutationResponse(
 
     return athletesNotFound();
   } catch (error) {
+    if (error instanceof UlcLinzAuthorizationDeniedError && scoped) {
+      recordUlcLinzSecurityEvent(runtime.securityEvents,{eventType:"authorization.denied",actorPrincipalId:scoped.current.identity.identityId,organizationId:access.organizationId,action:"edit",targetId:"athletes",reasonCode:"scope-denied"});
+      return Response.json({error:{code:error.code,message:"Stammdaten access denied."}},{status:403});
+    }
     if (error instanceof MasterdataValidationError) {
       return invalidAthletesMasterdata();
     }

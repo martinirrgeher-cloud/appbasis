@@ -9,6 +9,7 @@ import {
 } from "@appbasis/permissions";
 
 import roleDataScope from "./role-data-scope.json";
+import { irrgeherPermissionReady, legacyIrrgeherStaffLevel } from "./irrgeher-permissions";
 import {
   ULC_USER_ACCESS_MODULES,
   ULC_PERMISSION_EDITABLE_BY_ROLE,
@@ -113,6 +114,7 @@ export class UlcLinzTrainerUserAccessService {
     const grants = new Set(found.principal.grants.map(String));
     const revokes = new Set(found.principal.revokes.map(String));
     const effective = (id: string) => !revokes.has(id) && (grants.has(id) || roleCaps.has(id));
+    const irgReady = await irrgeherPermissionReady(this.permissions);
     return Object.freeze({
       userId,
       username: found.username,
@@ -120,6 +122,8 @@ export class UlcLinzTrainerUserAccessService {
       editable: found.editable,
       profiles: permissionPresetsForRole(found.sourceRole),
       modules: Object.freeze(ULC_TRAINER_ACCESS_MODULES.map((module) => {
+        if(module.key==="irrgeher" && !irgReady) return Object.freeze({key:module.key,label:module.label,
+          level:irgLegacyLevel(found.sourceRole,effective),editable:false});
         const view = effective(moduleCapability(module.key, "view"));
         const edit = effective(moduleCapability(module.key, "edit"));
         return Object.freeze({
@@ -159,7 +163,8 @@ export class UlcLinzTrainerUserAccessService {
       throw new UlcUserAccessError("STALE");
     }
 
-    const editableModules = ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole];
+    const irgReady = await irrgeherPermissionReady(this.permissions);
+    const editableModules = ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].filter(key=>key!=="irrgeher" || irgReady);
     const managedCapabilities = new Set(
       ULC_TRAINER_ACCESS_MODULES.filter(module => editableModules.includes(module.key)).flatMap((module) => [
         moduleCapability(module.key, "view"),
@@ -179,7 +184,9 @@ export class UlcLinzTrainerUserAccessService {
         const edit = moduleCapability(choice.key, "edit");
         const canView = !existingRevokes.has(view) && (existingGrants.has(view) || defaults.has(view));
         const canEdit = !existingRevokes.has(edit) && (existingGrants.has(edit) || defaults.has(edit));
-        const level = !canView ? "none" : canEdit ? "edit" : "view";
+        const level = choice.key === "irrgeher" && !irgReady
+          ? irgLegacyLevel(found.sourceRole,id=>!existingRevokes.has(id)&&(existingGrants.has(id)||defaults.has(id)))
+          : !canView ? "none" : canEdit ? "edit" : "view";
         if (choice.level !== level) throw new UlcUserAccessError("DENIED");
         continue;
       }
@@ -222,6 +229,9 @@ export class UlcLinzTrainerUserAccessService {
   }
 }
 
+function irgLegacyLevel(sourceRole:UlcUserSourceRole,effective:(id:string)=>boolean):UlcUserAccessChoice {
+  return sourceRole==="trainer" || sourceRole==="admin" ? legacyIrrgeherStaffLevel(effective(moduleCapability("kindertraining","view")),effective(moduleCapability("kindertraining","edit"))) : "none";
+}
 function moduleCapability(moduleKey: string, action: "view" | "edit"): string {
   return roleDataScope.principalPermissionMapping.capabilityNamespace +
     ":" + moduleKey + ":" + action;

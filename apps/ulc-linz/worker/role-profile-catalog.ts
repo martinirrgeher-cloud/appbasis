@@ -67,6 +67,17 @@ export function parseRoleProfile(value:unknown):UlcRoleProfile {
 export function initialRoleProfiles():readonly UlcRoleProfile[] {
   return ULC_PERMISSION_PRESETS.map(p=>({...p,active:true}));
 }
+/** AP5.1 stored snapshots are immutable. Adapt their one older module shape
+ * at read time; all new writes still require the complete current schema. */
+export function upgradeLegacyRoleProfile(value:unknown):unknown {
+  const x=record(value);
+  if(!Array.isArray(x.modules) || x.modules.length!==ULC_USER_ACCESS_MODULES.length-1) return value;
+  if(x.modules.some(m=>record(m).key==="irrgeher"))return value;
+  const legacy=x.modules.find(m=>record(m).key==="kindertraining");
+  // Old staff needed edit for matrix read; never turn a historical view-only profile into access.
+  const level=(x.sourceRole==="trainer"||x.sourceRole==="admin") && legacy && record(legacy).level==="edit" ? "edit" : "none";
+  return {...x,modules:[...x.modules,{key:"irrgeher",level}]};
+}
 export function validateRoleProfiles(value:unknown):readonly UlcRoleProfile[] {
   if(!Array.isArray(value)||value.length<BUILTIN_IDS.size||value.length>MAX_PROFILES)return invalid();
   const profiles=value.map(parseRoleProfile);
@@ -87,7 +98,7 @@ export function roleProfileOptions() {
   }))};
 }
 export class PostgresUlcRoleProfileCatalog {
-  constructor(private readonly sql:UlcUserAccessSql) {}
+  constructor(private readonly sql:UlcUserAccessSql, private readonly irrgeherReady:()=>Promise<boolean> = async()=>true) {}
   async read(organizationId:string):Promise<UlcRoleProfileCatalog> {
     if(!identifier(organizationId))return invalid();
     // Worker-first rollout: only a genuinely absent relation may use the
@@ -101,7 +112,8 @@ export class PostgresUlcRoleProfileCatalog {
     const row=rows[0];
     if(rows.length!==1||!row||typeof row.revision!=="number"||
       !Number.isInteger(row.revision)||row.revision<1)return invalid();
-    return {available:true,revision:row.revision,profiles:validateRoleProfiles(row.profiles)};
+    const profiles=Array.isArray(row.profiles)?row.profiles.map(upgradeLegacyRoleProfile):row.profiles;
+    return {available:true,revision:row.revision,profiles:validateRoleProfiles(profiles)};
   }
   async save(organizationId:string,actorPrincipalId:string,input:unknown):Promise<UlcRoleProfileCatalog> {
     if(!identifier(organizationId)||!identifier(actorPrincipalId))return invalid();
@@ -109,7 +121,11 @@ export class PostgresUlcRoleProfileCatalog {
     keys(body,["expectedRevision","profile"]);
     const expected=body.expectedRevision;
     if(typeof expected!=="number"||!Number.isInteger(expected)||expected<0||expected>=2147483647)return invalid();
-    const profile=parseRoleProfile(body.profile);
+    const submitted=parseRoleProfile(body.profile);
+    const ready=await this.irrgeherReady();
+    const legacyShape=(p:UlcRoleProfile)=>({...p,modules:p.modules.filter(m=>m.key!=="irrgeher")});
+    const profile=ready?submitted:parseRoleProfile(upgradeLegacyRoleProfile(legacyShape(submitted)));
+    if(!ready && JSON.stringify(submitted)!==JSON.stringify(profile))throw new UlcRoleProfileError("UNAVAILABLE");
     const current=await this.read(organizationId);
     if(!current.available)throw new UlcRoleProfileError("UNAVAILABLE");
     if(current.revision!==expected)throw new UlcRoleProfileError("STALE");
@@ -128,7 +144,7 @@ export class PostgresUlcRoleProfileCatalog {
       "INSERT INTO "+TABLE+" (organization_id,revision,profiles,actor_principal_id) "+
       "SELECT $1,$2::integer+1,$3::jsonb,$4 WHERE $2::integer=COALESCE((SELECT max(revision) FROM "+TABLE+
       " WHERE organization_id=$1),0) ON CONFLICT(organization_id,revision) DO NOTHING RETURNING revision",
-      [organizationId,expected,JSON.stringify(profiles),actorPrincipalId]);
+      [organizationId,expected,JSON.stringify(ready?profiles:profiles.map(legacyShape)),actorPrincipalId]);
     if(rows.length===0)throw new UlcRoleProfileError("STALE");
     if(rows.length!==1||rows[0]?.revision!==expected+1)return invalid();
     return {available:true,revision:expected+1,profiles};

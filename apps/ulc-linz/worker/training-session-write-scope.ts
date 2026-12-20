@@ -169,7 +169,7 @@ export async function assertUlcLiveRegistrationScope(
   if (input.proxyActorAthleteId === null) {
     if (groupId !== IRG_GROUP_ID) throw new UlcTrainingScopeWriteBlockedError();
     return assertUlcLiveTrainingWriterActor(sql, {
-      organizationId, groupId, moduleId: "kindertraining", authenticatedIdentityId: identityId,
+      organizationId, groupId, moduleId: "kindertraining", authenticatedIdentityId: identityId, irrgeherRegistration:true,
     });
   }
   const actingAthlete = proxyId ?? athleteId;

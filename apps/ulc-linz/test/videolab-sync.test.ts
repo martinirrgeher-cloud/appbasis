@@ -73,7 +73,7 @@ describe("VideoLab endpoint isolation", () => {
     repository,
     authorize: vi.fn(async () => ({ organizationId: "club", canEdit: true })),
     currentIdentity: vi.fn(async () => ({ identity: { identityId: "trainer" } })),
-    grantCanEdit: vi.fn(async () => true),
+    grantCanReadMasterdata: vi.fn(async () => true),
     grantCanEditStatistics: vi.fn(async () => true),
     authorizeStatistics: vi.fn(async () => ({ organizationId: "club", canEdit: true })),
   };
@@ -154,12 +154,12 @@ describe("VideoLab endpoint isolation", () => {
       .toBe("https://holy-base-908c.martin-irrgeher.workers.dev");
   });
 
-  it("blocks an already-paired device when the athlete edit grant is revoked", async () => {
+  it("blocks an already-paired device when the masterdata read grant is revoked", async () => {
     const response = await videoLabHttpResponse(new Request(url, {
       method: "POST",
       headers: { Authorization: "Bearer " + "b".repeat(64), Origin: "https://holy-base-908c.martin-irrgeher.workers.dev" },
       body: JSON.stringify(valid),
-    }), url, { ...deps, grantCanEdit: vi.fn(async () => false) });
+    }), url, { ...deps, grantCanReadMasterdata: vi.fn(async () => false) });
     expect(response.status).toBe(403);
     expect((await response.json() as { error: string }).error)
       .toBe("LINK_PERMISSION_REVOKED");
@@ -174,7 +174,7 @@ describe("VideoLab endpoint isolation", () => {
     expect(response.status).toBe(403);
   });
 
-  it("pairs a first-party authenticated editor with the correct organization", async () => {
+  it("pairs a first-party authenticated read-only trainer with the correct organization", async () => {
     const linkRepo = {
       issueGrant: vi.fn(async () => ({
         token: "c".repeat(64),
@@ -182,16 +182,48 @@ describe("VideoLab endpoint isolation", () => {
       })),
     } as unknown as PostgresUlcVideoLabRepository;
     const linkUrl = new URL("https://ulc.example/api/modules/videolab/link");
+    const authorize = vi.fn(async () => ({ organizationId: "club", canEdit: false }));
     const response = await videoLabHttpResponse(new Request(linkUrl, { method: "POST" }), linkUrl, {
       ...deps,
+      authorize,
       repository: linkRepo,
     });
+    expect(authorize).toHaveBeenCalledWith("view");
     expect(response.status).toBe(200);
     const payload = await response.json() as { url: string };
     const fragment = new URLSearchParams(new URL(payload.url).hash.slice(1));
     expect(fragment.get("ulcSyncOrganization")).toBe("club");
     expect(fragment.get("ulcSyncApi")).toBe("https://ulc.example");
     expect(fragment.get("ulcSyncToken")).toBe("c".repeat(64));
+  });
+
+  it("does not issue a link when current read permission is revoked", async () => {
+    const linkUrl = new URL("https://ulc.example/api/modules/videolab/link");
+    const issueGrant = vi.fn(async () => null);
+    const res = await videoLabHttpResponse(new Request(linkUrl, { method: "POST" }), linkUrl, {
+      ...deps,
+      repository: { issueGrant } as unknown as PostgresUlcVideoLabRepository,
+      grantCanReadMasterdata: vi.fn(async () => false),
+    });
+    expect(res.status).toBe(403);
+    expect(issueGrant).not.toHaveBeenCalled();
+  });
+
+  it("allows linked read-only devices to retrieve all opted-in masterdata without statistics publish permission", async () => {
+    const masterdata = new URL("https://ulc.example/api/modules/videolab/masterdata");
+    const listAthletes = vi.fn(async () => [{ id: "athlete-123" }]);
+    const listCatalog = vi.fn(async () => ({ revision: 1, disciplines: [], schemas: [], distanceSchemas: [] }));
+    const response = await videoLabHttpResponse(new Request(masterdata, {
+      headers: { Authorization: "Bearer " + "a".repeat(64), Origin: "https://holy-base-908c.martin-irrgeher.workers.dev" },
+    }), masterdata, {
+      ...deps,
+      grantCanEditStatistics: vi.fn(async () => false),
+      repository: { ...repository, listAthletes, listCatalog } as unknown as PostgresUlcVideoLabRepository,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ athletes: [{ id: "athlete-123" }], catalog: { distanceSchemas: [] } });
+    expect(listAthletes).toHaveBeenCalledWith("club");
+    expect(listCatalog).toHaveBeenCalledWith("club");
   });
 
   it("rejects a link if the account became ineligible after session authorization",async()=>{
@@ -242,7 +274,7 @@ describe("VL-04 central catalog",()=>{
     const distanceAvailable=vi.fn(async()=>false);
     const deps={repository:{listCatalog:vi.fn(async()=>({...catalog,revision:0})),saveCatalog,distanceAvailable} as unknown as PostgresUlcVideoLabRepository,
       authorize:vi.fn(async()=>({organizationId:"club",canEdit:true})),
-      currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
+      currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanReadMasterdata:vi.fn(async()=>true)};
     const req=(origin?:string)=>new Request(url,{method:"POST",...(origin?{headers:{Origin:origin}}:{}),body:JSON.stringify({...catalog,revision:0})});
     expect((await videoLabHttpResponse(req("https://holy-base-908c.martin-irrgeher.workers.dev"),url,deps)).status).toBe(403);
     expect((await videoLabHttpResponse(req(),url,{...deps,authorize:vi.fn(async()=>({organizationId:"club",canEdit:false}))})).status).toBe(403);
@@ -256,7 +288,7 @@ describe("VL-04 central catalog",()=>{
     const url=new URL("https://ulc.example/api/modules/videolab/masterdata");
     const listCatalog=vi.fn(async()=>({...catalog,revision:1})),listAthletes=vi.fn(async()=>[{id:"athlete"}]);
     const deps={repository:{authorize:vi.fn(async()=>({organizationId:"club",identityId:"trainer"})),listCatalog,listAthletes,selectionAvailable:vi.fn(async()=>true),distanceAvailable:vi.fn(async()=>false)} as unknown as PostgresUlcVideoLabRepository,
-      authorize:vi.fn(async()=>({organizationId:"wrong",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
+      authorize:vi.fn(async()=>({organizationId:"wrong",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanReadMasterdata:vi.fn(async()=>true)};
     const res=await videoLabHttpResponse(new Request(url,{headers:{Authorization:"Bearer "+"a".repeat(64),Origin:"https://holy-base-908c.martin-irrgeher.workers.dev"}}),url,deps);
     expect(res.status).toBe(200);expect(listCatalog).toHaveBeenCalledWith("club");expect(listAthletes).toHaveBeenCalledWith("club");
     expect(await res.json()).toMatchObject({organizationId:"club",catalog:{revision:1}});
@@ -268,7 +300,7 @@ describe("VL-06 athlete masterdata preference",()=>{
     const url=new URL("https://ulc.example/api/modules/videolab/athlete-selection");
     const athleteSelection=vi.fn(async()=>false),setAthleteSelection=vi.fn(async()=>true);
     const deps={repository:{athleteSelection,setAthleteSelection,selectionAvailable:vi.fn(async()=>true)} as unknown as PostgresUlcVideoLabRepository,
-      authorize:vi.fn(async()=>({organizationId:"club",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanEdit:vi.fn(async()=>true)};
+      authorize:vi.fn(async()=>({organizationId:"club",canEdit:true})),currentIdentity:vi.fn(async()=>({identity:{identityId:"trainer"}})),grantCanReadMasterdata:vi.fn(async()=>true)};
     const req=(origin?:string)=>new Request(url,{method:"POST",...(origin?{headers:{Origin:origin}}:{}),body:JSON.stringify({athleteId:"a1",enabled:true,expectedEnabled:false})});
     expect((await videoLabHttpResponse(req("https://holy-base-908c.martin-irrgeher.workers.dev"),url,deps)).status).toBe(403);
     expect((await videoLabHttpResponse(req(),url,{...deps,authorize:vi.fn(async()=>({organizationId:"club",canEdit:false}))})).status).toBe(403);
