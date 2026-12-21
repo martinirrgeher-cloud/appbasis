@@ -24,7 +24,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {presentationPath,requiresIndependentReview,AP14_MODE,AP14_BRANCH,AP14_MAIN,AP14_BASE,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+import {presentationPath,requiresIndependentReview,AP15_MODE,AP15_BRANCH,AP15_BASE,AP15_MAIN,AP15_PREDECESSORS,AP14_MODE,AP14_BRANCH,AP14_MAIN,AP14_BASE,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
@@ -438,7 +438,9 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   }):false;
   const ap14Candidate=pr.head.ref===AP14_BRANCH;
   if(ap14Candidate)must(!reconciled&&requirePolicy&&baseline.sourceSha===AP14_BASE.sourceSha&&compare.status==="ahead"&&compare.total_commits===2&&compare.commits?.[0]?.sha===AP14_MAIN&&compare.commits?.[1]?.sha===sha&&branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,"AP14 requires unique policy PR after exact source squash");
-  const maintenanceCandidate=ap14Candidate||ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
+  const ap15Candidate=pr.head.ref===AP15_BRANCH;
+  if(ap15Candidate)must(!reconciled&&requirePolicy&&Object.entries(AP15_BASE).every(([k,v])=>baseline[k]===v)&&compare.status==="ahead"&&compare.total_commits===3&&compare.commits?.length===3&&AP15_PREDECESSORS.every((x,i)=>compare.commits[i]?.sha===x.sha)&&compare.commits[2]?.sha===sha&&branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,"AP15 requires unique policy PR after exact V25 and AP15 source squashes");
+  const maintenanceCandidate=ap15Candidate||ap14Candidate||ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
@@ -543,7 +545,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       // The documentation exception is available only in the generic bounded
       // app chain or the specifically pinned AP5/AP7 documentation PR;
       // never in the other exact historical/critical transition modes.
-      const inertDocs=!v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&
+      const inertDocs=!ap15Candidate&&!v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&
         !vl05Candidate&&!f3Candidate&&!f31RetryCandidate&&!f2Candidate&&
         (!ap57Candidate||prior.number===998)&&isInertDocumentationChanges(priorChanges);
       const pinnedDocs=ap12Candidate&&ap12Docs(prior,priorChanges);
@@ -621,7 +623,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
       const verifiedSourceTree=pinnedDocs||(opsCandidate&&inertDocs)
         ?verifiedDocumentationTree
-        :ap14Candidate||ap13Recovery||ap12Candidate||opsCandidate||additiveBootstrapCandidate
+        :ap15Candidate||ap14Candidate||ap13Recovery||ap12Candidate||opsCandidate||additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :ap57Candidate
@@ -642,7 +644,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:ap14Candidate?AP14_MODE:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:ap15Candidate?AP15_MODE:ap14Candidate?AP14_MODE:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(ap12Candidate?{liveSourceSha:liveBaseline.sourceSha,liveChanges:fullChanges,
@@ -673,6 +675,15 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
+  }
+  if(ap15Candidate){
+    ap13OwnerContract(path=>exactGitText(sha,path));
+    maintenanceEvidence={...maintenanceEvidence,verifiedFinalPRGates,finalPolicyRequired:requirePolicy,
+      verifiedOwnerContract:true,reviewBase:git("merge-base","--all",AP15_MAIN,pr.head.sha).trim(),
+      squashParent:git("show","-s","--format=%P",sha).trim(),
+      appTree:git("rev-parse",sha+":apps/ulc-linz").trim(),
+      verifiedFinalSourceTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
+        mergedSha:sha,previousSha:AP15_MAIN,files:maintenanceEvidence.finalChanges})};
   }
   if(ap14Candidate){
     ap13OwnerContract(path=>exactGitText(sha,path));
@@ -887,7 +898,7 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
     !js.includes("function resetKindertrainingSelection(")&&
     (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset")));
 }
-async function dbReadOnly({ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
+async function dbReadOnly({ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
   const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
   const owner=manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
   const profilesRequired=owner?.migrations?.includes(V24_MIGRATION.migrationPath)===true;
@@ -931,6 +942,11 @@ async function dbReadOnly({ap13=false,workerFirst=false,f3WorkerFirst=false,addi
       if(ap13){
         must(tableCount===76&&profilesRequired&&additiveMigration===null,"AP13 requires V24 and 76 tables");
         await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)));
+      }
+      if(ap15WorkerFirst){
+        must(tableCount===76&&profilesRequired&&additiveMigration===null,"AP15 Worker-first requires V25 with 76 tables");
+        const ap15=await tx.unsafe("SELECT (SELECT count(*)::int FROM public.appbasis_permission_capability WHERE capability_id IN ('ulc-linz:module:irrgeher:view','ulc-linz:module:irrgeher:edit'))=2 AS v25, to_regclass('public.ulc_linz_masterdata_review') IS NULL AND to_regclass('public.ulc_linz_person_created_event') IS NULL AS v26_absent");
+        must(ap15.length===1&&ap15[0].v25===true&&ap15[0].v26_absent===true,"AP15 requires active V25 capabilities and no V26 tables");
       }
       const days=await tx.unsafe([
         "SELECT EXISTS (SELECT 1 FROM public.ulc_linz_registration_calendar_rule r",
@@ -1061,7 +1077,8 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
-  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE,
+  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
+    ap15WorkerFirst:plan.sourceMode===AP15_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
   let dbEvidence;
