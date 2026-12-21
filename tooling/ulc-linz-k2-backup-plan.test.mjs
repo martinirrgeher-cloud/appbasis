@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import {spawnSync} from "node:child_process";
 import {
   ulcBackupPlan,
   ulcReleaseBackupPlan,
@@ -365,4 +366,21 @@ test("K2 restored production structural attestation is metadata-only and strict"
   assert.match(sql,/ulc_linz_person_created_event/);
   assert.doesNotMatch(sql,/has_table_privilege|ulc_linz_backup/);
   assert.equal(ulcK2OwnerSchemaSql("appbasis_ulc_linz_preview"),ulcRequiredOwnerSchemaSql());
+});
+
+// Both consumers export the query into Docker and pass it to psql --command.
+// A single Linux argument or env entry has its own 128 KiB kernel limit,
+// independently of the total environment size. Test the actual OS boundary.
+test("K2 production SQL fits both process argument and environment transport",()=>{
+  for(const sql of [ulcRestoreIntegritySql("neondb"),ulcK2OwnerSchemaSql("neondb")]){
+    assert.ok(Buffer.byteLength("ULC_RESTORE_INTEGRITY_SQL="+sql+"\0","utf8")<96*1024,
+      "individual SQL environment entry must retain margin below Linux MAX_ARG_STRLEN");
+    if(process.platform==="linux"){
+      const child=spawnSync(process.execPath,["-e",
+        "if(process.argv[1]!==process.env.ULC_RESTORE_INTEGRITY_SQL)process.exit(1)",sql],
+        {env:{ULC_RESTORE_INTEGRITY_SQL:sql},encoding:"utf8"});
+      assert.ifError(child.error);
+      assert.equal(child.status,0,child.stderr);
+    }
+  }
 });

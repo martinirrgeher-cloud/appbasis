@@ -224,28 +224,40 @@ export function ulcRestoreIntegritySql(databaseName) {
   ].join(" AND ");
   const noSelection = selection+" IS NULL AND "+noStatistics;
   const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL AND "+noSelection+" AND "+noDistance;
-  const historicalTableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
-    publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
-    publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+noSelection+") OR ("+
-    publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+noSelection+") OR ("+
-    publicTables + "=73 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
-    publicTables + "=74 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
-    publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
-    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
-    publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
-    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
+  const historicalTableShape = `((
+    ${publicTables}=69 AND ${optionReg} IS NULL AND ${noVideo}) OR (
+    ${publicTables}=70 AND k2_option_shape AND ${noVideo}) OR (
+    ${publicTables}=72 AND ${optionReg} IS NULL AND k2_video_shape AND ${noSelection}) OR (
+    ${publicTables}=73 AND k2_option_shape AND k2_video_shape AND ${noSelection}) OR (
+    ${publicTables}=73 AND ${optionReg} IS NULL AND k2_video_shape AND k2_selection_shape AND ${noStatistics}) OR (
+    ${publicTables}=74 AND k2_option_shape AND k2_video_shape AND k2_selection_shape AND ${noStatistics}) OR (
+    ${publicTables}=74 AND ${optionReg} IS NULL AND k2_video_shape AND k2_selection_shape AND k2_statistics_shape) OR (
+    ${publicTables}=75 AND k2_option_shape AND k2_video_shape AND k2_selection_shape AND k2_statistics_shape) OR (
+    ${publicTables}=74 AND ${optionReg} IS NULL AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape) OR (
+    ${publicTables}=75 AND k2_option_shape AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
   // V24 adds the exact AP5.1 table only on the complete V23 distance schema.
-  const profileShape="("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+")";
-  const ap15Shape="("+ULC_AP15_RESTORE_STRUCTURE_SQL+")";
-  const tableShape="(("+ap15Shape+" IS NULL AND (("+profileShape+" IS NULL AND "+historicalTableShape+") OR ("+
-    profileShape+" IS TRUE AND (("+publicTables+"=75 AND "+optionReg+" IS NULL) OR ("+
-    publicTables+"=76 AND "+optionShape.join(" AND ")+")) AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))) OR ("+
-    ap15Shape+" IS TRUE AND "+publicTables+"=78 AND "+profileShape+" IS TRUE AND "+optionShape.join(" AND ")+" AND "+
-    videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
-  return [
+  const tableShape=`((k2_ap15_shape IS NULL AND ((k2_profile_shape IS NULL AND ${historicalTableShape}) OR (
+    k2_profile_shape IS TRUE AND ((${publicTables}=75 AND ${optionReg} IS NULL) OR (
+    ${publicTables}=76 AND k2_option_shape)) AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))) OR (
+    k2_ap15_shape IS TRUE AND ${publicTables}=78 AND k2_profile_shape IS TRUE AND k2_option_shape AND
+    k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
+  // One-row named expressions preserve SQL three-valued predicates and the
+  // exact historical truth table without repeating their long catalog text.
+  // NOT MATERIALIZED keeps the prior planner evaluation semantics. The query
+  // crosses both a Docker environment entry and psql --command argument.
+  const shapes = [
+    ["k2_option_shape",optionShape.join(" AND ")],
+    ["k2_video_shape",videoShape],
+    ["k2_video_distance_shape",videoDistanceShape],
+    ["k2_selection_shape",selectionShape],
+    ["k2_statistics_shape",statisticsShape],
+    ["k2_profile_shape",ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL],
+    ["k2_ap15_shape",ULC_AP15_RESTORE_STRUCTURE_SQL],
+  ].map(([name,expr])=>"("+expr+") AS "+name).join(",\n");
+  const sql = [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
-    ") SELECT ",
+    "), k2_shapes AS NOT MATERIALIZED (SELECT " + shapes + ") SELECT ",
     "  " + tableShape,
     "  AND " + owners,
     "  AND (SELECT count(*) FROM pg_catalog.pg_constraint x",
@@ -261,7 +273,12 @@ export function ulcRestoreIntegritySql(databaseName) {
     "    JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid AND p.proname=e.function_name",
     "      AND p.pronargs=0",
     "    JOIN pg_catalog.pg_namespace pn ON pn.oid=p.pronamespace AND pn.nspname='public')=5 AS restored_integrity_ok",
+    "FROM k2_shapes",
   ].join("\n");
+  // Linux MAX_ARG_STRLEN is 128 KiB including the environment name/NUL.
+  // Keep headroom for wrappers and fail before Docker/psql process creation.
+  if (Buffer.byteLength(sql,"utf8")>96*1024) throw Error("K2 restore SQL exceeds the safe process transport budget.");
+  return sql;
 }
 
 export function ulcBackupPlan(now = new Date(), databaseName) {
