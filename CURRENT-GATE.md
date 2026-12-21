@@ -1,14 +1,15 @@
 # AppBasis – Current Gate
 
-## AKTUELL: ULC Linz – AP11 Restbereinigung (18.12.2026)
+## AKTUELL: ULC Linz – AP18 (21.12.2026)
 
-- **Operative Aufgaben, Abnahmen und offene Restrisiken:** [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716), insbesondere die jüngsten Status- und Abschlusskommentare. Main-SHA, CI, Review und reale Release-Identität vor Freigaben live prüfen.
-- **AP11.1:** aktive Steuerungsdokumentation verschlanken.
-- **AP11.2:** obsolete Tests, Skripte, Workflows und Verträge erst nach Verbraucher- und CI-Referenzprüfung konsolidieren; keine pauschalen Löschungen. Andere Apps und gültige Schutzgates erhalten.
-- **AP11.3:** Vorher-Nachher-Vergleich mit gleicher Zählmethodik; CI-/Releasezeiten aus regulären Läufen verwenden.
-- [AP9 abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7850520260); V24-Backup/isolierter Restore und manuelle Session-Prüfung PASS, externes Monitoring gestrichen.
+- **Operative Aufgaben, Abnahmen und offene Restrisiken:** [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716). Main-SHA, CI, Review und reale Release-Identität vor Freigaben live prüfen.
+- [AP15 abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7910794498): V26, 78 Tabellen, Fachabnahme und isolierter Offline-Restore PASS.
+- AP18: historische PRs und Issues konsolidiert; [Branch-Inventur abgeschlossen, Löschung zurückgestellt](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7915722660). Keine Branch-Löschung.
+- [Gruppenbezogene Kalenderrechte](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7911075253) offen; #513 erhalten. Sicherheitskritische Umsetzung und Abnahme separat.
+- [Erhaltene Sicherheitsreste](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7914775284) und [historische Featurekandidaten](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7914804017) bleiben maßgeblich; #969 separat prüfen.
+- [AP9 abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7850520260) im reduzierten Umfang: V24-Backup/isolierter Restore und manuelle Session-Prüfung PASS, externes Monitoring gestrichen.
 - [AP10 abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7852002560) im reduzierten Umfang: AP10.6 source-only, AP10.7 gestrichen, keine technische Branch-Schutz-Durchsetzung und kein produktiver Rollback-PASS; quantitative Beschleunigung noch nicht nachgewiesen.
-- TEST-01–07 sind bereits als Source-Wartung über [#990](https://github.com/martinirrgeher-cloud/appbasis/pull/990) und [#991](https://github.com/martinirrgeher-cloud/appbasis/pull/991) übernommen. Historische Fixtures bleiben von aktuellen Schutzprüfungen getrennt. Testumgebung nachrangig; kein automatischer Stage-Abgleich.
+- TEST-01–07 über #990/#991 übernommen. Historische Fixtures und gültige Schutzprüfungen erhalten. Stage nachrangig; kein automatischer Stage-Abgleich.
 
 ## Verbindliche Arbeits- und Sicherheitsregeln
 
