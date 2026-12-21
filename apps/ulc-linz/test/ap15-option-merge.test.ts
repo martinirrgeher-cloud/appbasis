@@ -6,7 +6,7 @@ const item=(kind:UlcExerciseOption["kind"],key:string,extra:Partial<UlcExerciseO
   kind,key,label:key,parentKey:null,inputType:null,unit:"",sortOrder:10,revision:1,isActive:true,...extra,
 });
 function db(blockAt=0,sqlstate?:string) {
-  const calls:{sql:string;params?:unknown[]}[]=[];
+  const calls:{sql:string;params:unknown[]|undefined}[]=[];
   let checks=0;
   const tx:Ap15Transaction={unsafe:async(sql,params)=>{
     calls.push({sql,params});
@@ -28,7 +28,7 @@ describe("AP15 option merging",()=>{
       [item("subcategory","a",{parentKey:"a"}),item("subcategory","b",{parentKey:"b"})],
       [item("parameter","a",{unit:"m",inputType:"number"}),item("parameter","b",{unit:"s",inputType:"number"})],
       [item("parameter","a",{inputType:"text"}),item("parameter","b",{inputType:"number"})],
-    ])expect(()=>assertAp15OptionMergeCompatible(a,b)).toThrow();
+    ] as const)expect(()=>assertAp15OptionMergeCompatible(a,b)).toThrow();
   });
   it("checks both current catalog tables before changing category references",async()=>{
     const d=db(2);

@@ -2,7 +2,7 @@ import {describe,it,expect} from "vitest";
 import {assertAp15Access} from "../worker/ap15-access";
 import type {Ap15Transaction} from "../worker/ap15-review-postgres";
 function fixture({role="trainer",org="club",revoke=false,inherited=true,grant=false,activeTrainer=true,mismatch=false,membership=true,activeRole=true}={}){
-  const calls:{sql:string;params?:unknown[]}[]=[];
+  const calls:{sql:string;params:unknown[]|undefined}[]=[];
   const tx:Ap15Transaction={unsafe:async(sql,params)=>{
     calls.push({sql,params});
     if(sql.includes("FROM appbasis_permission_principal WHERE"))return [{principal_id:"id"}];
@@ -25,7 +25,7 @@ describe("AP15 live role, tenant and capability guard",()=>{
   it("allows only trainer with live view, locks principal before other reads",async()=>{
     const f=fixture();
     expect(await assertAp15Access(f.tx,"id","propose","masterdata","club")).toEqual({organizationId:"club",identityId:"id"});
-    expect(f.calls[0].sql.includes("principal WHERE")).toBe(true);
+    expect(f.calls[0]!.sql.includes("principal WHERE")).toBe(true);
     expect(f.calls.every(c=>c.sql.includes("FOR SHARE"))).toBe(true);
   });
   it("respects capability of the actual proposal surface, not an unrelated OR",async()=>{

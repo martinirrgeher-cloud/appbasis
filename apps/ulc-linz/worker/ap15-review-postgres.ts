@@ -98,8 +98,9 @@ export class PostgresAp15Review {
         "SELECT value_kind,value_id,created_revision,created_by,created_at FROM public.ulc_linz_masterdata_review WHERE organization_id=$1 AND value_kind=$2 AND value_id=$3 AND created_revision=$4 AND status='pending' FOR UPDATE",
         [org,valueKind,valueId,expected],
       );
-      if (rows.length !== 1) throw new Ap15ReviewConflict("AP15_REVIEW_CONFLICT");
-      const result = await apply(tx,pending(rows[0]));
+      const row = rows[0];
+      if (rows.length !== 1 || !row) throw new Ap15ReviewConflict("AP15_REVIEW_CONFLICT");
+      const result = await apply(tx,pending(row));
       const latest = revision(result.revision);
       const target = result.targetId === undefined ? null : id(result.targetId);
       if (latest < expected || (status === "merged") !== (target !== null) || target === valueId)

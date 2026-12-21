@@ -7,13 +7,16 @@ whole-catalog and option mutation routes enforce AP15 ownership/revision guards.
 Historical VideoLab catalog revisions and training snapshots are not rewritten.
 Incompatible reference merges are refused rather than silently losing data.
 
-The admin dashboard lists pending proposals and recent manual athlete/trainer
-creations (including AP14 group creation). No historical backfill and no Excel
-bulk-import event coverage at this checkpoint. The iOS installation hint is not
+The admin dashboard lists pending proposals and recent athlete/trainer creations (including AP14 group creation and new athletes
+created by Excel import). No historical backfill. Excel updates/unchanged rows do
+not create events; the established per-row partial-import semantics are retained. The iOS installation hint is not
 part of this change (operator confirmed it is already displayed).
 
 The two V26 tables are a source-only candidate; both must be present for AP15
-activation. V25 remains supported; a partially applied schema fails closed.
+activation. The three protected runtime readiness paths preserve V25 and admit
+78 tables only with AP15 structure/ACL and all previous proofs. Partial schema
+fails closed. The separate ACL contract defines new-table grants only; it is
+not executable permission SQL.
 Deletion and retention remove person events and actor identity links, not
 canonical option/review outcomes. The privacy overlay is a proposed supplement,
 not a replacement for the pinned independent inventory.
@@ -21,8 +24,6 @@ not a replacement for the pinned independent inventory.
 Before merge/release:
 - Complete repository typecheck, unit and disposable PostgreSQL tests, including
   existing authorization and historical reference regression checks.
-- Complete Excel-import event coverage if recent-person reporting must include
-  bulk-created people.
 - Finalize independent inventory/K2 backup and restore, least-privilege app and
   lifecycle role grants, signed V25/V26 compatibility/release admission, and
   isolated rehearsal. The canonical manifest remains unchanged at this stage.

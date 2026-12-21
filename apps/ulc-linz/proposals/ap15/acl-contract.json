@@ -1,0 +1,17 @@
+{
+  "status": "source-only",
+  "automaticApply": false,
+  "requiresSeparateApproval": true,
+  "owner": "same verified owner as ulc_linz_permission_profile_catalog",
+  "runtimeRole": "existing target-specific non-owning runtime role; resolve only in separate approved preflight",
+  "runtimePermissions": {
+    "ulc_linz_masterdata_review": ["SELECT", "INSERT", "UPDATE"],
+    "ulc_linz_person_created_event": ["SELECT", "INSERT", "DELETE"]
+  },
+  "runtimeDeletePurpose": "existing retention executor is wired to applicationSql; no review DELETE",
+  "backupRole": "existing target-specific K2 role, SELECT only on both tables",
+  "publicPermissions": [],
+  "grantOptions": false,
+  "existingObjectAclChanges": false,
+  "newRoleCreation": false
+}

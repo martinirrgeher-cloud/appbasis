@@ -128,6 +128,7 @@ import { UlcFunctionaryProvisioningError } from "./functionary-user-provisioning
 import { UlcUserAccountError } from "./user-admin-accounts";
 import type { VideoLabCatalogDraft } from "./videolab-postgres";
 import { videoLabHttpResponse, videoLabPreflightResponse } from "./videolab-http";
+import { withAp15ImportActor } from "./ap15-import-actor";
 import { AP15_PATHS, ap15HttpResponse, ap15Ready } from "./ap15-http";
 import { saveAp15GuardedExistingOption, saveAp15GuardedExistingVideo } from "./ap15-legacy-guard";
 import { Ap15ReviewConflict } from "./ap15-review-postgres";
@@ -5145,6 +5146,17 @@ async function athletesImportApplyResponse(
   const access = await authorizeAthletesRequest(request, runtime, url, "edit");
   if (access instanceof Response) return access;
 
+  // Session-derived actor only. Preview does not create events; the import's
+  // existing per-row create transaction records the event exactly once.
+  let importActorId: string | undefined;
+  if (runtime.ap15Sql) {
+    const identityHttp = createIdentityHttpHandlers({ identity: runtime.identity, secureCookies: url.protocol === "https:" });
+    const current = await identityHttp.resolveCurrentIdentity(request);
+    if (current instanceof Response) return current;
+    importActorId = current.identity.identityId;
+  }
+  const service = withAp15ImportActor(runtime.athleteMasterdata, importActorId);
+
   const contentType = (request.headers.get("content-type") ?? "")
     .split(";", 1)[0]!
     .trim()
@@ -5186,7 +5198,7 @@ async function athletesImportApplyResponse(
       expectedPreviewToken,
       actualPreviewToken,
       organizationId: access.organizationId,
-      service: runtime.athleteMasterdata,
+      service,
     });
     return Response.json(
       { result },

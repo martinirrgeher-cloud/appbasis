@@ -164,7 +164,7 @@ export class PostgresUlcGroupMasterdata {
   }
 
   createTrainer(current: UlcLinzCurrentIdentity, input: {trainer: CreateTrainerInput; groupId: string}) {
-    return this.run(current, async (_tx,scope,repository) => {
+    return this.run(current, async (tx,scope,repository) => {
       const groupId = assertOwnMasterdataGroup(scope,input.groupId);
       const trainer = await repository.createTrainer(scope.organizationId,input.trainer);
       const groupMembership = await repository.createTrainerGroupMembership(scope.organizationId,{trainerId:trainer.id,groupId});

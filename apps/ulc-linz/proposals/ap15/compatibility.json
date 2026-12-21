@@ -35,5 +35,13 @@
     "ulc_linz_masterdata_review",
     "ulc_linz_person_created_event"
   ],
-  "activation": "signed V25/V26-compatible worker first, then separately approved V26 migration and grants; K2 restore/inventory admission remains required"
+  "activation": "signed V25/V26-compatible worker first, then separately approved V26 migration and grants; K2 restore/inventory admission remains required",
+  "privacyOverlay": {
+    "path": "apps/ulc-linz/proposals/ap15/privacy-overlay.json",
+    "sha256": "98afcafca2c422068949b37143c85e1d274e63c890aa54ad7cebaa734c04cd6e"
+  },
+  "aclContract": {
+    "path": "apps/ulc-linz/proposals/ap15/acl-contract.json",
+    "sha256": "7f4cb026f93a932558699407488ccf76a83f44349d85ab95d5e8979044a583df"
+  }
 }

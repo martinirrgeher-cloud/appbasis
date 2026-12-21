@@ -8,13 +8,14 @@ import {ap15Actor,assertAp15Access} from "../worker/ap15-access";
 import {PostgresAp15Review,recordAp15PersonCreation,type Ap15Sql} from "../worker/ap15-review-postgres";
 import {saveAp15GuardedExistingOption,saveAp15GuardedExistingVideo} from "../worker/ap15-legacy-guard";
 import {PostgresUlcVideoLabRepository} from "../worker/videolab-postgres";
+import {ULC_AP15_SCHEMA_PROBE_SQL} from "../worker/ap15-schema-readiness";
 import {PostgresUlcLinzScopePersistence} from "../worker/scope-persistence";
 
 const rootRead=(path:string)=>readFile(new URL("../../../"+path,import.meta.url),"utf8");
 const sha=(str:string)=>createHash("sha256").update(str).digest("hex");
 it("pins AP15 source-only DDL and the unchanged physical/canonical predecessors",async()=>{
   const contract=JSON.parse(await readFile(new URL("../proposals/ap15/compatibility.json",import.meta.url),"utf8"));
-  for(const artifact of [contract.canonicalManifest,contract.independentInventory,contract.ap14,contract.ap13,contract.t29,contract.migration])
+  for(const artifact of [contract.canonicalManifest,contract.independentInventory,contract.ap14,contract.ap13,contract.t29,contract.migration,contract.privacyOverlay,contract.aclContract])
     expect(sha(await rootRead(artifact.path))).toBe(artifact.sha256);
   expect(contract).toMatchObject({status:"source-only",automaticApply:false,requiresSeparateApproval:true,predecessorTableCount:76,targetTableCount:78,migration:{fromVersion:25,version:26}});
 });
@@ -31,6 +32,8 @@ else describe("AP15 isolated proposal, review, reference merge and deletion",()=
     begin:fn=>sql.begin(async tx=>fn({unsafe:(query,params)=>tx.unsafe(query,params)})),
   };
   let created=false;
+  const runtimeRole=name+"_runtime";
+  let runtimeRoleCreated=false;
   const trainer={organizationId:"club",identityId:"coach"};
   const reviewer={organizationId:"club",identityId:"admin"};
   const service=new Ap15MasterdataService(db,{
@@ -57,8 +60,13 @@ else describe("AP15 isolated proposal, review, reference merge and deletion",()=
     const to=t29.indexOf("WITH orgs AS",from);
     expect(from).toBeGreaterThan(0);expect(to).toBeGreaterThan(from);
     await sql.unsafe(t29.slice(from,to));
+    expect((await sql.unsafe("SELECT "+ULC_AP15_SCHEMA_PROBE_SQL+" AS ready"))[0]?.ready).toBeNull();
     const candidate=await rootRead("apps/ulc-linz/proposals/ap15/migrations/0025_ulc_linz_masterdata_review.sql");
     await sql.begin(async tx=>{await tx.unsafe(candidate);});
+    await sql.unsafe("CREATE ROLE "+runtimeRole+" NOLOGIN");runtimeRoleCreated=true;
+    await sql.unsafe("GRANT USAGE ON SCHEMA public TO "+runtimeRole);
+    await sql.unsafe("GRANT SELECT,INSERT,UPDATE ON public.ulc_linz_masterdata_review TO "+runtimeRole);
+    await sql.unsafe("GRANT SELECT,INSERT,DELETE ON public.ulc_linz_person_created_event TO "+runtimeRole);
     await sql.unsafe(`
       INSERT INTO public."user"(id,name,email,username) VALUES ('coach','Coach','c@example.invalid','coach'),('admin','Admin','a@example.invalid','admin');
       INSERT INTO appbasis_trainer(id,organization_id,first_name,last_name) VALUES ('t','club','C','Coach');
@@ -71,7 +79,24 @@ else describe("AP15 isolated proposal, review, reference merge and deletion",()=
       INSERT INTO appbasis_permission_principal_grant(principal_id,capability_id) VALUES ('coach','ulc-linz:module:athletes:view'),('coach','ulc-linz:module:athletes:edit'),('admin','ulc-linz:module:athletes:edit');
     `);
   },120000);
-  afterAll(async()=>{await sql.end();if(created)await admin.unsafe("DROP DATABASE "+name+" WITH (FORCE)");await admin.end();});
+  afterAll(async()=>{await sql.end();if(created)await admin.unsafe("DROP DATABASE "+name+" WITH (FORCE)");if(runtimeRoleCreated)await admin.unsafe("DROP ROLE "+runtimeRole);await admin.end();});
+
+  it("admits only both exact V26 tables with the non-owning runtime ACL",async()=>{
+    const probe=async()=>sql.begin(async tx=>{
+      await tx.unsafe("SET LOCAL ROLE "+runtimeRole);
+      return (await tx.unsafe("SELECT "+ULC_AP15_SCHEMA_PROBE_SQL+" AS ready"))[0]?.ready;
+    });
+    expect(await probe()).toBe(true);
+    await sql.unsafe("GRANT DELETE ON public.ulc_linz_masterdata_review TO "+runtimeRole);
+    try{expect(await probe()).toBe(false);}finally{
+      await sql.unsafe("REVOKE DELETE ON public.ulc_linz_masterdata_review FROM "+runtimeRole);
+    }
+    await sql.unsafe("ALTER TABLE public.ulc_linz_person_created_event ADD COLUMN drift text");
+    try{expect(await probe()).toBe(false);}finally{
+      await sql.unsafe("ALTER TABLE public.ulc_linz_person_created_event DROP COLUMN drift");
+    }
+    expect(await probe()).toBe(true);
+  });
 
   it("writes visible proposals, refuses old endpoint bypass and preserves immutable history",async()=>{
     expect(await ap15Actor(db,"coach","propose","masterdata")).toEqual(trainer);

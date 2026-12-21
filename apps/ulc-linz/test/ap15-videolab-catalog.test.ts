@@ -41,19 +41,19 @@ describe("AP15 VideoLab administrator decisions",()=>{
     const current=fixture();
     expect(decideAp15VideoItem(current,{action:"confirm",kind:"discipline",id:"d1"}).changed).toBe(false);
     expect(decideAp15VideoItem(current,{action:"rename",kind:"discipline",id:"d1",name:"60 m"}).draft.disciplines[0]).toEqual({id:"d1",name:"60 m",active:true});
-    expect(decideAp15VideoItem(current,{action:"reject",kind:"discipline",id:"d1"}).draft.disciplines[0].active).toBe(false);
-    expect(current.disciplines[0].active).toBe(true);
+    expect(decideAp15VideoItem(current,{action:"reject",kind:"discipline",id:"d1"}).draft.disciplines[0]!.active).toBe(false);
+    expect(current.disciplines[0]!.active).toBe(true);
   });
   it("merges discipline references in current active schemas only; preserves source IDs and prior revision",()=>{
     const current=fixture(), before=JSON.stringify(current);
     const result=decideAp15VideoItem(current,{action:"merge",kind:"discipline",id:"d1",targetId:"d2"});
     expect(result.draft.disciplines[0]).toEqual({id:"d1",name:"Sprint A",active:false});
-    expect(result.draft.schemas[0].disciplineIds).toEqual(["d2"]);
-    expect(result.draft.distanceSchemas?.[0].disciplineIds).toEqual(["d2"]);
+    expect(result.draft.schemas[0]!.disciplineIds).toEqual(["d2"]);
+    expect(result.draft.distanceSchemas?.[0]?.disciplineIds).toEqual(["d2"]);
     expect(JSON.stringify(current)).toBe(before);
   });
   it("only compatible schemas can be merged",()=>{
-    expect(decideAp15VideoItem(fixture(),{action:"merge",kind:"interval",id:"s1",targetId:"s2"}).draft.schemas[0].active).toBe(false);
+    expect(decideAp15VideoItem(fixture(),{action:"merge",kind:"interval",id:"s1",targetId:"s2"}).draft.schemas[0]!.active).toBe(false);
     expect(()=>decideAp15VideoItem(fixture(),{action:"merge",kind:"interval",id:"s1",targetId:"s3"})).toThrow("AP15_INCOMPATIBLE_SCHEMA");
     expect(()=>decideAp15VideoItem(fixture(),{action:"merge",kind:"distance",id:"dist1",targetId:"dist2"})).toThrow("AP15_INCOMPATIBLE_SCHEMA");
     for(const targetId of ["d1","d3","missing"])
