@@ -31,9 +31,13 @@ async function effectiveSQL(source,exportedFunction,errorCode) {
   const profilesDependency='"./role-profile-schema-readiness"';
   assert.ok(source.includes(profilesDependency),"canonical AP5.1 schema readiness dependency missing");
   const profilesSource=await readFile(join(process.cwd(),root,"role-profile-schema-readiness.ts"),"utf8");
+  const ap15Dependency='"./ap15-schema-readiness"';
+  assert.ok(source.includes(ap15Dependency),"canonical AP15 schema readiness dependency missing");
+  const ap15Source=await readFile(join(process.cwd(),root,"ap15-schema-readiness.ts"),"utf8");
   const moduleUrl=asDataModule(source
     .replace(dependency,JSON.stringify(await readinessDependencyUrl()))
-    .replace(profilesDependency,JSON.stringify(asDataModule(profilesSource))));
+    .replace(profilesDependency,JSON.stringify(asDataModule(profilesSource)))
+    .replace(ap15Dependency,JSON.stringify(asDataModule(ap15Source))));
   const exports=await import(moduleUrl);
   const fn=exports[exportedFunction];
   assert.equal(typeof fn,"function","real readiness function missing: "+exportedFunction);
@@ -53,6 +57,10 @@ async function effectiveSQL(source,exportedFunction,errorCode) {
   assert.equal(issued[0],"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
   const query=issued[1];
   assert.equal(typeof query,"string");
+  assert.ok(query.includes("AS ap15_schema_ready"),"actual AP15 schema projection missing");
+  assert.ok(query.includes("to_regclass('public.ulc_linz_masterdata_review')") &&
+    query.includes("to_regclass('public.ulc_linz_person_created_event')"),
+    "AP15 schema probe must cover both tables");
   const start=query.indexOf("CASE WHEN to_regclass('public.ulc_linz_exercise_option')");
   const end=query.indexOf("END AS t29_option_schema_ready",start);
   assert.ok(start>=0&&end>start,"actual option permission SQL absent");
@@ -137,4 +145,23 @@ test("VL-DB-01 shared schema admission keeps Stage isolated and v20 fail-closed"
     [69,true,true,false],[70,false,true,false],[70,true,false,true],[71,true,true,false],
     [73,true,false,false],[72,false,true,false],[72,true,true,false],[73,true,true,true],[74,true,true,false],
   ]) assert.equal(t54("production",count,options,video),accepted,JSON.stringify([count,options,video]));
+});
+
+test("AP15 admission: keep V25, reject partial and unknown 78-table states",async()=>{
+  const {isUlcCurrentSchemaAccepted:current,isUlcT54SchemaAccepted:t54}=await import(await readinessDependencyUrl());
+  assert.equal(current(76,true,true,true,true,true,null),true);
+  assert.equal(t54("production",76,true,true,true,true,true,null),true);
+  for(const count of [76,77,78,79]){
+    for(const ap15 of [false,null,true]){
+      if(count===76&&ap15===null)continue;
+      assert.equal(current(count,true,true,true,true,true,ap15),count===78&&ap15===true);
+      assert.equal(t54("production",count,true,true,true,true,true,ap15),count===78&&ap15===true);
+      assert.equal(t54("preview",count,true,true,true,true,true,ap15),false);
+    }
+  }
+  for(let i=0;i<5;i++){
+    const prerequisites=[true,true,true,true,true];prerequisites[i]=false;
+    assert.equal(current(78,...prerequisites,true),false);
+    assert.equal(t54("production",78,...prerequisites,true),false);
+  }
 });

@@ -274,32 +274,43 @@ describe("B06 modular CSS without feature loss", () => {
     const acceptEnd = source.indexOf("\n}\n", source.indexOf("async function acceptSession(next)", start)) + 2;
     const accept = source.slice(start, acceptEnd);
     const guard = source.slice(navigationStart, guardEnd) + "draw(); }";
-    const draw = vi.fn();
-    const updateDependency = vi.fn();
     const bootstraps = ["Countdown", "Masterdata", "VideoLabStatistics", "UserAdmin",
       "SelfRegistration", "Kindertraining", "U12", "U14", "Kids", "ExerciseCatalog",
       "TrainingBlocks", "TrainingPlans", "TrainingDocumentation"];
-    const started: string[] = [];
-    const releases: Array<() => void> = [];
-    const build = new Function("draw", "started", "releases", "updateDependency",
-      accept + "\n" + guard + "\n" +
-      "function setTrainingPlanSessionIdentity() {} function showView() {} function showAppSection() {} " +
-      "const elements = {}; const ulcPerf = { now: () => 0, record() {} }; " +
-      "function refreshTrainingBlockCatalogDependency() { updateDependency(); } " +
-      bootstraps.map(name => "function bootstrap" + name + "() { started.push('" + name +
-        "'); refreshAppNavigation(); return new Promise(resolve => releases.push(() => { refreshAppNavigation(); resolve(); })); }").join("\n") +
-      "\nreturn acceptSession;");
-    const login = build(draw, started, releases, updateDependency) as (next: unknown) => Promise<void>;
-    const pending = login({ identity: { identityId: "test" } });
-    expect(started).toEqual(bootstraps);
-    expect(draw).toHaveBeenCalledTimes(1);
-    expect(updateDependency).not.toHaveBeenCalled();
-    releases[0]!();
-    expect(draw).toHaveBeenCalledTimes(2);
-    for (const release of releases.slice(1)) release();
-    await pending;
-    expect(draw).toHaveBeenCalledTimes(14);
-    expect(updateDependency).toHaveBeenCalledOnce();
+    // The production UI now opens AP15 only after the async user-admin
+    // bootstrap has established readiness. Simulate both permission outcomes.
+    for (const adminReady of [false, true]) {
+      const draw = vi.fn();
+      const updateDependency = vi.fn();
+      const document = { dispatchEvent: vi.fn() };
+      const started: string[] = [];
+      const releases: Array<() => void> = [];
+      const build = new Function("draw", "started", "releases", "updateDependency", "document", "adminReady",
+        accept + "\n" + guard + "\n" +
+        "let userAdminReady = false; function setTrainingPlanSessionIdentity() {} function showView() {} function showAppSection() {} " +
+        "const elements = {}; const ulcPerf = { now: () => 0, record() {} }; " +
+        "function refreshTrainingBlockCatalogDependency() { updateDependency(); } " +
+        bootstraps.map(name => "function bootstrap" + name + "() { started.push('" + name +
+          "'); refreshAppNavigation(); return new Promise(resolve => releases.push(() => { " +
+          (name === "UserAdmin" ? "userAdminReady=adminReady; " : "") +
+          "refreshAppNavigation(); resolve(); })); }").join("\n") +
+        "\nreturn acceptSession;");
+      const login = build(draw, started, releases, updateDependency, document, adminReady) as (next: unknown) => Promise<void>;
+      const pending = login({ identity: { identityId: "test" } });
+      expect(started).toEqual(bootstraps);
+      expect(draw).toHaveBeenCalledTimes(1);
+      expect(updateDependency).not.toHaveBeenCalled();
+      expect(document.dispatchEvent).not.toHaveBeenCalled();
+      releases[0]!();
+      expect(draw).toHaveBeenCalledTimes(2);
+      for (const release of releases.slice(1)) release();
+      await pending;
+      expect(draw).toHaveBeenCalledTimes(14);
+      expect(updateDependency).toHaveBeenCalledOnce();
+      expect(document.dispatchEvent.mock.calls.map(call=>call[0]?.type)).toEqual(
+        adminReady ? ["ulc-ap15-home-open"] : [],
+      );
+    }
   });
 
   it("F2 reports actual fingerprinted initial asset sizes without external services", async () => {

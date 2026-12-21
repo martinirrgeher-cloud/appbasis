@@ -7,7 +7,11 @@ import {
   parseVideoLabMeasurement,
   parseVideoLabCatalog,
   VIDEO_LAB_DISTANCE_POLICY,
+  type VideoLabCatalogDraft,
+  type VideoLabCatalog,
 } from "./videolab-postgres";
+import { Ap15ReviewConflict } from "./ap15-review-postgres";
+import { Ap15AccessDenied } from "./ap15-access";
 
 const VIDEO_LAB_ORIGIN = "https://holy-base-908c.martin-irrgeher.workers.dev";
 export const VIDEO_LAB_API_PREFIX = "/api/modules/videolab";
@@ -20,6 +24,7 @@ export interface VideoLabHttpDependencies {
   authorize(mode: "view" | "edit"): Promise<Response | Scope>;
   authorizeStatistics?(mode: "view" | "edit"): Promise<Response | Scope>;
   currentIdentity(): Promise<Response | Current>;
+  saveCatalog?(organizationId:string,expectedRevision:number,draft:VideoLabCatalogDraft):Promise<VideoLabCatalog|null|Response>;
   grantCanReadMasterdata(grant: { organizationId: string; identityId: string }): Promise<boolean>;
   grantCanEditStatistics?(grant: { organizationId: string; identityId: string }): Promise<boolean>;
 }
@@ -118,11 +123,14 @@ export async function videoLabHttpResponse(
     try {
       const body=JSON.parse(raw);
       const catalog=parseVideoLabCatalog(body);
-      const saved=await repo.saveCatalog(scope.organizationId,body.revision,catalog);
+      const saved=deps.saveCatalog?await deps.saveCatalog(scope.organizationId,body.revision,catalog):await repo.saveCatalog(scope.organizationId,body.revision,catalog);
+      if(saved instanceof Response)return saved;
       if(!saved)return reply({error:"CATALOG_REVISION_CONFLICT"},409);
       const ready=await repo.distanceAvailable();
       return reply({catalog:ready?{...saved,distanceSchemas:saved.distanceSchemas??[]}:saved,canEdit:true,...(ready?{distancePolicy:VIDEO_LAB_DISTANCE_POLICY}:{})});
     } catch(error) {
+      if(error instanceof Ap15ReviewConflict)return reply({error:error.code},409);
+      if(error instanceof Ap15AccessDenied)return reply({error:error.code},403);
       if(error instanceof VideoLabValidationError || error instanceof SyntaxError)
         return reply({error:error instanceof VideoLabValidationError?error.code:"INVALID_JSON"},400);
       throw error;

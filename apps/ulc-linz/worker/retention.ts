@@ -27,7 +27,7 @@ export interface UlcLinzRetentionDependencies
     | "completeIdentityDeletion"
     | "purgeExpiredDeletionMarkers"
     | "purgeExpiredLifecycleAuditEvents"
-  >;
+  > & Partial<Pick<PostgresUlcLinzScopePersistence,"purgeExpiredAp15Metadata">>;
   readonly identityDeletionRetention: UlcLinzIdentityDeletionRetention;
 }
 
@@ -39,6 +39,7 @@ export interface UlcLinzRetentionRunResult {
   readonly purgedAppDeletionMarkers: number;
   readonly purgedIdentityDeletionTombstones: number;
   readonly purgedLifecycleAuditEvents: number;
+  readonly purgedAp15Metadata?:number;
 }
 
 /**
@@ -103,6 +104,7 @@ export async function runUlcLinzRetention(
     await dependencies.identityDeletionRetention.purgeExpiredCompletedDeletions();
   const purgedLifecycleAuditEvents =
     await dependencies.scopes.purgeExpiredLifecycleAuditEvents();
+  const purgedAp15Metadata=await dependencies.scopes.purgeExpiredAp15Metadata?.();
 
   return Object.freeze({
     deletedIdentityIds: Object.freeze(deletedIdentityIds),
@@ -111,6 +113,7 @@ export async function runUlcLinzRetention(
     purgedAppDeletionMarkers,
     purgedIdentityDeletionTombstones,
     purgedLifecycleAuditEvents,
+    ...(purgedAp15Metadata===undefined?{}:{purgedAp15Metadata}),
   });
 }
 
