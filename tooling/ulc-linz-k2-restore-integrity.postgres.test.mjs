@@ -331,10 +331,14 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
       assert.deepEqual(neighbor.map(x=>({...x})),[{revision:1,profiles:defaults,actor_principal_id:"system:retention-redacted"}]);
       assert.equal(await verified(),true,"maintenance preserves strict V24 structure");
     }
-    // AP15 proposal remains outside canonical migrations. Test the actual V26
-    // DDL on the full restored V24/25 physical schema (V25 has no new tables).
+    // The historical branch above deliberately dropped optional T29. First
+    // prove the 75-table canonical predecessor cannot activate AP15 with 77,
+    // then reconstruct the exact production-only T29 table to reach 78.
+    // V25 is permissions-only, and V26 remains outside canonical migrations.
     const v26=await readFile(new URL("../apps/ulc-linz/proposals/ap15/migrations/0025_ulc_linz_masterdata_review.sql",import.meta.url),"utf8");
     const backupReady=async()=>Object.values((await query(ulcK2OwnerSchemaSql("neondb")))[0])[0];
+    const countPublic=async()=>(await query("SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.count;
+    assert.equal(await countPublic(),75,"historical fixture dropped T29 above");
     assert.equal(await backupReady(),true);
     assert.equal(await verified(),true);
     const split=v26.indexOf("CREATE TABLE public.ulc_linz_person_created_event");
@@ -343,7 +347,19 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(await verified(),false,"partial V26 must fail");
     assert.equal(await backupReady(),false);
     await query(v26.slice(split));
-    assert.equal(await verified(),true,"complete V26 ACL-independent restore");
+    assert.equal(await countPublic(),77);
+    assert.equal(await verified(),false,"V26 on a predecessor missing T29 must fail");
+    assert.equal(await backupReady(),false);
+    for(const stmt of optionsSql.slice(optionStart,optionEnd).split(";").map(x=>x.trim()).filter(Boolean))await query(stmt);
+    assert.equal(await countPublic(),78,"complete V26 must include the exact T29 table");
+    const v26Verified=await verified();
+    if(!v26Verified){
+      // Only synthetic catalog metadata from this disposable CI DB; never
+      // report row contents or credentials. Diagnose any deparser drift.
+      const constraints=await query("SELECT conrelid::regclass::text AS relation,conname,contype,pg_get_constraintdef(oid,true) AS definition FROM pg_catalog.pg_constraint WHERE conrelid IN (to_regclass('public.ulc_linz_masterdata_review'),to_regclass('public.ulc_linz_person_created_event')) ORDER BY relation,conname");
+      const indexes=await query("SELECT indrelid::regclass::text AS relation,pg_get_indexdef(indexrelid) AS definition FROM pg_catalog.pg_index WHERE indrelid IN (to_regclass('public.ulc_linz_masterdata_review'),to_regclass('public.ulc_linz_person_created_event')) ORDER BY relation,definition");
+      assert.fail("complete V26 ACL-independent restore: "+JSON.stringify({constraints,indexes}));
+    }
     assert.equal(await backupReady(),true);
     // No grants/production roles required: real K2 archive strips ACLs.
     await query("CREATE TABLE public.k2_v26_unexpected(id text)");
