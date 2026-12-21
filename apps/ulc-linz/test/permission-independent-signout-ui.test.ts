@@ -65,9 +65,9 @@ describe("ULC session exit independent of module permissions", () => {
     expect(elements.headerSignOut.hidden).toBe(true);
     expect(state()).toEqual({epoch:3,ready:false});
     expect(document.dispatchEvent.mock.calls.map(call=>call[0]?.type)).toEqual([
-      "ulc-videolab-session-reset","ulc-role-profiles-session-reset",
-      "ulc-videolab-session-reset","ulc-role-profiles-session-reset",
-      "ulc-videolab-session-reset","ulc-role-profiles-session-reset",
+      "ulc-videolab-session-reset","ulc-role-profiles-session-reset","ulc-ap15-session-reset",
+      "ulc-videolab-session-reset","ulc-role-profiles-session-reset","ulc-ap15-session-reset",
+      "ulc-videolab-session-reset","ulc-role-profiles-session-reset","ulc-ap15-session-reset",
     ]);
   });
 

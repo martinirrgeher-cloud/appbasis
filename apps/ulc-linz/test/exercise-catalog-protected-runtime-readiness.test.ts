@@ -24,6 +24,13 @@ const READY = Object.freeze({
   may_mutate_marker: false,
 });
 
+// The AP15 metadata SELECT inspects privilege grant options, not SQL GRANT.
+// Mask only that exact quoted privilege argument; retain all previous DML checks.
+const ap15GrantOptionLiteral = "'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,DELETE WITH GRANT OPTION'";
+function withoutAp15PrivilegeArgument(sql: string): string {
+  return sql.replaceAll(ap15GrantOptionLiteral, "'<privilege-list>'");
+}
+
 function harness(row: Record<string, unknown> | null = READY, fail = false) {
   const statements: string[] = [];
   const sql: UlcProtectedCatalogPreviewReadinessClient = {
@@ -52,11 +59,15 @@ describe("P2-D isolated protected catalog Preview readiness", () => {
     expect(h.statements[1]).toContain("trigger.tgenabled IN ('O', 'A')");
     expect(h.statements[1]).toContain("(trigger.tgtype::integer & 23) = 23");
     expect(h.statements[1]).toContain("ulc_linz_training_subject_write_fence()");
+      expect(h.statements[1]).toContain("AS ap15_schema_ready");
+      expect(h.statements[1]).toContain(ap15GrantOptionLiteral);
     expect(h.statements[1]).toContain("appbasis_exercise_catalog_parameter");
     expect(h.statements[1]).toContain("appbasis_exercise_catalog_similarity");
     expect(h.statements[1]).toContain("has_table_privilege");
+    expect(h.statements[1]).toContain("AS ap15_schema_ready");
+    expect(h.statements[1]).toContain(ap15GrantOptionLiteral);
     expect(h.statements).toHaveLength(2);
-    expect(h.statements.every((statement) => !/\b(GRANT|INSERT INTO|DELETE FROM|UPDATE\s+appbasis_)\b/i.test(statement))).toBe(true);
+    expect(h.statements.every((statement) => !/\b(GRANT|INSERT INTO|DELETE FROM|UPDATE\s+appbasis_)\b/i.test(withoutAp15PrivilegeArgument(statement)))).toBe(true);
   });
 
   it("accepts 69-table Preview only when all three training fences exist and ordinary marker access is denied", async () => {
