@@ -59,21 +59,21 @@ export const ULC_AP15_ADMIN_SCRIPT = String.raw`
    pending.replaceChildren();recent.replaceChildren();
    count.textContent='('+snapshot.pending.length+')';
    if(!snapshot.pending.length)pending.append(el('p','Keine offenen Aufgaben.'));
-   for(var row of snapshot.pending){
-     var list=values(row.kind),item=list.find(x=>x.id===row.id);
-     var details=el('details');details.className='ap15-review-row';var summary=el('summary');
+   for(const row of snapshot.pending){
+     const list=values(row.kind),item=list.find(x=>x.id===row.id);
+     const details=el('details');details.className='ap15-review-row';const summary=el('summary');
      summary.append(el('strong',item?.name||'Eintrag nicht mehr verfügbar'),el('small',(names[row.kind]||row.kind)+' · '+(row.createdBy||'Benutzer nicht verfügbar')+' · '+date(row.createdAt)));details.append(summary);
      if(!item||!item.active){details.append(el('p','Eintrag geändert oder deaktiviert. Prüfung erforderlich.'));pending.append(details);continue;}
-     var actions=el('div');actions.className='ap15-review-actions';
+     const actions=el('div');actions.className='ap15-review-actions';
      actions.append(button('Bestätigen',()=>void decide(row,item,'confirm',{}),true));
-     var rename=el('label','Neue Bezeichnung'),input=el('input');input.type='text';input.maxLength=100;input.value=item.name;rename.append(input);
-     actions.append(rename,button('Umbenennen',()=>{var name=input.value.trim();if(name)void decide(row,item,'rename',{name});}));
-     var candidates=list.filter(x=>compatible(row.kind,item,x));
+     const rename=el('label','Neue Bezeichnung'),input=el('input');input.type='text';input.maxLength=100;input.value=item.name;rename.append(input);
+     actions.append(rename,button('Umbenennen',()=>{const name=input.value.trim();if(name)void decide(row,item,'rename',{name});}));
+     const candidates=list.filter(x=>compatible(row.kind,item,x));
      if(candidates.length){
-       var label=el('label','Zusammenführen mit'),select=el('select');
-       var placeholder=el('option','Ziel auswählen');placeholder.value='';select.append(placeholder);
-       for(var candidate of candidates){var o=el('option',candidate.name);o.value=candidate.id;select.append(o);}
-       label.append(select);actions.append(label,button('Zusammenführen',()=>{var target=candidates.find(x=>x.id===select.value);if(target)void decide(row,item,'merge',{target:{id:target.id,revision:target.revision}});}));
+       const label=el('label','Zusammenführen mit'),select=el('select');
+       const placeholder=el('option','Ziel auswählen');placeholder.value='';select.append(placeholder);
+       for(const candidate of candidates){const o=el('option',candidate.name);o.value=candidate.id;select.append(o);}
+       label.append(select);actions.append(label,button('Zusammenführen',()=>{const target=candidates.find(x=>x.id===select.value);if(target)void decide(row,item,'merge',{target:{id:target.id,revision:target.revision}});}));
      }
      actions.append(button('Ablehnen',()=>void decide(row,item,'reject',{})));details.append(actions);pending.append(details);
    }
