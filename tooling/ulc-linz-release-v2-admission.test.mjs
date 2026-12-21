@@ -1283,3 +1283,32 @@ test("AP14 exact worker-first admission includes both reviews and leaves V25 una
     {changes:candidate.changes.slice(1)},{changes:[...candidate.changes,{path:"apps/ulc-linz/appbasis.database.json",status:"M"}]},
     {maintenanceEvidence:undefined},{presentation:{}},{additiveEvidence:{}}])fail({...candidate,...override});
 });
+
+import {AP15_MODE,AP15_BRANCH,AP15_BASE,AP15_MAIN,AP15_APP_TREE,AP15_PREDECESSORS,AP15_POLICY_PATHS} from "./ulc-linz-release-v2-admission.mjs";
+test("AP15 exact Worker-first admission pins three squashes and never admits V26 SQL",()=>{
+  const chain=[AP15_BASE.sourceSha,...AP15_PREDECESSORS.map(x=>x.sha),SHA];
+  const segments=AP15_PREDECESSORS.map((p,i)=>({
+    pr:{...maintenancePr(p.number,p.sha,p.head),head:{sha:p.head,ref:p.branch}},
+    previousSha:chain[i],changes:p.changes,verifiedPRGates:true,
+    verifiedReview:true,verifiedMainCI:true,verifiedSourceTree:true,
+  }));
+  const evidence={mode:AP15_MODE,segments,finalChanges:AP15_POLICY_PATHS,
+    verifiedFinalPRGates:true,verifiedFinalSourceTree:true,finalPolicyRequired:true,verifiedOwnerContract:true,
+    reviewBase:AP15_MAIN,squashParent:AP15_MAIN,appTree:AP15_APP_TREE};
+  const candidate={...good,baseline:AP15_BASE,pr:{...pr,head:{sha:HEAD,ref:AP15_BRANCH}},
+    compare:{status:"ahead",total_commits:3,commits:chain.slice(1).map((sha,i)=>({sha,parents:[{sha:chain[i]}]}))},
+    changes:[...AP15_PREDECESSORS.flatMap(x=>x.changes),...AP15_POLICY_PATHS],maintenanceEvidence:evidence,
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA};
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,AP15_MODE);assert.equal(plan.risk,"CRITICAL");
+  assert.equal(plan.additiveMigration,undefined);
+  for(const key of Object.keys(AP15_BASE))fail({...candidate,baseline:{...AP15_BASE,[key]:null}});
+  for(const key of Object.keys(evidence))fail({...candidate,maintenanceEvidence:{...evidence,[key]:null}});
+  for(const [i,segment] of segments.entries())for(const key of Object.keys(segment)){
+    fail({...candidate,maintenanceEvidence:{...evidence,segments:segments.map((s,j)=>i===j?{...s,[key]:null}:s)}});
+  }
+  for(const override of [{pr},{compare},{mainCiPassed:false},{issueComments:[]},
+    {issueComments:[summary(PREVIOUS)]},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED"},
+    {changes:candidate.changes.slice(1)},{changes:[...candidate.changes,{path:"apps/ulc-linz/appbasis.database.json",status:"M"}]},
+    {maintenanceEvidence:undefined},{presentation:{}},{additiveEvidence:{}}])fail({...candidate,...override});
+});
