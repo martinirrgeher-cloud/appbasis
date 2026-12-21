@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ULC_AP15_RESTORE_STRUCTURE_SQL } from "./ulc-linz-ap15-restore-shape.mjs";
 import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
 
 export const ULC_BACKUP_PREFIX = "appbasis/ulc-linz/pilot/db/";
@@ -27,6 +28,19 @@ export function ulcRequiredOwnerSchemaSql() {
   ).join(" AND ");
 }
 
+
+/** Production backup and restore minimum presence gate: V26 may only be
+ * present as the complete reviewed pair. No runtime ACL proof is claimed.
+ * The actual encrypted dump requires SELECT access to all tables; the
+ * isolated restore additionally requires the entire integrity contract.
+ */
+export function ulcK2OwnerSchemaSql(databaseName) {
+  const minimum=ulcRequiredOwnerSchemaSql();
+  if (databaseName !== "neondb") return minimum;
+  const count="(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')";
+  const probe="("+ULC_AP15_RESTORE_STRUCTURE_SQL+")";
+  return minimum+" AND (("+count+"<=76 AND "+probe+" IS NULL) OR ("+count+"=78 AND "+probe+" IS TRUE))";
+}
 
 /**
  * The K2 archive and isolated restore deliberately omit source ACLs. PostgreSQL
@@ -222,9 +236,12 @@ export function ulcRestoreIntegritySql(databaseName) {
     publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
   // V24 adds the exact AP5.1 table only on the complete V23 distance schema.
   const profileShape="("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+")";
-  const tableShape="(("+profileShape+" IS NULL AND "+historicalTableShape+") OR ("+
+  const ap15Shape="("+ULC_AP15_RESTORE_STRUCTURE_SQL+")";
+  const tableShape="(("+ap15Shape+" IS NULL AND (("+profileShape+" IS NULL AND "+historicalTableShape+") OR ("+
     profileShape+" IS TRUE AND (("+publicTables+"=75 AND "+optionReg+" IS NULL) OR ("+
-    publicTables+"=76 AND "+optionShape.join(" AND ")+")) AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
+    publicTables+"=76 AND "+optionShape.join(" AND ")+")) AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))) OR ("+
+    ap15Shape+" IS TRUE AND "+publicTables+"=78 AND "+profileShape+" IS TRUE AND "+optionShape.join(" AND ")+" AND "+
+    videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
   return [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
@@ -449,7 +466,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     } else if (command === "bucket") {
       process.stdout.write(assertUlcBackupBucket(process.env.APPBASIS_ULC_R2_BUCKET) + "\n");
     } else if (command === "schema-sql") {
-      process.stdout.write(ulcRequiredOwnerSchemaSql() + "\n");
+      process.stdout.write(ulcK2OwnerSchemaSql(process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME) + "\n");
     } else if (command === "offline-fence-acl-sql") {
       process.stdout.write(ulcOfflineRestoreFenceAclSql() + "\n");
     } else if (command === "restore-integrity-sql") {

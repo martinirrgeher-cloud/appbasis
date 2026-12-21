@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
-import { ulcRestoreIntegritySql, ulcOfflineRestoreFenceAclSql, ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS } from "./ulc-linz-k2-backup-plan.mjs";
+import { ulcRestoreIntegritySql, ulcK2OwnerSchemaSql, ulcOfflineRestoreFenceAclSql, ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS } from "./ulc-linz-k2-backup-plan.mjs";
 import { reconcileVideoLabStatisticsRestore } from "./ulc-linz-videolab-restore-reconciliation.mjs";
 import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
 import {runUlcRoleProfileMaintenance,normalizeRoleProfileRetentionPlan} from "./ulc-linz-role-profile-retention.mjs";
@@ -331,6 +331,49 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
       assert.deepEqual(neighbor.map(x=>({...x})),[{revision:1,profiles:defaults,actor_principal_id:"system:retention-redacted"}]);
       assert.equal(await verified(),true,"maintenance preserves strict V24 structure");
     }
+    // AP15 proposal remains outside canonical migrations. Test the actual V26
+    // DDL on the full restored V24/25 physical schema (V25 has no new tables).
+    const v26=await readFile(new URL("../apps/ulc-linz/proposals/ap15/migrations/0025_ulc_linz_masterdata_review.sql",import.meta.url),"utf8");
+    const backupReady=async()=>Object.values((await query(ulcK2OwnerSchemaSql("neondb")))[0])[0];
+    assert.equal(await backupReady(),true);
+    assert.equal(await verified(),true);
+    const split=v26.indexOf("CREATE TABLE public.ulc_linz_person_created_event");
+    assert.ok(split>0);
+    await query(v26.slice(0,split));
+    assert.equal(await verified(),false,"partial V26 must fail");
+    assert.equal(await backupReady(),false);
+    await query(v26.slice(split));
+    assert.equal(await verified(),true,"complete V26 ACL-independent restore");
+    assert.equal(await backupReady(),true);
+    // No grants/production roles required: real K2 archive strips ACLs.
+    await query("CREATE TABLE public.k2_v26_unexpected(id text)");
+    assert.equal(await verified(),false,"79 tables must fail");
+    assert.equal(await backupReady(),false);
+    await query("DROP TABLE public.k2_v26_unexpected");
+    await query("ALTER TABLE public.ulc_linz_masterdata_review DROP CONSTRAINT ulc_linz_masterdata_review_created_revision_check");
+    await query("ALTER TABLE public.ulc_linz_masterdata_review ADD CONSTRAINT ulc_linz_masterdata_review_created_revision_check CHECK(created_revision >= 0)");
+    assert.equal(await verified(),false,"same CHECK count but weakened definition must fail");
+    assert.equal(await backupReady(),false);
+    await query("ALTER TABLE public.ulc_linz_masterdata_review DROP CONSTRAINT ulc_linz_masterdata_review_created_revision_check");
+    await query("ALTER TABLE public.ulc_linz_masterdata_review ADD CONSTRAINT ulc_linz_masterdata_review_created_revision_check CHECK(created_revision > 0)");
+    assert.equal(await verified(),true);
+    await query("DROP INDEX public.ulc_linz_masterdata_review_pending_idx");
+    await query("CREATE INDEX ulc_linz_masterdata_review_pending_idx ON public.ulc_linz_masterdata_review(organization_id,created_at,value_kind,value_id)");
+    assert.equal(await verified(),false,"same index name without pending predicate must fail");
+    await query("DROP INDEX public.ulc_linz_masterdata_review_pending_idx");
+    await query("CREATE INDEX ulc_linz_masterdata_review_pending_idx ON public.ulc_linz_masterdata_review(organization_id,created_at,value_kind,value_id) WHERE status='pending'");
+    assert.equal(await verified(),true);
+    await query("ALTER TABLE public.ulc_linz_person_created_event DROP CONSTRAINT ulc_linz_person_created_event_athlete_id_fkey");
+    await query("ALTER TABLE public.ulc_linz_person_created_event ADD CONSTRAINT ulc_linz_person_created_event_athlete_id_fkey FOREIGN KEY(athlete_id) REFERENCES public.appbasis_athlete(id) ON DELETE SET NULL");
+    assert.equal(await verified(),false,"changed FK deletion action must fail");
+    await query("ALTER TABLE public.ulc_linz_person_created_event DROP CONSTRAINT ulc_linz_person_created_event_athlete_id_fkey");
+    await query("ALTER TABLE public.ulc_linz_person_created_event ADD CONSTRAINT ulc_linz_person_created_event_athlete_id_fkey FOREIGN KEY(athlete_id) REFERENCES public.appbasis_athlete(id) ON DELETE CASCADE");
+    assert.equal(await verified(),true);
+    await query("DROP TABLE public.ulc_linz_person_created_event");
+    await query("CREATE TABLE public.k2_v26_impostor(id text)");
+    assert.equal(await verified(),false,"78-table impostor must fail");
+    assert.equal(await backupReady(),false);
+
   } finally {
     if(sourceDb) await sourceDb.client.end().catch(()=>{});
     if(sourceCreated) await admin.client.unsafe("DROP DATABASE "+sourceName+" WITH (FORCE)");

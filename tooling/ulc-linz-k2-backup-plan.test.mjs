@@ -6,6 +6,7 @@ import {
   ulcReleaseBackupPlan,
   ULC_REQUIRED_OWNER_TABLES,
   ulcRequiredOwnerSchemaSql,
+  ulcK2OwnerSchemaSql,
   ulcRestoreIntegritySql,
   ulcR2Endpoint,
   assertUlcBackupBucket,
@@ -309,6 +310,9 @@ test("K2 restored production structural attestation is metadata-only and strict"
   assert.match(sql, /schemaname='public'\)\=74/);
   assert.match(sql, /ulc_linz_video_selection_subject_fence/);
   assert.match(sql, /schemaname='public'\)\=76/);
+  assert.match(sql, /schemaname='public'\)\=78/);
+  assert.match(sql, /ulc_linz_masterdata_review_pending_idx/);
+  assert.match(sql, /ulc_linz_person_created_event_recent_idx/);
   assert.match(sql, /ulc_linz_permission_profile_catalog/);
   assert.match(sql, /ulc_role_profile_org_check/);
   assert.match(sql, /ulc_role_profile_array_check/);
@@ -351,4 +355,14 @@ test("K2 restored production structural attestation is metadata-only and strict"
   assert.match(preview, /AS restored_integrity_ok/);
   assert.doesNotMatch(preview, /pg_catalog\.pg_tables|expected_fences/);
   assert.throws(() => ulcRestoreIntegritySql("not a database"), /name is missing or invalid/);
+});
+
+ test("K2 production gate admits only complete AP15 pairs, preserves preview minimum",()=>{
+  const sql=ulcK2OwnerSchemaSql("neondb");
+  assert.match(sql,/schemaname='public'\)<=76/);
+  assert.match(sql,/schemaname='public'\)=78/);
+  assert.match(sql,/ulc_linz_masterdata_review/);
+  assert.match(sql,/ulc_linz_person_created_event/);
+  assert.doesNotMatch(sql,/has_table_privilege|ulc_linz_backup/);
+  assert.equal(ulcK2OwnerSchemaSql("appbasis_ulc_linz_preview"),ulcRequiredOwnerSchemaSql());
 });
