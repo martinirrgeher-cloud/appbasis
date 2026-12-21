@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ULC_AP15_RESTORE_STRUCTURE_SQL } from "./ulc-linz-ap15-restore-shape.mjs";
 import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
 
 export const ULC_BACKUP_PREFIX = "appbasis/ulc-linz/pilot/db/";
@@ -27,6 +28,19 @@ export function ulcRequiredOwnerSchemaSql() {
   ).join(" AND ");
 }
 
+
+/** Production backup and restore minimum presence gate: V26 may only be
+ * present as the complete reviewed pair. No runtime ACL proof is claimed.
+ * The actual encrypted dump requires SELECT access to all tables; the
+ * isolated restore additionally requires the entire integrity contract.
+ */
+export function ulcK2OwnerSchemaSql(databaseName) {
+  const minimum=ulcRequiredOwnerSchemaSql();
+  if (databaseName !== "neondb") return minimum;
+  const count="(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')";
+  const probe="("+ULC_AP15_RESTORE_STRUCTURE_SQL+")";
+  return minimum+" AND (("+count+"<=76 AND "+probe+" IS NULL) OR ("+count+"=78 AND "+probe+" IS TRUE))";
+}
 
 /**
  * The K2 archive and isolated restore deliberately omit source ACLs. PostgreSQL
@@ -210,25 +224,40 @@ export function ulcRestoreIntegritySql(databaseName) {
   ].join(" AND ");
   const noSelection = selection+" IS NULL AND "+noStatistics;
   const noVideo = videoCatalog+" IS NULL AND "+videoMeasurement+" IS NULL AND "+videoGrant+" IS NULL AND "+noSelection+" AND "+noDistance;
-  const historicalTableShape = "((" + publicTables + "=69 AND " + optionReg + " IS NULL AND "+noVideo+") OR (" +
-    publicTables + "=70 AND " + optionShape.join(" AND ") + " AND "+noVideo+") OR ("+
-    publicTables + "=72 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+noSelection+") OR ("+
-    publicTables + "=73 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+noSelection+") OR ("+
-    publicTables + "=73 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
-    publicTables + "=74 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+noStatistics+") OR ("+
-    publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
-    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
-    publicTables + "=74 AND "+optionReg+" IS NULL AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+") OR ("+
-    publicTables + "=75 AND "+optionShape.join(" AND ")+" AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
+  const historicalTableShape = `((
+    ${publicTables}=69 AND ${optionReg} IS NULL AND ${noVideo}) OR (
+    ${publicTables}=70 AND k2_option_shape AND ${noVideo}) OR (
+    ${publicTables}=72 AND ${optionReg} IS NULL AND k2_video_shape AND ${noSelection}) OR (
+    ${publicTables}=73 AND k2_option_shape AND k2_video_shape AND ${noSelection}) OR (
+    ${publicTables}=73 AND ${optionReg} IS NULL AND k2_video_shape AND k2_selection_shape AND ${noStatistics}) OR (
+    ${publicTables}=74 AND k2_option_shape AND k2_video_shape AND k2_selection_shape AND ${noStatistics}) OR (
+    ${publicTables}=74 AND ${optionReg} IS NULL AND k2_video_shape AND k2_selection_shape AND k2_statistics_shape) OR (
+    ${publicTables}=75 AND k2_option_shape AND k2_video_shape AND k2_selection_shape AND k2_statistics_shape) OR (
+    ${publicTables}=74 AND ${optionReg} IS NULL AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape) OR (
+    ${publicTables}=75 AND k2_option_shape AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
   // V24 adds the exact AP5.1 table only on the complete V23 distance schema.
-  const profileShape="("+ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL+")";
-  const tableShape="(("+profileShape+" IS NULL AND "+historicalTableShape+") OR ("+
-    profileShape+" IS TRUE AND (("+publicTables+"=75 AND "+optionReg+" IS NULL) OR ("+
-    publicTables+"=76 AND "+optionShape.join(" AND ")+")) AND "+videoDistanceShape+" AND "+selectionShape+" AND "+statisticsShape+"))";
-  return [
+  const tableShape=`((k2_ap15_shape IS NULL AND ((k2_profile_shape IS NULL AND ${historicalTableShape}) OR (
+    k2_profile_shape IS TRUE AND ((${publicTables}=75 AND ${optionReg} IS NULL) OR (
+    ${publicTables}=76 AND k2_option_shape)) AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))) OR (
+    k2_ap15_shape IS TRUE AND ${publicTables}=78 AND k2_profile_shape IS TRUE AND k2_option_shape AND
+    k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
+  // One-row named expressions preserve SQL three-valued predicates and the
+  // exact historical truth table without repeating their long catalog text.
+  // NOT MATERIALIZED keeps the prior planner evaluation semantics. The query
+  // crosses both a Docker environment entry and psql --command argument.
+  const shapes = [
+    ["k2_option_shape",optionShape.join(" AND ")],
+    ["k2_video_shape",videoShape],
+    ["k2_video_distance_shape",videoDistanceShape],
+    ["k2_selection_shape",selectionShape],
+    ["k2_statistics_shape",statisticsShape],
+    ["k2_profile_shape",ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL],
+    ["k2_ap15_shape",ULC_AP15_RESTORE_STRUCTURE_SQL],
+  ].map(([name,expr])=>"("+expr+") AS "+name).join(",\n");
+  const sql = [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",
     "  VALUES " + values,
-    ") SELECT ",
+    "), k2_shapes AS NOT MATERIALIZED (SELECT " + shapes + ") SELECT ",
     "  " + tableShape,
     "  AND " + owners,
     "  AND (SELECT count(*) FROM pg_catalog.pg_constraint x",
@@ -244,7 +273,12 @@ export function ulcRestoreIntegritySql(databaseName) {
     "    JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid AND p.proname=e.function_name",
     "      AND p.pronargs=0",
     "    JOIN pg_catalog.pg_namespace pn ON pn.oid=p.pronamespace AND pn.nspname='public')=5 AS restored_integrity_ok",
+    "FROM k2_shapes",
   ].join("\n");
+  // Linux MAX_ARG_STRLEN is 128 KiB including the environment name/NUL.
+  // Keep headroom for wrappers and fail before Docker/psql process creation.
+  if (Buffer.byteLength(sql,"utf8")>96*1024) throw Error("K2 restore SQL exceeds the safe process transport budget.");
+  return sql;
 }
 
 export function ulcBackupPlan(now = new Date(), databaseName) {
@@ -449,7 +483,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     } else if (command === "bucket") {
       process.stdout.write(assertUlcBackupBucket(process.env.APPBASIS_ULC_R2_BUCKET) + "\n");
     } else if (command === "schema-sql") {
-      process.stdout.write(ulcRequiredOwnerSchemaSql() + "\n");
+      process.stdout.write(ulcK2OwnerSchemaSql(process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME) + "\n");
     } else if (command === "offline-fence-acl-sql") {
       process.stdout.write(ulcOfflineRestoreFenceAclSql() + "\n");
     } else if (command === "restore-integrity-sql") {
