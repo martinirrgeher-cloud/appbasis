@@ -178,3 +178,11 @@ gesonderte Policy-SHA wird als überprüfter Admission-Anker dokumentiert,
 niemals als deployed Worker ausgegeben. Kein Write außerhalb dieses
 Traffic-Switchs und des zugehörigen GitHub-Receipts. Keine Schema-, Rechte-,
 Secrets-, Stage- oder Provider-Konfigurationsänderung.
+
+Auch bei anschließenden regulären Releases bleibt V26 zwingend: Der
+verifizierte tatsächliche Live-Source-SHA des signierten Receipts (nicht
+dessen Policy-Anker) muss durch eindeutige Git-Ancestry mit dem originalen
+AP18-Source-Squash verbunden sein. Jeder danach signierte App-Release
+behält die exakte 78-Tabellen-/ACL-/Owner-/Kalenderprüfung bei. Eine
+unbekannte oder mehrdeutige Ancestry stoppt den Operator. Keine implizite
+Freigabe einer weiteren Schema-Version oder additiven Migration.

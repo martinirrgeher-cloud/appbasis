@@ -1,7 +1,7 @@
 /** One-time resume of the already uploaded AP18 Worker. No upload permission
  * is inferred from this evidence. The failed run stopped BEFORE traffic; its
  * immutable Actions journal and the live provider readback are both required. */
-import {AP18_BASE,ap18ExactPaths} from "./ulc-linz-production-only-ap18.mjs";
+import {AP18_BASE,AP18_MODE,ap18ExactPaths} from "./ulc-linz-production-only-ap18.mjs";
 const SHA=/^[a-f0-9]{40}$/;
 const repo="martinirrgeher-cloud/appbasis",actor="martinirrgeher-cloud";
 const workflow=".github/workflows/ulc-linz-production-only-release.yml";
@@ -29,6 +29,18 @@ M tooling/ulc-linz-production-only-release.mjs
 M tooling/ulc-linz-production-only-workflow.test.mjs
 M tooling/ulc-linz-release-v2-admission.test.mjs`;
 export const AP18_RECOVERY_PATHS=Object.freeze(paths.split("\n").map(x=>Object.freeze({status:x[0],path:x.slice(2)})));
+// The caller supplies the actual live baseline from sourceAndMainFence, after
+// independent signed-receipt verification (never the receipt-only policy SHA).
+// AP18 itself requires V26; all subsequent signed AP18 descendants retain the
+// same exact read-only schema/ACL/owner checks, even after an ordinary receipt
+// replaces the special recovery receipt. Unknown ancestry must fail closed.
+export function requiresAp18V26(plan,mergeBase){
+  must(SHA.test(plan?.baseline?.sourceSha||""),"verified live baseline required for V26 selection");
+  if(plan.sourceMode===AP18_MODE)return true;
+  const ancestor=mergeBase(AP18_UPLOAD.sourceSha,plan.baseline.sourceSha);
+  must(SHA.test(ancestor||""),"unambiguous signed baseline ancestry required for V26 selection");
+  return ancestor===AP18_UPLOAD.sourceSha;
+}
 export const isAp18RecoveryGo=(go,sha)=>SHA.test(sha||"")&&go===AP18_RECOVERY_PREFIX+sha&&sha!==AP18_UPLOAD.sourceSha;
 export function assertAp18RecoveryPolicy({sha,parents,pr,changes,treeVerified,prGates,review,mainCI,sourcePolicyCI,originalTree,appTreeUnchanged}={}){
   must(SHA.test(sha||"")&&sha!==AP18_UPLOAD.sourceSha&&Array.isArray(parents)&&parents.length===2&&parents[0]===sha&&parents[1]===AP18_UPLOAD.sourceSha&&

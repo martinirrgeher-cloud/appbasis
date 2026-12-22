@@ -1429,7 +1429,7 @@ test("AP18 exact 78-table V26 admission preserves every predecessor predicate",(
 
 import {AP18_UPLOAD,AP18_RECOVERY_BRANCH,AP18_RECOVERY_KIND,AP18_RECOVERY_PATHS,
   isAp18RecoveryGo,assertAp18RecoveryPolicy,assertAp18OriginalRun,assertAp18UploadJournal,
-  assertAp18RecoveryState,assertAp18RecoveryReceipt} from "./ulc-linz-production-only-ap18-recovery.mjs";
+  assertAp18RecoveryState,assertAp18RecoveryReceipt,requiresAp18V26} from "./ulc-linz-production-only-ap18-recovery.mjs";
 
 test("AP18 recovery binds only a new exact SHA GO and independently reviewed policy-only squash",()=>{
   const p=AP18_UPLOAD,sha="e".repeat(40),head="f".repeat(40);
@@ -1490,6 +1490,27 @@ test("AP18 recovery reuses only the verified original version and signs original
   ].map(([name,conclusion])=>({name,conclusion,status:"completed"}))};
   const evidence={plan:{baseline},receipt,statuses:[{state:"success",creator:bot}],run,jobs:{total_count:1,jobs:[job]}};
   assert.equal(assertAp18RecoveryReceipt(evidence),true);
+  // The actual signed recovery baseline is restored after policy-only source
+  // admission; the next ordinary release must still use strict V26 readiness.
+  const followup={baseline,sourceMode:"reviewed-app-only",admissionPolicySha:sha};
+  const sourceAncestor=(a,b)=>{
+    assert.equal(a,p.sourceSha);
+    assert.equal(b,baseline.sourceSha);
+    return p.sourceSha;
+  };
+  assert.equal(requiresAp18V26(followup,sourceAncestor),true);
+  // A later ordinary signed receipt still descends from the original AP18
+  // source; V26 readiness must not disappear when its receipt kind changes.
+  const nextSha="d".repeat(40);
+  assert.equal(requiresAp18V26({...followup,baseline:{...baseline,sourceSha:nextSha}},(a,b)=>{
+    assert.equal(a,p.sourceSha);assert.equal(b,nextSha);return p.sourceSha;
+  }),true);
+  assert.equal(requiresAp18V26({baseline:AP18_BASE,sourceMode:"reviewed-app-only"},()=>AP18_BASE.sourceSha),false);
+  assert.equal(requiresAp18V26({baseline:AP18_BASE,sourceMode:AP18_MODE},()=>{throw Error("unexpected lookup");}),true);
+  for(const ancestor of [null,"",p.sourceSha+"\n"+nextSha])
+    assert.throws(()=>requiresAp18V26(followup,()=>ancestor),/STOP/);
+  assert.throws(()=>requiresAp18V26({...followup,baseline:null},sourceAncestor),/STOP/);
+
   for(const key of Object.keys(payload))assert.throws(()=>assertAp18RecoveryReceipt({...evidence,receipt:{...receipt,payload:{...payload,[key]:null}}}),/STOP/);
   assert.throws(()=>assertAp18RecoveryReceipt({...evidence,receipt:{...receipt,sha}}),/STOP/);
   assert.throws(()=>assertAp18RecoveryReceipt({...evidence,run:{...run,head_sha:p.sourceSha}}),/STOP/);

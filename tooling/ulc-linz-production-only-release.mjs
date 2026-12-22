@@ -19,7 +19,7 @@ import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,
   ap18ExactPaths,isAp18RetiredHistory,ap18ProductionDbShape}
   from "./ulc-linz-production-only-ap18.mjs";
 import {AP18_RECOVERY_KIND,AP18_UPLOAD,AP18_RECOVERY_BRANCH,isAp18RecoveryGo,
-  assertAp18RecoveryPolicy,assertAp18OriginalRun,assertAp18UploadJournal,assertAp18RecoveryState}
+  assertAp18RecoveryPolicy,assertAp18OriginalRun,assertAp18UploadJournal,assertAp18RecoveryState,requiresAp18V26}
   from "./ulc-linz-production-only-ap18-recovery.mjs";
 import {ULC_AP15_SCHEMA_PROBE_SQL} from "../apps/ulc-linz/worker/ap15-schema-readiness.ts";
 import {ULC_AP15_RESTORE_STRUCTURE_SQL} from "./ulc-linz-ap15-restore-shape.mjs";
@@ -1201,7 +1201,8 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
-  const dbOptions={ap18V26:plan.sourceMode===AP18_MODE,ap13:plan.sourceMode===AP18_MODE||plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
+  const ap18V26=requiresAp18V26(plan,(a,b)=>git("merge-base","--all",a,b));
+  const dbOptions={ap18V26,ap13:ap18V26||plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
     ap15WorkerFirst:plan.sourceMode===AP15_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};

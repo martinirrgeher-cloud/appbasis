@@ -196,3 +196,15 @@ test("AP18 existing-upload recovery skips upload/build, preserves protected depl
   assert.match(runner,/mainSha:targetSource\(s\),canary:prodCanary/);
   assert.match(runner,/assertAp18RecoveryState\(s,\{policySha:env\("GITHUB_SHA"\),phase:"uploaded"\}\)/);
 });
+
+test("AP18 V26 readiness is retained from the verified live baseline on every successor preflight",()=>{
+  const preflight=runner.slice(runner.indexOf("async function preflight(){"),runner.indexOf("async function digest(dir)"));
+  const db=runner.slice(runner.indexOf("async function dbReadOnly("),runner.indexOf("async function preflight(){"));
+  assert.ok(preflight.indexOf("await sourceAndMainFence()")<preflight.indexOf("requiresAp18V26(plan"));
+  assert.match(preflight,/requiresAp18V26\(plan,\(a,b\)=>git\("merge-base","--all",a,b\)\)/);
+  assert.match(preflight,/const dbOptions=\{ap18V26,ap13:ap18V26\|\|/);
+  assert.match(preflight,/dbReadOnly\(dbOptions\)/);
+  assert.match(db,/if\(ap18V26\)\{[\s\S]*?x\?\.tables===78[\s\S]*?additiveMigration===null/);
+  assert.match(db,/verifyAp13Ready\(tx,[^\n]+\{ap18V26:true\}\)/);
+  assert.match(db,/tableCount=ap18ProductionDbShape\(x,\{\.\.\.v26\[0\],exactAcl,calendar:true,ownerInventory:true\}\)/);
+});
