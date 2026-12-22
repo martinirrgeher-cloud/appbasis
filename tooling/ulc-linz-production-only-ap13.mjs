@@ -178,13 +178,16 @@ const columns=[
     "c1b30e3eeb1161609951466766c7bdb56a97cd0d9a09a6395b325e2cee803e19"],
 ];
 const prefix="appbasis_training_";
-export async function verifyAp13Ready(tx,{tables,bodies},{predecessor=false}={}){
+export async function verifyAp13Ready(tx,{tables,bodies},{predecessor=false,ap18V26=false}={}){
+  must(!ap18V26||!predecessor,"V26 cannot be a migration predecessor");
+  const expected=ap18V26?[...tables,"ulc_linz_masterdata_review","ulc_linz_person_created_event"].sort():tables;
+  must(tables.length===76&&expected.length===(ap18V26?78:76),"owner inventory input");
   const rows=await tx.unsafe(`SELECT c.relname,
     pg_get_userbyid(c.relowner)='neondb_owner' AND c.relkind='r'
     AND has_table_privilege('ulc_linz_backup',c.oid,'SELECT') AS ready
     FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
     AND current_user='ulc_linz_application' AND current_setting('session_replication_role')='origin' ORDER BY c.relname COLLATE "C"`);
-  must(rows.length===76&&rows.every((r,i)=>r.ready===true&&r.relname===tables[i]),"owner/backup inventory");
+  must(rows.length===expected.length&&rows.every((r,i)=>r.ready===true&&r.relname===expected[i]),"owner/backup inventory");
   for(const [suffix,column,check,digest] of columns){
     if(predecessor&&column!=="set_details")continue;
     const result=await tx.unsafe(`SELECT encode(sha256(convert_to(pg_get_constraintdef(k.oid,true),'UTF8')),'hex') AS digest

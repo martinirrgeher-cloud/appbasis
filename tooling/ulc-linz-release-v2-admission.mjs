@@ -3,6 +3,7 @@
  * Production release. This is pure; GitHub/Cloudflare calls are in the runner.
  * No new release manifest, no database or provider write.
  */
+import {AP18_MODE,verifyAp18Chain} from "./ulc-linz-production-only-ap18.mjs";
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
@@ -1031,7 +1032,12 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     must(!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!presentation,"AP15 evidence must be isolated");
     verifyAp15WorkerAdmission({baseline,mainSha,pr,compare,changes,confirmation,evidence:maintenanceEvidence});
   }
-  const maintenance=ap15||ap14||ap13Recovery||maintenanceEvidence===undefined||ops!==null||additive!==null||
+  const ap18=maintenanceEvidence?.mode===AP18_MODE;
+  if(ap18){
+    must(!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!presentation,"AP18 evidence must be isolated");
+    verifyAp18Chain({baseline,mainSha,pr,compare,changes,confirmation,evidence:maintenanceEvidence});
+  }
+  const maintenance=ap18||ap15||ap14||ap13Recovery||maintenanceEvidence===undefined||ops!==null||additive!==null||
     retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null?null:
     verifyV2MaintenancePrefix({
       baseline,mainSha,compare,finalPr:pr,
@@ -1042,7 +1048,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
       allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
     });
-  must(oneSquash||ap15||ap14||ap13Recovery||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
+  must(oneSquash||ap18||ap15||ap14||ap13Recovery||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
   must(pr&&Number.isSafeInteger(pr.number)&&pr.number>0&&
     pr.merged===true&&typeof pr.merged_at==="string"&&
@@ -1131,7 +1137,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "AP17 policy PR, source tree, gates or inventory drift");
   }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -1143,6 +1149,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!ap18||risk==="CRITICAL","AP18 must retain CRITICAL risk");
   must(!ap15||risk==="CRITICAL","AP15 must retain CRITICAL risk");
   must(!ap14||risk==="CRITICAL","AP14 must retain CRITICAL risk");
   must(!ap17||risk==="CRITICAL","AP17 policy must retain CRITICAL risk");
@@ -1174,7 +1181,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(layout?{reviewBasis:"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
@@ -1187,6 +1194,8 @@ const WORKFLOW_RUNS=Object.freeze({
     names:["PR scope","Quality gate","Identity PostgreSQL E2E"]},
   risk:{path:".github/workflows/appbasis-release-v2-policy.yml",
     names:["Classify actual Git diff, verify tests (NO PROVIDER WRITE)"]},
+  canonical:{path:".github/workflows/ulc-linz-k03c-canonical-build.yml",
+    names:["Canonical Stage/Production Wrangler bundles (NO PROVIDER)"]},
   policy:{path:".github/workflows/ulc-linz-production-only-source-policy.yml",
     names:["source-policy-no-provider"]},
 });
@@ -1261,7 +1270,7 @@ function verifyV2Run({pr,inventory,jobs,kind,required,branchPrs,docsOnly=false})
 // PR; the protected release runner always reads the actual GitHub evidence.
 export const verifyV2SourceChainReview=evidence=>reviewOk(evidence);
 export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs,
-  documentationChanges,verifiedDocumentationTree}={}){
+  documentationChanges,verifiedDocumentationTree,requireCanonical=false}={}){
   must(pr&&SHA.test(pr.head?.sha||"")&&
     typeof pr.head.ref==="string"&&pr.head.ref.length>0&&
     checks&&typeof checks==="object"&&
@@ -1275,5 +1284,6 @@ export function verifyV2PRGates({pr,checks,requirePolicy,branchPrs,
   verifyV2Run({pr,kind:"risk",required:true,branchPrs,...checks.risk});
   verifyV2Run({pr,kind:"policy",required:requirePolicy,
     branchPrs,...checks.policy});
+  if(requireCanonical)verifyV2Run({pr,kind:"canonical",required:true,branchPrs,...checks.canonical});
   return true;
 }

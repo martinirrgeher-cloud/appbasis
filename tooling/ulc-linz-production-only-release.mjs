@@ -14,6 +14,13 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,
+  AP18_CALENDAR_HEAD,AP18_CALENDAR_TREE,AP18_APP_TREE,AP18_POLICY_PATHS,
+  ap18ExactPaths,isAp18RetiredHistory,ap18ProductionDbShape}
+  from "./ulc-linz-production-only-ap18.mjs";
+import {ULC_AP15_SCHEMA_PROBE_SQL} from "../apps/ulc-linz/worker/ap15-schema-readiness.ts";
+import {ULC_AP15_RESTORE_STRUCTURE_SQL} from "./ulc-linz-ap15-restore-shape.mjs";
+import {verifyUlcG04ProductionCalendarReadiness} from "../apps/ulc-linz/worker/registration-calendar-activation.ts";
 import {AP13_MODE,AP13_SQUASH,AP13_RECOVERY_BRANCH,ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
 import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
   requiresSourcePolicy,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
@@ -179,6 +186,27 @@ export function verifyAp132ReviewBase(request={}){
   must(runGit("show","-s","--format=%P",request.mergedSha).trim()===request.previousSha,
     "AP13.2 squash parent differs from signed review base");
   return runGit("merge-base","--all",request.previousSha,request.reviewHead).trim();
+}
+// AP18 retired workflows include two D entries. This path is confined to the
+// pinned historical PRs and never permits a new deletion in the final PR.
+function verifyAp18HistorySourceTree({prNumber,reviewHead,mergedSha,previousSha,files}){
+  const pin=AP18_HISTORY.find(x=>x.number===prNumber);
+  must(pin&&pin.head===reviewHead&&pin.sha===mergedSha&&ap18ExactPaths(files,pin.changes),
+    "AP18 historical inventory drift");
+  must(verifyReviewedSourceTree({prNumber,reviewHead,mergedSha,files})&&
+    git("merge-base","--all",previousSha,reviewHead).trim()===previousSha&&
+    git("rev-parse",reviewHead+"^{tree}").trim()===pin.tree&&
+    git("rev-parse",mergedSha+"^{tree}").trim()===pin.tree&&
+    ap18ExactPaths(readChangedPaths(previousSha+".."+reviewHead),files)&&
+    ap18ExactPaths(readChangedPaths(previousSha+".."+mergedSha),files),
+    "AP18 historical PR and complete squash trees differ");
+  for(const {path,status} of files)for(const [sha,present] of [
+    [previousSha,status!=="A"],[reviewHead,status!=="D"],[mergedSha,status!=="D"]]){
+    const entry=git("--literal-pathspecs","ls-tree",sha,"--",path).trim();
+    must(present?/^100644 blob [a-f0-9]{40}\t/.test(entry)&&entry.split("\t")[1]===path:entry==="",
+      "AP18 history regular non-executable blob mode or deletion drift");
+  }
+  return true;
 }
 function exactGitText(sha,path){
   must(SHA.test(sha)&&typeof path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes(".."),
@@ -372,7 +400,13 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   if(ap13Recovery)must(!reconciled&&compare.total_commits===2&&
     compare.commits?.[0]?.sha===AP13_SQUASH&&compare.commits[1]?.sha===sha&&
     pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha,"AP13 recovery requires the exact source PR and first squash");
-  const opsCandidate=opsBaseline&&!ap13Recovery&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
+  const ap18Candidate=pr.number===1036||pr.head.ref===AP18_BRANCH;
+  if(ap18Candidate)must(!reconciled&&pr.number===1036&&pr.head.ref===AP18_BRANCH&&
+    Object.entries(AP18_BASE).every(([k,v])=>baseline[k]===v)&&compare.status==="ahead"&&
+    compare.total_commits===5&&compare.commits?.length===5&&
+    AP18_HISTORY.every((x,i)=>compare.commits[i]?.sha===x.sha)&&compare.commits[4]?.sha===sha,
+    "AP18 exact signed predecessor and final combined PR required");
+  const opsCandidate=opsBaseline&&!ap18Candidate&&!ap13Recovery&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
     declarations.length===0&&compare.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
     compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===sha&&
@@ -384,6 +418,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
     policy:"ulc-linz-production-only-source-policy.yml",
   };
+  if(ap18Candidate)checkConfigs.canonical="ulc-linz-k03c-canonical-build.yml";
+  const priorCheckConfigs=Object.fromEntries(Object.entries(checkConfigs).filter(([key])=>key!=="canonical"));
   const inventories=await Promise.all(Object.values(checkConfigs).map(
     filename=>github("/actions/workflows/"+filename+
       "/runs?event=pull_request&head_sha="+pr.head.sha+"&per_page=100&page=1")));
@@ -412,7 +448,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   must(Array.isArray(branchPrs)&&branchPrs.length>0&&
     branchPrs.length<100,
     "V2 historical PR identity inventory empty or truncated");
-  const verifiedFinalPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs});
+  const verifiedFinalPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:ap18Candidate});
   // Permanent, bounded source-only maintenance prefix. This is only READ
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
@@ -440,7 +476,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   if(ap14Candidate)must(!reconciled&&requirePolicy&&baseline.sourceSha===AP14_BASE.sourceSha&&compare.status==="ahead"&&compare.total_commits===2&&compare.commits?.[0]?.sha===AP14_MAIN&&compare.commits?.[1]?.sha===sha&&branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,"AP14 requires unique policy PR after exact source squash");
   const ap15Candidate=pr.head.ref===AP15_BRANCH;
   if(ap15Candidate)must(!reconciled&&requirePolicy&&Object.entries(AP15_BASE).every(([k,v])=>baseline[k]===v)&&compare.status==="ahead"&&compare.total_commits===3&&compare.commits?.length===3&&AP15_PREDECESSORS.every((x,i)=>compare.commits[i]?.sha===x.sha)&&compare.commits[2]?.sha===sha&&branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,"AP15 requires unique policy PR after exact V25 and AP15 source squashes");
-  const maintenanceCandidate=ap15Candidate||ap14Candidate||ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
+  const maintenanceCandidate=ap18Candidate||ap15Candidate||ap14Candidate||ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
     ((compare.total_commits>=2&&compare.total_commits<=7)||
       reviewedRetirementCandidate)&&
@@ -491,7 +527,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
         github("/pulls?state=all&head="+
           encodeURIComponent("martinirrgeher-cloud:"+prior.head.ref)+
           "&per_page=100&page=1"),
-        Promise.all(Object.values(checkConfigs).map(filename=>
+        Promise.all(Object.values(priorCheckConfigs).map(filename=>
           github("/actions/workflows/"+filename+
             "/runs?event=pull_request&head_sha="+prior.head.sha+
             "&per_page=100&page=1"))),
@@ -528,7 +564,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
         oldBranchPrs.length<100,
         "V2 maintenance historical PR branch inventory invalid");
       const oldChecks=Object.fromEntries(await Promise.all(
-        Object.keys(checkConfigs).map(async (key,j)=>{
+        Object.keys(priorCheckConfigs).map(async (key,j)=>{
           const inventory=oldInventories[j];
           must(inventory&&Array.isArray(inventory.workflow_runs)&&
             inventory.total_count===inventory.workflow_runs.length&&
@@ -545,7 +581,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       // The documentation exception is available only in the generic bounded
       // app chain or the specifically pinned AP5/AP7 documentation PR;
       // never in the other exact historical/critical transition modes.
-      const inertDocs=!ap15Candidate&&!v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&
+      const inertDocs=!ap18Candidate&&!ap15Candidate&&!v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&
         !vl05Candidate&&!f3Candidate&&!f31RetryCandidate&&!f2Candidate&&
         (!ap57Candidate||prior.number===998)&&isInertDocumentationChanges(priorChanges);
       const pinnedDocs=ap12Candidate&&ap12Docs(prior,priorChanges);
@@ -605,8 +641,12 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
           issueComments:oldIssueComments}):false;
       const verifiedF3Finding=f3Candidate&&prior.number===986
         ?verifyF3KnownFinding({pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments}):false;
+      const verifiedRetiredHistory=ap18Candidate&&isAp18RetiredHistory({
+        pr:prior,previousSha:preceding,changes:priorChanges,
+        reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments,
+      });
       const verifiedMergedReview=false;
-      const verifiedReview=inertDocs||knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding?false:
+      const verifiedReview=verifiedRetiredHistory||inertDocs||knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding?false:
         verifyV2SourceChainReview({
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
@@ -614,14 +654,17 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       const quotaOnly=pinnedDocs&&isAp12QuotaOnly({pr:prior,changes:priorChanges,
         reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments});
       must(verifiedPRGates===true&&
-        (verifiedReview===true||verifiedMergedReview===true||quotaOnly||
+        (verifiedReview===true||verifiedRetiredHistory===true||verifiedMergedReview===true||quotaOnly||
           (verifiedDocumentationTree===true&&verifiedDocumentationReview===true)||
           knownP1===true||knownF11Finding===true||
           verifiedVl05F1===true||verifiedVl05Findings===true||verifiedF3Finding===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
-      const verifiedSourceTree=pinnedDocs||(opsCandidate&&inertDocs)
+      const verifiedSourceTree=ap18Candidate
+        ?verifyAp18HistorySourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
+          mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
+        :pinnedDocs||(opsCandidate&&inertDocs)
         ?verifiedDocumentationTree
         :ap15Candidate||ap14Candidate||ap13Recovery||ap12Candidate||opsCandidate||additiveBootstrapCandidate
         ?verifyAdditiveSourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
@@ -634,6 +677,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
             mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,verifiedSourceTree,
+        ...(ap18Candidate?{verifiedRetiredHistory,tree:git("rev-parse",segmentSha+"^{tree}").trim()}:{}),
         ...(ap13Recovery||ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
         verifiedDocumentationTree,verifiedDocumentationReview,
         verifiedPRGates,verifiedReview,verifiedMergedReview,
@@ -644,7 +688,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
     maintenanceEvidence={
       ...(!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
         !f3Candidate&&!f31RetryCandidate&&!f2Candidate
-        ?{mode:ap15Candidate?AP15_MODE:ap14Candidate?AP14_MODE:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
+        ?{mode:ap18Candidate?AP18_MODE:ap15Candidate?AP15_MODE:ap14Candidate?AP14_MODE:ap13Recovery?AP13_MODE:ap12Candidate?AP12_MODE:opsCandidate?OPS_MODE:v24BootstrapCandidate?V24_BOOTSTRAP_MODE:additiveBootstrapCandidate?V23_BOOTSTRAP_MODE:ap57Candidate?AP57_MODE:v3CoordinatedCandidate?V3_COORDINATED_MODE:
           v3Candidate&&segments[0]?.pr?.number===996
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(ap12Candidate?{liveSourceSha:liveBaseline.sourceSha,liveChanges:fullChanges,
@@ -675,6 +719,24 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
       segments,
       finalChanges:readChangedPaths(chain.at(-2)+".."+sha),
     };
+  }
+  if(ap18Candidate){
+    must(requirePolicy&&branchPrs.length===1&&branchPrs[0].number===1036&&
+      branchPrs[0].head?.sha===pr.head.sha,"AP18 unique final reviewed source-policy PR required");
+    ap13OwnerContract(path=>exactGitText(sha,path));
+    const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,
+      reviewHead:pr.head.sha,mergedSha:sha,previousSha:AP18_PARENT,
+      files:maintenanceEvidence.finalChanges});
+    must(git("merge-base","--all",AP18_CALENDAR_HEAD,pr.head.sha).trim()===AP18_CALENDAR_HEAD&&
+      git("rev-parse",AP18_CALENDAR_HEAD+"^{tree}").trim()===AP18_CALENDAR_TREE&&
+      git("rev-parse",sha+":apps/ulc-linz").trim()===AP18_APP_TREE&&
+      ap18ExactPaths(readChangedPaths(AP18_CALENDAR_HEAD+".."+pr.head.sha),AP18_POLICY_PATHS)&&
+      ap18ExactPaths(readChangedPaths(AP18_CALENDAR_HEAD+".."+sha),AP18_POLICY_PATHS),
+      "AP18 already reviewed calendar source must remain unchanged");
+    maintenanceEvidence={...maintenanceEvidence,verifiedFinalPRGates,finalPolicyRequired:requirePolicy,
+      verifiedFinalSourceTree,verifiedCalendarTree:true,verifiedOwnerContract:true,uniqueFinalPR:true,
+      reviewBase:git("merge-base","--all",AP18_PARENT,pr.head.sha).trim(),
+      squashParent:git("show","-s","--format=%P",sha).trim()};
   }
   if(ap15Candidate){
     ap13OwnerContract(path=>exactGitText(sha,path));
@@ -857,7 +919,7 @@ async function canary(url){
   must(response.status===200,"canonical-build canary unavailable");
   return response.json().catch(()=>null);
 }
-async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireRoleProfiles=false,v24OldWorkerRecovery=false,retryTransientRuntime=false}={}){
+async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireRoleProfiles=false,requireAp18=false,v24OldWorkerRecovery=false,retryTransientRuntime=false}={}){
   must(!retryTransientRuntime||expectNew,"transient runtime retry is only permitted in new Worker smoke");
   must(!expectNew||!v24OldWorkerRecovery,"old Worker recovery must never apply to new Worker smoke");
   const ask=async path=>fetch(url+path,{
@@ -869,7 +931,8 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
     "/api/modules/kindertraining/calendar",
     "/api/modules/kids/session",
     ...(expectNew&&requireVideoLab?["/api/modules/videolab/statistics"]:[]),
-    ...(expectNew&&requireRoleProfiles?["/api/admin/role-profiles"]:[])];
+    ...(expectNew&&requireRoleProfiles?["/api/admin/role-profiles"]:[]),
+    ...(expectNew&&requireAp18?["/api/modules/attendance/registration-calendar/groups","/api/modules/attendance/registration-calendar/exception"]:[])];
   for(const path of routes){
     const response=await ask(path);
     const body=(v24OldWorkerRecovery||retryTransientRuntime)&&response.status===500&&
@@ -896,9 +959,10 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
   return !expectNew||(js.includes("interaction.kids-day-visible")&&
     js.includes("youthSharedStatisticsDefaultRange")&&
     !js.includes("function resetKindertrainingSelection(")&&
-    (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset")));
+    (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset"))&&
+    (!requireAp18||js.includes("/api/modules/attendance/registration-calendar/exception")));
 }
-async function dbReadOnly({ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
+async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
   const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
   const owner=manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
   const profilesRequired=owner?.migrations?.includes(V24_MIGRATION.migrationPath)===true;
@@ -935,11 +999,47 @@ async function dbReadOnly({ap15WorkerFirst=false,ap13=false,workerFirst=false,f3
         "has_table_privilege('ulc_linz_backup','public.ulc_linz_video_catalog','SELECT') AND has_table_privilege('ulc_linz_backup','public.ulc_linz_video_measurement','SELECT') AND has_table_privilege('ulc_linz_backup','public.ulc_linz_video_sync_grant','SELECT') END AS video_backup_ready",
       ].join(" "));
       const x=rows?.[0];
-      const tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
-      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76),
+      let tableCount;
+      if(ap18V26){
+        must(rows.length===1&&x?.tables===78&&profilesRequired&&ap13&&
+          !workerFirst&&!f3WorkerFirst&&!ap15WorkerFirst&&additiveMigration===null,
+          "AP18 requires exact existing V26/78-table runtime");
+        // Both existing V26 predicates are needed: runtime grants plus full
+        // structure (including exact CHECK/index definitions). No role changes.
+        const v26=await tx.unsafe("SELECT ("+ULC_AP15_SCHEMA_PROBE_SQL+
+          ") AS schema, ("+ULC_AP15_RESTORE_STRUCTURE_SQL+
+          ") AS structure, (SELECT count(*)::int FROM public.appbasis_permission_capability WHERE capability_id IN ('ulc-linz:module:irrgeher:view','ulc-linz:module:irrgeher:edit'))=2 AS capabilities");
+        must(v26.length===1,"AP18 V26 probe missing");
+        const acl=await tx.unsafe(`SELECT c.relname, r.rolname, a.privilege_type,
+          a.grantor=c.relowner AND NOT a.is_grantable AS valid
+          FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+          LEFT JOIN pg_roles r ON r.oid=a.grantee
+          WHERE c.relnamespace='public'::regnamespace
+          AND c.relname IN ('ulc_linz_masterdata_review','ulc_linz_person_created_event')
+          AND a.grantee<>c.relowner`);
+        const rights=acl.map(r=>r.relname+":"+r.rolname+":"+r.privilege_type).sort();
+        const expected=[
+          ...["INSERT","SELECT","UPDATE"].map(p=>"ulc_linz_masterdata_review:ulc_linz_application:"+p),
+          ...["DELETE","INSERT","SELECT"].map(p=>"ulc_linz_person_created_event:ulc_linz_application:"+p),
+          "ulc_linz_masterdata_review:ulc_linz_backup:SELECT",
+          "ulc_linz_person_created_event:ulc_linz_backup:SELECT",
+        ].sort();
+        const effective=await tx.unsafe(`SELECT count(*)::int=2 AND bool_and(
+          has_table_privilege('ulc_linz_backup',c.oid,'SELECT')
+          AND NOT has_table_privilege('ulc_linz_backup',c.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          AND NOT EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL)
+          ) AS ready FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+          AND c.relname IN ('ulc_linz_masterdata_review','ulc_linz_person_created_event')`);
+        const exactAcl=acl.every(r=>r.valid===true)&&JSON.stringify(rights)===JSON.stringify(expected)&&
+          effective.length===1&&effective[0].ready===true;
+        await verifyUlcG04ProductionCalendarReadiness(tx);
+        await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)),{ap18V26:true});
+        tableCount=ap18ProductionDbShape(x,{...v26[0],exactAcl,calendar:true,ownerInventory:true});
+      }else tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
+      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76||(ap18V26&&tableCount===78)),
         "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or source schema drift");
       if(profilesRequired&&additiveMigration===null)await verifyV24ProfileReady(tx);
-      if(ap13){
+      if(ap13&&!ap18V26){
         must(tableCount===76&&profilesRequired&&additiveMigration===null,"AP13 requires V24 and 76 tables");
         await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)));
       }
@@ -1077,7 +1177,7 @@ async function preflight(){
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
-  const dbOptions={ap13:plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
+  const dbOptions={ap18V26:plan.sourceMode===AP18_MODE,ap13:plan.sourceMode===AP18_MODE||plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
     ap15WorkerFirst:plan.sourceMode===AP15_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
     f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
@@ -1310,7 +1410,7 @@ async function deploy(){
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
         const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
-          expectNew:true,retryTransientRuntime:true,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"||s.additiveMigration?.kind==="v24-role-profiles",
+          expectNew:true,retryTransientRuntime:true,requireAp18:s.sourceMode===AP18_MODE,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"||s.additiveMigration?.kind==="v24-role-profiles",
           requireRoleProfiles:JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json")).owners.find(x=>x.id==="ulc-linz-lifecycle")?.migrations?.includes(V24_MIGRATION.migrationPath)===true});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;

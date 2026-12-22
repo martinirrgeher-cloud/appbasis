@@ -117,3 +117,37 @@ Worker-first is already in production on V25 (source `06f9fb925fdeb4672247888287
 Before V26: require independently reviewed exact-head source and green CI, current signed Worker/receipt and V25 role/permission/schema binding, fresh encrypted K2 backup of the 76-table predecessor and verified isolated restore, exact approved owner/runtime/backup roles, no AP15 objects, and a disposable PostgreSQL rehearsal of the exact DDL, runtime/backup ACL, data-integrity and 78-table K2 structure. No staging/production credential crossover. The backup minimum check rejects partial/drifted AP15 pairs and other 77/78+ table targets; the stronger restore probe verifies the complete historical owner/fence/profile/distance contract as well as both new tables. Restore ACLs are deliberately omitted and must not be inferred from its successful result.
 
 Separate DB GO only after those gates: atomic exact migration and separately reviewed least-privilege ACLs (no public privileges, grant options, existing object ACL changes or new roles), bound to the verified production endpoint. Stop on any drift/error; no retries without actual state verification. Read back 78 tables, exact structure, runtime/backup privileges and predecessor invariants before functional acceptance. After activation run a new encrypted backup and isolated restore for 78 tables; no restore promotion or Worker rollback without explicit schema-compatibility and privacy approval.
+
+### AP18 Kalender – einmalige kritische V26-Admission
+
+Nur der exakt bereits geprüfte Kalenderstand (PR #1036, Zwischen-HEAD
+`10d27a74400e48483ef314236849a85c0b3fe855`, vollständiger Kalender-App-Tree
+`a5fe755fef51100137ee950cdb1ab5a57b9e9486`) darf mit der separat freigegebenen
+Admission im selben PR kombiniert werden. Die Policy bindet den tatsächlichen
+letzten signierten AP15-Receipt 8721472156 / Run 50760867740 / Source
+`06f9fb925fdeb4672247888287c79a6b071463ba` und die vier exakten Main-Squashes
+#1032–#1035. Bei abweichendem Live-Receipt oder zusätzlichem Main-Commit STOP.
+#1032 behält den echten unabhängigen Bot-Review. #1033–#1035 haben keinen
+solchen Review; ausschließlich die gepinnte Einführung und vollständige
+Entfernung der zwei temporären Workflows sowie der exakte Current-Gate-Diff
+werden als historische, im finalen Review gesondert zu prüfende Netto-Null
+Workflow-Änderung zugelassen. Kein genereller Review-Verzicht, keine
+nachträgliche PASS-Markierung. Retained PR refs, vollständige Trees, Modi,
+Inventare, PR-Gates und Main-CI bleiben Pflicht, inklusive fehlender
+Review-/Kommentar-Einträge auf genau diesen drei historischen PRs.
+
+Der kombinierte finale #1036 benötigt einen authentischen unabhängigen
+Codex-Bot-Report ohne Findings auf exaktem finalem HEAD, CI/Risk/K03c und
+Source-Policy-PASS; vollständige PR-/Squash-Tree-Gleichheit und Main-CI.
+Nur die genau festgelegten Policy-Dateien dürfen sich gegenüber dem
+geprüften Kalenderstand ändern. Risk bleibt CRITICAL. Die V26-Prüfung
+verlangt exakt 78 bestehende Tabellen mit Owner-Inventar, historischen
+V24/V25-Fences und Profilen, beiden AP15-Tabellen mit exakter Struktur,
+Runtime-/Backup-ACLs, Irrgeher-Capabilities und aktivem Kalender-Guard.
+Kein SQL-Apply, Rollen-/Secret-Wechsel, Stage-Deploy oder Provider-Write
+durch Source-Admission. Live-Receipt, origin, geschützte Umgebung und
+Backup-Gates bleiben unverändert. Production-only-Workflow ausschließlich
+auf frisch verifiziertem `main` mit
+`ULC-PRODUCTION-ONLY-APPROVED:<vollständige Main-SHA>` nach separatem GO.
+Nach erfolgreichem Release praktische Trainer-/Administrator-Abnahme;
+keine automatische Branch-Löschung oder Archivierung.

@@ -1312,3 +1312,117 @@ test("AP15 exact Worker-first admission pins three squashes and never admits V26
     {changes:candidate.changes.slice(1)},{changes:[...candidate.changes,{path:"apps/ulc-linz/appbasis.database.json",status:"M"}]},
     {maintenanceEvidence:undefined},{presentation:{}},{additiveEvidence:{}}])fail({...candidate,...override});
 });
+
+import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,AP18_FINAL_PATHS,
+  AP18_CUMULATIVE_PATHS,AP18_CALENDAR_HEAD,ap18ProductionDbShape,isAp18RetiredHistory}
+  from "./ulc-linz-production-only-ap18.mjs";
+
+function ap18Fixture(){
+  const finalPr=maintenancePr(1036,SHA,HEAD);
+  finalPr.head.ref=AP18_BRANCH;
+  const chain=[...AP18_HISTORY.map(p=>p.sha),SHA];
+  const segments=AP18_HISTORY.map((pin,i)=>{
+    const prior=maintenancePr(pin.number,pin.sha,pin.head);
+    prior.head.ref=pin.branch;
+    return {pr:prior,previousSha:i?chain[i-1]:AP18_BASE.sourceSha,tree:pin.tree,
+      changes:pin.changes,verifiedPRGates:true,verifiedMainCI:true,verifiedSourceTree:true,
+      verifiedReview:i===0,verifiedRetiredHistory:i>0};
+  });
+  return {...good,baseline:AP18_BASE,pr:finalPr,
+    compare:{status:"ahead",total_commits:5,commits:chain.map((sha,i)=>({
+      sha,parents:[{sha:i?chain[i-1]:AP18_BASE.sourceSha}],
+    }))},changes:AP18_CUMULATIVE_PATHS,
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA,
+    maintenanceEvidence:{mode:AP18_MODE,segments,finalChanges:AP18_FINAL_PATHS,
+      uniqueFinalPR:true,reviewBase:AP18_PARENT,squashParent:AP18_PARENT,
+      verifiedOwnerContract:true,verifiedFinalPRGates:true,finalPolicyRequired:true,
+      verifiedCalendarTree:true,verifiedFinalSourceTree:true}};
+}
+
+test("AP18 admission only accepts exact historical chain and genuine final-HEAD bot review",()=>{
+  const x=ap18Fixture();
+  const admitted=admitV2Release(x);
+  assert.equal(admitted.sourceMode,AP18_MODE);
+  assert.equal(admitted.risk,"CRITICAL");
+  assert.equal(admitted.reviewed.reviewHeadSha,HEAD);
+  const nope=y=>assert.throws(()=>admitV2Release(y),/STOP/);
+  for(const key of Object.keys(AP18_BASE))nope({...x,baseline:{...AP18_BASE,[key]:null}});
+  for(const key of ["uniqueFinalPR","verifiedOwnerContract","verifiedFinalPRGates",
+    "finalPolicyRequired","verifiedCalendarTree","verifiedFinalSourceTree"])
+    nope({...x,maintenanceEvidence:{...x.maintenanceEvidence,[key]:false}});
+  for(const key of ["reviewBase","squashParent"])
+    nope({...x,maintenanceEvidence:{...x.maintenanceEvidence,[key]:PREVIOUS}});
+  nope({...x,confirmation:"ULC-PRODUCTION-ONLY-APPROVED"});
+  nope({...x,mainCiPassed:false});
+  nope({...x,issueComments:[]});
+  nope({...x,issueComments:[{...summary(HEAD),user:{login:"martinirrgeher-cloud"}}]});
+  nope({...x,issueComments:[summary(AP18_CALENDAR_HEAD)]});
+  nope({...x,reviews:[{state:"CHANGES_REQUESTED"}]});
+  nope({...x,comments:[{original_commit_id:HEAD}]});
+  nope({...x,pr:{...x.pr,number:1037}});
+  nope({...x,compare:{...x.compare,total_commits:6}});
+  const mutated=structuredClone(x);
+  mutated.compare.commits[2].parents[0].sha=HEAD;
+  nope(mutated);
+  nope({...x,changes:[...x.changes,{path:".github/workflows/evil.yml",status:"A"}]});
+  nope({...x,changes:x.changes.slice(1)});
+  nope({...x,maintenanceEvidence:{...x.maintenanceEvidence,
+    finalChanges:[...AP18_FINAL_PATHS,{path:"apps/ulc-linz/worker/auth.ts",status:"A"}]}});
+  for(let i=0;i<4;i++){
+    for(const key of ["verifiedPRGates","verifiedMainCI","verifiedSourceTree",i===0?"verifiedReview":"verifiedRetiredHistory"]){
+      const changed=structuredClone(x);
+      changed.maintenanceEvidence.segments[i][key]=false;
+      nope(changed);
+    }
+    const changed=structuredClone(x);
+    changed.maintenanceEvidence.segments[i].tree=HEAD;
+    nope(changed);
+  }
+  // Old unreviewed workflow history is never treated as genuine review.
+  const fake=structuredClone(x);fake.maintenanceEvidence.segments[1].verifiedReview=true;
+  nope(fake);
+});
+
+test("AP18 retired-workflow evidence is exact, empty, and unavailable outside the three historical PRs",()=>{
+  const {segments}=ap18Fixture().maintenanceEvidence;
+  for(let i=0;i<4;i++){
+    const input={...segments[i],reviews:[],comments:[],issueComments:[]};
+    assert.equal(isAp18RetiredHistory(input),i>0);
+    for(const key of ["reviews","comments","issueComments"]){
+      assert.equal(isAp18RetiredHistory({...input,[key]:[{body:"finding"}]}),false);
+      assert.equal(isAp18RetiredHistory({...input,[key]:null}),false);
+    }
+    assert.equal(isAp18RetiredHistory({...input,previousSha:HEAD}),false);
+    assert.equal(isAp18RetiredHistory({...input,changes:[]}),false);
+  }
+});
+
+test("AP18 final policy requires exact canonical offline PR build on the final head",()=>{
+  const checks=checkFixture();
+  const gate={pr:prForChecks,checks,requirePolicy:true,requireCanonical:true};
+  assert.throws(()=>verifyV2PRGates(gate),/STOP/);
+  checks.canonical={inventory:{total_count:1,workflow_runs:[{
+    ...checkedRun("ci",999),path:".github/workflows/ulc-linz-k03c-canonical-build.yml",
+  }]},jobs:{total_count:1,jobs:[{...checkedJobs("ci",999).jobs[0],
+    name:"Canonical Stage/Production Wrangler bundles (NO PROVIDER)"}]}};
+  assert.equal(verifyV2PRGates(gate),true);
+  checks.canonical.jobs.jobs[0].conclusion="skipped";
+  assert.throws(()=>verifyV2PRGates(gate),/STOP/);
+  checks.canonical.jobs.jobs[0].conclusion="success";
+  checks.canonical.inventory.workflow_runs[0].head_sha=AP18_CALENDAR_HEAD;
+  assert.throws(()=>verifyV2PRGates(gate),/STOP/);
+});
+
+test("AP18 exact 78-table V26 admission preserves every predecessor predicate",()=>{
+  const row={database:"neondb",role:"ulc_linz_application",tables:78,options:true,
+    rules:true,exceptions:true,opt_insert:true,opt_delete:true,video_objects:11,
+    video_ready:true,video_backup_ready:true,selection_exists:true,selection_ready:true,
+    selection_backup_ready:true,statistics_ready:true,statistics_backup_ready:true,
+    role_profiles_ready:true,role_profiles_backup_ready:true};
+  const proof={schema:true,structure:true,capabilities:true,exactAcl:true,calendar:true,ownerInventory:true};
+  assert.equal(ap18ProductionDbShape(row,proof),78);
+  for(const key of Object.keys(proof))for(const value of [false,null,undefined])
+    assert.equal(ap18ProductionDbShape(row,{...proof,[key]:value}),null);
+  for(const key of Object.keys(row))assert.equal(ap18ProductionDbShape({...row,[key]:null},proof),null);
+  for(const tables of [76,77,79,80])assert.equal(ap18ProductionDbShape({...row,tables},proof),null);
+});
