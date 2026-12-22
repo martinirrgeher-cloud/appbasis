@@ -320,7 +320,7 @@ async function saveGroupCalendarException(event) {
   refreshGroupCalendarBusy();
   try {
     const result = await requestJson(
-      "/api/modules/athletes/registration-calendar/exception", {
+      calendarExceptionEndpoint(state), {
         method: "POST",
         body: JSON.stringify({
           groupId: state.groupId, sessionDate: state.exceptionDate,

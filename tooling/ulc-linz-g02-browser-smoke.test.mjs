@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
+import { ULC_REGISTRATION_CALENDAR_SCRIPT } from "../apps/ulc-linz/worker/registration-calendar-ui.ts";
 import { ULC_U12_SCRIPT, ULC_U12_CSS } from "../apps/ulc-linz/worker/u12-ui.ts";
 
 // The emitted source is the browser contract; do not extract raw template
@@ -265,6 +266,111 @@ test("G-02 save dependency preflight: normal save, offline reconnect and cancell
   const run = new Function("document", "window", "navigator",
     productionSaveScript + "\n" + runSaveScenarios.toString() + "\nreturn runSaveScenarios();");
   await run(document, window, navigator);
+});
+
+// AP18 F1: exercise the entire emitted calendar script, including the actual
+// submit listener and loaded CAS state. This is a UI/transport contract test;
+// the separate HTTP and PostgreSQL suites exercise the server authorization.
+test("AP18 calendar exception submit uses the scoped trainer endpoint and preserves the admin path", async () => {
+  const attendancePath = "/api/modules/attendance/registration-calendar";
+  const adminPath = "/api/modules/athletes/registration-calendar";
+  const group = { id: "group-1", name: "U12", moduleId: "u12", isActive: true,
+    attendanceMode: "trainer_roll_call" };
+  const day = "2026-12-22";
+  for (const trainer of [true, false]) {
+    const elements = new Map();
+    const details = { open: false };
+    const makeElement = () => Object.assign(new EventTarget(), {
+      value: "", hidden: false, disabled: false, textContent: "", open: false, dataset: { appSection: "attendance" },
+      parentNode: { append() {} },
+      querySelectorAll: () => [],
+      closest: () => details,
+      replaceChildren() { this.value = ""; },
+      append(option) { if (!this.value && option.value) this.value = option.value; },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+    });
+    const document = {
+      querySelector(selector) {
+        if (!elements.has(selector)) elements.set(selector, makeElement());
+        return elements.get(selector);
+      },
+      createElement: makeElement,
+    };
+    const get = name => document.querySelector("#" + name);
+    const calls = [];
+    let revision = null, kind = null;
+    const requestJson = async (path, init = {}) => {
+      const url = new URL(path, "https://ulc.test");
+      const method = init.method || "GET";
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      calls.push({ path: url.pathname, method, body });
+      // Trainer only has the effective module edit right, not masterdata edit.
+      if (trainer && url.pathname.startsWith(adminPath)) {
+        throw Object.assign(new Error("masterdata edit denied"), { status: 403 });
+      }
+      if (url.pathname === attendancePath + "/groups") return { groups: [group] };
+      if (url.pathname === adminPath && method === "GET") {
+        return { groupId: group.id, schedule: null, revision: null };
+      }
+      const expectedPath = (trainer ? attendancePath : adminPath) + "/exception";
+      assert.equal(url.pathname, expectedPath);
+      if (method === "GET") {
+        assert.equal(url.searchParams.get("groupId"), group.id);
+        assert.equal(url.searchParams.get("sessionDate"), day);
+      } else {
+        assert.equal(method, "POST");
+        assert.deepEqual(body, { groupId: group.id, sessionDate: day,
+          kind: body.kind, expectedRevision: revision });
+        kind = body.kind;
+        revision = (revision ?? 0) + 1;
+      }
+      return { groupId: group.id, sessionDate: day, revision, kind };
+    };
+    const harness = new Function("document", "requestJson", "group", "trainer", "day",
+      `let masterdataCanEdit = !trainer;
+      let masterdataCalendarAvailable = !trainer;
+      let masterdataSessionGeneration = 1, attendanceSessionGeneration = 1;
+      function selectedMasterdataGroup() { return trainer ? null : group; }
+      function localDateValue() { return day; }
+      function showMessage(element, message) { element.textContent = message; }
+      function showMasterdataGroupOverlayMode() {}
+      function setAppNavAttendanceOpen() {}
+      ` + ULC_REGISTRATION_CALENDAR_SCRIPT + `
+      return { refreshAttendanceCalendarGroups, openAttendanceGroupCalendar, openGroupCalendar };
+      `)(document, requestJson, group, trainer, day);
+    if (trainer) {
+      assert.equal(await harness.refreshAttendanceCalendarGroups(), true);
+      await harness.openAttendanceGroupCalendar();
+      assert.equal(get("attendance-calendar-dialog").open, true);
+      assert.equal(get("group-calendar-form").hidden, true);
+    } else {
+      await harness.openGroupCalendar();
+    }
+    const expectedPath = (trainer ? attendancePath : adminPath) + "/exception";
+    assert.equal(calls.at(-1).path, expectedPath);
+    assert.equal(calls.at(-1).method, "GET");
+    assert.equal(get("group-calendar-exception-save").disabled, false);
+    for (const [index, choice] of ["extra", "cancelled", "none"].entries()) {
+      get("group-calendar-exception-kind").value = choice;
+      const submit = new Event("submit", { cancelable: true });
+      get("group-calendar-exception").dispatchEvent(submit);
+      assert.equal(submit.defaultPrevented, true);
+      // The production listener starts an async save without returning its promise.
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(calls.at(-1), {
+        path: expectedPath, method: "POST",
+        body: { groupId: group.id, sessionDate: day,
+          kind: choice === "none" ? null : choice, expectedRevision: index || null },
+      });
+      assert.equal(get("group-calendar-exception-message").textContent, "");
+      assert.match(get("group-calendar-exception-success").textContent, /Einzeltermin gespeichert/);
+      assert.equal(get("group-calendar-exception-save").disabled, false);
+    }
+    assert.equal(calls.filter(call => call.method === "POST").length, 3);
+    assert.equal(kind, null);
+    assert.equal(revision, 3);
+  }
 });
 
 test("G-02: real Chromium smoke for youth autosave, reconnect, 409 and 360px touch", () => {
