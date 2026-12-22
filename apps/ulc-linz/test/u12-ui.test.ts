@@ -246,12 +246,14 @@ describe("ULC A03: one training date, one binary trainer name list", () => {
   it("adds an unselected standard-category row, never an arbitrary free-text category", () => {
     const source = ULC_U12_SCRIPT.match(/function addU12Content\(\) \{[\s\S]*?\n\}/)?.[0];
     expect(source).toBeDefined();
+    const cancellationGuard = ULC_U12_SCRIPT.match(/function u12SessionCancelled\(\) \{[\s\S]*?\n\}/)?.[0];
+    expect(cancellationGuard).toBeDefined();
     const construct = new Function(
       "u12Snapshot", "u12ContentTitles", "u12ContentItems",
       "U12_STANDARD_CONTENT_CATALOG", "u12Loading", "u12Saving",
       "u12WriteAllowed", "u12Conflict", "u12Ui",
       "renderU12Attendance", "markU12DraftDirty", "showMessage",
-      "const u12CalendarBusy = false;\n" + source + "\nreturn addU12Content;",
+      "const u12CalendarBusy = false;\n" + cancellationGuard + "\n" + source + "\nreturn addU12Content;",
     );
     const titles: string[] = [];
     const items: Array<{ code: string; detail: string }> = [];
@@ -274,6 +276,16 @@ describe("ULC A03: one training date, one binary trainer name list", () => {
     expect(render).toHaveBeenCalledOnce();
     expect(markDirty).toHaveBeenCalledOnce();
     expect(focused).toHaveBeenCalledOnce();
+    // Execute the same production guard for an explicitly cancelled date.
+    const addCancelled = construct(
+      { calendarCancelled: true, session: { state: "scheduled" } }, titles, items,
+      [{ code: "sprint", label: "Sprint / Schnelligkeit" }],
+      false, false, true, false, ui, render, markDirty, vi.fn(),
+    ) as () => void;
+    addCancelled();
+    expect(titles).toEqual([""]);
+    expect(items).toEqual([{ code: "", detail: "" }]);
+    expect(markDirty).toHaveBeenCalledOnce();
     expect(ULC_U12_SCRIPT).toContain(
       'const standard = U12_STANDARD_CONTENT_CATALOG.find((entry) => entry.code === select.value)',
     );

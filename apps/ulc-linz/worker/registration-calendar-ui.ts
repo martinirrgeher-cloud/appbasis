@@ -8,6 +8,15 @@ export const ULC_REGISTRATION_CALENDAR_CSS = `
 #group-calendar-panel[hidden],#group-calendar-exception[hidden],#group-calendar-registration-settings[hidden]{display:none}
 #group-calendar-panel .section-heading{margin:0}
 #group-calendar-form{display:grid;gap:12px;min-width:0}
+#group-calendar-form[hidden]{display:none}
+#attendance-calendar-dialog{width:min(94vw,480px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid var(--border);border-radius:16px;background:var(--surface,#fff);color:var(--text)}
+#attendance-calendar-dialog::backdrop{background:rgba(0,0,0,.45)}
+#attendance-calendar-dialog h2{margin:0 0 12px}
+#attendance-calendar-dialog label{display:grid;gap:4px}
+#attendance-calendar-dialog select{width:100%;min-height:44px}
+#attendance-calendar-host{margin:12px 0}
+#attendance-calendar-host #group-calendar-panel{padding:0;border:0;box-shadow:none}
+#attendance-calendar-host #group-calendar-panel>.section-heading{display:none}
 .registration-calendar-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:0;padding:0;min-width:0;min-inline-size:0;border:0}
 .registration-calendar-weekdays legend{font-size:.85rem;font-weight:750;padding:0 0 9px;color:var(--text)}
 .registration-calendar-day{position:relative;display:block;min-width:0;cursor:pointer}
@@ -128,19 +137,20 @@ function refreshGroupCalendarDeadline() {
 function refreshGroupCalendarBusy() {
   const state = groupCalendarState;
   const busy = !state || state.loading || state.saving;
+  if (state?.attendance) attendanceCalendarGroup.disabled = busy;
   for (const control of calendarUi.form?.querySelectorAll("input, select, button") || []) {
-    control.disabled = busy;
+    control.disabled = busy || !!state?.attendance;
   }
   calendarUi.exceptionDate.disabled = busy;
   calendarUi.exceptionKind.disabled = busy || state?.exceptionLoading;
   calendarUi.exceptionSave.disabled = busy || state?.exceptionLoading ||
     state?.exceptionDate !== calendarUi.exceptionDate.value;
-  if (!busy) refreshGroupCalendarDeadline();
+  if (!busy && !state?.attendance) refreshGroupCalendarDeadline();
 }
 
 async function openGroupCalendar() {
   const group = selectedMasterdataGroup();
-  if (!group || !masterdataCalendarAvailable || !masterdataCanEdit ||
+  if (attendanceCalendarDialog?.open || !group || !masterdataCalendarAvailable || !masterdataCanEdit ||
       group.isActive !== true) return;
   resetGroupCalendar();
   const id = groupCalendarRequestId;
@@ -193,7 +203,7 @@ async function openGroupCalendar() {
 async function saveGroupCalendarRule(event) {
   event.preventDefault();
   const state = groupCalendarState;
-  if (!state || state.loading || state.saving ||
+  if (!state || state.attendance || state.loading || state.saving ||
       selectedMasterdataGroup()?.id !== state.groupId) return;
   const weekdays = [...calendarUi.weekdays.querySelectorAll("[data-calendar-weekday]:checked")]
     .map((input) => Number(input.value)).sort((a, b) => a - b);
@@ -256,7 +266,7 @@ async function saveGroupCalendarRule(event) {
 async function loadGroupCalendarException() {
   const state = groupCalendarState;
   if (!state || state.saving || state.loading ||
-      selectedMasterdataGroup()?.id !== state.groupId) return;
+      !calendarScopeCurrent(state)) return;
   const day = calendarUi.exceptionDate.value;
   if (!day) return;
   const id = ++groupCalendarRequestId;
@@ -267,7 +277,7 @@ async function loadGroupCalendarException() {
   refreshGroupCalendarBusy();
   try {
     const result = await requestJson(
-      "/api/modules/athletes/registration-calendar/exception?groupId=" +
+      calendarExceptionEndpoint(state) + "?groupId=" +
         encodeURIComponent(state.groupId) + "&sessionDate=" + encodeURIComponent(day)
     );
     if (generation !== masterdataSessionGeneration || id !== groupCalendarRequestId ||
@@ -300,7 +310,7 @@ async function saveGroupCalendarException(event) {
   const state = groupCalendarState;
   if (!state || state.loading || state.saving || state.exceptionLoading ||
       state.exceptionDate !== calendarUi.exceptionDate.value ||
-      selectedMasterdataGroup()?.id !== state.groupId) return;
+      !calendarScopeCurrent(state)) return;
   const kind = calendarUi.exceptionKind.value;
   if (!["none", "extra", "cancelled"].includes(kind)) return;
   const generation = masterdataSessionGeneration, id = groupCalendarRequestId;
@@ -310,7 +320,7 @@ async function saveGroupCalendarException(event) {
   refreshGroupCalendarBusy();
   try {
     const result = await requestJson(
-      "/api/modules/athletes/registration-calendar/exception", {
+      calendarExceptionEndpoint(state), {
         method: "POST",
         body: JSON.stringify({
           groupId: state.groupId, sessionDate: state.exceptionDate,
@@ -326,10 +336,12 @@ async function saveGroupCalendarException(event) {
       throw new Error("INVALID_CALENDAR_EXCEPTION_SAVE");
     }
     state.exceptionRevision = result.revision;
-    showMessage(calendarUi.exceptionSuccess, "Einzeltermin gespeichert.");
+    showMessage(calendarUi.exceptionSuccess, state.attendance
+      ? "Einzeltermin gespeichert. Bitte Anwesenheit neu laden." : "Einzeltermin gespeichert.");
   } catch (error) {
     if (generation !== masterdataSessionGeneration || id !== groupCalendarRequestId ||
         groupCalendarState !== state) return;
+    state.exceptionDate = ""; // require a new authoritative read after failure
     showMessage(calendarUi.exceptionMessage, error?.status === 409
       ? "Einzeltermin wurde verändert. Bitte Datum neu laden."
       : "Einzeltermin konnte nicht gespeichert werden.");
@@ -341,6 +353,126 @@ async function saveGroupCalendarException(event) {
     }
   }
 }
+
+// AP18 reuses the exact same exception form and CAS state. The panel is
+// physically moved, not copied, and global rule controls remain unavailable.
+const attendanceCalendarDialog = document.querySelector("#attendance-calendar-dialog");
+const attendanceCalendarGroup = document.querySelector("#attendance-calendar-group");
+const attendanceCalendarOpen = document.querySelector("#attendance-calendar-open");
+const attendanceCalendarHost = document.querySelector("#attendance-calendar-host");
+const attendanceCalendarMessage = document.querySelector("#attendance-calendar-message");
+const calendarHome = calendarUi.panel?.parentNode;
+let attendanceCalendarGroups = [];
+let attendanceCalendarListRequest = 0;
+let attendanceCalendarPreviousDetails = false;
+
+function calendarExceptionEndpoint(state) {
+  return state.attendance
+    ? "/api/modules/attendance/registration-calendar/exception"
+    : "/api/modules/athletes/registration-calendar/exception";
+}
+function calendarScopeCurrent(state) {
+  return state.attendance
+    ? attendanceCalendarDialog?.open && attendanceCalendarGroup.value === state.groupId
+    : selectedMasterdataGroup()?.id === state.groupId;
+}
+async function refreshAttendanceCalendarGroups() {
+  const request = ++attendanceCalendarListRequest;
+  const generation = attendanceSessionGeneration;
+  attendanceCalendarGroups = [];
+  if (attendanceCalendarOpen) {
+    attendanceCalendarOpen.hidden = true;
+    attendanceCalendarOpen.disabled = true;
+  }
+  try {
+    const result = await requestJson("/api/modules/attendance/registration-calendar/groups");
+    if (request !== attendanceCalendarListRequest || generation !== attendanceSessionGeneration) return false;
+    if (!Array.isArray(result?.groups) || result.groups.some(group =>
+      typeof group.id !== "string" || typeof group.name !== "string" ||
+      !["kindertraining","u12","u14","irrgeher"].includes(group.moduleId)) ||
+      new Set(result.groups.map(group => group.id)).size !== result.groups.length) return false;
+    attendanceCalendarGroups = result.groups;
+    attendanceCalendarOpen.hidden = !attendanceCalendarGroups.length;
+    attendanceCalendarOpen.disabled = !attendanceCalendarGroups.length;
+    return attendanceCalendarGroups.length > 0;
+  } catch {
+    return false;
+  }
+}
+async function openAttendanceGroupCalendar() {
+  if (!attendanceCalendarGroups.length || attendanceCalendarDialog?.open || groupCalendarState?.saving) return;
+  const generation = attendanceSessionGeneration;
+  const section = document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection;
+  setAppNavAttendanceOpen(false);
+  if (!(await refreshAttendanceCalendarGroups()) || generation !== attendanceSessionGeneration ||
+      section !== document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection) return;
+  if (groupCalendarState?.saving || attendanceCalendarDialog?.open) return;
+  resetGroupCalendar();
+  attendanceCalendarGroup.replaceChildren();
+  for (const group of attendanceCalendarGroups) {
+    const option = document.createElement("option");
+    option.value = group.id;
+    option.textContent = group.name;
+    attendanceCalendarGroup.append(option);
+  }
+  const details = calendarUi.exception.closest("details");
+  attendanceCalendarPreviousDetails = details.open;
+  details.open = true;
+  calendarUi.form.hidden = true;
+  calendarUi.status.hidden = true;
+  document.querySelector("#group-calendar-rule-intro").hidden = true;
+  calendarUi.back.hidden = true;
+  calendarUi.panel.hidden = false;
+  attendanceCalendarHost.append(calendarUi.panel);
+  attendanceCalendarDialog.showModal();
+  await selectAttendanceCalendarGroup();
+}
+async function selectAttendanceCalendarGroup() {
+  if (!attendanceCalendarDialog?.open || groupCalendarState?.saving) return;
+  const groupId = attendanceCalendarGroup.value;
+  if (!attendanceCalendarGroups.some(group => group.id === groupId)) return;
+  resetGroupCalendar();
+  groupCalendarState = { attendance: true, groupId, loading: false, saving: false,
+    exceptionDate: "", exceptionRevision: null, exceptionLoading: false };
+  calendarUi.exceptionDate.value = localDateValue(new Date());
+  calendarUi.exceptionKind.value = "none";
+  showMessage(attendanceCalendarMessage, "");
+  await loadGroupCalendarException();
+}
+function closeAttendanceGroupCalendar(force = false) {
+  if (!attendanceCalendarDialog?.open) return;
+  if (!force && groupCalendarState?.saving) {
+    showMessage(attendanceCalendarMessage, "Speichervorgang läuft noch.");
+    return;
+  }
+  resetGroupCalendar();
+  attendanceCalendarDialog.close();
+  calendarHome.append(calendarUi.panel);
+  calendarUi.panel.hidden = true;
+  calendarUi.form.hidden = false;
+  calendarUi.status.hidden = false;
+  document.querySelector("#group-calendar-rule-intro").hidden = false;
+  calendarUi.back.hidden = false;
+  calendarUi.exception.closest("details").open = attendanceCalendarPreviousDetails;
+  attendanceCalendarGroup.replaceChildren();
+  showMessage(attendanceCalendarMessage, "");
+}
+function resetAttendanceGroupCalendar() {
+  attendanceCalendarListRequest += 1;
+  attendanceCalendarGroups = [];
+  closeAttendanceGroupCalendar(true);
+  if (attendanceCalendarOpen) {
+    attendanceCalendarOpen.hidden = true;
+    attendanceCalendarOpen.disabled = true;
+  }
+}
+attendanceCalendarOpen?.addEventListener("click", () => void openAttendanceGroupCalendar());
+attendanceCalendarGroup?.addEventListener("change", () => void selectAttendanceCalendarGroup());
+document.querySelector("#attendance-calendar-close")?.addEventListener("click", () => closeAttendanceGroupCalendar());
+attendanceCalendarDialog?.addEventListener("cancel", event => {
+  event.preventDefault();
+  closeAttendanceGroupCalendar();
+});
 
 calendarUi.open?.addEventListener("click", () => void openGroupCalendar());
 calendarUi.back?.addEventListener("click", () => {

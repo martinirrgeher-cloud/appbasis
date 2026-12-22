@@ -166,7 +166,17 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
             <button class="app-nav__attendance-item" type="button" data-attendance-group="irrgeher" data-attendance-target="registration" hidden disabled>
               <strong>Gruppe Irrgeher</strong>
             </button>
+            <button class="app-nav__attendance-item" id="attendance-calendar-open" type="button" hidden disabled>
+              <strong>Trainingskalender</strong>
+            </button>
           </div>
+          <dialog id="attendance-calendar-dialog" aria-labelledby="attendance-calendar-title">
+            <h2 id="attendance-calendar-title">Trainingskalender</h2>
+            <label>Trainingsgruppe<select id="attendance-calendar-group"></select></label>
+            <p id="attendance-calendar-message" class="message message--error" role="alert" hidden></p>
+            <div id="attendance-calendar-host"></div>
+            <button class="button button--secondary" type="button" id="attendance-calendar-close">Schließen</button>
+          </dialog>
           ${ULC_YOUTH_CATEGORY_HTML}
           <div class="app-nav__overflow" id="app-nav-overflow" aria-label="Weitere Bereiche" hidden>
             <button class="app-nav__link" type="button" data-nav-view="training-plans" data-nav-priority="3" hidden disabled>Planung</button>
@@ -636,7 +646,7 @@ ${ULC_START_HELP_HTML}
                     </form>
                     <section class="card masterdata-form masterdata-overlay-form" id="group-calendar-panel" hidden>
                       <div class="section-heading"><div><p class="eyebrow">Trainingsgruppe</p><h3>Trainingskalender</h3></div></div>
-                      <p class="registration-calendar-summary">Lege die wöchentlichen Trainingstage deiner Gruppe fest.</p>
+                      <p class="registration-calendar-summary" id="group-calendar-rule-intro">Lege die wöchentlichen Trainingstage deiner Gruppe fest.</p>
                       <p class="registration-calendar-summary" id="group-calendar-status" role="status">Lade Gruppenregeln …</p>
                       <p class="message message--error" id="group-calendar-message" role="alert" hidden></p>
                       <p class="message message--success" id="group-calendar-success" role="status" hidden></p>
@@ -3579,6 +3589,7 @@ async function handlePasswordChange(event) {
 
 function resetAttendanceSessionState() {
   attendanceSessionGeneration += 1;
+  resetAttendanceGroupCalendar();
   resetCompactSaves();
   compactWeeks = [];
   registrationTargets.clear();
@@ -4064,6 +4075,7 @@ function setAppNavAttendanceOpen(open) {
   if (elements.appNavAttendanceMenu) {
     elements.appNavAttendanceMenu.hidden = !appNavAttendanceOpen;
   }
+  if (appNavAttendanceOpen) void refreshAttendanceCalendarGroups();
 }
 
 function retryKidsAttendanceFromMenu() {

@@ -34,7 +34,7 @@ import roleDataScope from "./role-data-scope.json";
 
 import { createGeneratedApp } from "./app";
 import { attendanceWeekDates, isScheduledAttendanceDate, selectAttendanceCalendarDates } from "./attendance-calendar";
-import { registrationCalendarHttpResponse } from "./registration-calendar-http";
+import { registrationCalendarHttpResponse, scopedRegistrationCalendarHttpResponse } from "./registration-calendar-http";
 import { isUlcG04ProtectedProductionOrigin } from "./registration-calendar-activation";
 import { UlcLinzAuthorizationDeniedError } from "./authorization";
 import { UlcLinzCountdownAccessDeniedError } from "./countdown-access";
@@ -504,6 +504,26 @@ export function createGeneratedWorker(
             runtime,
             url,
           );
+        } else if (
+          url.pathname === "/api/modules/attendance/registration-calendar/groups" ||
+          url.pathname === "/api/modules/attendance/registration-calendar/exception"
+        ) {
+          const identityHttp = createIdentityHttpHandlers({
+            identity: runtime.identity, secureCookies: url.protocol === "https:",
+          });
+          const current = await identityHttp.resolveCurrentIdentity(request);
+          if (current instanceof Response) response = current;
+          else {
+            try {
+              assertIdentityActionAllowed(current, "application");
+              response = await scopedRegistrationCalendarHttpResponse(
+                request, runtime, url, current.identity.identityId,
+              );
+            } catch (error) {
+              if (!isPasswordChangeRequiredError(error)) throw error;
+              response = identityHttp.identityErrorResponse(error);
+            }
+          }
         } else if (
           url.pathname === "/api/modules/athletes/registration-calendar" ||
           url.pathname === "/api/modules/athletes/registration-calendar/exception"
@@ -2397,7 +2417,12 @@ async function detailedYouthAreaResponse(
         const snapshot = await service.readSnapshot(
           access.organizationId, query.groupId, query.sessionDate,
         );
-        return Response.json({ snapshot }, { headers: { "Cache-Control": "private, no-store" } });
+        const calendarCancelled = area === "u14" && runtime.scopedRegistrationCalendar
+          ? (await runtime.registrationCalendar?.readException(
+              access.organizationId, query.groupId, query.sessionDate))?.kind === "cancelled"
+          : false;
+        return Response.json({ snapshot: runtime.scopedRegistrationCalendar ? { ...snapshot, calendarCancelled } : snapshot },
+          { headers: { "Cache-Control": "private, no-store" } });
       }
       const body = await u12JsonBody(request);
       const groupId = body.groupId as string;
@@ -2545,7 +2570,12 @@ async function u12SessionResponse(
         query.groupId,
         query.sessionDate,
       );
-      return Response.json({ snapshot });
+      const calendarCancelled = runtime.scopedRegistrationCalendar
+        ? (await runtime.registrationCalendar?.readException(
+            access.organizationId, query.groupId, query.sessionDate))?.kind === "cancelled"
+        : false;
+      return Response.json({ snapshot: runtime.scopedRegistrationCalendar ? { ...snapshot, calendarCancelled } : snapshot },
+        { headers: { "Cache-Control": "private, no-store" } });
     }
 
     const body = await u12JsonBody(request);

@@ -247,18 +247,20 @@ describe("ANW-03: independent Kindertraining entry performs one fresh calendar r
 type DayEditState = { saves: number; touched: boolean; checked: boolean };
 function kidsDayStatus(
   status: string, initialChecked: boolean, selectedChecked: boolean,
-  alreadyTouched = false,
+  alreadyTouched = false, calendarCancelled = false,
 ): DayEditState {
   const script = ULC_KIDS_SCRIPT;
   const start = script.indexOf('kidsUi.days?.addEventListener("change", (event) => {');
   const end = script.indexOf("\n});", start) + 4;
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
-  const factory = new Function("status", "initialChecked", "selectedChecked", "alreadyTouched", [
+  const cancellationGuard = script.match(/function kidsSessionCancelled\(\) \{[\s\S]*?\n\}/)?.[0];
+  expect(cancellationGuard).toBeDefined();
+  const factory = new Function("status", "initialChecked", "selectedChecked", "alreadyTouched", "calendarCancelled", [
     "let dispatch;",
     "let saves = 0;",
     "const kidsUi = { days: { addEventListener: (_type, callback) => { dispatch = callback; } } };",
-    "const kidsSnapshot = { session: { state: 'scheduled' },",
+    "const kidsSnapshot = { calendarCancelled, session: { state: 'scheduled' },",
     "  participants: [{ athleteId: 'athlete-1', status }] };",
     "let kidsLoading = false, kidsCalendarBusy = false, kidsWriteAllowed = true;",
     "let kidsConflict = false;",
@@ -267,6 +269,7 @@ function kidsDayStatus(
     "const kidsContentAssignments = new Map([['athlete-1', new Set([0])]]);",
     "const renderKidsAssignmentMatrix = () => {};",
     "const markKidsDraftDirty = () => { saves++; };",
+    cancellationGuard,
     script.slice(start, end),
     "dispatch({ target: { dataset: { kidsAthleteId: 'athlete-1' },",
     "  checked: selectedChecked, type: 'checkbox' } });",
@@ -274,9 +277,9 @@ function kidsDayStatus(
     "  checked: kidsPresent.get('athlete-1') };",
   ].join("\n")) as (
     status: string, initialChecked: boolean, selectedChecked: boolean,
-    alreadyTouched: boolean,
+    alreadyTouched: boolean, calendarCancelled: boolean,
   ) => DayEditState;
-  return factory(status, initialChecked, selectedChecked, alreadyTouched);
+  return factory(status, initialChecked, selectedChecked, alreadyTouched, calendarCancelled);
 }
 
 describe("ANW-03: measured Kids daily POST is not scheduled for a no-op", () => {
@@ -300,6 +303,11 @@ describe("ANW-03: measured Kids daily POST is not scheduled for a no-op", () => 
     });
     expect(kidsDayStatus("present", true, false)).toEqual({
       saves: 1, touched: true, checked: false,
+    });
+  });
+  it("does not mutate attendance or schedule an autosave on a calendar-cancelled day", () => {
+    expect(kidsDayStatus("present", true, false, false, true)).toEqual({
+      saves: 0, touched: false, checked: true,
     });
   });
   it("retains the same guard for U12 and U14, note, trainer and content changes", () => {

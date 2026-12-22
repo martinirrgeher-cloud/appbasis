@@ -50,6 +50,8 @@ export async function assertUlcLiveTrainingWriterActor(
     readonly authenticatedIdentityId: string;
     /** Only the existing staff self-registration path may select Irrgeher rights. */
     readonly irrgeherRegistration?: true;
+    /** New AP18 scope must never use the pre-AP14 Kindertraining fallback. */
+    readonly requireIrrgeherPermissions?: true;
   },
 ): Promise<void> {
   const organizationId = validId(input.organizationId);
@@ -94,7 +96,7 @@ export async function assertUlcLiveTrainingWriterActor(
     // Same transaction as the committed registration write. No fallback after denial.
     const known=await sql.unsafe("SELECT capability_id FROM appbasis_permission_capability WHERE capability_id IN ('ulc-linz:module:irrgeher:view','ulc-linz:module:irrgeher:edit') ORDER BY capability_id FOR SHARE");
     if(known.length===2 && known[0]?.capability_id==="ulc-linz:module:irrgeher:edit" && known[1]?.capability_id==="ulc-linz:module:irrgeher:view") permissionModule="irrgeher";
-    else if(known.length!==0) throw new UlcTrainingActorWriteBlockedError();
+    else if(known.length!==0 || input.requireIrrgeherPermissions) throw new UlcTrainingActorWriteBlockedError();
   }
   const capability=validId(roleDataScope.principalPermissionMapping.capabilityNamespace+":"+permissionModule+":"+roleDataScope.principalPermissionMapping.editAction);
   await assertEditCapability(sql, identityId, expectedRole, capability);

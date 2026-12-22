@@ -13,9 +13,11 @@ type MatrixHarness = {
 function createMatrixHarness({
   present = ["a", "b"],
   editable = true,
+  calendarCancelled = false,
 }: {
   present?: string[];
   editable?: boolean;
+  calendarCancelled?: boolean;
 } = {}) {
   const persons = ["a", "b", "c"].map((athleteId) => ({ athleteId }));
   const assignments = new Map<string, Set<number>>();
@@ -25,7 +27,9 @@ function createMatrixHarness({
   const end = ULC_U12_SCRIPT.indexOf("\nfunction renderU12Attendance() {", start);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
-  const source = ULC_U12_SCRIPT.slice(start, end);
+  const cancellationGuard = ULC_U12_SCRIPT.match(/function u12SessionCancelled\(\) \{[\s\S]*?\n\}/)?.[0];
+  expect(cancellationGuard).toBeDefined();
+  const source = cancellationGuard + "\n" + ULC_U12_SCRIPT.slice(start, end);
   const create = new Function(
     "u12Snapshot", "u12Present", "u12ContentAssignments",
     "u12ContentTitles", "u12Ui", "u12Ready", "u12WriteAllowed",
@@ -33,7 +37,7 @@ function createMatrixHarness({
     "const u12CalendarBusy = false;\n" + source + "\nreturn { u12PresentAthletes, changeU12MatrixAssignment, changeU12MatrixColumn };",
   ) as (...args: unknown[]) => MatrixHarness;
   const controls = create(
-    { participants: persons, session: { state: "scheduled" } },
+    { participants: persons, calendarCancelled, session: { state: "scheduled" } },
     new Map(persons.map((person) => [person.athleteId, present.includes(person.athleteId)])),
     assignments,
     ["Koordination", "Sprint", "Sprung"],
@@ -92,6 +96,16 @@ describe("ULC U12: training-content matrix", () => {
     const noPresent = createMatrixHarness({ present: [] });
     noPresent.changeU12MatrixColumn(1, true);
     expect(noPresent.dirty).not.toHaveBeenCalled();
+  });
+
+  it("retains existing content assignments and refuses edits on calendar-cancelled days", () => {
+    const h = createMatrixHarness({ calendarCancelled: true });
+    h.assignments.get("a")!.add(2);
+    h.changeU12MatrixAssignment("a", 2, false);
+    h.changeU12MatrixColumn(1, true);
+    expect([...h.assignments.get("a")!]).toEqual([2]);
+    expect([...h.assignments.get("b")!]).toEqual([]);
+    expect(h.dirty).not.toHaveBeenCalled();
   });
 
   it("keeps current save, conflict, and attendance clearing semantics", () => {

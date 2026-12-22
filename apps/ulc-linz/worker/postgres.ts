@@ -1,3 +1,4 @@
+import { PostgresUlcScopedRegistrationCalendar } from "./scoped-registration-calendar";
 import {
   PostgresAthleteMasterdataRepository,
   lockTrainingGroupsForRead,
@@ -227,6 +228,7 @@ export interface GeneratedPostgresApplicationRuntime {
   registrationCalendar?: Pick<PostgresUlcRegistrationCalendarRepository,
     "readRule" | "writeRule" | "readException" | "readWeekExceptions" |
     "readRangeExceptions" | "writeException"> | null;
+  scopedRegistrationCalendar?: PostgresUlcScopedRegistrationCalendar;
   u12: ReturnType<typeof createUlcU12Service>;
   /** Separate detailed youth modules; optional only for historical test fixture runtimes. */
   u14?: ReturnType<typeof createUlcYouthAreaService>;
@@ -660,16 +662,17 @@ export async function createGeneratedPostgresApplicationRuntime(
         return athleteMasterdataRepository.reactivateTrainer(organizationId, trainerId);
       },
     });
+    const calendarMode = options.registrationCalendarActivation;
     const trainingSessions = new PostgresUlcTrainingSessionRepository(
       applicationSql,
       undefined,
       options.trainingSessionWriteGuardMode ?? "legacy",
+      undefined, calendarMode === "isolated-preview-v17" || calendarMode === "protected-production-v17",
     );
     // B13: validate every protected mode first, then execute EVERY existing
     // DB/role/trigger/ACL readiness proof for this request. Independent
     // READ-ONLY checks overlap in pairs to reduce init latency without a
     // cross-request cache, loosening privileges, or skipping any proof.
-    const calendarMode = options.registrationCalendarActivation;
     const t54Preview = options.exerciseOptionsPreviewActivation ===
       "t54-verified-isolated-preview";
     if (options.exerciseOptionsPreviewActivation !== undefined && !t54Preview)
@@ -924,6 +927,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       kindertraining,
       selfRegistration,
       registrationCalendar,
+      ...(registrationCalendar === null ? {} : { scopedRegistrationCalendar: new PostgresUlcScopedRegistrationCalendar(applicationSql) }),
       u12,
       u12Statistics,
       u14, kids,
