@@ -1,6 +1,8 @@
+import { UlcTrainingActorWriteBlockedError } from "../worker/training-session-write-actor";
 import { describe, expect, it, vi } from "vitest";
 import {
   registrationCalendarHttpResponse,
+  scopedRegistrationCalendarHttpResponse,
   type CalendarAuthorize,
 } from "../worker/registration-calendar-http";
 import {
@@ -190,5 +192,37 @@ describe("G-04.2b calendar administration security contract", () => {
     );
     expect(response.status).toBe(409);
     expect((await response.json()).error.code).toBe("CALENDAR_CONFLICT");
+  });
+});
+
+describe("AP18 scoped exception HTTP contract", () => {
+  const path = "/api/modules/attendance/registration-calendar/exception";
+  const data = { groupId, sessionDate: "2026-12-22", expectedRevision: null, kind: "extra" };
+  function scopedFixture() {
+    const readException = vi.fn(async () => null);
+    const writeException = vi.fn(async () => ({kind:"extra",revision:1}));
+    const listGroups = vi.fn(async () => [{ id:groupId,name:"U12",moduleId:"u12" }]);
+    const runtime = { scopedRegistrationCalendar: { readException,writeException,listGroups } } as unknown as GeneratedPostgresApplicationRuntime;
+    const send = (request: Request) => scopedRegistrationCalendarHttpResponse(request,runtime,new URL(request.url),"trusted-session");
+    return {readException,writeException,listGroups,send};
+  }
+  it("uses only the trusted identity and exact exception fields, not global rule or actor input", async () => {
+    const f = scopedFixture();
+    expect((await f.send(post(path,data))).status).toBe(200);
+    expect(f.writeException).toHaveBeenCalledWith("trusted-session",groupId,data.sessionDate,{expectedRevision:null,kind:"extra"});
+    for (const extra of [{ organizationId:"foreign" },{ moduleId:"u14" },{ identityId:"forged" },{ schedule:validSchedule }]) {
+      expect((await f.send(post(path,{...data,...extra}))).status).toBe(400);
+    }
+    expect((await f.send(post(path.replace("/exception",""),data))).status).toBe(404);
+    expect(f.writeException).toHaveBeenCalledTimes(1);
+  });
+  it("does not reveal a foreign exception and maps stale writes to conflict", async () => {
+    const f = scopedFixture();
+    f.readException.mockRejectedValueOnce(new UlcTrainingActorWriteBlockedError());
+    const denied = await f.send(get(path+"?groupId="+groupId+"&sessionDate="+data.sessionDate));
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get("cache-control")).toBe("private, no-store");
+    f.writeException.mockRejectedValueOnce(new UlcRegistrationCalendarConflictError());
+    expect((await f.send(post(path,data))).status).toBe(409);
   });
 });

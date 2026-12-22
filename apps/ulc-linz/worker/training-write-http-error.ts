@@ -1,7 +1,7 @@
 import { ulcWriteLockConflictHttpResponse } from "./write-lock-conflict-http";
 import { UlcTrainingActorWriteBlockedError } from "./training-session-write-actor";
 import { UlcTrainingScopeWriteBlockedError } from "./training-session-write-scope";
-import { UlcTrainingSubjectWriteBlockedError } from "./training-session-postgres";
+import { UlcTrainingCalendarDayBlockedError, UlcTrainingSubjectWriteBlockedError } from "./training-session-postgres";
 
 /**
  * A stale trainer right is NOT an unexpected server failure. Return only a
@@ -12,6 +12,10 @@ import { UlcTrainingSubjectWriteBlockedError } from "./training-session-postgres
 export function trainingWriteGuardHttpResponse(error: unknown): Response | null {
   const retryable = ulcWriteLockConflictHttpResponse(error);
   if (retryable !== null) return retryable;
+  if (error instanceof UlcTrainingCalendarDayBlockedError) {
+    return Response.json({ error: { code: "TRAINING_DAY_NOT_SCHEDULED" } },
+      { status: 422, headers: { "Cache-Control": "private, no-store" } });
+  }
   if (error instanceof UlcTrainingActorWriteBlockedError) {
     return Response.json(
       { error: {

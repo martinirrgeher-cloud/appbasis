@@ -13,6 +13,9 @@ import {
   PostgresUlcTrainingSessionRepository,
   type UlcTrainingSessionSqlClient,
 } from "../worker/training-session-postgres";
+import { PostgresUlcScopedRegistrationCalendar } from "../worker/scoped-registration-calendar";
+import { PostgresUlcRegistrationCalendarRepository, UlcRegistrationCalendarConflictError } from "../worker/registration-calendar-postgres";
+import { UlcTrainingCalendarDayBlockedError } from "../worker/training-session-postgres";
 import { UlcTrainingActorWriteBlockedError } from "../worker/training-session-write-actor";
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -364,5 +367,112 @@ if (!DATABASE_URL) {
         await right.client.end();
       }
     }, 20_000);
+
+    it("AP18 resolves all four real modules, never grants foreign or inactive groups, and uses CAS", async () => {
+      const s = await seed("ap18-four-groups");
+      const foreign = await seed("ap18-foreign");
+      const groups = [
+        { id: s.group, module: "u12", mode: "trainer_roll_call" },
+        { id: "ap18-kids", module: "kindertraining", mode: "trainer_roll_call" },
+        { id: "ap18-u14", module: "u14", mode: "trainer_roll_call" },
+        { id: "ulc-linz-irg", module: "irrgeher", mode: "self_registration" },
+      ] as const;
+      const sql = db().client;
+      for (const group of groups) {
+        if (group.id !== s.group) {
+          await sql.unsafe(`INSERT INTO appbasis_training_group(id,organization_id,name,attendance_mode)
+            VALUES ($1,$2,$1,$3)`, [group.id,s.org,group.mode]);
+          await sql.unsafe(`INSERT INTO appbasis_trainer_group_membership(organization_id,trainer_id,group_id)
+            VALUES ($1,$2,$3)`, [s.org,s.trainer,group.id]);
+        }
+        if (group.module !== "irrgeher") await sql.unsafe(
+          `INSERT INTO ulc_linz_training_module_group(organization_id,module_id,group_id)
+           VALUES ($1,$2,$3)`, [s.org,group.module,group.id]);
+        const cap = "ulc-linz:module:" + group.module + ":edit";
+        await sql.unsafe("INSERT INTO appbasis_permission_capability(capability_id) VALUES ($1) ON CONFLICT DO NOTHING", [cap]);
+        if (group.module === "irrgeher") await sql.unsafe(
+          "INSERT INTO appbasis_permission_capability(capability_id) VALUES ('ulc-linz:module:irrgeher:view') ON CONFLICT DO NOTHING");
+        await sql.unsafe("INSERT INTO appbasis_permission_principal_grant(principal_id,capability_id) VALUES ($1,$2)", [s.identity,cap]);
+      }
+      const calendar = new PostgresUlcScopedRegistrationCalendar(sql);
+      expect((await calendar.listGroups(s.identity)).map(g => g.moduleId).sort())
+        .toEqual(["irrgeher","kindertraining","u12","u14"]);
+      for (const group of groups) {
+        expect(await calendar.readException(s.identity,group.id,DATE)).toBeNull();
+        expect(await calendar.writeException(s.identity,group.id,DATE,{expectedRevision:null,kind:"extra"}))
+          .toEqual({kind:"extra",revision:1});
+        await expect(calendar.writeException(s.identity,group.id,DATE,{expectedRevision:null,kind:"cancelled"}))
+          .rejects.toBeInstanceOf(UlcRegistrationCalendarConflictError);
+        expect(await calendar.writeException(s.identity,group.id,DATE,{expectedRevision:1,kind:"cancelled"}))
+          .toEqual({kind:"cancelled",revision:2});
+        expect(await calendar.writeException(s.identity,group.id,DATE,{expectedRevision:2,kind:null}))
+          .toEqual({kind:null,revision:3});
+      }
+      await expect(calendar.readException(foreign.identity,s.group,DATE)).rejects.toBeInstanceOf(UlcTrainingActorWriteBlockedError);
+      await sql.unsafe("DELETE FROM appbasis_trainer_group_membership WHERE trainer_id=$1 AND group_id='ap18-kids'",[s.trainer]);
+      await expect(calendar.readException(s.identity,"ap18-kids",DATE)).rejects.toBeInstanceOf(UlcTrainingActorWriteBlockedError);
+      await sql.unsafe("DELETE FROM appbasis_permission_principal_grant WHERE principal_id=$1 AND capability_id='ulc-linz:module:u14:edit'",[s.identity]);
+      await sql.unsafe("INSERT INTO appbasis_permission_capability(capability_id) VALUES ('ulc-linz:module:u14:view') ON CONFLICT DO NOTHING");
+      await sql.unsafe("INSERT INTO appbasis_permission_principal_grant(principal_id,capability_id) VALUES ($1,'ulc-linz:module:u14:view')",[s.identity]);
+      await expect(calendar.readException(s.identity,"ap18-u14",DATE)).rejects.toBeInstanceOf(UlcTrainingActorWriteBlockedError);
+      await sql.unsafe("INSERT INTO appbasis_permission_principal_grant(principal_id,capability_id) VALUES ($1,'ulc-linz:module:u14:edit')",[s.identity]);
+      await sql.unsafe("UPDATE appbasis_training_group SET is_active=false WHERE id='ap18-u14'");
+      await expect(calendar.writeException(s.identity,"ap18-u14",DATE,{expectedRevision:3,kind:"extra"}))
+        .rejects.toBeInstanceOf(UlcTrainingActorWriteBlockedError);
+      await sql.unsafe("INSERT INTO appbasis_permission_principal_revoke(principal_id,capability_id) VALUES ($1,'ulc-linz:module:irrgeher:edit')",[s.identity]);
+      await expect(calendar.readException(s.identity,"ulc-linz-irg",DATE)).rejects.toBeInstanceOf(UlcTrainingActorWriteBlockedError);
+      expect((await calendar.listGroups(s.identity)).map(g => g.id)).toEqual([s.group]);
+      await sql.unsafe("UPDATE ulc_linz_membership SET active=false,ended_at=now() WHERE identity_id=$1",[s.identity]);
+      await expect(calendar.readException(s.identity,s.group,DATE)).rejects.toBeInstanceOf(UlcTrainingActorWriteBlockedError);
+    });
+
+    it("AP18 a committed assignment removal wins over a waiting exception writer", async () => {
+      const s = await seed("ap18-race");
+      await db().client.unsafe("INSERT INTO ulc_linz_training_module_group(organization_id,module_id,group_id) VALUES ($1,'u12',$2)",[s.org,s.group]);
+      const left = createPostgresDatabase(uri.toString());
+      const right = createPostgresDatabase(uri.toString());
+      const locked = deferred(), release = deferred();
+      try {
+        const removal = left.client.begin(async tx => {
+          await tx.unsafe("DELETE FROM appbasis_trainer_group_membership WHERE trainer_id=$1 AND group_id=$2",[s.trainer,s.group]);
+          locked.release();
+          await release.promise;
+        });
+        await locked.promise;
+        const write = new PostgresUlcScopedRegistrationCalendar(right.client)
+          .writeException(s.identity,s.group,DATE,{expectedRevision:null,kind:"cancelled"});
+        release.release();
+        const results = await Promise.allSettled([removal,write]);
+        expect(results[0]?.status).toBe("fulfilled");
+        expect(results[1]?.status).toBe("rejected");
+        if (results[1]?.status === "rejected") expect(results[1].reason).toBeInstanceOf(UlcTrainingActorWriteBlockedError);
+        expect(await new PostgresUlcRegistrationCalendarRepository(db().client).readException(s.org,s.group,DATE)).toBeNull();
+      } finally {
+        release.release();
+        await left.client.end();
+        await right.client.end();
+      }
+    },20_000);
+
+    it("AP18 U12 cancellation blocks mutations, retains historical data and does not apply weekly rules", async () => {
+      const s = await seed("ap18-history");
+      await db().client.unsafe("INSERT INTO ulc_linz_training_module_group(organization_id,module_id,group_id) VALUES ($1,'u12',$2)",[s.org,s.group]);
+      const legacyCalendar = new PostgresUlcRegistrationCalendarRepository(db().client);
+      await legacyCalendar.writeRule(s.org,s.group,null,{
+        weekdays:[1],weeksAhead:4,deadline:null,lateMode:"allow",
+      });
+      const sessions = new PostgresUlcTrainingSessionRepository(db().client,()=>randomUUID(),MODE,undefined,true);
+      // DATE is Saturday. U12 retains its unrestricted weekday semantics.
+      const input = {moduleId:MODULE,groupId:s.group,sessionDate:DATE,trustedActorIdentityId:s.identity};
+      const recorded = await sessions.saveSession(s.org,input,[{athleteId:s.athlete,status:"present"}],null);
+      const calendar = new PostgresUlcScopedRegistrationCalendar(db().client);
+      await calendar.writeException(s.identity,s.group,DATE,{expectedRevision:null,kind:"cancelled"});
+      await expect(sessions.saveSession(s.org,input,[{athleteId:s.athlete,status:"absent"}],recorded.revision))
+        .rejects.toBeInstanceOf(UlcTrainingCalendarDayBlockedError);
+      expect(await sessions.readSession(s.org,MODULE,s.group,DATE)).toEqual(recorded);
+      await calendar.writeException(s.identity,s.group,DATE,{expectedRevision:1,kind:null});
+      await expect(sessions.saveSession(s.org,input,[{athleteId:s.athlete,status:"absent"}],recorded.revision))
+        .resolves.toMatchObject({attendance:[{status:"absent"}]});
+    });
   });
 }

@@ -1,3 +1,5 @@
+import { PostgresUlcRegistrationCalendarRepository } from "./registration-calendar-postgres";
+import { isScheduledAttendanceDate } from "./attendance-calendar";
 import {
   createUlcTrainingRegistration,
   createUlcTrainingSession,
@@ -31,6 +33,8 @@ export type UlcTrainingSessionWriteGuardMode =
   | "require-live-athlete-transaction"
   | "require-live-athlete-group-transaction"
   | "require-live-training-actor-transaction";
+
+export class UlcTrainingCalendarDayBlockedError extends Error {}
 
 export class UlcTrainingSubjectWriteBlockedError extends Error {
   readonly code = "ULC_TRAINING_SUBJECT_WRITE_BLOCKED";
@@ -172,12 +176,14 @@ export class PostgresUlcTrainingSessionRepository {
   readonly #createId: () => string;
   readonly #writeGuardMode: UlcTrainingSessionWriteGuardMode;
   readonly #insideGuardedTransaction: boolean;
+  readonly #calendarEnabled: boolean;
 
   constructor(
     sql: UlcTrainingSessionSqlClient,
     createId: () => string = () => crypto.randomUUID(),
     writeGuardMode: UlcTrainingSessionWriteGuardMode = "legacy",
     transactionToken?: typeof GUARDED_WRITE_TRANSACTION,
+    calendarEnabled = false,
   ) {
     if (writeGuardMode !== "legacy" &&
         writeGuardMode !== "require-live-athlete-transaction" &&
@@ -189,6 +195,7 @@ export class PostgresUlcTrainingSessionRepository {
     this.#createId = createId;
     this.#writeGuardMode = writeGuardMode;
     this.#insideGuardedTransaction = transactionToken === GUARDED_WRITE_TRANSACTION;
+    this.#calendarEnabled = calendarEnabled;
   }
 
   async #withGuardedTransaction<T>(
@@ -207,7 +214,7 @@ export class PostgresUlcTrainingSessionRepository {
     return txClient.begin(async (transaction) => run(
       new PostgresUlcTrainingSessionRepository(
         transaction, this.#createId, this.#writeGuardMode,
-        GUARDED_WRITE_TRANSACTION,
+        GUARDED_WRITE_TRANSACTION, this.#calendarEnabled,
       ),
     ));
   }
@@ -534,7 +541,7 @@ export class PostgresUlcTrainingSessionRepository {
     trainingTrainerIds?: readonly string[],
     eligibleTrainerIds?: readonly string[],
   ): Promise<UlcTrainingSessionSnapshot> {
-    if (this.#writeGuardMode !== "legacy") {
+    if (this.#calendarEnabled || this.#writeGuardMode !== "legacy") {
       if (!this.#insideGuardedTransaction) {
         return this.#withGuardedTransaction((scoped) => scoped.saveSession(
           organizationId, input, attendanceInput, expectedRevision,
@@ -552,7 +559,7 @@ export class PostgresUlcTrainingSessionRepository {
           authenticatedIdentityId: input.trustedActorIdentityId as string,
         });
       }
-      await this.#assertWritableAthletes(
+      if (this.#writeGuardMode !== "legacy") await this.#assertWritableAthletes(
         organizationId, attendanceInput.map((entry) => entry.athleteId),
       );
       if (this.#writeGuardMode === "require-live-athlete-group-transaction" ||
@@ -566,6 +573,28 @@ export class PostgresUlcTrainingSessionRepository {
           // authority for every currently listed OR selected trainer.
           trainerIds: [...(trainingTrainerIds ?? []), ...(eligibleTrainerIds ?? [])],
         });
+      }
+    }
+    if (this.#calendarEnabled) {
+      // Serialize attendance decisions with all admin and scoped calendar
+      // exception/rule writes. Youth modules continue to allow every weekday;
+      // only an explicit cancellation prevents a new mutation.
+      const groups = await this.#sql.unsafe(
+        `SELECT id, attendance_mode FROM appbasis_training_group
+          WHERE organization_id = $1 AND id = $2 AND is_active FOR SHARE`,
+        [organizationId, input.groupId],
+      );
+      if (groups.length !== 1 || groups[0]?.id !== input.groupId) {
+        throw new UlcTrainingValidationError("Training group not available.");
+      }
+      const calendar = new PostgresUlcRegistrationCalendarRepository(this.#sql);
+      const exception = await calendar.readException(organizationId, input.groupId, input.sessionDate);
+      const rule = input.moduleId === "kindertraining"
+        ? await calendar.readRule(organizationId, input.groupId) : null;
+      if (exception?.kind === "cancelled" ||
+          (input.moduleId === "kindertraining" &&
+            !isScheduledAttendanceDate(input.sessionDate, rule?.schedule.weekdays ?? null, exception?.kind ?? null))) {
+        throw new UlcTrainingCalendarDayBlockedError();
       }
     }
     const proposed = createUlcTrainingSession(input, {

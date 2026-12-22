@@ -1,3 +1,5 @@
+import { ulcWriteLockConflictHttpResponse } from "./write-lock-conflict-http";
+import { UlcTrainingActorWriteBlockedError } from "./training-session-write-actor";
 import {
   normalizeUlcRegistrationSchedule,
   UlcRegistrationScheduleValidationError,
@@ -171,6 +173,60 @@ export async function registrationCalendarHttpResponse(
     if (cause instanceof InvalidCalendarRequest ||
         cause instanceof UlcRegistrationScheduleValidationError ||
         cause instanceof UlcRegistrationCalendarDataError) {
+      return error(400, "INVALID_CALENDAR_REQUEST", "Calendar input is invalid.");
+    }
+    if (cause instanceof UlcRegistrationCalendarConflictError) {
+      return error(409, "CALENDAR_CONFLICT", "Calendar was changed; reload before saving.");
+    }
+    throw cause;
+  }
+}
+
+/** AP18 exception-only route. Identity/application access is resolved by the
+ * Worker before calling this handler; the repository owns live authorization. */
+export async function scopedRegistrationCalendarHttpResponse(
+  request: Request,
+  runtime: GeneratedPostgresApplicationRuntime,
+  url: URL,
+  identityId: string,
+): Promise<Response> {
+  const calendar = runtime.scopedRegistrationCalendar;
+  if (!calendar) return error(503, "CALENDAR_NOT_ENABLED", "Calendar not enabled.");
+  try {
+    if (url.pathname === "/api/modules/attendance/registration-calendar/groups") {
+      if (request.method !== "GET") return error(405, "METHOD_NOT_ALLOWED", "GET required.");
+      if (url.searchParams.size !== 0) fail("Unexpected query.");
+      return Response.json({ groups: await calendar.listGroups(identityId) }, { headers: HEADERS });
+    }
+    if (url.pathname !== "/api/modules/attendance/registration-calendar/exception") {
+      return error(404, "CALENDAR_NOT_FOUND", "Calendar endpoint not found.");
+    }
+    if (request.method !== "GET" && request.method !== "POST") {
+      return error(405, "METHOD_NOT_ALLOWED", "GET or POST required.");
+    }
+    const data: Record<string, unknown> = request.method === "GET"
+      ? query(url, true)
+      : exact(await bodyOf(request), ["groupId", "sessionDate", "expectedRevision", "kind"]);
+    const groupId = identifier(data.groupId);
+    const sessionDate = validDay(data.sessionDate);
+    if (request.method === "GET") {
+      const found = await calendar.readException(identityId, groupId, sessionDate);
+      return Response.json({ groupId, sessionDate, kind: found?.kind ?? null,
+        revision: found?.revision ?? null }, { headers: HEADERS });
+    }
+    if (url.searchParams.size !== 0) fail("Unexpected query.");
+    const kind = data.kind;
+    if (kind !== null && kind !== "extra" && kind !== "cancelled") fail("Invalid kind.");
+    const saved = await calendar.writeException(identityId, groupId, sessionDate,
+      { expectedRevision: revision(data.expectedRevision), kind });
+    return Response.json({ groupId, sessionDate, ...saved }, { headers: HEADERS });
+  } catch (cause) {
+    const busy = ulcWriteLockConflictHttpResponse(cause);
+    if (busy) return busy;
+    if (cause instanceof UlcTrainingActorWriteBlockedError) {
+      return error(403, "CALENDAR_ACCESS_DENIED", "Calendar access denied.");
+    }
+    if (cause instanceof InvalidCalendarRequest || cause instanceof UlcRegistrationCalendarDataError) {
       return error(400, "INVALID_CALENDAR_REQUEST", "Calendar input is invalid.");
     }
     if (cause instanceof UlcRegistrationCalendarConflictError) {

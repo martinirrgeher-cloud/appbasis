@@ -550,7 +550,8 @@ function u12ValidGroup(group) {
   return youthSharedValidGroup(group);
 }
 function u12ValidSnapshot(snapshot, date, groupId) {
-  return youthSharedValidSnapshot(snapshot, date, groupId, u12ValidGroup, U12_SERVER_STATUSES);
+  return (snapshot?.calendarCancelled === undefined || typeof snapshot.calendarCancelled === "boolean") &&
+    youthSharedValidSnapshot(snapshot, date, groupId, u12ValidGroup, U12_SERVER_STATUSES);
 }
 function u12GroupOptions() {
   if (!u12Ui.group) return;
@@ -643,13 +644,17 @@ function groupIdOrValidU12Group() {
 function u12MissingTrainingDetails() {
   // An untouched or empty session does not need documentation reminders.
   const hasPresentAthlete = !!u12Snapshot &&
-    u12Snapshot.session?.state !== "cancelled" &&
+    !u12SessionCancelled() &&
     u12Snapshot.participants.some((person) => u12Present.get(person.athleteId) === true);
   return {
     content: hasPresentAthlete &&
       (u12ContentTitles.length === 0 || u12ContentTitles.some((title) => !title.trim())),
     trainers: hasPresentAthlete && u12TrainerPresent.size === 0,
   };
+}
+
+function u12SessionCancelled() {
+  return u12Snapshot?.calendarCancelled === true || (!!u12Snapshot && u12Snapshot.session?.state === "cancelled");
 }
 
 function refreshU12Controls() {
@@ -664,7 +669,7 @@ function refreshU12Controls() {
   }
   // Reload still refuses an in-flight write; do not make it appear clickable.
   if (u12Ui.reload) u12Ui.reload.disabled = busy || !u12Ready;
-  const cancelled = u12Snapshot?.session?.state === "cancelled";
+  const cancelled = u12SessionCancelled();
   const editable = !!u12Snapshot && !u12Loading && !u12CalendarBusy && !cancelled &&
     u12WriteAllowed && !u12Conflict;
   if (u12Ui.note) u12Ui.note.disabled = !editable;
@@ -881,7 +886,7 @@ function renderU12ContentRows() {
 function addU12Content() {
   if (!u12Snapshot || u12ContentTitles.length >= 5 || u12Loading || u12CalendarBusy ||
       !u12WriteAllowed || u12Conflict ||
-      u12Snapshot.session?.state === "cancelled") return;
+      u12SessionCancelled()) return;
   const initial = U12_STANDARD_CONTENT_CATALOG[0];
   if (!initial) {
     showMessage(u12Ui.message, "Bitte zuerst eine U12-Kategorie über ⚙ anlegen oder aktivieren.");
@@ -901,7 +906,7 @@ function removeU12Content(index) {
   if (!u12Snapshot || !Number.isInteger(index) ||
       index < 0 || index >= u12ContentTitles.length ||
       u12Loading || u12CalendarBusy || !u12WriteAllowed || u12Conflict ||
-      u12Snapshot.session?.state === "cancelled") return;
+      u12SessionCancelled()) return;
   u12ContentTitles.splice(index, 1);
   u12ContentItems.splice(index, 1);
   for (const [id, slots] of u12ContentAssignments) {
@@ -922,7 +927,7 @@ function u12PresentAthletes() {
 
 function u12EditableDraft() {
   return !!u12Snapshot && u12Ready && u12WriteAllowed && !u12Conflict &&
-    !u12Loading && !u12CalendarBusy && u12Snapshot.session?.state !== "cancelled";
+    !u12Loading && !u12CalendarBusy && !u12SessionCancelled();
 }
 
 function refreshU12MatrixControls(editable = u12EditableDraft()) {
@@ -1263,7 +1268,7 @@ function renderU12Attendance() {
   }
   const roster = document.createElement("div");
   roster.className = "card u12-roster";
-  if (u12Snapshot.session?.state === "cancelled") {
+  if (u12SessionCancelled()) {
     const hint = document.createElement("small");
     hint.className = "u12-roster-hint";
     hint.textContent = "Dieser Trainingstermin ist abgesagt. Die Anwesenheit kann nicht geändert werden.";
@@ -1820,7 +1825,7 @@ async function saveU12Attendance() {
   // Calendar navigation locks new edits before flushing the existing draft.
   // The flush itself must still be able to save while calendarBusy is true.
   if (!u12Snapshot || u12Loading || !u12Ready || !u12WriteAllowed ||
-      u12Conflict || u12Snapshot.session?.state === "cancelled") return false;
+      u12Conflict || u12SessionCancelled()) return false;
   if (u12DirtyDates.size === 0) return true;
   const titles = u12ContentTitles.map((title) => title.trim());
   const invalidTitleIndex = titles.findIndex((title) => title.length === 0 || title.length > 120);
@@ -1907,7 +1912,7 @@ async function saveU12Attendance() {
         u12Conflict = true;
         showMessage(u12Ui.message,
           "Die Liste wurde zwischenzeitlich geändert. Bitte neu laden, um Daten nicht zu überschreiben.");
-      } else if (u12FollowGroupCalendar && error?.status === 422) {
+      } else if (error?.status === 422 && (u12FollowGroupCalendar || error?.code === "TRAINING_DAY_NOT_SCHEDULED")) {
         u12CalendarWeekCache = new Map();
         showMessage(u12Ui.message,
           "Dieser Trainingstag ist inzwischen entfallen. Änderungen nicht gespeichert. " +
@@ -2334,7 +2339,7 @@ u12Ui.contentRows?.addEventListener("input", (event) => {
   const index = Number(input.dataset.u12DetailIndex);
   if (!Number.isInteger(index) || index < 0 || index >= u12ContentTitles.length ||
       u12Loading || u12CalendarBusy || !u12WriteAllowed || u12Conflict ||
-      u12Snapshot?.session?.state === "cancelled") return;
+      u12SessionCancelled()) return;
   if (u12ContentItems[index].detail === input.value) return;
   u12ContentItems[index].detail = input.value;
   markU12DraftDirty();
@@ -2359,7 +2364,7 @@ u12Ui.days?.addEventListener("change", (event) => {
   const athleteId = input?.dataset?.u12AthleteId;
   if (!athleteId || !u12Snapshot || u12Loading || u12CalendarBusy ||
       !u12WriteAllowed || u12Conflict ||
-      u12Snapshot.session?.state === "cancelled") return;
+      u12SessionCancelled()) return;
   const person = u12Snapshot.participants.find(
     (entry) => entry.athleteId === athleteId);
   if (!person) return;
