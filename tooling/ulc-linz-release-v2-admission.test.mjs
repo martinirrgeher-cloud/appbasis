@@ -1426,3 +1426,72 @@ test("AP18 exact 78-table V26 admission preserves every predecessor predicate",(
   for(const key of Object.keys(row))assert.equal(ap18ProductionDbShape({...row,[key]:null},proof),null);
   for(const tables of [76,77,79,80])assert.equal(ap18ProductionDbShape({...row,tables},proof),null);
 });
+
+import {AP18_UPLOAD,AP18_RECOVERY_BRANCH,AP18_RECOVERY_KIND,AP18_RECOVERY_PATHS,
+  isAp18RecoveryGo,assertAp18RecoveryPolicy,assertAp18OriginalRun,assertAp18UploadJournal,
+  assertAp18RecoveryState,assertAp18RecoveryReceipt} from "./ulc-linz-production-only-ap18-recovery.mjs";
+
+test("AP18 recovery binds only a new exact SHA GO and independently reviewed policy-only squash",()=>{
+  const p=AP18_UPLOAD,sha="e".repeat(40),head="f".repeat(40);
+  const pr={...maintenancePr(1037,sha,head),head:{...maintenancePr(1037,sha,head).head,ref:AP18_RECOVERY_BRANCH}};
+  const good={sha,parents:[sha,p.sourceSha],pr,changes:AP18_RECOVERY_PATHS,treeVerified:true,prGates:true,
+    review:true,mainCI:true,sourcePolicyCI:true,originalTree:p.tree,appTreeUnchanged:true};
+  assert.equal(isAp18RecoveryGo("ULC-AP18-RECOVERY-APPROVED:"+sha,sha),true);
+  assert.equal(isAp18RecoveryGo("ULC-AP18-RECOVERY-APPROVED:"+p.sourceSha,p.sourceSha),false);
+  assert.equal(isAp18RecoveryGo("ULC-PRODUCTION-ONLY-APPROVED:"+sha,sha),false);
+  assert.equal(isAp18RecoveryGo("ULC-AP18-RECOVERY-APPROVED:"+head,sha),false);
+  assert.equal(assertAp18RecoveryPolicy(good),true);
+  for(const key of Object.keys(good))assert.throws(()=>assertAp18RecoveryPolicy({...good,[key]:null}),/STOP/);
+  assert.throws(()=>assertAp18RecoveryPolicy({...good,changes:[...good.changes,{status:"M",path:"apps/ulc-linz/worker/index.ts"}]}),/STOP/);
+  assert.throws(()=>assertAp18RecoveryPolicy({...good,parents:[sha,p.sourceSha,head]}),/STOP/);
+});
+test("AP18 original job and expired/altered/traffic-started artifact fail closed",()=>{
+  const p=AP18_UPLOAD,repo={full_name:"martinirrgeher-cloud/appbasis"},actor={login:"martinirrgeher-cloud"};
+  const run={id:p.runId,head_sha:p.sourceSha,head_branch:"main",repository:repo,actor,path:".github/workflows/ulc-linz-production-only-release.yml",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};
+  const j={id:p.jobId,run_id:p.runId,head_sha:p.sourceSha,name:"production-only-worker",run_attempt:1,status:"completed",conclusion:"failure",
+    steps:[[2,"Require independent Production GO","success"],[6,"Offline Admission","success"],[7,"READ-ONLY live Production","success"],
+      [8,"OFFLINE build","success"],[9,"Upload single NEW Production Worker version","success"],[10,"Immutable pre-deploy source/live fence","failure"],
+      [11,"Sign independent Permanent Production-only LIVE receipt","skipped"],[12,"Preserve scrubbed permanent recovery journal","success"]]
+      .map(([number,name,conclusion])=>({number,name,conclusion,status:"completed"}))};
+  const artifact={id:p.artifactId,name:"ulc-permanent-production-recovery-"+p.runId,digest:p.artifactDigest,expired:false,size_in_bytes:515,
+    workflow_run:{id:p.runId,head_sha:p.sourceSha,head_branch:"main"}};
+  const good={run,jobs:{total_count:1,jobs:[j]},artifact};
+  assert.equal(assertAp18OriginalRun(good),true);
+  for(const key of Object.keys(run))assert.throws(()=>assertAp18OriginalRun({...good,run:{...run,[key]:null}}),/STOP/);
+  for(const key of Object.keys(artifact))assert.throws(()=>assertAp18OriginalRun({...good,artifact:{...artifact,[key]:null}}),/STOP/);
+  for(const [i,s] of j.steps.entries())assert.throws(()=>assertAp18OriginalRun({...good,jobs:{total_count:1,jobs:[{...j,steps:j.steps.map((v,k)=>k===i?{...s,conclusion:"cancelled"}:v)}]}}),/STOP/);
+  const journal={schema:1,kind:"ulc-permanent-production-recovery",worker:"appbasis-ulc-linz-production",phase:"uploaded",runId:p.runId,
+    sourceSha:p.sourceSha,previousProductionVersion:p.previousVersion,stageVersion:p.stageVersion,newProductionVersion:p.version,
+    bundleDigest:p.bundleDigest,backupRunId:p.backupRunId,receiptId:null,observedAt:p.observedAt};
+  assert.equal(assertAp18UploadJournal(journal),true);
+  for(const key of Object.keys(journal))assert.throws(()=>assertAp18UploadJournal({...journal,[key]:"drift"}),/STOP/);
+  for(const phase of ["traffic-switch-started","traffic-command-returned","live-verified","receipt-signed"])assert.throws(()=>assertAp18UploadJournal({...journal,phase}),/STOP/);
+  assert.throws(()=>assertAp18UploadJournal({...journal,unknown:true}),/STOP/);
+});
+test("AP18 recovery reuses only the verified original version and signs original source, not policy",()=>{
+  const p=AP18_UPLOAD,sha="e".repeat(40),repo={full_name:"martinirrgeher-cloud/appbasis"},actor={login:"martinirrgeher-cloud"};
+  const preflight={releaseSha:sha,recoveryPolicySha:sha,targetSourceSha:p.sourceSha,reviewedSourceSha:p.reviewedHead,
+    sourceMode:AP18_MODE,phase:"preflight",baselineSha:AP18_BASE.sourceSha,backupRunId:p.backupRunId,productionVersion:p.previousVersion,stageVersion:p.stageVersion};
+  assert.equal(assertAp18RecoveryState(preflight,{policySha:sha,phase:"preflight"}),true);
+  const upload={...preflight,phase:"uploaded",newVersion:p.version,bundleDigest:p.bundleDigest,originalUploadVerified:true};
+  assert.equal(assertAp18RecoveryState(upload,{policySha:sha,phase:"uploaded"}),true);
+  for(const key of Object.keys(upload))assert.throws(()=>assertAp18RecoveryState({...upload,[key]:null},{policySha:sha,phase:"uploaded"}),/STOP/);
+  assert.throws(()=>assertAp18RecoveryState(upload,{policySha:sha,phase:"deployed"}),/STOP/);
+  const baseline={sourceSha:p.sourceSha,productionVersion:p.version,environment:"ulc-linz-production-only-evidence",deploymentReceiptId:99,runId:100};
+  const payload={kind:AP18_RECOVERY_KIND,mainSha:p.sourceSha,productionVersion:p.version,priorProductionVersion:p.previousVersion,stageVersion:p.stageVersion,
+    sourceReviewedSha:p.reviewedHead,bundleDigest:p.bundleDigest,originalFailedRunId:p.runId,originalArtifactDigest:p.artifactDigest,workerUploads:0,
+    productionTrafficChanges:1,stageUnchanged:true,databaseWrites:0,roleChanges:0,secretChanges:0,stageTrafficChanges:0,prodIngressWorkersDev:true,
+    existingBackupRunId:p.backupRunId,recoveryPolicySha:sha,runId:100};
+  const bot={login:"github-actions[bot]"},receipt={id:99,sha:p.sourceSha,environment:baseline.environment,creator:bot,payload};
+  const run={id:100,head_sha:sha,head_branch:"main",path:".github/workflows/ulc-linz-production-only-release.yml",actor,repository:repo,status:"completed",conclusion:"success",run_attempt:1,event:"workflow_dispatch"};
+  const job={name:"production-only-worker",run_attempt:1,conclusion:"success",steps:[
+    ["READ-ONLY live Production","success"],["OFFLINE build","skipped"],["Upload single NEW Production Worker version","skipped"],
+    ["AP18 verify existing upload","success"],["Immutable pre-deploy source/live fence","success"],["Sign independent Permanent Production-only LIVE receipt","success"]
+  ].map(([name,conclusion])=>({name,conclusion,status:"completed"}))};
+  const evidence={plan:{baseline},receipt,statuses:[{state:"success",creator:bot}],run,jobs:{total_count:1,jobs:[job]}};
+  assert.equal(assertAp18RecoveryReceipt(evidence),true);
+  for(const key of Object.keys(payload))assert.throws(()=>assertAp18RecoveryReceipt({...evidence,receipt:{...receipt,payload:{...payload,[key]:null}}}),/STOP/);
+  assert.throws(()=>assertAp18RecoveryReceipt({...evidence,receipt:{...receipt,sha}}),/STOP/);
+  assert.throws(()=>assertAp18RecoveryReceipt({...evidence,run:{...run,head_sha:p.sourceSha}}),/STOP/);
+  for(const [i,s] of job.steps.entries())assert.throws(()=>assertAp18RecoveryReceipt({...evidence,jobs:{total_count:1,jobs:[{...job,steps:job.steps.map((v,k)=>i===k?{...s,conclusion:"cancelled"}:v)}]}}),/STOP/);
+});

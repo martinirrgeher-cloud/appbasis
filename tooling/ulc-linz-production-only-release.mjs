@@ -18,6 +18,9 @@ import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,
   AP18_CALENDAR_HEAD,AP18_CALENDAR_TREE,AP18_APP_TREE,AP18_POLICY_PATHS,
   ap18ExactPaths,isAp18RetiredHistory,ap18ProductionDbShape}
   from "./ulc-linz-production-only-ap18.mjs";
+import {AP18_RECOVERY_KIND,AP18_UPLOAD,AP18_RECOVERY_BRANCH,isAp18RecoveryGo,
+  assertAp18RecoveryPolicy,assertAp18OriginalRun,assertAp18UploadJournal,assertAp18RecoveryState}
+  from "./ulc-linz-production-only-ap18-recovery.mjs";
 import {ULC_AP15_SCHEMA_PROBE_SQL} from "../apps/ulc-linz/worker/ap15-schema-readiness.ts";
 import {ULC_AP15_RESTORE_STRUCTURE_SQL} from "./ulc-linz-ap15-restore-shape.mjs";
 import {verifyUlcG04ProductionCalendarReadiness} from "../apps/ulc-linz/worker/registration-calendar-activation.ts";
@@ -96,6 +99,8 @@ const stop=why=>{throw Error("PERMANENT PROD FIRST STOP: "+why);};
 const must=(v,why)=>{if(!v)stop(why);};
 const env=k=>{const s=process.env[k];must(typeof s==="string"&&s.length>0,"missing "+k);return s;};
 const guard=()=>assertPermanentOperator(process.env);
+const recoveryRequested=()=>isAp18RecoveryGo(env("PRODUCTION_OPERATOR_GO"),env("GITHUB_SHA"));
+const targetSource=s=>s.recoveryPolicySha?AP18_UPLOAD.sourceSha:env("GITHUB_SHA");
 function run(bin,args,{cwd=ROOT,extras={},timeout=180000}={}){
   const child=spawnSync(bin,args,{cwd,encoding:"utf8",timeout,
     maxBuffer:16*1024*1024,env:{...process.env,...extras},
@@ -306,10 +311,11 @@ function authSecret(){
     "signed Production Better Auth secret fingerprint changed");
   return s;
 }
-async function automaticV2Plan(sha=env("GITHUB_SHA")){
+async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=false){
   // No handwritten follow-up manifest: derive the source and release baseline
   // only from the latest GitHub bot-signed successful live deployment.
   must(SHA.test(sha),"V2 main SHA missing");
+  if(originalUploadVerified)must(recoveryRequested()&&sha===AP18_UPLOAD.sourceSha,"historical GO proof only in recovery");
   const history=await github("/deployments?environment="+
     encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
   must(Array.isArray(history)&&history.length===1,
@@ -338,10 +344,12 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   // exact reviewed tooling-only tree separately before treating it as the
   // source-admission anchor. Retain the actual live SHA for all provider
   // and cumulative-diff fences; never rewrite the signed live baseline.
-  const reconciled=payload.kind===RECONCILE_KIND;
-  const policySha=reconciled?payload.reconciliationSourceSha:null;
+  const ap18Recovered=payload.kind===AP18_RECOVERY_KIND;
+  const reconciled=payload.kind===RECONCILE_KIND||ap18Recovered;
+  const policySha=ap18Recovered?payload.recoveryPolicySha:reconciled?payload.reconciliationSourceSha:null;
   if(reconciled){
-    await verifyReconciliationPolicy(policySha);
+    if(ap18Recovered)await verifyAp18RecoveryPolicy(policySha);
+    else await verifyReconciliationPolicy(policySha);
     must(git("merge-base","--all",policySha,sha)===policySha,"reviewed receipt-only policy is not an ancestor of target");
   }
   const baseline=reconciled?{...liveBaseline,sourceSha:policySha}:liveBaseline;
@@ -826,7 +834,11 @@ async function automaticV2Plan(sha=env("GITHUB_SHA")){
   }
   const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,
-    confirmation:env("PRODUCTION_OPERATOR_GO")});
+    confirmation:env("PRODUCTION_OPERATOR_GO"),
+    // The historical successful preflight itself proved the original exact
+    // AP18 SHA-specific GO. Revalidate that admission only after the new
+    // recovery policy and original protected run/artifact have been verified.
+    ...(originalUploadVerified?{confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+AP18_UPLOAD.sourceSha}:{})});
   if(!reconciled)return admitted;
   // Preserve all cumulative paths and critical risk; only the proven
   // tooling-only predecessor is excluded from app-source classification.
@@ -840,6 +852,18 @@ async function readPlan(){
   // fallback is permitted if the environment or signed-source plan is missing.
   must(process.env.ULC_RELEASE_V2_PLAN==="1",
     "V2 source admission required; V1 manifest fallback retired");
+  if(recoveryRequested()){
+    const policySha=env("GITHUB_SHA");
+    await verifyAp18RecoveryPolicy(policySha);
+    await ap18OriginalEvidence();
+    const plan=await automaticV2Plan(AP18_UPLOAD.sourceSha,true);
+    must(plan.sourceMode===AP18_MODE&&plan.reviewed.sourceSha===AP18_UPLOAD.sourceSha&&
+      plan.reviewed.reviewHeadSha===AP18_UPLOAD.reviewedHead&&
+      Object.entries(AP18_BASE).every(([k,v])=>plan.baseline[k]===v),"original AP18 signed admission drift");
+    return Object.freeze({...plan,recoveryPolicySha:policySha,
+      sourceDiffPaths:Object.freeze(readChangedPaths(plan.baseline.sourceSha+".."+policySha).map(x=>x.path).sort())});
+  }
+  must(git("show","-s","--format=%P",env("GITHUB_SHA"))!==AP18_UPLOAD.sourceSha,"AP18 immediate recovery successor requires distinct recovery GO");
   const plan=await automaticV2Plan();
   must(plan?.version===2,"invalid signed automatic V2 source plan");
   return plan;
@@ -854,7 +878,7 @@ async function sourceAndMainFence(allowGenerated=false){
   // AutomaticV2Plan re-verifies exact reviewed PR, risk classification,
   // source ancestry, bot-signed latest live receipt and successful Main-CI.
   // This gate is repeated before each provider-write boundary.
-  must(plan.reviewed.sourceSha===sha&&
+  must((plan.recoveryPolicySha===sha&&recoveryRequested()&&plan.reviewed.sourceSha===AP18_UPLOAD.sourceSha||!plan.recoveryPolicySha&&plan.reviewed.sourceSha===sha)&&
     plan.baseline.sourceSha!==sha&&plan.sourceDiffPaths.length>0,
     "V2 exact new main and signed baseline required");
   const actual=readChangedPaths(plan.baseline.sourceSha+".."+sha)
@@ -883,7 +907,7 @@ async function firstAttemptOnly(){
   const receipts=await github("/deployments?environment="+
     encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=100");
   must(Array.isArray(receipts)&&
-    !receipts.some(x=>x.sha===sha),
+    !receipts.some(x=>x.sha===sha||(recoveryRequested()&&x.sha===AP18_UPLOAD.sourceSha)),
     "signed Production deployment for this main SHA already exists");
 }
 async function recentBackup({v24=false}={}){
@@ -1128,7 +1152,7 @@ async function save(s){await writeFile(STATE,JSON.stringify(s)+"\n",{mode:0o600}
  * failure because the workflow uploads it BEFORE private cleanup. */
 async function journal(s,phase){
   const scrubbed=createPermanentRecoveryJournal({
-    phase,runId:Number(env("GITHUB_RUN_ID")),sourceSha:env("GITHUB_SHA"),
+    phase,runId:Number(env("GITHUB_RUN_ID")),sourceSha:targetSource(s),
     previousVersion:s.productionVersion,stageVersion:s.stageVersion,
     newVersion:s.newVersion||null,bundleDigest:s.bundleDigest||null,
     backupRunId:s.backupRunId||null,receiptId:s.receiptId||null,
@@ -1213,20 +1237,22 @@ async function preflight(){
     x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"
       ?{...x,text:"t19-stage-protected"}:x);
   const configs=renderK04CanonicalWorkerConfigs({
-    buildSha:env("GITHUB_SHA"),stageBindings:copiedStage,
+    buildSha:plan.reviewed.sourceSha,stageBindings:copiedStage,
     productionBindings:live.productionBindings,
   });
   const checked=renderK04StageCalendarRestoreConfig({
     configs,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO});
   await mkdir(DIR,{recursive:true,mode:0o700});
   const preflightState={...live,releaseSha:env("GITHUB_SHA"),
+    ...(plan.recoveryPolicySha?{recoveryPolicySha:plan.recoveryPolicySha,targetSourceSha:plan.reviewed.sourceSha}:{}),
     baselineSha:plan.baseline.sourceSha,
-    reviewedSourceSha:plan.reviewed.sourceSha,releaseId:plan.releaseId,
+    reviewedSourceSha:plan.recoveryPolicySha?plan.reviewed.reviewHeadSha:plan.reviewed.sourceSha,releaseId:plan.releaseId,
     sourceMode:plan.sourceMode,
     ...(plan.additiveMigration?{additiveMigration:plan.additiveMigration,
       additiveMigrationVerified:dbEvidence.additiveMigrationVerified}:{}),
     backupRunId,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
+  if(recoveryRequested())assertAp18RecoveryState(preflightState,{policySha:env("GITHUB_SHA"),phase:"preflight"});
   await writeFile(STATE,JSON.stringify(preflightState)+"\n",
     {flag:"wx",mode:0o600});
   await journal(preflightState,"preflight");
@@ -1250,7 +1276,7 @@ async function digest(dir){
   return createHash("sha256").update(JSON.stringify(files)).digest("hex");
 }
 async function build(){
-  guard();const s=await readState();
+  guard();must(!recoveryRequested(),"recovery must never rebuild or upload");const s=await readState();
   must(s.phase==="preflight","cannot build without exact preflight");
   await liveFence(s);
   // Only runtime source and tests from the current reviewed main are built.
@@ -1316,7 +1342,7 @@ async function build(){
   }
 }
 async function upload(){
-  guard();const s=await readState();
+  guard();must(!recoveryRequested(),"recovery must never upload");const s=await readState();
   must(s.phase==="built"&&HEX64.test(s.bundleDigest||""),
     "source not compiled and accepted");
   await liveFence(s);
@@ -1358,16 +1384,18 @@ async function upload(){
 }
 async function deploy(){
   guard();const s=await readState();
+  if(recoveryRequested())assertAp18RecoveryState(s,{policySha:env("GITHUB_SHA"),phase:"uploaded"});
+  else must(!s.recoveryPolicySha,"recovery state outside recovery operator GO");
   must(s.phase==="uploaded"&&UUID.test(s.newVersion||"")&&
     HEX64.test(s.bundleDigest||""),"new reviewed Worker version absent");
   await liveFence(s);
-  const newBindings=await bindings(K04_PRODUCTION_WORKER,s.newVersion);
+  const newBindings=recoveryRequested()?await readAp18UploadedBindings():await bindings(K04_PRODUCTION_WORKER,s.newVersion);
   assertPermanentNewBindings({before:s.productionBindings,
-    after:newBindings,buildSha:env("GITHUB_SHA")});
+    after:newBindings,buildSha:targetSource(s)});
   await journal(s,"traffic-switch-started");
   run("pnpm",["exec","wrangler","versions","deploy",
     s.newVersion+"@100%","--name",K04_PRODUCTION_WORKER,
-    "--message","Permanent Production-only "+env("GITHUB_SHA"),
+    "--message","Permanent Production-only "+targetSource(s),
     "--experimental-provision=false","--experimental-auto-create=false","-y"],{
       cwd:REFERENCE,extras:{CLOUDFLARE_API_TOKEN:env("CLOUDFLARE_API_WRITE_TOKEN")},
     });
@@ -1402,11 +1430,11 @@ async function deploy(){
         stageBindings,productionBindings:prodBindings};
       const verifiedCanary=await canary(K04_PRODUCTION_URL);
       const visibility=classifyPermanentCanary({
-        canary:verifiedCanary,targetSha:env("GITHUB_SHA"),
+        canary:verifiedCanary,targetSha:targetSource(s),
         oldSha:s.baselineSha});
       if(visibility==="new"){
         assertPermanentAfterDeploy({before:s,after:snapshot,
-          version:s.newVersion,mainSha:env("GITHUB_SHA"),
+          version:s.newVersion,mainSha:targetSource(s),
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
         const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
@@ -1428,6 +1456,8 @@ async function deploy(){
 }
 async function record(){
   guard();const s=await readState();
+  if(recoveryRequested())assertAp18RecoveryState(s,{policySha:env("GITHUB_SHA"),phase:"deployed"});
+  else must(!s.recoveryPolicySha,"recovery state outside recovery operator GO");
   must(s.phase==="deployed"&&UUID.test(s.newVersion||""),
     "unverified Permanent production cannot be signed");
   await sourceAndMainFence(true);await firstAttemptOnly();
@@ -1440,16 +1470,18 @@ async function record(){
   assertPermanentAfterDeploy({before:s,after:{
     stageVersion:stage,productionVersion:prod,productionBindings:prodBindings,
     stageBindings},version:s.newVersion,
-    mainSha:env("GITHUB_SHA"),canary:prodCanary});
+    mainSha:targetSource(s),canary:prodCanary});
   await assertOriginsStillBound(s);
   const body={
-    ref:env("GITHUB_SHA"),auto_merge:false,required_contexts:[],
+    ref:targetSource(s),auto_merge:false,required_contexts:[],
     environment:PERMANENT_EVIDENCE,
     description:"ULC permanent Production-only verified Worker release",
     transient_environment:false,production_environment:true,
     payload:{
-      kind:"ulc-permanent-production-worker-live",
-      mainSha:env("GITHUB_SHA"),runId:Number(env("GITHUB_RUN_ID")),
+      kind:s.recoveryPolicySha?AP18_RECOVERY_KIND:"ulc-permanent-production-worker-live",
+      mainSha:targetSource(s),runId:Number(env("GITHUB_RUN_ID")),
+      ...(s.recoveryPolicySha?{recoveryPolicySha:s.recoveryPolicySha,originalFailedRunId:AP18_UPLOAD.runId,
+        originalArtifactDigest:AP18_UPLOAD.artifactDigest,workerUploads:0,productionTrafficChanges:1}:{}),
       priorProductionVersion:s.productionVersion,
       productionVersion:s.newVersion,stageVersion:s.stageVersion,
       stageUnchanged:true,sourceReviewedSha:s.reviewedSourceSha,
@@ -1462,7 +1494,7 @@ async function record(){
   };
   const receipt=await github("/deployments",{method:"POST",body});
   must(Number.isSafeInteger(receipt?.id)&&receipt.id>0&&
-    receipt.sha===env("GITHUB_SHA")&&
+    receipt.sha===targetSource(s)&&
     receipt.environment===PERMANENT_EVIDENCE,
     "Permanent production receipt mutation failed");
   await github("/deployments/"+receipt.id+"/statuses",{
@@ -1482,6 +1514,84 @@ async function record(){
 // Receipt-only policy admission: a single, exactly reviewed non-runtime
 // squash immediately after the actually deployed source. It can never
 // grant a new release on its own.
+async function verifyAp18RecoveryPolicy(sha){
+  must(SHA.test(sha||"")&&sha!==AP18_UPLOAD.sourceSha,"invalid recovery policy SHA");
+  const linked=await github("/commits/"+sha+"/pulls?per_page=100");
+  must(Array.isArray(linked)&&linked.length===1&&linked[0].merge_commit_sha===sha,"unique merged AP18 recovery PR required");
+  const pr=await github("/pulls/"+linked[0].number);
+  const changes=readChangedPaths(AP18_UPLOAD.sourceSha+".."+sha);
+  const parents=git("rev-list","--parents","-n","1",sha).split(/\s+/);
+  const [reviews,comments,issueComments,branchPrs]=await Promise.all([
+    github("/pulls/"+pr.number+"/reviews?per_page=100"),
+    github("/pulls/"+pr.number+"/comments?per_page=100"),
+    github("/issues/"+pr.number+"/comments?per_page=100"),
+    github("/pulls?state=all&head="+encodeURIComponent("martinirrgeher-cloud:"+AP18_RECOVERY_BRANCH)+"&per_page=100"),
+  ]);
+  must(branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,"unique recovery branch PR required");
+  const configs={ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",policy:"ulc-linz-production-only-source-policy.yml"};
+  const checks=Object.fromEntries(await Promise.all(Object.entries(configs).map(async([key,file])=>{
+    const inventory=await github("/actions/workflows/"+file+"/runs?event=pull_request&head_sha="+pr.head.sha+"&per_page=100&page=1");
+    must(inventory.total_count===1&&inventory.workflow_runs?.length===1,"exact recovery PR check inventory required");
+    const jobs=await github("/actions/runs/"+inventory.workflow_runs[0].id+"/jobs?per_page=100&page=1");
+    return [key,{inventory,jobs}];
+  })));
+  const prGates=verifyV2PRGates({pr,checks,requirePolicy:true,branchPrs});
+  const review=verifyV2SourceChainReview({pr,reviews,comments,issueComments});
+  const treeVerified=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:AP18_UPLOAD.sourceSha,files:changes});
+  const mainCI=Boolean(await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN")}));
+  const policy=await github("/actions/workflows/ulc-linz-production-only-source-policy.yml/runs?event=push&head_sha="+sha+"&per_page=100&page=1");
+  const run=policy?.workflow_runs?.[0];
+  must(policy?.total_count===1&&policy.workflow_runs.length===1&&run.head_sha===sha&&run.head_branch==="main"&&run.event==="push"&&run.status==="completed"&&run.conclusion==="success"&&run.run_attempt===1&&run.path===".github/workflows/ulc-linz-production-only-source-policy.yml","recovery Main Source-Policy not green");
+  const jobs=await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1");
+  const j=jobs?.jobs?.[0];
+  const sourcePolicyCI=jobs?.total_count===1&&jobs.jobs.length===1&&j.name==="source-policy-no-provider"&&j.run_id===run.id&&j.run_attempt===1&&j.status==="completed"&&j.conclusion==="success";
+  assertAp18RecoveryPolicy({sha,parents,pr,changes,treeVerified,prGates,review,mainCI,sourcePolicyCI,
+    originalTree:git("rev-parse",AP18_UPLOAD.sourceSha+"^{tree}"),
+    appTreeUnchanged:git("rev-parse",sha+":apps/ulc-linz")===AP18_APP_TREE});
+  return true;
+}
+async function ap18OriginalEvidence(){
+  const p=AP18_UPLOAD;
+  const [run,jobs,artifact]=await Promise.all([
+    github("/actions/runs/"+p.runId),github("/actions/runs/"+p.runId+"/jobs?per_page=100&page=1"),
+    github("/actions/artifacts/"+p.artifactId),
+  ]);
+  assertAp18OriginalRun({run,jobs,artifact});
+  return artifact;
+}
+async function readAp18UploadedBindings(){
+  const p=AP18_UPLOAD,current=await cf("/workers/scripts/"+K04_PRODUCTION_WORKER+"/versions/"+p.version);
+  must(current?.result?.id===p.version,"AP18 uploaded version identity not returned");
+  return normalizeK04LiveWorkerBindings(current);
+}
+async function recoveryPrepare(){
+  guard();must(recoveryRequested(),"AP18 recovery GO required");
+  const s=await readState(),p=AP18_UPLOAD;
+  assertAp18RecoveryState(s,{policySha:env("GITHUB_SHA"),phase:"preflight"});
+  await liveFence(s);
+  const artifact=await ap18OriginalEvidence();
+  const response=await fetch("https://api.github.com/repos/"+env("GITHUB_REPOSITORY")+
+    "/actions/artifacts/"+p.artifactId+"/zip",{headers:{Authorization:"Bearer "+env("GH_TOKEN"),
+      Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},
+      redirect:"follow",signal:AbortSignal.timeout(30000)});
+  must(response.ok,"AP18 original artifact download failed");
+  const bytes=Buffer.from(await response.arrayBuffer());
+  must(bytes.length===artifact.size_in_bytes&&"sha256:"+createHash("sha256").update(bytes).digest("hex")===p.artifactDigest,"AP18 archive digest mismatch");
+  const zip=join(DIR,"ap18-original.zip");
+  try{
+    await writeFile(zip,bytes,{flag:"wx",mode:0o600});
+    must(runCommandZip(zip,"-Z1").trim()==="recovery-journal.json","unexpected AP18 archive member");
+    assertAp18UploadJournal(JSON.parse(runCommandZip(zip,"-p","recovery-journal.json")));
+  }finally{await rm(zip,{force:true});}
+  // Both the original uploaded-only journal and current exact Worker version
+  // are required. No substitute version, no retry after a missing readback.
+  assertPermanentNewBindings({before:s.productionBindings,after:await readAp18UploadedBindings(),buildSha:p.sourceSha});
+  const recovered={...s,newVersion:p.version,bundleDigest:p.bundleDigest,originalUploadVerified:true,phase:"uploaded"};
+  assertAp18RecoveryState(recovered,{policySha:env("GITHUB_SHA"),phase:"uploaded"});
+  await save(recovered);
+  await journal(recovered,"uploaded");
+  console.log("AP18 existing upload and original journal verified: no new Worker upload or traffic switch");
+}
 async function verifyReconciliationPolicy(sha){
   const linked=await github("/commits/"+sha+"/pulls?per_page=100");
   must(Array.isArray(linked)&&linked.length===1&&linked[0].merge_commit_sha===sha,"unique merged reconciliation PR required");
@@ -1627,7 +1737,7 @@ async function cleanup(){
   await rm(join(DIR,"auth.json"),{force:true});
   await rm(DIR,{recursive:true,force:true});
 }
-const modes=Object.freeze({preflight,build,upload,deploy,record,cleanup,"reconcile-check":reconcileCheck,"reconcile-record":reconcileRecord});
+const modes=Object.freeze({preflight,build,upload,"recovery-prepare":recoveryPrepare,deploy,record,cleanup,"reconcile-check":reconcileCheck,"reconcile-record":reconcileRecord});
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const name=process.argv[2];must(Object.hasOwn(modes,name),"unknown mode");
   if(name==="reconcile-check"||name==="reconcile-record")assertReconcileOperator(process.env);

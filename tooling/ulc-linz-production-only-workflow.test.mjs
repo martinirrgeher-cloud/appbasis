@@ -181,3 +181,18 @@ test("AP5.1 receipt-only workflow has no deploy, upload, DDL or provider write t
   assert.match(deploy,/stablePasses=browserVisible\?stablePasses\+1:0/);
   assert.match(deploy,/must\(stablePasses===2/);
 });
+
+test("AP18 existing-upload recovery skips upload/build, preserves protected deploy and actual-source receipt",()=>{
+  const build=workflow.slice(workflow.indexOf("      - name: OFFLINE build"),workflow.indexOf("      - name: Upload single NEW"));
+  const upload=workflow.slice(workflow.indexOf("      - name: Upload single NEW"),workflow.indexOf("      - name: AP18 verify existing upload"));
+  const prep=workflow.slice(workflow.indexOf("      - name: AP18 verify existing upload"),workflow.indexOf("      - name: Immutable pre-deploy"));
+  for(const step of [build,upload])assert.match(step,/!startsWith\(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:'\)/);
+  assert.match(prep,/if: startsWith\(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:'\)/);
+  assert.doesNotMatch(prep,/CLOUDFLARE_API_WRITE_TOKEN/);
+  assert.match(runner,/async function upload\(\)\{\s*guard\(\);must\(!recoveryRequested\(\)/);
+  assert.match(runner,/async function build\(\)\{\s*guard\(\);must\(!recoveryRequested\(\)/);
+  assert.match(runner,/assertAp18UploadJournal\(JSON.parse\(runCommandZip/);
+  assert.match(runner,/ref:targetSource\(s\),auto_merge:false/);
+  assert.match(runner,/mainSha:targetSource\(s\),canary:prodCanary/);
+  assert.match(runner,/assertAp18RecoveryState\(s,\{policySha:env\("GITHUB_SHA"\),phase:"uploaded"\}\)/);
+});
