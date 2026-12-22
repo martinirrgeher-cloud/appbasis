@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA)"
+        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA; AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA)"
         required: true
         type: string
 
@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   production-only-worker:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED' || inputs.confirmation == format('ULC-PRODUCTION-ONLY-APPROVED:{0}', github.sha))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED' || inputs.confirmation == format('ULC-PRODUCTION-ONLY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: m4-dr
@@ -43,7 +43,9 @@ jobs:
           test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_RUN_ATTEMPT" = "1"
-          if [[ "$PRODUCTION_OPERATOR_GO" != "ULC-PRODUCTION-ONLY-APPROVED" ]]; then
+          if [[ "$PRODUCTION_OPERATOR_GO" == "ULC-AP18-RECOVERY-APPROVED:$GITHUB_SHA" ]]; then
+            test "$GITHUB_SHA" != "075a9beef4b62bdb83a3372ebf1601b330fc77e9"
+          elif [[ "$PRODUCTION_OPERATOR_GO" != "ULC-PRODUCTION-ONLY-APPROVED" ]]; then
             test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED:$GITHUB_SHA"
           fi
           test "$EXPECTED_MAIN_SHA" = "$GITHUB_SHA"
@@ -86,17 +88,25 @@ jobs:
           ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
         run: node tooling/ulc-linz-production-only-release.mjs preflight
       - name: OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)
+        if: "!startsWith(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:')"
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node tooling/ulc-linz-production-only-release.mjs build
       - name: Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)
+        if: "!startsWith(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:')"
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
           ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
         run: node tooling/ulc-linz-production-only-release.mjs upload
+      - name: AP18 verify existing upload and original journal (READ ONLY, NO UPLOAD)
+        if: startsWith(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:')
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tooling/ulc-linz-production-only-release.mjs recovery-prepare
       - name: Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

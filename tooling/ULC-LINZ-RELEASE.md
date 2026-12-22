@@ -151,3 +151,38 @@ auf frisch verifiziertem `main` mit
 `ULC-PRODUCTION-ONLY-APPROVED:<vollständige Main-SHA>` nach separatem GO.
 Nach erfolgreichem Release praktische Trainer-/Administrator-Abnahme;
 keine automatische Branch-Löschung oder Archivierung.
+
+### AP18 – einmalige Wiederaufnahme eines nachweislich hochgeladenen Workers
+
+Der ursprüngliche AP18-Lauf hat den read-only Preflight (V26), Build und
+Upload bestanden, ist jedoch vor dem Traffic-Switch bei einem erneuten
+Versions-GET gestoppt. **Kein Rerun, kein erneuter Upload, kein manueller
+Trafficwechsel.** Der gesondert geprüfte Recovery-Policy-Squash muss direkt
+auf dem tatsächlichen AP18-Source-Squash liegen und ausschließlich die exakt
+definierten Policy-Pfade verändern. Original-PR-Gates, echte Codex-Reviews
+beider PRs, Main-CI, Recovery-Source-Policy-Main-CI, vollständige Trees und
+signierter AP15-Receipt bleiben zwingend.
+
+Nur einmalig auf geprüftem Main mit separat erteiltem
+`ULC-AP18-RECOVERY-APPROVED:<vollständige Recovery-Policy-Main-SHA>` im
+bestehenden Production-only-Workflow / Environment `m4-dr`. Kein Build oder
+Upload; der Runner prüft den gescheiterten Originalrun, das unveränderliche
+Actions-Artefakt (Archiv-Digest und vollständiges uploaded-only Journal),
+aktuell aktive Vorgänger-/Stage-Version, bestehende exakte Version samt
+Bindings und Original-Build-SHA, frisches K2-Backup, V26 und Origin-Fences.
+Bei irgendeiner Abweichung oder erneutem HTTP 404 STOP. Nur die geprüfte
+bereits vorhandene Version darf danach zu 100 % umgeschaltet werden; zwei
+strikte LIVE-Nachweise und separater Receipt folgen. Der Receipt bindet den
+tatsächlich aktiven AP18-Source-SHA, nicht den Recovery-Policy-SHA. Der
+gesonderte Policy-SHA wird als überprüfter Admission-Anker dokumentiert,
+niemals als deployed Worker ausgegeben. Kein Write außerhalb dieses
+Traffic-Switchs und des zugehörigen GitHub-Receipts. Keine Schema-, Rechte-,
+Secrets-, Stage- oder Provider-Konfigurationsänderung.
+
+Auch bei anschließenden regulären Releases bleibt V26 zwingend: Der
+verifizierte tatsächliche Live-Source-SHA des signierten Receipts (nicht
+dessen Policy-Anker) muss durch eindeutige Git-Ancestry mit dem originalen
+AP18-Source-Squash verbunden sein. Jeder danach signierte App-Release
+behält die exakte 78-Tabellen-/ACL-/Owner-/Kalenderprüfung bei. Eine
+unbekannte oder mehrdeutige Ancestry stoppt den Operator. Keine implizite
+Freigabe einer weiteren Schema-Version oder additiven Migration.

@@ -14,6 +14,7 @@ import {
 } from "./ulc-linz-k05-production-first-contract.mjs";
 
 import {RECONCILE_KIND,assertReconciledReceipt} from "./ulc-linz-production-only-reconcile.mjs";
+import {AP18_RECOVERY_KIND,isAp18RecoveryGo,assertAp18RecoveryReceipt} from "./ulc-linz-production-only-ap18-recovery.mjs";
 import {exactCriticalGo} from "./ulc-linz-production-only-maintenance.mjs";
 
 export const PERMANENT_WORKFLOW="ulc-linz-production-only-release.yml";
@@ -38,7 +39,7 @@ export function assertPermanentOperator(env){
     /^[1-9]\d*$/.test(String(env?.GITHUB_RUN_ID||""))&&
     env?.GITHUB_WORKFLOW_REF?.endsWith(
       "/"+PERMANENT_WORKFLOW+"@refs/heads/main")&&
-    (env?.PRODUCTION_OPERATOR_GO===PERMANENT_GO||exactCriticalGo(env?.PRODUCTION_OPERATOR_GO,env?.GITHUB_SHA)),
+    (env?.PRODUCTION_OPERATOR_GO===PERMANENT_GO||exactCriticalGo(env?.PRODUCTION_OPERATOR_GO,env?.GITHUB_SHA)||(env?.GITHUB_ACTOR==="martinirrgeher-cloud"&&isAp18RecoveryGo(env?.PRODUCTION_OPERATOR_GO,env?.GITHUB_SHA))),
     "independent first-attempt Production-only approval on exact main required");
   return true;
 }
@@ -53,6 +54,7 @@ export function assertPermanentPlan(){
  * not a local statement, a canary alone, or a proposed new GitHub deployment. */
 export function assertPreviousProductionReceipt({plan,receipt,statuses,run,jobs}={}){
   const b=plan?.baseline,details=receipt?.payload;
+  if(details?.kind===AP18_RECOVERY_KIND)return assertAp18RecoveryReceipt({plan,receipt,statuses,run,jobs});
   if(details?.kind===RECONCILE_KIND)return assertReconciledReceipt({plan,receipt,statuses,run,jobs});
   const isK05=b?.environment==="ulc-linz-k05-production-first-evidence";
   const expectedWorkflow=".github/workflows/"+(isK05

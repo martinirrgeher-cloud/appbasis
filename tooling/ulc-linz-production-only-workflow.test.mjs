@@ -181,3 +181,30 @@ test("AP5.1 receipt-only workflow has no deploy, upload, DDL or provider write t
   assert.match(deploy,/stablePasses=browserVisible\?stablePasses\+1:0/);
   assert.match(deploy,/must\(stablePasses===2/);
 });
+
+test("AP18 existing-upload recovery skips upload/build, preserves protected deploy and actual-source receipt",()=>{
+  const build=workflow.slice(workflow.indexOf("      - name: OFFLINE build"),workflow.indexOf("      - name: Upload single NEW"));
+  const upload=workflow.slice(workflow.indexOf("      - name: Upload single NEW"),workflow.indexOf("      - name: AP18 verify existing upload"));
+  const prep=workflow.slice(workflow.indexOf("      - name: AP18 verify existing upload"),workflow.indexOf("      - name: Immutable pre-deploy"));
+  for(const step of [build,upload])assert.match(step,/!startsWith\(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:'\)/);
+  assert.match(prep,/if: startsWith\(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:'\)/);
+  assert.doesNotMatch(prep,/CLOUDFLARE_API_WRITE_TOKEN/);
+  assert.match(runner,/async function upload\(\)\{\s*guard\(\);must\(!recoveryRequested\(\)/);
+  assert.match(runner,/async function build\(\)\{\s*guard\(\);must\(!recoveryRequested\(\)/);
+  assert.match(runner,/assertAp18UploadJournal\(JSON.parse\(runCommandZip/);
+  assert.match(runner,/ref:targetSource\(s\),auto_merge:false/);
+  assert.match(runner,/mainSha:targetSource\(s\),canary:prodCanary/);
+  assert.match(runner,/assertAp18RecoveryState\(s,\{policySha:env\("GITHUB_SHA"\),phase:"uploaded"\}\)/);
+});
+
+test("AP18 V26 readiness is retained from the verified live baseline on every successor preflight",()=>{
+  const preflight=runner.slice(runner.indexOf("async function preflight(){"),runner.indexOf("async function digest(dir)"));
+  const db=runner.slice(runner.indexOf("async function dbReadOnly("),runner.indexOf("async function preflight(){"));
+  assert.ok(preflight.indexOf("await sourceAndMainFence()")<preflight.indexOf("requiresAp18V26(plan"));
+  assert.match(preflight,/requiresAp18V26\(plan,\(a,b\)=>git\("merge-base","--all",a,b\)\)/);
+  assert.match(preflight,/const dbOptions=\{ap18V26,ap13:ap18V26\|\|/);
+  assert.match(preflight,/dbReadOnly\(dbOptions\)/);
+  assert.match(db,/if\(ap18V26\)\{[\s\S]*?x\?\.tables===78[\s\S]*?additiveMigration===null/);
+  assert.match(db,/verifyAp13Ready\(tx,[^\n]+\{ap18V26:true\}\)/);
+  assert.match(db,/tableCount=ap18ProductionDbShape\(x,\{\.\.\.v26\[0\],exactAcl,calendar:true,ownerInventory:true\}\)/);
+});
