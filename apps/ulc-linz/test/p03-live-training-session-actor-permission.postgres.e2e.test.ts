@@ -465,11 +465,18 @@ if (!DATABASE_URL) {
       // DATE is Saturday. U12 retains its unrestricted weekday semantics.
       const input = {moduleId:MODULE,groupId:s.group,sessionDate:DATE,trustedActorIdentityId:s.identity};
       const recorded = await sessions.saveSession(s.org,input,[{athleteId:s.athlete,status:"present"}],null);
+      // readSession supplies additional content projections that saveSession
+      // need not return. Compare full persisted snapshots before and after.
+      const beforeCancellation = await sessions.readSession(s.org,MODULE,s.group,DATE);
+      expect(beforeCancellation).toMatchObject({
+        session: recorded.session, revision: recorded.revision,
+        attendance: [{ athleteId: s.athlete, status: "present" }],
+      });
       const calendar = new PostgresUlcScopedRegistrationCalendar(db().client);
       await calendar.writeException(s.identity,s.group,DATE,{expectedRevision:null,kind:"cancelled"});
       await expect(sessions.saveSession(s.org,input,[{athleteId:s.athlete,status:"absent"}],recorded.revision))
         .rejects.toBeInstanceOf(UlcTrainingCalendarDayBlockedError);
-      expect(await sessions.readSession(s.org,MODULE,s.group,DATE)).toEqual(recorded);
+      expect(await sessions.readSession(s.org,MODULE,s.group,DATE)).toEqual(beforeCancellation);
       await calendar.writeException(s.identity,s.group,DATE,{expectedRevision:1,kind:null});
       await expect(sessions.saveSession(s.org,input,[{athleteId:s.athlete,status:"absent"}],recorded.revision))
         .resolves.toMatchObject({attendance:[{status:"absent"}]});
