@@ -1,25 +1,30 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-const source = readFileSync(new URL("../apps/ulc-linz/worker/u12-ui.ts", import.meta.url), "utf8");
-function realProductionSection(start, end) {
-  const a = source.indexOf(start);
-  const b = source.indexOf(end, a + start.length);
+import { ULC_U12_SCRIPT, ULC_U12_CSS } from "../apps/ulc-linz/worker/u12-ui.ts";
+
+// The emitted source is the browser contract; do not extract raw template
+// backslashes or substitute a test-only implementation of a production guard.
+const source = ULC_U12_SCRIPT;
+function realProductionSection(start, end, text = source) {
+  const a = text.indexOf(start);
+  const b = text.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, "Missing production section: " + start);
-  return source.slice(a, b);
+  return text.slice(a, b);
 }
 
 // Use real production JavaScript, not reimplemented save/offline logic.
 // This is a browser component smoke, not an authenticated full-app E2E.
 const scheduler = realProductionSection("function u12IsOffline()", "function markU12DraftDirty()");
+const cancellationGuard = realProductionSection("function u12SessionCancelled()", "function refreshU12Controls()");
 const saver = realProductionSection("async function saveU12Attendance()", "async function u12FlushChanges()");
 const events = realProductionSection('window.addEventListener("offline"', 'u12Ui.prev?.addEventListener("click"');
-const pillCss = realProductionSection(".u12-person__answer {", ".u12-person:focus-within {");
+const pillCss = realProductionSection(".u12-person__answer {", ".u12-person:focus-within {", ULC_U12_CSS);
 
 function chromiumBinary() {
   const candidates = [
@@ -32,20 +37,15 @@ function chromiumBinary() {
   return candidates.find(existsSync);
 }
 
-// Serialized into a real headless Chromium page after loading production functions.
-async function runBrowserScenarios() {
+// The save scenarios are also executed by a cheap Node dependency preflight
+// before the mandatory real-browser test. Only the browser checks layout and
+// native touch controls.
+async function runSaveScenarios() {
   function check(value, message) {
+    if (browserErrors.length) throw Error("Browser exception: " + browserErrors.join("; "));
     if (!value) throw Error(message);
   }
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const phone = document.querySelector("#phone");
-  const pill = document.querySelector(".u12-person__answer");
-  check(phone.scrollWidth <= phone.clientWidth, "360px fixture has horizontal overflow");
-  check(pill.getBoundingClientRect().height >= 44, "Touch target is below 44px");
-  const checkbox = pill.querySelector("input");
-  checkbox.click();
-  check(checkbox.checked === true, "Native checkbox click failed");
-
   // A known offline state prevents a POST, even after the autosave debounce.
   online = false;
   u12DirtyDates.add(u12LoadedDate);
@@ -134,9 +134,40 @@ async function runBrowserScenarios() {
   window.dispatchEvent(unload);
   check(unload.defaultPrevented, "Dirty page unload had no warning");
   check(u12DirtyDates.size === 1, "Unload protection discarded draft");
+
+  // AP18: neither a known cancellation nor a server-side cancellation
+  // discovered during a stale edit may discard the draft or silently replay.
+  u12Conflict = false;
+  u12AutoSaveFailed = false;
+  u12Snapshot.calendarCancelled = true;
+  check(await saveU12Attendance() === false, "Cancelled training allowed a write");
+  check(posts.length === 8 && u12DirtyDates.size === 1, "Cancelled training lost draft or sent POST");
+  u12Snapshot.calendarCancelled = false;
+  nextFailure = 422;
+  check(await saveU12Attendance() === false, "Server cancellation accepted a write");
+  check(u12AutoSaveFailed && u12DirtyDates.size === 1 &&
+    u12Ui.message.textContent.includes("Trainingstag ist inzwischen entfallen"), "Server cancellation did not retain draft and report reason");
+  window.dispatchEvent(new Event("online"));
+  await sleep(950);
+  check(posts.length === 9, "Server-cancelled POST replayed automatically");
+}
+
+// Serialized into a real headless Chromium page after loading production functions.
+async function runBrowserScenarios() {
+  const phone = document.querySelector("#phone");
+  const pill = document.querySelector(".u12-person__answer");
+  if (phone.scrollWidth > phone.clientWidth) throw Error("360px fixture has horizontal overflow");
+  if (pill.getBoundingClientRect().height < 44) throw Error("Touch target is below 44px");
+  const checkbox = pill.querySelector("input");
+  checkbox.click();
+  if (checkbox.checked !== true) throw Error("Native checkbox click failed");
+  await runSaveScenarios();
 }
 
 const setup = [
+  "const browserErrors = [];",
+  'window.addEventListener("error", event => browserErrors.push(String(event.error?.message || event.message)));',
+  'window.addEventListener("unhandledrejection", event => browserErrors.push(String(event.reason?.message || event.reason)));',
   "let online = true;",
   'Object.defineProperty(navigator, "onLine", { configurable: true, get: () => online });',
   "let posts = [];",
@@ -153,6 +184,8 @@ const setup = [
   "let u12WriteAllowed = true;",
   "let u12Loading = false;",
   "let u12CalendarBusy = false;",
+  "const u12FollowGroupCalendar = false;",
+  "let u12CalendarWeekCache = new Map();",
   "let u12Saving = false;",
   "let u12SaveInFlight = null;",
   "let u12EditVersion = 0;",
@@ -187,16 +220,18 @@ const setup = [
   "    const failure = nextFailure; nextFailure = null;",
   "    const error = new Error('simulated request failure');",
   "    if (failure !== 'network') error.status = failure;",
+  "    if (failure === 422) error.code = 'TRAINING_DAY_NOT_SCHEDULED';",
   "    throw error;",
   "  }",
   "  return { snapshot: u12Snapshot };",
   "}",
 ].join("\n");
-const runner = "(" + runBrowserScenarios.toString() + ")().then(" +
+const runner = runSaveScenarios.toString() + "\n(" + runBrowserScenarios.toString() + ")().then(" +
   "() => { document.querySelector('#g02-result').textContent = 'G02_BROWSER_PASS'; }," +
   "(error) => { document.querySelector('#g02-result').textContent = " +
   "'G02_BROWSER_FAIL: ' + error.message; });";
-const script = [setup, scheduler, saver, events, runner].join("\n");
+const productionSaveScript = [setup, cancellationGuard, scheduler, saver, events].join("\n");
+const script = [productionSaveScript, runner].join("\n");
 const html = [
   "<!doctype html><html><head><meta charset='utf-8'>",
   "<meta name='viewport' content='width=device-width,initial-scale=1'>",
@@ -215,6 +250,22 @@ const html = [
   "<script>", script.replaceAll("</script", "<\\/script"), "</script>",
   "</body></html>",
 ].join("");
+
+// A cheap dependency/branch check runs BEFORE the expensive real browser.
+// This is intentionally not a layout test or a Chromium substitute: it runs
+// the exact same composed saver and event handlers in a minimal JS context.
+test("G-02 save dependency preflight: normal save, offline reconnect and cancelled day", async () => {
+  const elements = new Map();
+  const document = { querySelector(selector) {
+    if (!elements.has(selector)) elements.set(selector, { textContent: "" });
+    return elements.get(selector);
+  } };
+  const window = new EventTarget();
+  const navigator = {};
+  const run = new Function("document", "window", "navigator",
+    productionSaveScript + "\n" + runSaveScenarios.toString() + "\nreturn runSaveScenarios();");
+  await run(document, window, navigator);
+});
 
 test("G-02: real Chromium smoke for youth autosave, reconnect, 409 and 360px touch", () => {
   const browser = chromiumBinary();
