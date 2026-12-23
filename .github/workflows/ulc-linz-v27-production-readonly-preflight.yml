@@ -1,0 +1,103 @@
+name: ULC V27 – once-only Production read-only preflight
+
+# Dedicated diagnostic branch only. Do not merge into main.
+# This is intentionally a one-time push trigger: a new workflow is not
+# dispatchable until registered on the default branch, which must stay pinned.
+on:
+  push:
+    branches: [ops/v27-production-readonly-preflight]
+    paths: [.github/workflows/ulc-linz-v27-production-readonly-preflight.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  verify-source:
+    if: github.repository == 'martinirrgeher-cloud/appbasis' && github.ref == 'refs/heads/ops/v27-production-readonly-preflight' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Verify the exact diagnostic branch and unchanged admitted main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/ops/v27-production-readonly-preflight
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 3fe401a2ddaf390e4e44cbecfa71088579224b9d
+          test "$(git rev-parse HEAD~3)" = 0119432022414e4853c73000bfca4b4f24e417fa
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 0119432022414e4853c73000bfca4b4f24e417fa
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ulc-linz-v27-production-readonly-preflight.yml
+          test "$(git hash-object tooling/ulc-linz-v27-production-preflight.mjs)" = 0c0e38f5bef5201de7b17328d6c14936b45db20e
+          test "$(git hash-object tooling/ulc-linz-v27-production-preflight.test.mjs)" = 25af11882e61d34d5dd48d7c324ce2a610e5a1d5
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Verify only the standalone operator and V27 safety contracts, without secrets
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --test tooling/ulc-linz-v27-production-preflight.test.mjs tooling/ulc-linz-production-only-v27.test.mjs
+
+  read-only-live:
+    needs: verify-source
+    if: github.repository == 'martinirrgeher-cloud/appbasis' && github.ref == 'refs/heads/ops/v27-production-readonly-preflight' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Keep the existing environment's branch/approval protection intact.
+    environment: m4-dr
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 4
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          version: 11.21.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Install dependencies without production credentials
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Recheck main and exact source after environment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 3fe401a2ddaf390e4e44cbecfa71088579224b9d
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 0119432022414e4853c73000bfca4b4f24e417fa
+          test "$(git hash-object tooling/ulc-linz-v27-production-preflight.mjs)" = 0c0e38f5bef5201de7b17328d6c14936b45db20e
+          test -z "$(git status --porcelain)"
+      - name: READ ONLY – verify live V26 roles, ACL and Hyperdrive bindings
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN ULC_LINZ_PRODUCTION_DATABASE_URL ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL; do
+            test -n "${!name:-}" || { echo "::error::Missing protected input: $name"; exit 1; }
+          done
+          node tooling/ulc-linz-v27-production-preflight.mjs | tee -a "$GITHUB_STEP_SUMMARY"
