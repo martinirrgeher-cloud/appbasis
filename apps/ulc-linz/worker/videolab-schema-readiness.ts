@@ -1,4 +1,4 @@
-import { V26_TABLE_COUNT, V27_TABLE_COUNT } from "./v27-schema-contract";
+import { V26_TABLE_COUNT, V27_TABLE_COUNT } from "./v27-schema-contract.ts";
 /**
  * VL-DB-01: shared fail-closed read-only schema/ACL probe.
  *

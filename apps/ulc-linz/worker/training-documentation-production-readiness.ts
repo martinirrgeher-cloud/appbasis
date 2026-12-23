@@ -1,4 +1,4 @@
-import { ULC_V27_RUNTIME_PROBE_SQL } from "./v27-schema-contract";
+import { ULC_V27_RUNTIME_PROBE_SQL } from "./v27-schema-contract.ts";
 import { ULC_AP15_SCHEMA_PROBE_SQL } from "./ap15-schema-readiness";
 import { ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL } from "./role-profile-schema-readiness";
 import { ULC_VIDEOLAB_STATISTICS_PROBE_SQL, ULC_VIDEOLAB_SELECTION_PROBE_SQL, ULC_VIDEOLAB_SCHEMA_PROBE_SQL, isUlcCurrentSchemaAccepted, isUlcT54SchemaAccepted } from "./videolab-schema-readiness";

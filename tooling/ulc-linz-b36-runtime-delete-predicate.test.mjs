@@ -26,7 +26,7 @@ async function v27DependencyUrl() {
 
 async function readinessDependencyUrl() {
   const source=await readFile(join(process.cwd(),root,"videolab-schema-readiness.ts"),"utf8");
-  return asDataModule(source.replace('"./v27-schema-contract"',JSON.stringify(await v27DependencyUrl())));
+  return asDataModule(source.replace('"./v27-schema-contract.ts"',JSON.stringify(await v27DependencyUrl())));
 }
 
 async function effectiveSQL(source,exportedFunction,errorCode) {
@@ -42,7 +42,7 @@ async function effectiveSQL(source,exportedFunction,errorCode) {
     .replace(dependency,JSON.stringify(await readinessDependencyUrl()))
     .replace(profilesDependency,JSON.stringify(asDataModule(profilesSource)))
     .replace(ap15Dependency,JSON.stringify(asDataModule(ap15Source)))
-    .replace('"./v27-schema-contract"',JSON.stringify(await v27DependencyUrl())));
+    .replace('"./v27-schema-contract.ts"',JSON.stringify(await v27DependencyUrl())));
   const exports=await import(moduleUrl);
   const fn=exports[exportedFunction];
   assert.equal(typeof fn,"function","real readiness function missing: "+exportedFunction);
@@ -170,4 +170,13 @@ test("AP15 admission: keep V25, reject partial and unknown 78-table states",asyn
     assert.equal(current(78,...prerequisites,true),false);
     assert.equal(t54("production",78,...prerequisites,true),false);
   }
+});
+
+// Release admission imports the TS schema via native Node ESM; Vitest's
+// bundler resolver is not evidence that this import works.
+test("V27 release runner native ESM import resolves shared schema",async()=>{
+  const runtime=await import("../apps/ulc-linz/worker/videolab-schema-readiness.ts");
+  assert.equal(runtime.isUlcCurrentSchemaAccepted(81,true,true,true,true,true,true,true),true);
+  assert.equal(runtime.isUlcCurrentSchemaAccepted(81,true,true,true,true,true,true,null),false);
+  await import("./ulc-linz-production-only-release.mjs");
 });

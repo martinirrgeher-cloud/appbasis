@@ -75,6 +75,7 @@ M tooling/ULC-LINZ-RELEASE.md
 M apps/ulc-linz/proposals/athlete-module-access/compatibility.json
 M apps/ulc-linz/test/athlete-v27-migration-contract.test.ts
 M apps/ulc-linz/test/ap15-schema-readiness.test.ts
+M apps/ulc-linz/tsconfig.json
 M apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts
 M apps/ulc-linz/worker/videolab-schema-readiness.ts
 M apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
