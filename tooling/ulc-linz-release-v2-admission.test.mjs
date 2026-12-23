@@ -1516,3 +1516,5 @@ test("AP18 recovery reuses only the verified original version and signs original
   assert.throws(()=>assertAp18RecoveryReceipt({...evidence,run:{...run,head_sha:p.sourceSha}}),/STOP/);
   for(const [i,s] of job.steps.entries())assert.throws(()=>assertAp18RecoveryReceipt({...evidence,jobs:{total_count:1,jobs:[{...job,steps:job.steps.map((v,k)=>i===k?{...s,conclusion:"cancelled"}:v)}]}}),/STOP/);
 });
+
+import "./ulc-linz-production-only-v27.test.mjs";

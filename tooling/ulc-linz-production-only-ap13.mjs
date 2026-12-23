@@ -1,3 +1,4 @@
+import {V27_TABLES} from "./ulc-linz-v27-protected-acl.mjs";
 import {createHash} from "node:crypto";
 
 export const AP13_MODE="reviewed-ap13-migration-first";
@@ -178,10 +179,11 @@ const columns=[
     "c1b30e3eeb1161609951466766c7bdb56a97cd0d9a09a6395b325e2cee803e19"],
 ];
 const prefix="appbasis_training_";
-export async function verifyAp13Ready(tx,{tables,bodies},{predecessor=false,ap18V26=false}={}){
+export async function verifyAp13Ready(tx,{tables,bodies},{predecessor=false,ap18V26=false,v27=false}={}){
   must(!ap18V26||!predecessor,"V26 cannot be a migration predecessor");
-  const expected=ap18V26?[...tables,"ulc_linz_masterdata_review","ulc_linz_person_created_event"].sort():tables;
-  must(tables.length===76&&expected.length===(ap18V26?78:76),"owner inventory input");
+  must(!v27||ap18V26,"V27 must inherit V26");
+  const expected=ap18V26?[...tables,"ulc_linz_masterdata_review","ulc_linz_person_created_event",...(v27?V27_TABLES:[])].sort():tables;
+  must(tables.length===76&&expected.length===(v27?81:ap18V26?78:76),"owner inventory input");
   const rows=await tx.unsafe(`SELECT c.relname,
     pg_get_userbyid(c.relowner)='neondb_owner' AND c.relkind='r'
     AND has_table_privilege('ulc_linz_backup',c.oid,'SELECT') AS ready

@@ -208,3 +208,18 @@ test("AP18 V26 readiness is retained from the verified live baseline on every su
   assert.match(db,/verifyAp13Ready\(tx,[^\n]+\{ap18V26:true\}\)/);
   assert.match(db,/tableCount=ap18ProductionDbShape\(x,\{\.\.\.v26\[0\],exactAcl,calendar:true,ownerInventory:true\}\)/);
 });
+
+test("V27 release keeps source review, signed lineage and read-only separate retention credential",()=>{
+  const policy=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+  const workflow=readFileSync(new URL("../.github/workflows/ulc-linz-production-only-release.yml",import.meta.url),"utf8");
+  assert.match(policy,/requireCanonical:ap18Candidate\|\|v27Candidate/);
+  assert.match(policy,/V27_REVIEWED_HEAD\+"\^\{tree\}"/);
+  assert.match(policy,/verifyV27ReleaseDatabase\(tx,v27Phase\)/);
+  assert.match(policy,/v27Phase:"pre"/);
+  assert.match(policy,/v27Phase:"post"/);
+  assert.match(policy,/v27SchemaAtRelease:s.v27Phase==="pre"\?"V26":"V27"/);
+  assert.match(policy,/retentionDb\.client\.begin[\s\S]*?SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
+  assert.equal((workflow.match(/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: /g)||[]).length,1);
+  assert.match(workflow,/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: [^\n]+[\s\S]*?release\.mjs preflight/);
+  assert.doesNotMatch(policy,/planV27Migration\(/);
+});
