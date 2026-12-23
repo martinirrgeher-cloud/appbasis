@@ -2,10 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {readFileSync} from "node:fs";
 import {AP51_LIVE} from "./ulc-linz-production-only-reconcile.mjs";
 import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
-  requiresSourcePolicy,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
+  requiresSourcePolicy,requiresLegacySourcePolicy,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
 import {admitV2Release,verifyV2PRGates,isInertDocumentationChanges} from "./ulc-linz-release-v2-admission.mjs";
 import {readChangedPaths} from "./ulc-linz-production-only-release.mjs";
 
@@ -27,7 +26,7 @@ const history=AP12_HISTORY.map((pin,i)=>{
   const [parent,tree]=git("show","-s","--format=%P %T",pin.merge).split(" ");
   assert.equal(parent,previousSha);
   const changes=readChangedPaths(previousSha+".."+pin.merge);
-  return {pr:pull(pin,previousSha),previousSha,tree,changes,policyRequired:requiresSourcePolicy(changes),
+  return {pr:pull(pin,previousSha),previousSha,tree,changes,policyRequired:requiresLegacySourcePolicy(changes),
     verifiedSourceTree:true,verifiedMainCI:true,verifiedPRGates:true,
     verifiedReview:pin.number!==1017,quotaOnly:pin.number===1017};
 });
@@ -60,8 +59,8 @@ test("AP12 verifies the actual reconciled history, policy per segment and cumula
   assert.equal(history.length,9);
   history.forEach((s,i)=>verifyAp12Segment(AP12_HISTORY[i],s));
   assert.deepEqual(history.filter(x=>x.policyRequired).map(x=>x.pr.number),[1011,1013,1014,1015,1016]);
-  assert.equal(requiresSourcePolicy(net),true);
-  assert.equal(requiresSourcePolicy(history.at(-1).changes),false);
+  assert.equal(requiresLegacySourcePolicy(net),true);
+  assert.equal(requiresLegacySourcePolicy(history.at(-1).changes),false);
   assert.equal(isAp12Recovery({...candidate,mainSha:app.merge,compare:{
     status:"ahead",total_commits:8,commits:commits.slice(0,-1)}}),false);
   const plan=admitV2Release(candidate);
@@ -117,11 +116,7 @@ test("AP12 skipped jobs and quota evidence are confined to the pinned documentat
     assert.equal(isAp12QuotaOnly({...docs,reviews:[],comments:[],issueComments:[],...patch}),false);
 });
 
-test("AP12 protected policy workflow remains mandatory, with exact path filter parity",()=>{
-  const source=readFileSync(root+".github/workflows/ulc-linz-production-only-source-policy.yml","utf8");
-  const patterns=[...source.split("\n  push:")[0].matchAll(/- "([^"]+)"/g)].map(x=>x[1]);
-  assert.equal(patterns.length,6);
-  for(const path of patterns)assert.equal(requiresSourcePolicy([{path:path.replace("*","ap12")}]),true);
+test("AP12 protected policy workflow remains mandatory",()=>{
   const pr=candidate.pr;
   function check(file,names,id){
     const run={id,event:"pull_request",path:".github/workflows/"+file+".yml",head_sha:head,
@@ -133,8 +128,11 @@ test("AP12 protected policy workflow remains mandatory, with exact path filter p
   const checks={ci:check("ci",["PR scope","Quality gate","Identity PostgreSQL E2E"],1),
     risk:check("appbasis-release-v2-policy",["Classify actual Git diff, verify tests (NO PROVIDER WRITE)"],2),
     policy:{inventory:{total_count:0,workflow_runs:[]}}};
-  assert.ok(verifyV2PRGates({pr,checks,requirePolicy:requiresSourcePolicy(history.at(-1).changes)}));
+  assert.ok(verifyV2PRGates({pr,checks,requirePolicy:requiresLegacySourcePolicy(history.at(-1).changes)}));
   assert.throws(()=>verifyV2PRGates({pr,checks,requirePolicy:requiresSourcePolicy(finalChanges)}),/missing or repeated: policy/);
+  const addedPath=[{path:"packages/database/src/node-runtime.mjs",status:"M"}];
+  assert.ok(verifyV2PRGates({pr,checks,requirePolicy:requiresLegacySourcePolicy(addedPath)}));
+  assert.throws(()=>verifyV2PRGates({pr,checks,requirePolicy:requiresSourcePolicy(addedPath)}),/missing or repeated: policy/);
   checks.policy=check("ulc-linz-production-only-source-policy",["source-policy-no-provider"],3);
   assert.ok(verifyV2PRGates({pr,checks,requirePolicy:true}));
   for(const k of ["risk","policy","ci"]){

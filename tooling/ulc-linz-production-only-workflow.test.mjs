@@ -6,6 +6,9 @@ import {fileURLToPath} from "node:url";
 import {PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_PLAN} from
   "./ulc-linz-production-only-contract.mjs";
 
+import {LEGACY_SOURCE_POLICY_PATHS,SOURCE_POLICY_PATHS,SOURCE_POLICY_LEGACY_MAIN,
+  requiresSourcePolicy,requiresLegacySourcePolicy,requiresSourcePolicyAt} from "./ulc-linz-production-only-ap12.mjs";
+
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
 const text=path=>readFileSync(join(ROOT,path),"utf8");
 const workflow=text(".github/workflows/"+PERMANENT_WORKFLOW);
@@ -248,16 +251,42 @@ test("B42-P1 source policy covers every direct local import on PR and main push"
     // Only the explicit paths and single-segment '*' patterns used here
     // are supported; fail closed if the policy's filter syntax changes.
     const lines=block[1].split("\n");
+    assert.equal(lines[0],"    branches: [main]","Source-policy branch scope changed: "+event);
     const start=lines.findIndex(line=>line==="    paths:");
     assert.ok(start>=0,"Missing paths filter: "+event);
     assert.ok(!lines.some(line=>line.trim().startsWith("paths-ignore:")));
-    const patterns=lines.slice(start+1).filter(line=>line.trim()).map(line=>{
+    const filterPaths=lines.slice(start+1).filter(line=>line.trim()).map(line=>{
       const match=line.match(/^      - "([A-Za-z0-9._/*-]+)"$/);
       assert.ok(match&&!match[1].includes("**"),"Unsupported path filter: "+line);
-      return new RegExp("^"+match[1].split("*").map(part=>part.replace(/[.*+?^\$\{\}()|[\]\\]/g,"\\$&")).join("[^/]*")+"$");
+      return match[1];
     });
-    assert.ok(patterns.length,"Empty source-policy filter: "+event);
-    const uncovered=[...deps].filter(dep=>!patterns.some(pattern=>pattern.test(dep))).sort();
+    assert.deepEqual(filterPaths,SOURCE_POLICY_PATHS,"Release admission and "+event+" path filters differ");
+    const uncovered=[...deps].filter(path=>!requiresSourcePolicy([{path}])).sort();
     assert.deepEqual(uncovered,[],"Uncovered "+event+" source-policy dependencies: "+uncovered.join(", "));
   }
+});
+
+
+test("B42-P1 admission requires new path gates without rewriting historic CI evidence",()=>{
+  for(const pattern of SOURCE_POLICY_PATHS){
+    const path=pattern.replace("*","b42");
+    const files=[{path,status:"M"}];
+    assert.equal(requiresSourcePolicy(files),true,path);
+    assert.equal(requiresLegacySourcePolicy(files),LEGACY_SOURCE_POLICY_PATHS.includes(pattern),path);
+    const commit="a".repeat(40);
+    const classify=ancestor=>requiresSourcePolicyAt(files,commit,(a,b)=>{
+      assert.equal(a,commit);
+      assert.equal(b,SOURCE_POLICY_LEGACY_MAIN);
+      return ancestor?commit:SOURCE_POLICY_LEGACY_MAIN;
+    });
+    assert.equal(classify(false),true,path);
+    assert.equal(classify(true),requiresLegacySourcePolicy(files),path);
+  }
+  for(const path of ["docs/unrelated.md","tooling/ulc-linz-production-only-sub/file.mjs","packages/database/src/node-runtimeXmjs"]){
+    assert.equal(requiresSourcePolicy([{path}]),false,path);
+  }
+  assert.match(runner,/requiresSourcePolicyAt\(readChangedPaths\(sha\+"\^1\.\."\+sha\),sha,/);
+  assert.match(runner,/requiresSourcePolicyAt\(priorChanges,segmentSha,/);
+  assert.throws(()=>requiresSourcePolicyAt([{path:"packages/database/src/node-runtime.mjs"}],"invalid",()=>""),/STOP/);
+  assert.throws(()=>requiresSourcePolicyAt([{path:"packages/database/src/node-runtime.mjs"}],"a".repeat(40),()=>{throw Error("missing history")}),/missing history/);
 });

@@ -59,14 +59,53 @@ const recoveryPaths=new Map([
   ["tooling/ulc-linz-release-v2-admission.test.mjs","M"],
 ]);
 
-// Mirrors the pull_request paths in ulc-linz-production-only-source-policy.yml.
-// Always call with the single reviewed segment, never the live cumulative diff.
-export const requiresSourcePolicy=files=>files.some(({path})=>
-  /^tooling\/(?:ulc-linz-production-only-|ulc-linz-release-v2-admission)[^/]*\.mjs$/.test(path)||
-  /^\.github\/workflows\/ulc-linz-production-only-[^/]*\.yml$/.test(path)||
-  path==="docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"||
-  path==="tooling/fixtures/ulc-linz-production-only-first-release.json"||
-  path==="releases/ulc-linz/production-only/current.json");
+// Preserve the historical trigger contract; an expanded filter must not
+// retroactively require a CI run that could not have been triggered.
+export const LEGACY_SOURCE_POLICY_PATHS=Object.freeze([
+  "tooling/ulc-linz-production-only-*.mjs",
+  "tooling/ulc-linz-release-v2-admission*.mjs",
+  ".github/workflows/ulc-linz-production-only-*.yml",
+  "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md",
+  "releases/ulc-linz/production-only/current.json",
+  "tooling/fixtures/ulc-linz-production-only-first-release.json"
+]);
+export const SOURCE_POLICY_PATHS=Object.freeze([
+  ...LEGACY_SOURCE_POLICY_PATHS.slice(0,2),
+  "apps/ulc-linz/worker/ap15-schema-readiness.ts",
+  "apps/ulc-linz/worker/registration-calendar-activation.ts",
+  "apps/ulc-linz/worker/role-profile-schema-readiness.ts",
+  "apps/ulc-linz/worker/videolab-schema-readiness.ts",
+  "packages/database/src/node-runtime.mjs",
+  "tooling/appbasis-release-v2-risk.mjs",
+  "tooling/ulc-linz-ap15-restore-shape.mjs",
+  "tooling/ulc-linz-f11-reviewed-cumulative-bridge.mjs",
+  "tooling/ulc-linz-k04-canonical-release-adapter.mjs",
+  "tooling/ulc-linz-release-provenance.mjs",
+  "tooling/ulc-linz-t41-production-evidence.mjs",
+  "tooling/ulc-linz-t45-worker-only-release.mjs",
+  "tooling/ulc-linz-t54-production-readiness.mjs",
+  "tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs",
+  "tooling/ulc-linz-v27-release-readiness.mjs",
+  "tooling/ulc-linz-v27-retention-hyperdrive.mjs",
+  ...LEGACY_SOURCE_POLICY_PATHS.slice(2),
+]);
+// Last Main before the B42-P1 expansion. Only its proven ancestors use
+// the legacy classifier; all later (or unrelated) commits stay strict.
+export const SOURCE_POLICY_LEGACY_MAIN="e2d680bd3327f1f666cd94b47dd2965975934038";
+const policyMatcher=patterns=>{
+  must(patterns.every(pattern=>/^[A-Za-z0-9._/*-]+$/.test(pattern)&&!pattern.includes("**")),
+    "unsupported source-policy pattern");
+  const regexes=patterns.map(pattern=>new RegExp("^"+pattern.split("*").map(
+    part=>part.replaceAll(".","\\.")).join("[^/]*")+"$"));
+  return files=>files.some(({path})=>regexes.some(regex=>regex.test(path)));
+};
+export const requiresLegacySourcePolicy=policyMatcher(LEGACY_SOURCE_POLICY_PATHS);
+export const requiresSourcePolicy=policyMatcher(SOURCE_POLICY_PATHS);
+export function requiresSourcePolicyAt(files,commitSha,mergeBase){
+  must(sha.test(commitSha)&&typeof mergeBase==="function","invalid source-policy history reference");
+  return mergeBase(commitSha,SOURCE_POLICY_LEGACY_MAIN)===commitSha
+    ?requiresLegacySourcePolicy(files):requiresSourcePolicy(files);
+}
 
 export function isAp12Recovery({baseline,compare,mainSha}){
   return baseline?.sourceSha===anchor.merge&&baseline.productionVersion===AP51_LIVE.productionVersion&&
@@ -125,7 +164,7 @@ export function verifyAp12Segment(pin,{pr,previousSha,changes,tree,verifiedSourc
   must(verifiedReview===true||(quotaOnly===true&&verifiedReview===false&&pr.number===1017&&ap12Docs(pr,changes)),
     "missing independent review for #"+pin.number);
   const manifest=classifyReleaseChanges(changes,{baseSha:previousSha,headSha:pr.head.sha});
-  must(policyRequired===pin.policy&&requiresSourcePolicy(changes)===pin.policy&&
+  must(policyRequired===pin.policy&&requiresLegacySourcePolicy(changes)===pin.policy&&
     manifest.risk===pin.risk&&manifest.manifestSha256===pin.manifest,
     "policy applicability or risk inventory differs for #"+pin.number);
 }
