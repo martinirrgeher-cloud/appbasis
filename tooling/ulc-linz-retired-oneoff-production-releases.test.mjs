@@ -694,8 +694,23 @@ test("B32.4B/B42-P3: private setup and refresh operators retired without losing 
   ])assert.ok(existsSync(at(path)),"current release/repair/recovery/security check missing: "+path);
   assert.ok(scripts.includes("./tooling/ulc-linz-m6-private-runtime-refresh.test.mjs"),
     "retained private runtime helper suite must stay in verify:apps");
-  assert.ok(ci.includes("./tooling/ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs"),
-    "retained pilot and M5 security smoke checks must stay in CI");
+  const packageScripts=JSON.parse(readFileSync(at("package.json"),"utf8")).scripts;
+  const aggregate="./tooling/ulc-linz-m6-codex-regressions.test.mjs";
+  const aggregateSource=readFileSync(at(aggregate),"utf8");
+  assert.ok(ci.includes("- name: Verify repository and toolchain\n        run: pnpm run verify:repo"),
+    "unconditional repository verification must stay in CI");
+  assert.ok(packageScripts["verify:repo"].split(" && ").includes("pnpm run verify:apps"),
+    "CI repository verification must execute verify:apps");
+  assert.equal(packageScripts["verify:apps"].split(/\s+/).filter(token=>token===aggregate).length,1,
+    "M6 aggregate must run exactly once in verify:apps");
+  for(const name of ["ulc-linz-m6-production-pilot-ingress-workflow.test.mjs","ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs"]){
+    assert.equal(aggregateSource.split("\n").filter(line=>line===`import "./${name}";`).length,1,
+      "retained M6 suite must run once via aggregate: "+name);
+    assert.ok(!ci.includes("./tooling/"+name),"duplicate direct CI invocation: "+name);
+    assert.ok(!packageScripts["verify:apps"].includes("./tooling/"+name),"duplicate verify:apps invocation: "+name);
+  }
+  assert.ok(ci.includes("run: node --test ./tooling/ulc-linz-m6-pilot-lifecycle-contract.test.mjs"),
+    "standalone M6 lifecycle check must stay in CI");
   const smokeTest=readFileSync(at("tooling/ulc-linz-m6-pilot-runtime-smoke-workflow.test.mjs"),"utf8");
   assert.ok(smokeTest.includes("M5 remote security smoke uses the dedicated write token"),
     "M5 smoke remote write-token separation lost");
