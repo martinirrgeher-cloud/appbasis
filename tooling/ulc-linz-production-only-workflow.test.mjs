@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {join,resolve} from "node:path";
+import {join,resolve,posix} from "node:path";
 import {fileURLToPath} from "node:url";
 import {PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_PLAN} from
   "./ulc-linz-production-only-contract.mjs";
+
+import {LEGACY_SOURCE_POLICY_PATHS,SOURCE_POLICY_PATHS,SOURCE_POLICY_LEGACY_MAIN,
+  requiresSourcePolicy,requiresLegacySourcePolicy,requiresSourcePolicyAt} from "./ulc-linz-production-only-ap12.mjs";
 
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
 const text=path=>readFileSync(join(ROOT,path),"utf8");
@@ -222,4 +225,68 @@ test("V27 release keeps source review, signed lineage and read-only separate ret
   assert.equal((workflow.match(/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: /g)||[]).length,1);
   assert.match(workflow,/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: [^\n]+[\s\S]*?release\.mjs preflight/);
   assert.doesNotMatch(policy,/planV27Migration\(/);
+});
+
+
+// Keep this guard with the release policy so new direct source dependencies
+// cannot silently fall outside either automatic source-policy trigger.
+test("B42-P1 source policy covers every direct local import on PR and main push",()=>{
+  const entrypoints=[
+    "tooling/ulc-linz-production-only-release.mjs",
+    "tooling/ulc-linz-release-v2-admission.mjs",
+  ];
+  const deps=new Set(entrypoints);
+  for(const entry of entrypoints){
+    for(const match of text(entry).matchAll(/(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)["'](\.{1,2}\/[^"']+)["']/g)){
+      deps.add(posix.normalize(posix.join(posix.dirname(entry),match[1])));
+    }
+  }
+  for(const sentinel of ["packages/database/src/node-runtime.mjs","tooling/ulc-linz-release-provenance.mjs","apps/ulc-linz/worker/role-profile-schema-readiness.ts"]){
+    assert.ok(deps.has(sentinel),"Expected direct-import sentinel: "+sentinel);
+  }
+  const triggers=policy.slice(policy.indexOf("\non:\n"),policy.indexOf("\npermissions:"));
+  for(const event of ["pull_request","push"]){
+    const block=triggers.match(new RegExp("^  "+event+":\\n([\\s\\S]*?)(?=^  \\w+:|(?![\\s\\S]))","m"));
+    assert.ok(block,"Missing source-policy event: "+event);
+    // Only the explicit paths and single-segment '*' patterns used here
+    // are supported; fail closed if the policy's filter syntax changes.
+    const lines=block[1].split("\n");
+    assert.equal(lines[0],"    branches: [main]","Source-policy branch scope changed: "+event);
+    const start=lines.findIndex(line=>line==="    paths:");
+    assert.ok(start>=0,"Missing paths filter: "+event);
+    assert.ok(!lines.some(line=>line.trim().startsWith("paths-ignore:")));
+    const filterPaths=lines.slice(start+1).filter(line=>line.trim()).map(line=>{
+      const match=line.match(/^      - "([A-Za-z0-9._/*-]+)"$/);
+      assert.ok(match&&!match[1].includes("**"),"Unsupported path filter: "+line);
+      return match[1];
+    });
+    assert.deepEqual(filterPaths,SOURCE_POLICY_PATHS,"Release admission and "+event+" path filters differ");
+    const uncovered=[...deps].filter(path=>!requiresSourcePolicy([{path}])).sort();
+    assert.deepEqual(uncovered,[],"Uncovered "+event+" source-policy dependencies: "+uncovered.join(", "));
+  }
+});
+
+
+test("B42-P1 admission requires new path gates without rewriting historic CI evidence",()=>{
+  for(const pattern of SOURCE_POLICY_PATHS){
+    const path=pattern.replace("*","b42");
+    const files=[{path,status:"M"}];
+    assert.equal(requiresSourcePolicy(files),true,path);
+    assert.equal(requiresLegacySourcePolicy(files),LEGACY_SOURCE_POLICY_PATHS.includes(pattern),path);
+    const commit="a".repeat(40);
+    const classify=ancestor=>requiresSourcePolicyAt(files,commit,(a,b)=>{
+      assert.equal(a,commit);
+      assert.equal(b,SOURCE_POLICY_LEGACY_MAIN);
+      return ancestor?commit:SOURCE_POLICY_LEGACY_MAIN;
+    });
+    assert.equal(classify(false),true,path);
+    assert.equal(classify(true),requiresLegacySourcePolicy(files),path);
+  }
+  for(const path of ["docs/unrelated.md","tooling/ulc-linz-production-only-sub/file.mjs","packages/database/src/node-runtimeXmjs"]){
+    assert.equal(requiresSourcePolicy([{path}]),false,path);
+  }
+  assert.match(runner,/requiresSourcePolicyAt\(readChangedPaths\(sha\+"\^1\.\."\+sha\),sha,/);
+  assert.match(runner,/requiresSourcePolicyAt\(priorChanges,segmentSha,/);
+  assert.throws(()=>requiresSourcePolicyAt([{path:"packages/database/src/node-runtime.mjs"}],"invalid",()=>""),/STOP/);
+  assert.throws(()=>requiresSourcePolicyAt([{path:"packages/database/src/node-runtime.mjs"}],"a".repeat(40),()=>{throw Error("missing history")}),/missing history/);
 });

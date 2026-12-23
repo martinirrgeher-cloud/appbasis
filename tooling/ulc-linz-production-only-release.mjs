@@ -29,7 +29,7 @@ import {ULC_AP15_RESTORE_STRUCTURE_SQL} from "./ulc-linz-ap15-restore-shape.mjs"
 import {verifyUlcG04ProductionCalendarReadiness} from "../apps/ulc-linz/worker/registration-calendar-activation.ts";
 import {AP13_MODE,AP13_SQUASH,AP13_RECOVERY_BRANCH,ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
 import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
-  requiresSourcePolicy,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
+  requiresSourcePolicyAt,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,maybeOpsMaintenance} from "./ulc-linz-production-only-maintenance.mjs";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
@@ -445,7 +445,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     compare.commits.slice(0,-1).some((commit,i)=>maybeOpsMaintenance(readChangedPaths(
       (i===0?baseline.sourceSha:compare.commits[i-1].sha)+".."+commit.sha)));
   // Each protected predecessor still requires its own source-policy run below.
-  const requirePolicy=requiresSourcePolicy(readChangedPaths(sha+"^1.."+sha));
+  const requirePolicy=requiresSourcePolicyAt(readChangedPaths(sha+"^1.."+sha),sha,
+    (a,b)=>git("merge-base","--all",a,b));
   const checkConfigs={
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
     policy:"ulc-linz-production-only-source-policy.yml",
@@ -609,7 +610,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
             :{jobs:[],total_count:0};
           return [key,{inventory,jobs}];
         })));
-      const priorPolicy=requiresSourcePolicy(priorChanges);
+      const priorPolicy=requiresSourcePolicyAt(priorChanges,segmentSha,
+        (a,b)=>git("merge-base","--all",a,b));
       // The documentation exception is available only in the generic bounded
       // app chain or the specifically pinned AP5/AP7 documentation PR;
       // never in the other exact historical/critical transition modes.
