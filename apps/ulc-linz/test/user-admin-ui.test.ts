@@ -24,6 +24,13 @@ describe("ULC administration onboarding UI", () => {
     expect(ULC_LINZ_APP_HTML).toContain('id="vl-connect" type="button" hidden disabled');
   });
 
+  it("offers an explicit bounded role change and confirmation",()=>{
+    expect(ULC_LINZ_APP_SCRIPT).toContain('renderUserRoleChange(snapshot)');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('"/role-change"');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('Rollenwechsel bestätigen');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('Modulrechte werden zurückgesetzt');
+  });
+
   it("provisions trainer, athlete, and independent functionary identities through protected APIs", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain('requestJson("/api/admin/users")');
     expect(ULC_LINZ_APP_SCRIPT).toContain('"/api/admin/trainer-users" : "/api/admin/athlete-users"');

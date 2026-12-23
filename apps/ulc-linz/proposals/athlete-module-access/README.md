@@ -29,8 +29,7 @@ change to staff statistics.
 
 ## VideoLab vertical slice — implementation candidate
 
-- `0024_athlete_module_scope.sql` is a **candidate migration**, not yet in the
-  active database manifest. It creates a membership-owned, cascading,
+- `migrations/0026_ulc_linz_athlete_module_scope.sql` is the **V27 physical overlay**, pinned by `compatibility.json` against the existing V26 projection. The frozen V24 manifest and reviewed AP13–AP15 evidence remain unchanged. It creates a membership-owned, cascading,
   append-only revision history and registers an independent connection capability.
   Missing schema or capabilities block athlete access; no data backfill grants rights.
 - `athlete-videolab-access.ts` uses the canonical principal permission owner,
@@ -50,10 +49,7 @@ change to staff statistics.
   persistence, grants, CAS, opt-in, own/group/org filters, forged measurement IDs,
   publication/deletion deny and token invalidation. The same flow is now included
   in the real PostgreSQL suite (not locally run).
-- Before release: integrate the versioned migration in the canonical manifest,
-  production/stage compatibility and readiness guards, ACL grants, backup/restore,
-  subject/privacy lifecycle and data export coverage, then exact CI and independent
-  review. Do not execute the candidate migration manually against any live DB.
+- Before release: complete explicit V27 production/stage admission, exact ACL grants and K2 backup/restore proof, subject/privacy lifecycle and export review, exact CI and independent review. V26 release admission stays unchanged and cannot automatically admit V27. Do not execute the overlay manually against any live DB.
 
 ## Remaining integration and release requirements
 
@@ -95,30 +91,35 @@ existing staff behavior. Do not silently widen other existing athlete grants.
    after their own routes, collection filters, create/update/delete semantics
    and protected fields have safe, tested scope-specific behavior.
 
-## Account role changes (next source slice, not implemented here)
+## Account role changes (source implemented, pending release admission)
 
-- Persist one canonical runtime role per identity. Keep username, credential,
-  identity ID and historical actor IDs. An athlete becoming a trainer must be
-  explicitly linked to an active trainer record in the same organization;
-  the athlete record and history must not be deleted or reassigned.
-- `ulc_linz_membership.subject_id` is unique across memberships. A durable
-  reservation of the originating athlete subject must prevent a second account
-  claiming it after promotion. Existing athlete provisioning, trainer binding,
-  data/export and erasure contracts must respect that reservation. Do not retain
-  a self relation as an implicit second runtime role.
-- Perform membership/subject link, canonical principal role/overrides,
-  role-specific scope reset, audit and session/token revocation in one transaction.
-  The existing principal access service supports a transaction-client adapter;
-  no direct writes to the permissions owner's tables. Re-check the admin actor
-  and target inside the transaction; use expected role/subject/access revision
-  preconditions and reject conflicts. Fresh rights must be chosen without
-  carrying hidden old grants or silently expanding role defaults.
-- Exclude technical admins and business admins from the ordinary role change
-  endpoint. Protect self-change and last-admin rules. Confirm parent transition
-  semantics separately (managed-subject links are not athlete self links).
-- Test promotion, demotion, duplicate claims, wrong tenant, inactive target,
-  stale editor, simultaneous rights update, failed transaction rollback,
-  history preservation, old-session/bearer rejection and mobile admin UI.
+- Admin rights editor now offers a two-way athlete ↔ trainer role change with
+  explicit active same-organization masterdata selection and confirmation. A
+  promoted athlete can only return to their originally reserved athlete record.
+  A trainer without an existing reservation can select an eligible athlete.
+- Same identity, username, credential and masterdata history. The membership
+  and canonical principal role, self scope, scope-revision reset, role-change
+  history, existing sessions and bearer grants change in one transaction.
+  Old direct rights are removed and all new role defaults explicitly revoked.
+  The administrator assigns fresh permissions afterwards. No admin, parent or
+  functionary transition in this first slice.
+- The V27 trigger backfills and reserves existing athlete links; it fences
+  duplicate membership claims even following promotion. Normal provisioning
+  checks promoted reservations before creating an identity; existing multi-step
+  provisioning is not itself made transactional by this change. A racing
+  provisioning request may still leave an unbound identity but cannot attach a
+  duplicate athlete account. The role editor verifies role/subject, revision,
+  rights and VideoLab scope CAS, and rejects technical admins or managed links.
+- The V27 compatibility, ACL and privacy overlays bind exact predecessor and
+  SQL hashes, 78 → 81 public tables and one new capability. Existing V24 base
+  and AP13–AP15 pinned contracts remain immutable. The new SQL is executed only
+  in an atomic transaction, with a membership-write fence.
+- Pending before production: role-change-aware privacy data export and erasure
+  of historical role/subject associations and actor IDs; K2 full restore
+  fingerprint and exact runtime/backup ACL proof; new CRITICAL release gate.
+  The legacy export mapping already assumes person ID equals membership
+  subject ID, which cannot be assumed for this flow. Do not admit the role
+  change to production merely because V27 SQL works in isolation.
 
 ## Local verification of this checkpoint
 
@@ -130,3 +131,14 @@ existing staff behavior. Do not silently widen other existing athlete grants.
   full disposable PostgreSQL service and exact Node/pnpm versions were not locally
   available. No remote CI, independent review, schema-compatibility or release
   PASS is claimed. No merge or deploy. Production state untouched.
+
+
+## V27 source verification
+
+- Isolated embedded PostgreSQL successfully ran the base migrations and pinned
+  historical AP13/T29/AP14/AP15 DDL, verified 78 tables, atomically applied V27,
+  verified 81 tables and exercised scoped VideoLab requests plus promotion and
+  demotion with unchanged identity, reserved athlete, rights reset and audit.
+- Persistent tests test the same migration projection in the real disposable
+  PostgreSQL suite; independent remote CI, non-owner ACL and live restore
+  evidence remain outstanding. No production or Stage action.

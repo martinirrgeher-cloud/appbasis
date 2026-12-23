@@ -923,7 +923,58 @@ function renderUserAdminAccess() {
     userAdminElements.accessList.append(row);
   }
   if (snapshot.sourceRole === "athlete" && snapshot.editable) renderAthleteVideoLabEditor(snapshot);
+  if (snapshot.editable && ["athlete","trainer"].includes(snapshot.sourceRole)) renderUserRoleChange(snapshot);
   updateUserAdminAccessDraft();
+}
+
+function renderUserRoleChange(snapshot) {
+  const panel = document.createElement("div"); panel.className = "card";
+  const heading = document.createElement("h3"); heading.textContent = "Rolle ändern"; panel.append(heading);
+  const open = document.createElement("button"); open.type = "button"; open.className = "button button--secondary";
+  open.textContent = snapshot.sourceRole === "athlete" ? "Zum Trainer wechseln" : "Zum Athleten wechseln";
+  panel.append(open); userAdminElements.accessList.append(panel);
+  const path = "/api/admin/users/" + encodeURIComponent(snapshot.userId) + "/role-change";
+  const clean = () => !userAdminAccessHasChanges() && !snapshot.videoLabDraftDirty;
+  open.addEventListener("click", async () => {
+    if (userAdminBusy || userAdminAccessSnapshot !== snapshot) return;
+    if (!clean()) { showMessage(userAdminElements.accessMessage, "Bitte zuerst die offenen Rechteänderungen speichern oder verwerfen."); return; }
+    const generation = userAdminGeneration; userAdminBusy = true; open.disabled = true; updateUserAdminControls();
+    try {
+      const current = await requestJson(path);
+      if (generation !== userAdminGeneration || userAdminAccessSnapshot !== snapshot) return;
+      if (current.previousRole !== snapshot.sourceRole || !Array.isArray(current.candidates)) throw new Error("STALE");
+      const label = document.createElement("label"); label.textContent = current.nextRole === "trainer" ? "Trainer-Stammdatensatz" : "Athleten-Stammdatensatz";
+      const choice = document.createElement("select"), blank = document.createElement("option"); blank.value = ""; blank.textContent = "Bitte auswählen"; choice.append(blank);
+      for (const candidate of current.candidates) {
+        const option = document.createElement("option"); option.value = candidate.id;
+        option.textContent = String(candidate.last_name) + ", " + String(candidate.first_name) + " (" + String(candidate.id) + ")"; choice.append(option);
+      }
+      label.append(choice); panel.append(label);
+      const note = document.createElement("p"); note.textContent = "Konto, Passwort und Historie bleiben bestehen. Die Modulrechte werden zurückgesetzt. Bitte danach die Rechte der neuen Rolle vergeben. Der Benutzer muss sich neu anmelden."; panel.append(note);
+      const save = document.createElement("button"); save.type = "button"; save.className = "button button--primary"; save.textContent = "Rollenwechsel bestätigen"; save.disabled = true;
+      choice.addEventListener("change", () => { save.disabled = !choice.value; });
+      panel.append(save); open.hidden = true;
+      if (!current.candidates.length) showMessage(userAdminElements.accessMessage, "Kein freier, aktiver passender Stammdatensatz vorhanden.");
+      save.addEventListener("click", async () => {
+        if (userAdminBusy || userAdminAccessSnapshot !== snapshot || !choice.value || !clean()) return;
+        if (!window.confirm("Rolle wirklich ändern? Alle bisherigen Modulrechte werden zurückgesetzt.")) return;
+        userAdminBusy = true; save.disabled = true; updateUserAdminControls();
+        try {
+          const {candidates, ...expected} = current;
+          await requestJson(path, {method:"POST",body:JSON.stringify({...expected,nextSubject:choice.value})});
+          if (generation !== userAdminGeneration) return;
+          closeUserAdminAccess(true);
+          userAdminBusy = false;
+          await loadUserAdmin();
+          if (generation === userAdminGeneration) showMessage(userAdminElements.success, "Rolle geändert. Bitte Modulrechte der neuen Rolle vergeben.");
+        } catch (error) {
+          if (generation === userAdminGeneration) showMessage(userAdminElements.accessMessage, "Rollenwechsel fehlgeschlagen. Bitte Benutzer erneut öffnen und aktuelle Daten prüfen.");
+        } finally { if (generation === userAdminGeneration) { userAdminBusy = false; save.disabled = false; updateUserAdminControls(); } }
+      });
+    } catch (error) {
+      if (generation === userAdminGeneration) showMessage(userAdminElements.accessMessage, "Rollenwechsel derzeit nicht verfügbar.");
+    } finally { if (generation === userAdminGeneration) { userAdminBusy = false; open.disabled = false; updateUserAdminControls(); } }
+  });
 }
 
 function renderAthleteVideoLabEditor(snapshot) {

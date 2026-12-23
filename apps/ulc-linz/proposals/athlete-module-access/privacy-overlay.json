@@ -1,0 +1,21 @@
+{
+  "status": "source-only",
+  "dataExportAndErasureReviewRequired": true,
+  "tables": [
+    {
+      "name": "ulc_linz_athlete_module_scope",
+      "data": "identity, organization, revision, scope/group IDs, statistics level, actor, date",
+      "retention": "configuration history cascading on identity membership deletion; actor retention review required"
+    },
+    {
+      "name": "ulc_linz_athlete_identity_reservation",
+      "data": "original athlete subject, identity, organization",
+      "retention": "membership cascade; trainer promotion preserves association; cross-role subject erasure and export review required"
+    },
+    {
+      "name": "ulc_linz_user_role_change",
+      "data": "identity, organization, prior/next role and subject, actor, date, revision",
+      "retention": "membership cascade; actor retention review required"
+    }
+  ]
+}

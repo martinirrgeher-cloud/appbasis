@@ -1,0 +1,26 @@
+{
+  "status": "source-only",
+  "automaticApply": false,
+  "requiresSeparateApproval": true,
+  "owner": "same verified non-runtime lifecycle owner as ulc_linz_permission_profile_catalog",
+  "runtimeRole": "existing target-specific runtime role, resolve in separately approved preflight",
+  "runtimePermissions": {
+    "ulc_linz_athlete_module_scope": [
+      "SELECT",
+      "INSERT"
+    ],
+    "ulc_linz_athlete_identity_reservation": [
+      "SELECT",
+      "INSERT"
+    ],
+    "ulc_linz_user_role_change": [
+      "SELECT",
+      "INSERT"
+    ]
+  },
+  "backupRole": "existing K2 role SELECT on all three new tables",
+  "publicPermissions": [],
+  "grantOptions": false,
+  "newRoleCreation": false,
+  "function": "ulc_linz_reserve_athlete_identity() invoker security; PUBLIC EXECUTE revoked; trigger installed by schema owner"
+}

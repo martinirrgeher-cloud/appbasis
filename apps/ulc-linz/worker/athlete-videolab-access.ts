@@ -27,7 +27,7 @@ export function parseVideoLabAccessConfig(value:unknown):VideoLabAccessConfig {
   return {revision:r.revision,connection:parseScope(r.connection),statistics:{level:s.level,scope}};
 }
 export async function videoLabScopeReady(tx:PermissionPostgresClient):Promise<boolean>{
-  const rows=await tx.unsafe("SELECT to_regclass('public.ulc_linz_athlete_module_scope') IS NOT NULL AND (SELECT count(*) FROM appbasis_permission_capability WHERE capability_id IN ($1,$2,$3))=3 AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_athlete_module_scope') AND c.contype='p' AND pg_catalog.pg_get_constraintdef(c.oid)='PRIMARY KEY (identity_id, revision)') AS ready",caps);
+  const rows=await tx.unsafe("SELECT to_regclass('public.ulc_linz_athlete_module_scope') IS NOT NULL AND (has_table_privilege(to_regclass('public.ulc_linz_athlete_module_scope'),'SELECT') AND has_table_privilege(to_regclass('public.ulc_linz_athlete_module_scope'),'INSERT')) AND (SELECT count(*) FROM appbasis_permission_capability WHERE capability_id IN ($1,$2,$3))=3 AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=to_regclass('public.ulc_linz_athlete_module_scope') AND c.contype='p' AND pg_catalog.pg_get_constraintdef(c.oid)='PRIMARY KEY (identity_id, revision)') AS ready",caps);
   return rows[0]?.ready===true;
 }
 export async function readVideoLabScope(tx:PermissionPostgresClient,org:string,id:string):Promise<VideoLabAccessConfig>{
@@ -36,7 +36,7 @@ export async function readVideoLabScope(tx:PermissionPostgresClient,org:string,i
 }
 /** Lock current membership, account, security state, principal & role before using grants.
  * All scoped reads/writes and configuration changes hold these locks through commit. */
-export async function lockVideoActor(tx:PermissionPostgresClient,id:string,expectedRole:"admin"|"athlete",org?:string,allowPasswordChange=false):Promise<string>{
+export async function lockVideoActor(tx:PermissionPostgresClient,id:string,expectedRole:"admin"|"athlete"|"trainer",org?:string,allowPasswordChange=false):Promise<string>{
   const rows=await tx.unsafe(`SELECT m.organization_id FROM ulc_linz_membership m JOIN "user" u ON u.id=m.identity_id JOIN appbasis_identity_security_state s ON s.identity_id=m.identity_id WHERE m.identity_id=$1 AND m.source_role=$2 AND m.active AND m.ended_at IS NULL AND NOT coalesce(u.banned,false) AND s.disabled_at IS NULL AND ($3::boolean OR NOT s.must_change_password) FOR UPDATE OF m,u,s`,[id,expectedRole,allowPasswordChange]);
   const found=rows[0]?.organization_id;if(rows.length!==1||typeof found!=="string"||(org!==undefined&&found!==org))return deny();
   const locked=await tx.unsafe("SELECT principal_id FROM appbasis_permission_principal WHERE principal_id=$1 FOR UPDATE",[id]);if(locked.length!==1)return deny();

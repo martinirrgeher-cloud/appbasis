@@ -1,4 +1,6 @@
 import { assertAthleteVideoLabFlow } from "./athlete-videolab-flow";
+import v27Contract from "../proposals/athlete-module-access/compatibility.json";
+import { assertAthleteRoleChangeFlow } from "./athlete-role-change-flow";
 import { randomUUID } from "node:crypto";
 import { PostgresUlcRoleProfileCatalog, initialRoleProfiles, activeRoleProfiles } from "../worker/role-profile-catalog";
 import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../worker/role-profile-schema-readiness";
@@ -451,10 +453,21 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect(await repo.authorize(next.token)).toBeNull();
   });
 
-  it("persists scoped athlete rights and exercises first-party and external VideoLab flows", async()=>{
-    const ddl=await readFile(new URL("../proposals/athlete-module-access/0024_athlete_module_scope.sql",import.meta.url),"utf8");
-    for(const statement of ddl.split("--> statement-breakpoint"))if(statement.trim())await client().unsafe(statement);
+  it("upgrades the V26 physical projection to V27 and exercises VideoLab and role changes", async()=>{
+    for(const role of ["admin","trainer"])await client().unsafe("INSERT INTO appbasis_permission_role(role_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:"+role]);
+    for(const action of ["view","edit"])await client().unsafe("INSERT INTO appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:module:kindertraining:"+action]);
+    for(const entry of v27Contract.predecessorOverlays){
+      let source=await readFile(new URL("../../../"+entry.path,import.meta.url),"utf8");
+      if(entry.path.includes("t29-exercise-options"))source=source.slice(source.indexOf("CREATE TABLE IF NOT EXISTS public.ulc_linz_exercise_option"),source.indexOf("WITH orgs AS"));
+      await client().begin(async tx=>{for(const statement of source.split("--> statement-breakpoint"))if(statement.trim())await tx.unsafe(statement);});
+    }
+    const tableCount=async()=>Number((await client().unsafe("SELECT count(*) AS n FROM pg_tables WHERE schemaname='public'"))[0]?.n);
+    expect(await tableCount()).toBe(v27Contract.predecessorTableCount);
+    const ddl=await readFile(new URL("../proposals/athlete-module-access/migrations/0026_ulc_linz_athlete_module_scope.sql",import.meta.url),"utf8");
+    await client().begin(async tx=>{for(const statement of ddl.split("--> statement-breakpoint"))if(statement.trim())await tx.unsafe(statement);});
+    expect(await tableCount()).toBe(v27Contract.targetTableCount);
     await assertAthleteVideoLabFlow({unsafe:(query,parameters)=>client().unsafe(query,parameters),begin:run=>client().begin(tx=>run({unsafe:(query,parameters)=>tx.unsafe(query,parameters)}))});
+    await assertAthleteRoleChangeFlow({unsafe:(query,parameters)=>client().unsafe(query,parameters),begin:run=>client().begin(tx=>run({unsafe:(query,parameters)=>tx.unsafe(query,parameters)}))});
   },60_000);
 
   it("erases runs immediately on both independent athlete deletion markers", async () => {
