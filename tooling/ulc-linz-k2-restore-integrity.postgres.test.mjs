@@ -434,7 +434,9 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(await verified(),true);
     await query("GRANT EXECUTE ON FUNCTION public.ulc_linz_reserve_athlete_identity() TO PUBLIC");
     assert.equal(await verified(),false,"PUBLIC execute drift");
+    assert.equal(await backupReady(),false,"ACL-stripped V27 restore fails the schema prerequisite before reconstruction");
     await query(ulcOfflineRestoreFenceAclSql());
+    assert.equal(await backupReady(),true,"reconstruct fixed denials before both schema gates");
     assert.equal(await verified(),true);
     await query("ALTER TABLE public.ulc_linz_user_role_change DROP CONSTRAINT ulc_linz_user_role_change_previous_athlete_id_fkey");
     assert.equal(await verified(),false,"missing subject-erasure FK");

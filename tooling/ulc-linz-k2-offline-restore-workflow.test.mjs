@@ -191,7 +191,8 @@ test("offline restore reconstructs only reviewed function denials, after pg_rest
   assert.doesNotMatch(sql,/GRANT |ALTER ROLE|CREATE ROLE|DROP FUNCTION|DROP TABLE|UPDATE |DELETE FROM/);
   assert.match(restore,/--env ULC_OFFLINE_FENCE_ACL_SQL/);
   const a=restore.indexOf("pg_restore --single-transaction"),b=restore.indexOf('--command="$ULC_OFFLINE_FENCE_ACL_SQL"'),c=restore.indexOf('--command="$ULC_RESTORE_INTEGRITY_SQL"');
-  assert.ok(a>=0&&b>a&&c>b);
+  const owners=restore.indexOf('--command="$ULC_REQUIRED_SCHEMA_SQL"');
+  assert.ok(a>=0&&b>a&&owners>b&&c>owners,"ACL reconstruction must precede both V27 schema gates");
   assert.match(restore,/test "\$STRUCTURE" = t/);
 });
 
