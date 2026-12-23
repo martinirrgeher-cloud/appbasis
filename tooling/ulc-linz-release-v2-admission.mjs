@@ -1065,6 +1065,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     :maintenanceEvidence?.mode===OPS_MODE?verifyReviewedOpsChain({
     baseline,mainSha,compare,segments:maintenanceEvidence.segments,finalPr:pr,
     finalChanges:maintenanceEvidence.finalChanges,verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,
+    postV27:maintenanceEvidence.postV27,verifiedFinalPRGates:maintenanceEvidence.verifiedFinalPRGates,
     changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation}):null;
   const ap13Recovery=maintenanceEvidence?.mode===AP13_MODE;
   if(ap13Recovery){

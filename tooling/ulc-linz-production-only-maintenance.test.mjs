@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {OPS_MODE,exactCriticalGo,isCiMaintenance,verifyReviewedOpsChain,assertBoundMigrationEvidence} from "./ulc-linz-production-only-maintenance.mjs";
+import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
+import {OPS_MODE,exactCriticalGo,isCiMaintenance,isReviewedSourceMaintenance,REVIEWED_CHAIN_LIMIT,verifyReviewedOpsChain,assertBoundMigrationEvidence} from "./ulc-linz-production-only-maintenance.mjs";
 const a="a".repeat(40),b="b".repeat(40),c="c".repeat(40),d="d".repeat(40),h="e".repeat(64);
 const pr=(sha,n)=>({number:n,merged:true,merged_at:"2026-12-17T20:00:00Z",merge_commit_sha:sha,
   base:{ref:"main"},head:{sha:d,repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}},
@@ -133,4 +134,38 @@ test("AP10 candidate migration requires one actual passing test, never a skipped
     {testResults:[]},{testResults:[{assertionResults:[{title:"unrelated",status:"passed"}]}]},
     {testResults:[{assertionResults:[{title:"AP10 candidate migration readiness gate",status:"skipped"}]}]}])
     assert.throws(()=>verifyReadinessReport({...proof,...delta}),/AP10 MIGRATION READINESS STOP/);
+});
+
+// Regression for the actual V27 → QA-05 path inventories (not PR/SHA allowlists).
+test("QA-05 reviewed post-V27 maintenance chain admits seven maintenance packages and next real app",()=>{
+  const inventories=[[{"path":".github/workflows/ulc-linz-k2-offline-restore.yml","status":"M"},{"path":"tooling/ulc-linz-k2-offline-restore-workflow.test.mjs","status":"M"},{"path":"tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs","status":"M"}],[{"path":".github/workflows/ulc-linz-production-only-source-policy.yml","status":"M"},{"path":"tooling/ulc-linz-production-only-ap12.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-ap12.test.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-release.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-workflow.test.mjs","status":"M"}],[{"path":"tooling/ulc-linz-k2-backup-plan.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-ap13.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-contract.test.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-release.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-schema-catalog.mjs","status":"A"},{"path":"tooling/ulc-linz-production-only-workflow.test.mjs","status":"M"},{"path":"tooling/ulc-linz-v27-release-readiness.test.mjs","status":"M"}],[{"path":".github/workflows/ci.yml","status":"M"},{"path":"tooling/ulc-linz-retired-oneoff-production-releases.test.mjs","status":"M"}],[{"path":".github/workflows/ci.yml","status":"M"},{"path":"docs/ULC-LINZ-PLUS-DELIVERY.md","status":"M"},{"path":"tooling/ci-exact-head-contract.test.mjs","status":"M"},{"path":"tooling/ci-ulc-scope.mjs","status":"M"}],[{"path":".github/workflows/ci.yml","status":"M"},{"path":"docs/ULC-LINZ-PLUS-DELIVERY.md","status":"M"},{"path":"tooling/ci-exact-head-contract.test.mjs","status":"M"},{"path":"tooling/ci-ulc-scope.mjs","status":"M"}],[{"path":"AGENTS.md","status":"M"},{"path":"docs/ULC-LINZ-PLUS-DELIVERY.md","status":"M"},{"path":"tooling/ulc-linz-release-v2-admission.mjs","status":"M"},{"path":"tooling/ulc-linz-release-v2-admission.test.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-release.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-maintenance.mjs","status":"M"},{"path":"tooling/ulc-linz-production-only-maintenance.test.mjs","status":"M"}]];
+  const shas=inventories.map((_,i)=>(i+1).toString(16).padStart(40,"0"));
+  const segments=inventories.map((changes,i)=>({...s,changes,previousSha:i?shas[i-1]:a,pr:pr(shas[i],200+i)}));
+  const cumulative=new Map();
+  for(const entry of [...inventories.flat(),...app])if(cumulative.get(entry.path)?.status!=="A")cumulative.set(entry.path,entry);
+  const candidate={...good,postV27:true,verifiedFinalPRGates:true,segments,changes:[...cumulative.values()],
+    compare:{status:"ahead",total_commits:shas.length+1,commits:[...shas,c].map(sha=>({sha}))}};
+  assert.ok(inventories.every(isReviewedSourceMaintenance));
+  assert.equal(verifyReviewedOpsChain(candidate).sourceMode,OPS_MODE);
+  const input={...candidate,baseline:{sourceSha:a,productionVersion:"11111111-2222-4333-8444-555555555555",deploymentReceiptId:1,runId:2,environment:"ulc-linz-production-only-evidence"},
+    pr:candidate.finalPr,mainCiPassed:true,reviews:[],comments:[],
+    issueComments:[{user:{login:"chatgpt-codex-connector[bot]"},body:"<!-- codex-review-state:v1 "+JSON.stringify({code_review:{commit_sha:d,status:"completed",has_any_findings:false,has_unresolved_findings:false}})+" -->"}],
+    maintenanceEvidence:{mode:OPS_MODE,postV27:true,segments,finalChanges:app,verifiedFinalPRGates:true,verifiedFinalSourceTree:true}};
+  assert.equal(admitV2Release(input).sourceMode,OPS_MODE);
+  assert.throws(()=>admitV2Release({...input,issueComments:[]}),/STOP/);
+  const swapped=[...segments.slice(0,-1),{...segments.at(-1),changes:app}];
+  assert.equal(verifyReviewedOpsChain({...candidate,segments:swapped,finalChanges:inventories.at(-1)}).sourceMode,OPS_MODE);
+  const deny=delta=>assert.throws(()=>verifyReviewedOpsChain({...candidate,...delta}),/ULC RELEASE V2 STOP/);
+  deny({postV27:false});deny({verifiedFinalPRGates:false});deny({verifiedFinalSourceTree:false});deny({confirmation:"ULC-PRODUCTION-ONLY-APPROVED"});
+  deny({finalChanges:inventories.at(-1)});deny({changes:candidate.changes.slice(1)});
+  deny({compare:{...candidate.compare,total_commits:REVIEWED_CHAIN_LIMIT+1}});
+  for(const field of ["verifiedReview","verifiedPRGates","verifiedMainCI","verifiedSourceTree"])
+    deny({segments:[...segments.slice(0,-1),{...segments.at(-1),[field]:false}]});
+  for(const path of ["apps/ulc-linz/worker/auth.ts","apps/ulc-linz/migrations/next.sql","apps/ulc-linz/wrangler.toml",".github/workflows/ulc-linz-production-only-release.yml","tooling/unknown.mjs"]){
+    const changes=[...inventories.at(-1),{path,status:"M"}];
+    assert.equal(isReviewedSourceMaintenance(changes),false);
+    deny({segments:[...segments.slice(0,-1),{...segments.at(-1),changes}]});
+  }
+  assert.equal(isReviewedSourceMaintenance([{path:"AGENTS.md",status:"D"}]),false);
+  assert.equal(isReviewedSourceMaintenance([{path:"tooling/ulc-linz-production-only-release.mjs",status:"A"}]),false);
 });

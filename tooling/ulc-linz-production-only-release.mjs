@@ -30,7 +30,7 @@ import {verifyUlcG04ProductionCalendarReadiness} from "../apps/ulc-linz/worker/r
 import {AP13_MODE,AP13_SQUASH,AP13_RECOVERY_BRANCH,ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
 import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
   requiresSourcePolicyAt,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
-import {OPS_MODE,maybeOpsMaintenance} from "./ulc-linz-production-only-maintenance.mjs";
+import {OPS_MODE,maybeOpsMaintenance,isReviewedSourceMaintenance,REVIEWED_CHAIN_LIMIT} from "./ulc-linz-production-only-maintenance.mjs";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
@@ -438,12 +438,18 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     compare.total_commits===5&&compare.commits?.length===5&&
     AP18_HISTORY.every((x,i)=>compare.commits[i]?.sha===x.sha)&&compare.commits[4]?.sha===sha,
     "AP18 exact signed predecessor and final combined PR required");
+  // The marker above is validated against the original V27 merged source
+  // and the signed live receipt. Never use an operator-supplied flag or
+  // reconciliation-only policy as the post-V27 anchor.
+  const postV27Maintenance=Boolean(v27Marker)&&!reconciled;
   const opsCandidate=opsBaseline&&!ap18Candidate&&!ap13Recovery&&!v3Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
     declarations.length===0&&compare.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
-    compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
+    compare.total_commits>=2&&compare.total_commits<=(postV27Maintenance?REVIEWED_CHAIN_LIMIT:7)&&Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===sha&&
-    compare.commits.slice(0,-1).some((commit,i)=>maybeOpsMaintenance(readChangedPaths(
-      (i===0?baseline.sourceSha:compare.commits[i-1].sha)+".."+commit.sha)));
+    (postV27Maintenance?compare.commits:compare.commits.slice(0,-1)).some((commit,i)=>{
+      const paths=readChangedPaths((i===0?baseline.sourceSha:compare.commits[i-1].sha)+".."+commit.sha);
+      return maybeOpsMaintenance(paths)||(postV27Maintenance&&isReviewedSourceMaintenance(paths));
+    });
   // Each protected predecessor still requires its own source-policy run below.
   const requirePolicy=requiresSourcePolicyAt(readChangedPaths(sha+"^1.."+sha),sha,
     (a,b)=>git("merge-base","--all",a,b));
@@ -511,7 +517,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   if(ap15Candidate)must(!reconciled&&requirePolicy&&Object.entries(AP15_BASE).every(([k,v])=>baseline[k]===v)&&compare.status==="ahead"&&compare.total_commits===3&&compare.commits?.length===3&&AP15_PREDECESSORS.every((x,i)=>compare.commits[i]?.sha===x.sha)&&compare.commits[2]?.sha===sha&&branchPrs.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,"AP15 requires unique policy PR after exact V25 and AP15 source squashes");
   const maintenanceCandidate=ap18Candidate||ap15Candidate||ap14Candidate||ap12Candidate||f11Candidate||vl05Candidate||f3Candidate||f31RetryCandidate||f2Candidate||
     (compare.status==="ahead"&&Number.isInteger(compare.total_commits)&&
-    ((compare.total_commits>=2&&compare.total_commits<=7)||
+    ((compare.total_commits>=2&&compare.total_commits<=7)||opsCandidate||
       reviewedRetirementCandidate)&&
     Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&
@@ -727,6 +733,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
           ?"reviewed-v3-policy-transition":"reviewed-bounded-app-chain"}:{}),
       ...(ap12Candidate?{liveSourceSha:liveBaseline.sourceSha,liveChanges:fullChanges,
         finalTree:git("rev-parse",sha+"^{tree}"),finalPolicyRequired:requirePolicy,verifiedFinalPRGates}:{}),
+      ...(opsCandidate?{postV27:postV27Maintenance,verifiedFinalPRGates}:{}),
       ...(ap13Recovery||ap12Candidate||opsCandidate?{verifiedFinalSourceTree:verifyAdditiveSourceTree({
         prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha:chain.at(-2),
         files:readChangedPaths(chain.at(-2)+".."+sha)})}:{}),

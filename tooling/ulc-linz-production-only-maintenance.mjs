@@ -36,6 +36,36 @@ const exact=(changes,paths,adds)=>valid(changes)&&changes.length===paths.size&&
 export const isCiMaintenance=changes=>valid(changes)&&changes.length<=ciPaths.size&&
   changes.every(x=>x.status==="M"&&ciPaths.has(x.path))&&
   changes.some(x=>x.path!=="docs/ULC-LINZ-PLUS-DELIVERY.md");
+// Post-V27: reviewed source maintenance belongs to stable operational file
+// roles, not to one-off PR numbers. These paths are CRITICAL, never review-free.
+// New executable tooling, production workflows (except specifically named
+// CI/source-policy/offline-restore), runtime, provider config, SQL, and deletes
+// still require a separately admitted release contract.
+export const REVIEWED_CHAIN_LIMIT=32; // bounded complete API inventory, not seven packages
+const sourceMaintenancePaths=new Set([
+  ...ciPaths,"AGENTS.md",".github/PULL_REQUEST_TEMPLATE.md",
+  ".github/workflows/ulc-linz-k2-offline-restore.yml",
+  ".github/workflows/ulc-linz-production-only-source-policy.yml",
+  "tooling/ulc-linz-k2-backup-plan.mjs",
+  "tooling/ulc-linz-k2-offline-restore-workflow.test.mjs",
+  "tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs",
+  "tooling/ulc-linz-production-only-ap12.mjs",
+  "tooling/ulc-linz-production-only-ap12.test.mjs",
+  "tooling/ulc-linz-production-only-ap13.mjs",
+  "tooling/ulc-linz-production-only-contract.test.mjs",
+  "tooling/ulc-linz-production-only-release.mjs",
+  "tooling/ulc-linz-production-only-workflow.test.mjs",
+  "tooling/ulc-linz-production-only-maintenance.mjs",
+  "tooling/ulc-linz-production-only-maintenance.test.mjs",
+  "tooling/ulc-linz-release-v2-admission.mjs",
+  "tooling/ulc-linz-release-v2-admission.test.mjs",
+  "tooling/ulc-linz-retired-oneoff-production-releases.test.mjs",
+  "tooling/ulc-linz-v27-release-readiness.test.mjs",
+  "tooling/ulc-linz-production-only-schema-catalog.mjs",
+]);
+export const isReviewedSourceMaintenance=changes=>valid(changes)&&changes.every(x=>
+  sourceMaintenancePaths.has(x.path)&&(x.status==="M"||
+    (x.status==="A"&&x.path==="tooling/ulc-linz-production-only-schema-catalog.mjs")));
 export const maybeOpsMaintenance=changes=>isCiMaintenance(changes)||
   exact(changes,ap9Paths,ap9Adds)||exact(changes,transitionPaths,transitionAdds)||
   exact(changes,ap105Paths,new Set())||exact(changes,ap105AuthPaths,new Set());
@@ -57,16 +87,17 @@ const safeApp=(changes,safePath,base,head)=>valid(changes)&&changes.length<=60&&
   changes.every(x=>safePath(x.path))&&changes.some(x=>x.path.startsWith("apps/ulc-linz/worker/"))&&
   ["FAST","STANDARD"].includes(classifyReleaseChanges(changes,{baseSha:base,headSha:head}).risk);
 export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalPr,finalChanges,
-  verifiedFinalSourceTree,changes,safePath,isInertDocs=()=>false,confirmation}={}){
+  verifiedFinalSourceTree,verifiedFinalPRGates,changes,safePath,isInertDocs=()=>false,confirmation,postV27=false}={}){
   must(SHA.test(baseline?.sourceSha||"")&&SHA.test(mainSha||"")&&
     exactCriticalGo(confirmation,mainSha)&&typeof safePath==="function"&&
+    typeof postV27==="boolean"&&(!postV27||verifiedFinalPRGates===true)&&
     compare?.status==="ahead"&&Number.isSafeInteger(compare.total_commits)&&
-    compare.total_commits>=2&&compare.total_commits<=7&&Array.isArray(compare.commits)&&
+    compare.total_commits>=2&&compare.total_commits<=(postV27?REVIEWED_CHAIN_LIMIT:7)&&Array.isArray(compare.commits)&&
     compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===mainSha&&
     Array.isArray(segments)&&segments.length===compare.total_commits-1&&
     identity(finalPr,mainSha)&&verifiedFinalSourceTree===true,
     "ops maintenance requires bounded exact reviewed chain and explicit SHA-bound critical Production GO");
-  let previous=baseline.sourceSha,ops=false,transition=false;
+  let previous=baseline.sourceSha,ops=false,transition=false,hasApp=false;
   const seen=new Set([previous]),cumulative=new Map();
   const accumulate=list=>{for(const x of list){
     const old=cumulative.get(x.path);
@@ -80,7 +111,8 @@ export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalP
       s.verifiedPRGates===true&&(s.verifiedReview===true||docs)&&s.verifiedMainCI===true&&s.verifiedSourceTree===true,
       "ops predecessor identity, exact tree, review or CI missing");
     const initial=isTransition(s),followup=isAp105(s),auth=isAp105Auth(s),
-      maintenance=isCiMaintenance(s.changes)||isAp9(s)||initial||followup||auth;
+      maintenance=isCiMaintenance(s.changes)||isAp9(s)||initial||followup||auth||
+      (postV27&&s.verifiedReview===true&&isReviewedSourceMaintenance(s.changes));
     must(!initial||(!transition&&i===1&&isAp9(segments[0])&&baseline.sourceSha===segments[0].previousSha),
       "AP10 policy introduction requires exact previously reviewed AP9 predecessor");
     must(!followup||(transition&&i===2&&segments[1].pr.merge_commit_sha===ap105Base),
@@ -89,11 +121,16 @@ export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalP
       "AP10.5 authenticated follow-up requires exact reviewed AP9/AP10/AP10.5 predecessor chain");
     const testOnly=valid(s.changes)&&s.changes.every(x=>safePath(x.path)&&
       /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path));
-    must(maintenance||docs||testOnly||safeApp(s.changes,safePath,previous,sha),"unlisted or protected ops predecessor");
-    transition||=initial;ops||=maintenance;accumulate(s.changes);seen.add(sha);previous=sha;
+    const app=safeApp(s.changes,safePath,previous,sha);
+    must(maintenance||docs||testOnly||app,"unlisted or protected ops predecessor");
+    hasApp||=app;transition||=initial;ops||=maintenance;accumulate(s.changes);seen.add(sha);previous=sha;
   }
-  must(ops&&!seen.has(mainSha)&&safeApp(finalChanges,safePath,previous,mainSha),
-    "ops-only or protected final update cannot trigger a Worker release");
+  const finalApp=safeApp(finalChanges,safePath,previous,mainSha);
+  const finalMaintenance=postV27&&isReviewedSourceMaintenance(finalChanges);
+  must((ops||finalMaintenance)&&!seen.has(mainSha)&&
+    (finalApp||(finalMaintenance&&hasApp))&&
+    (!postV27||changes?.some(x=>x.path.startsWith("apps/ulc-linz/worker/")&&safePath(x.path))),
+    "ops-only or protected cumulative update cannot trigger a Worker release");
   accumulate(finalChanges);
   must(valid(changes)&&changes.length===cumulative.size&&changes.every(x=>cumulative.get(x.path)===x.status),
     "ops cumulative path/status inventory differs from reviewed segments");
