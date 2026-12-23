@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: m6-ulc-production-runtime-config
@@ -25,7 +26,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Verify the exact diagnostic branch and unchanged admitted main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -36,23 +37,20 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$GITHUB_REF" = refs/heads/ops/v27-production-readonly-preflight
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 3fe401a2ddaf390e4e44cbecfa71088579224b9d
-          test "$(git rev-parse HEAD~3)" = 0119432022414e4853c73000bfca4b4f24e417fa
+          test "$(git rev-parse HEAD^)" = c41ebd42c8943380ace461a1dca0b11f3bd1a82f
+          test "$(git rev-parse HEAD~4)" = 0119432022414e4853c73000bfca4b4f24e417fa
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 0119432022414e4853c73000bfca4b4f24e417fa
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ulc-linz-v27-production-readonly-preflight.yml
           test "$(git hash-object tooling/ulc-linz-v27-production-preflight.mjs)" = 0c0e38f5bef5201de7b17328d6c14936b45db20e
           test "$(git hash-object tooling/ulc-linz-v27-production-preflight.test.mjs)" = 25af11882e61d34d5dd48d7c324ce2a610e5a1d5
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with:
-          version: 11.21.0
-          run_install: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24.19.0
-      - name: Verify only the standalone operator and V27 safety contracts, without secrets
+      - name: Reuse the successful source verification from the environment-blocked run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          node --test tooling/ulc-linz-v27-production-preflight.test.mjs tooling/ulc-linz-production-only-v27.test.mjs
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51327340279" --jq .head_sha)" = c41ebd42c8943380ace461a1dca0b11f3bd1a82f
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51327340279/jobs" --jq '[.jobs[] | select(.name == "verify-source" and .conclusion == "success")] | length')" = 1
 
   read-only-live:
     needs: verify-source
@@ -66,7 +64,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with:
           version: 11.21.0
@@ -83,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 3fe401a2ddaf390e4e44cbecfa71088579224b9d
+          test "$(git rev-parse HEAD^)" = c41ebd42c8943380ace461a1dca0b11f3bd1a82f
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 0119432022414e4853c73000bfca4b4f24e417fa
           test "$(git hash-object tooling/ulc-linz-v27-production-preflight.mjs)" = 0c0e38f5bef5201de7b17328d6c14936b45db20e
           test -z "$(git status --porcelain)"
