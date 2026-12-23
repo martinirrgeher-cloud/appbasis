@@ -26,7 +26,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - name: Verify the exact diagnostic branch and unchanged admitted main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,8 +37,8 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$GITHUB_REF" = refs/heads/ops/v27-production-readonly-preflight
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = c41ebd42c8943380ace461a1dca0b11f3bd1a82f
-          test "$(git rev-parse HEAD~4)" = 0119432022414e4853c73000bfca4b4f24e417fa
+          test "$(git rev-parse HEAD^)" = a782b31dde316942cfcdca6c4e6ccf550e945946
+          test "$(git rev-parse HEAD~5)" = 0119432022414e4853c73000bfca4b4f24e417fa
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 0119432022414e4853c73000bfca4b4f24e417fa
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ulc-linz-v27-production-readonly-preflight.yml
           test "$(git hash-object tooling/ulc-linz-v27-production-preflight.mjs)" = 0c0e38f5bef5201de7b17328d6c14936b45db20e
@@ -64,7 +64,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with:
           version: 11.21.0
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = c41ebd42c8943380ace461a1dca0b11f3bd1a82f
+          test "$(git rev-parse HEAD^)" = a782b31dde316942cfcdca6c4e6ccf550e945946
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 0119432022414e4853c73000bfca4b4f24e417fa
           test "$(git hash-object tooling/ulc-linz-v27-production-preflight.mjs)" = 0c0e38f5bef5201de7b17328d6c14936b45db20e
           test -z "$(git status --porcelain)"
