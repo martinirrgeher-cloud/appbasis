@@ -54,7 +54,7 @@
   ],
   "migration": {
     "path": "apps/ulc-linz/proposals/athlete-module-access/migrations/0026_ulc_linz_athlete_module_scope.sql",
-    "sha256": "cece13d6198f33cfca1dc577be8421539f6c107e5bc9fdd5a63b3ef7abac6873",
+    "sha256": "bb03601ca8ff4111292696698f5ba3a8b4fa5fe378eb92de8f87260a1de63837",
     "owner": "ulc-linz-lifecycle",
     "fromVersion": 26,
     "version": 27,
@@ -70,11 +70,20 @@
   ],
   "aclContract": {
     "path": "apps/ulc-linz/proposals/athlete-module-access/acl-contract.json",
-    "sha256": "d08e6840070c78b8ba8fa678469ba5e3a787bfb3cb7145f72a5f8b9d6b67b9fd"
+    "sha256": "4331c1a6b876e6c92da0bbf70102788f924fea0585d7b26d47a2d7c7ad62423a"
   },
   "privacyOverlay": {
     "path": "apps/ulc-linz/proposals/athlete-module-access/privacy-overlay.json",
-    "sha256": "0d24ec236d92091512d52253290dc25f279dd6a49c3573d109b578e08ee9e18d"
+    "sha256": "262bb4cb81a72f881ddacbdd4df35606aa871aec241d95cf45a4e837d6b948ae"
   },
-  "activation": "Separate CRITICAL admission: V26/V27-compatible worker + exact ACL, K2 backup/restore, data export/erasure, explicit migration approval. Existing V26 release gate must not admit V27 automatically."
+  "activation": "Separate CRITICAL admission: V26/V27-compatible worker + exact ACL, K2 backup/restore, data export/erasure, explicit migration approval. Existing V26 release gate must not admit V27 automatically.",
+  "restoreStructure": {
+    "path": "tooling/ulc-linz-v27-restore-shape.mjs",
+    "sha256": "a6008b262aec0a367286376fd3a6ee76f2e9b79fba1abfc2b68032b850b5522c"
+  },
+  "releaseReadiness": {
+    "path": "tooling/ulc-linz-v27-release-readiness.mjs",
+    "sha256": "074a23d84839ec707624179fd89e9ac8c81358b50010f6b0525486d900f4c0f9"
+  },
+  "existingTableChange": "ulc_linz_lifecycle_audit: bounded identity.export.completed event, no export payload"
 }

@@ -142,3 +142,65 @@ existing staff behavior. Do not silently widen other existing athlete grants.
 - Persistent tests test the same migration projection in the real disposable
   PostgreSQL suite; independent remote CI, non-owner ACL and live restore
   evidence remain outstanding. No production or Stage action.
+
+## V27 privacy and release preparation
+
+Implemented, not activated:
+
+- Account-scoped V27 metadata cascades from the membership on account erasure.
+  Actor references on new V27 tables use Identity-owner FKs with SET NULL.
+  Historical athlete/trainer references are typed FKs with SET NULL, and the
+  original athlete reservation cascades from athlete masterdata deletion.
+  A promoted trainer account is **not** erased when its former athlete record
+  is erased. A missing original athlete link is not re-inferred from history.
+- Legacy athlete memberships whose masterdata has already been removed are not
+  backfilled into reservations. They remain in the existing protected T07
+  lifecycle process and cannot be role-switched. T07's eight-owner proof remains
+  fail-closed for absent/ambiguous identity links; no automated deletion of a
+  trainer account or blanket T07 completion is permitted.
+- Protected V27 account export uses the stable identity identifier, not
+  Identity.personId as a substitute for the current athlete/trainer ID.
+  Requires a current authorized same-organization administrator and explicit
+  single-account confirmation. No parent/managed expansion, no credential,
+  session, bearer or third-party actor identifier in the payload. Audit is
+  persisted atomically as identity.export.completed in the existing lifecycle
+  audit (12-month policy); failed audit returns no payload. The historical
+  M5 contract is unchanged. No public endpoint or scheduled export.
+- Protected retention keeps the latest CAS version, deletes older records
+  after 12 months and redacts expired actor/history links. The current scope
+  remains operational data. Preflight rejects partial V27 and missing
+  retention permissions before processing identity deletions.
+- K2 backup/restore accepts exactly 81 tables only with the full V26
+  predecessor shape and the V27 schema fingerprint (columns, constraints,
+  indexes, trigger and function, including export audit constraints). The
+  offline ACL repair revokes PUBLIC EXECUTE for the new trigger only in
+  the disconnected restore. V26 and all previous accepted layouts preserved.
+
+### Release admission steps (not operator authorization)
+
+1. Complete exact source PR CI (including real PostgreSQL, exact V27 migration,
+   non-owner runtime/retention/backup ACL, K2 restore and negative drift),
+   independent CRITICAL review and source squash. No production changes.
+2. On that exact reviewed source, prepare the mandatory policy-only admission
+   using the current signed predecessor receipt and exact PR/Main SHAs. The
+   unchanged regular production gate is deliberately V26-only.
+3. Before any database action, use the canonical K2 backup and disconnected
+   restore of the 78-table predecessor; validate real target and separately
+   approved schema-owner, runtime, backup and retention authorities. The
+   read-only V27 readiness helper rejects role collision/inheritance,
+   partial version or any ACL drift. In particular, if the existing
+   protected retention harness shares the public runtime DB role, **STOP**:
+   provision a separate approved authority or review a least-privilege
+   alternative; never broaden the public role to DELETE historical records.
+4. Separate Worker-first GO: signed V26-compatible Worker with V27 controls
+   unavailable until schema is present. Separate migration GO: only the pinned
+   atomic V27 SQL and explicitly approved ACL, after V26 backup/restore.
+5. Exact post-migration readback: 81 tables, full V27 fingerprint, runtime
+   SELECT/INSERT only, backup SELECT only, bounded protected retention role,
+   no PUBLIC function execute, synthetic end-to-end UI/identity smoke and
+   new isolated K2 backup/restore. No old DB promotion; if writes occurred,
+   stop affected writes and forward-fix. No approval inferred from local tests.
+
+Local source checks and embedded PostgreSQL V26→V27 rehearsal passed. Exact
+real PostgreSQL, non-owner role topology, signed release candidate and live
+restore proof remain required. No provider/Stage/production action.

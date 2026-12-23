@@ -27,7 +27,7 @@ export interface UlcLinzRetentionDependencies
     | "completeIdentityDeletion"
     | "purgeExpiredDeletionMarkers"
     | "purgeExpiredLifecycleAuditEvents"
-  > & Partial<Pick<PostgresUlcLinzScopePersistence,"purgeExpiredAp15Metadata">>;
+  > & Partial<Pick<PostgresUlcLinzScopePersistence,"purgeExpiredAp15Metadata"|"purgeExpiredV27Metadata"|"assertV27RetentionReady">>;
   readonly identityDeletionRetention: UlcLinzIdentityDeletionRetention;
 }
 
@@ -40,6 +40,7 @@ export interface UlcLinzRetentionRunResult {
   readonly purgedIdentityDeletionTombstones: number;
   readonly purgedLifecycleAuditEvents: number;
   readonly purgedAp15Metadata?:number;
+  readonly purgedV27Metadata?:number;
 }
 
 /**
@@ -51,6 +52,7 @@ export interface UlcLinzRetentionRunResult {
 export async function runUlcLinzRetention(
   dependencies: UlcLinzRetentionDependencies,
 ): Promise<UlcLinzRetentionRunResult> {
+  await dependencies.scopes.assertV27RetentionReady?.();
   const states = await dependencies.scopes.evaluateRetention();
 
   // Retention does not own all eight T07 athlete repositories. Only defer
@@ -104,6 +106,7 @@ export async function runUlcLinzRetention(
     await dependencies.identityDeletionRetention.purgeExpiredCompletedDeletions();
   const purgedLifecycleAuditEvents =
     await dependencies.scopes.purgeExpiredLifecycleAuditEvents();
+  const purgedV27Metadata=await dependencies.scopes.purgeExpiredV27Metadata?.();
   const purgedAp15Metadata=await dependencies.scopes.purgeExpiredAp15Metadata?.();
 
   return Object.freeze({
@@ -114,6 +117,7 @@ export async function runUlcLinzRetention(
     purgedIdentityDeletionTombstones,
     purgedLifecycleAuditEvents,
     ...(purgedAp15Metadata===undefined?{}:{purgedAp15Metadata}),
+    ...(purgedV27Metadata===undefined?{}:{purgedV27Metadata}),
   });
 }
 

@@ -37,6 +37,9 @@ export class PostgresUlcUserRoleChange {
           String(row.role || "").split(",").some(r=>["admin","superadmin"].includes(r.trim()))) return fail("DENIED");
         const previousRole = row.source_role, previousSubject = row.subject_id;
         const nextRole: Role = previousRole === "athlete" ? "trainer" : "athlete";
+        const previousTable=previousRole==="athlete"?"appbasis_athlete":"appbasis_trainer";
+        // Lock both real masterdata records against concurrent owner erasure.
+        if((await tx.unsafe(`SELECT id FROM ${previousTable} WHERE id=$1 AND organization_id=$2 AND is_active FOR SHARE`,[previousSubject,org])).length!==1)return fail("DENIED");
         await lockVideoActor(tx,target,previousRole,org,true);
         const p = await permissions.findPrincipal(principalId(target));
         if (!p) return fail("DENIED");
@@ -82,7 +85,7 @@ export class PostgresUlcUserRoleChange {
         await tx.unsafe("DELETE FROM ulc_linz_subject_scope WHERE identity_id=$1",[target]);
         if(nextRole==="athlete")await tx.unsafe("INSERT INTO ulc_linz_subject_scope(identity_id,organization_id,subject_id,relation_type) VALUES($1,$2,$3,'self')",[target,org,nextSubject]);
         await tx.unsafe("INSERT INTO ulc_linz_athlete_module_scope(identity_id,organization_id,revision,statistics_level,actor_principal_id) VALUES($1,$2,$3,'none',$4)",[target,org,video.revision+1,actor]);
-        await tx.unsafe("INSERT INTO ulc_linz_user_role_change(identity_id,revision,organization_id,previous_role,next_role,previous_subject_id,next_subject_id,actor_principal_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",[target,revision+1,org,previousRole,nextRole,previousSubject,nextSubject,actor]);
+        await tx.unsafe("INSERT INTO ulc_linz_user_role_change(identity_id,revision,organization_id,previous_role,next_role,previous_athlete_id,previous_trainer_id,next_athlete_id,next_trainer_id,actor_principal_id) VALUES($1,$2,$3,$4,$5,CASE WHEN $4='athlete' THEN $6 ELSE NULL END,CASE WHEN $4='trainer' THEN $6 ELSE NULL END,CASE WHEN $5='athlete' THEN $7 ELSE NULL END,CASE WHEN $5='trainer' THEN $7 ELSE NULL END,$8)",[target,revision+1,org,previousRole,nextRole,previousSubject,nextSubject,actor]);
         await tx.unsafe('DELETE FROM "session" WHERE user_id=$1',[target]);
         await tx.unsafe("DELETE FROM ulc_linz_video_sync_grant WHERE organization_id=$1 AND identity_id=$2",[org,target]);
         return {identityId:target,sourceRole:nextRole,subjectId:nextSubject};

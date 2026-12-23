@@ -8,6 +8,7 @@ import type { UlcLinzCurrentIdentity } from "../worker/authorization";
  * migration. All IDs are synthetic and disjoint from existing fixtures. */
 export async function assertAthleteVideoLabFlow(sql:AthleteAccessSql){
   const org="ath-vl-club",otherOrg="ath-vl-other",actor="ath-vl-admin",id="ath-vl-user",own="ath-vl-own",team="ath-vl-team",outside="ath-vl-outside",group="ath-vl-group";
+  await sql.unsafe("INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,$1,'Test')",[own,org]);
   for(const name of [actor,id]){
     await sql.unsafe('INSERT INTO "user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[name,name+"@example.invalid"]);
     await sql.unsafe("INSERT INTO appbasis_identity_security_state(identity_id,must_change_password,password_changed_at) VALUES($1,false,now())",[name]);
@@ -28,7 +29,7 @@ export async function assertAthleteVideoLabFlow(sql:AthleteAccessSql){
   await sql.unsafe("INSERT INTO ulc_linz_subject_scope(identity_id,organization_id,subject_id,relation_type) VALUES($1,$2,$3,'self')",[id,org,own]);
   const repo=new PostgresUlcVideoLabRepository(sql);
   for(const [a,o] of [[own,org],[team,org],[outside,org],["ath-vl-foreign",otherOrg]] as const){
-    await sql.unsafe("INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,$1,'Test')",[a,o]);
+    if(a!==own)await sql.unsafe("INSERT INTO appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,$1,'Test')",[a,o]);
     expect(await repo.setAthleteSelection(o,a,true,false)).toBe(true);
   }
   await sql.unsafe("INSERT INTO appbasis_training_group(id,organization_id,name) VALUES($1,$2,'Test group')",[group,org]);

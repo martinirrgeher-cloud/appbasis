@@ -22,5 +22,21 @@
   "publicPermissions": [],
   "grantOptions": false,
   "newRoleCreation": false,
-  "function": "ulc_linz_reserve_athlete_identity() invoker security; PUBLIC EXECUTE revoked; trigger installed by schema owner"
+  "function": "ulc_linz_reserve_athlete_identity() invoker security; PUBLIC EXECUTE revoked; trigger installed by schema owner",
+  "protectedRetentionPermissions": {
+    "ulc_linz_athlete_module_scope": [
+      "SELECT",
+      "UPDATE",
+      "DELETE"
+    ],
+    "ulc_linz_user_role_change": [
+      "SELECT",
+      "UPDATE",
+      "DELETE"
+    ],
+    "ulc_linz_athlete_identity_reservation": [
+      "SELECT"
+    ]
+  },
+  "protectedRetentionRole": "existing separately approved lifecycle control-plane authority only; do not broaden public runtime grants"
 }

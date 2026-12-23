@@ -390,6 +390,29 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     assert.equal(await verified(),false,"78-table impostor must fail");
     assert.equal(await backupReady(),false);
 
+    // Reconstruct the genuine V26 predecessor and exercise the exact V27
+    // privacy overlay, including altered audit constraints and the new FK fence.
+    await query("DROP TABLE public.k2_v26_impostor");
+    await query(v26.slice(split));
+    assert.equal(await verified(),true);
+    const v27=await readFile(new URL("../apps/ulc-linz/proposals/athlete-module-access/migrations/0026_ulc_linz_athlete_module_scope.sql",import.meta.url),"utf8");
+    await db.client.begin(async tx=>{for(const statement of v27.split("--> statement-breakpoint"))if(statement.trim())await tx.unsafe(statement);});
+    assert.equal(await countPublic(),81);
+    assert.equal(await verified(),true,"exact V27 restore metadata");
+    assert.equal(await backupReady(),true);
+    await query("ALTER TABLE public.ulc_linz_membership DISABLE TRIGGER ulc_linz_reserve_athlete_identity");
+    assert.equal(await verified(),false,"disabled V27 reservation fence");
+    assert.equal(await backupReady(),false);
+    await query("ALTER TABLE public.ulc_linz_membership ENABLE TRIGGER ulc_linz_reserve_athlete_identity");
+    assert.equal(await verified(),true);
+    await query("GRANT EXECUTE ON FUNCTION public.ulc_linz_reserve_athlete_identity() TO PUBLIC");
+    assert.equal(await verified(),false,"PUBLIC execute drift");
+    await query(ulcOfflineRestoreFenceAclSql());
+    assert.equal(await verified(),true);
+    await query("ALTER TABLE public.ulc_linz_user_role_change DROP CONSTRAINT ulc_linz_user_role_change_previous_athlete_id_fkey");
+    assert.equal(await verified(),false,"missing subject-erasure FK");
+    assert.equal(await backupReady(),false);
+
   } finally {
     if(sourceDb) await sourceDb.client.end().catch(()=>{});
     if(sourceCreated) await admin.client.unsafe("DROP DATABASE "+sourceName+" WITH (FORCE)");

@@ -1,3 +1,4 @@
+import { assertV27RetentionReady, purgeExpiredV27Metadata } from "./athlete-v27-privacy";
 import type {
   UlcLinzMembershipResolution,
   UlcLinzMembershipResolver,
@@ -466,6 +467,14 @@ export class PostgresUlcLinzScopePersistence
     const count=Number(rows[0]?.count);
     if(rows.length!==1||!Number.isSafeInteger(count)||count<0)throw new Error("AP15_PURGE_RESULT_INVALID");
     return count;
+  }
+
+  async assertV27RetentionReady(): Promise<void> {
+    return assertV27RetentionReady(this.sql);
+  }
+
+  async purgeExpiredV27Metadata(): Promise<number> {
+    return purgeExpiredV27Metadata(this.sql,validNow(this.now()));
   }
 
   async purgeExpiredLifecycleAuditEvents(): Promise<number> {

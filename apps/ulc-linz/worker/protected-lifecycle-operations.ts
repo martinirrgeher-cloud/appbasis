@@ -1,3 +1,5 @@
+import { assertV27RetentionReady } from "./athlete-v27-privacy";
+import { exportV27Account } from "./athlete-v27-export";
 import { createPostgresDatabase } from "@appbasis/database";
 import { createBetterAuthRuntime } from "@appbasis/identity/better-auth";
 import { PostgresIdentityDeletion } from "@appbasis/identity/postgres-deletion";
@@ -22,6 +24,7 @@ export interface UlcLinzProtectedLifecycleOptions {
 export interface UlcLinzProtectedLifecycleOperations {
   verifyBinding(): Promise<void>;
   runRetention(): Promise<UlcLinzRetentionRunResult>;
+  exportV27Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>):ReturnType<typeof exportV27Account>;
   close(): Promise<void>;
 }
 
@@ -144,6 +147,13 @@ export async function createUlcLinzProtectedLifecycleOperations(
         );
         await verifyLifecycleDatabaseCapabilities(connection.client);
         await scopes.evaluateRetention();
+      },
+      async exportV27Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>) {
+        if(request.confirmation!=="EXPORT-ULC-V27-ONE-ACCOUNT")throw new Error("V27_EXPORT_CONFIRMATION_REQUIRED");
+        await verifyAdministrativeSessionReadOnly(connection.client,administrativeSessionToken,secret);
+        const current=await identityRuntime.service.getCurrentIdentity(administrativeSessionToken);
+        if(!current)throw new Error("V27_EXPORT_DENIED");
+        return exportV27Account(lifecycleClient,identityRuntime.stateStore,current,request);
       },
       async runRetention() {
         return runUlcLinzRetention(dependencies);
@@ -312,6 +322,8 @@ async function verifyLifecycleDatabaseCapabilities(
       }
     }
   }
+
+  await assertV27RetentionReady(sql);
 
   for (const [relation, column] of REQUIRED_LIFECYCLE_IDENTITY_SEQUENCES) {
     const rows = await sql.unsafe(

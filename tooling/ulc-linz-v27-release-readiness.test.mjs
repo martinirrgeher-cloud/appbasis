@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {verifyV27SourceContract,assertV27DatabaseReadOnly,V27_DATABASE_SHAPE_SQL} from "./ulc-linz-v27-release-readiness.mjs";
+import {ulcK2OwnerSchemaSql,ulcRestoreIntegritySql,ulcOfflineRestoreFenceAclSql} from "./ulc-linz-k2-backup-plan.mjs";
+import {ULC_V27_EXPECTED_FINGERPRINT} from "./ulc-linz-v27-restore-shape.mjs";
+
+test("V27 source preparation preserves V26 and is never release authorization",()=>{
+  assert.equal(verifyV27SourceContract().targetTableCount,81);
+  assert.match(ULC_V27_EXPECTED_FINGERPRINT,/^[a-f0-9]{64}$/);
+  assert.ok(V27_DATABASE_SHAPE_SQL.includes(ULC_V27_EXPECTED_FINGERPRINT));
+  assert.match(ulcK2OwnerSchemaSql("neondb"),/\)=81/);
+  assert.match(ulcRestoreIntegritySql("neondb"),/k2_v27_shape IS TRUE/);
+  assert.match(ulcOfflineRestoreFenceAclSql(),/ulc_linz_reserve_athlete_identity/);
+});
+test("V27 read-only preflight rejects role collision, partial/incorrect version or wrong database",async()=>{
+  const opts={phase:"pre",databaseName:"neondb",ownerRole:"o",runtimeRole:"r",backupRole:"b",retentionRole:"t"};
+  const sql={unsafe:async(q)=>q==="SHOW transaction_read_only"?[{transaction_read_only:"on"}]:[{database_name:"neondb",tables:81,v26:true,v27:true}]};
+  await assert.rejects(assertV27DatabaseReadOnly(sql,opts),/exact V26\/V27/);
+  await assert.rejects(assertV27DatabaseReadOnly(sql,{...opts,runtimeRole:"t"}),/distinct/);
+  await assert.rejects(assertV27DatabaseReadOnly(sql,{...opts,databaseName:"other"}),/binding/);
+  await assert.rejects(assertV27DatabaseReadOnly({unsafe:async()=>[{transaction_read_only:"off"}]},opts),/read-only transaction/);
+});
+test("the post-readiness helper requires exact role ACL and never grants release",async()=>{
+  const opts={phase:"post",databaseName:"neondb",ownerRole:"o",runtimeRole:"r",backupRole:"b",retentionRole:"t"};
+  const sql=(drift=false)=>({unsafe:async(q,p)=>{
+    if(q==="SHOW transaction_read_only")return [{transaction_read_only:"on"}];
+    if(q===V27_DATABASE_SHAPE_SQL)return [{database_name:"neondb",tables:81,v26:true,v27:true}];
+    if(q.includes("AS restored_integrity_ok"))return [{restored_integrity_ok:true}];
+    if(q.includes("FROM pg_roles"))return ["o","r","b","t"].map(rolname=>({rolname,rolsuper:false,rolcreaterole:false,rolbypassrls:false}));
+    if(q.includes("AS owner"))return [{owner:"o"}];
+    if(q.includes("AS separate"))return [{separate:true}];
+    if(q.includes("AS clean"))return [{clean:!drift}];
+    if(q.includes("AS allowed")){
+      const [role,table,privs]=p;
+      const allowed=role==="r"?["SELECT","INSERT"]:role==="b"||table.endsWith("_reservation")?["SELECT"]:["SELECT","UPDATE","DELETE"];
+      return privs.split(",").map(p=>({p,allowed:allowed.includes(p)}));
+    }
+    throw Error("unexpected query");
+  }});
+  assert.deepEqual(await assertV27DatabaseReadOnly(sql(),opts),{status:"post-migration-read-only-pass",tables:81,allowsRelease:false});
+  await assert.rejects(assertV27DatabaseReadOnly(sql(true),opts),/PUBLIC or grant-option drift/);
+});

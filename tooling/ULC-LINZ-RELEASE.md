@@ -186,3 +186,18 @@ AP18-Source-Squash verbunden sein. Jeder danach signierte App-Release
 behält die exakte 78-Tabellen-/ACL-/Owner-/Kalenderprüfung bei. Eine
 unbekannte oder mehrdeutige Ancestry stoppt den Operator. Keine implizite
 Freigabe einer weiteren Schema-Version oder additiven Migration.
+
+### V27 athlete access and role change — source preparation, NOT admitted
+
+The machine-readable candidate is
+[athlete-module-access/compatibility.json](../apps/ulc-linz/proposals/athlete-module-access/compatibility.json).
+V26 remains the accepted production runtime; V27 (81 tables) is a separate
+CRITICAL, worker-first/additive-overlay activation. The K2 source now includes
+the exact V27 restore fingerprint. `tooling/ulc-linz-v27-release-readiness.mjs`
+provides source verification and a read-only target/ACL preflight; it has no
+deployment, credential or migration authority and never returns release
+authorization. See the candidate README for the required exact-source review,
+role separation, predecessor backup, independent Worker and database GO and
+post-activation restore evidence. A distinct retention authority must be
+verified or the activation stops. Do not select a historical AP15/AP18 mode
+to deploy V27; a separately reviewed exact-SHA policy is still required.
