@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {join,resolve} from "node:path";
+import {join,resolve,posix} from "node:path";
 import {fileURLToPath} from "node:url";
 import {PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_PLAN} from
   "./ulc-linz-production-only-contract.mjs";
@@ -222,4 +222,42 @@ test("V27 release keeps source review, signed lineage and read-only separate ret
   assert.equal((workflow.match(/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: /g)||[]).length,1);
   assert.match(workflow,/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: [^\n]+[\s\S]*?release\.mjs preflight/);
   assert.doesNotMatch(policy,/planV27Migration\(/);
+});
+
+
+// Keep this guard with the release policy so new direct source dependencies
+// cannot silently fall outside either automatic source-policy trigger.
+test("B42-P1 source policy covers every direct local import on PR and main push",()=>{
+  const entrypoints=[
+    "tooling/ulc-linz-production-only-release.mjs",
+    "tooling/ulc-linz-release-v2-admission.mjs",
+  ];
+  const deps=new Set(entrypoints);
+  for(const entry of entrypoints){
+    for(const match of text(entry).matchAll(/(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)["'](\.{1,2}\/[^"']+)["']/g)){
+      deps.add(posix.normalize(posix.join(posix.dirname(entry),match[1])));
+    }
+  }
+  for(const sentinel of ["packages/database/src/node-runtime.mjs","tooling/ulc-linz-release-provenance.mjs","apps/ulc-linz/worker/role-profile-schema-readiness.ts"]){
+    assert.ok(deps.has(sentinel),"Expected direct-import sentinel: "+sentinel);
+  }
+  const triggers=policy.slice(policy.indexOf("\non:\n"),policy.indexOf("\npermissions:"));
+  for(const event of ["pull_request","push"]){
+    const block=triggers.match(new RegExp("^  "+event+":\\n([\\s\\S]*?)(?=^  \\w+:|(?![\\s\\S]))","m"));
+    assert.ok(block,"Missing source-policy event: "+event);
+    // Only the explicit paths and single-segment '*' patterns used here
+    // are supported; fail closed if the policy's filter syntax changes.
+    const lines=block[1].split("\n");
+    const start=lines.findIndex(line=>line==="    paths:");
+    assert.ok(start>=0,"Missing paths filter: "+event);
+    assert.ok(!lines.some(line=>line.trim().startsWith("paths-ignore:")));
+    const patterns=lines.slice(start+1).filter(line=>line.trim()).map(line=>{
+      const match=line.match(/^      - "([A-Za-z0-9._/*-]+)"$/);
+      assert.ok(match&&!match[1].includes("**"),"Unsupported path filter: "+line);
+      return new RegExp("^"+match[1].split("*").map(part=>part.replace(/[.*+?^\$\{\}()|[\]\\]/g,"\\$&")).join("[^/]*")+"$");
+    });
+    assert.ok(patterns.length,"Empty source-policy filter: "+event);
+    const uncovered=[...deps].filter(dep=>!patterns.some(pattern=>pattern.test(dep))).sort();
+    assert.deepEqual(uncovered,[],"Uncovered "+event+" source-policy dependencies: "+uncovered.join(", "));
+  }
 });
