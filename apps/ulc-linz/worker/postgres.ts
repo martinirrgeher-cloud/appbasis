@@ -1,3 +1,5 @@
+import { PostgresAthleteVideoLabAccess } from "./athlete-videolab-access";
+import { AthleteVideoLabHttp } from "./athlete-videolab-http";
 import { PostgresUlcScopedRegistrationCalendar } from "./scoped-registration-calendar";
 import {
   PostgresAthleteMasterdataRepository,
@@ -152,6 +154,8 @@ export interface GeneratedPostgresApplicationRuntime {
   videoLabStatisticsAccess?: UlcLinzAthletesAccessService;
   /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
   videoLab?: PostgresUlcVideoLabRepository;
+  athleteVideoLabAccess?: PostgresAthleteVideoLabAccess;
+  athleteVideoLabHttp?: AthleteVideoLabHttp;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
   trainingBlocksAccess: UlcLinzTrainingBlocksAccessService;
   trainingPlansAccess: UlcLinzTrainingPlansAccessService;
@@ -900,6 +904,8 @@ export async function createGeneratedPostgresApplicationRuntime(
       ap15Sql: applicationSql,
       videoLabStatisticsAccess,
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
+      athleteVideoLabAccess: new PostgresAthleteVideoLabAccess(applicationSql),
+      athleteVideoLabHttp: new AthleteVideoLabHttp(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,
       trainingPlansAccess,

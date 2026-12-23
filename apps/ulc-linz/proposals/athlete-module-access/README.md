@@ -14,8 +14,7 @@ capabilities (view for both actions; edit additionally for mutation), and an
 explicit assignment bound to the same organization, identity and module. Group
 scope is restricted to selected identifiers and current active group membership;
 no inference from the athlete's own roster, capability grants, or caller data.
-Existing routes are NOT wired to the new contract yet. There is no migration,
-permanent scope store, production permission grant, or UI change in this delta.
+The first checkpoint did not wire routes or storage; the implementation below now does so for VideoLab only.
 The contract must never be treated as an authorization to return an unfiltered
 collection; the authoritative target must be resolved from persistence, not the
 request's claimed ownership.
@@ -23,14 +22,40 @@ request's claimed ownership.
 `worker/athlete-subject-scope-sql.ts` and the two separate scoped VideoLab
 repository reads now enforce the authorized assignment inside SQL, including
 same-tenant active membership, own subject, active selected groups with current
-membership, explicit opt-in and deletion markers. They are intentionally not
-exposed by HTTP yet: capability/scope resolution must be transaction-bound and
-no caller-provided assignment may be trusted. Legacy staff queries are unchanged.
+membership, explicit opt-in and deletion markers. They are exposed through a dedicated transaction-bound athlete path; no caller-provided assignment is trusted. Legacy staff queries are unchanged.
 The scoped statistics read conservatively excludes opted-out subjects even if
 historical measurements exist; this is a proposed athlete-path rule, not a
 change to staff statistics.
 
-## Integration after AP18 calendar admission
+## VideoLab vertical slice — implementation candidate
+
+- `0024_athlete_module_scope.sql` is a **candidate migration**, not yet in the
+  active database manifest. It creates a membership-owned, cascading,
+  append-only revision history and registers an independent connection capability.
+  Missing schema or capabilities block athlete access; no data backfill grants rights.
+- `athlete-videolab-access.ts` uses the canonical principal permission owner,
+  existing grants/revokes, explicit scopes, revision CAS and same-transaction audit.
+  Configuration changes invalidate all bearer grants for the target identity.
+- `athlete-videolab-http.ts` routes athlete requests through a transaction-bound
+  repository; checks active role, rights, opt-in and group membership on each
+  request. Publication requires statistics edit plus the connection and statistics
+  subject scopes; deletion checks the stored measurement target. The athlete
+  path cannot use the catalog or opt-in management UI. Staff retains the legacy
+  path, with an explicit same-role membership check for bearer grants.
+- Admin rights editor has independent VideoLab connection scope and statistics
+  level/scope. Connection-only users can access the useful-tools section; statistics
+  visibility remains independent. Scope defaults to no access. Other modules are unchanged.
+- Local embedded PostgreSQL test applied all current manifest migrations followed
+  by the candidate, then exercised actual service and HTTP methods including
+  persistence, grants, CAS, opt-in, own/group/org filters, forged measurement IDs,
+  publication/deletion deny and token invalidation. The same flow is now included
+  in the real PostgreSQL suite (not locally run).
+- Before release: integrate the versioned migration in the canonical manifest,
+  production/stage compatibility and readiness guards, ACL grants, backup/restore,
+  subject/privacy lifecycle and data export coverage, then exact CI and independent
+  review. Do not execute the candidate migration manually against any live DB.
+
+## Remaining integration and release requirements
 
 First usable slice: athlete rights editor + VideoLab link + statistics, preserving
 existing staff behavior. Do not silently widen other existing athlete grants.

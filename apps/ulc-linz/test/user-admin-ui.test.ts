@@ -15,6 +15,15 @@ describe("ULC administration onboarding UI", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain('section === "users" && userAdminReady');
   });
 
+  it("exposes a separate athlete VideoLab editor and a session-bound connection check",()=>{
+    expect(ULC_LINZ_APP_SCRIPT).toContain('renderAthleteVideoLabEditor(snapshot)');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('"/videolab-access"');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('Ausgewählte Gruppen');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('VideoLab-Rechte speichern');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('requestJson("/api/modules/videolab/link/access")');
+    expect(ULC_LINZ_APP_HTML).toContain('id="vl-connect" type="button" hidden disabled');
+  });
+
   it("provisions trainer, athlete, and independent functionary identities through protected APIs", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain('requestJson("/api/admin/users")');
     expect(ULC_LINZ_APP_SCRIPT).toContain('"/api/admin/trainer-users" : "/api/admin/athlete-users"');

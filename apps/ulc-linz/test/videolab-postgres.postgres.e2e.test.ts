@@ -1,3 +1,4 @@
+import { assertAthleteVideoLabFlow } from "./athlete-videolab-flow";
 import { randomUUID } from "node:crypto";
 import { PostgresUlcRoleProfileCatalog, initialRoleProfiles, activeRoleProfiles } from "../worker/role-profile-catalog";
 import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../worker/role-profile-schema-readiness";
@@ -449,6 +450,12 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     await client().unsafe("UPDATE appbasis_identity_security_state SET disabled_at=NULL,updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE identity_id=$1",[id]);
     expect(await repo.authorize(next.token)).toBeNull();
   });
+
+  it("persists scoped athlete rights and exercises first-party and external VideoLab flows", async()=>{
+    const ddl=await readFile(new URL("../proposals/athlete-module-access/0024_athlete_module_scope.sql",import.meta.url),"utf8");
+    for(const statement of ddl.split("--> statement-breakpoint"))if(statement.trim())await client().unsafe(statement);
+    await assertAthleteVideoLabFlow({unsafe:(query,parameters)=>client().unsafe(query,parameters),begin:run=>client().begin(tx=>run({unsafe:(query,parameters)=>tx.unsafe(query,parameters)}))});
+  },60_000);
 
   it("erases runs immediately on both independent athlete deletion markers", async () => {
     const repo = repository();
