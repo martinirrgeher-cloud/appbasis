@@ -26,6 +26,7 @@ jobs:
       actions: read
     outputs:
       run_heavy: ${{ steps.classify.outputs.run_heavy }}
+      reuse_typecheck: ${{ steps.classify.outputs.reuse_typecheck }}
     steps:
       - name: Check out Main for proof of inert documentation only
         if: github.event_name == 'push'
@@ -314,8 +315,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
-        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
+        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false' && (github.event_name != 'push' || needs.pr-scope.result != 'success' || (needs.pr-scope.outputs.reuse_typecheck != 'full' && needs.pr-scope.outputs.reuse_typecheck != 'ulc'))
         run: pnpm run typecheck
+
+      - name: Typecheck remaining workspace packages (exact ULC PR proof)
+        if: github.event_name == 'push' && needs.pr-scope.result == 'success' && needs.pr-scope.outputs.reuse_typecheck == 'ulc'
+        run: pnpm -r --filter '!@appbasis/app-ulc-linz' --fail-if-no-match --if-present typecheck
 
       - name: Typecheck exact ULC-local application
         if: steps.ulc-ui-scope.outputs.run_cross_app_pg == 'false'

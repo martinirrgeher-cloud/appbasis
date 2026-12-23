@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
-import { classifyUlcScope, isMainInertDocs, fullMainReceipt, mainCiScope } from "./ci-ulc-scope.mjs";
+import { classifyUlcScope, isMainInertDocs, fullMainReceipt, mainCiScope, typecheckCandidate, prTypecheckReceipt, mainTypecheckReuse } from "./ci-ulc-scope.mjs";
 
 const EXPECTED_EXACT_HEAD_REF =
   "ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}";
@@ -60,7 +60,7 @@ test("AP10-A: both jobs use the same guarded classifier and retain the full fall
   assert.match(blocks[0], /node tooling\/ci-ulc-scope\.mjs/);
   assert.match(blocks[0], /GITHUB_EVENT_NAME.*pull_request.*\|\| full/);
   const names = ["Run real PostgreSQL tasks E2E tests", "Run generated PostgreSQL tasks runtime E2E tests",
-    "Run Unterrichtsverwaltung PostgreSQL E2E tests", "Run m3-preview PostgreSQL E2E tests", "Typecheck", "Test"];
+    "Run Unterrichtsverwaltung PostgreSQL E2E tests", "Run m3-preview PostgreSQL E2E tests", "Test"];
   for (const name of names) {
     assert.ok(workflow.includes("      - name: "+name+"\n        if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'\n"));
   }
@@ -137,7 +137,7 @@ test("AP17 TypeScript checks move to Quality without skipping any scope", async(
   const gate="if: ${{ always() && (needs.pr-scope.result != 'success' || needs.pr-scope.outputs.run_heavy != 'false') }}";
   assert.ok(pg.includes(gate)&&quality.includes(gate));
   assert.doesNotMatch(pg,/\btypecheck\b/);
-  assert.match(quality,/name: Typecheck\n\s+if: steps\.ulc-ui-scope\.outputs\.run_cross_app_pg != 'false'\n\s+run: pnpm run typecheck/);
+  assert.match(quality,/name: Typecheck\n\s+if: steps\.ulc-ui-scope\.outputs\.run_cross_app_pg != 'false' && [^\n]+\n\s+run: pnpm run typecheck/);
   assert.match(quality,/name: Typecheck exact ULC-local application\n\s+if: steps\.ulc-ui-scope\.outputs\.run_cross_app_pg == 'false'\n\s+run: pnpm --filter @appbasis\/app-ulc-linz --fail-if-no-match typecheck/);
   assert.equal((workflow.match(/name: Typecheck(?:\n| exact ULC-local application\n)/g)||[]).length,2);
   assert.ok(quality.indexOf("name: Install dependencies")<quality.indexOf("name: Typecheck"));
@@ -176,4 +176,42 @@ test("QA-03 Main proof cannot bypass the full CI for classifier/workflow or non-
       reset();write(doc,"after");change();const candidate=commit();assert.equal(isMainInertDocs({...input,head:candidate}),false);
     }
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("QA-04 exact functional squash reuses only proven compiler steps and otherwise runs full",async()=>{
+  const workflow=await readFile(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  const quality=workflow.split("  quality-gate:")[1];
+  assert.match(quality,/github\.event_name != 'push' \|\| needs\.pr-scope\.result != 'success'/);
+  assert.match(quality,/run: pnpm -r --filter '!@appbasis\/app-ulc-linz' --fail-if-no-match --if-present typecheck/);
+  assert.match(quality,/name: Test\n\s+if: steps\.ulc-ui-scope\.outputs\.run_cross_app_pg != 'false'\n\s+run: pnpm run test/);
+  assert.match(quality,/name: Build\n\s+run: pnpm run build/);
+  const cwd=mkdtempSync(join(tmpdir(),"qa04-typecheck-"));
+  const git=(...args)=>{const r=spawnSync("git",args,{cwd,encoding:"utf8"});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+  const write=(path,data)=>{mkdirSync(dirname(join(cwd,path)),{recursive:true});writeFileSync(join(cwd,path),data);};
+  const file="apps/ulc-linz/worker/training-blocks-ui.ts";
+  try{
+    git("init","-q");git("config","user.email","ci@example.invalid");git("config","user.name","CI fixture");
+    write("pnpm-workspace.yaml",'packages:\n  - "apps/*"\n  - "packages/*"\n  - "modules/*"\n\n');
+    write("package.json",JSON.stringify({scripts:{typecheck:"pnpm -r --if-present typecheck"}}));
+    write("apps/ulc-linz/package.json",JSON.stringify({scripts:{typecheck:"tsc --noEmit -p tsconfig.json"}}));
+    write(file,"export const x=1;");write("apps/ulc-linz/worker/auth.ts","secret");git("add",".");git("commit","-qm","base");
+    const base=git("rev-parse","HEAD");const commitChanges=()=>{git("add","-A");git("commit","-qm","change");return git("rev-parse","HEAD");};
+    write(file,"export const x=2;");const head=commitChanges(),tree=git("rev-parse","HEAD^{tree}");
+    const repo="owner/repo",sha="c".repeat(40),input={event:"push",base,head,cwd,repo,token:"fixture"};
+    assert.equal(typecheckCandidate(input),tree);
+    const pr={number:42,merged:true,state:"closed",merge_commit_sha:head,merged_at:"2026-12-23T12:01:00Z",base:{sha:base,ref:"main",repo:{full_name:repo}},head:{sha,ref:"feature",repo:{full_name:repo}}};
+    const run={id:123,run_attempt:1,head_sha:sha,head_branch:"feature",repository:{full_name:repo},head_repository:{full_name:repo},name:"CI",path:".github/workflows/ci.yml",event:"pull_request",status:"completed",conclusion:"success",created_at:"2026-12-23T12:00:00Z",updated_at:"2026-12-23T12:00:30Z"};
+    const commit={sha,tree:{sha:tree}};
+    const steps=(full,local)=>[["Install dependencies","success"],["Typecheck",full],["Typecheck exact ULC-local application",local]].map(([name,conclusion])=>({name,conclusion,status:"completed"}));
+    const jobs=(full,local)=>({total_count:3,jobs:["PR scope","Quality gate","Identity PostgreSQL E2E"].map(name=>({name,head_sha:sha,run_id:123,status:"completed",conclusion:"success",steps:steps(full,local)}))});
+    const proof={pr,run,commit,repo,head,base,tree,jobs:jobs("success","skipped")};
+    assert.equal(prTypecheckReceipt(proof),"full");assert.equal(prTypecheckReceipt({...proof,jobs:jobs("skipped","success")}),"ulc");
+    for(const bad of [{tree:"d".repeat(40)},{pr:{...pr,merge_commit_sha:base}},{pr:{...pr,base:{...pr.base,sha:head}}},{run:{...run,run_attempt:2}},{run:{...run,head_sha:head}},{run:{...run,conclusion:"failure"}},{jobs:jobs("skipped","skipped")},{jobs:jobs("success","success")},{jobs:{...proof.jobs,total_count:4}},{jobs:{...proof.jobs,jobs:proof.jobs.jobs.map(j=>({...j,conclusion:"skipped"}))}}])assert.equal(prTypecheckReceipt({...proof,...bad}),"none");
+    const request=async url=>({ok:true,json:async()=>url.includes("/commits/"+head+"/pulls")?[{number:42}]:url.endsWith("/pulls/42")?pr:url.includes("/git/commits/")?commit:url.includes("/runs?")?{total_count:1,workflow_runs:[run]}:proof.jobs});
+    assert.equal(await mainTypecheckReuse({...input,request}),"full");assert.equal(await mainTypecheckReuse({...input,request:async()=>{throw Error("offline");}}),"none");
+    assert.equal(typecheckCandidate({...input,event:"pull_request"}),null);
+    git("reset","--hard",base);write(file,"changed");write("apps/ulc-linz/worker/auth.ts","changed");assert.equal(typecheckCandidate({...input,head:commitChanges()}),null);
+    git("reset","--hard",base);write(file,"changed");write("package.json","{}");assert.equal(typecheckCandidate({...input,head:commitChanges()}),null);
+  }finally{rmSync(cwd,{recursive:true,force:true});}
 });
