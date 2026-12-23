@@ -236,16 +236,16 @@ jobs:
                 echo "Restore error category=$CATEGORY command=$COMMAND" >&2
                 exit 1
               fi
-              OWNERS="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
-                --dbname=ulc_k2_recovered --command="$ULC_REQUIRED_SCHEMA_SQL")"
-              test "$OWNERS" = t || {
-                echo "ULC K2 offline recovery missing one or more eight canonical owners." >&2
-                exit 1
-              }
               # Both archive and restore omit ACLs. Rebuild fixed fence denials only
               # inside this disposable DB; never claim the archive preserved ACLs.
               psql --set ON_ERROR_STOP=1 --dbname=ulc_k2_recovered \
                 --command="$ULC_OFFLINE_FENCE_ACL_SQL" >/dev/null
+              OWNERS="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
+                --dbname=ulc_k2_recovered --command="$ULC_REQUIRED_SCHEMA_SQL")"
+              test "$OWNERS" = t || {
+                echo "ULC K2 offline recovery failed canonical owner-table or supported schema prerequisites." >&2
+                exit 1
+              }
               STRUCTURE="$(psql --tuples-only --no-align --set ON_ERROR_STOP=1 \
                 --dbname=ulc_k2_recovered --command="$ULC_RESTORE_INTEGRITY_SQL")"
               test "$STRUCTURE" = t || {
@@ -268,7 +268,7 @@ jobs:
             echo '- Authentic ULC EU-R2 ciphertext, SHA-256, AES-256-GCM and manifest validated'
             echo '- Actual PostgreSQL 18 restore succeeded in a network-disabled, disposable container'
             echo "- Isolated restore and checks elapsed: $((SECONDS-RESTORE_STARTED)) seconds"
-            echo '- Eight ULC data owners, exact supported 69-76-table schema, write fences and operations audit table verified; fixed fence PUBLIC denials reconstructed in isolation; actual public table count in restore step log'
+            echo '- Eight ULC data owners, exact supported schema, write fences and operations audit table verified; fixed fence PUBLIC denials reconstructed in isolation; actual public table count in restore step log'
             echo '- No Neon, Cloudflare Worker, R2 object or live app writes performed'
             echo '- This does not establish source/restore row-count parity, ACL role separation, media recovery or legal deletion reconciliation'
           } >> "$GITHUB_STEP_SUMMARY"
