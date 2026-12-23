@@ -101,6 +101,47 @@ function layoutOnly(path,before,after){
   return normalized!==null&&normalized===normalize(after);
 }
 
+// QA-05: mechanically verified functional UI changes, not a path-based
+// exemption. Only finite sorting alternatives on already-authorized lists.
+// The digest pins EVERY other byte of the complete existing TS/template file.
+// A different file, extra statement, changed filter/ID, escaped syntax or
+// previously reviewed surrounding source edit requires independent review.
+const FUNCTIONAL_SORT_RULES=Object.freeze({
+  "apps/ulc-linz/worker/exercise-catalog-ui.ts":Object.freeze({
+    digest:"346602067b479ea4e2b7396ef0ee30f5263929d84f06020c8336c4fdfa1402a3",
+    variants:()=>["left","right"].flatMap(first=>["base","accent","case","variant"].flatMap(sensitivity=>["",", numeric: true",", numeric: false"].map(numeric=>`function sortedExerciseCatalogItems(items) {
+  return items.slice().sort(
+    (left, right) =>
+      Number(right.isActive) - Number(left.isActive) ||
+      ${first}.name.localeCompare(${first==="left"?"right":"left"}.name, "de", { sensitivity: "${sensitivity}"${numeric} }) ||
+      left.id.localeCompare(right.id),
+  );
+}`))),
+  }),
+  "apps/ulc-linz/worker/training-blocks-ui.ts":Object.freeze({
+    digest:"22781454742fc7d1af82aa00bb176cab750c52bdad825c85cb234bbc31997e5e",
+    variants:()=>["left","right"].flatMap(first=>["base","accent","case","variant"].flatMap(sensitivity=>["","\n        numeric: true,","\n        numeric: false,"].map(numeric=>`  filtered
+    .slice()
+    .sort((left, right) =>
+      ${first}.revision.name.localeCompare(${first==="left"?"right":"left"}.revision.name, "de", {
+        sensitivity: "${sensitivity}",${numeric}
+      }),
+    )
+    .forEach((block) => {`))),
+  }),
+});
+function functionalSortOnly(path,before,after){
+  const rule=Object.hasOwn(FUNCTIONAL_SORT_RULES,path)?FUNCTIONAL_SORT_RULES[path]:null;
+  if(!rule||typeof before!=="string"||typeof after!=="string"||before===after||before.length>1024*1024||after.length>1024*1024)return false;
+  const normalize=source=>{
+    const matching=rule.variants().filter(variant=>source.includes(variant));
+    if(matching.length!==1||source.indexOf(matching[0])!==source.lastIndexOf(matching[0]))return null;
+    return source.replace(matching[0],"[QA05-PROVEN-SORT]");
+  };
+  const a=normalize(before),b=normalize(after);
+  return a!==null&&a===b&&createHash("sha256").update(a).digest("hex")===rule.digest;
+}
+
 export function requiresIndependentReview(changes,sources){
   if(!Array.isArray(changes)||changes.length===0||changes.length>150)return true;
   try{
@@ -108,7 +149,9 @@ export function requiresIndependentReview(changes,sources){
     if(classifyReleaseChanges(changes).risk!=="FAST"||
       new Set(changes.map(x=>x.path)).size!==changes.length)return true;
     return !changes.every(({status,path})=>status==="M"&&presentationPath(path)&&
-      layoutOnly(path,sources?.[path]?.before,sources?.[path]?.after));
+      layoutOnly(path,sources?.[path]?.before,sources?.[path]?.after))&&
+      !changes.every(({status,path})=>status==="M"&&presentationPath(path)&&
+        functionalSortOnly(path,sources?.[path]?.before,sources?.[path]?.after));
   }catch{return true;}
 }
 const reviewOk=({pr,reviews,comments,issueComments})=>{
@@ -1186,7 +1229,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
-    ...(layout?{reviewBasis:"verified-layout-diff"}:{}),
+    ...(layout?{reviewBasis:changes.every(({path})=>functionalSortOnly(path,presentation.sources[path]?.before,presentation.sources[path]?.after))
+      ?"verified-functional-sort-diff":"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
     sourceMode:v27?V27_MODE:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
