@@ -207,8 +207,8 @@ test("AP18 V26 readiness is retained from the verified live baseline on every su
   assert.match(preflight,/requiresAp18V26\(plan,\(a,b\)=>git\("merge-base","--all",a,b\)\)/);
   assert.match(preflight,/const dbOptions=\{ap18V26,ap13:ap18V26\|\|/);
   assert.match(preflight,/dbReadOnly\(dbOptions\)/);
-  assert.match(db,/if\(ap18V26\)\{[\s\S]*?x\?\.tables===78[\s\S]*?additiveMigration===null/);
-  assert.match(db,/verifyAp13Ready\(tx,[^\n]+\{ap18V26:true\}\)/);
+  assert.match(db,/if\(ap18V26\)\{[\s\S]*?x\?\.tables===ap18OwnerModel\.catalog\[schemaVersion\]\.tableCount[\s\S]*?additiveMigration===null/);
+  assert.match(db,/verifyAp13Ready\(tx,ap18OwnerModel,\{ap18V26:true\}\)/);
   assert.match(db,/tableCount=ap18ProductionDbShape\(x,\{\.\.\.v26\[0\],exactAcl,calendar:true,ownerInventory:true\}\)/);
 });
 

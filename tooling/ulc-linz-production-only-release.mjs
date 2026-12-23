@@ -1038,6 +1038,8 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
   must(v27Phase===null||(["pre","post"].includes(v27Phase)&&ap18V26),"V27 requires inherited AP18 checks");
   const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
   const owner=manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
+  const schemaVersion=v27Phase==="post"?27:26;
+  const ap18OwnerModel=ap18V26?ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path),schemaVersion):null;
   const profilesRequired=owner?.migrations?.includes(V24_MIGRATION.migrationPath)===true;
   const app=env("ULC_LINZ_PRODUCTION_DATABASE_URL");
   must(verifyT41ExactProductionUrls({
@@ -1074,7 +1076,7 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
       const x=rows?.[0];
       let tableCount;
       if(ap18V26){
-        must(rows.length===1&&((v27Phase==="post"&&x?.tables===81)||x?.tables===78&&v27Phase!=="post")&&profilesRequired&&ap13&&
+        must(rows.length===1&&x?.tables===ap18OwnerModel.catalog[schemaVersion].tableCount&&profilesRequired&&ap13&&
           !workerFirst&&!f3WorkerFirst&&!ap15WorkerFirst&&additiveMigration===null,
           "AP18 requires exact existing V26/78-table runtime");
         // Both existing V26 predicates are needed: runtime grants plus full
@@ -1112,14 +1114,15 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
         await verifyUlcG04ProductionCalendarReadiness(tx);
         if(v27Phase)await verifyV27ReleaseDatabase(tx,v27Phase);
         if(v27Phase==="post"){
-          await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)),{ap18V26:true,v27:true});
-          tableCount=ap18ProductionDbShape({...x,tables:78},{...v26[0],exactAcl,calendar:true,ownerInventory:true})===78?81:null;
+          await verifyAp13Ready(tx,ap18OwnerModel,{ap18V26:true,v27:true});
+          const v26Count=ap18OwnerModel.catalog[26].tableCount;
+          tableCount=ap18ProductionDbShape({...x,tables:v26Count},{...v26[0],exactAcl,calendar:true,ownerInventory:true})===v26Count?ap18OwnerModel.catalog[27].tableCount:null;
         }else{
-          await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)),{ap18V26:true});
+          await verifyAp13Ready(tx,ap18OwnerModel,{ap18V26:true});
           tableCount=ap18ProductionDbShape(x,{...v26[0],exactAcl,calendar:true,ownerInventory:true});
         }
       }else tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
-      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76||(ap18V26&&tableCount===78)||(v27Phase==="post"&&tableCount===81)),
+      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76||(ap18V26&&tableCount===ap18OwnerModel.catalog[schemaVersion].tableCount)),
         "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or source schema drift");
       if(profilesRequired&&additiveMigration===null)await verifyV24ProfileReady(tx);
       if(ap13&&!ap18V26){

@@ -1,4 +1,4 @@
-import {V27_TABLES} from "./ulc-linz-v27-protected-acl.mjs";
+import {loadUlcSchemaCatalog} from "./ulc-linz-production-only-schema-catalog.mjs";
 import {createHash} from "node:crypto";
 
 export const AP13_MODE="reviewed-ap13-migration-first";
@@ -121,7 +121,7 @@ export function verifyAp13Recovery({baseline,mainSha,pr,compare,changes,confirma
 
 // ULC-only overlay. The shared v2/v7 manifests remain the immutable reconstruction
 // base. T52 is part of the restore history, never part of the production delta.
-export function ap13OwnerContract(read){
+export function ap13OwnerContract(read,throughVersion=24){
   function pinned(path,digest){
     const text=read(path);
     must(hash(text)===digest,"digest mismatch "+path);
@@ -155,9 +155,9 @@ export function ap13OwnerContract(read){
   // Keep the historical review metadata intact. This is a candidate projection only.
   const projectedMigrationCount=privacy.repositorySchemaReview.declaredMigrationCount+3;
   must(manifest.owners.flatMap(o=>o.migrations).length===projectedMigrationCount,"restore history");
-  const tables=[...privacy.persistentTables.map(t=>t.id),"ulc_linz_exercise_option"].sort();
-  must(tables.length===76&&new Set(tables).size===76,"table inventory drift");
-  return {manifest,privacy,tables,bodies,contract,projectedMigrationCount};
+  const catalog=loadUlcSchemaCatalog(read,throughVersion);
+  const tables=catalog[24].tables;
+  return {manifest,privacy,tables,bodies,contract,projectedMigrationCount,catalog};
 }
 
 // Separate DB handoff, no executor. Never offer either migration on partial state.
@@ -179,11 +179,13 @@ const columns=[
     "c1b30e3eeb1161609951466766c7bdb56a97cd0d9a09a6395b325e2cee803e19"],
 ];
 const prefix="appbasis_training_";
-export async function verifyAp13Ready(tx,{tables,bodies},{predecessor=false,ap18V26=false,v27=false}={}){
+export async function verifyAp13Ready(tx,{tables,bodies,catalog},{predecessor=false,ap18V26=false,v27=false}={}){
   must(!ap18V26||!predecessor,"V26 cannot be a migration predecessor");
   must(!v27||ap18V26,"V27 must inherit V26");
-  const expected=ap18V26?[...tables,"ulc_linz_masterdata_review","ulc_linz_person_created_event",...(v27?V27_TABLES:[])].sort():tables;
-  must(tables.length===76&&expected.length===(v27?81:ap18V26?78:76),"owner inventory input");
+  const version=v27?27:ap18V26?26:24;
+  const expected=catalog?.[version]?.tables;
+  must(Array.isArray(expected)&&Array.isArray(tables)&&JSON.stringify(tables)===JSON.stringify(catalog[24].tables)&&
+    expected.length===catalog[version].tableCount&&new Set(expected).size===expected.length,"owner inventory input");
   const rows=await tx.unsafe(`SELECT c.relname,
     pg_get_userbyid(c.relowner)='neondb_owner' AND c.relkind='r'
     AND has_table_privilege('ulc_linz_backup',c.oid,'SELECT') AS ready

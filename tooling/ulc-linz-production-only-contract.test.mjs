@@ -260,3 +260,65 @@ test("rollout retry never counts generic runtime error as PASS; migration-first 
   for(const flag of ["oldWorkerOnOldSchema","oldWorkerOnNewSchema","newWorkerOnNewSchema","exactDisposableSchema","unchangedPrivileges"])
     assert.throws(()=>assertMigrationFirstCompatibility({...proof,[flag]:false}),/RECEIPT ONLY STOP/);
 });
+
+import {loadUlcSchemaCatalog,readUlcSchemaCatalog} from "./ulc-linz-production-only-schema-catalog.mjs";
+import {ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
+import {V26_TABLE_COUNT,V27_TABLE_COUNT} from "./ulc-linz-v27-restore-shape.mjs";
+import {V27_TABLES} from "./ulc-linz-v27-protected-acl.mjs";
+
+test("QA-01 catalog projects immutable historical versions and verifies independent contract inputs",()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url));
+  const accesses=[];
+  const old=loadUlcSchemaCatalog(path=>{
+    accesses.push(path);
+    return read(path);
+  },24);
+  assert.deepEqual(Object.keys(old),["24"]);
+  assert.ok(!accesses.some(path=>/ap14|ap15|athlete-module-access/.test(path)));
+  const catalog=readUlcSchemaCatalog();
+  assert.deepEqual(catalog[24],old[24]);
+  assert.deepEqual(catalog[25].tables,catalog[24].tables);
+  assert.deepEqual(catalog[26].tables.filter(t=>!catalog[25].tables.includes(t)),[
+    "ulc_linz_masterdata_review","ulc_linz_person_created_event",
+  ]);
+  assert.deepEqual(catalog[27].tables.filter(t=>!catalog[26].tables.includes(t)),[...V27_TABLES].sort());
+  assert.equal(catalog[26].tableCount,V26_TABLE_COUNT);
+  assert.equal(catalog[27].tableCount,V27_TABLE_COUNT);
+  for(const entry of Object.values(catalog)){
+    assert.equal(entry.tableCount,new Set(entry.tables).size);
+    assert.ok(Object.isFrozen(entry)&&Object.isFrozen(entry.tables));
+  }
+  assert.ok(Object.isFrozen(catalog));
+  assert.throws(()=>loadUlcSchemaCatalog(read,28),/unsupported version/);
+  const paths=[];
+  loadUlcSchemaCatalog(path=>{paths.push(path);return read(path)});
+  for(const changed of paths){
+    assert.throws(()=>loadUlcSchemaCatalog(path=>path===changed?Buffer.concat([read(path),Buffer.from(" ")]):read(path)),/digest mismatch/,changed);
+  }
+});
+
+test("QA-01 owner and backup gate rejects wrong table identity, count and rights for each version",async()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+  const model=ap13OwnerContract(read,27);
+  for(const version of [24,26,27]){
+    const opts={ap18V26:version>=26,v27:version===27};
+    const rows=model.catalog[version].tables.map(relname=>({relname,ready:true}));
+    for(const bad of [
+      rows.slice(1),
+      [...rows,{relname:"unexpected",ready:true}],
+      rows.map((r,i)=>i===0?{...r,relname:"wrong_same_count"}:r),
+      rows.map((r,i)=>i===0?{...r,ready:false}:r),
+    ]){
+      let queries=0;
+      await assert.rejects(verifyAp13Ready({unsafe:async()=>{queries++;return bad}},model,opts),/owner\/backup inventory/);
+      assert.equal(queries,1,"mismatch must stop before any further checks");
+    }
+    let queries=0;
+    await assert.rejects(verifyAp13Ready({unsafe:async()=>{
+      if(++queries===1)return rows;
+      throw Error("next structural gate");
+    }},model,opts),/next structural gate/);
+    assert.equal(queries,2,"correct table list reaches the existing downstream check");
+  }
+  await assert.rejects(verifyAp13Ready({unsafe:async()=>{throw Error("unexpected query")}},ap13OwnerContract(read,24),{ap18V26:true}),/owner inventory input/);
+});

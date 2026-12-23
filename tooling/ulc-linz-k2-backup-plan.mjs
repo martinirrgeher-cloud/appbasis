@@ -1,3 +1,4 @@
+import {readUlcSchemaCatalog} from "./ulc-linz-production-only-schema-catalog.mjs";
 import { ULC_V27_RESTORE_STRUCTURE_SQL } from "./ulc-linz-v27-restore-shape.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -38,10 +39,11 @@ export function ulcRequiredOwnerSchemaSql() {
 export function ulcK2OwnerSchemaSql(databaseName) {
   const minimum=ulcRequiredOwnerSchemaSql();
   if (databaseName !== "neondb") return minimum;
+  const catalog=readUlcSchemaCatalog();
   const count="(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')";
   const probe="("+ULC_AP15_RESTORE_STRUCTURE_SQL+")";
   const v27="("+ULC_V27_RESTORE_STRUCTURE_SQL+")";
-  return minimum+" AND (("+v27+" IS NULL AND (("+count+"<=76 AND "+probe+" IS NULL) OR ("+count+"=78 AND "+probe+" IS TRUE))) OR ("+count+"=81 AND "+probe+" IS TRUE AND "+v27+" IS TRUE))";
+  return minimum+" AND (("+v27+" IS NULL AND (("+count+"<="+catalog[24].tableCount+" AND "+probe+" IS NULL) OR ("+count+"="+catalog[26].tableCount+" AND "+probe+" IS TRUE))) OR ("+count+"="+catalog[27].tableCount+" AND "+probe+" IS TRUE AND "+v27+" IS TRUE))";
 }
 
 /**
@@ -90,6 +92,7 @@ export function ulcRestoreIntegritySql(databaseName) {
   const owners = "(" + ulcRequiredOwnerSchemaSql().replace(/^SELECT\s+/, "") + ")";
   if (name !== "neondb") return "SELECT " + owners + " AS restored_integrity_ok";
 
+  const catalog=readUlcSchemaCatalog();
   const expected = [
     ["ulc_linz_training_attendance", "ulc_linz_training_attendance_subject_fence", "ulc_linz_training_subject_write_fence"],
     ["ulc_linz_training_registration", "ulc_linz_training_registration_subject_fence", "ulc_linz_training_subject_write_fence"],
@@ -240,11 +243,11 @@ export function ulcRestoreIntegritySql(databaseName) {
   // V24 adds the exact AP5.1 table only on the complete V23 distance schema.
   const historicalAndV26=`((k2_ap15_shape IS NULL AND ((k2_profile_shape IS NULL AND ${historicalTableShape}) OR (
     k2_profile_shape IS TRUE AND ((${publicTables}=75 AND ${optionReg} IS NULL) OR (
-    ${publicTables}=76 AND k2_option_shape)) AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))) OR (
-    k2_ap15_shape IS TRUE AND ${publicTables}=78 AND k2_profile_shape IS TRUE AND k2_option_shape AND
+    ${publicTables}=${catalog[24].tableCount} AND k2_option_shape)) AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))) OR (
+    k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[26].tableCount} AND k2_profile_shape IS TRUE AND k2_option_shape AND
     k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
   const tableShape=`((k2_v27_shape IS NULL AND ${historicalAndV26}) OR (
-    k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=81 AND k2_profile_shape IS TRUE AND k2_option_shape AND
+    k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[27].tableCount} AND k2_profile_shape IS TRUE AND k2_option_shape AND
     k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
   // One-row named expressions preserve SQL three-valued predicates and the
   // exact historical truth table without repeating their long catalog text.
