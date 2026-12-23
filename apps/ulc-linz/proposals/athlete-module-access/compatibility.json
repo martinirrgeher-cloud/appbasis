@@ -1,0 +1,109 @@
+{
+  "status": "source-only",
+  "automaticApply": false,
+  "requiresSeparateApproval": true,
+  "predecessorTableCount": 78,
+  "targetTableCount": 81,
+  "canonicalManifest": {
+    "path": "apps/ulc-linz/appbasis.database.json",
+    "sha256": "385934ff1b33ff12131ec4033b8460827254a56f527e4d31937be9d0e4b58480"
+  },
+  "independentInventory": {
+    "path": "apps/ulc-linz/privacy/m5-data-inventory.json",
+    "sha256": "1407ce3169bfce4c7b94567611a98e7019c5c58eb5ebd729e9fdbb6c67dbee37"
+  },
+  "predecessorContracts": [
+    {
+      "path": "apps/ulc-linz/proposals/ap13/compatibility.json",
+      "sha256": "3cde448a2531f211c568ea6fdb7e87cd3ba48da181c5bc1e101007cc970e1064"
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap14/compatibility.json",
+      "sha256": "09d5aa1621f60b8fb8582750607dc167d330b18716b76ab6b60c7116a79cbe2f"
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap15/compatibility.json",
+      "sha256": "e102098c066dd8ada87cf77163aad639b21f07b06149b3fc3e0ad2374d88dca5"
+    }
+  ],
+  "predecessorOverlays": [
+    {
+      "path": "apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql",
+      "sha256": "77175d869b6d19e2aff5d5aaaa192837b6cca36e61772a0dabc48b5bd9645b16"
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap13/training-plans-v4.sql",
+      "sha256": "fe6c383902f61c6911cbe06e829dd5e67004efde95255743e670dff8a1ce4663"
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap13/training-blocks-v8.sql",
+      "sha256": "2b3f2330f959edc6d071d778c0791005f20bc043fd4863495c137c4dd35ea16b"
+    },
+    {
+      "path": "tooling/ulc-linz-t29-exercise-options-migration.sql",
+      "sha256": "312719e002b925c12acd22589d1ad691b9a6f9a5604c17d69f2a1b10f699d10b"
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap14/migrations/0024_ulc_linz_irrgeher_staff_permission.sql",
+      "sha256": "e63db94f25cfb103fc56b2f2a9e52cc56be60c8b0e99a2bea6be1431b7944102"
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap15/migrations/0025_ulc_linz_masterdata_review.sql",
+      "sha256": "786147c948144c3f4a6159c290f24ed40e3df8fb62ed1851d6842625de32242e"
+    }
+  ],
+  "migration": {
+    "path": "apps/ulc-linz/proposals/athlete-module-access/migrations/0026_ulc_linz_athlete_module_scope.sql",
+    "sha256": "bb03601ca8ff4111292696698f5ba3a8b4fa5fe378eb92de8f87260a1de63837",
+    "owner": "ulc-linz-lifecycle",
+    "fromVersion": 26,
+    "version": 27,
+    "atomic": true
+  },
+  "addedTables": [
+    "ulc_linz_athlete_module_scope",
+    "ulc_linz_athlete_identity_reservation",
+    "ulc_linz_user_role_change"
+  ],
+  "addedCapabilities": [
+    "ulc-linz:module:videolab:view"
+  ],
+  "aclContract": {
+    "path": "apps/ulc-linz/proposals/athlete-module-access/acl-contract.json",
+    "sha256": "bca5af42cc6673d2a3820951123e965f1d7d25bd2eb436c3c443b8c7de6c6a93"
+  },
+  "privacyOverlay": {
+    "path": "apps/ulc-linz/proposals/athlete-module-access/privacy-overlay.json",
+    "sha256": "262bb4cb81a72f881ddacbdd4df35606aa871aec241d95cf45a4e837d6b948ae"
+  },
+  "activation": "Separate CRITICAL admission: V26/V27-compatible worker + exact ACL, K2 backup/restore, data export/erasure, explicit migration approval. Existing V26 release gate must not admit V27 automatically.",
+  "restoreStructure": {
+    "path": "tooling/ulc-linz-v27-restore-shape.mjs",
+    "sha256": "039c175b197aeaf9e23c973a3d541087a72e29c69bc4b064abae66dcfd632684"
+  },
+  "releaseReadiness": {
+    "path": "tooling/ulc-linz-v27-release-readiness.mjs",
+    "sha256": "7504b27fd9f179a1b46c360f385b2adff5abe7fe2c15e0c4a0094112d9b8d332"
+  },
+  "existingTableChange": "ulc_linz_lifecycle_audit: bounded identity.export.completed event, no export payload",
+  "protectedAclPlan": {
+    "path": "tooling/ulc-linz-v27-protected-acl.mjs",
+    "sha256": "f3b4910bd8444c2e579ad600f0418c9f818898e9c3a497e59868fc52bf31fb6c"
+  },
+  "retentionBinding": {
+    "path": "apps/ulc-linz/worker/protected-retention-binding.ts",
+    "sha256": "9a129d4e66a941dbf7fcbc1a38599992a1d53b109b1209be679c98aa1a26f640"
+  },
+  "retentionHyperdrive": {
+    "path": "tooling/ulc-linz-v27-retention-hyperdrive.mjs",
+    "sha256": "314161d1c293e1365199aefcdf1c6e5dccc70e9868bc2c6f88754655f345c77f"
+  },
+  "retentionWorkflow": {
+    "path": ".github/workflows/m5-ulc-protected-lifecycle-operations.yml",
+    "sha256": "cb849c5866d2724066865af605e5e7aae501c9637a70c402cf12b8fcc3efeff5"
+  },
+  "runtimeSchemaContract": {
+    "path": "apps/ulc-linz/worker/v27-schema-contract.ts",
+    "sha256": "5cfa73c1a5cfcd8028850ff515dd6f085918ed49c2fb8fd492a02ad524f32ee6"
+  }
+}

@@ -762,7 +762,7 @@ function updateUserAdminAccessDraft() {
 
 function closeUserAdminAccess(force = false) {
   if (!force && userAdminBusy) return;
-  if (!force && userAdminAccessHasChanges() &&
+  if (!force && (userAdminAccessHasChanges() || userAdminAccessSnapshot?.videoLabDraftDirty) &&
     !window.confirm("Ungespeicherte Modulrechte verwerfen?")) return;
   if (userAdminElements.accessEditor?.open) userAdminElements.accessEditor.close();
   userAdminAccessSnapshot = null;
@@ -785,6 +785,16 @@ async function openUserAdminAccess(identityId) {
     if (generation !== userAdminGeneration) return;
     if (!Array.isArray(payload?.permissions?.modules)) throw new Error("INVALID_ACCESS");
     userAdminAccessSnapshot = payload.permissions;
+    if (payload.permissions.sourceRole === "athlete" && payload.permissions.editable) {
+      try {
+        const video = await requestJson("/api/admin/users/" + encodeURIComponent(identityId) + "/videolab-access");
+        if (generation !== userAdminGeneration) return;
+        userAdminAccessSnapshot.videoLab = video;
+      } catch (error) {
+        if (generation !== userAdminGeneration) return;
+        userAdminAccessSnapshot.videoLabUnavailable = true;
+      }
+    }
     userAdminAccessReadFailures.delete(identityId);
     renderUserAdminList();
     renderUserAdminAccess();
@@ -857,6 +867,7 @@ function renderUserAdminAccess() {
     }
     const row = document.createElement("div");
     row.className = "user-admin-access-row";
+    if(snapshot.sourceRole==="athlete"&&snapshot.videoLab?.config&&module.key==="videolab_statistics")row.hidden=true;
     const name = document.createElement("span");
     name.textContent = String(module.label || module.key);
     const select = document.createElement("select");
@@ -911,7 +922,125 @@ function renderUserAdminAccess() {
     }
     userAdminElements.accessList.append(row);
   }
+  if (snapshot.sourceRole === "athlete" && snapshot.editable) renderAthleteVideoLabEditor(snapshot);
+  if (snapshot.editable && ["athlete","trainer"].includes(snapshot.sourceRole)) renderUserRoleChange(snapshot);
   updateUserAdminAccessDraft();
+}
+
+function renderUserRoleChange(snapshot) {
+  const panel = document.createElement("div"); panel.className = "card";
+  const heading = document.createElement("h3"); heading.textContent = "Rolle ändern"; panel.append(heading);
+  const open = document.createElement("button"); open.type = "button"; open.className = "button button--secondary";
+  open.textContent = snapshot.sourceRole === "athlete" ? "Zum Trainer wechseln" : "Zum Athleten wechseln";
+  panel.append(open); userAdminElements.accessList.append(panel);
+  const path = "/api/admin/users/" + encodeURIComponent(snapshot.userId) + "/role-change";
+  const clean = () => !userAdminAccessHasChanges() && !snapshot.videoLabDraftDirty;
+  open.addEventListener("click", async () => {
+    if (userAdminBusy || userAdminAccessSnapshot !== snapshot) return;
+    if (!clean()) { showMessage(userAdminElements.accessMessage, "Bitte zuerst die offenen Rechteänderungen speichern oder verwerfen."); return; }
+    const generation = userAdminGeneration; userAdminBusy = true; open.disabled = true; updateUserAdminControls();
+    try {
+      const current = await requestJson(path);
+      if (generation !== userAdminGeneration || userAdminAccessSnapshot !== snapshot) return;
+      if (current.previousRole !== snapshot.sourceRole || !Array.isArray(current.candidates)) throw new Error("STALE");
+      const label = document.createElement("label"); label.textContent = current.nextRole === "trainer" ? "Trainer-Stammdatensatz" : "Athleten-Stammdatensatz";
+      const choice = document.createElement("select"), blank = document.createElement("option"); blank.value = ""; blank.textContent = "Bitte auswählen"; choice.append(blank);
+      for (const candidate of current.candidates) {
+        const option = document.createElement("option"); option.value = candidate.id;
+        option.textContent = String(candidate.last_name) + ", " + String(candidate.first_name) + " (" + String(candidate.id) + ")"; choice.append(option);
+      }
+      label.append(choice); panel.append(label);
+      const note = document.createElement("p"); note.textContent = "Konto, Passwort und Historie bleiben bestehen. Die Modulrechte werden zurückgesetzt. Bitte danach die Rechte der neuen Rolle vergeben. Der Benutzer muss sich neu anmelden."; panel.append(note);
+      const save = document.createElement("button"); save.type = "button"; save.className = "button button--primary"; save.textContent = "Rollenwechsel bestätigen"; save.disabled = true;
+      choice.addEventListener("change", () => { save.disabled = !choice.value; });
+      panel.append(save); open.hidden = true;
+      if (!current.candidates.length) showMessage(userAdminElements.accessMessage, "Kein freier, aktiver passender Stammdatensatz vorhanden.");
+      save.addEventListener("click", async () => {
+        if (userAdminBusy || userAdminAccessSnapshot !== snapshot || !choice.value || !clean()) return;
+        if (!window.confirm("Rolle wirklich ändern? Alle bisherigen Modulrechte werden zurückgesetzt.")) return;
+        userAdminBusy = true; save.disabled = true; updateUserAdminControls();
+        try {
+          const {candidates, ...expected} = current;
+          await requestJson(path, {method:"POST",body:JSON.stringify({...expected,nextSubject:choice.value})});
+          if (generation !== userAdminGeneration) return;
+          closeUserAdminAccess(true);
+          userAdminBusy = false;
+          await loadUserAdmin();
+          if (generation === userAdminGeneration) showMessage(userAdminElements.success, "Rolle geändert. Bitte Modulrechte der neuen Rolle vergeben.");
+        } catch (error) {
+          if (generation === userAdminGeneration) showMessage(userAdminElements.accessMessage, "Rollenwechsel fehlgeschlagen. Bitte Benutzer erneut öffnen und aktuelle Daten prüfen.");
+        } finally { if (generation === userAdminGeneration) { userAdminBusy = false; save.disabled = false; updateUserAdminControls(); } }
+      });
+    } catch (error) {
+      if (generation === userAdminGeneration) showMessage(userAdminElements.accessMessage, "Rollenwechsel derzeit nicht verfügbar.");
+    } finally { if (generation === userAdminGeneration) { userAdminBusy = false; open.disabled = false; updateUserAdminControls(); } }
+  });
+}
+
+function renderAthleteVideoLabEditor(snapshot) {
+  const heading = document.createElement("h3");
+  heading.className = "user-admin-access-group-heading";
+  heading.textContent = "VideoLab · individuelle Datenfreigabe";
+  userAdminElements.accessList.append(heading);
+  const data = snapshot.videoLab;
+  if (!data?.config || !Array.isArray(data.groups)) {
+    const notice = document.createElement("p");
+    notice.textContent = "VideoLab-Berechtigungen sind derzeit nicht verfügbar.";
+    userAdminElements.accessList.append(notice);
+    return;
+  }
+  const panel = document.createElement("div");
+  panel.className = "card";
+  function selectField(labelText, options, value) {
+    const label = document.createElement("label"), select = document.createElement("select");
+    label.textContent = labelText;
+    for (const [key, text] of options) {
+      const option = document.createElement("option"); option.value = key; option.textContent = text; select.append(option);
+    }
+    select.value = value; label.append(select); panel.append(label); return select;
+  }
+  function scopeField(label, initial, none) {
+    const options = [["own","Eigene Daten"],["groups","Ausgewählte Gruppen"],["organization","Gesamter Verein"]];
+    if (none) options.unshift(["none","Kein Zugriff"]);
+    const select = selectField(label, options, initial?.kind || (none ? "none" : "own"));
+    const groups = document.createElement("fieldset");
+    const legend = document.createElement("legend"); legend.textContent = "Trainingsgruppen"; groups.append(legend);
+    const checks = [];
+    for (const group of data.groups) {
+      const entry = document.createElement("label"), input = document.createElement("input");
+      input.type = "checkbox"; input.value = group.id; input.checked = (initial?.groupIds || []).includes(group.id);
+      entry.append(input, document.createTextNode(String(group.name))); groups.append(entry); checks.push(input);
+    }
+    function visibility() { groups.hidden = select.value !== "groups"; }
+    select.addEventListener("change", visibility); visibility(); panel.append(groups);
+    return { select, groups, read() {
+      if (select.value === "none") return null;
+      if (select.value === "groups") return {kind:"groups",groupIds:checks.filter(c=>c.checked).map(c=>c.value)};
+      return {kind:select.value};
+    }};
+  }
+  const connection = scopeField("VideoLab verbinden", data.config.connection, true);
+  const level = selectField("Zeitmessungsstatistik",[["none","Kein Zugriff"],["view","Lesen"],["edit","Bearbeiten / veröffentlichen"]],data.config.statistics.level);
+  const stats = scopeField("Datenbereich Statistik",data.config.statistics.scope,false);
+  function statsVisibility(){stats.select.disabled=level.value==="none";stats.groups.hidden=level.value==="none"||stats.select.value!=="groups";}
+  level.addEventListener("change",statsVisibility);stats.select.addEventListener("change",statsVisibility);statsVisibility();
+  const note = document.createElement("p"); note.textContent="Nur ausdrücklich freigegebene Athleten sind sichtbar. Änderungen beenden bestehende VideoLab-Verbindungen."; panel.append(note);
+  const save = document.createElement("button");save.type="button";save.className="button button--primary";save.textContent="VideoLab-Rechte speichern";
+  save.addEventListener("click",async()=>{
+    if(userAdminBusy||userAdminAccessSnapshot!==snapshot)return;
+    if(userAdminAccessHasChanges()){showMessage(userAdminElements.accessMessage,"Bitte andere Modulrechte zuerst speichern oder verwerfen.");return;}
+    const a=connection.read(), b=level.value==="none"?null:stats.read();
+    if([a,b].some(s=>s?.kind==="groups"&&!s.groupIds.length)){showMessage(userAdminElements.accessMessage,"Bitte mindestens eine Gruppe auswählen.");return;}
+    const generation=userAdminGeneration;userAdminBusy=true;save.disabled=true;updateUserAdminControls();
+    try{
+      await requestJson("/api/admin/users/"+encodeURIComponent(snapshot.userId)+"/videolab-access",{method:"POST",body:JSON.stringify({revision:data.config.revision,connection:a,statistics:{level:level.value,scope:b}})});
+      if(generation!==userAdminGeneration)return;
+      closeUserAdminAccess(true);showMessage(userAdminElements.success,"VideoLab-Rechte gespeichert. Bestehende Verbindungen wurden beendet.");
+    }catch(error){if(generation===userAdminGeneration)showMessage(userAdminElements.accessMessage,error?.status===409?"VideoLab-Rechte wurden geändert. Bitte erneut öffnen.":"VideoLab-Rechte konnten nicht gespeichert werden.");}
+    finally{if(generation===userAdminGeneration){userAdminBusy=false;save.disabled=false;updateUserAdminControls();}}
+  });
+  panel.addEventListener("change",()=>{snapshot.videoLabDraftDirty=true;});
+  panel.append(save);userAdminElements.accessList.append(panel);
 }
 
 function applyUserAdminPermissionProfile() {
@@ -935,6 +1064,7 @@ async function saveUserAdminAccess(event) {
   event.preventDefault();
   if (!userAdminReady || userAdminBusy || !userAdminAccessSnapshot?.editable) return;
   if (!userAdminAccessHasChanges()) return;
+  if(userAdminAccessSnapshot.videoLabDraftDirty && !window.confirm("Ungespeicherte VideoLab-Rechte verwerfen und übrige Modulrechte speichern?"))return;
   const snapshot = userAdminAccessSnapshot;
   const generation = userAdminGeneration;
   const selects = [...(userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || [])];

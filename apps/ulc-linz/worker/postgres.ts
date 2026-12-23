@@ -1,3 +1,6 @@
+import { PostgresUlcUserRoleChange, assertAthleteRoleReservationAvailable } from "./user-role-change";
+import { PostgresAthleteVideoLabAccess } from "./athlete-videolab-access";
+import { AthleteVideoLabHttp } from "./athlete-videolab-http";
 import { PostgresUlcScopedRegistrationCalendar } from "./scoped-registration-calendar";
 import {
   PostgresAthleteMasterdataRepository,
@@ -152,6 +155,9 @@ export interface GeneratedPostgresApplicationRuntime {
   videoLabStatisticsAccess?: UlcLinzAthletesAccessService;
   /** Optional for existing test runtimes; provisioned in the PostgreSQL app. */
   videoLab?: PostgresUlcVideoLabRepository;
+  userRoleChange?: PostgresUlcUserRoleChange;
+  athleteVideoLabAccess?: PostgresAthleteVideoLabAccess;
+  athleteVideoLabHttp?: AthleteVideoLabHttp;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
   trainingBlocksAccess: UlcLinzTrainingBlocksAccessService;
   trainingPlansAccess: UlcLinzTrainingPlansAccessService;
@@ -425,6 +431,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       });
     const athleteUserProvisioning =
       createUlcLinzAthleteUserProvisioningService({
+        assertAthleteAvailable: (org,id)=>assertAthleteRoleReservationAvailable(applicationSql,org,id),
         identityProvisioning: identityRuntime.provisioningIdentity,
         sql: applicationSql,
         permissions,
@@ -900,6 +907,9 @@ export async function createGeneratedPostgresApplicationRuntime(
       ap15Sql: applicationSql,
       videoLabStatisticsAccess,
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
+      userRoleChange: new PostgresUlcUserRoleChange(applicationSql),
+      athleteVideoLabAccess: new PostgresAthleteVideoLabAccess(applicationSql),
+      athleteVideoLabHttp: new AthleteVideoLabHttp(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,
       trainingPlansAccess,

@@ -1,3 +1,4 @@
+import {V27_MODE,verifyV27Admission} from "./ulc-linz-production-only-v27.mjs";
 /**
  * V2 admission: one independently reviewed squash PR since the last signed
  * Production release. This is pure; GitHub/Cloudflare calls are in the runner.
@@ -952,7 +953,7 @@ function verifyAp15WorkerAdmission({baseline,mainSha,pr,compare,changes,confirma
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,confirmation,presentation}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -961,6 +962,11 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     baseline.environment==="ulc-linz-production-only-evidence"&&
     baseline.sourceSha!==mainSha,
     "signed previous release and new main must be distinct");
+  const v27=v27Evidence!==undefined;
+  if(v27){
+    must(!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!presentation,"V27 evidence must be isolated");
+    verifyV27Admission({baseline,mainSha,pr,compare,changes,confirmation,evidence:v27Evidence});
+  }
   const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     Array.isArray(compare.commits)&&compare.commits.length===1&&
     compare.commits[0]?.sha===mainSha;
@@ -1137,7 +1143,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "AP17 policy PR, source tree, gates or inventory drift");
   }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!v27&&!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -1149,6 +1155,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!v27||risk==="CRITICAL","V27 must retain CRITICAL risk");
   must(!ap18||risk==="CRITICAL","AP18 must retain CRITICAL risk");
   must(!ap15||risk==="CRITICAL","AP15 must retain CRITICAL risk");
   must(!ap14||risk==="CRITICAL","AP14 must retain CRITICAL risk");
@@ -1181,7 +1188,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(layout?{reviewBasis:"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:v27?V27_MODE:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });

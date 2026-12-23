@@ -1,3 +1,5 @@
+import { athleteSubjectScopeSql } from "./athlete-subject-scope-sql";
+import type { AthleteScopeAssignment } from "./athlete-module-scope";
 /* VL-01: isolated data persistence for VideoLab. No video bytes stored here. */
 export interface VideoLabSqlClient {
   unsafe(query: string, values?: Array<string | number | boolean | null>):
@@ -296,6 +298,16 @@ export class PostgresUlcVideoLabRepository {
     );
   }
 
+  /** Athlete-only path. Requires a transaction-bound, authorized scope assignment.
+   * Never call the legacy organization-wide method for athlete requests. */
+  async listAthletesScoped(organizationId: string, assignment: AthleteScopeAssignment): Promise<readonly Record<string, unknown>[]> {
+    const scope = athleteSubjectScopeSql(assignment, "videolab", organizationId, 2);
+    return await this.sql.unsafe(
+      `SELECT a.id, a.first_name AS "firstName", a.last_name AS "lastName" FROM appbasis_athlete a WHERE a.organization_id=$1 AND a.is_active=true AND EXISTS (SELECT 1 FROM ulc_linz_video_athlete_selection v WHERE v.organization_id=a.organization_id AND v.athlete_id=a.id AND v.enabled) AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=a.organization_id AND d.entity_type='athlete' AND d.entity_id=a.id) AND ${scope.predicate} ORDER BY a.last_name,a.first_name,a.id`,
+      [organizationId, ...scope.parameters],
+    );
+  }
+
   async distanceAvailable():Promise<boolean>{
     const rows=await this.sql.unsafe(`SELECT
       EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=to_regclass('public.ulc_linz_video_measurement') AND a.attname='distance_result' AND a.atttypid='jsonb'::regtype AND a.attnum>0 AND NOT a.attisdropped AND NOT a.attnotnull)
@@ -383,4 +395,13 @@ export class PostgresUlcVideoLabRepository {
       [organizationId,from,to],
     );
   }
+  /** Athlete-only statistics read, applied before ordering and LIMIT. */
+  async listStatisticsScoped(organizationId: string, from: string, to: string, assignment: AthleteScopeAssignment): Promise<readonly Record<string, unknown>[]> {
+    const scope = athleteSubjectScopeSql(assignment, "videolab_statistics", organizationId, 4);
+    return await this.sql.unsafe(
+      `SELECT m.id,m.athlete_id AS "athleteId",a.first_name AS "firstName",a.last_name AS "lastName",m.discipline_id AS "disciplineId",m.catalog_revision AS "catalogRevision",m.discipline,m.schema_id AS "schemaId",m.schema_name AS "schemaName",m.recorded_at AS "recordedAt",m.recorded_source AS "recordedSource",m.duration_ms AS "durationMs",m.split_marks AS marks,to_jsonb(m)->'distance_result' AS distance,m.note,m.updated_at AS "updatedAt" FROM ulc_linz_video_measurement m JOIN appbasis_athlete a ON a.id=m.athlete_id AND a.organization_id=m.organization_id WHERE m.organization_id=$1 AND m.recorded_at >= $2::timestamptz AND m.recorded_at < ($3::date + interval '1 day') AND NOT EXISTS (SELECT 1 FROM appbasis_athletes_deletion d WHERE d.organization_id=m.organization_id AND d.entity_type='athlete' AND d.entity_id=m.athlete_id) AND EXISTS (SELECT 1 FROM ulc_linz_video_athlete_selection v WHERE v.organization_id=a.organization_id AND v.athlete_id=a.id AND v.enabled) AND ${scope.predicate} ORDER BY m.recorded_at DESC,m.id LIMIT 2000`,
+      [organizationId, from, to, ...scope.parameters],
+    );
+  }
+
 }

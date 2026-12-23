@@ -1,3 +1,4 @@
+import { ULC_V27_RESTORE_STRUCTURE_SQL } from "./ulc-linz-v27-restore-shape.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,7 +40,8 @@ export function ulcK2OwnerSchemaSql(databaseName) {
   if (databaseName !== "neondb") return minimum;
   const count="(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')";
   const probe="("+ULC_AP15_RESTORE_STRUCTURE_SQL+")";
-  return minimum+" AND (("+count+"<=76 AND "+probe+" IS NULL) OR ("+count+"=78 AND "+probe+" IS TRUE))";
+  const v27="("+ULC_V27_RESTORE_STRUCTURE_SQL+")";
+  return minimum+" AND (("+v27+" IS NULL AND (("+count+"<=76 AND "+probe+" IS NULL) OR ("+count+"=78 AND "+probe+" IS TRUE))) OR ("+count+"=81 AND "+probe+" IS TRUE AND "+v27+" IS TRUE))";
 }
 
 /**
@@ -61,7 +63,7 @@ export const ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS=Object.freeze([
   "public.ulc_linz_video_statistic_write_fence()"
 ]);
 export function ulcOfflineRestoreFenceAclSql(){
-  const signatures=ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS.map(x=>"'"+x+"'").join(",");
+  const signatures=[...ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS,"public.ulc_linz_reserve_athlete_identity()"].map(x=>"'"+x+"'").join(",");
   return "DO $k2_offline_acl$ DECLARE signature text; BEGIN " +
     "IF current_database()<>'ulc_k2_recovered' AND current_database() !~ '^ulc_k2_integrity_[0-9a-f]{12}$' THEN " +
     "RAISE EXCEPTION 'K2 offline ACL reconstruction requires a disposable restore database'; END IF; " +
@@ -236,10 +238,13 @@ export function ulcRestoreIntegritySql(databaseName) {
     ${publicTables}=74 AND ${optionReg} IS NULL AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape) OR (
     ${publicTables}=75 AND k2_option_shape AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
   // V24 adds the exact AP5.1 table only on the complete V23 distance schema.
-  const tableShape=`((k2_ap15_shape IS NULL AND ((k2_profile_shape IS NULL AND ${historicalTableShape}) OR (
+  const historicalAndV26=`((k2_ap15_shape IS NULL AND ((k2_profile_shape IS NULL AND ${historicalTableShape}) OR (
     k2_profile_shape IS TRUE AND ((${publicTables}=75 AND ${optionReg} IS NULL) OR (
     ${publicTables}=76 AND k2_option_shape)) AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))) OR (
     k2_ap15_shape IS TRUE AND ${publicTables}=78 AND k2_profile_shape IS TRUE AND k2_option_shape AND
+    k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
+  const tableShape=`((k2_v27_shape IS NULL AND ${historicalAndV26}) OR (
+    k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=81 AND k2_profile_shape IS TRUE AND k2_option_shape AND
     k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
   // One-row named expressions preserve SQL three-valued predicates and the
   // exact historical truth table without repeating their long catalog text.
@@ -253,6 +258,7 @@ export function ulcRestoreIntegritySql(databaseName) {
     ["k2_statistics_shape",statisticsShape],
     ["k2_profile_shape",ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL],
     ["k2_ap15_shape",ULC_AP15_RESTORE_STRUCTURE_SQL],
+    ["k2_v27_shape",ULC_V27_RESTORE_STRUCTURE_SQL],
   ].map(([name,expr])=>"("+expr+") AS "+name).join(",\n");
   const sql = [
     "WITH expected_fences(relation_name,trigger_name,function_name) AS (",

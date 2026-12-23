@@ -1,0 +1,44 @@
+{
+  "status": "source-only",
+  "automaticApply": false,
+  "requiresSeparateApproval": true,
+  "owner": "same verified non-runtime lifecycle owner as ulc_linz_permission_profile_catalog",
+  "runtimeRole": "existing target-specific runtime role, resolve in separately approved preflight",
+  "runtimePermissions": {
+    "ulc_linz_athlete_module_scope": [
+      "SELECT",
+      "INSERT"
+    ],
+    "ulc_linz_athlete_identity_reservation": [
+      "SELECT",
+      "INSERT"
+    ],
+    "ulc_linz_user_role_change": [
+      "SELECT",
+      "INSERT"
+    ]
+  },
+  "backupRole": "existing K2 role SELECT on all three new tables",
+  "publicPermissions": [],
+  "grantOptions": false,
+  "newRoleCreation": false,
+  "function": "ulc_linz_reserve_athlete_identity() invoker security; PUBLIC EXECUTE revoked; trigger installed by schema owner",
+  "protectedRetentionPermissions": {
+    "ulc_linz_athlete_module_scope": [
+      "SELECT",
+      "UPDATE",
+      "DELETE"
+    ],
+    "ulc_linz_user_role_change": [
+      "SELECT",
+      "UPDATE",
+      "DELETE"
+    ],
+    "ulc_linz_athlete_identity_reservation": [
+      "SELECT"
+    ]
+  },
+  "protectedRetentionRole": "ulc_linz_protected_retention (separately approved NOINHERIT/non-owner login; no public runtime expansion)",
+  "protectedRetentionAclPlan": "tooling/ulc-linz-v27-protected-acl.mjs",
+  "protectedRetentionBinding": "separate dedicated Hyperdrive, no runtime fallback"
+}

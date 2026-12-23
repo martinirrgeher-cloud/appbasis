@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
 import { controllerScriptFingerprint } from "./helpers/controller-script-fingerprint";
@@ -80,7 +81,7 @@ describe("T18: technical bootstrap account is hidden ONLY from user list", () =>
     expect(controllerScriptFingerprint(reviewedUserAdminUi)).toBe("3e21eeab39e49111");
   });
 
-  it("isolates approved AP4/AP5 presentation changes while retaining T18 account, session and API protections", () => {
+  it("isolates AP4/AP5 presentation and exact V27 additions while retaining T18 account, session and API protections", () => {
     // Normalize the approved AP4 list controls and explicitly scoped AP5 draft editor.
     // All remaining code, including access GET/POST bodies, account actions and session reset,
     // must equal the independently reviewed T18 implementation.
@@ -92,6 +93,34 @@ describe("T18: technical bootstrap account is hidden ONLY from user list", () =>
       "  if (userAdminElements.activeFilters) ulcRenderFilterChips(userAdminElements.activeFilters, [\n    [userAdminElements.listRoleFilter, \"all\", \"Rolle\"],\n    [userAdminElements.statusFilter, \"all\", \"Status\"],\n  ], userAdminElements.filterOpen);\n"
     ];
     let actual = liveUserAdminUi;
+    // V27 introduces explicitly bounded account-role and VideoLab actions. Pin
+    // these exact source-candidate additions separately, not as T18-approved
+    // presentation, and retain the original equality check for everything else.
+    const v27From = actual.indexOf("function renderUserRoleChange(snapshot) {");
+    const v27To = actual.indexOf("function applyUserAdminPermissionProfile() {", v27From);
+    expect(v27From).toBeGreaterThan(0);
+    expect(v27To).toBeGreaterThan(v27From);
+    const v27Editors = actual.slice(v27From, v27To);
+    expect(createHash("sha256").update(v27Editors).digest("hex")).toBe("1c4f3fbcc17c23de004bdf5a450ef88cd378f5af9423328b3878216b6b602547");
+    expect(v27Editors).not.toMatch(/\bfetch\s*\(|innerHTML|outerHTML|insertAdjacentHTML/);
+    actual = actual.slice(0, v27From) + actual.slice(v27To);
+    const v27ReadFrom = actual.indexOf('    if (payload.permissions.sourceRole === "athlete" && payload.permissions.editable) {');
+    const v27ReadTo = actual.indexOf("    userAdminAccessReadFailures.delete(identityId);", v27ReadFrom);
+    expect(v27ReadFrom).toBeGreaterThan(0);
+    expect(v27ReadTo).toBeGreaterThan(v27ReadFrom);
+    expect(createHash("sha256").update(actual.slice(v27ReadFrom, v27ReadTo)).digest("hex")).toBe("a0c9ea9e0333f4f2991084022e15d5711ac40c6285788997a7f97449d7a92c77");
+    actual = actual.slice(0, v27ReadFrom) + actual.slice(v27ReadTo);
+    const v27Changes = [
+      ['  if (!force && (userAdminAccessHasChanges() || userAdminAccessSnapshot?.videoLabDraftDirty) &&', '  if (!force && userAdminAccessHasChanges() &&'],
+      ['    if(snapshot.sourceRole==="athlete"&&snapshot.videoLab?.config&&module.key==="videolab_statistics")row.hidden=true;\n', ""],
+      ['  if (snapshot.sourceRole === "athlete" && snapshot.editable) renderAthleteVideoLabEditor(snapshot);\n  if (snapshot.editable && ["athlete","trainer"].includes(snapshot.sourceRole)) renderUserRoleChange(snapshot);\n', ""],
+      ['  if(userAdminAccessSnapshot.videoLabDraftDirty && !window.confirm("Ungespeicherte VideoLab-Rechte verwerfen und übrige Modulrechte speichern?"))return;\n', ""],
+    ] as const;
+    for (const [added, original] of v27Changes) {
+      expect(actual.split(added)).toHaveLength(2);
+      actual = actual.replace(added, original);
+    }
+
     for (const addition of approvedAdditions) {
       expect(actual.split(addition)).toHaveLength(2);
       actual = actual.replace(addition, "");

@@ -11,10 +11,20 @@ const EXECUTOR_PATH = "apps/ulc-linz/worker/protected-lifecycle-operations.ts";
 const CREDENTIAL_ADAPTER_PATH =
   "apps/ulc-linz/worker/protected-lifecycle-credential-operation.ts";
 const PUBLIC_ENTRYPOINT_PATH = "apps/ulc-linz/worker/index.ts";
-const WORKFLOW_GIT_BLOB_SHA = "9bf25c73146a00c56760d30f19b1119b6348820f";
-const EXECUTOR_GIT_BLOB_SHA = "ba3e24784f52ccdfceda3cce5b694f912785ea2a";
+const WORKFLOW_GIT_BLOB_SHA = "7bc9893b4326cb6a2bd66128a531efb70e3c1ba8";
+const EXECUTOR_GIT_BLOB_SHA = "0c3e2e00b4170abb4c31313a29895ed6d3023662";
+// V27 candidate: pin the exact protected implementation and new transitive lifecycle dependencies.
+const V27_EXECUTOR_DEPENDENCIES = Object.freeze([
+  ["tooling/ulc-linz-v27-protected-acl.mjs","c6ae42422e92268ce6d0a69e4affd46773ab466a"],
+  ["tooling/ulc-linz-v27-retention-hyperdrive.mjs","e913a3484da5c2a211bfdf4f0902fafef8a128aa"],
+  ["apps/ulc-linz/worker/protected-retention-binding.ts","4dc15899a2cc0f16a568ae355ea15e132249f682"],
+  ["apps/ulc-linz/worker/athlete-v27-export.ts","040458fcaf55621e1eca7424b5f82a4bed88f3c4"],
+  ["apps/ulc-linz/worker/athlete-v27-privacy.ts","7ad3e198d7d9ff5992aa2853a2b81bc15c0e28e8"],
+  ["apps/ulc-linz/worker/scope-persistence.ts","a66f31a586d9e9cfffe0d18adc0e8818c663a8b7"],
+  ["apps/ulc-linz/worker/retention.ts","bd9f3ec760fd4d2b143371a6ef2e113cd3103241"],
+]);
 const CREDENTIAL_ADAPTER_GIT_BLOB_SHA =
-  "3a43e548119cf2ada4c4150fdab110f774b29da8";
+  "ce2d1e47cd400f269daf8f36fb8a2c98923c1ad1";
 const GITHUB_API_BASE_URL = "https://api.github.com";
 const GITHUB_REPOSITORY = "martinirrgeher-cloud/appbasis";
 const GITHUB_EVIDENCE_TIMEOUT_MS = 10000;
@@ -137,6 +147,11 @@ export async function verifyUlcLinzM5LifecycleExecutorBinding(
   }
   if (gitBlobSha(executor) !== EXECUTOR_GIT_BLOB_SHA) {
     throw new Error("ULC protected lifecycle executor baseline drifted.");
+  }
+  for (const [path, expected] of V27_EXECUTOR_DEPENDENCIES) {
+    if (gitBlobSha(await readFile(join(root,path),"utf8")) !== expected) {
+      throw new Error("ULC V27 protected lifecycle dependency baseline drifted.");
+    }
   }
   if (gitBlobSha(credentialAdapter) !== CREDENTIAL_ADAPTER_GIT_BLOB_SHA) {
     throw new Error("ULC protected lifecycle credential adapter baseline drifted.");

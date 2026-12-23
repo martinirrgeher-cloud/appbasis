@@ -29,7 +29,7 @@ export interface VideoLabHttpDependencies {
   grantCanEditStatistics?(grant: { organizationId: string; identityId: string }): Promise<boolean>;
 }
 
-function reply(payload: unknown, status = 200, origin?: string | null): Response {
+export function videoLabReply(payload: unknown, status = 200, origin?: string | null): Response {
   const headers = new Headers({
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "private, no-store",
@@ -41,6 +41,8 @@ function reply(payload: unknown, status = 200, origin?: string | null): Response
   }
   return Response.json(payload, { status, headers });
 }
+
+const reply = videoLabReply;
 
 export function videoLabPreflightResponse(request: Request, url: URL): Response | null {
   if (!url.pathname.startsWith(VIDEO_LAB_API_PREFIX + "/") || request.method !== "OPTIONS")
@@ -82,6 +84,12 @@ export async function videoLabHttpResponse(
   const repo = deps.repository;
   if (!repo) return reply({ error: "VIDEOLAB_UNAVAILABLE" }, 503, external);
   const sub = url.pathname.slice(VIDEO_LAB_API_PREFIX.length);
+
+  if (sub === "/link/access" && request.method === "GET") {
+    if (origin === VIDEO_LAB_ORIGIN) return reply({error:"ORIGIN_DENIED"},403);
+    const scope=await deps.authorize("view");
+    return scope instanceof Response?scope:reply({view:true});
+  }
 
   if (sub === "/link" && request.method === "POST") {
     // Pairing reads only already-authorized masterdata; publishing and catalog edits remain separate.

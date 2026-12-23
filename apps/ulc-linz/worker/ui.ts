@@ -877,8 +877,8 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
               </div>
               <a class="button button--secondary" href="https://holy-base-908c.martin-irrgeher.workers.dev/" target="_blank" rel="noopener noreferrer">VideoLab öffnen / installieren</a>
               <small>Nach dem Öffnen im Browser-Menü „App installieren“ wählen.</small>
-              <button class="button button--primary" id="vl-connect" type="button">VideoLab verbinden und öffnen</button>
-              <small id="vl-connect-status" role="status">Die Freigabe ist 24 Stunden gültig; benötigt Athleten-Bearbeitungsrecht.</small>
+              <button class="button button--primary" id="vl-connect" type="button" hidden disabled>VideoLab verbinden und öffnen</button>
+              <small id="vl-connect-status" role="status">Die Verbindung ist 24 Stunden gültig.</small>
               <button class="button button--secondary" type="button" data-open-view="video-statistics" hidden disabled>Messungen ansehen</button>
             </article>
           </section>
@@ -2930,6 +2930,7 @@ let busy = false;
 let countdownReady = false;
 let masterdataReady = false;
 let videoLabStatisticsReady = false;
+let videoLabConnectionReady = false;
 let videoLabStatisticsEpoch = 0;
 let masterdataCanEdit = false;
 let masterdataGroupEditIds = [];
@@ -3944,14 +3945,14 @@ ${ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT}${ULC_IRG_WEEKLY_CONTROLLER_SCRIPT}asy
 async function bootstrapVideoLabStatistics() {
   const epoch = videoLabStatisticsEpoch;
   videoLabStatisticsReady = false;
-  try {
-    const payload = await requestJson("/api/modules/videolab/statistics/access");
-    if (epoch !== videoLabStatisticsEpoch) return;
-    videoLabStatisticsReady = payload?.view === true;
-  } catch {
-    if (epoch !== videoLabStatisticsEpoch) return;
-    videoLabStatisticsReady = false;
-  }
+  videoLabConnectionReady = false;
+  const [stats,link] = await Promise.all([
+    requestJson("/api/modules/videolab/statistics/access").catch(()=>null),
+    requestJson("/api/modules/videolab/link/access").catch(()=>null),
+  ]);
+  if(epoch!==videoLabStatisticsEpoch)return;
+  videoLabStatisticsReady=stats?.view===true;
+  videoLabConnectionReady=link?.view===true;
   refreshAppAvailability();
 }
 
@@ -4007,7 +4008,7 @@ function isAppNavigationAvailable(section) {
   if (section === "training-blocks") return trainingBlocksReady;
   if (section === "training-plans") return trainingPlansReady;
   if (section === "training-documentation") return trainingDocumentationReady;
-  if (section === "useful") return countdownReady || masterdataReady;
+  if (section === "useful") return countdownReady || masterdataReady || videoLabConnectionReady || videoLabStatisticsReady;
   if (section === "video-statistics") return videoLabStatisticsReady;
   if (section === "countdown") return countdownReady;
   return false;
@@ -4144,6 +4145,8 @@ function refreshAppAvailability() {
     profileTab.hidden = !(userAdminReady && masterdataReady);
     if (profileTab.hidden && profileTab.classList.contains("is-active")) showMasterdataTab("athletes");
   }
+  const connect=document.getElementById("vl-connect");
+  if(connect){connect.hidden=!videoLabConnectionReady;connect.disabled=!videoLabConnectionReady;}
   for (const control of document.querySelectorAll('[data-open-view="video-statistics"]')) {
     control.hidden = !videoLabStatisticsReady;
     control.disabled = !videoLabStatisticsReady;
@@ -4292,7 +4295,7 @@ window.addEventListener("resize", () => {
 function showAppSection(section) {
   const allowed =
     section === "home" ||
-    (section === "useful" && (countdownReady || masterdataReady)) ||
+    (section === "useful" && (countdownReady || masterdataReady || videoLabConnectionReady || videoLabStatisticsReady)) ||
     (section === "countdown" && countdownReady) ||
     (section === "video-statistics" && videoLabStatisticsReady) ||
     (section === "masterdata" && masterdataReady) ||
@@ -4976,6 +4979,7 @@ async function releaseWakeLock() {
 function showView(view) {
   videoLabStatisticsEpoch += 1;
   videoLabStatisticsReady = false;
+  videoLabConnectionReady = false;
   // Every authentication-view transition invalidates VideoLab data and pending responses.
   document.dispatchEvent?.(new Event("ulc-videolab-session-reset"));
   document.dispatchEvent?.(new Event("ulc-role-profiles-session-reset"));

@@ -186,3 +186,68 @@ AP18-Source-Squash verbunden sein. Jeder danach signierte App-Release
 behält die exakte 78-Tabellen-/ACL-/Owner-/Kalenderprüfung bei. Eine
 unbekannte oder mehrdeutige Ancestry stoppt den Operator. Keine implizite
 Freigabe einer weiteren Schema-Version oder additiven Migration.
+
+### V27 athlete access and role change — source preparation, NOT admitted
+
+The machine-readable candidate is
+[athlete-module-access/compatibility.json](../apps/ulc-linz/proposals/athlete-module-access/compatibility.json).
+V26 remains the accepted production runtime; V27 (81 tables) is a separate
+CRITICAL, worker-first/additive-overlay activation. The K2 source now includes
+the exact V27 restore fingerprint. `tooling/ulc-linz-v27-release-readiness.mjs`
+provides source verification and a read-only target/ACL preflight; it has no
+deployment, credential or migration authority and never returns release
+authorization. See the candidate README for the required exact-source review,
+role separation, predecessor backup, independent Worker and database GO and
+post-activation restore evidence. A distinct retention authority must be
+verified or the activation stops. Do not select a historical AP15/AP18 mode
+to deploy V27; a separately reviewed exact-SHA policy is still required.
+
+### V27 protected retention database separation (candidate only)
+
+The protected lifecycle harness resolves two existing, independently approved Hyperdrives on the exact production database: application login/session cleanup and the dedicated protected retention login. It does not create or reconcile either binding and refuses fallback or a shared database role. Provisioning the non-owner retention login, configuring its protected URL secret, and applying per-owner grants require separate operator approval. Review the source-only plan in `tooling/ulc-linz-v27-protected-acl.mjs`: runtime SELECT/INSERT, backup SELECT, protected retention SELECT/UPDATE/DELETE on the two expirable V27 histories and SELECT only on the reservation. Existing owner grants are separate; the plan never executes SQL. The public Worker must not receive the retention secret or binding. Run the exact read-only V27 pre/post ACL and structure checks before any release admission. No production role, secret, migration or provider change is authorized by this source candidate.
+
+### V27 athlete permissions – exact Worker-first admission (PR #1038)
+
+The only first release candidate is the direct squash of PR #1038
+(`athletenrechte-source`) over the reviewed AP18 recovery policy
+`daacf4d06594dc6c8a1f81fff210a73b2152daac`. The real live baseline is
+the signed AP18 receipt 8770927282, not the policy commit. The previously
+reviewed V27 tree stays intact outside the exact release-policy inventory.
+New independent review of the **final PR head**, complete PR CI including
+source policy, risk, K03c, and push/main CI are mandatory. No ordinary
+release fallback. The SHA-specific Production Worker GO remains mandatory.
+
+Before Worker release, independently provision and approve the dedicated
+protected retention login, existing-table grants and separate Hyperdrive
+using the source-reviewed ACL plan; no public Worker retention binding is
+added. The release preflight only reads the provider and database,
+including separate login identity, exact V26 78-table owner/structure,
+historical AP18/calendar/VideoLab/profile checks, role and effective ACL,
+and existing K2 backup. It rejects early/partial V27 schema, missing
+or excessive retention grants, wrong origin and role collision. A
+successful Worker release records the signed V27 Worker source with schema
+V26. Existing workflows must not automatically apply V27.
+
+The migration is a distinct operator stage. Verify the signed Worker
+receipt, immutable migration and ACL hashes, exact V26 state, encrypted
+backup and successful isolated restore, and a separate
+`ULC-V27-MIGRATION-APPROVED:<exact Worker source SHA>`. The source-only
+migration planner does not execute SQL or authorize a database/provider
+mutation. Apply the reviewed SQL and grant plan atomically only via a
+separately approved migration procedure. Verify exact V27 81-table
+structure, owner, roles and ACL, backup/restore and functional acceptance
+before normal releases resume. No automatic rollback or V26 fallback once
+V27 has been activated; subsequent signed Worker receipts carry the V27
+source lineage and require the exact V27 database state.
+
+
+V27 review correction: the canonical Worker and K2/Release now share
+`apps/ulc-linz/worker/v27-schema-contract.ts`. V26 needs an absent V27
+overlay; V27 needs the same exact catalog fingerprint, owner and runtime
+ACL in every protected runtime query. Arbitrary 81 tables, partial schema,
+disabled reservation trigger and extra/missing grants are rejected.
+The existing real-role PostgreSQL E2E constructs the canonical production
+runtime on V26 and V27, plus negative paths. This test is intentionally
+part of the existing required CI, not an additional workflow. For future
+schema overlays, verify the Worker-first runtime on the predecessor and
+target in this same real-role test before independently reviewing admission.

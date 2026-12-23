@@ -339,7 +339,12 @@ it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while pr
   const headings = accessList.children.filter(child => child.tag === "h3");
   expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
   expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
-  const rows = accessList.children.filter(child => child.tag === "div");
+  const rows = accessList.children.filter(child => child.tag === "div" && child.className === "user-admin-access-row");
+  // Role change is a distinct action, not an additional module selector.
+  const rolePanels = accessList.children.filter(child => child.tag === "div" && child.className === "card");
+  expect(rolePanels).toHaveLength(1);
+  expect(rolePanels[0]?.children.map(child => child.textContent)).toEqual(["Rolle ändern", "Zum Athleten wechseln"]);
+  expect(accessList.querySelectorAll("[data-user-access-module]")).toHaveLength(11);
   expect(rows).toHaveLength(11);
   expect(rows.find(row=>row.children[1]?.dataset.userAccessModule==="videolab_statistics")?.children[0]?.textContent).toBe("Statistik · Zeitmessung");
   expect(rows.map(row => [
@@ -370,4 +375,22 @@ it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while pr
   expect(render.userAdminAccessChangeCount()).toBe(4);
   expect(rows.find(row => row.children[1]?.dataset.userAccessModule === "irrgeher")?.children[1]?.value).toBe("edit");
   expect(elements.accessSave.disabled).toBe(false);
+  // The added role action must never appear for an administrator, parent,
+  // functionary or inactive/blocked account, even with synthetic module data.
+  for (const role of ["admin", "parent", "functionary"]) {
+    snapshot.sourceRole = role;
+    render.renderUserAdminAccess();
+    expect(accessList.children.filter(child => child.className === "card")).toHaveLength(0);
+    expect(accessList.querySelectorAll("[data-user-access-module]")).toHaveLength(11);
+  }
+  snapshot.sourceRole = "trainer";
+  snapshot.editable = false;
+  render.renderUserAdminAccess();
+  expect(accessList.children.filter(child => child.className === "card")).toHaveLength(0);
+  snapshot.sourceRole = "athlete";
+  snapshot.editable = true;
+  render.renderUserAdminAccess();
+  expect(accessList.children.filter(child => child.className === "card")[0]?.children[1]?.textContent).toBe("Zum Trainer wechseln");
+  expect(accessList.children.some(child => child.textContent === "VideoLab-Berechtigungen sind derzeit nicht verfügbar.")).toBe(true);
+
 });

@@ -1,3 +1,4 @@
+import { AthleteVideoAccessError } from "./athlete-videolab-access";
 import {
   ATHLETE_CAPABILITIES,
   ATHLETES_IMPORT_MAX_FILE_BYTES,
@@ -334,7 +335,7 @@ export function createGeneratedWorker(
             identity: runtime.identity,
             secureCookies: url.protocol === "https:",
           });
-          response = await videoLabHttpResponse(request, url, {
+          response = await activeRuntime.athleteVideoLabHttp?.handle(request,url,()=>identityHttp.resolveCurrentIdentity(request)) ?? await videoLabHttpResponse(request, url, {
             ...(activeRuntime.videoLab === undefined ? {} : { repository: activeRuntime.videoLab }),
             authorize: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode),
             authorizeStatistics: (mode) => authorizeAthletesRequest(request, activeRuntime, url, mode, "videolab_statistics"),
@@ -347,14 +348,14 @@ export function createGeneratedWorker(
               assertIdentityActionAllowed(current,"application");
               return saveAp15GuardedExistingVideo(activeRuntime.ap15Sql!,current.identity.identityId,org,expected,draft);
             }}),
-            grantCanReadMasterdata: (grant) => can(activeRuntime.permissions, {
+            grantCanReadMasterdata: async (grant) => (!activeRuntime.athleteVideoLabHttp || await activeRuntime.athleteVideoLabHttp.staffGrant(grant)) && can(activeRuntime.permissions, {
               principalId: principalId(grant.identityId),
               capability: capabilityId(
                 roleDataScope.principalPermissionMapping.capabilityNamespace +
                 ":athletes:" + roleDataScope.principalPermissionMapping.viewAction,
               ),
             }),
-            grantCanEditStatistics: (grant) => can(activeRuntime.permissions, {
+            grantCanEditStatistics: async (grant) => (!activeRuntime.athleteVideoLabHttp || await activeRuntime.athleteVideoLabHttp.staffGrant(grant)) && can(activeRuntime.permissions, {
               principalId: principalId(grant.identityId),
               capability: capabilityId("ulc-linz:module:videolab_statistics:edit"),
             }),
@@ -464,6 +465,10 @@ export function createGeneratedWorker(
           response = await roleProfileCatalogResponse(request, runtime, url);
         } else if (url.pathname === "/api/admin/users") {
           response = await userAdminOverviewResponse(request, runtime, url);
+        } else if (/^\/api\/admin\/users\/[^/]+\/role-change$/.test(url.pathname)) {
+          response = await userRoleChangeResponse(request,runtime,url);
+        } else if (/^\/api\/admin\/users\/[^/]+\/videolab-access$/.test(url.pathname)) {
+          response = await athleteVideoLabAdminResponse(request,runtime,url);
         } else if (/^\/api\/admin\/users\/[^/]+\/access$/.test(url.pathname)) {
           response = await userAdminAccessResponse(request, runtime, url);
         } else if (/^\/api\/admin\/users\/[^/]+\/(password-reset|status)$/.test(url.pathname)) {
@@ -2981,6 +2986,58 @@ async function roleProfileCatalogResponse(
         error.code==="STALE"||error.code==="DUPLICATE"?409:400;
       return Response.json({error:{code:"ROLE_PROFILE_"+error.code}},{status});
     }
+    throw error;
+  }
+}
+
+async function athleteVideoLabAdminResponse(request:Request,runtime:GeneratedPostgresApplicationRuntime,url:URL):Promise<Response>{
+  if(request.method!=="GET"&&request.method!=="POST")return methodNotAllowedFor("GET, POST","Athlete VideoLab access");
+  if(request.headers.get("Origin")&&request.headers.get("Origin")!==url.origin)return Response.json({error:"ORIGIN_DENIED"},{status:403});
+  if(url.search||!runtime.athleteVideoLabAccess)return Response.json({error:"UNAVAILABLE"},{status:503});
+  const match=/^\/api\/admin\/users\/([^/]+)\/videolab-access$/.exec(url.pathname);
+  if(!match)return Response.json({error:"NOT_FOUND"},{status:404});
+  const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+  const current=await identityHttp.resolveCurrentIdentity(request);if(current instanceof Response)return current;
+  try{
+    const access=await runtime.trainerIdentityAccess.assertAdminAccess(current);
+    let input:unknown;
+    if(request.method==="POST"){
+      if(Number(request.headers.get("content-length")||"0")>32768)return Response.json({error:"TOO_LARGE"},{status:413});
+      const raw=await request.text();if(raw.length>32768)return Response.json({error:"TOO_LARGE"},{status:413});
+      input=JSON.parse(raw);if(input===undefined)return Response.json({error:"INVALID"},{status:400});
+    }
+    return Response.json(await runtime.athleteVideoLabAccess.admin(access.organizationId,access.actorPrincipalId,decodeURIComponent(match[1]!),input),{headers:{"Cache-Control":"private, no-store"}});
+  }catch(error){
+    if(error instanceof AthleteVideoAccessError)return Response.json({error:error.code},{status:error.code==="STALE"?409:error.code==="INVALID"?400:error.code==="UNAVAILABLE"?503:403});
+    if(error instanceof UlcLinzAuthorizationDeniedError)return Response.json({error:error.code},{status:403});
+    if(error instanceof SyntaxError||error instanceof URIError)return Response.json({error:"INVALID"},{status:400});
+    if(isPasswordChangeRequiredError(error))return identityHttp.identityErrorResponse(error);
+    throw error;
+  }
+}
+
+async function userRoleChangeResponse(request:Request,runtime:GeneratedPostgresApplicationRuntime,url:URL):Promise<Response>{
+  if(request.method!=="GET"&&request.method!=="POST")return methodNotAllowedFor("GET, POST","User role change");
+  if(request.headers.get("Origin")&&request.headers.get("Origin")!==url.origin)return Response.json({error:"ORIGIN_DENIED"},{status:403});
+  if(url.search||!runtime.userRoleChange)return Response.json({error:"UNAVAILABLE"},{status:503});
+  const match=/^\/api\/admin\/users\/([^/]+)\/role-change$/.exec(url.pathname);
+  if(!match)return Response.json({error:"NOT_FOUND"},{status:404});
+  const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+  const current=await identityHttp.resolveCurrentIdentity(request);if(current instanceof Response)return current;
+  try{
+    const access=await runtime.trainerIdentityAccess.assertAdminAccess(current);
+    let input:unknown;
+    if(request.method==="POST"){
+      if(Number(request.headers.get("content-length")||"0")>32768)return Response.json({error:"TOO_LARGE"},{status:413});
+      const raw=await request.text();if(raw.length>32768)return Response.json({error:"TOO_LARGE"},{status:413});
+      input=JSON.parse(raw);if(input===undefined)return Response.json({error:"INVALID"},{status:400});
+    }
+    return Response.json(await runtime.userRoleChange.admin(access.organizationId,access.actorPrincipalId,decodeURIComponent(match[1]!),input),{headers:{"Cache-Control":"private, no-store"}});
+  }catch(error){
+    if(error instanceof AthleteVideoAccessError)return Response.json({error:error.code},{status:error.code==="STALE"?409:error.code==="INVALID"?400:error.code==="UNAVAILABLE"?503:403});
+    if(error instanceof UlcLinzAuthorizationDeniedError)return Response.json({error:error.code},{status:403});
+    if(error instanceof SyntaxError||error instanceof URIError)return Response.json({error:"INVALID"},{status:400});
+    if(isPasswordChangeRequiredError(error))return identityHttp.identityErrorResponse(error);
     throw error;
   }
 }

@@ -78,11 +78,13 @@ export function createUlcLinzAthleteUserProvisioningService({
   sql,
   permissions,
   accessAdministration,
+  assertAthleteAvailable,
 }: {
   readonly identityProvisioning: IdentityPostgresProvisioningOwner;
   readonly sql: UlcLinzAthleteUserProvisioningSqlClient;
   readonly permissions: PermissionStore;
   readonly accessAdministration: UlcLinzAthleteUserAccessAdministration;
+  readonly assertAthleteAvailable?: (organizationId:string,athleteId:string)=>Promise<void>;
 }) {
   assertCanonicalAthleteProvisioningPolicy();
 
@@ -94,6 +96,7 @@ export function createUlcLinzAthleteUserProvisioningService({
       const actorPrincipalId = requiredIdentifier(input.actorPrincipalId);
       const athleteId = requiredIdentifier(input.athleteId);
 
+      await assertAthleteAvailable?.(organizationId,athleteId);
       let identity;
       try {
         identity = await identityProvisioning.createInitialUser(
@@ -290,6 +293,7 @@ async function ensureAthleteSelfRelation({
        AND membership.subject_id = $3
        AND membership.source_role = 'athlete'
        AND membership.active = true
+     FOR SHARE OF membership
      ON CONFLICT (identity_id, organization_id, subject_id, relation_type)
      DO NOTHING`,
     [identityId, organizationId, athleteId],
@@ -430,7 +434,7 @@ function isSubjectUniquenessViolation(error: unknown): boolean {
   const value = error as Record<string, unknown>;
   return (
     value.code === "23505" &&
-    value.constraint_name === "ulc_linz_membership_subject_id_unique"
+    (value.constraint_name === "ulc_linz_membership_subject_id_unique" || value.constraint_name === "ulc_linz_athlete_identity_reservation_pkey" || value.constraint_name === "ulc_linz_athlete_identity_reservation_identity_id_key")
   );
 }
 

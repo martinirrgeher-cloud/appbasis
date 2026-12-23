@@ -1,3 +1,4 @@
+import { ULC_V27_RUNTIME_PROBE_SQL } from "./v27-schema-contract.ts";
 import { ULC_AP15_SCHEMA_PROBE_SQL } from "./ap15-schema-readiness";
 import { ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL } from "./role-profile-schema-readiness";
 import { ULC_VIDEOLAB_STATISTICS_PROBE_SQL, ULC_VIDEOLAB_SELECTION_PROBE_SQL, ULC_VIDEOLAB_SCHEMA_PROBE_SQL, isUlcCurrentSchemaAccepted, isUlcT54SchemaAccepted } from "./videolab-schema-readiness";
@@ -97,6 +98,7 @@ async function assertVerifiedBlockUsageReadiness(
           ${ULC_VIDEOLAB_STATISTICS_PROBE_SQL} AS videolab_statistics_ready,
           ${ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL} AS role_profiles_ready,
           ${ULC_AP15_SCHEMA_PROBE_SQL} AS ap15_schema_ready,
+          ${ULC_V27_RUNTIME_PROBE_SQL} AS v27_schema_ready,
           -- Exact 70-table T29 admission with option rights and UPDATE fences.
           CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
             OR to_regclass('public.ulc_linz_exercise_option_active_label_uq') IS NULL
@@ -208,7 +210,8 @@ async function assertVerifiedBlockUsageReadiness(
       const row = rows?.[0];
       if (
         rows.length !== 1 ||
-        (t54Delete && !isUlcT54SchemaAccepted(environment, row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready)) ||
+        (environment === "preview" && row?.v27_schema_ready != null) ||
+        (t54Delete && !isUlcT54SchemaAccepted(environment, row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready)) ||
         row?.database_name !== (environment === "production" ? "neondb" : "appbasis_ulc_linz_preview") ||
         row?.principal_name !== (environment === "production" ? "ulc_linz_application" : "appbasis_ulc_linz_preview_application") ||
         !(
@@ -224,7 +227,7 @@ async function assertVerifiedBlockUsageReadiness(
             row?.training_subject_marker_exists === false &&
             row?.training_subject_fence_triggers === 0 &&
             row?.may_access_training_subject_marker === false) ||
-          (isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready) &&
+          (isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready) &&
             row?.catalog_favorite_guard_exists === true &&
             row?.catalog_subject_guard_exists === true &&
             row?.training_subject_marker_exists === true &&

@@ -1,3 +1,6 @@
+import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase} from "./ulc-linz-production-only-v27.mjs";
+import {verifyV27SourceContract} from "./ulc-linz-v27-release-readiness.mjs";
+import {resolveRetentionBindings} from "./ulc-linz-v27-retention-hyperdrive.mjs";
 /**
  * PERMANENT Production-only Worker release; new reviewed plan on each update.
  *
@@ -408,6 +411,27 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   if(ap13Recovery)must(!reconciled&&compare.total_commits===2&&
     compare.commits?.[0]?.sha===AP13_SQUASH&&compare.commits[1]?.sha===sha&&
     pr.number===matches[0].number&&pr.head.sha===matches[0].head?.sha,"AP13 recovery requires the exact source PR and first squash");
+  const v27Candidate=pr.number===V27_PR||pr.head.ref===V27_BRANCH;
+  if(v27Candidate)must(ap18Recovered&&policySha===V27_BASE.sourceSha&&
+    Object.entries(V27_BASE).every(([k,v])=>baseline[k]===v)&&
+    liveBaseline.sourceSha===AP18_UPLOAD.sourceSha&&pr.number===V27_PR&&pr.head.ref===V27_BRANCH&&
+    compare.status==="ahead"&&compare.total_commits===1&&compare.commits?.[0]?.sha===sha&&
+    !payload.v27WorkerSourceSha,"V27 exact signed AP18 predecessor and one squash required");
+  // A signed Worker-first receipt is the only transition to the V27 schema.
+  let v27Marker=payload.v27WorkerSourceSha;
+  if(v27Marker!==undefined){
+    const original=await github("/pulls/"+V27_PR);
+    must(SHA.test(v27Marker)&&original.merged===true&&original.merge_commit_sha===v27Marker&&
+      original.head?.ref===V27_BRANCH&&original.base?.ref==="main"&&
+      git("merge-base","--all",v27Marker,liveBaseline.sourceSha)===v27Marker&&
+      ["V26","V27"].includes(payload.v27SchemaAtRelease),"signed V27 lineage drift");
+  }else if(!v27Candidate&&git("merge-base","--all",V27_BASE.sourceSha,liveBaseline.sourceSha)===V27_BASE.sourceSha){
+    // No unsigned schema transition after the recovery anchor.
+    const original=await github("/pulls/"+V27_PR);
+    must(!original.merged||!SHA.test(original.merge_commit_sha||"")||
+      git("merge-base","--all",original.merge_commit_sha,liveBaseline.sourceSha)!==original.merge_commit_sha,
+      "missing signed V27 lineage");
+  }
   const ap18Candidate=pr.number===1036||pr.head.ref===AP18_BRANCH;
   if(ap18Candidate)must(!reconciled&&pr.number===1036&&pr.head.ref===AP18_BRANCH&&
     Object.entries(AP18_BASE).every(([k,v])=>baseline[k]===v)&&compare.status==="ahead"&&
@@ -426,7 +450,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
     policy:"ulc-linz-production-only-source-policy.yml",
   };
-  if(ap18Candidate)checkConfigs.canonical="ulc-linz-k03c-canonical-build.yml";
+  if(ap18Candidate||v27Candidate)checkConfigs.canonical="ulc-linz-k03c-canonical-build.yml";
   const priorCheckConfigs=Object.fromEntries(Object.entries(checkConfigs).filter(([key])=>key!=="canonical"));
   const inventories=await Promise.all(Object.values(checkConfigs).map(
     filename=>github("/actions/workflows/"+filename+
@@ -456,7 +480,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   must(Array.isArray(branchPrs)&&branchPrs.length>0&&
     branchPrs.length<100,
     "V2 historical PR identity inventory empty or truncated");
-  const verifiedFinalPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:ap18Candidate});
+  const verifiedFinalPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:ap18Candidate||v27Candidate});
   // Permanent, bounded source-only maintenance prefix. This is only READ
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
@@ -776,6 +800,25 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   const mainCiPassed=Boolean(await verifyGreenMainCI({
     repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN"),
   }));
+  let v27Evidence;
+  if(v27Candidate){
+    must(requirePolicy&&branchPrs.length===1&&branchPrs[0].number===V27_PR&&
+      branchPrs[0].head?.sha===pr.head.sha,"V27 unique final reviewed source-policy PR required");
+    const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,
+      reviewHead:pr.head.sha,mergedSha:sha,previousSha:V27_BASE.sourceSha,files:changes});
+    must(git("merge-base","--all",V27_REVIEWED_HEAD,pr.head.sha)===V27_REVIEWED_HEAD&&
+      git("rev-parse",V27_REVIEWED_HEAD+"^{tree}")===V27_REVIEWED_TREE&&
+      ap18ExactPaths(readChangedPaths(V27_REVIEWED_HEAD+".."+pr.head.sha),V27_POLICY_PATHS)&&
+      ap18ExactPaths(readChangedPaths(V27_REVIEWED_HEAD+".."+sha),V27_POLICY_PATHS),
+      "V27 previously reviewed app tree or policy inventory drift");
+    verifyV27SourceContract();
+    ap13OwnerContract(path=>exactGitText(sha,path));
+    v27Evidence={verifiedRecoveryReceipt:true,verifiedFinalPRGates,finalPolicyRequired:requirePolicy,
+      uniqueFinalPR:true,verifiedFinalSourceTree,verifiedOriginalTree:true,verifiedContract:true,
+      reviewBase:git("merge-base","--all",V27_BASE.sourceSha,pr.head.sha),
+      squashParent:git("show","-s","--format=%P",sha),
+      policyChanges:readChangedPaths(V27_REVIEWED_HEAD+".."+sha)};
+  }
   let ap13Evidence;
   if(pr.number===1021){
     must(!reconciled&&requirePolicy,"AP13 requires direct signed baseline and source policy");
@@ -832,13 +875,16 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
           mergedSha:sha,previousSha:base,files:changes})};
     }
   }
-  const admitted=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,
-    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,
+  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,
+    reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO"),
     // The historical successful preflight itself proved the original exact
     // AP18 SHA-specific GO. Revalidate that admission only after the new
     // recovery policy and original protected run/artifact have been verified.
     ...(originalUploadVerified?{confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+AP18_UPLOAD.sourceSha}:{})});
+  const admitted=Object.freeze({...admission,...(v27Candidate
+    ?{v27WorkerSourceSha:sha,v27Phase:"pre"}
+    :v27Marker?{v27WorkerSourceSha:v27Marker,v27Phase:"post"}:{})});
   if(!reconciled)return admitted;
   // Preserve all cumulative paths and critical risk; only the proven
   // tooling-only predecessor is excluded from app-source classification.
@@ -986,7 +1032,8 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
     (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset"))&&
     (!requireAp18||js.includes("/api/modules/attendance/registration-calendar/exception")));
 }
-async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null}={}){
+async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null,v27Phase=null}={}){
+  must(v27Phase===null||(["pre","post"].includes(v27Phase)&&ap18V26),"V27 requires inherited AP18 checks");
   const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
   const owner=manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
   const profilesRequired=owner?.migrations?.includes(V24_MIGRATION.migrationPath)===true;
@@ -1025,7 +1072,7 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
       const x=rows?.[0];
       let tableCount;
       if(ap18V26){
-        must(rows.length===1&&x?.tables===78&&profilesRequired&&ap13&&
+        must(rows.length===1&&((v27Phase==="post"&&x?.tables===81)||x?.tables===78&&v27Phase!=="post")&&profilesRequired&&ap13&&
           !workerFirst&&!f3WorkerFirst&&!ap15WorkerFirst&&additiveMigration===null,
           "AP18 requires exact existing V26/78-table runtime");
         // Both existing V26 predicates are needed: runtime grants plus full
@@ -1047,6 +1094,10 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
           ...["DELETE","INSERT","SELECT"].map(p=>"ulc_linz_person_created_event:ulc_linz_application:"+p),
           "ulc_linz_masterdata_review:ulc_linz_backup:SELECT",
           "ulc_linz_person_created_event:ulc_linz_backup:SELECT",
+          ...(v27Phase?[
+            ...["SELECT","UPDATE"].map(p=>"ulc_linz_masterdata_review:"+V27_ROLES.retentionRole+":"+p),
+            ...["SELECT","DELETE"].map(p=>"ulc_linz_person_created_event:"+V27_ROLES.retentionRole+":"+p),
+          ]:[]),
         ].sort();
         const effective=await tx.unsafe(`SELECT count(*)::int=2 AND bool_and(
           has_table_privilege('ulc_linz_backup',c.oid,'SELECT')
@@ -1057,10 +1108,16 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
         const exactAcl=acl.every(r=>r.valid===true)&&JSON.stringify(rights)===JSON.stringify(expected)&&
           effective.length===1&&effective[0].ready===true;
         await verifyUlcG04ProductionCalendarReadiness(tx);
-        await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)),{ap18V26:true});
-        tableCount=ap18ProductionDbShape(x,{...v26[0],exactAcl,calendar:true,ownerInventory:true});
+        if(v27Phase)await verifyV27ReleaseDatabase(tx,v27Phase);
+        if(v27Phase==="post"){
+          await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)),{ap18V26:true,v27:true});
+          tableCount=ap18ProductionDbShape({...x,tables:78},{...v26[0],exactAcl,calendar:true,ownerInventory:true})===78?81:null;
+        }else{
+          await verifyAp13Ready(tx,ap13OwnerContract(path=>exactGitText(env("GITHUB_SHA"),path)),{ap18V26:true});
+          tableCount=ap18ProductionDbShape(x,{...v26[0],exactAcl,calendar:true,ownerInventory:true});
+        }
       }else tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
-      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76||(ap18V26&&tableCount===78)),
+      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76||(ap18V26&&tableCount===78)||(v27Phase==="post"&&tableCount===81)),
         "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or source schema drift");
       if(profilesRequired&&additiveMigration===null)await verifyV24ProfileReady(tx);
       if(ap13&&!ap18V26){
@@ -1190,6 +1247,7 @@ async function liveFence(s){
   const plan=await sourceAndMainFence(s.phase==="built"||
     s.phase==="uploaded"||s.phase==="deployed");
   assertAdditiveState(plan,s);
+  must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 preflight lineage drift");
   await firstAttemptOnly();
   const actual=await liveSnapshot(plan);
   assertPermanentImmutableLive({before:s,after:actual});
@@ -1205,7 +1263,7 @@ async function preflight(){
   const dbOptions={ap18V26,ap13:ap18V26||plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
     ap15WorkerFirst:plan.sourceMode===AP15_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
-    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null};
+    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null,v27Phase:plan.v27Phase??null};
   let dbEvidence;
   // Only the exact fifth reviewed AP5.1 squash can enter this recovery:
   // old signed V23 refuses 76 tables, even for unauthenticated requests.
@@ -1234,6 +1292,23 @@ async function preflight(){
     securityLogUrl:env("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"),
     applicationId:ids[0],securityLogId:ids[1],
   });
+  if(plan.v27Phase){
+    const retention=await resolveRetentionBindings({
+      applicationUrl:env("ULC_LINZ_PRODUCTION_DATABASE_URL"),
+      retentionUrl:env("ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL"),
+      accountId:env("CLOUDFLARE_ACCOUNT_ID"),apiToken:env("CLOUDFLARE_API_TOKEN")});
+    must(retention.runtimeRole===V27_ROLES.runtimeRole&&retention.applicationId===ids[0]&&
+      retention.retentionId!==ids[1],"V27 distinct protected retention Hyperdrive required");
+    const retentionDb=createPostgresDatabase(env("ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL"));
+    try{
+      await retentionDb.client.begin(async tx=>{
+        await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+        const rows=await tx.unsafe("SELECT current_database() AS database, current_user AS role, session_user AS login");
+        must(rows.length===1&&rows[0].database===V27_ROLES.databaseName&&
+          rows[0].role===V27_ROLES.retentionRole&&rows[0].login===V27_ROLES.retentionRole,"V27 protected retention login drift");
+      });
+    }finally{await retentionDb.client.end().catch(()=>{});}
+  }
   const copiedStage=live.stageBindings.map(x=>
     x.name==="APPBASIS_REGISTRATION_CALENDAR_V17"
       ?{...x,text:"t19-stage-protected"}:x);
@@ -1249,6 +1324,7 @@ async function preflight(){
     baselineSha:plan.baseline.sourceSha,
     reviewedSourceSha:plan.recoveryPolicySha?plan.reviewed.reviewHeadSha:plan.reviewed.sourceSha,releaseId:plan.releaseId,
     sourceMode:plan.sourceMode,
+    ...(plan.v27Phase?{v27Phase:plan.v27Phase,v27WorkerSourceSha:plan.v27WorkerSourceSha}:{}),
     ...(plan.additiveMigration?{additiveMigration:plan.additiveMigration,
       additiveMigrationVerified:dbEvidence.additiveMigrationVerified}:{}),
     backupRunId,stageConfig:checked.stage,
@@ -1439,7 +1515,7 @@ async function deploy(){
           canary:verifiedCanary});
         await assertOriginsStillBound(s);
         const browserVisible=await protectedHttp(K04_PRODUCTION_URL,{
-          expectNew:true,retryTransientRuntime:true,requireAp18:s.sourceMode===AP18_MODE,requireVideoLab:s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"||s.additiveMigration?.kind==="v24-role-profiles",
+          expectNew:true,retryTransientRuntime:true,requireAp18:s.sourceMode===AP18_MODE||Boolean(s.v27Phase),requireVideoLab:Boolean(s.v27Phase)||s.sourceMode===VL05_MODE||s.sourceMode===F3_MODE||s.additiveMigration?.kind==="v23-complex"||s.additiveMigration?.kind==="v24-role-profiles",
           requireRoleProfiles:JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json")).owners.find(x=>x.id==="ulc-linz-lifecycle")?.migrations?.includes(V24_MIGRATION.migrationPath)===true});
         stablePasses=browserVisible?stablePasses+1:0;
         if(stablePasses>=2)break;
@@ -1461,7 +1537,8 @@ async function record(){
   else must(!s.recoveryPolicySha,"recovery state outside recovery operator GO");
   must(s.phase==="deployed"&&UUID.test(s.newVersion||""),
     "unverified Permanent production cannot be signed");
-  await sourceAndMainFence(true);await firstAttemptOnly();
+  const plan=await sourceAndMainFence(true);await firstAttemptOnly();
+  must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 receipt lineage drift");
   const [stage,prod,prodBindings,stageBindings,prodCanary]=await Promise.all([
     version(K04_STAGE_WORKER),version(K04_PRODUCTION_WORKER),
     bindings(K04_PRODUCTION_WORKER,s.newVersion),
@@ -1483,6 +1560,7 @@ async function record(){
       mainSha:targetSource(s),runId:Number(env("GITHUB_RUN_ID")),
       ...(s.recoveryPolicySha?{recoveryPolicySha:s.recoveryPolicySha,originalFailedRunId:AP18_UPLOAD.runId,
         originalArtifactDigest:AP18_UPLOAD.artifactDigest,workerUploads:0,productionTrafficChanges:1}:{}),
+      ...(s.v27Phase?{v27WorkerSourceSha:s.v27WorkerSourceSha,v27SchemaAtRelease:s.v27Phase==="pre"?"V26":"V27"}:{}),
       priorProductionVersion:s.productionVersion,
       productionVersion:s.newVersion,stageVersion:s.stageVersion,
       stageUnchanged:true,sourceReviewedSha:s.reviewedSourceSha,

@@ -1,3 +1,7 @@
+import { assertAthleteVideoLabFlow } from "./athlete-videolab-flow";
+import v27Contract from "../proposals/athlete-module-access/compatibility.json";
+import { assertAthleteRoleChangeFlow } from "./athlete-role-change-flow";
+import { assertV27PrivacyFlow } from "./athlete-v27-privacy-flow";
 import { randomUUID } from "node:crypto";
 import { PostgresUlcRoleProfileCatalog, initialRoleProfiles, activeRoleProfiles } from "../worker/role-profile-catalog";
 import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../worker/role-profile-schema-readiness";
@@ -243,6 +247,49 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect(listed[0]?.marks).toEqual(run.marks);
   });
 
+  it("filters athlete collections inside PostgreSQL for own, selected group and organization scopes", async () => {
+    const repo = repository();
+    const identity = "vl-scoped-actor", group = "vl-scoped-group";
+    await client().unsafe("INSERT INTO ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES($1,$2,$3,'athlete')", [identity,ORGANIZATION,ATHLETE]);
+    await client().unsafe("INSERT INTO ulc_linz_subject_scope(identity_id,organization_id,subject_id,relation_type) VALUES($1,$2,$3,'self')", [identity,ORGANIZATION,ATHLETE]);
+    await client().unsafe("INSERT INTO appbasis_training_group(id,organization_id,name) VALUES($1,$2,'Scoped group')", [group,ORGANIZATION]);
+    await client().unsafe("INSERT INTO appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES($1,$2,$3,current_date-1)", [ORGANIZATION,REMAINING,group]);
+    await client().unsafe("INSERT INTO appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES($1,$2,$3,current_date+2)", [ORGANIZATION,TRAINING_MARKED,group]);
+    try {
+      const assignment = {organizationId:ORGANIZATION,identityId:identity,moduleKey:"videolab" as const,scope:{kind:"own" as const}};
+      expect((await repo.listAthletesScoped(ORGANIZATION,assignment)).map(x=>x.id)).toEqual([ATHLETE]);
+      const groupAssignment = {...assignment,scope:{kind:"groups" as const,groupIds:[group]}};
+      expect((await repo.listAthletesScoped(ORGANIZATION,groupAssignment)).map(x=>x.id)).toEqual([REMAINING]);
+      const clubAssignment = {...assignment,scope:{kind:"organization" as const}};
+      expect((await repo.listAthletesScoped(ORGANIZATION,clubAssignment)).map(x=>x.id).sort()).toEqual([ATHLETE,REMAINING,TRAINING_MARKED].sort());
+      await expect(repo.listAthletesScoped(OTHER_ORGANIZATION,clubAssignment)).rejects.toThrow();
+      expect(await repo.save(ORGANIZATION,measurement("vl-scoped-own",ATHLETE))).toBe(true);
+      expect(await repo.save(ORGANIZATION,measurement("vl-scoped-group",REMAINING))).toBe(true);
+      const stats = async (value: typeof assignment | typeof groupAssignment | typeof clubAssignment) => (await repo.listStatisticsScoped(ORGANIZATION,"2026-12-14","2026-12-14",{...value,moduleKey:"videolab_statistics"})).map(x=>x.id);
+      expect(await stats(assignment)).toContain("vl-scoped-own");
+      expect(await stats(assignment)).not.toContain("vl-scoped-group");
+      expect(await stats(groupAssignment)).toContain("vl-scoped-group");
+      expect(await stats(groupAssignment)).not.toContain("vl-scoped-own");
+      expect(await repo.setAthleteSelection(ORGANIZATION,REMAINING,false,true)).toBe(true);
+      expect(await stats(groupAssignment)).toEqual([]);
+      expect(await repo.listAthletesScoped(ORGANIZATION,groupAssignment)).toEqual([]);
+      expect(await repo.setAthleteSelection(ORGANIZATION,REMAINING,true,false)).toBe(true);
+      await client().unsafe("UPDATE appbasis_training_group SET is_active=false WHERE id=$1",[group]);
+      expect(await repo.listAthletesScoped(ORGANIZATION,groupAssignment)).toEqual([]);
+      expect(await stats(groupAssignment)).toEqual([]);
+      await client().unsafe("UPDATE ulc_linz_membership SET active=false,ended_at=now() WHERE identity_id=$1",[identity]);
+      expect(await repo.listAthletesScoped(ORGANIZATION,clubAssignment)).toEqual([]);
+      expect(await stats(clubAssignment)).toEqual([]);
+    } finally {
+      await repo.remove(ORGANIZATION,"vl-scoped-own");
+      await repo.remove(ORGANIZATION,"vl-scoped-group");
+      await client().unsafe("DELETE FROM appbasis_athlete_group_membership WHERE organization_id=$1 AND group_id=$2",[ORGANIZATION,group]);
+      await client().unsafe("DELETE FROM appbasis_training_group WHERE organization_id=$1 AND id=$2",[ORGANIZATION,group]);
+      await client().unsafe("DELETE FROM ulc_linz_subject_scope WHERE identity_id=$1",[identity]);
+      await client().unsafe("DELETE FROM ulc_linz_membership WHERE identity_id=$1",[identity]);
+    }
+  });
+
   it("permanently deletes only a scoped result and blocks all later revisions including concurrent replay", async () => {
     const repo = repository();
     const run = measurement("vl-permanent-delete", ATHLETE);
@@ -406,6 +453,24 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     await client().unsafe("UPDATE appbasis_identity_security_state SET disabled_at=NULL,updated_at=clock_timestamp() AT TIME ZONE 'UTC' WHERE identity_id=$1",[id]);
     expect(await repo.authorize(next.token)).toBeNull();
   });
+
+  it("upgrades the V26 physical projection to V27 and exercises VideoLab and role changes", async()=>{
+    for(const role of ["admin","trainer"])await client().unsafe("INSERT INTO appbasis_permission_role(role_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:"+role]);
+    for(const action of ["view","edit"])await client().unsafe("INSERT INTO appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:module:kindertraining:"+action]);
+    for(const entry of v27Contract.predecessorOverlays){
+      let source=await readFile(new URL("../../../"+entry.path,import.meta.url),"utf8");
+      if(entry.path.includes("t29-exercise-options"))source=source.slice(source.indexOf("CREATE TABLE IF NOT EXISTS public.ulc_linz_exercise_option"),source.indexOf("WITH orgs AS"));
+      await client().begin(async tx=>{for(const statement of source.split("--> statement-breakpoint"))if(statement.trim())await tx.unsafe(statement);});
+    }
+    const tableCount=async()=>Number((await client().unsafe("SELECT count(*) AS n FROM pg_tables WHERE schemaname='public'"))[0]?.n);
+    expect(await tableCount()).toBe(v27Contract.predecessorTableCount);
+    const ddl=await readFile(new URL("../proposals/athlete-module-access/migrations/0026_ulc_linz_athlete_module_scope.sql",import.meta.url),"utf8");
+    await client().begin(async tx=>{for(const statement of ddl.split("--> statement-breakpoint"))if(statement.trim())await tx.unsafe(statement);});
+    expect(await tableCount()).toBe(v27Contract.targetTableCount);
+    await assertAthleteVideoLabFlow({unsafe:(query,parameters)=>client().unsafe(query,parameters),begin:run=>client().begin(tx=>run({unsafe:(query,parameters)=>tx.unsafe(query,parameters)}))});
+    await assertAthleteRoleChangeFlow({unsafe:(query,parameters)=>client().unsafe(query,parameters),begin:run=>client().begin(tx=>run({unsafe:(query,parameters)=>tx.unsafe(query,parameters)}))});
+    await assertV27PrivacyFlow({unsafe:(query,parameters)=>client().unsafe(query,parameters),begin:run=>client().begin(tx=>run({unsafe:(query,parameters)=>tx.unsafe(query,parameters)}))});
+  },60_000);
 
   it("erases runs immediately on both independent athlete deletion markers", async () => {
     const repo = repository();
