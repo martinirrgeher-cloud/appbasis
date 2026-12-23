@@ -243,6 +243,49 @@ suite("VL-DB-01 VideoLab isolation / deletion / grants on disposable PostgreSQL"
     expect(listed[0]?.marks).toEqual(run.marks);
   });
 
+  it("filters athlete collections inside PostgreSQL for own, selected group and organization scopes", async () => {
+    const repo = repository();
+    const identity = "vl-scoped-actor", group = "vl-scoped-group";
+    await client().unsafe("INSERT INTO ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES($1,$2,$3,'athlete')", [identity,ORGANIZATION,ATHLETE]);
+    await client().unsafe("INSERT INTO ulc_linz_subject_scope(identity_id,organization_id,subject_id,relation_type) VALUES($1,$2,$3,'self')", [identity,ORGANIZATION,ATHLETE]);
+    await client().unsafe("INSERT INTO appbasis_training_group(id,organization_id,name) VALUES($1,$2,'Scoped group')", [group,ORGANIZATION]);
+    await client().unsafe("INSERT INTO appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES($1,$2,$3,current_date-1)", [ORGANIZATION,REMAINING,group]);
+    await client().unsafe("INSERT INTO appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES($1,$2,$3,current_date+2)", [ORGANIZATION,TRAINING_MARKED,group]);
+    try {
+      const assignment = {organizationId:ORGANIZATION,identityId:identity,moduleKey:"videolab" as const,scope:{kind:"own" as const}};
+      expect((await repo.listAthletesScoped(ORGANIZATION,assignment)).map(x=>x.id)).toEqual([ATHLETE]);
+      const groupAssignment = {...assignment,scope:{kind:"groups" as const,groupIds:[group]}};
+      expect((await repo.listAthletesScoped(ORGANIZATION,groupAssignment)).map(x=>x.id)).toEqual([REMAINING]);
+      const clubAssignment = {...assignment,scope:{kind:"organization" as const}};
+      expect((await repo.listAthletesScoped(ORGANIZATION,clubAssignment)).map(x=>x.id).sort()).toEqual([ATHLETE,REMAINING,TRAINING_MARKED].sort());
+      await expect(repo.listAthletesScoped(OTHER_ORGANIZATION,clubAssignment)).rejects.toThrow();
+      expect(await repo.save(ORGANIZATION,measurement("vl-scoped-own",ATHLETE))).toBe(true);
+      expect(await repo.save(ORGANIZATION,measurement("vl-scoped-group",REMAINING))).toBe(true);
+      const stats = async (value: typeof assignment | typeof groupAssignment | typeof clubAssignment) => (await repo.listStatisticsScoped(ORGANIZATION,"2026-12-14","2026-12-14",{...value,moduleKey:"videolab_statistics"})).map(x=>x.id);
+      expect(await stats(assignment)).toContain("vl-scoped-own");
+      expect(await stats(assignment)).not.toContain("vl-scoped-group");
+      expect(await stats(groupAssignment)).toContain("vl-scoped-group");
+      expect(await stats(groupAssignment)).not.toContain("vl-scoped-own");
+      expect(await repo.setAthleteSelection(ORGANIZATION,REMAINING,false,true)).toBe(true);
+      expect(await stats(groupAssignment)).toEqual([]);
+      expect(await repo.listAthletesScoped(ORGANIZATION,groupAssignment)).toEqual([]);
+      expect(await repo.setAthleteSelection(ORGANIZATION,REMAINING,true,false)).toBe(true);
+      await client().unsafe("UPDATE appbasis_training_group SET is_active=false WHERE id=$1",[group]);
+      expect(await repo.listAthletesScoped(ORGANIZATION,groupAssignment)).toEqual([]);
+      expect(await stats(groupAssignment)).toEqual([]);
+      await client().unsafe("UPDATE ulc_linz_membership SET active=false,ended_at=now() WHERE identity_id=$1",[identity]);
+      expect(await repo.listAthletesScoped(ORGANIZATION,clubAssignment)).toEqual([]);
+      expect(await stats(clubAssignment)).toEqual([]);
+    } finally {
+      await repo.remove(ORGANIZATION,"vl-scoped-own");
+      await repo.remove(ORGANIZATION,"vl-scoped-group");
+      await client().unsafe("DELETE FROM appbasis_athlete_group_membership WHERE organization_id=$1 AND group_id=$2",[ORGANIZATION,group]);
+      await client().unsafe("DELETE FROM appbasis_training_group WHERE organization_id=$1 AND id=$2",[ORGANIZATION,group]);
+      await client().unsafe("DELETE FROM ulc_linz_subject_scope WHERE identity_id=$1",[identity]);
+      await client().unsafe("DELETE FROM ulc_linz_membership WHERE identity_id=$1",[identity]);
+    }
+  });
+
   it("permanently deletes only a scoped result and blocks all later revisions including concurrent replay", async () => {
     const repo = repository();
     const run = measurement("vl-permanent-delete", ATHLETE);
