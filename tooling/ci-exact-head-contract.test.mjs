@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
-import { classifyUlcScope } from "./ci-ulc-scope.mjs";
+import { classifyUlcScope, isMainInertDocs, fullMainReceipt, mainCiScope } from "./ci-ulc-scope.mjs";
 
 const EXPECTED_EXACT_HEAD_REF =
   "ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}";
@@ -15,7 +15,7 @@ test("CI checks out the exact PR head in every active checkout step", async () =
   const checkoutCount = [...workflow.matchAll(/uses: actions\/checkout@/gu)].length;
   const exactHeadCount = workflow.split(EXPECTED_EXACT_HEAD_REF).length - 1;
 
-  assert.equal(checkoutCount, 2); // Only Quality and PostgreSQL E2E perform checkouts.
+  assert.equal(checkoutCount, 3); // Quality, PostgreSQL and Main inert-doc proof.
   assert.equal(exactHeadCount, checkoutCount);
   assert.equal(workflow.includes("github.event.pull_request.head.sha"), true);
   // Eight old source-branch-specific build jobs + three T11 branch-only
@@ -134,7 +134,7 @@ test("AP17 TypeScript checks move to Quality without skipping any scope", async(
   const pg=workflow.split("  identity-postgres-e2e:")[1].split("  quality-gate:")[0];
   const quality=workflow.split("  quality-gate:")[1];
   assert.ok(pg&&quality);
-  const gate="if: ${{ always() && (needs.pr-scope.result != 'success' || needs.pr-scope.outputs.run_heavy == 'true') }}";
+  const gate="if: ${{ always() && (needs.pr-scope.result != 'success' || needs.pr-scope.outputs.run_heavy != 'false') }}";
   assert.ok(pg.includes(gate)&&quality.includes(gate));
   assert.doesNotMatch(pg,/\btypecheck\b/);
   assert.match(quality,/name: Typecheck\n\s+if: steps\.ulc-ui-scope\.outputs\.run_cross_app_pg != 'false'\n\s+run: pnpm run typecheck/);
@@ -142,4 +142,38 @@ test("AP17 TypeScript checks move to Quality without skipping any scope", async(
   assert.equal((workflow.match(/name: Typecheck(?:\n| exact ULC-local application\n)/g)||[]).length,2);
   assert.ok(quality.indexOf("name: Install dependencies")<quality.indexOf("name: Typecheck"));
   assert.ok(quality.indexOf("name: Typecheck")<quality.indexOf("name: Build"));
+});
+
+
+test("QA-03 Main proof cannot bypass the full CI for classifier/workflow or non-inert changes",async()=>{
+  const workflow=await readFile(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  assert.match(workflow,/git diff --quiet "\$BASE_SHA" "\$HEAD_SHA" -- \.github\/workflows\/ci\.yml tooling\/ci-ulc-scope\.mjs/);
+  assert.match(workflow,/node tooling\/ci-ulc-scope\.mjs --main-scope/);
+  assert.match(workflow,/fetch-depth: 2/);
+  const dir=mkdtempSync(join(tmpdir(),"qa03-main-"));
+  const git=(...args)=>{const r=spawnSync("git",args,{cwd:dir,encoding:"utf8"});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+  const doc=".github/PULL_REQUEST_TEMPLATE.md", delivery="docs/ULC-LINZ-PLUS-DELIVERY.md";
+  const write=(path,data)=>{mkdirSync(dirname(join(dir,path)),{recursive:true});writeFileSync(join(dir,path),data);};
+  try{
+    git("init","-q");git("config","user.email","ci@example.invalid");git("config","user.name","CI fixture");
+    write(doc,"before");write(delivery,"before");write("AGENTS.md","before");write("runtime.ts","before");git("add",".");git("commit","-qm","base");
+    const base=git("rev-parse","HEAD");const commit=()=>{git("add","-A");git("commit","-qm","change");return git("rev-parse","HEAD");};
+    const reset=()=>git("reset","--hard",base);
+    write(doc,"after");write(delivery,"after");const head=commit();
+    const input={event:"push",base,head,cwd:dir,repo:"owner/repo",token:"fixture"};
+    const run={id:123,run_attempt:2,head_sha:base,head_branch:"main",event:"push",name:"CI",status:"completed",conclusion:"success"};
+    const jobs={total_count:3,jobs:["PR scope","Quality gate","Identity PostgreSQL E2E"].map(name=>({name,run_id:123,head_sha:base,status:"completed",conclusion:"success"}))};
+    const request=async url=>({ok:true,json:async()=>url.includes("/attempts/2/jobs?")?jobs:{workflow_runs:[run]}});
+    assert.equal(isMainInertDocs(input),true);
+    assert.equal(await mainCiScope({...input,request}),"inert-docs-reuse");
+    for(const override of [{head_sha:head},{head_branch:"other"},{event:"pull_request"},{status:"in_progress"},{conclusion:"failure"},{run_attempt:0}])assert.equal(fullMainReceipt({...run,...override},jobs,base),false);
+    for(const bad of [{...jobs,total_count:4},{...jobs,jobs:jobs.jobs.slice(0,2)},...jobs.jobs.map((_,i)=>({...jobs,jobs:jobs.jobs.map((j,k)=>k===i?{...j,conclusion:"skipped"}:j)}))])assert.equal(fullMainReceipt(run,bad,base),false);
+    assert.equal(await mainCiScope({...input,request:async()=>{throw Error("offline");}}),"full");
+    assert.equal(await mainCiScope({...input,request:async()=>({ok:true,json:async()=>({workflow_runs:[{...run,head_sha:head}]})})}),"full");
+    assert.equal(isMainInertDocs({...input,event:"pull_request"}),false);
+    write(doc,"second");const second=commit();assert.equal(isMainInertDocs({...input,head:second}),false);
+    for(const change of [()=>write("AGENTS.md","changed"),()=>write("runtime.ts","changed"),()=>write("docs/new.md","new"),()=>chmodSync(join(dir,doc),0o755),()=>rmSync(join(dir,doc))]){
+      reset();write(doc,"after");change();const candidate=commit();assert.equal(isMainInertDocs({...input,head:candidate}),false);
+    }
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
