@@ -6,6 +6,7 @@ import { createPostgresDatabase } from "../packages/database/src/node-runtime.mj
 import { ulcRestoreIntegritySql, ulcK2OwnerSchemaSql, ulcOfflineRestoreFenceAclSql, ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS } from "./ulc-linz-k2-backup-plan.mjs";
 import { reconcileVideoLabStatisticsRestore } from "./ulc-linz-videolab-restore-reconciliation.mjs";
 import {reviewedV23HistoricalManifest} from "./test-fixtures/ulc-linz-reviewed-lifecycle.mjs";
+import {buildV27ProtectedAclPlan,V27_PROTECTED_RETENTION_ROLE,V27_TABLES} from "./ulc-linz-v27-protected-acl.mjs";
 import {runUlcRoleProfileMaintenance,normalizeRoleProfileRetentionPlan} from "./ulc-linz-role-profile-retention.mjs";
 
 // This test MUST NOT connect to Preview, production Neon, or a restored
@@ -399,6 +400,32 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await db.client.begin(async tx=>{for(const statement of v27.split("--> statement-breakpoint"))if(statement.trim())await tx.unsafe(statement);});
     assert.equal(await countPublic(),81);
     assert.equal(await verified(),true,"exact V27 restore metadata");
+    // Real non-owner ACL rehearsal; roles are transaction-local disposable
+    // fixtures, never the canonical production login.
+    await db.client.begin(async tx=>{
+      const suffix=dbName.slice(-12),runtime="v27_runtime_"+suffix,backup="v27_backup_"+suffix,retention="v27_retention_"+suffix;
+      for(const role of [runtime,backup,retention])await tx.unsafe("CREATE ROLE "+role+" NOLOGIN NOINHERIT");
+      const plan=buildV27ProtectedAclPlan({ownerRole:"postgres",runtimeRole:runtime,backupRole:backup});
+      for(const grant of [...plan.predecessorGrants,...plan.migrationGrants])await tx.unsafe(grant.replaceAll('"'+V27_PROTECTED_RETENTION_ROLE+'"','"'+retention+'"'));
+      for(const role of [runtime,backup,retention]){
+        await tx.unsafe("SET LOCAL ROLE "+role);
+        for(const table of V27_TABLES){
+          const rights=role===runtime?["SELECT","INSERT"]:role===backup||table.endsWith("_reservation")?["SELECT"]:["SELECT","UPDATE","DELETE"];
+          const flags=await tx.unsafe("SELECT p,has_table_privilege(current_user,to_regclass($1),p) AS permitted FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p",["public."+table]);
+          assert.equal(flags.length,8);
+          for(const row of flags)assert.equal(row.permitted,rights.includes(row.p),role+":"+table+":"+row.p);
+          await tx.unsafe("SELECT count(*) FROM public."+table);
+          if(rights.includes("UPDATE"))await tx.unsafe("UPDATE public."+table+" SET actor_principal_id=NULL WHERE false");
+          if(rights.includes("DELETE"))await tx.unsafe("DELETE FROM public."+table+" WHERE false");
+        }
+        await tx.unsafe("RESET ROLE");
+      }
+      for(const role of [runtime,backup,retention]){
+        await tx.unsafe("DROP OWNED BY "+role);
+        await tx.unsafe("DROP ROLE "+role);
+      }
+    });
+
     assert.equal(await backupReady(),true);
     await query("ALTER TABLE public.ulc_linz_membership DISABLE TRIGGER ulc_linz_reserve_athlete_identity");
     assert.equal(await verified(),false,"disabled V27 reservation fence");

@@ -1,3 +1,4 @@
+import { assertProtectedRetentionBinding } from "./protected-retention-binding";
 import { assertV27RetentionReady } from "./athlete-v27-privacy";
 import { exportV27Account } from "./athlete-v27-export";
 import { createPostgresDatabase } from "@appbasis/database";
@@ -16,6 +17,7 @@ import { PostgresUlcLinzScopePersistence } from "./scope-persistence";
 
 export interface UlcLinzProtectedLifecycleOptions {
   readonly connectionString: string;
+  readonly runtimeRole: string;
   readonly baseURL: string;
   readonly secret: string;
   readonly administrativeSessionToken: string;
@@ -42,14 +44,14 @@ const REQUIRED_LIFECYCLE_TABLE_PRIVILEGES = Object.freeze([
   ["public.ulc_linz_membership", ["SELECT", "UPDATE", "DELETE"]],
   ["public.ulc_linz_subject_scope", ["SELECT", "DELETE"]],
   ["public.ulc_linz_lifecycle_deletion", ["SELECT", "INSERT", "DELETE"]],
-  ["public.ulc_linz_lifecycle_audit", ["INSERT", "DELETE"]],
+  ["public.ulc_linz_lifecycle_audit", ["SELECT", "INSERT", "DELETE"]],
   ["public.appbasis_identity_operation", ["SELECT", "INSERT", "UPDATE", "DELETE"]],
   ["public.user", ["SELECT", "UPDATE", "DELETE"]],
   ["public.appbasis_identity_security_state", ["SELECT", "UPDATE", "DELETE"]],
   ["public.verification", ["SELECT", "UPDATE"]],
-  ["public.appbasis_person", ["DELETE"]],
+  ["public.appbasis_person", ["SELECT", "DELETE"]],
   ["public.account", ["SELECT"]],
-  ["public.session", ["SELECT", "DELETE"]],
+  ["public.session", ["SELECT", "UPDATE", "DELETE"]],
   ["public.appbasis_permission_principal", ["SELECT", "UPDATE", "DELETE"]],
   ["public.appbasis_permission_principal_role", ["SELECT", "DELETE"]],
   ["public.appbasis_permission_principal_grant", ["SELECT", "DELETE"]],
@@ -58,6 +60,8 @@ const REQUIRED_LIFECYCLE_TABLE_PRIVILEGES = Object.freeze([
   ["public.appbasis_permission_role_capability", ["SELECT"]],
   ["public.appbasis_permission_capability", ["SELECT"]],
   ["public.appbasis_permission_administration_audit", ["INSERT"]],
+  ["public.ulc_linz_masterdata_review", ["SELECT", "UPDATE"]],
+  ["public.ulc_linz_person_created_event", ["SELECT", "DELETE"]],
 ] as const satisfies readonly (readonly [string, readonly LifecyclePrivilege[]])[]);
 
 const REQUIRED_LIFECYCLE_IDENTITY_SEQUENCES = Object.freeze([
@@ -92,6 +96,7 @@ export async function createUlcLinzProtectedLifecycleOperations(
   const connection = createPostgresDatabase(connectionString);
 
   try {
+    await assertProtectedRetentionBinding(connection.client,options.runtimeRole);
     const auth = createBetterAuthRuntime({
       database: connection.database,
       baseURL,
@@ -129,6 +134,7 @@ export async function createUlcLinzProtectedLifecycleOperations(
 
     return Object.freeze({
       async verifyBinding() {
+        await assertProtectedRetentionBinding(connection.client,options.runtimeRole);
         const rows = await connection.client.unsafe(
           "SELECT current_database() AS database_name",
         );
@@ -149,6 +155,7 @@ export async function createUlcLinzProtectedLifecycleOperations(
         await scopes.evaluateRetention();
       },
       async exportV27Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>) {
+        await assertProtectedRetentionBinding(connection.client,options.runtimeRole);
         if(request.confirmation!=="EXPORT-ULC-V27-ONE-ACCOUNT")throw new Error("V27_EXPORT_CONFIRMATION_REQUIRED");
         await verifyAdministrativeSessionReadOnly(connection.client,administrativeSessionToken,secret);
         const current=await identityRuntime.service.getCurrentIdentity(administrativeSessionToken);
@@ -156,6 +163,9 @@ export async function createUlcLinzProtectedLifecycleOperations(
         return exportV27Account(lifecycleClient,identityRuntime.stateStore,current,request);
       },
       async runRetention() {
+        await assertProtectedRetentionBinding(connection.client,options.runtimeRole);
+        await verifyAdministrativeSessionReadOnly(connection.client,administrativeSessionToken,secret);
+        await verifyLifecycleDatabaseCapabilities(connection.client);
         return runUlcLinzRetention(dependencies);
       },
       async close() {

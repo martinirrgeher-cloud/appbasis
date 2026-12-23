@@ -7,6 +7,8 @@ import {ULC_V27_RESTORE_STRUCTURE_SQL} from "./ulc-linz-v27-restore-shape.mjs";
 import {ULC_AP15_RESTORE_STRUCTURE_SQL} from "./ulc-linz-ap15-restore-shape.mjs";
 import {ulcRestoreIntegritySql} from "./ulc-linz-k2-backup-plan.mjs";
 
+import {V27_PROTECTED_RETENTION_ROLE} from "./ulc-linz-v27-protected-acl.mjs";
+
 const ROOT=new URL("../",import.meta.url);
 const CONTRACT="apps/ulc-linz/proposals/athlete-module-access/compatibility.json";
 const read=path=>readFileSync(new URL(path,ROOT));
@@ -16,7 +18,7 @@ export function verifyV27SourceContract(){
   const c=JSON.parse(read(CONTRACT));
   must(c.status==="source-only"&&!c.automaticApply&&c.requiresSeparateApproval&&
     c.predecessorTableCount===78&&c.targetTableCount===81&&c.migration.fromVersion===26&&c.migration.version===27&&c.migration.atomic===true,"migration contract");
-  for(const entry of [c.canonicalManifest,c.independentInventory,...c.predecessorContracts,...c.predecessorOverlays,c.migration,c.aclContract,c.privacyOverlay,c.restoreStructure,c.releaseReadiness]){
+  for(const entry of [c.canonicalManifest,c.independentInventory,...c.predecessorContracts,...c.predecessorOverlays,c.migration,c.aclContract,c.privacyOverlay,c.restoreStructure,c.releaseReadiness,c.protectedAclPlan,c.retentionBinding,c.retentionHyperdrive,c.retentionWorkflow]){
     must(typeof entry.path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(entry.path)&&!entry.path.includes("..")&&!entry.path.startsWith("/")&&hash(read(entry.path))===entry.sha256,"pinned source drift");
   }
   return c;
@@ -32,7 +34,7 @@ export const V27_DATABASE_SHAPE_SQL=`SELECT current_database() AS database_name,
 export async function assertV27DatabaseReadOnly(tx,{phase,databaseName,ownerRole,runtimeRole,backupRole,retentionRole}){
   must(["pre","post"].includes(phase)&&databaseName==="neondb","explicit production binding");
   const roles=[ownerRole,runtimeRole,backupRole,retentionRole];
-  must(roles.every(r=>typeof r==="string"&&/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$/.test(r))&&new Set(roles).size===4,"distinct verified roles required");
+  must(roles.every(r=>typeof r==="string"&&/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$/.test(r))&&new Set(roles).size===4&&retentionRole===V27_PROTECTED_RETENTION_ROLE,"distinct verified roles required");
   const mode=await tx.unsafe("SHOW transaction_read_only");
   must(mode.length===1&&mode[0]?.transaction_read_only==="on","read-only transaction required");
   const rows=await tx.unsafe(V27_DATABASE_SHAPE_SQL);

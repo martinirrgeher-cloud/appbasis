@@ -70,7 +70,7 @@
   ],
   "aclContract": {
     "path": "apps/ulc-linz/proposals/athlete-module-access/acl-contract.json",
-    "sha256": "4331c1a6b876e6c92da0bbf70102788f924fea0585d7b26d47a2d7c7ad62423a"
+    "sha256": "bca5af42cc6673d2a3820951123e965f1d7d25bd2eb436c3c443b8c7de6c6a93"
   },
   "privacyOverlay": {
     "path": "apps/ulc-linz/proposals/athlete-module-access/privacy-overlay.json",
@@ -83,7 +83,23 @@
   },
   "releaseReadiness": {
     "path": "tooling/ulc-linz-v27-release-readiness.mjs",
-    "sha256": "074a23d84839ec707624179fd89e9ac8c81358b50010f6b0525486d900f4c0f9"
+    "sha256": "5132a2cbe75c9067ed7319b0a4c3a3afc61fdcc6a749a515684cea8d048c6bce"
   },
-  "existingTableChange": "ulc_linz_lifecycle_audit: bounded identity.export.completed event, no export payload"
+  "existingTableChange": "ulc_linz_lifecycle_audit: bounded identity.export.completed event, no export payload",
+  "protectedAclPlan": {
+    "path": "tooling/ulc-linz-v27-protected-acl.mjs",
+    "sha256": "f3b4910bd8444c2e579ad600f0418c9f818898e9c3a497e59868fc52bf31fb6c"
+  },
+  "retentionBinding": {
+    "path": "apps/ulc-linz/worker/protected-retention-binding.ts",
+    "sha256": "9a129d4e66a941dbf7fcbc1a38599992a1d53b109b1209be679c98aa1a26f640"
+  },
+  "retentionHyperdrive": {
+    "path": "tooling/ulc-linz-v27-retention-hyperdrive.mjs",
+    "sha256": "314161d1c293e1365199aefcdf1c6e5dccc70e9868bc2c6f88754655f345c77f"
+  },
+  "retentionWorkflow": {
+    "path": ".github/workflows/m5-ulc-protected-lifecycle-operations.yml",
+    "sha256": "cb849c5866d2724066865af605e5e7aae501c9637a70c402cf12b8fcc3efeff5"
+  }
 }

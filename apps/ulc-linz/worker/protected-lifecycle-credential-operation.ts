@@ -1,3 +1,4 @@
+import { assertProtectedLoginBinding, assertProtectedRetentionBinding } from "./protected-retention-binding";
 import { createPostgresDatabase } from "@appbasis/database";
 import { createBetterAuthRuntime } from "@appbasis/identity/better-auth";
 import { BetterAuthIdentityBackend } from "@appbasis/identity/server";
@@ -11,6 +12,8 @@ export type UlcLinzProtectedLifecycleCredentialOperation = "preflight" | "retent
 
 export interface UlcLinzProtectedLifecycleCredentialOptions {
   readonly connectionString: string;
+  readonly retentionConnectionString: string;
+  readonly runtimeRole: string;
   readonly baseURL: string;
   readonly secret: string;
   readonly administratorUsername: string;
@@ -22,6 +25,9 @@ export async function runUlcLinzProtectedLifecycleWithAdministratorCredentials(
   operation: UlcLinzProtectedLifecycleCredentialOperation,
 ) {
   const connectionString = requiredText(options.connectionString, "connectionString");
+  const retentionConnectionString = requiredText(options.retentionConnectionString, "retentionConnectionString");
+  const runtimeRole=requiredText(options.runtimeRole,"runtimeRole");
+  if(connectionString===retentionConnectionString)throw new Error("ULC_RETENTION_ROLE_COLLISION");
   const baseURL = requiredHttpsOrigin(options.baseURL);
   const secret = requiredSecret(options.secret);
   const administratorUsername = requiredText(
@@ -49,13 +55,19 @@ export async function runUlcLinzProtectedLifecycleWithAdministratorCredentials(
   let lifecycle: UlcLinzProtectedLifecycleOperations | null = null;
   let primaryError: unknown = null;
   try {
+    await assertProtectedLoginBinding(connection.client,runtimeRole);
+    // Verify the separate live PostgreSQL login before transient authentication.
+    const retentionProbe=createPostgresDatabase(retentionConnectionString);
+    try { await assertProtectedRetentionBinding(retentionProbe.client,runtimeRole); }
+    finally { await retentionProbe.client.end(); }
     const session = await backend.signInWithUsername({
       username: administratorUsername,
       password: administratorPassword,
     });
     sessionToken = session.sessionToken;
     lifecycle = await createUlcLinzProtectedLifecycleOperations({
-      connectionString,
+      connectionString:retentionConnectionString,
+      runtimeRole,
       baseURL,
       secret,
       administrativeSessionToken: sessionToken,

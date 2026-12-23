@@ -201,3 +201,7 @@ role separation, predecessor backup, independent Worker and database GO and
 post-activation restore evidence. A distinct retention authority must be
 verified or the activation stops. Do not select a historical AP15/AP18 mode
 to deploy V27; a separately reviewed exact-SHA policy is still required.
+
+### V27 protected retention database separation (candidate only)
+
+The protected lifecycle harness resolves two existing, independently approved Hyperdrives on the exact production database: application login/session cleanup and the dedicated protected retention login. It does not create or reconcile either binding and refuses fallback or a shared database role. Provisioning the non-owner retention login, configuring its protected URL secret, and applying per-owner grants require separate operator approval. Review the source-only plan in `tooling/ulc-linz-v27-protected-acl.mjs`: runtime SELECT/INSERT, backup SELECT, protected retention SELECT/UPDATE/DELETE on the two expirable V27 histories and SELECT only on the reservation. Existing owner grants are separate; the plan never executes SQL. The public Worker must not receive the retention secret or binding. Run the exact read-only V27 pre/post ACL and structure checks before any release admission. No production role, secret, migration or provider change is authorized by this source candidate.

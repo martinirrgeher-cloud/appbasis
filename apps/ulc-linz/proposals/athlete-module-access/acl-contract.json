@@ -38,5 +38,7 @@
       "SELECT"
     ]
   },
-  "protectedRetentionRole": "existing separately approved lifecycle control-plane authority only; do not broaden public runtime grants"
+  "protectedRetentionRole": "ulc_linz_protected_retention (separately approved NOINHERIT/non-owner login; no public runtime expansion)",
+  "protectedRetentionAclPlan": "tooling/ulc-linz-v27-protected-acl.mjs",
+  "protectedRetentionBinding": "separate dedicated Hyperdrive, no runtime fallback"
 }
