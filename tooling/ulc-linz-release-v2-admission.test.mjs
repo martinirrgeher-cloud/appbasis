@@ -1227,6 +1227,43 @@ test("AP17 single layout squash requires full source, tree, CI and clean review 
   }
 });
 
+
+test("QA-05 finite functional sorting alternatives waive review only for exact immutable source",()=>{
+  const cases=[
+    ["apps/ulc-linz/worker/exercise-catalog-ui.ts",'left.name.localeCompare(right.name, "de", { sensitivity: "base" })','right.name.localeCompare(left.name, "de", { sensitivity: "case", numeric: true })',"Number(right.isActive) - Number(left.isActive)","Number(left.isActive) - Number(right.isActive)"],
+    ["apps/ulc-linz/worker/training-blocks-ui.ts",'left.revision.name.localeCompare(right.revision.name, "de", {\n        sensitivity: "base",','right.revision.name.localeCompare(left.revision.name, "de", {\n        sensitivity: "accent",\n        numeric: true,',"filtered\n    .slice()","filtered.filter(() => true)\n    .slice()"],
+  ];
+  for(const [path,needle,replacement,protectedBefore,protectedAfter] of cases){
+    // Read the immutable source anchor, not future feature-PR worktree
+    // contents: an allowed sort change must not invalidate its own test.
+    const anchor=spawnSync("git",["show","653a9f3cb68d2858ba43b11eea5d04baf9e86160:"+path],{encoding:"utf8",maxBuffer:2*1024*1024});
+    const before=anchor.status===0?anchor.stdout:readFileSync(new URL("../"+path,import.meta.url),"utf8");
+    // Catalog contains another identical localeCompare later/earlier; only
+    // replace inside the exact known list helper, not any other occurrence.
+    const marker=path.endsWith("exercise-catalog-ui.ts")?"function sortedExerciseCatalogItems(items) {":"  filtered\n    .slice()\n    .sort((left, right) =>";
+    const start=before.indexOf(marker),offset=before.indexOf(needle,start);
+    assert.ok(start>=0&&offset>=start);
+    const after=before.slice(0,offset)+replacement+before.slice(offset+needle.length);
+    const sources={[path]:{before,after}};
+    const changes=[{path,status:"M"}];
+    const presentation={base:baseline.sourceSha,head:HEAD,main:SHA,verifiedTree:true,verifiedPRGates:true,sources};
+    const input={...good,changes,issueComments:[],presentation};
+    assert.equal(requiresIndependentReview(changes,sources),false);
+    assert.equal(admitV2Release(input).reviewBasis,"verified-functional-sort-diff");
+    for(const bad of [after+"\n// unrelated",after.replace(protectedBefore,protectedAfter),
+      after.replace(replacement,replacement+" || fetch('/private')"),
+      after.replace(replacement,replacement.replace('"de"','"en"'))]){
+      assert.notEqual(bad,after);assert.equal(requiresIndependentReview(changes,{[path]:{before,after:bad}}),true);
+      fail({...input,presentation:{...presentation,sources:{[path]:{before,after:bad}}}});
+    }
+    assert.equal(requiresIndependentReview(changes,{[path]:{before:before+"\n// before drift",after:after+"\n// before drift"}}),true);
+    assert.equal(requiresIndependentReview([{...changes[0],status:"A"}],sources),true);
+    assert.equal(requiresIndependentReview([...changes,{path:"apps/ulc-linz/test/exercise-catalog-ui.test.ts",status:"M"}],sources),true);
+    for(const override of [{verifiedTree:false},{verifiedPRGates:false},{head:SHA},{main:HEAD},{base:HEAD}])fail({...input,presentation:{...presentation,...override}});
+    for(const override of [{mainCiPassed:false},{comments:[{original_commit_id:HEAD}]},{reviews:[{state:"CHANGES_REQUESTED"}]},{issueComments:[summary(SHA)]},{compare:{...compare,total_commits:2}}])fail({...input,...override});
+  }
+});
+
  test("AP17 rejects ambiguous CSS and executable template contexts",()=>{
   const cases=[
     ["apps/ulc-linz/src/styles.css",'.x { content: "{ gap:8px; }"; }'],
