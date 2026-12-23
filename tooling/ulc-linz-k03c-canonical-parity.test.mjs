@@ -257,7 +257,8 @@ export function assertK03cAdmissionBoundaries(trees) {
       "canonical default DELETE denial absent: " + file);
     assert.ok(canonical.includes("ULC_AP15_SCHEMA_PROBE_SQL") &&
       canonical.includes("AS ap15_schema_ready,") &&
-      canonical.includes("row?.role_profiles_ready, row?.ap15_schema_ready)"),
+      canonical.includes("ULC_V27_RUNTIME_PROBE_SQL") && canonical.includes("AS v27_schema_ready,") &&
+      canonical.includes("row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready)"),
       "canonical AP15 schema guard absent: " + file);
   }
   for (const file of READINESS.slice(0, 2)) {
@@ -277,7 +278,7 @@ export function assertK03cAdmissionBoundaries(trees) {
       canonicalDoc.includes(TRUNCATE_DENIED) &&
       canonicalDoc.includes(LEGACY_DENIAL) &&
       canonicalDoc.includes('row?.database_name !== (target==="stage" ?') &&
-      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready)') &&
+      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready)') &&
       canonicalDoc.includes('assertUlcTrainingDocumentationT54StageReadiness'),
     "canonical Stage/Production documentation guards are not isolated");
 }
@@ -353,7 +354,7 @@ test("B36 canonical source guards reject simulated unsafe Stage/Production varia
   const missingAp15SchemaGuard = new Map(canonical);
   missingAp15SchemaGuard.set("training-documentation-production-readiness.ts",
     missingAp15SchemaGuard.get("training-documentation-production-readiness.ts").replaceAll(
-      "row?.role_profiles_ready, row?.ap15_schema_ready)", "row?.role_profiles_ready)"));
+      "row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready)", "row?.role_profiles_ready)"));
   assert.throws(()=>assertK03cAdmissionBoundaries({
     ...normal,canonical:missingAp15SchemaGuard,
   }),/canonical AP15 schema guard absent/);

@@ -1,3 +1,6 @@
+import { createGeneratedPostgresApplicationRuntime } from "../worker/postgres";
+import { protectedUlcCanonicalRuntimeOptions } from "../worker/canonical-protected";
+import v27Contract from "../proposals/athlete-module-access/compatibility.json";
 import { canonicalTestMigrations, canonicalTestTableCount } from "./canonical-test-schema";
 import { randomBytes } from "node:crypto";
 import { readFile, mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
@@ -1386,4 +1389,97 @@ describeLocal("P4 protected production role admission on real disposable canonic
       expect(rows[0]?.count).toBe(0);
     }
   });
+
+  // Keep the existing real-role fixture; prove the complete, actual canonical
+  // production runtime across the overlay, not just stand-alone predicates.
+  // This executes in the existing isolated PG18 CI job, no new workflow.
+  it.skipIf(migrationRehearsal)("V27 Worker-first: full canonical runtime starts on exact V26 and V27, rejects partial/count/ACL/fence drift",async()=>{
+    if(!admin||!appUrl||!auditUrl)throw Error("missing isolated fixture bindings");
+    const sql=database().client;
+    const runOverlay=async(path:string)=>{
+      const source=await readFile(new URL("../../../"+path,import.meta.url),"utf8");
+      await sql.begin(async tx=>{
+        for(const statement of source.split("--> statement-breakpoint"))
+          if(statement.trim())await tx.unsafe(statement);
+      });
+    };
+    // Same exact T29/T54 and AP15 source used by Production. Only the
+    // necessary scoped grants are added to this disposable role.
+    await sql.unsafe("GRANT UPDATE ON public.appbasis_exercise_catalog_parameter, public.ulc_linz_exercise_parameter, public.ulc_linz_exercise_catalog_item TO "+applicationRole);
+    for(const path of ["tooling/ulc-linz-t29-exercise-options-migration.sql",
+      "apps/ulc-linz/proposals/t54/migrations/option-delete-privilege.sql"]){
+      const source=await readFile(new URL("../../../"+path,import.meta.url),"utf8");
+      await sql.begin(async tx=>{await tx.unsafe(outerTransactionBody(source));});
+    }
+    await sql.unsafe("GRANT SELECT, INSERT, UPDATE ON public.ulc_linz_registration_calendar_rule, public.ulc_linz_registration_calendar_exception TO "+applicationRole);
+    // AP14 requires the existing two staff roles and Kindertraining rights.
+    await sql.unsafe("INSERT INTO public.appbasis_permission_role(role_id) VALUES ('ulc-linz:admin'),('ulc-linz:trainer') ON CONFLICT DO NOTHING");
+    await sql.unsafe("INSERT INTO public.appbasis_permission_capability(capability_id) VALUES ('ulc-linz:module:kindertraining:view'),('ulc-linz:module:kindertraining:edit') ON CONFLICT DO NOTHING");
+    await sql.unsafe("INSERT INTO public.appbasis_permission_role_capability(role_id,capability_id) SELECT r.role_id,c.capability_id FROM public.appbasis_permission_role r CROSS JOIN public.appbasis_permission_capability c WHERE r.role_id IN ('ulc-linz:admin','ulc-linz:trainer') AND c.capability_id IN ('ulc-linz:module:kindertraining:view','ulc-linz:module:kindertraining:edit') ON CONFLICT DO NOTHING");
+    // Reconstruct ALL V26 predecessor overlays, not a count impostor.
+    for(const path of v27Contract.predecessorOverlays.map(x=>x.path).filter(x=>!x.includes("t29-exercise-options")))
+      await runOverlay(path);
+    await sql.unsafe("GRANT SELECT, INSERT, UPDATE ON public.ulc_linz_masterdata_review TO "+applicationRole);
+    await sql.unsafe("GRANT SELECT, INSERT, DELETE ON public.ulc_linz_person_created_event TO "+applicationRole);
+    // The audit connection uses a different, non-owning test login.
+    await admin.client.unsafe("CREATE ROLE "+auditRole+" LOGIN PASSWORD '"+auditSecret+"'");
+    createdAuditRole=true;
+    await admin.client.unsafe("GRANT ulc_linz_security_event_ingest TO "+auditRole);
+    const options=protectedUlcCanonicalRuntimeOptions({
+      connectionString:appUrl.toString(),securityLogConnectionString:auditUrl.toString(),
+      baseURL:"https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev",
+      secret:randomBytes(32).toString("hex"),registrationCalendarActivation:"protected-production-v17",
+    });
+    const sqlAdapter=adapter(ordinaryApp());
+    const allChecks=[assertUlcProtectedCatalogT54ProductionReadiness,
+      assertUlcVerifiedBlockUsageT54ProductionReadiness,assertUlcTrainingDocumentationT54ProductionReadiness];
+    const start=async()=>{
+      const runtime=await createGeneratedPostgresApplicationRuntime(options);
+      try{
+        expect(runtime.exerciseCatalogOptions).toBeDefined();
+        expect(runtime.trainingBlocks).toBeDefined();
+        expect(runtime.trainingDocumentation).toBeDefined();
+        expect(runtime.exerciseCatalogRuntimeMode).toBe("standard-module-protected-production");
+      }finally{await runtime.close();}
+    };
+    const accepted=async()=>{
+      for(const check of allChecks)await expect(check(sqlAdapter)).resolves.toBeUndefined();
+      await start();
+    };
+    const rejected=async()=>{
+      for(const check of allChecks)await expect(check(sqlAdapter)).rejects.toThrow();
+      await expect(start()).rejects.toThrow();
+    };
+    const count=async()=>Number((await sql.unsafe("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'"))[0]?.n);
+    expect(await count()).toBe(v27Contract.predecessorTableCount);
+    await accepted();
+    // Execute a real prefix of the overlay: partial V27 must fail closed.
+    const migration=await readFile(new URL("../../../"+v27Contract.migration.path,import.meta.url),"utf8");
+    await sql.begin(async tx=>{
+      for(const statement of migration.split("--> statement-breakpoint").slice(0,2))await tx.unsafe(statement);
+    });
+    expect(await count()).toBe(v27Contract.predecessorTableCount+1);
+    await rejected();
+    await sql.unsafe("DROP TABLE public.ulc_linz_athlete_module_scope");
+    // Complete table count without the actual overlay must never pass.
+    await sql.unsafe("CREATE TABLE public.v27_decoy_a(id text); CREATE TABLE public.v27_decoy_b(id text); CREATE TABLE public.v27_decoy_c(id text)");
+    expect(await count()).toBe(v27Contract.targetTableCount);
+    await rejected();
+    await sql.unsafe("DROP TABLE public.v27_decoy_a, public.v27_decoy_b, public.v27_decoy_c");
+    await runOverlay(v27Contract.migration.path);
+    expect(await count()).toBe(v27Contract.targetTableCount);
+    // Exact schema without grants is still unavailable.
+    await rejected();
+    for(const table of v27Contract.addedTables)
+      await sql.unsafe("GRANT SELECT, INSERT ON public."+table+" TO "+applicationRole);
+    await accepted();
+    await sql.unsafe("GRANT UPDATE (revision) ON public.ulc_linz_user_role_change TO "+applicationRole);
+    await rejected();
+    await sql.unsafe("REVOKE UPDATE (revision) ON public.ulc_linz_user_role_change FROM "+applicationRole);
+    await sql.unsafe("ALTER TABLE public.ulc_linz_membership DISABLE TRIGGER ulc_linz_reserve_athlete_identity");
+    await rejected();
+    await sql.unsafe("ALTER TABLE public.ulc_linz_membership ENABLE TRIGGER ulc_linz_reserve_athlete_identity");
+    await accepted();
+  },120_000);
+
 });

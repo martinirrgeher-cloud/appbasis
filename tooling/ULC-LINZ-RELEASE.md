@@ -239,3 +239,15 @@ structure, owner, roles and ACL, backup/restore and functional acceptance
 before normal releases resume. No automatic rollback or V26 fallback once
 V27 has been activated; subsequent signed Worker receipts carry the V27
 source lineage and require the exact V27 database state.
+
+
+V27 review correction: the canonical Worker and K2/Release now share
+`apps/ulc-linz/worker/v27-schema-contract.ts`. V26 needs an absent V27
+overlay; V27 needs the same exact catalog fingerprint, owner and runtime
+ACL in every protected runtime query. Arbitrary 81 tables, partial schema,
+disabled reservation trigger and extra/missing grants are rejected.
+The existing real-role PostgreSQL E2E constructs the canonical production
+runtime on V26 and V27, plus negative paths. This test is intentionally
+part of the existing required CI, not an additional workflow. For future
+schema overlays, verify the Worker-first runtime on the predecessor and
+target in this same real-role test before independently reviewing admission.

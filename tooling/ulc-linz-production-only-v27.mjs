@@ -71,8 +71,22 @@ M tooling/ulc-linz-production-only-release.mjs
 M tooling/ulc-linz-release-v2-admission.mjs
 M tooling/ulc-linz-release-v2-admission.test.mjs
 M tooling/ulc-linz-production-only-workflow.test.mjs
-M tooling/ULC-LINZ-RELEASE.md`));
-export const V27_FINAL_PATHS=Object.freeze([...new Map([...V27_SOURCE_PATHS,...V27_POLICY_PATHS].map(x=>[x.path,x])).values()]);
+M tooling/ULC-LINZ-RELEASE.md
+M apps/ulc-linz/proposals/athlete-module-access/compatibility.json
+M apps/ulc-linz/test/athlete-v27-migration-contract.test.ts
+M apps/ulc-linz/test/ap15-schema-readiness.test.ts
+M apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts
+M apps/ulc-linz/worker/videolab-schema-readiness.ts
+M apps/ulc-linz/worker/exercise-catalog-protected-runtime-readiness.ts
+M apps/ulc-linz/worker/training-block-verified-runtime-readiness.ts
+M apps/ulc-linz/worker/training-documentation-production-readiness.ts
+A apps/ulc-linz/worker/v27-schema-contract.ts
+M tooling/ulc-linz-v27-release-readiness.mjs
+M tooling/ulc-linz-v27-release-readiness.test.mjs
+M tooling/ulc-linz-v27-restore-shape.mjs
+M tooling/ulc-linz-b36-runtime-delete-predicate.test.mjs
+M tooling/ulc-linz-k03c-canonical-parity.test.mjs`));
+export const V27_FINAL_PATHS=Object.freeze([...new Map([...V27_POLICY_PATHS,...V27_SOURCE_PATHS].map(x=>[x.path,x])).values()]);
 const roles=Object.freeze({databaseName:"neondb",ownerRole:"neondb_owner",runtimeRole:"ulc_linz_application",backupRole:"ulc_linz_backup",retentionRole:V27_PROTECTED_RETENTION_ROLE});
 export const V27_ROLES=roles;
 export function verifyV27Admission({baseline,mainSha,pr,compare,changes,confirmation,evidence}={}){

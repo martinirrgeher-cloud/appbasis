@@ -14,7 +14,7 @@ test("V27 source preparation preserves V26 and is never release authorization",(
 });
 test("V27 read-only preflight rejects role collision, partial/incorrect version or wrong database",async()=>{
   const opts={phase:"pre",databaseName:"neondb",ownerRole:"o",runtimeRole:"r",backupRole:"b",retentionRole:"ulc_linz_protected_retention"};
-  const sql={unsafe:async(q)=>q==="SHOW transaction_read_only"?[{transaction_read_only:"on"}]:[{database_name:"neondb",tables:81,v26:true,v27:true}]};
+  const sql={unsafe:async(q)=>q==="SHOW transaction_read_only"?[{transaction_read_only:"on"}]:[{database_name:"neondb",runtime_role:"r",tables:81,v26:true,v27:true,v27_runtime:true}]};
   await assert.rejects(assertV27DatabaseReadOnly(sql,opts),/exact V26\/V27/);
   await assert.rejects(assertV27DatabaseReadOnly(sql,{...opts,runtimeRole:"ulc_linz_protected_retention"}),/distinct/);
   await assert.rejects(assertV27DatabaseReadOnly(sql,{...opts,databaseName:"other"}),/binding/);
@@ -24,12 +24,12 @@ test("the post-readiness helper requires exact role ACL and never grants release
   const opts={phase:"post",databaseName:"neondb",ownerRole:"o",runtimeRole:"r",backupRole:"b",retentionRole:"ulc_linz_protected_retention"};
   const sql=(drift=false)=>({unsafe:async(q,p)=>{
     if(q==="SHOW transaction_read_only")return [{transaction_read_only:"on"}];
-    if(q===V27_DATABASE_SHAPE_SQL)return [{database_name:"neondb",tables:81,v26:true,v27:true}];
+    if(q===V27_DATABASE_SHAPE_SQL)return [{database_name:"neondb",runtime_role:"r",tables:81,v26:true,v27:true,v27_runtime:drift!=="runtime"}];
     if(q.includes("AS restored_integrity_ok"))return [{restored_integrity_ok:true}];
     if(q.includes("FROM pg_roles"))return ["o","r","b","ulc_linz_protected_retention"].map(rolname=>({rolname,rolsuper:false,rolcreaterole:false,rolbypassrls:false}));
     if(q.includes("AS owner"))return [{owner:"o"}];
     if(q.includes("AS separate"))return [{separate:true}];
-    if(q.includes("AS clean"))return [{clean:!drift}];
+    if(q.includes("AS clean"))return [{clean:drift!==true}];
     if(q.includes("AS allowed")){
       const [role,table,privs]=p;
       const allowed=role==="r"?["SELECT","INSERT"]:role==="b"||table.endsWith("_reservation")?["SELECT"]:["SELECT","UPDATE","DELETE"];
@@ -39,4 +39,5 @@ test("the post-readiness helper requires exact role ACL and never grants release
   }});
   assert.deepEqual(await assertV27DatabaseReadOnly(sql(),opts),{status:"post-migration-read-only-pass",tables:81,allowsRelease:false});
   await assert.rejects(assertV27DatabaseReadOnly(sql(true),opts),/PUBLIC or grant-option drift/);
+  await assert.rejects(assertV27DatabaseReadOnly(sql("runtime"),opts),/exact V26\/V27 structure/);
 });
