@@ -1124,6 +1124,8 @@ function markExerciseCatalogDirty() {
 }
 
 let exerciseCatalogEditorTab = "basis";
+let exerciseCatalogUsageRead = 0;
+let exerciseCatalogMediaRead = 0;
 let exerciseCatalogSwipeStart = null;
 let exerciseCatalogImportPreviewData = null;
 let exerciseCatalogImportPreviewToken = null;
@@ -1566,6 +1568,7 @@ function resetExerciseCatalogFilters() {
 
 function setExerciseCatalogEditorTab(tab) {
   const allowed = ["basis", "instructions", "groups", "parameters", "similar", "usage", "media"];
+  const previous = exerciseCatalogEditorTab;
   exerciseCatalogEditorTab = allowed.includes(tab) ? tab : "basis";
   for (const control of document.querySelectorAll("[data-exercise-catalog-tab]")) {
     const active = control.dataset.exerciseCatalogTab === exerciseCatalogEditorTab;
@@ -1578,6 +1581,15 @@ function setExerciseCatalogEditorTab(tab) {
   document
     .querySelector("[data-exercise-catalog-tab='" + exerciseCatalogEditorTab + "']")
     ?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+  // Supplemental reads compete with the detail request and are only needed
+  // when their tab is opened. Re-entry always fetches current server data.
+  if (previous === exerciseCatalogEditorTab || !exerciseCatalogSelectedId ||
+      exerciseCatalogEditorReviewMode || elements.exerciseCatalogEditor?.hidden !== false) return;
+  if (exerciseCatalogEditorTab === "usage") {
+    void loadExerciseCatalogUsage(exerciseCatalogSelectedId);
+  } else if (exerciseCatalogEditorTab === "media") {
+    void loadExerciseCatalogPrivateMedia(exerciseCatalogSelectedId);
+  }
 }
 
 function bindExerciseCatalogSwipe() {
@@ -1906,6 +1918,7 @@ function populateExerciseCatalogEditor(item, options = {}) {
   exerciseCatalogCloneSourceId = cloneSourceId;
   exerciseCatalogSelectedSnapshot = !review && !cloneMode && item.id ? item : null;
   exerciseCatalogEditorReviewMode = review;
+  invalidateExerciseCatalogDetailReads();
   setExerciseCatalogFilterOpen(false);
   if (elements.exerciseCatalogEditor) elements.exerciseCatalogEditor.hidden = false;
   document.body.classList.add("exercise-catalog-editor-open");
@@ -2022,11 +2035,8 @@ function populateExerciseCatalogEditor(item, options = {}) {
       review || item.id.length === 0 || !exerciseCatalogCanEdit || exerciseCatalogBusy;
   }
   if (elements.exerciseCatalogMediaUpload) {
-    elements.exerciseCatalogMediaUpload.hidden =
-      review ||
-      item.id.length === 0 ||
-      !exerciseCatalogCanEdit ||
-      !exerciseCatalogFeatures.privateVideoUpload;
+    // The media tab's fresh authorized response determines availability.
+    elements.exerciseCatalogMediaUpload.hidden = true;
     elements.exerciseCatalogMediaUpload.disabled =
       exerciseCatalogBusy || !exerciseCatalogCanEdit;
   }
@@ -2035,14 +2045,6 @@ function populateExerciseCatalogEditor(item, options = {}) {
       exerciseCatalogFeatures.privateVideoUpload
         ? "Private Videos sind nur für berechtigte Benutzer abrufbar."
         : "Privater Videospeicher ist in dieser Umgebung noch nicht konfiguriert.";
-  }
-
-  if (!review && item.id.length > 0) {
-    void loadExerciseCatalogUsage(item.id);
-    void loadExerciseCatalogPrivateMedia(item.id);
-  } else {
-    resetExerciseCatalogUsagePanel();
-    resetExerciseCatalogMediaPanel();
   }
 
   exerciseCatalogEditorDirty = false;
@@ -2066,6 +2068,7 @@ function closeExerciseCatalogEditor(force = false) {
   ) {
     return false;
   }
+  invalidateExerciseCatalogDetailReads();
   exerciseCatalogSelectedId = null;
   exerciseCatalogSelectedSnapshot = null;
   exerciseCatalogCloneSourceId = null;
@@ -2184,20 +2187,37 @@ function resetExerciseCatalogUsagePanel() {
   }
 }
 
-async function loadExerciseCatalogUsage(exerciseId) {
-  const generation = exerciseCatalogSessionGeneration;
+function invalidateExerciseCatalogDetailReads() {
+  exerciseCatalogUsageRead += 1;
+  exerciseCatalogMediaRead += 1;
   resetExerciseCatalogUsagePanel();
-  if (!exerciseCatalogFeatures.usageHistory || !exerciseId) return;
+  resetExerciseCatalogMediaPanel();
+  if (elements.exerciseCatalogMediaUpload) elements.exerciseCatalogMediaUpload.hidden = true;
+}
+
+function exerciseCatalogDetailReadAllowed(exerciseId) {
+  return Boolean(exerciseId) && exerciseCatalogSelectedId === exerciseId &&
+    !exerciseCatalogEditorReviewMode && elements.exerciseCatalogEditor?.hidden === false;
+}
+
+async function loadExerciseCatalogUsage(exerciseId) {
+  if (!exerciseCatalogDetailReadAllowed(exerciseId)) return;
+  const generation = exerciseCatalogSessionGeneration;
+  const read = ++exerciseCatalogUsageRead;
+  const current = () => generation === exerciseCatalogSessionGeneration &&
+    read === exerciseCatalogUsageRead && exerciseCatalogDetailReadAllowed(exerciseId);
+  resetExerciseCatalogUsagePanel();
+  if (!exerciseCatalogFeatures.usageHistory) return;
+  if (elements.exerciseCatalogUsageSummary) {
+    elements.exerciseCatalogUsageSummary.textContent = "Verwendung wird geladen …";
+  }
   try {
     const payload = await requestJson(
       "/api/modules/exercise-catalog/" +
         encodeURIComponent(exerciseId) +
         "/usage",
     );
-    if (
-      generation !== exerciseCatalogSessionGeneration ||
-      exerciseCatalogSelectedId !== exerciseId
-    ) return;
+    if (!current()) return;
     const summary = payload?.summary;
     const events = Array.isArray(payload?.events) ? payload.events : [];
     if (elements.exerciseCatalogUsageSummary) {
@@ -2230,7 +2250,7 @@ async function loadExerciseCatalogUsage(exerciseId) {
       }
     }
   } catch {
-    if (generation !== exerciseCatalogSessionGeneration) return;
+    if (!current()) return;
     if (elements.exerciseCatalogUsageSummary) {
       elements.exerciseCatalogUsageSummary.textContent =
         "Verwendung konnte nicht geladen werden.";
@@ -2277,19 +2297,23 @@ function resetExerciseCatalogMediaPanel() {
 }
 
 async function loadExerciseCatalogPrivateMedia(exerciseId) {
+  if (!exerciseCatalogDetailReadAllowed(exerciseId)) return;
   const generation = exerciseCatalogSessionGeneration;
+  const read = ++exerciseCatalogMediaRead;
+  const current = () => generation === exerciseCatalogSessionGeneration &&
+    read === exerciseCatalogMediaRead && exerciseCatalogDetailReadAllowed(exerciseId);
   resetExerciseCatalogMediaPanel();
-  if (!exerciseId) return;
+  if (elements.exerciseCatalogMediaUpload) elements.exerciseCatalogMediaUpload.hidden = true;
+  if (elements.exerciseCatalogMediaHint) {
+    elements.exerciseCatalogMediaHint.textContent = "Private Videos werden geladen …";
+  }
   try {
     const payload = await requestJson(
       "/api/modules/exercise-catalog/" +
         encodeURIComponent(exerciseId) +
         "/private-media",
     );
-    if (
-      generation !== exerciseCatalogSessionGeneration ||
-      exerciseCatalogSelectedId !== exerciseId
-    ) return;
+    if (!current()) return;
     const media = Array.isArray(payload?.media) ? payload.media : [];
     if (elements.exerciseCatalogMediaHint) {
       elements.exerciseCatalogMediaHint.textContent =
@@ -2303,7 +2327,7 @@ async function loadExerciseCatalogPrivateMedia(exerciseId) {
     }
     renderExerciseCatalogPrivateMedia(exerciseId, media);
   } catch (error) {
-    if (generation !== exerciseCatalogSessionGeneration) return;
+    if (!current()) return;
     if (elements.exerciseCatalogMediaHint) {
       elements.exerciseCatalogMediaHint.textContent =
         error?.status === 503

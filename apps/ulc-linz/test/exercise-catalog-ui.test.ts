@@ -24,6 +24,118 @@ describe("ULC E6C exercise catalog UI", () => {
     expect(script).toContain("exerciseCatalogVocabulary=management?vocabulary.slice():[];");
   });
 
+  it("AP19 loads supplemental detail data only on tab entry and discards stale reads", async () => {
+    const script = ULC_EXERCISE_CATALOG_SCRIPT;
+    const source = (start: string, end: string) => {
+      const first = script.indexOf(start);
+      const last = script.indexOf(end, first + start.length);
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(last).toBeGreaterThan(first);
+      return script.slice(first, last);
+    };
+    const populate = source("function populateExerciseCatalogEditor(", "function closeExerciseCatalogEditor(");
+    expect(populate).toContain("invalidateExerciseCatalogDetailReads();");
+    expect(populate).toContain('setExerciseCatalogEditorTab("basis");');
+    expect(populate).not.toContain("loadExerciseCatalogUsage(");
+    expect(populate).not.toContain("loadExerciseCatalogPrivateMedia(");
+    expect(source("function closeExerciseCatalogEditor(", "function resetExerciseCatalogSessionState("))
+      .toContain("invalidateExerciseCatalogDetailReads();");
+
+    type Pending = { path: string; resolve(value: unknown): void; reject(error: Error): void };
+    const requests: Pending[] = [];
+    const renderedMedia: unknown[] = [];
+    const elements = {
+      exerciseCatalogEditor: { hidden: true },
+      exerciseCatalogUsageSummary: { textContent: "" },
+      exerciseCatalogUsageList: { replaceChildren() {} },
+      exerciseCatalogMediaHint: { textContent: "" },
+      exerciseCatalogMediaList: { replaceChildren() { renderedMedia.length = 0; } },
+      exerciseCatalogMediaUpload: { hidden: true },
+    };
+    const api = runInNewContext(
+      [
+        'let exerciseCatalogEditorTab="basis", exerciseCatalogUsageRead=0, exerciseCatalogMediaRead=0;',
+        'let exerciseCatalogSessionGeneration=0, exerciseCatalogSelectedId=null, exerciseCatalogEditorReviewMode=false;',
+        'let exerciseCatalogCanEdit=true; const exerciseCatalogFeatures={usageHistory:true};',
+        source("function setExerciseCatalogEditorTab(", "function bindExerciseCatalogSwipe("),
+        source("function resetExerciseCatalogUsagePanel(", "async function recordExerciseCatalogUsage("),
+        source("function resetExerciseCatalogMediaPanel(", "function renderExerciseCatalogPrivateMedia("),
+        '({tab:setExerciseCatalogEditorTab, open(id, review=false){invalidateExerciseCatalogDetailReads();exerciseCatalogSelectedId=id;exerciseCatalogEditorReviewMode=review;elements.exerciseCatalogEditor.hidden=false;setExerciseCatalogEditorTab("basis");}, close(){invalidateExerciseCatalogDetailReads();exerciseCatalogSelectedId=null;elements.exerciseCatalogEditor.hidden=true;}, logout(){exerciseCatalogSessionGeneration++;this.close();}, readOnly(){exerciseCatalogCanEdit=false;}})',
+      ].join("\n"),
+      {
+        elements,
+        document: { querySelectorAll: () => [], querySelector: () => null },
+        requestJson: (path: string) => new Promise<unknown>((resolve, reject) => requests.push({ path, resolve, reject })),
+        renderExerciseCatalogPrivateMedia: (_id: string, media: unknown[]) => renderedMedia.push(...media),
+      },
+    ) as { tab(tab: string): void; open(id: string | null, review?: boolean): void; close(): void; logout(): void; readOnly(): void };
+    const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const usage = "/api/modules/exercise-catalog/e1/usage";
+    const media = "/api/modules/exercise-catalog/e1/private-media";
+    api.open("e1");
+    api.tab("instructions");
+    api.tab("parameters");
+    expect(requests).toHaveLength(0); // detail-only: two GETs eliminated
+    api.tab("usage");
+    api.tab("usage");
+    expect(requests.map((request) => request.path)).toEqual([usage]);
+    requests[0]!.resolve({ summary: { usageCount: 2 }, events: [] });
+    await settled();
+    expect(elements.exerciseCatalogUsageSummary.textContent).toContain("2 Verwendung(en)");
+    api.tab("media");
+    expect(requests.map((request) => request.path)).toEqual([usage, media]);
+    expect(elements.exerciseCatalogMediaUpload.hidden).toBe(true);
+    api.tab("basis");
+    api.tab("media"); // refresh, not a stale cache
+    expect(requests).toHaveLength(3);
+    requests[2]!.resolve({ available: true, media: ["latest"] });
+    await settled();
+    requests[1]!.reject(new Error("old error"));
+    await settled();
+    expect(renderedMedia).toEqual(["latest"]);
+    expect(elements.exerciseCatalogMediaUpload.hidden).toBe(false);
+    expect(elements.exerciseCatalogMediaHint.textContent).toContain("berechtigte Benutzer");
+
+    api.tab("usage");
+    api.close();
+    api.open("e1"); // same ID, distinct editor lifetime
+    api.tab("usage");
+    requests[4]!.resolve({ summary: { usageCount: 5 }, events: [] });
+    await settled();
+    requests[3]!.resolve({ summary: { usageCount: 99 }, events: [] });
+    await settled();
+    expect(elements.exerciseCatalogUsageSummary.textContent).toContain("5 Verwendung(en)");
+    api.tab("media");
+    api.logout();
+    api.open("e1");
+    requests[5]!.resolve({ available: true, media: ["previous session"] });
+    await settled();
+    expect(renderedMedia).toEqual([]);
+    expect(elements.exerciseCatalogMediaUpload.hidden).toBe(true);
+    api.open(null); // new / clone
+    api.tab("usage");
+    api.tab("media");
+    api.open("e1", true); // import review
+    api.tab("usage");
+    api.tab("media");
+    expect(requests).toHaveLength(6);
+
+    api.open("e1");
+    api.readOnly();
+    api.tab("media");
+    requests[6]!.resolve({ available: true, media: ["read only"] });
+    await settled();
+    expect(renderedMedia).toEqual(["read only"]);
+    expect(elements.exerciseCatalogMediaUpload.hidden).toBe(true);
+    api.tab("basis");
+    api.tab("media");
+    requests[7]!.reject(new Error("not available"));
+    await settled();
+    expect(renderedMedia).toEqual([]);
+    expect(elements.exerciseCatalogMediaUpload.hidden).toBe(true);
+    expect(elements.exerciseCatalogMediaHint.textContent).toContain("konnten nicht geladen werden");
+  });
+
   it("B40 submits only currently visible filtered exercise IDs for export", () => {
     const script = ULC_EXERCISE_CATALOG_SCRIPT;
     expect(script).toContain(
