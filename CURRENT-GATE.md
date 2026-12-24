@@ -1,11 +1,13 @@
 # AppBasis – Current Gate
 
-## AKTUELL: ULC Linz – AP18 (21.12.2026)
+## AKTUELL: ULC Linz – AP20 (24.12.2026)
 
 - **Operative Aufgaben, Abnahmen und offene Restrisiken:** [Issue #716](https://github.com/martinirrgeher-cloud/appbasis/issues/716). Main-SHA, CI, Review und reale Release-Identität vor Freigaben live prüfen.
 - [AP15 abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7910794498): V26, 78 Tabellen, Fachabnahme und isolierter Offline-Restore PASS.
 - AP18: historische PRs und Issues konsolidiert; [Branch-Inventur abgeschlossen, Löschung zurückgestellt](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7915722660). Keine Branch-Löschung.
-- [Gruppenbezogene Kalenderrechte](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7911075253) offen; #513 erhalten. Sicherheitskritische Umsetzung und Abnahme separat.
+- [AP18 einschließlich gruppenbezogener Kalenderrechte abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8046582687): Fachabnahme PASS, #513 geschlossen ohne Merge, Branch erhalten.
+- AP19.2 (#1047) pausiert; keine Vermischung mit AP20.
+- [AP20-Review-Policy](docs/ulc-linz/AP20-REVIEW-POLICY-CANDIDATE.md): FAST/STANDARD mit gezieltem Chat-Diff-Review und bestehender CI, CRITICAL unabhängig zu prüfen. Erst nach exakter unabhängiger Policy-Abnahme und separatem Merge-GO wirksam; kein automatisches Deployment.
 - [Erhaltene Sicherheitsreste](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7914775284) und [historische Featurekandidaten](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7914804017) bleiben maßgeblich; #969 separat prüfen.
 - [AP9 abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7850520260) im reduzierten Umfang: V24-Backup/isolierter Restore und manuelle Session-Prüfung PASS, externes Monitoring gestrichen.
 - [AP10 abgeschlossen](https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7852002560) im reduzierten Umfang: AP10.6 source-only, AP10.7 gestrichen, keine technische Branch-Schutz-Durchsetzung und kein produktiver Rollback-PASS; quantitative Beschleunigung noch nicht nachgewiesen.

@@ -13,7 +13,7 @@ Kein Release durch Merge, Push oder diese Dokumentation. Jeder Provider-Write er
 
 ## Produktionsrelease – aktueller Ablauf
 
-1. Fachliche Änderung einschließlich vollständiger relevanter Tests als geprüften PR, unabhängiger Review auf **exaktem letzten PR-HEAD**, grüner PR-CI; technisch kontrollierter Squash-Merge nach `main` und erneute Main-Push-CI.
+1. Fachliche Änderung einschließlich vollständiger relevanter Tests als geprüften PR, erforderlicher unabhängiger Review auf **exaktem letzten PR-HEAD** (CRITICAL; AP20 nur nach nachgewiesener Policy-Aktivierung für FAST/STANDARD mit exakt gebundenem Scope-Beleg), grüner PR-CI; technisch kontrollierter Squash-Merge nach `main` und erneute Main-Push-CI.
 2. Die bestehende V2-Admission liest den **tatsächlich letzten signierten Produktions-Receipt**, die aktuelle Worker-Version und den gesamten Diff seit diesem SHA. Sie prüft PR-/Review-/CI-Nachweise und Risikostufe. **Kein alter `current.json`-Pin und keine historische Runbook-Version als aktuelle Live-Quelle verwenden.**
 3. Erst danach Production-only-Workflow **auf `main`** einmalig starten: `confirmation=ULC-PRODUCTION-ONLY-APPROVED`, geschützte Umgebung `m4-dr`, separater Betreiberentscheid. Vor Cloudflare-Writes: Live-Origin/-Bindings, Auth, Preview-Isolation, mindestens ein frisches signiertes K2-Backup (48 h), Datenbank-/Rollen-/Schema-Lesebereitschaft.
 4. Eine neue Worker-Version ohne Traffic hochladen, vor Umschaltung erneut prüfen, dann exakt geprüfte Version zu 100 % auf Production schalten; Readback/HTTP-Smokes und erfolgreichen GitHub-Deployment-Receipt dokumentieren. Praktische Funktionsabnahme separat.
@@ -251,3 +251,8 @@ runtime on V26 and V27, plus negative paths. This test is intentionally
 part of the existing required CI, not an additional workflow. For future
 schema overlays, verify the Worker-first runtime on the predecessor and
 target in this same real-role test before independently reviewing admission.
+
+
+## AP20 – Review-Risiko getrennt von Release-Risiko
+
+Der auf Main erst nach unabhängiger Abnahme und explizitem Merge-GO wirksame AP20-Vertrag erlaubt zusätzliche **noncritical** direkte und kumulierte Quelländerungen mit authentifiziertem, vor Merge unverändert erstelltem Owner-Scope-Kommentar, exaktem Base/HEAD/Blob-Inventar, unabhängiger Git-Tree- und PR-/Main-CI-Verifikation sowie konservativer Pfad-/Diff-Prüfung. Kein unabhängiges Review für diese FAST-/STANDARD-Segmente. Der Runner muss dieselbe Policy-Datei bereits im vorhergehenden Main-Tree nachweisen; kein rückwirkender Einsatz und keine Selbstbefreiung bei Policy-Einführung. Mischpakete mit Sicherheits-/Auth-/SQL-/Policy-Änderungen bleiben unabhängig zu prüfen. Review- und Release-Risiko sind getrennt: eine kumulierte, unabhängig geprüfte AP20-Quellwartung + noncritical App-Änderung bleibt als Ganzes beim bestehenden CRITICAL-Releaseprozess mit exaktem SHA-GO. Reine Policy-Wartung ist kein auslieferbarer Worker-Release. Alle früheren geprüften Ketten, unabhängigen Review-Nachweise, CI, Live-/Auth-/Origin-/DB-/Backup-/Restore-/Traffic-/Receipt-Gates unverändert; siehe [AP20-Vertrag](../docs/ulc-linz/AP20-REVIEW-POLICY-CANDIDATE.md).

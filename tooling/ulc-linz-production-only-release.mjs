@@ -17,6 +17,7 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {AP20_POLICY_PATH,hasAp20Assessment,reviewInventoryDigest,isAp20PatchNoncritical,verifyAp20ReviewAdmission} from "./ulc-linz-production-only-ap20.mjs";
 import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,
   AP18_CALENDAR_HEAD,AP18_CALENDAR_TREE,AP18_APP_TREE,AP18_POLICY_PATHS,
   ap18ExactPaths,isAp18RetiredHistory,ap18ProductionDbShape}
@@ -185,6 +186,50 @@ export function verifyAdditiveSourceTree({prNumber,reviewHead,mergedSha,previous
       "additive migration requires regular non-executable source blobs");
   }
   return true;
+}
+// The noncritical lane can only be used after the exact policy source
+// exists on the preceding Main commit. The introducing PR cannot waive its
+// own review, nor can this rule be retroactively applied to old PRs.
+export function readAp20ReviewEvidence({pr,previousSha,mergedSha,files,targetSha,
+  verifiedPRGates,reviews,comments,issueComments,runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
+  if(!hasAp20Assessment(issueComments)||verifiedPRGates!==true||
+    !Array.isArray(reviews)||reviews.length!==0||!Array.isArray(comments)||comments.length!==0||
+    issueComments.length>=100||issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]")||
+    !SHA.test(previousSha||"")||!SHA.test(mergedSha||"")||!SHA.test(targetSha||"")||
+    !Array.isArray(files)||files.length===0||files.length>150)return undefined;
+  const entry=(sha,path)=>{
+    const row=runGit("--literal-pathspecs","ls-tree",sha,"--",path).trim();
+    if(row==="")return null;
+    const match=/^(100644) blob ([a-f0-9]{40})\t([^\n]+)$/.exec(row);
+    must(match&&match[3]===path,"AP20 non-regular or ambiguous source blob");
+    return {mode:match[1],sha:match[2]};
+  };
+  // Predecessor and current admission must contain identical policy code.
+  const priorPolicy=entry(previousSha,AP20_POLICY_PATH);
+  const targetPolicy=entry(targetSha,AP20_POLICY_PATH);
+  if(!priorPolicy||!targetPolicy||priorPolicy.sha!==targetPolicy.sha)return undefined;
+  if(runGit("show","-s","--format=%P",mergedSha).trim()!==previousSha)return undefined;
+  // Validate path/status/type and compute the exact immutable assessment
+  // inventory from the preceding Main and the merged candidate.
+  const inventory=files.map(({path,status})=>{
+    if(!["A","M"].includes(status)||typeof path!=="string"||
+      !/^[a-zA-Z0-9_./-]+$/.test(path)||path.includes("..")||path.startsWith("/"))
+      return {path,status};
+    const before=entry(previousSha,path),after=entry(mergedSha,path);
+    return {path,status,beforeSha:before?.sha??null,afterSha:after?.sha??null,
+      beforeMode:before?.mode??null,afterMode:after?.mode??null};
+  });
+  try{reviewInventoryDigest({baseSha:previousSha,headSha:pr.head.sha,changes:inventory});}
+  catch{return undefined;}
+  const verifiedTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
+    mergedSha,previousSha,files,runGit,fetchPullRef});
+  const patchProofs=files.map(({path,status})=>({path,status,noncritical:isAp20PatchNoncritical(
+    runGit("--literal-pathspecs","diff","--no-renames","--no-ext-diff","--no-textconv","--no-color",
+      "--unified=0","--diff-algorithm=myers","--no-indent-heuristic",previousSha,mergedSha,"--",path))}));
+  const reviewEvidence={baseSha:previousSha,headSha:pr.head.sha,mergedSha,inventory,patchProofs,
+    verifiedTree,verifiedPRGates,policyAlreadyPresent:true};
+  return verifyAp20ReviewAdmission({pr,previousSha,mergedSha,changes:files,reviewEvidence,
+    reviews,comments,issueComments})?reviewEvidence:undefined;
 }
 /** AP13.2 may have multiple reviewed PR commits; the release itself still
  * requires one direct, identical squash of the signed production baseline. */
@@ -691,17 +736,27 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         });
+      const ap20ReviewEvidence=!verifiedReview&&postV27Maintenance&&!reconciled&&
+        !ap18Candidate&&!ap15Candidate&&!ap14Candidate&&!ap13Recovery&&!ap12Candidate&&
+        !v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
+        !f3Candidate&&!f31RetryCandidate&&!f2Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
+        declarations.length===0&&oldMainCi===true
+        ?readAp20ReviewEvidence({pr:prior,previousSha:preceding,mergedSha:segmentSha,
+          targetSha:sha,files:priorChanges,verifiedPRGates,reviews:oldReviews,
+          comments:oldComments,issueComments:oldIssueComments}):undefined;
+      const ap20Review=ap20ReviewEvidence?{reviewEvidence:ap20ReviewEvidence,
+        reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments}:undefined;
       const quotaOnly=pinnedDocs&&isAp12QuotaOnly({pr:prior,changes:priorChanges,
         reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments});
       must(verifiedPRGates===true&&
-        (verifiedReview===true||verifiedRetiredHistory===true||verifiedMergedReview===true||quotaOnly||
+        (verifiedReview===true||verifiedRetiredHistory===true||verifiedMergedReview===true||ap20Review!==undefined||quotaOnly||
           (verifiedDocumentationTree===true&&verifiedDocumentationReview===true)||
           knownP1===true||knownF11Finding===true||
           verifiedVl05F1===true||verifiedVl05Findings===true||verifiedF3Finding===true)&&
         (oldMainCi===true||verifiedCancelledCI===true),
         "V2 predecessor #"+String(prior.number)+
           " lacks exact-head/merged-Main independent review, PR gates or valid Main-CI");
-      const verifiedSourceTree=ap18Candidate
+      const verifiedSourceTree=ap20Review?true:ap18Candidate
         ?verifyAp18HistorySourceTree({prNumber:prior.number,reviewHead:prior.head.sha,
           mergedSha:segmentSha,previousSha:preceding,files:priorChanges})
         :pinnedDocs||(opsCandidate&&inertDocs)
@@ -720,7 +775,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
         ...(ap18Candidate?{verifiedRetiredHistory,tree:git("rev-parse",segmentSha+"^{tree}").trim()}:{}),
         ...(ap13Recovery||ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
         verifiedDocumentationTree,verifiedDocumentationReview,
-        verifiedPRGates,verifiedReview,verifiedMergedReview,
+        verifiedPRGates,verifiedReview,verifiedMergedReview,...(ap20Review?{ap20Review}:{}),
         verifiedKnownP1:knownP1,verifiedKnownF11Finding:knownF11Finding,
         verifiedVl05F1,verifiedVl05Findings,verifiedF3Finding,
         verifiedMainCI:oldMainCi,verifiedCancelledCI});
@@ -884,7 +939,17 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
           mergedSha:sha,previousSha:base,files:changes})};
     }
   }
-  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,
+  const ap20Mode=!maintenanceEvidence||
+    (maintenanceEvidence.mode===OPS_MODE&&postV27Maintenance)||
+    maintenanceEvidence.mode==="reviewed-bounded-app-chain";
+  const ap20Base=maintenanceEvidence?compare.commits.at(-2)?.sha:baseline.sourceSha;
+  const ap20Review=postV27Maintenance&&!reconciled&&ap20Mode&&!additiveEvidence&&
+    !ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!v27Evidence&&
+    !presentation&&declarations.length===0&&mainCiPassed
+    ?readAp20ReviewEvidence({pr,previousSha:ap20Base,mergedSha:sha,targetSha:sha,
+      files:maintenanceEvidence?.finalChanges??changes,verifiedPRGates:verifiedFinalPRGates,
+      reviews,comments,issueComments}):undefined;
+  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO"),
     // The historical successful preflight itself proved the original exact

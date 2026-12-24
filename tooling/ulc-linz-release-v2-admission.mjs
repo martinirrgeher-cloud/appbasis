@@ -7,6 +7,7 @@ import {V27_MODE,verifyV27Admission} from "./ulc-linz-production-only-v27.mjs";
 import {AP18_MODE,verifyAp18Chain} from "./ulc-linz-production-only-ap18.mjs";
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {verifyAp20ReviewAdmission,isAp20CssPath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
 import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,verifyReviewedOpsChain} from "./ulc-linz-production-only-maintenance.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
@@ -220,7 +221,7 @@ const exactV3PolicyPaths=changes=>Array.isArray(changes)&&
   JSON.stringify(changes.map(x=>x.path).sort())===JSON.stringify(V3_POLICY_PATHS);
 export function verifyV2MaintenancePrefix({
   baseline,mainSha,compare,segments,finalChanges,finalPr,reviewedAppSafePath,
-  allowReviewedAppPrefix=false,allowV3Transition=false,
+  allowReviewedAppPrefix=false,allowV3Transition=false,finalAp20Review=false,
 }={}){
   must(typeof reviewedAppSafePath==="function"&&
     baseline&&SHA.test(baseline.sourceSha||"")&&SHA.test(mainSha||"")&&
@@ -243,18 +244,21 @@ export function verifyV2MaintenancePrefix({
   }
   let previous=baseline.sourceSha;
   let appPrefix=false,policyTransition=false,docsPrefix=false;
+  const ap20Paths=new Set();
   for(let i=0;i<segments.length;i++){
     const s=segments[i],commit=compare.commits[i]?.sha,pr=s?.pr;
     const inertDocs=allowReviewedAppPrefix&&!allowV3Transition&&
       isInertDocumentationChanges(s?.changes)&&s?.verifiedDocumentationTree===true&&
       s?.verifiedDocumentationReview===true;
+    const ap20=allowReviewedAppPrefix&&!allowV3Transition&&s?.ap20Review&&s.verifiedSourceTree===true&&
+      verifyAp20ReviewAdmission({...s.ap20Review,pr,previousSha:previous,mergedSha:commit,changes:s.changes});
     must(SHA.test(commit||"")&&commit!==previous&&s?.previousSha===previous&&
       pr?.merged===true&&typeof pr.merged_at==="string"&&
       pr.merge_commit_sha===commit&&pr.base?.ref==="main"&&
       pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
       pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&
       pr.user?.login==="martinirrgeher-cloud"&&SHA.test(pr.head?.sha||"")&&
-      s.verifiedPRGates===true&&(s.verifiedReview===true||inertDocs)&&
+      s.verifiedPRGates===true&&(s.verifiedReview===true||inertDocs||ap20)&&
       s.verifiedMainCI===true,
       "maintenance PR identity, linear ancestry, exact-head review or CI invalid");
     const testOnly=Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
@@ -266,8 +270,8 @@ export function verifyV2MaintenancePrefix({
       s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
     const reviewedApp=allowReviewedAppPrefix&&Array.isArray(s.changes)&&
       s.changes.length>0&&s.changes.length<=60&&s.changes.every(x=>
-        (x.status==="A"||x.status==="M")&&reviewedAppSafePath(x.path))&&
-      s.changes.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path)||
+        (x.status==="A"||x.status==="M")&&(reviewedAppSafePath(x.path)||(ap20&&isAp20CssPath(x.path))))&&
+      s.changes.some(x=>(ap20&&isAp20DeployablePath(x.path))||/^apps\/ulc-linz\/worker\//.test(x.path)||
         /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/src\//.test(x.path))&&
       ["FAST","STANDARD"].includes(classifyReleaseChanges(s.changes,{
         baseSha:previous,headSha:commit,
@@ -278,6 +282,7 @@ export function verifyV2MaintenancePrefix({
       exactV3PolicyPaths(s.changes);
     must(testOnly||reviewedApp||transition||inertDocs,
       "prefix must be proven inert docs or independently reviewed safe ULC tests/app source");
+    if(ap20&&reviewedApp)for(const x of s.changes)ap20Paths.add(x.path);
     docsPrefix ||= inertDocs;
     appPrefix ||= reviewedApp;
     policyTransition ||= transition;
@@ -285,14 +290,16 @@ export function verifyV2MaintenancePrefix({
   }
   must(finalChanges.length<=60&&
     finalChanges.every(x=>
-      (x.status==="A"||x.status==="M")&&reviewedAppSafePath(x.path)),
+      (x.status==="A"||x.status==="M")&&(reviewedAppSafePath(x.path)||
+        (finalAp20Review&&!allowV3Transition&&isAp20CssPath(x.path)))),
     "final maintenance PR contains forbidden protected source, workflow or deletions");
+  if(finalAp20Review&&!allowV3Transition)for(const x of finalChanges)ap20Paths.add(x.path);
   const risk=classifyReleaseChanges(finalChanges,{
     baseSha:previous,headSha:mainSha,
   }).risk;
   must((risk==="FAST"||risk==="STANDARD")&&
-    finalChanges.some(x=>x.status==="M"&&
-      /^apps\/ulc-linz\/worker\//.test(x.path)),
+    finalChanges.some(x=>(x.status==="M"&&/^apps\/ulc-linz\/worker\//.test(x.path))||
+      (finalAp20Review&&!allowV3Transition&&isAp20DeployablePath(x.path))),
     "maintenance must terminate in noncritical deployable app source");
   return Object.freeze({
     version:1,lastLiveSource:baseline.sourceSha,
@@ -301,6 +308,7 @@ export function verifyV2MaintenancePrefix({
     sourceMode:policyTransition?"reviewed-v3-policy-transition":
       docsPrefix?"reviewed-inert-docs-and-app-chain":
       appPrefix?"reviewed-bounded-app-chain":"reviewed-source-only-maintenance-then-app",
+    ...(ap20Paths.size?{ap20Paths:Object.freeze([...ap20Paths].sort())}:{}),
     seed:false,noProviderMutation:true,
   });
 }
@@ -996,7 +1004,7 @@ function verifyAp15WorkerAdmission({baseline,mainSha,pr,compare,changes,confirma
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation,ap20Review}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -1013,6 +1021,16 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     Array.isArray(compare.commits)&&compare.commits.length===1&&
     compare.commits[0]?.sha===mainSha;
+  const ap20Eligible=(!maintenanceEvidence&&oneSquash)||
+    maintenanceEvidence?.mode==="reviewed-bounded-app-chain"||
+    (maintenanceEvidence?.mode===OPS_MODE&&maintenanceEvidence.postV27===true);
+  const ap20Previous=maintenanceEvidence?compare?.commits?.at(-2)?.sha:baseline.sourceSha;
+  const ap20=ap20Review!==undefined&&ap20Eligible&&!v27&&!additiveEvidence&&!ap13Evidence&&
+    !ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!presentation&&
+    verifyAp20ReviewAdmission({pr,previousSha:ap20Previous,mergedSha:mainSha,
+      changes:maintenanceEvidence?.finalChanges??changes,reviewEvidence:ap20Review,
+      reviews,comments,issueComments});
+  must(ap20Review===undefined||ap20,"AP20 evidence is not authorized for this exact review scope");
   // One signed-source PR, or a bounded independently reviewed noncritical chain.
   const retirement=maintenanceEvidence?.mode==="tp01-reviewed-critical-retirement"
     ?verifyReviewedRetirementBridge({
@@ -1066,7 +1084,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     baseline,mainSha,compare,segments:maintenanceEvidence.segments,finalPr:pr,
     finalChanges:maintenanceEvidence.finalChanges,verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,
     postV27:maintenanceEvidence.postV27,verifiedFinalPRGates:maintenanceEvidence.verifiedFinalPRGates,
-    changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation}):null;
+    changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation,finalAp20Review:ap20}):null;
   const ap13Recovery=maintenanceEvidence?.mode===AP13_MODE;
   if(ap13Recovery){
     must(!additiveEvidence&&!ap13Evidence,"AP13 recovery must be isolated");
@@ -1096,7 +1114,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewedAppSafePath:safePath,
       allowReviewedAppPrefix:maintenanceEvidence.mode==="reviewed-bounded-app-chain"||
         maintenanceEvidence.mode==="reviewed-v3-policy-transition",
-      allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",
+      allowV3Transition:maintenanceEvidence.mode==="reviewed-v3-policy-transition",finalAp20Review:ap20,
     });
   must(oneSquash||ap18||ap15||ap14||ap13Recovery||ops!==null||additive!==null||maintenance!==null||retirement!==null||f11!==null||vl05!==null||f3!==null||f31Retry!==null||f2!==null||coordinated!==null||ap57!==null,
     "only independently reviewed single-source or exact pinned cumulative Main can release");
@@ -1110,7 +1128,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&
     presentation.base===baseline.sourceSha&&presentation.head===pr.head.sha&&presentation.main===mainSha&&
     !isInertDocumentationChanges(changes)&&!requiresIndependentReview(changes,presentation.sources);
-  must(reviewOk({pr,reviews,comments,issueComments})||
+  must(reviewOk({pr,reviews,comments,issueComments})||ap20||
     (layout&&comments.length===0&&reviews.length===0&&
       !issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]")),
     "missing independent review of exact merged PR head");
@@ -1136,9 +1154,12 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     must(changes.every(x=>!inertPaths.has(x.path)||x.status==="M"),
       "inert documentation has unexpected cumulative status");
     const appChanges=changes.filter(x=>!policyChanges.includes(x)&&!inertPaths.has(x.path));
-    must(appChanges.every(x=>(x.status==="A"||x.status==="M")&&safePath(x.path)),
+    const ap20Paths=new Set(maintenance.ap20Paths??[]);
+    must(appChanges.every(x=>(x.status==="A"||x.status==="M")&&
+      (safePath(x.path)||(ap20Paths.has(x.path)&&isAp20CssPath(x.path)))),
       "cumulative reviewed app chain contains a protected path or deletion");
-    must(appChanges.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path))&&
+    must(appChanges.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path)||
+      (ap20Paths.has(x.path)&&isAp20DeployablePath(x.path)))&&
       ["FAST","STANDARD"].includes(classifyReleaseChanges(appChanges,{
       baseSha:baseline.sourceSha,headSha:mainSha,
     }).risk), "cumulative reviewed app chain is not a noncritical app release");
@@ -1188,7 +1209,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
   if(!v27&&!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
-    must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))),
+    must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))||
+      (ap20&&isAp20CssPath(x.path))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
       baseSha:baseline.sourceSha,headSha:mainSha,
@@ -1230,6 +1252,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
+    ...(ap20?{reviewBasis:"verified-ap20-exact-scope"}:{}),
     ...(layout?{reviewBasis:changes.every(({path})=>functionalSortOnly(path,presentation.sources[path]?.before,presentation.sources[path]?.after))
       ?"verified-functional-sort-diff":"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),

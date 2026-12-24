@@ -7,11 +7,11 @@ import {
   isExactRetirementPrefix,verifyReviewedRetirementBridge,
 } from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import assert from "node:assert/strict";
-import {existsSync,readFileSync,mkdtempSync,rmSync,renameSync,writeFileSync} from "node:fs";
+import {existsSync,readFileSync,mkdtempSync,mkdirSync,rmSync,renameSync,writeFileSync} from "node:fs";
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -21,6 +21,7 @@ import "./ulc-linz-production-only-vl05.test.mjs";
 import "./ulc-linz-production-only-f3.test.mjs";
 import "./ulc-linz-production-only-additive.test.mjs";
 import "./ulc-linz-production-only-maintenance.test.mjs";
+import "./ulc-linz-production-only-ap20.test.mjs";
 import "./ulc-linz-production-only-ap12.test.mjs";
 import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
@@ -1555,3 +1556,44 @@ test("AP18 recovery reuses only the verified original version and signs original
 });
 
 import "./ulc-linz-production-only-v27.test.mjs";
+
+import {reviewInventoryDigest,AP20_POLICY_PATH} from "./ulc-linz-production-only-ap20.mjs";
+test("AP20 runner reads real Git trees, exact squash, patch and already-present policy",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"ulc-ap20-"));
+ const g=(...args)=>{const child=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
+   assert.equal(child.status,0,child.stderr||String(child.error));return child.stdout.trim();};
+ const path="apps/ulc-linz/worker/start-help-ui.ts";
+ try{
+  g("init","-q","-b","main");g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
+  mkdirSync(join(dir,"tooling"),{recursive:true});mkdirSync(join(dir,"apps/ulc-linz/worker"),{recursive:true});
+  writeFileSync(join(dir,path),"export const title = 'Help';\n");
+  g("add","-A");g("commit","-qm","Before policy");const old=g("rev-parse","HEAD");
+  writeFileSync(join(dir,AP20_POLICY_PATH),"// fixture policy\n");g("add","-A");g("commit","-qm","Reviewed policy");
+  const previousSha=g("rev-parse","HEAD");g("checkout","-qb","feature");
+  writeFileSync(join(dir,path),"export const title = 'Hilfe';\n");g("add","-A");g("commit","-qm","Feature");
+  const headSha=g("rev-parse","HEAD");g("update-ref","refs/pull/42/head",headSha);
+  g("checkout","-q","main");g("merge","--squash","feature");g("commit","-qm","Squash");
+  const mergedSha=g("rev-parse","HEAD");
+  const p={number:42,merged:true,created_at:"2026-12-24T09:00:00Z",merged_at:"2026-12-24T11:00:00Z",
+    merge_commit_sha:mergedSha,base:{ref:"main"},head:{sha:headSha,
+      repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}},
+    user:{login:"martinirrgeher-cloud"}};
+  const inventory=[{path,status:"M",beforeSha:g("rev-parse",previousSha+":"+path),
+    afterSha:g("rev-parse",mergedSha+":"+path),beforeMode:"100644",afterMode:"100644"}];
+  const assessment={prNumber:42,baseSha:previousSha,headSha,
+    inventorySha256:reviewInventoryDigest({baseSha:previousSha,headSha,changes:inventory}),diffReviewed:true,
+    authorizationChanged:false,dataAccessChanged:false,dataWriteChanged:false,schemaChanged:false,
+    securityControlsChanged:false,releasePolicyChanged:false,testProtectionReduced:false,uncertainScope:false};
+  const request={pr:p,previousSha,mergedSha,targetSha:mergedSha,files:[{path,status:"M"}],verifiedPRGates:true,
+    reviews:[],comments:[],issueComments:[{id:1,user:{login:"martinirrgeher-cloud",type:"User"},author_association:"OWNER",
+      created_at:"2026-12-24T10:00:00Z",updated_at:"2026-12-24T10:00:00Z",
+      body:"<!-- ulc-ap20-scope:v1 "+JSON.stringify(assessment)+" -->"}],
+    runGit:g,fetchPullRef:ref=>g("fetch","--no-tags","--refmap=",".",ref)};
+  assert.equal(readAp20ReviewEvidence(request)?.verifiedTree,true);
+  assert.equal(readAp20ReviewEvidence({...request,previousSha:old}),undefined);
+  assert.equal(readAp20ReviewEvidence({...request,targetSha:old}),undefined);
+  assert.equal(readAp20ReviewEvidence({...request,verifiedPRGates:false}),undefined);
+  g("update-ref","refs/pull/42/head",previousSha);
+  assert.throws(()=>readAp20ReviewEvidence(request),/retained reviewed PR ref SHA differs/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
