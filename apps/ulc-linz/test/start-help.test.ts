@@ -39,3 +39,23 @@ describe("ULC start help", () => {
     expect(help).toContain("ab-disclosure");
   });
 });
+
+describe("AP21 help topic navigation", () => {
+  it("uses one native disclosure group for the five existing topics", () => {
+    const start = ULC_LINZ_APP_HTML.indexOf('id="ulc-quick-help"');
+    const end = ULC_LINZ_APP_HTML.indexOf('data-app-section="masterdata"');
+    const help = ULC_LINZ_APP_HTML.slice(start, end);
+    const topics = [...help.matchAll(/<details class="ulc-help__topic"([^>]*)>/g)];
+    expect(topics).toHaveLength(5);
+    for (const topic of topics) {
+      expect(topic[1]).toBe(' name="ulc-start-help-topics"');
+    }
+    expect(help.match(/<summary class="ulc-help__summary ab-disclosure">/g)).toHaveLength(5);
+    expect(help).not.toMatch(/<details[^>]*\sopen(?:[\s=>])/);
+  });
+
+  it("keeps the existing steps readable on narrow displays", () => {
+    expect(ULC_LINZ_APP_CSS).toMatch(/\.ulc-help__body\s*\{[^}]*font-size:\s*\.95rem;[^}]*line-height:\s*1\.6;/);
+    expect(ULC_LINZ_APP_CSS).toMatch(/@media \(max-width: 400px\)\s*\{[\s\S]*?\.ulc-help__body\s*\{[^}]*font-size:\s*1rem;/);
+  });
+});
