@@ -1631,6 +1631,39 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
   }
   d.runs=[];d.statuses=[{...originalStatuses[0],state:"failure"}];
   assert.deepEqual(await selectAutomaticReviewRoute(hidden),{});
+  // R1: the exact same mechanical CSS proof is required with an authentic
+  // independent review, but AP20 history is no longer a prerequisite.
+  // A stale/failed/missing review never converts a veto into a waiver.
+  const independentReport=summary(headSha);
+  const reviewCases=[[],request.issueComments];
+  for(const ownerComments of reviewCases){
+    for(const history of [[],[{...originalStatuses[0],state:"failure"}]]){
+      d.statuses=history;
+      const independentlyReviewedComments=[...ownerComments,independentReport];
+      const independentlyReviewedRoute={...route,issueComments:independentlyReviewedComments,
+        github:()=>{throw Error("independent CSS review must not need AP20 history");}};
+      const selectedReview=await selectAutomaticReviewRoute(independentlyReviewedRoute);
+      assert.equal(selectedReview.ap20Review,undefined);
+      assert.equal(selectedReview.presentation?.verifiedTree,true);
+      assert.equal(selectedReview.presentation?.ap20HistoryClear,false);
+      const reviewedCandidate={...candidate,ap20Review:undefined,presentation:selectedReview.presentation,
+        issueComments:independentlyReviewedComments};
+      const independentlyAdmitted=admitV2Release(reviewedCandidate);
+      assert.equal(independentlyAdmitted.sourceMode,"reviewed-app-only");
+      assert.equal(independentlyAdmitted.reviewBasis,undefined);
+      // The exact independent review is mandatory for this proof when the
+      // AP20 absence proof is false, even if somebody supplies the proof.
+      assert.throws(()=>admitV2Release({...reviewedCandidate,issueComments:ownerComments}),/STOP/);
+      assert.throws(()=>admitV2Release({...reviewedCandidate,issueComments:[...ownerComments,summary(previousSha)]}),/STOP/);
+      assert.throws(()=>admitV2Release({...reviewedCandidate,presentation:{...selectedReview.presentation,verifiedTree:false}}),/STOP/);
+      assert.throws(()=>admitV2Release({...reviewedCandidate,presentation:{...selectedReview.presentation,verifiedPRGates:false}}),/STOP/);
+      assert.throws(()=>admitV2Release({...reviewedCandidate,presentation:{...selectedReview.presentation,
+        sources:{[path]:{before:route.readText(previousSha,path),after:".toolbar { display:none; }"}}}}),/STOP/);
+    }
+  }
+  d.statuses=[{...originalStatuses[0],state:"failure"}];
+  assert.deepEqual(await selectAutomaticReviewRoute(hidden),{});
+  assert.deepEqual(await selectAutomaticReviewRoute({...hidden,issueComments:[summary(previousSha)]}),{});
   d.statuses=[];
   assert.deepEqual(await selectAutomaticReviewRoute({...hidden,github:async key=>key.includes("/runs?")?{total_count:1000,workflow_runs:[]}:hidden.github(key)}),{});
   d.statuses=originalStatuses;d.runs=originalRuns;

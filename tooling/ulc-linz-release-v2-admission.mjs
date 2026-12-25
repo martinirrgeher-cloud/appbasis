@@ -1125,12 +1125,14 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
   const layout=oneSquash&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
-    presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&presentation.ap20HistoryClear===true&&!hasAp20Intent(issueComments)&&
+    presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&
     presentation.base===baseline.sourceSha&&presentation.head===pr.head.sha&&presentation.main===mainSha&&
     !isInertDocumentationChanges(changes)&&!requiresIndependentReview(changes,presentation.sources);
-  must(reviewOk({pr,reviews,comments,issueComments})||ap20||
-    (layout&&comments.length===0&&reviews.length===0&&
-      !issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]")),
+  const independentReview=reviewOk({pr,reviews,comments,issueComments});
+  const layoutWaiver=layout&&presentation.ap20HistoryClear===true&&!hasAp20Intent(issueComments)&&
+    comments.length===0&&reviews.length===0&&
+    !issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]");
+  must(independentReview||ap20||layoutWaiver,
     "missing independent review of exact merged PR head");
   must(Array.isArray(changes)&&changes.length>0&&changes.length<=150,
     "missing or excessive release diff");
@@ -1209,7 +1211,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
   if(!v27&&!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
-    must(changes.every(x=>safePath(x.path)||(layout&&x.path.endsWith(".css"))||
+    must(changes.every(x=>safePath(x.path)||(layout&&(independentReview||layoutWaiver)&&x.path.endsWith(".css"))||
       (ap20&&isAp20CssPath(x.path))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -1253,7 +1255,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(ap20?{reviewBasis:"verified-ap20-exact-scope"}:{}),
-    ...(layout?{reviewBasis:changes.every(({path})=>functionalSortOnly(path,presentation.sources[path]?.before,presentation.sources[path]?.after))
+    ...(layoutWaiver?{reviewBasis:changes.every(({path})=>functionalSortOnly(path,presentation.sources[path]?.before,presentation.sources[path]?.after))
       ?"verified-functional-sort-diff":"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
     sourceMode:v27?V27_MODE:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:

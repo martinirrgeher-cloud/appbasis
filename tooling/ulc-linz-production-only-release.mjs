@@ -285,18 +285,24 @@ export async function selectAutomaticReviewRoute({pr,baseline,sha,compare,change
     verifiedPRGates:verifiedFinalPRGates,reviews,comments,issueComments,runGit,readBlob,fetchPullRef,github:readGithub});
   if(ap20Review)return {ap20Review};
   if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
-    !v27Evidence&&oneSquash&&reviews?.length===0&&comments?.length===0&&Array.isArray(issueComments)&&
-    !issueComments.some(x=>x?.user?.login==="chatgpt-codex-connector[bot]")&&
-    changes.length>0&&changes.length<=150&&changes.every(x=>x.status==="M"&&presentationPath(x.path))){
+    !v27Evidence&&oneSquash&&changes.length>0&&changes.length<=150&&changes.every(x=>x.status==="M"&&presentationPath(x.path))){
     const base=baseline.sourceSha,head=pr.head.sha;
     const sources=Object.fromEntries(changes.map(({path})=>[path,{
       before:readText(base,path),after:readText(sha,path),
     }]));
-    if(!requiresIndependentReview(changes,sources)&&await historicalAp20Clear({
-      pr,previousSha:base,issueComments,runGit,github:readGithub})){
-      return {presentation:{base,head,main:sha,sources,verifiedPRGates:verifiedFinalPRGates,ap20HistoryClear:true,
-        verifiedTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:head,mergedSha:sha,
-          previousSha:base,files:changes,runGit,fetchPullRef})}};
+    if(!requiresIndependentReview(changes,sources)){
+      // Mechanical CSS admission and review exemption are separate. A valid
+      // independent review may use the proof even if AP20 was vetoed. Only
+      // a review-free route needs a proven absence of AP20 history.
+      const independentReview=verifyV2SourceChainReview({pr,reviews,comments,issueComments});
+      const ap20HistoryClear=!independentReview&&reviews.length===0&&comments.length===0&&
+        !issueComments.some(x=>x?.user?.login==="chatgpt-codex-connector[bot]")&&
+        await historicalAp20Clear({pr,previousSha:base,issueComments,runGit,github:readGithub});
+      if(independentReview||ap20HistoryClear){
+        return {presentation:{base,head,main:sha,sources,verifiedPRGates:verifiedFinalPRGates,ap20HistoryClear,
+          verifiedTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:head,mergedSha:sha,
+            previousSha:base,files:changes,runGit,fetchPullRef})}};
+      }
     }
   }
   return {};
