@@ -82,7 +82,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Parse EXACT workflow YAML without executing it
         run: |
-          ruby -e "require 'yaml'; ARGV.each { |p| YAML.parse_file(p) }" .github/workflows/ulc-linz-production-only-release.yml .github/workflows/ulc-linz-production-only-reconcile.yml
+          ruby -e "require 'yaml'; ARGV.each { |p| YAML.parse_file(p) }" .github/workflows/ulc-linz-production-only-release.yml .github/workflows/ulc-linz-production-only-reconcile.yml .github/workflows/ulc-linz-production-only-ap20-decision.yml
       - name: Test provider-free operator, source, route, saved-state and deployment fences
         run: |
           set -euo pipefail

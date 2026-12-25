@@ -169,3 +169,82 @@ test("QA-05 reviewed post-V27 maintenance chain admits seven maintenance package
   assert.equal(isReviewedSourceMaintenance([{path:"AGENTS.md",status:"D"}]),false);
   assert.equal(isReviewedSourceMaintenance([{path:"tooling/ulc-linz-production-only-release.mjs",status:"A"}]),false);
 });
+
+import {reviewInventoryDigest} from "./ulc-linz-production-only-ap20.mjs";
+import {ap20DecisionFixture} from "./ulc-linz-production-only-ap20.test.mjs";
+const ap20Flags={authorizationChanged:false,dataAccessChanged:false,dataWriteChanged:false,
+  schemaChanged:false,securityControlsChanged:false,releasePolicyChanged:false,
+  testProtectionReduced:false,uncertainScope:false};
+function ap20Proof(prior,previousSha,changes){
+  const inventory=changes.map(x=>({...x,beforeSha:"1".repeat(40),afterSha:"2".repeat(40),
+    beforeMode:"100644",afterMode:"100644"}));
+  const assessment={...ap20Flags,prNumber:prior.number,baseSha:previousSha,headSha:prior.head.sha,
+    diffReviewed:true,inventorySha256:reviewInventoryDigest({baseSha:previousSha,headSha:prior.head.sha,changes:inventory})};
+  const created="2026-12-17T19:00:00Z";
+  const marker={id:1,user:{login:"martinirrgeher-cloud",type:"User"},author_association:"OWNER",created_at:created,updated_at:created,
+    body:"<!-- ulc-ap20-scope:v2 "+JSON.stringify(assessment)+" -->"};
+  return {reviewEvidence:{baseSha:previousSha,headSha:prior.head.sha,mergedSha:prior.merge_commit_sha,
+    inventory,patchProofs:changes.map(x=>({...x,noncritical:true})),verifiedTree:true,
+    verifiedPRGates:true,policyAlreadyPresent:true,decision:ap20DecisionFixture(prior,previousSha,marker)},reviews:[],comments:[],issueComments:[marker]};
+}
+const signed={sourceSha:a,productionVersion:"11111111-2222-4333-8444-555555555555",
+  deploymentReceiptId:1,runId:2,environment:"ulc-linz-production-only-evidence"};
+const ap20Pr=(sha,n)=>({...pr(sha,n),created_at:"2026-12-17T18:00:00Z"});
+test("AP20 direct FAST and STANDARD app release require exact assessment, not independent review",()=>{
+ for(const path of ["apps/ulc-linz/worker/start-help-ui.ts","apps/ulc-linz/worker/design-system.ts",
+  "apps/ulc-linz/src/layout.css"]){
+  const changes=[{path,status:"M"}],p=ap20Pr(b,2100);
+  const proof=ap20Proof(p,a,changes);
+  const input={baseline:signed,mainSha:b,pr:p,compare:{status:"ahead",total_commits:1,commits:[{sha:b}]},
+    changes,ap20Review:proof.reviewEvidence,reviews:proof.reviews,comments:proof.comments,
+    issueComments:proof.issueComments,mainCiPassed:true};
+  const plan=admitV2Release(input);
+  assert.equal(plan.reviewBasis,"verified-ap20-exact-scope");
+  assert.equal(plan.risk,path.endsWith("design-system.ts")?"STANDARD":"FAST");
+  for(const delta of [{ap20Review:undefined},{mainCiPassed:false},{issueComments:[]},
+    {ap20Review:{...proof.reviewEvidence,verifiedTree:false}},
+    {ap20Review:{...proof.reviewEvidence,policyAlreadyPresent:false}},
+    {ap20Review:{...proof.reviewEvidence,decision:{...proof.reviewEvidence.decision,statuses:[]}}},
+    {issueComments:[...proof.issueComments,{user:{login:"martinirrgeher-cloud"},body:"STOP"}]},
+    {changes:[...changes,{path:"apps/ulc-linz/worker/index.ts",status:"M"}]}])
+    assert.throws(()=>admitV2Release({...input,...delta}),/STOP/);
+ }
+});
+test("AP20 policy first requires independent review; later FAST release retains cumulative CRITICAL risk",()=>{
+ const policy=[{path:"tooling/ulc-linz-production-only-ap20.mjs",status:"A"},
+  {path:"AGENTS.md",status:"M"},{path:".github/workflows/ulc-linz-production-only-ap20-decision.yml",status:"A"},
+  {path:"tooling/ulc-linz-production-only-ap20-decision.mjs",status:"A"}];
+ const final=[{path:"apps/ulc-linz/worker/start-help-ui.ts",status:"M"}];
+ const prior={...s,changes:policy,pr:ap20Pr(b,2200)};
+ const p=ap20Pr(c,2201),proof=ap20Proof(p,b,final);
+ const maintenanceEvidence={mode:OPS_MODE,postV27:true,segments:[prior],finalChanges:final,
+  verifiedFinalPRGates:true,verifiedFinalSourceTree:true};
+ const input={baseline:signed,mainSha:c,pr:p,compare:{status:"ahead",total_commits:2,commits:[{sha:b},{sha:c}]},
+  changes:[...policy,...final],ap20Review:proof.reviewEvidence,reviews:proof.reviews,comments:proof.comments,
+  issueComments:proof.issueComments,mainCiPassed:true,maintenanceEvidence,confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+c};
+ assert.equal(admitV2Release(input).risk,"CRITICAL");
+ assert.equal(admitV2Release(input).reviewBasis,"verified-ap20-exact-scope");
+ for(const delta of [{maintenanceEvidence:{...maintenanceEvidence,segments:[{...prior,verifiedReview:false}]}},
+  {maintenanceEvidence:{...maintenanceEvidence,verifiedFinalPRGates:false}},
+  {maintenanceEvidence:{...maintenanceEvidence,verifiedFinalSourceTree:false}},
+  {confirmation:"ULC-PRODUCTION-ONLY-APPROVED"},{ap20Review:{...proof.reviewEvidence,policyAlreadyPresent:false}}])
+  assert.throws(()=>admitV2Release({...input,...delta}),/STOP/);
+});
+test("AP20 cumulative normal app changes retain separate authenticated evidence for each segment",()=>{
+ const first=[{path:"apps/ulc-linz/worker/start-help-ui.ts",status:"M"}],
+  last=[{path:"apps/ulc-linz/worker/design-system.ts",status:"M"}];
+ const p1=ap20Pr(b,2300),p2=ap20Pr(c,2301);
+ const firstProof=ap20Proof(p1,a,first),finalProof=ap20Proof(p2,b,last);
+ const segment={pr:p1,previousSha:a,changes:first,verifiedPRGates:true,
+  verifiedReview:false,verifiedMainCI:true,verifiedSourceTree:true,ap20Review:firstProof};
+ const maintenanceEvidence={mode:"reviewed-bounded-app-chain",segments:[segment],finalChanges:last};
+ const input={baseline:signed,mainSha:c,pr:p2,compare:{status:"ahead",total_commits:2,commits:[{sha:b},{sha:c}]},
+  changes:[...first,...last],maintenanceEvidence,ap20Review:finalProof.reviewEvidence,
+  reviews:[],comments:[],issueComments:finalProof.issueComments,mainCiPassed:true};
+ assert.equal(admitV2Release(input).risk,"STANDARD");
+ const revoked={...firstProof,reviewEvidence:{...firstProof.reviewEvidence,decision:{...firstProof.reviewEvidence.decision,
+  statuses:[...firstProof.reviewEvidence.decision.statuses,{...firstProof.reviewEvidence.decision.statuses[0],id:777,state:"failure"}]}}};
+ for(const delta of [{ap20Review:undefined},{ap20Review:revoked},{verifiedPRGates:false},{verifiedMainCI:false},{verifiedSourceTree:false}])
+  assert.throws(()=>admitV2Release({...input,maintenanceEvidence:{...maintenanceEvidence,
+    segments:[{...segment,...delta}]}}),/STOP/);
+});

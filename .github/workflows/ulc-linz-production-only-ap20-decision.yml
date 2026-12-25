@@ -1,0 +1,25 @@
+name: ULC AP20 decision ledger (NO DEPLOY)
+run-name: "AP20 PR #${{ github.event.issue.number }} comment #${{ github.event.comment.id }} ${{ github.event.action }} ${{ github.event.comment.user.login }} ${{ github.actor }}"
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+permissions: {}
+jobs:
+  append-decision:
+    if: github.repository == 'martinirrgeher-cloud/appbasis' && github.ref == 'refs/heads/main' && github.event.issue.pull_request && (github.event.comment.user.login == 'martinirrgeher-cloud' || github.actor == 'martinirrgeher-cloud')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Append exact owner event to immutable status history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tooling/ulc-linz-production-only-ap20-decision.mjs
