@@ -9,7 +9,7 @@ export const ULC_START_HELP_HTML = `
                 <div class="ulc-help__heading">
                   <p class="eyebrow">So funktioniert die App</p>
                   <h2 id="ulc-quick-help-title">Hilfe &amp; Kurzanleitung</h2>
-                  <p class="settings-note">Die wichtigsten Abläufe Schritt für Schritt. Wähle einen Bereich, um die Anleitung aufzuklappen.</p>
+                  <p class="settings-note">Die wichtigsten Abläufe in einzelnen Schritten. Wähle einen Bereich, um die Anleitung aufzuklappen.</p>
                 </div>
               </header>
               <div class="ulc-help__topics">
