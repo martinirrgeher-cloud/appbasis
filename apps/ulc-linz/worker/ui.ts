@@ -42,7 +42,8 @@ import {
   ULC_U14_HTML, ULC_U14_CSS, ULC_U14_SCRIPT,
   ULC_KIDS_HTML, ULC_KIDS_CSS, ULC_KIDS_SCRIPT,
 } from "./youth-attendance-ui";
-import { ULC_START_HELP_CSS, ULC_START_HELP_HTML } from "./start-help-ui";
+import { ULC_START_HELP_CSS } from "./start-help-ui";
+import { ULC_HELP_CENTER_HTML, ULC_HELP_CENTER_CSS, ULC_HELP_CENTER_SCRIPT } from "./help-center-ui";
 import { ULC_VIDEOLAB_CSS, ULC_VIDEOLAB_SCRIPT } from "./videolab-ui";
 import { ULC_VIDEOLAB_CATALOG_HTML, ULC_VIDEOLAB_CATALOG_CSS, ULC_VIDEOLAB_CATALOG_SCRIPT } from "./videolab-catalog-ui";
 import { ULC_AP15_ADMIN_HTML, ULC_AP15_ADMIN_CSS, ULC_AP15_ADMIN_SCRIPT } from "./ap15-admin-ui";
@@ -197,12 +198,14 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
             <button class="app-nav__link" type="button" data-nav-view="useful" data-nav-priority="8" hidden disabled>Nützliches</button>
             <button class="app-nav__link" type="button" data-nav-view="video-statistics" data-nav-priority="10" hidden disabled>Statistik · Zeitmessung</button>
             <div class="app-nav__overflow-footer">
+              <button class="app-nav__link" type="button" id="ulc-help-menu" aria-haspopup="dialog" aria-controls="ulc-help-center">Hilfe</button>
               <a class="app-nav__link" href="/datenschutz">Datenschutzinformation</a>
               <button class="app-nav__link" id="app-performance-open" type="button">Ladezeiten anzeigen</button>
               <button class="app-nav__link app-nav__signout" id="app-sign-out" type="button">Abmelden / Benutzer wechseln</button>
             </div>
           </div>
         </nav>
+${ULC_HELP_CENTER_HTML}
 
         <dialog id="app-performance-dialog" aria-labelledby="app-performance-heading">
           <h2 id="app-performance-heading">Ladezeiten (lokale Diagnose)</h2>
@@ -315,7 +318,6 @@ ${ULC_NETWORK_STATUS_HTML}
 
             </section>
 
-${ULC_START_HELP_HTML}
           </section>
 
           <section class="app-section" data-app-section="masterdata" id="masterdata" hidden>
@@ -2134,6 +2136,7 @@ ${ULC_LINZ_DEFERRED_CSS_MARKERS.training}
 ${ULC_TRAINING_PAGE_HEADER_CSS}
 ${ULC_NETWORK_STATUS_CSS}
 ${ULC_START_HELP_CSS}
+${ULC_HELP_CENTER_CSS}
 ${ULC_VIDEOLAB_CSS}
 ${ULC_VIDEOLAB_CATALOG_CSS}
 ${ULC_AP15_ADMIN_CSS}
@@ -5155,6 +5158,7 @@ ${ULC_VIDEOLAB_SCRIPT}
 ${ULC_VIDEOLAB_CATALOG_SCRIPT}
 ${ULC_AP15_ADMIN_SCRIPT}
 ${ULC_ROLE_PROFILE_SCRIPT}
+${ULC_HELP_CENTER_SCRIPT}
 `;
 
 /**

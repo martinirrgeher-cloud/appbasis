@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { ULC_LINZ_APP_CSS, ULC_LINZ_APP_HTML } from "../worker/ui";
+import { ULC_START_HELP_HTML } from "../worker/start-help-ui";
 
 describe("ULC start help", () => {
   const homeStart = ULC_LINZ_APP_HTML.indexOf('data-app-section="home"');
   const helpStart = ULC_LINZ_APP_HTML.indexOf('id="ulc-quick-help"');
   const masterdataStart = ULC_LINZ_APP_HTML.indexOf('data-app-section="masterdata"');
-  const help = ULC_LINZ_APP_HTML.slice(helpStart, masterdataStart);
+  const help = ULC_START_HELP_HTML;
 
-  it("renders five detailed topics within authenticated home without new actions", () => {
+  it("preserves five detailed topics inside authenticated central help, not on Start", () => {
     expect(homeStart).toBeGreaterThan(0);
-    expect(helpStart).toBeGreaterThan(homeStart);
+    expect(helpStart).toBeGreaterThan(ULC_LINZ_APP_HTML.indexOf('id="ulc-help-center"'));
+    expect(helpStart).toBeLessThan(homeStart);
+    expect(ULC_LINZ_APP_HTML.slice(homeStart, masterdataStart)).not.toContain('id="ulc-quick-help"');
     expect(helpStart).toBeLessThan(masterdataStart);
     for (const topic of ["Anmeldung", "Anwesenheit", "Trainingsplanung", "Trainingsdokumentation", "Stammdaten &amp; Benutzer"]) {
       expect(help).toContain("<strong>" + topic + "</strong>");
@@ -42,9 +45,7 @@ describe("ULC start help", () => {
 
 describe("AP21 help topic navigation", () => {
   it("uses one native disclosure group for the five existing topics", () => {
-    const start = ULC_LINZ_APP_HTML.indexOf('id="ulc-quick-help"');
-    const end = ULC_LINZ_APP_HTML.indexOf('data-app-section="masterdata"');
-    const help = ULC_LINZ_APP_HTML.slice(start, end);
+    const help = ULC_START_HELP_HTML;
     const topics = [...help.matchAll(/<details class="ulc-help__topic"([^>]*)>/g)];
     expect(topics).toHaveLength(5);
     for (const topic of topics) {
