@@ -275,6 +275,27 @@ test("AP20.2 read-only projection change keeps FROM, organization binding, order
  }
  assert.equal(proofOf(repository,null,after).noncritical,false);
 });
+test("AP20.2 wildcard projections cannot prove ordinary table-column subsets",()=>{
+ const before="const query = `SELECT * FROM public.training_groups WHERE organization_id = $1 ORDER BY id`;";
+ const assessment={...ap202Flags,readOnlyQueryChanged:true,readContractVerified:true};
+ for(const projection of ["CURRENT_USER","session_user","Current_Schema","CURRENT_ROLE","USER",
+  "CURRENT_CATALOG","CURRENT_DATE","CURRENT_TIMESTAMP","CURRENT_USER AS label","id, SESSION_USER",
+  "ctid","tableoid","xmin","unknown_column","id","id, label","training_groups.id"]){
+  const item=proofOf(repository,before,before.replace("SELECT *","SELECT "+projection));
+  assert.equal(item.noncritical,false,projection);
+  const result=classifyReviewCandidate(broadInput([item],assessment));
+  assert.equal(result.reviewRisk,"CRITICAL",projection);
+  assert.equal(result.requiresIndependentReview,true,projection);
+ }
+ // An explicitly listed projection is still eligible for reduction or reordering.
+ const explicit=before.replace("SELECT *","SELECT id, label, sort_order");
+ for(const projection of ["id, label","label, id, sort_order"]){
+  const item=proofOf(repository,explicit,explicit.replace("id, label, sort_order",projection));
+  assert.equal(item.noncritical,true,projection);
+  assert.equal(classifyReviewCandidate(broadInput([item],assessment)).reviewRisk,"STANDARD",projection);
+ }
+ assert.equal(proofOf(repository,explicit,before).noncritical,false,"explicit to wildcard");
+});
 test("AP20.2 comment version, independent blockers and permanent recorder semantics",async()=>{
  const x=broadInput([proofOf(newView,null,"export const caption = 'New';")]);
  const marker=buildAp20AssessmentComment({prNumber:pr.number,baseSha,headSha,changes:x.changes,sourceProofs:x.sourceProofs,assessment:ap202Flags});

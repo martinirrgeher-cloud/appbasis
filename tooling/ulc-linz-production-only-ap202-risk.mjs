@@ -85,7 +85,9 @@ function changedLines(patch){
   return lines.length?lines:null;
 }
 // Narrow DB exception: an existing plain, organization-bound SELECT literal
-// can reduce/reorder its explicit projection (or replace * with a subset).
+// can reduce/reorder its explicit projection. Wildcards are not proof of
+// column identity: without a verified schema, even a bare identifier may
+// be a SQL special expression or a system column rather than table data.
 // All surrounding source, FROM/WHERE, parameters, ordering and other bytes
 // must match. No new query, binding, write, interpolation, SQL function,
 // join, subquery or statement. Broader equivalence needs independent review.
@@ -99,9 +101,8 @@ function readOnlyProjectionProof(before,after){
       if(!shape||!/(?:^|\W)(?:organization_id|organizationId)\s*=\s*\$[1-9][0-9]*(?:\W|$)/i.test(shape[3])||
         /[()'"\x60\\]|\b(?:OR|NOT|SELECT)\b/i.test(shape[3]))return null;
       const cols=shape[2].split(",").map(s=>s.trim());
-      if(!cols.length||!(cols.length===1&&cols[0]==="*")&&
-        (!cols.every(c=>/^(?:[a-z_][a-z0-9_]*\.)?[a-z_][a-z0-9_]*(?:\s+AS\s+[a-z_][a-z0-9_]*)?$/i.test(c))||
-          new Set(cols).size!==cols.length))return null;
+      if(!cols.length||!cols.every(c=>/^(?:[a-z_][a-z0-9_]*\.)?[a-z_][a-z0-9_]*(?:\s+AS\s+[a-z_][a-z0-9_]*)?$/i.test(c))||
+        new Set(cols).size!==cols.length)return null;
       const normalized=source.slice(0,m.index)+ "\x60"+shape[1]+"[AP202_READ_PROJECTION]"+shape[3]+"\x60"+source.slice(m.index+m[0].length);
       return {cols,normalized};
     }).filter(Boolean);
@@ -109,7 +110,7 @@ function readOnlyProjectionProof(before,after){
   if(before.includes("[AP202_READ_PROJECTION]")||after.includes("[AP202_READ_PROJECTION]"))return false;
   const a=parse(before),b=parse(after);
   return a.some(x=>b.some(y=>x.normalized===y.normalized&&
-    (x.cols[0]==="*"&&y.cols[0]!=="*"||y.cols.every(col=>x.cols.includes(col)))&&
+    y.cols.every(col=>x.cols.includes(col))&&
     JSON.stringify(x.cols)!==JSON.stringify(y.cols)));
 }
 export function ap202SourceProof({path,status,before,after,patch,legacyLayout=false}={}){
