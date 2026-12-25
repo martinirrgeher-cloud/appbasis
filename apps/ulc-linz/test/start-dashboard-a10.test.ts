@@ -14,7 +14,16 @@ describe("ULC A10 compact start dashboard", () => {
       "exercise-catalog", "training-blocks", "countdown", "masterdata", "users",
     ]);
     expect(home).toContain('class="dashboard-grid" aria-label="ULC Linz Funktionen"');
-    expect(home).toContain('id="ulc-quick-help"');
+    // AP21.2 moves the existing quick guides to the central help dialog.
+    expect(home).not.toContain('id="ulc-quick-help"');
+    const helpMenu = ULC_LINZ_APP_HTML.indexOf('id="ulc-help-menu"');
+    const helpDialog = ULC_LINZ_APP_HTML.indexOf('id="ulc-help-center"');
+    const quickHelp = ULC_LINZ_APP_HTML.indexOf('id="ulc-quick-help"');
+    expect(helpMenu).toBeGreaterThan(ULC_LINZ_APP_HTML.indexOf('id="app-view"'));
+    expect(helpDialog).toBeGreaterThan(helpMenu);
+    expect(quickHelp).toBeGreaterThan(helpDialog);
+    expect(quickHelp).toBeLessThan(start);
+    expect(ULC_LINZ_APP_HTML.match(/id="ulc-quick-help"/g)).toHaveLength(1);
   });
 
   it("only exposes modules already permitted by the existing navigation checks", () => {
