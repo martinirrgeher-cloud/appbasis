@@ -7,7 +7,7 @@ import {V27_MODE,verifyV27Admission} from "./ulc-linz-production-only-v27.mjs";
 import {AP18_MODE,verifyAp18Chain} from "./ulc-linz-production-only-ap18.mjs";
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {verifyAp20ReviewAdmission,verifyAp20Decision,AP20_LEDGER_SHA,hasAp20Intent,isAp20CssPath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
+import {verifyAp20ReviewAdmission,verifyAp20Decision,AP20_LEDGER_SHA,hasAp20Intent,isAp20ReviewablePath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
 import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,verifyReviewedOpsChain} from "./ulc-linz-production-only-maintenance.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
@@ -312,15 +312,16 @@ export function verifyV2MaintenancePrefix({
       s.verifiedMainCI===true,
       "maintenance PR identity, linear ancestry, exact-head review or CI invalid");
     const testOnly=Array.isArray(s.changes)&&s.changes.length>0&&s.changes.length<=25&&
-      s.changes.every(x=>
+      (s.changes.every(x=>
         (x.status==="A"||x.status==="M")&&
         reviewedAppSafePath(x.path)&&
         (/^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path)||
          /^docs\/ulc-linz\/[a-zA-Z0-9_.-]+\.md$/.test(x.path)))&&
-      s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"));
+      s.changes.some(x=>x.path.startsWith("apps/ulc-linz/test/"))||
+      ap20&&s.changes.every(x=>isAp20ReviewablePath(x.path)&&!isAp20DeployablePath(x.path)));
     const reviewedApp=allowReviewedAppPrefix&&Array.isArray(s.changes)&&
       s.changes.length>0&&s.changes.length<=60&&s.changes.every(x=>
-        (x.status==="A"||x.status==="M")&&(reviewedAppSafePath(x.path)||(ap20&&isAp20CssPath(x.path))))&&
+        (x.status==="A"||x.status==="M")&&(reviewedAppSafePath(x.path)||(ap20&&isAp20ReviewablePath(x.path))))&&
       s.changes.some(x=>(ap20&&isAp20DeployablePath(x.path))||/^apps\/ulc-linz\/worker\//.test(x.path)||
         /^modules\/(?:exercise-catalog|athletes|training-blocks|training-plans)\/src\//.test(x.path))&&
       ["FAST","STANDARD"].includes(classifyReleaseChanges(s.changes,{
@@ -332,16 +333,16 @@ export function verifyV2MaintenancePrefix({
       exactV3PolicyPaths(s.changes);
     must(testOnly||reviewedApp||transition||inertDocs,
       "prefix must be proven inert docs or independently reviewed safe ULC tests/app source");
-    if(ap20&&reviewedApp)for(const x of s.changes)ap20Paths.add(x.path);
+    if(ap20&&(reviewedApp||testOnly))for(const x of s.changes)ap20Paths.add(x.path);
     docsPrefix ||= inertDocs;
-    appPrefix ||= reviewedApp;
+    appPrefix ||= reviewedApp||Boolean(ap20&&testOnly);
     policyTransition ||= transition;
     previous=commit;
   }
   must(finalChanges.length<=60&&
     finalChanges.every(x=>
       (x.status==="A"||x.status==="M")&&(reviewedAppSafePath(x.path)||
-        (finalAp20Review&&!allowV3Transition&&isAp20CssPath(x.path)))),
+        (finalAp20Review&&!allowV3Transition&&isAp20ReviewablePath(x.path)))),
     "final maintenance PR contains forbidden protected source, workflow or deletions");
   if(finalAp20Review&&!allowV3Transition)for(const x of finalChanges)ap20Paths.add(x.path);
   const risk=classifyReleaseChanges(finalChanges,{
@@ -1210,7 +1211,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     const appChanges=changes.filter(x=>!policyChanges.includes(x)&&!inertPaths.has(x.path));
     const ap20Paths=new Set(maintenance.ap20Paths??[]);
     must(appChanges.every(x=>(x.status==="A"||x.status==="M")&&
-      (safePath(x.path)||(ap20Paths.has(x.path)&&isAp20CssPath(x.path)))),
+      (safePath(x.path)||(ap20Paths.has(x.path)&&isAp20ReviewablePath(x.path)))),
       "cumulative reviewed app chain contains a protected path or deletion");
     must(appChanges.some(x=>/^apps\/ulc-linz\/worker\//.test(x.path)||
       (ap20Paths.has(x.path)&&isAp20DeployablePath(x.path)))&&
@@ -1264,7 +1265,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
   if(!v27&&!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)||(layout&&(independentReview||layoutWaiver)&&x.path.endsWith(".css"))||
-      (ap20&&isAp20CssPath(x.path))),
+      (ap20&&isAp20ReviewablePath(x.path))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
       baseSha:baseline.sourceSha,headSha:mainSha,
@@ -1275,6 +1276,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const risk=classifyReleaseChanges(changes,{
     baseSha:baseline.sourceSha,headSha:mainSha,
   }).risk;
+  must(!ap20||ap20Review.policyVersion!==3||maintenanceEvidence||
+    risk!=="NONE"&&changes.some(x=>isAp20DeployablePath(x.path)),
+    "AP20.2 test/docs-only source cannot authorize a Worker release");
   must(!v27||risk==="CRITICAL","V27 must retain CRITICAL risk");
   must(!ap18||risk==="CRITICAL","AP18 must retain CRITICAL risk");
   must(!ap15||risk==="CRITICAL","AP15 must retain CRITICAL risk");
@@ -1306,7 +1310,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     reviewed:Object.freeze({sourceSha:mainSha,pullRequest:pr.number,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
-    ...(ap20?{reviewBasis:"verified-ap20-exact-scope"}:{}),
+    ...(ap20?{reviewBasis:ap20Review.policyVersion===3?"verified-ap202-risk-assessment":"verified-ap20-exact-scope"}:{}),
     ...(externalEligible&&externalReview&&independentReview&&
       verifyOwnerConfirmedReview({pr,previousSha:ap20Previous,mergedSha:mainSha,issueComments,evidence:externalReview})&&
       !reviewOk({pr,reviews,comments,issueComments})?{reviewBasis:"owner-confirmed-independent-codex-chat"}:{}),

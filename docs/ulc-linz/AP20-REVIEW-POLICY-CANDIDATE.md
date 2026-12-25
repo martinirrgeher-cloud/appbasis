@@ -1,6 +1,6 @@
 # AP20 – Review-Policy und Freigabeprozess (24.12.2026)
 
-Status dieses Branches: vollständiger Source-Kandidat für unabhängige Policy-Abnahme, **nicht aktiv auf Main**. Basis Main 648e5ea9093e6b362b3e8ef0b30106ef2f9e5cbe. Aktiv erst nach vollständiger CI, unabhängigem Review des exakten finalen HEAD und separatem Merge-GO. Kein Produktions- oder Stage-Deployment durch die Policy selbst.
+Historischer AP20.1-Vertrag: durch PR #1048 unabhängig geprüft und auf Main aktiviert; positiv/negativ live getesteter Recorder (#1049). Die v2-Regeln bleiben für historische Nachweise unverändert. [AP20.2](AP20-2-RISK-BASED-REVIEW.md) ist eine separate CRITICAL-Policy-Erweiterung und gilt erst nach eigener Abnahme. Basis Main 648e5ea9093e6b362b3e8ef0b30106ef2f9e5cbe. Aktiv erst nach vollständiger CI, unabhängigem Review des exakten finalen HEAD und separatem Merge-GO. Kein Produktions- oder Stage-Deployment durch die Policy selbst.
 
 ## Verbindliche Regeln
 

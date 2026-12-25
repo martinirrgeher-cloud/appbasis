@@ -1,6 +1,6 @@
 /** Bounded reviewed maintenance. Pure; no provider access or DDL. */
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {verifyAp20ReviewAdmission,isAp20CssPath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
+import {verifyAp20ReviewAdmission,isAp20ReviewablePath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
 import {assertMigrationFirstCompatibility} from "./ulc-linz-production-only-reconcile.mjs";
 export const OPS_MODE="reviewed-ops-and-app-chain";
 export const CRITICAL_GO_PREFIX="ULC-PRODUCTION-ONLY-APPROVED:";
@@ -67,12 +67,16 @@ const sourceMaintenancePaths=new Set([
   "tooling/ulc-linz-production-only-ap20-decision.mjs",
   "tooling/ulc-linz-production-only-ap20.mjs",
   "tooling/ulc-linz-production-only-ap20.test.mjs",
+  "tooling/ulc-linz-production-only-ap202-risk.mjs",
+  "docs/ulc-linz/AP20-2-RISK-BASED-REVIEW.md",
   "docs/ulc-linz/AP20-REVIEW-POLICY-CANDIDATE.md",
   "tooling/ULC-LINZ-RELEASE.md","CURRENT-GATE.md",
 ]);
 const approvedSourceAdds=new Set(["tooling/ulc-linz-production-only-schema-catalog.mjs",
   ".github/workflows/ulc-linz-production-only-ap20-decision.yml","tooling/ulc-linz-production-only-ap20-decision.mjs",
   "tooling/ulc-linz-production-only-ap20.mjs","tooling/ulc-linz-production-only-ap20.test.mjs",
+  "tooling/ulc-linz-production-only-ap202-risk.mjs",
+  "docs/ulc-linz/AP20-2-RISK-BASED-REVIEW.md",
   "docs/ulc-linz/AP20-REVIEW-POLICY-CANDIDATE.md"]);
 export const isReviewedSourceMaintenance=changes=>valid(changes)&&changes.every(x=>
   sourceMaintenancePaths.has(x.path)&&(x.status==="M"||
@@ -95,7 +99,7 @@ const identity=(pr,sha)=>pr?.merged===true&&typeof pr.merged_at==="string"&&
   pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
   pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&SHA.test(pr.head?.sha||"");
 const safeApp=(changes,safePath,base,head,ap20=false)=>valid(changes)&&changes.length<=60&&
-  changes.every(x=>safePath(x.path)||(ap20&&isAp20CssPath(x.path)))&&
+  changes.every(x=>safePath(x.path)||(ap20&&isAp20ReviewablePath(x.path)))&&
   changes.some(x=>x.path.startsWith("apps/ulc-linz/worker/")||(ap20&&isAp20DeployablePath(x.path)))&&
   ["FAST","STANDARD"].includes(classifyReleaseChanges(changes,{baseSha:base,headSha:head}).risk);
 export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalPr,finalChanges,
@@ -136,10 +140,11 @@ export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalP
       "AP10.5 requires the exact reviewed AP9/AP10 introduction chain");
     must(!auth||(transition&&i===3&&isAp105(segments[2])),
       "AP10.5 authenticated follow-up requires exact reviewed AP9/AP10/AP10.5 predecessor chain");
-    const testOnly=valid(s.changes)&&s.changes.every(x=>safePath(x.path)&&
-      /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path));
+    const testOnly=valid(s.changes)&&(s.changes.every(x=>safePath(x.path)&&
+      /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path))||
+      ap20&&s.changes.every(x=>isAp20ReviewablePath(x.path)&&!isAp20DeployablePath(x.path)));
     const app=safeApp(s.changes,safePath,previous,sha,Boolean(ap20));
-    if(ap20&&app)for(const x of s.changes)ap20Paths.add(x.path);
+    if(ap20&&(app||testOnly))for(const x of s.changes)ap20Paths.add(x.path);
     must(maintenance||docs||testOnly||app,"unlisted or protected ops predecessor");
     hasApp||=app;transition||=initial;ops||=maintenance;accumulate(s.changes);seen.add(sha);previous=sha;
   }
