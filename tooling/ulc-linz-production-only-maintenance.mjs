@@ -50,6 +50,8 @@ const sourceMaintenancePaths=new Set([
   "tooling/ulc-linz-k2-backup-plan.mjs",
   "tooling/ulc-linz-k2-offline-restore-workflow.test.mjs",
   "tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs",
+  // CI-only pinned PostgreSQL helper image; modifications require independent review.
+  "tooling/postgres-test-image.mjs",
   "tooling/ulc-linz-production-only-ap12.mjs",
   "tooling/ulc-linz-production-only-ap12.test.mjs",
   "tooling/ulc-linz-production-only-ap13.mjs",
