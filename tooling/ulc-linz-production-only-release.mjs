@@ -17,7 +17,8 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH,isAp20DeployablePath,hasAp20Assessment,hasAp20Intent,readAp20History,isAp20HistoryClear,reviewInventoryDigest,isAp20PatchNoncritical,isAp20SourceNoncritical,readAp20DecisionEvidence,verifyAp20ReviewAdmission} from "./ulc-linz-production-only-ap20.mjs";
+import {AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH,AP202_POLICY_PATH,AP202_VERSION,isAp20InventoryPath,parseAp20AssessmentComment,hasAp20Assessment,hasAp20Intent,readAp20History,isAp20HistoryClear,reviewInventoryDigest,isAp20PatchNoncritical,isAp20SourceNoncritical,readAp20DecisionEvidence,verifyAp20ReviewAdmission} from "./ulc-linz-production-only-ap20.mjs";
+import {ap202SourceProof} from "./ulc-linz-production-only-ap202-risk.mjs";
 import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,
   AP18_CALENDAR_HEAD,AP18_CALENDAR_TREE,AP18_APP_TREE,AP18_POLICY_PATHS,
   ap18ExactPaths,isAp18RetiredHistory,ap18ProductionDbShape}
@@ -204,10 +205,23 @@ export function readAp20ReviewEvidence({pr,previousSha,mergedSha,files,targetSha
     must(match&&match[3]===path,"AP20 non-regular or ambiguous source blob");
     return {mode:match[1],sha:match[2]};
   };
-  // Predecessor and current admission must contain identical policy code.
-  for(const path of [AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH]){
+  const assessments=issueComments.filter(c=>c?.user?.login==="martinirrgeher-cloud").map(c=>parseAp20AssessmentComment(c.body));
+  if(assessments.length!==1||!assessments[0])return undefined;
+  const policyVersion=assessments[0].policyVersion??2;
+  // A v3 waiver requires the exact new policy on the preceding Main, not
+  // merely a marker in the candidate PR. v2 remains strictly on its original
+  // narrow proof and can survive the independently reviewed v3 transition.
+  const legacyPins=new Map([
+    [AP20_POLICY_PATH,"576c208d1d8697f4df2acac8f259d407170037fa"],
+    [AP20_RECORDER_PATH,"75a8a323676a0829d80b3612f091634a4cc89aa8"],
+    [AP20_WORKFLOW_PATH,"c21c505e633b7645e4ea4588cef8284602fc7029"],
+  ]);
+  const paths=[AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH];
+  if(policyVersion===AP202_VERSION)paths.push(AP202_POLICY_PATH);
+  const oldV2=policyVersion===2&&paths.every(path=>entry(previousSha,path)?.sha===legacyPins.get(path));
+  for(const path of paths){
     const priorPolicy=entry(previousSha,path),targetPolicy=entry(targetSha,path);
-    if(!priorPolicy||!targetPolicy||priorPolicy.sha!==targetPolicy.sha)return undefined;
+    if(!priorPolicy||!targetPolicy||(!oldV2&&priorPolicy.sha!==targetPolicy.sha))return undefined;
   }
   if(runGit("show","-s","--format=%P",mergedSha).trim()!==previousSha)return undefined;
   // Validate path/status/type and compute the exact immutable assessment
@@ -220,15 +234,19 @@ export function readAp20ReviewEvidence({pr,previousSha,mergedSha,files,targetSha
     return {path,status,beforeSha:before?.sha??null,afterSha:after?.sha??null,
       beforeMode:before?.mode??null,afterMode:after?.mode??null};
   });
-  try{reviewInventoryDigest({baseSha:previousSha,headSha:pr.head.sha,changes:inventory});}
+  try{reviewInventoryDigest({baseSha:previousSha,headSha:pr.head.sha,changes:inventory,policyVersion});}
   catch{return undefined;}
   const verifiedTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
     mergedSha,previousSha,files,runGit,fetchPullRef});
-  const patchProofs=inventory.map(({path,status,beforeSha,afterSha})=>({path,status,noncritical:isAp20SourceNoncritical(path,
-    readBlob(beforeSha),readBlob(afterSha))&&isAp20PatchNoncritical(
-    runGit("--literal-pathspecs","diff","--no-renames","--no-ext-diff","--no-textconv","--no-color",
-      "--unified=0","--diff-algorithm=myers","--no-indent-heuristic",previousSha,mergedSha,"--",path))}));
-  const reviewEvidence={baseSha:previousSha,headSha:pr.head.sha,mergedSha,inventory,patchProofs,
+  const patchProofs=inventory.map(({path,status,beforeSha,afterSha})=>{
+    const before=status==="A"?null:readBlob(beforeSha),after=readBlob(afterSha);
+    const patch=runGit("--literal-pathspecs","diff","--no-renames","--no-ext-diff","--no-textconv","--no-color",
+      "--unified=0","--diff-algorithm=myers","--no-indent-heuristic",previousSha,mergedSha,"--",path);
+    const legacyLayout=isAp20SourceNoncritical(path,before,after)&&isAp20PatchNoncritical(patch);
+    return {path,status,...(policyVersion===AP202_VERSION?
+      ap202SourceProof({path,status,before,after,patch,legacyLayout}):{noncritical:legacyLayout})};
+  });
+  const reviewEvidence={baseSha:previousSha,headSha:pr.head.sha,mergedSha,inventory,patchProofs,policyVersion,
     verifiedTree,verifiedPRGates,policyAlreadyPresent:true,decision};
   return verifyAp20ReviewAdmission({pr,previousSha,mergedSha,changes:files,reviewEvidence,
     reviews,comments,issueComments})?reviewEvidence:undefined;
@@ -287,7 +305,12 @@ export function readExactMergeMessage(sha,{cwd=ROOT}={}){
 export async function resolveAp20ReviewEvidence({eligible,github:readGithub=github,...request}={}){
   if(eligible!==true||request.verifiedPRGates!==true||!hasAp20Assessment(request.issueComments)||
     !Array.isArray(request.files)||request.files.length===0||request.files.length>150||
-    !request.files.every(x=>x.status==="M"&&isAp20DeployablePath(x.path))||
+    !request.files.every(x=>{
+      const a=request.issueComments.filter(c=>c?.user?.login==="martinirrgeher-cloud").map(c=>parseAp20AssessmentComment(c.body));
+      if(a.length!==1||!a[0])return false;
+      const version=a[0].policyVersion??2;
+      return (x.status==="M"||version===AP202_VERSION&&x.status==="A")&&isAp20InventoryPath(x.path,version);
+    })||
     !Array.isArray(request.reviews)||request.reviews.length!==0||!Array.isArray(request.comments)||request.comments.length!==0||
     request.issueComments.length>=100||request.issueComments.some(x=>x?.user?.login==="chatgpt-codex-connector[bot]"))return undefined;
   const decision=await readAp20DecisionEvidence({...request,github:readGithub});
@@ -363,13 +386,13 @@ export async function selectAutomaticIndependentPredecessorReview({
 // The cumulative predecessor eligibility is also derived inside the actual
 // runner adapter, never supplied as a fixture-only "eligible" boolean.
 export async function selectAutomaticPredecessorReview({verifiedReview,postV27Maintenance,reconciled,
-  ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,v3Candidate,reviewedRetirementCandidate,
-  f11Candidate,vl05Candidate,f3Candidate,f31RetryCandidate,f2Candidate,ap57Candidate,additiveBootstrapCandidate,
+  ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,v27Candidate,v3Candidate,v3CoordinatedCandidate,reviewedRetirementCandidate,
+  f11Candidate,vl05Candidate,f3Candidate,f31RetryCandidate,f2Candidate,ap57Candidate,v24BootstrapCandidate,additiveBootstrapCandidate,
   declarations,oldMainCi,...request}={}){
   return resolveAp20ReviewEvidence({...request,eligible:!verifiedReview&&postV27Maintenance&&!reconciled&&
     !ap18Candidate&&!ap15Candidate&&!ap14Candidate&&!ap13Recovery&&!ap12Candidate&&
-    !v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
-    !f3Candidate&&!f31RetryCandidate&&!f2Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
+    !v27Candidate&&!v3Candidate&&!v3CoordinatedCandidate&&!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
+    !f3Candidate&&!f31RetryCandidate&&!f2Candidate&&!ap57Candidate&&!v24BootstrapCandidate&&!additiveBootstrapCandidate&&
     declarations.length===0&&oldMainCi===true});
 }
 /** AP13.2 may have multiple reviewed PR commits; the release itself still
@@ -882,9 +905,9 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
         declarations,oldMainCi,pr:prior,previousSha:preceding,mergedSha:segmentSha,
         files:priorChanges,verifiedPRGates,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments});
       const ap20ReviewEvidence=await selectAutomaticPredecessorReview({
-        verifiedReview,postV27Maintenance,reconciled,ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,
-        v3Candidate,reviewedRetirementCandidate,f11Candidate,vl05Candidate,f3Candidate,f31RetryCandidate,
-        f2Candidate,ap57Candidate,additiveBootstrapCandidate,declarations,oldMainCi,
+        verifiedReview,postV27Maintenance,reconciled,ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,v27Candidate,
+        v3Candidate,v3CoordinatedCandidate,reviewedRetirementCandidate,f11Candidate,vl05Candidate,f3Candidate,f31RetryCandidate,
+        f2Candidate,ap57Candidate,v24BootstrapCandidate,additiveBootstrapCandidate,declarations,oldMainCi,
         pr:prior,previousSha:preceding,mergedSha:segmentSha,
         targetSha:sha,files:priorChanges,verifiedPRGates,reviews:oldReviews,
         comments:oldComments,issueComments:oldIssueComments});

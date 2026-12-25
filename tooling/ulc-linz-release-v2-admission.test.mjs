@@ -1902,3 +1902,107 @@ test("E1: actual cumulative app predecessor reads independent external proof wit
   assert.throws(()=>admitV2Release({...chain,issueComments:[summary(headA)]}),/STOP/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+import {ap202Flags} from "./ulc-linz-production-only-ap20.test.mjs";
+import {AP202_POLICY_PATH} from "./ulc-linz-production-only-ap202-risk.mjs";
+test("AP20.2 real direct and cumulative Git admission: new functional file, ordinary mixed UI, tests, critical gates",async()=>{
+ const dir=mkdtempSync(join(tmpdir(),"ulc-ap202-"));
+ const g=(...args)=>{const child=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
+  assert.equal(child.status,0,child.stderr||String(child.error));return child.stdout.trim();};
+ const put=(path,text)=>{mkdirSync(join(dir,path,".."),{recursive:true});writeFileSync(join(dir,path),text);};
+ const mixed="apps/ulc-linz/worker/exercise-catalog-ui.ts",added="modules/tasks/src/domain/score.ts",regression="modules/tasks/test/score.test.ts";
+ const existing="if (!exerciseCatalogCanEdit) {\n  return;\n}\n\n// Unrelated\n\n\nexport const caption = 'Old';\n";
+ let seq=3000;
+ try{
+  g("init","-q","-b","main");g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
+  for(const path of [AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH])put(path,"// AP20.1 fixture\n");
+  put(mixed,existing);g("add","-A");g("commit","-qm","Before AP20.2");const old=g("rev-parse","HEAD");
+  put(AP202_POLICY_PATH,"// AP20.2 independently reviewed fixture\n");g("add","-A");g("commit","-qm","Policy activation");const base=g("rev-parse","HEAD");
+  function squash(prev,updates,number=++seq){
+   g("checkout","-qb","feature"+number,prev);for(const [path,content] of updates)put(path,content);
+   g("add","-A");g("commit","-qm","Reviewed by Chat");const headSha=g("rev-parse","HEAD");g("update-ref","refs/pull/"+number+"/head",headSha);
+   g("checkout","-q","main");g("reset","--hard",prev);g("merge","--squash","feature"+number);g("commit","-qm","Squash");
+   const mergedSha=g("rev-parse","HEAD");
+   const p={number,merged:true,created_at:"2026-12-25T10:00:00Z",merged_at:"2026-12-25T12:00:00Z",merge_commit_sha:mergedSha,
+     base:{ref:"main"},head:{sha:headSha,repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}},
+     user:{login:"martinirrgeher-cloud"}};
+   const files=readChangedPaths(prev+".."+mergedSha,g);
+   const inventory=files.map(x=>({...x,beforeSha:x.status==="A"?null:g("rev-parse",prev+":"+x.path),beforeMode:x.status==="A"?null:"100644",
+      afterSha:g("rev-parse",mergedSha+":"+x.path),afterMode:"100644"}));
+   const assessment={...ap202Flags,prNumber:number,baseSha:prev,headSha,
+      inventorySha256:reviewInventoryDigest({baseSha:prev,headSha,changes:inventory,policyVersion:3})};
+   const c={id:number,user:{login:"martinirrgeher-cloud",type:"User"},author_association:"OWNER",created_at:"2026-12-25T11:00:00Z",
+     updated_at:"2026-12-25T11:00:00Z",body:"<!-- ulc-ap20-scope:v3 "+JSON.stringify(assessment)+" -->"};
+   const decision=ap20DecisionFixture(p,prev,c);
+   const api=async key=>{
+     if(key.includes("/statuses?"))return decision.statuses;
+     if(key.includes("/runs?"))return {total_count:decision.runs.length,workflow_runs:decision.runs};
+     if(key.includes("/jobs?"))return {total_count:1,jobs:decision.jobs};
+     if(key.includes("/comments?"))return [c];
+     if(key.includes("/pulls?"))return [{merge_commit_sha:prev,base:{ref:"main"},merged_at:decision.baseMergedAt}];
+     if(key.startsWith("/actions/workflows/"))return {id:decision.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
+     throw Error(key);
+   };
+   const request={pr:p,previousSha:prev,mergedSha,targetSha:mergedSha,files,verifiedPRGates:true,reviews:[],comments:[],issueComments:[c],
+     decision,runGit:g,readBlob:blob=>readExactAp20BlobText(blob,{cwd:dir}),fetchPullRef:ref=>g("fetch","--no-tags","--refmap=",".",ref),github:api};
+   const route={...request,baseline:{...baseline,sourceSha:prev},sha:mergedSha,postV27Maintenance:true,declarations:[],mainCiPassed:true,
+     verifiedFinalPRGates:true,compare:{status:"ahead",total_commits:1,commits:[{sha:mergedSha}]},changes:files,
+     readText:(commit,path)=>readExactAp20BlobText(g("rev-parse",commit+":"+path),{cwd:dir})};
+   return {request,route,files,p,c,decision,mergedSha};
+  }
+  const first=squash(base,[[mixed,existing.replace("'Old'","'New'")],[added,"export const points = n => n * 2;\n"],
+    [regression,'test("points", () => assert.equal(points(2),4));\n']]);
+  const e1=(await selectAutomaticReviewRoute(first.route)).ap20Review;
+  assert.equal(e1?.verifiedTree,true);assert.equal(e1?.policyVersion,3);
+  assert.equal(e1.patchProofs.length,3);assert.ok(e1.patchProofs.every(x=>x.noncritical));
+  const candidate={baseline:first.route.baseline,mainSha:first.mergedSha,pr:first.p,compare:first.route.compare,
+    changes:first.files,ap20Review:e1,reviews:[],comments:[],issueComments:[first.c],mainCiPassed:true};
+  assert.equal(admitV2Release(candidate).reviewBasis,"verified-ap202-risk-assessment");
+  assert.equal(admitV2Release(candidate).risk,"STANDARD");
+  // No review-free policy introduction or application on an older policy.
+  assert.equal(readAp20ReviewEvidence({...first.request,previousSha:old}),undefined);
+  assert.equal(readAp20ReviewEvidence({...first.request,targetSha:old}),undefined);
+  for(const override of [{mainCiPassed:false},{verifiedFinalPRGates:false},{v27Evidence:{}},{declarations:[{}]}])
+    assert.deepEqual(await selectAutomaticReviewRoute({...first.route,...override}),{});
+  assert.throws(()=>admitV2Release({...candidate,ap20Review:undefined}),/STOP/);
+  const second=squash(first.mergedSha,[[added,"export const points = n => n * 3;\n"]]);
+  const predecessor={...first.request,targetSha:second.mergedSha,postV27Maintenance:true,declarations:[],oldMainCi:true};
+  const previousProof=await selectAutomaticPredecessorReview(predecessor);
+  assert.equal(previousProof?.verifiedTree,true);
+  for(const override of [{oldMainCi:false},{v27Candidate:true},{v3CoordinatedCandidate:true},{v24BootstrapCandidate:true}])
+    assert.equal(await selectAutomaticPredecessorReview({...predecessor,...override}),undefined);
+  const comparison={status:"ahead",total_commits:2,commits:[{sha:first.mergedSha},{sha:second.mergedSha}]};
+  const segment={pr:first.p,previousSha:base,changes:first.files,verifiedPRGates:true,verifiedMainCI:true,verifiedSourceTree:true,verifiedReview:false,
+    ap20Review:{reviewEvidence:previousProof,reviews:[],comments:[],issueComments:[first.c]}};
+  const maintenanceEvidence={mode:"reviewed-bounded-app-chain",segments:[segment],finalChanges:second.files};
+  const chainRoute={...second.route,baseline:candidate.baseline,compare:comparison,maintenanceEvidence,changes:readChangedPaths(base+".."+second.mergedSha,g)};
+  const e2=(await selectAutomaticReviewRoute(chainRoute)).ap20Review;
+  assert.equal(e2?.verifiedTree,true);
+  const chain={...candidate,mainSha:second.mergedSha,pr:second.p,compare:comparison,changes:chainRoute.changes,
+    ap20Review:e2,issueComments:[second.c],maintenanceEvidence};
+  assert.equal(admitV2Release(chain).reviewBasis,"verified-ap202-risk-assessment");
+  // Source-policy predecessor remains critical and cannot release alone.
+  const policyPr={...first.p,number:2999,merge_commit_sha:base,head:{...first.p.head,sha:base}};
+  const policySegment={pr:policyPr,previousSha:old,changes:[{path:AP202_POLICY_PATH,status:"A"}],verifiedPRGates:true,
+    verifiedMainCI:true,verifiedSourceTree:true,verifiedReview:true};
+  const ops={...candidate,baseline:{...baseline,sourceSha:old},compare:{status:"ahead",total_commits:2,commits:[{sha:base},{sha:first.mergedSha}]},
+    changes:readChangedPaths(old+".."+first.mergedSha,g),maintenanceEvidence:{mode:"reviewed-ops-and-app-chain",postV27:true,segments:[policySegment],
+      finalChanges:first.files,verifiedFinalPRGates:true,verifiedFinalSourceTree:true},
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+first.mergedSha};
+  assert.equal(admitV2Release(ops).risk,"CRITICAL");
+  assert.throws(()=>admitV2Release({...ops,confirmation:undefined}),/STOP/);
+  assert.throws(()=>admitV2Release({...ops,maintenanceEvidence:{...ops.maintenanceEvidence,segments:[{...policySegment,verifiedReview:false}]}}),/STOP/);
+  first.decision.statuses.push({...first.decision.statuses[0],id:777,state:"failure"});
+  assert.equal(await selectAutomaticPredecessorReview(predecessor),undefined);
+  const testsOnly=squash(second.mergedSha,[["apps/ulc-linz/worker/sprint-view.test.ts",'test("view", () => assert.equal(2,2));\n']]);
+  const testProof=(await selectAutomaticReviewRoute(testsOnly.route)).ap20Review;
+  assert.equal(testProof?.verifiedTree,true);
+  assert.throws(()=>admitV2Release({...candidate,baseline:testsOnly.route.baseline,mainSha:testsOnly.mergedSha,
+    pr:testsOnly.p,compare:testsOnly.route.compare,changes:testsOnly.files,ap20Review:testProof,issueComments:[testsOnly.c]}),/test\/docs-only/);
+  // A forged positive statement on an actual removed permission guard is
+  // rejected by the raw tree/patch proof, without calling a second reviewer.
+  const bad=squash(second.mergedSha,[[mixed,existing.replace("!exerciseCatalogCanEdit","false").replace("'Old'","'New'")]]);
+  assert.equal(readAp20ReviewEvidence(bad.request),undefined);
+  assert.deepEqual(await selectAutomaticReviewRoute(bad.route),{});
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

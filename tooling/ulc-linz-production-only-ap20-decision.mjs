@@ -6,7 +6,7 @@ import {readFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {AP20_OWNER,AP20_REPOSITORY,AP20_WORKFLOW_PATH,AP20_LEDGER_SHA,
-  parseAp20AssessmentComment,ap20Context,ap20DecisionDigest} from "./ulc-linz-production-only-ap20.mjs";
+  parseAp20AssessmentComment,ap20Context,ap20DecisionDigest,AP202_VERSION,validAp202Assessment} from "./ulc-linz-production-only-ap20.mjs";
 const id=x=>Number.isSafeInteger(x)&&x>0;
 const sha=x=>typeof x==="string"&&/^[a-f0-9]{40}$/.test(x);
 const flags=["authorizationChanged","dataAccessChanged","dataWriteChanged","schemaChanged","securityControlsChanged","releasePolicyChanged","testProtectionReduced","uncertainScope"];
@@ -25,7 +25,8 @@ export async function recordAp20Event({event,env,github}={}){
   if(event.action==="created"&&actor(c.user)&&actor(event.sender)&&env.GITHUB_ACTOR===AP20_OWNER&&
     c.author_association==="OWNER"&&typeof c.created_at==="string"&&c.created_at===c.updated_at&&
     a?.prNumber===number&&a.baseSha===env.GITHUB_SHA&&sha(a.headSha)&&
-    /^[a-f0-9]{64}$/.test(a.inventorySha256||"")&&a.diffReviewed===true&&flags.every(k=>a[k]===false)){
+    /^[a-f0-9]{64}$/.test(a.inventorySha256||"")&&a.diffReviewed===true&&flags.every(k=>a[k]===false)&&
+    (a.policyVersion===undefined||a.policyVersion===AP202_VERSION&&validAp202Assessment(a))){
     const [pr,comments]=await Promise.all([github(`/pulls/${number}`),github(`/issues/${number}/comments?per_page=100`)]);
     const own=Array.isArray(comments)?comments.filter(x=>x?.user?.login===AP20_OWNER):[];
     success=pr?.number===number&&pr.state==="open"&&pr.merged===false&&actor(pr.user)&&

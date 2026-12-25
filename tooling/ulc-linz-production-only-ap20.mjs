@@ -5,6 +5,9 @@
  */
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {AP202_VERSION,AP202_POLICY_PATH,validAp202Assessment,ap202PathKind,
+  isAp202ReviewablePath,isAp202DeployablePath} from "./ulc-linz-production-only-ap202-risk.mjs";
+export {AP202_VERSION,AP202_POLICY_PATH,validAp202Assessment};
 
 const SHA=/^[a-f0-9]{40}$/;
 const HEX=/^[a-f0-9]{64}$/;
@@ -18,7 +21,10 @@ function scopePath(path){
   return typeof path==="string"&&!PROTECTED.test(path)&&!path.includes("..")&&!path.includes("//")&&
     ([HELP_HTML,DESIGN].includes(path)||CSS.test(path));
 }
-export const isAp20DeployablePath=scopePath;
+export const isAp20ReviewablePath=path=>scopePath(path)||isAp202ReviewablePath(path);
+export const isAp20DeployablePath=path=>scopePath(path)||isAp202DeployablePath(path);
+export const isAp20InventoryPath=(path,policyVersion=2)=>policyVersion===2?scopePath(path):
+  policyVersion===AP202_VERSION&&isAp202ReviewablePath(path);
 export const isAp20CssPath=path=>scopePath(path)&&CSS.test(path);
 // Mechanically bounded changes, not a filename/keyword security claim. Only
 // already-reviewed files may use this lane. Unchanged bytes retain their
@@ -61,18 +67,20 @@ export function isAp20SourceNoncritical(path,before,after){
   return a!==null&&a===b&&(path!==DESIGN||createHash("sha256").update(a.trim()).digest("hex")===
     "f27938541d2947391652c760222bbf8c026eec4a82325d966c7f7a1e317b3255");
 }
-export function reviewInventoryDigest({baseSha,headSha,changes}={}){
-  if(!SHA.test(baseSha||"")||!SHA.test(headSha||"")||baseSha===headSha||
+export function reviewInventoryDigest({baseSha,headSha,changes,policyVersion=2}={}){
+  if(![2,AP202_VERSION].includes(policyVersion)||!SHA.test(baseSha||"")||!SHA.test(headSha||"")||baseSha===headSha||
     !Array.isArray(changes)||changes.length===0||changes.length>150)throw Error("invalid exact inventory");
   const files=changes.map(({path,status,beforeSha,afterSha,beforeMode,afterMode})=>{
-    if(typeof path!=="string"||!scopePath(path)||status!=="M"||
+    if(!isAp20InventoryPath(path,policyVersion)||
+      !(status==="M"||policyVersion===AP202_VERSION&&status==="A"&&ap202PathKind(path)!=="read-only-query")||
       !SHA.test(afterSha||"")||afterMode!=="100644"||
-      (!SHA.test(beforeSha||"")||beforeSha===afterSha||beforeMode!=="100644"))
+      (status==="M"?(!SHA.test(beforeSha||"")||beforeSha===afterSha||beforeMode!=="100644"):
+        (beforeSha!==null||beforeMode!==null)))
       throw Error("unproven or protected source inventory");
     return {path,status,beforeSha,afterSha,beforeMode,afterMode};
   }).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
   if(new Set(files.map(x=>x.path)).size!==files.length)throw Error("duplicate source path");
-  return createHash("sha256").update(JSON.stringify({baseSha,headSha,files})).digest("hex");
+  return createHash("sha256").update(JSON.stringify(policyVersion===2?{baseSha,headSha,files}:{policyVersion,baseSha,headSha,files})).digest("hex");
 }
 /**
  * 'assessment' is the targeted non-independent Chat/operator diff assessment.
@@ -83,10 +91,14 @@ export function classifyReviewCandidate({baseSha,headSha,changes,assessment,sour
   let manifest;
   try{manifest=classifyReleaseChanges(changes,{baseSha,headSha});}
   catch{return critical("invalid or incomplete release classification");}
-  if(!["FAST","STANDARD"].includes(manifest.risk))
-    return critical("existing release classifier is not FAST/STANDARD",manifest.risk);
+  const policyVersion=assessment?.policyVersion??2;
+  if(![2,AP202_VERSION].includes(policyVersion))return critical("unknown policy version",manifest.risk);
+  // Release risk is never reduced. A test-only source PR may be STANDARD for
+  // review but NONE for deployment. CRITICAL release paths remain independent.
+  if(!(policyVersion===2?["FAST","STANDARD"]:["NONE","FAST","STANDARD"]).includes(manifest.risk))
+    return critical("existing release classifier is CRITICAL or unsupported",manifest.risk);
   let digest;
-  try{digest=reviewInventoryDigest({baseSha,headSha,changes});}
+  try{digest=reviewInventoryDigest({baseSha,headSha,changes,policyVersion});}
   catch{return critical("protected/unknown path, status, mode or source identity",manifest.risk);}
   if(!Array.isArray(sourceProofs)||pairs(changes)!==pairs(sourceProofs)||!sourceProofs.every(x=>x.noncritical===true))
     return critical("missing structural source proof",manifest.risk);
@@ -96,7 +108,13 @@ export function classifyReviewCandidate({baseSha,headSha,changes,assessment,sour
     FLAGS.some(key=>assessment[key]!==false)||
     assessment.diffReviewed!==true)
     return critical("missing, stale or adverse exact-scope assessment",manifest.risk);
-  return Object.freeze({reviewRisk:manifest.risk,releaseRisk:manifest.risk,
+  if(policyVersion===AP202_VERSION&&(!validAp202Assessment(assessment)||
+    !sourceProofs.every(x=>x.kind===ap202PathKind(x.path)||x.kind==="layout"&&ap202PathKind(x.path)==="functional")||
+    assessment.readOnlyQueryChanged!==sourceProofs.some(x=>x.kind==="read-only-query")))
+    return critical("missing or adverse AP20.2 functional/read-contract/test assessment",manifest.risk);
+  const reviewRisk=policyVersion===2?manifest.risk:
+    sourceProofs.every(x=>x.kind==="layout"||x.kind==="docs")?"FAST":"STANDARD";
+  return Object.freeze({reviewRisk,releaseRisk:manifest.risk,
     requiresIndependentReview:false,reason:"noncritical exact-scope candidate only",
     inventorySha256:digest,deploymentAuthorized:false});
 }
@@ -113,11 +131,12 @@ export const AP20_LEDGER_SHA="648e5ea9093e6b362b3e8ef0b30106ef2f9e5cbe";
 export const AP20_STATUS_ROOT="https://api.github.com/repos/"+REPOSITORY+"/statuses/"+AP20_LEDGER_SHA;
 export const ap20Context=number=>"ulc-ap20/v2/pr-"+number;
 const MARKER="<!-- ulc-ap20-scope:v2 ";
+const MARKER3="<!-- ulc-ap20-scope:v3 ";
 export const hasAp20Intent=issueComments=>Array.isArray(issueComments)&&
   issueComments.some(c=>c?.user?.login===OWNER&&typeof c.body==="string"&&
     /ulc-ap20-scope:|AP20 gezielte Diff-Pruefung/i.test(c.body));
 export const hasAp20Assessment=issueComments=>Array.isArray(issueComments)&&
-  issueComments.some(c=>c?.user?.login===OWNER&&typeof c.body==="string"&&c.body.includes(MARKER));
+  issueComments.some(c=>c?.user?.login===OWNER&&typeof c.body==="string"&&(c.body.includes(MARKER)||c.body.includes(MARKER3)));
 
 // Defence in depth, NOT a proof of semantic safety. The exact-scope
 // assessment is still required. Suspicious changed code uses CRITICAL review.
@@ -141,8 +160,13 @@ const pairs=files=>Array.isArray(files)?JSON.stringify(files.map(({path,status})
   .sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)):null;
 export function parseAp20AssessmentComment(body){
   if(typeof body!=="string")return null;
-  const match=/^(?:AP20 gezielte Diff-Pruefung: PASS \(kein unabhaengiges Review\)\n\n)?<!-- ulc-ap20-scope:v2 ([^\n\r]+) -->$/.exec(body);
-  if(!match)return null;try{return JSON.parse(match[1]);}catch{return null;}
+  const match=/^(?:AP20 gezielte Diff-Pruefung: PASS \(kein unabhaengiges Review\)\n\n)?<!-- ulc-ap20-scope:v([23]) ([^\n\r]+) -->$/.exec(body);
+  if(!match)return null;
+  try{
+    const a=JSON.parse(match[2]);
+    if(!a||typeof a!=="object"||Array.isArray(a))return null;
+    return match[1]==="2"&&a.policyVersion===undefined||match[1]==="3"&&a.policyVersion===AP202_VERSION?a:null;
+  }catch{return null;}
 }
 export const ap20DecisionDigest=(prNumber,comment)=>createHash("sha256")
   .update(JSON.stringify({prNumber,id:comment.id,body:comment.body,createdAt:comment.created_at})).digest("hex");
@@ -277,7 +301,9 @@ export function verifyAp20ReviewAdmission({pr,previousSha,mergedSha,changes,revi
   if(current.user.type!=="User"||current.author_association!=="OWNER"||!validId(current.id)||
     !(created<=at&&at<merged&&updated===at)||!verifyAp20Decision({pr,previousSha,current,decision:reviewEvidence.decision}))return false;
   const assessment=parseAp20AssessmentComment(current.body);
-  if(assessment?.prNumber!==pr.number)return false;
+  if(assessment?.prNumber!==pr.number||
+    (assessment.policyVersion===AP202_VERSION&&reviewEvidence.policyVersion!==AP202_VERSION)||
+    (assessment.policyVersion===undefined&&reviewEvidence.policyVersion!==undefined&&reviewEvidence.policyVersion!==2))return false;
   const result=classifyReviewCandidate({baseSha:previousSha,headSha:pr.head.sha,
     changes:reviewEvidence.inventory,assessment,sourceProofs:reviewEvidence.patchProofs});
   return result.requiresIndependentReview===false;
@@ -288,10 +314,11 @@ export function verifyAp20ReviewAdmission({pr,previousSha,mergedSha,changes,revi
  */
 export function buildAp20AssessmentComment({prNumber,baseSha,headSha,changes,assessment,sourceProofs}={}){
   if(!Number.isSafeInteger(prNumber)||prNumber<=0)throw Error("AP20 invalid PR identity");
-  const inventorySha256=reviewInventoryDigest({baseSha,headSha,changes});
+  const policyVersion=assessment?.policyVersion??2;
+  const inventorySha256=reviewInventoryDigest({baseSha,headSha,changes,policyVersion});
   const evidence={...assessment,prNumber,baseSha,headSha,inventorySha256};
   const result=classifyReviewCandidate({baseSha,headSha,changes,assessment:evidence,sourceProofs});
   if(result.requiresIndependentReview)throw Error("AP20 critical or unassessed scope");
   return "AP20 gezielte Diff-Pruefung: PASS (kein unabhaengiges Review)\n\n"+
-    MARKER+JSON.stringify(evidence)+" -->";
+    (policyVersion===AP202_VERSION?MARKER3:MARKER)+JSON.stringify(evidence)+" -->";
 }

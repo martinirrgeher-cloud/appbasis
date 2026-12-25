@@ -189,3 +189,114 @@ test("F4 recorder uses event payload, creates one append-only status, never exec
  assert.match(yaml,/ref: \$\{\{ github.sha \}\}/);assert.match(yaml,/persist-credentials: false/);
  assert.doesNotMatch(yaml,/pull_request_target|secrets\.|deployments: write|contents: write/);
 });
+
+import {ap202PathKind,ap202SourceProof,AP202_VERSION,validAp202Assessment} from "./ulc-linz-production-only-ap202-risk.mjs";
+export const ap202Flags={...flags,policyVersion:AP202_VERSION,diffReviewed:true,callPathsReviewed:true,
+ functionalRegressionPassed:true,testProtectionVerified:true,privacyChanged:false,providerChanged:false,
+ externalCommunicationChanged:false,secretHandlingChanged:false,protectedRuntimeChanged:false,
+ readOnlyQueryChanged:false,readContractVerified:false};
+const domain="modules/tasks/src/domain/score.ts",newView="apps/ulc-linz/worker/sprint-view-ui.ts",regression="modules/tasks/test/score.test.ts";
+const repository="modules/athletes/src/postgres-masterdata-repository.ts";
+const patchOf=(before,after)=>"diff --git a/x b/x\n@@ -1 +1 @@\n"+
+ (before===null?"":before.split("\n").map(x=>"-"+x).join("\n")+"\n")+after.split("\n").map(x=>"+"+x).join("\n");
+function proofOf(path,before,after,status=before===null?"A":"M"){
+ return {path,status,...ap202SourceProof({path,status,before,after,patch:patchOf(before,after)})};
+}
+function broadInput(items,assessment=ap202Flags){
+ const changes=items.map(x=>f(x.path,{status:x.status,...(x.status==="A"?{beforeSha:null,beforeMode:null}:{})}));
+ const x={baseSha,headSha,changes,policyVersion:AP202_VERSION};
+ return {...x,sourceProofs:items,assessment:{...assessment,baseSha,headSha,inventorySha256:reviewInventoryDigest(x)}};
+}
+test("AP20.2 ordinary functional UI, new business module and regression tests qualify without a file allowlist",()=>{
+ const items=[proofOf(mixed,"const caption = 'Old';","const caption = 'New';"),
+  proofOf(newView,null,'export function render() { return `<select role="list"><option>2</option></select>`; }'),
+  proofOf(domain,"export const points = (v) => v * 3;","export const points = (v) => v * 4;"),
+  proofOf(regression,null,'test("points", () => assert.equal(points(2), 8));')];
+ assert.ok(items.every(x=>x.noncritical),JSON.stringify(items));
+ const x=broadInput(items),r=classifyReviewCandidate(x);
+ assert.equal(r.reviewRisk,"STANDARD");assert.equal(r.releaseRisk,"STANDARD");
+ assert.equal(r.requiresIndependentReview,false);assert.equal(r.deploymentAuthorized,false);
+ const onlyTests=classifyReviewCandidate(broadInput([items[3]]));
+ assert.equal(onlyTests.reviewRisk,"STANDARD");assert.equal(onlyTests.releaseRisk,"NONE");
+ const uiOnly=classifyReviewCandidate(broadInput([items[0]]));
+ assert.equal(uiOnly.reviewRisk,"STANDARD");assert.equal(uiOnly.releaseRisk,"FAST");
+ const cssProof=proofOf(css,".toolbar { gap:8px; }",".toolbar { display:grid; gap:48px; }");
+ assert.equal(classifyReviewCandidate(broadInput([cssProof])).reviewRisk,"FAST");
+ assert.throws(()=>reviewInventoryDigest({baseSha,headSha,changes:x.changes}),/protected/);
+ for(const key of Object.keys(ap202Flags)){
+   const bad={...x.assessment,[key]:undefined};
+   assert.equal(classifyReviewCandidate({...x,assessment:bad}).reviewRisk,"CRITICAL",key);
+ }
+ for(const more of [{afterMode:"120000"},{status:"D",afterSha:null,afterMode:null},{status:"R"},{status:"A",beforeMode:"100644"}])
+  assert.throws(()=>reviewInventoryDigest({...x,changes:[{...x.changes[0],...more}]}));
+});
+test("AP20.2 hard vetoes critical paths, removed guards, near-guard control changes, external effects and weakened tests",()=>{
+ for(const path of ["apps/ulc-linz/worker/index.ts","apps/ulc-linz/worker/ui.ts","apps/ulc-linz/worker/postgres.ts",
+  "apps/ulc-linz/worker/athletes-access.ts","apps/ulc-linz/worker/role-profile-ui.ts","apps/ulc-linz/worker/registration-calendar-http.ts",
+  "apps/ulc-linz/migrations/9999.sql","modules/tasks/appbasis.production.json","packages/database/src/index.ts",
+  ".github/workflows/ci.yml","tooling/ulc-linz-production-only-ap202-risk.mjs","docs/ulc-linz/AP20-2-RISK-BASED-REVIEW.md",
+  "apps/ulc-linz/worker/../authorization.ts","AGENTS.md"]){
+  assert.equal(ap202PathKind(path),null,path);
+  assert.throws(()=>reviewInventoryDigest({baseSha,headSha,policyVersion:3,changes:[f(path)]}),path);
+ }
+ for(const code of ["if (exerciseCatalogCanEdit) edit();","state.organizationId = id;","fetch('/api/athletes')",
+  "const x = await db.query('SELECT * FROM athletes');","element.innerHTML = text;","new Function(payload)()",
+  "process.env.SECRET","const a = await client.sendBeacon(url, data);"]){
+   assert.equal(proofOf(mixed,"const title = 'Old';",code).noncritical,false,code);
+   assert.equal(proofOf(mixed,code,"const title = 'New';").noncritical,false,code);
+ }
+ const protectedBefore="if (!exerciseCatalogCanEdit) {\n  return;\n}\nconst title = 'Old';";
+ const protectedAfter=protectedBefore.replace("return;","renderEditor();");
+ const hunk="diff --git a/x b/x\n@@ -2 +2 @@\n-  return;\n+  renderEditor();";
+ assert.equal(ap202SourceProof({path:mixed,status:"M",before:protectedBefore,after:protectedAfter,patch:hunk}).noncritical,false);
+ const testBefore='test("existing", () => { assert.equal(points(2), 6); });\n';
+ assert.equal(proofOf(regression,testBefore,testBefore.replace("6","8")).noncritical,true);
+ for(const after of [testBefore.replace("points(2)","points(3)"),testBefore.replace("assert.equal(points(2), 6);","assert.ok(true);"),
+  testBefore+'test.skip("new", () => {});',
+  testBefore+'test("send", () => fetch("https://example.invalid"));'])
+  assert.equal(proofOf(regression,testBefore,after).noncritical,false,after);
+ assert.equal(proofOf(regression,testBefore,testBefore+'test("additional", () => assert.equal(points(0),0));\n').noncritical,true);
+ assert.equal(proofOf(css,".toolbar { gap: 8px; }",".toolbar { background:url(https://example.invalid); }").noncritical,false);
+});
+test("AP20.2 read-only projection change keeps FROM, organization binding, ordering and other bytes",()=>{
+ const before="const query = `SELECT id, label, sort_order FROM public.training_groups WHERE organization_id = $1 ORDER BY sort_order`;";
+ const after=before.replace("id, label, sort_order","id, label");
+ const item=proofOf(repository,before,after);
+ assert.equal(item.noncritical,true);
+ const assessment={...ap202Flags,readOnlyQueryChanged:true,readContractVerified:true};
+ assert.equal(classifyReviewCandidate(broadInput([item],assessment)).reviewRisk,"STANDARD");
+ assert.equal(classifyReviewCandidate(broadInput([item])).reviewRisk,"CRITICAL");
+ for(const bad of [after.replace("organization_id = $1","organization_id = $2"),
+  after.replace("organization_id = $1","true"),after.replace("public.training_groups","public.athletes"),
+  after.replace("id, label","id, secret"),after.replace("ORDER BY sort_order","ORDER BY label"),
+  after.replace("SELECT","DELETE"),after+"\nawait execute(query);",after.replace("organization_id = $1","organization_id = $1 OR true"),
+  after.replace("id, label","id, label, pg_sleep(1)")]){
+  assert.equal(proofOf(repository,before,bad).noncritical,false,bad);
+ }
+ assert.equal(proofOf(repository,null,after).noncritical,false);
+});
+test("AP20.2 comment version, independent blockers and permanent recorder semantics",async()=>{
+ const x=broadInput([proofOf(newView,null,"export const caption = 'New';")]);
+ const marker=buildAp20AssessmentComment({prNumber:pr.number,baseSha,headSha,changes:x.changes,sourceProofs:x.sourceProofs,assessment:ap202Flags});
+ assert.match(marker,/ulc-ap20-scope:v3/);assert.equal(validAp202Assessment(x.assessment),true);
+ const g=goodReview(),current=g.issueComments[0];current.body=marker;
+ const evidence={...g.reviewEvidence,policyVersion:3,inventory:x.changes,patchProofs:x.sourceProofs,decision:ap20DecisionFixture(pr,baseSha,current)};
+ const request={...g,changes:x.changes.map(({path,status})=>({path,status})),reviewEvidence:evidence};
+ assert.equal(verifyAp20ReviewAdmission(request),true);
+ for(const override of [{policyVersion:2},{policyAlreadyPresent:false},{verifiedTree:false},{verifiedPRGates:false},
+   {patchProofs:[{...x.sourceProofs[0],noncritical:false}]}])
+   assert.equal(verifyAp20ReviewAdmission({...request,reviewEvidence:{...evidence,...override}}),false);
+ const downgrade={...current,body:marker.replace("scope:v3","scope:v2")};
+ assert.equal(verifyAp20ReviewAdmission({...request,issueComments:[downgrade],
+   reviewEvidence:{...evidence,decision:ap20DecisionFixture(pr,baseSha,downgrade)}}),false);
+ const env={GITHUB_REPOSITORY:AP20_REPOSITORY,GITHUB_REF:"refs/heads/main",GITHUB_EVENT_NAME:"issue_comment",
+  GITHUB_RUN_ATTEMPT:"1",GITHUB_WORKFLOW_REF:`${AP20_REPOSITORY}/${AP20_WORKFLOW_PATH}@refs/heads/main`,GITHUB_SHA:baseSha,GITHUB_RUN_ID:"501",GITHUB_ACTOR:AP20_OWNER};
+ const event={action:"created",repository:repo,issue:{number:pr.number,pull_request:{}},sender:owner,comment:current};
+ const github=async(path,options)=>path===`/pulls/${pr.number}`?{...pr,state:"open",merged:false,base:{ref:"main",sha:baseSha}}:
+  path.includes("/comments?")?[current]:{...options.body,id:601,creator:{login:"github-actions[bot]"}};
+ assert.equal(await recordAp20Event({event,env,github}),"success");
+ assert.equal(await recordAp20Event({event:{...event,action:"edited"},env,github}),"failure");
+ assert.equal(await recordAp20Event({event:{...event,comment:{...current,body:marker.replace('"callPathsReviewed":true','"callPathsReviewed":false')}},env,github}),"failure");
+ const revoked={...evidence,decision:{...evidence.decision,statuses:[...evidence.decision.statuses,{...evidence.decision.statuses[0],id:777,state:"failure"}]}};
+ assert.equal(verifyAp20ReviewAdmission({...request,reviewEvidence:revoked}),false);
+});
