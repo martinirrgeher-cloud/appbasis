@@ -7,7 +7,7 @@ import {V27_MODE,verifyV27Admission} from "./ulc-linz-production-only-v27.mjs";
 import {AP18_MODE,verifyAp18Chain} from "./ulc-linz-production-only-ap18.mjs";
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {verifyAp20ReviewAdmission,hasAp20Intent,isAp20CssPath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
+import {verifyAp20ReviewAdmission,verifyAp20Decision,AP20_LEDGER_SHA,hasAp20Intent,isAp20CssPath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
 import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,verifyReviewedOpsChain} from "./ulc-linz-production-only-maintenance.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
@@ -155,7 +155,49 @@ export function requiresIndependentReview(changes,sources){
         functionalSortOnly(path,sources?.[path]?.before,sources?.[path]?.after));
   }catch{return true;}
 }
-const reviewOk=({pr,reviews,comments,issueComments})=>{
+// Operator-authenticated independent external review, NOT a review waiver.
+// The immutable squash message pins one exact pre-merge owner attestation.
+// Deleting/editing that attestation revokes it; a different comment can never
+// replace it without changing the already merged Git commit.
+const EXTERNAL_MARKER="<!-- ulc-independent-review:v1 ";
+export const hasExternalReviewIntent=rows=>Array.isArray(rows)&&rows.some(c=>
+  c?.user?.login==="martinirrgeher-cloud"&&typeof c.body==="string"&&c.body.includes(EXTERNAL_MARKER));
+const reviewTimestamp=value=>typeof value==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)?Date.parse(value):NaN;
+export function externalReviewPin({prNumber,baseSha,headSha,comment}={}){
+  return "ULC-INDEPENDENT-REVIEW-V1:"+prNumber+":"+baseSha+":"+headSha+":"+comment.id+":"+
+    createHash("sha256").update(comment.body,"utf8").digest("hex");
+}
+export function verifyOwnerConfirmedReview({pr,previousSha,mergedSha,issueComments,evidence}={}){
+  const owner="martinirrgeher-cloud",repo=owner+"/appbasis";
+  if(!evidence||evidence.verifiedTree!==true||evidence.verifiedPRGates!==true||!SHA.test(previousSha||"")||!SHA.test(mergedSha||"")||
+    evidence.baseSha!==previousSha||evidence.mergedSha!==mergedSha||evidence.headSha!==pr?.head?.sha||
+    !SHA.test(pr?.head?.sha||"")||!Number.isSafeInteger(pr.number)||pr.number<=0||
+    pr.merged!==true||pr.merge_commit_sha!==mergedSha||pr.base?.ref!=="main"||
+    pr.user?.login!==owner||pr.head.repo?.full_name!==repo||pr.head.repo?.owner?.login!==owner||
+    pr.merged_by?.login!==owner||pr.merged_by?.type!=="User"||
+    !Array.isArray(issueComments)||issueComments.length>=100||typeof evidence.mergeMessage!=="string")return false;
+  const candidates=issueComments.filter(c=>c?.user?.login===owner&&typeof c.body==="string"&&c.body.includes(EXTERNAL_MARKER));
+  if(candidates.length!==1)return false;
+  const c=candidates[0],at=reviewTimestamp(c.created_at),created=reviewTimestamp(pr.created_at),merged=reviewTimestamp(pr.merged_at);
+  if(!Number.isSafeInteger(c.id)||c.id<=0||c.user.type!=="User"||c.author_association!=="OWNER"||
+    !(created<=at&&at<merged)||c.updated_at!==c.created_at||
+    issueComments.some(x=>x?.user?.login===owner&&x.id!==c.id&&
+      (!Number.isSafeInteger(x.id)||!Number.isFinite(reviewTimestamp(x.created_at))||x.id>c.id||reviewTimestamp(x.created_at)>at)))return false;
+  const m=/^<!-- ulc-independent-review:v1 ([^\r\n]+) -->\n\n([\s\S]+)$/.exec(c.body);
+  if(!m||m[2].length<40||!m[2].includes(pr.head.sha)||!/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW PASS$/m.test(m[2])||/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW FAIL$/m.test(m[2]))return false;
+  let a;try{a=JSON.parse(m[1]);}catch{return false;}
+  if(a?.prNumber!==pr.number||a.baseSha!==previousSha||a.headSha!==pr.head.sha||a.provider!=="codex-chat"||
+    a.verdict!=="PASS"||a.independent!==true||a.noOpenFindings!==true||a.ownerConfirmed!==true)return false;
+  // Only the exact initial AP20 PR may predate the recorder. Its explicit
+  // external review and human merge are still mandatory; not a waiver.
+  if(evidence.bootstrap===true){
+    if(pr.number!==1048||previousSha!==AP20_LEDGER_SHA||evidence.decision!==undefined)return false;
+  }else if(evidence.bootstrap!==false||issueComments.filter(x=>x?.user?.login===owner).length!==1||
+    !verifyAp20Decision({pr,previousSha,current:c,decision:evidence.decision,externalWitness:true}))return false;
+  const lines=evidence.mergeMessage.split("\n").filter(x=>x.startsWith("ULC-INDEPENDENT-REVIEW-V1:"));
+  return lines.length===1&&lines[0]===externalReviewPin({prNumber:pr.number,baseSha:previousSha,headSha:pr.head.sha,comment:c});
+}
+const reviewOk=({pr,reviews,comments,issueComments,externalReview,previousSha,mergedSha})=>{
   must(Array.isArray(reviews)&&reviews.length<100&&
     Array.isArray(comments)&&comments.length<100&&
     Array.isArray(issueComments)&&issueComments.length<100,
@@ -187,7 +229,15 @@ const reviewOk=({pr,reviews,comments,issueComments})=>{
         s.has_any_findings===false&&s.has_unresolved_findings===false;
     }catch{return false;}
   });
-  return reviewed;
+  if(reviewed)return true;
+  // Never reinterpret a same-HEAD bot finding, failed review, or malformed
+  // report as an absent check. Old reviewed heads may have been corrected.
+  if(botReports.some(x=>{
+    try{const state=JSON.parse(x.body.match(/<!-- codex-review-state:v1 ([^\n]*?) -->/)?.[1]||"").code_review;
+      return !SHA.test(state?.commit_sha||"")||state.commit_sha===head;
+    }catch{return true;}
+  }))return false;
+  return verifyOwnerConfirmedReview({pr,previousSha,mergedSha,issueComments,evidence:externalReview});
 };
 // No mandatory bot review for independently proven inert docs only.
 // Existing objections must never be treated as an absent review.
@@ -1004,7 +1054,7 @@ function verifyAp15WorkerAdmission({baseline,mainSha,pr,compare,changes,confirma
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation,ap20Review}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation,ap20Review,externalReview}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -1128,8 +1178,10 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&
     presentation.base===baseline.sourceSha&&presentation.head===pr.head.sha&&presentation.main===mainSha&&
     !isInertDocumentationChanges(changes)&&!requiresIndependentReview(changes,presentation.sources);
-  const independentReview=reviewOk({pr,reviews,comments,issueComments});
-  const layoutWaiver=layout&&presentation.ap20HistoryClear===true&&!hasAp20Intent(issueComments)&&
+  const externalEligible=ap20Eligible&&!v27&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence;
+  const independentReview=reviewOk({pr,reviews,comments,issueComments,
+    externalReview:externalEligible?externalReview:undefined,previousSha:ap20Previous,mergedSha:mainSha});
+  const layoutWaiver=layout&&presentation.ap20HistoryClear===true&&!hasAp20Intent(issueComments)&&!hasExternalReviewIntent(issueComments)&&!externalReview&&
     comments.length===0&&reviews.length===0&&
     !issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]");
   must(independentReview||ap20||layoutWaiver,
@@ -1255,6 +1307,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       reviewHeadSha:pr.head.sha}),
     sourceDiffPaths:Object.freeze(paths),risk,
     ...(ap20?{reviewBasis:"verified-ap20-exact-scope"}:{}),
+    ...(externalEligible&&externalReview&&independentReview&&
+      verifyOwnerConfirmedReview({pr,previousSha:ap20Previous,mergedSha:mainSha,issueComments,evidence:externalReview})&&
+      !reviewOk({pr,reviews,comments,issueComments})?{reviewBasis:"owner-confirmed-independent-codex-chat"}:{}),
     ...(layoutWaiver?{reviewBasis:changes.every(({path})=>functionalSortOnly(path,presentation.sources[path]?.before,presentation.sources[path]?.after))
       ?"verified-functional-sort-diff":"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),

@@ -153,7 +153,7 @@ const ownerComment=c=>c?.user?.login===OWNER;
 // Status records are append-only under GitHub's public REST contract. One
 // decision per PR ever, including prior/delayed/reordered revocations.
 // A second record OR owner-event run blocks, even if its comment disappeared.
-export function verifyAp20Decision({pr,previousSha,current,decision}={}){
+export function verifyAp20Decision({pr,previousSha,current,decision,externalWitness=false}={}){
   const at=timestamp(current?.created_at),merged=timestamp(pr?.merged_at),created=timestamp(pr?.created_at);
   if(!decision||!Number.isFinite(at)||!Number.isFinite(merged)||!Number.isFinite(created)||
     !(timestamp(decision.baseMergedAt)<created&&created<=at&&at<merged)||
@@ -171,8 +171,9 @@ export function verifyAp20Decision({pr,previousSha,current,decision}={}){
     job.status==="completed"&&job.conclusion==="success"&&Array.isArray(job.steps)&&
     job.steps.filter(x=>x.name==="Append exact owner event to immutable status history"&&x.status==="completed"&&x.conclusion==="success").length===1&&
     validId(run.id)&&validId(row.id)&&row.context===context&&row.url===AP20_STATUS_ROOT&&
-    row.creator?.login==="github-actions[bot]"&&row.creator?.type==="Bot"&&row.state==="success"&&
-    row.description===ap20DecisionDigest(pr.number,current)&&
+    row.creator?.login==="github-actions[bot]"&&row.creator?.type==="Bot"&&
+    row.state===(externalWitness?"failure":"success")&&
+    row.description===(externalWitness?"AP20 adverse owner event (permanent veto)":ap20DecisionDigest(pr.number,current))&&
     row.target_url===`https://github.com/${REPOSITORY}/actions/runs/${run.id}`&&
     row.created_at===row.updated_at&&at<=runAt&&runAt<=statusAt&&statusAt<=runEnd&&runEnd<merged&&
     run.display_title===ap20RunTitle(pr.number,current.id,"created",OWNER,OWNER)&&
@@ -234,8 +235,8 @@ export function isAp20HistoryClear({pr,issueComments,history}={}){
     history.runs.every(x=>typeof x.display_title==="string"&&typeof x.actor?.login==="string")&&
     relevantAp20Runs(history.runs,pr.number).length===0;
 }
-export async function readAp20DecisionEvidence({pr,previousSha,issueComments,github}={}){
-  if(!hasAp20Assessment(issueComments)||!SHA.test(previousSha||""))return undefined;
+export async function readAp20DecisionEvidence({pr,previousSha,issueComments,github,externalWitness=false}={}){
+  if((!externalWitness&&!hasAp20Assessment(issueComments))||!SHA.test(previousSha||""))return undefined;
   const history=await readAp20History({pr,issueComments,github});
   if(!history)return undefined;
   const bases=await github(`/commits/${previousSha}/pulls?per_page=100`);

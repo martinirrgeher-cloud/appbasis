@@ -38,7 +38,7 @@ import {join,resolve,relative} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs";
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
-import {presentationPath,requiresIndependentReview,AP15_MODE,AP15_BRANCH,AP15_BASE,AP15_MAIN,AP15_PREDECESSORS,AP14_MODE,AP14_BRANCH,AP14_MAIN,AP14_BASE,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
+import {presentationPath,requiresIndependentReview,hasExternalReviewIntent,AP15_MODE,AP15_BRANCH,AP15_BASE,AP15_MAIN,AP15_PREDECESSORS,AP14_MODE,AP14_BRANCH,AP14_MAIN,AP14_BASE,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
   from "./ulc-linz-release-v2-admission.mjs";
@@ -247,13 +247,40 @@ export function readExactAp20BlobText(blobSha,{cwd=ROOT}={}){
 // This single absence check gates *all generic historical waivers* after
 // AP20 activation. Pre-policy immutable historical segments are unaffected.
 export async function historicalAp20Clear({pr,previousSha,issueComments,runGit=git,github:readGithub=github}={}){
-  if(!SHA.test(previousSha||"")||!Array.isArray(issueComments)||issueComments.length>=100||hasAp20Intent(issueComments))return false;
+  if(!SHA.test(previousSha||"")||!Array.isArray(issueComments)||issueComments.length>=100||hasAp20Intent(issueComments)||hasExternalReviewIntent(issueComments))return false;
   const rows=[AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH].map(path=>
     [path,runGit("--literal-pathspecs","ls-tree",previousSha,"--",path).trim()]);
   if(rows.every(([,row])=>row===""))return true;
   if(!rows.every(([path,row])=>/^100644 blob [a-f0-9]{40}\t/.test(row)&&row.split("\t")[1]===path))return false;
   const history=await readAp20History({pr,issueComments,github:readGithub});
   return isAp20HistoryClear({pr,issueComments,history});
+}
+// Independent external review uses a personal owner attestation sealed by
+// the exact squash commit message. Never fabricate a bot summary. Reading
+// the complete source tree is mandatory, including for routine app changes.
+export async function readExternalReviewEvidence({pr,previousSha,mergedSha,files,issueComments,verifiedPRGates,
+  runGit=git,fetchPullRef=fetchReviewedPullRef,readMessage=readExactMergeMessage,github:readGithub=github}={}){
+  if(!hasExternalReviewIntent(issueComments)||verifiedPRGates!==true||!SHA.test(previousSha||"")||!SHA.test(mergedSha||"")||
+    !Array.isArray(files)||files.length===0||files.length>150||!files.every(x=>x.status==="A"||x.status==="M"))return undefined;
+  const mergeMessage=readMessage(mergedSha);
+  if(typeof mergeMessage!=="string"||!mergeMessage.includes("ULC-INDEPENDENT-REVIEW-V1:"))return undefined;
+  const verifiedTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,mergedSha,previousSha,files,runGit,fetchPullRef});
+  if(runGit("show","-s","--format=%P",mergedSha).trim()!==previousSha)return undefined;
+  const policies=[AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH];
+  const rows=policies.map(path=>runGit("--literal-pathspecs","ls-tree",previousSha,"--",path).trim());
+  const bootstrap=pr.number===1048&&previousSha==="648e5ea9093e6b362b3e8ef0b30106ef2f9e5cbe"&&
+    rows.every(row=>row==="")&&policies.every(path=>files.some(x=>x.path===path&&x.status==="A"));
+  if(!bootstrap&&!rows.every((row,i)=>/^100644 blob [a-f0-9]{40}\t/.test(row)&&row.split("\t")[1]===policies[i]))return undefined;
+  const decision=bootstrap?undefined:await readAp20DecisionEvidence({pr,previousSha,issueComments,github:readGithub,externalWitness:true});
+  if(!bootstrap&&!decision)return undefined;
+  return {baseSha:previousSha,headSha:pr.head.sha,mergedSha,mergeMessage,verifiedTree,verifiedPRGates,bootstrap,decision};
+}
+export function readExactMergeMessage(sha,{cwd=ROOT}={}){
+  if(!SHA.test(sha||""))return null;
+  const r=spawnSync("git",["show","-s","--format=%B",sha],{cwd,encoding:null,timeout:10000,
+    maxBuffer:1024*1024,stdio:["ignore","pipe","pipe"]});
+  if(r.error||r.status!==0||!Buffer.isBuffer(r.stdout)||r.stderr?.length)return null;
+  try{return new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(r.stdout);}catch{return null;}
 }
 // Both automatic runner selection branches use this identical adapter. If
 // any existing mode/CI gate is not satisfied, never inspect/accept a waiver.
@@ -270,7 +297,7 @@ export async function resolveAp20ReviewEvidence({eligible,github:readGithub=gith
 // tests. AP20 must win over (or veto) a competing historical waiver.
 export async function selectAutomaticReviewRoute({pr,baseline,sha,compare,changes,postV27Maintenance,
   reconciled,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,
-  ap17Evidence,v27Evidence,declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments,
+  ap17Evidence,v27Evidence,declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments,externalReview,
   runGit=git,readBlob=readExactAp20BlobText,readText=exactGitText,fetchPullRef=fetchReviewedPullRef,github:readGithub=github}={}){
   const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
     compare.commits?.length===1&&compare.commits[0]?.sha===sha;
@@ -294,7 +321,7 @@ export async function selectAutomaticReviewRoute({pr,baseline,sha,compare,change
       // Mechanical CSS admission and review exemption are separate. A valid
       // independent review may use the proof even if AP20 was vetoed. Only
       // a review-free route needs a proven absence of AP20 history.
-      const independentReview=verifyV2SourceChainReview({pr,reviews,comments,issueComments});
+      const independentReview=verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha:base,mergedSha:sha});
       const ap20HistoryClear=!independentReview&&reviews.length===0&&comments.length===0&&
         !issueComments.some(x=>x?.user?.login==="chatgpt-codex-connector[bot]")&&
         await historicalAp20Clear({pr,previousSha:base,issueComments,runGit,github:readGithub});
@@ -820,10 +847,13 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
         reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments,
       });
       const verifiedMergedReview=false;
+      const externalReview=postV27Maintenance&&!reconciled&&opsCandidate&&
+        declarations.length===0&&!verifyV2SourceChainReview({pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments})?await readExternalReviewEvidence({pr:prior,previousSha:preceding,
+          mergedSha:segmentSha,files:priorChanges,issueComments:oldIssueComments,verifiedPRGates}):undefined;
       const verifiedReview=verifiedRetiredHistory||inertDocs||knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding?false:
         verifyV2SourceChainReview({
           pr:prior,reviews:oldReviews,comments:oldComments,
-          issueComments:oldIssueComments,
+          issueComments:oldIssueComments,externalReview,previousSha:preceding,mergedSha:segmentSha,
         });
       const ap20ReviewEvidence=await selectAutomaticPredecessorReview({
         verifiedReview,postV27Maintenance,reconciled,ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,
@@ -1014,11 +1044,17 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       verifiedFinalPRGates,finalPolicyRequired:requirePolicy};
     ap13OwnerContract(path=>exactGitText(sha,path));
   }
+  const externalReview=postV27Maintenance&&!reconciled&&declarations.length===0&&
+    !additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!v27Evidence&&
+    (!maintenanceEvidence||maintenanceEvidence.mode===OPS_MODE||maintenanceEvidence.mode==="reviewed-bounded-app-chain")&&
+    !verifyV2SourceChainReview({pr,reviews,comments,issueComments})
+    ?await readExternalReviewEvidence({pr,previousSha:maintenanceEvidence?compare.commits.at(-2)?.sha:baseline.sourceSha,
+      mergedSha:sha,files:maintenanceEvidence?.finalChanges??changes,issueComments,verifiedPRGates:verifiedFinalPRGates}):undefined;
   const {presentation,ap20Review}=await selectAutomaticReviewRoute({
     pr,baseline,sha,compare,changes,postV27Maintenance,reconciled,maintenanceEvidence,
     additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
-    declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments});
-  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,
+    declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments,externalReview});
+  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,externalReview,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO"),
     // The historical successful preflight itself proved the original exact

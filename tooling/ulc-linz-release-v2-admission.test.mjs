@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,mkdirSync,rmSync,renameSync,writeFil
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence,resolveAp20ReviewEvidence,selectAutomaticReviewRoute,selectAutomaticPredecessorReview,readExactAp20BlobText} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence,resolveAp20ReviewEvidence,selectAutomaticReviewRoute,selectAutomaticPredecessorReview,readExactAp20BlobText,readExternalReviewEvidence,readExactMergeMessage} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -25,7 +25,7 @@ import "./ulc-linz-production-only-ap20.test.mjs";
 import "./ulc-linz-production-only-ap12.test.mjs";
 import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
-  admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,
+  admitV2Release,verifyV2PRGates,verifyV2MaintenancePrefix,verifyV2SourceChainReview,verifyOwnerConfirmedReview,externalReviewPin,
   requiresIndependentReview,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   V3_COORDINATED_MODE,V3_COORDINATED_PREFIX,V3_COORDINATED_FINAL,
@@ -1678,6 +1678,70 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
   assert.equal(readAp20ReviewEvidence({...request,previousSha:old}),undefined);
   assert.equal(readAp20ReviewEvidence({...request,targetSha:old}),undefined);
   assert.equal(readAp20ReviewEvidence({...request,verifiedPRGates:false}),undefined);
+  // The external independent review is a distinct, owner-confirmed lane:
+  // real retained PR tree, pre-merge comment, immutable squash message and
+  // completed adverse AP20 event (which can never waive independent review).
+  const manualComment={...request.issueComments[0],id:99,body:"<!-- ulc-independent-review:v1 "+
+    JSON.stringify({prNumber:p.number,baseSha:previousSha,headSha,provider:"codex-chat",verdict:"PASS",
+      independent:true,noOpenFindings:true,ownerConfirmed:true})+" -->\n\nIndependent Codex review of "+headSha+"; no open findings.\nREVIEW PASS"};
+  const pin=externalReviewPin({prNumber:p.number,baseSha:previousSha,headSha,comment:manualComment});
+  const manualMerged=g("commit-tree",g("rev-parse",mergedSha+"^{tree}"),"-p",previousSha,"-m","Manual external review\n\n"+pin);
+  const manualPr={...p,merge_commit_sha:manualMerged,merged_by:{login:"martinirrgeher-cloud",type:"User"}};
+  const manualDecision=ap20DecisionFixture(manualPr,previousSha,manualComment);
+  Object.assign(manualDecision.statuses[0],{state:"failure",description:"AP20 adverse owner event (permanent veto)"});
+  const manualAPI=async key=>{
+    if(key.includes("/statuses?"))return manualDecision.statuses;
+    if(key.includes("/runs?"))return {total_count:manualDecision.runs.length,workflow_runs:manualDecision.runs};
+    if(key.includes("/jobs?"))return {total_count:1,jobs:manualDecision.jobs};
+    if(key.includes("/pulls?"))return [{merge_commit_sha:previousSha,base:{ref:"main"},merged_at:manualDecision.baseMergedAt}];
+    if(key.includes("/comments?"))return [manualComment];
+    if(key.startsWith("/actions/workflows/"))return {id:manualDecision.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
+    throw Error(key);
+  };
+  const manualRequest={...request,pr:manualPr,mergedSha:manualMerged,issueComments:[manualComment],
+    readMessage:sha=>readExactMergeMessage(sha,{cwd:dir}),github:manualAPI};
+  const manualProof=await readExternalReviewEvidence(manualRequest);
+  assert.equal(manualProof?.verifiedTree,true);
+  assert.equal(manualProof.bootstrap,false);
+  const manualRoute={...route,...manualRequest,sha:manualMerged,externalReview:manualProof,
+    compare:{status:"ahead",total_commits:1,commits:[{sha:manualMerged}]}};
+  const manualSelected=await selectAutomaticReviewRoute(manualRoute);
+  assert.equal(manualSelected.presentation?.verifiedTree,true);
+  assert.equal(manualSelected.presentation?.ap20HistoryClear,false);
+  const manualCandidate={...candidate,pr:manualPr,mainSha:manualMerged,compare:manualRoute.compare,
+    issueComments:[manualComment],ap20Review:undefined,externalReview:manualProof,presentation:manualSelected.presentation};
+  assert.equal(admitV2Release(manualCandidate).reviewBasis,"owner-confirmed-independent-codex-chat");
+  assert.equal(verifyV2SourceChainReview({pr:manualPr,previousSha,mergedSha:manualMerged,externalReview:manualProof,
+    reviews:[],comments:[],issueComments:[manualComment]}),true);
+  for(const override of [{externalReview:undefined},{externalReview:{...manualProof,verifiedPRGates:false}},
+    {externalReview:{...manualProof,mergeMessage:pin+"-changed"}},
+    {externalReview:{...manualProof,decision:undefined}},
+    {issueComments:[]},{issueComments:[{...manualComment,id:100}]},
+    {issueComments:[{...manualComment,body:manualComment.body+" edited"}]},
+    {issueComments:[{...manualComment,updated_at:"2026-12-24T10:01:00Z"}]},
+    {issueComments:[{...manualComment,author_association:"MEMBER"}]},
+    {issueComments:[{...manualComment,user:{login:"other",type:"User"}}]},
+    {issueComments:[manualComment,{...manualComment,id:101,body:"withdrawn"}]},
+    {issueComments:[manualComment,{...summary(headSha),body:summary(headSha).body.replace('"completed"','"failed"')}]},
+    {pr:{...manualPr,merged_by:{login:"other",type:"User"}}},
+    {reviews:[{state:"CHANGES_REQUESTED"}]},{comments:[{original_commit_id:headSha}]},
+    {mainCiPassed:false}])assert.throws(()=>admitV2Release({...manualCandidate,...override}),/STOP/);
+  manualDecision.statuses.push({...manualDecision.statuses[0],id:808});
+  const revokedExternal=await readExternalReviewEvidence(manualRequest);
+  assert.equal(verifyV2SourceChainReview({pr:manualPr,previousSha,mergedSha:manualMerged,externalReview:revokedExternal,
+    reviews:[],comments:[],issueComments:[manualComment]}),false);
+  manualDecision.statuses.pop();
+  // The original AP20 introduction has no Main recorder yet. The exception
+  // is only a witness bootstrap, never a self-exemption or a generic backdoor.
+  const bp="648e5ea9093e6b362b3e8ef0b30106ef2f9e5cbe",bootstrapPr={...manualPr,number:1048};
+  const bootstrapComment={...manualComment,body:manualComment.body.replace('"prNumber":42','"prNumber":1048').replace(previousSha,bp)};
+  const bootstrapProof={...manualProof,baseSha:bp,bootstrap:true,decision:undefined,
+    mergeMessage:externalReviewPin({prNumber:1048,baseSha:bp,headSha,comment:bootstrapComment})};
+  const bootstrapRequest={pr:bootstrapPr,previousSha:bp,mergedSha:manualMerged,issueComments:[bootstrapComment],evidence:bootstrapProof};
+  assert.equal(verifyOwnerConfirmedReview(bootstrapRequest),true);
+  assert.equal(verifyOwnerConfirmedReview({...bootstrapRequest,pr:{...bootstrapPr,number:1049}}),false);
+  assert.equal(verifyOwnerConfirmedReview({...bootstrapRequest,evidence:{...bootstrapProof,bootstrap:false}}),false);
+
   // Actual second Git squash and separate API proof feed the cumulative
   // automatic adapter and the same release admission as the live runner.
   // A second spacing-only update to the same already-reviewed CSS source.
