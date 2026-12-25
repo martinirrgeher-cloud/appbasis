@@ -13,7 +13,7 @@ export const ULC_START_HELP_HTML = `
                 </div>
               </header>
               <div class="ulc-help__topics">
-                <details class="ulc-help__topic">
+                <details class="ulc-help__topic" name="ulc-start-help-topics">
                   <summary class="ulc-help__summary ab-disclosure"><span class="ulc-help__topic-icon" aria-hidden="true">✓</span><span class="ulc-help__topic-label"><strong>Anmeldung</strong><small>Für Training zu- oder absagen</small></span></summary>
                   <div class="ulc-help__body">
                     <ol>
@@ -25,7 +25,7 @@ export const ULC_START_HELP_HTML = `
                     <p class="ulc-help__tip"><strong>Gut zu wissen:</strong> Falls du einen Trainingstag nicht findest, prüfe die ausgewählte Woche und die für deine Gruppe festgelegten Trainingstage.</p>
                   </div>
                 </details>
-                <details class="ulc-help__topic">
+                <details class="ulc-help__topic" name="ulc-start-help-topics">
                   <summary class="ulc-help__summary ab-disclosure"><span class="ulc-help__topic-icon" aria-hidden="true">☑</span><span class="ulc-help__topic-label"><strong>Anwesenheit</strong><small>U12, U14 und Kindertraining erfassen</small></span></summary>
                   <div class="ulc-help__body">
                     <ol>
@@ -39,7 +39,7 @@ export const ULC_START_HELP_HTML = `
                     <p class="ulc-help__tip"><strong>Bei Speicherfehlern:</strong> Die Meldung beachten und gegebenenfalls „Erneut versuchen“ verwenden, statt dieselbe Eingabe mehrfach anzustoßen.</p>
                   </div>
                 </details>
-                <details class="ulc-help__topic">
+                <details class="ulc-help__topic" name="ulc-start-help-topics">
                   <summary class="ulc-help__summary ab-disclosure"><span class="ulc-help__topic-icon" aria-hidden="true">▦</span><span class="ulc-help__topic-label"><strong>Trainingsplanung</strong><small>Gruppen- und Athletenpläne erstellen</small></span></summary>
                   <div class="ulc-help__body">
                     <ol>
@@ -52,7 +52,7 @@ export const ULC_START_HELP_HTML = `
                     <p class="ulc-help__tip"><strong>Wichtig:</strong> Bei einem Bearbeitungskonflikt den aktuellen Stand prüfen und fremde Änderungen nicht ungeprüft überschreiben.</p>
                   </div>
                 </details>
-                <details class="ulc-help__topic">
+                <details class="ulc-help__topic" name="ulc-start-help-topics">
                   <summary class="ulc-help__summary ab-disclosure"><span class="ulc-help__topic-icon" aria-hidden="true">✎</span><span class="ulc-help__topic-label"><strong>Trainingsdokumentation</strong><small>Durchführung und Abweichungen festhalten</small></span></summary>
                   <div class="ulc-help__body">
                     <ol>
@@ -65,7 +65,7 @@ export const ULC_START_HELP_HTML = `
                     <p class="ulc-help__tip"><strong>Vor dem Verlassen:</strong> Bei offenen Änderungen den Speichern-Dialog beachten, damit keine Eingaben verloren gehen.</p>
                   </div>
                 </details>
-                <details class="ulc-help__topic">
+                <details class="ulc-help__topic" name="ulc-start-help-topics">
                   <summary class="ulc-help__summary ab-disclosure"><span class="ulc-help__topic-icon" aria-hidden="true">♙</span><span class="ulc-help__topic-label"><strong>Stammdaten &amp; Benutzer</strong><small>Personen, Gruppen und Rechte verwalten</small></span></summary>
                   <div class="ulc-help__body">
                     <ol>
@@ -107,7 +107,7 @@ export const ULC_START_HELP_CSS = `
 .ulc-help__topic-label small { color: var(--secondary); font-size: .75rem; line-height: 1.3; }
 .ulc-help__summary::after { content: "⌄"; margin-left: auto; font-size: 1.15rem; line-height: 1; color: var(--secondary); transition: transform .15s ease; }
 .ulc-help__topic[open] > .ulc-help__summary::after { transform: rotate(180deg); }
-.ulc-help__body { padding: 2px 10px 16px 45px; color: var(--text); font-size: .87rem; line-height: 1.55; overflow-wrap: anywhere; }
+.ulc-help__body { padding: 2px 10px 16px 45px; color: var(--text); font-size: .95rem; line-height: 1.6; overflow-wrap: anywhere; }
 .ulc-help__body ol { margin: 5px 0 0; padding-left: 20px; }
 .ulc-help__body li { margin: 0 0 9px; padding-left: 2px; }
 .ulc-help__body li::marker { color: var(--accent); font-weight: 700; }
@@ -117,7 +117,7 @@ export const ULC_START_HELP_CSS = `
   .ulc-help__header { padding: 12px; gap: 9px; }
   .ulc-help__topics { padding: 4px 8px; }
   .ulc-help__summary { gap: 8px; padding-inline: 6px; }
-  .ulc-help__body { padding: 2px 8px 14px 14px; }
+  .ulc-help__body { padding: 2px 8px 14px 14px; font-size: 1rem; }
   .ulc-help__body ol { padding-left: 19px; }
 }
 @media (prefers-reduced-motion: reduce) { .ulc-help__summary::after { transition: none; } }
