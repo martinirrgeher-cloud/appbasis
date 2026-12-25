@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,mkdirSync,rmSync,renameSync,writeFil
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence,resolveAp20ReviewEvidence,selectAutomaticReviewRoute,selectAutomaticPredecessorReview,readExactAp20BlobText,readExternalReviewEvidence,readExactMergeMessage} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence,resolveAp20ReviewEvidence,selectAutomaticReviewRoute,selectAutomaticPredecessorReview,selectAutomaticIndependentPredecessorReview,readExactAp20BlobText,readExternalReviewEvidence,readExactMergeMessage} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -1809,5 +1809,96 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
   }
   g("update-ref","refs/pull/42/head",previousSha);
   assert.throws(()=>readAp20ReviewEvidence(request),/retained reviewed PR ref SHA differs/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test("E1: actual cumulative app predecessor reads independent external proof without ops maintenance",async()=>{
+ const dir=mkdtempSync(join(tmpdir(),"ulc-ap20-e1-"));
+ const g=(...args)=>{const child=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
+   assert.equal(child.status,0,child.stderr||String(child.error));return child.stdout.trim();};
+ const path="apps/ulc-linz/worker/start-help-ui.ts";
+ const owner={login:"martinirrgeher-cloud",type:"User"},repo={full_name:"martinirrgeher-cloud/appbasis",owner:{login:owner.login}};
+ try{
+  g("init","-q","-b","main");g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
+  mkdirSync(join(dir,"tooling"),{recursive:true});mkdirSync(join(dir,".github/workflows"),{recursive:true});
+  mkdirSync(join(dir,"apps/ulc-linz/worker"),{recursive:true});
+  for(const entry of [AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH])writeFileSync(join(dir,entry),"// previously reviewed policy\n");
+  writeFileSync(join(dir,path),'export const title = "Help";\n');
+  g("add","-A");g("commit","-qm","Signed baseline");const base=g("rev-parse","HEAD");
+  g("checkout","-qb","external");
+  writeFileSync(join(dir,path),'export const title = "Hilfe";\n');g("add","-A");g("commit","-qm","External review app update");
+  const headA=g("rev-parse","HEAD");g("update-ref","refs/pull/45/head",headA);
+  const c={id:100,user:owner,author_association:"OWNER",created_at:"2026-12-24T10:00:00Z",updated_at:"2026-12-24T10:00:00Z",
+    body:"<!-- ulc-independent-review:v1 "+JSON.stringify({prNumber:45,baseSha:base,headSha:headA,
+      provider:"codex-chat",verdict:"PASS",independent:true,noOpenFindings:true,ownerConfirmed:true})+
+      " -->\n\nIndependent Codex review of "+headA+"; no open findings.\nREVIEW PASS"};
+  const pin=externalReviewPin({prNumber:45,baseSha:base,headSha:headA,comment:c});
+  const mergedA=g("commit-tree",g("rev-parse",headA+"^{tree}"),"-p",base,"-m","External squash\n\n"+pin);
+  const pA={number:45,merged:true,created_at:"2026-12-24T09:00:00Z",merged_at:"2026-12-24T11:00:00Z",
+    merge_commit_sha:mergedA,base:{ref:"main"},head:{sha:headA,repo},user:owner,merged_by:owner};
+  const decision=ap20DecisionFixture(pA,base,c);
+  Object.assign(decision.statuses[0],{state:"failure",description:"AP20 adverse owner event (permanent veto)"});
+  const api=async key=>{
+    if(key.includes("/statuses?"))return decision.statuses;
+    if(key.includes("/runs?"))return {total_count:decision.runs.length,workflow_runs:decision.runs};
+    if(key.includes("/jobs?"))return {total_count:1,jobs:decision.jobs};
+    if(key.includes("/pulls?"))return [{merge_commit_sha:base,base:{ref:"main"},merged_at:decision.baseMergedAt}];
+    if(key.includes("/comments?"))return [c];
+    if(key.startsWith("/actions/workflows/"))return {id:decision.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
+    throw Error(key);
+  };
+  g("checkout","-qb","bot-reviewed",mergedA);
+  writeFileSync(join(dir,path),'export const title = "Weitere Hilfe";\n');g("add","-A");g("commit","-qm","Bot review app update");
+  const headB=g("rev-parse","HEAD");g("update-ref","refs/pull/46/head",headB);
+  const mergedB=g("commit-tree",g("rev-parse",headB+"^{tree}"),"-p",mergedA,"-m","Bot squash");
+  const pB={...pA,number:46,created_at:"2026-12-24T11:10:00Z",merged_at:"2026-12-24T13:00:00Z",
+    merge_commit_sha:mergedB,head:{sha:headB,repo}};
+  const priorChanges=readChangedPaths(base+".."+mergedA,g),finalChanges=readChangedPaths(mergedA+".."+mergedB,g);
+  const cumulativeChanges=readChangedPaths(base+".."+mergedB,g);
+  assert.deepEqual(priorChanges,[{path,status:"M"}]);
+  assert.deepEqual(finalChanges,[{path,status:"M"}]);
+  // Use the production-selected independent predecessor path, not a
+  // fabricated verifiedReview:true or an externally supplied eligible flag.
+  const input={maintenanceCandidate:true,postV27Maintenance:true,reconciled:false,opsCandidate:false,
+    declarations:[],oldMainCi:true,pr:pA,previousSha:base,mergedSha:mergedA,files:priorChanges,
+    verifiedPRGates:true,reviews:[],comments:[],issueComments:[c],runGit:g,
+    fetchPullRef:ref=>g("fetch","--no-tags","--refmap=",".",ref),
+    readMessage:sha=>readExactMergeMessage(sha,{cwd:dir}),github:api};
+  const verifiedReview=await selectAutomaticIndependentPredecessorReview(input);
+  assert.equal(verifiedReview,true);
+  // Same adapter still supports ops chains, skips all legacy modes, and
+  // does not request another review when a canonical bot PASS already exists.
+  assert.equal(await selectAutomaticIndependentPredecessorReview({...input,opsCandidate:true}),true);
+  assert.equal(await selectAutomaticIndependentPredecessorReview({...input,issueComments:[summary(headA)],
+    github:()=>{throw Error("bot PASS must not read external evidence")}}),true);
+  for(const flag of ["ap18Candidate","ap15Candidate","ap14Candidate","ap13Recovery","ap12Candidate",
+    "v27Candidate","v3Candidate","v3CoordinatedCandidate","reviewedRetirementCandidate","f11Candidate",
+    "vl05Candidate","f3Candidate","f31RetryCandidate","f2Candidate","ap57Candidate","v24BootstrapCandidate",
+    "additiveBootstrapCandidate","reconciled"]){
+    assert.equal(await selectAutomaticIndependentPredecessorReview({...input,[flag]:true,
+      github:()=>{throw Error("special mode must not read external evidence")}}),false,flag);
+  }
+  for(const override of [{maintenanceCandidate:false},{postV27Maintenance:false},{oldMainCi:false},
+    {verifiedPRGates:false},{declarations:[{path:"migration"}]}]){
+    assert.equal(await selectAutomaticIndependentPredecessorReview({...input,...override,
+      github:()=>{throw Error("ineligible mode must not read external evidence")}}),false);
+  }
+  const segment={pr:pA,previousSha:base,changes:priorChanges,verifiedReview,verifiedPRGates:true,verifiedMainCI:true};
+  const chain={baseline:{...baseline,sourceSha:base},mainSha:mergedB,pr:pB,
+    compare:{status:"ahead",total_commits:2,commits:[{sha:mergedA},{sha:mergedB}]},changes:cumulativeChanges,
+    reviews:[],comments:[],issueComments:[summary(headB)],mainCiPassed:true,
+    maintenanceEvidence:{mode:"reviewed-bounded-app-chain",segments:[segment],finalChanges}};
+  assert.equal(admitV2Release(chain).sourceMode,"reviewed-bounded-app-chain");
+  const missing=await selectAutomaticIndependentPredecessorReview({...input,issueComments:[]});
+  assert.equal(missing,false);
+  assert.throws(()=>admitV2Release({...chain,maintenanceEvidence:{...chain.maintenanceEvidence,
+    segments:[{...segment,verifiedReview:missing}]}}),/STOP/);
+  decision.statuses.push({...decision.statuses[0],id:802});
+  const revoked=await selectAutomaticIndependentPredecessorReview(input);
+  assert.equal(revoked,false);
+  assert.throws(()=>admitV2Release({...chain,maintenanceEvidence:{...chain.maintenanceEvidence,
+    segments:[{...segment,verifiedReview:revoked}]}}),/STOP/);
+  // Neither missing nor stale final bot approval is accepted.
+  assert.throws(()=>admitV2Release({...chain,issueComments:[summary(headA)]}),/STOP/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

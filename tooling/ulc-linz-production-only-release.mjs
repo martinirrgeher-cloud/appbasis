@@ -334,6 +334,32 @@ export async function selectAutomaticReviewRoute({pr,baseline,sha,compare,change
   }
   return {};
 }
+// Independent external review belongs to both generic cumulative modes.
+// Legacy/pinned/migration/recovery modes retain their original contracts.
+// This is the actual predecessor selection used by the automatic runner.
+export async function selectAutomaticIndependentPredecessorReview({
+  maintenanceCandidate,postV27Maintenance,reconciled,opsCandidate,
+  ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,v27Candidate,
+  v3Candidate,v3CoordinatedCandidate,reviewedRetirementCandidate,f11Candidate,vl05Candidate,
+  f3Candidate,f31RetryCandidate,f2Candidate,ap57Candidate,v24BootstrapCandidate,additiveBootstrapCandidate,
+  verifiedRetiredHistory,inertDocs,knownP1,knownF11Finding,verifiedVl05F1,verifiedVl05Findings,verifiedF3Finding,
+  declarations,oldMainCi,...request}={}){
+  if(verifiedRetiredHistory||inertDocs||knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding)return false;
+  const botOnly={pr:request.pr,reviews:request.reviews,comments:request.comments,issueComments:request.issueComments};
+  if(verifyV2SourceChainReview(botOnly))return true;
+  // With no special candidate, the actual maintenance-mode selection is
+  // OPS_MODE if operations/source maintenance exists, otherwise the generic
+  // reviewed-bounded-app-chain. Neither mode needs another bot review.
+  const genericMode=maintenanceCandidate===true&&!ap18Candidate&&!ap15Candidate&&!ap14Candidate&&
+    !ap13Recovery&&!ap12Candidate&&!v27Candidate&&!v3Candidate&&!v3CoordinatedCandidate&&
+    !reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&!f3Candidate&&!f31RetryCandidate&&
+    !f2Candidate&&!ap57Candidate&&!v24BootstrapCandidate&&!additiveBootstrapCandidate
+    ?(opsCandidate?OPS_MODE:"reviewed-bounded-app-chain"):undefined;
+  if(!genericMode||postV27Maintenance!==true||reconciled||!Array.isArray(declarations)||declarations.length!==0||
+    oldMainCi!==true||request.verifiedPRGates!==true)return false;
+  const externalReview=await readExternalReviewEvidence(request);
+  return verifyV2SourceChainReview({...botOnly,previousSha:request.previousSha,mergedSha:request.mergedSha,externalReview});
+}
 // The cumulative predecessor eligibility is also derived inside the actual
 // runner adapter, never supplied as a fixture-only "eligible" boolean.
 export async function selectAutomaticPredecessorReview({verifiedReview,postV27Maintenance,reconciled,
@@ -847,14 +873,14 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
         reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments,
       });
       const verifiedMergedReview=false;
-      const externalReview=postV27Maintenance&&!reconciled&&opsCandidate&&
-        declarations.length===0&&!verifyV2SourceChainReview({pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments})?await readExternalReviewEvidence({pr:prior,previousSha:preceding,
-          mergedSha:segmentSha,files:priorChanges,issueComments:oldIssueComments,verifiedPRGates}):undefined;
-      const verifiedReview=verifiedRetiredHistory||inertDocs||knownP1||knownF11Finding||verifiedVl05F1||verifiedVl05Findings||verifiedF3Finding?false:
-        verifyV2SourceChainReview({
-          pr:prior,reviews:oldReviews,comments:oldComments,
-          issueComments:oldIssueComments,externalReview,previousSha:preceding,mergedSha:segmentSha,
-        });
+      const verifiedReview=await selectAutomaticIndependentPredecessorReview({
+        maintenanceCandidate,postV27Maintenance,reconciled,opsCandidate,
+        ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,v27Candidate,
+        v3Candidate,v3CoordinatedCandidate,reviewedRetirementCandidate,f11Candidate,vl05Candidate,
+        f3Candidate,f31RetryCandidate,f2Candidate,ap57Candidate,v24BootstrapCandidate,additiveBootstrapCandidate,
+        verifiedRetiredHistory,inertDocs,knownP1,knownF11Finding,verifiedVl05F1,verifiedVl05Findings,verifiedF3Finding,
+        declarations,oldMainCi,pr:prior,previousSha:preceding,mergedSha:segmentSha,
+        files:priorChanges,verifiedPRGates,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments});
       const ap20ReviewEvidence=await selectAutomaticPredecessorReview({
         verifiedReview,postV27Maintenance,reconciled,ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,
         v3Candidate,reviewedRetirementCandidate,f11Candidate,vl05Candidate,f3Candidate,f31RetryCandidate,
