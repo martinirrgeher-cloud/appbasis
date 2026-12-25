@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,mkdirSync,rmSync,renameSync,writeFil
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence,resolveAp20ReviewEvidence} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -1557,8 +1557,9 @@ test("AP18 recovery reuses only the verified original version and signs original
 
 import "./ulc-linz-production-only-v27.test.mjs";
 
-import {reviewInventoryDigest,AP20_POLICY_PATH} from "./ulc-linz-production-only-ap20.mjs";
-test("AP20 runner reads real Git trees, exact squash, patch and already-present policy",()=>{
+import {reviewInventoryDigest,AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH} from "./ulc-linz-production-only-ap20.mjs";
+import {ap20DecisionFixture} from "./ulc-linz-production-only-ap20.test.mjs";
+test("AP20 automatic runner reads real Git trees, exact squash, structural patch and durable API evidence",async()=>{
  const dir=mkdtempSync(join(tmpdir(),"ulc-ap20-"));
  const g=(...args)=>{const child=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
    assert.equal(child.status,0,child.stderr||String(child.error));return child.stdout.trim();};
@@ -1566,11 +1567,12 @@ test("AP20 runner reads real Git trees, exact squash, patch and already-present 
  try{
   g("init","-q","-b","main");g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
   mkdirSync(join(dir,"tooling"),{recursive:true});mkdirSync(join(dir,"apps/ulc-linz/worker"),{recursive:true});
-  writeFileSync(join(dir,path),"export const title = 'Help';\n");
+  writeFileSync(join(dir,path),"export const ULC_START_HELP_HTML = `<p>Help</p>`;\n");
   g("add","-A");g("commit","-qm","Before policy");const old=g("rev-parse","HEAD");
-  writeFileSync(join(dir,AP20_POLICY_PATH),"// fixture policy\n");g("add","-A");g("commit","-qm","Reviewed policy");
+  mkdirSync(join(dir,".github/workflows"),{recursive:true});
+  for(const entry of [AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH])writeFileSync(join(dir,entry),"// fixture policy\n");g("add","-A");g("commit","-qm","Reviewed policy");
   const previousSha=g("rev-parse","HEAD");g("checkout","-qb","feature");
-  writeFileSync(join(dir,path),"export const title = 'Hilfe';\n");g("add","-A");g("commit","-qm","Feature");
+  writeFileSync(join(dir,path),"export const ULC_START_HELP_HTML = `<p>Hilfe</p>`;\n");g("add","-A");g("commit","-qm","Feature");
   const headSha=g("rev-parse","HEAD");g("update-ref","refs/pull/42/head",headSha);
   g("checkout","-q","main");g("merge","--squash","feature");g("commit","-qm","Squash");
   const mergedSha=g("rev-parse","HEAD");
@@ -1587,12 +1589,69 @@ test("AP20 runner reads real Git trees, exact squash, patch and already-present 
   const request={pr:p,previousSha,mergedSha,targetSha:mergedSha,files:[{path,status:"M"}],verifiedPRGates:true,
     reviews:[],comments:[],issueComments:[{id:1,user:{login:"martinirrgeher-cloud",type:"User"},author_association:"OWNER",
       created_at:"2026-12-24T10:00:00Z",updated_at:"2026-12-24T10:00:00Z",
-      body:"<!-- ulc-ap20-scope:v1 "+JSON.stringify(assessment)+" -->"}],
+      body:"<!-- ulc-ap20-scope:v2 "+JSON.stringify(assessment)+" -->"}],
     runGit:g,fetchPullRef:ref=>g("fetch","--no-tags","--refmap=",".",ref)};
+  request.decision=ap20DecisionFixture(p,previousSha,request.issueComments[0]);
+  const d=request.decision;
+  const mockGithub=async path=>{
+    if(path.includes("/statuses?"))return d.statuses;
+    if(path.includes("/runs?"))return {total_count:d.runs.length,workflow_runs:d.runs};
+    if(path.includes("/jobs?"))return {total_count:d.jobs.length,jobs:d.jobs};
+    if(path.includes("/comments?"))return request.issueComments;
+    if(path.includes("/pulls?"))return [{merge_commit_sha:previousSha,base:{ref:"main"},merged_at:d.baseMergedAt}];
+    if(path.startsWith("/actions/workflows/"))return {id:d.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
+    throw Error(path);
+  };
+  const evidence=await resolveAp20ReviewEvidence({...request,eligible:true,github:mockGithub});
+  assert.equal(evidence?.verifiedTree,true);
+  assert.equal(await resolveAp20ReviewEvidence({...request,eligible:false,github:()=>{throw Error("must not read");}}),undefined);
+  const candidate={baseline:{...baseline,sourceSha:previousSha},mainSha:mergedSha,pr:p,compare:{status:"ahead",total_commits:1,commits:[{sha:mergedSha}]},
+    changes:request.files,ap20Review:evidence,reviews:[],comments:[],issueComments:request.issueComments,mainCiPassed:true};
+  assert.equal(admitV2Release(candidate).reviewBasis,"verified-ap20-exact-scope");
+  // With newer veto deleted from the PR discussion, the immutable status
+  // remains. Both actual adapter and final admission must now deny.
+  d.statuses.push({...d.statuses[0],id:777,state:"failure"});
+  assert.equal(await resolveAp20ReviewEvidence({...request,eligible:true,github:mockGithub}),undefined);
+  assert.throws(()=>admitV2Release({...candidate,ap20Review:undefined}),/STOP/);
+  d.statuses.pop();
   assert.equal(readAp20ReviewEvidence(request)?.verifiedTree,true);
   assert.equal(readAp20ReviewEvidence({...request,previousSha:old}),undefined);
   assert.equal(readAp20ReviewEvidence({...request,targetSha:old}),undefined);
   assert.equal(readAp20ReviewEvidence({...request,verifiedPRGates:false}),undefined);
+  // Actual second Git squash and separate API proof feed the cumulative
+  // automatic adapter and the same release admission as the live runner.
+  // The standalone CSS must have existed before the first feature, so use
+  // a second text-only update to the same already-reviewed help source.
+  g("checkout","-qb","feature2");
+  writeFileSync(join(dir,path),"export const ULC_START_HELP_HTML = `<p>Weitere Hilfe</p>`;\n");
+  g("add","-A");g("commit","-qm","Feature2");const head2=g("rev-parse","HEAD");g("update-ref","refs/pull/43/head",head2);
+  g("checkout","-q","main");g("merge","--squash","feature2");g("commit","-qm","Squash2");const merged2=g("rev-parse","HEAD");
+  const p2={...p,number:43,created_at:"2026-12-24T11:10:00Z",merged_at:"2026-12-24T13:00:00Z",merge_commit_sha:merged2,head:{...p.head,sha:head2}};
+  const i2=[{...inventory[0],beforeSha:inventory[0].afterSha,afterSha:g("rev-parse",merged2+":"+path)}];
+  const a2={...assessment,prNumber:43,baseSha:mergedSha,headSha:head2,inventorySha256:reviewInventoryDigest({baseSha:mergedSha,headSha:head2,changes:i2})};
+  const c2={...request.issueComments[0],id:2,created_at:"2026-12-24T12:00:00Z",updated_at:"2026-12-24T12:00:00Z",body:"<!-- ulc-ap20-scope:v2 "+JSON.stringify(a2)+" -->"};
+  const d2=ap20DecisionFixture(p2,mergedSha,c2);
+  const r2={...request,pr:p2,previousSha:mergedSha,mergedSha:merged2,targetSha:merged2,issueComments:[c2],decision:d2};
+  const api2=async route=>{
+    if(route.includes("/statuses?"))return [...d2.statuses,...d.statuses.map(x=>({...x,id:600}))];
+    if(route.includes("/runs?"))return {total_count:1,workflow_runs:d2.runs};
+    if(route.includes("/jobs?"))return {total_count:1,jobs:d2.jobs};
+    if(route.includes("/pulls?"))return [{merge_commit_sha:mergedSha,base:{ref:"main"},merged_at:p.merged_at}];
+    if(route.includes("/comments?"))return [c2];
+    if(route.startsWith("/actions/workflows/"))return {id:d2.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
+    throw Error(route);
+  };
+  const e1=await resolveAp20ReviewEvidence({...request,targetSha:merged2,eligible:true,github:mockGithub});
+  const e2=await resolveAp20ReviewEvidence({...r2,eligible:true,github:api2});
+  assert.equal(e1?.verifiedTree,true);assert.equal(e2?.verifiedTree,true);
+  const segment={pr:p,previousSha,changes:request.files,verifiedPRGates:true,verifiedMainCI:true,verifiedSourceTree:true,verifiedReview:false,
+    ap20Review:{reviewEvidence:e1,reviews:[],comments:[],issueComments:request.issueComments}};
+  const chain={...candidate,mainSha:merged2,pr:p2,compare:{status:"ahead",total_commits:2,commits:[{sha:mergedSha},{sha:merged2}]},
+    ap20Review:e2,issueComments:[c2],maintenanceEvidence:{mode:"reviewed-bounded-app-chain",segments:[segment],finalChanges:request.files}};
+  assert.equal(admitV2Release(chain).reviewBasis,"verified-ap20-exact-scope");
+  d.statuses.push({...d.statuses[0],id:778,state:"failure"});
+  const revoked=await resolveAp20ReviewEvidence({...request,targetSha:merged2,eligible:true,github:mockGithub});
+  assert.equal(revoked,undefined);assert.throws(()=>admitV2Release({...chain,maintenanceEvidence:{...chain.maintenanceEvidence,segments:[{...segment,ap20Review:revoked}]}}),/STOP/);
   g("update-ref","refs/pull/42/head",previousSha);
   assert.throws(()=>readAp20ReviewEvidence(request),/retained reviewed PR ref SHA differs/);
  }finally{rmSync(dir,{recursive:true,force:true});}

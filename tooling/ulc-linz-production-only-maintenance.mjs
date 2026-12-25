@@ -63,12 +63,15 @@ const sourceMaintenancePaths=new Set([
   "tooling/ulc-linz-retired-oneoff-production-releases.test.mjs",
   "tooling/ulc-linz-v27-release-readiness.test.mjs",
   "tooling/ulc-linz-production-only-schema-catalog.mjs",
+  ".github/workflows/ulc-linz-production-only-ap20-decision.yml",
+  "tooling/ulc-linz-production-only-ap20-decision.mjs",
   "tooling/ulc-linz-production-only-ap20.mjs",
   "tooling/ulc-linz-production-only-ap20.test.mjs",
   "docs/ulc-linz/AP20-REVIEW-POLICY-CANDIDATE.md",
   "tooling/ULC-LINZ-RELEASE.md","CURRENT-GATE.md",
 ]);
 const approvedSourceAdds=new Set(["tooling/ulc-linz-production-only-schema-catalog.mjs",
+  ".github/workflows/ulc-linz-production-only-ap20-decision.yml","tooling/ulc-linz-production-only-ap20-decision.mjs",
   "tooling/ulc-linz-production-only-ap20.mjs","tooling/ulc-linz-production-only-ap20.test.mjs",
   "docs/ulc-linz/AP20-REVIEW-POLICY-CANDIDATE.md"]);
 export const isReviewedSourceMaintenance=changes=>valid(changes)&&changes.every(x=>
