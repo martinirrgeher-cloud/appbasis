@@ -170,6 +170,22 @@ test("QA-05 reviewed post-V27 maintenance chain admits seven maintenance package
   assert.equal(isReviewedSourceMaintenance([{path:"tooling/ulc-linz-production-only-release.mjs",status:"A"}]),false);
 });
 
+test("CI registry-only maintenance retains exact independent review, tree, Main CI and real app gates",()=>{
+  const helper={path:"tooling/postgres-test-image.mjs",status:"M"};
+  const registry=[...ci,helper,
+    {path:"tooling/ulc-linz-production-only-maintenance.mjs",status:"M"},
+    {path:"tooling/ulc-linz-production-only-maintenance.test.mjs",status:"M"}];
+  assert.equal(isReviewedSourceMaintenance(registry),true);
+  assert.equal(isCiMaintenance(registry),false);
+  for(const status of ["A","D","R"])assert.equal(isReviewedSourceMaintenance([{...helper,status}]),false);
+  const candidate={...good,postV27:true,verifiedFinalPRGates:true,
+    segments:[{...s,changes:registry}],changes:[...registry,...app]};
+  assert.equal(verifyReviewedOpsChain(candidate).sourceMode,OPS_MODE);
+  for(const field of ["verifiedPRGates","verifiedReview","verifiedMainCI","verifiedSourceTree"])
+    assert.throws(()=>verifyReviewedOpsChain({...candidate,segments:[{...candidate.segments[0],[field]:false}]}),/STOP/);
+  assert.throws(()=>verifyReviewedOpsChain({...candidate,finalChanges:registry,changes:registry}),/STOP/);
+});
+
 import {reviewInventoryDigest} from "./ulc-linz-production-only-ap20.mjs";
 import {ap20DecisionFixture} from "./ulc-linz-production-only-ap20.test.mjs";
 const ap20Flags={authorizationChanged:false,dataAccessChanged:false,dataWriteChanged:false,
