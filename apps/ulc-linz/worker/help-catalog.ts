@@ -1,4 +1,4 @@
-/** AP21.2 – previously prepared help catalog v0.3, unchanged editorial text.
+/** AP21.2 – previously prepared help catalog v0.3 with exercise-detail corrections.
  * Final wording and correspondence to the live UI remain subject to functional acceptance.
  * Static public help only; no account or athlete data.
  */
@@ -762,6 +762,92 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     ]
   },
   {
+    "id": "exercises.detail.base",
+    "title": "Übungsinfo im Trainingsblock – Basis",
+    "purpose": "Basisinformationen einer Übung ansehen.",
+    "steps": [
+      "Öffne die Übungsinfo (ⓘ) im Blockeditor und wähle Basis.",
+      "Lies Einordnung, Schwierigkeit, Status, Beschreibung und Material, soweit hinterlegt.",
+      "Mit X schließt du die Übungsinfo und kehrst zum Blockeditor zurück."
+    ],
+    "notes": [
+      "Die Übungsinfo dient zum Ansehen; hier werden keine Daten bearbeitet."
+    ],
+    "related": [
+      "exercises.base",
+      "blocks.base"
+    ]
+  },
+  {
+    "id": "exercises.detail.notes",
+    "title": "Übungsinfo im Trainingsblock – Hinweise",
+    "purpose": "Trainerhinweise und typische Fehler einer Übung nachlesen.",
+    "steps": [
+      "Wähle Hinweise in der Übungsinfo.",
+      "Lies die hinterlegten Trainerhinweise und typischen Fehler. Fehlen Angaben, wird dies angezeigt.",
+      "Schließe die Übungsinfo, wenn du zum Blockeditor zurückkehren möchtest."
+    ],
+    "notes": [
+      "Die Übungsinfo dient zum Ansehen; hier werden keine Daten bearbeitet."
+    ],
+    "related": [
+      "exercises.instructions",
+      "blocks.notes"
+    ]
+  },
+  {
+    "id": "exercises.detail.assignment",
+    "title": "Übungsinfo im Trainingsblock – Zuordnung",
+    "purpose": "Geeignete Gruppen und ähnliche Übungen ansehen.",
+    "steps": [
+      "Wähle Zuordnung in der Übungsinfo.",
+      "Prüfe die geeigneten Gruppen und ähnlichen Übungen. „Für alle Gruppen“ bedeutet, dass keine Einschränkung auf bestimmte Gruppen hinterlegt ist.",
+      "Schließe die Übungsinfo, um zum Blockeditor zurückzukehren."
+    ],
+    "notes": [
+      "Die angezeigte Zuordnung betrifft die Übung, nicht die Gruppenzuordnung des Blocks. Die Übungsinfo dient zum Ansehen."
+    ],
+    "related": [
+      "exercises.groups",
+      "exercises.similar",
+      "blocks.assignment"
+    ]
+  },
+  {
+    "id": "exercises.detail.parameters",
+    "title": "Übungsinfo im Trainingsblock – Parameter",
+    "purpose": "Katalogdefinitionen der Planungsparameter ansehen.",
+    "steps": [
+      "Wähle Parameter in der Übungsinfo.",
+      "Prüfe die vorhandenen Definitionen: Einheit, Standardwert, Pflichtwert oder optional, Datentyp und gegebenenfalls Grenzen und Schrittweite.",
+      "Wenn du konkrete Planungswerte ändern möchtest, kehre zum Blockeditor zurück und nutze die dort verfügbaren Übungsfelder."
+    ],
+    "notes": [
+      "Die Übungsinfo selbst dient nur zum Ansehen der Katalogparameter."
+    ],
+    "related": [
+      "exercises.parameters",
+      "blocks.parameters"
+    ]
+  },
+  {
+    "id": "exercises.detail.videos",
+    "title": "Übungsinfo im Trainingsblock – Videos",
+    "purpose": "Vorhandene Videos einer Übung ansehen.",
+    "steps": [
+      "Wähle Videos in der Übungsinfo.",
+      "Öffne einen angezeigten Video-Link oder spiele ein verfügbares privates Video ab.",
+      "Wenn kein Video angezeigt wird, beachte den Hinweis auf fehlende oder nicht verfügbare Medien."
+    ],
+    "notes": [
+      "In dieser Übungsinfo werden Videos nur angesehen; hier gibt es keine Upload- oder Bearbeitungsfunktion."
+    ],
+    "related": [
+      "exercises.videos",
+      "blocks.videos"
+    ]
+  },
+  {
     "id": "exercises.options",
     "title": "Katalogwerte verwalten",
     "purpose": "Kategorien, Unterkategorien, Material und Planungsparameter pflegen.",
@@ -794,20 +880,25 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
   {
     "id": "blocks.base",
     "title": "Trainingsblock – Basis",
-    "purpose": "Blockdetails im Reiter Basis pflegen.",
+    "purpose": "Basisdaten im Blockeditor pflegen.",
     "steps": [
       "Name, Kategorie und angebotene Basisdaten erfassen.",
       "Übungen hinzufügen und Zusammenstellung prüfen.",
       "Änderungen speichern."
     ],
     "related": [
-      "blocks"
+      "blocks",
+      "blocks.notes",
+      "blocks.assignment",
+      "blocks.parameters",
+      "blocks.videos",
+      "blocks.versions"
     ]
   },
   {
     "id": "blocks.notes",
     "title": "Trainingsblock – Hinweise",
-    "purpose": "Blockdetails im Reiter Hinweise pflegen.",
+    "purpose": "Notizen im Blockeditor pflegen.",
     "steps": [
       "Hinweise für die Durchführung und Notizen ergänzen.",
       "Änderungen speichern."
@@ -820,7 +911,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
   {
     "id": "blocks.assignment",
     "title": "Trainingsblock – Zuordnung",
-    "purpose": "Blockdetails im Reiter Zuordnung pflegen.",
+    "purpose": "Trainingsgruppen im Blockeditor zuordnen.",
     "steps": [
       "Passende Gruppen oder generell gültige Zuordnung wählen.",
       "Änderungen speichern."
@@ -832,10 +923,11 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
   {
     "id": "blocks.parameters",
     "title": "Trainingsblock – Parameter",
-    "purpose": "Blockdetails im Reiter Parameter pflegen.",
+    "purpose": "Planungswerte für die Übungen im Block pflegen.",
     "steps": [
-      "Angebotene Blockparameter prüfen und bearbeiten.",
-      "Änderungen speichern."
+      "Öffne im Blockeditor den Bereich Übungen.",
+      "Prüfe die angebotenen Parameter je Übung und passe die Werte bei Bedarf an.",
+      "Speichere den Block, um die Änderungen zu übernehmen."
     ],
     "related": [
       "blocks"
@@ -844,13 +936,18 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
   {
     "id": "blocks.videos",
     "title": "Trainingsblock – Videos",
-    "purpose": "Blockdetails im Reiter Videos pflegen.",
+    "purpose": "Videos der Übungen eines Trainingsblocks ansehen.",
     "steps": [
-      "Zugeordnete Videos prüfen und angebotene Medienaktionen verwenden.",
-      "Änderungen speichern."
+      "Öffne die Übungsinfo (ⓘ) einer Übung im Blockeditor.",
+      "Wähle Videos und öffne einen vorhandenen Link oder spiele ein verfügbares privates Video ab.",
+      "Schließe die Übungsinfo, um zum Blockeditor zurückzukehren."
     ],
     "related": [
-      "blocks"
+      "blocks",
+      "exercises.detail.videos"
+    ],
+    "notes": [
+      "Die Übungsinfo dient zum Ansehen, nicht zum Hochladen oder Bearbeiten von Videos."
     ]
   },
   {

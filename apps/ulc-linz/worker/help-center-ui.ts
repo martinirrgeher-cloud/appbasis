@@ -63,13 +63,13 @@ export const ULC_HELP_CONTEXTS: HelpContext[] = [
     },
   },
   {
-    anchor: "#training-block-info-title", topic: "blocks",
+    anchor: "#training-block-info-title", topic: "exercises.detail.base",
     tabs: {
       selector: '[data-training-block-info-tab][aria-selected="true"]',
       attribute: "data-training-block-info-tab",
       topics: {
-        basis: "blocks.base", hinweise: "blocks.notes", zuordnung: "blocks.assignment",
-        parameter: "blocks.parameters", videos: "blocks.videos",
+        basis: "exercises.detail.base", hinweise: "exercises.detail.notes", zuordnung: "exercises.detail.assignment",
+        parameter: "exercises.detail.parameters", videos: "exercises.detail.videos",
       },
     },
   },
@@ -114,6 +114,7 @@ export const ULC_HELP_CONTEXTS: HelpContext[] = [
   { anchor: "#training-plan-save-template-title", topic: "planning.template" },
   { anchor: "#training-documentation-title", topic: "documentation" },
   { anchor: "#training-block-editor-title", topic: "blocks.base" },
+  { anchor: ".training-block-exercises-card h3", topic: "blocks.parameters" },
   { anchor: "#training-block-history-card h3", topic: "blocks.versions" },
   { anchor: "#app-performance-heading", topic: "diagnostics" },
   { anchor: "#ap15-dashboard .section-heading h2", topic: "admin.review" },

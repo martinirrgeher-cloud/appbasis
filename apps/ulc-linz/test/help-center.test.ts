@@ -4,10 +4,10 @@ import { ULC_HELP_CONTEXTS, ULC_HELP_CENTER_SCRIPT } from "../worker/help-center
 import { ULC_LINZ_APP_HTML, ULC_LINZ_APP_SCRIPT } from "../worker/ui";
 
 describe("AP21 central contextual help", () => {
-  it("preserves all 69 catalog topics and valid cross-references", () => {
+  it("retains the 69 original topic IDs plus five read-only exercise-detail topics and valid cross-references", () => {
     const ids = new Set(ULC_HELP_TOPICS.map(topic => topic.id));
-    expect(ULC_HELP_TOPICS).toHaveLength(69);
-    expect(ids.size).toBe(69);
+    expect(ULC_HELP_TOPICS).toHaveLength(74);
+    expect(ids.size).toBe(74);
     for (const topic of ULC_HELP_TOPICS) {
       expect(topic.title).toBeTruthy();
       expect(topic.purpose).toBeTruthy();
@@ -38,6 +38,38 @@ describe("AP21 central contextual help", () => {
         expect(ULC_LINZ_APP_HTML).toContain(context.tabs.attribute + '="' + key + '"');
       }
     }
+  });
+
+  it("distinguishes read-only exercise information from editing a training block", () => {
+    const info = ULC_HELP_CONTEXTS.find(context => context.anchor === "#training-block-info-title");
+    const editor = ULC_HELP_CONTEXTS.find(context => context.anchor === "#training-block-editor-title");
+    expect(info?.topic).toBe("exercises.detail.base");
+    expect(info?.tabs?.topics).toEqual({
+      basis: "exercises.detail.base",
+      hinweise: "exercises.detail.notes",
+      zuordnung: "exercises.detail.assignment",
+      parameter: "exercises.detail.parameters",
+      videos: "exercises.detail.videos",
+    });
+    expect(editor?.topic).toBe("blocks.base");
+    expect(ULC_HELP_CONTEXTS.find(context => context.anchor === ".training-block-exercises-card h3")?.topic).toBe("blocks.parameters");
+    const byId = new Map(ULC_HELP_TOPICS.map(topic => [topic.id, topic]));
+    const fields = ["Einordnung", "Trainerhinweise", "geeigneten Gruppen", "Standardwert", "Video-Link"];
+    Object.values(info?.tabs?.topics ?? {}).forEach((id, i) => {
+      const topic = byId.get(id);
+      expect(topic?.steps.join(" ")).toContain(fields[i]);
+      expect(topic?.notes?.join(" ")).toMatch(/Ansehen|angesehen/);
+      expect(topic?.steps.join(" ")).not.toMatch(/speichere|hochladen|bearbeite/i);
+    });
+    expect(byId.get("blocks.base")?.related).toEqual(expect.arrayContaining([
+      "blocks.notes", "blocks.assignment", "blocks.parameters", "blocks.videos", "blocks.versions",
+    ]));
+    // Re-opening exercise info resets both the shown data and selected tab.
+    const open = ULC_LINZ_APP_SCRIPT.slice(
+      ULC_LINZ_APP_SCRIPT.indexOf("async function showTrainingBlockExerciseInfo(id)"),
+      ULC_LINZ_APP_SCRIPT.indexOf("function setTrainingBlockInfoTab(tab)"),
+    );
+    expect(open).toContain('setTrainingBlockInfoTab("basis")');
   });
 
   it("mounts the help exactly once, within authenticated view and outside pages", () => {

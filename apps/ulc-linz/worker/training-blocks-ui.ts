@@ -2724,7 +2724,7 @@ async function showTrainingBlockExerciseInfo(id) {
     trainingBlockElements.infoTitle.textContent = fallback.name;
   }
   if (trainingBlockElements.info) trainingBlockElements.info.hidden = false;
-  renderTrainingBlockExerciseInfo();
+  setTrainingBlockInfoTab("basis");
 
   try {
     const payload = await requestJson(
