@@ -17,7 +17,7 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH,isAp20DeployablePath,hasAp20Assessment,reviewInventoryDigest,isAp20PatchNoncritical,isAp20SourceNoncritical,readAp20DecisionEvidence,verifyAp20ReviewAdmission} from "./ulc-linz-production-only-ap20.mjs";
+import {AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH,isAp20DeployablePath,hasAp20Assessment,hasAp20Intent,readAp20History,isAp20HistoryClear,reviewInventoryDigest,isAp20PatchNoncritical,isAp20SourceNoncritical,readAp20DecisionEvidence,verifyAp20ReviewAdmission} from "./ulc-linz-production-only-ap20.mjs";
 import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,
   AP18_CALENDAR_HEAD,AP18_CALENDAR_TREE,AP18_APP_TREE,AP18_POLICY_PATHS,
   ap18ExactPaths,isAp18RetiredHistory,ap18ProductionDbShape}
@@ -191,7 +191,7 @@ export function verifyAdditiveSourceTree({prNumber,reviewHead,mergedSha,previous
 // exists on the preceding Main commit. The introducing PR cannot waive its
 // own review, nor can this rule be retroactively applied to old PRs.
 export function readAp20ReviewEvidence({pr,previousSha,mergedSha,files,targetSha,
-  verifiedPRGates,reviews,comments,issueComments,decision,runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
+  verifiedPRGates,reviews,comments,issueComments,decision,runGit=git,readBlob=readExactAp20BlobText,fetchPullRef=fetchReviewedPullRef}={}){
   if(!decision||!hasAp20Assessment(issueComments)||verifiedPRGates!==true||
     !Array.isArray(reviews)||reviews.length!==0||!Array.isArray(comments)||comments.length!==0||
     issueComments.length>=100||issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]")||
@@ -224,14 +224,36 @@ export function readAp20ReviewEvidence({pr,previousSha,mergedSha,files,targetSha
   catch{return undefined;}
   const verifiedTree=verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,
     mergedSha,previousSha,files,runGit,fetchPullRef});
-  const patchProofs=files.map(({path,status})=>({path,status,noncritical:isAp20SourceNoncritical(path,
-    runGit("show",previousSha+":"+path),runGit("show",mergedSha+":"+path))&&isAp20PatchNoncritical(
+  const patchProofs=inventory.map(({path,status,beforeSha,afterSha})=>({path,status,noncritical:isAp20SourceNoncritical(path,
+    readBlob(beforeSha),readBlob(afterSha))&&isAp20PatchNoncritical(
     runGit("--literal-pathspecs","diff","--no-renames","--no-ext-diff","--no-textconv","--no-color",
       "--unified=0","--diff-algorithm=myers","--no-indent-heuristic",previousSha,mergedSha,"--",path))}));
   const reviewEvidence={baseSha:previousSha,headSha:pr.head.sha,mergedSha,inventory,patchProofs,
     verifiedTree,verifiedPRGates,policyAlreadyPresent:true,decision};
   return verifyAp20ReviewAdmission({pr,previousSha,mergedSha,changes:files,reviewEvidence,
     reviews,comments,issueComments})?reviewEvidence:undefined;
+}
+// Read raw Git bytes, without the generic command helper's trimming or
+// stderr concatenation. Verify the object's SHA before strict UTF-8 decoding.
+export function readExactAp20BlobText(blobSha,{cwd=ROOT}={}){
+  if(!SHA.test(blobSha||""))return null;
+  const r=spawnSync("git",["cat-file","blob",blobSha],{cwd,encoding:null,timeout:10000,
+    maxBuffer:1024*1024,stdio:["ignore","pipe","pipe"]});
+  if(r.error||r.status!==0||!Buffer.isBuffer(r.stdout)||r.stderr?.length)return null;
+  const digest=createHash("sha1").update("blob "+r.stdout.length+"\0").update(r.stdout).digest("hex");
+  if(digest!==blobSha)return null;
+  try{return new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(r.stdout);}catch{return null;}
+}
+// This single absence check gates *all generic historical waivers* after
+// AP20 activation. Pre-policy immutable historical segments are unaffected.
+export async function historicalAp20Clear({pr,previousSha,issueComments,runGit=git,github:readGithub=github}={}){
+  if(!SHA.test(previousSha||"")||!Array.isArray(issueComments)||issueComments.length>=100||hasAp20Intent(issueComments))return false;
+  const rows=[AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH].map(path=>
+    [path,runGit("--literal-pathspecs","ls-tree",previousSha,"--",path).trim()]);
+  if(rows.every(([,row])=>row===""))return true;
+  if(!rows.every(([path,row])=>/^100644 blob [a-f0-9]{40}\t/.test(row)&&row.split("\t")[1]===path))return false;
+  const history=await readAp20History({pr,issueComments,github:readGithub});
+  return isAp20HistoryClear({pr,issueComments,history});
 }
 // Both automatic runner selection branches use this identical adapter. If
 // any existing mode/CI gate is not satisfied, never inspect/accept a waiver.
@@ -243,6 +265,53 @@ export async function resolveAp20ReviewEvidence({eligible,github:readGithub=gith
     request.issueComments.length>=100||request.issueComments.some(x=>x?.user?.login==="chatgpt-codex-connector[bot]"))return undefined;
   const decision=await readAp20DecisionEvidence({...request,github:readGithub});
   return readAp20ReviewEvidence({...request,decision});
+}
+// Actual automatic runner selection, shared by production and integration
+// tests. AP20 must win over (or veto) a competing historical waiver.
+export async function selectAutomaticReviewRoute({pr,baseline,sha,compare,changes,postV27Maintenance,
+  reconciled,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,
+  ap17Evidence,v27Evidence,declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments,
+  runGit=git,readBlob=readExactAp20BlobText,readText=exactGitText,fetchPullRef=fetchReviewedPullRef,github:readGithub=github}={}){
+  const oneSquash=compare?.status==="ahead"&&compare.total_commits===1&&
+    compare.commits?.length===1&&compare.commits[0]?.sha===sha;
+  const ap20Mode=(!maintenanceEvidence&&oneSquash)||
+    (maintenanceEvidence?.mode===OPS_MODE&&postV27Maintenance)||
+    maintenanceEvidence?.mode==="reviewed-bounded-app-chain";
+  const ap20Base=maintenanceEvidence?compare.commits.at(-2)?.sha:baseline.sourceSha;
+  const ap20Review=await resolveAp20ReviewEvidence({eligible:postV27Maintenance&&!reconciled&&ap20Mode&&!additiveEvidence&&
+    !ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!v27Evidence&&
+    declarations.length===0&&mainCiPassed,
+    pr,previousSha:ap20Base,mergedSha:sha,targetSha:sha,files:maintenanceEvidence?.finalChanges??changes,
+    verifiedPRGates:verifiedFinalPRGates,reviews,comments,issueComments,runGit,readBlob,fetchPullRef,github:readGithub});
+  if(ap20Review)return {ap20Review};
+  if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
+    !v27Evidence&&oneSquash&&reviews?.length===0&&comments?.length===0&&Array.isArray(issueComments)&&
+    !issueComments.some(x=>x?.user?.login==="chatgpt-codex-connector[bot]")&&
+    changes.length>0&&changes.length<=150&&changes.every(x=>x.status==="M"&&presentationPath(x.path))){
+    const base=baseline.sourceSha,head=pr.head.sha;
+    const sources=Object.fromEntries(changes.map(({path})=>[path,{
+      before:readText(base,path),after:readText(sha,path),
+    }]));
+    if(!requiresIndependentReview(changes,sources)&&await historicalAp20Clear({
+      pr,previousSha:base,issueComments,runGit,github:readGithub})){
+      return {presentation:{base,head,main:sha,sources,verifiedPRGates:verifiedFinalPRGates,ap20HistoryClear:true,
+        verifiedTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:head,mergedSha:sha,
+          previousSha:base,files:changes,runGit,fetchPullRef})}};
+    }
+  }
+  return {};
+}
+// The cumulative predecessor eligibility is also derived inside the actual
+// runner adapter, never supplied as a fixture-only "eligible" boolean.
+export async function selectAutomaticPredecessorReview({verifiedReview,postV27Maintenance,reconciled,
+  ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,v3Candidate,reviewedRetirementCandidate,
+  f11Candidate,vl05Candidate,f3Candidate,f31RetryCandidate,f2Candidate,ap57Candidate,additiveBootstrapCandidate,
+  declarations,oldMainCi,...request}={}){
+  return resolveAp20ReviewEvidence({...request,eligible:!verifiedReview&&postV27Maintenance&&!reconciled&&
+    !ap18Candidate&&!ap15Candidate&&!ap14Candidate&&!ap13Recovery&&!ap12Candidate&&
+    !v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
+    !f3Candidate&&!f31RetryCandidate&&!f2Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
+    declarations.length===0&&oldMainCi===true});
 }
 /** AP13.2 may have multiple reviewed PR commits; the release itself still
  * requires one direct, identical squash of the signed production baseline. */
@@ -692,7 +761,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       });
       const verifiedDocumentationReview=inertDocs&&verifyInertDocumentationReview({
         pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments,
-      });
+      })&&(verifyV2SourceChainReview({pr:prior,reviews:oldReviews,comments:oldComments,issueComments:oldIssueComments})||
+        await historicalAp20Clear({pr:prior,previousSha:preceding,issueComments:oldIssueComments}));
       const verifiedPRGates=verifyV2PRGates({
         pr:prior,checks:oldChecks,requirePolicy:priorPolicy,
         branchPrs:oldBranchPrs,
@@ -749,11 +819,10 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
           pr:prior,reviews:oldReviews,comments:oldComments,
           issueComments:oldIssueComments,
         });
-      const ap20ReviewEvidence=await resolveAp20ReviewEvidence({eligible:!verifiedReview&&postV27Maintenance&&!reconciled&&
-        !ap18Candidate&&!ap15Candidate&&!ap14Candidate&&!ap13Recovery&&!ap12Candidate&&
-        !v3Candidate&&!reviewedRetirementCandidate&&!f11Candidate&&!vl05Candidate&&
-        !f3Candidate&&!f31RetryCandidate&&!f2Candidate&&!ap57Candidate&&!additiveBootstrapCandidate&&
-        declarations.length===0&&oldMainCi===true,
+      const ap20ReviewEvidence=await selectAutomaticPredecessorReview({
+        verifiedReview,postV27Maintenance,reconciled,ap18Candidate,ap15Candidate,ap14Candidate,ap13Recovery,ap12Candidate,
+        v3Candidate,reviewedRetirementCandidate,f11Candidate,vl05Candidate,f3Candidate,f31RetryCandidate,
+        f2Candidate,ap57Candidate,additiveBootstrapCandidate,declarations,oldMainCi,
         pr:prior,previousSha:preceding,mergedSha:segmentSha,
         targetSha:sha,files:priorChanges,verifiedPRGates,reviews:oldReviews,
         comments:oldComments,issueComments:oldIssueComments});
@@ -939,29 +1008,10 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       verifiedFinalPRGates,finalPolicyRequired:requirePolicy};
     ap13OwnerContract(path=>exactGitText(sha,path));
   }
-  let presentation;
-  if(!reconciled&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&compare.total_commits===1&&
-    changes.length>0&&changes.length<=150&&changes.every(x=>x.status==="M"&&presentationPath(x.path))){
-    const base=baseline.sourceSha,head=pr.head.sha;
-    const sources=Object.fromEntries(changes.map(({path})=>[path,{
-      before:exactGitText(base,path),after:exactGitText(sha,path),
-    }]));
-    if(!requiresIndependentReview(changes,sources)){
-      presentation={base,head,main:sha,sources,verifiedPRGates:verifiedFinalPRGates,
-        verifiedTree:verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:head,
-          mergedSha:sha,previousSha:base,files:changes})};
-    }
-  }
-  const ap20Mode=!maintenanceEvidence||
-    (maintenanceEvidence.mode===OPS_MODE&&postV27Maintenance)||
-    maintenanceEvidence.mode==="reviewed-bounded-app-chain";
-  const ap20Base=maintenanceEvidence?compare.commits.at(-2)?.sha:baseline.sourceSha;
-  const ap20Review=await resolveAp20ReviewEvidence({eligible:postV27Maintenance&&!reconciled&&ap20Mode&&!additiveEvidence&&
-    !ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!v27Evidence&&
-    !presentation&&declarations.length===0&&mainCiPassed,
-    pr,previousSha:ap20Base,mergedSha:sha,targetSha:sha,
-    files:maintenanceEvidence?.finalChanges??changes,verifiedPRGates:verifiedFinalPRGates,
-    reviews,comments,issueComments});
+  const {presentation,ap20Review}=await selectAutomaticReviewRoute({
+    pr,baseline,sha,compare,changes,postV27Maintenance,reconciled,maintenanceEvidence,
+    additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
+    declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments});
   const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO"),

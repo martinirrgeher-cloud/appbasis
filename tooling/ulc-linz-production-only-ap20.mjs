@@ -113,6 +113,9 @@ export const AP20_LEDGER_SHA="648e5ea9093e6b362b3e8ef0b30106ef2f9e5cbe";
 export const AP20_STATUS_ROOT="https://api.github.com/repos/"+REPOSITORY+"/statuses/"+AP20_LEDGER_SHA;
 export const ap20Context=number=>"ulc-ap20/v2/pr-"+number;
 const MARKER="<!-- ulc-ap20-scope:v2 ";
+export const hasAp20Intent=issueComments=>Array.isArray(issueComments)&&
+  issueComments.some(c=>c?.user?.login===OWNER&&typeof c.body==="string"&&
+    /ulc-ap20-scope:|AP20 gezielte Diff-Pruefung/i.test(c.body));
 export const hasAp20Assessment=issueComments=>Array.isArray(issueComments)&&
   issueComments.some(c=>c?.user?.login===OWNER&&typeof c.body==="string"&&c.body.includes(MARKER));
 
@@ -180,8 +183,8 @@ export function verifyAp20Decision({pr,previousSha,current,decision}={}){
 }
 // The only API reader for both direct and cumulative lanes. No combined
 // status (would hide prior revocations), no truncated or changing inventories.
-export async function readAp20DecisionEvidence({pr,previousSha,issueComments,github}={}){
-  if(!hasAp20Assessment(issueComments)||typeof github!=="function"||!SHA.test(previousSha||"")||!validId(pr?.number))return undefined;
+export async function readAp20History({pr,issueComments,github}={}){
+  if(typeof github!=="function"||!validId(pr?.number)||!Array.isArray(issueComments)||issueComments.length>=100)return undefined;
   const readPages=async(path,key)=>{
     const records=[];let total=null,first=null;
     for(let page=1;page<=10;page++){
@@ -203,25 +206,50 @@ export async function readAp20DecisionEvidence({pr,previousSha,issueComments,git
   };
   const created=timestamp(pr.created_at);if(!Number.isFinite(created))return undefined;
   const workflowPath=`/actions/workflows/${AP20_WORKFLOW_PATH.split("/").at(-1)}`;
-  const [statuses,runs,bases,workflow]=await Promise.all([
+  const [statuses,runs,workflow]=await Promise.all([
     readPages(`/commits/${AP20_LEDGER_SHA}/statuses`),
     readPages(`${workflowPath}/runs?event=issue_comment&created=${encodeURIComponent(">="+pr.created_at)}`,"workflow_runs"),
-    github(`/commits/${previousSha}/pulls?per_page=100`),github(workflowPath),
+    github(workflowPath),
   ]);
-  if(!statuses||!runs||!Array.isArray(bases)||bases.length>=100||workflow?.state!=="active"||workflow.path!==AP20_WORKFLOW_PATH||!validId(workflow.id))return undefined;
-  const exact=bases.filter(x=>x?.merge_commit_sha===previousSha&&x.base?.ref==="main"&&x.merged_at);
-  if(exact.length!==1)return undefined;
-  const relevant=runs.filter(r=>typeof r.display_title==="string"&&r.display_title.startsWith(`AP20 PR #${pr.number} `)&&
-    (r.actor?.login===OWNER||r.display_title.split(" ").slice(-2).includes(OWNER)));
-  if(relevant.length!==1)return undefined;
-  const jobPage=await github(`/actions/runs/${relevant[0].id}/jobs?per_page=100&page=1`);
-  if(jobPage?.total_count!==1||!Array.isArray(jobPage.jobs)||jobPage.jobs.length!==1)return undefined;
-  // Re-read the live owner discussion after the ledger and run inventories;
-  // a not-yet-recorded visible objection or concurrent edit also fails closed.
+  if(!statuses||!runs||workflow?.state!=="active"||workflow.path!==AP20_WORKFLOW_PATH||!validId(workflow.id)||
+    statuses.some(x=>typeof x.context!=="string")||
+    runs.some(x=>typeof x.display_title!=="string"||typeof x.actor?.login!=="string"))return undefined;
+  // The recorder observes all owner issue-comment events, including ordinary
+  // comments. A visible owner event without its ledger row is also uncertain.
   const live=await github(`/issues/${pr.number}/comments?per_page=100`);
   const snapshot=rows=>JSON.stringify(rows.map(c=>[c.id,c.user?.login,c.body,c.created_at,c.updated_at]));
   if(!Array.isArray(live)||live.length>=100||snapshot(live)!==snapshot(issueComments))return undefined;
-  return {complete:true,statuses,runs,jobs:jobPage.jobs,workflowId:workflow.id,baseMergedAt:exact[0].merged_at};
+  return {complete:true,statuses,runs,workflowId:workflow.id};
+}
+const relevantAp20Runs=(runs,number)=>runs.filter(r=>r.display_title.startsWith(`AP20 PR #${number} `)&&
+  (r.actor?.login===OWNER||r.display_title.split(" ").slice(-2).includes(OWNER)));
+// Historical waivers may only be used with an authoritative absence of AP20
+// events. A pending/failed recorder or any prior status permanently prevents
+// fallback, even when the AP20 marker has disappeared.
+export function isAp20HistoryClear({pr,issueComments,history}={}){
+  return validId(pr?.number)&&Array.isArray(issueComments)&&issueComments.length<100&&
+    !issueComments.some(ownerComment)&&history?.complete===true&&
+    Array.isArray(history.statuses)&&Array.isArray(history.runs)&&
+    history.statuses.every(x=>typeof x.context==="string"&&x.context.toLowerCase()!==ap20Context(pr.number))&&
+    history.runs.every(x=>typeof x.display_title==="string"&&typeof x.actor?.login==="string")&&
+    relevantAp20Runs(history.runs,pr.number).length===0;
+}
+export async function readAp20DecisionEvidence({pr,previousSha,issueComments,github}={}){
+  if(!hasAp20Assessment(issueComments)||!SHA.test(previousSha||""))return undefined;
+  const history=await readAp20History({pr,issueComments,github});
+  if(!history)return undefined;
+  const bases=await github(`/commits/${previousSha}/pulls?per_page=100`);
+  if(!Array.isArray(bases)||bases.length>=100)return undefined;
+  const exact=bases.filter(x=>x?.merge_commit_sha===previousSha&&x.base?.ref==="main"&&x.merged_at);
+  if(exact.length!==1)return undefined;
+  const relevant=relevantAp20Runs(history.runs,pr.number);
+  if(relevant.length!==1)return undefined;
+  const jobPage=await github(`/actions/runs/${relevant[0].id}/jobs?per_page=100&page=1`);
+  if(jobPage?.total_count!==1||!Array.isArray(jobPage.jobs)||jobPage.jobs.length!==1)return undefined;
+  const live=await github(`/issues/${pr.number}/comments?per_page=100`);
+  const snapshot=rows=>JSON.stringify(rows.map(c=>[c.id,c.user?.login,c.body,c.created_at,c.updated_at]));
+  if(!Array.isArray(live)||live.length>=100||snapshot(live)!==snapshot(issueComments))return undefined;
+  return {...history,jobs:jobPage.jobs,baseMergedAt:exact[0].merged_at};
 }
 // The authenticated OWNER comment is a targeted Chat/operator diff
 // assessment, not an independent review. It cannot satisfy critical gates.

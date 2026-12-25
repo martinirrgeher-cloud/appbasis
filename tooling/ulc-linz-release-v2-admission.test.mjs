@@ -11,7 +11,7 @@ import {existsSync,readFileSync,mkdtempSync,mkdirSync,rmSync,renameSync,writeFil
 import {spawnSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence,resolveAp20ReviewEvidence} from "./ulc-linz-production-only-release.mjs";
+import {readChangedPaths,verifyReviewedSourceTree,verifyInertDocumentationTree,verifyAp57SourceTree,verifyAp132ReviewBase,readAp20ReviewEvidence,resolveAp20ReviewEvidence,selectAutomaticReviewRoute,selectAutomaticPredecessorReview,readExactAp20BlobText} from "./ulc-linz-production-only-release.mjs";
 // The retained T10 lifecycle suite is a CURRENT negative auth/cleanup
 // security contract; it is not part of retired B14–B25 source admission.
 import "./ulc-linz-scoped-production-lifecycle.test.mjs";
@@ -1214,10 +1214,10 @@ test("AP17 single layout squash requires full source, tree, CI and clean review 
     const before=path.endsWith(".ts")?"export const ULC_U12_CSS = `"+css+"`;":css;
     const after=before.replace("8px","6px");
     const presentation={base:baseline.sourceSha,head:HEAD,main:SHA,verifiedTree:true,
-      verifiedPRGates:true,sources:{[path]:{before,after}}};
+      verifiedPRGates:true,ap20HistoryClear:true,sources:{[path]:{before,after}}};
     const input={...good,changes:[{path,status:"M"}],issueComments:[],presentation};
     assert.equal(admitV2Release(input).reviewBasis,"verified-layout-diff");
-    for(const override of [{verifiedTree:false},{verifiedPRGates:false},{head:SHA},
+    for(const override of [{verifiedTree:false},{verifiedPRGates:false},{ap20HistoryClear:false},{head:SHA},
       {main:HEAD},{base:HEAD},{sources:null}])fail({...input,presentation:{...presentation,...override}});
     for(const bad of [before,after+"fetch()",after.replace("6px","99px"),
       after.replace("gap","display"),after.replace("6px","url(x)")])
@@ -1247,7 +1247,7 @@ test("QA-05 finite functional sorting alternatives waive review only for exact i
     const after=before.slice(0,offset)+replacement+before.slice(offset+needle.length);
     const sources={[path]:{before,after}};
     const changes=[{path,status:"M"}];
-    const presentation={base:baseline.sourceSha,head:HEAD,main:SHA,verifiedTree:true,verifiedPRGates:true,sources};
+    const presentation={base:baseline.sourceSha,head:HEAD,main:SHA,verifiedTree:true,verifiedPRGates:true,ap20HistoryClear:true,sources};
     const input={...good,changes,issueComments:[],presentation};
     assert.equal(requiresIndependentReview(changes,sources),false);
     assert.equal(admitV2Release(input).reviewBasis,"verified-functional-sort-diff");
@@ -1260,7 +1260,7 @@ test("QA-05 finite functional sorting alternatives waive review only for exact i
     assert.equal(requiresIndependentReview(changes,{[path]:{before:before+"\n// before drift",after:after+"\n// before drift"}}),true);
     assert.equal(requiresIndependentReview([{...changes[0],status:"A"}],sources),true);
     assert.equal(requiresIndependentReview([...changes,{path:"apps/ulc-linz/test/exercise-catalog-ui.test.ts",status:"M"}],sources),true);
-    for(const override of [{verifiedTree:false},{verifiedPRGates:false},{head:SHA},{main:HEAD},{base:HEAD}])fail({...input,presentation:{...presentation,...override}});
+    for(const override of [{verifiedTree:false},{verifiedPRGates:false},{ap20HistoryClear:false},{head:SHA},{main:HEAD},{base:HEAD}])fail({...input,presentation:{...presentation,...override}});
     for(const override of [{mainCiPassed:false},{comments:[{original_commit_id:HEAD}]},{reviews:[{state:"CHANGES_REQUESTED"}]},{issueComments:[summary(SHA)]},{compare:{...compare,total_commits:2}}])fail({...input,...override});
   }
 });
@@ -1563,16 +1563,16 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
  const dir=mkdtempSync(join(tmpdir(),"ulc-ap20-"));
  const g=(...args)=>{const child=spawnSync("git",args,{cwd:dir,encoding:"utf8"});
    assert.equal(child.status,0,child.stderr||String(child.error));return child.stdout.trim();};
- const path="apps/ulc-linz/worker/start-help-ui.ts";
+ const path="apps/ulc-linz/src/styles.css";
  try{
   g("init","-q","-b","main");g("config","user.email","fixture@example.invalid");g("config","user.name","Fixture");
-  mkdirSync(join(dir,"tooling"),{recursive:true});mkdirSync(join(dir,"apps/ulc-linz/worker"),{recursive:true});
-  writeFileSync(join(dir,path),"export const ULC_START_HELP_HTML = `<p>Help</p>`;\n");
+  mkdirSync(join(dir,"tooling"),{recursive:true});mkdirSync(join(dir,"apps/ulc-linz/src"),{recursive:true});
+  writeFileSync(join(dir,path),".toolbar { gap:8px; padding:2px; }\n");
   g("add","-A");g("commit","-qm","Before policy");const old=g("rev-parse","HEAD");
   mkdirSync(join(dir,".github/workflows"),{recursive:true});
   for(const entry of [AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH])writeFileSync(join(dir,entry),"// fixture policy\n");g("add","-A");g("commit","-qm","Reviewed policy");
   const previousSha=g("rev-parse","HEAD");g("checkout","-qb","feature");
-  writeFileSync(join(dir,path),"export const ULC_START_HELP_HTML = `<p>Hilfe</p>`;\n");g("add","-A");g("commit","-qm","Feature");
+  writeFileSync(join(dir,path),".toolbar { gap:6px; padding:2px; }\n");g("add","-A");g("commit","-qm","Feature");
   const headSha=g("rev-parse","HEAD");g("update-ref","refs/pull/42/head",headSha);
   g("checkout","-q","main");g("merge","--squash","feature");g("commit","-qm","Squash");
   const mergedSha=g("rev-parse","HEAD");
@@ -1590,7 +1590,7 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
     reviews:[],comments:[],issueComments:[{id:1,user:{login:"martinirrgeher-cloud",type:"User"},author_association:"OWNER",
       created_at:"2026-12-24T10:00:00Z",updated_at:"2026-12-24T10:00:00Z",
       body:"<!-- ulc-ap20-scope:v2 "+JSON.stringify(assessment)+" -->"}],
-    runGit:g,fetchPullRef:ref=>g("fetch","--no-tags","--refmap=",".",ref)};
+    runGit:g,readBlob:blob=>readExactAp20BlobText(blob,{cwd:dir}),fetchPullRef:ref=>g("fetch","--no-tags","--refmap=",".",ref)};
   request.decision=ap20DecisionFixture(p,previousSha,request.issueComments[0]);
   const d=request.decision;
   const mockGithub=async path=>{
@@ -1602,16 +1602,43 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
     if(path.startsWith("/actions/workflows/"))return {id:d.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
     throw Error(path);
   };
-  const evidence=await resolveAp20ReviewEvidence({...request,eligible:true,github:mockGithub});
+  const route={...request,baseline:{...baseline,sourceSha:previousSha},sha:mergedSha,
+    compare:{status:"ahead",total_commits:1,commits:[{sha:mergedSha}]},changes:request.files,
+    postV27Maintenance:true,declarations:[],mainCiPassed:true,verifiedFinalPRGates:true,
+    readText:(commit,path)=>readExactAp20BlobText(g("rev-parse",commit+":"+path),{cwd:dir}),github:mockGithub};
+  const selected=await selectAutomaticReviewRoute(route);
+  const evidence=selected.ap20Review;
+  assert.equal(selected.presentation,undefined);
+  assert.equal(requiresIndependentReview(request.files,{[path]:{before:route.readText(previousSha,path),after:route.readText(mergedSha,path)}}),false);
   assert.equal(evidence?.verifiedTree,true);
   assert.equal(await resolveAp20ReviewEvidence({...request,eligible:false,github:()=>{throw Error("must not read");}}),undefined);
   const candidate={baseline:{...baseline,sourceSha:previousSha},mainSha:mergedSha,pr:p,compare:{status:"ahead",total_commits:1,commits:[{sha:mergedSha}]},
     changes:request.files,ap20Review:evidence,reviews:[],comments:[],issueComments:request.issueComments,mainCiPassed:true};
   assert.equal(admitV2Release(candidate).reviewBasis,"verified-ap20-exact-scope");
+  // No AP20 history: unchanged historical exception remains available. A
+  // negative status, pending/failed run, or unavailable inventory cannot
+  // become a historical waiver merely by removing the marker.
+  const hidden={...route,issueComments:[],github:async key=>key.includes("/comments?")?[]:mockGithub(key)};
+  const originalStatuses=d.statuses,originalRuns=d.runs;
+  d.statuses=[];d.runs=[];
+  const legacy=await selectAutomaticReviewRoute(hidden);
+  assert.equal(legacy.presentation?.ap20HistoryClear,true);
+  assert.equal(admitV2Release({...candidate,ap20Review:undefined,presentation:legacy.presentation,issueComments:[]}).reviewBasis,"verified-layout-diff");
+  assert.throws(()=>admitV2Release({...candidate,ap20Review:undefined,presentation:legacy.presentation}),/STOP/);
+  for(const status of ["queued","in_progress","completed"]){
+    d.runs=[{...originalRuns[0],status,conclusion:status==="completed"?"failure":null}];
+    assert.deepEqual(await selectAutomaticReviewRoute(hidden),{});
+  }
+  d.runs=[];d.statuses=[{...originalStatuses[0],state:"failure"}];
+  assert.deepEqual(await selectAutomaticReviewRoute(hidden),{});
+  d.statuses=[];
+  assert.deepEqual(await selectAutomaticReviewRoute({...hidden,github:async key=>key.includes("/runs?")?{total_count:1000,workflow_runs:[]}:hidden.github(key)}),{});
+  d.statuses=originalStatuses;d.runs=originalRuns;
+
   // With newer veto deleted from the PR discussion, the immutable status
   // remains. Both actual adapter and final admission must now deny.
   d.statuses.push({...d.statuses[0],id:777,state:"failure"});
-  assert.equal(await resolveAp20ReviewEvidence({...request,eligible:true,github:mockGithub}),undefined);
+  assert.deepEqual(await selectAutomaticReviewRoute(route),{});
   assert.throws(()=>admitV2Release({...candidate,ap20Review:undefined}),/STOP/);
   d.statuses.pop();
   assert.equal(readAp20ReviewEvidence(request)?.verifiedTree,true);
@@ -1620,10 +1647,9 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
   assert.equal(readAp20ReviewEvidence({...request,verifiedPRGates:false}),undefined);
   // Actual second Git squash and separate API proof feed the cumulative
   // automatic adapter and the same release admission as the live runner.
-  // The standalone CSS must have existed before the first feature, so use
-  // a second text-only update to the same already-reviewed help source.
+  // A second spacing-only update to the same already-reviewed CSS source.
   g("checkout","-qb","feature2");
-  writeFileSync(join(dir,path),"export const ULC_START_HELP_HTML = `<p>Weitere Hilfe</p>`;\n");
+  writeFileSync(join(dir,path),".toolbar { gap:4px; padding:2px; }\n");
   g("add","-A");g("commit","-qm","Feature2");const head2=g("rev-parse","HEAD");g("update-ref","refs/pull/43/head",head2);
   g("checkout","-q","main");g("merge","--squash","feature2");g("commit","-qm","Squash2");const merged2=g("rev-parse","HEAD");
   const p2={...p,number:43,created_at:"2026-12-24T11:10:00Z",merged_at:"2026-12-24T13:00:00Z",merge_commit_sha:merged2,head:{...p.head,sha:head2}};
@@ -1641,8 +1667,12 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
     if(route.startsWith("/actions/workflows/"))return {id:d2.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
     throw Error(route);
   };
-  const e1=await resolveAp20ReviewEvidence({...request,targetSha:merged2,eligible:true,github:mockGithub});
-  const e2=await resolveAp20ReviewEvidence({...r2,eligible:true,github:api2});
+  const predecessorRoute={...request,targetSha:merged2,postV27Maintenance:true,declarations:[],oldMainCi:true,github:mockGithub};
+  const e1=await selectAutomaticPredecessorReview(predecessorRoute);
+  assert.equal(await selectAutomaticPredecessorReview({...predecessorRoute,oldMainCi:false}),undefined);
+  const cumulativeRoute={...route,...r2,sha:merged2,github:api2,compare:{status:"ahead",total_commits:2,commits:[{sha:mergedSha},{sha:merged2}]},
+    maintenanceEvidence:{mode:"reviewed-bounded-app-chain",finalChanges:request.files}};
+  const e2=(await selectAutomaticReviewRoute(cumulativeRoute)).ap20Review;
   assert.equal(e1?.verifiedTree,true);assert.equal(e2?.verifiedTree,true);
   const segment={pr:p,previousSha,changes:request.files,verifiedPRGates:true,verifiedMainCI:true,verifiedSourceTree:true,verifiedReview:false,
     ap20Review:{reviewEvidence:e1,reviews:[],comments:[],issueComments:request.issueComments}};
@@ -1650,8 +1680,36 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
     ap20Review:e2,issueComments:[c2],maintenanceEvidence:{mode:"reviewed-bounded-app-chain",segments:[segment],finalChanges:request.files}};
   assert.equal(admitV2Release(chain).reviewBasis,"verified-ap20-exact-scope");
   d.statuses.push({...d.statuses[0],id:778,state:"failure"});
-  const revoked=await resolveAp20ReviewEvidence({...request,targetSha:merged2,eligible:true,github:mockGithub});
+  const revoked=await selectAutomaticPredecessorReview(predecessorRoute);
   assert.equal(revoked,undefined);assert.throws(()=>admitV2Release({...chain,maintenanceEvidence:{...chain.maintenanceEvidence,segments:[{...segment,ap20Review:revoked}]}}),/STOP/);
+  // Real Git blobs with an extra leading or trailing source byte must
+  // not qualify just because the spacing change itself is permitted.
+  for(const [index,bad] of [" .toolbar { gap:3px; padding:2px; }\n",".toolbar { gap:3px; padding:2px; }\n\n",
+    Buffer.concat([Buffer.from(".toolbar { gap:3px; padding:2px; }\n"),Buffer.from([0xff])])].entries()){
+    g("checkout","-qb","bad"+index,merged2);
+    writeFileSync(join(dir,path),bad);g("add","-A");g("commit","-qm","Extra source byte");
+    const badHead=g("rev-parse","HEAD");g("update-ref","refs/pull/44/head",badHead);
+    g("checkout","-q","main");g("reset","--hard",merged2);g("merge","--squash","bad"+index);g("commit","-qm","Bad squash");
+    const badSha=g("rev-parse","HEAD");
+    const badPr={...p2,number:44,head:{...p2.head,sha:badHead},merge_commit_sha:badSha};
+    const badInv=[{...i2[0],beforeSha:i2[0].afterSha,afterSha:g("rev-parse",badSha+":"+path)}];
+    const badAssessment={...a2,prNumber:44,baseSha:merged2,headSha:badHead,inventorySha256:reviewInventoryDigest({baseSha:merged2,headSha:badHead,changes:badInv})};
+    const badComment={...c2,body:"<!-- ulc-ap20-scope:v2 "+JSON.stringify(badAssessment)+" -->"};
+    const badDecision=ap20DecisionFixture(badPr,merged2,badComment);
+    const badRequest={...r2,pr:badPr,previousSha:merged2,mergedSha:badSha,targetSha:badSha,issueComments:[badComment],decision:badDecision};
+    assert.equal(readAp20ReviewEvidence(badRequest),undefined);
+    const badApi=async key=>{
+      if(key.includes("/statuses?"))return badDecision.statuses;
+      if(key.includes("/runs?"))return {total_count:1,workflow_runs:badDecision.runs};
+      if(key.includes("/jobs?"))return {total_count:1,jobs:badDecision.jobs};
+      if(key.includes("/pulls?"))return [{merge_commit_sha:merged2,base:{ref:"main"},merged_at:badDecision.baseMergedAt}];
+      if(key.includes("/comments?"))return [badComment];
+      if(key.startsWith("/actions/workflows/"))return {id:badDecision.workflowId,state:"active",path:AP20_WORKFLOW_PATH};
+      throw Error(key);
+    };
+    assert.deepEqual(await selectAutomaticReviewRoute({...route,...badRequest,sha:badSha,
+      baseline:{...baseline,sourceSha:merged2},compare:{status:"ahead",total_commits:1,commits:[{sha:badSha}]},github:badApi}),{});
+  }
   g("update-ref","refs/pull/42/head",previousSha);
   assert.throws(()=>readAp20ReviewEvidence(request),/retained reviewed PR ref SHA differs/);
  }finally{rmSync(dir,{recursive:true,force:true});}

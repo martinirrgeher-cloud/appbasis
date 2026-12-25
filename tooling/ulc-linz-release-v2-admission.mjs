@@ -7,7 +7,7 @@ import {V27_MODE,verifyV27Admission} from "./ulc-linz-production-only-v27.mjs";
 import {AP18_MODE,verifyAp18Chain} from "./ulc-linz-production-only-ap18.mjs";
 import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {verifyAp20ReviewAdmission,isAp20CssPath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
+import {verifyAp20ReviewAdmission,hasAp20Intent,isAp20CssPath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
 import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
 import {OPS_MODE,verifyReviewedOpsChain} from "./ulc-linz-production-only-maintenance.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
@@ -1125,7 +1125,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     pr.user?.login==="martinirrgeher-cloud"&&mainCiPassed===true,
     "merged single-source PR and complete main CI required");
   const layout=oneSquash&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
-    presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&
+    presentation?.verifiedTree===true&&presentation.verifiedPRGates===true&&presentation.ap20HistoryClear===true&&!hasAp20Intent(issueComments)&&
     presentation.base===baseline.sourceSha&&presentation.head===pr.head.sha&&presentation.main===mainSha&&
     !isInertDocumentationChanges(changes)&&!requiresIndependentReview(changes,presentation.sources);
   must(reviewOk({pr,reviews,comments,issueComments})||ap20||
