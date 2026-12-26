@@ -176,3 +176,29 @@ describe("ULC training documentation UI", () => {
     );
   });
 });
+
+describe("Training documentation item sections", () => {
+  it("uses one planned/actual section renderer for blocks and exercises", () => {
+    const script = ULC_TRAINING_DOCUMENTATION_SCRIPT;
+    const start = script.indexOf("function trainingDocumentationItemSections(");
+    const block = script.indexOf("function trainingDocumentationBlockElement(", start);
+    const exercise = script.indexOf("function trainingDocumentationExerciseElement(", block);
+    const end = script.indexOf("function trainingDocumentationPerformedControl(", exercise);
+    expect(start).toBeGreaterThan(-1);
+    expect(block).toBeGreaterThan(start);
+    expect(exercise).toBeGreaterThan(block);
+    expect(end).toBeGreaterThan(exercise);
+    const shared = script.slice(start, block);
+    const blockRenderer = script.slice(block, exercise);
+    const exerciseRenderer = script.slice(exercise, end);
+    expect(shared).toContain('planned.className = "training-documentation-planned"');
+    expect(shared).toContain('actualLabel.textContent = "Tatsächlich"');
+    expect(shared).toContain("actual.append(actualLabel, grid)");
+    expect(blockRenderer).toContain("trainingDocumentationItemSections(");
+    expect(blockRenderer).toContain('"training-documentation-grid"');
+    expect(exerciseRenderer).toContain("trainingDocumentationItemSections(");
+    expect(exerciseRenderer).toContain('"training-documentation-actual-grid"');
+    expect(blockRenderer).not.toContain('actualLabel.textContent = "Tatsächlich"');
+    expect(exerciseRenderer).not.toContain('actualLabel.textContent = "Tatsächlich"');
+  });
+});

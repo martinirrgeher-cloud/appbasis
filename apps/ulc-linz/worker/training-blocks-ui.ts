@@ -1104,12 +1104,7 @@ function renderTrainingBlockCategoryEditor() {
 
   // Existing block categories are independent from training-group assignments.
   // Standard exercise category keys remain available for compatibility.
-  for (const category of categories) {
-    const option = document.createElement("option");
-    option.value = category.key;
-    option.textContent = category.label;
-    select.append(option);
-  }
+  appendTrainingBlockCategoryOptions(select, categories);
   const existing = [...new Set([
     // Only the opened historical block retains a legacy category.
     // Never reoffer obsolete categories from unrelated blocks.
@@ -1161,12 +1156,7 @@ function renderTrainingBlockCategoryFilter() {
     option.textContent = label;
     select.append(option);
   }
-  for (const category of categories) {
-    const option = document.createElement("option");
-    option.value = category.key;
-    option.textContent = category.label;
-    select.append(option);
-  }
+  appendTrainingBlockCategoryOptions(select, categories);
   const legacyNames = [...new Set(trainingBlocks
     .map((block) => block.revision.category?.trim())
     .filter((value) => value && !categories.some((category) => category.key === value)))];
@@ -1180,6 +1170,15 @@ function renderTrainingBlockCategoryFilter() {
   }
   select.value = [...select.options].some((option) => option.value === previous)
     ? previous : "all";
+}
+
+function appendTrainingBlockCategoryOptions(select, categories) {
+  for (const category of categories) {
+    const option = document.createElement("option");
+    option.value = category.key;
+    option.textContent = category.label;
+    select.append(option);
+  }
 }
 
 function closeTrainingBlockFilterDialog() {
