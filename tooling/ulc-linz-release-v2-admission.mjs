@@ -1054,8 +1054,72 @@ function verifyAp15WorkerAdmission({baseline,mainSha,pr,compare,changes,confirma
     "AP15 reviewed source or policy, tree, gates or path inventory drift");
 }
 
+// AP22: one combined independently reviewed source + policy squash, tied
+// to the last signed AP22/AP23 receipt and the exact already-tested app blobs.
+// No generic central-shell allowlist or AP20 review waiver is introduced.
+export const AP22_MENU_MODE="ap22-critical-menu";
+export const AP22_MENU_PR=1061;
+export const AP22_MENU_BRANCH="ap22-countdown-videolab-menu-20261226";
+export const AP22_MENU_SOURCE_HEAD="439f9e4d5b6097d92ee7220aa8d0858601349b4d";
+export const AP22_MENU_BASE=Object.freeze({
+  "sourceSha": "3bec09b769bf1a59e42b1b4dad7053b1d0c7b444",
+  "productionVersion": "3526ffe9-031d-4ae9-8817-9df1b5304cc5",
+  "deploymentReceiptId": 8860305143,
+  "runId": 51934167599,
+  "environment": "ulc-linz-production-only-evidence"
+});
+export const AP22_MENU_APP_BLOBS=Object.freeze([
+  {
+    "path": "apps/ulc-linz/test/ap22-menu-navigation.test.ts",
+    "status": "A",
+    "blob": "e1da053b607401b09cbbbfee058218b7cf0f2a6b"
+  },
+  {
+    "path": "apps/ulc-linz/test/countdown-settings-overlay-ui.test.ts",
+    "status": "M",
+    "blob": "795f9186484deb05e79fe670d9141496412c6f9a"
+  },
+  {
+    "path": "apps/ulc-linz/worker/help-catalog.ts",
+    "status": "M",
+    "blob": "2e9a55bca9036023008b09678aa238db613c2504"
+  },
+  {
+    "path": "apps/ulc-linz/worker/ui.ts",
+    "status": "M",
+    "blob": "877bb8dcaf5b9707873872c8922b7540378d82c1"
+  }
+].map(Object.freeze));
+export const AP22_MENU_PATHS=Object.freeze([
+  ...AP22_MENU_APP_BLOBS.map(({path,status})=>Object.freeze({path,status})),
+  ...["tooling/ulc-linz-release-v2-admission.mjs",
+    "tooling/ulc-linz-production-only-release.mjs",
+    "tooling/ulc-linz-release-v2-admission.test.mjs"].map(path=>Object.freeze({path,status:"M"})),
+]);
+function verifyAp22MenuAdmission({baseline,mainSha,pr,compare,changes,confirmation,evidence,independentReview}){
+  must(Object.entries(AP22_MENU_BASE).every(([key,value])=>baseline[key]===value)&&
+    pr.number===AP22_MENU_PR&&pr.head.ref===AP22_MENU_BRANCH&&
+    pr.head.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
+    pr.head.repo?.owner?.login==="martinirrgeher-cloud"&&
+    compare.status==="ahead"&&compare.total_commits===1&&compare.commits.length===1&&
+    compare.commits[0].sha===mainSha&&compare.commits[0].parents?.length===1&&
+    compare.commits[0].parents[0].sha===baseline.sourceSha&&
+    exactCriticalGo(confirmation,mainSha)&&independentReview===true,
+    "AP22 requires exact signed predecessor, independent exact-head review, one squash and SHA GO");
+  must(ap14ExactPaths(changes,AP22_MENU_PATHS)&&
+    evidence?.prNumber===pr.number&&evidence.reviewHead===pr.head.sha&&
+    evidence.reviewBase===baseline.sourceSha&&evidence.squashParent===baseline.sourceSha&&
+    evidence.verifiedFinalSourceTree===true&&evidence.verifiedFinalPRGates===true&&
+    evidence.finalPolicyRequired===true&&evidence.uniqueFinalPR===true&&
+    evidence.originalSourceAncestor===AP22_MENU_SOURCE_HEAD&&
+    Array.isArray(evidence.appBlobs)&&evidence.appBlobs.length===AP22_MENU_APP_BLOBS.length&&
+    AP22_MENU_APP_BLOBS.every(pin=>evidence.appBlobs.filter(x=>x.path===pin.path&&
+      x.status===pin.status&&x.blob===pin.blob&&x.mode==="100644").length===1),
+    "AP22 exact path, source blobs, reviewed tree or CI proof drift");
+}
+
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation,ap20Review,externalReview,uiComposition}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation,ap20Review,externalReview,uiComposition,ap22MenuEvidence}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -1183,6 +1247,15 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const externalEligible=ap20Eligible&&!v27&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence;
   const independentReview=reviewOk({pr,reviews,comments,issueComments,
     externalReview:externalEligible?externalReview:undefined,previousSha:ap20Previous,mergedSha:mainSha});
+  const ap22Menu=pr.number===AP22_MENU_PR||pr.head.ref===AP22_MENU_BRANCH;
+  must(ap22Menu||ap22MenuEvidence===undefined,"AP22 evidence outside pinned PR");
+  if(ap22Menu){
+    must(oneSquash&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&
+      !ap132Evidence&&!ap17Evidence&&!v27Evidence&&!presentation&&!ap20Review&&!uiComposition,
+      "AP22 must use only its exact independent critical admission");
+    verifyAp22MenuAdmission({baseline,mainSha,pr,compare,changes,confirmation,
+      evidence:ap22MenuEvidence,independentReview});
+  }
   const reviewedUi=oneSquash&&!maintenanceEvidence&&!ap20&&!v27&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
     independentReview&&exactCriticalGo(confirmation,mainSha)&&
     verifiedUiComposition({proof:uiComposition,previous:baseline.sourceSha,head:pr.head.sha,main:mainSha,changes,safePath});
@@ -1267,7 +1340,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
       "AP17 policy PR, source tree, gates or inventory drift");
   }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
-  if(!v27&&!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
+  if(!ap22Menu&&!v27&&!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
     must(changes.every(x=>safePath(x.path)||(reviewedUi&&x.path===REVIEWED_UI_PATH)||(layout&&(independentReview||layoutWaiver)&&x.path.endsWith(".css"))||
       (ap20&&isAp20ReviewablePath(x.path))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
@@ -1283,6 +1356,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!ap20||ap20Review.policyVersion!==3||maintenanceEvidence||
     risk!=="NONE"&&changes.some(x=>isAp20DeployablePath(x.path)),
     "AP20.2 test/docs-only source cannot authorize a Worker release");
+  must(!ap22Menu||risk==="CRITICAL","AP22 must retain CRITICAL release risk");
   must(!v27||risk==="CRITICAL","V27 must retain CRITICAL risk");
   must(!ap18||risk==="CRITICAL","AP18 must retain CRITICAL risk");
   must(!ap15||risk==="CRITICAL","AP15 must retain CRITICAL risk");
@@ -1321,7 +1395,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     ...(layoutWaiver?{reviewBasis:changes.every(({path})=>functionalSortOnly(path,presentation.sources[path]?.before,presentation.sources[path]?.after))
       ?"verified-functional-sort-diff":"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:v27?V27_MODE:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ap22Menu?AP22_MENU_MODE:v27?V27_MODE:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });
