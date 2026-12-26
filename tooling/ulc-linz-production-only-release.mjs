@@ -32,7 +32,7 @@ import {verifyUlcG04ProductionCalendarReadiness} from "../apps/ulc-linz/worker/r
 import {AP13_MODE,AP13_SQUASH,AP13_RECOVERY_BRANCH,ap13OwnerContract,verifyAp13Ready} from "./ulc-linz-production-only-ap13.mjs";
 import {AP12_HISTORY,AP12_MODE,ap12Docs,isAp12QuotaOnly,isAp12Recovery,
   requiresSourcePolicyAt,verifyAp12Segment} from "./ulc-linz-production-only-ap12.mjs";
-import {OPS_MODE,maybeOpsMaintenance,isReviewedSourceMaintenance,REVIEWED_CHAIN_LIMIT} from "./ulc-linz-production-only-maintenance.mjs";
+import {OPS_MODE,maybeOpsMaintenance,isReviewedSourceMaintenance,REVIEWED_CHAIN_LIMIT,REVIEWED_UI_PATH} from "./ulc-linz-production-only-maintenance.mjs";
 import {spawnSync} from "node:child_process";
 import {mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
@@ -433,6 +433,16 @@ function exactGitText(sha,path){
   must(!result.error&&result.status===0&&typeof result.stdout==="string","immutable migration file missing");
   return result.stdout;
 }
+// Only immutable Git blobs are used, after the complete reviewed and
+// squashed source inventory (including regular blob modes) has been checked.
+function readUiComposition({pr,previousSha,mergedSha,files,verifiedPRGates,verifiedTree}){
+  if(verifiedPRGates!==true||!files.some(x=>x.path===REVIEWED_UI_PATH&&x.status==="M"))return undefined;
+  must(git("show","-s","--format=%P",mergedSha)===previousSha,"UI composition must be a linear squash");
+  const tree=verifiedTree===true||verifyAdditiveSourceTree({prNumber:pr.number,
+    reviewHead:pr.head.sha,mergedSha,previousSha,files});
+  return {base:previousSha,head:pr.head.sha,main:mergedSha,verifiedTree:tree,verifiedPRGates,
+    before:exactGitText(previousSha,REVIEWED_UI_PATH),after:exactGitText(mergedSha,REVIEWED_UI_PATH)};
+}
 /** Exact reviewed-vs-squashed inventory and regular blob modes for the
  * AP5/AP7 code and final policy PRs. Retained pull ref must still match. */
 export function verifyAp57SourceTree({prNumber,reviewHead,mergedSha,previousSha,files,
@@ -657,7 +667,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     compare.commits.length===compare.total_commits&&compare.commits.at(-1)?.sha===sha&&
     (postV27Maintenance?compare.commits:compare.commits.slice(0,-1)).some((commit,i)=>{
       const paths=readChangedPaths((i===0?baseline.sourceSha:compare.commits[i-1].sha)+".."+commit.sha);
-      return maybeOpsMaintenance(paths)||(postV27Maintenance&&isReviewedSourceMaintenance(paths));
+      return maybeOpsMaintenance(paths)||(postV27Maintenance&&(isReviewedSourceMaintenance(paths)||
+        paths.some(x=>x.path===REVIEWED_UI_PATH&&x.status==="M")));
     });
   // Each protected predecessor still requires its own source-policy run below.
   const requirePolicy=requiresSourcePolicyAt(readChangedPaths(sha+"^1.."+sha),sha,
@@ -939,6 +950,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
             mergedSha:segmentSha,files:priorChanges}):false;
       segments.push({pr:prior,previousSha:preceding,
         changes:priorChanges,verifiedSourceTree,
+        ...(opsCandidate&&postV27Maintenance&&verifiedReview===true&&!ap20Review?{uiComposition:readUiComposition({pr:prior,previousSha:preceding,mergedSha:segmentSha,files:priorChanges,verifiedPRGates,verifiedTree:verifiedSourceTree})}:{}),
         ...(ap18Candidate?{verifiedRetiredHistory,tree:git("rev-parse",segmentSha+"^{tree}").trim()}:{}),
         ...(ap13Recovery||ap12Candidate?{quotaOnly,policyRequired:priorPolicy,tree:git("rev-parse",segmentSha+"^{tree}")}:{}),
         verifiedDocumentationTree,verifiedDocumentationReview,
@@ -1103,7 +1115,15 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     pr,baseline,sha,compare,changes,postV27Maintenance,reconciled,maintenanceEvidence,
     additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments,externalReview});
-  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,externalReview,
+  const finalPrevious=maintenanceEvidence?compare.commits.at(-2)?.sha:baseline.sourceSha;
+  const finalUiFiles=maintenanceEvidence?.finalChanges??changes;
+  const uiComposition=postV27Maintenance&&!ap20Review&&finalUiFiles.some(x=>x.path===REVIEWED_UI_PATH&&x.status==="M")&&
+    ((!maintenanceEvidence&&compare.total_commits===1)||maintenanceEvidence?.mode===OPS_MODE)&&
+    verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha:finalPrevious,mergedSha:sha})
+    ?readUiComposition({pr,previousSha:finalPrevious,mergedSha:sha,
+      files:finalUiFiles,verifiedPRGates:verifiedFinalPRGates,
+      verifiedTree:maintenanceEvidence?.verifiedFinalSourceTree}):undefined;
+  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,externalReview,uiComposition,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO"),
     // The historical successful preflight itself proved the original exact

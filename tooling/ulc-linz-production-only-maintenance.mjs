@@ -100,13 +100,91 @@ const identity=(pr,sha)=>pr?.merged===true&&typeof pr.merged_at==="string"&&
   pr.base?.ref==="main"&&pr.user?.login==="martinirrgeher-cloud"&&
   pr.head?.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
   pr.head?.repo?.owner?.login==="martinirrgeher-cloud"&&SHA.test(pr.head?.sha||"");
-const safeApp=(changes,safePath,base,head,ap20=false)=>valid(changes)&&changes.length<=60&&
-  changes.every(x=>safePath(x.path)||(ap20&&isAp20ReviewablePath(x.path)))&&
+// Reviewed composition is not an AP20 waiver. Only mechanical changes to
+// component wiring in the central shell can use this proof. All other shell
+// bytes must remain identical (including auth, routing and inline scripts).
+export const REVIEWED_UI_PATH="apps/ulc-linz/worker/ui.ts";
+const uiSymbol=/^ULC_[A-Z0-9_]+_(HTML|CSS|SCRIPT)$/;
+export function isReviewedUiComposition(before,after,safePath){
+  if(typeof before!=="string"||typeof after!=="string"||before===after||
+    before.length>1024*1024||after.length>1024*1024||typeof safePath!=="function")return false;
+  function parse(source){
+    const fixed=[],atoms=[],imports=new Map(),used=new Set();
+    let region="imports",footer=false,regions=0;
+    const add=(kind,key,line)=>atoms.push({kind,key,line,anchor:fixed.length});
+    for(const line of source.split("\n")){
+      const start=line.match(/^export const ULC_LINZ_APP_(HTML|CORE_CSS|SCRIPT) = `/);
+      if(start){region=start[1]==="CORE_CSS"?"CSS":start[1];regions++;footer=false;}
+      if(region==="imports"){
+        const m=line.match(/^import \{ ([A-Z0-9_, ]+) \} from "\.\/([a-z0-9-]+-ui)";$/);
+        if(m&&safePath("apps/ulc-linz/worker/"+m[2]+".ts")){
+          const names=m[1].split(", ");
+          if(names.every(n=>uiSymbol.test(n)&&!/(?:^|_)(?:AUTH|ADMIN|ROLES?|PERMISSIONS?|SECURITY|LOGIN|SESSION|ACCESS|SECRET|TOKEN|PASSWORD|IDENTITY|OWNER|PROTECTED|PRIVACY|RETENTION|ACL|RLS)(?:_|$)/.test(n))){
+            for(const name of names){
+              if(imports.has(name))return null;
+              imports.set(name,m[2]);add("import",name,m[2]);
+            }
+            continue;
+          }
+        }
+      }
+      if(["HTML","CSS","SCRIPT"].includes(region)){
+        const m=line.match(/^\$\{(ULC_[A-Z0-9_]+_(HTML|CSS|SCRIPT))\}$/);
+        if(m&&m[2]===region&&imports.has(m[1])){
+          if(used.has(m[1]))return null;
+          used.add(m[1]);add("slot",m[1],line);continue;
+        }
+        // Only additive static dialog buttons in the existing overflow
+        // footer; no handlers, URLs, visibility or permission attributes.
+        // Reject literal backslashes and controls: template cooking must not
+        // turn a source label into markup or other active content.
+        if(region==="HTML"&&footer){
+          const button=line.match(/^ +<button class="app-nav__link" type="button" id="(ulc-[a-z0-9-]+)" aria-haspopup="dialog" aria-controls="ulc-[a-z0-9-]+">[^<>&`$\\\x00-\x1f\x7f]{1,60}<\/button>$/);
+          if(button){add("button",button[1],line);continue;}
+        }
+        if(region==="HTML"&&line.trim()==='<div class="app-nav__overflow-footer">')footer=true;
+        else if(footer&&line.trim()==="</div>")footer=false;
+        if(line==="`;"){region="fixed";footer=false;}
+      }
+      fixed.push(line);
+    }
+    if(regions!==3)return null;
+    return {fixed,atoms,imports,used};
+  }
+  const a=parse(before),b=parse(after);
+  if(!a||!b||JSON.stringify(a.fixed)!==JSON.stringify(b.fixed))return false;
+  const key=x=>JSON.stringify([x.kind,x.key,x.line,x.anchor]);
+  const aa=new Set(a.atoms.map(key)),bb=new Set(b.atoms.map(key));
+  const removed=a.atoms.filter(x=>!bb.has(key(x))),added=b.atoms.filter(x=>!aa.has(key(x)));
+  if(!removed.length&&!added.length||removed.length+added.length>80)return false;
+  // No relocation, substitution or removal of existing menu buttons.
+  if(removed.some(x=>x.kind==="button"||added.some(y=>x.kind===y.kind&&x.key===y.key)))return false;
+  // Every changed import must have a matching changed template slot, and
+  // vice versa. A new menu control must have a unique ID in the full shell.
+  for(const delta of [removed,added]){
+    for(const x of delta){
+      if(x.kind==="button"){
+        if(after.split('id="'+x.key+'"').length!==2||before.includes('id="'+x.key+'"'))return false;
+      }else if(!delta.some(y=>y.key===x.key&&y.kind===(x.kind==="import"?"slot":"import")))return false;
+    }
+  }
+  // Existing components must keep their relative order even at shared anchors.
+  return JSON.stringify(a.atoms.filter(x=>bb.has(key(x))).map(key))===
+    JSON.stringify(b.atoms.filter(x=>aa.has(key(x))).map(key));
+}
+export function verifiedUiComposition({proof,previous,head,main,changes,safePath}){
+  return proof?.base===previous&&proof.head===head&&proof.main===main&&
+    proof.verifiedTree===true&&proof.verifiedPRGates===true&&
+    Array.isArray(changes)&&changes.some(x=>x.path===REVIEWED_UI_PATH&&x.status==="M")&&
+    isReviewedUiComposition(proof.before,proof.after,safePath);
+}
+const safeApp=(changes,safePath,base,head,ap20=false,ui=false)=>valid(changes)&&changes.length<=60&&
+  changes.every(x=>safePath(x.path)||(ap20&&isAp20ReviewablePath(x.path))||(ui&&x.path===REVIEWED_UI_PATH))&&
   changes.some(x=>x.path.startsWith("apps/ulc-linz/worker/")||(ap20&&isAp20DeployablePath(x.path)))&&
   ["FAST","STANDARD"].includes(classifyReleaseChanges(changes,{baseSha:base,headSha:head}).risk);
 export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalPr,finalChanges,
   verifiedFinalSourceTree,verifiedFinalPRGates,changes,safePath,isInertDocs=()=>false,confirmation,postV27=false,
-  finalAp20Review=false}={}){
+  finalAp20Review=false,finalUiComposition,finalIndependentReview=false}={}){
   must(SHA.test(baseline?.sourceSha||"")&&SHA.test(mainSha||"")&&
     exactCriticalGo(confirmation,mainSha)&&typeof safePath==="function"&&
     typeof postV27==="boolean"&&typeof finalAp20Review==="boolean"&&
@@ -117,7 +195,7 @@ export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalP
     Array.isArray(segments)&&segments.length===compare.total_commits-1&&
     identity(finalPr,mainSha)&&verifiedFinalSourceTree===true,
     "ops maintenance requires bounded exact reviewed chain and explicit SHA-bound critical Production GO");
-  let previous=baseline.sourceSha,ops=false,transition=false,hasApp=false;
+  let previous=baseline.sourceSha,ops=false,transition=false,hasApp=false,hasUi=false;
   const seen=new Set([previous]),cumulative=new Map(),ap20Paths=new Set();
   const accumulate=list=>{for(const x of list){
     const old=cumulative.get(x.path);
@@ -145,23 +223,27 @@ export function verifyReviewedOpsChain({baseline,mainSha,compare,segments,finalP
     const testOnly=valid(s.changes)&&(s.changes.every(x=>safePath(x.path)&&
       /^apps\/ulc-linz\/test\/[a-zA-Z0-9_./-]+\.test\.(?:ts|tsx)$/.test(x.path))||
       ap20&&s.changes.every(x=>isAp20ReviewablePath(x.path)&&!isAp20DeployablePath(x.path)));
-    const app=safeApp(s.changes,safePath,previous,sha,Boolean(ap20));
+    const ui=postV27&&s.verifiedReview===true&&!ap20&&verifiedUiComposition({proof:s.uiComposition,previous,head:s.pr.head.sha,main:sha,changes:s.changes,safePath});
+    const app=safeApp(s.changes,safePath,previous,sha,Boolean(ap20),ui);
+    hasUi||=ui&&app;
     if(ap20&&(app||testOnly))for(const x of s.changes)ap20Paths.add(x.path);
     must(maintenance||docs||testOnly||app,"unlisted or protected ops predecessor");
     hasApp||=app;transition||=initial;ops||=maintenance;accumulate(s.changes);seen.add(sha);previous=sha;
   }
-  const finalApp=safeApp(finalChanges,safePath,previous,mainSha,finalAp20Review);
+  const finalUi=postV27&&finalIndependentReview===true&&!finalAp20Review&&verifiedUiComposition({proof:finalUiComposition,previous,head:finalPr.head.sha,main:mainSha,changes:finalChanges,safePath});
+  const finalApp=safeApp(finalChanges,safePath,previous,mainSha,finalAp20Review,finalUi);
+  hasUi||=finalUi&&finalApp;
   if(finalAp20Review&&finalApp)for(const x of finalChanges)ap20Paths.add(x.path);
   const finalMaintenance=postV27&&isReviewedSourceMaintenance(finalChanges);
-  must((ops||finalMaintenance)&&!seen.has(mainSha)&&
+  must((ops||finalMaintenance||hasUi)&&!seen.has(mainSha)&&
     (finalApp||(finalMaintenance&&hasApp))&&
     (!postV27||changes?.some(x=>(x.path.startsWith("apps/ulc-linz/worker/")&&safePath(x.path))||
-      (ap20Paths.has(x.path)&&isAp20DeployablePath(x.path)))),
+      (ap20Paths.has(x.path)&&isAp20DeployablePath(x.path))||(hasUi&&x.path===REVIEWED_UI_PATH))),
     "ops-only or protected cumulative update cannot trigger a Worker release");
   accumulate(finalChanges);
   must(valid(changes)&&changes.length===cumulative.size&&changes.every(x=>cumulative.get(x.path)===x.status),
     "ops cumulative path/status inventory differs from reviewed segments");
-  return Object.freeze({sourceMode:OPS_MODE});
+  return Object.freeze({sourceMode:OPS_MODE,...(!ops&&!finalMaintenance&&hasUi?{reviewedUiOnlyChain:true}:{})});
 }
 
 // Validates evidence fields only; independently verify the actual isolated CI

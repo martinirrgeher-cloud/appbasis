@@ -9,7 +9,7 @@ import {createHash} from "node:crypto";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {verifyAp20ReviewAdmission,verifyAp20Decision,AP20_LEDGER_SHA,hasAp20Intent,isAp20ReviewablePath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
 import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
-import {OPS_MODE,verifyReviewedOpsChain} from "./ulc-linz-production-only-maintenance.mjs";
+import {OPS_MODE,verifyReviewedOpsChain,REVIEWED_UI_PATH,verifiedUiComposition,exactCriticalGo} from "./ulc-linz-production-only-maintenance.mjs";
 import {verifyReviewedRetirementBridge} from "./ulc-linz-v2-reviewed-retirement-bridge.mjs";
 import {verifyReviewedF11CumulativeBridge}
   from "./ulc-linz-f11-reviewed-cumulative-bridge.mjs";
@@ -1055,7 +1055,7 @@ function verifyAp15WorkerAdmission({baseline,mainSha,pr,compare,changes,confirma
 }
 
 export function admitV2Release({baseline,mainSha,pr,compare,changes,
-  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation,ap20Review,externalReview}={}){
+  reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,confirmation,presentation,ap20Review,externalReview,uiComposition}={}){
   must(SHA.test(mainSha||"")&&baseline&&SHA.test(baseline.sourceSha||"")&&
     VERSION.test(baseline.productionVersion||"")&&
     Number.isSafeInteger(baseline.deploymentReceiptId)&&
@@ -1135,7 +1135,8 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     baseline,mainSha,compare,segments:maintenanceEvidence.segments,finalPr:pr,
     finalChanges:maintenanceEvidence.finalChanges,verifiedFinalSourceTree:maintenanceEvidence.verifiedFinalSourceTree,
     postV27:maintenanceEvidence.postV27,verifiedFinalPRGates:maintenanceEvidence.verifiedFinalPRGates,
-    changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation,finalAp20Review:ap20}):null;
+    changes,safePath,isInertDocs:isInertDocumentationChanges,confirmation,finalAp20Review:ap20,
+    finalUiComposition:uiComposition,finalIndependentReview:uiComposition!==undefined&&reviewOk({pr,reviews,comments,issueComments,externalReview,previousSha:ap20Previous,mergedSha:mainSha})}):null;
   const ap13Recovery=maintenanceEvidence?.mode===AP13_MODE;
   if(ap13Recovery){
     must(!additiveEvidence&&!ap13Evidence,"AP13 recovery must be isolated");
@@ -1182,6 +1183,9 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const externalEligible=ap20Eligible&&!v27&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence;
   const independentReview=reviewOk({pr,reviews,comments,issueComments,
     externalReview:externalEligible?externalReview:undefined,previousSha:ap20Previous,mergedSha:mainSha});
+  const reviewedUi=oneSquash&&!maintenanceEvidence&&!ap20&&!v27&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
+    independentReview&&exactCriticalGo(confirmation,mainSha)&&
+    verifiedUiComposition({proof:uiComposition,previous:baseline.sourceSha,head:pr.head.sha,main:mainSha,changes,safePath});
   const layoutWaiver=layout&&presentation.ap20HistoryClear===true&&!hasAp20Intent(issueComments)&&!hasExternalReviewIntent(issueComments)&&!externalReview&&
     comments.length===0&&reviews.length===0&&
     !issueComments.some(x=>x.user?.login==="chatgpt-codex-connector[bot]");
@@ -1264,7 +1268,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   }else must(ap17Evidence===undefined,"AP17 evidence outside pinned branch");
   const vl06=isExactVl06Release({baseline,oneSquash,changes});
   if(!v27&&!ap18&&!ap15&&!ap14&&!ap17&&!ap132&&!ap131&&!ap13&&!ops&&!additive&&!maintenance&&!retirement&&!f11&&!vl05&&!vl06&&!f3&&!f31Retry&&!f2&&!coordinated&&!ap57){
-    must(changes.every(x=>safePath(x.path)||(layout&&(independentReview||layoutWaiver)&&x.path.endsWith(".css"))||
+    must(changes.every(x=>safePath(x.path)||(reviewedUi&&x.path===REVIEWED_UI_PATH)||(layout&&(independentReview||layoutWaiver)&&x.path.endsWith(".css"))||
       (ap20&&isAp20ReviewablePath(x.path))),
       "ordinary app update modifies protected source, schema, auth, secrets or workflow");
     const classification=classifyReleaseChanges(changes,{
@@ -1287,7 +1291,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   must(!ap132||risk==="CRITICAL","AP13.2 must retain CRITICAL risk");
   must(!ap131||risk==="CRITICAL","AP13.1 must retain CRITICAL risk");
   must(!ap13||risk==="CRITICAL","AP13 must retain CRITICAL risk");
-  must(!ops||risk==="CRITICAL","reviewed maintenance must preserve CRITICAL release risk");
+  must(!ops||risk==="CRITICAL"||(ops.reviewedUiOnlyChain===true&&risk==="STANDARD"),"reviewed maintenance must preserve CRITICAL release risk");
   must(!retirement||risk==="CRITICAL",
     "pinned historical critical workflow and security changes must remain CRITICAL");
   must(!f11||risk==="CRITICAL",
