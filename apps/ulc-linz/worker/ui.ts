@@ -195,7 +195,8 @@ export const ULC_LINZ_APP_HTML = `<!doctype html>
                 <button class="app-nav__link" type="button" data-nav-view="users" data-nav-priority="9" hidden disabled>Benutzer</button>
               </div>
             </section>
-            <button class="app-nav__link" type="button" data-nav-view="useful" data-nav-priority="8" hidden disabled>Nützliches</button>
+            <button class="app-nav__link" type="button" data-nav-view="countdown" data-nav-priority="11" hidden disabled>Countdown</button>
+            <button class="app-nav__link" type="button" data-nav-view="useful" data-nav-priority="8" hidden disabled>VideoLab</button>
             <button class="app-nav__link" type="button" data-nav-view="video-statistics" data-nav-priority="10" hidden disabled>Statistik · Zeitmessung</button>
             <div class="app-nav__overflow-footer">
               <button class="app-nav__link" type="button" id="ulc-help-menu" aria-haspopup="dialog" aria-controls="ulc-help-center">Hilfe</button>
@@ -289,7 +290,7 @@ ${ULC_NETWORK_STATUS_HTML}
 
               <article class="card dashboard-card" data-dashboard-view="countdown" hidden>
                 <div>
-                  <p class="eyebrow">Nützliches</p>
+                  <p class="eyebrow">Training</p>
                   <h2>Intervall-Countdown</h2>
                   <p>Belastungs- und Pausenintervalle direkt am Smartphone steuern.</p>
                 </div>
@@ -859,20 +860,10 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
 
           <section class="app-section" data-app-section="useful" id="useful" hidden>
             <section class="hero">
-              <p class="eyebrow">Werkzeuge</p>
-              <h1>Nützliches</h1>
-              <p class="summary">Kleine Helfer für Training und Organisation.</p>
+              <p class="eyebrow">Videoanalyse</p>
+              <h1>VideoLab</h1>
             </section>
             <section class="utility-grid">
-              <article class="card utility-card">
-                <div>
-                  <p class="eyebrow">Training</p>
-                  <h2>Intervall-Countdown</h2>
-                  <p>Belastungs- und Pausenintervalle mit optionaler Sprachausgabe.</p>
-                </div>
-                <button class="button button--primary" type="button" data-open-view="countdown">Countdown öffnen</button>
-              </article>
-
             <article class="card utility-card">
               <div><p class="eyebrow">Videoanalyse</p><h2>VideoLab – Zeitmessung</h2>
                 <p>Installierbare Handy-App. Nur ausdrücklich bestätigte Messungen freigegebener Athleten werden in die Vereinsstatistik aufgenommen. Videos bleiben am Gerät.</p>
@@ -905,11 +896,11 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
           <section class="app-section" data-app-section="countdown" id="countdown" hidden>
             <section class="hero countdown-hero">
               <div class="countdown-hero__title">
-                <p class="eyebrow">Nützliches</p>
+                <p class="eyebrow">Training</p>
                 <h1>Intervall-Countdown</h1>
               </div>
               <div class="countdown-hero__actions">
-                <button class="button button--secondary countdown-icon-action" type="button" data-open-view="useful" aria-label="Zurück zu Nützliches" title="Zurück zu Nützliches">←</button>
+                <button class="button button--secondary countdown-icon-action" type="button" data-open-view="home" aria-label="Zurück zur Startseite" title="Zurück zur Startseite">←</button>
                 <button class="button button--secondary countdown-icon-action" id="countdown-settings-open" type="button" aria-label="Countdown-Einstellungen öffnen" aria-haspopup="dialog" aria-controls="countdown-settings-dialog" title="Einstellungen">⚙</button>
               </div>
             </section>
@@ -4011,6 +4002,8 @@ function isAppNavigationAvailable(section) {
   if (section === "training-blocks") return trainingBlocksReady;
   if (section === "training-plans") return trainingPlansReady;
   if (section === "training-documentation") return trainingDocumentationReady;
+  // Keep the legacy view key and its existing public VideoLab install-card
+  // visibility. Connection and statistics retain their separate capabilities.
   if (section === "useful") return countdownReady || masterdataReady || videoLabConnectionReady || videoLabStatisticsReady;
   if (section === "video-statistics") return videoLabStatisticsReady;
   if (section === "countdown") return countdownReady;
@@ -4123,8 +4116,7 @@ function setAppNavMoreOpen(open) {
 }
 
 function syncAppNavigationActive(section) {
-  const navigationSection = section === "countdown" ? "useful" :
-    (["u12", "u14", "kids", "kindertraining", "registration"].includes(section)) ? "attendance" : section;
+  const navigationSection = ["u12", "u14", "kids", "kindertraining", "registration"].includes(section) ? "attendance" : section;
   for (const control of document.querySelectorAll("[data-nav-view]")) {
     control.classList.toggle(
       "is-active",
