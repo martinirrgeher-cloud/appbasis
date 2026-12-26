@@ -1096,9 +1096,45 @@ export const AP22_MENU_PATHS=Object.freeze([
     "tooling/ulc-linz-production-only-release.mjs",
     "tooling/ulc-linz-release-v2-admission.test.mjs"].map(path=>Object.freeze({path,status:"M"})),
 ]);
-function verifyAp22MenuAdmission({baseline,mainSha,pr,compare,changes,confirmation,evidence,independentReview}){
-  must(Object.entries(AP22_MENU_BASE).every(([key,value])=>baseline[key]===value)&&
-    pr.number===AP22_MENU_PR&&pr.head.ref===AP22_MENU_BRANCH&&
+// AP22.1: independent critical review of the exact VideoLab page and
+// deterministic T07 test fix, on the signed AP22 Production predecessor.
+export const AP221_MENU_MODE="ap221-critical-videolab-page";
+export const AP221_MENU_PR=1062;
+export const AP221_MENU_BRANCH="ap221-videolab-page-20261226";
+export const AP221_MENU_SOURCE_HEAD="be6ce5b343b2210d676de7c75bd9f4002736f514";
+export const AP221_MENU_BASE=Object.freeze({
+  sourceSha:"9b88ad6aa761c83e8a316b1b9aaed9521fc9a436",
+  productionVersion:"5603b803-5511-42a4-9cef-0aa351fc02ac",
+  deploymentReceiptId:8861816403,
+  runId:51947037541,
+  environment:"ulc-linz-production-only-evidence",
+});
+export const AP221_MENU_APP_BLOBS=Object.freeze([
+  {path:"apps/ulc-linz/test/ap22-menu-navigation.test.ts",status:"M",blob:"49e7cc91bd072e0b208e2485040a04853f925284"},
+  {path:"apps/ulc-linz/test/ap221-videolab-page.test.ts",status:"A",blob:"086206802a5af9d50c7bba60688d46c223e30079"},
+  {path:"apps/ulc-linz/test/protected-athlete-erasure-operation.test.ts",status:"M",blob:"eade3aa2a09097e329a0910e88e5c74377097be4"},
+  {path:"apps/ulc-linz/worker/help-catalog.ts",status:"M",blob:"687cb5cac4d9929b6729e8e1c6700ace6bf2320d"},
+  {path:"apps/ulc-linz/worker/ui.ts",status:"M",blob:"6b9661c5b57776df447787b1cb3d5a84b958deb8"},
+].map(Object.freeze));
+export const AP221_MENU_PATHS=Object.freeze([
+  ...AP221_MENU_APP_BLOBS.map(({path,status})=>Object.freeze({path,status})),
+  ...["tooling/ulc-linz-release-v2-admission.mjs",
+    "tooling/ulc-linz-production-only-release.mjs",
+    "tooling/ulc-linz-release-v2-admission.test.mjs"].map(path=>Object.freeze({path,status:"M"})),
+]);
+// Only these two immutable one-off contracts are eligible. Match either
+// identifier to enter the fail-closed lane; both must match to pass it.
+const ap22MenuPins=Object.freeze([
+  Object.freeze({mode:AP22_MENU_MODE,pr:AP22_MENU_PR,branch:AP22_MENU_BRANCH,base:AP22_MENU_BASE,
+    sourceHead:AP22_MENU_SOURCE_HEAD,appBlobs:AP22_MENU_APP_BLOBS,paths:AP22_MENU_PATHS}),
+  Object.freeze({mode:AP221_MENU_MODE,pr:AP221_MENU_PR,branch:AP221_MENU_BRANCH,base:AP221_MENU_BASE,
+    sourceHead:AP221_MENU_SOURCE_HEAD,appBlobs:AP221_MENU_APP_BLOBS,paths:AP221_MENU_PATHS}),
+]);
+export const selectAp22MenuPin=pr=>ap22MenuPins.find(pin=>
+  pr?.number===pin.pr||pr?.head?.ref===pin.branch);
+function verifyAp22MenuAdmission({baseline,mainSha,pr,compare,changes,confirmation,evidence,independentReview,pin}){
+  must(Object.entries(pin.base).every(([key,value])=>baseline[key]===value)&&
+    pr.number===pin.pr&&pr.head.ref===pin.branch&&
     pr.head.repo?.full_name==="martinirrgeher-cloud/appbasis"&&
     pr.head.repo?.owner?.login==="martinirrgeher-cloud"&&
     compare.status==="ahead"&&compare.total_commits===1&&compare.commits.length===1&&
@@ -1106,14 +1142,14 @@ function verifyAp22MenuAdmission({baseline,mainSha,pr,compare,changes,confirmati
     compare.commits[0].parents[0].sha===baseline.sourceSha&&
     exactCriticalGo(confirmation,mainSha)&&independentReview===true,
     "AP22 requires exact signed predecessor, independent exact-head review, one squash and SHA GO");
-  must(ap14ExactPaths(changes,AP22_MENU_PATHS)&&
+  must(ap14ExactPaths(changes,pin.paths)&&
     evidence?.prNumber===pr.number&&evidence.reviewHead===pr.head.sha&&
     evidence.reviewBase===baseline.sourceSha&&evidence.squashParent===baseline.sourceSha&&
     evidence.verifiedFinalSourceTree===true&&evidence.verifiedFinalPRGates===true&&
     evidence.finalPolicyRequired===true&&evidence.uniqueFinalPR===true&&
-    evidence.originalSourceAncestor===AP22_MENU_SOURCE_HEAD&&
-    Array.isArray(evidence.appBlobs)&&evidence.appBlobs.length===AP22_MENU_APP_BLOBS.length&&
-    AP22_MENU_APP_BLOBS.every(pin=>evidence.appBlobs.filter(x=>x.path===pin.path&&
+    evidence.originalSourceAncestor===pin.sourceHead&&
+    Array.isArray(evidence.appBlobs)&&evidence.appBlobs.length===pin.appBlobs.length&&
+    pin.appBlobs.every(pin=>evidence.appBlobs.filter(x=>x.path===pin.path&&
       x.status===pin.status&&x.blob===pin.blob&&x.mode==="100644").length===1),
     "AP22 exact path, source blobs, reviewed tree or CI proof drift");
 }
@@ -1247,14 +1283,14 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
   const externalEligible=ap20Eligible&&!v27&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence;
   const independentReview=reviewOk({pr,reviews,comments,issueComments,
     externalReview:externalEligible?externalReview:undefined,previousSha:ap20Previous,mergedSha:mainSha});
-  const ap22Menu=pr.number===AP22_MENU_PR||pr.head.ref===AP22_MENU_BRANCH;
+  const ap22Menu=selectAp22MenuPin(pr);
   must(ap22Menu||ap22MenuEvidence===undefined,"AP22 evidence outside pinned PR");
   if(ap22Menu){
     must(oneSquash&&!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&
       !ap132Evidence&&!ap17Evidence&&!v27Evidence&&!presentation&&!ap20Review&&!uiComposition,
       "AP22 must use only its exact independent critical admission");
     verifyAp22MenuAdmission({baseline,mainSha,pr,compare,changes,confirmation,
-      evidence:ap22MenuEvidence,independentReview});
+      evidence:ap22MenuEvidence,independentReview,pin:ap22Menu});
   }
   const reviewedUi=oneSquash&&!maintenanceEvidence&&!ap20&&!v27&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&
     independentReview&&exactCriticalGo(confirmation,mainSha)&&
@@ -1395,7 +1431,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     ...(layoutWaiver?{reviewBasis:changes.every(({path})=>functionalSortOnly(path,presentation.sources[path]?.before,presentation.sources[path]?.after))
       ?"verified-functional-sort-diff":"verified-layout-diff"}:{}),
     ...(additive?{additiveMigration:additive.migration}:{}),
-    sourceMode:ap22Menu?AP22_MENU_MODE:v27?V27_MODE:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
+    sourceMode:ap22Menu?ap22Menu.mode:v27?V27_MODE:ap18?AP18_MODE:ap15?AP15_MODE:ap14?AP14_MODE:ap17?AP17_MODE:ap132?AP132_MODE:ap131?AP131_MODE:ap13?AP13_MODE:ops?ops.sourceMode:additive?additive.sourceMode:retirement?retirement.sourceMode:
       f11?f11.sourceMode:vl05?vl05.sourceMode:
       vl06?VL06_MODE:f3?f3.sourceMode:f31Retry?f31Retry.sourceMode:f2?f2.sourceMode:coordinated?coordinated.sourceMode:ap57?ap57.sourceMode:maintenance?maintenance.sourceMode:"reviewed-app-only",
   });

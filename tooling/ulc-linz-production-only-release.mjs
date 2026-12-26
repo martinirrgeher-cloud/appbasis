@@ -42,7 +42,7 @@ import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {presentationPath,requiresIndependentReview,hasExternalReviewIntent,AP15_MODE,AP15_BRANCH,AP15_BASE,AP15_MAIN,AP15_PREDECESSORS,AP14_MODE,AP14_BRANCH,AP14_MAIN,AP14_BASE,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
   AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate,
-  AP22_MENU_PR,AP22_MENU_BRANCH,AP22_MENU_SOURCE_HEAD,AP22_MENU_APP_BLOBS,AP22_MENU_BASE}
+  selectAp22MenuPin}
   from "./ulc-linz-release-v2-admission.mjs";
 import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
@@ -429,21 +429,22 @@ function verifyAp18HistorySourceTree({prNumber,reviewHead,mergedSha,previousSha,
 // Runtime evidence comes only from immutable retained PR / Main Git objects.
 export function readAp22MenuEvidence({pr,previousSha,mergedSha,files,branchPrs,
   verifiedFinalPRGates,requirePolicy,runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
-  must(pr?.number===AP22_MENU_PR&&pr.head?.ref===AP22_MENU_BRANCH&&
-    previousSha===AP22_MENU_BASE.sourceSha&&verifiedFinalPRGates===true&&requirePolicy===true&&
+  const pin=selectAp22MenuPin(pr);
+  must(pin&&pr?.number===pin.pr&&pr.head?.ref===pin.branch&&
+    previousSha===pin.base.sourceSha&&verifiedFinalPRGates===true&&requirePolicy===true&&
     branchPrs?.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
     "AP22 exact source PR and full CI including source policy required");
   const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,
     reviewHead:pr.head.sha,mergedSha,previousSha,files,runGit,fetchPullRef});
-  const originalSourceAncestor=runGit("merge-base","--all",AP22_MENU_SOURCE_HEAD,pr.head.sha).trim();
-  must(originalSourceAncestor===AP22_MENU_SOURCE_HEAD,"AP22 original source ancestry drift");
-  const appBlobs=AP22_MENU_APP_BLOBS.map(pin=>{
-    const row=runGit("--literal-pathspecs","ls-tree",mergedSha,"--",pin.path).trim();
+  const originalSourceAncestor=runGit("merge-base","--all",pin.sourceHead,pr.head.sha).trim();
+  must(originalSourceAncestor===pin.sourceHead,"AP22 original source ancestry drift");
+  const appBlobs=pin.appBlobs.map(appPin=>{
+    const row=runGit("--literal-pathspecs","ls-tree",mergedSha,"--",appPin.path).trim();
     const [modeBlob,path]=row.split("\t");
     const [mode,type,blob]=modeBlob.split(" ");
-    must(mode==="100644"&&type==="blob"&&blob===pin.blob&&path===pin.path,
-      "AP22 exact application blob drift: "+pin.path);
-    return {path,status:pin.status,blob,mode};
+    must(mode==="100644"&&type==="blob"&&blob===appPin.blob&&path===appPin.path,
+      "AP22 exact application blob drift: "+appPin.path);
+    return {path,status:appPin.status,blob,mode};
   });
   return {prNumber:pr.number,reviewHead:pr.head.sha,
     reviewBase:runGit("merge-base","--all",previousSha,pr.head.sha).trim(),
@@ -700,7 +701,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   // Each protected predecessor still requires its own source-policy run below.
   const requirePolicy=requiresSourcePolicyAt(readChangedPaths(sha+"^1.."+sha),sha,
     (a,b)=>git("merge-base","--all",a,b));
-  const ap22MenuCandidate=pr.number===AP22_MENU_PR||pr.head.ref===AP22_MENU_BRANCH;
+  const ap22MenuCandidate=Boolean(selectAp22MenuPin(pr));
   const checkConfigs={
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
     policy:"ulc-linz-production-only-source-policy.yml",
