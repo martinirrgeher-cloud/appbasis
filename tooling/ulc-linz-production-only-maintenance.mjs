@@ -136,8 +136,10 @@ export function isReviewedUiComposition(before,after,safePath){
         }
         // Only additive static dialog buttons in the existing overflow
         // footer; no handlers, URLs, visibility or permission attributes.
+        // Reject literal backslashes and controls: template cooking must not
+        // turn a source label into markup or other active content.
         if(region==="HTML"&&footer){
-          const button=line.match(/^ +<button class="app-nav__link" type="button" id="(ulc-[a-z0-9-]+)" aria-haspopup="dialog" aria-controls="ulc-[a-z0-9-]+">[^<>&`$]{1,60}<\/button>$/);
+          const button=line.match(/^ +<button class="app-nav__link" type="button" id="(ulc-[a-z0-9-]+)" aria-haspopup="dialog" aria-controls="ulc-[a-z0-9-]+">[^<>&`$\\\x00-\x1f\x7f]{1,60}<\/button>$/);
           if(button){add("button",button[1],line);continue;}
         }
         if(region==="HTML"&&line.trim()==='<div class="app-nav__overflow-footer">')footer=true;

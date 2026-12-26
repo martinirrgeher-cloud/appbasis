@@ -286,6 +286,18 @@ test("reviewed UI composition: generic shell wiring, exact reviewed cumulative c
     .replace('if (!hasPermission) return;','if (!hasPermission) return;\n${ULC_EXAMPLE_SCRIPT}');
   const safePath=p=>/^apps\/ulc-linz\/worker\/(existing|example|u12)-ui\.ts$/.test(p);
   assert.equal(isReviewedUiComposition(shell,updated,safePath),true);
+  // The surrounding source is a JavaScript template literal. Escaped markup
+  // in the source label must not become active HTML when the template cooks.
+  const escapedLabels=[
+    "\\x3c/button\\x3e\\x3ca href=/logout\\x3e",
+    "\\u003c/button\\u003e\\u003ca href=/logout\\u003e",
+    "\\u{3c}img src=x onerror=alert(1)\\u{3e}",
+    "\\\\", "Text\twith control",
+  ];
+  const escapedCandidates=escapedLabels.map(label=>updated.replace(">Example</button>",()=>">"+label+"</button>"));
+  for(const candidate of escapedCandidates)
+    assert.equal(isReviewedUiComposition(shell,candidate,safePath),false);
+
   for(const candidate of [updated.replace('!hasPermission','hasPermission'),
     updated.replace('example-ui','auth-ui'),updated.replace('type="button"','onclick="evil()" type="button"'),
     updated.replace('${ULC_EXAMPLE_SCRIPT}','${ULC_EXAMPLE_SCRIPT}\nfetch("/secret");'),
@@ -318,6 +330,12 @@ test("reviewed UI composition: generic shell wiring, exact reviewed cumulative c
     changes:ui,uiComposition:proof,confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+b,
     reviews:[],comments:[],issueComments:[bot],mainCiPassed:true};
   assert.equal(admitV2Release(direct).risk,"STANDARD");
+  for(const candidate of escapedCandidates){
+    const badProof={...proof,after:candidate};
+    assert.throws(()=>admitV2Release({...direct,uiComposition:badProof}),/ULC RELEASE V2 STOP/);
+    assert.throws(()=>verifyReviewedOpsChain({...input,segments:[{...segment,uiComposition:badProof}]}),/ULC RELEASE V2 STOP/);
+  }
+
   for(const bad of [{uiComposition:undefined},{issueComments:[]},{confirmation:"GO"},
     {changes:[...ui,{path:"apps/ulc-linz/worker/auth.ts",status:"M"}]},
     {changes:[...ui,{path:"apps/ulc-linz/worker/app.ts",status:"M"}]}]){
