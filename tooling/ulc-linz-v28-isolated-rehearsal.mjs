@@ -19,7 +19,11 @@ async function denied(tx,sql,params=[],code='42501',constraint){
   // postgres.js tracks unhandled query errors per transaction scope. A raw
   // SQL SAVEPOINT does not isolate its driver error state. Let the nested
   // driver scope reject and roll back first; assert the exact SQLSTATE outside.
-  await assert.rejects(tx.savepoint(sp=>sp.unsafe(sql,params)),e=>e?.code===code&&(!constraint||e.constraint_name===constraint));
+  await assert.rejects(tx.savepoint(sp=>sp.unsafe(sql,params)),e=>{
+    assert.equal(e?.code,code,'unexpected SQLSTATE in isolated denial test');
+    if(constraint)assert.equal(e?.constraint_name,constraint,'unexpected constraint in isolated denial test');
+    return true;
+  });
   assert.equal((await tx.unsafe('SELECT 1::int AS ready'))[0]?.ready,1);
 }
 async function catalog(q){const rows=await q(V28_CATALOG_SQL);assert.equal(rows.length,1);assert.equal(typeof rows[0].catalog,'string');return digest(rows[0].catalog);}
@@ -149,7 +153,8 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     });
     // After commit the very same move is rejected by the named V28 FK.
     await concurrent.client.begin(async tx=>{
-      await denied(tx,'UPDATE public.ulc_linz_membership SET organization_id=$1 WHERE identity_id=$2',[neighbor,race],'23503',V28_TENANT_FK);
+      // PG18 uses restrict_violation (23001) for the parent-side RESTRICT action.
+      await denied(tx,'UPDATE public.ulc_linz_membership SET organization_id=$1 WHERE identity_id=$2',[neighbor,race],'23001',V28_TENANT_FK);
     });
     assert.equal((await q('SELECT organization_id FROM public.ulc_linz_membership WHERE identity_id=$1',[race]))[0]?.organization_id,org);
     await q('DELETE FROM public.ulc_linz_membership WHERE identity_id=$1',[race]);
