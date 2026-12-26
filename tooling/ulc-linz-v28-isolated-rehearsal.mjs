@@ -1,7 +1,7 @@
 /** Test-only AP24 V28 rehearsal on the existing disposable localhost CI PG18 service.
  * No production bindings, secrets, provider calls, or release authority. */
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createPostgresDatabase} from '../packages/database/src/node-runtime.mjs';
@@ -112,13 +112,17 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   if(!container||! /^[a-f0-9]{64}$/.test(container))throw Error('V28 rehearsal requires the existing isolated CI PostgreSQL container ID');
   const docker=(args,options={})=>execFileSync('docker',['exec',...args],{maxBuffer:32*1024*1024,timeout:60000,...options});
   const serviceDb=docker([container,'psql','-X','-U','postgres','-d',dbName,'-tA','-c','SELECT current_database()'],{encoding:'utf8'}).trim();assert.equal(serviceDb,dbName);
-  const restoredName='ulc_k2_v28_restore_'+suffix;const restoredUrl=new URL(databaseUrl);restoredUrl.pathname='/'+restoredName;
+  // Use the existing K2 quarantine naming fence, not a new exception to it.
+  const restoredName='ulc_k2_integrity_'+randomBytes(6).toString('hex');
+  assert.notEqual(restoredName,dbName);
+  const restoredUrl=new URL(databaseUrl);restoredUrl.pathname='/'+restoredName;
   let restored=null,created=false;
   try{
     await admin.client.unsafe('CREATE DATABASE '+restoredName);created=true;
     const archive=docker([container,'pg_dump','-U','postgres','--format=custom','--no-owner','--no-acl',dbName]);assert.ok(archive.length>100);
     docker(['-i',container,'pg_restore','-U','postgres','--exit-on-error','--no-owner','--no-acl','-d',restoredName],{input:archive});
     restored=createPostgresDatabase(restoredUrl.toString());const rq=(s,p=[])=>restored.client.unsafe(s,p);
+    assert.equal((await rq('SELECT current_database() AS name'))[0]?.name,restoredName);
     await rq(ulcOfflineRestoreFenceAclSql());await v27shape(rq);
     assertV28ExactTableInventory(expected,await inventory(rq));assert.equal(await catalog(rq),fingerprint);await integrity(rq);
     const projection='SELECT identity_id,organization_id,module_key,revision,role_revision,state,level,scope,actor_principal_id,created_at FROM '+relation+' ORDER BY identity_id,module_key,revision';
