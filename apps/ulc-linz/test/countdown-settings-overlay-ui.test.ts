@@ -9,10 +9,10 @@ import {
 describe("ULC Countdown compact navigation and modal settings", () => {
   it("provides two adjacent, 40px icon actions instead of a full width back button", () => {
     expect(ULC_LINZ_APP_HTML).toContain('class="countdown-hero__actions"');
-    expect(ULC_LINZ_APP_HTML).toContain('data-open-view="useful" aria-label="Zurück zu Nützliches"');
+    expect(ULC_LINZ_APP_HTML).toContain('data-open-view="home" aria-label="Zurück zur Startseite"');
     expect(ULC_LINZ_APP_HTML).toContain('id="countdown-settings-open"');
     expect(ULC_LINZ_APP_HTML).toContain('aria-label="Countdown-Einstellungen öffnen"');
-    expect(ULC_LINZ_APP_HTML).not.toContain('data-open-view="useful">← Nützliches</button>');
+    expect(ULC_LINZ_APP_HTML).not.toContain('data-open-view="home">← Start</button>');
     expect(ULC_LINZ_APP_CSS).toContain('.countdown-icon-action {');
     expect(ULC_LINZ_APP_CSS).toContain('width: 40px;');
     expect(ULC_LINZ_APP_CSS).toContain('height: 40px;');

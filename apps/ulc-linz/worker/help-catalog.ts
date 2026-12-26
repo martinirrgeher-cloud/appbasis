@@ -966,12 +966,12 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
   },
   {
     "id": "tools",
-    "title": "Nützliches",
-    "purpose": "Zusatzwerkzeuge der App öffnen.",
+    "title": "VideoLab",
+    "purpose": "VideoLab öffnen, installieren oder mit der Vereins-App verbinden.",
     "steps": [
-      "Gewünschtes Werkzeug auswählen, sofern berechtigt.",
-      "Countdown öffnen oder **VideoLab verbinden und öffnen**.",
-      "Bei Verbindungsfehlern Meldung prüfen und nicht wiederholt unkontrolliert starten."
+      "Unter Mehr den Menüpunkt **VideoLab** öffnen, sofern angezeigt.",
+      "**VideoLab öffnen / installieren** für die eigenständige App wählen; zur Vereinsverbindung **VideoLab verbinden und öffnen** verwenden, sofern freigeschaltet.",
+      "**Messungen ansehen** öffnet die Statistik, sofern berechtigt."
     ],
     "related": [
       "videolab.connection",
@@ -995,6 +995,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     "title": "Intervall-Countdown",
     "purpose": "Zeitgesteuerte Trainingsintervalle durchführen.",
     "steps": [
+      "Unter Mehr den Menüpunkt **Countdown** öffnen; alternativ auf der Startseite **Countdown öffnen** wählen, sofern freigeschaltet.",
       "Training konfigurieren und die angebotenen Intervallwerte einstellen.",
       "Countdown starten; **Pause** unterbricht, **Stop** beendet und **Reset** setzt zurück.",
       "Vor dem Training Einstellungen und gegebenenfalls Vollbildanzeige prüfen."
@@ -1102,7 +1103,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     "title": "VideoLab verbinden",
     "purpose": "VideoLab aus der ULC Linz App öffnen.",
     "steps": [
-      "Unter Nützliches **VideoLab verbinden und öffnen** wählen.",
+      "Unter Mehr den Menüpunkt **VideoLab** öffnen und **VideoLab verbinden und öffnen** wählen, sofern freigeschaltet.",
       "Bei fehlender Berechtigung oder Verbindungsfehler Meldung beachten."
     ],
     "notes": [

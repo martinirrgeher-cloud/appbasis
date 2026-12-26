@@ -41,7 +41,8 @@ import {createPostgresDatabase} from "../packages/database/src/node-runtime.mjs"
 import {verifyGreenMainCI} from "./ulc-linz-release-provenance.mjs";
 import {presentationPath,requiresIndependentReview,hasExternalReviewIntent,AP15_MODE,AP15_BRANCH,AP15_BASE,AP15_MAIN,AP15_PREDECESSORS,AP14_MODE,AP14_BRANCH,AP14_MAIN,AP14_BASE,AP17_MODE,AP17_BRANCH,AP132_MODE,AP132_BRANCH,AP131_MODE,AP131_BRANCH,admitV2Release,verifyV2PRGates,verifyV2SourceChainReview,isV3PolicyBaseline,V3_COORDINATED_MODE,
   isInertDocumentationChanges,verifyInertDocumentationReview,
-  AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate}
+  AP57_MODE,AP57_BASELINE,isAp57CoordinatedCandidate,
+  AP22_MENU_PR,AP22_MENU_BRANCH,AP22_MENU_SOURCE_HEAD,AP22_MENU_APP_BLOBS,AP22_MENU_BASE}
   from "./ulc-linz-release-v2-admission.mjs";
 import {
   isExactRetirementPrefix,RETIREMENT_CANCELLED_CI,RETIREMENT_P1_RECOVERY,
@@ -425,6 +426,32 @@ function verifyAp18HistorySourceTree({prNumber,reviewHead,mergedSha,previousSha,
   }
   return true;
 }
+// Runtime evidence comes only from immutable retained PR / Main Git objects.
+export function readAp22MenuEvidence({pr,previousSha,mergedSha,files,branchPrs,
+  verifiedFinalPRGates,requirePolicy,runGit=git,fetchPullRef=fetchReviewedPullRef}={}){
+  must(pr?.number===AP22_MENU_PR&&pr.head?.ref===AP22_MENU_BRANCH&&
+    previousSha===AP22_MENU_BASE.sourceSha&&verifiedFinalPRGates===true&&requirePolicy===true&&
+    branchPrs?.length===1&&branchPrs[0].number===pr.number&&branchPrs[0].head?.sha===pr.head.sha,
+    "AP22 exact source PR and full CI including source policy required");
+  const verifiedFinalSourceTree=verifyAdditiveSourceTree({prNumber:pr.number,
+    reviewHead:pr.head.sha,mergedSha,previousSha,files,runGit,fetchPullRef});
+  const originalSourceAncestor=runGit("merge-base","--all",AP22_MENU_SOURCE_HEAD,pr.head.sha).trim();
+  must(originalSourceAncestor===AP22_MENU_SOURCE_HEAD,"AP22 original source ancestry drift");
+  const appBlobs=AP22_MENU_APP_BLOBS.map(pin=>{
+    const row=runGit("--literal-pathspecs","ls-tree",mergedSha,"--",pin.path).trim();
+    const [modeBlob,path]=row.split("\t");
+    const [mode,type,blob]=modeBlob.split(" ");
+    must(mode==="100644"&&type==="blob"&&blob===pin.blob&&path===pin.path,
+      "AP22 exact application blob drift: "+pin.path);
+    return {path,status:pin.status,blob,mode};
+  });
+  return {prNumber:pr.number,reviewHead:pr.head.sha,
+    reviewBase:runGit("merge-base","--all",previousSha,pr.head.sha).trim(),
+    squashParent:runGit("show","-s","--format=%P",mergedSha).trim(),
+    verifiedFinalSourceTree,verifiedFinalPRGates,finalPolicyRequired:requirePolicy,
+    uniqueFinalPR:true,originalSourceAncestor,appBlobs};
+}
+
 function exactGitText(sha,path){
   must(SHA.test(sha)&&typeof path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes(".."),
     "invalid immutable migration source locator");
@@ -673,11 +700,12 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   // Each protected predecessor still requires its own source-policy run below.
   const requirePolicy=requiresSourcePolicyAt(readChangedPaths(sha+"^1.."+sha),sha,
     (a,b)=>git("merge-base","--all",a,b));
+  const ap22MenuCandidate=pr.number===AP22_MENU_PR||pr.head.ref===AP22_MENU_BRANCH;
   const checkConfigs={
     ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",
     policy:"ulc-linz-production-only-source-policy.yml",
   };
-  if(ap18Candidate||v27Candidate)checkConfigs.canonical="ulc-linz-k03c-canonical-build.yml";
+  if(ap18Candidate||v27Candidate||ap22MenuCandidate)checkConfigs.canonical="ulc-linz-k03c-canonical-build.yml";
   const priorCheckConfigs=Object.fromEntries(Object.entries(checkConfigs).filter(([key])=>key!=="canonical"));
   const inventories=await Promise.all(Object.values(checkConfigs).map(
     filename=>github("/actions/workflows/"+filename+
@@ -707,7 +735,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   must(Array.isArray(branchPrs)&&branchPrs.length>0&&
     branchPrs.length<100,
     "V2 historical PR identity inventory empty or truncated");
-  const verifiedFinalPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:ap18Candidate||v27Candidate});
+  const verifiedFinalPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:ap18Candidate||v27Candidate||ap22MenuCandidate});
   // Permanent, bounded source-only maintenance prefix. This is only READ
   // operations: prove every squash parent, independently reviewed GitHub PR,
   // completed PR gates and green push/main CI BEFORE build/provider access.
@@ -1111,19 +1139,24 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     !verifyV2SourceChainReview({pr,reviews,comments,issueComments})
     ?await readExternalReviewEvidence({pr,previousSha:maintenanceEvidence?compare.commits.at(-2)?.sha:baseline.sourceSha,
       mergedSha:sha,files:maintenanceEvidence?.finalChanges??changes,issueComments,verifiedPRGates:verifiedFinalPRGates}):undefined;
+  const ap22MenuEvidence=ap22MenuCandidate
+    ?readAp22MenuEvidence({pr,previousSha:baseline.sourceSha,mergedSha:sha,files:changes,
+      branchPrs,verifiedFinalPRGates,requirePolicy}):undefined;
+  if(ap22MenuCandidate)must(!reconciled&&postV27Maintenance&&!maintenanceEvidence,
+    "AP22 requires direct signed post-V27 baseline and one squash");
   const {presentation,ap20Review}=await selectAutomaticReviewRoute({
     pr,baseline,sha,compare,changes,postV27Maintenance,reconciled,maintenanceEvidence,
     additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     declarations,mainCiPassed,verifiedFinalPRGates,reviews,comments,issueComments,externalReview});
   const finalPrevious=maintenanceEvidence?compare.commits.at(-2)?.sha:baseline.sourceSha;
   const finalUiFiles=maintenanceEvidence?.finalChanges??changes;
-  const uiComposition=postV27Maintenance&&!ap20Review&&finalUiFiles.some(x=>x.path===REVIEWED_UI_PATH&&x.status==="M")&&
+  const uiComposition=!ap22MenuCandidate&&postV27Maintenance&&!ap20Review&&finalUiFiles.some(x=>x.path===REVIEWED_UI_PATH&&x.status==="M")&&
     ((!maintenanceEvidence&&compare.total_commits===1)||maintenanceEvidence?.mode===OPS_MODE)&&
     verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha:finalPrevious,mergedSha:sha})
     ?readUiComposition({pr,previousSha:finalPrevious,mergedSha:sha,
       files:finalUiFiles,verifiedPRGates:verifiedFinalPRGates,
       verifiedTree:maintenanceEvidence?.verifiedFinalSourceTree}):undefined;
-  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,externalReview,uiComposition,
+  const admission=admitV2Release({baseline,mainSha:sha,pr,compare,changes,presentation,ap20Review,externalReview,uiComposition,ap22MenuEvidence,
     reviews,comments,issueComments,mainCiPassed,maintenanceEvidence,additiveEvidence,ap13Evidence,ap131Evidence,ap132Evidence,ap17Evidence,v27Evidence,
     confirmation:env("PRODUCTION_OPERATOR_GO"),
     // The historical successful preflight itself proved the original exact

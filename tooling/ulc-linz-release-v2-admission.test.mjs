@@ -2006,3 +2006,79 @@ test("AP20.2 real direct and cumulative Git admission: new functional file, ordi
   assert.deepEqual(await selectAutomaticReviewRoute(bad.route),{});
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+import {AP22_MENU_MODE,AP22_MENU_PR,AP22_MENU_BRANCH,AP22_MENU_BASE,
+  AP22_MENU_SOURCE_HEAD,AP22_MENU_APP_BLOBS,AP22_MENU_PATHS} from "./ulc-linz-release-v2-admission.mjs";
+import {readAp22MenuEvidence} from "./ulc-linz-production-only-release.mjs";
+test("AP22 critical menu is only admitted for the pinned receipt, exact combined PR, tree and independent review",()=>{
+  const candidatePr={...pr,number:AP22_MENU_PR,head:{sha:HEAD,ref:AP22_MENU_BRANCH,
+    repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}}};
+  const evidence={prNumber:AP22_MENU_PR,reviewHead:HEAD,reviewBase:AP22_MENU_BASE.sourceSha,
+    squashParent:AP22_MENU_BASE.sourceSha,verifiedFinalSourceTree:true,verifiedFinalPRGates:true,
+    finalPolicyRequired:true,uniqueFinalPR:true,originalSourceAncestor:AP22_MENU_SOURCE_HEAD,
+    appBlobs:AP22_MENU_APP_BLOBS.map(x=>({...x,mode:"100644"}))};
+  const candidate={...good,baseline:AP22_MENU_BASE,pr:candidatePr,
+    compare:{...compare,commits:[{sha:SHA,parents:[{sha:AP22_MENU_BASE.sourceSha}]}]},
+    changes:AP22_MENU_PATHS,ap22MenuEvidence:evidence,
+    confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA};
+  const plan=admitV2Release(candidate);
+  assert.equal(plan.sourceMode,AP22_MENU_MODE);
+  assert.equal(plan.risk,"CRITICAL");
+  for(const key of Object.keys(AP22_MENU_BASE))fail({...candidate,baseline:{...AP22_MENU_BASE,[key]:null}});
+  for(const patch of [
+    {ap22MenuEvidence:undefined},{confirmation:"ULC-PRODUCTION-ONLY-APPROVED"},
+    {confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+HEAD},
+    {issueComments:[]},{issueComments:[summary(PREVIOUS)]},
+    {mainCiPassed:false},{compare:{...candidate.compare,total_commits:2}},
+    {compare:{...candidate.compare,commits:[{sha:SHA,parents:[{sha:PREVIOUS}]}]}},
+    {pr:{...candidatePr,number:1062}},{pr:{...candidatePr,head:{...candidatePr.head,ref:"other"}}},
+    {pr:{...candidatePr,head:{...candidatePr.head,sha:PREVIOUS}}},
+    {changes:AP22_MENU_PATHS.slice(1)},
+    {changes:[...AP22_MENU_PATHS,{path:"apps/ulc-linz/worker/auth.ts",status:"M"}]},
+    {changes:AP22_MENU_PATHS.map(x=>x.path.endsWith("/ui.ts")?{...x,status:"D"}:x)},
+    {ap20Review:{}},{presentation:{}},{uiComposition:{}},{maintenanceEvidence:{}},
+  ])fail({...candidate,...patch});
+  for(const key of Object.keys(evidence))fail({...candidate,ap22MenuEvidence:{...evidence,[key]:null}});
+  for(const patch of [{blob:PREVIOUS},{mode:"100755"},{status:"D"},{path:"unexpected"}])
+    fail({...candidate,ap22MenuEvidence:{...evidence,appBlobs:evidence.appBlobs.map((x,i)=>i===0?{...x,...patch}:x)}});
+  fail({...candidate,ap22MenuEvidence:{...evidence,appBlobs:[...evidence.appBlobs.slice(1),evidence.appBlobs[1]]}});
+  // No future arbitrary shell change is admitted by this one-time lane.
+  fail({...good,changes:AP22_MENU_PATHS});
+});
+test("AP22 evidence adapter verifies exact retained tree, regular pinned app blobs, branch and CI",()=>{
+  const candidatePr={...pr,number:AP22_MENU_PR,head:{sha:HEAD,ref:AP22_MENU_BRANCH}};
+  const prior=AP22_MENU_BASE.sourceSha;
+  const fileInventory=AP22_MENU_PATHS.map(x=>x.status+"\t"+x.path).join("\n");
+  const pins=new Map(AP22_MENU_APP_BLOBS.map(x=>[x.path,x.blob]));
+  const fakeGit=(...args)=>{
+    if(args[0]==="rev-parse")return args[1]==="--verify"?HEAD:"f".repeat(40);
+    if(args[0]==="merge-base")return args[2];
+    if(args[0]==="show")return prior;
+    if(args[0]==="diff"&&args[1]==="--name-status")return fileInventory;
+    if(args[0]==="--literal-pathspecs"&&args[1]==="diff")return "";
+    if(args[0]==="--literal-pathspecs"&&args[1]==="ls-tree"){
+      const path=args[4],file=AP22_MENU_PATHS.find(x=>x.path===path);
+      return args[2]===prior&&file.status==="A"?"":"100644 blob "+(pins.get(path)??PREVIOUS)+"\t"+path;
+    }
+    throw Error("unexpected git invocation");
+  };
+  const request={pr:candidatePr,previousSha:prior,mergedSha:SHA,files:AP22_MENU_PATHS,
+    branchPrs:[candidatePr],verifiedFinalPRGates:true,requirePolicy:true,runGit:fakeGit,fetchPullRef:()=>{}};
+  const result=readAp22MenuEvidence(request);
+  assert.equal(result.verifiedFinalSourceTree,true);
+  assert.deepEqual(result.appBlobs,AP22_MENU_APP_BLOBS.map(x=>({...x,mode:"100644"})));
+  for(const patch of [{requirePolicy:false},{verifiedFinalPRGates:false},{branchPrs:[]},
+    {previousSha:PREVIOUS},{branchPrs:[candidatePr,candidatePr]}])
+    assert.throws(()=>readAp22MenuEvidence({...request,...patch}));
+  for(const drift of ["blob","mode","tree","ancestor"]){
+    const altered=(...args)=>{
+      if(drift==="tree"&&args[0]==="rev-parse"&&args[1]===SHA+"^{tree}")return PREVIOUS;
+      if(drift==="ancestor"&&args[0]==="merge-base"&&args[2]===AP22_MENU_SOURCE_HEAD)return PREVIOUS;
+      const out=fakeGit(...args);
+      if(args[0]==="--literal-pathspecs"&&args[1]==="ls-tree"&&args[2]===SHA&&pins.has(args[4]))
+        return drift==="blob"?out.replace(pins.get(args[4]),PREVIOUS):drift==="mode"?out.replace("100644","100755"):out;
+      return out;
+    };
+    assert.throws(()=>readAp22MenuEvidence({...request,runGit:altered}));
+  }
+});
