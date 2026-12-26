@@ -10,7 +10,7 @@ import {
   type AthleteDelegationModule, type AthleteDelegationRevision, type AthleteDelegationRead,
 } from "./athlete-module-delegation";
 
-import { ulcV28CatalogShapeSql } from "./v28-schema-contract";
+import { ulcV28CatalogShapeSql, V28_TENANT_FENCE_SQL } from "./v28-schema-contract";
 
 const TABLE = "public.ulc_linz_athlete_module_delegation";
 const idOk = (v: string) => typeof v === "string" && v.length > 0 && v.length <= 200 && v.trim() === v && !/[\x00-\x1f\x7f]/.test(v);
@@ -36,8 +36,7 @@ export async function athleteDelegationSchemaReady(tx: PermissionPostgresClient)
     AND NOT pg_has_role(current_user,(SELECT relowner FROM pg_class WHERE oid=to_regclass('${TABLE}')),'MEMBER')
     AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('${TABLE}') AND contype='p' AND convalidated
       AND pg_get_constraintdef(oid)='PRIMARY KEY (identity_id, module_key, revision)')
-    AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('${TABLE}') AND contype='f' AND convalidated
-      AND confrelid=to_regclass('public.ulc_linz_membership') AND confdeltype='c')
+    AND (${V28_TENANT_FENCE_SQL})
     AND (SELECT jsonb_agg(jsonb_build_array(attname,format_type(atttypid,atttypmod),attnotnull) ORDER BY attname)
       FROM pg_attribute WHERE attrelid=to_regclass('${TABLE}') AND attnum>0 AND NOT attisdropped)
       = '[["actor_principal_id","text",false],["created_at","timestamp with time zone",true],["identity_id","text",true],["level","text",true],["module_key","text",true],["organization_id","text",true],["revision","integer",true],["role_revision","integer",true],["scope","jsonb",false],["state","text",true]]'::jsonb

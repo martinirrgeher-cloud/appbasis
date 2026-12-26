@@ -28,13 +28,13 @@ test('privacy SQL requires tenant and account, retains newest revision and exclu
  assert.match(V28_RETENTION_SQL,/interval '12 months'/);assert.match(V28_RETENTION_SQL,/n.module_key=d.module_key AND n.revision>d.revision/);assert.match(V28_RETENTION_SQL,/NOT EXISTS/);assert.match(V28_RETENTION_SQL,/SET actor_principal_id=NULL/);
  assert.match(V28_INTEGRITY_SQL,/m.organization_id=d.organization_id/);assert.match(V28_CATALOG_SQL,/pg_get_constraintdef/);assert.match(V28_CATALOG_SQL,/pg_get_indexdef/);
 });
-import {inspectV28ReadOnly,V28_ROLE_FENCE_SQL,V28_DIRECT_ACL_SQL,V28_ACL_SQL,V28_COLUMN_ACL_SQL} from './ulc-linz-v28-admission-candidate.mjs';
+import {inspectV28ReadOnly,V28_ROLE_FENCE_SQL,V28_DIRECT_ACL_SQL,V28_ACL_SQL,V28_COLUMN_ACL_SQL,V28_TENANT_FENCE_SQL} from './ulc-linz-v28-admission-candidate.mjs';
 function probe(phase,overrides={}){
- const calls=[];const [t,c]=matrix();return {calls,tx:{async unsafe(sql){calls.push(sql);if(sql==='SHOW transaction_read_only')return [{transaction_read_only:overrides.mode??'on'}];if(sql===V28_ROLE_FENCE_SQL)return [{ready:overrides.roles??true}];if(sql.includes('FROM pg_tables'))return [{tables:overrides.tables??(phase==='pre'?81:82),present:phase==='post'}];if(sql===V28_DIRECT_ACL_SQL)return [{ready:overrides.direct??true}];if(sql===V28_ACL_SQL)return t;if(sql===V28_COLUMN_ACL_SQL)return c;if(sql===V28_INTEGRITY_SQL)return [{tenant_bound:overrides.tenant??true,revisions_valid:true}];if(sql===V28_CATALOG_SQL)return [{catalog:'synthetic catalog only'}];throw Error('unexpected query');}}};
+ const calls=[];const [t,c]=matrix();return {calls,tx:{async unsafe(sql){calls.push(sql);if(sql==='SHOW transaction_read_only')return [{transaction_read_only:overrides.mode??'on'}];if(sql===V28_ROLE_FENCE_SQL)return [{ready:overrides.roles??true}];if(sql.includes('FROM pg_tables'))return [{tables:overrides.tables??(phase==='pre'?81:82),present:phase==='post'}];if(sql===V28_DIRECT_ACL_SQL)return [{ready:overrides.direct??true}];if(sql===`SELECT (${V28_TENANT_FENCE_SQL}) AS ready`)return [{ready:overrides.tenantFence??true}];if(sql===V28_ACL_SQL)return t;if(sql===V28_COLUMN_ACL_SQL)return c;if(sql===V28_INTEGRITY_SQL)return [{tenant_bound:overrides.tenant??true,revisions_valid:true}];if(sql===V28_CATALOG_SQL)return [{catalog:'synthetic catalog only'}];throw Error('unexpected query');}}};
 }
 test('read-only diagnostic fails closed; no migration or release authorization from observed metadata',async()=>{
  for(const phase of ['pre','post']){const f=probe(phase);const result=await inspectV28ReadOnly(f.tx,{phase});assert.equal(result.allowsRelease,false);assert.equal(result.allowsMigration,false);assert.equal(result.tables,phase==='pre'?81:82);assert.ok(f.calls.every(s=>/^(SHOW|SELECT)/.test(s)));}
- for(const options of [{mode:'off'},{roles:false},{tables:83},{direct:false},{tenant:false}])await assert.rejects(inspectV28ReadOnly(probe('post',options).tx,{phase:'post'}),/STOP/);
+ for(const options of [{mode:'off'},{roles:false},{tables:83},{direct:false},{tenantFence:false},{tenant:false}])await assert.rejects(inspectV28ReadOnly(probe('post',options).tx,{phase:'post'}),/STOP/);
 });
 import {candidateV28Inventory,assertV28ExactTableInventory,V28_TABLE} from './ulc-linz-v28-admission-candidate.mjs';
 test('backup/restore candidate requires exact names, not simply 82 relations',()=>{
@@ -73,4 +73,11 @@ test('canonical source guard is placed before all alternative admission branches
  const routine=src.slice(src.indexOf('export function admitV2Release('));
  assert.ok(routine.indexOf('assertV28NotGenericallyAdmitted({pr,changes});')>=0);
  assert.ok(routine.indexOf('assertV28NotGenericallyAdmitted({pr,changes});')<routine.indexOf('const v27=v27Evidence!==undefined;'));
+});
+
+test('tenant fence includes the ordered composite FK and its referenced unique index in the shared catalog',()=>{
+ const ddl=readFileSync(new URL('../apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql',import.meta.url),'utf8');
+ assert.match(ddl,/CREATE UNIQUE INDEX ulc_linz_membership_identity_org_v28_uidx ON public\.ulc_linz_membership \(identity_id, organization_id\)/);
+ assert.match(ddl,/FOREIGN KEY \(identity_id, organization_id\) REFERENCES public\.ulc_linz_membership\(identity_id, organization_id\)\s+ON UPDATE RESTRICT ON DELETE CASCADE NOT DEFERRABLE/);
+ assert.match(V28_TENANT_FENCE_SQL,/k\.conkey=ARRAY/);assert.match(V28_TENANT_FENCE_SQL,/k\.confkey=ARRAY/);assert.match(V28_TENANT_FENCE_SQL,/i\.indexrelid=k\.conindid/);assert.match(V28_TENANT_FENCE_SQL,/k\.confupdtype='r'/);assert.match(V28_CATALOG_SQL,/'membershipIndex'/);assert.ok(V28_CATALOG_SQL.includes(V28_TENANT_FENCE_SQL));
 });

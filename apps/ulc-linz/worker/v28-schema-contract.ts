@@ -4,12 +4,34 @@
  * No environment/HTTP setting or observed digest can enable this seal. */
 export const ULC_V28_EXPECTED_FINGERPRINT: string | null = null;
 export const V28_TABLE = 'ulc_linz_athlete_module_delegation';
+export const V28_MEMBERSHIP_INDEX = 'ulc_linz_membership_identity_org_v28_uidx';
+export const V28_TENANT_FK = 'ulc_linz_delegation_identity_org_fk';
+// Exact ordered child/parent keys, immediate enforcement and the named
+// parent unique index. Missing or substituted objects must fail closed.
+export const V28_TENANT_FENCE_SQL = `EXISTS (
+ SELECT 1 FROM pg_catalog.pg_constraint k
+ JOIN pg_catalog.pg_index i ON i.indexrelid=k.conindid
+ WHERE k.conrelid=to_regclass('public.${V28_TABLE}')
+ AND k.conname='${V28_TENANT_FK}' AND k.contype='f'
+ AND k.confrelid=to_regclass('public.ulc_linz_membership')
+ AND k.convalidated AND NOT k.condeferrable AND NOT k.condeferred
+ AND (to_jsonb(k)->>'conenforced') IS DISTINCT FROM 'false'
+ AND (SELECT count(*)=4 AND bool_and(t.tgisinternal AND t.tgenabled IN ('O','A')) FROM pg_catalog.pg_trigger t WHERE t.tgconstraint=k.oid)
+ AND k.confupdtype='r' AND k.confdeltype='c' AND k.confmatchtype='s'
+ AND k.conkey=ARRAY[(SELECT attnum FROM pg_catalog.pg_attribute WHERE attrelid=k.conrelid AND attname='identity_id' AND NOT attisdropped),(SELECT attnum FROM pg_catalog.pg_attribute WHERE attrelid=k.conrelid AND attname='organization_id' AND NOT attisdropped)]
+ AND k.confkey=ARRAY[(SELECT attnum FROM pg_catalog.pg_attribute WHERE attrelid=k.confrelid AND attname='identity_id' AND NOT attisdropped),(SELECT attnum FROM pg_catalog.pg_attribute WHERE attrelid=k.confrelid AND attname='organization_id' AND NOT attisdropped)]
+ AND i.indexrelid=to_regclass('public.${V28_MEMBERSHIP_INDEX}') AND i.indrelid=k.confrelid
+ AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indimmediate
+ AND i.indnkeyatts=2 AND i.indnatts=2 AND i.indpred IS NULL AND i.indexprs IS NULL
+ )`;
 export const V28_CATALOG_SQL = `SELECT jsonb_build_object(
  'table',jsonb_build_array(c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,c.reloptions),
  'columns',(SELECT jsonb_agg(jsonb_build_array(a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,pg_get_expr(d.adbin,d.adrelid),a.attidentity,a.attgenerated) ORDER BY a.attnum) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped),
  'constraints',(SELECT jsonb_agg(jsonb_build_array(k.contype,pg_get_constraintdef(k.oid,true),k.convalidated,k.condeferrable,k.condeferred) ORDER BY pg_get_constraintdef(k.oid,true) COLLATE "C") FROM pg_constraint k WHERE k.conrelid=c.oid AND k.contype<>'n'),
  'indexes',(SELECT jsonb_agg(jsonb_build_array(pg_get_indexdef(i.indexrelid),i.indisvalid,i.indisready,i.indisunique,i.indisprimary) ORDER BY pg_get_indexdef(i.indexrelid) COLLATE "C") FROM pg_index i WHERE i.indrelid=c.oid),
  'triggers',(SELECT jsonb_agg(jsonb_build_array(t.tgname,pg_get_triggerdef(t.oid,true),t.tgenabled) ORDER BY t.tgname COLLATE "C") FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal),
+ 'tenantFence',(${V28_TENANT_FENCE_SQL}),
+ 'membershipIndex',(SELECT jsonb_build_array(pg_get_indexdef(i.indexrelid),i.indisvalid,i.indisready,i.indisunique,i.indimmediate,i.indislive) FROM pg_index i WHERE i.indexrelid=to_regclass('public.${V28_MEMBERSHIP_INDEX}') AND i.indrelid=to_regclass('public.ulc_linz_membership')),
  'policies',(SELECT jsonb_agg(p.polname ORDER BY p.polname COLLATE "C") FROM pg_policy p WHERE p.polrelid=c.oid)
  )::text AS catalog FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='${V28_TABLE}'`;
 
@@ -17,7 +39,7 @@ export const V28_CATALOG_SQL = `SELECT jsonb_build_object(
 export function ulcV28CatalogShapeSql(): string {
   const fingerprint: string | null = ULC_V28_EXPECTED_FINGERPRINT;
   if(typeof fingerprint!=='string'||! /^[a-f0-9]{64}$/.test(fingerprint))return 'FALSE';
-  return `COALESCE((SELECT encode(sha256(convert_to(v.catalog,'UTF8')),'hex')='${fingerprint}' FROM (${V28_CATALOG_SQL}) v),FALSE)`;
+  return `(${V28_TENANT_FENCE_SQL}) AND COALESCE((SELECT encode(sha256(convert_to(v.catalog,'UTF8')),'hex')='${fingerprint}' FROM (${V28_CATALOG_SQL}) v),FALSE)`;
 }
 export function ulcV28FingerprintPinned(): boolean {
   return typeof ULC_V28_EXPECTED_FINGERPRINT==='string' && /^[a-f0-9]{64}$/.test(ULC_V28_EXPECTED_FINGERPRINT);

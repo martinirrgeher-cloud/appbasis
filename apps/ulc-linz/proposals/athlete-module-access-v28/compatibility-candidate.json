@@ -8,11 +8,13 @@
   "proposedTableCount": 82,
   "migrationSource": {
     "path": "apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql",
-    "sha256": "76ab696708ce02186f5d2a4138c8bf9c919226e78797f8628300a3c5d97add32",
+    "sha256": "2bf7137dfbbaaeb78128b241caf088a028bb1860c3c91942868d3067ab17a95a",
     "atomic": true,
     "executed": false
   },
   "addedTables": ["ulc_linz_athlete_module_delegation"],
+  "addedIndexes": [{"table":"ulc_linz_membership","name":"ulc_linz_membership_identity_org_v28_uidx","unique":true,"columns":["identity_id","organization_id"]}],
+  "tenantFence": {"foreignKey":"ulc_linz_delegation_identity_org_fk","columns":["identity_id","organization_id"],"onUpdate":"RESTRICT","onDelete":"CASCADE","deferrable":false,"status":"source-candidate-awaiting-isolated-postgres-proof"},
   "addedCapabilities": [],
   "aclProposal": {
     "runtime": ["SELECT", "INSERT"],
@@ -23,7 +25,7 @@
     "grantOptions": false,
     "owner": "existing non-runtime lifecycle/schema owner, verify in separate admission"
   },
-  "retentionProposal": "membership FK cascade; actor FK SET NULL; preserve latest revision per identity/module, prune superseded after existing retention period, redact historical actor link; protected export and exact restore must be integrated before activation",
+  "retentionProposal": "composite identity/organization FK cascade and restrict parent re-key; actor FK SET NULL; preserve latest revision per identity/module, prune superseded after existing retention period, redact historical actor link; protected export and exact restore must be integrated before activation",
   "catalogSeal": {"path":"apps/ulc-linz/worker/v28-schema-contract.ts","expectedFingerprint":null,"status":"blocked-until-reviewed-postgres-rehearsal"},
   "activation": { "status": "blocked", "enabledModules": [], "configurationState": "pending", "requires": ["module-specific collection and mutation integration", "atomic capability/scope activation", "protected privacy/export/retention integration", "exact V28 schema fingerprint and ACL/restore evidence", "independent CRITICAL review", "separate source merge, release and migration approvals"] }
 }

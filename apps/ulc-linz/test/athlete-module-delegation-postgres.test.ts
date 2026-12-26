@@ -49,7 +49,9 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
   it("proposes one isolated table, owner cascade, explicit module/scope constraints and no public grant/backfill",()=>{
     const sql=readFileSync(new URL("../proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql",import.meta.url),"utf8");
     expect(sql.match(/CREATE TABLE /g)).toHaveLength(1);
-    expect(sql).toContain("REFERENCES public.ulc_linz_membership(identity_id) ON DELETE CASCADE");
+    expect(sql).toContain("CREATE UNIQUE INDEX ulc_linz_membership_identity_org_v28_uidx ON public.ulc_linz_membership (identity_id, organization_id)");
+    expect(sql).toContain("FOREIGN KEY (identity_id, organization_id) REFERENCES public.ulc_linz_membership(identity_id, organization_id)");
+    expect(sql).toContain("ON UPDATE RESTRICT ON DELETE CASCADE NOT DEFERRABLE");
     expect(sql).toContain("PRIMARY KEY (identity_id, module_key, revision)");
     expect(sql).toContain("role_revision integer NOT NULL CHECK (role_revision >= 0)");
     expect(sql).toContain("REVOKE ALL ON TABLE public.ulc_linz_athlete_module_delegation FROM PUBLIC");

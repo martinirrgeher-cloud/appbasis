@@ -5,10 +5,10 @@ export {V28_EXPORT_SQL,V28_RETENTION_SQL};
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import {V28_TABLE,V28_CATALOG_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
-export {V28_TABLE,V28_CATALOG_SQL};
+import {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+export {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL};
 export const V28_SQL = 'apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql';
-export const V28_SQL_SHA256 = '76ab696708ce02186f5d2a4138c8bf9c919226e78797f8628300a3c5d97add32';
+export const V28_SQL_SHA256 = '2bf7137dfbbaaeb78128b241caf088a028bb1860c3c91942868d3067ab17a95a';
 export const V28_ROLES = Object.freeze({owner:'neondb_owner',runtime:'ulc_linz_application',backup:'ulc_linz_backup',retention:'ulc_linz_protected_retention'});
 export const V28_REQUIRED_EVIDENCE = Object.freeze([
   'exact-reviewed-source-and-main-ci', 'signed-v27-live-receipt-and-provider-binding',
@@ -104,6 +104,7 @@ export async function inspectV28ReadOnly(tx,{phase}={}) {
   const result={phase,tables:tables[0].tables,allowsRelease:false,allowsMigration:false};
   if(phase==='pre')return Object.freeze(result);
   oneTrue(await tx.unsafe(V28_DIRECT_ACL_SQL),'ready');
+  oneTrue(await tx.unsafe(`SELECT (${V28_TENANT_FENCE_SQL}) AS ready`),'ready');
   assertV28EffectiveAcl(await tx.unsafe(V28_ACL_SQL),await tx.unsafe(V28_COLUMN_ACL_SQL));
   const integrity=await tx.unsafe(V28_INTEGRITY_SQL);oneTrue(integrity,'tenant_bound');oneTrue(integrity,'revisions_valid');
   const catalog=await tx.unsafe(V28_CATALOG_SQL);
