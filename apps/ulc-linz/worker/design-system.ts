@@ -164,6 +164,71 @@ export const ULC_PAGE_LAYOUT_CSS = `
   font-size: var(--ulc-detail-size);
   line-height: 1.35;
 }
+/* AP22/AP23: presentation of existing tabs and the native VideoLab checkbox. */
+#masterdata .masterdata-category-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 5px;
+}
+#masterdata .masterdata-category-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--ab-brand-soft);
+  color: var(--accent);
+}
+#masterdata .masterdata-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 5px;
+}
+#masterdata .masterdata-tabs .masterdata-tab { min-width: 0; overflow-wrap: anywhere; }
+#masterdata .masterdata-tabs[data-presentation-category="general"] [data-presentation-category="video"],
+#masterdata .masterdata-tabs[data-presentation-category="video"] [data-presentation-category="general"] {
+  display: none;
+}
+#masterdata .masterdata-panel { gap: 6px; }
+#masterdata .masterdata-list-heading { margin-bottom: 0; }
+#masterdata .masterdata-list-heading + .ulc-list-commandbar { margin-top: 0; }
+#masterdata #athlete-detail-actions .vl-athlete-setting {
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ab-touch-target);
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  color: var(--secondary);
+  font-size: .82rem;
+  font-weight: 800;
+  text-align: center;
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:checked) {
+  background: var(--ab-brand-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:checked) span::before { content: "✓ "; }
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:disabled) {
+  opacity: .5;
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting input:disabled { cursor: default; }
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 @media (max-width: 600px) {
   .content { padding-inline: var(--ab-space-3); }
   .app-section > .hero { padding-bottom: var(--ab-space-3); }
@@ -263,6 +328,62 @@ function ulcOpenListDialog(dialog) {
 }
 function ulcCloseListDialog(dialog) {
   if (dialog?.open) dialog.close();
+}
+
+// App-local list presentation: read existing selection and invoke existing tabs.
+function ulcBindMasterdataPresentation(root) {
+  if (!root) return;
+  const tabs = root.querySelector(".masterdata-tabs");
+  if (tabs && !root.querySelector(".masterdata-category-picker")) {
+    const picker = document.createElement("div");
+    picker.className = "masterdata-category-picker";
+    picker.setAttribute("aria-label", "Stammdaten-Kategorien");
+    const groups = [["general", "Allgemein", "athletes"], ["video", "VideoLab", "video-disciplines"]];
+    const sync = () => {
+      const current = tabs.querySelector('[aria-selected="true"]');
+      const category = current?.dataset.masterdataTab.startsWith("video-") ? "video" : "general";
+      tabs.dataset.presentationCategory = category;
+      for (const control of picker.children) {
+        control.setAttribute("aria-pressed", String(control.dataset.masterdataCategoryButton === category));
+      }
+    };
+    for (const [category, label, firstTab] of groups) {
+      const control = document.createElement("button");
+      control.type = "button";
+      control.className = "masterdata-tab masterdata-category-button";
+      control.dataset.masterdataCategoryButton = category;
+      control.textContent = label;
+      control.addEventListener("click", () => {
+        if (tabs.dataset.presentationCategory === category) return;
+        const first = tabs.querySelector('[data-masterdata-tab="' + firstTab + '"]');
+        if (first && !first.hidden && !first.disabled) first.click();
+      });
+      picker.append(control);
+    }
+    for (const control of tabs.querySelectorAll("[data-masterdata-tab]")) {
+      control.dataset.presentationCategory = control.dataset.masterdataTab.startsWith("video-") ? "video" : "general";
+    }
+    tabs.before(picker);
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(tabs, { subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
+  }
+
+  // Move the existing labelled input, never a copy or a second action.
+  const setting = root.querySelector(".vl-athlete-setting");
+  const anchor = root.querySelector("#athlete-detail-contact-new");
+  if (setting && anchor && anchor.nextElementSibling !== setting) {
+    anchor.after(setting);
+    const feedback = root.querySelector("#vl-athlete-selection-status");
+    if (feedback) anchor.parentElement.after(feedback);
+  }
+  for (const hint of root.querySelectorAll(".masterdata-list-hint")) hint.remove();
+}
+
+if (typeof document !== "undefined" && typeof MutationObserver !== "undefined") {
+  const bind = () => ulcBindMasterdataPresentation(document.querySelector("#masterdata"));
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind, { once: true });
+  else bind();
 }
 `;
 
