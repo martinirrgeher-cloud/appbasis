@@ -33,13 +33,11 @@ function showMasterdataTab(tab) {
     const root=document.querySelector('[data-exercise-options-source="masterdata"]');
     if(root)void loadExerciseOptionsPanel(root);
   }
-  syncMasterdataPresentation(target);
 }
 
 function bindMasterdataSwipe() {
   const root = document.querySelector("#masterdata");
   if (!root) return;
-  bindMasterdataPresentation(root);
   let suppressClick = false;
   root.addEventListener("touchstart", (event) => {
     if (event.touches.length !== 1) return;
@@ -79,52 +77,6 @@ function bindMasterdataSwipe() {
     event.stopPropagation();
   }, true);
 }
-
-function syncMasterdataPresentation(tab) {
-  const tabs = document.querySelector("#masterdata .masterdata-tabs");
-  if (!tabs) return;
-  const category = tab.startsWith("video-") ? "video" : "general";
-  tabs.dataset.presentationCategory = category;
-  for (const control of document.querySelectorAll("[data-masterdata-category-button]")) {
-    control.setAttribute("aria-pressed", String(control.dataset.masterdataCategoryButton === category));
-  }
-}
-
-function bindMasterdataPresentation(root) {
-  const tabs = root.querySelector(".masterdata-tabs");
-  if (tabs && !root.querySelector(".masterdata-category-picker")) {
-    const picker = document.createElement("div");
-    picker.className = "masterdata-category-picker";
-    picker.setAttribute("aria-label", "Stammdaten-Kategorien");
-    for (const [category, label, firstTab] of [["general", "Allgemein", "athletes"], ["video", "VideoLab", "video-disciplines"]]) {
-      const control = document.createElement("button");
-      control.type = "button";
-      control.className = "masterdata-tab masterdata-category-button";
-      control.dataset.masterdataCategoryButton = category;
-      control.textContent = label;
-      control.addEventListener("click", () => {
-        if (tabs.dataset.presentationCategory !== category) showMasterdataTab(firstTab);
-      });
-      picker.append(control);
-    }
-    for (const control of tabs.querySelectorAll("[data-masterdata-tab]")) {
-      control.dataset.presentationCategory = control.dataset.masterdataTab.startsWith("video-") ? "video" : "general";
-    }
-    tabs.before(picker);
-    syncMasterdataPresentation(tabs.querySelector(".is-active")?.dataset.masterdataTab || "athletes");
-  }
-
-  // Move the existing labelled input, never a copy or a second action.
-  const setting = root.querySelector(".vl-athlete-setting");
-  const anchor = root.querySelector("#athlete-detail-contact-new");
-  if (setting && anchor && anchor.nextElementSibling !== setting) {
-    anchor.after(setting);
-    const feedback = root.querySelector("#vl-athlete-selection-status");
-    if (feedback) anchor.parentElement.after(feedback);
-  }
-  for (const hint of root.querySelectorAll(".masterdata-list-hint")) hint.remove();
-}
-
 
 function isMasterdataImportPreview(value) {
   return (
