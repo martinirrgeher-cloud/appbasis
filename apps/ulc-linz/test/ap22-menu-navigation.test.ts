@@ -81,7 +81,7 @@ describe("AP22 independent Countdown and VideoLab menu presentation", () => {
     for (const [section,target] of [
       ["countdown","countdown"],["useful","useful"],["video-statistics","video-statistics"],
       ["registration","attendance"],["kids","attendance"],["home","home"],
-    ]) {
+    ] as const) {
       select(section);
       expect(controls.filter(control => control.state.active).map(control => control.dataset.navView)).toEqual([target]);
       expect(more.state.active).toBe(["countdown","useful","video-statistics"].includes(target));
