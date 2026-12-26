@@ -1140,20 +1140,10 @@ function trainingDocumentationItemHeader(card, item, itemIndex, childIndex, comp
   return { head, body };
 }
 
-function trainingDocumentationBlockElement(item, itemIndex, completed) {
-  const card = document.createElement("section");
-  card.className = "card training-documentation-item";
-
-  const { body } = trainingDocumentationItemHeader(card, item, itemIndex, null, completed);
-
+function trainingDocumentationItemSections(body, plannedText, gridClass) {
   const planned = document.createElement("div");
   planned.className = "training-documentation-planned";
-  planned.textContent =
-    "Geplant: " +
-    (item.plannedDurationMinutes
-      ? String(item.plannedDurationMinutes) + " min"
-      : "ohne Dauer") +
-    (item.plannedNote ? " · " + item.plannedNote : "");
+  planned.textContent = plannedText;
   body.append(planned);
 
   const actual = document.createElement("div");
@@ -1162,7 +1152,26 @@ function trainingDocumentationBlockElement(item, itemIndex, completed) {
   actualLabel.className = "training-documentation-group-label";
   actualLabel.textContent = "Tatsächlich";
   const grid = document.createElement("div");
-  grid.className = "training-documentation-grid";
+  grid.className = gridClass;
+  actual.append(actualLabel, grid);
+  return { actual, grid };
+}
+
+function trainingDocumentationBlockElement(item, itemIndex, completed) {
+  const card = document.createElement("section");
+  card.className = "card training-documentation-item";
+
+  const { body } = trainingDocumentationItemHeader(card, item, itemIndex, null, completed);
+
+  const { actual, grid } = trainingDocumentationItemSections(
+    body,
+    "Geplant: " +
+      (item.plannedDurationMinutes
+        ? String(item.plannedDurationMinutes) + " min"
+        : "ohne Dauer") +
+      (item.plannedNote ? " · " + item.plannedNote : ""),
+    "training-documentation-grid",
+  );
   grid.append(
     trainingDocumentationInputField(
       "Dauer (min)",
@@ -1186,7 +1195,6 @@ function trainingDocumentationBlockElement(item, itemIndex, completed) {
       },
     ),
   );
-  actual.append(actualLabel, grid);
   body.append(actual);
 
   if (Array.isArray(item.exercises) && item.exercises.length > 0) {
@@ -1243,18 +1251,11 @@ function trainingDocumentationExerciseElement(
     head.append(remove);
   }
 
-  const planned = document.createElement("div");
-  planned.className = "training-documentation-planned";
-  planned.textContent = trainingDocumentationPlannedExerciseLabel(item);
-  body.append(planned);
-
-  const actual = document.createElement("div");
-  actual.className = "training-documentation-actual";
-  const actualLabel = document.createElement("span");
-  actualLabel.className = "training-documentation-group-label";
-  actualLabel.textContent = "Tatsächlich";
-  const grid = document.createElement("div");
-  grid.className = "training-documentation-actual-grid";
+  const { actual, grid } = trainingDocumentationItemSections(
+    body,
+    trainingDocumentationPlannedExerciseLabel(item),
+    "training-documentation-actual-grid",
+  );
   const fields = [
     ["Sätze", "actualSets"],
     ["Wiederholungen", "actualRepetitions"],
@@ -1284,8 +1285,6 @@ function trainingDocumentationExerciseElement(
     );
   }
   actual.append(
-    actualLabel,
-    grid,
     trainingDocumentationInputField(
       "Kommentar",
       item.actualComment,
