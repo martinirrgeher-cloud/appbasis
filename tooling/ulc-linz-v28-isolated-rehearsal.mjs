@@ -117,7 +117,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     await tx.unsafe(insert,[a,org,'athletes',1,'edit','{"kind":"own"}',actor,old]);
     await tx.unsafe(insert,[a,org,'athletes',2,'none',null,actor,old]);
     await tx.unsafe(insert,[a,org,'countdown',1,'view','{"kind":"personal"}',actor,now]);
-    await tx.unsafe(insert,[b,neighbor,'athletes',1,'view','{"kind":"own"}',actor,now]);
+    await tx.unsafe(insert,[b,neighbor,'athletes',1,'view','{"kind":"own"}',actor,old]);
     await denied(tx,insert,[a,org,'athletes',2,'none',null,actor,now],'23505');
     await denied(tx,insert,[a,org,'countdown',2,'view','{"kind":"shared"}',actor,now],'23514');
     await denied(tx,'UPDATE '+relation+' SET scope=NULL WHERE false');await denied(tx,'DELETE FROM '+relation+' WHERE false');
@@ -150,8 +150,8 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     assert.equal((await tx.unsafe(V28_EXPORT_SQL,[neighbor,a])).length,0);
     await denied(tx,'UPDATE '+relation+' SET scope=NULL WHERE false');
     await denied(tx,insert,[a,org,'countdown',2,'none',null,actor,now]);
-    assert.equal(Number((await tx.unsafe(V28_RETENTION_SQL,[now]))[0]?.count),2);
-    assert.equal(Number((await tx.unsafe(V28_RETENTION_SQL,[now]))[0]?.count),0);
+    assert.equal(Number((await tx.unsafe(V28_RETENTION_SQL,[now,org]))[0]?.count),2);
+    assert.equal(Number((await tx.unsafe(V28_RETENTION_SQL,[now,org]))[0]?.count),0);
     await tx.unsafe('RESET ROLE');
     const remaining=await tx.unsafe('SELECT identity_id,module_key,revision,level,actor_principal_id FROM '+relation+' ORDER BY identity_id,module_key');
     assert.deepEqual(plain(remaining),[{identity_id:a,module_key:'athletes',revision:2,level:'none',actor_principal_id:null},{identity_id:a,module_key:'countdown',revision:1,level:'view',actor_principal_id:actor},{identity_id:b,module_key:'athletes',revision:1,level:'view',actor_principal_id:actor}]);
@@ -221,7 +221,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[a]))[0]?.count,0);
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[b]))[0]?.count,1);
     await integrity(rq);
-    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
+    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
   }finally{
     if(restored)await restored.client.end();if(created)await admin.client.unsafe('DROP DATABASE '+restoredName+' WITH (FORCE)');
   }

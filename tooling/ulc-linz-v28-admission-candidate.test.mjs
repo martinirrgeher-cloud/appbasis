@@ -25,7 +25,7 @@ test('ACL matrix rejects missing, duplicate, public, column update and grant-opt
 });
 test('privacy SQL requires tenant and account, retains newest revision and excludes actor from export',()=>{
  assert.match(V28_EXPORT_SQL,/organization_id=\$1 AND identity_id=\$2/);assert.doesNotMatch(V28_EXPORT_SQL,/actor_principal_id/);
- assert.match(V28_RETENTION_SQL,/interval '12 months'/);assert.match(V28_RETENTION_SQL,/n.module_key=d.module_key AND n.revision>d.revision/);assert.match(V28_RETENTION_SQL,/NOT EXISTS/);assert.match(V28_RETENTION_SQL,/SET actor_principal_id=NULL/);
+ assert.match(V28_RETENTION_SQL,/interval '12 months'/);assert.equal((V28_RETENTION_SQL.match(/d\.organization_id=\$2 AND d\.created_at/g)||[]).length,2);assert.match(V28_RETENTION_SQL,/n.module_key=d.module_key AND n.revision>d.revision/);assert.match(V28_RETENTION_SQL,/NOT EXISTS/);assert.match(V28_RETENTION_SQL,/SET actor_principal_id=NULL/);
  assert.match(V28_INTEGRITY_SQL,/m.organization_id=d.organization_id/);assert.match(V28_CATALOG_SQL,/pg_get_constraintdef/);assert.match(V28_CATALOG_SQL,/pg_get_indexdef/);
 });
 import {inspectV28ReadOnly,V28_ROLE_FENCE_SQL,V28_DIRECT_ACL_SQL,V28_ACL_SQL,V28_COLUMN_ACL_SQL,V28_TENANT_FENCE_SQL} from './ulc-linz-v28-admission-candidate.mjs';
