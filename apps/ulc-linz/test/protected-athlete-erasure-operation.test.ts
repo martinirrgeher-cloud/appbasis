@@ -228,6 +228,8 @@ const options = {
   secret: "s".repeat(32),
   administrativeSessionToken: "verified-session",
   expectedDatabaseName: "neondb",
+  // Fixed fixture time, within the original 35-day authority window.
+  now: () => new Date(fake.completedAt.getTime() + 24 * 60 * 60 * 1000),
 };
 const request = { organizationId: "ulc-linz", subjectId: "subject-1" };
 
@@ -503,6 +505,23 @@ describe("T07 real protected owner composition, no live invocation", () => {
     expect(fake.canonicalIdentity).not.toHaveBeenCalled();
     fake.db.mockImplementation(previous);
     await op.close();
+  });
+
+  it("rejects identity owner writes immediately after the 35-day authority window", async () => {
+    const op = await createProtectedUlcLinzAthleteErasure({
+      ...options,
+      now: () => new Date(fake.completedAt.getTime() + 35 * 24 * 60 * 60 * 1000 + 1),
+    });
+    try {
+      await expect(op.eraseIdentityOwnerOnly(request, {
+        confirmation: "ERASE-ULC-T07-VERIFIED-IDENTITY-OWNER",
+        expectedSourceCompletedAt: fake.completedAt.toISOString(),
+      })).rejects.toThrow(/identity source authority invalid/);
+      expect(fake.canonicalIdentity).not.toHaveBeenCalled();
+      expect(fake.blockFavoriteDelete).not.toHaveBeenCalled();
+    } finally {
+      await op.close();
+    }
   });
 
   it("never claims successful four-owner completion without physical doc/history owner markers", async () => {

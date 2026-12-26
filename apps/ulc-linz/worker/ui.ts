@@ -865,14 +865,13 @@ ${ULC_TRAINING_DOCUMENTATION_HTML}
             </section>
             <section class="utility-grid">
             <article class="card utility-card">
-              <div><p class="eyebrow">Videoanalyse</p><h2>VideoLab – Zeitmessung</h2>
-                <p>Installierbare Handy-App. Nur ausdrücklich bestätigte Messungen freigegebener Athleten werden in die Vereinsstatistik aufgenommen. Videos bleiben am Gerät.</p>
+              <div><h2>Zeitmessung</h2>
+                <p>Videos bleiben am Gerät. Nur ausdrücklich bestätigte Messungen freigegebener Athleten werden in die Vereinsstatistik aufgenommen.</p>
               </div>
-              <a class="button button--secondary" href="https://holy-base-908c.martin-irrgeher.workers.dev/" target="_blank" rel="noopener noreferrer">VideoLab öffnen / installieren</a>
-              <small>Nach dem Öffnen im Browser-Menü „App installieren“ wählen.</small>
               <button class="button button--primary" id="vl-connect" type="button" hidden disabled>VideoLab verbinden und öffnen</button>
-              <small id="vl-connect-status" role="status">Die Verbindung ist 24 Stunden gültig.</small>
+              <small id="vl-connect-status" role="status" hidden>Die Verbindung ist 24 Stunden gültig.</small>
               <button class="button button--secondary" type="button" data-open-view="video-statistics" hidden disabled>Messungen ansehen</button>
+              <button class="button button--secondary" id="vl-masterdata" type="button" hidden disabled>VideoLab-Stammdaten</button>
             </article>
           </section>
         </section>
@@ -3210,6 +3209,7 @@ for (const control of document.querySelectorAll("[data-masterdata-tab]")) {
   control.addEventListener("click", () => showMasterdataTab(control.dataset.masterdataTab || "athletes"));
 }
 bindMasterdataSwipe();
+document.getElementById("vl-masterdata")?.addEventListener("click", () => void openVideoLabMasterdata());
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && runMode === "running") {
     void acquireWakeLock();
@@ -4002,9 +4002,9 @@ function isAppNavigationAvailable(section) {
   if (section === "training-blocks") return trainingBlocksReady;
   if (section === "training-plans") return trainingPlansReady;
   if (section === "training-documentation") return trainingDocumentationReady;
-  // Keep the legacy view key and its existing public VideoLab install-card
-  // visibility. Connection and statistics retain their separate capabilities.
-  if (section === "useful") return countdownReady || masterdataReady || videoLabConnectionReady || videoLabStatisticsReady;
+  // No standalone install link remains. Expose VideoLab only when at least
+  // one of its existing independently gated destinations is available.
+  if (section === "useful") return masterdataReady || videoLabConnectionReady || videoLabStatisticsReady;
   if (section === "video-statistics") return videoLabStatisticsReady;
   if (section === "countdown") return countdownReady;
   return false;
@@ -4142,6 +4142,13 @@ function refreshAppAvailability() {
   }
   const connect=document.getElementById("vl-connect");
   if(connect){connect.hidden=!videoLabConnectionReady;connect.disabled=!videoLabConnectionReady;}
+  const connectionStatus = document.getElementById("vl-connect-status");
+  if (connectionStatus) connectionStatus.hidden = !videoLabConnectionReady;
+  const masterdataShortcut = document.getElementById("vl-masterdata");
+  if (masterdataShortcut) {
+    masterdataShortcut.hidden = !masterdataReady;
+    masterdataShortcut.disabled = !masterdataReady;
+  }
   for (const control of document.querySelectorAll('[data-open-view="video-statistics"]')) {
     control.hidden = !videoLabStatisticsReady;
     control.disabled = !videoLabStatisticsReady;
@@ -4269,6 +4276,18 @@ function refreshAppAvailability() {
   }
 }
 
+// Use the very same Masterdata navigation guard and tab controller as the
+// existing menu. A stale completion must not select a tab in another session.
+async function openVideoLabMasterdata() {
+  const shortcut = document.getElementById("vl-masterdata");
+  if (!masterdataReady || !shortcut || shortcut.hidden || shortcut.disabled) return;
+  const generation = masterdataSessionGeneration;
+  if (!(await navigateAppSection("masterdata"))) return;
+  if (generation !== masterdataSessionGeneration || !masterdataReady ||
+      document.querySelector("[data-app-section]:not([hidden])")?.dataset.appSection !== "masterdata") return;
+  showMasterdataTab("video-disciplines");
+}
+
 function syncCountdownViewportInsets() {
   const header = document.querySelector(".app-header");
   const nav = document.querySelector(".app-nav");
@@ -4290,7 +4309,7 @@ window.addEventListener("resize", () => {
 function showAppSection(section) {
   const allowed =
     section === "home" ||
-    (section === "useful" && (countdownReady || masterdataReady || videoLabConnectionReady || videoLabStatisticsReady)) ||
+    (section === "useful" && (masterdataReady || videoLabConnectionReady || videoLabStatisticsReady)) ||
     (section === "countdown" && countdownReady) ||
     (section === "video-statistics" && videoLabStatisticsReady) ||
     (section === "masterdata" && masterdataReady) ||
