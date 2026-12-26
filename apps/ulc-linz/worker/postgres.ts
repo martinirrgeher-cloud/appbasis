@@ -814,7 +814,13 @@ export async function createGeneratedPostgresApplicationRuntime(
         sql: applicationSql,
         ...(exerciseCatalogOptions===undefined?{}:{vocabulary:exerciseCatalogOptions}),
       }),
-      masterdata: athleteMasterdata,
+      // Catalog only consumes groups; do not read athletes, trainers, contacts
+      // or memberships just to build group choices and validate group IDs.
+      masterdata: {
+        async readOrganizationSnapshot(organizationId: string) {
+          return {trainingGroups: await athleteMasterdataRepository.readTrainingGroups(organizationId)};
+        },
+      },
       ...(exerciseCatalogOptions===undefined?{}:{options:exerciseCatalogOptions}),
     });
     // One scoped transaction holds the existing exclusive vocabulary/catalog
@@ -830,7 +836,7 @@ export async function createGeneratedPostgresApplicationRuntime(
           };
           // Group rows and vocabulary are locked for the whole import.
           const vocabulary=await exerciseCatalogOptions.list(organizationId,tx);
-          const groupSnapshot=await masterdata.readOrganizationSnapshot(organizationId);
+          const groupSnapshot={trainingGroups:await masterdata.readTrainingGroups(organizationId)};
           const boundOptions={
             async list(org:string){assertScope(org);return vocabulary;},
             async withReadLock<R>(org:string,fn:()=>Promise<R>):Promise<R>{assertScope(org);return fn();},
