@@ -264,3 +264,68 @@ test("AP20 cumulative normal app changes retain separate authenticated evidence 
   assert.throws(()=>admitV2Release({...input,maintenanceEvidence:{...maintenanceEvidence,
     segments:[{...segment,...delta}]}}),/STOP/);
 });
+
+test("reviewed UI composition: generic shell wiring, exact reviewed cumulative chain, fail closed",async()=>{
+  const {isReviewedUiComposition,REVIEWED_UI_PATH}=await import("./ulc-linz-production-only-maintenance.mjs");
+  const shell=[
+    'import { ULC_EXISTING_HTML, ULC_EXISTING_CSS } from "./existing-ui";',
+    'export const ULC_LINZ_APP_HTML = `<html>',
+    '<div class="app-nav__overflow-footer">',
+    '  <a href="/privacy">Privacy</a>','</div>',
+    '${ULC_EXISTING_HTML}','`;',
+    'export const ULC_LINZ_APP_CORE_CSS = `',
+    '${ULC_EXISTING_CSS}','`;',
+    'export const ULC_LINZ_APP_SCRIPT = `',
+    'if (!hasPermission) return;','`;','',
+  ].join("\n");
+  const updated=shell.replace('ULC_EXISTING_HTML, ULC_EXISTING_CSS','ULC_EXISTING_CSS')
+    .replace('export const ULC_LINZ_APP_HTML','import { ULC_EXAMPLE_HTML, ULC_EXAMPLE_CSS, ULC_EXAMPLE_SCRIPT } from "./example-ui";\nexport const ULC_LINZ_APP_HTML')
+    .replace('  <a href','  <button class="app-nav__link" type="button" id="ulc-example" aria-haspopup="dialog" aria-controls="ulc-example-dialog">Example</button>\n  <a href')
+    .replace('${ULC_EXISTING_HTML}','${ULC_EXAMPLE_HTML}')
+    .replace('${ULC_EXISTING_CSS}','${ULC_EXISTING_CSS}\n${ULC_EXAMPLE_CSS}')
+    .replace('if (!hasPermission) return;','if (!hasPermission) return;\n${ULC_EXAMPLE_SCRIPT}');
+  const safePath=p=>/^apps\/ulc-linz\/worker\/(existing|example|u12)-ui\.ts$/.test(p);
+  assert.equal(isReviewedUiComposition(shell,updated,safePath),true);
+  for(const candidate of [updated.replace('!hasPermission','hasPermission'),
+    updated.replace('example-ui','auth-ui'),updated.replace('type="button"','onclick="evil()" type="button"'),
+    updated.replace('${ULC_EXAMPLE_SCRIPT}','${ULC_EXAMPLE_SCRIPT}\nfetch("/secret");'),
+    updated.replace('${ULC_EXAMPLE_HTML}','${ULC_EXAMPLE_CSS}'),
+    updated.replace('  <a href="/privacy">Privacy</a>','  <a href="/other">Privacy</a>')]){
+    assert.equal(isReviewedUiComposition(shell,candidate,safePath),false);
+  }
+  const ui=[{path:REVIEWED_UI_PATH,status:"M"},{path:"apps/ulc-linz/worker/example-ui.ts",status:"A"}];
+  const proof={base:a,head:d,main:b,verifiedTree:true,verifiedPRGates:true,before:shell,after:updated};
+  const segment={...s,changes:ui,uiComposition:proof};
+  const policy=[{path:"tooling/ulc-linz-production-only-maintenance.mjs",status:"M"}];
+  const input={...good,postV27:true,verifiedFinalPRGates:true,segments:[segment],
+    finalChanges:policy,changes:[...ui,...policy],safePath};
+  assert.equal(verifyReviewedOpsChain(input).sourceMode,OPS_MODE);
+  for(const bad of [{...segment,uiComposition:undefined},{...segment,verifiedReview:false},
+    {...segment,uiComposition:{...proof,head:a}},{...segment,uiComposition:{...proof,verifiedTree:false}},
+    {...segment,uiComposition:{...proof,after:updated.replace('!hasPermission','hasPermission')}}]){
+    assert.throws(()=>verifyReviewedOpsChain({...input,segments:[bad]}),/ULC RELEASE V2 STOP/);
+  }
+  assert.throws(()=>verifyReviewedOpsChain({...input,confirmation:"GO"}),/ULC RELEASE V2 STOP/);
+  const chain={...input,finalChanges:app,changes:[...ui,...app]};
+  assert.equal(verifyReviewedOpsChain(chain).reviewedUiOnlyChain,true);
+  // Direct reviewed shell changes use the same proof, with a different SHA
+  // binding and no AP20 review exemption.
+  const baseline={sourceSha:a,productionVersion:"11111111-2222-4333-8444-555555555555",
+    deploymentReceiptId:1,runId:1,environment:"ulc-linz-production-only-evidence"};
+  const bot={user:{login:"chatgpt-codex-connector[bot]"},body:"<!-- codex-review-state:v1 "+
+    JSON.stringify({code_review:{commit_sha:d,status:"completed",has_any_findings:false,has_unresolved_findings:false}})+" -->"};
+  const direct={baseline,mainSha:b,pr:pr(b,101),compare:{status:"ahead",total_commits:1,commits:[{sha:b}]},
+    changes:ui,uiComposition:proof,confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+b,
+    reviews:[],comments:[],issueComments:[bot],mainCiPassed:true};
+  assert.equal(admitV2Release(direct).risk,"STANDARD");
+  for(const bad of [{uiComposition:undefined},{issueComments:[]},{confirmation:"GO"},
+    {changes:[...ui,{path:"apps/ulc-linz/worker/auth.ts",status:"M"}]},
+    {changes:[...ui,{path:"apps/ulc-linz/worker/app.ts",status:"M"}]}]){
+    assert.throws(()=>admitV2Release({...direct,...bad}),/ULC RELEASE V2 STOP/);
+  }
+  const cumulative={...direct,mainSha:c,pr:pr(c,102),compare:input.compare,changes:input.changes,
+    confirmation:input.confirmation,uiComposition:undefined,
+    maintenanceEvidence:{mode:OPS_MODE,postV27:true,segments:[segment],finalChanges:policy,
+      verifiedFinalPRGates:true,verifiedFinalSourceTree:true}};
+  assert.equal(admitV2Release(cumulative).risk,"CRITICAL");
+});
