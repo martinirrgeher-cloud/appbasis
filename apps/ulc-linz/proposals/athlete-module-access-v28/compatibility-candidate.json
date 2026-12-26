@@ -17,11 +17,13 @@
   "aclProposal": {
     "runtime": ["SELECT", "INSERT"],
     "backup": ["SELECT"],
-    "protectedRetention": ["SELECT", "UPDATE", "DELETE"],
+    "protectedRetention": ["SELECT", "DELETE"],
+    "protectedRetentionColumnUpdate": ["actor_principal_id"],
     "public": [],
     "grantOptions": false,
     "owner": "existing non-runtime lifecycle/schema owner, verify in separate admission"
   },
   "retentionProposal": "membership FK cascade; actor FK SET NULL; preserve latest revision per identity/module, prune superseded after existing retention period, redact historical actor link; protected export and exact restore must be integrated before activation",
+  "catalogSeal": {"path":"apps/ulc-linz/worker/v28-schema-contract.ts","expectedFingerprint":null,"status":"blocked-until-reviewed-postgres-rehearsal"},
   "activation": { "status": "blocked", "enabledModules": [], "configurationState": "pending", "requires": ["module-specific collection and mutation integration", "atomic capability/scope activation", "protected privacy/export/retention integration", "exact V28 schema fingerprint and ACL/restore evidence", "independent CRITICAL review", "separate source merge, release and migration approvals"] }
 }

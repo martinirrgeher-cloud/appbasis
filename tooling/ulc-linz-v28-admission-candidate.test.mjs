@@ -43,3 +43,34 @@ test('backup/restore candidate requires exact names, not simply 82 relations',()
  assert.throws(()=>assertV28ExactTableInventory(c,[...c.tables.slice(1),'foreign_table']),/drift/);
  assert.throws(()=>candidateV28Inventory({...v27,tables:[...v27.tables.slice(1),V28_TABLE]}),/invalid/);
 });
+import {createHash} from 'node:crypto';
+import {ulcV28CatalogShapeSql,ulcV28FingerprintPinned} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
+import {ulcK2OwnerSchemaSql,ulcRestoreIntegritySql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
+import {assertV28NotGenericallyAdmitted} from './ulc-linz-v28-source-fence.mjs';
+test('one shared fingerprint seal blocks runtime, backup and restore without a verified pin',()=>{
+ assert.equal(ulcV28FingerprintPinned(),false);assert.equal(ulcV28CatalogShapeSql(),'FALSE');
+ for(const f of [ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql]){
+  assert.throws(()=>f('neondb'),/fingerprint missing/);
+  assert.throws(()=>f('preview'),/production database binding/);
+ }
+ const inventory=candidateV28Inventory(readUlcSchemaCatalog(27)[27]);
+ assert.equal(inventory.tableCount,82);assert.equal(inventory.tables.filter(x=>x===V28_TABLE).length,1);
+});
+test('historical K2 SQL output remains byte-for-byte unchanged',()=>{
+ const hash=s=>createHash('sha256').update(s).digest('hex');
+ assert.equal(hash(ulcK2OwnerSchemaSql('neondb')),'a7980f52bdfb668c1d564030fe5bc6d5e716b8c7ad18e4dc1d75371843e29015');
+ assert.equal(hash(ulcRestoreIntegritySql('neondb')),'f51a90e284ee670d3c37f649bfcc8aae4956382d0f09786473b17aedab77946a');
+});
+test('canonical source fence rejects V28 branch, PR and cumulative changed paths even with invented review evidence',()=>{
+ for(const input of [{pr:{number:1063}},{pr:{head:{ref:'ap24-v28-athlete-delegation'}}},{changes:[{path:'apps/ulc-linz/proposals/athlete-module-access-v28/migrations/x.sql'}]},{changes:[{path:'apps/ulc-linz/worker/athlete-v28-protected-privacy.ts'}]},{changes:[{path:'renamed.ts',previousPath:'tooling/ulc-linz-v28-source-fence.mjs'}]}])assert.throws(()=>assertV28NotGenericallyAdmitted({...input,review:true,ci:true}),/V28 ADMISSION STOP/);
+ assert.doesNotThrow(()=>assertV28NotGenericallyAdmitted({pr:{number:1062,head:{ref:'normal'}},changes:[{path:'apps/ulc-linz/worker/ui.ts'}]}));
+});
+
+import {readFileSync} from 'node:fs';
+test('canonical source guard is placed before all alternative admission branches',()=>{
+ const src=readFileSync(new URL('./ulc-linz-release-v2-admission.mjs',import.meta.url),'utf8');
+ const routine=src.slice(src.indexOf('export function admitV2Release('));
+ assert.ok(routine.indexOf('assertV28NotGenericallyAdmitted({pr,changes});')>=0);
+ assert.ok(routine.indexOf('assertV28NotGenericallyAdmitted({pr,changes});')<routine.indexOf('const v27=v27Evidence!==undefined;'));
+});

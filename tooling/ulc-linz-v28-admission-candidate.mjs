@@ -1,9 +1,12 @@
+import {V28_EXPORT_SQL,V28_RETENTION_SQL} from "../apps/ulc-linz/worker/v28-privacy-sql.ts";
+export {V28_EXPORT_SQL,V28_RETENTION_SQL};
 /** AP24 V28 candidate only: no provider access, credentials, migration or release.
  * Do not import into the live V27 lane until exact PostgreSQL proofs and review.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-export const V28_TABLE = 'ulc_linz_athlete_module_delegation';
+import {V28_TABLE,V28_CATALOG_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+export {V28_TABLE,V28_CATALOG_SQL};
 export const V28_SQL = 'apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql';
 export const V28_SQL_SHA256 = '76ab696708ce02186f5d2a4138c8bf9c919226e78797f8628300a3c5d97add32';
 export const V28_ROLES = Object.freeze({owner:'neondb_owner',runtime:'ulc_linz_application',backup:'ulc_linz_backup',retention:'ulc_linz_protected_retention'});
@@ -35,14 +38,6 @@ export function planV28Acl() {
 }
 // Actual catalog metadata, not a row count substitute. No data rows/PII in this projection.
 // An independently reproduced fingerprint from the exact DDL is REQUIRED before use.
-export const V28_CATALOG_SQL = `SELECT jsonb_build_object(
- 'table',jsonb_build_array(c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,c.reloptions),
- 'columns',(SELECT jsonb_agg(jsonb_build_array(a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,pg_get_expr(d.adbin,d.adrelid),a.attidentity,a.attgenerated) ORDER BY a.attnum) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped),
- 'constraints',(SELECT jsonb_agg(jsonb_build_array(k.contype,pg_get_constraintdef(k.oid,true),k.convalidated,k.condeferrable,k.condeferred) ORDER BY pg_get_constraintdef(k.oid,true) COLLATE "C") FROM pg_constraint k WHERE k.conrelid=c.oid AND k.contype<>'n'),
- 'indexes',(SELECT jsonb_agg(jsonb_build_array(pg_get_indexdef(i.indexrelid),i.indisvalid,i.indisready,i.indisunique,i.indisprimary) ORDER BY pg_get_indexdef(i.indexrelid) COLLATE "C") FROM pg_index i WHERE i.indrelid=c.oid),
- 'triggers',(SELECT jsonb_agg(jsonb_build_array(t.tgname,pg_get_triggerdef(t.oid,true),t.tgenabled) ORDER BY t.tgname COLLATE "C") FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal),
- 'policies',(SELECT jsonb_agg(p.polname ORDER BY p.polname COLLATE "C") FROM pg_policy p WHERE p.polrelid=c.oid)
- )::text AS catalog FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='${V28_TABLE}'`;
 // Exact, effective role permissions, including grant options and inherited column privileges.
 export const V28_ACL_SQL = `SELECT r.role,p.privilege,has_table_privilege(r.role,c.oid,p.privilege) AS allowed,
  has_table_privilege(r.role,c.oid,p.privilege||' WITH GRANT OPTION') AS grantable
@@ -77,19 +72,6 @@ export function assertV28EffectiveAcl(tableRows,columnRows) {
 // not complete erasure or group-relationship validity. Use additionally to catalog checks.
 export const V28_INTEGRITY_SQL = `SELECT NOT EXISTS(SELECT 1 FROM public.${V28_TABLE} d LEFT JOIN public.ulc_linz_membership m ON m.identity_id=d.identity_id AND m.organization_id=d.organization_id WHERE m.identity_id IS NULL) AS tenant_bound,
  NOT EXISTS(SELECT 1 FROM public.${V28_TABLE} WHERE revision<1 OR role_revision<0) AS revisions_valid`;
-// Same-account projection for a future protected export. Never pass arbitrary actor
-// or group IDs into logs. Must run behind existing authenticated operator+audit transaction.
-export const V28_EXPORT_SQL = `SELECT module_key,revision,role_revision,state,level,scope,created_at FROM public.${V28_TABLE} WHERE organization_id=$1 AND identity_id=$2 ORDER BY module_key,revision`;
-// Retention candidate: only superseded revisions removed; latest (including none/pending)
-// preserved so a stale active grant cannot reappear. The cutoff is the existing 12-month policy.
-// Must be invoked only by the protected retention service, not the application role.
-export const V28_RETENTION_SQL = `WITH old_rows AS (
- DELETE FROM public.${V28_TABLE} d WHERE d.created_at<$1::timestamptz-interval '12 months'
- AND EXISTS(SELECT 1 FROM public.${V28_TABLE} n WHERE n.identity_id=d.identity_id AND n.organization_id=d.organization_id AND n.module_key=d.module_key AND n.revision>d.revision) RETURNING 1
-), redact AS (
- UPDATE public.${V28_TABLE} d SET actor_principal_id=NULL WHERE d.created_at<$1::timestamptz-interval '12 months' AND d.actor_principal_id IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM public.${V28_TABLE} n WHERE n.identity_id=d.identity_id AND n.organization_id=d.organization_id AND n.module_key=d.module_key AND n.revision>d.revision) RETURNING 1
-) SELECT (SELECT count(*) FROM old_rows)+(SELECT count(*) FROM redact) AS count`;
 // Deliberate hard stop: neither a caller-supplied boolean nor a digest of a self-written
 // manifest is independently verified release evidence. No live admission until the canonical
 // runner verifies actual CI, review, receipt, ACL and compatibility, and exact integration.

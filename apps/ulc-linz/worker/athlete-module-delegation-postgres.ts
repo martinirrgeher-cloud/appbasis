@@ -10,6 +10,8 @@ import {
   type AthleteDelegationModule, type AthleteDelegationRevision, type AthleteDelegationRead,
 } from "./athlete-module-delegation";
 
+import { ulcV28CatalogShapeSql } from "./v28-schema-contract";
+
 const TABLE = "public.ulc_linz_athlete_module_delegation";
 const idOk = (v: string) => typeof v === "string" && v.length > 0 && v.length <= 200 && v.trim() === v && !/[\x00-\x1f\x7f]/.test(v);
 function fail(code: "INVALID" | "DENIED" | "STALE" | "UNAVAILABLE"): never { throw new AthleteVideoAccessError(code); }
@@ -19,9 +21,15 @@ function fail(code: "INVALID" | "DENIED" | "STALE" | "UNAVAILABLE"): never { thr
  * if someone creates a relation with the expected name but wrong shape/ACL. */
 export async function athleteDelegationSchemaReady(tx: PermissionPostgresClient): Promise<boolean> {
   const rows = await tx.unsafe(`SELECT CASE WHEN to_regclass('${TABLE}') IS NULL THEN false ELSE
-    has_table_privilege(current_user,to_regclass('${TABLE}'),'SELECT')
+    (${ulcV28CatalogShapeSql()})
+    AND has_table_privilege(current_user,to_regclass('${TABLE}'),'SELECT')
     AND has_table_privilege(current_user,to_regclass('${TABLE}'),'INSERT')
-    AND NOT has_table_privilege(current_user,to_regclass('${TABLE}'),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    AND NOT has_table_privilege(current_user,to_regclass('${TABLE}'),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass('${TABLE}') AND a.attnum>0 AND NOT a.attisdropped
+      AND (has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE,REFERENCES')
+        OR has_column_privilege(current_user,a.attrelid,a.attnum,'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')))
+    AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p
+      WHERE has_table_privilege(current_user,to_regclass('${TABLE}'),p||' WITH GRANT OPTION'))
     AND NOT EXISTS (SELECT 1 FROM pg_class c
       CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
       WHERE c.oid=to_regclass('${TABLE}') AND acl.grantee=0)
