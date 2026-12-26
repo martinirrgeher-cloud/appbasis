@@ -88,3 +88,30 @@ groups, stale revisions, no capability changes, identity/tenant binding and inac
 pending records. Do not treat this as a functional module implementation or activate
 V28 merely because the source SQL and mocked service compile. Complete the integrations
 listed above and an independently reviewed V28 lifecycle/release admission first.
+
+## AP24 continuation: configuration UI and scoped collection source
+
+The draft now mounts the same-organization administrator-only
+`GET/POST /api/admin/users/:identityId/module-delegation` endpoint via the
+existing authenticated administrator access service and the transaction-bound
+V28 storage service. JSON writes are bounded, CSRF-origin checked, revision
+checked, and returned with private/no-store caching. The editor appears only
+when the service supplies a configuration-only result; it explicitly marks
+every saved choice as **inactive** and keeps effective legacy module rights,
+role changes, and V27 VideoLab separate. It supports explicit group selection
+and fixed shared/personal scopes. Unavailable schema leaves the old UI intact.
+
+The subject collection source now supplies a transaction-bound predicate
+validated against the authoritative current role revision, active assignment
+and effective view capability. The predicate joins active tenant membership,
+active subjects, explicit self links or active current group membership before
+returning IDs; installed subject module queries must apply that predicate
+directly, not reuse an old ID list as authorization. No collection result
+authorizes writes, exports or more data fields. The PUBLIC ACL probe uses
+PostgreSQL ACL entries (grantee 0), not a pseudo-role lookup.
+
+Still blocked: no active revision writer, no atomic capability changes, no
+individual module route/filter and write-actor integrations or corresponding
+real database tests. No V28 DDL was executed and no existing rights changed.
+V28 compatibility/release admission and protected privacy/backup/restore
+coverage remain outstanding. Keep this PR in draft; do not activate or merge.

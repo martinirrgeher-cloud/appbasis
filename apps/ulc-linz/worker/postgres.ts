@@ -1,3 +1,4 @@
+import { PostgresAthleteModuleDelegation } from "./athlete-module-delegation-postgres";
 import { PostgresUlcUserRoleChange, assertAthleteRoleReservationAvailable } from "./user-role-change";
 import { PostgresAthleteVideoLabAccess } from "./athlete-videolab-access";
 import { AthleteVideoLabHttp } from "./athlete-videolab-http";
@@ -157,6 +158,7 @@ export interface GeneratedPostgresApplicationRuntime {
   videoLab?: PostgresUlcVideoLabRepository;
   userRoleChange?: PostgresUlcUserRoleChange;
   athleteVideoLabAccess?: PostgresAthleteVideoLabAccess;
+  athleteModuleDelegation?: PostgresAthleteModuleDelegation;
   athleteVideoLabHttp?: AthleteVideoLabHttp;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
   trainingBlocksAccess: UlcLinzTrainingBlocksAccessService;
@@ -909,6 +911,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       userRoleChange: new PostgresUlcUserRoleChange(applicationSql),
       athleteVideoLabAccess: new PostgresAthleteVideoLabAccess(applicationSql),
+      athleteModuleDelegation: new PostgresAthleteModuleDelegation(applicationSql),
       athleteVideoLabHttp: new AthleteVideoLabHttp(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,

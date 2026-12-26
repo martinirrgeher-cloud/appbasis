@@ -1,6 +1,9 @@
 import { can, capabilityId, PostgresPermissionStore, principalId, type PermissionPostgresClient } from "@appbasis/permissions";
 import { AthleteVideoAccessError, lockVideoActor, type AthleteAccessSql } from "./athlete-videolab-access";
-import { UlcLinzAuthorizationDeniedError } from "./authorization";
+import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
+import { assertIdentityActionAllowed } from "@appbasis/identity/access";
+import { ATHLETE_SCOPED_MODULES, type AthleteScopeAssignment } from "./athlete-module-scope";
+import { athleteSubjectScopeSql } from "./athlete-subject-scope-sql";
 import {
   ATHLETE_DELEGATION_MODULES, parseAthleteDelegationChange, parseAthleteDelegationRevision,
   type AthleteDelegationModule, type AthleteDelegationRevision, type AthleteDelegationRead,
@@ -18,7 +21,9 @@ export async function athleteDelegationSchemaReady(tx: PermissionPostgresClient)
     has_table_privilege(current_user,to_regclass('${TABLE}'),'SELECT')
     AND has_table_privilege(current_user,to_regclass('${TABLE}'),'INSERT')
     AND NOT has_table_privilege(current_user,to_regclass('${TABLE}'),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-    AND NOT has_table_privilege('public',to_regclass('${TABLE}'),'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    AND NOT EXISTS (SELECT 1 FROM pg_class c
+      CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
+      WHERE c.oid=to_regclass('${TABLE}') AND acl.grantee=0)
     AND NOT pg_has_role(current_user,(SELECT relowner FROM pg_class WHERE oid=to_regclass('${TABLE}')),'MEMBER')
     AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('${TABLE}') AND contype='p' AND convalidated
       AND pg_get_constraintdef(oid)='PRIMARY KEY (identity_id, module_key, revision)')
@@ -67,6 +72,58 @@ export function bindAthleteDelegationReader(tx: PermissionPostgresClient): Athle
     }
     return { currentRoleRevision:await currentRoleRevision(tx,organizationId,identityId), latest };
   } };
+}
+
+/** Transaction-bound collection scope for subject modules. Locks the same
+ * actor/role/principal as administration; the SQL predicate revalidates the
+ * current subject and group relationships before returning IDs. This is not
+ * permission to access unrelated fields, group aggregate data or a write.
+ * Module-specific queries must apply the predicate directly to every data
+ * query in this transaction (not use a previously returned ID list as authority);
+ * keep their original field minimization and write-side locks.
+ */
+export async function prepareDelegatedAthleteSubjectFilter(
+  tx: PermissionPostgresClient,
+  current: UlcLinzCurrentIdentity,
+  organizationId: string,
+  moduleKey: AthleteDelegationModule,
+  firstParameter: number,
+): Promise<Readonly<{predicate:string;parameters:string[]}>> {
+  assertIdentityActionAllowed(current,"application");
+  if (current.access!=="full" || current.identity.accountStatus!=="active" ||
+      current.identity.disabledAt!==null || current.identity.mustChangePassword!==false ||
+      !idOk(organizationId) || !idOk(current.identity.identityId) ||
+      !ATHLETE_DELEGATION_MODULES.includes(moduleKey) || ATHLETE_SCOPED_MODULES[moduleKey]!=="subject") return fail("DENIED");
+  const identityId=current.identity.identityId;
+  await lockVideoActor(tx,identityId,"athlete",organizationId);
+  const permissions=new PostgresPermissionStore(tx);
+  if (!await can(permissions,{principalId:principalId(identityId),capability:capabilityId("ulc-linz:module:"+moduleKey+":view")})) return fail("DENIED");
+  const result=await bindAthleteDelegationReader(tx).readCurrentDelegation({organizationId,identityId,moduleKey});
+  if (!result?.latest) return fail("DENIED");
+  const row=parseAthleteDelegationRevision(result.latest);
+  if(row.identityId!==identityId||row.organizationId!==organizationId||row.moduleKey!==moduleKey||
+     row.roleRevision!==result.currentRoleRevision||row.level==="none")return fail("DENIED");
+  const assignment:AthleteScopeAssignment={identityId,organizationId,moduleKey,scope:row.scope};
+  return athleteSubjectScopeSql(assignment,moduleKey,organizationId,firstParameter);
+}
+
+/** A minimal actual scoped read. The result is not authority for any later
+ * request or data query: group and subject relations can change concurrently. */
+export async function readDelegatedAthleteSubjectIds(
+  tx: PermissionPostgresClient,
+  current: UlcLinzCurrentIdentity,
+  organizationId: string,
+  moduleKey: AthleteDelegationModule,
+): Promise<readonly string[]> {
+  const filter=await prepareDelegatedAthleteSubjectFilter(tx,current,organizationId,moduleKey,2);
+  // No group or subject IDs from HTTP are interpolated into the SQL.
+  const rows=await tx.unsafe(`SELECT a.id FROM public.appbasis_athlete a
+    WHERE a.organization_id=$1 AND ${filter.predicate} ORDER BY a.id`,
+    [organizationId,...filter.parameters]);
+  const ids:string[]=[];
+  for(const item of rows){if(typeof item.id!=="string"||!idOk(item.id))return fail("UNAVAILABLE");ids.push(item.id);}
+  if(new Set(ids).size!==ids.length)return fail("UNAVAILABLE");
+  return Object.freeze(ids);
 }
 
 /** Source-only candidate for the explicit administrator configuration store.

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { athleteDelegationSchemaReady, bindAthleteDelegationReader, PostgresAthleteModuleDelegation } from "../worker/athlete-module-delegation-postgres";
+import { athleteDelegationSchemaReady, bindAthleteDelegationReader, PostgresAthleteModuleDelegation, readDelegatedAthleteSubjectIds } from "../worker/athlete-module-delegation-postgres";
 import { lockVideoActor, type AthleteAccessSql } from "../worker/athlete-videolab-access";
+import type { UlcLinzCurrentIdentity } from "../worker/authorization";
 import { can, type PermissionPostgresClient } from "@appbasis/permissions";
 
 vi.mock("../worker/athlete-videolab-access", async importOriginal => ({
@@ -29,6 +30,7 @@ function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupE
       return [{revision:parameters[3]}];
     }
     if(query.includes("SELECT id,name FROM public.appbasis_training_group"))return [{id:"g1",name:"U12"}];
+    if(query.includes("SELECT a.id FROM public.appbasis_athlete"))return [{id:"subject-1"}];
     throw new Error("Unexpected query: "+query);
   });
   const client={unsafe} as PermissionPostgresClient;
@@ -85,4 +87,27 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
     await expect(read.readCurrentDelegation({organizationId:org,identityId:target,moduleKey:"u12"})).resolves.toEqual({currentRoleRevision:0,latest:{identityId:target,organizationId:org,...config,revision:1}});
     await expect(read.readCurrentDelegation({organizationId:"foreign",identityId:target,moduleKey:"u12"})).rejects.toMatchObject({code:"DENIED"});
   });
+  it("uses a bound, explicit subject collection query; denies pending, stale, unauthorized or non-subject use",async()=>{
+    const f=fixture();
+    const current:UlcLinzCurrentIdentity={
+      identity:{identityId:target,username:"athlete",displayName:"Athlete",contactEmail:null,personId:null,mustChangePassword:false,createdAt:new Date(0),updatedAt:new Date(0),passwordChangedAt:new Date(0),disabledAt:null,accountStatus:"active"},
+      access:"full",sessionToken:"test"
+    };
+    await f.service.adminConfiguration(org,actor,target,config);
+    await expect(readDelegatedAthleteSubjectIds(f.client,current,org,"u12")).rejects.toMatchObject({code:"DENIED"});
+    expect(f.queries.some(q=>q.query.includes("SELECT a.id FROM public.appbasis_athlete"))).toBe(false);
+    f.rows[0]!.state="active";
+    await expect(readDelegatedAthleteSubjectIds(f.client,current,org,"u12")).resolves.toEqual(["subject-1"]);
+    const query=f.queries.find(q=>q.query.includes("SELECT a.id FROM public.appbasis_athlete"))!;
+    expect(query.query).toContain("a.organization_id=$1");
+    expect(query.query).toContain("ag.group_id IN (SELECT jsonb_array_elements_text($3::jsonb))");
+    expect(query.query).toContain("ag.ended_on");
+    expect(query.parameters).toEqual([org,target,JSON.stringify(["g1"])]);
+    f.rows[0]!.role_revision=2;
+    await expect(readDelegatedAthleteSubjectIds(f.client,current,org,"u12")).rejects.toMatchObject({code:"DENIED"});
+    await expect(readDelegatedAthleteSubjectIds(f.client,current,org,"countdown")).rejects.toMatchObject({code:"DENIED"});
+    vi.mocked(can).mockResolvedValueOnce(false);
+    await expect(readDelegatedAthleteSubjectIds(f.client,current,org,"u12")).rejects.toMatchObject({code:"DENIED"});
+  });
+
 });

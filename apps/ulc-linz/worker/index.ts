@@ -1,3 +1,4 @@
+import { athleteDelegationAdminHttp } from "./athlete-module-delegation-http";
 import { AthleteVideoAccessError } from "./athlete-videolab-access";
 import {
   ATHLETE_CAPABILITIES,
@@ -467,6 +468,21 @@ export function createGeneratedWorker(
           response = await userAdminOverviewResponse(request, runtime, url);
         } else if (/^\/api\/admin\/users\/[^/]+\/role-change$/.test(url.pathname)) {
           response = await userRoleChangeResponse(request,runtime,url);
+        } else if (/^\/api\/admin\/users\/[^/]+\/module-delegation$/.test(url.pathname)) {
+          const delegationRuntime = runtime;
+          const identityHttp = createIdentityHttpHandlers({identity: delegationRuntime.identity, secureCookies: url.protocol === "https:"});
+          response = await athleteDelegationAdminHttp(request, url, {
+            authorize: async () => {
+              const current = await identityHttp.resolveCurrentIdentity(request);
+              if (current instanceof Response) return current;
+              try { return await delegationRuntime.trainerIdentityAccess.assertAdminAccess(current); }
+              catch (error) {
+                if (isPasswordChangeRequiredError(error)) return identityHttp.identityErrorResponse(error);
+                throw error;
+              }
+            },
+            service: delegationRuntime.athleteModuleDelegation,
+          });
         } else if (/^\/api\/admin\/users\/[^/]+\/videolab-access$/.test(url.pathname)) {
           response = await athleteVideoLabAdminResponse(request,runtime,url);
         } else if (/^\/api\/admin\/users\/[^/]+\/access$/.test(url.pathname)) {

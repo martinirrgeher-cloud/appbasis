@@ -764,7 +764,7 @@ function updateUserAdminAccessDraft() {
 
 function closeUserAdminAccess(force = false) {
   if (!force && userAdminBusy) return;
-  if (!force && (userAdminAccessHasChanges() || userAdminAccessSnapshot?.videoLabDraftDirty) &&
+  if (!force && (userAdminAccessHasChanges() || userAdminAccessSnapshot?.videoLabDraftDirty || userAdminAccessSnapshot?.delegationDraftDirty) &&
     !window.confirm("Ungespeicherte Modulrechte verwerfen?")) return;
   if (userAdminElements.accessEditor?.open) userAdminElements.accessEditor.close();
   userAdminAccessSnapshot = null;
@@ -795,6 +795,15 @@ async function openUserAdminAccess(identityId) {
       } catch (error) {
         if (generation !== userAdminGeneration) return;
         userAdminAccessSnapshot.videoLabUnavailable = true;
+      }
+      try {
+        const configuration = await requestJson("/api/admin/users/" + encodeURIComponent(identityId) + "/module-delegation");
+        if (generation !== userAdminGeneration) return;
+        if (configuration?.status === "configuration-only" && Array.isArray(configuration.modules) && Array.isArray(configuration.groups))
+          userAdminAccessSnapshot.delegation = configuration;
+      } catch {
+        if (generation !== userAdminGeneration) return;
+        // V27 or unavailable schema: leave the current effective rights UI unchanged.
       }
     }
     userAdminAccessReadFailures.delete(identityId);
@@ -936,7 +945,10 @@ function renderUserAdminAccess() {
     }
     userAdminElements.accessList.append(row);
   }
-  if (snapshot.sourceRole === "athlete" && snapshot.editable) renderAthleteVideoLabEditor(snapshot);
+  if (snapshot.sourceRole === "athlete" && snapshot.editable) {
+    renderAthleteDelegationEditor(snapshot);
+    renderAthleteVideoLabEditor(snapshot);
+  }
   if (snapshot.editable && ["athlete","trainer"].includes(snapshot.sourceRole)) renderUserRoleChange(snapshot);
   updateUserAdminAccessDraft();
 }
@@ -948,7 +960,7 @@ function renderUserRoleChange(snapshot) {
   open.textContent = snapshot.sourceRole === "athlete" ? "Zum Trainer wechseln" : "Zum Athleten wechseln";
   panel.append(open); userAdminElements.accessList.append(panel);
   const path = "/api/admin/users/" + encodeURIComponent(snapshot.userId) + "/role-change";
-  const clean = () => !userAdminAccessHasChanges() && !snapshot.videoLabDraftDirty;
+  const clean = () => !userAdminAccessHasChanges() && !snapshot.videoLabDraftDirty && !snapshot.delegationDraftDirty;
   open.addEventListener("click", async () => {
     if (userAdminBusy || userAdminAccessSnapshot !== snapshot) return;
     if (!clean()) { showMessage(userAdminElements.accessMessage, "Bitte zuerst die offenen Rechteänderungen speichern oder verwerfen."); return; }
@@ -989,6 +1001,71 @@ function renderUserRoleChange(snapshot) {
       if (generation === userAdminGeneration) showMessage(userAdminElements.accessMessage, "Rollenwechsel derzeit nicht verfügbar.");
     } finally { if (generation === userAdminGeneration) { userAdminBusy = false; open.disabled = false; updateUserAdminControls(); } }
   });
+}
+
+function renderAthleteDelegationEditor(snapshot) {
+  const data = snapshot.delegation;
+  if (!data || data.status !== "configuration-only" || !data.modules.length) return;
+  const panel = document.createElement("section"); panel.className = "card";
+  const heading = document.createElement("h3"); heading.textContent = "Erweiterte Athletenrechte · Entwurf"; panel.append(heading);
+  const note = document.createElement("p");
+  note.textContent = "Diese Einstellungen sind noch nicht aktiv. Die bisherigen Modulrechte bleiben unverändert.";
+  panel.append(note);
+  function selectField(parent,labelText,options) {
+    const label = document.createElement("label"), select = document.createElement("select");
+    label.textContent = labelText;
+    for (const [key,text] of options) {
+      const option = document.createElement("option"); option.value=key; option.textContent=text; select.append(option);
+    }
+    label.append(select); parent.append(label); return select;
+  }
+  const modules = data.modules;
+  const moduleSelect = selectField(panel,"Modul",modules.map(m=>[m.moduleKey,snapshot.modules.find(x=>x.key===m.moduleKey)?.label || m.moduleKey]));
+  const fields = document.createElement("fieldset"); panel.append(fields);
+  let current = modules[0];
+  function renderFields() {
+    fields.replaceChildren();
+    const level = selectField(fields,"Vorgesehener Zugriff",[["none","Kein Zugriff"],["view","Lesen"],["edit","Bearbeiten"]]);
+    level.value=current.level;
+    const shared = ["exercise_catalog","training_blocks"].includes(current.moduleKey);
+    const personal = current.moduleKey==="countdown";
+    const scope = selectField(fields,"Datenbereich",shared?[["shared","Gemeinsamer Katalog"]]:personal?[["personal","Persönlich"]]:[["own","Eigene Daten"],["groups","Ausgewählte Gruppen"],["organization","Gesamter Verein"]]);
+    scope.value=current.scope?.kind || (shared?"shared":personal?"personal":"own");
+    const groups = document.createElement("fieldset");
+    const legend = document.createElement("legend"); legend.textContent="Trainingsgruppen"; groups.append(legend);
+    const checks=[];
+    for(const group of data.groups){
+      const label=document.createElement("label"), checkbox=document.createElement("input");
+      checkbox.type="checkbox";checkbox.value=group.id;checkbox.checked=(current.scope?.groupIds||[]).includes(group.id);
+      label.append(checkbox,document.createTextNode(String(group.name)));groups.append(label);checks.push(checkbox);
+    }
+    fields.append(groups);
+    function visibility(){scope.disabled=level.value==="none"||shared||personal;groups.hidden=level.value==="none"||scope.value!=="groups";}
+    visibility(); level.addEventListener("change",visibility); scope.addEventListener("change",visibility);
+    const save=document.createElement("button");save.type="button";save.className="button button--primary";save.textContent="Entwurf speichern";
+    save.addEventListener("click",async()=>{
+      if(userAdminBusy||userAdminAccessSnapshot!==snapshot)return;
+      if(userAdminAccessHasChanges()||snapshot.videoLabDraftDirty){showMessage(userAdminElements.accessMessage,"Bitte andere Rechteänderungen zuerst speichern oder verwerfen.");return;}
+      const selectedScope=level.value==="none"?null:scope.value==="groups"?{kind:"groups",groupIds:checks.filter(c=>c.checked).map(c=>c.value)}:{kind:scope.value};
+      if(selectedScope?.kind==="groups"&&!selectedScope.groupIds.length){showMessage(userAdminElements.accessMessage,"Bitte mindestens eine Gruppe auswählen.");return;}
+      const generation=userAdminGeneration;userAdminBusy=true;fields.disabled=true;moduleSelect.disabled=true;updateUserAdminControls();
+      try{
+        await requestJson("/api/admin/users/"+encodeURIComponent(snapshot.userId)+"/module-delegation",{method:"POST",body:JSON.stringify({moduleKey:current.moduleKey,revision:current.revision,roleRevision:current.roleRevision,level:level.value,scope:selectedScope})});
+        if(generation!==userAdminGeneration)return;
+        closeUserAdminAccess(true);showMessage(userAdminElements.success,"Entwurf gespeichert. Die bisherigen Rechte bleiben unverändert.");
+      }catch(error){if(generation===userAdminGeneration)showMessage(userAdminElements.accessMessage,error?.status===409?"Rechte wurden inzwischen geändert. Bitte erneut öffnen.":"Entwurf konnte nicht gespeichert werden.");}
+      finally{if(generation===userAdminGeneration){userAdminBusy=false;fields.disabled=false;moduleSelect.disabled=false;updateUserAdminControls();}}
+    });
+    fields.append(save);
+  }
+  fields.addEventListener("change",()=>{snapshot.delegationDraftDirty=true;});
+  moduleSelect.addEventListener("change",()=>{
+    if(userAdminBusy||userAdminAccessSnapshot!==snapshot){moduleSelect.value=current.moduleKey;return;}
+    if(snapshot.delegationDraftDirty&&!window.confirm("Ungespeicherten Entwurf verwerfen?")){moduleSelect.value=current.moduleKey;return;}
+    const next=modules.find(m=>m.moduleKey===moduleSelect.value);if(!next){moduleSelect.value=current.moduleKey;return;}
+    snapshot.delegationDraftDirty=false;current=next;renderFields();
+  });
+  renderFields(); userAdminElements.accessList.append(panel);
 }
 
 function renderAthleteVideoLabEditor(snapshot) {
@@ -1042,7 +1119,7 @@ function renderAthleteVideoLabEditor(snapshot) {
   const save = document.createElement("button");save.type="button";save.className="button button--primary";save.textContent="VideoLab-Rechte speichern";
   save.addEventListener("click",async()=>{
     if(userAdminBusy||userAdminAccessSnapshot!==snapshot)return;
-    if(userAdminAccessHasChanges()){showMessage(userAdminElements.accessMessage,"Bitte andere Modulrechte zuerst speichern oder verwerfen.");return;}
+    if(userAdminAccessHasChanges() || snapshot.delegationDraftDirty){showMessage(userAdminElements.accessMessage,"Bitte andere Modulrechte zuerst speichern oder verwerfen.");return;}
     const a=connection.read(), b=level.value==="none"?null:stats.read();
     if([a,b].some(s=>s?.kind==="groups"&&!s.groupIds.length)){showMessage(userAdminElements.accessMessage,"Bitte mindestens eine Gruppe auswählen.");return;}
     const generation=userAdminGeneration;userAdminBusy=true;save.disabled=true;updateUserAdminControls();
@@ -1078,7 +1155,7 @@ async function saveUserAdminAccess(event) {
   event.preventDefault();
   if (!userAdminReady || userAdminBusy || !userAdminAccessSnapshot?.editable) return;
   if (!userAdminAccessHasChanges()) return;
-  if(userAdminAccessSnapshot.videoLabDraftDirty && !window.confirm("Ungespeicherte VideoLab-Rechte verwerfen und übrige Modulrechte speichern?"))return;
+  if((userAdminAccessSnapshot.videoLabDraftDirty || userAdminAccessSnapshot.delegationDraftDirty) && !window.confirm("Ungespeicherte individuelle Datenfreigaben verwerfen und übrige Modulrechte speichern?"))return;
   const snapshot = userAdminAccessSnapshot;
   const generation = userAdminGeneration;
   const selects = [...(userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || [])];
