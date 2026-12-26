@@ -78,8 +78,14 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     // can append it. Roll it back; this is a finding, not a DB tenant PASS.
     await tx.unsafe('SAVEPOINT ap24_v28_tenant');
     await tx.unsafe(insert,[a,neighbor,'training_planning',1,'view','{"kind":"own"}',actor,now]);
+    // The test runtime has only V28 table grants; membership reads are not
+    // part of that ACL. Verify the denial before using the disposable owner
+    // to inspect the uncommitted drift without granting otherwise unused rights.
+    await denied(tx,V28_INTEGRITY_SQL);
+    await tx.unsafe('RESET ROLE');
     await integrity((s,p)=>tx.unsafe(s,p),false);
     await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_tenant');await tx.unsafe('RELEASE SAVEPOINT ap24_v28_tenant');
+    // Rolling back also restores the role active at the savepoint.
     await tx.unsafe('RESET ROLE');
     await tx.unsafe('SET LOCAL ROLE '+roles.backup);
     assert.equal((await tx.unsafe('SELECT count(*)::int AS count FROM '+relation))[0]?.count,4);
