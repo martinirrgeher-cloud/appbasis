@@ -87,6 +87,11 @@ export const SOURCE_POLICY_PATHS=Object.freeze([
   "tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs",
   "tooling/ulc-linz-v27-release-readiness.mjs",
   "tooling/ulc-linz-v27-retention-hyperdrive.mjs",
+  "tooling/ulc-linz-v28-*.mjs",
+  "apps/ulc-linz/worker/v28-*.ts",
+  "apps/ulc-linz/worker/athlete-v28-*.ts",
+  "apps/ulc-linz/worker/athlete-module-delegation*.ts",
+  "apps/ulc-linz/test/athlete-v28-*.test.ts",
   ...LEGACY_SOURCE_POLICY_PATHS.slice(2),
 ]);
 // Last Main before the B42-P1 expansion. Only its proven ancestors use

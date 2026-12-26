@@ -1,3 +1,5 @@
+import {candidateV28Inventory,V28_INTEGRITY_SQL} from "./ulc-linz-v28-admission-candidate.mjs";
+import {ulcV28CatalogShapeSql,ulcV28FingerprintPinned,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL} from "../apps/ulc-linz/worker/v28-schema-contract.ts";
 import {readUlcSchemaCatalog} from "./ulc-linz-production-only-schema-catalog.mjs";
 import { ULC_V27_RESTORE_STRUCTURE_SQL } from "./ulc-linz-v27-restore-shape.mjs";
 import { readFileSync } from "node:fs";
@@ -46,6 +48,48 @@ export function ulcK2OwnerSchemaSql(databaseName) {
   return minimum+" AND (("+v27+" IS NULL AND (("+count+"<="+catalog[24].tableCount+" AND "+probe+" IS NULL) OR ("+count+"="+catalog[26].tableCount+" AND "+probe+" IS TRUE))) OR ("+count+"="+catalog[27].tableCount+" AND "+probe+" IS TRUE AND "+v27+" IS TRUE))";
 }
 
+/** Explicit V28-only source path. Historical workflows continue to call the
+ * legacy functions. This mode cannot generate an executable query until the
+ * independent catalog fingerprint has been pinned in reviewed source. */
+function v28K2Predicate(shape) {
+  const inventory=candidateV28Inventory(readUlcSchemaCatalog(27)[27]);
+  const names=inventory.tables.map(t=>"'"+t.replaceAll("'","''")+"'").join(",");
+  return "((SELECT array_agg(tablename::text ORDER BY tablename::text COLLATE \"C\") FROM pg_catalog.pg_tables WHERE schemaname='public')=ARRAY["+names+"]::text[] AND ("+shape+") AND (SELECT v.tenant_bound AND v.revisions_valid FROM ("+V28_INTEGRITY_SQL+") v))";
+}
+function v28BackupOwnerSql(extra) {
+  return ulcRequiredOwnerSchemaSql()+" AND ("+ULC_AP15_RESTORE_STRUCTURE_SQL+") IS TRUE AND ("+ULC_V27_RESTORE_STRUCTURE_SQL+") IS TRUE AND "+extra;
+}
+export function ulcV28BackupOwnerSchemaSql(databaseName) {
+  if(databaseName!=="neondb")throw Error("K2 V28 STOP: production database binding required.");
+  if(!ulcV28FingerprintPinned())throw Error("K2 V28 STOP: independently reproduced catalog fingerprint missing.");
+  return v28BackupOwnerSql(v28K2Predicate(ulcV28CatalogShapeSql()));
+}
+export function ulcV28RestoreIntegritySql(databaseName) {
+  if(databaseName!=="neondb")throw Error("K2 V28 STOP: production database binding required.");
+  if(!ulcV28FingerprintPinned())throw Error("K2 V28 STOP: independently reproduced catalog fingerprint missing.");
+  return restoreIntegritySql(databaseName,v28K2Predicate(ulcV28CatalogShapeSql()));
+}
+
+/**
+ * Read-only CI rehearsal of the exact V28 K2 predicates, not an admission,
+ * backup execution, production schema pin or restore-promotion path.
+ * Both the requested and actual database must be in the existing disposable
+ * K2 namespace, using the local rehearsal owner and a read-only transaction.
+ * The reference is test evidence only; live V28 entrypoints still require
+ * the independently reviewed immutable source seal above.
+ */
+export function ulcV28IsolatedK2EvidenceSql({databaseName,phase,referenceSha256}={}) {
+  if(typeof databaseName!=="string"||!/^ulc_k2_integrity_[0-9a-f]{12}$/.test(databaseName)
+    ||typeof referenceSha256!=="string"||! /^[0-9a-f]{64}$/.test(referenceSha256)
+    ||!["backup","restore"].includes(phase))throw Error("K2 V28 isolated evidence input denied.");
+  const shape="("+V28_TENANT_FENCE_SQL+") AND COALESCE((SELECT encode(sha256(convert_to(v.catalog,'UTF8')),'hex')='"+referenceSha256+"' FROM ("+V28_CATALOG_SQL+") v),FALSE)";
+  const extra=v28K2Predicate(shape);
+  const proof=phase==="backup"
+    ? v28BackupOwnerSql(extra)
+    : restoreIntegritySql("neondb",extra);
+  return "SELECT CASE WHEN current_database()='"+databaseName+"' AND current_user='postgres' AND session_user='postgres' AND current_setting('transaction_read_only')='on' THEN COALESCE((SELECT proof.ready FROM ("+proof+") AS proof(ready)),FALSE) ELSE FALSE END AS isolated_integrity_ok";
+}
+
 /**
  * The K2 archive and isolated restore deliberately omit source ACLs. PostgreSQL
  * therefore assigns default PUBLIC EXECUTE to restored functions. Reconstruct
@@ -88,6 +132,9 @@ export function ulcOfflineRestoreFenceAclSql(){
  * It is NOT a row-by-row/source snapshot, media, ACL or privacy proof.
  */
 export function ulcRestoreIntegritySql(databaseName) {
+  return restoreIntegritySql(databaseName);
+}
+function restoreIntegritySql(databaseName,v28Predicate) {
   const name = assertUlcDatabaseName(databaseName);
   const owners = "(" + ulcRequiredOwnerSchemaSql().replace(/^SELECT\s+/, "") + ")";
   if (name !== "neondb") return "SELECT " + owners + " AS restored_integrity_ok";
@@ -246,9 +293,9 @@ export function ulcRestoreIntegritySql(databaseName) {
     ${publicTables}=${catalog[24].tableCount} AND k2_option_shape)) AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))) OR (
     k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[26].tableCount} AND k2_profile_shape IS TRUE AND k2_option_shape AND
     k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
-  const tableShape=`((k2_v27_shape IS NULL AND ${historicalAndV26}) OR (
+  const tableShape=v28Predicate===undefined?`((k2_v27_shape IS NULL AND ${historicalAndV26}) OR (
     k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[27].tableCount} AND k2_profile_shape IS TRUE AND k2_option_shape AND
-    k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
+    k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`:`(k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=82 AND k2_profile_shape IS TRUE AND k2_option_shape AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape AND ${v28Predicate})`;
   // One-row named expressions preserve SQL three-valued predicates and the
   // exact historical truth table without repeating their long catalog text.
   // NOT MATERIALIZED keeps the prior planner evaluation semantics. The query

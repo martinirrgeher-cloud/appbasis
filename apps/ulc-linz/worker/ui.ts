@@ -298,6 +298,15 @@ ${ULC_NETWORK_STATUS_HTML}
                 <small id="countdown-access-label">Berechtigung wird geprüft …</small>
               </article>
 
+              <article class="card dashboard-card" data-dashboard-view="useful" hidden>
+                <div>
+                  <p class="eyebrow">Videoanalyse</p>
+                  <h2>VideoLab</h2>
+                  <p>VideoLab verbinden, Messungen oder Stammdaten öffnen.</p>
+                </div>
+                <button class="button button--primary dashboard-action" type="button" data-open-view="useful">VideoLab öffnen</button>
+              </article>
+
               <article class="card dashboard-card dashboard-card--primary" data-dashboard-view="masterdata" hidden>
                 <div>
                   <p class="eyebrow">Organisation</p>
@@ -2926,6 +2935,7 @@ let videoLabStatisticsReady = false;
 let videoLabConnectionReady = false;
 let videoLabStatisticsEpoch = 0;
 let masterdataCanEdit = false;
+let masterdataDelegatedEdit = false;
 let masterdataGroupEditIds = [];
 let masterdataGroupOnly = false;
 let masterdataOptionsEnabled = false;
@@ -2942,6 +2952,7 @@ let selfRegistrationNoteDrafts = new Map();
 let selfRegistrationProxy = null;
 let selfRegistrationProxyRequestId = 0;
 let kindertrainingReady = false;
+let kindertrainingWriteAllowed = true;
 let kindertrainingLoading = false;
 let kindertrainingGroups = [];
 let kindertrainingSnapshot = null;
@@ -3650,6 +3661,7 @@ function resetMasterdataSessionState() {
   masterdataSessionGeneration += 1;
   masterdataReady = false;
   masterdataCanEdit = false;
+  masterdataDelegatedEdit = false;
   masterdataGroupEditIds = [];
   masterdataGroupOnly = false;
   setMasterdataOptionsEnabled(false);
@@ -3953,6 +3965,7 @@ async function bootstrapVideoLabStatistics() {
 async function bootstrapMasterdata() {
   masterdataReady = false;
   masterdataCanEdit = false;
+  masterdataDelegatedEdit = false;
   masterdataGroupEditIds = [];
   masterdataGroupOnly = false;
   setMasterdataOptionsEnabled(false);
@@ -3965,15 +3978,17 @@ async function bootstrapMasterdata() {
       payload?.module?.capabilities?.view === "athletes:view" &&
       payload?.module?.capabilities?.edit === "athletes:edit" &&
       payload?.access?.view === true;
-    masterdataCanEdit = masterdataReady && payload?.access?.edit === true;
+    masterdataDelegatedEdit = masterdataReady && payload?.access?.delegatedSubject===true && payload?.access?.edit===true;
+    masterdataCanEdit = masterdataReady && payload?.access?.edit === true && payload?.access?.delegatedSubject!==true;
     masterdataGroupEditIds = masterdataReady && payload?.access?.groupEdit === true && Array.isArray(payload?.access?.groupIds) ? payload.access.groupIds.filter(id=>typeof id==="string") : [];
-    masterdataGroupOnly = masterdataReady && payload?.access?.groupOnly === true;
+    masterdataGroupOnly = masterdataReady && (payload?.access?.groupOnly === true || payload?.access?.delegatedSubject===true);
     if (!masterdataReady) throw new Error("INVALID_MASTERDATA_CONTRACT");
     // Capability arrives with existing auth bootstrap; no extra login GET.
     setMasterdataOptionsEnabled(payload?.module?.optionsEnabled===true);
   } catch (error) {
     masterdataReady = false;
     masterdataCanEdit = false;
+  masterdataDelegatedEdit = false;
   masterdataGroupEditIds = [];
   masterdataGroupOnly = false;
     setMasterdataOptionsEnabled(false);
@@ -4271,7 +4286,7 @@ function refreshAppAvailability() {
     elements.masterdataAccessLabel.textContent = masterdataReady
       ? masterdataCanEdit
         ? "Lesen und Bearbeiten freigeschaltet."
-        : masterdataGroupEditIds.length ? "Personen in eigenen Gruppen bearbeiten." : "Nur Lesen freigeschaltet."
+        : masterdataDelegatedEdit ? "Freigegebene Athleten und Kontakte bearbeiten." : masterdataGroupEditIds.length ? "Personen in eigenen Gruppen bearbeiten." : "Nur Lesen freigeschaltet."
       : "Für deinen Benutzer derzeit nicht freigeschaltet.";
   }
 }

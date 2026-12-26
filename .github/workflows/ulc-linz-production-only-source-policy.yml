@@ -23,6 +23,11 @@ on:
       - "tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs"
       - "tooling/ulc-linz-v27-release-readiness.mjs"
       - "tooling/ulc-linz-v27-retention-hyperdrive.mjs"
+      - "tooling/ulc-linz-v28-*.mjs"
+      - "apps/ulc-linz/worker/v28-*.ts"
+      - "apps/ulc-linz/worker/athlete-v28-*.ts"
+      - "apps/ulc-linz/worker/athlete-module-delegation*.ts"
+      - "apps/ulc-linz/test/athlete-v28-*.test.ts"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
@@ -48,6 +53,11 @@ on:
       - "tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs"
       - "tooling/ulc-linz-v27-release-readiness.mjs"
       - "tooling/ulc-linz-v27-retention-hyperdrive.mjs"
+      - "tooling/ulc-linz-v28-*.mjs"
+      - "apps/ulc-linz/worker/v28-*.ts"
+      - "apps/ulc-linz/worker/athlete-v28-*.ts"
+      - "apps/ulc-linz/worker/athlete-module-delegation*.ts"
+      - "apps/ulc-linz/test/athlete-v28-*.test.ts"
       - ".github/workflows/ulc-linz-production-only-*.yml"
       - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
       - "releases/ulc-linz/production-only/current.json"
@@ -92,5 +102,6 @@ jobs:
           node --check tooling/ulc-linz-release-v2-admission.mjs
           node --test tooling/ulc-linz-production-only-contract.test.mjs \
             tooling/ulc-linz-production-only-workflow.test.mjs \
-            tooling/ulc-linz-release-v2-admission.test.mjs
+            tooling/ulc-linz-release-v2-admission.test.mjs \
+            tooling/ulc-linz-v28-admission-candidate.test.mjs
           test -z "$(git status --porcelain)"

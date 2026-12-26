@@ -124,7 +124,7 @@ describe("ULC E4D.5 compact mobile layout", () => {
   it("keeps athlete import disabled for read-only Stammdaten access", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain("let masterdataCanEdit = false;");
     expect(ULC_LINZ_APP_SCRIPT).toContain(
-      "masterdataCanEdit = masterdataReady && payload?.access?.edit === true;",
+      "masterdataCanEdit = masterdataReady && payload?.access?.edit === true && payload?.access?.delegatedSubject!==true;",
     );
     expect(ULC_LINZ_APP_SCRIPT).toContain(
       "!masterdataReady || !masterdataCanEdit || masterdataExchangeBusy",

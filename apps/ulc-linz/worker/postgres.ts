@@ -1,3 +1,6 @@
+import { PostgresAthleteSubjectModuleHttp, type SubjectModule } from "./athlete-subject-module-http";
+import { PostgresAthleteSharedModuleHttp, type SharedDelegatedModule } from "./athlete-shared-module-http";
+import { PostgresAthleteModuleDelegation } from "./athlete-module-delegation-postgres";
 import { PostgresUlcUserRoleChange, assertAthleteRoleReservationAvailable } from "./user-role-change";
 import { PostgresAthleteVideoLabAccess } from "./athlete-videolab-access";
 import { AthleteVideoLabHttp } from "./athlete-videolab-http";
@@ -157,6 +160,10 @@ export interface GeneratedPostgresApplicationRuntime {
   videoLab?: PostgresUlcVideoLabRepository;
   userRoleChange?: PostgresUlcUserRoleChange;
   athleteVideoLabAccess?: PostgresAthleteVideoLabAccess;
+  athleteModuleDelegation?: PostgresAthleteModuleDelegation;
+  athleteSharedModuleHttp?: PostgresAthleteSharedModuleHttp;
+  athleteSubjectModuleHttp?: PostgresAthleteSubjectModuleHttp;
+  athleteVerifiedPlanUsage?:boolean;
   athleteVideoLabHttp?: AthleteVideoLabHttp;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
   trainingBlocksAccess: UlcLinzTrainingBlocksAccessService;
@@ -898,6 +905,17 @@ export async function createGeneratedPostgresApplicationRuntime(
           : {},
       ),
     });
+    const subjectModules:SubjectModule[]=["athletes"];
+    if(exerciseCatalogOptions!==undefined&&verifiedBlockUsageMode){
+      subjectModules.push("training_planning");
+      if(options.trainingDocumentationRuntimeMode!==undefined)subjectModules.push("training_documentation");
+    }
+    if(options.trainingSessionWriteGuardMode==="require-live-training-actor-transaction")
+      subjectModules.push("u12","u14","kindertraining","irrgeher");
+    const sharedModules:SharedDelegatedModule[]=exerciseCatalogOptions===undefined?[]:[
+      "exercise_catalog",...(verifiedBlockUsageMode?["training_blocks" as SharedDelegatedModule]:[]),
+    ];
+    const admittedModules=[...subjectModules,...sharedModules,"countdown" as const];
     return Object.freeze({
       identity: identityRuntime.identity,
       permissions,
@@ -909,6 +927,10 @@ export async function createGeneratedPostgresApplicationRuntime(
       videoLab: new PostgresUlcVideoLabRepository(applicationSql),
       userRoleChange: new PostgresUlcUserRoleChange(applicationSql),
       athleteVideoLabAccess: new PostgresAthleteVideoLabAccess(applicationSql),
+      athleteModuleDelegation: new PostgresAthleteModuleDelegation(applicationSql,admittedModules),
+      athleteSubjectModuleHttp:new PostgresAthleteSubjectModuleHttp(applicationSql,subjectModules),
+      athleteVerifiedPlanUsage:verifiedBlockUsageMode,
+      athleteSharedModuleHttp: new PostgresAthleteSharedModuleHttp(applicationSql,sharedModules),
       athleteVideoLabHttp: new AthleteVideoLabHttp(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,
@@ -922,7 +944,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       trainerIdentityAccess,
       userAdminOverview: new PostgresUlcLinzUserAdminOverview(applicationSql),
       userAdminAccounts: new UlcLinzUserAccountService(applicationSql, identityRuntime.hashTemporaryPassword),
-      userAdminAccess: new UlcLinzTrainerUserAccessService(applicationSql, permissions, accessAdministration),
+      userAdminAccess: new UlcLinzTrainerUserAccessService(applicationSql, permissions, accessAdministration,admittedModules),
       roleProfiles: new PostgresUlcRoleProfileCatalog(applicationSql, async()=>{
         const rows=await applicationSql.unsafe("SELECT capability_id FROM appbasis_permission_capability WHERE capability_id IN ('ulc-linz:module:irrgeher:view','ulc-linz:module:irrgeher:edit') ORDER BY capability_id");
         if(rows.length===0)return false;

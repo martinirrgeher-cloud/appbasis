@@ -1,3 +1,5 @@
+import { athleteDelegationSchemaReady } from "./athlete-module-delegation-postgres";
+import { ulcModuleCapability, planUlcModulePermissionOverrides } from "./module-access-policy";
 import {
   capabilityId,
   principalId,
@@ -62,6 +64,7 @@ export class UlcLinzTrainerUserAccessService {
     private readonly sql: UlcUserAccessSql,
     private readonly permissions: PermissionStore,
     private readonly administration: UserAccessAdministration,
+    private readonly delegatedModules:readonly string[]=[],
   ) {}
 
   private async target(organizationId: string, userId: string) {
@@ -115,6 +118,7 @@ export class UlcLinzTrainerUserAccessService {
     const revokes = new Set(found.principal.revokes.map(String));
     const effective = (id: string) => !revokes.has(id) && (grants.has(id) || roleCaps.has(id));
     const irgReady = await irrgeherPermissionReady(this.permissions);
+    const delegated=found.sourceRole==="athlete"&&this.delegatedModules.length>0&&await athleteDelegationSchemaReady(this.sql)?this.delegatedModules:[];
     return Object.freeze({
       userId,
       username: found.username,
@@ -131,7 +135,7 @@ export class UlcLinzTrainerUserAccessService {
           label: module.label,
           level: !view ? "none" : edit ? "edit" : "view",
           editable: found.editable &&
-            ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].includes(module.key),
+            ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].includes(module.key)&&!delegated.includes(module.key),
         });
       })),
       expectedGrants: Object.freeze([...found.principal.grants].map(String).sort()),
@@ -164,15 +168,8 @@ export class UlcLinzTrainerUserAccessService {
     }
 
     const irgReady = await irrgeherPermissionReady(this.permissions);
-    const editableModules = ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].filter(key=>key!=="irrgeher" || irgReady);
-    const managedCapabilities = new Set(
-      ULC_TRAINER_ACCESS_MODULES.filter(module => editableModules.includes(module.key)).flatMap((module) => [
-        moduleCapability(module.key, "view"),
-        moduleCapability(module.key, "edit"),
-      ]),
-    );
-    const grants = new Set(currentGrants.filter((id) => !managedCapabilities.has(id)));
-    const revokes = new Set(currentRevokes.filter((id) => !managedCapabilities.has(id)));
+    const delegated=found.sourceRole==="athlete"&&this.delegatedModules.length>0&&await athleteDelegationSchemaReady(this.sql)?this.delegatedModules:[];
+    const editableModules = ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].filter(key=>(key!=="irrgeher" || irgReady)&&!delegated.includes(key));
     const defaults = new Set(found.role.capabilities.map(String));
     const existingGrants = new Set(currentGrants);
     const existingRevokes = new Set(currentRevokes);
@@ -190,14 +187,10 @@ export class UlcLinzTrainerUserAccessService {
         if (choice.level !== level) throw new UlcUserAccessError("DENIED");
         continue;
       }
-      const wantsView = choice.level !== "none";
-      const wantsEdit = choice.level === "edit";
-      for (const [action, wanted] of [["view", wantsView], ["edit", wantsEdit]] as const) {
-        const key = moduleCapability(choice.key, action);
-        if (wanted && !defaults.has(key)) grants.add(key);
-        if (!wanted && defaults.has(key)) revokes.add(key);
-      }
     }
+    const {grants,revokes}=planUlcModulePermissionOverrides({
+      grants:currentGrants,revokes:currentRevokes,defaults:[...defaults]
+    },input.modules.filter(choice=>editableModules.includes(choice.key)));
     try {
       await this.administration.replacePrincipalAccess(
         principalId(userId),
@@ -233,8 +226,7 @@ function irgLegacyLevel(sourceRole:UlcUserSourceRole,effective:(id:string)=>bool
   return sourceRole==="trainer" || sourceRole==="admin" ? legacyIrrgeherStaffLevel(effective(moduleCapability("kindertraining","view")),effective(moduleCapability("kindertraining","edit"))) : "none";
 }
 function moduleCapability(moduleKey: string, action: "view" | "edit"): string {
-  return roleDataScope.principalPermissionMapping.capabilityNamespace +
-    ":" + moduleKey + ":" + action;
+  return ulcModuleCapability(moduleKey,action);
 }
 
 function validIdentifier(value: unknown): value is string {
@@ -263,7 +255,7 @@ function validModuleInput(value: unknown): value is {
     const candidate = module as Record<string, unknown>;
     if (Object.keys(candidate).sort().join(",") !== "key,level" ||
         typeof candidate.key !== "string" || !expected.has(candidate.key) ||
-        seen.has(candidate.key) || !["none", "view", "edit"].includes(String(candidate.level))) return false;
+        seen.has(candidate.key) || (candidate.level!=="none" && candidate.level!=="view" && candidate.level!=="edit")) return false;
     seen.add(candidate.key);
   }
   for (const field of ["expectedGrants", "expectedRevokes"] as const) {

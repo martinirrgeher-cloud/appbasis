@@ -93,6 +93,68 @@ describe("T18: technical bootstrap account is hidden ONLY from user list", () =>
       "  if (userAdminElements.activeFilters) ulcRenderFilterChips(userAdminElements.activeFilters, [\n    [userAdminElements.listRoleFilter, \"all\", \"Rolle\"],\n    [userAdminElements.statusFilter, \"all\", \"Status\"],\n  ], userAdminElements.filterOpen);\n"
     ];
     let actual = liveUserAdminUi;
+    // AP24 is a separate Critical source candidate, not part of the T18/V27 attestation.
+    // Reverse ONLY its byte-exact additions/replacements; the historic equality
+    // and V27 fingerprints below continue to guard all remaining code.
+    {
+      const added="  if (!force && (userAdminAccessHasChanges() || userAdminAccessSnapshot?.videoLabDraftDirty || userAdminAccessSnapshot?.delegationDraftDirty) &&\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"  if (!force && (userAdminAccessHasChanges() || userAdminAccessSnapshot?.videoLabDraftDirty) &&\n");
+    }
+    {
+      const added="      }\n      try {\n        const configuration = await requestJson(\"/api/admin/users/\" + encodeURIComponent(identityId) + \"/module-delegation\");\n        if (generation !== userAdminGeneration) return;\n        if ([\"configuration-only\",\"module-configuration\"].includes(configuration?.status) && Array.isArray(configuration.modules) && Array.isArray(configuration.groups))\n          userAdminAccessSnapshot.delegation = configuration;\n      } catch {\n        if (generation !== userAdminGeneration) return;\n        // V27 or unavailable schema: leave the current effective rights UI unchanged.\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"");
+    }
+    {
+      const added="  // Presentation only: keep every server-provided module and its individual rights.\n  const groups = [\n    { label: \"Anwesenheit\", keys: [\"kindertraining\", \"u12\", \"u14\", \"irrgeher\"] },\n    { label: \"Training\", keys: [\"exercise_catalog\", \"training_blocks\", \"training_planning\", \"training_documentation\", \"countdown\"] },\n    { label: \"Organisation\", keys: [\"athletes\"] },\n    { label: \"VideoLab\", keys: [\"videolab_statistics\"] },\n  ];\n  const groupFor = key => groups.find(group => group.keys.includes(key))?.label || \"Weitere Module\";\n  const orderedModules = [...snapshot.modules].sort((a, b) => {\n    const rank = key => { const index = groups.findIndex(group => group.keys.includes(key)); return index < 0 ? groups.length : index; };\n    return rank(a.key) - rank(b.key);\n  });\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"  // Separate attendance-area permissions; never combine or elevate access.\n  const attendanceModules = new Set([\"kindertraining\", \"u12\", \"u14\", \"irrgeher\"]);\n");
+    }
+    {
+      const added="  for (const module of orderedModules) {\n    const section = groupFor(module.key);\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"  for (const module of snapshot.modules) {\n    const section = attendanceModules.has(module.key) ? \"attendance\" : \"other\";\n");
+    }
+    {
+      const added="      heading.textContent = section;\n      if (section === \"VideoLab\" && snapshot.sourceRole === \"athlete\" && snapshot.videoLab?.config &&\n          orderedModules.filter(item => groupFor(item.key) === section).every(item => item.key === \"videolab_statistics\")) heading.hidden = true;\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"      heading.textContent = section === \"attendance\" ? \"Anwesenheit\" : \"Weitere Module\";\n");
+    }
+    {
+      const added="  if (snapshot.sourceRole === \"athlete\" && snapshot.editable) {\n    renderAthleteDelegationEditor(snapshot);\n    renderAthleteVideoLabEditor(snapshot);\n  }\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"  if (snapshot.sourceRole === \"athlete\" && snapshot.editable) renderAthleteVideoLabEditor(snapshot);\n");
+    }
+    {
+      const added="  const panel = document.createElement(\"div\"); panel.className = \"card user-admin-role-change-panel\";\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"  const panel = document.createElement(\"div\"); panel.className = \"card\";\n");
+    }
+    {
+      const added="  const clean = () => !userAdminAccessHasChanges() && !snapshot.videoLabDraftDirty && !snapshot.delegationDraftDirty;\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"  const clean = () => !userAdminAccessHasChanges() && !snapshot.videoLabDraftDirty;\n");
+    }
+    const ap24From=actual.indexOf("}\n\nfunction renderAthleteDelegationEditor(snapshot) {");
+    const ap24To=ap24From+6333;
+    expect(ap24From).toBeGreaterThan(0);
+    const ap24Editor=actual.slice(ap24From,ap24To);
+    expect(createHash("sha256").update(ap24Editor).digest("hex")).toBe("ce66287edfbb9b54323ec54ee9fc7ff9fb29b892a81f35ba2fdad1138f82fe13");
+    expect(ap24Editor).toContain('/module-delegation');
+    expect(ap24Editor).not.toMatch(/\bfetch\s*\(|innerHTML|outerHTML|insertAdjacentHTML/);
+    actual=actual.slice(0,ap24From)+actual.slice(ap24To);
+    {
+      const added="    if(userAdminAccessHasChanges() || snapshot.delegationDraftDirty){showMessage(userAdminElements.accessMessage,\"Bitte andere Modulrechte zuerst speichern oder verwerfen.\");return;}\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"    if(userAdminAccessHasChanges()){showMessage(userAdminElements.accessMessage,\"Bitte andere Modulrechte zuerst speichern oder verwerfen.\");return;}\n");
+    }
+    {
+      const added="  if((userAdminAccessSnapshot.videoLabDraftDirty || userAdminAccessSnapshot.delegationDraftDirty) && !window.confirm(\"Ungespeicherte individuelle Datenfreigaben verwerfen und übrige Modulrechte speichern?\"))return;\n";
+      expect(actual.split(added)).toHaveLength(2);
+      actual=actual.replace(added,"  if(userAdminAccessSnapshot.videoLabDraftDirty && !window.confirm(\"Ungespeicherte VideoLab-Rechte verwerfen und übrige Modulrechte speichern?\"))return;\n");
+    }
+
     // V27 introduces explicitly bounded account-role and VideoLab actions. Pin
     // these exact source-candidate additions separately, not as T18-approved
     // presentation, and retain the original equality check for everything else.

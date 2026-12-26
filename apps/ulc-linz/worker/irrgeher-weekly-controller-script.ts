@@ -7,6 +7,7 @@
 export const ULC_IRG_WEEKLY_CONTROLLER_SCRIPT = `async function bootstrapKindertraining() {
   const generation = attendanceSessionGeneration;
   kindertrainingReady = false;
+  kindertrainingWriteAllowed = true;
   clearKindertrainingWeekAutosave();
   kindertrainingGroups = [];
   kindertrainingSnapshot = null;
@@ -32,6 +33,7 @@ export const ULC_IRG_WEEKLY_CONTROLLER_SCRIPT = `async function bootstrapKindert
       payload?.module?.moduleId === "kindertraining" &&
       payload?.access?.view === true &&
       Array.isArray(groups);
+    kindertrainingWriteAllowed = payload?.access?.edit !== false;
     if (!kindertrainingReady) throw new Error("INVALID_KINDERTRAINING_CONTRACT");
 
     kindertrainingGroups = groups
@@ -378,7 +380,7 @@ function renderKindertrainingWeek() {
     stateLabel.textContent = "Training";
     const state = document.createElement("select");
     state.dataset.kindertrainingStateDate = snapshot.sessionDate;
-    state.disabled = kindertrainingWeekSaving;
+    state.disabled = !kindertrainingWriteAllowed || kindertrainingWeekSaving;
     for (const item of [
       ["scheduled", "Geplant"],
       ["cancelled", "Abgesagt"],
@@ -399,7 +401,7 @@ function renderKindertrainingWeek() {
     note.placeholder = "Optional";
     note.value = snapshot.draftNote || "";
     note.dataset.kindertrainingNoteDate = snapshot.sessionDate;
-    note.disabled = kindertrainingWeekSaving;
+    note.disabled = !kindertrainingWriteAllowed || kindertrainingWeekSaving;
     noteLabel.append(note);
     sessionControls.append(stateLabel, noteLabel);
     details.append(sessionControls);
@@ -416,7 +418,7 @@ function renderKindertrainingWeek() {
       button.dataset.kindertrainingBulkDate = snapshot.sessionDate;
       button.dataset.status = item[0];
       button.textContent = item[1];
-      button.disabled = kindertrainingWeekSaving;
+      button.disabled = !kindertrainingWriteAllowed || kindertrainingWeekSaving;
       bulk.append(button);
     }
     details.append(bulk);
@@ -468,7 +470,7 @@ function renderKindertrainingWeek() {
             participant.status === status ? "true" : "false",
           );
           button.textContent = kindertrainingAttendanceLabel(status);
-          button.disabled = kindertrainingWeekSaving;
+          button.disabled = !kindertrainingWriteAllowed || kindertrainingWeekSaving;
           statuses.append(button);
         }
         row.append(identity, statuses);
@@ -500,6 +502,7 @@ function refreshKindertrainingWeekControls() {
   if (elements.kindertrainingWeekSave) {
     elements.kindertrainingWeekSave.disabled =
       !kindertrainingReady ||
+      !kindertrainingWriteAllowed ||
       !hasGroup ||
       busyWeek ||
       kindertrainingWeekDirtyDates.size === 0;
@@ -752,6 +755,7 @@ function updateKindertrainingWeekSnapshot(sessionDate, update) {
 }
 
 function markKindertrainingWeekDirty(sessionDate) {
+  if (!kindertrainingWriteAllowed) return;
   kindertrainingWeekDirtyDates.add(sessionDate);
   showMessage(elements.kindertrainingSuccess, "");
   scheduleKindertrainingWeekAutosave();
@@ -773,6 +777,7 @@ function handleKindertrainingWeekClick(event) {
     return;
   }
 
+  if (!kindertrainingWriteAllowed) return;
   const bulk = event.target?.closest?.("[data-kindertraining-bulk-date][data-status]");
   if (bulk && elements.kindertrainingWeekDays?.contains(bulk)) {
     const sessionDate = bulk.dataset.kindertrainingBulkDate || "";
@@ -825,7 +830,7 @@ function handleKindertrainingWeekClick(event) {
 }
 
 function handleKindertrainingWeekChange(event) {
-  if (kindertrainingLoading || kindertrainingWeekSaving) return;
+  if (!kindertrainingWriteAllowed || kindertrainingLoading || kindertrainingWeekSaving) return;
   const control = event.target;
   const sessionDate = control?.dataset?.kindertrainingStateDate || "";
   if (!sessionDate) return;
@@ -842,7 +847,7 @@ function handleKindertrainingWeekChange(event) {
 }
 
 function handleKindertrainingWeekInput(event) {
-  if (kindertrainingLoading || kindertrainingWeekSaving) return;
+  if (!kindertrainingWriteAllowed || kindertrainingLoading || kindertrainingWeekSaving) return;
   const control = event.target;
   const sessionDate = control?.dataset?.kindertrainingNoteDate || "";
   if (!sessionDate) return;
@@ -857,6 +862,7 @@ function handleKindertrainingWeekInput(event) {
 }
 
 async function saveKindertrainingWeek() {
+  if (!kindertrainingWriteAllowed) return false;
   clearKindertrainingWeekAutosave();
   if (
     !kindertrainingReady ||

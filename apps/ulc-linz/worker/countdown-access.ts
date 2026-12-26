@@ -1,12 +1,8 @@
+import { assertUlcLinzPersonalModuleAccess } from "./scoped-module-authorization";
 import { COUNTDOWN_CAPABILITIES } from "@appbasis/countdown";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
-import {
-  can,
-  capabilityId,
-  principalId,
-  roleId,
-  type PermissionStore,
-} from "@appbasis/permissions";
+import type { PermissionStore } from "@appbasis/permissions";
+import { UlcLinzAuthorizationDeniedError } from "./authorization";
 
 import roleDataScope from "./role-data-scope.json";
 import {
@@ -15,7 +11,7 @@ import {
 } from "./security-events";
 
 const COUNTDOWN_MODULE_ID = "countdown";
-const COUNTDOWN_ULC_CAPABILITY = countdownUlcCapability();
+countdownUlcCapability();
 
 type UlcLinzSourceRole = keyof typeof roleDataScope.runtimeRoleIds;
 type UlcLinzCurrentIdentity = Parameters<typeof assertIdentityActionAllowed>[0];
@@ -104,23 +100,18 @@ export function createUlcLinzCountdownAccessService({
         );
       }
 
-      const currentPrincipalId = principalId(identityId);
-      const principal = await permissions.findPrincipal(currentPrincipalId);
-      const expectedRole = roleId(roleDataScope.runtimeRoleIds[sourceRole]);
-      if (
-        principal === null ||
-        principal.roleIds.length !== 1 ||
-        principal.roleIds[0] !== expectedRole
-      ) {
-        deny(securityEvents, identityId, organizationId, "role-mismatch");
-      }
-
-      const allowed = await can(permissions, {
-        principalId: currentPrincipalId,
-        capability: capabilityId(COUNTDOWN_ULC_CAPABILITY),
-      });
-      if (!allowed) {
-        deny(securityEvents, identityId, organizationId, "capability-denied");
+      try {
+        await assertUlcLinzPersonalModuleAccess(current,{
+          permissions,
+          memberships:{async resolveMembership(request) {
+            return request.identityId===identityId&&request.organizationId===organizationId
+              ? {organizationId,sourceRole,active:true}:null;
+          }},
+          ...(securityEvents===undefined?{}:{securityEvents}),
+        },{organizationId,moduleKey:COUNTDOWN_MODULE_ID,action:"view",targetIdentityId:identityId});
+      } catch(error) {
+        if(error instanceof UlcLinzAuthorizationDeniedError) throw new UlcLinzCountdownAccessDeniedError();
+        throw error;
       }
 
       return Object.freeze({ organizationId });

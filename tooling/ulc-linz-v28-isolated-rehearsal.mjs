@@ -1,0 +1,234 @@
+/** Test-only AP24 V28 rehearsal on the existing disposable localhost CI PG18 service.
+ * No production bindings, secrets, provider calls, or release authority. */
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import {createPostgresDatabase} from '../packages/database/src/node-runtime.mjs';
+import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_SQL,V28_COLUMN_ACL_SQL,assertV28EffectiveAcl,V28_INTEGRITY_SQL,V28_EXPORT_SQL,V28_RETENTION_SQL,candidateV28Inventory,assertV28ExactTableInventory} from './ulc-linz-v28-admission-candidate.mjs';
+import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+import {ULC_V27_RESTORE_STRUCTURE_SQL} from './ulc-linz-v27-restore-shape.mjs';
+import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
+import {ulcOfflineRestoreFenceAclSql,ulcRestoreIntegritySql,ulcK2OwnerSchemaSql,ulcV28IsolatedK2EvidenceSql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
+
+// Fixed prior run evidence, never manufactured from the current database.
+const reference=Object.freeze({
+  sourceHead:'39b412083c052710ef5de357b2ca30c6b6bb249b',
+  runId:52015913982,jobId:160828842975,
+  migrationSha256:'2bf7137dfbbaaeb78128b241caf088a028bb1860c3c91942868d3067ab17a95a',
+  catalogSha256:'f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9'
+});
+const relation='public.'+V28_TABLE;
+const digest=s=>createHash('sha256').update(s).digest('hex');
+const plain=rows=>rows.map(r=>({...r}));
+const now='2026-12-26T00:00:00.000Z', old='2025-01-01T00:00:00.000Z';
+async function denied(tx,sql,params=[],code='42501',constraint){
+  // postgres.js tracks unhandled query errors per transaction scope. A raw
+  // SQL SAVEPOINT does not isolate its driver error state. Let the nested
+  // driver scope reject and roll back first; assert the exact SQLSTATE outside.
+  await assert.rejects(tx.savepoint(sp=>sp.unsafe(sql,params)),e=>{
+    assert.equal(e?.code,code,'unexpected SQLSTATE in isolated denial test');
+    if(constraint)assert.equal(e?.constraint_name,constraint,'unexpected constraint in isolated denial test');
+    return true;
+  });
+  assert.equal((await tx.unsafe('SELECT 1::int AS ready'))[0]?.ready,1);
+}
+async function catalog(q){const rows=await q(V28_CATALOG_SQL);assert.equal(rows.length,1);assert.equal(typeof rows[0].catalog,'string');return digest(rows[0].catalog);}
+async function tenantFence(q,expected=true){assert.deepEqual(plain(await q('SELECT ('+V28_TENANT_FENCE_SQL+') AS ready')),[{ready:expected}]);}
+async function proveK2Reference(client,databaseName,phase){
+  const input={databaseName,phase,referenceSha256:reference.catalogSha256};
+  const query=ulcV28IsolatedK2EvidenceSql(input);
+  const wrong=ulcV28IsolatedK2EvidenceSql({...input,referenceSha256:'0'.repeat(64)});
+  const other=ulcV28IsolatedK2EvidenceSql({...input,databaseName:'ulc_k2_integrity_'+(databaseName.endsWith('000000000000')?'111111111111':'000000000000')});
+  assert.deepEqual(plain(await client.unsafe(query)),[{isolated_integrity_ok:false}]);
+  await client.begin(async tx=>{
+    await tx.unsafe('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    assert.deepEqual(plain(await tx.unsafe(query)),[{isolated_integrity_ok:true}]);
+    assert.deepEqual(plain(await tx.unsafe(wrong)),[{isolated_integrity_ok:false}]);
+    assert.deepEqual(plain(await tx.unsafe(other)),[{isolated_integrity_ok:false}]);
+    const rows=await tx.unsafe("SELECT encode(sha256(convert_to(v.catalog,'UTF8')),'hex') AS sha256 FROM ("+V28_CATALOG_SQL+") v");
+    assert.deepEqual(plain(rows),[{sha256:reference.catalogSha256}]);
+  });
+}
+async function inventory(q){return (await q("SELECT tablename::text AS name FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename::text COLLATE \"C\"")).map(r=>r.name);}
+async function integrity(q,tenant=true){assert.deepEqual(plain(await q(V28_INTEGRITY_SQL)),[{tenant_bound:tenant,revisions_valid:true}]);}
+async function membershipIndices(q){return plain(await q("SELECT indexname,indexdef FROM pg_catalog.pg_indexes WHERE schemaname='public' AND tablename='ulc_linz_membership' ORDER BY indexname"));}
+async function v27shape(q){const r=await q('SELECT ('+ULC_V27_RESTORE_STRUCTURE_SQL+') AS ready');assert.equal(r[0]?.ready,true);}
+
+export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
+  const local=new URL(databaseUrl);
+  assert.ok(['postgres:','postgresql:'].includes(local.protocol));assert.ok(['localhost','127.0.0.1','::1'].includes(local.hostname));
+  assert.equal(local.port,'5432');assert.equal(local.username,'postgres');assert.equal(local.pathname,'/appbasis_identity_e2e');
+  assert.match(dbName,/^ulc_k2_integrity_[a-f0-9]{12}$/);
+  const q=(s,p=[])=>db.client.unsafe(s,p);
+  assert.equal((await q('SELECT current_database() AS name'))[0]?.name,dbName);
+  assert.ok(Number((await q('SHOW server_version_num'))[0]?.server_version_num)>=180000);
+  const predecessor=readUlcSchemaCatalog(27)[27];assert.deepEqual(await inventory(q),predecessor.tables);
+  assert.equal((await q(ulcRestoreIntegritySql('neondb')))[0]?.restored_integrity_ok,true);
+  const parentIndices=await membershipIndices(q);assert.ok(!parentIndices.some(r=>r.indexname===V28_MEMBERSHIP_INDEX));
+  const migration=await readFile(new URL('../'+V28_SQL,import.meta.url));assert.equal(verifyV28MigrationSource(migration).sha256,reference.migrationSha256);
+  await db.client.begin(tx=>tx.unsafe(migration.toString('utf8')));
+  const postParentIndices=await membershipIndices(q);assert.equal(postParentIndices.length,parentIndices.length+1);
+  assert.deepEqual(postParentIndices.filter(r=>r.indexname!==V28_MEMBERSHIP_INDEX),parentIndices);
+  const expected=candidateV28Inventory(predecessor);assertV28ExactTableInventory(expected,await inventory(q));
+  await v27shape(q);await integrity(q);await tenantFence(q);
+  const fingerprint=await catalog(q);assert.equal(fingerprint,reference.catalogSha256,'independent prior PG18 reference mismatch');
+  // Neither positive isolated evidence nor a passed migration can authorize a live K2 path.
+  assert.throws(()=>ulcV28BackupOwnerSchemaSql('neondb'),/fingerprint missing/);
+  assert.throws(()=>ulcV28RestoreIntegritySql('neondb'),/fingerprint missing/);
+  await proveK2Reference(db.client,dbName,'backup');
+  // Historical entrypoints must still reject 82, not silently allow it.
+  assert.equal((await q(ulcRestoreIntegritySql('neondb')))[0]?.restored_integrity_ok,false);
+  assert.equal(Object.values((await q(ulcK2OwnerSchemaSql('neondb')))[0])[0],false);
+  // Fingerprint drift detection: change and roll back only this disposable table.
+  await db.client.begin(async tx=>{
+    await tx.unsafe('SAVEPOINT ap24_v28_shape');await tx.unsafe('ALTER TABLE '+relation+' ALTER COLUMN revision SET DEFAULT 1');
+    assert.notEqual(await catalog((s,p)=>tx.unsafe(s,p)),fingerprint);
+    await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_shape');await tx.unsafe('RELEASE SAVEPOINT ap24_v28_shape');
+  });
+  await db.client.begin(async tx=>{
+    const tq=(s,p)=>tx.unsafe(s,p);
+    await tx.unsafe('SAVEPOINT ap24_v28_index');
+    await tx.unsafe('ALTER INDEX public.'+V28_MEMBERSHIP_INDEX+' RENAME TO v28_test_renamed_index');
+    await tenantFence(tq,false);assert.notEqual(await catalog(tq),fingerprint);
+    await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_index');await tx.unsafe('RELEASE SAVEPOINT ap24_v28_index');
+    await tx.unsafe('SAVEPOINT ap24_v28_trigger');
+    await tx.unsafe('ALTER TABLE '+relation+' DISABLE TRIGGER ALL');
+    await tenantFence(tq,false);assert.notEqual(await catalog(tq),fingerprint);
+    await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_trigger');await tx.unsafe('RELEASE SAVEPOINT ap24_v28_trigger');
+  });
+  assert.equal(await catalog(q),fingerprint);await tenantFence(q);
+  console.log('AP24 V28 rehearsal: inventory and catalog drift checks complete');
+  const suffix=dbName.slice(-12),roles={runtime:'v28_r_'+suffix,backup:'v28_b_'+suffix,retention:'v28_t_'+suffix};
+  const org='v28-synthetic-org',neighbor='v28-synthetic-neighbor',actor='v28-test-actor',a='v28-test-a',b='v28-test-b';
+  for(const id of [actor,a,b])await q('INSERT INTO public."user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[id,id+'@example.invalid']);
+  for(const [id,tenant] of [[a,org],[b,neighbor]]){
+    await q("INSERT INTO public.appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,'Synthetic','Athlete')",[id,tenant]);
+    await q("INSERT INTO public.ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES($1,$2,$1,'athlete')",[id,tenant]);
+  }
+  const translate=s=>Object.keys(roles).reduce((v,k)=>v.replaceAll(V28_ROLES[k],roles[k]),s);
+  const canonicalize=rows=>rows.map(r=>({...r,role:Object.keys(roles).reduce((v,k)=>v===roles[k]?V28_ROLES[k]:v,r.role)}));
+  const insert=`INSERT INTO ${relation}(identity_id,organization_id,module_key,revision,role_revision,state,level,scope,actor_principal_id,created_at) VALUES($1,$2,$3,$4,0,'active',$5,$6::jsonb,$7,$8::timestamptz)`;
+  await db.client.begin(async tx=>{
+    for(const role of Object.values(roles))await tx.unsafe('CREATE ROLE '+role+' NOLOGIN NOINHERIT');
+    for(const statement of planV28Acl().statements)await tx.unsafe(translate(statement));
+    assertV28EffectiveAcl(canonicalize(await tx.unsafe(translate(V28_ACL_SQL))),canonicalize(await tx.unsafe(translate(V28_COLUMN_ACL_SQL))));
+    await tx.unsafe('SET LOCAL ROLE '+roles.runtime);
+    await tx.unsafe(insert,[a,org,'athletes',1,'edit','{"kind":"own"}',actor,old]);
+    await tx.unsafe(insert,[a,org,'athletes',2,'none',null,actor,old]);
+    await tx.unsafe(insert,[a,org,'countdown',1,'view','{"kind":"personal"}',actor,now]);
+    await tx.unsafe(insert,[b,neighbor,'athletes',1,'view','{"kind":"own"}',actor,old]);
+    await denied(tx,insert,[a,org,'athletes',2,'none',null,actor,now],'23505');
+    await denied(tx,insert,[a,org,'countdown',2,'view','{"kind":"shared"}',actor,now],'23514');
+    await denied(tx,'UPDATE '+relation+' SET scope=NULL WHERE false');await denied(tx,'DELETE FROM '+relation+' WHERE false');
+    // The real non-owner runtime cannot insert across tenants in either direction.
+    await denied(tx,insert,[a,neighbor,'training_planning',1,'view','{"kind":"own"}',actor,now],'23503',V28_TENANT_FK);
+    await denied(tx,insert,[b,org,'training_planning',1,'view','{"kind":"own"}',actor,now],'23503',V28_TENANT_FK);
+    await denied(tx,insert,['v28-missing-member',org,'athletes',1,'view','{"kind":"own"}',actor,now],'23503',V28_TENANT_FK);
+    // Membership reads are not part of this narrow role's ACL.
+    await denied(tx,V28_INTEGRITY_SQL);
+    await tx.unsafe('RESET ROLE');
+    await denied(tx,'UPDATE '+relation+' SET organization_id=$1 WHERE identity_id=$2',[neighbor,a],'23503',V28_TENANT_FK);
+    await integrity((s,p)=>tx.unsafe(s,p));
+    // Prove the independent data audit still detects drift if an owner
+    // removes the FK and index, only inside an isolated rollback savepoint.
+    await tx.unsafe('SAVEPOINT ap24_v28_tenant');
+    await tx.unsafe('ALTER TABLE '+relation+' DROP CONSTRAINT '+V28_TENANT_FK);
+    await tx.unsafe('DROP INDEX public.'+V28_MEMBERSHIP_INDEX);
+    await tenantFence((s,p)=>tx.unsafe(s,p),false);
+    assert.notEqual(await catalog((s,p)=>tx.unsafe(s,p)),fingerprint);
+    await tx.unsafe(insert,[a,neighbor,'training_planning',1,'view','{"kind":"own"}',actor,now]);
+    await integrity((s,p)=>tx.unsafe(s,p),false);
+    await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_tenant');await tx.unsafe('RELEASE SAVEPOINT ap24_v28_tenant');
+    await tenantFence((s,p)=>tx.unsafe(s,p));await integrity((s,p)=>tx.unsafe(s,p));
+    await tx.unsafe('SET LOCAL ROLE '+roles.backup);
+    assert.equal((await tx.unsafe('SELECT count(*)::int AS count FROM '+relation))[0]?.count,4);
+    await denied(tx,insert,[a,org,'countdown',2,'none',null,actor,now]);
+    await tx.unsafe('RESET ROLE');
+    await tx.unsafe('SET LOCAL ROLE '+roles.retention);
+    const exported=await tx.unsafe(V28_EXPORT_SQL,[org,a]);assert.equal(exported.length,3);assert.ok(exported.every(r=>!Object.hasOwn(r,'actor_principal_id')));
+    assert.equal((await tx.unsafe(V28_EXPORT_SQL,[neighbor,a])).length,0);
+    await denied(tx,'UPDATE '+relation+' SET scope=NULL WHERE false');
+    await denied(tx,insert,[a,org,'countdown',2,'none',null,actor,now]);
+    assert.equal(Number((await tx.unsafe(V28_RETENTION_SQL,[now,org]))[0]?.count),2);
+    assert.equal(Number((await tx.unsafe(V28_RETENTION_SQL,[now,org]))[0]?.count),0);
+    await tx.unsafe('RESET ROLE');
+    const remaining=await tx.unsafe('SELECT identity_id,module_key,revision,level,actor_principal_id FROM '+relation+' ORDER BY identity_id,module_key');
+    assert.deepEqual(plain(remaining),[{identity_id:a,module_key:'athletes',revision:2,level:'none',actor_principal_id:null},{identity_id:a,module_key:'countdown',revision:1,level:'view',actor_principal_id:actor},{identity_id:b,module_key:'athletes',revision:1,level:'view',actor_principal_id:actor}]);
+    for(const role of Object.values(roles)){await tx.unsafe('DROP OWNED BY '+role);await tx.unsafe('DROP ROLE '+role);}
+  });
+  await integrity(q);
+  assert.equal(await catalog(q),fingerprint);
+  // A non-athlete synthetic membership isolates the FK itself from the existing
+  // athlete-reservation trigger. No application role/permission is activated.
+  const race='v28-test-race';
+  await q('INSERT INTO public."user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[race,race+'@example.invalid']);
+  await q("INSERT INTO public.ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES($1,$2,$1,'trainer')",[race,org]);
+  const raceUrl=new URL(databaseUrl);raceUrl.pathname='/'+dbName;
+  const concurrent=createPostgresDatabase(raceUrl.toString());
+  try {
+    assert.equal((await concurrent.client.unsafe('SELECT current_database() AS name'))[0]?.name,dbName);
+    // The actual FK insert holds a parent key-share lock. An organization
+    // move on a separate connection must wait and hit the bounded lock timeout.
+    await db.client.begin(async tx=>{
+      await tx.unsafe(insert,[race,org,'athletes',1,'view','{"kind":"own"}',actor,now]);
+      await concurrent.client.begin(async other=>{
+        await other.unsafe("SET LOCAL lock_timeout='250ms'");
+        await denied(other,'UPDATE public.ulc_linz_membership SET organization_id=$1 WHERE identity_id=$2',[neighbor,race],'55P03');
+      });
+    });
+    // After commit the very same move is rejected by the named V28 FK.
+    await concurrent.client.begin(async tx=>{
+      // PG18 uses restrict_violation (23001) for the parent-side RESTRICT action.
+      await denied(tx,'UPDATE public.ulc_linz_membership SET organization_id=$1 WHERE identity_id=$2',[neighbor,race],'23001',V28_TENANT_FK);
+    });
+    assert.equal((await q('SELECT organization_id FROM public.ulc_linz_membership WHERE identity_id=$1',[race]))[0]?.organization_id,org);
+    await q('DELETE FROM public.ulc_linz_membership WHERE identity_id=$1',[race]);
+    assert.equal((await q('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[race]))[0]?.count,0);
+    await q('DELETE FROM public."user" WHERE id=$1',[race]);
+  } finally {await concurrent.client.end();}
+  await integrity(q);await tenantFence(q);
+  console.log('AP24 V28 rehearsal: ACL, tenant fence, concurrent parent move and privacy SQL checks complete');
+  const container=process.env.ULC_V28_ISOLATED_PG_CONTAINER;
+  if(!container||! /^[a-f0-9]{64}$/.test(container))throw Error('V28 rehearsal requires the existing isolated CI PostgreSQL container ID');
+  const docker=(args,options={})=>execFileSync('docker',['exec',...args],{maxBuffer:32*1024*1024,timeout:60000,...options});
+  const serviceDb=docker([container,'psql','-X','-U','postgres','-d',dbName,'-tA','-c','SELECT current_database()'],{encoding:'utf8'}).trim();assert.equal(serviceDb,dbName);
+  // Use the existing K2 quarantine naming fence, not a new exception to it.
+  const restoredName='ulc_k2_integrity_'+randomBytes(6).toString('hex');
+  assert.notEqual(restoredName,dbName);
+  const restoredUrl=new URL(databaseUrl);restoredUrl.pathname='/'+restoredName;
+  let restored=null,created=false;
+  try{
+    await admin.client.unsafe('CREATE DATABASE '+restoredName);created=true;
+    const archive=docker([container,'pg_dump','-U','postgres','--format=custom','--no-owner','--no-acl',dbName]);assert.ok(archive.length>100);
+    docker(['-i',container,'pg_restore','-U','postgres','--exit-on-error','--no-owner','--no-acl','-d',restoredName],{input:archive});
+    restored=createPostgresDatabase(restoredUrl.toString());const rq=(s,p=[])=>restored.client.unsafe(s,p);
+    assert.equal((await rq('SELECT current_database() AS name'))[0]?.name,restoredName);
+    await rq(ulcOfflineRestoreFenceAclSql());await v27shape(rq);
+    assertV28ExactTableInventory(expected,await inventory(rq));assert.equal(await catalog(rq),fingerprint);await integrity(rq);await tenantFence(rq);
+    await proveK2Reference(restored.client,restoredName,'restore');
+    const projection='SELECT identity_id,organization_id,module_key,revision,role_revision,state,level,scope,actor_principal_id,created_at FROM '+relation+' ORDER BY identity_id,module_key,revision';
+    assert.deepEqual(plain(await rq(projection)),plain(await q(projection)));
+    // Verify real FK behavior on the restored synthetic rows, not just metadata.
+    console.log('AP24 V28 rehearsal: archive, exact restored inventory and row projection checks complete');
+    await restored.client.begin(async tx=>{
+      await denied(tx,insert,[a,neighbor,'training_planning',1,'view','{"kind":"own"}',actor,now],'23503',V28_TENANT_FK);
+      await denied(tx,'UPDATE '+relation+' SET organization_id=$1 WHERE identity_id=$2',[neighbor,a],'23503',V28_TENANT_FK);
+    });
+    await rq('DELETE FROM public."user" WHERE id=$1',[actor]);
+    assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE actor_principal_id IS NOT NULL'))[0]?.count,0);
+    await rq('DELETE FROM public.ulc_linz_membership WHERE identity_id=$1',[a]);
+    assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[a]))[0]?.count,0);
+    assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[b]))[0]?.count,1);
+    await integrity(rq);
+    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
+  }finally{
+    if(restored)await restored.client.end();if(created)await admin.client.unsafe('DROP DATABASE '+restoredName+' WITH (FORCE)');
+  }
+  // The enclosing historical K2 test continues unchanged on its original V27 schema.
+  await q('DROP TABLE '+relation);
+  await q('DROP INDEX public.'+V28_MEMBERSHIP_INDEX);
+  assert.equal((await q("SELECT to_regclass('public."+V28_MEMBERSHIP_INDEX+"') IS NULL AS absent"))[0]?.absent,true);
+  await v27shape(q);assert.deepEqual(await membershipIndices(q),parentIndices);
+  assert.deepEqual(await inventory(q),predecessor.tables);
+}

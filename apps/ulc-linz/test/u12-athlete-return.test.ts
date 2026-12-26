@@ -65,6 +65,6 @@ describe("U12 quick-create return navigation", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain("await loadU12Attendance();");
     expect(ULC_LINZ_APP_SCRIPT).not.toContain('      showAppSection("u12");\n      showMessage(u12Ui.success, refreshed');
     expect(ULC_LINZ_APP_SCRIPT).toContain('"/api/modules/athletes/masterdata/athletes/create-complete"');
-    expect(ULC_LINZ_APP_SCRIPT).toContain("if (masterdataQuickCreateSaving || !masterdataCanCreatePerson() || !masterdataReady) return;");
+    expect(ULC_LINZ_APP_SCRIPT).toContain('if (masterdataQuickCreateSaving || !masterdataReady || (editId ? !masterdataCanEditPerson("athlete",masterdataSnapshot?.athletes.find(a=>a.id===editId)) : !masterdataCanCreatePerson())) return;');
   });
 });

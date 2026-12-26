@@ -52,7 +52,7 @@ describe("ULC training block planning-aligned UI", () => {
     expect(end).toBeGreaterThan(start);
     const getCategories = new Function(
       "exerciseCatalogOptionManagementEnabled", "exerciseCatalogVocabulary",
-      "EXERCISE_CATEGORIES",
+      "EXERCISE_CATEGORIES", "trainingBlockScopedCatalog",
       script.slice(start, end) + "\nreturn trainingBlockAvailableCategories();",
     );
     const managedKey = "x_a01bf435512646558a68ea01d83ddb88";
@@ -61,8 +61,8 @@ describe("ULC training block planning-aligned UI", () => {
       {kind:"category", key:"x_archived", label:"Archiv", isActive:false},
       {kind:"material", key:"x_material", label:"Bänder", isActive:true},
     ];
-    expect(getCategories(() => true, vocabulary, [])).toEqual([vocabulary[0]]);
-    expect(getCategories(() => false, vocabulary, [{key:"warmup",label:"Aufwärmen"}]))
+    expect(getCategories(() => true, vocabulary, [], null)).toEqual([vocabulary[0]]);
+    expect(getCategories(() => false, vocabulary, [{key:"warmup",label:"Aufwärmen"}], null))
       .toEqual([{key:"warmup",label:"Aufwärmen"}]);
     expect(script).toContain('option.textContent = trainingBlockCategoryLabel(name);');
     expect(script).toContain('trainingBlockCategoryLabel(name) + " (bisherige Kategorie)"');

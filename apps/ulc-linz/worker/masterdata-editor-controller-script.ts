@@ -13,6 +13,7 @@ function masterdataCanEditGroup(groupId) {
 function masterdataCanEditPerson(type, item) {
   if (!item || item.isActive === false) return false;
   if (masterdataCanEdit) return true;
+  if (typeof masterdataDelegatedEdit!=="undefined"&&masterdataDelegatedEdit) return type==="athlete";
   if (!masterdataCanCreatePerson() || !masterdataSnapshot) return false;
   const today=localDateValue(new Date());
   const memberships=type==="athlete" ? masterdataSnapshot.athleteGroupMemberships : masterdataSnapshot.trainerGroupMemberships;
@@ -582,7 +583,7 @@ function renderMasterdataAthleteOverlay(snapshot) {
     elements.athleteDetailContactNew,
     elements.athleteDetailGroupNew,
   ]) {
-    if (control) control.disabled = !editable;
+    if (control) control.disabled = !editable || (control===elements.athleteDetailGroupNew&&typeof masterdataDelegatedEdit!=="undefined"&&masterdataDelegatedEdit);
   }
   if (elements.athleteDetailUser) elements.athleteDetailUser.disabled = !masterdataCanEdit || athlete.isActive === false;
   if (elements.athleteDetailDeactivate) {
@@ -665,6 +666,7 @@ function athleteGroupAssignmentDateHint(body) {
 }
 
 function openNewMasterdataAthleteGroup() {
+  if(typeof masterdataDelegatedEdit!=="undefined"&&masterdataDelegatedEdit)return;
   const athlete = selectedMasterdataAthlete();
   if (!masterdataCanEditPerson("athlete",athlete)) return;
   elements.athleteGroupForm?.reset();
@@ -949,9 +951,9 @@ function readMasterdataNewAthleteContacts() {
 
 async function createMasterdataAthlete(event) {
   event.preventDefault();
-  if (masterdataQuickCreateSaving || !masterdataCanCreatePerson() || !masterdataReady) return;
-  const birthYearRaw = elements.athleteBirthYear?.value.trim() || "";
   const editId = masterdataEdit?.type === "athlete" ? masterdataEdit.id : null;
+  if (masterdataQuickCreateSaving || !masterdataReady || (editId ? !masterdataCanEditPerson("athlete",masterdataSnapshot?.athletes.find(a=>a.id===editId)) : !masterdataCanCreatePerson())) return;
+  const birthYearRaw = elements.athleteBirthYear?.value.trim() || "";
   const athleteInput = {
     firstName: elements.athleteFirstName?.value ?? "",
     lastName: elements.athleteLastName?.value ?? "",

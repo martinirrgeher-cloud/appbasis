@@ -66,6 +66,7 @@ const trainingPlanElements = Object.freeze({
 let trainingPlanSessionGeneration = 0;
 let trainingPlansReady = false;
 let trainingPlansCanEdit = false;
+let trainingPlanDelegatedSubject = false;
 // A successful login bootstrap can satisfy the FIRST immediate page open.
 // Never persist the organization-scoped snapshot across sessions.
 let trainingPlanBootstrapDependenciesAt = 0;

@@ -43,8 +43,18 @@ export class PostgresTrainingPlanRepository
 {
   readonly #client: TrainingPlanPostgresClient;
 
-  constructor(client: TrainingPlanPostgresClient) {
+  readonly #outerSnapshot:TrainingPlanPostgresQueryClient|undefined;
+  constructor(client: TrainingPlanPostgresClient, outerSnapshot?:TrainingPlanPostgresQueryClient) {
     this.#client = client;
+    this.#outerSnapshot=outerSnapshot;
+  }
+
+  #snapshot<T>(read:(tx:TrainingPlanPostgresQueryClient)=>Promise<T>):Promise<T>{
+    if(this.#outerSnapshot)return read(this.#outerSnapshot);
+    return this.#client.begin(async tx=>{
+      await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      return read(tx);
+    });
   }
 
   async listCurrentBySubjectsDateRange(
@@ -59,10 +69,7 @@ export class PostgresTrainingPlanRepository
       .join(", ");
     const fromPlaceholder = "$" + String(subjectIds.length + 2);
     const toPlaceholder = "$" + String(subjectIds.length + 3);
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       return readCurrentPlans(
         transaction,
         organizationId,
@@ -80,10 +87,7 @@ export class PostgresTrainingPlanRepository
     fromDate: string,
     toDate: string,
   ): Promise<readonly TrainingPlanSnapshot[]> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       return readCurrentPlans(
         transaction,
         organizationId,
@@ -99,10 +103,7 @@ export class PostgresTrainingPlanRepository
     organizationId: string,
     planId: string,
   ): Promise<TrainingPlanSnapshot | undefined> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       const plans = await readCurrentPlans(
         transaction,
         organizationId,
@@ -118,10 +119,7 @@ export class PostgresTrainingPlanRepository
     subjectId: string,
     planDate: string,
   ): Promise<TrainingPlanSnapshot | undefined> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       const plans = await readCurrentPlans(
         transaction,
         organizationId,
@@ -328,10 +326,7 @@ export class PostgresTrainingPlanRepository
     organizationId: string,
     planId: string,
   ): Promise<readonly TrainingPlanRevision[]> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       const rows = await transaction.unsafe(
         `SELECT organization_id, plan_id, revision, note,
                 to_jsonb(appbasis_training_plan_revision) -> 'focuses' AS focuses,
@@ -371,10 +366,7 @@ export class PostgresTrainingPlanRepository
     planId: string,
     revision: number,
   ): Promise<TrainingPlanRevision | undefined> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       const rows = await transaction.unsafe(
         `SELECT organization_id, plan_id, revision, note,
                 to_jsonb(appbasis_training_plan_revision) -> 'focuses' AS focuses,
