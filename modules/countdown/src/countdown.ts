@@ -262,20 +262,22 @@ function appendRemainingCues(
   const firstRemaining =
     durationSeconds <= 5 ? durationSeconds : durationSeconds - 1;
   for (let remaining = firstRemaining; remaining >= 1; remaining -= 1) {
-    if (
-      remaining <= 5 ||
-      (intervalSeconds > 0 && remaining % intervalSeconds === 0)
-    ) {
-      cues.push(
-        Object.freeze({
-          type: "remaining",
-          atSecond: phaseStartSecond + durationSeconds - remaining,
-          phase,
-          round,
-          remainingSeconds: remaining,
-        }),
-      );
+    if (remaining > 5) {
+      // Jump directly to the next announced second, then emit the last five
+      // seconds exactly once even when they overlap the interval.
+      remaining = intervalSeconds > 0
+        ? Math.max(5, Math.floor(remaining / intervalSeconds) * intervalSeconds)
+        : 5;
     }
+    cues.push(
+      Object.freeze({
+        type: "remaining",
+        atSecond: phaseStartSecond + durationSeconds - remaining,
+        phase,
+        round,
+        remainingSeconds: remaining,
+      }),
+    );
   }
 }
 

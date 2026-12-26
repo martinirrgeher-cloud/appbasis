@@ -235,3 +235,27 @@ describe("ULC training block planning-aligned UI", () => {
     );
   });
 });
+
+describe("Training block category option rendering", () => {
+  it("uses the same managed option renderer for the category editor and filter", () => {
+    const script = ULC_TRAINING_BLOCKS_SCRIPT;
+    const editorStart = script.indexOf("function renderTrainingBlockCategoryEditor()");
+    const filterStart = script.indexOf("function renderTrainingBlockCategoryFilter()");
+    const helperStart = script.indexOf("function appendTrainingBlockCategoryOptions(");
+    const helperEnd = script.indexOf("function closeTrainingBlockFilterDialog()", helperStart);
+    expect(editorStart).toBeGreaterThan(-1);
+    expect(filterStart).toBeGreaterThan(editorStart);
+    expect(helperStart).toBeGreaterThan(filterStart);
+    expect(helperEnd).toBeGreaterThan(helperStart);
+    const editor = script.slice(editorStart, filterStart);
+    const filter = script.slice(filterStart, helperStart);
+    const helper = script.slice(helperStart, helperEnd);
+    expect(editor).toContain("appendTrainingBlockCategoryOptions(select, categories);");
+    expect(filter).toContain("appendTrainingBlockCategoryOptions(select, categories);");
+    expect(helper).toContain("option.value = category.key;");
+    expect(helper).toContain("option.textContent = category.label;");
+    expect(helper).toContain("select.append(option);");
+    expect(editor).not.toContain("option.value = category.key;");
+    expect(filter).not.toContain("option.value = category.key;");
+  });
+});
