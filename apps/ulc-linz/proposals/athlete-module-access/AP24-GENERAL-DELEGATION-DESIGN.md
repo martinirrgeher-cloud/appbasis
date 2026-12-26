@@ -115,3 +115,49 @@ individual module route/filter and write-actor integrations or corresponding
 real database tests. No V28 DDL was executed and no existing rights changed.
 V28 compatibility/release admission and protected privacy/backup/restore
 coverage remain outstanding. Keep this PR in draft; do not activate or merge.
+
+## Centralization decision — same PR, same V28 schema
+
+The operator expressly wants a single permission architecture, not independent
+per-module role/permission checks. The existing permission store remains the
+authoritative capability engine; technical roles, organization membership and
+administrative authority remain protected. The centrally stored scope is an
+additional data boundary, not a second role and not an independent entitlement.
+
+- `worker/module-access-policy.ts` defines the closed module registry (labels,
+  data type, V27/V28 persistence adapter) and allowable scope kinds. The existing
+  admin module list, V28 configuration list, scope parser and browser scope
+  options derive from it. The static DDL's module domain is tested against that
+  registry. Role defaults in the existing catalog are not silently changed.
+- `resolveUlcLinzModuleCapability` now owns membership/principal/role/capability
+  checks for the existing authorization entry and explicit V28 scope decisions.
+  The legacy data boundary stays unchanged; strict scoped access also requires
+  a current role and view permission for edit. Countdown uses the central
+  personal-target policy without opening any organization data.
+- `planUlcModulePermissionOverrides` is the canonical module read/edit/none
+  capability override calculation, used by the existing admin permission
+  writer. Future V28 activation must call it within the scope/CAS transaction
+  and preserve unrelated capabilities. It is not a new independent grant store.
+- `resolveAthleteScopeAssignment` and the V28 revision adapter make the same
+  role/level/scope decision for scoped target and collection operations.
+  `prepareDelegatedAthleteSubjectFilter` applies the resulting predicate before
+  data selection; `withDelegatedAthleteTarget` holds the authoritative actor,
+  active group/subject/relation locks and calls a canonical stored-target
+  operation in the same transaction. No blanket club-wide target operation;
+  full-club scope is applied to individual subjects or directly to filtered
+  collection queries. Both APIs refuse absent, pending, stale or revoked
+  assignments. Data queries still require field minimization and canonical
+  target selection; protected module-specific lifecycle/write checks are not
+  duplicated authorization rules and must remain.
+- Activate each legacy module path only once all its data reads, mutations,
+  direct IDs, exports and downstream consumers are scoped. Legacy admin/profile
+  edits must not widen or revive a scoped delegation independently. Countdown
+  keeps its existing personal permission behavior and VideoLab its immutable
+  V27 contract. V28 saves remain pending, and user admin still displays the
+  actual legacy rights separately until the single authoritative activation
+  writer and affected module paths are ready.
+
+No new schema beyond proposed V28, no DDL execution, no provider changes, no
+rights activation. This checkpoint centralizes the implementation and reusable
+SQL/transaction adapters but does NOT complete the expanded athlete access
+feature. Retain the CRITICAL review, schema/privacy/lifecycle/ACL/release gates.

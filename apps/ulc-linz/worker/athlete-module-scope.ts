@@ -1,27 +1,11 @@
-import { assertIdentityActionAllowed } from "@appbasis/identity/access";
-import { can, capabilityId, principalId, roleId, type PermissionStore } from "@appbasis/permissions";
-import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity, type UlcLinzMembershipResolver, type UlcLinzSubjectScopeResolver } from "./authorization";
-import roleDataScope from "./role-data-scope.json";
+import type { PermissionStore } from "@appbasis/permissions";
+import { resolveUlcLinzModuleCapability, UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity, type UlcLinzMembershipResolver, type UlcLinzSubjectScopeResolver } from "./authorization";
+import { ULC_MODULE_ACCESS_POLICY, ULC_POLICY_MODULE_KEYS, ulcModuleScopeOptions, type UlcPolicyModule } from "./module-access-policy";
 
-/** Explicit, ULC-owned scope contract for new athlete module access paths.
- * This is an additional restriction, NEVER a replacement for capability checks.
- * The existing staff, parent and athlete self-service authorization remains unchanged.
- */
-export const ATHLETE_SCOPED_MODULES = Object.freeze({
-  kindertraining: "subject",
-  u12: "subject",
-  u14: "subject",
-  irrgeher: "subject",
-  athletes: "subject",
-  exercise_catalog: "shared",
-  training_blocks: "shared",
-  training_planning: "subject",
-  training_documentation: "subject",
-  countdown: "personal",
-  videolab: "subject",
-  videolab_statistics: "subject",
-} as const);
-export type AthleteScopedModule = keyof typeof ATHLETE_SCOPED_MODULES;
+/** Compatibility export derived from the one central module data contract. */
+export type AthleteScopedModule = UlcPolicyModule;
+export const ATHLETE_SCOPED_MODULES = Object.freeze(Object.fromEntries(ULC_POLICY_MODULE_KEYS
+  .map(key=>[key,ULC_MODULE_ACCESS_POLICY[key].data]))) as Readonly<Record<AthleteScopedModule,"subject"|"shared"|"personal">>;
 export type AthleteDataScope =
   | Readonly<{ kind: "own" }>
   | Readonly<{ kind: "groups"; groupIds: readonly string[] }>
@@ -89,6 +73,7 @@ export function parseAthleteDataScope(module: unknown, value: unknown): AthleteD
   const key = moduleKey(module);
   const mode = ATHLETE_SCOPED_MODULES[key];
   const input = record(value);
+  if (!ulcModuleScopeOptions(key).some(kind=>kind===input.kind)) return deny();
   if (mode === "shared" || mode === "personal") {
     exactKeys(input, ["kind"]);
     if (input.kind !== mode) return deny();
@@ -118,41 +103,49 @@ export function parseAthleteScopeAssignment(value: unknown): AthleteScopeAssignm
   });
 }
 
+/** Common policy decision for explicit scopes, shared by individual targets
+ * and collection SQL. Not an authorization for a whole collection or write.
+ * The caller must enforce the resulting scope against the actual data. */
+export async function resolveAthleteScopeAssignment(
+  current: UlcLinzCurrentIdentity,
+  dependencies: Pick<AthleteDataScopeDependencies,"permissions"|"memberships"|"readScopeAssignment">,
+  input: Readonly<{organizationId:string;moduleKey:AthleteScopedModule;action:"view"|"edit"}>,
+): Promise<AthleteScopeAssignment> {
+  const identityId=id(current.identity.identityId);
+  const organizationId=id(input.organizationId);
+  const key=moduleKey(input.moduleKey);
+  const authority=await resolveUlcLinzModuleCapability(current,dependencies,{organizationId,moduleKey:key,action:input.action},"strict");
+  if(authority.sourceRole!=="athlete")return deny();
+  const assignment=parseAthleteScopeAssignment(await dependencies.readScopeAssignment({identityId,organizationId,moduleKey:key}));
+  if(assignment.identityId!==identityId||assignment.organizationId!==organizationId||assignment.moduleKey!==key)return deny();
+  return assignment;
+}
+
 /** Authorization for one canonical data target. Do not treat successful checks
  * on a group or the caller's own subject as authorization to return an unfiltered
  * collection. Collection queries must enforce the same scope on every row.
- * The dependencies must read live, transaction-bound authoritative data for writes.
- */
+ * The dependencies must read live, transaction-bound authoritative data for writes. */
 export async function assertAthleteScopedModuleAccess(
   current: UlcLinzCurrentIdentity,
   dependencies: AthleteDataScopeDependencies,
-  input: Readonly<{
-    organizationId: string;
-    moduleKey: AthleteScopedModule;
-    action: "view" | "edit";
-    target: AthleteDataTarget;
-  }>,
+  input: Readonly<{organizationId:string;moduleKey:AthleteScopedModule;action:"view"|"edit";target:AthleteDataTarget}>,
 ): Promise<void> {
-  assertIdentityActionAllowed(current, "application");
-  if (current.access !== "full" || current.identity.accountStatus !== "active" ||
-      current.identity.disabledAt !== null || current.identity.mustChangePassword !== false) return deny();
-  const identityId = id(current.identity.identityId);
-  const organizationId = id(input.organizationId);
-  const key = moduleKey(input.moduleKey);
-  if (input.action !== "view" && input.action !== "edit") return deny();
-  const membership = await dependencies.memberships.resolveMembership({ identityId, organizationId });
-  if (membership?.organizationId !== organizationId || membership.active !== true || membership.sourceRole !== "athlete") return deny();
-  const principal = await dependencies.permissions.findPrincipal(principalId(identityId));
-  const athleteRole = roleId(roleDataScope.runtimeRoleIds.athlete);
-  if (principal?.principalId !== identityId || principal.roleIds.length !== 1 || principal.roleIds[0] !== athleteRole) return deny();
-  if ((await dependencies.permissions.findRole(athleteRole))?.roleId !== athleteRole) return deny();
-  const capability = (action: "view" | "edit") => capabilityId(`${roleDataScope.principalPermissionMapping.capabilityNamespace}:${key}:${action}`);
-  if (!(await can(dependencies.permissions, { principalId: principalId(identityId), capability: capability("view") }))) return deny();
-  if (input.action === "edit" && !(await can(dependencies.permissions, { principalId: principalId(identityId), capability: capability("edit") }))) return deny();
-  const assignment = parseAthleteScopeAssignment(await dependencies.readScopeAssignment({ identityId, organizationId, moduleKey: key }));
-  if (assignment.identityId !== identityId || assignment.organizationId !== organizationId || assignment.moduleKey !== key) return deny();
+  const assignment=await resolveAthleteScopeAssignment(current,dependencies,input);
+  return assertAthleteTargetWithinAssignment(assignment,dependencies,input.target);
+}
+
+/** Scope containment only. Never an independent permission check. Callers must
+ * resolve the authorized assignment first, with the same transaction-bound
+ * capability/role/scope state; do not pass an HTTP-supplied assignment. */
+export async function assertAthleteTargetWithinAssignment(
+  verifiedAssignment:AthleteScopeAssignment,
+  dependencies:Pick<AthleteDataScopeDependencies,"subjects"|"subjectScopes">,
+  dataTarget:AthleteDataTarget,
+):Promise<void>{
+  const assignment=parseAthleteScopeAssignment(verifiedAssignment);
+  const {identityId,organizationId}=assignment;
   const scope = assignment.scope;
-  const target = record(input.target);
+  const target = record(dataTarget);
   switch (target.kind) {
     case "personal":
       exactKeys(target, ["kind", "identityId"]);

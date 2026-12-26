@@ -1020,17 +1020,19 @@ function renderAthleteDelegationEditor(snapshot) {
     label.append(select); parent.append(label); return select;
   }
   const modules = data.modules;
-  const moduleSelect = selectField(panel,"Modul",modules.map(m=>[m.moduleKey,snapshot.modules.find(x=>x.key===m.moduleKey)?.label || m.moduleKey]));
+  // Scope choices come from the server policy, not a second browser module list.
+  if (!modules.every(m=>Array.isArray(m.scopeOptions)&&m.scopeOptions.length&&m.scopeOptions.every(k=>["own","groups","organization","shared","personal"].includes(k)))) return;
+  const moduleSelect = selectField(panel,"Modul",modules.map(m=>[m.moduleKey,m.label || m.moduleKey]));
   const fields = document.createElement("fieldset"); panel.append(fields);
   let current = modules[0];
   function renderFields() {
     fields.replaceChildren();
     const level = selectField(fields,"Vorgesehener Zugriff",[["none","Kein Zugriff"],["view","Lesen"],["edit","Bearbeiten"]]);
     level.value=current.level;
-    const shared = ["exercise_catalog","training_blocks"].includes(current.moduleKey);
-    const personal = current.moduleKey==="countdown";
-    const scope = selectField(fields,"Datenbereich",shared?[["shared","Gemeinsamer Katalog"]]:personal?[["personal","Persönlich"]]:[["own","Eigene Daten"],["groups","Ausgewählte Gruppen"],["organization","Gesamter Verein"]]);
-    scope.value=current.scope?.kind || (shared?"shared":personal?"personal":"own");
+    const scopeLabels={own:"Eigene Daten",groups:"Ausgewählte Gruppen",organization:"Gesamter Verein",shared:"Gemeinsamer Katalog",personal:"Persönlich"};
+    const fixedScope=current.scopeOptions.length===1;
+    const scope=selectField(fields,"Datenbereich",current.scopeOptions.map(key=>[key,scopeLabels[key]]));
+    scope.value=current.scope?.kind || current.scopeOptions[0];
     const groups = document.createElement("fieldset");
     const legend = document.createElement("legend"); legend.textContent="Trainingsgruppen"; groups.append(legend);
     const checks=[];
@@ -1040,7 +1042,7 @@ function renderAthleteDelegationEditor(snapshot) {
       label.append(checkbox,document.createTextNode(String(group.name)));groups.append(label);checks.push(checkbox);
     }
     fields.append(groups);
-    function visibility(){scope.disabled=level.value==="none"||shared||personal;groups.hidden=level.value==="none"||scope.value!=="groups";}
+    function visibility(){scope.disabled=level.value==="none"||fixedScope;groups.hidden=level.value==="none"||scope.value!=="groups";}
     visibility(); level.addEventListener("change",visibility); scope.addEventListener("change",visibility);
     const save=document.createElement("button");save.type="button";save.className="button button--primary";save.textContent="Entwurf speichern";
     save.addEventListener("click",async()=>{

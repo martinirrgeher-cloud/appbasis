@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { athleteDelegationSchemaReady, bindAthleteDelegationReader, PostgresAthleteModuleDelegation, readDelegatedAthleteSubjectIds } from "../worker/athlete-module-delegation-postgres";
+import { athleteDelegationSchemaReady, bindAthleteDelegationReader, PostgresAthleteModuleDelegation, readDelegatedAthleteSubjectIds, withDelegatedAthleteTarget } from "../worker/athlete-module-delegation-postgres";
 import { lockVideoActor, type AthleteAccessSql } from "../worker/athlete-videolab-access";
 import type { UlcLinzCurrentIdentity } from "../worker/authorization";
 import { can, type PermissionPostgresClient } from "@appbasis/permissions";
@@ -31,11 +31,18 @@ function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupE
     }
     if(query.includes("SELECT id,name FROM public.appbasis_training_group"))return [{id:"g1",name:"U12"}];
     if(query.includes("SELECT a.id FROM public.appbasis_athlete"))return [{id:"subject-1"}];
+    if(query.includes("SELECT id FROM public.appbasis_athlete WHERE"))return [{id:parameters[1]}];
+    if(query.includes("SELECT ag.athlete_id FROM public.appbasis_athlete_group_membership"))return parameters[2]==="subject-1"?[{athlete_id:parameters[2]}]:[];
+    if(query.includes("FROM appbasis_permission_principal_role"))return [{role_id:"ulc-linz:athlete"}];
+    if(query.includes("FROM appbasis_permission_principal_grant")||query.includes("FROM appbasis_permission_principal_revoke"))return [];
+    if(query.includes("FROM appbasis_permission_principal"))return [{principal_id:parameters[0]}];
+    if(query.includes("FROM appbasis_permission_role_capability"))return [];
+    if(query.includes("FROM appbasis_permission_role"))return [{role_id:"ulc-linz:athlete"}];
     throw new Error("Unexpected query: "+query);
   });
   const client={unsafe} as PermissionPostgresClient;
   const sql={...client,begin:async <T>(run:(tx:PermissionPostgresClient)=>Promise<T>)=>run(client)} as AthleteAccessSql;
-  return {service:new PostgresAthleteModuleDelegation(sql),client,queries,rows};
+  return {service:new PostgresAthleteModuleDelegation(sql),sql,client,queries,rows};
 }
 
 describe("V28 source-only delegation persistence (mocked transaction; no DDL execution)",()=>{
@@ -62,7 +69,9 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
     expect(initial.modules.every(m=>m.active===false&&m.level==="none")).toBe(true);
     const result=await f.service.adminConfiguration(org,actor,target,config);
     expect(result.status).toBe("configuration-only");
-    expect(result.modules.find(m=>m.moduleKey==="u12")).toEqual({...config,revision:1,active:false});
+    expect(result.modules.find(m=>m.moduleKey==="u12")).toEqual({...config,label:"U12",scopeOptions:["own","groups","organization"],revision:1,active:false});
+    expect(result.modules.find(m=>m.moduleKey==="countdown")?.scopeOptions).toEqual(["personal"]);
+    expect(result.modules.find(m=>m.moduleKey==="exercise_catalog")?.scopeOptions).toEqual(["shared"]);
     expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(f.client,actor,"admin",org);
     expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(f.client,target,"athlete",org,true);
     expect(f.queries.every(q=>!q.query.includes("principal_grant")&&!q.query.includes("principal_revoke"))).toBe(true);
@@ -108,6 +117,30 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
     await expect(readDelegatedAthleteSubjectIds(f.client,current,org,"countdown")).rejects.toMatchObject({code:"DENIED"});
     vi.mocked(can).mockResolvedValueOnce(false);
     await expect(readDelegatedAthleteSubjectIds(f.client,current,org,"u12")).rejects.toMatchObject({code:"DENIED"});
+  });
+
+  it("uses one locked scope decision for actual targets and never executes unapproved operations",async()=>{
+    const f=fixture();
+    const current:UlcLinzCurrentIdentity={
+      identity:{identityId:target,username:"athlete",displayName:"Athlete",contactEmail:null,personId:null,mustChangePassword:false,createdAt:new Date(0),updatedAt:new Date(0),passwordChangedAt:new Date(0),disabledAt:null,accountStatus:"active"},
+      access:"full",sessionToken:"test"
+    };
+    await f.service.adminConfiguration(org,actor,target,config);
+    const input={organizationId:org,moduleKey:"u12" as const,action:"edit" as const};
+    const resolve=vi.fn(async()=>({kind:"subject" as const,subjectId:"subject-1"}));
+    const operation=vi.fn(async()=>({saved:true}));
+    await expect(withDelegatedAthleteTarget(f.sql,current,input,resolve,operation)).rejects.toMatchObject({code:"DENIED"});
+    expect(resolve).not.toHaveBeenCalled();expect(operation).not.toHaveBeenCalled();
+    f.rows[0]!.state="active";
+    await expect(withDelegatedAthleteTarget(f.sql,current,input,resolve,operation)).resolves.toEqual({saved:true});
+    expect(operation).toHaveBeenCalledWith(f.client,{kind:"subject",subjectId:"subject-1"});
+    expect(f.queries.some(q=>q.query.includes("FOR SHARE OF ag,g")&&q.parameters.join(",")==="club,g1,subject-1")).toBe(true);
+    operation.mockClear();
+    await expect(withDelegatedAthleteTarget(f.sql,current,input,async()=>({kind:"subject",subjectId:"outside"}),operation)).rejects.toMatchObject({code:"DENIED"});
+    await expect(withDelegatedAthleteTarget(f.sql,current,input,async()=>({kind:"organization"}),operation)).rejects.toMatchObject({code:"DENIED"});
+    f.rows[0]!.level="view";
+    await expect(withDelegatedAthleteTarget(f.sql,current,input,resolve,operation)).rejects.toMatchObject({code:"DENIED"});
+    expect(operation).not.toHaveBeenCalled();
   });
 
 });

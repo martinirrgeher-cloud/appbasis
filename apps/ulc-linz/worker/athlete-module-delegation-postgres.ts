@@ -2,10 +2,11 @@ import { can, capabilityId, PostgresPermissionStore, principalId, type Permissio
 import { AthleteVideoAccessError, lockVideoActor, type AthleteAccessSql } from "./athlete-videolab-access";
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
-import { ATHLETE_SCOPED_MODULES, type AthleteScopeAssignment } from "./athlete-module-scope";
+import { ATHLETE_SCOPED_MODULES, assertAthleteTargetWithinAssignment, type AthleteDataTarget, type AthleteDataScopeDependencies } from "./athlete-module-scope";
+import { ULC_MODULE_ACCESS_POLICY, ulcModuleScopeOptions } from "./module-access-policy";
 import { athleteSubjectScopeSql } from "./athlete-subject-scope-sql";
 import {
-  ATHLETE_DELEGATION_MODULES, parseAthleteDelegationChange, parseAthleteDelegationRevision,
+  ATHLETE_DELEGATION_MODULES, parseAthleteDelegationChange, parseAthleteDelegationRevision, resolveAthleteDelegatedScope,
   type AthleteDelegationModule, type AthleteDelegationRevision, type AthleteDelegationRead,
 } from "./athlete-module-delegation";
 
@@ -74,6 +75,87 @@ export function bindAthleteDelegationReader(tx: PermissionPostgresClient): Athle
   } };
 }
 
+/** One transaction-bound actor context for every V28 data adapter. A locked
+ * authoritative membership is never inferred from an HTTP role or group claim. */
+async function bindLockedDelegationContext(tx:PermissionPostgresClient,current:UlcLinzCurrentIdentity,organizationId:string,moduleKey:AthleteDelegationModule){
+  assertIdentityActionAllowed(current,"application");
+  if(current.access!=="full"||current.identity.accountStatus!=="active"||
+     current.identity.disabledAt!==null||current.identity.mustChangePassword!==false||
+     !idOk(organizationId)||!idOk(current.identity.identityId)||!ATHLETE_DELEGATION_MODULES.includes(moduleKey))return fail("DENIED");
+  const identityId=current.identity.identityId;
+  await lockVideoActor(tx,identityId,"athlete",organizationId);
+  return {
+    permissions:new PostgresPermissionStore(tx),
+    memberships:{async resolveMembership(expected:{identityId:string;organizationId:string}){
+      return expected.identityId===identityId&&expected.organizationId===organizationId
+        ? {organizationId,sourceRole:"athlete",active:true}:null;
+    }},
+    ...bindAthleteDelegationReader(tx),
+  };
+}
+
+/** Canonical live target relationships, locked until the operation completes.
+ * Existing module-specific lifecycle/write guards remain additional checks. */
+function lockedTargetRelations(tx:PermissionPostgresClient):Pick<AthleteDataScopeDependencies,"subjects"|"subjectScopes">{
+  return {
+    subjectScopes:{async hasRelation({identityId,organizationId,subjectId,relationType}){
+      if(relationType!=="self")return false;
+      const rows=await tx.unsafe(`SELECT r.subject_id FROM public.ulc_linz_subject_scope r
+        JOIN public.ulc_linz_membership m ON m.identity_id=r.identity_id AND m.organization_id=r.organization_id AND m.subject_id=r.subject_id
+        WHERE r.identity_id=$1 AND r.organization_id=$2 AND r.subject_id=$3 AND r.relation_type='self'
+        AND m.active AND m.ended_at IS NULL AND m.source_role='athlete' FOR SHARE OF r`,[identityId,organizationId,subjectId]);
+      return rows.length===1&&rows[0]?.subject_id===subjectId;
+    }},
+    subjects:{
+      async isActiveSubject({organizationId,subjectId}){
+        const rows=await tx.unsafe("SELECT id FROM public.appbasis_athlete WHERE organization_id=$1 AND id=$2 AND is_active FOR SHARE",[organizationId,subjectId]);
+        return rows.length===1&&rows[0]?.id===subjectId;
+      },
+      async isActiveGroup({organizationId,groupId}){
+        const rows=await tx.unsafe("SELECT id FROM public.appbasis_training_group WHERE organization_id=$1 AND id=$2 AND is_active FOR SHARE",[organizationId,groupId]);
+        return rows.length===1&&rows[0]?.id===groupId;
+      },
+      async isCurrentGroupMember({organizationId,groupId,subjectId}){
+        const rows=await tx.unsafe(`SELECT ag.athlete_id FROM public.appbasis_athlete_group_membership ag
+          JOIN public.appbasis_training_group g ON g.id=ag.group_id AND g.organization_id=ag.organization_id
+          WHERE ag.organization_id=$1 AND ag.group_id=$2 AND ag.athlete_id=$3 AND g.is_active
+          AND ag.started_on<=(now() AT TIME ZONE 'Europe/Vienna')::date
+          AND (ag.ended_on IS NULL OR ag.ended_on>=(now() AT TIME ZONE 'Europe/Vienna')::date)
+          FOR SHARE OF ag,g`,[organizationId,groupId,subjectId]);
+        return rows.length>0&&rows.every(row=>row.athlete_id===subjectId);
+      },
+    },
+  };
+}
+
+/** One central target authorization + transaction for reads and mutations.
+ * resolveTarget must derive the target from the stored resource (or checked new
+ * resource subject/group), including any needed resource write lock. The
+ * operation must be restricted to that exact target and use only tx, never a
+ * pooled service that could perform the mutation after the locks are released.
+ * Collection/aggregate operations instead use the central scoped SQL predicate.
+ * No pending or missing assignment can reach the callbacks.
+ */
+export async function withDelegatedAthleteTarget<T>(
+  sql:AthleteAccessSql,
+  current:UlcLinzCurrentIdentity,
+  input:Readonly<{organizationId:string;moduleKey:AthleteDelegationModule;action:"view"|"edit"}>,
+  resolveTarget:(tx:PermissionPostgresClient)=>Promise<AthleteDataTarget>,
+  operation:(tx:PermissionPostgresClient,target:AthleteDataTarget)=>Promise<T>,
+):Promise<T>{
+  return sql.begin(async tx=>{
+    const context=await bindLockedDelegationContext(tx,current,input.organizationId,input.moduleKey);
+    try{
+      const assignment=await resolveAthleteDelegatedScope(current,context,input);
+      const target=Object.freeze({...await resolveTarget(tx)});
+      // A club-wide scope is not a blanket authorization for a whole-table operation.
+      if(target.kind==="organization")return fail("DENIED");
+      await assertAthleteTargetWithinAssignment(assignment,lockedTargetRelations(tx),target);
+      return await operation(tx,target);
+    }catch(error){if(error instanceof UlcLinzAuthorizationDeniedError)return fail("DENIED");throw error;}
+  });
+}
+
 /** Transaction-bound collection scope for subject modules. Locks the same
  * actor/role/principal as administration; the SQL predicate revalidates the
  * current subject and group relationships before returning IDs. This is not
@@ -89,21 +171,12 @@ export async function prepareDelegatedAthleteSubjectFilter(
   moduleKey: AthleteDelegationModule,
   firstParameter: number,
 ): Promise<Readonly<{predicate:string;parameters:string[]}>> {
-  assertIdentityActionAllowed(current,"application");
-  if (current.access!=="full" || current.identity.accountStatus!=="active" ||
-      current.identity.disabledAt!==null || current.identity.mustChangePassword!==false ||
-      !idOk(organizationId) || !idOk(current.identity.identityId) ||
-      !ATHLETE_DELEGATION_MODULES.includes(moduleKey) || ATHLETE_SCOPED_MODULES[moduleKey]!=="subject") return fail("DENIED");
-  const identityId=current.identity.identityId;
-  await lockVideoActor(tx,identityId,"athlete",organizationId);
-  const permissions=new PostgresPermissionStore(tx);
-  if (!await can(permissions,{principalId:principalId(identityId),capability:capabilityId("ulc-linz:module:"+moduleKey+":view")})) return fail("DENIED");
-  const result=await bindAthleteDelegationReader(tx).readCurrentDelegation({organizationId,identityId,moduleKey});
-  if (!result?.latest) return fail("DENIED");
-  const row=parseAthleteDelegationRevision(result.latest);
-  if(row.identityId!==identityId||row.organizationId!==organizationId||row.moduleKey!==moduleKey||
-     row.roleRevision!==result.currentRoleRevision||row.level==="none")return fail("DENIED");
-  const assignment:AthleteScopeAssignment={identityId,organizationId,moduleKey,scope:row.scope};
+  if(!ATHLETE_DELEGATION_MODULES.includes(moduleKey)||ATHLETE_SCOPED_MODULES[moduleKey]!=="subject")return fail("DENIED");
+  const context=await bindLockedDelegationContext(tx,current,organizationId,moduleKey);
+  let assignment;
+  try{
+    assignment=await resolveAthleteDelegatedScope(current,context,{organizationId,moduleKey,action:"view"});
+  }catch(error){if(error instanceof UlcLinzAuthorizationDeniedError)return fail("DENIED");throw error;}
   return athleteSubjectScopeSql(assignment,moduleKey,organizationId,firstParameter);
 }
 
@@ -165,7 +238,7 @@ export class PostgresAthleteModuleDelegation {
         modules:ATHLETE_DELEGATION_MODULES.map((moduleKey:AthleteDelegationModule)=>{
           const row=latest.find(item=>item.moduleKey===moduleKey);
           const current=row?.roleRevision===roleRevision?row:null;
-          return {moduleKey,revision:row?.revision??0,roleRevision,level:current?.level??"none",scope:current?.scope??null,active:false as const};
+          return {moduleKey,label:ULC_MODULE_ACCESS_POLICY[moduleKey].label,scopeOptions:ulcModuleScopeOptions(moduleKey),revision:row?.revision??0,roleRevision,level:current?.level??"none",scope:current?.scope??null,active:false as const};
         }) };
     });}catch(e){if(e&&typeof e==="object"&&"code" in e&&e.code==="23505")return fail("STALE");throw e;}
   }

@@ -1,13 +1,14 @@
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import {
   can,
-  capabilityId,
   principalId,
   roleId,
   type PermissionStore,
 } from "@appbasis/permissions";
 
 import roleDataScope from "./role-data-scope.json";
+import { ULC_MODULE_ACCESS_POLICY, ulcModuleCapability } from "./module-access-policy";
+export { ulcModuleCapability } from "./module-access-policy";
 import {
   recordUlcLinzSecurityEvent,
   type UlcLinzAuthorizationDenyReason,
@@ -48,11 +49,12 @@ export interface UlcLinzAuthorizationDependencies {
   securityEvents?: UlcLinzSecurityEventLogger;
 }
 
-export type UlcLinzModuleAccessRequest = {
+export type UlcLinzCapabilityRequest = {
   organizationId: string;
   moduleKey: string;
   action: UlcLinzModuleAction;
-} & (
+};
+export type UlcLinzModuleAccessRequest = UlcLinzCapabilityRequest & (
   | { scope: "organization" }
   | { scope: "subject"; subjectId: string }
 );
@@ -66,11 +68,16 @@ export class UlcLinzAuthorizationDeniedError extends Error {
   }
 }
 
-export async function assertUlcLinzModuleAccess(
+/** Shared capability boundary only, not a data-access grant. The caller must
+ * enforce a target/data scope through one of the central policy adapters.
+ * strict is for explicit V28/V27 scope assignments; legacy retains existing
+ * app capability semantics without broadening their role/data restrictions. */
+export async function resolveUlcLinzModuleCapability(
   current: UlcLinzCurrentIdentity,
-  dependencies: UlcLinzAuthorizationDependencies,
-  request: UlcLinzModuleAccessRequest,
-): Promise<void> {
+  dependencies: Pick<UlcLinzAuthorizationDependencies,"permissions"|"memberships"|"securityEvents">,
+  request: UlcLinzCapabilityRequest,
+  mode: "legacy"|"strict" = "legacy",
+): Promise<Readonly<{identityId:string;organizationId:string;sourceRole:UlcLinzSourceRole}>> {
   assertCanonicalRuntimePolicy();
   try {
     assertIdentityActionAllowed(current, "application");
@@ -128,13 +135,18 @@ export async function assertUlcLinzModuleAccess(
     );
   }
 
-  const mapping = roleDataScope.principalPermissionMapping;
-  const action = request.action === "view" ? mapping.viewAction : mapping.editAction;
+  if (mode==="strict" && (principal.principalId!==identityId ||
+      (await dependencies.permissions.findRole(roleId(expectedRoleId)))?.roleId!==expectedRoleId ||
+      current.access!=="full" || current.identity.accountStatus!=="active" ||
+      current.identity.disabledAt!==null || current.identity.mustChangePassword!==false)) {
+    deny(dependencies.securityEvents,current,request,organizationId,"role-mismatch");
+  }
   const allowed = await can(dependencies.permissions, {
     principalId: currentPrincipalId,
-    capability: capabilityId(`${mapping.capabilityNamespace}:${moduleKey}:${action}`),
+    capability: ulcModuleCapability(moduleKey,request.action),
   });
-  if (!allowed) {
+  if (!allowed || (mode==="strict" && request.action==="edit" &&
+      !await can(dependencies.permissions,{principalId:currentPrincipalId,capability:ulcModuleCapability(moduleKey,"view")}))) {
     deny(
       dependencies.securityEvents,
       current,
@@ -144,8 +156,32 @@ export async function assertUlcLinzModuleAccess(
     );
   }
 
+  return Object.freeze({identityId,organizationId,sourceRole:membership.sourceRole});
+}
+
+/** Personal data is never a club-wide grant. A canonical own-identity
+ * target and a centrally classified personal module are mandatory. */
+export async function assertUlcLinzPersonalModuleAccess(
+  current:UlcLinzCurrentIdentity,
+  dependencies:Pick<UlcLinzAuthorizationDependencies,"permissions"|"memberships"|"securityEvents">,
+  request:UlcLinzCapabilityRequest & {targetIdentityId:string},
+):Promise<void>{
+  const authority=await resolveUlcLinzModuleCapability(current,dependencies,request);
+  if(!Object.hasOwn(ULC_MODULE_ACCESS_POLICY,request.moduleKey)||
+     ULC_MODULE_ACCESS_POLICY[request.moduleKey as keyof typeof ULC_MODULE_ACCESS_POLICY].data!=="personal"||
+     request.targetIdentityId!==authority.identityId){
+    deny(dependencies.securityEvents,current,request,authority.organizationId,"scope-denied");
+  }
+}
+
+export async function assertUlcLinzModuleAccess(
+  current: UlcLinzCurrentIdentity,
+  dependencies: UlcLinzAuthorizationDependencies,
+  request: UlcLinzModuleAccessRequest,
+): Promise<void> {
+  const {identityId,organizationId,sourceRole}=await resolveUlcLinzModuleCapability(current,dependencies,request);
   if (request.scope === "organization") {
-    if (membership.sourceRole === "athlete" || membership.sourceRole === "parent") {
+    if (sourceRole === "athlete" || sourceRole === "parent") {
       deny(
         dependencies.securityEvents,
         current,
@@ -166,7 +202,7 @@ export async function assertUlcLinzModuleAccess(
       "invalid-request",
     ),
   );
-  if (membership.sourceRole === "athlete") {
+  if (sourceRole === "athlete") {
     const related = await dependencies.subjectScopes.hasRelation({
       identityId,
       organizationId,
@@ -182,7 +218,7 @@ export async function assertUlcLinzModuleAccess(
         "subject-relation-denied",
       );
     }
-  } else if (membership.sourceRole === "parent") {
+  } else if (sourceRole === "parent") {
     const related = await dependencies.subjectScopes.hasRelation({
       identityId,
       organizationId,
@@ -231,7 +267,7 @@ function requiredIdentifier(value: string, onInvalid: () => never): string {
 function deny(
   securityEvents: UlcLinzSecurityEventLogger | undefined,
   current: UlcLinzCurrentIdentity,
-  request: UlcLinzModuleAccessRequest,
+  request: UlcLinzCapabilityRequest,
   organizationId: string | null,
   reasonCode: UlcLinzAuthorizationDenyReason,
 ): never {
@@ -248,7 +284,7 @@ function deny(
 function recordAuthorizationDenial(
   securityEvents: UlcLinzSecurityEventLogger | undefined,
   current: UlcLinzCurrentIdentity,
-  request: UlcLinzModuleAccessRequest,
+  request: UlcLinzCapabilityRequest,
   organizationId: string | null,
   reasonCode: UlcLinzAuthorizationDenyReason,
 ): void {

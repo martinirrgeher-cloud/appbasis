@@ -1,6 +1,7 @@
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import {
   assertAthleteScopedModuleAccess,
+  resolveAthleteScopeAssignment,
   parseAthleteDataScope,
   type AthleteDataScope,
   type AthleteDataScopeDependencies,
@@ -8,12 +9,11 @@ import {
   type AthleteScopeAssignment,
 } from "./athlete-module-scope";
 
+import { ULC_V28_MODULE_KEYS, type UlcV28Module } from "./module-access-policy";
+
 /** General module delegation; VideoLab retains its independently versioned V27 contract. */
-export const ATHLETE_DELEGATION_MODULES = Object.freeze([
-  "kindertraining", "u12", "u14", "irrgeher", "athletes", "exercise_catalog",
-  "training_blocks", "training_planning", "training_documentation", "countdown",
-] as const);
-export type AthleteDelegationModule = typeof ATHLETE_DELEGATION_MODULES[number];
+export const ATHLETE_DELEGATION_MODULES = ULC_V28_MODULE_KEYS;
+export type AthleteDelegationModule = UlcV28Module;
 export type AthleteDelegationChoice =
   | Readonly<{ level: "none"; scope: null }>
   | Readonly<{ level: "view" | "edit"; scope: AthleteDataScope }>;
@@ -99,23 +99,35 @@ function currentAssignment(
     moduleKey: row.moduleKey, scope: row.scope });
 }
 
-/** Opt-in foundation for future module-specific routes. Does not replace or
- * weaken existing authorization, and must not authorize an unfiltered collection.
- * Not wired into any live HTTP or persistence path until V28 schema and route
- * contracts are approved. */
+/** Same revision/level/tenant check for single targets and collection reads. */
+function delegationReader(dependencies:AthleteDelegationRead,key:AthleteDelegationModule,action:"view"|"edit"):AthleteDataScopeDependencies["readScopeAssignment"] {
+  if(action!=="view"&&action!=="edit")return deny();
+  return async expected=>{
+    if(expected.moduleKey!==key)return deny();
+    const bound={...expected,moduleKey:key};
+    return currentAssignment(await dependencies.readCurrentDelegation(bound),bound,action);
+  };
+}
+
+/** Central V28 policy decision for query adapters; never a grant of all rows. */
+export async function resolveAthleteDelegatedScope(
+  current:UlcLinzCurrentIdentity,
+  dependencies:Pick<AthleteDataScopeDependencies,"permissions"|"memberships">&AthleteDelegationRead,
+  input:Readonly<{organizationId:string;moduleKey:AthleteDelegationModule;action:"view"|"edit"}>,
+):Promise<AthleteScopeAssignment>{
+  const key=moduleKey(input.moduleKey);
+  return resolveAthleteScopeAssignment(current,{...dependencies,readScopeAssignment:delegationReader(dependencies,key,input.action)},{...input,moduleKey:key});
+}
+
+/** Same central policy decision plus canonical per-target checks. No legacy
+ * organization route may treat a delegation as blanket authorization. */
 export async function assertAthleteDelegatedModuleAccess(
   current: UlcLinzCurrentIdentity,
   dependencies: Omit<AthleteDataScopeDependencies, "readScopeAssignment"> & AthleteDelegationRead,
   input: Readonly<{ organizationId: string; moduleKey: AthleteDelegationModule; action: "view" | "edit"; target: AthleteDataTarget }>,
 ): Promise<void> {
   const key = moduleKey(input.moduleKey);
-  if (input.action !== "view" && input.action !== "edit") return deny();
   return assertAthleteScopedModuleAccess(current, {
-    ...dependencies,
-    async readScopeAssignment(expected) {
-      if (expected.moduleKey !== key) return deny();
-      const bound = { ...expected, moduleKey: key };
-      return currentAssignment(await dependencies.readCurrentDelegation(bound), bound, input.action);
-    },
+    ...dependencies,readScopeAssignment:delegationReader(dependencies,key,input.action)
   }, { ...input, moduleKey: key });
 }
