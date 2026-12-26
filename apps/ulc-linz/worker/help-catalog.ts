@@ -967,15 +967,16 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
   {
     "id": "tools",
     "title": "VideoLab",
-    "purpose": "VideoLab öffnen, installieren oder mit der Vereins-App verbinden.",
+    "purpose": "VideoLab mit der Vereins-App verbinden und zu Messungen oder Stammdaten wechseln.",
     "steps": [
       "Unter Mehr den Menüpunkt **VideoLab** öffnen, sofern angezeigt.",
-      "**VideoLab öffnen / installieren** für die eigenständige App wählen; zur Vereinsverbindung **VideoLab verbinden und öffnen** verwenden, sofern freigeschaltet.",
-      "**Messungen ansehen** öffnet die Statistik, sofern berechtigt."
+      "**VideoLab verbinden und öffnen** wählen, sofern freigeschaltet.",
+      "**Messungen ansehen** öffnet die Statistik, sofern berechtigt.",
+      "**VideoLab-Stammdaten** öffnet bei vorhandenem Stammdatenzugriff direkt die Kategorie VideoLab mit Disziplinen, Intervall- und Distanzschemas."
     ],
     "related": [
       "videolab.connection",
-      "countdown",
+      "masterdata.disciplines",
       "timing.stats"
     ]
   },
@@ -1104,7 +1105,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     "purpose": "VideoLab aus der ULC Linz App öffnen.",
     "steps": [
       "Unter Mehr den Menüpunkt **VideoLab** öffnen und **VideoLab verbinden und öffnen** wählen, sofern freigeschaltet.",
-      "Bei fehlender Berechtigung oder Verbindungsfehler Meldung beachten."
+      "Die Vereinsverbindung ist 24 Stunden gültig. Bei einem Verbindungsfehler die angezeigte Meldung beachten."
     ],
     "notes": [
       "Die interne Bedienung von VideoLab wird in dessen eigener Hilfe beschrieben, sobald diese verfügbar ist."

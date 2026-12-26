@@ -36,7 +36,7 @@ describe("AP22 independent Countdown and VideoLab menu presentation", () => {
     expect(ULC_LINZ_APP_HTML).toContain('data-open-view="home" aria-label="Zurück zur Startseite"');
   });
 
-  it("preserves the former public install-card gate and independent protected module gates for every combination", () => {
+  it("shows VideoLab only with an available action and preserves independent module gates for every combination", () => {
     const resolve = new Function(
       "countdownReady", "masterdataReady", "videoLabConnectionReady", "videoLabStatisticsReady",
       "const selfRegistrationReady=false,u12Ready=false,u14Ready=false,kidsReady=false," +
@@ -49,7 +49,7 @@ describe("AP22 independent Countdown and VideoLab menu presentation", () => {
     for (let mask = 0; mask < 16; mask++) {
       const flags = [1,2,4,8].map(bit => (mask & bit) !== 0);
       const [countdown, masterdata, connection, statistics] = flags;
-      const video = countdown || masterdata || connection || statistics;
+      const video = masterdata || connection || statistics;
       expect(resolve(...flags)).toEqual([
         [countdown, countdown ? "countdown" : "home"],
         [video, video ? "useful" : "home"],
