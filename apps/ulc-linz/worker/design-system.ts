@@ -164,6 +164,71 @@ export const ULC_PAGE_LAYOUT_CSS = `
   font-size: var(--ulc-detail-size);
   line-height: 1.35;
 }
+/* AP22/AP23: presentation of existing tabs and the native VideoLab checkbox. */
+#masterdata .masterdata-category-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 5px;
+}
+#masterdata .masterdata-category-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--ab-brand-soft);
+  color: var(--accent);
+}
+#masterdata .masterdata-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 5px;
+}
+#masterdata .masterdata-tabs .masterdata-tab { min-width: 0; overflow-wrap: anywhere; }
+#masterdata .masterdata-tabs[data-presentation-category="general"] [data-presentation-category="video"],
+#masterdata .masterdata-tabs[data-presentation-category="video"] [data-presentation-category="general"] {
+  display: none;
+}
+#masterdata .masterdata-panel { gap: 6px; }
+#masterdata .masterdata-list-heading { margin-bottom: 0; }
+#masterdata .masterdata-list-heading + .ulc-list-commandbar { margin-top: 0; }
+#masterdata #athlete-detail-actions .vl-athlete-setting {
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ab-touch-target);
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  color: var(--secondary);
+  font-size: .82rem;
+  font-weight: 800;
+  text-align: center;
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:checked) {
+  background: var(--ab-brand-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:checked) span::before { content: "✓ "; }
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:disabled) {
+  opacity: .5;
+}
+#masterdata #athlete-detail-actions .vl-athlete-setting input:disabled { cursor: default; }
+#masterdata #athlete-detail-actions .vl-athlete-setting:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 @media (max-width: 600px) {
   .content { padding-inline: var(--ab-space-3); }
   .app-section > .hero { padding-bottom: var(--ab-space-3); }
