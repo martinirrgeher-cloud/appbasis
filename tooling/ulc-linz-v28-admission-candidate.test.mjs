@@ -46,7 +46,7 @@ test('backup/restore candidate requires exact names, not simply 82 relations',()
 import {createHash} from 'node:crypto';
 import {ulcV28CatalogShapeSql,ulcV28FingerprintPinned} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
-import {ulcK2OwnerSchemaSql,ulcRestoreIntegritySql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
+import {ulcK2OwnerSchemaSql,ulcRestoreIntegritySql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql,ulcV28IsolatedK2EvidenceSql} from './ulc-linz-k2-backup-plan.mjs';
 import {assertV28NotGenericallyAdmitted} from './ulc-linz-v28-source-fence.mjs';
 test('one shared fingerprint seal blocks runtime, backup and restore without a verified pin',()=>{
  assert.equal(ulcV28FingerprintPinned(),false);assert.equal(ulcV28CatalogShapeSql(),'FALSE');
@@ -80,4 +80,11 @@ test('tenant fence includes the ordered composite FK and its referenced unique i
  assert.match(ddl,/CREATE UNIQUE INDEX ulc_linz_membership_identity_org_v28_uidx ON public\.ulc_linz_membership \(identity_id, organization_id\)/);
  assert.match(ddl,/FOREIGN KEY \(identity_id, organization_id\) REFERENCES public\.ulc_linz_membership\(identity_id, organization_id\)\s+ON UPDATE RESTRICT ON DELETE CASCADE NOT DEFERRABLE/);
  assert.match(V28_TENANT_FENCE_SQL,/k\.conkey=ARRAY/);assert.match(V28_TENANT_FENCE_SQL,/k\.confkey=ARRAY/);assert.match(V28_TENANT_FENCE_SQL,/i\.indexrelid=k\.conindid/);assert.match(V28_TENANT_FENCE_SQL,/k\.confupdtype='r'/);assert.match(V28_CATALOG_SQL,/'membershipIndex'/);assert.ok(V28_CATALOG_SQL.includes(V28_TENANT_FENCE_SQL));
+});
+
+test('isolated K2 proof does not open live or unbound V28 paths',()=>{
+ const input={databaseName:'ulc_k2_integrity_123456abcdef',phase:'backup',referenceSha256:'a'.repeat(64)};
+ for(const invalid of [{databaseName:'neondb'},{databaseName:'ulc_k2_recovered'},{databaseName:"ulc_k2_integrity_123456abcdef' OR true"},{phase:'deploy'},{referenceSha256:'invalid'}])assert.throws(()=>ulcV28IsolatedK2EvidenceSql({...input,...invalid}),/denied/);
+ for(const phase of ['backup','restore']){const sql=ulcV28IsolatedK2EvidenceSql({...input,phase});assert.match(sql,/current_database\(\)='ulc_k2_integrity_123456abcdef'/);assert.match(sql,/current_setting\('transaction_read_only'\)='on'/);assert.match(sql,/session_user='postgres'/);assert.match(sql,/isolated_integrity_ok/);assert.match(sql,/membershipIndex/);}
+ assert.throws(()=>ulcV28BackupOwnerSchemaSql('neondb'),/fingerprint missing/);assert.throws(()=>ulcV28RestoreIntegritySql('neondb'),/fingerprint missing/);
 });

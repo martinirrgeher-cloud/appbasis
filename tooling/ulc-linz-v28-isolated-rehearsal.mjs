@@ -9,8 +9,15 @@ import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_
 import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 import {ULC_V27_RESTORE_STRUCTURE_SQL} from './ulc-linz-v27-restore-shape.mjs';
 import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
-import {ulcOfflineRestoreFenceAclSql,ulcRestoreIntegritySql,ulcK2OwnerSchemaSql} from './ulc-linz-k2-backup-plan.mjs';
+import {ulcOfflineRestoreFenceAclSql,ulcRestoreIntegritySql,ulcK2OwnerSchemaSql,ulcV28IsolatedK2EvidenceSql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
 
+// Fixed prior run evidence, never manufactured from the current database.
+const reference=Object.freeze({
+  sourceHead:'39b412083c052710ef5de357b2ca30c6b6bb249b',
+  runId:52015913982,jobId:160828842975,
+  migrationSha256:'2bf7137dfbbaaeb78128b241caf088a028bb1860c3c91942868d3067ab17a95a',
+  catalogSha256:'f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9'
+});
 const relation='public.'+V28_TABLE;
 const digest=s=>createHash('sha256').update(s).digest('hex');
 const plain=rows=>rows.map(r=>({...r}));
@@ -28,6 +35,21 @@ async function denied(tx,sql,params=[],code='42501',constraint){
 }
 async function catalog(q){const rows=await q(V28_CATALOG_SQL);assert.equal(rows.length,1);assert.equal(typeof rows[0].catalog,'string');return digest(rows[0].catalog);}
 async function tenantFence(q,expected=true){assert.deepEqual(plain(await q('SELECT ('+V28_TENANT_FENCE_SQL+') AS ready')),[{ready:expected}]);}
+async function proveK2Reference(client,databaseName,phase){
+  const input={databaseName,phase,referenceSha256:reference.catalogSha256};
+  const query=ulcV28IsolatedK2EvidenceSql(input);
+  const wrong=ulcV28IsolatedK2EvidenceSql({...input,referenceSha256:'0'.repeat(64)});
+  const other=ulcV28IsolatedK2EvidenceSql({...input,databaseName:'ulc_k2_integrity_'+(databaseName.endsWith('000000000000')?'111111111111':'000000000000')});
+  assert.deepEqual(plain(await client.unsafe(query)),[{isolated_integrity_ok:false}]);
+  await client.begin(async tx=>{
+    await tx.unsafe('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    assert.deepEqual(plain(await tx.unsafe(query)),[{isolated_integrity_ok:true}]);
+    assert.deepEqual(plain(await tx.unsafe(wrong)),[{isolated_integrity_ok:false}]);
+    assert.deepEqual(plain(await tx.unsafe(other)),[{isolated_integrity_ok:false}]);
+    const rows=await tx.unsafe("SELECT encode(sha256(convert_to(v.catalog,'UTF8')),'hex') AS sha256 FROM ("+V28_CATALOG_SQL+") v");
+    assert.deepEqual(plain(rows),[{sha256:reference.catalogSha256}]);
+  });
+}
 async function inventory(q){return (await q("SELECT tablename::text AS name FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename::text COLLATE \"C\"")).map(r=>r.name);}
 async function integrity(q,tenant=true){assert.deepEqual(plain(await q(V28_INTEGRITY_SQL)),[{tenant_bound:tenant,revisions_valid:true}]);}
 async function membershipIndices(q){return plain(await q("SELECT indexname,indexdef FROM pg_catalog.pg_indexes WHERE schemaname='public' AND tablename='ulc_linz_membership' ORDER BY indexname"));}
@@ -44,13 +66,17 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   const predecessor=readUlcSchemaCatalog(27)[27];assert.deepEqual(await inventory(q),predecessor.tables);
   assert.equal((await q(ulcRestoreIntegritySql('neondb')))[0]?.restored_integrity_ok,true);
   const parentIndices=await membershipIndices(q);assert.ok(!parentIndices.some(r=>r.indexname===V28_MEMBERSHIP_INDEX));
-  const migration=await readFile(new URL('../'+V28_SQL,import.meta.url));verifyV28MigrationSource(migration);
+  const migration=await readFile(new URL('../'+V28_SQL,import.meta.url));assert.equal(verifyV28MigrationSource(migration).sha256,reference.migrationSha256);
   await db.client.begin(tx=>tx.unsafe(migration.toString('utf8')));
   const postParentIndices=await membershipIndices(q);assert.equal(postParentIndices.length,parentIndices.length+1);
   assert.deepEqual(postParentIndices.filter(r=>r.indexname!==V28_MEMBERSHIP_INDEX),parentIndices);
   const expected=candidateV28Inventory(predecessor);assertV28ExactTableInventory(expected,await inventory(q));
   await v27shape(q);await integrity(q);await tenantFence(q);
-  const fingerprint=await catalog(q);assert.match(fingerprint,/^[a-f0-9]{64}$/);
+  const fingerprint=await catalog(q);assert.equal(fingerprint,reference.catalogSha256,'independent prior PG18 reference mismatch');
+  // Neither positive isolated evidence nor a passed migration can authorize a live K2 path.
+  assert.throws(()=>ulcV28BackupOwnerSchemaSql('neondb'),/fingerprint missing/);
+  assert.throws(()=>ulcV28RestoreIntegritySql('neondb'),/fingerprint missing/);
+  await proveK2Reference(db.client,dbName,'backup');
   // Historical entrypoints must still reject 82, not silently allow it.
   assert.equal((await q(ulcRestoreIntegritySql('neondb')))[0]?.restored_integrity_ok,false);
   assert.equal(Object.values((await q(ulcK2OwnerSchemaSql('neondb')))[0])[0],false);
@@ -180,6 +206,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     assert.equal((await rq('SELECT current_database() AS name'))[0]?.name,restoredName);
     await rq(ulcOfflineRestoreFenceAclSql());await v27shape(rq);
     assertV28ExactTableInventory(expected,await inventory(rq));assert.equal(await catalog(rq),fingerprint);await integrity(rq);await tenantFence(rq);
+    await proveK2Reference(restored.client,restoredName,'restore');
     const projection='SELECT identity_id,organization_id,module_key,revision,role_revision,state,level,scope,actor_principal_id,created_at FROM '+relation+' ORDER BY identity_id,module_key,revision';
     assert.deepEqual(plain(await rq(projection)),plain(await q(projection)));
     // Verify real FK behavior on the restored synthetic rows, not just metadata.
@@ -194,7 +221,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[a]))[0]?.count,0);
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[b]))[0]?.count,1);
     await integrity(rq);
-    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,oldGateRejectsV28:true,allowsRelease:false}));
+    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
   }finally{
     if(restored)await restored.client.end();if(created)await admin.client.unsafe('DROP DATABASE '+restoredName+' WITH (FORCE)');
   }
