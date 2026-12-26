@@ -177,6 +177,7 @@ export class PostgresUlcTrainingSessionRepository {
   readonly #writeGuardMode: UlcTrainingSessionWriteGuardMode;
   readonly #insideGuardedTransaction: boolean;
   readonly #calendarEnabled: boolean;
+  readonly #delegatedWriter:typeof assertUlcLiveTrainingWriterActor|undefined;
 
   constructor(
     sql: UlcTrainingSessionSqlClient,
@@ -184,6 +185,7 @@ export class PostgresUlcTrainingSessionRepository {
     writeGuardMode: UlcTrainingSessionWriteGuardMode = "legacy",
     transactionToken?: typeof GUARDED_WRITE_TRANSACTION,
     calendarEnabled = false,
+    delegatedWriter?:typeof assertUlcLiveTrainingWriterActor,
   ) {
     if (writeGuardMode !== "legacy" &&
         writeGuardMode !== "require-live-athlete-transaction" &&
@@ -196,6 +198,7 @@ export class PostgresUlcTrainingSessionRepository {
     this.#writeGuardMode = writeGuardMode;
     this.#insideGuardedTransaction = transactionToken === GUARDED_WRITE_TRANSACTION;
     this.#calendarEnabled = calendarEnabled;
+    this.#delegatedWriter=delegatedWriter;
   }
 
   async #withGuardedTransaction<T>(
@@ -214,7 +217,7 @@ export class PostgresUlcTrainingSessionRepository {
     return txClient.begin(async (transaction) => run(
       new PostgresUlcTrainingSessionRepository(
         transaction, this.#createId, this.#writeGuardMode,
-        GUARDED_WRITE_TRANSACTION, this.#calendarEnabled,
+        GUARDED_WRITE_TRANSACTION, this.#calendarEnabled,this.#delegatedWriter,
       ),
     ));
   }
@@ -275,6 +278,7 @@ export class PostgresUlcTrainingSessionRepository {
     moduleId: UlcTrainingModule,
     groupId: string,
     sessionDate: string,
+    scopedAthleteIds?:readonly string[],
   ): Promise<UlcTrainingSessionSnapshot | null> {
     const expected = createUlcTrainingSession(
       {
@@ -320,8 +324,9 @@ export class PostgresUlcTrainingSessionRepository {
        FROM ulc_linz_training_attendance
        WHERE organization_id = $1
          AND session_id = $2
+         ${scopedAthleteIds===undefined?"":"AND athlete_id IN (SELECT jsonb_array_elements_text($3::jsonb))"}
        ORDER BY athlete_id ASC`,
-      [expected.organizationId, session.id],
+      [expected.organizationId, session.id,...(scopedAthleteIds===undefined?[]:[JSON.stringify(scopedAthleteIds)])],
     );
     const attendance = Object.freeze(
       attendanceRows.map((row) =>
@@ -339,8 +344,9 @@ export class PostgresUlcTrainingSessionRepository {
        FROM ulc_linz_training_registration
        WHERE organization_id = $1
          AND session_id = $2
+         ${scopedAthleteIds===undefined?"":"AND athlete_id IN (SELECT jsonb_array_elements_text($3::jsonb))"}
        ORDER BY athlete_id ASC`,
-      [expected.organizationId, session.id],
+      [expected.organizationId, session.id,...(scopedAthleteIds===undefined?[]:[JSON.stringify(scopedAthleteIds)])],
     );
     const registrations = Object.freeze(
       registrationRows.map((row) =>
@@ -552,7 +558,7 @@ export class PostgresUlcTrainingSessionRepository {
       if (this.#writeGuardMode === "require-live-training-actor-transaction") {
         // Canonical principal administration locks this parent FOR UPDATE.
         // This FOR SHARE is acquired before any mutation of the session.
-        await assertUlcLiveTrainingWriterActor(this.#sql, {
+        await (this.#delegatedWriter??assertUlcLiveTrainingWriterActor)(this.#sql, {
           organizationId,
           groupId: input.groupId,
           moduleId: input.moduleId,

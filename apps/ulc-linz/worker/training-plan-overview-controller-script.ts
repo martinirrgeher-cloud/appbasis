@@ -3,6 +3,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
   const generation = trainingPlanSessionGeneration;
   trainingPlansReady = false;
   trainingPlansCanEdit = false;
+  trainingPlanDelegatedSubject = false;
   trainingPlanBootstrapDependenciesAt = 0;
   trainingPlanSubjects = [];
   trainingPlanViewMode = "group";
@@ -40,7 +41,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
       features?.attendanceFilter !== true ||
       features?.groupWeekOverview !== true ||
       features?.blockTemplateAdoption !== true ||
-      features?.blockTemplateSaveBack !== true ||
+      (features?.blockTemplateSaveBack !== true && !(features?.delegatedSubject===true&&features?.blockTemplateSaveBack===false)) ||
       payload?.access?.view !== true ||
       typeof payload?.access?.edit !== "boolean" ||
       !Array.isArray(payload?.subjects) ||
@@ -55,6 +56,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
 
     trainingPlansReady = true;
     trainingPlansCanEdit = payload.access.edit;
+    trainingPlanDelegatedSubject = features?.delegatedSubject===true;
     trainingPlanSubjects = payload.subjects.slice();
     trainingPlanOverviewGroups = payload.overviewGroups.slice();
     if (
@@ -87,6 +89,7 @@ export const ULC_TRAINING_PLAN_OVERVIEW_SCRIPT = `async function bootstrapTraini
     if (generation !== trainingPlanSessionGeneration) return;
     trainingPlansReady = false;
     trainingPlansCanEdit = false;
+  trainingPlanDelegatedSubject = false;
     trainingPlanBootstrapDependenciesAt = 0;
     trainingPlanOverviewGroups = [];
     trainingPlanSelectedOverviewGroupId = "";
@@ -218,6 +221,7 @@ async function refreshTrainingPlanDependencies() {
       throw new Error("INVALID_TRAINING_PLAN_DEPENDENCY_REFRESH");
     }
     trainingPlansCanEdit = payload.access.edit;
+    trainingPlanDelegatedSubject = features?.delegatedSubject===true;
     trainingPlanSubjects = payload.subjects.slice();
     trainingPlanOverviewGroups = payload.overviewGroups.slice();
     trainingPlanBlockTemplates = payload.blockTemplates.slice();

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { athleteDelegationSchemaReady, bindAthleteDelegationReader, PostgresAthleteModuleDelegation, readDelegatedAthleteSubjectIds, withDelegatedAthleteTarget } from "../worker/athlete-module-delegation-postgres";
 import { lockVideoActor, type AthleteAccessSql } from "../worker/athlete-videolab-access";
 import type { UlcLinzCurrentIdentity } from "../worker/authorization";
-import { can, type PermissionPostgresClient } from "@appbasis/permissions";
+import { can, PostgresPrincipalPermissionAdministration, type PermissionPostgresClient } from "@appbasis/permissions";
 
 vi.mock("../worker/athlete-videolab-access", async importOriginal => ({
   ...await importOriginal<typeof import("../worker/athlete-videolab-access")>(),
@@ -26,7 +26,7 @@ function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupE
     if(query.includes("SELECT DISTINCT ON (module_key)"))return rows.slice(-1);
     if(query.includes("SELECT id FROM public.appbasis_training_group"))return opts.groupExists===false?[]:[{id:parameters[1]}];
     if(query.includes("INSERT INTO public.ulc_linz_athlete_module_delegation")){
-      rows.push({ identity_id:parameters[0], organization_id:opts.rowOrg??parameters[1], module_key:parameters[2],revision:parameters[3],role_revision:parameters[4],level:parameters[5],scope:parameters[6]===null?null:JSON.parse(String(parameters[6])),state:"pending" });
+      rows.push({ identity_id:parameters[0], organization_id:opts.rowOrg??parameters[1], module_key:parameters[2],revision:parameters[3],role_revision:parameters[4],level:parameters[5],scope:parameters[6]===null?null:JSON.parse(String(parameters[6])),state:query.includes("'active'")?"active":"pending" });
       return [{revision:parameters[3]}];
     }
     if(query.includes("SELECT id,name FROM public.appbasis_training_group"))return [{id:"g1",name:"U12"}];
@@ -77,6 +77,29 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
     expect(f.queries.every(q=>!q.query.includes("principal_grant")&&!q.query.includes("principal_revoke"))).toBe(true);
     expect(f.queries.some(q=>q.query.includes("FOR SHARE")&&q.parameters[0]===org&&q.parameters[1]==="g1")).toBe(true);
     await expect(f.service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"STALE"});
+  });
+  it("commits canonical permissions and explicit scope for an admitted module only, without modifying other capabilities",async()=>{
+    const f=fixture();
+    const update=vi.spyOn(PostgresPrincipalPermissionAdministration.prototype,"replacePrincipalPermissions").mockResolvedValue(undefined as never);
+    try{
+      const service=new PostgresAthleteModuleDelegation(f.sql,["u12"]);
+      const result=await service.adminConfiguration(org,actor,target,config);
+      expect(update).toHaveBeenCalledWith(target,{grants:["ulc-linz:module:u12:edit","ulc-linz:module:u12:view"],revokes:[]},expect.objectContaining({actorPrincipalId:actor}),{expectedGrants:[],expectedRevokes:[]});
+      expect(f.rows[0]?.state).toBe("active");
+      expect(result.modules.find(m=>m.moduleKey==="u12")).toMatchObject({active:true,activationAvailable:true,effectiveLevel:"edit"});
+      await service.adminConfiguration(org,actor,target,{...config,revision:1,level:"none",scope:null});
+      expect(update).toHaveBeenLastCalledWith(target,{grants:[],revokes:[]},expect.anything(),expect.anything());
+      expect(f.rows[1]?.state).toBe("active");
+      await expect(service.adminConfiguration(org,actor,target,{...config,revision:2,scope:{kind:"own"}})).rejects.toMatchObject({code:"INVALID"});
+    }finally{update.mockRestore();}
+  });
+  it("does not append scope revision when canonical permission write fails",async()=>{
+    const f=fixture();
+    const update=vi.spyOn(PostgresPrincipalPermissionAdministration.prototype,"replacePrincipalPermissions").mockRejectedValue(new Error("write rejected"));
+    try{
+      await expect(new PostgresAthleteModuleDelegation(f.sql,["u12"]).adminConfiguration(org,actor,target,config)).rejects.toThrow("write rejected");
+      expect(f.rows).toHaveLength(0);
+    }finally{update.mockRestore();}
   });
   it("rejects invalid groups, stale role revision, self administration and unauthorized admin",async()=>{
     await expect(fixture({groupExists:false}).service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"INVALID"});

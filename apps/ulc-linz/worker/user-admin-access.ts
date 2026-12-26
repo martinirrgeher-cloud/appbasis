@@ -1,3 +1,4 @@
+import { athleteDelegationSchemaReady } from "./athlete-module-delegation-postgres";
 import { ulcModuleCapability, planUlcModulePermissionOverrides } from "./module-access-policy";
 import {
   capabilityId,
@@ -63,6 +64,7 @@ export class UlcLinzTrainerUserAccessService {
     private readonly sql: UlcUserAccessSql,
     private readonly permissions: PermissionStore,
     private readonly administration: UserAccessAdministration,
+    private readonly delegatedModules:readonly string[]=[],
   ) {}
 
   private async target(organizationId: string, userId: string) {
@@ -116,6 +118,7 @@ export class UlcLinzTrainerUserAccessService {
     const revokes = new Set(found.principal.revokes.map(String));
     const effective = (id: string) => !revokes.has(id) && (grants.has(id) || roleCaps.has(id));
     const irgReady = await irrgeherPermissionReady(this.permissions);
+    const delegated=found.sourceRole==="athlete"&&this.delegatedModules.length>0&&await athleteDelegationSchemaReady(this.sql)?this.delegatedModules:[];
     return Object.freeze({
       userId,
       username: found.username,
@@ -132,7 +135,7 @@ export class UlcLinzTrainerUserAccessService {
           label: module.label,
           level: !view ? "none" : edit ? "edit" : "view",
           editable: found.editable &&
-            ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].includes(module.key),
+            ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].includes(module.key)&&!delegated.includes(module.key),
         });
       })),
       expectedGrants: Object.freeze([...found.principal.grants].map(String).sort()),
@@ -165,7 +168,8 @@ export class UlcLinzTrainerUserAccessService {
     }
 
     const irgReady = await irrgeherPermissionReady(this.permissions);
-    const editableModules = ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].filter(key=>key!=="irrgeher" || irgReady);
+    const delegated=found.sourceRole==="athlete"&&this.delegatedModules.length>0&&await athleteDelegationSchemaReady(this.sql)?this.delegatedModules:[];
+    const editableModules = ULC_PERMISSION_EDITABLE_BY_ROLE[found.sourceRole].filter(key=>(key!=="irrgeher" || irgReady)&&!delegated.includes(key));
     const defaults = new Set(found.role.capabilities.map(String));
     const existingGrants = new Set(currentGrants);
     const existingRevokes = new Set(currentRevokes);

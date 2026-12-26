@@ -838,6 +838,7 @@ function trainingPlanNumberField(label, value, editable, onInput) {
 }
 
 function trainingPlanCanSaveBlockTemplate(item) {
+  if(typeof trainingPlanDelegatedSubject!=="undefined"&&trainingPlanDelegatedSubject)return false;
   return trainingPlansCanEdit &&
     !trainingPlanDirty &&
     !trainingPlanConflict &&

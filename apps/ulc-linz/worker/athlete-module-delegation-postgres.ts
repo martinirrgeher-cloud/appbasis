@@ -1,9 +1,9 @@
-import { can, capabilityId, PostgresPermissionStore, principalId, type PermissionPostgresClient } from "@appbasis/permissions";
+import { can, capabilityId, PostgresPermissionStore, PostgresPrincipalPermissionAdministration, principalId, roleId, type PermissionPostgresClient } from "@appbasis/permissions";
 import { AthleteVideoAccessError, lockVideoActor, type AthleteAccessSql } from "./athlete-videolab-access";
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
-import { ATHLETE_SCOPED_MODULES, assertAthleteTargetWithinAssignment, type AthleteDataTarget, type AthleteDataScopeDependencies } from "./athlete-module-scope";
-import { ULC_MODULE_ACCESS_POLICY, ulcModuleScopeOptions } from "./module-access-policy";
+import { ATHLETE_SCOPED_MODULES, assertAthleteTargetWithinAssignment, type AthleteDataTarget, type AthleteDataScopeDependencies, type AthleteScopeAssignment } from "./athlete-module-scope";
+import { ULC_MODULE_ACCESS_POLICY, ulcModuleScopeOptions, planUlcModulePermissionOverrides, ulcModuleCapability } from "./module-access-policy";
 import { athleteSubjectScopeSql } from "./athlete-subject-scope-sql";
 import {
   ATHLETE_DELEGATION_MODULES, parseAthleteDelegationChange, parseAthleteDelegationRevision, resolveAthleteDelegatedScope,
@@ -156,6 +156,33 @@ export async function withDelegatedAthleteTarget<T>(
   });
 }
 
+/** One transaction for a module collection and its concrete targets. The
+ * callback must use this transaction only. Every target is checked against the
+ * same locked persisted assignment (not a client-selected scope).
+ */
+export async function withDelegatedAthleteScope<T>(
+  sql:AthleteAccessSql,current:UlcLinzCurrentIdentity,
+  input:Readonly<{organizationId:string;moduleKey:AthleteDelegationModule;action:"view"|"edit"}>,
+  operation:(tx:PermissionPostgresClient,assignment:AthleteScopeAssignment,assertTarget:(target:AthleteDataTarget)=>Promise<void>,canEdit:boolean)=>Promise<T>,
+):Promise<T>{
+  return sql.begin(async tx=>{
+    await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    const context=await bindLockedDelegationContext(tx,current,input.organizationId,input.moduleKey);
+    try{
+      const assignment=await resolveAthleteDelegatedScope(current,context,input);
+      let canEdit=input.action==="edit";
+      if(!canEdit){
+        try{await resolveAthleteDelegatedScope(current,context,{...input,action:"edit"});canEdit=true;}
+        catch(error){if(!(error instanceof UlcLinzAuthorizationDeniedError))throw error;}
+      }
+      return await operation(tx,assignment,async target=>{
+        if(target.kind==="organization")return fail("DENIED");
+        await assertAthleteTargetWithinAssignment(assignment,lockedTargetRelations(tx),target);
+      },canEdit);
+    }catch(error){if(error instanceof UlcLinzAuthorizationDeniedError)return fail("DENIED");throw error;}
+  });
+}
+
 /** Transaction-bound collection scope for subject modules. Locks the same
  * actor/role/principal as administration; the SQL predicate revalidates the
  * current subject and group relationships before returning IDs. This is not
@@ -200,12 +227,23 @@ export async function readDelegatedAthleteSubjectIds(
 }
 
 /** Source-only candidate for the explicit administrator configuration store.
- * It stores intended scope and level, NOT effective module rights. The runtime
- * currently has no V28 activation or module-specific access wiring. The save
- * transaction must gain the canonical capability mutation when those paths are
- * ready; never make draft configuration appear to be a working grant. */
+ * Admitted modules persist the canonical grant/revoke and the scope in one
+ * transaction. Non-admitted modules remain pending; no implied activation. */
 export class PostgresAthleteModuleDelegation {
-  constructor(private readonly sql: AthleteAccessSql) {}
+  constructor(private readonly sql: AthleteAccessSql,private readonly admitted:readonly AthleteDelegationModule[]=[]) {}
+  /** Countdown has no persisted shared data; the old personal service stays
+   * valid until an explicit active delegation exists. Once configured, even
+   * its view is checked against the central scope and current role epoch. */
+  async authorizePersonalCountdown(current:UlcLinzCurrentIdentity):Promise<boolean|null>{
+    const rows=await this.sql.unsafe("SELECT source_role,organization_id FROM ulc_linz_membership WHERE identity_id=$1",[current.identity.identityId]);
+    if(rows.length!==1||rows[0]?.source_role!=="athlete")return null;
+    const org=rows[0]?.organization_id;if(typeof org!=="string")return false;
+    const result=await bindAthleteDelegationReader(this.sql).readCurrentDelegation({organizationId:org,identityId:current.identity.identityId,moduleKey:"countdown"});
+    if(!result?.latest)return null;
+    try{return await withDelegatedAthleteTarget(this.sql,current,{organizationId:org,moduleKey:"countdown",action:"view"},
+      async()=>({kind:"personal",identityId:current.identity.identityId}),async()=>true);}
+    catch(error){if(error instanceof AthleteVideoAccessError||error instanceof UlcLinzAuthorizationDeniedError)return false;throw error;}
+  }
   async adminConfiguration(org: string, actor: string, target: string, input?: unknown) {
     if (![org,actor,target].every(idOk)||actor===target)return fail("DENIED");
     let next: ReturnType<typeof parseAthleteDelegationChange>|undefined;
@@ -226,20 +264,45 @@ export class PostgresAthleteModuleDelegation {
           const rows=await tx.unsafe("SELECT id FROM public.appbasis_training_group WHERE organization_id=$1 AND id=$2 AND is_active FOR SHARE",[org,group]);
           if(rows.length!==1||rows[0]?.id!==group)return fail("INVALID");
         }
+        const admitted=this.admitted.includes(next.moduleKey);
+        // Individual attendance edit is not equivalent to replacing a group roster.
+        if(admitted&&next.level==="edit"&&next.scope?.kind==="own"&&["u12","u14","kindertraining","irrgeher"].includes(next.moduleKey))return fail("INVALID");
+        if(admitted){
+          const permissions=new PostgresPermissionStore(tx);
+          const principal=await permissions.findPrincipal(principalId(target));
+          const role=await permissions.findRole(roleId("ulc-linz:athlete"));
+          if(!principal||!role||principal.roleIds.length!==1||principal.roleIds[0]!==role.roleId)return fail("DENIED");
+          const overrides=planUlcModulePermissionOverrides({grants:principal.grants,revokes:principal.revokes,defaults:role.capabilities},[{key:next.moduleKey,level:next.level}]);
+          const admin=new PostgresPrincipalPermissionAdministration({unsafe:(query,parameters)=>tx.unsafe(query,parameters),begin:callback=>callback(tx)});
+          await admin.replacePrincipalPermissions(principalId(target),
+            {grants:overrides.grants.map(capabilityId),revokes:overrides.revokes.map(capabilityId)},
+            {actorPrincipalId:principalId(actor),reason:"ULC athlete module permission and scope changed"},
+            {expectedGrants:principal.grants,expectedRevokes:principal.revokes});
+        }
+        const state=admitted?"active":"pending";
         const rows=await tx.unsafe(`INSERT INTO ${TABLE}(identity_id,organization_id,module_key,revision,role_revision,level,scope,actor_principal_id,state)
-          VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,'pending') RETURNING revision`,
+          VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,'${state}') RETURNING revision`,
           [target,org,next.moduleKey,rev+1,roleRevision,next.level,next.scope===null?null:JSON.stringify(next.scope),actor]);
         if(rows.length!==1||rows[0]?.revision!==rev+1)return fail("UNAVAILABLE");
       }
       const latest=next?await latestRows(tx,org,target):existing;
       const groups=await tx.unsafe("SELECT id,name FROM public.appbasis_training_group WHERE organization_id=$1 AND is_active ORDER BY name,id",[org]);
       if(groups.some(g=>typeof g.id!=="string"||typeof g.name!=="string"))return fail("UNAVAILABLE");
-      return { status:"configuration-only" as const, roleRevision, groups,
-        modules:ATHLETE_DELEGATION_MODULES.map((moduleKey:AthleteDelegationModule)=>{
-          const row=latest.find(item=>item.moduleKey===moduleKey);
-          const current=row?.roleRevision===roleRevision?row:null;
-          return {moduleKey,label:ULC_MODULE_ACCESS_POLICY[moduleKey].label,scopeOptions:ulcModuleScopeOptions(moduleKey),revision:row?.revision??0,roleRevision,level:current?.level??"none",scope:current?.scope??null,active:false as const};
-        }) };
+      const permissions=new PostgresPermissionStore(tx);
+      const modules=await Promise.all(ATHLETE_DELEGATION_MODULES.map(async(moduleKey:AthleteDelegationModule)=>{
+        const row=latest.find(item=>item.moduleKey===moduleKey);
+        const current=row?.roleRevision===roleRevision?row:null;
+        const activationAvailable=this.admitted.includes(moduleKey);
+        const active=activationAvailable&&current?.state==="active";
+        let effectiveLevel:"none"|"view"|"edit"="none";
+        if(active&&current&&current.level!=="none"&&await can(permissions,{principalId:principalId(target),capability:ulcModuleCapability(moduleKey,"view")})){
+          effectiveLevel=current.level==="edit"&&await can(permissions,{principalId:principalId(target),capability:ulcModuleCapability(moduleKey,"edit")})?"edit":"view";
+        }
+        return {moduleKey,label:ULC_MODULE_ACCESS_POLICY[moduleKey].label,scopeOptions:ulcModuleScopeOptions(moduleKey),revision:row?.revision??0,roleRevision,level:current?.level??"none",scope:current?.scope??null,active,
+          ...(this.admitted.length?{activationAvailable,effectiveLevel}:{}),
+        };
+      }));
+      return {status:this.admitted.length?"module-configuration" as const:"configuration-only" as const,roleRevision,groups,modules};
     });}catch(e){if(e&&typeof e==="object"&&"code" in e&&e.code==="23505")return fail("STALE");throw e;}
   }
 }

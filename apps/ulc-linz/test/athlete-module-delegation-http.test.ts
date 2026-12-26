@@ -54,7 +54,7 @@ describe("V28 pending scope configuration HTTP",()=>{
     expect((await f.call(post())).status).toBe(400);
   });
   it("offers a clearly inactive editor only when a configuration exists, also tracking unsaved edits",()=>{
-    expect(ULC_USER_ADMIN_SCRIPT).toContain('data.status !== "configuration-only"');
+    expect(ULC_USER_ADMIN_SCRIPT).toContain('["configuration-only","module-configuration"].includes(data.status)');
     expect(ULC_USER_ADMIN_SCRIPT).toContain("Diese Einstellungen sind noch nicht aktiv.");
     expect(ULC_USER_ADMIN_SCRIPT).toContain("snapshot.delegationDraftDirty=true");
     expect(ULC_USER_ADMIN_SCRIPT).toContain('"/module-delegation"');

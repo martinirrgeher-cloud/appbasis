@@ -799,7 +799,7 @@ async function openUserAdminAccess(identityId) {
       try {
         const configuration = await requestJson("/api/admin/users/" + encodeURIComponent(identityId) + "/module-delegation");
         if (generation !== userAdminGeneration) return;
-        if (configuration?.status === "configuration-only" && Array.isArray(configuration.modules) && Array.isArray(configuration.groups))
+        if (["configuration-only","module-configuration"].includes(configuration?.status) && Array.isArray(configuration.modules) && Array.isArray(configuration.groups))
           userAdminAccessSnapshot.delegation = configuration;
       } catch {
         if (generation !== userAdminGeneration) return;
@@ -1005,11 +1005,11 @@ function renderUserRoleChange(snapshot) {
 
 function renderAthleteDelegationEditor(snapshot) {
   const data = snapshot.delegation;
-  if (!data || data.status !== "configuration-only" || !data.modules.length) return;
+  if (!data || !["configuration-only","module-configuration"].includes(data.status) || !data.modules.length) return;
   const panel = document.createElement("section"); panel.className = "card";
-  const heading = document.createElement("h3"); heading.textContent = "Erweiterte Athletenrechte · Entwurf"; panel.append(heading);
+  const heading = document.createElement("h3"); heading.textContent = data.status==="module-configuration"?"Individuelle Athletenrechte":"Erweiterte Athletenrechte · Entwurf"; panel.append(heading);
   const note = document.createElement("p");
-  note.textContent = "Diese Einstellungen sind noch nicht aktiv. Die bisherigen Modulrechte bleiben unverändert.";
+  note.textContent = data.status==="module-configuration"?"Modul und Datenbereich gemeinsam festlegen. Nicht zugelassene Module bleiben Entwürfe.":"Diese Einstellungen sind noch nicht aktiv. Die bisherigen Modulrechte bleiben unverändert.";
   panel.append(note);
   function selectField(parent,labelText,options) {
     const label = document.createElement("label"), select = document.createElement("select");
@@ -1027,7 +1027,8 @@ function renderAthleteDelegationEditor(snapshot) {
   let current = modules[0];
   function renderFields() {
     fields.replaceChildren();
-    const level = selectField(fields,"Vorgesehener Zugriff",[["none","Kein Zugriff"],["view","Lesen"],["edit","Bearbeiten"]]);
+    const state=document.createElement("p");state.textContent=current.active?"Gespeicherte Rechte: "+({none:"Kein Zugriff",view:"Lesen",edit:"Bearbeiten"}[current.effectiveLevel]||"Kein Zugriff"):current.activationAvailable?"Noch keine individuelle Freigabe.":"Nur Entwurf möglich.";fields.append(state);
+    const level = selectField(fields,"Zugriff",[["none","Kein Zugriff"],["view","Lesen"],["edit","Bearbeiten"]]);
     level.value=current.level;
     const scopeLabels={own:"Eigene Daten",groups:"Ausgewählte Gruppen",organization:"Gesamter Verein",shared:"Gemeinsamer Katalog",personal:"Persönlich"};
     const fixedScope=current.scopeOptions.length===1;
@@ -1044,18 +1045,20 @@ function renderAthleteDelegationEditor(snapshot) {
     fields.append(groups);
     function visibility(){scope.disabled=level.value==="none"||fixedScope;groups.hidden=level.value==="none"||scope.value!=="groups";}
     visibility(); level.addEventListener("change",visibility); scope.addEventListener("change",visibility);
-    const save=document.createElement("button");save.type="button";save.className="button button--primary";save.textContent="Entwurf speichern";
+    const save=document.createElement("button");save.type="button";save.className="button button--primary";save.textContent=current.activationAvailable?"Rechte speichern":"Entwurf speichern";
     save.addEventListener("click",async()=>{
       if(userAdminBusy||userAdminAccessSnapshot!==snapshot)return;
       if(userAdminAccessHasChanges()||snapshot.videoLabDraftDirty){showMessage(userAdminElements.accessMessage,"Bitte andere Rechteänderungen zuerst speichern oder verwerfen.");return;}
+      if(current.activationAvailable&&level.value==="edit"&&scope.value==="own"&&["u12","u14","kindertraining","irrgeher"].includes(current.moduleKey)){showMessage(userAdminElements.accessMessage,"Für die Bearbeitung einer Anwesenheitsliste ist eine Gruppenfreigabe erforderlich.");return;}
       const selectedScope=level.value==="none"?null:scope.value==="groups"?{kind:"groups",groupIds:checks.filter(c=>c.checked).map(c=>c.value)}:{kind:scope.value};
       if(selectedScope?.kind==="groups"&&!selectedScope.groupIds.length){showMessage(userAdminElements.accessMessage,"Bitte mindestens eine Gruppe auswählen.");return;}
       const generation=userAdminGeneration;userAdminBusy=true;fields.disabled=true;moduleSelect.disabled=true;updateUserAdminControls();
       try{
-        await requestJson("/api/admin/users/"+encodeURIComponent(snapshot.userId)+"/module-delegation",{method:"POST",body:JSON.stringify({moduleKey:current.moduleKey,revision:current.revision,roleRevision:current.roleRevision,level:level.value,scope:selectedScope})});
+        const result=await requestJson("/api/admin/users/"+encodeURIComponent(snapshot.userId)+"/module-delegation",{method:"POST",body:JSON.stringify({moduleKey:current.moduleKey,revision:current.revision,roleRevision:current.roleRevision,level:level.value,scope:selectedScope})});
         if(generation!==userAdminGeneration)return;
-        closeUserAdminAccess(true);showMessage(userAdminElements.success,"Entwurf gespeichert. Die bisherigen Rechte bleiben unverändert.");
-      }catch(error){if(generation===userAdminGeneration)showMessage(userAdminElements.accessMessage,error?.status===409?"Rechte wurden inzwischen geändert. Bitte erneut öffnen.":"Entwurf konnte nicht gespeichert werden.");}
+        const saved=result?.modules?.find(m=>m.moduleKey===current.moduleKey);
+        closeUserAdminAccess(true);showMessage(userAdminElements.success,saved?.active?"Rechte und Datenbereich gespeichert.":"Entwurf gespeichert. Die bisherigen Rechte bleiben unverändert.");
+      }catch(error){if(generation===userAdminGeneration)showMessage(userAdminElements.accessMessage,error?.status===409?"Rechte wurden inzwischen geändert. Bitte erneut öffnen.":"Rechte konnten nicht gespeichert werden.");}
       finally{if(generation===userAdminGeneration){userAdminBusy=false;fields.disabled=false;moduleSelect.disabled=false;updateUserAdminControls();}}
     });
     fields.append(save);

@@ -1058,6 +1058,39 @@ export class PostgresAthleteMasterdataRepository {
     return Object.freeze(rows.map(row=>trainingGroupFromRow(row,org)));
   }
 
+  /** Explicit tenant-bound subset for authorized app-level subject adapters.
+   * The caller resolves the IDs in its own authorization transaction. No
+   * trainers, contacts or private notes are read on the minimal roster path. */
+  async readAthleteSubset(organizationId:string,athleteIds:readonly string[],groupIds:readonly string[],includePersonalFields=false):Promise<AthleteMasterdataSnapshot>{
+    const org=requiredIdentifier(organizationId,"Organization id");
+    const ids=JSON.stringify(athleteIds.map(id=>requiredIdentifier(id,"Athlete id")));
+    const groups=JSON.stringify(groupIds.map(id=>requiredIdentifier(id,"Group id")));
+    const rows=await this.#client.unsafe(`SELECT
+      COALESCE((SELECT jsonb_agg(to_jsonb(g) ORDER BY g.sort_order,g.name,g.id) FROM
+        (SELECT id,organization_id,name,short_name,description,attendance_mode,is_active,sort_order
+         FROM appbasis_training_group WHERE organization_id=$1 AND is_active AND id IN (SELECT jsonb_array_elements_text($3::jsonb))) g),'[]'::jsonb) AS training_groups,
+      COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.last_name,a.first_name,a.id) FROM
+        (SELECT id,organization_id,first_name,last_name,birth_year,CASE WHEN $4::boolean THEN notes ELSE NULL END AS notes,is_active
+         FROM appbasis_athlete WHERE organization_id=$1 AND is_active AND id IN (SELECT jsonb_array_elements_text($2::jsonb))) a),'[]'::jsonb) AS athletes,
+      COALESCE((SELECT jsonb_agg(to_jsonb(m) ORDER BY m.athlete_id,m.group_id,m.started_on) FROM
+        (SELECT organization_id,athlete_id,group_id,started_on::text AS started_on,ended_on::text AS ended_on
+         FROM appbasis_athlete_group_membership WHERE organization_id=$1 AND athlete_id IN (SELECT jsonb_array_elements_text($2::jsonb))
+         AND group_id IN (SELECT jsonb_array_elements_text($3::jsonb))) m),'[]'::jsonb) AS athlete_group_memberships,
+      COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.athlete_id,c.priority,c.id) FROM
+        (SELECT id,organization_id,athlete_id,contact_name,relationship,phone,is_emergency,priority,notes
+         FROM appbasis_athlete_contact WHERE $4::boolean AND organization_id=$1 AND athlete_id IN (SELECT jsonb_array_elements_text($2::jsonb))) c),'[]'::jsonb) AS athlete_contacts`,
+      [org,ids,groups,includePersonalFields]);
+    if(rows.length!==1||!rows[0])invalidRow();
+    const row=rows[0]!;
+    return Object.freeze({
+      trainingGroups:Object.freeze(requiredSnapshotRows(row.training_groups).map(r=>trainingGroupFromRow(r,org))),
+      athletes:Object.freeze(requiredSnapshotRows(row.athletes).map(r=>athleteFromRow(r,org))),
+      athleteGroupMemberships:Object.freeze(requiredSnapshotRows(row.athlete_group_memberships).map(r=>athleteGroupMembershipFromRow(r,org))),
+      athleteContacts:Object.freeze(requiredSnapshotRows(row.athlete_contacts).map(r=>athleteContactFromRow(r,org))),
+      trainers:[],trainerGroupMemberships:[],
+    });
+  }
+
   async readOrganizationSnapshot(
     organizationId: string,
   ): Promise<AthleteMasterdataSnapshot> {
