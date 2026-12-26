@@ -16,10 +16,11 @@ const digest=s=>createHash('sha256').update(s).digest('hex');
 const plain=rows=>rows.map(r=>({...r}));
 const now='2026-12-26T00:00:00.000Z', old='2025-01-01T00:00:00.000Z';
 async function denied(tx,sql,params=[],code='42501'){
-  await tx.unsafe('SAVEPOINT ap24_v28_denial');
-  try {await assert.rejects(tx.unsafe(sql,params),e=>e?.code===code);} finally {
-    await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_denial');await tx.unsafe('RELEASE SAVEPOINT ap24_v28_denial');
-  }
+  // postgres.js tracks unhandled query errors per transaction scope. A raw
+  // SQL SAVEPOINT does not isolate its driver error state. Let the nested
+  // driver scope reject and roll back first; assert the exact SQLSTATE outside.
+  await assert.rejects(tx.savepoint(sp=>sp.unsafe(sql,params)),e=>e?.code===code);
+  assert.equal((await tx.unsafe('SELECT 1::int AS ready'))[0]?.ready,1);
 }
 async function catalog(q){const rows=await q(V28_CATALOG_SQL);assert.equal(rows.length,1);assert.equal(typeof rows[0].catalog,'string');return digest(rows[0].catalog);}
 async function inventory(q){return (await q("SELECT tablename::text AS name FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename::text COLLATE \"C\"")).map(r=>r.name);}
@@ -51,6 +52,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_shape');await tx.unsafe('RELEASE SAVEPOINT ap24_v28_shape');
   });
   assert.equal(await catalog(q),fingerprint);
+  console.log('AP24 V28 rehearsal: inventory and catalog drift checks complete');
   const suffix=dbName.slice(-12),roles={runtime:'v28_r_'+suffix,backup:'v28_b_'+suffix,retention:'v28_t_'+suffix};
   const org='v28-synthetic-org',neighbor='v28-synthetic-neighbor',actor='v28-test-actor',a='v28-test-a',b='v28-test-b';
   for(const id of [actor,a,b])await q('INSERT INTO public."user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[id,id+'@example.invalid']);
@@ -105,6 +107,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   });
   await integrity(q);
   assert.equal(await catalog(q),fingerprint);
+  console.log('AP24 V28 rehearsal: ACL, tenant drift detection and privacy SQL checks complete');
   const container=process.env.ULC_V28_ISOLATED_PG_CONTAINER;
   if(!container||! /^[a-f0-9]{64}$/.test(container))throw Error('V28 rehearsal requires the existing isolated CI PostgreSQL container ID');
   const docker=(args,options={})=>execFileSync('docker',['exec',...args],{maxBuffer:32*1024*1024,timeout:60000,...options});
@@ -121,6 +124,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     const projection='SELECT identity_id,organization_id,module_key,revision,role_revision,state,level,scope,actor_principal_id,created_at FROM '+relation+' ORDER BY identity_id,module_key,revision';
     assert.deepEqual(plain(await rq(projection)),plain(await q(projection)));
     // Verify real FK behavior on the restored synthetic rows, not just metadata.
+    console.log('AP24 V28 rehearsal: archive, exact restored inventory and row projection checks complete');
     await rq('DELETE FROM public."user" WHERE id=$1',[actor]);
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE actor_principal_id IS NOT NULL'))[0]?.count,0);
     await rq('DELETE FROM public.ulc_linz_membership WHERE identity_id=$1',[a]);
