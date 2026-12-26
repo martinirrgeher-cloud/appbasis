@@ -298,6 +298,15 @@ ${ULC_NETWORK_STATUS_HTML}
                 <small id="countdown-access-label">Berechtigung wird geprüft …</small>
               </article>
 
+              <article class="card dashboard-card" data-dashboard-view="useful" hidden>
+                <div>
+                  <p class="eyebrow">Videoanalyse</p>
+                  <h2>VideoLab</h2>
+                  <p>VideoLab verbinden, Messungen oder Stammdaten öffnen.</p>
+                </div>
+                <button class="button button--primary dashboard-action" type="button" data-open-view="useful">VideoLab öffnen</button>
+              </article>
+
               <article class="card dashboard-card dashboard-card--primary" data-dashboard-view="masterdata" hidden>
                 <div>
                   <p class="eyebrow">Organisation</p>

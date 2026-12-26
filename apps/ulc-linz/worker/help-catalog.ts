@@ -18,7 +18,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     "title": "Start",
     "purpose": "Überblick und Schnellzugriff auf berechtigte Bereiche.",
     "steps": [
-      "Öffne einen Bereich über seine Kachel oder die Navigation.",
+      "Öffne einen Bereich über seine Kachel oder die Navigation. VideoLab ist auch über seine Startseitenkachel erreichbar, sofern freigeschaltet.",
       "**Offene Aufgaben** zeigen ausstehende Prüfungen, sofern du dafür berechtigt bist.",
       "**Zuletzt angelegte Personen** zeigen neue Athleten und Trainer samt Ersteller und Datum.",
       "Über **Mehr** erreichst du weitere Module; über **Abmelden** wechselst du den Benutzer."
@@ -185,7 +185,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     "purpose": "Zugänge und individuelle Rechte verwalten.",
     "steps": [
       "Mit + ein Konto anlegen und die passende Rolle beziehungsweise Person auswählen.",
-      "Rollenvorlage und individuelle Modulrechte prüfen.",
+      "Rollenvorlage und individuelle Modulrechte prüfen. Die Modulrechte sind nach Anwesenheit, Training, Organisation und VideoLab gegliedert.",
       "Speichern und Zugang über Einladung teilen oder kopieren weitergeben.",
       "Passwort zurücksetzen, wenn ein Benutzer seinen Zugang verloren hat. Temporäre Passwörter vertraulich behandeln.",
       "Filter für Rolle und Aktivstatus verwenden."
@@ -969,7 +969,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     "title": "VideoLab",
     "purpose": "VideoLab mit der Vereins-App verbinden und zu Messungen oder Stammdaten wechseln.",
     "steps": [
-      "Unter Mehr den Menüpunkt **VideoLab** öffnen, sofern angezeigt.",
+      "Über die Startseitenkachel oder unter Mehr den Menüpunkt **VideoLab** öffnen, sofern angezeigt.",
       "**VideoLab verbinden und öffnen** wählen, sofern freigeschaltet.",
       "**Messungen ansehen** öffnet die Statistik, sofern berechtigt.",
       "**VideoLab-Stammdaten** öffnet bei vorhandenem Stammdatenzugriff direkt die Kategorie VideoLab mit Disziplinen, Intervall- und Distanzschemas."
@@ -1104,7 +1104,7 @@ export const ULC_HELP_TOPICS: UlcHelpTopic[] = [
     "title": "VideoLab verbinden",
     "purpose": "VideoLab aus der ULC Linz App öffnen.",
     "steps": [
-      "Unter Mehr den Menüpunkt **VideoLab** öffnen und **VideoLab verbinden und öffnen** wählen, sofern freigeschaltet.",
+      "Über die Startseitenkachel oder unter Mehr den Menüpunkt **VideoLab** öffnen und **VideoLab verbinden und öffnen** wählen, sofern freigeschaltet.",
       "Die Vereinsverbindung ist 24 Stunden gültig. Bei einem Verbindungsfehler die angezeigte Meldung beachten."
     ],
     "notes": [

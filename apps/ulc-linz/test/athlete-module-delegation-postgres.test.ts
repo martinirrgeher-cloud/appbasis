@@ -1,0 +1,88 @@
+import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { athleteDelegationSchemaReady, bindAthleteDelegationReader, PostgresAthleteModuleDelegation } from "../worker/athlete-module-delegation-postgres";
+import { lockVideoActor, type AthleteAccessSql } from "../worker/athlete-videolab-access";
+import { can, type PermissionPostgresClient } from "@appbasis/permissions";
+
+vi.mock("../worker/athlete-videolab-access", async importOriginal => ({
+  ...await importOriginal<typeof import("../worker/athlete-videolab-access")>(),
+  lockVideoActor: vi.fn(async () => "club"),
+}));
+vi.mock("@appbasis/permissions", async importOriginal => ({
+  ...await importOriginal<typeof import("@appbasis/permissions")>(),
+  can: vi.fn(async () => true),
+}));
+
+const org="club", actor="admin", target="athlete";
+const config={ moduleKey:"u12", revision:0, roleRevision:0, level:"edit", scope:{kind:"groups",groupIds:["g1"]} };
+function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupExists?:boolean}={}){
+  const rows:Record<string,unknown>[]=[];
+  const queries:{query:string;parameters:unknown[]}[]=[];
+  const unsafe=vi.fn(async(query:string,parameters:unknown[]=[])=>{
+    queries.push({query,parameters});
+    if(query.includes("AS ready"))return [{ready:opts.ready??true}];
+    if(query.includes("coalesce(max(revision)"))return [{revision:opts.roleRevision??0}];
+    if(query.includes("SELECT DISTINCT ON (module_key)"))return rows.slice(-1);
+    if(query.includes("SELECT id FROM public.appbasis_training_group"))return opts.groupExists===false?[]:[{id:parameters[1]}];
+    if(query.includes("INSERT INTO public.ulc_linz_athlete_module_delegation")){
+      rows.push({ identity_id:parameters[0], organization_id:opts.rowOrg??parameters[1], module_key:parameters[2],revision:parameters[3],role_revision:parameters[4],level:parameters[5],scope:parameters[6]===null?null:JSON.parse(String(parameters[6])),state:"pending" });
+      return [{revision:parameters[3]}];
+    }
+    if(query.includes("SELECT id,name FROM public.appbasis_training_group"))return [{id:"g1",name:"U12"}];
+    throw new Error("Unexpected query: "+query);
+  });
+  const client={unsafe} as PermissionPostgresClient;
+  const sql={...client,begin:async <T>(run:(tx:PermissionPostgresClient)=>Promise<T>)=>run(client)} as AthleteAccessSql;
+  return {service:new PostgresAthleteModuleDelegation(sql),client,queries,rows};
+}
+
+describe("V28 source-only delegation persistence (mocked transaction; no DDL execution)",()=>{
+  it("proposes one isolated table, owner cascade, explicit module/scope constraints and no public grant/backfill",()=>{
+    const sql=readFileSync(new URL("../proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql",import.meta.url),"utf8");
+    expect(sql.match(/CREATE TABLE /g)).toHaveLength(1);
+    expect(sql).toContain("REFERENCES public.ulc_linz_membership(identity_id) ON DELETE CASCADE");
+    expect(sql).toContain("PRIMARY KEY (identity_id, module_key, revision)");
+    expect(sql).toContain("role_revision integer NOT NULL CHECK (role_revision >= 0)");
+    expect(sql).toContain("REVOKE ALL ON TABLE public.ulc_linz_athlete_module_delegation FROM PUBLIC");
+    expect(sql).not.toMatch(/\bALTER TABLE\b|\bINSERT INTO\b|\bGRANT\s+(SELECT|ALL|INSERT)\b/);
+  });
+  it("denies absent schema and requires verified runtime table privileges",async()=>{
+    const f=fixture({ready:false});
+    await expect(athleteDelegationSchemaReady(f.client)).resolves.toBe(false);
+    await expect(f.service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"UNAVAILABLE"});
+    expect(f.rows).toHaveLength(0);
+    expect(f.queries[0]?.query).toContain("PRIMARY KEY (identity_id, module_key, revision)");
+  });
+  it("stores explicit pending configuration after admin and athlete locks; no grants are changed",async()=>{
+    const f=fixture();
+    const initial=await f.service.adminConfiguration(org,actor,target);
+    expect(initial.modules).toHaveLength(10);
+    expect(initial.modules.every(m=>m.active===false&&m.level==="none")).toBe(true);
+    const result=await f.service.adminConfiguration(org,actor,target,config);
+    expect(result.status).toBe("configuration-only");
+    expect(result.modules.find(m=>m.moduleKey==="u12")).toEqual({...config,revision:1,active:false});
+    expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(f.client,actor,"admin",org);
+    expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(f.client,target,"athlete",org,true);
+    expect(f.queries.every(q=>!q.query.includes("principal_grant")&&!q.query.includes("principal_revoke"))).toBe(true);
+    expect(f.queries.some(q=>q.query.includes("FOR SHARE")&&q.parameters[0]===org&&q.parameters[1]==="g1")).toBe(true);
+    await expect(f.service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"STALE"});
+  });
+  it("rejects invalid groups, stale role revision, self administration and unauthorized admin",async()=>{
+    await expect(fixture({groupExists:false}).service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"INVALID"});
+    await expect(fixture({roleRevision:2}).service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"STALE"});
+    await expect(fixture().service.adminConfiguration(org,actor,actor,config)).rejects.toMatchObject({code:"DENIED"});
+    vi.mocked(can).mockResolvedValueOnce(false);
+    const f=fixture();
+    await expect(f.service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"DENIED"});
+    expect(f.rows).toHaveLength(0);
+  });
+  it("binds the persisted row to the identity/organization and exposes the current role epoch to the future guard",async()=>{
+    const f=fixture();
+    await f.service.adminConfiguration(org,actor,target,config);
+    const read=bindAthleteDelegationReader(f.client);
+    await expect(read.readCurrentDelegation({organizationId:org,identityId:target,moduleKey:"u12"})).resolves.toEqual({currentRoleRevision:0,latest:null});
+    f.rows[0]!.state="active"; // fixture only: no production method writes active rows
+    await expect(read.readCurrentDelegation({organizationId:org,identityId:target,moduleKey:"u12"})).resolves.toEqual({currentRoleRevision:0,latest:{identityId:target,organizationId:org,...config,revision:1}});
+    await expect(read.readCurrentDelegation({organizationId:"foreign",identityId:target,moduleKey:"u12"})).rejects.toMatchObject({code:"DENIED"});
+  });
+});

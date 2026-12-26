@@ -184,7 +184,9 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-dialog input, .user-admin-dialog select { min-width: 0; width: 100%; font-size: 16px; }
 .user-admin-dialog .message { margin: 9px 0; }
 .user-admin-access-list { display: grid; gap: 0; margin: 8px 0; }
-.user-admin-access-group-heading { margin: 14px 0 2px; padding: 2px 0; font-size: .9rem; font-weight: 700; }
+.user-admin-access-group-heading { margin: 14px 0 4px; padding: 6px 8px; border-radius: 6px; background: var(--muted); font-size: .9rem; font-weight: 700; }
+.user-admin-role-change-panel { margin-top: 16px; border-top: 2px solid var(--border); }
+.user-admin-role-change-panel > h3 { margin-top: 0; }
 .user-admin-access-group-heading:first-child { margin-top: 0; }
 .user-admin-access-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 2px 0; border-bottom: 1px solid var(--border); }
 .user-admin-access-row span { min-width: 0; overflow-wrap: anywhere; font-size: .9rem; }
@@ -853,15 +855,27 @@ function renderUserAdminAccess() {
     profileSelect.value = match?.id || "";
   }
   userAdminElements.accessList.replaceChildren();
-  // Separate attendance-area permissions; never combine or elevate access.
-  const attendanceModules = new Set(["kindertraining", "u12", "u14", "irrgeher"]);
+  // Presentation only: keep every server-provided module and its individual rights.
+  const groups = [
+    { label: "Anwesenheit", keys: ["kindertraining", "u12", "u14", "irrgeher"] },
+    { label: "Training", keys: ["exercise_catalog", "training_blocks", "training_planning", "training_documentation", "countdown"] },
+    { label: "Organisation", keys: ["athletes"] },
+    { label: "VideoLab", keys: ["videolab_statistics"] },
+  ];
+  const groupFor = key => groups.find(group => group.keys.includes(key))?.label || "Weitere Module";
+  const orderedModules = [...snapshot.modules].sort((a, b) => {
+    const rank = key => { const index = groups.findIndex(group => group.keys.includes(key)); return index < 0 ? groups.length : index; };
+    return rank(a.key) - rank(b.key);
+  });
   let previousSection = null;
-  for (const module of snapshot.modules) {
-    const section = attendanceModules.has(module.key) ? "attendance" : "other";
+  for (const module of orderedModules) {
+    const section = groupFor(module.key);
     if (section !== previousSection) {
       const heading = document.createElement("h3");
       heading.className = "user-admin-access-group-heading";
-      heading.textContent = section === "attendance" ? "Anwesenheit" : "Weitere Module";
+      heading.textContent = section;
+      if (section === "VideoLab" && snapshot.sourceRole === "athlete" && snapshot.videoLab?.config &&
+          orderedModules.filter(item => groupFor(item.key) === section).every(item => item.key === "videolab_statistics")) heading.hidden = true;
       userAdminElements.accessList.append(heading);
       previousSection = section;
     }
@@ -928,7 +942,7 @@ function renderUserAdminAccess() {
 }
 
 function renderUserRoleChange(snapshot) {
-  const panel = document.createElement("div"); panel.className = "card";
+  const panel = document.createElement("div"); panel.className = "card user-admin-role-change-panel";
   const heading = document.createElement("h3"); heading.textContent = "Rolle ändern"; panel.append(heading);
   const open = document.createElement("button"); open.type = "button"; open.className = "button button--secondary";
   open.textContent = snapshot.sourceRole === "athlete" ? "Zum Trainer wechseln" : "Zum Athleten wechseln";
