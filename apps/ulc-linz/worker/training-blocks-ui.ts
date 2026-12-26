@@ -781,6 +781,7 @@ const trainingBlockElements = Object.freeze({
 let trainingBlockSessionGeneration = 0;
 let trainingBlocksReady = false;
 let trainingBlocksCanEdit = false;
+let trainingBlockUsageSummary = true;
 let trainingBlocks = [];
 let trainingBlockAudiences = [];
 // Reuse a freshly loaded, session-scoped bootstrap overview exactly once.
@@ -911,7 +912,7 @@ async function bootstrapTrainingBlocks() {
       features?.revisions !== true ||
       features?.revisionComparison !== true ||
       features?.favorites !== true ||
-      features?.usageSummary !== true ||
+      (features?.usageSummary !== true && !(features?.usageSummary===false && features?.delegatedShared===true)) ||
       features?.duplicate !== true ||
       features?.multipleAudiences !== true ||
       payload?.access?.view !== true ||
@@ -925,6 +926,7 @@ async function bootstrapTrainingBlocks() {
     }
     trainingBlocksReady = true;
     trainingBlocksCanEdit = payload.access.edit;
+    trainingBlockUsageSummary = payload.module.features?.usageSummary!==false;
     trainingBlocks = blocks.slice();
     trainingBlockAudiences = audiences.slice();
     trainingBlockOverviewLoadedAt = Date.now();
@@ -979,6 +981,7 @@ async function refreshTrainingBlockAudienceDependency() {
       throw new Error("INVALID_TRAINING_BLOCK_OVERVIEW");
     }
     trainingBlocksCanEdit = payload.access.edit;
+    trainingBlockUsageSummary = payload.module.features?.usageSummary!==false;
     trainingBlocks = payload.blocks.slice();
     trainingBlockAudiences = payload.audiences.slice();
     renderTrainingBlockAudienceFilter();
@@ -1294,10 +1297,10 @@ function renderTrainingBlocks() {
         trainingBlockCategoryLabel(block.revision.category),
         String(block.revision.exercises.length) + " Übung(en)",
         block.isFavorite ? "★ Favorit" : null,
-        block.usageCount === 0
+        !trainingBlockUsageSummary ? null : block.usageCount === 0
           ? "Noch nicht verwendet"
           : String(block.usageCount) + "× verwendet",
-        block.lastUsedAt
+        trainingBlockUsageSummary && block.lastUsedAt
           ? "Zuletzt " + new Date(block.lastUsedAt).toLocaleDateString("de-AT")
           : null,
         "Version " + String(block.currentRevision),
@@ -1521,11 +1524,11 @@ function refreshTrainingBlockParityMetadata() {
   }
   if (trainingBlockElements.deleteUnused) {
     trainingBlockElements.deleteUnused.hidden =
-      !block ||
+      !trainingBlockUsageSummary || !block ||
       !trainingBlocksCanEdit ||
       block.usageCount !== 0;
     trainingBlockElements.deleteUnused.disabled =
-      !block ||
+      !trainingBlockUsageSummary || !block ||
       !trainingBlocksCanEdit ||
       block.usageCount !== 0 ||
       trainingBlockSaveBusy ||
@@ -1537,6 +1540,8 @@ function refreshTrainingBlockParityMetadata() {
   }
   if (trainingBlockElements.usageInfo) {
     if (!block) {
+      trainingBlockElements.usageInfo.textContent = "";
+    } else if (!trainingBlockUsageSummary) {
       trainingBlockElements.usageInfo.textContent = "";
     } else if (block.usageCount === 0) {
       trainingBlockElements.usageInfo.textContent = "Noch nicht verwendet";
@@ -1595,7 +1600,7 @@ function refreshTrainingBlockEditorLock() {
   }
   if (trainingBlockElements.deleteUnused) {
     trainingBlockElements.deleteUnused.disabled =
-      locked ||
+      !trainingBlockUsageSummary || locked ||
       !trainingBlocksCanEdit ||
       !trainingBlockSelected ||
       trainingBlockSelected.usageCount !== 0 ||
@@ -3108,6 +3113,7 @@ async function duplicateTrainingBlock() {
 }
 
 async function deleteUnusedTrainingBlock() {
+  if(!trainingBlockUsageSummary)return;
   if (
     trainingBlockSaveBusy ||
     trainingBlockFavoriteBusy ||

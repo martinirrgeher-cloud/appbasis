@@ -1048,6 +1048,16 @@ export class PostgresAthleteMasterdataRepository {
     return rows.length;
   }
 
+  /** Shared catalog audience vocabulary without reading any athlete,
+   * trainer, contact or membership records. */
+  async readActiveTrainingGroups(organizationId: string): Promise<readonly TrainingGroup[]> {
+    const org=requiredIdentifier(organizationId,"Organization id");
+    const rows=await this.#client.unsafe(`SELECT id, organization_id, name, short_name, description,
+      attendance_mode, is_active, sort_order FROM appbasis_training_group
+      WHERE organization_id=$1 AND is_active ORDER BY sort_order,name,id`,[org]);
+    return Object.freeze(rows.map(row=>trainingGroupFromRow(row,org)));
+  }
+
   async readOrganizationSnapshot(
     organizationId: string,
   ): Promise<AthleteMasterdataSnapshot> {

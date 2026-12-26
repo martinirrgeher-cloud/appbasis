@@ -1,3 +1,5 @@
+import { sharedModuleKey, type SharedModuleAccess } from "./athlete-shared-module-http";
+import { createAthleteSharedModuleRuntime } from "./athlete-shared-module-runtime";
 import { athleteDelegationAdminHttp } from "./athlete-module-delegation-http";
 import { AthleteVideoAccessError } from "./athlete-videolab-access";
 import {
@@ -313,7 +315,11 @@ export function createGeneratedWorker(
           ulcP03Ready = true;
           ulcP03InitEnd = performance.now();
         }
-        if (AP15_PATHS.has(url.pathname)) {
+        const delegatedShared=sharedModuleKey(url.pathname)&&runtime.athleteSharedModuleHttp
+          ? await delegatedSharedModuleResponse(request,runtime,url):null;
+        if(delegatedShared!==null) {
+          response=delegatedShared;
+        } else if (AP15_PATHS.has(url.pathname)) {
           if (!runtime.ap15Sql) {
             response = Response.json({error:{code:"AP15_NOT_AVAILABLE"}},{status:503,headers:{"cache-control":"private, no-store"}});
           } else {
@@ -625,10 +631,29 @@ const TRAINING_BLOCK_DRAFT_FIELDS = Object.freeze([
   "exercises",
 ]);
 
+async function delegatedSharedModuleResponse(request:Request,runtime:GeneratedPostgresApplicationRuntime,url:URL):Promise<Response|null>{
+  const identityHttp=createIdentityHttpHandlers({identity:runtime.identity,secureCookies:url.protocol==="https:"});
+  const current=await identityHttp.resolveCurrentIdentity(request);
+  if(current instanceof Response)return null;
+  return runtime.athleteSharedModuleHttp!.handle(request,url,current,async(tx,route,access)=>{
+    const services=await createAthleteSharedModuleRuntime(tx,access.organizationId,runtime.exerciseCatalogRuntimeMode);
+    const scopedRuntime={...runtime,...services};
+    if(route.moduleKey==="training_blocks")return route.operation==="overview"
+      ? trainingBlocksModuleResponse(request,scopedRuntime,url,access):trainingBlocksItemResponse(request,scopedRuntime,url,access);
+    switch(route.operation){
+      case "overview":return exerciseCatalogModuleResponse(request,scopedRuntime,url,access);
+      case "item":return exerciseCatalogItemResponse(request,scopedRuntime,url,access);
+      case "duplicate-check":return exerciseCatalogDuplicateResponse(request,scopedRuntime,url,access);
+      case "workbook":return exerciseCatalogWorkbookResponse(request,scopedRuntime,url,url.pathname.endsWith("/template.xlsx")?"template":"export",access);
+    }
+  });
+}
+
 async function trainingBlocksModuleResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
+  delegatedAccess?: SharedModuleAccess,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") {
     return methodNotAllowedFor("GET, POST", "training blocks");
@@ -638,7 +663,7 @@ async function trainingBlocksModuleResponse(
   }
 
   const action = request.method === "GET" ? "view" : "edit";
-  const access = await authorizeTrainingBlocksRequest(
+  const access = delegatedAccess ?? await authorizeTrainingBlocksRequest(
     request,
     runtime,
     url,
@@ -665,7 +690,8 @@ async function trainingBlocksModuleResponse(
               revisions: true,
               revisionComparison: true,
               favorites: true,
-              usageSummary: true,
+              usageSummary: delegatedAccess===undefined,
+              ...(delegatedAccess===undefined?{}:{delegatedShared:true}),
               duplicate: true,
               multipleAudiences: true,
             },
@@ -706,6 +732,7 @@ async function trainingBlocksItemResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
+  delegatedAccess?: SharedModuleAccess,
 ): Promise<Response> {
   const base = "/api/modules/training-blocks/";
   const route = url.pathname.slice(base.length);
@@ -754,7 +781,7 @@ async function trainingBlocksItemResponse(
     return invalidTrainingBlockInput();
   }
 
-  const access = await authorizeTrainingBlocksRequest(
+  const access = delegatedAccess ?? await authorizeTrainingBlocksRequest(
     request,
     runtime,
     url,
@@ -3882,6 +3909,7 @@ async function exerciseCatalogModuleResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
+  delegatedAccess?: SharedModuleAccess,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") {
     return methodNotAllowedFor("GET, POST", "exercise catalog");
@@ -3891,7 +3919,7 @@ async function exerciseCatalogModuleResponse(
   }
 
   const action = request.method === "GET" ? "view" : "edit";
-  const access = await authorizeExerciseCatalogRequest(
+  const access = delegatedAccess ?? await authorizeExerciseCatalogRequest(
     request,
     runtime,
     url,
@@ -3915,15 +3943,16 @@ async function exerciseCatalogModuleResponse(
               runtime.exerciseCatalogRuntimeMode === "standard-module",
             duplicateWarnings:
               runtime.exerciseCatalogRuntimeMode === "standard-module",
-            usageHistory:
+            usageHistory: delegatedAccess===undefined &&
               runtime.exerciseCatalogRuntimeMode === "standard-module",
             multipleExternalVideos:
               runtime.exerciseCatalogRuntimeMode === "standard-module",
-            privateVideoUpload:
+            privateVideoUpload: delegatedAccess===undefined &&
               runtime.exerciseCatalogRuntimeMode === "standard-module" &&
               runtime.exerciseCatalogMediaStore !== null,
             // Optional extension; older and Production runtimes remain usable.
             optionManagement: runtime.exerciseCatalogOptions !== undefined,
+            ...(delegatedAccess===undefined?{}:{delegatedShared:true}),
           },
         },
         access: { view: true, edit: access.canEdit },
@@ -3952,6 +3981,7 @@ async function exerciseCatalogWorkbookResponse(
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
   mode: UlcExerciseCatalogExchangeMode,
+  delegatedAccess?: SharedModuleAccess,
 ): Promise<Response> {
   const isFilteredExport = mode === "export" && request.method === "POST";
   if (request.method !== "GET" && !isFilteredExport) {
@@ -3966,7 +3996,7 @@ async function exerciseCatalogWorkbookResponse(
 
   // Always resolve the identity and authorization before consuming a POST
   // request body. Both full and filtered exports require current view access.
-  const access = await authorizeExerciseCatalogRequest(
+  const access = delegatedAccess ?? await authorizeExerciseCatalogRequest(
     request,
     runtime,
     url,
@@ -4318,6 +4348,7 @@ async function exerciseCatalogDuplicateResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
+  delegatedAccess?: SharedModuleAccess,
 ): Promise<Response> {
   if (request.method !== "POST") {
     return methodNotAllowedFor("POST", "exercise catalog duplicate check");
@@ -4325,7 +4356,7 @@ async function exerciseCatalogDuplicateResponse(
   if ([...url.searchParams.keys()].length !== 0) {
     return invalidExerciseCatalogInput();
   }
-  const access = await authorizeExerciseCatalogRequest(
+  const access = delegatedAccess ?? await authorizeExerciseCatalogRequest(
     request,
     runtime,
     url,
@@ -4367,6 +4398,7 @@ async function exerciseCatalogItemResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
+  delegatedAccess?: SharedModuleAccess,
 ): Promise<Response> {
   if ([...url.searchParams.keys()].length !== 0) {
     return invalidExerciseCatalogInput();
@@ -4414,7 +4446,7 @@ async function exerciseCatalogItemResponse(
     );
   }
 
-  const access = await authorizeExerciseCatalogRequest(
+  const access = delegatedAccess ?? await authorizeExerciseCatalogRequest(
     request,
     runtime,
     url,

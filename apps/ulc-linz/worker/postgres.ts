@@ -1,3 +1,4 @@
+import { PostgresAthleteSharedModuleHttp, type SharedDelegatedModule } from "./athlete-shared-module-http";
 import { PostgresAthleteModuleDelegation } from "./athlete-module-delegation-postgres";
 import { PostgresUlcUserRoleChange, assertAthleteRoleReservationAvailable } from "./user-role-change";
 import { PostgresAthleteVideoLabAccess } from "./athlete-videolab-access";
@@ -159,6 +160,7 @@ export interface GeneratedPostgresApplicationRuntime {
   userRoleChange?: PostgresUlcUserRoleChange;
   athleteVideoLabAccess?: PostgresAthleteVideoLabAccess;
   athleteModuleDelegation?: PostgresAthleteModuleDelegation;
+  athleteSharedModuleHttp?: PostgresAthleteSharedModuleHttp;
   athleteVideoLabHttp?: AthleteVideoLabHttp;
   exerciseCatalogAccess: UlcLinzExerciseCatalogAccessService;
   trainingBlocksAccess: UlcLinzTrainingBlocksAccessService;
@@ -912,6 +914,9 @@ export async function createGeneratedPostgresApplicationRuntime(
       userRoleChange: new PostgresUlcUserRoleChange(applicationSql),
       athleteVideoLabAccess: new PostgresAthleteVideoLabAccess(applicationSql),
       athleteModuleDelegation: new PostgresAthleteModuleDelegation(applicationSql),
+      athleteSharedModuleHttp: new PostgresAthleteSharedModuleHttp(applicationSql,exerciseCatalogOptions===undefined?[]:[
+        "exercise_catalog",...(verifiedBlockUsageMode?["training_blocks" as SharedDelegatedModule]:[]),
+      ]),
       athleteVideoLabHttp: new AthleteVideoLabHttp(applicationSql),
       exerciseCatalogAccess,
       trainingBlocksAccess,
