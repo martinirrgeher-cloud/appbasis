@@ -18,7 +18,7 @@ import { ULC_IRG_WEEKLY_CONTROLLER_SCRIPT } from "../worker/irrgeher-weekly-cont
 describe("B07/ANW-01 canonical controller integrity", () => {
   it.each([
     ["Selbstanmeldung", ULC_SELF_REGISTRATION_CONTROLLER_SCRIPT, 46568, "cad997a8e94a3bee"],
-    ["Irrgeher-Wochenanwesenheit", ULC_IRG_WEEKLY_CONTROLLER_SCRIPT, 37361, "51d084017977408b"],
+    ["Irrgeher-Wochenanwesenheit", ULC_IRG_WEEKLY_CONTROLLER_SCRIPT, 37466, "d52bac65b2276b5f"],
   ] as const)("pins reviewed emitted controller bytes for %s", (_name, script, count, hash) => {
     expect(script.length).toBe(count);
     expect(controllerScriptFingerprint(script)).toBe(hash);

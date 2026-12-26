@@ -558,12 +558,14 @@ export class PostgresUlcTrainingSessionRepository {
       if (this.#writeGuardMode === "require-live-training-actor-transaction") {
         // Canonical principal administration locks this parent FOR UPDATE.
         // This FOR SHARE is acquired before any mutation of the session.
-        await (this.#delegatedWriter??assertUlcLiveTrainingWriterActor)(this.#sql, {
+        const actorInput = {
           organizationId,
           groupId: input.groupId,
           moduleId: input.moduleId,
           authenticatedIdentityId: input.trustedActorIdentityId as string,
-        });
+        };
+        if (this.#delegatedWriter) await this.#delegatedWriter(this.#sql, actorInput);
+        else await assertUlcLiveTrainingWriterActor(this.#sql, actorInput);
       }
       if (this.#writeGuardMode !== "legacy") await this.#assertWritableAthletes(
         organizationId, attendanceInput.map((entry) => entry.athleteId),

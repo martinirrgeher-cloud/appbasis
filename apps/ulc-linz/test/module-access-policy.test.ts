@@ -1,6 +1,7 @@
+import { assertUlcLinzPersonalModuleAccess } from "../worker/scoped-module-authorization";
 import { readFileSync } from "node:fs";
 import { InMemoryPermissionStore, principalId, roleId } from "@appbasis/permissions";
-import { assertUlcLinzPersonalModuleAccess, assertUlcLinzModuleAccess, type UlcLinzCurrentIdentity } from "../worker/authorization";
+import { assertUlcLinzModuleAccess, type UlcLinzCurrentIdentity } from "../worker/authorization";
 import { describe, expect, it } from "vitest";
 import { ULC_MODULE_ACCESS_POLICY, ULC_MODULE_ADMIN_OPTIONS, ULC_V28_MODULE_KEYS, ulcModuleScopeOptions, ulcModuleCapability, planUlcModulePermissionOverrides } from "../worker/module-access-policy";
 import { ULC_USER_ACCESS_MODULES, ULC_PERMISSION_EDITABLE_BY_ROLE } from "../worker/user-admin-permission-profiles";

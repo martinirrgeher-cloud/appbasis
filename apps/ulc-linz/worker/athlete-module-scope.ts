@@ -1,5 +1,6 @@
+import { resolveUlcLinzModuleCapability } from "./scoped-module-authorization";
 import type { PermissionStore } from "@appbasis/permissions";
-import { resolveUlcLinzModuleCapability, UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity, type UlcLinzMembershipResolver, type UlcLinzSubjectScopeResolver } from "./authorization";
+import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity, type UlcLinzMembershipResolver, type UlcLinzSubjectScopeResolver } from "./authorization";
 import { ULC_MODULE_ACCESS_POLICY, ULC_POLICY_MODULE_KEYS, ulcModuleScopeOptions, type UlcPolicyModule } from "./module-access-policy";
 
 /** Compatibility export derived from the one central module data contract. */

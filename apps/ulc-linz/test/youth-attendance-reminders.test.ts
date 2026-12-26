@@ -13,6 +13,7 @@ function reminders(
   titles: readonly string[],
   trainerIds: readonly string[],
   state: "scheduled" | "cancelled" = "scheduled",
+  delegatedSubject = false,
 ): Reminders {
   const begin = ULC_U12_SCRIPT.indexOf("function u12MissingTrainingDetails() {");
   const end = ULC_U12_SCRIPT.indexOf("\nfunction refreshU12Controls()", begin);
@@ -20,13 +21,14 @@ function reminders(
   expect(end).toBeGreaterThan(begin);
   const source = ULC_U12_SCRIPT.slice(begin, end);
   const evaluate = new Function(
-    "u12Snapshot", "u12Present", "u12ContentTitles", "u12TrainerPresent",
+    "u12Snapshot", "u12Present", "u12ContentTitles", "u12TrainerPresent", "u12DelegatedSubject",
     source + "\nreturn u12MissingTrainingDetails();",
   ) as (
     snapshot: { session: { state: string }; participants: { athleteId: string }[] } | null,
     values: Map<string, boolean>,
     contents: readonly string[],
     trainers: Set<string>,
+    delegated: boolean,
   ) => Reminders;
   return evaluate(
     participants === null ? null : {
@@ -36,6 +38,7 @@ function reminders(
     new Map((participants ?? []).map((id) => [id, present.includes(id)])),
     titles,
     new Set(trainerIds),
+    delegatedSubject,
   );
 }
 
@@ -70,6 +73,11 @@ describe("youth attendance documentation reminders", () => {
     expect(reminders(["anna"], [], [], [])).toEqual({
       content: false, trainers: false,
     });
+  });
+
+  it("does not ask delegated athletes to document protected trainer attendance", () => {
+    expect(reminders(["anna"], ["anna"], [], [], "scheduled", true)).toEqual({content:true, trainers:false});
+    expect(reminders(["anna"], ["anna"], ["Sprint"], [], "scheduled", true)).toEqual({content:false, trainers:false});
   });
 
   it("shares visible yellow reminders and compact, accessible trainer controls across all three pages", () => {

@@ -777,6 +777,7 @@ function handleKindertrainingWeekClick(event) {
     return;
   }
 
+  if (!kindertrainingWriteAllowed) return;
   const bulk = event.target?.closest?.("[data-kindertraining-bulk-date][data-status]");
   if (bulk && elements.kindertrainingWeekDays?.contains(bulk)) {
     const sessionDate = bulk.dataset.kindertrainingBulkDate || "";
@@ -829,7 +830,7 @@ function handleKindertrainingWeekClick(event) {
 }
 
 function handleKindertrainingWeekChange(event) {
-  if (kindertrainingLoading || kindertrainingWeekSaving) return;
+  if (!kindertrainingWriteAllowed || kindertrainingLoading || kindertrainingWeekSaving) return;
   const control = event.target;
   const sessionDate = control?.dataset?.kindertrainingStateDate || "";
   if (!sessionDate) return;
@@ -846,7 +847,7 @@ function handleKindertrainingWeekChange(event) {
 }
 
 function handleKindertrainingWeekInput(event) {
-  if (kindertrainingLoading || kindertrainingWeekSaving) return;
+  if (!kindertrainingWriteAllowed || kindertrainingLoading || kindertrainingWeekSaving) return;
   const control = event.target;
   const sessionDate = control?.dataset?.kindertrainingNoteDate || "";
   if (!sessionDate) return;

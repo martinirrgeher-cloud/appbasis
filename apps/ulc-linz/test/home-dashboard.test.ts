@@ -8,7 +8,7 @@ import {
 const DASHBOARD_VIEWS = Object.freeze([
   "masterdata", "registration", "users", "attendance",
   "training-plans", "training-documentation",
-  "exercise-catalog", "training-blocks", "countdown",
+  "exercise-catalog", "training-blocks", "countdown", "useful",
 ]);
 
 describe("ULC A10: role-aware home without altering server permissions", () => {
@@ -38,6 +38,7 @@ describe("ULC A10: role-aware home without altering server permissions", () => {
     }
     expect(ULC_LINZ_APP_CSS).toContain("[hidden] { display: none !important; }");
     expect(home).not.toContain("Weitere Bereiche folgen");
+    expect(home).toContain('data-open-view="useful">VideoLab öffnen');
   });
 
   it("uses the existing navigation availability source, not a second role policy", () => {

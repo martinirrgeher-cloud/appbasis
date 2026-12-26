@@ -1,7 +1,8 @@
+import { assertUlcLinzPersonalModuleAccess } from "./scoped-module-authorization";
 import { COUNTDOWN_CAPABILITIES } from "@appbasis/countdown";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import type { PermissionStore } from "@appbasis/permissions";
-import { assertUlcLinzPersonalModuleAccess, UlcLinzAuthorizationDeniedError } from "./authorization";
+import { UlcLinzAuthorizationDeniedError } from "./authorization";
 
 import roleDataScope from "./role-data-scope.json";
 import {

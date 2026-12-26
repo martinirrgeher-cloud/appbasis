@@ -1,4 +1,4 @@
-import { PostgresAthleteMasterdataRepository } from "@appbasis/athletes";
+import { PostgresScopedAthleteReader } from "@appbasis/athletes";
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
 import { PostgresTrainingPlanRepository, TrainingPlanService, type TrainingPlanRepository } from "@appbasis/training-plans";
 import { PostgresTrainingDocumentationRepository, TrainingDocumentationService, type TrainingDocumentationRepository, type TrainingDocumentationSnapshot, type TrainingDocumentationRevision } from "@appbasis/training-documentation";
@@ -40,7 +40,7 @@ export async function readScopedAthleteRoster(tx:PermissionPostgresClient,assign
        AND (m.ended_on IS NULL OR m.ended_on>=(now() AT TIME ZONE 'Europe/Vienna')::date))))
     ORDER BY g.id`,[org,assignment.scope.kind,JSON.stringify(assignment.scope.kind==="groups"?assignment.scope.groupIds:[]),JSON.stringify(ids)]);
   const groupIds=groupRows.map(row=>checkedId(row.id));
-  const snapshot=await new PostgresAthleteMasterdataRepository(tx).readAthleteSubset(org,ids,groupIds,includePersonalFields);
+  const snapshot=await new PostgresScopedAthleteReader(tx).readAthleteSubset(org,ids,groupIds,includePersonalFields);
   if(snapshot.athletes.some(a=>!ids.includes(a.id))||snapshot.trainingGroups.some(g=>!groupIds.includes(g.id)))return deny();
   return snapshot;
 }

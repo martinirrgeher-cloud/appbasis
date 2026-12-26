@@ -1,4 +1,4 @@
-import { PostgresAthleteMasterdataRepository, lockTrainingGroupsForRead } from "@appbasis/athletes";
+import { PostgresScopedAthleteReader, lockTrainingGroupsForRead } from "@appbasis/athletes";
 import { PostgresExerciseCatalogRepository } from "@appbasis/exercise-catalog";
 import { PostgresTrainingBlockRepository, TrainingBlockService } from "@appbasis/training-blocks";
 import type { PermissionPostgresClient } from "@appbasis/permissions";
@@ -18,7 +18,7 @@ export async function createAthleteSharedModuleRuntime(tx:PermissionPostgresClie
   // Serialize against vocabulary mutation; lock acquired before group reads.
   await options.withWriteLock(organizationId,async()=>undefined);
   await lockTrainingGroupsForRead(tx,organizationId);
-  const groups=await new PostgresAthleteMasterdataRepository(tx).readActiveTrainingGroups(organizationId);
+  const groups=await new PostgresScopedAthleteReader(tx).readActiveTrainingGroups(organizationId);
   const masterdata={async readOrganizationSnapshot(org:string){
     scope(org);
     return {trainingGroups:groups,athletes:[],athleteContacts:[],trainers:[],athleteGroupMemberships:[],trainerGroupMemberships:[]};
