@@ -88,3 +88,52 @@ mit falscher/fehlender Identität und Basisprobe, jede fehlende oder
 falsche Struktur-/ACL-Voraussetzung und Preview-Isolation. Der separate
 native Import des vollständigen Release-Runners bleibt erhalten.
 Keine erneute versionsspezifische Verdopplung bei Erweiterungen.
+
+## AP26.4b – gemeinsame Transition-Evidenz (Source-Kandidat)
+
+Der generische Source-Vertrag ist getrennt von den aktiven Freigabegates.
+`buildUlcTransitionPlan` verwendet dieselbe gepinnte Inventarprojektion wie
+K2 und die exakten Migrations-/Vertragsdigests des Zielprofils. Unterstützt
+werden benachbarte deklarierte additive Profile ab V26; parallel laufende,
+destruktive oder nicht deklarierte Migrationen sind nicht Gegenstand dieses
+Slices. Der Plan bindet Source-SHA, Pre-/Post-Inventar, Migration und Vertrag.
+K2 nutzt dieselbe Inventaridentität und prüft sie zusätzlich gegen die
+Registry; die bestehenden V26/V27-Objekt-/ACL-/SQL-Fences und historischen
+Restore-/Backup-SQL-Ausgaben bleiben unverändert. Kein ungeprüftes Folgeprofil
+wird in die aktuellen K2-Objektzweige aufgenommen.
+
+`ULC_TRANSITION_CHECKS` definiert feste semantische IDs für Pre-/Post-/Restore-
+Inventar, positive und negative Objektform-, ACL-, Tenant-, Datenschutz-,
+Archiv-, Kompatibilitäts- und Recovery-Prüfungen. Kein Check ist optional.
+Die metadata-only Inventarabfrage und Normalisierung liefern ausschließlich
+öffentliche Tabellennamen. Berichtete Ergebnisse müssen exakt zu Plan,
+Source-SHA, isoliertem Rehearsal, Run/Job, Prüfphase, Proof-Digest und gültiger
+Prüfzeit gehören. Die drei Inventarchecks berechnen tatsächliche
+Namen-Digests und Anzahl; gleich große falsche Inventare, fehlende,
+doppelte, fremde, unbekannte oder nicht bestandene Checks sperren den Bericht.
+Ein Bericht `reported-complete` ist **kein authentifizierter PASS**:
+die Beobachtungen müssen in AP26.4c aus tatsächlich ausgeführten, geprüften
+PG-/Runtime- und Restore-Adaptern stammen, nicht aus nachträglich gesetzten
+Booleschen Werten. Die Proof-Digests sind Referenzen, keine Signaturen.
+Der Rehearsal-Bindungsdigest muss die isolierte Source-/Restore-DB und die
+zugehörigen Build-/Runner-Identitäten in einem vertrauenswürdigen Aufrufer
+binden; dieser Slice authentifiziert diese Identitäten nicht. Inventar und
+Prüfergebnisse enthalten keine personenbezogenen Daten.
+
+`assessUlcOperationalRestore` verwendet den bestehenden K2-Verifier mit
+seinen Run-/Job-/Zeit-/Quellfences. Der aktuelle K2-Nachweis bleibt nur ein
+begrenzter Strukturnachweis: aktuelle exakte Schemaparität, ursprüngliche
+ACL-Parität, Zeilenparität und Löschabgleich fehlen. Der Bericht weist diese
+Lücken ausdrücklich als BLOCKED aus. Keine Verwechslung isolierter
+Regression mit aktuellen Betriebsnachweisen, kein neuer Provider-Write.
+
+Tests in den bestehenden K2- und Restore-Admission-Testdateien prüfen den
+realen gepinnten V26/V27-Source-Übergang, ein synthetisches Folgeprofil,
+alle Pflicht-IDs mit negativen Mutationen, exakte Pre/Post/Restore-Inventare
+und die unveränderte Begrenzung des bestehenden K2-Nachweises. Keine neue
+Action oder Migration. Der AP24-Draft und seine Test-/Beleg-Historie bleiben
+unverändert. AP26.4c muss die realen Adapter/geschützten Aufrufpfade und
+exakt gebundene Nachweisauthentifizierung anschließen; eine bloße
+reported-complete-Ausgabe darf weder AP24 noch Produktion freischalten.
+Unabhängiger CRITICAL-Review, vollständige CI und separate Betreiber-Gates
+bleiben zwingend.
