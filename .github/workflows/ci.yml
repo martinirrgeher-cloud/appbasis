@@ -171,54 +171,7 @@ jobs:
       - name: Run real PostgreSQL permissions E2E tests
         run: pnpm --filter @appbasis/permissions test:e2e
 
-      - name: Recover immutable AP24 compiled bundle evidence (test-only)
-        id: ap24-bundles
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          prior=0362d9b0405fba9594464b8ded11d2c1da8115b0
-          git merge-base --is-ancestor "$prior" HEAD
-          # Never run stale candidate JS against changed runtime, migrations,
-          # dependencies or build config. Only these test/CI files may differ.
-          paths=$(git diff --name-only "$prior" HEAD --)
-          drift=false
-          while IFS= read -r path; do
-            case "$path" in
-              .github/workflows/ci.yml|apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts|apps/ulc-linz/test/ap24-v28-compiled-compatibility.ts) ;;
-              *) echo "AP24 exact bundle source drift: $path"; drift=true ;;
-            esac
-          done <<< "$paths"
-          if [[ "$drift" == true ]]; then
-            # The immutable bundles cannot establish the new source's
-            # compatibility. Preserve the required STOP, but allow the other
-            # PG assertions to report before failing the existing job.
-            echo "blocked=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::AP24 compiled compatibility BLOCKED: pinned bundle source drift"
-            exit 0
-          fi
-          dir="$RUNNER_TEMP/ap24-verified-compiled"
-          mkdir "$dir"
-          curl --silent --show-error --fail --location --retry 2 \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/martinirrgeher-cloud/appbasis/actions/artifacts/17992348192/zip" \
-            --output "$dir/archive.zip"
-          echo "eb34f7372c2dec174e4e30c0f8e665ff29867e08c005a3c981097a240d1a1b66  $dir/archive.zip" | sha256sum --check
-          python3 - "$dir" <<'PYTHON'
-          import sys, pathlib, zipfile
-          root = pathlib.Path(sys.argv[1])
-          with zipfile.ZipFile(root / "archive.zip") as archive:
-              expected = {"evidence.json"} | {f"{kind}/{name}" for kind in ("historical", "candidate") for name in ("canonical-protected.js", "canonical-protected.js.map", "README.md")}
-              assert set(archive.namelist()) == expected and len(archive.namelist()) == len(expected)
-              archive.extractall(root)
-          PYTHON
-          echo "dir=$dir" >> "$GITHUB_OUTPUT"
-
       - name: Run ULC lifecycle PostgreSQL E2E tests
-        env:
-          AP24_COMPILED_BUNDLE_DIR: ${{ steps.ap24-bundles.outputs.dir }}
         run: pnpm --filter @appbasis/app-ulc-linz test:postgres
 
       - name: AP10 reproduce historical V24 readiness incompatibility on isolated PostgreSQL
@@ -257,6 +210,48 @@ jobs:
         env:
           ULC_V28_ISOLATED_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: node --test ./tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs
+
+      - name: Recover immutable AP24 compiled bundle evidence (test-only)
+        id: ap24-bundles
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ap24-verified-compiled"
+          mkdir "$dir"
+          curl --silent --show-error --fail --location --retry 2 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/martinirrgeher-cloud/appbasis/actions/artifacts/17992348192/zip" \
+            --output "$dir/archive.zip"
+          echo "eb34f7372c2dec174e4e30c0f8e665ff29867e08c005a3c981097a240d1a1b66  $dir/archive.zip" | sha256sum --check
+          python3 - "$dir" <<'PYTHON'
+          import sys, pathlib, zipfile
+          root = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root / "archive.zip") as archive:
+              expected = {"evidence.json"} | {f"{kind}/{name}" for kind in ("historical", "candidate") for name in ("canonical-protected.js", "canonical-protected.js.map", "README.md")}
+              assert set(archive.namelist()) == expected and len(archive.namelist()) == len(expected)
+              archive.extractall(root)
+          PYTHON
+          # Reuse the attested historical archive; rebuild only the current candidate.
+          env -u DATABASE_URL -u GH_TOKEN AP24_PR_NUMBER=1063 AP24_EXPECTED_HEAD="$AP24_EXPECTED_HEAD" \
+            node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify-candidate "$dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          # An HTTP matrix with the current V28 feature seal still null cannot authorize recovery.
+          echo "blocked=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        env:
+          AP24_COMPILED_BUNDLE_DIR: ${{ steps.ap24-bundles.outputs.dir }}
+          AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/ap24-compiled-matrix.log"
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "V27 Worker-first: full canonical runtime starts on exact V26 and V27, rejects partial/count/ACL/fence drift" | tee "$output"
+          test "$(grep -c 'AP24 COMPILED HTTP MATRIX ' "$output")" = 1
 
       - name: Enforce unresolved AP24 exact compiled compatibility gate
         if: steps.ap24-bundles.outputs.blocked == 'true'

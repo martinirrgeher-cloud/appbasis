@@ -188,6 +188,18 @@ export function buildV28TransitionPlan(sourceSha){
   return buildUlcTransitionPlan({read,registry:overlay,sourceSha,fromVersion:27,toVersion:28});
 }
 
+// Exact synthetic row multiset comparison for the isolated PG18 fixture.
+// The SQL is intentionally not wired to the protected K2 runner. Its caller
+// must first verify the isolated database names and exact table inventory.
+export function buildV28IsolatedRowParitySql(tables){
+  if(!Array.isArray(tables)||tables.length!==82||new Set(tables).size!==82||
+     tables.some(t=>typeof t!=='string'||! /^[A-Za-z_][A-Za-z0-9_]*$/.test(t)))stop('invalid isolated row parity inventory');
+  return 'SELECT * FROM ('+[...tables].sort().map(t=>`SELECT '${t}' AS name,count(*)::int AS rows,
+    pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(COALESCE(
+    pg_catalog.string_agg(to_jsonb(r)::text,pg_catalog.chr(10) ORDER BY to_jsonb(r)::text COLLATE "C"),''),'UTF8')),'hex') AS digest
+    FROM public."${t}" r`).join(' UNION ALL ')+') parity ORDER BY name COLLATE "C"';
+}
+
 // Called only after the actual source/restore rehearsal has completed all of
 // the existing assertions. The input is a diagnostic observation marker,
 // not evidence authentication. The full operational/compiled/erasure gaps
@@ -197,16 +209,17 @@ const scopedChecks=Object.freeze([
   'post:structure-drift-denied','post:runtime-acl','post:unauthorized-acl-denied',
   'post:tenant-fence','post:tenant-race-denied','post:privacy-export',
   'post:privacy-retention','post:privacy-foreign-scope-denied',
-  'post:unsealed-feature-denied','restore:inventory','restore:object-shape',
+  'post:unsealed-feature-denied','restore:inventory','restore:object-shape','restore:row-parity',
 ]);
-export function buildV28RehearsalMarker({sourceSha,runId,jobKey,environmentSha256,proofSha256,observedAt,preTables,postTables,restoreTables}={}){
+export function buildV28RehearsalMarker({sourceSha,runId,jobKey,environmentSha256,proofSha256,observedAt,preTables,postTables,restoreTables,isolatedRowParityTables=0}={}){
   const plan=buildV28TransitionPlan(sourceSha);
   if(!Number.isSafeInteger(runId)||runId<=0||jobKey!=='identity-postgres-e2e'||
      !/^[a-f0-9]{64}$/.test(environmentSha256??'')||!/^[a-f0-9]{64}$/.test(proofSha256??'')||
      typeof observedAt!=='string'||!Number.isFinite(Date.parse(observedAt))||new Date(observedAt).toISOString()!==observedAt)
     stop('invalid isolated transition marker binding');
   const inventories={'pre:inventory':preTables,'post:inventory':postTables,'restore:inventory':restoreTables};
-  const observations=ULC_TRANSITION_CHECKS.filter(c=>scopedChecks.includes(c.id)).map(({id,phase})=>({
+  if(![0,plan.postTables].includes(isolatedRowParityTables))stop('invalid isolated row parity count');
+  const observations=ULC_TRANSITION_CHECKS.filter(c=>scopedChecks.includes(c.id)&&(c.id!=='restore:row-parity'||isolatedRowParityTables===plan.postTables)).map(({id,phase})=>({
     checkId:id,phase,scope:'isolated-postgres',sourceSha,planSha256:plan.planSha256,environmentSha256,runId,proofSha256,
     observedAt,status:'PASS',...(Object.hasOwn(inventories,id)?{tables:inventories[id]}:{})
   }));
@@ -250,7 +263,8 @@ export function assessV28RunEvidence({sourceSha,run,job,log,now}={}){
   const completed=Date.parse(steps[0].completed_at),started=Date.parse(steps[0].started_at);
   if(!Number.isFinite(completed)||!Number.isFinite(started)||completed<started||
      proof?.allowsRelease!==false||proof?.fullErasureVerified!==false||proof?.fullWorkerCompatibilityVerified!==false||
-     !Array.isArray(marker?.observations)||marker.observations.some(r=>r?.proofSha256!==sha256(JSON.stringify(proof))||
+     !Array.isArray(marker?.observations)||
+     (marker.observations.some(r=>r?.checkId==='restore:row-parity')!==(proof?.isolatedRowParityTables===82))||marker.observations.some(r=>r?.proofSha256!==sha256(JSON.stringify(proof))||
        !Number.isFinite(Date.parse(r?.observedAt))||Date.parse(r.observedAt)<started||Date.parse(r.observedAt)>completed+1000))
     stop('isolated proof digest or timing mismatch');
   return assessV28RehearsalMarker(marker,{sourceSha,runId:run.id,jobId:job.id,now});

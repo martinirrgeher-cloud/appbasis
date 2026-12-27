@@ -137,3 +137,53 @@ exakt gebundene Nachweisauthentifizierung anschließen; eine bloße
 reported-complete-Ausgabe darf weder AP24 noch Produktion freischalten.
 Unabhängiger CRITICAL-Review, vollständige CI und separate Betreiber-Gates
 bleiben zwingend.
+
+
+## AP26.4c – gebündelte Nachweisfortsetzung (Draft #1063)
+
+Ausgangspunkt: CI #7613, synchronisierter HEAD `0e426bf35936`. Die
+isolierte PG18-Probe meldete 15 von 24 Pflichtchecks, der alte
+Compiled-Bundle-Scope sperrte die CI korrekt. Der historische
+Miniflare-Fehler in CI #7605 entstand vor der ersten HTTP-Anfrage:
+die festgeschriebene v5-Alpha-API erwartet konvertierte V4-Optionen.
+Die lokale Testinstanz verwendet den von genau dieser Version
+exportierten Konverter, die echte JS-Datei ohne Importersatz,
+synthetische Bindings, localhost PostgreSQL und gesperrten HTTP-Outbound.
+
+Die bestehende CI gewinnt das historische JS aus dem bereits
+digestgeprüften unveränderlichen Archiv und baut ausschließlich den
+aktuellen Draft-HEAD offline neu; der frühere Kandidat wird **nicht**
+ausgeführt. Beide JS-Digests und das Build-Canary müssen stimmen.
+Der gezielte Compiled-Test läuft nach dem regulären K2-Nachweis im
+gleichen bestehenden PG-Job, damit ein Runner-Fehler die vorhandenen
+SQL-Nachweise nicht verdeckt. Die aktuelle Matrix bleibt bewusst eine
+negative Kompatibilitätsprüfung auf 82: ein korrekter HTTP-Fehler ist
+kein erfolgreicher Recovery-Build. V28-Registry, Feature-Siegel und
+Produktions-Admission bleiben unverändert.
+
+Der bestehende isolierte K2-Dump/Restore prüft zusätzlich die logische
+Zeilenmultimenge aller 82 Tabellen (Anzahl und sortierte JSONB-Digests
+in read-only Transaktionen, UTC, einschließlich Duplikaten). Es werden
+weder Zeilen noch ihre Einzel-Digests ausgegeben. Ein absichtlich
+veränderter Restore muss abweichen; Source muss gleich bleiben.
+Nur diese vollständige isolierte Parität ergänzt
+`restore:row-parity` im bisherigen strukturierten Bericht, gebunden
+an denselben Proof-Digest; keine Aussage über produktive ACLs, reale
+Archive, Sequenzzustände oder rechtliche Löschvollständigkeit.
+
+| Offener Pflichtcheck aus #7613 | Quelle / nächste Grenze |
+| --- | --- |
+| pre:legacy-runtime | Exakter historischer JS auf Schema 81, echte Session und geschützter Read; CI-Ausführung ausstehend. |
+| post:compatible-runtime | Aktueller exakter JS auf 82; zunächst negative Regression. Kompatibilitätsprofil muss separat bei unverändert gesperrter V28-Funktion erarbeitet werden. |
+| recovery:verified-compatible-build | Kandidat auf 81 vor/nach isoliertem Rollback, alter JS auf 82 abgewiesen. Kein Rückfall auf unkompatiblen Alt-Build auf 82; neuer kompatibler Build und echte Receipt-Bindung fehlen. |
+| restore:compatible-runtime | K2-Quell-HTTP auf Restore vorhanden; exakter kompatibler Build auf unverändertem 82-Restore fehlt. |
+| restore:row-parity | Vollständiger isolierter Vergleich ergänzt; CI ausstehend. Produktiver Nachweis bleibt separat offen. |
+| restore:acl-and-tenant-fence | Vorhandene K2-Quarantäne und Tenant-Proben wiederverwenden; Original-ACL-Parität fehlt, kein Restore-Promotion. |
+| post:privacy-erasure-all-owners | Bestehende Owner-/V28-Erasure-Tests wiederverwenden; vollständige fachliche Owner-Abdeckung fehlt. |
+| restore:erasure-reconciliation | Vorhandene lokale und globale Actor-Reconciliation wiederverwenden; vollständiger Owner-/Löschabgleich fehlt. |
+| backup:authenticated-archive | Vorhandenen geschützten K2-Verifier wiederverwenden; frisches authentifiziertes Betriebsarchiv erfordert gesonderten Betreiber-GO. |
+
+Kein neuer CI-Job, kein bereitgestellter Worker, keine Provider-Aktion,
+kein Datenbank- oder Produktiv-Release. Der ausdrückliche
+Compiled-/Recovery-STOP bleibt aktiv; kein berichteter Teil-PASS
+berechtigt zu Migration, Merge oder Deployment.

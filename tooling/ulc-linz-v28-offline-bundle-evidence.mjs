@@ -95,13 +95,29 @@ async function build(root,head,out){
   }finally{await rm(path,{force:true});assertClean(root);}
 }
 async function main(){
-  if(process.argv.length!==3||process.argv[2]!=='verify'||process.env.CI!=='true'||process.env.GITHUB_EVENT_NAME!=='pull_request'||
+  const mode=process.argv[2];
+  if(!((mode==='verify'&&process.argv.length===3)||(mode==='verify-candidate'&&process.argv.length===4))||process.env.CI!=='true'||process.env.GITHUB_EVENT_NAME!=='pull_request'||
     process.env.GITHUB_REPOSITORY!=='martinirrgeher-cloud/appbasis'||process.env.AP24_PR_NUMBER!=='1063')stop('exact AP24 PR CI only');
   const head=process.env.AP24_EXPECTED_HEAD,runnerTemp=process.env.RUNNER_TEMP;
   if(!sha(head)||git(ROOT,'rev-parse','HEAD')!==head||!runnerTemp||!resolve(runnerTemp).startsWith('/home/runner/'))stop('exact CI checkout/runner binding');
   for(const name of ['CLOUDFLARE_API_TOKEN','CLOUDFLARE_API_WRITE_TOKEN','CLOUDFLARE_ACCOUNT_ID','DATABASE_URL','APPBASIS_DATABASE_URL','NEON_API_KEY','ULC_LINZ_PRODUCTION_DATABASE_URL','ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET','GH_TOKEN','GITHUB_TOKEN'])if(process.env[name])stop('unexpected credential '+name);
   const historical=V28_HISTORICAL_BUNDLE.sourceSha;
   git(ROOT,'merge-base','--is-ancestor',historical,head);assertSameLock(ROOT,historical,head);assertClean(ROOT);
+  if(mode==='verify-candidate'){
+    // The existing workflow authenticates the immutable ZIP before extraction.
+    // Re-measure the historical JavaScript and rebuild ONLY the exact current
+    // checkout; a stale prior candidate is never used for HTTP execution.
+    const artifact=resolve(process.argv[3]);
+    if(artifact!==join(resolve(runnerTemp),'ap24-verified-compiled'))stop('unexpected isolated artifact directory');
+    const old=await inspectV28BundleDirectory(join(artifact,'historical'));
+    if(old.jsSha256!==V28_HISTORICAL_BUNDLE.bundleSha256)stop('historical JS digest mismatch');
+    const candidateOut=join(artifact,'current-candidate');
+    const candidate=await build(ROOT,head,candidateOut);
+    const result=describeV28BundleEvidence({old,candidate,candidateSha:head});
+    await writeFile(join(artifact,'current-evidence.json'),JSON.stringify({result,oldFiles:old.files,candidateFiles:candidate.files},null,2)+'\n',{flag:'wx',mode:0o600});
+    console.log('AP24 V28 CURRENT OFFLINE BUNDLE EVIDENCE '+JSON.stringify(result));
+    return;
+  }
   const scratch=await mkdtemp(join(runnerTemp,'ap24-v28-bundle-')),worktree=join(scratch,'old'),artifact=join(runnerTemp,'ap24-v28-bundle-evidence');
   let added=false,complete=false,artifactCreated=false;
   try{

@@ -241,3 +241,20 @@ test('AP26.4c binds both diagnostic markers to actual run/job metadata and succe
  assert.throws(()=>assessV28RunEvidence({...f,log:log.replace('"fullWorkerCompatibilityVerified":false','"fullWorkerCompatibilityVerified":true')}),/digest or timing/);
  assert.throws(()=>assessV28RunEvidence({...f,job:{...job,steps:[{...job.steps[0],conclusion:'failure'}]}}),/not successful/);
 });
+
+import {buildV28IsolatedRowParitySql} from './ulc-linz-v28-admission-candidate.mjs';
+test('AP26.4c isolated row parity covers all exact names, preserves duplicate rows and refuses unsafe names',()=>{
+ const names=candidateV28Inventory(readUlcSchemaCatalog(27)[27]).tables;
+ const query=buildV28IsolatedRowParitySql(names);
+ assert.equal(query,buildV28IsolatedRowParitySql([...names].reverse()));
+ assert.equal((query.match(/FROM public\."/g)||[]).length,82);
+ assert.match(query,/string_agg\(to_jsonb\(r\)::text/);
+ assert.throws(()=>buildV28IsolatedRowParitySql([...names.slice(1),names[1]]),/invalid isolated/);
+ assert.throws(()=>buildV28IsolatedRowParitySql([...names.slice(1),'bad"; DROP TABLE x']),/invalid isolated/);
+ const sourceSha='a'.repeat(40),runId=123,jobId=456,observedAt='2026-12-27T12:00:00.000Z';
+ const input={sourceSha,runId,jobKey:'identity-postgres-e2e',environmentSha256:'b'.repeat(64),proofSha256:'c'.repeat(64),observedAt,preTables:readUlcSchemaCatalog(27)[27].tables,postTables:names,restoreTables:names,isolatedRowParityTables:82};
+ const report=assessV28RehearsalMarker(buildV28RehearsalMarker(input),{sourceSha,runId,jobId,now:Date.parse(observedAt)});
+ assert.equal(report.checks.find(c=>c.id==='restore:row-parity').status,'reported-pass');
+ assert.equal(report.allowsRestorePromotion,false);assert.equal(report.allowsRelease,false);
+ assert.throws(()=>buildV28RehearsalMarker({...input,isolatedRowParityTables:81}),/invalid isolated row parity count/);
+});

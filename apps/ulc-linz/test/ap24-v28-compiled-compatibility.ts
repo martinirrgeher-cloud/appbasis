@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
@@ -10,9 +10,8 @@ import { createPostgresIdentityApplicationRuntime } from "@appbasis/identity/pos
 const ORIGIN = "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
 const BUNDLES = {
   historical: { gitSha: "fe4ba6c9dba0934ad387f336cdde403464a014b6", sha256: "a935bd57fd87ca517596ef62fb1d070b7ada86e222611d5a12aaac590b18428e" },
-  candidate: { gitSha: "0362d9b0405fba9594464b8ded11d2c1da8115b0", sha256: "ce1f1995b2e7d402be8a6e43373f972b01807de779417759c0d11e62484f1163" },
 } as const;
-type Bundle = keyof typeof BUNDLES;
+type Bundle = "historical"|"candidate";
 type LocalRuntime = { dispatchFetch(url:string,init?:RequestInit):Promise<Response>; dispose():Promise<void> };
 type MatrixRow = { bundle:Bundle; schema:number; session:number; protectedRead:number; delegation?:number; validSignIn?:number };
 type Database = ReturnType<typeof createPostgresDatabase>;
@@ -45,16 +44,30 @@ export async function verifyAp24CompiledCompatibility(args:{
   expect(await count()).toBe(81);
   expect((await sql.unsafe("SELECT current_database() AS name"))[0]?.name).toBe("neondb");
   // Independently verify the original JS bytes immediately before local execution.
-  const paths=Object.fromEntries(await Promise.all((Object.keys(BUNDLES) as Bundle[]).map(async name=>{
-    const path=join(dir,name,"canonical-protected.js");
-    expect(createHash("sha256").update(await readFile(path)).digest("hex")).toBe(BUNDLES[name].sha256);
-    return [name,path] as const;
-  }))) as Record<Bundle,string>;
+  const evidence=JSON.parse(await readFile(join(dir,"current-evidence.json"),"utf8"));
+  const head=process.env.AP24_EXPECTED_HEAD;
+  if(!head||!/^[a-f0-9]{40}$/.test(head)||evidence.result?.candidateSourceSha!==head||
+    evidence.result?.historicalSourceSha!==BUNDLES.historical.gitSha||
+    evidence.result?.historicalReceiptJsDigestMatched!==true||evidence.result?.allowsRelease!==false||
+    evidence.result?.candidateSigned!==false)throw Error("AP24 current candidate evidence mismatch");
+  const file=evidence.candidateFiles?.find((x:{path:string})=>x.path==="canonical-protected.js");
+  if(!file||!(/^[a-f0-9]{64}$/).test(file.hash))throw Error("AP24 candidate JS missing");
+  const bundles={historical:BUNDLES.historical,candidate:{gitSha:head,sha256:file.hash}};
+  const paths={historical:join(dir,"historical","canonical-protected.js"),candidate:join(dir,"current-candidate","canonical-protected.js")};
+  for(const name of ["historical","candidate"] as const){
+    const digest=createHash("sha256").update(await readFile(paths[name])).digest("hex");
+    expect(digest).toBe(bundles[name].sha256);
+    // Canonical output is one JS module: verify the same manifest digest
+    // used by the offline release proof, not merely a supplied file hash.
+    expect(createHash("sha256").update(JSON.stringify([{path:"canonical-protected.js",hash:digest}])).digest("hex"))
+      .toBe(name==="historical"?evidence.result.historicalRebuiltJsSha256:evidence.result.candidateJsSha256);
+  }
   // Use Wrangler's already locked local runtime. No install or deployment, no
   // source transpilation, rebundling, replacing imports or injected Worker.
   const wrangler=await realpath(fileURLToPath(new URL("../../reference/node_modules/wrangler",import.meta.url)));
   const mfModule=createRequire(join(wrangler,"package.json"))("miniflare") as {
     Miniflare:new(options:Record<string,unknown>)=>LocalRuntime;
+    convertV4MiniflareOptions:(options:Record<string,unknown>)=>Record<string,unknown>;
   };
   const secret="AP24-compiled-local-only-synthetic-secret-2026";
   const username="ap24.compiled.admin", temporary="AP24-Compiled-Temporary-2026!", password="AP24-Compiled-Final-2026!";
@@ -88,14 +101,15 @@ export async function verifyAp24CompiledCompatibility(args:{
   const matrix:MatrixRow[]=[];
   async function phase(bundle:Bundle,schema:81|82,first=false,signOut=false) {
     expect(await count()).toBe(schema);
-    const runtime=new mfModule.Miniflare({
-      modules:true,scriptPath:paths[bundle],
+    const runtime=new mfModule.Miniflare(mfModule.convertV4MiniflareOptions({
+      modules:true,scriptPath:paths[bundle],modulesRoot:dirname(paths[bundle]),
       compatibilityDate:"2026-08-21",compatibilityFlags:["nodejs_compat"],
       host:"127.0.0.1",port:0,
-      bindings:{APPBASIS_BASE_URL:ORIGIN,APPBASIS_BUILD_SHA:BUNDLES[bundle].gitSha,BETTER_AUTH_SECRET:secret},
+      bindings:{APPBASIS_BASE_URL:ORIGIN,APPBASIS_BUILD_SHA:bundles[bundle].gitSha,BETTER_AUTH_SECRET:secret},
       hyperdrives:{HYPERDRIVE:application,SECURITY_LOG_HYPERDRIVE:audit},
-      unsafeOutboundService:()=>{outbound++;throw Error("AP24 external HTTP denied");},
-    });
+      outboundService:()=>{outbound++;throw Error("AP24 external HTTP denied");},
+      unsafeRegisterWorker:false,
+    }));
     try {
       const send=(path:string,method="GET",session?:string,data?:unknown)=>runtime.dispatchFetch(ORIGIN+path,{
         method,headers:{...(session?{cookie:session}:{}),...(data===undefined?{}:{"content-type":"application/json"})},
@@ -103,7 +117,7 @@ export async function verifyAp24CompiledCompatibility(args:{
       });
       const build=await send("/api/health/canonical-build");
       expect(build.status).toBe(200);
-      expect(await build.json()).toMatchObject({kind:"ulc-linz-k04-canonical",gitSha:BUNDLES[bundle].gitSha});
+      expect(await build.json()).toMatchObject({kind:"ulc-linz-k04-canonical",gitSha:bundles[bundle].gitSha});
       if(first) {
         const login=await send("/api/auth/sign-in","POST",undefined,{username,password:temporary});
         expect(login.status).toBe(200);
@@ -167,7 +181,7 @@ export async function verifyAp24CompiledCompatibility(args:{
   await phase("candidate",81,false,true);
   expect(matrix).toHaveLength(5);
   console.log("AP24 COMPILED HTTP MATRIX "+JSON.stringify({
-    matrix,exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
+    matrix,candidateSourceSha:head,candidateJsSha256:bundles.candidate.sha256,exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
     old82Compatible:false,candidate82Compatible:false,canonicalBuildCanaryOnlyOn82:true,
     candidateSigned:false,currentProviderReceiptVerified:false,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false,outboundRequests:outbound,
   }));
