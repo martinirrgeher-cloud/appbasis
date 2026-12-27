@@ -10,7 +10,7 @@ import {
   type AthleteDelegationModule, type AthleteDelegationRevision, type AthleteDelegationRead,
 } from "./athlete-module-delegation";
 
-import { ulcV28CatalogShapeSql, V28_TENANT_FENCE_SQL } from "./v28-schema-contract";
+import { ulcV28RuntimeReadinessSql } from "./v28-schema-contract";
 
 const TABLE = "public.ulc_linz_athlete_module_delegation";
 const idOk = (v: string) => typeof v === "string" && v.length > 0 && v.length <= 200 && v.trim() === v && !/[\x00-\x1f\x7f]/.test(v);
@@ -20,27 +20,7 @@ function fail(code: "INVALID" | "DENIED" | "STALE" | "UNAVAILABLE"): never { thr
  * This is a local service defense, NOT V28 release admission. Fail closed even
  * if someone creates a relation with the expected name but wrong shape/ACL. */
 export async function athleteDelegationSchemaReady(tx: PermissionPostgresClient): Promise<boolean> {
-  const rows = await tx.unsafe(`SELECT CASE WHEN to_regclass('${TABLE}') IS NULL THEN false ELSE
-    (${ulcV28CatalogShapeSql()})
-    AND has_table_privilege(current_user,to_regclass('${TABLE}'),'SELECT')
-    AND has_table_privilege(current_user,to_regclass('${TABLE}'),'INSERT')
-    AND NOT has_table_privilege(current_user,to_regclass('${TABLE}'),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-    AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass('${TABLE}') AND a.attnum>0 AND NOT a.attisdropped
-      AND (has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE,REFERENCES')
-        OR has_column_privilege(current_user,a.attrelid,a.attnum,'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')))
-    AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p
-      WHERE has_table_privilege(current_user,to_regclass('${TABLE}'),p||' WITH GRANT OPTION'))
-    AND NOT EXISTS (SELECT 1 FROM pg_class c
-      CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
-      WHERE c.oid=to_regclass('${TABLE}') AND acl.grantee=0)
-    AND NOT pg_has_role(current_user,(SELECT relowner FROM pg_class WHERE oid=to_regclass('${TABLE}')),'MEMBER')
-    AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('${TABLE}') AND contype='p' AND convalidated
-      AND pg_get_constraintdef(oid)='PRIMARY KEY (identity_id, module_key, revision)')
-    AND (${V28_TENANT_FENCE_SQL})
-    AND (SELECT jsonb_agg(jsonb_build_array(attname,format_type(atttypid,atttypmod),attnotnull) ORDER BY attname)
-      FROM pg_attribute WHERE attrelid=to_regclass('${TABLE}') AND attnum>0 AND NOT attisdropped)
-      = '[["actor_principal_id","text",false],["created_at","timestamp with time zone",true],["identity_id","text",true],["level","text",true],["module_key","text",true],["organization_id","text",true],["revision","integer",true],["role_revision","integer",true],["scope","jsonb",false],["state","text",true]]'::jsonb
-    END AS ready`);
+  const rows = await tx.unsafe(ulcV28RuntimeReadinessSql());
   return rows.length === 1 && rows[0]?.ready === true;
 }
 

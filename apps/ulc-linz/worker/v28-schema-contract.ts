@@ -44,3 +44,37 @@ export function ulcV28CatalogShapeSql(): string {
 export function ulcV28FingerprintPinned(): boolean {
   return typeof ULC_V28_EXPECTED_FINGERPRINT==='string' && /^[a-f0-9]{64}$/.test(ULC_V28_EXPECTED_FINGERPRINT);
 }
+
+/** Shared effective runtime ACL predicate. Used unchanged by the real Worker
+ * and the isolated PG18 test under a synthetic non-owner role. Public column
+ * grants are checked separately: table-level ACLs alone miss such grants. */
+export const V28_RUNTIME_ACL_SQL = `has_table_privilege(current_user,to_regclass('public.${V28_TABLE}'),'SELECT')
+    AND has_table_privilege(current_user,to_regclass('public.${V28_TABLE}'),'INSERT')
+    AND NOT has_table_privilege(current_user,to_regclass('public.${V28_TABLE}'),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass('public.${V28_TABLE}') AND a.attnum>0 AND NOT a.attisdropped
+      AND (has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE,REFERENCES')
+        OR has_column_privilege(current_user,a.attrelid,a.attnum,'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+        OR has_column_privilege('public',a.attrelid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES')))
+    AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p
+      WHERE has_table_privilege(current_user,to_regclass('public.${V28_TABLE}'),p||' WITH GRANT OPTION'))
+    AND NOT EXISTS (SELECT 1 FROM pg_class c
+      CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
+      WHERE c.oid=to_regclass('public.${V28_TABLE}') AND acl.grantee=0)
+    AND NOT pg_has_role(current_user,(SELECT relowner FROM pg_class WHERE oid=to_regclass('public.${V28_TABLE}')),'MEMBER')`;
+
+/** Production role/owner and reviewed catalog seal remain mandatory. No
+ * caller-supplied role, owner or fingerprint can enable the Worker. */
+export function ulcV28RuntimeReadinessSql(): string {
+  return `SELECT CASE WHEN to_regclass('public.${V28_TABLE}') IS NULL THEN false ELSE
+    (${ulcV28CatalogShapeSql()})
+    AND current_user='ulc_linz_application'
+    AND (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid=to_regclass('public.${V28_TABLE}'))='neondb_owner'
+    AND (${V28_RUNTIME_ACL_SQL})
+    AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.${V28_TABLE}') AND contype='p' AND convalidated
+      AND pg_get_constraintdef(oid)='PRIMARY KEY (identity_id, module_key, revision)')
+    AND (${V28_TENANT_FENCE_SQL})
+    AND (SELECT jsonb_agg(jsonb_build_array(attname,format_type(atttypid,atttypmod),attnotnull) ORDER BY attname)
+      FROM pg_attribute WHERE attrelid=to_regclass('public.${V28_TABLE}') AND attnum>0 AND NOT attisdropped)
+      = '[["actor_principal_id","text",false],["created_at","timestamp with time zone",true],["identity_id","text",true],["level","text",true],["module_key","text",true],["organization_id","text",true],["revision","integer",true],["role_revision","integer",true],["scope","jsonb",false],["state","text",true]]'::jsonb
+    END AS ready`;
+}

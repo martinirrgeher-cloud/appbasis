@@ -99,3 +99,18 @@ test('V28 operator remains in the existing protected typecheck lane and outside 
  assert.doesNotMatch(loadFile('worker/athlete-v28-protected-privacy.ts'),/@appbasis\/database|@appbasis\/identity\/better-auth|protected-lifecycle-operations|athlete-v28-protected-operator/);
  assert.match(loadFile('worker/athlete-v28-protected-operator.ts'),/createUlcLinzProtectedLifecycleOperations\(options\)/);
 });
+
+import {V28_RUNTIME_ACL_SQL,ulcV28RuntimeReadinessSql} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+test('Worker and isolated PG use one runtime ACL predicate; public column grants and missing seal block',()=>{
+ const probe=ulcV28RuntimeReadinessSql();
+ assert.ok(probe.includes(V28_RUNTIME_ACL_SQL));
+ assert.ok(probe.includes('(FALSE)'));
+ assert.match(probe,/current_user='ulc_linz_application'/);
+ assert.match(probe,/='neondb_owner'/);
+ assert.ok(V28_RUNTIME_ACL_SQL.includes("has_column_privilege('public',a.attrelid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES')"));
+ const worker=readFileSync(new URL('../apps/ulc-linz/worker/athlete-module-delegation-postgres.ts',import.meta.url),'utf8');
+ const isolated=readFileSync(new URL('./ulc-linz-v28-isolated-rehearsal.mjs',import.meta.url),'utf8');
+ assert.ok(worker.includes('tx.unsafe(ulcV28RuntimeReadinessSql())'));
+ assert.ok(isolated.includes("'SELECT ('+V28_RUNTIME_ACL_SQL+') AS ready'"));
+ assert.ok(isolated.includes('q(ulcV28RuntimeReadinessSql())'));
+});

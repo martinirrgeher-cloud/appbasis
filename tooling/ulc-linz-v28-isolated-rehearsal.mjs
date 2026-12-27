@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createPostgresDatabase} from '../packages/database/src/node-runtime.mjs';
 import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_SQL,V28_COLUMN_ACL_SQL,assertV28EffectiveAcl,V28_INTEGRITY_SQL,V28_EXPORT_SQL,V28_RETENTION_SQL,candidateV28Inventory,assertV28ExactTableInventory} from './ulc-linz-v28-admission-candidate.mjs';
-import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL,V28_RUNTIME_ACL_SQL,ulcV28RuntimeReadinessSql} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 import {ULC_V27_RESTORE_STRUCTURE_SQL} from './ulc-linz-v27-restore-shape.mjs';
 import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
 import {ulcOfflineRestoreFenceAclSql,ulcRestoreIntegritySql,ulcK2OwnerSchemaSql,ulcV28IsolatedK2EvidenceSql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
@@ -64,6 +64,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   assert.equal((await q('SELECT current_database() AS name'))[0]?.name,dbName);
   assert.ok(Number((await q('SHOW server_version_num'))[0]?.server_version_num)>=180000);
   const predecessor=readUlcSchemaCatalog(27)[27];assert.deepEqual(await inventory(q),predecessor.tables);
+  assert.deepEqual(plain(await q(ulcV28RuntimeReadinessSql())),[{ready:false}]); // V27: absent table
   assert.equal((await q(ulcRestoreIntegritySql('neondb')))[0]?.restored_integrity_ok,true);
   const parentIndices=await membershipIndices(q);assert.ok(!parentIndices.some(r=>r.indexname===V28_MEMBERSHIP_INDEX));
   const migration=await readFile(new URL('../'+V28_SQL,import.meta.url));assert.equal(verifyV28MigrationSource(migration).sha256,reference.migrationSha256);
@@ -73,6 +74,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   const expected=candidateV28Inventory(predecessor);assertV28ExactTableInventory(expected,await inventory(q));
   await v27shape(q);await integrity(q);await tenantFence(q);
   const fingerprint=await catalog(q);assert.equal(fingerprint,reference.catalogSha256,'independent prior PG18 reference mismatch');
+  assert.deepEqual(plain(await q(ulcV28RuntimeReadinessSql())),[{ready:false}]); // V28: no seal
   // Neither positive isolated evidence nor a passed migration can authorize a live K2 path.
   assert.throws(()=>ulcV28BackupOwnerSchemaSql('neondb'),/fingerprint missing/);
   assert.throws(()=>ulcV28RestoreIntegritySql('neondb'),/fingerprint missing/);
@@ -113,6 +115,25 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     for(const role of Object.values(roles))await tx.unsafe('CREATE ROLE '+role+' NOLOGIN NOINHERIT');
     for(const statement of planV28Acl().statements)await tx.unsafe(translate(statement));
     assertV28EffectiveAcl(canonicalize(await tx.unsafe(translate(V28_ACL_SQL))),canonicalize(await tx.unsafe(translate(V28_COLUMN_ACL_SQL))));
+    // Real Worker ACL predicate, without pretending that the synthetic role
+    // or an unreviewed catalog can satisfy the full production readiness probe.
+    const aclReady=async expected=>assert.deepEqual(plain(await tx.unsafe('SELECT ('+V28_RUNTIME_ACL_SQL+') AS ready')),[{ready:expected}]);
+    await tx.unsafe('SET LOCAL ROLE '+roles.runtime);await aclReady(true);
+    assert.deepEqual(plain(await tx.unsafe(ulcV28RuntimeReadinessSql())),[{ready:false}]);
+    await tx.unsafe('RESET ROLE');
+    // A table-level grant check alone would miss PUBLIC column SELECT/INSERT.
+    for(const [privilege,column] of [['SELECT','identity_id'],['INSERT','module_key']]){
+      await tx.unsafe('SAVEPOINT ap24_v28_public_column');
+      await tx.unsafe('GRANT '+privilege+' ('+column+') ON TABLE '+relation+' TO PUBLIC');
+      await tx.unsafe('SET LOCAL ROLE '+roles.runtime);await aclReady(false);
+      await tx.unsafe('RESET ROLE');
+      await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_public_column');
+      await tx.unsafe('RELEASE SAVEPOINT ap24_v28_public_column');
+      await tx.unsafe('SET LOCAL ROLE '+roles.runtime);await aclReady(true);
+      await tx.unsafe('RESET ROLE');
+    }
+    await tx.unsafe('SET LOCAL ROLE '+roles.backup);await aclReady(false);await tx.unsafe('RESET ROLE');
+    await tx.unsafe('SET LOCAL ROLE '+roles.retention);await aclReady(false);await tx.unsafe('RESET ROLE');
     await tx.unsafe('SET LOCAL ROLE '+roles.runtime);
     await tx.unsafe(insert,[a,org,'athletes',1,'edit','{"kind":"own"}',actor,old]);
     await tx.unsafe(insert,[a,org,'athletes',2,'none',null,actor,old]);
@@ -221,7 +242,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[a]))[0]?.count,0);
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[b]))[0]?.count,1);
     await integrity(rq);
-    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
+    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,runtimeAclFence:true,runtimeReadinessBlockedOn81And82:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
   }finally{
     if(restored)await restored.client.end();if(created)await admin.client.unsafe('DROP DATABASE '+restoredName+' WITH (FORCE)');
   }
