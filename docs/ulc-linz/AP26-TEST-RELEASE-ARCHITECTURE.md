@@ -66,3 +66,15 @@ well-formed/malformed, nicht verified/GO. Die aktuelle T10-Evidenzprüfung
 verwendet unverändert einen echten Zeitpunkt und bleibt BLOCKED bei Ablauf.
 Die Identitäts-, Provider-, Account- und Datenflussprüfungen bleiben erhalten.
 Siehe [Prüfinventar](AP26-CI-CHECK-INVENTORY.md) für AP26.2.
+
+## AP26.1 Korrektur – CI #7588
+
+Die bisherige Datei tooling/ulc-linz-m5-provider-evidence.mjs ist ein eigenständiges
+M5-Modul mit produktiven Auswertungs- und Factory-UI-Konsumenten. Ihre
+versehentliche Überschreibung im Draft führte zu 19 Importfehlern in
+Verify repository and toolchain. Originalblob exakt wiederhergestellt,
+Receipt-Validator in einen zuvor nicht existierenden Pfad
+ulc-linz-m5-provider-receipt-validation.mjs verschoben. Kein Entfernen alter
+Exports oder Tests. Typecheck und isoliertes PostgreSQL waren PASS; weitere
+Quality-Steps in #7588 nicht ausgeführt. Vor Freigabe vollständige CI und
+kumulierten Main-Diff prüfen, nicht nur den letzten Commit.

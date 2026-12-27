@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { inspectUlcProductionEvidenceStructure } from "./ulc-linz-m5-provider-evidence.mjs";
+import { inspectUlcProductionEvidenceStructure } from "./ulc-linz-m5-provider-receipt-validation.mjs";
 
 import {
   evaluateUlcT10PilotDecision,

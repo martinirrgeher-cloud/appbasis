@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
-import { inspectUlcProductionEvidenceStructure } from "../../../tooling/ulc-linz-m5-provider-evidence.mjs";
+import { inspectUlcProductionEvidenceStructure } from "../../../tooling/ulc-linz-m5-provider-receipt-validation.mjs";
 
 type ProviderEvidenceStatus = "open" | "verified";
 type EvidenceReceipt = {

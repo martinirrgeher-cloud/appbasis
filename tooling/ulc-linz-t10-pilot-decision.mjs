@@ -5,8 +5,8 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { verifyCurrentUlcProtectedModuleScope } from "./production-contract.mjs";
-import { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-evidence.mjs";
-export { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-evidence.mjs";
+import { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-receipt-validation.mjs";
+export { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-receipt-validation.mjs";
 
 const MODULES = Object.freeze([
   "countdown", "athletes", "exercise-catalog", "training-blocks",
