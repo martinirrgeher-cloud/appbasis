@@ -168,3 +168,25 @@ test('V28 K2 versioned paired caller is sealed for production, isolated only and
  await assert.rejects(inspectV28K2IsolatedPhase(client,a,b,'restore'),/predicate denied/);
  assert.deepEqual(queries,['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',c.sql.restore]);
 });
+
+
+import {inspectV28BundleDirectory,describeV28BundleEvidence,V28_HISTORICAL_BUNDLE} from './ulc-linz-v28-offline-bundle-evidence.mjs';
+import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+test('offline bundle hash exactly matches historical JS algorithm; mismatch and untested runtime remain blocked',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'v28-bundle-test-'));
+ try{
+  await mkdir(join(dir,'chunks'));await writeFile(join(dir,'z.js'),'original');await writeFile(join(dir,'chunks','a.mjs'),'chunk');await writeFile(join(dir,'extra.txt'),'metadata');
+  const h=s=>createHash('sha256').update(s).digest('hex');
+  const expected=h(JSON.stringify([{path:'chunks/a.mjs',hash:h('chunk')},{path:'z.js',hash:h('original')} ]));
+  const a=await inspectV28BundleDirectory(dir);assert.equal(a.jsSha256,expected);assert.equal(a.files.length,3);
+  await writeFile(join(dir,'extra.txt'),'other metadata');const b=await inspectV28BundleDirectory(dir);assert.equal(b.jsSha256,a.jsSha256);assert.notEqual(b.allFilesSha256,a.allFilesSha256);
+  const candidateSha='1'.repeat(40),mismatch=describeV28BundleEvidence({old:a,candidate:b,candidateSha});
+  assert.equal(mismatch.historicalReceiptJsDigestMatched,false);assert.equal(mismatch.outcome,'blocked-historical-js-digest-mismatch');
+  const positive=describeV28BundleEvidence({old:{...a,jsSha256:V28_HISTORICAL_BUNDLE.bundleSha256},candidate:b,candidateSha});
+  assert.equal(positive.historicalReceiptJsDigestMatched,true);assert.equal(positive.historicalNonJsParityVerified,false);assert.equal(positive.currentProviderReceiptVerified,false);assert.equal(positive.candidateSigned,false);assert.equal(positive.compiledHttpCompatibilityVerified,false);assert.equal(positive.allowsLegacyRollback,false);assert.equal(positive.allowsRelease,false);
+  assert.throws(()=>describeV28BundleEvidence({old:a,candidate:b,candidateSha:'invalid'}),/invalid compiled bundle evidence/);
+  await symlink(join(dir,'z.js'),join(dir,'link.js'));await assert.rejects(inspectV28BundleDirectory(dir),/symbolic link/);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

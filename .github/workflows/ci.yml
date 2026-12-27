@@ -316,6 +316,23 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Reproduce historical AP24 Worker JS and candidate bundle (OFFLINE only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        env:
+          AP24_PR_NUMBER: ${{ github.event.pull_request.number }}
+          AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify
+
+      - name: Retain synthetic offline AP24 bundle evidence for exact subsequent compatibility tests
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 Node 24
+        with:
+          name: ap24-v28-offline-bundles-${{ github.run_id }}
+          path: ${{ runner.temp }}/ap24-v28-bundle-evidence
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+
       - name: Typecheck
         if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false' && (github.event_name != 'push' || needs.pr-scope.result != 'success' || (needs.pr-scope.outputs.reuse_typecheck != 'full' && needs.pr-scope.outputs.reuse_typecheck != 'ulc'))
         run: pnpm run typecheck
