@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { inspectUlcProductionEvidenceStructure } from "./ulc-linz-m5-provider-receipt-validation.mjs";
 
 import {
   evaluateUlcT10PilotDecision,
   readCurrentUlcT10PilotDecision,
   hasCurrentUlcProductionEvidence,
+  inspectUlcProductionEvidence,
+  evaluateUlcT10HistoricalDecision,
 } from "./ulc-linz-t10-pilot-decision.mjs";
 
 test("B25 T10 read-only observer consumes current protected scope, not deleted T11 attestation", async () => {
@@ -24,6 +27,14 @@ test("B25 T10 read-only observer consumes current protected scope, not deleted T
 test("actual ULC T10 checks may become evidenced without authorizing production", async () => {
   const result = await readCurrentUlcT10PilotDecision();
   assert.equal(result.source, "git-working-tree-only");
+  assert.equal(result.evaluationKind,"current-readiness");
+  assert.ok(Number.isFinite(Date.parse(result.evaluatedAt)));
+  assert.equal(result.prerequisitesVerifiedAtEvaluationTime,result.readyForOperatorReview);
+  assert.equal(result.gates.softwareContract.checkCount+result.gates.providerEvidence.checkCount+result.gates.operatorDeclaration.checkCount,19);
+  for(const gate of Object.values(result.gates)){
+    assert.equal(gate.status,gate.openCheckIds.length?"blocked":"verified");
+    if(gate.status==="blocked")assert.ok(gate.reasonCodes.length>0);
+  }
   assert.equal(result.checkedModules.length, 6);
   assert.equal(result.checks.length, 19);
   assert.equal(result.openChecks.length,
@@ -80,20 +91,22 @@ function predeploymentFlows() {
   }));
 }
 
+const FIXTURE_CLOCK=Date.parse("2026-11-28T12:00:00.000Z");
+const fixtureClock=()=>new Date(FIXTURE_CLOCK);
 function currentReceipt() {
   return {
     appEnvironment: "ulc-linz-production",
-    observedAt: new Date(Date.now()-3600_000).toISOString(),
-    validUntilOrReviewAt: new Date(Date.now()+86400_000).toISOString(),
+    observedAt: new Date(FIXTURE_CLOCK-3600_000).toISOString(),
+    validUntilOrReviewAt: new Date(FIXTURE_CLOCK+86400_000).toISOString(),
     reference: "https://github.com/martinirrgeher-cloud/appbasis/issues/716",
     accountBindingReference: "https://github.com/martinirrgeher-cloud/appbasis/issues/716",
   };
 }
 
-test("even fully synthetic ready contracts do not confer operator deployment approval", () => {
+function syntheticReadyInput() {
   const ids = ["countdown","athletes","exercise-catalog","training-blocks",
     "training-plans","training-documentation"];
-  const result = evaluateUlcT10PilotDecision({
+  return {
     app: {
       schemaVersion: 1, appId: "ulc-linz", modules: ids, status: "ready",
       crossCutting: {
@@ -121,24 +134,29 @@ test("even fully synthetic ready contracts do not confer operator deployment app
         encryption: "verified", subprocessors: "verified",
       },
     },
-  });
-  assert.equal(result.evidenceStatus, "repository-prerequisites-verified");
+  };
+}
+
+test("even fully synthetic ready contracts do not confer operator deployment approval", () => {
+  const result=evaluateUlcT10HistoricalDecision(syntheticReadyInput(),fixtureClock());
+  assert.equal(result.evidenceStatus, "historical-prerequisites-verified");
   assert.deepEqual(result.openChecks, []);
-  assert.equal(result.readyForOperatorReview, true);
+  assert.equal(result.prerequisitesVerifiedAtEvaluationTime,true);
+  assert.equal(result.readyForOperatorReview, false);
   assert.equal(result.operatorApproved, false);
   assert.equal(result.deploymentAuthorized, false);
   assert.equal(result.personalDataActivationAuthorized, false);
   assert.equal(result.historicalRestorePromotionAuthorized, false);
   assert.equal(result.operatorT10DeclarationRecordedInRepository, true);
   assert.equal(result.finalStatus,
-    "T10-REPOSITORY-READY-T11-SEPARATE-AUTHORIZATION-REQUIRED");
+    "HISTORICAL-REGRESSION-NOT-A-CURRENT-APPROVAL");
 });
 
 test("T10 predeployment flow gate is exact and cannot be satisfied by invented T11 traffic", () => {
   function probe(dataFlows) {
     const ids = ["countdown","athletes","exercise-catalog","training-blocks",
       "training-plans","training-documentation"];
-    return evaluateUlcT10PilotDecision({
+    return evaluateUlcT10HistoricalDecision({
       app: {schemaVersion:1,appId:"ulc-linz",modules:ids,status:"blocked",crossCutting:{}},
       modules: Object.fromEntries(ids.map(moduleId => [moduleId,{
         moduleId,status:"ready", requirements:{
@@ -153,7 +171,7 @@ test("T10 predeployment flow gate is exact and cannot be satisfied by invented T
         })),
         dataFlows,m5:{},
       },
-    }).checks.find(check=>check.id==="provider:data-flows")?.status;
+    },fixtureClock()).checks.find(check=>check.id==="provider:data-flows")?.status;
   }
   const good = predeploymentFlows();
   assert.equal(probe(good),"verified-in-repository");
@@ -172,7 +190,7 @@ test("T10 predeployment flow gate is exact and cannot be satisfied by invented T
   assert.equal(probe(unrelatedAccount),"open");
   const stale = structuredClone(good);
   stale[1].predeployment.evidence[0].validUntilOrReviewAt =
-    new Date(Date.now()-60_000).toISOString();
+    new Date(FIXTURE_CLOCK-60_000).toISOString();
   assert.equal(probe(stale),"open");
   const unexpected = structuredClone(good);
   unexpected[3].to="unapproved-provider";
@@ -182,18 +200,57 @@ test("T10 predeployment flow gate is exact and cannot be satisfied by invented T
 
 test("provider verification never passes with bare flags, stale or unbound proofs", () => {
   const proof = currentReceipt();
-  assert.equal(hasCurrentUlcProductionEvidence([proof]), true);
-  assert.equal(hasCurrentUlcProductionEvidence([]), false);
-  assert.equal(hasCurrentUlcProductionEvidence([{...proof, appEnvironment: "other-app"}]), false);
-  assert.equal(hasCurrentUlcProductionEvidence([{...proof,
-    validUntilOrReviewAt: new Date(Date.now()-1_000).toISOString()}]), false);
-  assert.equal(hasCurrentUlcProductionEvidence([{...proof, accountBindingReference: ""}]), false);
-  assert.equal(hasCurrentUlcProductionEvidence([{...proof, reference: "https://"}]), false);
-  assert.equal(hasCurrentUlcProductionEvidence([{...proof, accountBindingReference: "https://"}]), false);
-  assert.equal(hasCurrentUlcProductionEvidence([{...proof,
+  const valid=receipts=>hasCurrentUlcProductionEvidence(receipts,fixtureClock());
+  assert.equal(valid([proof]), true);
+  assert.equal(valid([]), false);
+  assert.equal(valid([{...proof, appEnvironment: "other-app"}]), false);
+  assert.equal(valid([{...proof,
+    validUntilOrReviewAt: new Date(FIXTURE_CLOCK-1_000).toISOString()}]), false);
+  assert.equal(valid([{...proof, accountBindingReference: ""}]), false);
+  assert.equal(valid([{...proof, reference: "https://"}]), false);
+  assert.equal(valid([{...proof, accountBindingReference: "https://"}]), false);
+  assert.equal(valid([{...proof,
     validUntilOrReviewAt: "2027-02-29T00:00:00.000Z"}]), false);
-  assert.equal(hasCurrentUlcProductionEvidence([{...proof,
+  assert.equal(valid([{...proof,
     observedAt: "2026-11-27T14:00:00"}]), false);
+});
+
+test("provider evidence reports stable reason codes and rejects the exact expiry boundary",()=>{
+ const proof=currentReceipt(),expires=Date.parse(proof.validUntilOrReviewAt);
+ assert.deepEqual(inspectUlcProductionEvidence([proof],new Date(expires-1)),{status:"verified",reasonCodes:[]});
+ assert.deepEqual(inspectUlcProductionEvidence([proof],new Date(expires)),{status:"blocked",reasonCodes:["EVIDENCE_EXPIRED"]});
+ assert.deepEqual(inspectUlcProductionEvidence([proof],new Date(Date.parse(proof.observedAt)-1)),{status:"blocked",reasonCodes:["EVIDENCE_NOT_YET_VALID"]});
+ assert.deepEqual(inspectUlcProductionEvidence([],fixtureClock()),{status:"blocked",reasonCodes:["MISSING_EVIDENCE"]});
+ assert.deepEqual(inspectUlcProductionEvidence([{...proof,accountBindingReference:""}],fixtureClock()),{status:"blocked",reasonCodes:["INVALID_ACCOUNT_BINDING"]});
+ assert.deepEqual(inspectUlcProductionEvidence([{...proof,validUntilOrReviewAt:"invalid"}],fixtureClock()),{status:"blocked",reasonCodes:["INVALID_RECEIPT_TIME"]});
+ assert.deepEqual(inspectUlcProductionEvidence([proof],new Date("invalid")),{status:"blocked",reasonCodes:["INVALID_CLOCK"]});
+});
+
+test("structural evidence and current eligibility are separate, with identical malformed-receipt rejection", () => {
+  const proof = currentReceipt();
+  const expiredAt = new Date(proof.validUntilOrReviewAt);
+  assert.deepEqual(inspectUlcProductionEvidenceStructure([proof]), {
+    status: "well-formed", reasonCodes: [],
+  });
+  assert.equal(inspectUlcProductionEvidence([proof], expiredAt).status, "blocked");
+  const invalidCases = [
+    [[], "MISSING_EVIDENCE"],
+    [[null], "INVALID_RECEIPT"],
+    [Array(1), "INVALID_RECEIPT"],
+    [[{...proof, appEnvironment: "other-app"}], "INVALID_ACCOUNT_BINDING"],
+    [[{...proof, accountBindingReference: ""}], "INVALID_ACCOUNT_BINDING"],
+    [[{...proof, reference: "https://"}], "INVALID_ACCOUNT_BINDING"],
+    [[{...proof, validUntilOrReviewAt: "invalid"}], "INVALID_RECEIPT_TIME"],
+    [[{...proof, validUntilOrReviewAt: proof.observedAt}], "INVALID_RECEIPT_TIME"],
+  ];
+  for (const [receipts, reason] of invalidCases) {
+    const structure = inspectUlcProductionEvidenceStructure(receipts);
+    assert.equal(structure.status, "malformed");
+    assert.ok(structure.reasonCodes.includes(reason));
+    const current = inspectUlcProductionEvidence(receipts, fixtureClock());
+    assert.equal(current.status, "blocked");
+    assert.ok(current.reasonCodes.includes(reason));
+  }
 });
 
 test("denies mismatched selected modules, foreign app and provider scope drift", () => {
@@ -236,6 +293,8 @@ test("real T10 operator GO is pinned to protected six-module privacy evidence wi
   const legal = await read("apps/ulc-linz/privacy/t10-current-production-legal-decision.json");
   const app = await read("apps/ulc-linz/appbasis.production.json");
   const provider = await read("apps/ulc-linz/privacy/m5-provider-compliance-inventory.json");
+  // Historical assertion uses a reviewed fixed instant, not the wall clock.
+  // Never reuse this result for current readiness.
   const current = await readCurrentUlcT10PilotDecision();
 
   const approvedScope = "private-members-only-six-module-pilot-no-private-minor-media";
@@ -289,12 +348,10 @@ test("real T10 operator GO is pinned to protected six-module privacy evidence wi
     x.evidenceStatus === "open" && x.predeployment?.evidenceStatus === "verified"), true);
   assert.equal(current.checks.length, 19);
   assert.equal(current.operatorT10DeclarationRecordedInRepository, true);
-  // Fresh account-bound evidence is required NOW, not a permanent claim
-  // after expiry of a provider proof or change in protected scoped files.
-  assert.equal(current.openChecks.length, 0, current.openChecks.join(", "));
-  assert.equal(current.readyForOperatorReview, true);
-  assert.equal(current.finalStatus,
-    "T10-REPOSITORY-READY-T11-SEPARATE-AUTHORIZATION-REQUIRED");
+  // Current external evidence may expire or be renewed independently of the source contract.
+  assert.equal(current.gates.softwareContract.status,"verified");
+  assert.equal(current.gates.operatorDeclaration.status,"verified");
+  assert.equal(current.readyForOperatorReview,current.openChecks.length===0);
   for (const id of ["retention:legal", "app:privacy", "app:composition"]) {
     assert.equal(current.checks.find(x => x.id === id)?.status,
       "verified-in-repository", id);
@@ -304,4 +361,23 @@ test("real T10 operator GO is pinned to protected six-module privacy evidence wi
   for (const key of ["deploymentAuthorized", "personalDataActivationAuthorized",
     "historicalRestorePromotionAuthorized", "irreversibleActionsPerformed"])
     assert.equal(current[key], false);
+});
+
+test("fixture provider review date expires without turning software regression into a failure",()=>{
+ const input=syntheticReadyInput();
+ const expiry=FIXTURE_CLOCK+86400_000;
+ const before=evaluateUlcT10HistoricalDecision(input,new Date(expiry-1));
+ const after=evaluateUlcT10HistoricalDecision(input,new Date(expiry));
+ assert.equal(before.gates.providerEvidence.status,"verified");
+ assert.equal(after.gates.softwareContract.status,"verified");
+ assert.equal(after.gates.operatorDeclaration.status,"verified");
+ assert.equal(after.gates.providerEvidence.status,"blocked");
+ assert.deepEqual(after.gates.providerEvidence.reasonCodes,["EVIDENCE_EXPIRED"]);
+ assert.deepEqual(after.openChecks,["provider:cloudflare","provider:neon-postgresql","provider:data-flows","provider:dataRegion","provider:dpa","provider:encryption","provider:subprocessors"]);
+ assert.equal(after.prerequisitesVerifiedAtEvaluationTime,false);
+ for(const result of [before,after]){
+   assert.equal(result.readyForOperatorReview,false);
+   assert.equal(result.deploymentAuthorized,false);
+   assert.equal(result.personalDataActivationAuthorized,false);
+ }
 });

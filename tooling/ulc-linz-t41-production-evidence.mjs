@@ -115,3 +115,20 @@ export function verifyT41EncryptedBackupJobs({run,jobs,now=Date.now()}={}){
   return Object.freeze({encryptedR2BackupVerified:true,
     providerWrites:0,runId:run.id,evidence:"new-production-origin-pinned-upload"});
 }
+
+
+// Recheck exactly the preflight-selected backup, not merely a later green run.
+// Actual R2 existence, restore or row/ACL parity are not claimed here.
+export function verifyT41PinnedBackupJobs({expectedRunId,run,jobs,now=Date.now()}={}){
+  requireTrue(Number.isSafeInteger(expectedRunId)&&expectedRunId>0&&
+    run?.id===expectedRunId,"K2 selected backup identity changed");
+  const proof=verifyT41EncryptedBackupJobs({run,jobs,now});
+  const job=jobs.jobs[0];
+  requireTrue(job.run_id===expectedRunId&&Number.isSafeInteger(job.id)&&job.id>0&&
+    typeof run.head_sha==="string"&&/^[a-f0-9]{40}$/.test(run.head_sha)&&
+    job.head_sha===run.head_sha,"K2 backup job/source identity mismatch");
+  return Object.freeze({...proof,checkId:"backup:production-origin-new-upload",
+    sourceSha:run.head_sha,jobId:job.id,evaluatedAt:new Date(now).toISOString(),
+    expiresAt:new Date(Date.parse(run.created_at)+48*60*60*1000).toISOString(),
+    restored:false,objectReadbackCurrent:false});
+}

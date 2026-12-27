@@ -346,6 +346,9 @@ jobs:
           node --test \
             ./tooling/ulc-linz-production-only-contract.test.mjs \
             ./tooling/ulc-linz-production-only-workflow.test.mjs \
+            ./tooling/ulc-linz-production-only-provider-admission.test.mjs \
+            ./tooling/ulc-linz-production-only-restore-admission.test.mjs \
+            ./tooling/ulc-linz-t41-production-evidence.test.mjs \
             ./tooling/ulc-linz-release-v2-admission.test.mjs \
             ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs \
             ./tooling/ulc-linz-b31-stage-contract.test.mjs \

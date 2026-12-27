@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {
   verifyT41ExactProductionUrls,verifyT41BoundProductionHyperdrives,
-  verifyT41EncryptedBackupJobs,verifyT41ProductionBackupSourceUrl,
+  verifyT41EncryptedBackupJobs,verifyT41PinnedBackupJobs,verifyT41ProductionBackupSourceUrl,
 } from "./ulc-linz-t41-production-evidence.mjs";
 
 const HOST="ep-crimson-boat-b1aqfjwf.c-5.eu-central-1.aws.neon.tech";
@@ -186,4 +186,19 @@ test("T41 P1: scheduled K2 workflow verifies exact source before the actual pg_d
  const dumpStep=yaml.slice(dump,yaml.indexOf("\n      - name: ",dump+1));
  assert.match(dumpStep,/verifyT41ProductionBackupSourceUrl/);
  assert.match(dumpStep,/pg_dump --dbname="\$APPBASIS_ULC_SOURCE_DATABASE_URL"/);
+});
+
+test("AP26 selected backup identity, job and actual freshness must survive every phase",()=>{
+ const id=123456,sha="a".repeat(40);
+ const selected={...run,id,head_sha:sha};
+ const j=jobs();j.jobs[0]={...j.jobs[0],id:99,run_id:id,head_sha:sha};
+ const boundary=Date.parse(selected.created_at)+48*60*60*1000;
+ const proof=verifyT41PinnedBackupJobs({expectedRunId:id,run:selected,jobs:j,now:boundary});
+ assert.equal(proof.checkId,"backup:production-origin-new-upload");
+ assert.equal(proof.restored,false);
+ assert.equal(proof.objectReadbackCurrent,false);
+ assert.throws(()=>verifyT41PinnedBackupJobs({expectedRunId:id,run:selected,jobs:j,now:boundary+1}),/K2 run is not fresh/);
+ assert.throws(()=>verifyT41PinnedBackupJobs({expectedRunId:id+1,run:selected,jobs:j,now:when}),/identity changed/);
+ assert.throws(()=>verifyT41PinnedBackupJobs({expectedRunId:id,run:selected,jobs:{...j,jobs:[{...j.jobs[0],run_id:id+1}]},now:when}),/identity mismatch/);
+ assert.throws(()=>verifyT41PinnedBackupJobs({expectedRunId:id,run:selected,jobs:{...j,jobs:[{...j.jobs[0],head_sha:"b".repeat(40)}]},now:when}),/identity mismatch/);
 });

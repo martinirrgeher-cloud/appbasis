@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
+import { inspectUlcProductionEvidenceStructure } from "../../../tooling/ulc-linz-m5-provider-receipt-validation.mjs";
 
 type ProviderEvidenceStatus = "open" | "verified";
 type EvidenceReceipt = {
@@ -10,34 +11,6 @@ type EvidenceReceipt = {
   reference: string;
   accountBindingReference: string;
 };
-function currentUtc(value: unknown): value is string {
-  if (typeof value !== "string" || value.length !== 24 || !value.endsWith("Z")) return false;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) && date.toISOString() === value;
-}
-function sourceUrl(value: unknown) {
-  if (typeof value !== "string" || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname.includes(".") &&
-      url.username === "" && url.password === "" && url.pathname.length > 1;
-  } catch {
-    return false;
-  }
-}
-function hasCurrentEvidence(records: readonly EvidenceReceipt[] | undefined) {
-  if (!Array.isArray(records) || records.length === 0) return false;
-  const now = Date.now();
-  return records.every(record => {
-    if (!record || record.appEnvironment !== "ulc-linz-production" ||
-        !sourceUrl(record.reference) || !sourceUrl(record.accountBindingReference) ||
-        !currentUtc(record.observedAt) || !currentUtc(record.validUntilOrReviewAt)) return false;
-    const observed = new Date(record.observedAt).getTime();
-    const end = new Date(record.validUntilOrReviewAt).getTime();
-    return observed <= now && end > now && end > observed;
-  });
-}
-
 type ProviderInventory = {
   schemaVersion: number;
   application: string;
@@ -137,25 +110,27 @@ describe("ULC Linz M5 G provider/compliance inventory", () => {
     expect(inventory.m5.unknownProvider).toBe("fail-closed");
   });
 
-  it("permits production verified only with fresh, app-bound private evidence references", async () => {
+  it("requires structurally valid app-bound receipts for recorded verified declarations (not current readiness)", async () => {
     const inventory = await readJson<ProviderInventory>(inventoryUrl);
 
+    // A recorded declaration is historical evidence, not live validity.
+    // T10 uses the same validator plus the actual evaluation time and fails closed.
     for (const provider of inventory.providerScope) {
       expect(["open", "verified"]).toContain(provider.appSpecificProductionEvidence);
       if (provider.appSpecificProductionEvidence === "verified") {
-        expect(hasCurrentEvidence(provider.evidence), provider.id).toBe(true);
+        expect(inspectUlcProductionEvidenceStructure(provider.evidence).status, provider.id).toBe("well-formed");
       }
     }
     for (const flow of inventory.dataFlows) {
       expect(["open", "verified"]).toContain(flow.evidenceStatus);
       if (flow.evidenceStatus === "verified") {
-        expect(hasCurrentEvidence(flow.evidence), flow.purpose).toBe(true);
+        expect(inspectUlcProductionEvidenceStructure(flow.evidence).status, flow.purpose).toBe("well-formed");
       }
     }
     for (const key of ["dataRegion", "dpa", "encryption", "subprocessors"] as const) {
       expect(["open", "verified"]).toContain(inventory.m5[key]);
       if (inventory.m5[key] === "verified") {
-        expect(hasCurrentEvidence(inventory.productionEvidence?.[key]), key).toBe(true);
+        expect(inspectUlcProductionEvidenceStructure(inventory.productionEvidence?.[key]).status, key).toBe("well-formed");
       }
     }
     expect(inventory.m5).toMatchObject({
@@ -182,7 +157,7 @@ describe("ULC Linz M5 G provider/compliance inventory", () => {
     for (const domain of requiredDomains) {
       expect(inventory.m5[domain], domain).toBe("verified");
       const receipts = inventory.productionEvidence?.[domain] ?? [];
-      expect(hasCurrentEvidence(receipts), domain).toBe(true);
+      expect(inspectUlcProductionEvidenceStructure(receipts).status, domain).toBe("well-formed");
       expect(receipts.some((r) => r.accountBindingReference.includes("7220724216")), domain).toBe(true);
       expect(receipts.some((r) => r.accountBindingReference.includes("7220996997")), domain).toBe(true);
     }
@@ -194,7 +169,7 @@ describe("ULC Linz M5 G provider/compliance inventory", () => {
     // Region evidence identifies the EU primary database and EU backup AND
     // acknowledges the globally distributed Worker; it is no EU-only guarantee.
     expect(inventory.m5.dataRegion).toBe("verified");
-    expect(hasCurrentEvidence(inventory.productionEvidence?.dataRegion)).toBe(true);
+    expect(inspectUlcProductionEvidenceStructure(inventory.productionEvidence?.dataRegion).status).toBe("well-formed");
     const regionReceipts = inventory.productionEvidence?.dataRegion ?? [];
     expect(regionReceipts.some(r => r.accountBindingReference.includes("7220724216"))).toBe(true);
     expect(regionReceipts.some(r => r.accountBindingReference.includes("7220996997"))).toBe(true);
@@ -217,7 +192,7 @@ describe("ULC Linz M5 G provider/compliance inventory", () => {
       expect(flow.predeployment?.evidenceStatus, flow.purpose).toBe("verified");
       expect(flow.predeployment?.operationalDisposition, flow.purpose).toBe(dispositions[i]);
       expect(flow.predeployment?.scope.length ?? 0, flow.purpose).toBeGreaterThan(20);
-      expect(hasCurrentEvidence(flow.predeployment?.evidence), flow.purpose).toBe(true);
+      expect(inspectUlcProductionEvidenceStructure(flow.predeployment?.evidence).status, flow.purpose).toBe("well-formed");
     }
   });
 
