@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createPostgresDatabase} from '../packages/database/src/node-runtime.mjs';
 import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_SQL,V28_COLUMN_ACL_SQL,assertV28EffectiveAcl,V28_INTEGRITY_SQL,V28_EXPORT_SQL,V28_RETENTION_SQL,inspectV28ErasureReconciliation,candidateV28Inventory,assertV28ExactTableInventory} from './ulc-linz-v28-admission-candidate.mjs';
-import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL,V28_RUNTIME_ACL_SQL,ulcV28RuntimeReadinessSql} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL,V28_RUNTIME_ACL_SQL,V28_RELATION_PRESENT_SQL,ulcV28RuntimeReadinessSql} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 import {ULC_V27_RESTORE_STRUCTURE_SQL,ULC_V27_RUNTIME_PROBE_SQL} from './ulc-linz-v27-restore-shape.mjs';
 import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
 import {ulcOfflineRestoreFenceAclSql,ulcRestoreIntegritySql,ulcK2OwnerSchemaSql,ulcV28IsolatedK2EvidenceSql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
@@ -69,6 +69,7 @@ async function proveRuntimeTransition(client,databaseName,phase,hasV28){
     await tx.unsafe('GRANT SELECT, INSERT ON '+oldTables+' TO '+role);
     if(hasV28)await tx.unsafe('GRANT SELECT, INSERT ON '+relation+' TO '+role);
     await tx.unsafe('SET LOCAL ROLE '+role);
+    assert.deepEqual(plain(await tx.unsafe(V28_RELATION_PRESENT_SQL)),[{present:hasV28}]);
     const legacy=plain(await tx.unsafe(legacyQuery));
     const candidate=plain(await tx.unsafe(ulcV28RuntimeReadinessSql()));
     assert.deepEqual(legacy,[{ready:true}]);
@@ -88,7 +89,7 @@ async function proveRuntimeTransition(client,databaseName,phase,hasV28){
     assert.deepEqual(plain(await tx.unsafe(legacyQuery)),[{ready:true}]);
     await tx.unsafe('RESET ROLE');
     await tx.unsafe('DROP OWNED BY '+role);await tx.unsafe('DROP ROLE '+role);
-    return {phase,tables:hasV28?82:81,legacyRuntimePredicate:true,candidateDelegationReady:false,legacyExcessAclDenied:true};
+    return {phase,tables:hasV28?82:81,legacyRuntimePredicate:true,candidateDelegationReady:false,legacyExcessAclDenied:true,delegationRelationPresent:hasV28};
   });
 }
 

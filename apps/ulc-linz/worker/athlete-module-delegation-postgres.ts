@@ -10,7 +10,8 @@ import {
   type AthleteDelegationModule, type AthleteDelegationRevision, type AthleteDelegationRead,
 } from "./athlete-module-delegation";
 
-import { ulcV28RuntimeReadinessSql } from "./v28-schema-contract";
+import { assertUlcLinzPersonalModuleAccess } from "./scoped-module-authorization";
+import { V28_RELATION_PRESENT_SQL, ulcV28RuntimeReadinessSql } from "./v28-schema-contract";
 
 const TABLE = "public.ulc_linz_athlete_module_delegation";
 const idOk = (v: string) => typeof v === "string" && v.length > 0 && v.length <= 200 && v.trim() === v && !/[\x00-\x1f\x7f]/.test(v);
@@ -218,18 +219,37 @@ export async function readDelegatedAthleteSubjectIds(
  * transaction. Non-admitted modules remain pending; no implied activation. */
 export class PostgresAthleteModuleDelegation {
   constructor(private readonly sql: AthleteAccessSql,private readonly admitted:readonly AthleteDelegationModule[]=[]) {}
-  /** Countdown has no persisted shared data; the old personal service stays
-   * valid until an explicit active delegation exists. Once configured, even
-   * its view is checked against the central scope and current role epoch. */
+  /** Legacy fallback is only safe on V27 (no V28 relation) or for non-athletes.
+   * On V28, unavailable schema, pending, stale and none must never turn into
+   * legacy permission. A verified no-history athlete keeps the original
+   * personal capability check, under the same authoritative actor locks. */
   async authorizePersonalCountdown(current:UlcLinzCurrentIdentity):Promise<boolean|null>{
-    const rows=await this.sql.unsafe("SELECT source_role,organization_id FROM ulc_linz_membership WHERE identity_id=$1",[current.identity.identityId]);
-    if(rows.length!==1||rows[0]?.source_role!=="athlete")return null;
-    const org=rows[0]?.organization_id;if(typeof org!=="string")return false;
-    const result=await bindAthleteDelegationReader(this.sql).readCurrentDelegation({organizationId:org,identityId:current.identity.identityId,moduleKey:"countdown"});
-    if(!result?.latest)return null;
-    try{return await withDelegatedAthleteTarget(this.sql,current,{organizationId:org,moduleKey:"countdown",action:"view"},
-      async()=>({kind:"personal",identityId:current.identity.identityId}),async()=>true);}
-    catch(error){if(error instanceof AthleteVideoAccessError||error instanceof UlcLinzAuthorizationDeniedError)return false;throw error;}
+    try{return await this.sql.begin(async tx=>{
+      const identityId=current.identity.identityId;
+      const rows=await tx.unsafe("SELECT source_role,organization_id FROM ulc_linz_membership WHERE identity_id=$1",[identityId]);
+      if(rows.length!==1||rows[0]?.source_role!=="athlete")return null;
+      const org=rows[0]?.organization_id;if(typeof org!=="string")return false;
+      const schema=await tx.unsafe(V28_RELATION_PRESENT_SQL);
+      if(schema.length!==1||typeof schema[0]?.present!=="boolean")return false;
+      if(schema[0].present===false)return null; // actual V27 predecessor
+      const context=await bindLockedDelegationContext(tx,current,org,"countdown");
+      if(!await athleteDelegationSchemaReady(tx))return false;
+      const row=(await latestRows(tx,org,identityId)).find(item=>item.moduleKey==="countdown");
+      const input={organizationId:org,moduleKey:"countdown" as const,action:"view" as const};
+      if(!row){
+        // No V28 history: preserve the historical personal capability, not a
+        // new grant. Lock remains held until that decision completes.
+        await assertUlcLinzPersonalModuleAccess(current,context,{...input,targetIdentityId:identityId});
+        return true;
+      }
+      if(row.state!=="active")return false;
+      const assignment=await resolveAthleteDelegatedScope(current,context,input);
+      await assertAthleteTargetWithinAssignment(assignment,lockedTargetRelations(tx),{kind:"personal",identityId});
+      return true;
+    });}catch(error){
+      if(error instanceof AthleteVideoAccessError||error instanceof UlcLinzAuthorizationDeniedError)return false;
+      throw error;
+    }
   }
   async adminConfiguration(org: string, actor: string, target: string, input?: unknown) {
     if (![org,actor,target].every(idOk)||actor===target)return fail("DENIED");

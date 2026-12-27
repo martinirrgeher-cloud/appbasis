@@ -4,6 +4,8 @@
  * No environment/HTTP setting or observed digest can enable this seal. */
 export const ULC_V28_EXPECTED_FINGERPRINT: string | null = null;
 export const V28_TABLE = 'ulc_linz_athlete_module_delegation';
+// Separate absence from failed readiness; a present-but-untrusted relation must not enable legacy fallback.
+export const V28_RELATION_PRESENT_SQL = `SELECT to_regclass('public.${V28_TABLE}') IS NOT NULL AS present`;
 export const V28_MEMBERSHIP_INDEX = 'ulc_linz_membership_identity_org_v28_uidx';
 export const V28_TENANT_FK = 'ulc_linz_delegation_identity_org_fk';
 // Exact ordered child/parent keys, immediate enforcement and the named

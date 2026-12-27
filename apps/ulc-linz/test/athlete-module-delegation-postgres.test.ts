@@ -16,11 +16,13 @@ vi.mock("@appbasis/permissions", async importOriginal => ({
 
 const org="club", actor="admin", target="athlete";
 const config={ moduleKey:"u12", revision:0, roleRevision:0, level:"edit", scope:{kind:"groups",groupIds:["g1"]} };
-function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupExists?:boolean}={}){
+function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupExists?:boolean;present?:boolean|"malformed";sourceRole?:string}={}){
   const rows:Record<string,unknown>[]=[];
   const queries:{query:string;parameters:unknown[]}[]=[];
   const unsafe=vi.fn(async(query:string,parameters:unknown[]=[])=>{
     queries.push({query,parameters});
+    if(query.includes("SELECT source_role,organization_id FROM ulc_linz_membership"))return [{source_role:opts.sourceRole??"athlete",organization_id:org}];
+    if(query.includes(" AS present"))return [{present:opts.present??true}];
     if(query.includes("AS ready"))return [{ready:opts.ready??true}];
     if(query.includes("coalesce(max(revision)"))return [{revision:opts.roleRevision??0}];
     if(query.includes("SELECT DISTINCT ON (module_key)"))return rows.slice(-1);
@@ -166,6 +168,38 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
     f.rows[0]!.level="view";
     await expect(withDelegatedAthleteTarget(f.sql,current,input,resolve,operation)).rejects.toMatchObject({code:"DENIED"});
     expect(operation).not.toHaveBeenCalled();
+  });
+
+  it("countdown distinguishes exact V27 fallback, blocked V28, and locked explicit V28 history",async()=>{
+    const current:UlcLinzCurrentIdentity={
+      identity:{identityId:target,username:"athlete",displayName:"Athlete",contactEmail:null,personId:null,mustChangePassword:false,createdAt:new Date(0),updatedAt:new Date(0),passwordChangedAt:new Date(0),disabledAt:null,accountStatus:"active"},
+      access:"full",sessionToken:"test"
+    };
+    const legacy=fixture({present:false,ready:false});
+    await expect(legacy.service.authorizePersonalCountdown(current)).resolves.toBeNull();
+    expect(legacy.queries.every(q=>!q.query.includes("AS ready"))).toBe(true);
+    const staff=fixture({sourceRole:"trainer",present:true,ready:false});
+    await expect(staff.service.authorizePersonalCountdown(current)).resolves.toBeNull();
+    expect(staff.queries.every(q=>!q.query.includes(" AS present"))).toBe(true);
+    for(const f of [fixture({present:"malformed"}),fixture({present:true,ready:false})]){
+      await expect(f.service.authorizePersonalCountdown(current)).resolves.toBe(false);
+      expect(f.queries.every(q=>!q.query.includes("SELECT DISTINCT ON"))).toBe(true);
+    }
+    const empty=fixture();
+    await expect(empty.service.authorizePersonalCountdown(current)).resolves.toBe(true);
+    expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(empty.client,target,"athlete",org);
+    vi.mocked(can).mockResolvedValueOnce(false);
+    await expect(empty.service.authorizePersonalCountdown(current)).resolves.toBe(false);
+    for(const [state,level,scope,epoch,expected] of [
+      ["pending","view",{kind:"personal"},0,false],
+      ["active","none",null,0,false],
+      ["active","view",{kind:"personal"},1,false],
+      ["active","view",{kind:"personal"},0,true]
+    ] as const){
+      const f=fixture();
+      f.rows.push({identity_id:target,organization_id:org,module_key:"countdown",revision:1,role_revision:epoch,state,level,scope});
+      await expect(f.service.authorizePersonalCountdown(current)).resolves.toBe(expected);
+    }
   });
 
 });
