@@ -171,7 +171,44 @@ jobs:
       - name: Run real PostgreSQL permissions E2E tests
         run: pnpm --filter @appbasis/permissions test:e2e
 
+      - name: Recover immutable AP24 compiled bundle evidence (test-only)
+        id: ap24-bundles
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior=0362d9b0405fba9594464b8ded11d2c1da8115b0
+          git merge-base --is-ancestor "$prior" HEAD
+          # Never run stale candidate JS against changed runtime, migrations,
+          # dependencies or build config. Only these test/CI files may differ.
+          git diff --name-only "$prior" HEAD -- | while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/ci.yml|apps/ulc-linz/test/p4-three-protected-modules-real-role.postgres.e2e.test.ts|apps/ulc-linz/test/ap24-v28-compiled-compatibility.ts) ;;
+              *) echo "AP24 exact bundle source drift: $path"; exit 1 ;;
+            esac
+          done
+          dir="$RUNNER_TEMP/ap24-verified-compiled"
+          mkdir "$dir"
+          curl --silent --show-error --fail --location --retry 2 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/martinirrgeher-cloud/appbasis/actions/artifacts/17992348192/zip" \
+            --output "$dir/archive.zip"
+          echo "eb34f7372c2dec174e4e30c0f8e665ff29867e08c005a3c981097a240d1a1b66  $dir/archive.zip" | sha256sum --check
+          python3 - "$dir" <<'PYTHON'
+          import sys, pathlib, zipfile
+          root = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root / "archive.zip") as archive:
+              expected = {"evidence.json"} | {f"{kind}/{name}" for kind in ("historical", "candidate") for name in ("canonical-protected.js", "canonical-protected.js.map", "README.md")}
+              assert set(archive.namelist()) == expected and len(archive.namelist()) == len(expected)
+              archive.extractall(root)
+          PYTHON
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
       - name: Run ULC lifecycle PostgreSQL E2E tests
+        env:
+          AP24_COMPILED_BUNDLE_DIR: ${{ steps.ap24-bundles.outputs.dir }}
         run: pnpm --filter @appbasis/app-ulc-linz test:postgres
 
       - name: AP10 reproduce historical V24 readiness incompatibility on isolated PostgreSQL
@@ -317,14 +354,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Reproduce historical AP24 Worker JS and candidate bundle (OFFLINE only)
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && github.event.pull_request.head.sha == '0362d9b0405fba9594464b8ded11d2c1da8115b0'
         env:
           AP24_PR_NUMBER: ${{ github.event.pull_request.number }}
           AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify
 
       - name: Retain synthetic offline AP24 bundle evidence for exact subsequent compatibility tests
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && github.event.pull_request.head.sha == '0362d9b0405fba9594464b8ded11d2c1da8115b0'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 Node 24
         with:
           name: ap24-v28-offline-bundles-${{ github.run_id }}

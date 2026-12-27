@@ -1,0 +1,174 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, realpath } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect } from "vitest";
+import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
+import { createPostgresIdentityApplicationRuntime } from "@appbasis/identity/postgres-runtime";
+
+const ORIGIN = "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+const BUNDLES = {
+  historical: { gitSha: "fe4ba6c9dba0934ad387f336cdde403464a014b6", sha256: "a935bd57fd87ca517596ef62fb1d070b7ada86e222611d5a12aaac590b18428e" },
+  candidate: { gitSha: "0362d9b0405fba9594464b8ded11d2c1da8115b0", sha256: "ce1f1995b2e7d402be8a6e43373f972b01807de779417759c0d11e62484f1163" },
+} as const;
+type Bundle = keyof typeof BUNDLES;
+type LocalRuntime = { dispatchFetch(url:string,init?:RequestInit):Promise<Response>; dispose():Promise<void> };
+type MatrixRow = { bundle:Bundle; schema:number; session:number; protectedRead:number; delegation?:number; validSignIn?:number };
+type Database = ReturnType<typeof createPostgresDatabase>;
+
+function isolated(url:URL,role:string) {
+  const parent=new URL(process.env.DATABASE_URL??"invalid");
+  if(process.env.CI!=="true"||process.env.GITHUB_EVENT_NAME!=="pull_request"||
+    process.env.GITHUB_REPOSITORY!=="martinirrgeher-cloud/appbasis"||
+    parent.pathname!=="/appbasis_identity_e2e"||parent.username!=="postgres"||
+    !["localhost","127.0.0.1"].includes(parent.hostname)||parent.port!=="5432"||
+    !["postgres:","postgresql:"].includes(url.protocol)||url.hostname!==parent.hostname||
+    url.port!==parent.port||url.pathname!=="/neondb"||url.username!==role||
+    !url.password||url.search||url.hash) throw Error("AP24 refuses non-isolated binding");
+  return url.toString();
+}
+function cookie(response:Response) {
+  const value=response.headers.get("set-cookie")?.split(";")[0];
+  if(!value||!/^(?:__Secure-|__Host-)?better-auth\.session_token=.+$/.test(value))
+    throw Error("AP24 expected genuine signed session");
+  return value;
+}
+export async function verifyAp24CompiledCompatibility(args:{
+  dir:string; owner:Database; ownerUrl:URL; appUrl:URL; auditUrl:URL; applyV28:()=>Promise<void>;
+}) {
+  const {dir,owner,ownerUrl,appUrl,auditUrl,applyV28}=args;
+  const application=isolated(appUrl,"ulc_linz_application"),audit=isolated(auditUrl,"ulc_ap10_fixture_audit");
+  const ownerConnection=isolated(ownerUrl,"postgres");
+  const sql=owner.client;
+  const count=async()=>Number((await sql.unsafe("SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.n);
+  expect(await count()).toBe(81);
+  expect((await sql.unsafe("SELECT current_database() AS name"))[0]?.name).toBe("neondb");
+  // Independently verify the original JS bytes immediately before local execution.
+  const paths=Object.fromEntries(await Promise.all((Object.keys(BUNDLES) as Bundle[]).map(async name=>{
+    const path=join(dir,name,"canonical-protected.js");
+    expect(createHash("sha256").update(await readFile(path)).digest("hex")).toBe(BUNDLES[name].sha256);
+    return [name,path] as const;
+  }))) as Record<Bundle,string>;
+  // Use Wrangler's already locked local runtime. No install or deployment, no
+  // source transpilation, rebundling, replacing imports or injected Worker.
+  const wrangler=await realpath(fileURLToPath(new URL("../../reference/node_modules/wrangler",import.meta.url)));
+  const mfModule=createRequire(join(wrangler,"package.json"))("miniflare") as {
+    Miniflare:new(options:Record<string,unknown>)=>LocalRuntime;
+  };
+  const secret="AP24-compiled-local-only-synthetic-secret-2026";
+  const username="ap24.compiled.admin", temporary="AP24-Compiled-Temporary-2026!", password="AP24-Compiled-Final-2026!";
+  const org="ap24-compiled-org",target="ap24-compiled-target",foreign="ap24-compiled-foreign";
+  const identity=await createPostgresIdentityApplicationRuntime({connectionString:ownerConnection,baseURL:ORIGIN,secret});
+  let id:string;
+  try {
+    id=(await identity.provisioningIdentity.createInitialUser({username,temporaryPassword:temporary,displayName:"Synthetic AP24 admin"},
+      {provisioningOwner:"ulc-linz:trainer-user",actorPrincipalId:"ap24-compiled-provisioner",reason:"isolated compiled compatibility"})).identityId;
+  }finally{await identity.close();}
+  await sql.unsafe('UPDATE public."user" SET role=\'admin\' WHERE id=$1',[id]);
+  for(const [targetId,tenant] of [[target,org],[foreign,"ap24-compiled-foreign-org"]] as const){
+    await sql.unsafe("INSERT INTO public.appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,'Synthetic','Compiled')",[targetId,tenant]);
+    await sql.unsafe('INSERT INTO public."user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[targetId,targetId+"@example.invalid"]);
+    await sql.unsafe("INSERT INTO public.appbasis_identity_security_state(identity_id,must_change_password) VALUES($1,false)",[targetId]);
+  }
+  for(const [principal,tenant,role] of [[id,org,"admin"],[target,org,"athlete"],[foreign,"ap24-compiled-foreign-org","athlete"]] as const){
+    await sql.unsafe("INSERT INTO public.ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES($1,$2,$1,$3)",[principal,tenant,role]);
+    await sql.unsafe("INSERT INTO public.appbasis_permission_role(role_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:"+role]);
+    await sql.unsafe("INSERT INTO public.appbasis_permission_principal(principal_id) VALUES($1)",[principal]);
+    await sql.unsafe("INSERT INTO public.appbasis_permission_principal_role(principal_id,role_id) VALUES($1,$2)",[principal,"ulc-linz:"+role]);
+  }
+  for(const cap of ["ulc-linz:module:athletes:edit","ulc-linz:module:training_planning:view","ulc-linz:module:training_planning:edit"]){
+    await sql.unsafe("INSERT INTO public.appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING",[cap]);
+    await sql.unsafe("INSERT INTO public.appbasis_permission_role_capability(role_id,capability_id) VALUES('ulc-linz:admin',$1) ON CONFLICT DO NOTHING",[cap]);
+  }
+  const route="/api/admin/users/"+target+"/module-delegation";
+  const change={moduleKey:"u12",revision:0,roleRevision:0,level:"view",scope:{kind:"own"}};
+  let signed="";
+  let outbound=0;
+  const matrix:MatrixRow[]=[];
+  async function phase(bundle:Bundle,schema:81|82,first=false,signOut=false) {
+    expect(await count()).toBe(schema);
+    const runtime=new mfModule.Miniflare({
+      modules:true,scriptPath:paths[bundle],
+      compatibilityDate:"2026-08-21",compatibilityFlags:["nodejs_compat"],
+      host:"127.0.0.1",port:0,
+      bindings:{APPBASIS_BASE_URL:ORIGIN,APPBASIS_BUILD_SHA:BUNDLES[bundle].gitSha,BETTER_AUTH_SECRET:secret},
+      hyperdrives:{HYPERDRIVE:application,SECURITY_LOG_HYPERDRIVE:audit},
+      unsafeOutboundService:()=>{outbound++;throw Error("AP24 external HTTP denied");},
+    });
+    try {
+      const send=(path:string,method="GET",session?:string,data?:unknown)=>runtime.dispatchFetch(ORIGIN+path,{
+        method,headers:{...(session?{cookie:session}:{}),...(data===undefined?{}:{"content-type":"application/json"})},
+        ...(data===undefined?{}:{body:JSON.stringify(data)}),
+      });
+      const build=await send("/api/health/canonical-build");
+      expect(build.status).toBe(200);
+      expect(await build.json()).toMatchObject({kind:"ulc-linz-k04-canonical",gitSha:BUNDLES[bundle].gitSha});
+      if(first) {
+        const login=await send("/api/auth/sign-in","POST",undefined,{username,password:temporary});
+        expect(login.status).toBe(200);
+        const initial=cookie(login);
+        const changed=await send("/api/auth/change-required-password","POST",initial,{currentPassword:temporary,newPassword:password,idempotencyKey:randomUUID()});
+        expect(changed.status).toBe(200);
+        signed=cookie(changed);
+        expect((await send("/api/auth/session","GET",initial)).status).toBe(401);
+      }
+      expect(signed).not.toBe("");
+      const session=await send("/api/auth/session","GET",signed);
+      const read=await send("/api/modules/training-plans","GET",signed);
+      const row:MatrixRow={bundle,schema,session:session.status,protectedRead:read.status};
+      if(schema===81){
+        expect(session.status).toBe(200);
+        expect(read.status).toBe(200);
+        expect(await read.json()).toMatchObject({module:{moduleId:"training_planning"},access:{view:true}});
+        if(bundle==="candidate"){
+          const delegation=await send(route,"GET",signed);
+          row.delegation=delegation.status;
+          expect(delegation.status).toBe(503);
+          expect((await send(route,"POST",signed,change)).status).toBe(503);
+          expect((await send("/api/admin/users/"+foreign+"/module-delegation","POST",signed,change)).status).toBe(403);
+        }
+      }else{
+        // A build canary alone is NOT runtime compatibility. Even valid
+        // existing sessions and credentials must fail the current global gate.
+        for(const response of [session,read]){
+          expect(response.status).toBe(500);
+          expect(await response.json()).toMatchObject({error:{code:"INTERNAL_ERROR"}});
+        }
+        const login=await send("/api/auth/sign-in","POST",undefined,{username,password});
+        row.validSignIn=login.status;
+        expect(login.status).toBe(500);
+        expect(await login.json()).toMatchObject({error:{code:"INTERNAL_ERROR"}});
+      }
+      if(signOut){
+        expect((await send("/api/auth/sign-out","POST",signed)).status).toBe(204);
+        expect((await send("/api/auth/session","GET",signed)).status).toBe(401);
+      }
+      matrix.push(row);
+      expect(outbound).toBe(0);
+    }finally{await runtime.dispose();}
+  }
+  await phase("historical",81,true);
+  await phase("candidate",81);
+  // Only the P4-created localhost database; exact proposed SQL is supplied by
+  // the existing fixture. Neither credentials nor actual provider are used.
+  await applyV28();
+  try{
+    await sql.unsafe("GRANT SELECT, INSERT ON public.ulc_linz_athlete_module_delegation TO ulc_linz_application");
+    await phase("historical",82);
+    await phase("candidate",82);
+    expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation"))[0]?.n).toBe(0);
+  }finally{
+    await sql.begin(async tx=>{
+      await tx.unsafe("DROP TABLE public.ulc_linz_athlete_module_delegation");
+      await tx.unsafe("DROP INDEX public.ulc_linz_membership_identity_org_v28_uidx");
+    });
+  }
+  await phase("candidate",81,false,true);
+  expect(matrix).toHaveLength(5);
+  console.log("AP24 COMPILED HTTP MATRIX "+JSON.stringify({
+    matrix,exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
+    old82Compatible:false,candidate82Compatible:false,canonicalBuildCanaryOnlyOn82:true,
+    candidateSigned:false,currentProviderReceiptVerified:false,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false,outboundRequests:outbound,
+  }));
+}
