@@ -143,3 +143,21 @@ export async function inspectV28ErasureReconciliation(tx,{organizationId,subject
   subjectRows:r.subject_rows,actorRows:r.actor_rows,crossOrganizationActorReviewRequired:true,
   fullErasureVerified:false,allowsRestorePromotion:false,allowsRelease:false});
 }
+
+// Offline owner diagnostic only. Never return this cross-tenant count to a
+// tenant administrator or include it in the account export. Exact historical
+// link is mandatory; the local reconciliation stays organization-only.
+export const V28_GLOBAL_ACTOR_RECONCILIATION_SQL = `WITH markers AS (
+ SELECT identity_id,completed_at FROM public.ulc_linz_lifecycle_deletion
+ WHERE organization_id=$1 AND subject_id=$2 AND source_role='athlete'
+ AND completed_at<=$4::timestamptz AND purge_after>$4::timestamptz
+), proof AS (
+ SELECT count(*)::int AS linked_markers,
+ count(*) FILTER (WHERE completed_at=$3::timestamptz)::int AS exact_markers FROM markers
+)
+SELECT linked_markers,exact_markers,
+ CASE WHEN linked_markers=1 AND exact_markers=1 THEN (
+ SELECT count(*)::int FROM public.${V28_TABLE} d
+ WHERE d.actor_principal_id IN (SELECT identity_id FROM markers)
+ ) END AS global_actor_rows
+FROM proof`;

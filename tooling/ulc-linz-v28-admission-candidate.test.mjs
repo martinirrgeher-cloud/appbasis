@@ -137,3 +137,18 @@ test('V28 erasure diagnostic returns local counts only with exactly one matching
  await assert.rejects(run({},'off'),/read-only/);
  await assert.rejects(run({},'on',{asOf:'invalid'}),/invalid/);
 });
+
+import {V28_PROTECTED_ACL_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
+import {V28_GLOBAL_ACTOR_RECONCILIATION_SQL} from './ulc-linz-v28-admission-candidate.mjs';
+test('protected ACL shares real predicate; global actor reconciliation remains offline-only',()=>{
+ const source=readFileSync(new URL('../apps/ulc-linz/worker/athlete-v28-protected-privacy.ts',import.meta.url),'utf8');
+ const rehearsal=readFileSync(new URL('./ulc-linz-v28-isolated-rehearsal.mjs',import.meta.url),'utf8');
+ assert.ok(source.includes('AND (${V28_PROTECTED_ACL_SQL}) AS ready'));
+ assert.ok(source.includes('[relation,runtimeRole,"neondb_owner"]'));
+ assert.ok(V28_PROTECTED_ACL_SQL.includes("has_table_privilege($2,to_regclass($1),p||' WITH GRANT OPTION')"));
+ assert.ok(V28_PROTECTED_ACL_SQL.includes("has_column_privilege($2,a.attrelid,a.attnum,'UPDATE,REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')"));
+ assert.ok(rehearsal.includes("SELECT ('+V28_PROTECTED_ACL_SQL+') AS ready"));
+ assert.ok(rehearsal.includes("session_user AS login,current_setting('transaction_read_only')"));
+ assert.match(V28_GLOBAL_ACTOR_RECONCILIATION_SQL,/global_actor_rows/);
+ assert.doesNotMatch(source,/V28_GLOBAL_ACTOR_RECONCILIATION_SQL/);
+});

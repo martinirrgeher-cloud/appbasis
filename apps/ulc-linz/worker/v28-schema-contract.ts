@@ -80,3 +80,22 @@ export function ulcV28RuntimeReadinessSql(): string {
       = '[["actor_principal_id","text",false],["created_at","timestamp with time zone",true],["identity_id","text",true],["level","text",true],["module_key","text",true],["organization_id","text",true],["revision","integer",true],["role_revision","integer",true],["scope","jsonb",false],["state","text",true]]'::jsonb
     END AS ready`;
 }
+
+// Exact protected ACL component, shared with the isolated non-owner rehearsal.
+// Parameters: qualified relation, runtime role, expected owner. Production
+// caller supplies only the canonical fixed values and separately checks binding/seal.
+export const V28_PROTECTED_ACL_SQL = `has_table_privilege(current_user,to_regclass($1),'SELECT')
+    AND has_table_privilege(current_user,to_regclass($1),'DELETE')
+    AND has_column_privilege(current_user,to_regclass($1),'actor_principal_id','UPDATE')
+    AND NOT has_table_privilege(current_user,to_regclass($1),'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+    AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped
+      AND (has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE') IS DISTINCT FROM (a.attname='actor_principal_id')
+        OR has_column_privilege(current_user,a.attrelid,a.attnum,'INSERT,REFERENCES,SELECT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
+        OR has_column_privilege($2,a.attrelid,a.attnum,'UPDATE,REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+        OR has_column_privilege('public',a.attrelid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES')))
+    AND NOT EXISTS(SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p
+      WHERE has_table_privilege(current_user,to_regclass($1),p||' WITH GRANT OPTION') OR has_table_privilege($2,to_regclass($1),p||' WITH GRANT OPTION') OR has_table_privilege('public',to_regclass($1),p))
+    AND has_table_privilege($2,to_regclass($1),'SELECT') AND has_table_privilege($2,to_regclass($1),'INSERT')
+    AND NOT has_table_privilege($2,to_regclass($1),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+    AND EXISTS(SELECT 1 FROM pg_class c WHERE c.oid=to_regclass($1) AND pg_get_userbyid(c.relowner)=$3
+      AND NOT pg_has_role(current_user,c.relowner,'MEMBER') AND NOT pg_has_role($2,c.relowner,'MEMBER'))`;

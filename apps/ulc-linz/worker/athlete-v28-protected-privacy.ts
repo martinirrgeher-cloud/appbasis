@@ -7,7 +7,7 @@ import { lockVideoActor, type AthleteAccessSql } from "./athlete-videolab-access
 import type { UlcLinzCurrentIdentity } from "./authorization";
 import { assertProtectedRetentionBinding } from "./protected-retention-binding";
 import { parseAthleteDelegationRevision } from "./athlete-module-delegation";
-import { V28_TABLE, ulcV28CatalogShapeSql, ulcV28FingerprintPinned } from "./v28-schema-contract";
+import { V28_TABLE, V28_PROTECTED_ACL_SQL, ulcV28CatalogShapeSql, ulcV28FingerprintPinned } from "./v28-schema-contract";
 import { V28_EXPORT_SQL, V28_RETENTION_SQL } from "./v28-privacy-sql";
 
 const relation="public."+V28_TABLE;
@@ -21,21 +21,7 @@ export async function assertV28ProtectedPrivacyReady(tx:PermissionPostgresClient
   if(runtimeRole!=="ulc_linz_application")stop("RUNTIME_ROLE_DENIED");
   await assertProtectedRetentionBinding(tx,runtimeRole);
   const rows=await tx.unsafe(`SELECT (${ulcV28CatalogShapeSql()})
-    AND has_table_privilege(current_user,to_regclass($1),'SELECT')
-    AND has_table_privilege(current_user,to_regclass($1),'DELETE')
-    AND has_column_privilege(current_user,to_regclass($1),'actor_principal_id','UPDATE')
-    AND NOT has_table_privilege(current_user,to_regclass($1),'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-    AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped
-      AND (has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE') IS DISTINCT FROM (a.attname='actor_principal_id')
-        OR has_column_privilege(current_user,a.attrelid,a.attnum,'INSERT,REFERENCES,SELECT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
-        OR has_column_privilege($2,a.attrelid,a.attnum,'UPDATE,REFERENCES')
-        OR has_column_privilege('public',a.attrelid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES')))
-    AND NOT EXISTS(SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p
-      WHERE has_table_privilege(current_user,to_regclass($1),p||' WITH GRANT OPTION') OR has_table_privilege('public',to_regclass($1),p))
-    AND has_table_privilege($2,to_regclass($1),'SELECT') AND has_table_privilege($2,to_regclass($1),'INSERT')
-    AND NOT has_table_privilege($2,to_regclass($1),'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-    AND EXISTS(SELECT 1 FROM pg_class c WHERE c.oid=to_regclass($1) AND pg_get_userbyid(c.relowner)='neondb_owner'
-      AND NOT pg_has_role(current_user,c.relowner,'MEMBER') AND NOT pg_has_role($2,c.relowner,'MEMBER')) AS ready`,[relation,runtimeRole]);
+    AND (${V28_PROTECTED_ACL_SQL}) AS ready`,[relation,runtimeRole,"neondb_owner"]);
   if(rows.length!==1||rows[0]?.ready!==true)stop("ACL_OR_SCHEMA_DENIED");
 }
 
