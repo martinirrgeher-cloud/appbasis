@@ -121,3 +121,18 @@ test("AP26 schema identity changes invalidate previous restore proof source bind
  const candidate={status:"M",path:"apps/ulc-linz/proposals/synthetic-future/compatibility-candidate.json"};
  assert.deepEqual(restoreSchemaChanges([candidate]),[candidate]);
 });
+
+import {assessUlcOperationalRestore} from "./ulc-linz-production-only-transition-evidence.mjs";
+test("AP26.4b existing K2 verifier is reused without claiming full operational parity",()=>{
+ const f=fixture(),input={...f,log:log(f.proof)};
+ const result=assessUlcOperationalRestore(input);
+ assert.equal(result.status,"blocked");
+ assert.equal(result.checks[0].status,"verified-limited");
+ assert.equal(result.checks[0].evidenceRef.runId,RUN);
+ assert.ok(result.checks.slice(1).every(c=>c.status==="blocked"));
+ assert.equal(result.operationalAdmissionVerified,false);
+ assert.equal(result.allowsRelease,false);
+ assert.equal(result.allowsRestorePromotion,false);
+ assert.throws(()=>assessUlcOperationalRestore({...input,sourceVerified:false}),/source or backup schema inputs/);
+ assert.throws(()=>assessUlcOperationalRestore({...input,now:Date.parse(completed)+RESTORE_MAX_AGE_MS+1}),/stale/);
+});

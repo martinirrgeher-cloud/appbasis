@@ -108,3 +108,14 @@ export function loadUlcSchemaCatalog(read,throughVersion){
 export function readUlcSchemaCatalog(throughVersion){
   return loadUlcSchemaCatalog(path=>readFileSync(new URL(path,ROOT)),throughVersion);
 }
+
+// Shared verified inventory identity for transition reports and K2 SQL.
+// The supplied catalogue must come from the pinned projection above.
+// Inventory identity alone is never an object/ACL/tenant/restore proof.
+export function reviewedUlcInventoryIdentity(catalog,version){
+  const entry=catalog?.[version];
+  must(entry?.version===version&&Number.isSafeInteger(entry.tableCount),"missing projected inventory");
+  const tables=names(entry.tables);
+  must(tables.length===entry.tableCount&&equal(tables,entry.tables),"projected inventory differs");
+  return Object.freeze({tableCount:tables.length,inventorySha256:createHash("sha256").update(tables.join("\n"),"utf8").digest("hex")});
+}
