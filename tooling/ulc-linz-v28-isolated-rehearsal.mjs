@@ -357,6 +357,9 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     assert.deepEqual(await reconcile(restored.client,neighbor,actorSubject),expectedEvidence('unverified-marker',null,null));
     assert.deepEqual(await reconcile(db.client,org,a),sourceProof); // archive cleanup never changes source
     await integrity(rq);
+    // A complete K2 result remains independently visible even if the later
+    // HTTP rehearsal fails. This is diagnostic only, never production proof.
+    console.log('AP24 V28 K2 OPERATIONAL EVIDENCE '+JSON.stringify({contractSha256:k2.contractSha256,archiveSha256:digest(archive),schemaVersion:28,tableCount:82,backup:k2Backup.phase,restore:k2Restore.phase,wrongDatabaseDenied:true,archiveProjectionMatched:true,restoreSourceUnchanged:true,allowsRelease:false}));
     // Actual public Worker source, real synthetic Better Auth session and
     // both schema versions, only on the already-disposable restored copy.
     const operationalOutput=execFileSync('pnpm',['--filter','@appbasis/app-ulc-linz','exec','vitest','run','--maxWorkers=1','./test/athlete-v28-operational.postgres.e2e.test.ts'],{

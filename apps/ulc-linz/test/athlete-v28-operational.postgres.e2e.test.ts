@@ -42,11 +42,12 @@ suite("AP24 V28 actual candidate HTTP / signed synthetic session",()=>{
       try{admin=(await runtime.provisioningIdentity.createInitialUser({username:"v28.http.admin",temporaryPassword:password,displayName:"Synthetic administrator"},{provisioningOwner:"ulc-linz:trainer-user",actorPrincipalId:"v28-test-provisioner",reason:"disposable HTTP test only"})).identityId;}finally{await runtime.close();}
       // Synthetic identity rows; only the administrator uses a genuine signed session.
       await q('UPDATE public."user" SET role=\'admin\' WHERE id=$1',[admin]);
-      for(const id of [target,foreign]){
+      for(const [id,tenant] of [[target,org],[foreign,foreignOrg]] as const){
+        await q("INSERT INTO public.appbasis_athlete(id,organization_id,first_name,last_name) VALUES($1,$2,'Synthetic','HTTP Fixture')",[id,tenant]);
         await q('INSERT INTO public."user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[id,id+"@example.invalid"]);
         await q("INSERT INTO public.appbasis_identity_security_state(identity_id,must_change_password) VALUES($1,false)",[id]);
       }
-      for(const [id,tenant,role] of [[admin,org,"admin"],[target,org,"athlete"],[foreign,foreignOrg,"athlete"]]){
+      for(const [id,tenant,role] of [[admin,org,"admin"],[target,org,"athlete"],[foreign,foreignOrg,"athlete"]] as const){
         await q("INSERT INTO public.ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES($1,$2,$1,$3)",[id,tenant,role]);
         await q("INSERT INTO public.appbasis_permission_role(role_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:"+role]);
         await q("INSERT INTO public.appbasis_permission_principal(principal_id) VALUES($1)",[id]);
