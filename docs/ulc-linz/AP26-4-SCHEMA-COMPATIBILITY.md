@@ -79,3 +79,12 @@ werden. K03c prüft die vollständige Metadatenübergabe und die gemeinsame
 Inventarprojektion einschließlich gezielter negativer Mutationen.
 Die bisherigen SQL-, DML-, ACL- und Preview-Schutzprüfungen bleiben
 erhalten. Keine neue CI-Stufe, keine abgeschwächte Freigabebedingung.
+
+Der AP15-/Profil-Prüfvertrag liegt einmalig in
+`apps/ulc-linz/test/support/schema-admission-contract.ts`. Die vorhandenen
+Vitest- und nativen B36-Einstiegspunkte führen dieselben Fallgruppen
+aus: historische V25-Zustände, Kreuzprodukt der deklarierten Profile
+mit falscher/fehlender Identität und Basisprobe, jede fehlende oder
+falsche Struktur-/ACL-Voraussetzung und Preview-Isolation. Der separate
+native Import des vollständigen Release-Runners bleibt erhalten.
+Keine erneute versionsspezifische Verdopplung bei Erweiterungen.

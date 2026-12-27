@@ -10,7 +10,8 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { join, extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import registry from "../apps/ulc-linz/schema-compatibility.json" with { type: "json" };
+import {assertHistoricalAp15Admission,assertDeclaredInventoryAdmission,assertAdmissionPrerequisites}
+  from "../apps/ulc-linz/test/support/schema-admission-contract.ts";
 import { ULC_PUBLIC_TABLE_INVENTORY_SQL } from "../apps/ulc-linz/worker/schema-inventory-contract.ts";
 
 const root="apps/ulc-linz/worker/";
@@ -156,48 +157,15 @@ test("VL-DB-01 shared schema admission keeps Stage isolated and v20 fail-closed"
   ]) assert.equal(t54("production",count,options,video),accepted,JSON.stringify([count,options,video]));
 });
 
-test("AP15 admission: keep V25, reject partial and unknown 78-table states",async()=>{
-  const {isUlcCurrentSchemaAccepted:current,isUlcT54SchemaAccepted:t54}=await nativeReadiness();
-  const ap15Profile=registry.profiles.find(p=>p.baseContract==="ap15");
-  assert.ok(ap15Profile,"required historical AP15 profile missing");
-  const {tableCount:profileCount,inventorySha256:digest}=ap15Profile;
-  assert.equal(current(76,true,true,true,true,true,null),true);
-  assert.equal(t54("production",76,true,true,true,true,true,null),true);
-  for(const count of [76,77,profileCount,profileCount+1]){
-    for(const ap15 of [false,null,true]){
-      if(count===76&&ap15===null)continue;
-      // Model the exact named inventory only when the count and digest agree.
-      const expected=count===profileCount&&ap15===true;
-      assert.equal(current(count,true,true,true,true,true,ap15,null,digest),expected);
-      assert.equal(t54("production",count,true,true,true,true,true,ap15,null,digest),expected);
-      assert.equal(t54("preview",count,true,true,true,true,true,ap15,null,digest),false);
-    }
-  }
-  assert.equal(current(profileCount,true,true,true,true,true,true,null),false,"a matching count alone must not admit");
-  for(let i=0;i<5;i++){
-    const prerequisites=[true,true,true,true,true];prerequisites[i]=false;
-    assert.equal(current(profileCount,...prerequisites,true,null,digest),false);
-    assert.equal(t54("production",profileCount,...prerequisites,true,null,digest),false);
-  }
+test("AP15 admission: shared historical, declared inventory and prerequisite contract",async()=>{
+  const runtime=await nativeReadiness();
+  assertHistoricalAp15Admission(runtime);
+  assertDeclaredInventoryAdmission(runtime);
+  assertAdmissionPrerequisites(runtime);
 });
 
-// Release admission imports the TS schema via native Node ESM; Vitest's
-// bundler resolver is not evidence that this import works.
-test("release runner native ESM import resolves every declared shared schema profile",async()=>{
-  const runtime=await nativeReadiness();
-  for(const profile of registry.profiles){
-    const base=profile.baseContract==="v27"?true:null;
-    const other=base===true?null:true;
-    const wrongDigest=profile.inventorySha256[0]==="0"?"1"+profile.inventorySha256.slice(1):"0"+profile.inventorySha256.slice(1);
-    const {tableCount:count,inventorySha256:digest}=profile;
-    const args=[count,true,true,true,true,true,true];
-    assert.equal(runtime.isUlcCurrentSchemaAccepted(...args,base,digest),true);
-    assert.equal(runtime.isUlcT54SchemaAccepted("production",...args,base,digest),true);
-    assert.equal(runtime.isUlcT54SchemaAccepted("preview",...args,base,digest),false);
-    for(const [probe,inventory] of [[other,digest],[false,digest],[base,null],[base,wrongDigest]]){
-      assert.equal(runtime.isUlcCurrentSchemaAccepted(...args,probe,inventory),false);
-      assert.equal(runtime.isUlcT54SchemaAccepted("production",...args,probe,inventory),false);
-    }
-  }
+// Vitest's bundler resolver is not evidence that the actual release runner
+// imports successfully in native Node. Keep this integration assertion.
+test("release runner native ESM import resolves",async()=>{
   await import("./ulc-linz-production-only-release.mjs");
 });
