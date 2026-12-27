@@ -306,3 +306,47 @@ test("AP26 revalidates the same real backup during preflight and before every pr
  const helper=runner.slice(runner.indexOf("async function requirePinnedBackupEvidence("),runner.indexOf("async function worker(name)"));
  assert.match(helper,/verifyT41PinnedBackupJobs\(\{expectedRunId:id,run,jobs\}\)/);
 });
+
+test("AP26 restore live-table recheck gets only the existing application-role DB secret in every required step",()=>{
+  // Actions env is step-local; a global text match would miss the original P1.
+  const steps=workflow.split(/^      - /m).slice(1);
+  const variable="ULC_LINZ_PRODUCTION_DATABASE_URL";
+  const expected="$"+"{{ secrets."+variable+" }}";
+  const releaseSteps=new Map();
+  for(const step of steps){
+    const command=step.match(/^        run: node tooling\/ulc-linz-production-only-release\.mjs (\S+)$/m);
+    if(!command)continue;
+    const phase=command[1];
+    assert.ok(!releaseSteps.has(phase),"duplicate release phase "+phase);
+    const block=step.match(/^        env:\n((?: {10}[^\n]+\n)+)/m)?.[1]??"";
+    const env=new Map();
+    for(const line of block.trimEnd().split("\n").filter(Boolean)){
+      const entry=line.match(/^ {10}([A-Z_0-9]+): (.+)$/);
+      assert.ok(entry,"unexpected step env entry: "+phase);
+      assert.ok(!env.has(entry[1]),"duplicate binding: "+phase+" "+entry[1]);
+      env.set(entry[1],entry[2]);
+    }
+    releaseSteps.set(phase,env);
+    if(phase==="upload"||phase==="deploy"){
+      assert.equal(env.get("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL"),undefined);
+      assert.equal(env.get("ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL"),undefined);
+      assert.equal(env.get("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"),undefined);
+    }
+  }
+  assert.deepEqual([...releaseSteps].filter(([,env])=>env.has(variable)).map(([phase])=>phase),
+    ["preflight","upload","deploy"]);
+  for(const phase of ["preflight","upload","deploy"]){
+    assert.equal(releaseSteps.get(phase)?.get(variable),expected,"missing/wrong application DB secret in "+phase);
+  }
+  // The job-level environment must not expose the database credential to other steps.
+  assert.doesNotMatch(workflow.split(/^    steps:/m)[0],/ULC_LINZ_PRODUCTION_DATABASE_URL/);
+  const readCount=runner.slice(runner.indexOf("async function currentRestoreTableCount(){"),
+    runner.indexOf("async function requireRestoreEvidence("));
+  assert.match(readCount,/createPostgresDatabase\(env\("ULC_LINZ_PRODUCTION_DATABASE_URL"\)\)/);
+  assert.match(readCount,/REPEATABLE READ, READ ONLY/);
+  for(const [phase,next] of [["upload","deploy"],["deploy","record"]]){
+    const body=runner.slice(runner.indexOf("async function "+phase+"(){"),runner.indexOf("async function "+next+"(){"));
+    const recheck=body.indexOf("await requireRestoreEvidence(await currentRestoreTableCount(),s.restoreEvidence)");
+    assert.ok(recheck>=0&&recheck<body.indexOf('"versions","'+phase+'"'),"missing restore recheck before "+phase);
+  }
+});
