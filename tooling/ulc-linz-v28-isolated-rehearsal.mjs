@@ -5,7 +5,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createPostgresDatabase} from '../packages/database/src/node-runtime.mjs';
-import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_SQL,V28_COLUMN_ACL_SQL,assertV28EffectiveAcl,V28_INTEGRITY_SQL,V28_EXPORT_SQL,V28_RETENTION_SQL,candidateV28Inventory,assertV28ExactTableInventory} from './ulc-linz-v28-admission-candidate.mjs';
+import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_SQL,V28_COLUMN_ACL_SQL,assertV28EffectiveAcl,V28_INTEGRITY_SQL,V28_EXPORT_SQL,V28_RETENTION_SQL,inspectV28ErasureReconciliation,candidateV28Inventory,assertV28ExactTableInventory} from './ulc-linz-v28-admission-candidate.mjs';
 import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL,V28_RUNTIME_ACL_SQL,ulcV28RuntimeReadinessSql} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 import {ULC_V27_RESTORE_STRUCTURE_SQL} from './ulc-linz-v27-restore-shape.mjs';
 import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
@@ -210,6 +210,28 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   } finally {await concurrent.client.end();}
   await integrity(q);await tenantFence(q);
   console.log('AP24 V28 rehearsal: ACL, tenant fence, concurrent parent move and privacy SQL checks complete');
+  // Explicit synthetic historical markers, not inferred from subject IDs.
+  const completed='2026-12-25T00:00:00.000Z', actorSubject='v28-historical-actor-subject', extra='v28-ambiguous-link';
+  const markerSql="INSERT INTO public.ulc_linz_lifecycle_deletion(identity_id,organization_id,subject_id,source_role,completed_at,purge_after) VALUES($1,$2,$3,'athlete',$4::timestamptz,$4::timestamptz+interval '35 days')";
+  const removeMarker=(query,id)=>query('DELETE FROM public.ulc_linz_lifecycle_deletion WHERE identity_id=$1',[id]);
+  await q(markerSql,[a,org,a,completed]);await q(markerSql,[actor,org,actorSubject,completed]);
+  const reconcile=(client,organizationId,subjectId,overrides={})=>client.begin(async tx=>{
+    await tx.unsafe('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    return inspectV28ErasureReconciliation(tx,{organizationId,subjectId,completedAt:completed,asOf:now,...overrides});
+  });
+  const expectedEvidence=(status,subjectRows,actorRows,asOf=now)=>({schemaVersion:28,scope:'delegation-table-single-organization',asOf,status,subjectRows,actorRows,crossOrganizationActorReviewRequired:true,fullErasureVerified:false,allowsRestorePromotion:false,allowsRelease:false});
+  const sourceProof=await reconcile(db.client,org,a);
+  assert.deepEqual(sourceProof,expectedEvidence('residual-present',2,0));
+  const actorProof=await reconcile(db.client,org,actorSubject);
+  assert.deepEqual(actorProof,expectedEvidence('residual-present',0,1));
+  assert.deepEqual(await reconcile(db.client,neighbor,actorSubject),expectedEvidence('unverified-marker',null,null));
+  assert.deepEqual(await reconcile(db.client,org,actor),expectedEvidence('unverified-marker',null,null));
+  assert.deepEqual(await reconcile(db.client,org,a,{completedAt:old}),expectedEvidence('unverified-marker',null,null));
+  await q(markerSql,[extra,org,a,completed]);
+  assert.deepEqual(await reconcile(db.client,org,a),expectedEvidence('unverified-marker',null,null));
+  await removeMarker(q,extra);
+  const postExpiry='2027-02-01T00:00:00.000Z';
+  assert.deepEqual(await reconcile(db.client,org,a,{asOf:postExpiry}),expectedEvidence('unverified-marker',null,null,postExpiry));
   const container=process.env.ULC_V28_ISOLATED_PG_CONTAINER;
   if(!container||! /^[a-f0-9]{64}$/.test(container))throw Error('V28 rehearsal requires the existing isolated CI PostgreSQL container ID');
   const docker=(args,options={})=>execFileSync('docker',['exec',...args],{maxBuffer:32*1024*1024,timeout:60000,...options});
@@ -230,6 +252,8 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     await proveK2Reference(restored.client,restoredName,'restore');
     const projection='SELECT identity_id,organization_id,module_key,revision,role_revision,state,level,scope,actor_principal_id,created_at FROM '+relation+' ORDER BY identity_id,module_key,revision';
     assert.deepEqual(plain(await rq(projection)),plain(await q(projection)));
+    assert.deepEqual(await reconcile(restored.client,org,a),sourceProof);
+    assert.deepEqual(await reconcile(restored.client,org,actorSubject),actorProof);
     // Verify real FK behavior on the restored synthetic rows, not just metadata.
     console.log('AP24 V28 rehearsal: archive, exact restored inventory and row projection checks complete');
     await restored.client.begin(async tx=>{
@@ -241,12 +265,17 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     await rq('DELETE FROM public.ulc_linz_membership WHERE identity_id=$1',[a]);
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[a]))[0]?.count,0);
     assert.equal((await rq('SELECT count(*)::int AS count FROM '+relation+' WHERE identity_id=$1',[b]))[0]?.count,1);
+    assert.deepEqual(await reconcile(restored.client,org,a),expectedEvidence('no-local-residual',0,0));
+    assert.deepEqual(await reconcile(restored.client,org,actorSubject),expectedEvidence('no-local-residual',0,0));
+    assert.deepEqual(await reconcile(restored.client,neighbor,actorSubject),expectedEvidence('unverified-marker',null,null));
+    assert.deepEqual(await reconcile(db.client,org,a),sourceProof); // archive cleanup never changes source
     await integrity(rq);
-    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,runtimeAclFence:true,runtimeReadinessBlockedOn81And82:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
+    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,runtimeAclFence:true,runtimeReadinessBlockedOn81And82:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,delegationErasureReconciliation:true,erasureMissingAmbiguousExpiredFailClosed:true,erasureRestoreSourceUnchanged:true,fullErasureVerified:false,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,allowsRelease:false}));
   }finally{
     if(restored)await restored.client.end();if(created)await admin.client.unsafe('DROP DATABASE '+restoredName+' WITH (FORCE)');
   }
   // The enclosing historical K2 test continues unchanged on its original V27 schema.
+  await removeMarker(q,a);await removeMarker(q,actor);
   await q('DROP TABLE '+relation);
   await q('DROP INDEX public.'+V28_MEMBERSHIP_INDEX);
   assert.equal((await q("SELECT to_regclass('public."+V28_MEMBERSHIP_INDEX+"') IS NULL AS absent"))[0]?.absent,true);

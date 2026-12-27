@@ -1,5 +1,5 @@
-import {V28_EXPORT_SQL,V28_RETENTION_SQL} from "../apps/ulc-linz/worker/v28-privacy-sql.ts";
-export {V28_EXPORT_SQL,V28_RETENTION_SQL};
+import {V28_EXPORT_SQL,V28_RETENTION_SQL,V28_ERASURE_RECONCILIATION_SQL} from "../apps/ulc-linz/worker/v28-privacy-sql.ts";
+export {V28_EXPORT_SQL,V28_RETENTION_SQL,V28_ERASURE_RECONCILIATION_SQL};
 /** AP24 V28 candidate only: no provider access, credentials, migration or release.
  * Do not import into the live V27 lane until exact PostgreSQL proofs and review.
  */
@@ -123,4 +123,23 @@ export function candidateV28Inventory(v27) {
 export function assertV28ExactTableInventory(candidate,actualNames) {
   if(candidate?.version!==28||candidate.tableCount!==82||!Array.isArray(candidate.tables)||candidate.tables.length!==82||new Set(candidate.tables).size!==82||!candidate.tables.includes(V28_TABLE)||!Array.isArray(actualNames)||actualNames.length!==82||new Set(actualNames).size!==82||JSON.stringify([...actualNames].sort())!==JSON.stringify([...candidate.tables].sort()))stop('backup/restore exact inventory drift');
   return true;
+}
+
+// Read-only, supplemental point-in-time diagnostic. No production caller.
+// Counts are not an erasure certificate, eight-owner report or restore gate.
+export async function inspectV28ErasureReconciliation(tx,{organizationId,subjectId,completedAt,asOf}={}){
+ const validId=v=>typeof v==='string'&&v.length>0&&v.length<=200&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
+ const validTime=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+ if(!validId(organizationId)||!validId(subjectId)||!validTime(completedAt)||!validTime(asOf)||completedAt>asOf)stop('invalid erasure reconciliation request');
+ const modes=await tx.unsafe('SHOW transaction_read_only');
+ if(modes.length!==1||modes[0]?.transaction_read_only!=='on')stop('erasure requires read-only transaction');
+ const rows=await tx.unsafe(V28_ERASURE_RECONCILIATION_SQL,[organizationId,subjectId,completedAt,asOf]);
+ const r=rows[0];const count=v=>Number.isSafeInteger(v)&&v>=0;
+ if(rows.length!==1||!count(r?.linked_markers)||!count(r?.exact_markers)||r.exact_markers>r.linked_markers)stop('invalid erasure marker evidence');
+ const linked=r.linked_markers===1&&r.exact_markers===1;
+ if(linked?(!count(r.subject_rows)||!count(r.actor_rows)):(r.subject_rows!==null||r.actor_rows!==null))stop('invalid erasure residual evidence');
+ return Object.freeze({schemaVersion:28,scope:'delegation-table-single-organization',asOf,
+  status:!linked?'unverified-marker':r.subject_rows||r.actor_rows?'residual-present':'no-local-residual',
+  subjectRows:r.subject_rows,actorRows:r.actor_rows,crossOrganizationActorReviewRequired:true,
+  fullErasureVerified:false,allowsRestorePromotion:false,allowsRelease:false});
 }

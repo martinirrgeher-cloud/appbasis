@@ -114,3 +114,26 @@ test('Worker and isolated PG use one runtime ACL predicate; public column grants
  assert.ok(isolated.includes("'SELECT ('+V28_RUNTIME_ACL_SQL+') AS ready'"));
  assert.ok(isolated.includes('q(ulcV28RuntimeReadinessSql())'));
 });
+
+import {inspectV28ErasureReconciliation,V28_ERASURE_RECONCILIATION_SQL} from './ulc-linz-v28-admission-candidate.mjs';
+test('V28 erasure diagnostic returns local counts only with exactly one matching historical link',async()=>{
+ const input={organizationId:'synthetic-org',subjectId:'synthetic-subject',completedAt:'2026-12-25T00:00:00.000Z',asOf:'2026-12-26T00:00:00.000Z'};
+ const run=(r,mode='on',overrides={})=>inspectV28ErasureReconciliation({async unsafe(sql,params){
+  if(sql==='SHOW transaction_read_only')return [{transaction_read_only:mode}];
+  assert.equal(sql,V28_ERASURE_RECONCILIATION_SQL);assert.deepEqual(params,[input.organizationId,input.subjectId,input.completedAt,input.asOf]);return [r];
+ }},{...input,...overrides});
+ for(const [r,status] of [
+  [{linked_markers:1,exact_markers:1,subject_rows:0,actor_rows:0},'no-local-residual'],
+  [{linked_markers:1,exact_markers:1,subject_rows:0,actor_rows:2},'residual-present'],
+  [{linked_markers:0,exact_markers:0,subject_rows:null,actor_rows:null},'unverified-marker'],
+  [{linked_markers:2,exact_markers:1,subject_rows:null,actor_rows:null},'unverified-marker'],
+  [{linked_markers:1,exact_markers:0,subject_rows:null,actor_rows:null},'unverified-marker']
+ ]){
+  const res=await run(r);assert.equal(res.status,status);assert.equal(res.subjectRows,r.subject_rows);assert.equal(res.actorRows,r.actor_rows);
+  assert.equal(res.fullErasureVerified,false);assert.equal(res.allowsRelease,false);assert.equal(res.allowsRestorePromotion,false);assert.equal(res.crossOrganizationActorReviewRequired,true);
+  assert.equal(Object.hasOwn(res,'identityId'),false);
+ }
+ for(const r of [{linked_markers:0,exact_markers:0,subject_rows:0,actor_rows:0},{linked_markers:1,exact_markers:1,subject_rows:null,actor_rows:0},{linked_markers:1,exact_markers:2,subject_rows:0,actor_rows:0}])await assert.rejects(run(r),/STOP/);
+ await assert.rejects(run({},'off'),/read-only/);
+ await assert.rejects(run({},'on',{asOf:'invalid'}),/invalid/);
+});
