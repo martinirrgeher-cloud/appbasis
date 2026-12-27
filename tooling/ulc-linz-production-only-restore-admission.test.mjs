@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createK2RestoreProof} from "./ulc-linz-k2-restore-proof.mjs";
-import {verifyK2RestoreAdmission as verify,readK2RestoreJob,fetchK2RestoreJobLog,restoreSchemaChanges,RESTORE_MAX_AGE_MS,RESTORE_WORKFLOW} from "./ulc-linz-production-only-restore-admission.mjs";
+import {verifyK2RestoreAdmission as verify,readK2RestoreJob,fetchK2RestoreJobLog,restoreSchemaChanges,RESTORE_MAX_AGE_MS,RESTORE_WORKFLOW,RESTORE_PROVENANCE_PATHS} from "./ulc-linz-production-only-restore-admission.mjs";
 const SHA="a".repeat(40),BACKUP="b".repeat(40),RUN=1023,JOB=1045;
 const completed="2026-09-10T12:00:00.500Z",NOW=Date.parse(completed)+60000;
 function fixture(){
@@ -110,4 +110,29 @@ test("restore schema filtering uses canonical AMD inventory, retains rename-away
   [inventory[1],inventory[1]]]){
   assert.throws(()=>restoreSchemaChanges(changes),/ambiguous canonical schema diff path/);
  }
+});
+
+test("AP26 schema identity changes invalidate previous restore proof source binding",()=>{
+ const paths=["apps/ulc-linz/schema-compatibility.json","apps/ulc-linz/worker/schema-inventory-contract.ts"];
+ for(const path of paths){
+  assert.ok(RESTORE_PROVENANCE_PATHS.includes(path));
+  for(const status of ["A","M","D"])assert.deepEqual(restoreSchemaChanges([{status,path}]),[{status,path}]);
+ }
+ const candidate={status:"M",path:"apps/ulc-linz/proposals/synthetic-future/compatibility-candidate.json"};
+ assert.deepEqual(restoreSchemaChanges([candidate]),[candidate]);
+});
+
+import {assessUlcOperationalRestore} from "./ulc-linz-production-only-transition-evidence.mjs";
+test("AP26.4b existing K2 verifier is reused without claiming full operational parity",()=>{
+ const f=fixture(),input={...f,log:log(f.proof)};
+ const result=assessUlcOperationalRestore(input);
+ assert.equal(result.status,"blocked");
+ assert.equal(result.checks[0].status,"verified-limited");
+ assert.equal(result.checks[0].evidenceRef.runId,RUN);
+ assert.ok(result.checks.slice(1).every(c=>c.status==="blocked"));
+ assert.equal(result.operationalAdmissionVerified,false);
+ assert.equal(result.allowsRelease,false);
+ assert.equal(result.allowsRestorePromotion,false);
+ assert.throws(()=>assessUlcOperationalRestore({...input,sourceVerified:false}),/source or backup schema inputs/);
+ assert.throws(()=>assessUlcOperationalRestore({...input,now:Date.parse(completed)+RESTORE_MAX_AGE_MS+1}),/stale/);
 });

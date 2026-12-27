@@ -1,12 +1,22 @@
 import {candidateV28Inventory,V28_INTEGRITY_SQL} from "./ulc-linz-v28-admission-candidate.mjs";
 import {ulcV28CatalogShapeSql,ulcV28FingerprintPinned,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL} from "../apps/ulc-linz/worker/v28-schema-contract.ts";
-import {readUlcSchemaCatalog} from "./ulc-linz-production-only-schema-catalog.mjs";
+import {readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH,reviewedUlcInventoryIdentity} from "./ulc-linz-production-only-schema-catalog.mjs";
+import {ULC_PUBLIC_TABLE_INVENTORY_SQL,ulcSchemaInventoryProfiles} from "../apps/ulc-linz/worker/schema-inventory-contract.ts";
 import { ULC_V27_RESTORE_STRUCTURE_SQL } from "./ulc-linz-v27-restore-shape.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ULC_AP15_RESTORE_STRUCTURE_SQL } from "./ulc-linz-ap15-restore-shape.mjs";
 import { ULC_ROLE_PROFILE_STRUCTURE_PROBE_SQL } from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
+
+const schemaProfiles=ulcSchemaInventoryProfiles(JSON.parse(readFileSync(new URL("../"+ULC_SCHEMA_REGISTRY_PATH,import.meta.url),"utf8")));
+function exactInventorySql(catalog,version){
+  const profile=schemaProfiles.find(p=>p.version===version);
+  const identity=reviewedUlcInventoryIdentity(catalog,version);
+  if(!profile||profile.tableCount!==identity.tableCount||profile.inventorySha256!==identity.inventorySha256)
+    throw Error("K2 missing or mismatched reviewed schema profile "+version);
+  return ULC_PUBLIC_TABLE_INVENTORY_SQL+"='"+identity.inventorySha256+"'";
+}
 
 export const ULC_BACKUP_PREFIX = "appbasis/ulc-linz/pilot/db/";
 export const ULC_BACKUP_APP_ID = "ulc-linz";
@@ -45,7 +55,7 @@ export function ulcK2OwnerSchemaSql(databaseName) {
   const count="(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')";
   const probe="("+ULC_AP15_RESTORE_STRUCTURE_SQL+")";
   const v27="("+ULC_V27_RESTORE_STRUCTURE_SQL+")";
-  return minimum+" AND (("+v27+" IS NULL AND (("+count+"<="+catalog[24].tableCount+" AND "+probe+" IS NULL) OR ("+count+"="+catalog[26].tableCount+" AND "+probe+" IS TRUE))) OR ("+count+"="+catalog[27].tableCount+" AND "+probe+" IS TRUE AND "+v27+" IS TRUE))";
+  return minimum+" AND (("+v27+" IS NULL AND (("+count+"<="+catalog[24].tableCount+" AND "+probe+" IS NULL) OR ("+count+"="+catalog[26].tableCount+" AND "+exactInventorySql(catalog,26)+" AND "+probe+" IS TRUE))) OR ("+count+"="+catalog[27].tableCount+" AND "+exactInventorySql(catalog,27)+" AND "+probe+" IS TRUE AND "+v27+" IS TRUE))";
 }
 
 /** Explicit V28-only source path. Historical workflows continue to call the
@@ -54,7 +64,8 @@ export function ulcK2OwnerSchemaSql(databaseName) {
 function v28K2Predicate(shape) {
   const inventory=candidateV28Inventory(readUlcSchemaCatalog(27)[27]);
   const names=inventory.tables.map(t=>"'"+t.replaceAll("'","''")+"'").join(",");
-  return "((SELECT array_agg(tablename::text ORDER BY tablename::text COLLATE \"C\") FROM pg_catalog.pg_tables WHERE schemaname='public')=ARRAY["+names+"]::text[] AND ("+shape+") AND (SELECT v.tenant_bound AND v.revisions_valid FROM ("+V28_INTEGRITY_SQL+") v))";
+  const identity=reviewedUlcInventoryIdentity({28:inventory},28);
+  return "((SELECT array_agg(tablename::text ORDER BY tablename::text COLLATE \"C\") FROM pg_catalog.pg_tables WHERE schemaname='public')=ARRAY["+names+"]::text[] AND "+ULC_PUBLIC_TABLE_INVENTORY_SQL+"='"+identity.inventorySha256+"' AND ("+shape+") AND (SELECT v.tenant_bound AND v.revisions_valid FROM ("+V28_INTEGRITY_SQL+") v))";
 }
 function v28BackupOwnerSql(extra) {
   return ulcRequiredOwnerSchemaSql()+" AND ("+ULC_AP15_RESTORE_STRUCTURE_SQL+") IS TRUE AND ("+ULC_V27_RESTORE_STRUCTURE_SQL+") IS TRUE AND "+extra;
@@ -291,10 +302,10 @@ function restoreIntegritySql(databaseName,v28Predicate) {
   const historicalAndV26=`((k2_ap15_shape IS NULL AND ((k2_profile_shape IS NULL AND ${historicalTableShape}) OR (
     k2_profile_shape IS TRUE AND ((${publicTables}=75 AND ${optionReg} IS NULL) OR (
     ${publicTables}=${catalog[24].tableCount} AND k2_option_shape)) AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))) OR (
-    k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[26].tableCount} AND k2_profile_shape IS TRUE AND k2_option_shape AND
+    k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[26].tableCount} AND ${exactInventorySql(catalog,26)} AND k2_profile_shape IS TRUE AND k2_option_shape AND
     k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`;
   const tableShape=v28Predicate===undefined?`((k2_v27_shape IS NULL AND ${historicalAndV26}) OR (
-    k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[27].tableCount} AND k2_profile_shape IS TRUE AND k2_option_shape AND
+    k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=${catalog[27].tableCount} AND ${exactInventorySql(catalog,27)} AND k2_profile_shape IS TRUE AND k2_option_shape AND
     k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape))`:`(k2_v27_shape IS TRUE AND k2_ap15_shape IS TRUE AND ${publicTables}=82 AND k2_profile_shape IS TRUE AND k2_option_shape AND k2_video_distance_shape AND k2_selection_shape AND k2_statistics_shape AND ${v28Predicate})`;
   // One-row named expressions preserve SQL three-valued predicates and the
   // exact historical truth table without repeating their long catalog text.

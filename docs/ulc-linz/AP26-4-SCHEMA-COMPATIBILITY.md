@@ -1,0 +1,139 @@
+# AP26.4 – Deklarative Schema-Kompatibilität (Source-Kandidat)
+
+AP26.1–3 sind nach Main-CI auf 62ff608edb692429a1a2032bb664c8b92d7ac729
+technisch abgeschlossen (#1064). AP24 #1063 ist der erste Anwendungsfall,
+bleibt aber CRITICAL STOP. CI #7605 scheiterte am verspätet hinzugefügten
+Miniflare-Sondertest vor der ersten HTTP-Anfrage; 200 Tests PASS, 1 FAIL,
+2 SKIP in der ULC-PG-Teilsuite. Kein HTTP-Matrix-PASS. Nicht erneut
+diesen temporären Runner reparieren; die normale Testarchitektur verwenden.
+
+## Ein Schutzziel, ein Vertrag
+
+* Die moderne Runtime-Zulassung der drei geschützten Module prüft einen
+  gemeinsamen deklarativen Vertrag: exakte öffentliche Tabellennamen
+  (SHA-256 aus ASCII-Namen in C-Sortierung, LF zwischen Namen) und alle
+  bestehenden tatsächlichen SQL-Objekt-/ACL-/Base-Fences. Keine
+  Zulassung allein aufgrund von Anzahl oder einem übereinstimmenden
+  Digest. Keine automatische Annahme unbekannter Tabellen.
+* `apps/ulc-linz/schema-compatibility.json` enthält die geprüften physischen
+  Additionsprofile, derzeit ausschließlich V26 und V27. Der Source-Katalog
+  projiziert sie generisch aus unveränderten historischen Manifesten und
+  gepinnten Migrations-/Kompatibilitätsquellen. Prüf- und Runtime-Logik
+  verwenden denselben Vertrag. Der Wiederherstellungs-/Backup-Pfad
+  verschärft die bestehenden V26/V27-Schutzregeln zusätzlich mit dieser
+  exakten Identität. Alle historischen Prüfzweige bleiben unverändert. Registry und gemeinsamer
+  Prüfcode gehören zum Restore-Provenance-Scope; frühere Restore-Nachweise
+  werden bei Änderungen nicht wiederverwendet. Historische explizite
+  V24/V25-Projektionen lesen keinen späteren Vertrag; die aktuelle
+  Source-Projektion bindet die gewählte Registry bytegenau an den
+  geprüften Checkout. Der generische Projektionskern ist auch mit
+  synthetischen Testprofilen nutzbar, erteilt aber keine Freigabe.
+* Der Registry-Eintrag hat eine eigene Release-Inventar-Auswahl. Eine
+  neu deklarierte kompatible Phase ist kein Migration-GO und keine
+  Aktivierung. Vorhandenes V27-Objekt-/ACL-Profil bleibt verpflichtend;
+  neue Feature-Rechte, Tenant-Fence, Datenschutz und neue Objektform
+  benötigen einen eigenen fachlichen/technischen Vertrag.
+* Neue additive Migrationen nutzen künftig eine normalisierte
+  Kompatibilitätsdeklaration statt neuer Versionsbranches. Die
+  physische Inventaridentität ist **kein** Nachweis für Migrationen ohne
+  Tabellenänderung oder für beliebige DDL; deren tatsächliche Form/ACL
+  separat attestieren. Keine SQL-Parser-Abkürzung, kein `>= tableCount`.
+
+## Standardabfolge
+
+1. Migration, Rechte und Datenschutz im Source-Vertrag deklarieren.
+2. Generische isolierte Regression: exaktes Pre-/Post-Inventar,
+   tatsächliche Struktur/DML/Rechte/Tenant-Fences, unveränderte Alt-Funktion,
+   neue Funktion bis zum eigenen Siegel gesperrt; vollständige Restore- und
+   Erasure-Prüfung bei relevanten persistenten Daten. Negative Fälle müssen
+   echte falsche Strukturen/Rechte erkennen. Resultate nach AP26.2
+   (stable IDs, Candidate SHA, Scope, Evidenz, Status, Grund).
+3. Zunächst kompatiblen Worker mit einer dokumentierten Pre-/Post-Phase
+   freigeben; erst danach gesondertes Migrations-GO. Der zuvor signierte
+   Alt-Worker darf nicht auf einem ungeprüften Nachfolgeschema laufen.
+4. DDL/ACL und tatsächliche Betriebsnachweise in bestehender Admission
+   bestätigen; Feature-Siegel und Freigabe getrennt. Rückfall nur auf
+   verifiziert kompatiblen Build, kein Produktions-DROP zur Reparatur.
+5. Formaler Review und expliziter Betreiber-GO unverändert erforderlich.
+
+## Grenzen dieser ersten Source-Änderung
+
+V28 ist ausdrücklich noch nicht registriert oder freigeschaltet. Die
+K2-Objektform-/ACL-/Privacy- und Release-Admission für neue Profile sind
+noch an den gemeinsamen Vertrag anzubinden; eine reine Inventarprojektion
+darf sie nicht ersetzen. Der V28-Source-Vertrag muss dafür normalisiert
+werden, der globale V27-Basisschutz und das V28-Funktionssiegel bleiben
+fail-closed. Die V28-spezifische, artefaktgebundene Miniflare-CI-Ergänzung
+erst im gemeinsamen AP24-Anwendungsdelta durch nachweislich gleichwertige
+generische Prüfungen ersetzen. Kein neuer Workflow, kein zusätzlicher
+bereitgestellter Worker, keine produktive SQL-/Provider-Aktion.
+
+## Bestehende Regressionsprüfungen
+
+B36 prüft die tatsächlichen Readiness-Module mit ihren unveränderten
+nativen ESM-Abhängigkeiten; der Mutationsadapter löst relative
+TS-Imports auf, statt versionsspezifische Modulgraphen nachzubauen.
+Positive und negative Profilfälle nutzen die deklarierte
+Inventaridentität; fehlende oder falsche Identität muss abgewiesen
+werden. K03c prüft die vollständige Metadatenübergabe und die gemeinsame
+Inventarprojektion einschließlich gezielter negativer Mutationen.
+Die bisherigen SQL-, DML-, ACL- und Preview-Schutzprüfungen bleiben
+erhalten. Keine neue CI-Stufe, keine abgeschwächte Freigabebedingung.
+
+Der AP15-/Profil-Prüfvertrag liegt einmalig in
+`apps/ulc-linz/test/support/schema-admission-contract.ts`. Die vorhandenen
+Vitest- und nativen B36-Einstiegspunkte führen dieselben Fallgruppen
+aus: historische V25-Zustände, Kreuzprodukt der deklarierten Profile
+mit falscher/fehlender Identität und Basisprobe, jede fehlende oder
+falsche Struktur-/ACL-Voraussetzung und Preview-Isolation. Der separate
+native Import des vollständigen Release-Runners bleibt erhalten.
+Keine erneute versionsspezifische Verdopplung bei Erweiterungen.
+
+## AP26.4b – gemeinsame Transition-Evidenz (Source-Kandidat)
+
+Der generische Source-Vertrag ist getrennt von den aktiven Freigabegates.
+`buildUlcTransitionPlan` verwendet dieselbe gepinnte Inventarprojektion wie
+K2 und die exakten Migrations-/Vertragsdigests des Zielprofils. Unterstützt
+werden benachbarte deklarierte additive Profile ab V26; parallel laufende,
+destruktive oder nicht deklarierte Migrationen sind nicht Gegenstand dieses
+Slices. Der Plan bindet Source-SHA, Pre-/Post-Inventar, Migration und Vertrag.
+K2 nutzt dieselbe Inventaridentität und prüft sie zusätzlich gegen die
+Registry; die bestehenden V26/V27-Objekt-/ACL-/SQL-Fences und historischen
+Restore-/Backup-SQL-Ausgaben bleiben unverändert. Kein ungeprüftes Folgeprofil
+wird in die aktuellen K2-Objektzweige aufgenommen.
+
+`ULC_TRANSITION_CHECKS` definiert feste semantische IDs für Pre-/Post-/Restore-
+Inventar, positive und negative Objektform-, ACL-, Tenant-, Datenschutz-,
+Archiv-, Kompatibilitäts- und Recovery-Prüfungen. Kein Check ist optional.
+Die metadata-only Inventarabfrage und Normalisierung liefern ausschließlich
+öffentliche Tabellennamen. Berichtete Ergebnisse müssen exakt zu Plan,
+Source-SHA, isoliertem Rehearsal, Run/Job, Prüfphase, Proof-Digest und gültiger
+Prüfzeit gehören. Die drei Inventarchecks berechnen tatsächliche
+Namen-Digests und Anzahl; gleich große falsche Inventare, fehlende,
+doppelte, fremde, unbekannte oder nicht bestandene Checks sperren den Bericht.
+Ein Bericht `reported-complete` ist **kein authentifizierter PASS**:
+die Beobachtungen müssen in AP26.4c aus tatsächlich ausgeführten, geprüften
+PG-/Runtime- und Restore-Adaptern stammen, nicht aus nachträglich gesetzten
+Booleschen Werten. Die Proof-Digests sind Referenzen, keine Signaturen.
+Der Rehearsal-Bindungsdigest muss die isolierte Source-/Restore-DB und die
+zugehörigen Build-/Runner-Identitäten in einem vertrauenswürdigen Aufrufer
+binden; dieser Slice authentifiziert diese Identitäten nicht. Inventar und
+Prüfergebnisse enthalten keine personenbezogenen Daten.
+
+`assessUlcOperationalRestore` verwendet den bestehenden K2-Verifier mit
+seinen Run-/Job-/Zeit-/Quellfences. Der aktuelle K2-Nachweis bleibt nur ein
+begrenzter Strukturnachweis: aktuelle exakte Schemaparität, ursprüngliche
+ACL-Parität, Zeilenparität und Löschabgleich fehlen. Der Bericht weist diese
+Lücken ausdrücklich als BLOCKED aus. Keine Verwechslung isolierter
+Regression mit aktuellen Betriebsnachweisen, kein neuer Provider-Write.
+
+Tests in den bestehenden K2- und Restore-Admission-Testdateien prüfen den
+realen gepinnten V26/V27-Source-Übergang, ein synthetisches Folgeprofil,
+alle Pflicht-IDs mit negativen Mutationen, exakte Pre/Post/Restore-Inventare
+und die unveränderte Begrenzung des bestehenden K2-Nachweises. Keine neue
+Action oder Migration. Der AP24-Draft und seine Test-/Beleg-Historie bleiben
+unverändert. AP26.4c muss die realen Adapter/geschützten Aufrufpfade und
+exakt gebundene Nachweisauthentifizierung anschließen; eine bloße
+reported-complete-Ausgabe darf weder AP24 noch Produktion freischalten.
+Unabhängiger CRITICAL-Review, vollständige CI und separate Betreiber-Gates
+bleiben zwingend.

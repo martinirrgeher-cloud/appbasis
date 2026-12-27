@@ -57,10 +57,10 @@ test('one shared fingerprint seal blocks runtime, backup and restore without a v
  const inventory=candidateV28Inventory(readUlcSchemaCatalog(27)[27]);
  assert.equal(inventory.tableCount,82);assert.equal(inventory.tables.filter(x=>x===V28_TABLE).length,1);
 });
-test('historical K2 SQL output remains byte-for-byte unchanged',()=>{
+test('K2 SQL output remains byte-for-byte equal to reviewed AP26.4a/b baseline',()=>{
  const hash=s=>createHash('sha256').update(s).digest('hex');
- assert.equal(hash(ulcK2OwnerSchemaSql('neondb')),'a7980f52bdfb668c1d564030fe5bc6d5e716b8c7ad18e4dc1d75371843e29015');
- assert.equal(hash(ulcRestoreIntegritySql('neondb')),'f51a90e284ee670d3c37f649bfcc8aae4956382d0f09786473b17aedab77946a');
+ assert.equal(hash(ulcK2OwnerSchemaSql('neondb')),'8093afd22cff2dc2a4a4ff2a7bd2cb19dc2eb0ea2df7c5156cf099e92ba3e8e0');
+ assert.equal(hash(ulcRestoreIntegritySql('neondb')),'3d3405fcc6c4c1faa6a7c075eb8855a61cbb285c68bea21cea0381b4b9c4e84a');
 });
 test('canonical source fence rejects V28 branch, PR and cumulative changed paths even with invented review evidence',()=>{
  for(const input of [{pr:{number:1063}},{pr:{head:{ref:'ap24-v28-athlete-delegation'}}},{changes:[{path:'apps/ulc-linz/proposals/athlete-module-access-v28/migrations/x.sql'}]},{changes:[{path:'apps/ulc-linz/worker/athlete-v28-protected-privacy.ts'}]},{changes:[{path:'renamed.ts',previousPath:'tooling/ulc-linz-v28-source-fence.mjs'}]}])assert.throws(()=>assertV28NotGenericallyAdmitted({...input,review:true,ci:true}),/V28 ADMISSION STOP/);
@@ -189,4 +189,55 @@ test('offline bundle hash exactly matches historical JS algorithm; mismatch and 
   assert.throws(()=>describeV28BundleEvidence({old:a,candidate:b,candidateSha:'invalid'}),/invalid compiled bundle evidence/);
   await symlink(join(dir,'z.js'),join(dir,'link.js'));await assert.rejects(inspectV28BundleDirectory(dir),/symbolic link/);
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+import {buildV28TransitionPlan,buildV28RehearsalMarker,assessV28RehearsalMarker} from './ulc-linz-v28-admission-candidate.mjs';
+test('AP26.4c V28 candidate uses reviewed generic transition without registering a runtime profile',()=>{
+ const sourceSha='a'.repeat(40),p=buildV28TransitionPlan(sourceSha);
+ const catalog=readUlcSchemaCatalog(),old=catalog[27],candidate=candidateV28Inventory(old);
+ assert.deepEqual(Object.keys(catalog),['24','25','26','27']);
+ assert.equal(p.preTables,81);assert.equal(p.postTables,82);
+ assert.equal(p.migrationSha256,verifyV28MigrationSource().sha256);
+ assert.equal(p.preInventorySha256,createHash('sha256').update(old.tables.join('\n')).digest('hex'));
+ assert.equal(p.postInventorySha256,createHash('sha256').update(candidate.tables.join('\n')).digest('hex'));
+ assert.equal(ulcV28FingerprintPinned(),false);
+});
+test('AP26.4c partial rehearsal observations cannot replace compiled or operational proofs',()=>{
+ const sourceSha='a'.repeat(40),runId=123,jobId=456,observedAt='2026-12-27T12:00:00.000Z';
+ const preTables=readUlcSchemaCatalog(27)[27].tables,postTables=candidateV28Inventory(readUlcSchemaCatalog(27)[27]).tables;
+ const input={sourceSha,runId,jobKey:'identity-postgres-e2e',environmentSha256:'b'.repeat(64),proofSha256:'c'.repeat(64),
+  observedAt,preTables,postTables,restoreTables:postTables};
+ const marker=buildV28RehearsalMarker(input);
+ const options={sourceSha,runId,jobId,now:Date.parse(observedAt)};
+ const result=assessV28RehearsalMarker(marker,options);
+ assert.equal(result.status,'blocked');assert.equal(result.allowsRelease,false);assert.equal(result.evidenceAuthenticated,false);
+ for(const id of ['pre:inventory','post:inventory','restore:inventory','post:tenant-fence','post:privacy-export'])
+   assert.equal(result.checks.find(c=>c.id===id).status,'reported-pass');
+ for(const id of ['pre:legacy-runtime','post:compatible-runtime','backup:authenticated-archive','post:privacy-erasure-all-owners',
+   'restore:row-parity','restore:acl-and-tenant-fence','restore:erasure-reconciliation','restore:compatible-runtime','recovery:verified-compatible-build'])
+   assert.equal(result.checks.find(c=>c.id===id).status,'blocked');
+ const wrong=buildV28RehearsalMarker({...input,restoreTables:[...postTables.slice(1),'same_count_decoy']});
+ assert.equal(assessV28RehearsalMarker(wrong,options).checks.find(c=>c.id==='restore:inventory').reason,'INVENTORY_MISMATCH');
+ assert.throws(()=>assessV28RehearsalMarker(marker,{...options,runId:124}),/foreign/);
+ assert.throws(()=>assessV28RehearsalMarker({...marker,observations:[...marker.observations,{...marker.observations[0],checkId:'recovery:verified-compatible-build'}]},options),/expanded/);
+ assert.throws(()=>buildV28RehearsalMarker({...input,jobKey:'other'}),/invalid isolated/);
+});
+
+import {assessV28RunEvidence} from './ulc-linz-v28-admission-candidate.mjs';
+test('AP26.4c binds both diagnostic markers to actual run/job metadata and successful isolated step',()=>{
+ const sourceSha='a'.repeat(40),runId=123,jobId=456,observedAt='2026-12-27T12:00:00.000Z';
+ const preTables=readUlcSchemaCatalog(27)[27].tables,postTables=candidateV28Inventory(readUlcSchemaCatalog(27)[27]).tables;
+ const proof={allowsRelease:false,fullErasureVerified:false,fullWorkerCompatibilityVerified:false};
+ const marker=buildV28RehearsalMarker({sourceSha,runId,jobKey:'identity-postgres-e2e',environmentSha256:'b'.repeat(64),
+  proofSha256:createHash('sha256').update(JSON.stringify(proof)).digest('hex'),observedAt,preTables,postTables,restoreTables:postTables});
+ const run={id:runId,head_sha:sourceSha,event:'pull_request',path:'.github/workflows/ci.yml',run_attempt:1,status:'completed',conclusion:'failure'};
+ const job={id:jobId,run_id:runId,head_sha:sourceSha,name:'Identity PostgreSQL E2E',status:'completed',conclusion:'failure',steps:[
+  {name:'Verify K2 quarantine restore structure and V28 on disposable PostgreSQL 18',status:'completed',conclusion:'success',started_at:'2026-12-27T11:59:00Z',completed_at:'2026-12-27T12:01:00Z'}]};
+ const log='2026-12-27T12:00:00Z # AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify(proof)+'\n2026-12-27T12:00:00Z # ULC_TRANSITION_OBSERVATIONS_V1 '+JSON.stringify(marker);
+ const f={sourceSha,run,job,log,now:Date.parse(observedAt)+120000};
+ assert.equal(assessV28RunEvidence(f).status,'blocked');
+ assert.throws(()=>assessV28RunEvidence({...f,run:{...run,run_attempt:2}}),/provenance/);
+ assert.throws(()=>assessV28RunEvidence({...f,log:log+'\n'+log}),/ambiguous/);
+ assert.throws(()=>assessV28RunEvidence({...f,log:log.replace('"fullWorkerCompatibilityVerified":false','"fullWorkerCompatibilityVerified":true')}),/digest or timing/);
+ assert.throws(()=>assessV28RunEvidence({...f,job:{...job,steps:[{...job.steps[0],conclusion:'failure'}]}}),/not successful/);
 });

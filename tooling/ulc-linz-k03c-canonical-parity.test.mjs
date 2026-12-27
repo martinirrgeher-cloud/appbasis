@@ -255,10 +255,22 @@ export function assertK03cAdmissionBoundaries(trees) {
       "signed Production DELETE denial absent: " + file);
     assert.ok(canonical.includes(LEGACY_DENIAL),
       "canonical default DELETE denial absent: " + file);
+    // Every invocation must carry the same named metadata contract.
+    // Generic registry additions do not change this wiring or its tests.
+    const calls=[...canonical.matchAll(/\b(isUlcCurrentSchemaAccepted|isUlcT54SchemaAccepted)\(([^()]*)\)/g)];
+    const requiredFields=["public_tables","t29_option_schema_ready","videolab_schema_ready",
+      "videolab_selection_ready","videolab_statistics_ready","role_profiles_ready","ap15_schema_ready",
+      "v27_schema_ready","public_table_inventory_sha256"].map(field=>"row?."+field);
+    const validCalls=calls.length===2&&new Set(calls.map(call=>call[1])).size===2&&calls.every(call=>{
+      const args=call[2].split(",").map(arg=>arg.trim());
+      const metadata=call[1]==="isUlcT54SchemaAccepted"?args.slice(1):args;
+      return JSON.stringify(metadata)===JSON.stringify(requiredFields);
+    });
     assert.ok(canonical.includes("ULC_AP15_SCHEMA_PROBE_SQL") &&
       canonical.includes("AS ap15_schema_ready,") &&
       canonical.includes("ULC_V27_RUNTIME_PROBE_SQL") && canonical.includes("AS v27_schema_ready,") &&
-      canonical.includes("row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready)"),
+      canonical.includes("ULC_PUBLIC_TABLE_INVENTORY_SQL") &&
+      canonical.includes("AS public_table_inventory_sha256,") && validCalls,
       "canonical AP15 schema guard absent: " + file);
   }
   for (const file of READINESS.slice(0, 2)) {
@@ -278,7 +290,7 @@ export function assertK03cAdmissionBoundaries(trees) {
       canonicalDoc.includes(TRUNCATE_DENIED) &&
       canonicalDoc.includes(LEGACY_DENIAL) &&
       canonicalDoc.includes('row?.database_name !== (target==="stage" ?') &&
-      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready)') &&
+      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready, row?.public_table_inventory_sha256)') &&
       canonicalDoc.includes('assertUlcTrainingDocumentationT54StageReadiness'),
     "canonical Stage/Production documentation guards are not isolated");
 }
@@ -351,13 +363,29 @@ test("B36 canonical source guards reject simulated unsafe Stage/Production varia
     ...normal,canonical:noCanonicalDeleteDenial,
   }),/canonical default DELETE denial absent/);
 
-  const missingAp15SchemaGuard = new Map(canonical);
-  missingAp15SchemaGuard.set("training-documentation-production-readiness.ts",
-    missingAp15SchemaGuard.get("training-documentation-production-readiness.ts").replaceAll(
-      "row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready)", "row?.role_profiles_ready)"));
-  assert.throws(()=>assertK03cAdmissionBoundaries({
-    ...normal,canonical:missingAp15SchemaGuard,
-  }),/canonical AP15 schema guard absent/);
+  // Negative controls independently remove each required schema input
+  // from every protected entrypoint. A single correct call cannot mask a
+  // second call that has dropped a probe or the exact inventory.
+  for(const file of READINESS){
+    for(const field of ["ap15_schema_ready","v27_schema_ready","public_table_inventory_sha256"]){
+      const mutated=new Map(canonical);
+      const original=mutated.get(file);
+      const absent=original.replace(", row?."+field,"");
+      assert.notEqual(absent,original,"schema control mutation ineffective: "+file+"/"+field);
+      mutated.set(file,absent);
+      assert.throws(()=>assertK03cAdmissionBoundaries({
+        ...normal,canonical:mutated,
+      }),/canonical AP15 schema guard absent/,file+"/"+field);
+    }
+    const missingIdentityProjection=new Map(canonical);
+    const original=missingIdentityProjection.get(file);
+    const absent=original.replace("AS public_table_inventory_sha256,","AS wrong_inventory_field,");
+    assert.notEqual(absent,original,"identity projection mutation ineffective: "+file);
+    missingIdentityProjection.set(file,absent);
+    assert.throws(()=>assertK03cAdmissionBoundaries({
+      ...normal,canonical:missingIdentityProjection,
+    }),/canonical AP15 schema guard absent/);
+  }
 
   const wrongStoredExercise = new Map(canonical);
   wrongStoredExercise.set("exercise-catalog-single-sheet.ts",

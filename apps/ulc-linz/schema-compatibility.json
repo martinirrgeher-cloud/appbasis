@@ -1,0 +1,22 @@
+{
+  "formatVersion": 1,
+  "releaseInventoryVersion": 27,
+  "profiles": [
+    {
+      "version": 26,
+      "contractPath": "apps/ulc-linz/proposals/ap15/compatibility.json",
+      "contractSha256": "e102098c066dd8ada87cf77163aad639b21f07b06149b3fc3e0ad2374d88dca5",
+      "tableCount": 78,
+      "inventorySha256": "d2abd745f256235c0b8eaf4743de595ddd1f0a5ef766eb7e89db48c04d840249",
+      "baseContract": "ap15"
+    },
+    {
+      "version": 27,
+      "contractPath": "apps/ulc-linz/proposals/athlete-module-access/compatibility.json",
+      "contractSha256": "bd1f4a39b2bdaba17039940d9035b6fac1983eb31b5144cf9591a2527fd3f53f",
+      "tableCount": 81,
+      "inventorySha256": "ed206164a246951bfcb0348ab8529b57d06d2ed7daba8d5023744b6ab9ec1ed3",
+      "baseContract": "v27"
+    }
+  ]
+}

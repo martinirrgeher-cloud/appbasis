@@ -384,3 +384,189 @@ test("K2 production SQL fits both process argument and environment transport",()
     }
   }
 });
+
+// AP26.4: exercise the same declaration and decision functions as the real
+// runtime and existing K2 source, rather than a new version-specific workflow.
+import {createHash} from "node:crypto";
+import {loadUlcSchemaCatalog,projectUlcSchemaCatalog,readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH} from "./ulc-linz-production-only-schema-catalog.mjs";
+import {ulcSchemaInventoryProfiles,matchUlcRuntimeInventoryProfile,ULC_PUBLIC_TABLE_INVENTORY_SQL} from "../apps/ulc-linz/worker/schema-inventory-contract.ts";
+import {isUlcCurrentSchemaAccepted,isUlcT54SchemaAccepted} from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
+const sha256=value=>createHash("sha256").update(value).digest("hex");
+const sourceRead=path=>readFileSync(new URL("../"+path,import.meta.url));
+const inventoryDigest=tables=>sha256([...tables].sort().join("\n"));
+test("AP26 schema identity: reviewed profiles agree with actual pinned inventory, runtime and K2",()=>{
+  const registry=JSON.parse(sourceRead(ULC_SCHEMA_REGISTRY_PATH));
+  const profiles=ulcSchemaInventoryProfiles(registry),catalog=readUlcSchemaCatalog();
+  assert.equal(registry.releaseInventoryVersion,27);
+  assert.deepEqual(Object.keys(catalog),["24","25","26","27"]);
+  for(const p of profiles){
+    const c=catalog[p.version];
+    assert.equal(c.tableCount,p.tableCount);
+    assert.equal(inventoryDigest(c.tables),p.inventorySha256);
+    const v27=p.baseContract==="v27"?true:null;
+    assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,p.inventorySha256,v27)?.version,p.version);
+    // Real runtime entrypoint is directly imported by Node release tooling,
+    // not only by the bundled Worker. Keep this integration covered.
+    assert.equal(isUlcCurrentSchemaAccepted(c.tableCount,true,true,true,true,true,true,v27,p.inventorySha256),true);
+    assert.equal(isUlcT54SchemaAccepted("production",c.tableCount,true,true,true,true,true,true,v27,p.inventorySha256),true);
+    assert.equal(isUlcT54SchemaAccepted("preview",c.tableCount,true,true,true,true,true,true,v27,p.inventorySha256),false);
+    assert.equal(isUlcCurrentSchemaAccepted(c.tableCount,true,true,true,true,true,true,v27),false);
+    assert.equal(isUlcCurrentSchemaAccepted(c.tableCount,true,true,true,true,false,true,v27,p.inventorySha256),false);
+    assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,inventoryDigest([...c.tables.slice(1),"unreviewed_same_size_decoy"]),v27),null);
+    assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,p.inventorySha256,false),null);
+    assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,p.inventorySha256,undefined),null);
+    assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,null,v27),null);
+    assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount+1,p.inventorySha256,v27),null);
+    for(const sql of [ulcK2OwnerSchemaSql("neondb"),ulcRestoreIntegritySql("neondb")]){
+      assert.ok(sql.includes(ULC_PUBLIC_TABLE_INVENTORY_SQL+"='"+p.inventorySha256+"'"));
+    }
+  }
+  assert.equal(matchUlcRuntimeInventoryProfile(profiles,81,profiles[1].inventorySha256,null),null);
+  assert.equal(matchUlcRuntimeInventoryProfile(profiles,78,profiles[0].inventorySha256,true),null);
+});
+test("AP26 schema identity: arbitrary reviewed additive profile uses the same engine, not a special version",()=>{
+  const r=JSON.parse(sourceRead(ULC_SCHEMA_REGISTRY_PATH)),base=readUlcSchemaCatalog()[27];
+  const version=base.version+1,name="synthetic_future_table",slug="synthetic-future";
+  const migrationPath="apps/ulc-linz/proposals/"+slug+"/migrations/0001_demo.sql";
+  const contractPath="apps/ulc-linz/proposals/"+slug+"/compatibility.json";
+  const migration="CREATE TABLE public."+name+" (id text PRIMARY KEY);";
+  const c={automaticApply:false,requiresSeparateApproval:true,predecessorTableCount:base.tableCount,
+    targetTableCount:base.tableCount+1,addedTables:[name],
+    migration:{fromVersion:base.version,version,path:migrationPath,sha256:sha256(migration)}};
+  const contract=JSON.stringify(c);
+  const digest=inventoryDigest([...base.tables,name]);
+  r.profiles.push({version,contractPath,contractSha256:sha256(contract),tableCount:c.targetTableCount,
+    inventorySha256:digest,baseContract:"v27"});
+  const overlay=new Map([[contractPath,contract],[migrationPath,migration]]);
+  const read=path=>overlay.get(path)??sourceRead(path);
+  const future=projectUlcSchemaCatalog(read,r,version)[version];
+  assert.deepEqual(future.tables,[...base.tables,name].sort());
+  assert.equal(matchUlcRuntimeInventoryProfile(ulcSchemaInventoryProfiles(r),future.tableCount,digest,true)?.version,version);
+  // A registered compatibility candidate is NOT automatically the release inventory.
+  assert.equal(projectUlcSchemaCatalog(read,r)[version],undefined);
+  assert.equal(matchUlcRuntimeInventoryProfile(ulcSchemaInventoryProfiles(r),future.tableCount,digest,false),null);
+  assert.equal(matchUlcRuntimeInventoryProfile(ulcSchemaInventoryProfiles(r),future.tableCount,inventoryDigest([...base.tables,"same_count_decoy"]),true),null);
+  overlay.set(migrationPath,migration.replace(name,"drift"));
+  assert.throws(()=>projectUlcSchemaCatalog(read,r,version),/digest mismatch/);
+  overlay.set(migrationPath,migration);
+  const bad=structuredClone(r);bad.profiles.at(-1).inventorySha256="a".repeat(64);
+  assert.throws(()=>projectUlcSchemaCatalog(read,bad,version),/table identity differs/);
+  assert.throws(()=>projectUlcSchemaCatalog(read,bad),/table identity differs/);
+  const downgraded=structuredClone(r);downgraded.profiles.at(-1).baseContract="ap15";
+  assert.throws(()=>ulcSchemaInventoryProfiles(downgraded),/Invalid or non-additive/);
+  const duplicate=structuredClone(r);duplicate.profiles.at(-1).inventorySha256=r.profiles[1].inventorySha256;
+  assert.throws(()=>ulcSchemaInventoryProfiles(duplicate),/Invalid or non-additive/);
+});
+
+test("AP26 schema identity: historical reads are bounded and the current registry is bound byte-for-byte",()=>{
+  const accesses=[];
+  const old=loadUlcSchemaCatalog(path=>{accesses.push(path);return sourceRead(path)},24);
+  assert.deepEqual(Object.keys(old),["24"]);
+  assert.ok(!accesses.some(path=>/ap14|ap15|athlete-module-access|schema-compatibility/.test(path)));
+  assert.throws(()=>loadUlcSchemaCatalog(path=>path===ULC_SCHEMA_REGISTRY_PATH?
+    Buffer.concat([sourceRead(path),Buffer.from(" ")]):sourceRead(path)),/digest mismatch/);
+});
+
+import {reviewedUlcInventoryIdentity} from "./ulc-linz-production-only-schema-catalog.mjs";
+import {buildUlcTransitionPlan,assessUlcTransitionObservations,normalizeUlcTransitionInventory,ULC_TRANSITION_CHECKS,ULC_TRANSITION_INVENTORY_SQL} from "./ulc-linz-production-only-transition-evidence.mjs";
+const transitionSha="1".repeat(40),transitionEnv="2".repeat(64),transitionProof="3".repeat(64);
+const transitionTime="2026-09-10T12:00:00.000Z";
+function transitionFixture(){
+  const registry=JSON.parse(sourceRead(ULC_SCHEMA_REGISTRY_PATH));
+  const plan=buildUlcTransitionPlan({read:sourceRead,registry,sourceSha:transitionSha,fromVersion:26,toVersion:27});
+  const catalog=readUlcSchemaCatalog();
+  const observations=ULC_TRANSITION_CHECKS.map(({id,phase})=>({
+    checkId:id,phase,scope:"isolated-postgres",sourceSha:transitionSha,planSha256:plan.planSha256,
+    environmentSha256:transitionEnv,runId:12,jobId:34,proofSha256:transitionProof,observedAt:transitionTime,status:"PASS",
+    ...(["pre:inventory","post:inventory","restore:inventory"].includes(id)?{tables:[...catalog[phase==="pre"?26:27].tables]}:{})
+  }));
+  return {plan,observations,environmentSha256:transitionEnv,runId:12,jobId:34,now:Date.parse(transitionTime)};
+}
+test("AP26.4b transition binds pre/post to real reviewed source catalogue and migration",()=>{
+  const f=transitionFixture(),catalog=readUlcSchemaCatalog();
+  assert.equal(f.plan.preTables,78);
+  assert.equal(f.plan.postTables,81);
+  assert.equal(f.plan.preInventorySha256,inventoryDigest(catalog[26].tables));
+  assert.equal(f.plan.postInventorySha256,inventoryDigest(catalog[27].tables));
+  const contract=JSON.parse(sourceRead("apps/ulc-linz/proposals/athlete-module-access/compatibility.json"));
+  assert.equal(f.plan.migrationSha256,contract.migration.sha256);
+  const registry=JSON.parse(sourceRead(ULC_SCHEMA_REGISTRY_PATH));
+  assert.throws(()=>buildUlcTransitionPlan({read:sourceRead,registry,sourceSha:transitionSha,fromVersion:26,toVersion:28}),/invalid source or transition/);
+  assert.throws(()=>buildUlcTransitionPlan({read:sourceRead,registry,sourceSha:transitionSha,fromVersion:27,toVersion:28}),/unsupported modern transition/);
+  assert.throws(()=>buildUlcTransitionPlan({read:path=>path===contract.migration.path?Buffer.from("wrong"):sourceRead(path),registry,sourceSha:transitionSha,fromVersion:26,toVersion:27}),/digest mismatch/);
+});
+test("AP26.4b arbitrary future additive profile uses the same transition plan",()=>{
+  const registry=JSON.parse(sourceRead(ULC_SCHEMA_REGISTRY_PATH)),base=readUlcSchemaCatalog()[27];
+  const version=base.version+1,table="synthetic_future_table";
+  const contractPath="apps/ulc-linz/proposals/synthetic-future/compatibility.json",migrationPath="apps/ulc-linz/proposals/synthetic-future/migrations/0001_demo.sql";
+  const migration="CREATE TABLE public."+table+" (id text PRIMARY KEY);";
+  const contract=JSON.stringify({automaticApply:false,requiresSeparateApproval:true,predecessorTableCount:base.tableCount,
+    targetTableCount:base.tableCount+1,addedTables:[table],migration:{fromVersion:base.version,version,path:migrationPath,sha256:sha256(migration)}});
+  registry.profiles.push({version,contractPath,contractSha256:sha256(contract),tableCount:base.tableCount+1,
+    inventorySha256:inventoryDigest([...base.tables,table]),baseContract:"v27"});
+  const plan=buildUlcTransitionPlan({read:path=>path===contractPath?contract:path===migrationPath?migration:sourceRead(path),
+    registry,sourceSha:transitionSha,fromVersion:base.version,toVersion:version});
+  assert.equal(plan.preTables,base.tableCount);
+  assert.equal(plan.postTables,base.tableCount+1);
+  assert.equal(plan.migrationSha256,sha256(migration));
+  assert.equal(registry.releaseInventoryVersion,27);
+});
+test("AP26.4b reported-complete isolated observations never authorize operations",()=>{
+  const f=transitionFixture(),out=assessUlcTransitionObservations(f);
+  assert.equal(out.status,"reported-complete");
+  assert.equal(out.checks.length,ULC_TRANSITION_CHECKS.length);
+  assert.ok(out.checks.every(c=>c.status==="reported-pass"));
+  for(const key of ["evidenceAuthenticated","operationalAdmissionVerified","allowsRelease","allowsMigration","allowsRestorePromotion"])
+    assert.equal(out[key],false,key);
+  const rows=f.observations.find(r=>r.checkId==="post:inventory").tables.map(name=>({name}));
+  assert.deepEqual(normalizeUlcTransitionInventory(rows),rows.map(r=>r.name));
+  assert.throws(()=>normalizeUlcTransitionInventory([...rows,rows[0]]),/invalid catalogue inventory/);
+  assert.throws(()=>normalizeUlcTransitionInventory([{name:"invalid space"}]),/invalid catalogue inventory/);
+  assert.throws(()=>normalizeUlcTransitionInventory([{name:"x",extra:true}]),/invalid catalogue rows/);
+  assert.match(ULC_TRANSITION_INVENTORY_SQL,/FROM pg_catalog.pg_tables/);
+});
+test("AP26.4b every required check fails closed when absent, skipped, duplicated or foreign",()=>{
+  for(const {id} of ULC_TRANSITION_CHECKS){
+    const fixture=transitionFixture();
+    function check(observations,reason){
+      const o=assessUlcTransitionObservations({...fixture,observations});
+      assert.equal(o.status,"blocked",id);
+      assert.equal(o.checks.find(c=>c.id===id).reason,reason,id);
+      assert.equal(o.allowsRelease,false);
+    }
+    const row=fixture.observations.find(r=>r.checkId===id);
+    check(fixture.observations.filter(r=>r.checkId!==id),"MISSING_CHECK");
+    check([...fixture.observations,row],"DUPLICATE_CHECK");
+    for(const status of ["FAIL","SKIP","PASS_WITH_WARNINGS"])
+      check(fixture.observations.map(r=>r===row?{...r,status}:r),"CHECK_NOT_PASSED");
+    for(const changed of [{sourceSha:"4".repeat(40)},{planSha256:"4".repeat(64)},{scope:"production"},
+      {environmentSha256:"4".repeat(64)},{runId:99},{jobId:99},{proofSha256:"invalid"},{phase:"other"},
+      {observedAt:"2026-09-11T12:00:00.000Z"},{observedAt:"2026-09-10"}]){
+      check(fixture.observations.map(r=>r===row?{...r,...changed}:r),"INVALID_OR_FOREIGN_EVIDENCE");
+    }
+  }
+});
+test("AP26.4b names not just counts, restore parity and unknown IDs block",()=>{
+  const f=transitionFixture();
+  for(const id of ["pre:inventory","post:inventory","restore:inventory"]){
+    const rows=f.observations.map(r=>r.checkId===id?{...r,tables:[...r.tables.slice(1),"same_count_decoy"]}:r);
+    const out=assessUlcTransitionObservations({...f,observations:rows});
+    assert.equal(out.checks.find(c=>c.id===id).reason,"INVENTORY_MISMATCH");
+  }
+  assert.equal(assessUlcTransitionObservations({...f,observations:[...f.observations,{checkId:"unreviewed"}]}).status,"blocked");
+  assert.throws(()=>assessUlcTransitionObservations({...f,plan:{...f.plan,postTables:82}}),/invalid transition plan/);
+  assert.throws(()=>assessUlcTransitionObservations({...f,now:NaN}),/invalid rehearsal binding or clock/);
+});
+
+test("AP26.4b K2 and transition share the reviewed inventory identity",()=>{
+  const catalog=readUlcSchemaCatalog();
+  for(const version of [26,27]){
+    const identity=reviewedUlcInventoryIdentity(catalog,version);
+    assert.equal(identity.inventorySha256,inventoryDigest(catalog[version].tables));
+    for(const sql of [ulcK2OwnerSchemaSql("neondb"),ulcRestoreIntegritySql("neondb")])
+      assert.ok(sql.includes(ULC_PUBLIC_TABLE_INVENTORY_SQL+"='"+identity.inventorySha256+"'"));
+    assert.throws(()=>reviewedUlcInventoryIdentity({...catalog,[version]:{...catalog[version],tables:[...catalog[version].tables].reverse()}},version),/projected inventory differs/);
+    assert.throws(()=>reviewedUlcInventoryIdentity({...catalog,[version]:{...catalog[version],tableCount:1}},version),/projected inventory differs/);
+  }
+  assert.throws(()=>reviewedUlcInventoryIdentity(catalog,28),/missing projected inventory/);
+});

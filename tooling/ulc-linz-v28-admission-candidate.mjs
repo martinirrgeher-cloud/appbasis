@@ -5,6 +5,8 @@ export {V28_EXPORT_SQL,V28_RETENTION_SQL,V28_ERASURE_RECONCILIATION_SQL};
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import {readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH,reviewedUlcInventoryIdentity} from './ulc-linz-production-only-schema-catalog.mjs';
+import {buildUlcTransitionPlan,assessUlcTransitionObservations,ULC_TRANSITION_CHECKS} from './ulc-linz-production-only-transition-evidence.mjs';
 import {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 export {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL};
 export const V28_SQL = 'apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql';
@@ -161,3 +163,95 @@ SELECT linked_markers,exact_markers,
  WHERE d.actor_principal_id IN (SELECT identity_id FROM markers)
  ) END AS global_actor_rows
 FROM proof`;
+
+// V28 is projected ONLY into an isolated candidate registry. Never add it to
+// the checked-in runtime/production registry or change the release version.
+const candidatePath='apps/ulc-linz/proposals/athlete-module-access-v28/compatibility-candidate.json';
+const sha256=s=>createHash('sha256').update(s).digest('hex');
+export function buildV28TransitionPlan(sourceSha){
+  const read=path=>readFileSync(new URL(path,root));
+  const registry=JSON.parse(read(ULC_SCHEMA_REGISTRY_PATH).toString());
+  if(registry.releaseInventoryVersion!==27||registry.profiles.some(p=>p.version===28))stop('V28 must be isolated from runtime registry');
+  const bytes=read(candidatePath),c=JSON.parse(bytes.toString());
+  const migration=verifyV28MigrationSource(read(V28_SQL));
+  if(c.fromVersion!==27||c.proposedVersion!==28||c.predecessorTableCount!==81||c.proposedTableCount!==82||
+     c.targetTableCount!==82||c.migration?.path!==V28_SQL||c.migration?.sha256!==migration.sha256||
+     c.migration?.fromVersion!==27||c.migration?.version!==28||c.migrationSource?.path!==V28_SQL||
+     c.migrationSource?.sha256!==migration.sha256||c.migrationSource?.executed!==false||
+     c.catalogSeal?.expectedFingerprint!==null||c.activation?.status!=='blocked'||
+     JSON.stringify(c.addedTables)!==JSON.stringify([V28_TABLE]))stop('candidate compatibility drift');
+  const target=candidateV28Inventory(readUlcSchemaCatalog(27)[27]);
+  const identity=reviewedUlcInventoryIdentity({28:target},28);
+  const overlay=structuredClone(registry);
+  overlay.profiles.push({version:28,contractPath:candidatePath,contractSha256:sha256(bytes),
+    ...identity,baseContract:'v27'});
+  return buildUlcTransitionPlan({read,registry:overlay,sourceSha,fromVersion:27,toVersion:28});
+}
+
+// Called only after the actual source/restore rehearsal has completed all of
+// the existing assertions. The input is a diagnostic observation marker,
+// not evidence authentication. The full operational/compiled/erasure gaps
+// are intentionally never synthesized from a scoped SQL or source pass.
+const scopedChecks=Object.freeze([
+  'pre:inventory','pre:object-shape','post:inventory','post:object-shape',
+  'post:structure-drift-denied','post:runtime-acl','post:unauthorized-acl-denied',
+  'post:tenant-fence','post:tenant-race-denied','post:privacy-export',
+  'post:privacy-retention','post:privacy-foreign-scope-denied',
+  'post:unsealed-feature-denied','restore:inventory','restore:object-shape',
+]);
+export function buildV28RehearsalMarker({sourceSha,runId,jobKey,environmentSha256,proofSha256,observedAt,preTables,postTables,restoreTables}={}){
+  const plan=buildV28TransitionPlan(sourceSha);
+  if(!Number.isSafeInteger(runId)||runId<=0||jobKey!=='identity-postgres-e2e'||
+     !/^[a-f0-9]{64}$/.test(environmentSha256??'')||!/^[a-f0-9]{64}$/.test(proofSha256??'')||
+     typeof observedAt!=='string'||!Number.isFinite(Date.parse(observedAt))||new Date(observedAt).toISOString()!==observedAt)
+    stop('invalid isolated transition marker binding');
+  const inventories={'pre:inventory':preTables,'post:inventory':postTables,'restore:inventory':restoreTables};
+  const observations=ULC_TRANSITION_CHECKS.filter(c=>scopedChecks.includes(c.id)).map(({id,phase})=>({
+    checkId:id,phase,scope:'isolated-postgres',sourceSha,planSha256:plan.planSha256,environmentSha256,runId,proofSha256,
+    observedAt,status:'PASS',...(Object.hasOwn(inventories,id)?{tables:inventories[id]}:{})
+  }));
+  return {formatVersion:1,sourceSha,runId,jobKey,environmentSha256,planSha256:plan.planSha256,observations,
+    evidenceAuthenticated:false,allowsRelease:false};
+}
+
+// Real numeric job IDs are supplied by the existing GitHub run/job retrieval
+// after the run. Do not invent a numeric ID from GITHUB_JOB. No live authority.
+export function assessV28RehearsalMarker(marker,{sourceSha,runId,jobId,now}={}){
+  const plan=buildV28TransitionPlan(sourceSha);
+  if(marker?.formatVersion!==1||marker.sourceSha!==sourceSha||marker.runId!==runId||
+     marker.jobKey!=='identity-postgres-e2e'||marker.planSha256!==plan.planSha256||
+     marker.evidenceAuthenticated!==false||marker.allowsRelease!==false||!Array.isArray(marker.observations)||
+     marker.observations.some(r=>!scopedChecks.includes(r?.checkId)||Object.hasOwn(r,'jobId')))
+    stop('foreign or expanded transition marker');
+  const report=assessUlcTransitionObservations({plan,observations:marker.observations.map(r=>({...r,jobId})),
+    runId,jobId,now,environmentSha256:marker.environmentSha256});
+  if(report.status!=='blocked'||report.allowsRelease!==false)stop('isolated scope must remain blocked');
+  return report;
+}
+
+// Offline consumption of the existing authenticated Actions readback: bind
+// both unique markers to the actual exact run/job/step, not a local fixture
+// or a later retry. The caller still authenticates the GitHub API/log source.
+export function assessV28RunEvidence({sourceSha,run,job,log,now}={}){
+  if(run?.head_sha!==sourceSha||run.event!=='pull_request'||run.path!=='.github/workflows/ci.yml'||
+     run.run_attempt!==1||run.status!=='completed'||!Number.isSafeInteger(run.id)||run.id<=0||
+     job?.run_id!==run.id||job.head_sha!==sourceSha||job.name!=='Identity PostgreSQL E2E'||job.status!=='completed'||
+     !Number.isSafeInteger(job.id)||job.id<=0||!Array.isArray(job.steps)||
+     typeof log!=='string'||Buffer.byteLength(log)>32*1024*1024)stop('isolated run provenance mismatch');
+  const steps=job.steps.filter(s=>s.name==='Verify K2 quarantine restore structure and V28 on disposable PostgreSQL 18');
+  if(steps.length!==1||steps[0].status!=='completed'||steps[0].conclusion!=='success')stop('isolated K2 step not successful');
+  function parse(prefix){
+    const rows=log.split(/\r?\n/).filter(l=>l.includes(prefix));
+    if(rows.length!==1)stop('missing or ambiguous isolated proof marker');
+    try{return JSON.parse(rows[0].slice(rows[0].indexOf(prefix)+prefix.length).trim());}
+    catch{stop('invalid isolated proof marker');}
+  }
+  const proof=parse('AP24 V28 ISOLATED PG18 EVIDENCE '),marker=parse('ULC_TRANSITION_OBSERVATIONS_V1 ');
+  const completed=Date.parse(steps[0].completed_at),started=Date.parse(steps[0].started_at);
+  if(!Number.isFinite(completed)||!Number.isFinite(started)||completed<started||
+     proof?.allowsRelease!==false||proof?.fullErasureVerified!==false||proof?.fullWorkerCompatibilityVerified!==false||
+     !Array.isArray(marker?.observations)||marker.observations.some(r=>r?.proofSha256!==sha256(JSON.stringify(proof))||
+       !Number.isFinite(Date.parse(r?.observedAt))||Date.parse(r.observedAt)<started||Date.parse(r.observedAt)>completed+1000))
+    stop('isolated proof digest or timing mismatch');
+  return assessV28RehearsalMarker(marker,{sourceSha,runId:run.id,jobId:job.id,now});
+}

@@ -5,10 +5,11 @@ import {createHash,randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createPostgresDatabase} from '../packages/database/src/node-runtime.mjs';
-import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_SQL,V28_COLUMN_ACL_SQL,assertV28EffectiveAcl,V28_INTEGRITY_SQL,V28_EXPORT_SQL,V28_RETENTION_SQL,V28_GLOBAL_ACTOR_RECONCILIATION_SQL,inspectV28ErasureReconciliation,candidateV28Inventory,assertV28ExactTableInventory} from './ulc-linz-v28-admission-candidate.mjs';
+import {V28_TABLE,V28_SQL,V28_ROLES,verifyV28MigrationSource,planV28Acl,V28_ACL_SQL,V28_COLUMN_ACL_SQL,assertV28EffectiveAcl,V28_INTEGRITY_SQL,V28_EXPORT_SQL,V28_RETENTION_SQL,V28_GLOBAL_ACTOR_RECONCILIATION_SQL,inspectV28ErasureReconciliation,candidateV28Inventory,assertV28ExactTableInventory,buildV28TransitionPlan,buildV28RehearsalMarker} from './ulc-linz-v28-admission-candidate.mjs';
 import {V28_CATALOG_SQL,V28_MEMBERSHIP_INDEX,V28_TENANT_FK,V28_TENANT_FENCE_SQL,V28_RUNTIME_ACL_SQL,V28_PROTECTED_ACL_SQL,V28_RELATION_PRESENT_SQL,ulcV28RuntimeReadinessSql} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 import {ULC_V27_RESTORE_STRUCTURE_SQL,ULC_V27_RUNTIME_PROBE_SQL} from './ulc-linz-v27-restore-shape.mjs';
 import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
+import {ULC_TRANSITION_INVENTORY_SQL,normalizeUlcTransitionInventory} from './ulc-linz-production-only-transition-evidence.mjs';
 import {ulcOfflineRestoreFenceAclSql,ulcRestoreIntegritySql,ulcK2OwnerSchemaSql,ulcV28IsolatedK2EvidenceSql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
 
 // Fixed prior run evidence, never manufactured from the current database.
@@ -51,7 +52,7 @@ async function proveK2Reference(client,databaseName,phase){
     assert.deepEqual(plain(rows),[{sha256:reference.catalogSha256}]);
   });
 }
-async function inventory(q){return (await q("SELECT tablename::text AS name FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename::text COLLATE \"C\"")).map(r=>r.name);}
+async function inventory(q){return normalizeUlcTransitionInventory(plain(await q(ULC_TRANSITION_INVENTORY_SQL)));}
 async function integrity(q,tenant=true){assert.deepEqual(plain(await q(V28_INTEGRITY_SQL)),[{tenant_bound:tenant,revisions_valid:true}]);}
 async function membershipIndices(q){return plain(await q("SELECT indexname,indexdef FROM pg_catalog.pg_indexes WHERE schemaname='public' AND tablename='ulc_linz_membership' ORDER BY indexname"));}
 async function v27shape(q){const r=await q('SELECT ('+ULC_V27_RESTORE_STRUCTURE_SQL+') AS ready');assert.equal(r[0]?.ready,true);}
@@ -102,7 +103,11 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   const q=(s,p=[])=>db.client.unsafe(s,p);
   assert.equal((await q('SELECT current_database() AS name'))[0]?.name,dbName);
   assert.ok(Number((await q('SHOW server_version_num'))[0]?.server_version_num)>=180000);
-  const predecessor=readUlcSchemaCatalog(27)[27];assert.deepEqual(await inventory(q),predecessor.tables);
+  const sourceSha=execFileSync('git',['rev-parse','HEAD'],{cwd:new URL('../',import.meta.url),encoding:'utf8'}).trim();
+  const plan=buildV28TransitionPlan(sourceSha);
+  assert.equal(plan.migrationSha256,reference.migrationSha256);
+  const predecessor=readUlcSchemaCatalog(27)[27];const preTables=await inventory(q);assert.deepEqual(preTables,predecessor.tables);
+  assert.equal(digest(preTables.join('\n')),plan.preInventorySha256);
   assert.deepEqual(plain(await q(ulcV28RuntimeReadinessSql())),[{ready:false}]); // V27: absent table
   assert.equal((await q(ulcRestoreIntegritySql('neondb')))[0]?.restored_integrity_ok,true);
   const transition=[await proveRuntimeTransition(db.client,dbName,'v27-before',false)];
@@ -111,7 +116,8 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   await db.client.begin(tx=>tx.unsafe(migration.toString('utf8')));
   const postParentIndices=await membershipIndices(q);assert.equal(postParentIndices.length,parentIndices.length+1);
   assert.deepEqual(postParentIndices.filter(r=>r.indexname!==V28_MEMBERSHIP_INDEX),parentIndices);
-  const expected=candidateV28Inventory(predecessor);assertV28ExactTableInventory(expected,await inventory(q));
+  const expected=candidateV28Inventory(predecessor);const postTables=await inventory(q);assertV28ExactTableInventory(expected,postTables);
+  assert.equal(digest(postTables.join('\n')),plan.postInventorySha256);
   await v27shape(q);await integrity(q);await tenantFence(q);
   transition.push(await proveRuntimeTransition(db.client,dbName,'v28-empty',true));
   const fingerprint=await catalog(q);assert.equal(fingerprint,reference.catalogSha256,'independent prior PG18 reference mismatch');
@@ -327,7 +333,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     restored=createPostgresDatabase(restoredUrl.toString());const rq=(s,p=[])=>restored.client.unsafe(s,p);
     assert.equal((await rq('SELECT current_database() AS name'))[0]?.name,restoredName);
     await rq(k2.sql.offlineFenceAcl);await v27shape(rq);
-    assertV28ExactTableInventory(expected,await inventory(rq));assert.equal(await catalog(rq),fingerprint);await integrity(rq);await tenantFence(rq);
+    const restoreTables=await inventory(rq);assertV28ExactTableInventory(expected,restoreTables);assert.equal(digest(restoreTables.join('\n')),plan.postInventorySha256);assert.equal(await catalog(rq),fingerprint);await integrity(rq);await tenantFence(rq);
     await proveK2Reference(restored.client,restoredName,'restore');
     const k2Restore=await inspectV28K2IsolatedPhase(restored.client,dbName,restoredName,'restore');
     assert.equal(k2Backup.contractSha256,k2Restore.contractSha256);
@@ -371,7 +377,17 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     const operational=JSON.parse(operationalMarkers[0].slice(operationalMarkers[0].indexOf('{'),operationalMarkers[0].lastIndexOf('}')+1));
     assert.deepEqual(operational,{candidateActualWorkerSource:true,syntheticSignedSession:true,predecessor81:true,restored82:true,unsealedReadsAndWritesDenied:true,foreignDenied:true,revocationDenied:true,signOutVerified:true,exactSignedOldBundle:false,exactSignedCandidateBundle:false,productionSessionVerified:false,allowsLegacyRollback:false,allowsRelease:false});
     console.log('AP24 V28 OPERATIONAL HTTP EVIDENCE '+JSON.stringify(operational));
-    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,runtimeAclFence:true,protectedAclFence:true,functionalAdapter: functional,operationalHttp:operational,runtimeReadinessBlockedOn81And82:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,delegationErasureReconciliation:true,erasureMissingAmbiguousExpiredFailClosed:true,erasureRestoreSourceUnchanged:true,isolatedGlobalActorReconciliation:true,fullErasureVerified:false,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2VersionedContract:{contractSha256:k2.contractSha256,archiveSha256:digest(archive),schemaVersion:28,tableCount:82,backup:k2Backup.phase,restore:k2Restore.phase,allowsRelease:false},isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,runtimeTransition:transition,fullWorkerCompatibilityVerified:false,allowsLegacyRollback:false,allowsRelease:false}));
+    const evidence={migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,runtimeAclFence:true,protectedAclFence:true,functionalAdapter: functional,operationalHttp:operational,runtimeReadinessBlockedOn81And82:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,delegationErasureReconciliation:true,erasureMissingAmbiguousExpiredFailClosed:true,erasureRestoreSourceUnchanged:true,isolatedGlobalActorReconciliation:true,fullErasureVerified:false,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2VersionedContract:{contractSha256:k2.contractSha256,archiveSha256:digest(archive),schemaVersion:28,tableCount:82,backup:k2Backup.phase,restore:k2Restore.phase,allowsRelease:false},isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,runtimeTransition:transition,fullWorkerCompatibilityVerified:false,allowsLegacyRollback:false,allowsRelease:false};
+    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify(evidence));
+    // Bind the new report to the existing completed assertions and exact
+    // isolated DB pair/archive/checkout. The numeric Actions job ID is bound
+    // only by the post-run verifier, not guessed from the job key.
+    if(process.env.GITHUB_ACTIONS==='true'){
+      const marker=buildV28RehearsalMarker({sourceSha,runId:Number(process.env.GITHUB_RUN_ID),jobKey:process.env.GITHUB_JOB,
+        environmentSha256:digest(JSON.stringify({sourceSha,dbName,restoredName,contractSha256:k2.contractSha256,archiveSha256:digest(archive)})),
+        proofSha256:digest(JSON.stringify(evidence)),observedAt:new Date().toISOString(),preTables,postTables,restoreTables});
+      console.log('ULC_TRANSITION_OBSERVATIONS_V1 '+JSON.stringify(marker));
+    }
   }finally{
     if(restored)await restored.client.end();if(created)await admin.client.unsafe('DROP DATABASE '+restoredName+' WITH (FORCE)');
   }

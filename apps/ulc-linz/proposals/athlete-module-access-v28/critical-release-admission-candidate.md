@@ -113,3 +113,51 @@ Der letzte dokumentierte Produktions-Job 160636601608 (Run 51955441114, Receipt 
 Die bestehende Quality-Gate-CI für PR #1063 baut die Altquelle in einem getrennten lokalen Git-Worktree mit identischem, offline installiertem Lockfile und den aktuellen PR-HEAD jeweils mit kanonischem Produktionsrenderer, ausschließlich synthetischen Hyperdrive-IDs und Wrangler `--dry-run`. Historischer JS-Manifest-Digest wird exakt nach dem dokumentierten Releasealgorithmus berechnet und verglichen. Beide vollständigen Offline-Verzeichnisse und dateigenauen Manifest-Digests werden für sieben Tage im privaten bestehenden Actions-Artefakt aufbewahrt, damit dieselben Bytes weiterverwendet werden können. Keine Provider-Zugangsdaten, keine reale Verbindung, keine neue Job-/Worker-Instanz. Bei Digest-Abweichung lautet das Ergebnis ausdrücklich `blocked-historical-js-digest-mismatch`; CI-Runner-Erfolg ist keine historische Identitätsbestätigung.
 
 Selbst bei identischem historischem JS-Digest sind die ursprünglichen Nicht-JS-Module nicht durch den alten Receipt-Digest bestätigt, der neue Kandidat noch nicht signiert und kanonische Alt-/Neu-HTTP-Kompatibilität/Recovery nicht nachgewiesen. Die bereits bestandenen realen synthetischen Source-HTTP-/PG18-Prüfungen werden nicht als Bundle-Lauf ausgegeben. Produktionsseal bleibt null, kanonischer V28-STOP unverändert. Kein Merge, Deployment, Produktionstest oder Produktivmigration.
+
+## AP26.4c – Integration in den gemeinsamen Source-Prüfvertrag
+
+AP26.4a/b sind auf Main `4dc783aa62372b83f98a23bf587fc1f8452413f3`
+(Review, Main-CI #7612, Source-Policy #285 PASS). Der V28-Draft erhält
+deren exakte Quellblobs; die einzige überschneidende Datei K2-Backup-Plan
+wird aus dem geprüften Main-Stand mit dem expliziten geschützten
+V28-Prädikat zusammengesetzt. Die vier V26/V27-/Preview-SQL-Ausgaben
+sind bytegleich mit diesem Main. Vorherige V27-Historien-Hashes
+`a7980f52bdfb668c1d564030fe5bc6d5e716b8c7ad18e4dc1d75371843e29015` /
+`f51a90e284ee670d3c37f649bfcc8aae4956382d0f09786473b17aedab77946a`
+bleiben historische Nachweise; Main hat die exakten Inventar-Fences
+bereits unabhängig geprüft. Kein produktiver SQL-Aufruf.
+
+Die V28-Kompatibilitätsdeklaration ergänzt normalisierte Felder (Migration
+und Zielinventar); der unveränderte gepinnte SQL-Digest und die bestehende
+ACL-/Tenant-/Privacy-/Katalog-/Seal-Sperre bleiben Pflicht. Die AP26.4a/b
+Projektion liest das tatsächliche V27-Inventar und die exakten V28-DDL-
+Quellen. Der zusätzliche V28-Profileintrag existiert nur im isolierten
+Kandidatenplan; die dauerhafte Runtime-Registry bleibt V26/V27,
+Release-Inventar V27, Produktionsfingerprint null.
+
+Der bestehende PG18-Rehearsal verwendet die gemeinsame metadata-only
+Inventarabfrage, verifiziert tatsächliche Pre-/Post-/Restore-Namen gegen
+den Plan und emittiert nach den vorhandenen Assertions einen zusätzlichen
+Transition-Marker. 15 der 24 Pflichtprüf-IDs können als **berichtete**
+isolierte Beobachtungen gebunden werden; 9 bleiben ausdrücklich offen.
+Quell-SHA, Run, Job-Key, Plan, isoliertes DB-Paar, Archiv-/Proof-Digest
+und Zeit sind gebunden; erst der nachgelagerte Leser bindet die echte
+numerische Job-ID anhand des tatsächlichen GitHub-Run-/Job-/Log-Nachweises
+mit genau einem erfolgreichen K2-Step und beiden eindeutigen Markern.
+Das ist keine operative Evidenzauthentifizierung oder Releasezulassung.
+Teilbeobachtungen werden nicht als Vollbeweis von Erasure, ACL-/Zeilen-
+Parität, signierter Legacy-/Candidate-Kompatibilität, verschlüsseltem
+Live-Archiv oder Recovery umgedeutet.
+
+Die historische temporäre Compiled-Bundle-Prüfung bleibt erhalten.
+Ihr Artifact ist an einen älteren Quellstand gebunden; auf neuem Source
+darf sie nicht erfolgreich gemeldet oder mit altem JS ausgeführt werden.
+Der bestehende CI-Job wird bei Drift weiterhin zwingend FAIL; die
+Sperre wird erst nach der normalen isolierten PG-/K2-Prüfung ausgelöst,
+damit deren unabhängige Evidenz nicht verlorengeht. Keine Gleichwertigkeit
+des bislang fehlgeschlagenen Compiled-HTTP-Tests behauptet; dessen
+Ersatz erfordert den echten, exakten kompatiblen Build-/HTTP-Nachweis.
+Alle bestehenden Rollen-/Audit-/Tenant-/Privacy-/Release-Sperren bleiben.
+Keine neue Action, keine produktive Migration, kein Merge nach Main,
+Deployment oder Codex-Auftrag. Unabhängiger Review und alle aktuellen
+Betriebsbelege bleiben offen.
