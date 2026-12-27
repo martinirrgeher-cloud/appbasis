@@ -22,6 +22,7 @@ export const RESTORE_PROVENANCE_PATHS=Object.freeze([
  "tooling/ulc-linz-production-only-schema-catalog.mjs","tooling/ulc-linz-v27-restore-shape.mjs",
  "tooling/ulc-linz-ap15-restore-shape.mjs","tooling/m4-backup-crypto.mjs","tooling/postgres-test-image.mjs",
  "apps/ulc-linz/worker/v27-schema-contract.ts","apps/ulc-linz/worker/role-profile-schema-readiness.ts",
+ "apps/ulc-linz/schema-compatibility.json","apps/ulc-linz/worker/schema-inventory-contract.ts",
  "apps/ulc-linz/privacy/m5-data-inventory.json","tooling/ulc-linz-t29-exercise-options-migration.sql",
  "apps/ulc-linz/proposals/ap13/compatibility.json","apps/ulc-linz/proposals/ap14/compatibility.json",
  "apps/ulc-linz/proposals/ap15/compatibility.json","apps/ulc-linz/proposals/athlete-module-access/compatibility.json",
@@ -35,6 +36,7 @@ const migrationRoots=Object.freeze([
  "modules/training-documentation/migrations/","modules/training-plans/migrations/",
 ]);
 const schemaFiles=new Set(["apps/ulc-linz/appbasis.database.json",
+ "apps/ulc-linz/schema-compatibility.json","apps/ulc-linz/worker/schema-inventory-contract.ts",
  "apps/ulc-linz/privacy/m5-data-inventory.json","tooling/ulc-linz-t29-exercise-options-migration.sql"]);
 export function restoreSchemaChanges(changes){
  must(Array.isArray(changes),"schema diff inventory missing");
@@ -46,7 +48,7 @@ export function restoreSchemaChanges(changes){
    path.split("/").every(x=>x&&x!=="."&&x!=="..")&&!seen.has(path),"ambiguous canonical schema diff path");
   seen.add(path);
   if(schemaFiles.has(path)||migrationRoots.some(root=>path.startsWith(root))||
-   (path.startsWith("apps/ulc-linz/proposals/")&&(/\.sql$|\/compatibility\.json$/.test(path))))
+   (path.startsWith("apps/ulc-linz/proposals/")&&(/\.sql$|\/compatibility(?:-candidate)?\.json$/.test(path))))
     result.push(entry);
  }
  return result;

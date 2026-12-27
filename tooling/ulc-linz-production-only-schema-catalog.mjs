@@ -4,6 +4,8 @@
  */
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
+import {ulcSchemaInventoryProfiles} from "../apps/ulc-linz/worker/schema-inventory-contract.ts";
+export const ULC_SCHEMA_REGISTRY_PATH="apps/ulc-linz/schema-compatibility.json";
 
 const ROOT=new URL("../",import.meta.url);
 const must=(ok,why)=>{if(!ok)throw Error("ULC SCHEMA CATALOG STOP: "+why);};
@@ -27,8 +29,12 @@ function names(values){
 function createdTables(sql){
   return names([...sql.matchAll(/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?public\.([a-z_][a-z0-9_]*)\s*\(/gim)].map(x=>x[1]));
 }
-export function loadUlcSchemaCatalog(read,throughVersion=27){
-  must(typeof read==="function"&&[24,25,26,27].includes(throughVersion),"unsupported version or source reader");
+export function loadUlcSchemaCatalog(read,throughVersion){
+  must(typeof read==="function","unsupported source reader");
+  const registry=JSON.parse(read(ULC_SCHEMA_REGISTRY_PATH).toString());
+  const profiles=ulcSchemaInventoryProfiles(registry);
+  const target=throughVersion??registry.releaseInventoryVersion;
+  must([24,25,...profiles.map(p=>p.version)].includes(target),"unsupported version");
   const pinned=(path,digest=pins[path])=>{
     must(typeof path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes("..")&&!path.startsWith("/")&&/^[a-f0-9]{64}$/.test(digest||""),"unreviewed source reference");
     const bytes=read(path);
@@ -47,28 +53,36 @@ export function loadUlcSchemaCatalog(read,throughVersion=27){
   let tables=names([...base,...option]);
   const record=version=>{
     const snapshot=Object.freeze([...tables]);
-    catalog[version]=Object.freeze({version,tables:snapshot,tableCount:snapshot.length});
+    if(version<=target)catalog[version]=Object.freeze({version,tables:snapshot,tableCount:snapshot.length});
   };
   must(tables.length===ap13.tableCount,"V24 reviewed total differs");
   record(24);
-  if(throughVersion>=25){
+  {
     const c=reviewed("ap14");
     must(c.migration.fromVersion===24&&c.migration.version===25&&c.physicalPredecessor.tableCount===tables.length&&c.changes.persistentTableDelta===0&&
       createdTables(pinned(c.migration.path,c.migration.sha256)).length===0,"V25 no-table-change contract");
     record(25);
   }
-  for(const [version,slug] of [[26,"ap15"],[27,"athlete-module-access"]]){
-    if(throughVersion<version)break;
-    const c=reviewed(slug);
-    must(c.migration.fromVersion===version-1&&c.migration.version===version&&c.predecessorTableCount===tables.length,"non-contiguous schema overlay V"+version);
+  for(const profile of profiles){
+    const {version,contractPath,contractSha256}=profile;
+    // Historical pins remain immutable. New additive phases use precisely
+    // the same normalized source contract; no version-specific loop branch.
+    if(version===26||version===27)
+      must(pins[contractPath]===contractSha256,"historical compatibility digest drift V"+version);
+    const c=JSON.parse(pinned(contractPath,contractSha256));
+    must(c.automaticApply===false&&c.requiresSeparateApproval===true&&
+      c.migration.fromVersion===version-1&&c.migration.version===version&&c.predecessorTableCount===tables.length,
+      "non-contiguous or unreviewed schema overlay V"+version);
     const additions=names(c.addedTables);
     must(equal(additions,createdTables(pinned(c.migration.path,c.migration.sha256))),"SQL table inventory drift V"+version);
     tables=names([...tables,...additions]);
-    must(tables.length===c.targetTableCount,"reviewed total differs V"+version);
+    must(tables.length===c.targetTableCount&&tables.length===profile.tableCount&&
+      createHash("sha256").update(tables.join("\n"),"utf8").digest("hex")===profile.inventorySha256,
+      "reviewed table identity differs V"+version);
     record(version);
   }
   return Object.freeze(catalog);
 }
-export function readUlcSchemaCatalog(throughVersion=27){
+export function readUlcSchemaCatalog(throughVersion){
   return loadUlcSchemaCatalog(path=>readFileSync(new URL(path,ROOT)),throughVersion);
 }
