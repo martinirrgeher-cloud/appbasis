@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { inspectUlcProductionEvidenceStructure } from "./ulc-linz-m5-provider-evidence.mjs";
 
 import {
   evaluateUlcT10PilotDecision,
@@ -223,6 +224,33 @@ test("provider evidence reports stable reason codes and rejects the exact expiry
  assert.deepEqual(inspectUlcProductionEvidence([{...proof,accountBindingReference:""}],fixtureClock()),{status:"blocked",reasonCodes:["INVALID_ACCOUNT_BINDING"]});
  assert.deepEqual(inspectUlcProductionEvidence([{...proof,validUntilOrReviewAt:"invalid"}],fixtureClock()),{status:"blocked",reasonCodes:["INVALID_RECEIPT_TIME"]});
  assert.deepEqual(inspectUlcProductionEvidence([proof],new Date("invalid")),{status:"blocked",reasonCodes:["INVALID_CLOCK"]});
+});
+
+test("structural evidence and current eligibility are separate, with identical malformed-receipt rejection", () => {
+  const proof = currentReceipt();
+  const expiredAt = new Date(proof.validUntilOrReviewAt);
+  assert.deepEqual(inspectUlcProductionEvidenceStructure([proof]), {
+    status: "well-formed", reasonCodes: [],
+  });
+  assert.equal(inspectUlcProductionEvidence([proof], expiredAt).status, "blocked");
+  const invalidCases = [
+    [[], "MISSING_EVIDENCE"],
+    [[null], "INVALID_RECEIPT"],
+    [Array(1), "INVALID_RECEIPT"],
+    [[{...proof, appEnvironment: "other-app"}], "INVALID_ACCOUNT_BINDING"],
+    [[{...proof, accountBindingReference: ""}], "INVALID_ACCOUNT_BINDING"],
+    [[{...proof, reference: "https://"}], "INVALID_ACCOUNT_BINDING"],
+    [[{...proof, validUntilOrReviewAt: "invalid"}], "INVALID_RECEIPT_TIME"],
+    [[{...proof, validUntilOrReviewAt: proof.observedAt}], "INVALID_RECEIPT_TIME"],
+  ];
+  for (const [receipts, reason] of invalidCases) {
+    const structure = inspectUlcProductionEvidenceStructure(receipts);
+    assert.equal(structure.status, "malformed");
+    assert.ok(structure.reasonCodes.includes(reason));
+    const current = inspectUlcProductionEvidence(receipts, fixtureClock());
+    assert.equal(current.status, "blocked");
+    assert.ok(current.reasonCodes.includes(reason));
+  }
 });
 
 test("denies mismatched selected modules, foreign app and provider scope drift", () => {

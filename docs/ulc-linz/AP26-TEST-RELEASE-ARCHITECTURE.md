@@ -55,3 +55,14 @@ Backup und isolierten Restore erhalten. Die Zuordnung von T10-Live-Evidenz
 zum verbindlichen Release-Admission-Pfad ist separat zu auditieren;
 AP26.1 behauptet nicht, dass die bestehende zentrale Admission T10 bereits
 erzwingt. Keine zusätzlichen Workflows oder Worker anlegen.
+
+## AP26.1 Nachtrag – CI #7587
+
+T10 vollständig PASS (Quality step 37), PostgreSQL PASS, Typecheck PASS;
+Quality insgesamt FAIL in M5 provider inventory (drei Assertions mit derselben
+abgelaufenen Fremdevidenz). T10 und die M5-Inventarprüfung verwenden nun dieselbe
+reine Receipt-Validierung. Die rein strukturelle Antwort lautet bewusst
+well-formed/malformed, nicht verified/GO. Die aktuelle T10-Evidenzprüfung
+verwendet unverändert einen echten Zeitpunkt und bleibt BLOCKED bei Ablauf.
+Die Identitäts-, Provider-, Account- und Datenflussprüfungen bleiben erhalten.
+Siehe [Prüfinventar](AP26-CI-CHECK-INVENTORY.md) für AP26.2.

@@ -5,6 +5,8 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { verifyCurrentUlcProtectedModuleScope } from "./production-contract.mjs";
+import { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-evidence.mjs";
+export { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-evidence.mjs";
 
 const MODULES = Object.freeze([
   "countdown", "athletes", "exercise-catalog", "training-blocks",
@@ -41,21 +43,6 @@ function inspectT10PredeploymentFlow(flow, expected, now) {
 }
 
 
-function validCanonicalUtc(value) {
-  if (typeof value !== "string" || value.length !== 24 || !value.endsWith("Z")) return false;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) && date.toISOString() === value;
-}
-function validHttpsDocumentReference(value) {
-  if (typeof value !== "string" || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname.includes(".") &&
-      url.username === "" && url.password === "" && url.pathname.length > 1;
-  } catch {
-    return false;
-  }
-}
 function validDateOnly(value) {
   if (typeof value !== "string" || value.length !== 10) return false;
   const date = new Date(value + "T00:00:00.000Z");
@@ -68,31 +55,6 @@ function validDateOnly(value) {
 function evidenceResult(reasons) {
   const reasonCodes=Object.freeze([...new Set(reasons)].sort());
   return Object.freeze({status:reasonCodes.length===0?"verified":"blocked",reasonCodes});
-}
-
-export function inspectUlcProductionEvidence(receipts, now = new Date()) {
-  if(!(now instanceof Date)||!Number.isFinite(now.getTime()))return evidenceResult(["INVALID_CLOCK"]);
-  if(!Array.isArray(receipts)||receipts.length===0)return evidenceResult(["MISSING_EVIDENCE"]);
-  const reasons=[];
-  const asOf=now.getTime();
-  for(const receipt of receipts){
-    if(!receipt||typeof receipt!=="object"||Array.isArray(receipt)){
-      reasons.push("INVALID_RECEIPT");continue;
-    }
-    if(receipt.appEnvironment!=="ulc-linz-production"||
-       !validHttpsDocumentReference(receipt.reference)||
-       !validHttpsDocumentReference(receipt.accountBindingReference)){
-      reasons.push("INVALID_ACCOUNT_BINDING");
-    }
-    if(!validCanonicalUtc(receipt.observedAt)||!validCanonicalUtc(receipt.validUntilOrReviewAt)){
-      reasons.push("INVALID_RECEIPT_TIME");continue;
-    }
-    const observed=Date.parse(receipt.observedAt),validUntil=Date.parse(receipt.validUntilOrReviewAt);
-    if(validUntil<=observed)reasons.push("INVALID_RECEIPT_TIME");
-    else if(observed>asOf)reasons.push("EVIDENCE_NOT_YET_VALID");
-    else if(validUntil<=asOf)reasons.push("EVIDENCE_EXPIRED");
-  }
-  return evidenceResult(reasons);
 }
 
 export function hasCurrentUlcProductionEvidence(receipts, now = new Date()) {
