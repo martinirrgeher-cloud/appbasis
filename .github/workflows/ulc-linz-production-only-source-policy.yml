@@ -17,6 +17,8 @@ on:
       - "tooling/ulc-linz-f11-reviewed-cumulative-bridge.mjs"
       - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
       - "tooling/ulc-linz-m5-provider-receipt-validation.mjs"
+      - "tooling/ulc-linz-k2-restore-proof.mjs"
+      - ".github/workflows/ulc-linz-k2-offline-restore.yml"
       - "apps/ulc-linz/privacy/m5-provider-compliance-inventory.json"
       - "tooling/ulc-linz-release-provenance.mjs"
       - "tooling/ulc-linz-t41-production-evidence.mjs"
@@ -44,6 +46,8 @@ on:
       - "tooling/ulc-linz-f11-reviewed-cumulative-bridge.mjs"
       - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
       - "tooling/ulc-linz-m5-provider-receipt-validation.mjs"
+      - "tooling/ulc-linz-k2-restore-proof.mjs"
+      - ".github/workflows/ulc-linz-k2-offline-restore.yml"
       - "apps/ulc-linz/privacy/m5-provider-compliance-inventory.json"
       - "tooling/ulc-linz-release-provenance.mjs"
       - "tooling/ulc-linz-t41-production-evidence.mjs"
@@ -97,6 +101,7 @@ jobs:
           node --test tooling/ulc-linz-production-only-contract.test.mjs \
             tooling/ulc-linz-production-only-workflow.test.mjs \
             tooling/ulc-linz-production-only-provider-admission.test.mjs \
+            tooling/ulc-linz-production-only-restore-admission.test.mjs \
             tooling/ulc-linz-t41-production-evidence.test.mjs \
             tooling/ulc-linz-release-v2-admission.test.mjs
           test -z "$(git status --porcelain)"

@@ -39,3 +39,51 @@ keine implizite Freigabe oder Lockerung. Kein Restore-Lauf wurde gestartet.
 Lokale Source-Tests: T41 9, Provider-Admission 6, K2 Offline-Workflow 12 PASS;
 Restore-YAML und Bash-Syntax geprüft. Vollständige neue CI sowie unabhängiger
 Review und expliziter Betreiberentscheid bleiben offen.
+
+
+## AP26.3.3 – verbindliche Restore-Admission (Source-Kandidat)
+
+Der zuvor offene Gate-Anschluss wird im bestehenden Production-only-Operator
+realisiert. Das Gate liest ausschliesslich GitHub-Metadaten/Logs des neuesten
+geschützten main-Workflow-Dispatch (erster Versuch) und verlangt genau einen
+erfolgreichen Job mit allen geordneten Pflichtschritten und genau einen
+emittierten ULC_K2_RESTORE_PROOF_V1. Der Marker muss exakt Run-ID, Runner-SHA,
+Belegtyp, tatsächlichen Zeitbereich des Restore-Schritts, Archiv-Hashes,
+Isolation und ausdrückliche Nachweisgrenzen belegen. Ein grüner Job allein
+oder ein historisches selbst erstelltes JSON genügt nicht.
+
+- Konservative Operationalisierung der bestehenden quartalsweisen Restore-
+  Prüfung: maximal 90 Tage seit erfolgreichem Restore, nicht seit Backup oder
+  erneutem Lesen. Neue/aktuelle fehlgeschlagene oder laufende Restore-Ausführung
+  sperrt; kein stiller Rückgriff auf älteren PASS.
+- Restore-/Backup-Source müssen bewiesene Vorfahren des freigegebenen Main
+  sein. Die geprüften Restore-Workflow-/Validator-/Katalog-Dateien müssen
+  byteidentisch mit dem genehmigten Kandidaten sein. Registrierte Owner-
+  Migrationsquellen, relevante SQL-/Kompatibilitäts- und Manifestdateien
+  dürfen gegenüber dem Archiv-Quellstand nicht abweichen. Die aktuell
+  read-only ermittelte öffentliche Tabellenzahl muss mit dem Restore-
+  Ergebnis übereinstimmen. Das ist unterstützte Struktur-/Scope-Kompatibilität,
+  **kein Beweis** vollständiger aktueller DB-Schema-, ACL-, Reihen-,
+  Medien- oder Löschparität.
+- Preflight bindet Run/Job/Proof-Digest; vor Upload/Traffic erneut denselben
+  aktuellen Nachweis prüfen, inklusive tatsächlicher Tabellenzahl über
+  existierenden App-DB-Login in einer READ ONLY Transaktion. Kein Restore
+  oder DB-Write wird durch Release gestartet. Receipt-Reconciliation bleibt
+  ein Tatsachennachweis, keine neue Freigabe.
+- Logabruf: bestehende Actions:read-Berechtigung, authentifizierter GitHub-
+  Redirect, keine Weitergabe des Tokens an Storage, HTTPS-Allowlist,
+  2 MiB Grenze, kein Log-/URL-Persistieren. Tatsächlicher Redirect-Host und
+  echter Marker müssen beim nächsten gesondert zugelassenen Restore
+  verifiziert werden; unbekannter Host stoppt sicher. API-Referenz:
+  https://docs.github.com/en/rest/actions/workflow-jobs?apiVersion=2022-11-28#download-job-logs-for-a-workflow-run
+- Vorliegende frühere CI #7591 vollständig PASS. Fünf neue Restore-Gate-
+  Regressionstests und sechs vorhandene Provider-Gate-Tests lokal PASS.
+  Kein realer Restore-Run mit neuem Marker vorhanden, solange der Quell-
+  kandidat ungemergt ist; daher keine operative Freigabe möglich. Keine
+  zusätzliche Workflow-Datei, kein neuer Worker. Neue Gesamt-CI/Source-
+  Policy, unabhängiger Review und Betreiber-GO bleiben erforderlich.
+
+Dieses Gate gilt dem bestehenden Worker-only-Operator; es autorisiert
+keine DDL und erzwingt nicht von selbst eine externe manuelle DB-Migration.
+AP24/V28 mit seinen gesonderten Owner-/Erasure-/Tenant-Fences und dem
+aktuellen Backup/Restore vor DB-GO bleibt getrennt CRITICAL STOP.

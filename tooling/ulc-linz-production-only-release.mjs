@@ -1,5 +1,6 @@
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase} from "./ulc-linz-production-only-v27.mjs";
 import {ULC_PROVIDER_INVENTORY_PATH,requireCurrentUlcProviderAdmissionEvidence} from "./ulc-linz-production-only-provider-admission.mjs";
+import {RESTORE_PROVENANCE_PATHS,readK2RestoreJob,readK2RestoreMarker,verifyK2RestoreAdmission,fetchK2RestoreJobLog} from "./ulc-linz-production-only-restore-admission.mjs";
 import {verifyV27SourceContract} from "./ulc-linz-v27-release-readiness.mjs";
 import {resolveRetentionBindings} from "./ulc-linz-v27-retention-hyperdrive.mjs";
 /**
@@ -1559,6 +1560,52 @@ function requireCurrentProviderEvidence(phase){
   const result=requireCurrentUlcProviderAdmissionEvidence(exactGitText(sha,ULC_PROVIDER_INVENTORY_PATH));
   console.log("Current provider source evidence verified: "+phase+" "+result.evaluatedAt+"; NOT legal or release GO");
 }
+// Read only, no restore execution. Compare immutable source content, not
+// historical version names or green job totals.
+function verifyRestoreSources(proof,sha){
+  must(SHA.test(proof?.runnerSha||"")&&SHA.test(proof?.backupSourceSha||"")&&SHA.test(sha),"restore source SHA invalid");
+  must(git("merge-base","--all",proof.runnerSha,sha)===proof.runnerSha&&
+    git("merge-base","--all",proof.backupSourceSha,proof.runnerSha)===proof.backupSourceSha,
+    "restore/backup source is not reviewed Main ancestry");
+  for(const path of RESTORE_PROVENANCE_PATHS){
+    must(git("rev-parse",proof.runnerSha+":"+path)===git("rev-parse",sha+":"+path),"restore validator source changed: "+path);
+  }
+  const changed=git("diff","--name-only","--no-renames",proof.backupSourceSha+".."+sha,"--",
+    "apps/ulc-linz/appbasis.database.json","apps/ulc-linz/migrations","apps/ulc-linz/proposals",
+    "apps/ulc-linz/privacy/m5-data-inventory.json","packages/identity/drizzle","packages/permissions/migrations",
+    "modules/athletes/migrations","modules/exercise-catalog/migrations","modules/training-blocks/migrations",
+    "modules/training-documentation/migrations","modules/training-plans/migrations","tooling/ulc-linz-t29-exercise-options-migration.sql")
+    .split("\n").filter(Boolean).filter(path=>/\.sql$|(?:compatibility|appbasis\.database|m5-data-inventory)\.json$/.test(path));
+  must(changed.length===0,"backup schema sources changed; new isolated restore evidence required");
+  return true;
+}
+async function currentRestoreTableCount(){
+  const db=createPostgresDatabase(env("ULC_LINZ_PRODUCTION_DATABASE_URL"));
+  try{
+    return await db.client.begin(async tx=>{
+      await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      const rows=await tx.unsafe("SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname='public'");
+      must(rows.length===1&&Number.isSafeInteger(Number(rows[0].count))&&Number(rows[0].count)>0,"restore live table count unavailable");
+      return Number(rows[0].count);
+    });
+  }finally{await db.client.end().catch(()=>{});}
+}
+async function requireRestoreEvidence(tableCount,expected){
+  const sha=env("GITHUB_SHA");
+  must(SHA.test(sha)&&git("rev-parse","HEAD")===sha,"restore evidence source SHA drift");
+  const list=await github("/actions/workflows/ulc-linz-k2-offline-restore.yml/runs?branch=main&per_page=1");
+  must(Array.isArray(list?.workflow_runs)&&list.workflow_runs.length===1,"latest isolated restore run unavailable");
+  const run=list.workflow_runs[0];
+  must(Number.isSafeInteger(run.id)&&run.id>0&&(!expected||run.id===expected.runId),"selected restore run changed or invalid");
+  const jobs=await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1");
+  const job=readK2RestoreJob({run,jobs});
+  const log=await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:job.id,token:env("GH_TOKEN")});
+  const proof=readK2RestoreMarker(log);
+  const sourceVerified=verifyRestoreSources(proof,sha);
+  const verified=verifyK2RestoreAdmission({run,jobs,log,tableCount,sourceVerified,expected});
+  console.log("RESTORE_SOURCE_EVIDENCE "+JSON.stringify(verified));
+  return verified;
+}
 async function preflight(){
   guard();requireCurrentProviderEvidence("preflight");const plan=await sourceAndMainFence();await firstAttemptOnly();
   authSecret();
@@ -1585,6 +1632,7 @@ async function preflight(){
   }else{
     [dbEvidence]=await Promise.all([dbReadOnly(dbOptions),protectedHttp(K04_PRODUCTION_URL)]);
   }
+  const restoreEvidence=await requireRestoreEvidence(dbEvidence.tableCount);
   const ids=[
     live.productionBindings.find(x=>x.name==="HYPERDRIVE")?.id,
     live.productionBindings.find(x=>x.name==="SECURITY_LOG_HYPERDRIVE")?.id,
@@ -1632,7 +1680,7 @@ async function preflight(){
     ...(plan.v27Phase?{v27Phase:plan.v27Phase,v27WorkerSourceSha:plan.v27WorkerSourceSha}:{}),
     ...(plan.additiveMigration?{additiveMigration:plan.additiveMigration,
       additiveMigrationVerified:dbEvidence.additiveMigrationVerified}:{}),
-    backupRunId,stageConfig:checked.stage,
+    backupRunId,restoreEvidence,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
   if(recoveryRequested())assertAp18RecoveryState(preflightState,{policySha:env("GITHUB_SHA"),phase:"preflight"});
   await writeFile(STATE,JSON.stringify(preflightState)+"\n",
@@ -1737,6 +1785,8 @@ async function upload(){
   await journal(s,"upload-started");
   try{
     await requirePinnedBackupEvidence(s.backupRunId,{v24:s.sourceMode===V24_BOOTSTRAP_MODE});
+    must(s.restoreEvidence,"missing preflight restore proof");
+    await requireRestoreEvidence(await currentRestoreTableCount(),s.restoreEvidence);
     requireCurrentProviderEvidence("upload");
     run("pnpm",["exec","wrangler","versions","upload",
       "--cwd","../ulc-linz","--config",PROD_CONFIG,
@@ -1778,6 +1828,8 @@ async function deploy(){
     after:newBindings,buildSha:targetSource(s)});
   await journal(s,"traffic-switch-started");
   await requirePinnedBackupEvidence(s.backupRunId,{v24:s.sourceMode===V24_BOOTSTRAP_MODE});
+  must(s.restoreEvidence,"missing preflight restore proof");
+  await requireRestoreEvidence(await currentRestoreTableCount(),s.restoreEvidence);
   requireCurrentProviderEvidence("deploy");
   run("pnpm",["exec","wrangler","versions","deploy",
     s.newVersion+"@100%","--name",K04_PRODUCTION_WORKER,

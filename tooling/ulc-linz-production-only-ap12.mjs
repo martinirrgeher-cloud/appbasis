@@ -81,6 +81,8 @@ export const SOURCE_POLICY_PATHS=Object.freeze([
   "tooling/ulc-linz-f11-reviewed-cumulative-bridge.mjs",
   "tooling/ulc-linz-k04-canonical-release-adapter.mjs",
   "tooling/ulc-linz-m5-provider-receipt-validation.mjs",
+  "tooling/ulc-linz-k2-restore-proof.mjs",
+  ".github/workflows/ulc-linz-k2-offline-restore.yml",
   "apps/ulc-linz/privacy/m5-provider-compliance-inventory.json",
   "tooling/ulc-linz-release-provenance.mjs",
   "tooling/ulc-linz-t41-production-evidence.mjs",
