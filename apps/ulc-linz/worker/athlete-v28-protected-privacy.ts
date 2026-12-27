@@ -1,10 +1,6 @@
 /** Versioned protected V28 operator library; never import into public index.
  * Existing V27 protected credential/session binding remains authoritative.
  * No public route, new Worker, workflow or schema activation is created by this module. */
-import { createPostgresDatabase } from "@appbasis/database";
-import { createBetterAuthRuntime } from "@appbasis/identity/better-auth";
-import { createIdentityRuntime } from "@appbasis/identity/server";
-import { createUlcLinzProtectedLifecycleOperations, type UlcLinzProtectedLifecycleOptions } from "./protected-lifecycle-operations";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import { can, capabilityId, principalId, PostgresPermissionStore, type PermissionPostgresClient } from "@appbasis/permissions";
 import { lockVideoActor, type AthleteAccessSql } from "./athlete-videolab-access";
@@ -95,55 +91,4 @@ export async function purgeExpiredV28DelegationMetadata(sql:AthleteAccessSql,run
     if(rows.length!==1||!Number.isSafeInteger(count)||count<0)stop("INVALID_RETENTION_RESULT");
     return count;
   });
-}
-
-/** Versioned protected composition. Reuse the unchanged V27 control-plane
- * verifier, including the signed administrator cookie, exact login binding
- * and historical lifecycle capabilities. V28 methods are deliberately
- * supplementary, not a replacement for the existing M5/V27 full export or
- * eight-owner erasure. No existing workflow invokes them.
- */
-export async function createV28ProtectedPrivacyOperations(options:UlcLinzProtectedLifecycleOptions){
-  // Never connect, authenticate or mutate before the independently reviewed
-  // source seal exists. No caller-supplied digest/flag is accepted.
-  if(!ulcV28FingerprintPinned())stop("SCHEMA_UNREVIEWED");
-  if(options.runtimeRole!=="ulc_linz_application")stop("RUNTIME_ROLE_DENIED");
-  const legacy=await createUlcLinzProtectedLifecycleOperations(options);
-  let connection:ReturnType<typeof createPostgresDatabase>|undefined;
-  try {
-    await legacy.verifyBinding();
-    const bound=createPostgresDatabase(options.connectionString);
-    connection=bound;
-    const sql=bound.client as unknown as AthleteAccessSql;
-    await assertV28ProtectedPrivacyReady(sql,options.runtimeRole);
-    const auth=createBetterAuthRuntime({database:bound.database,baseURL:options.baseURL,secret:options.secret});
-    const runtime=createIdentityRuntime({auth,sql:bound.client,baseURL:options.baseURL,administrativeSessionToken:options.administrativeSessionToken});
-    let closed=false;
-    const current=async()=>{
-      if(closed)stop("OPERATOR_CLOSED");
-      await legacy.verifyBinding();
-      const resolved=await runtime.service.getCurrentIdentity(options.administrativeSessionToken);
-      if(!resolved)stop("ADMIN_SESSION_DENIED");
-      return resolved;
-    };
-    return Object.freeze({
-      async exportAdditionalAccount(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>){
-        if(request.confirmation!=="EXPORT-ULC-V28-ONE-ACCOUNT")stop("CONFIRMATION_REQUIRED");
-        return exportV28DelegationAccount(sql,options.runtimeRole,await current(),request);
-      },
-      async purgeOrganizationMetadata(request:Readonly<{confirmation:string;organizationId:string}>){
-        if(request.confirmation!=="PURGE-ULC-V28-ORG-METADATA")stop("CONFIRMATION_REQUIRED");
-        return purgeExpiredV28DelegationMetadata(sql,options.runtimeRole,await current(),request);
-      },
-      async close(){
-        if(closed)return;
-        closed=true;
-        try{await bound.client.end();}finally{await legacy.close();}
-      },
-    });
-  }catch(error){
-    try{if(connection)await connection.client.end();}catch{/* preserve primary failure */}
-    try{await legacy.close();}catch{/* preserve primary failure */}
-    throw error;
-  }
 }

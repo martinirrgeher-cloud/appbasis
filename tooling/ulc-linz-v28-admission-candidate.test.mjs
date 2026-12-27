@@ -88,3 +88,14 @@ test('isolated K2 proof does not open live or unbound V28 paths',()=>{
  for(const phase of ['backup','restore']){const sql=ulcV28IsolatedK2EvidenceSql({...input,phase});assert.match(sql,/current_database\(\)='ulc_k2_integrity_123456abcdef'/);assert.match(sql,/current_setting\('transaction_read_only'\)='on'/);assert.match(sql,/session_user='postgres'/);assert.match(sql,/isolated_integrity_ok/);assert.match(sql,/membershipIndex/);}
  assert.throws(()=>ulcV28BackupOwnerSchemaSql('neondb'),/fingerprint missing/);assert.throws(()=>ulcV28RestoreIntegritySql('neondb'),/fingerprint missing/);
 });
+
+test('V28 operator remains in the existing protected typecheck lane and outside public privacy imports',()=>{
+ const loadFile=p=>readFileSync(new URL('../apps/ulc-linz/'+p,import.meta.url),'utf8');
+ const ordinary=JSON.parse(loadFile('tsconfig.json')),protectedLane=JSON.parse(loadFile('tsconfig.postgres-test.json'));
+ assert.ok(ordinary.exclude.includes('worker/athlete-v28-protected-operator.ts'));
+ assert.ok(ordinary.exclude.includes('test/athlete-v28-protected-operator.test.ts'));
+ assert.ok(protectedLane.include.includes('worker/**/*.ts'));
+ assert.ok(protectedLane.include.includes('test/athlete-v28-protected-operator.test.ts'));
+ assert.doesNotMatch(loadFile('worker/athlete-v28-protected-privacy.ts'),/@appbasis\/database|@appbasis\/identity\/better-auth|protected-lifecycle-operations|athlete-v28-protected-operator/);
+ assert.match(loadFile('worker/athlete-v28-protected-operator.ts'),/createUlcLinzProtectedLifecycleOperations\(options\)/);
+});

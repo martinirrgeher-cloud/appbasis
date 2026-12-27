@@ -14,6 +14,8 @@
   "exclude": [
     "worker/protected-lifecycle-operations.ts",
     "worker/protected-lifecycle-credential-operation.ts",
+    "worker/athlete-v28-protected-operator.ts",
+    "test/athlete-v28-protected-operator.test.ts",
     "test/**/*.postgres.e2e.test.ts",
     "worker/protected-athlete-erasure-operation.ts",
     "worker/protected-athlete-erasure-credential-operation.ts",

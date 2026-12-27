@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import {assertV28ProtectedPrivacyReady,purgeExpiredV28DelegationMetadata,createV28ProtectedPrivacyOperations} from "../worker/athlete-v28-protected-privacy";
+import {assertV28ProtectedPrivacyReady,purgeExpiredV28DelegationMetadata} from "../worker/athlete-v28-protected-privacy";
 import type {AthleteAccessSql} from "../worker/athlete-videolab-access";
 import type {PermissionPostgresClient} from "@appbasis/permissions";
 import type {UlcLinzCurrentIdentity} from "../worker/authorization";
@@ -14,6 +14,5 @@ describe("V28 protected privacy source quarantine",()=>{
     await expect(purgeExpiredV28DelegationMetadata(sql,"ulc_linz_application",{} as UlcLinzCurrentIdentity,{confirmation:"PURGE-ULC-V28-ORG-METADATA",organizationId:"synthetic"},new Date("2026-12-26T00:00:00Z"))).rejects.toThrow("SCHEMA_UNREVIEWED");
     expect(unsafe).not.toHaveBeenCalled();
     expect(ulcV28CatalogShapeSql()).toBe("FALSE");
-    await expect(createV28ProtectedPrivacyOperations({connectionString:"invalid-no-connection",runtimeRole:"ulc_linz_application",baseURL:"invalid",secret:"invalid",administrativeSessionToken:"invalid"})).rejects.toThrow("SCHEMA_UNREVIEWED");
   });
 });

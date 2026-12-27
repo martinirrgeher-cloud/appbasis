@@ -92,6 +92,8 @@ export const SOURCE_POLICY_PATHS=Object.freeze([
   "apps/ulc-linz/worker/athlete-v28-*.ts",
   "apps/ulc-linz/worker/athlete-module-delegation*.ts",
   "apps/ulc-linz/test/athlete-v28-*.test.ts",
+  "apps/ulc-linz/tsconfig.json",
+  "apps/ulc-linz/tsconfig.postgres-test.json",
   ...LEGACY_SOURCE_POLICY_PATHS.slice(2),
 ]);
 // Last Main before the B42-P1 expansion. Only its proven ancestors use
