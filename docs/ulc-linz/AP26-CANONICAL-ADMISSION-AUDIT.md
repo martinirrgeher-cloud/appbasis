@@ -46,9 +46,45 @@ den tatsächlichen heutigen Produktionszustand; V28 liegt separat in AP24.
    pauschaler Ersatz von Live-Evidenz durch CI. AP24-spezifische
    V28-Fences/Owner-Nachweise anhand jenes Kandidaten abgleichen.
 
-**CRITICAL STOP:** AP26.1/2 sind nicht zur Zusammenführung oder Release-
-Freigabe bereit, solange die aktuelle Provider-Evidenz nicht im
-verbindlichen Admission-Pfad nachweisbar erzwungen wird. Der jetzige
-Entwurf ändert bewusst keinen kanonischen Operator und gewährt keine
-Ausnahme. Unabhängiger Review und gesondertes Betreiber-GO bleiben
-Pflicht. Keine neue Action, kein Zusatzworker, keine Produktivmigration.
+**CRITICAL STOP:** Vor Zusammenführung oder Release-Freigabe sind die
+nachfolgende Source-Implementierung, vollständige CI und unabhängige
+Review-Abnahme zwingend. Keine Ausnahme, kein Zusatzworker, keine
+Produktivmigration.
+
+
+## AP26.3.1 – Source-Kandidat (nach Audit)
+
+- Eigener Provider-Admission-Vertrag für laufende ULC-Worker-Releases,
+  keine Verwendung der historischen T10-69-Tabellen-/Rechtsentscheidung.
+  Exakte zwei Provider und sechs Datenflusswege (Reihenfolge irrelevant),
+  vier Evidenzdomänen mit beiden unterschiedlichen Provider-Bindungsreferenzen,
+  jede Flow-Evidenz mit genau ihrem Provider-Geltungsbereich.
+  Verifizierte Live-Flow-Deklarationen erfordern eigene Belege; offene
+  Live-Deklarationen werden ausdrücklich nicht als Live-PASS interpretiert.
+- Jeder Beleg wird durch den gemeinsamen Validator bei realer UTC-Auswertung
+  geprüft. Falscher Scope, fehlend, abgelaufen, mehrdeutige oder fremde
+  Account-Referenz, ungültige Datenfluss-Disposition ⇒ STOP. Bindungsreferenzen
+  müssen den aktuell im Inventar aufgeführten unterschiedlichen Provider-
+  Belegen entsprechen; keine alten Kommentar-IDs fest im Code.
+- Existierender Production-only-Operator liest die JSON-Datei als immutable
+  Git-Blob auf GITHUB_SHA, verifiziert tatsächliches HEAD und wiederholt
+  Gate in preflight (früh), unmittelbar vor Wrangler-Upload und unmittelbar
+  vor Traffic-Switch nach bestehendem Live-Fence. Auch der bestehende
+  Recovery-Traffic-Pfad hat keine Ausnahme. Tatsächliche Receipt-Erstellung
+  für schon ausgeführte Live-Aktionen bleibt wahrheitsgetreu separat.
+- Bestehende CI, Source-Policy und Offline-Admission führen neue Testdatei
+  mit aus; die Source-Policy-Pfadfilter und der Klassifikator enthalten auch
+  die transitive Receipt-Validierung und das JSON-Inventar. Kein neuer Workflow.
+- Resultat kein unabhängiger Vertrags-/Rechtsnachweis und kein Release-GO:
+  die zuständige Stelle muss die privaten Beleginhalte tatsächlich prüfen.
+  Technische CI kann mit abgelaufenen Nachweisen PASS sein; die reale
+  Freigabe muss BLOCKED bleiben.
+
+Lokale Prüfung: sechs neue Tests PASS; der unveränderte Quellbestand ergibt
+am 27.12.2026 sieben blockierte Anbietergruppen (EVIDENCE_EXPIRED). Kein
+Providerzugriff, kein wirklicher Operator-Aufruf. Die vorherige CI #7589
+war vollständig PASS. Die neue Gesamt-CI/Source-Policy bleibt abzuwarten.
+
+Weiterhin offen: verbindlicher aktueller Restore-Nachweis für DB-GO bzw.
+risikorelevante Release-Änderungen sowie AP24/V28-spezifische Tenant- und
+DB-/Owner-Nachweise. Bestehende Backup-/Restore-Sicherheit bleibt unverändert.

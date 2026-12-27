@@ -1,4 +1,5 @@
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase} from "./ulc-linz-production-only-v27.mjs";
+import {ULC_PROVIDER_INVENTORY_PATH,requireCurrentUlcProviderAdmissionEvidence} from "./ulc-linz-production-only-provider-admission.mjs";
 import {verifyV27SourceContract} from "./ulc-linz-v27-release-readiness.mjs";
 import {resolveRetentionBindings} from "./ulc-linz-v27-retention-hyperdrive.mjs";
 /**
@@ -1539,8 +1540,14 @@ async function liveFence(s){
   await assertOriginsStillBound(s);
   return actual;
 }
+function requireCurrentProviderEvidence(phase){
+  const sha=env("GITHUB_SHA");
+  must(SHA.test(sha)&&git("rev-parse","HEAD")===sha,"provider evidence source SHA drift");
+  const result=requireCurrentUlcProviderAdmissionEvidence(exactGitText(sha,ULC_PROVIDER_INVENTORY_PATH));
+  console.log("Current provider source evidence verified: "+phase+" "+result.evaluatedAt+"; NOT legal or release GO");
+}
 async function preflight(){
-  guard();const plan=await sourceAndMainFence();await firstAttemptOnly();
+  guard();requireCurrentProviderEvidence("preflight");const plan=await sourceAndMainFence();await firstAttemptOnly();
   authSecret();
   const backupRunId=await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
@@ -1716,6 +1723,7 @@ async function upload(){
     BETTER_AUTH_SECRET:authSecret()})+"\n",{flag:"wx",mode:0o600});
   await journal(s,"upload-started");
   try{
+    requireCurrentProviderEvidence("upload");
     run("pnpm",["exec","wrangler","versions","upload",
       "--cwd","../ulc-linz","--config",PROD_CONFIG,
       "--name",K04_PRODUCTION_WORKER,"--secrets-file",secretFile,
@@ -1755,6 +1763,7 @@ async function deploy(){
   assertPermanentNewBindings({before:s.productionBindings,
     after:newBindings,buildSha:targetSource(s)});
   await journal(s,"traffic-switch-started");
+  requireCurrentProviderEvidence("deploy");
   run("pnpm",["exec","wrangler","versions","deploy",
     s.newVersion+"@100%","--name",K04_PRODUCTION_WORKER,
     "--message","Permanent Production-only "+targetSource(s),
