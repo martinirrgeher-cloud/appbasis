@@ -152,3 +152,19 @@ test('protected ACL shares real predicate; global actor reconciliation remains o
  assert.match(V28_GLOBAL_ACTOR_RECONCILIATION_SQL,/global_actor_rows/);
  assert.doesNotMatch(source,/V28_GLOBAL_ACTOR_RECONCILIATION_SQL/);
 });
+
+import {buildV28K2ProductionContract,buildV28K2IsolatedContract,inspectV28K2IsolatedPhase} from './ulc-linz-v28-k2-contract.mjs';
+test('V28 K2 versioned paired caller is sealed for production, isolated only and binds both database names',async()=>{
+ const a='ulc_k2_integrity_123456abcdef',b='ulc_k2_integrity_abcdef123456';
+ assert.throws(()=>buildV28K2ProductionContract('neondb'),/seal missing/);
+ assert.throws(()=>buildV28K2ProductionContract(a),/binding/);
+ for(const pair of [[a,a],[a,'neondb'],['ulc_k2_recovered',b],[a,b+"' OR true"]])assert.throws(()=>buildV28K2IsolatedContract(...pair),/disposable databases/);
+ const c=buildV28K2IsolatedContract(a,b);assert.equal(c.descriptor.tableCount,82);assert.equal(c.descriptor.mode,'isolated-pg18');
+ assert.notEqual(c.contractSha256,buildV28K2IsolatedContract(b,a).contractSha256);
+ assert.equal(c.contractSha256,buildV28K2IsolatedContract(a,b).contractSha256);
+ assert.equal(c.allowsRestorePromotion,false);assert.equal(c.allowsRelease,false);
+ assert.match(c.sql.backup,new RegExp(a));assert.match(c.sql.restore,new RegExp(b));
+ const queries=[];const client={begin:run=>run({unsafe:async query=>{queries.push(query);return [{isolated_integrity_ok:false}];}})};
+ await assert.rejects(inspectV28K2IsolatedPhase(client,a,b,'restore'),/predicate denied/);
+ assert.deepEqual(queries,['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',c.sql.restore]);
+});

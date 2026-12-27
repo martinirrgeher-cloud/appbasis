@@ -8,7 +8,10 @@ import type { UlcLinzCurrentIdentity } from "./authorization";
 import { assertProtectedRetentionBinding } from "./protected-retention-binding";
 import { parseAthleteDelegationRevision } from "./athlete-module-delegation";
 import { V28_TABLE, V28_PROTECTED_ACL_SQL, ulcV28CatalogShapeSql, ulcV28FingerprintPinned } from "./v28-schema-contract";
-import { V28_EXPORT_SQL, V28_RETENTION_SQL } from "./v28-privacy-sql";
+import { V28_EXPORT_SQL, V28_RETENTION_SQL, V28_ERASURE_RECONCILIATION_SQL } from "./v28-privacy-sql";
+
+import {createUlcLinzTrainerIdentityAdminAccessService} from "./trainer-identity-admin-access";
+import {PostgresUlcLinzScopePersistence} from "./scope-persistence";
 
 const relation="public."+V28_TABLE;
 const idOk=(v:string)=>typeof v==="string"&&v.length>0&&v.length<=200&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
@@ -76,5 +79,38 @@ export async function purgeExpiredV28DelegationMetadata(sql:AthleteAccessSql,run
     const count=Number(rows[0]?.count);
     if(rows.length!==1||!Number.isSafeInteger(count)||count<0)stop("INVALID_RETENTION_RESULT");
     return count;
+  });
+}
+
+/** Protected, organization-only residual review against an exact unexpired
+ * athlete-deletion marker. This does not perform erasure, expose global actor
+ * counts, authorize restore promotion, or claim eight-owner completeness. */
+export async function inspectV28ProtectedErasure(sql:AthleteAccessSql,runtimeRole:string,current:UlcLinzCurrentIdentity,
+  request:Readonly<{confirmation:string;organizationId:string;subjectId:string;completedAt:string}>){
+  if(!ulcV28FingerprintPinned())stop("SCHEMA_UNREVIEWED");
+  if(request.confirmation!=="INSPECT-ULC-V28-ERASURE-RESIDUAL")stop("CONFIRMATION_REQUIRED");
+  const {organizationId:org,subjectId,completedAt}=request;
+  if(!idOk(org)||!idOk(subjectId)||typeof completedAt!=="string"||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(completedAt)||
+    !Number.isFinite(Date.parse(completedAt))||new Date(completedAt).toISOString()!==completedAt)stop("ERASURE_MARKER_INVALID");
+  assertIdentityActionAllowed(current,"application");
+  return sql.begin(async tx=>{
+    await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    await assertV28ProtectedPrivacyReady(tx,runtimeRole);
+    // Same actual authorization service as the public Worker; verified admin
+    // session comes from the protected operator, not from caller JSON.
+    const scopes=new PostgresUlcLinzScopePersistence(tx);
+    const admin=await createUlcLinzTrainerIdentityAdminAccessService({sql:tx,permissions:new PostgresPermissionStore(tx),memberships:scopes,subjectScopes:scopes}).assertAdminAccess(current);
+    if(admin.organizationId!==org)stop("ERASURE_DENIED");
+    const asOf=new Date().toISOString();
+    const rows=await tx.unsafe(V28_ERASURE_RECONCILIATION_SQL,[org,subjectId,completedAt,asOf]);
+    const row=rows[0];
+    const count=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0;
+    if(rows.length!==1||!row||!count(row.linked_markers)||!count(row.exact_markers)||row.exact_markers>row.linked_markers)stop("ERASURE_EVIDENCE_INVALID");
+    const matched=row.linked_markers===1&&row.exact_markers===1;
+    if(matched?(!count(row.subject_rows)||!count(row.actor_rows)):(row.subject_rows!==null||row.actor_rows!==null))stop("ERASURE_EVIDENCE_INVALID");
+    return Object.freeze({schemaVersion:28,asOf,status:!matched?"unverified-marker":row.subject_rows||row.actor_rows?"residual-present":"no-local-residual",
+      subjectRows:row.subject_rows,actorRows:row.actor_rows,crossOrganizationActorReviewRequired:true as const,
+      fullErasureVerified:false as const,allowsRestorePromotion:false as const,allowsRelease:false as const});
   });
 }

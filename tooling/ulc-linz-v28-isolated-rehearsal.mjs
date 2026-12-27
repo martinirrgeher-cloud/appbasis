@@ -18,6 +18,7 @@ const reference=Object.freeze({
   migrationSha256:'2bf7137dfbbaaeb78128b241caf088a028bb1860c3c91942868d3067ab17a95a',
   catalogSha256:'f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9'
 });
+import {buildV28K2IsolatedContract,inspectV28K2IsolatedPhase,V28_K2_ISOLATED_CATALOG_SHA256} from './ulc-linz-v28-k2-contract.mjs';
 const relation='public.'+V28_TABLE;
 const digest=s=>createHash('sha256').update(s).digest('hex');
 const plain=rows=>rows.map(r=>({...r}));
@@ -317,13 +318,21 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   let restored=null,created=false;
   try{
     await admin.client.unsafe('CREATE DATABASE '+restoredName);created=true;
+    const k2=buildV28K2IsolatedContract(dbName,restoredName);
+    assert.equal(k2.descriptor.catalogSha256,reference.catalogSha256);
+    assert.equal(k2.descriptor.catalogSha256,V28_K2_ISOLATED_CATALOG_SHA256);
+    const k2Backup=await inspectV28K2IsolatedPhase(db.client,dbName,restoredName,'backup');
     const archive=docker([container,'pg_dump','-U','postgres','--format=custom','--no-owner','--no-acl',dbName]);assert.ok(archive.length>100);
     docker(['-i',container,'pg_restore','-U','postgres','--exit-on-error','--no-owner','--no-acl','-d',restoredName],{input:archive});
     restored=createPostgresDatabase(restoredUrl.toString());const rq=(s,p=[])=>restored.client.unsafe(s,p);
     assert.equal((await rq('SELECT current_database() AS name'))[0]?.name,restoredName);
-    await rq(ulcOfflineRestoreFenceAclSql());await v27shape(rq);
+    await rq(k2.sql.offlineFenceAcl);await v27shape(rq);
     assertV28ExactTableInventory(expected,await inventory(rq));assert.equal(await catalog(rq),fingerprint);await integrity(rq);await tenantFence(rq);
     await proveK2Reference(restored.client,restoredName,'restore');
+    const k2Restore=await inspectV28K2IsolatedPhase(restored.client,dbName,restoredName,'restore');
+    assert.equal(k2Backup.contractSha256,k2Restore.contractSha256);
+    assert.equal(k2Restore.contractSha256,k2.contractSha256);
+    await assert.rejects(inspectV28K2IsolatedPhase(db.client,dbName,restoredName,'restore'),/predicate denied/);
     transition.push(await proveRuntimeTransition(restored.client,restoredName,'v28-restored',true));
     const projection='SELECT identity_id,organization_id,module_key,revision,role_revision,state,level,scope,actor_principal_id,created_at FROM '+relation+' ORDER BY identity_id,module_key,revision';
     assert.deepEqual(plain(await rq(projection)),plain(await q(projection)));
@@ -348,7 +357,18 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
     assert.deepEqual(await reconcile(restored.client,neighbor,actorSubject),expectedEvidence('unverified-marker',null,null));
     assert.deepEqual(await reconcile(db.client,org,a),sourceProof); // archive cleanup never changes source
     await integrity(rq);
-    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,runtimeAclFence:true,protectedAclFence:true,functionalAdapter: functional,runtimeReadinessBlockedOn81And82:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,delegationErasureReconciliation:true,erasureMissingAmbiguousExpiredFailClosed:true,erasureRestoreSourceUnchanged:true,isolatedGlobalActorReconciliation:true,fullErasureVerified:false,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,runtimeTransition:transition,fullWorkerCompatibilityVerified:false,allowsLegacyRollback:false,allowsRelease:false}));
+    // Actual public Worker source, real synthetic Better Auth session and
+    // both schema versions, only on the already-disposable restored copy.
+    const operationalOutput=execFileSync('pnpm',['--filter','@appbasis/app-ulc-linz','exec','vitest','run','--maxWorkers=1','./test/athlete-v28-operational.postgres.e2e.test.ts'],{
+      encoding:'utf8',timeout:85000,maxBuffer:4*1024*1024,
+      env:{...process.env,ULC_V28_OPERATION_DATABASE_URL:restoredUrl.toString(),ULC_V28_OPERATION_SOURCE_DATABASE_NAME:dbName}
+    });
+    const operationalMarkers=operationalOutput.split('\n').filter(l=>l.includes('AP24 V28 OPERATIONAL HTTP EVIDENCE '));
+    assert.equal(operationalMarkers.length,1,'operational HTTP must run, not skip');
+    const operational=JSON.parse(operationalMarkers[0].slice(operationalMarkers[0].indexOf('{'),operationalMarkers[0].lastIndexOf('}')+1));
+    assert.deepEqual(operational,{candidateActualWorkerSource:true,syntheticSignedSession:true,predecessor81:true,restored82:true,unsealedReadsAndWritesDenied:true,foreignDenied:true,revocationDenied:true,signOutVerified:true,exactSignedOldBundle:false,exactSignedCandidateBundle:false,productionSessionVerified:false,allowsLegacyRollback:false,allowsRelease:false});
+    console.log('AP24 V28 OPERATIONAL HTTP EVIDENCE '+JSON.stringify(operational));
+    console.log('AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify({migrationSha256:verifyV28MigrationSource(migration).sha256,catalogSha256:fingerprint,preTables:81,postTables:82,restoreTables:82,archiveRestore:true,aclMatrix:true,runtimeAclFence:true,protectedAclFence:true,functionalAdapter: functional,operationalHttp:operational,runtimeReadinessBlockedOn81And82:true,retentionAndExportSql:true,cascadeAndActorRedaction:true,delegationErasureReconciliation:true,erasureMissingAmbiguousExpiredFailClosed:true,erasureRestoreSourceUnchanged:true,isolatedGlobalActorReconciliation:true,fullErasureVerified:false,tenantDriftDetected:true,tenantDbFence:true,tenantParentRace:true,tenantRestoreFence:true,tenantCatalogDrift:true,privacyRetentionOrgFence:true,referenceRunId:reference.runId,referenceMatched:true,serverHashMatched:true,isolatedK2VersionedContract:{contractSha256:k2.contractSha256,archiveSha256:digest(archive),schemaVersion:28,tableCount:82,backup:k2Backup.phase,restore:k2Restore.phase,allowsRelease:false},isolatedK2BackupPredicate:true,isolatedK2RestorePredicate:true,isolatedK2RejectsWrongReferenceAndBinding:true,oldGateRejectsV28:true,runtimeTransition:transition,fullWorkerCompatibilityVerified:false,allowsLegacyRollback:false,allowsRelease:false}));
   }finally{
     if(restored)await restored.client.end();if(created)await admin.client.unsafe('DROP DATABASE '+restoredName+' WITH (FORCE)');
   }
