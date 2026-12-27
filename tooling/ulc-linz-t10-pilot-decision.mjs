@@ -5,6 +5,8 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { verifyCurrentUlcProtectedModuleScope } from "./production-contract.mjs";
+import { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-receipt-validation.mjs";
+export { inspectUlcProductionEvidence } from "./ulc-linz-m5-provider-receipt-validation.mjs";
 
 const MODULES = Object.freeze([
   "countdown", "athletes", "exercise-catalog", "training-blocks",
@@ -26,36 +28,21 @@ const PREDEPLOYMENT_FLOWS = Object.freeze([
   ["neon-postgresql", "neon-postgresql", "managed-backup-recovery", "quarantine-no-promotion"],
 ]);
 
-function hasVerifiedT10PredeploymentFlow(flow, expected) {
+function inspectT10PredeploymentFlow(flow, expected, now) {
   if (!flow || !expected ||
       flow.from !== expected[0] || flow.to !== expected[1] ||
-      flow.purpose !== expected[2]) return false;
+      flow.purpose !== expected[2]) return evidenceResult(['FLOW_CONTRACT_MISMATCH']);
   // A real traffic proof is not silently invented while production is blocked.
   // The existing runtime evidenceStatus remains OPEN until T11 observation.
   if (flow.evidenceStatus !== "open" ||
       flow.predeployment?.evidenceStatus !== "verified" ||
       flow.predeployment?.operationalDisposition !== expected[3] ||
       typeof flow.predeployment?.scope !== "string" ||
-      flow.predeployment.scope.length < 20) return false;
-  return hasCurrentUlcProductionEvidence(flow.predeployment.evidence);
+      flow.predeployment.scope.length < 20) return evidenceResult(['FLOW_CONTRACT_MISMATCH']);
+  return inspectUlcProductionEvidence(flow.predeployment.evidence, now);
 }
 
 
-function validCanonicalUtc(value) {
-  if (typeof value !== "string" || value.length !== 24 || !value.endsWith("Z")) return false;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) && date.toISOString() === value;
-}
-function validHttpsDocumentReference(value) {
-  if (typeof value !== "string" || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname.includes(".") &&
-      url.username === "" && url.password === "" && url.pathname.length > 1;
-  } catch {
-    return false;
-  }
-}
 function validDateOnly(value) {
   if (typeof value !== "string" || value.length !== 10) return false;
   const date = new Date(value + "T00:00:00.000Z");
@@ -64,28 +51,23 @@ function validDateOnly(value) {
 }
 // Production provider evidence is not an "open" → "verified" checkbox.
 // M5 has always required date, source, app/account binding and next review.
+// Machine-readable reason categories, never return receipt/account contents.
+function evidenceResult(reasons) {
+  const reasonCodes=Object.freeze([...new Set(reasons)].sort());
+  return Object.freeze({status:reasonCodes.length===0?"verified":"blocked",reasonCodes});
+}
+
 export function hasCurrentUlcProductionEvidence(receipts, now = new Date()) {
-  if (!Array.isArray(receipts) || receipts.length === 0 ||
-      !(now instanceof Date) || !Number.isFinite(now.getTime())) return false;
-  return receipts.every(receipt => {
-    if (!receipt || typeof receipt !== "object") return false;
-    if (receipt.appEnvironment !== "ulc-linz-production" ||
-        !validHttpsDocumentReference(receipt.reference) ||
-        !validHttpsDocumentReference(receipt.accountBindingReference) ||
-        !validCanonicalUtc(receipt.observedAt) ||
-        !validCanonicalUtc(receipt.validUntilOrReviewAt)) return false;
-    const observed = new Date(receipt.observedAt).getTime();
-    const validUntil = new Date(receipt.validUntilOrReviewAt).getTime();
-    return observed <= now.getTime() && validUntil > now.getTime() &&
-      validUntil > observed;
-  });
+  return inspectUlcProductionEvidence(receipts,now).status==="verified";
 }
 
 function checked(value, message) {
   if (!value) throw new Error(message);
 }
 
-export function evaluateUlcT10PilotDecision(input) {
+function evaluateT10(input, now, evaluationKind) {
+  checked(now instanceof Date&&Number.isFinite(now.getTime()),"Invalid T10 evaluation time.");
+  const historical=evaluationKind==="historical-regression";
   checked(input && typeof input === "object" && !Array.isArray(input),
     "Invalid T10 evidence input.");
   const { app, modules, retention, provider, scopedPilot } = input;
@@ -107,9 +89,15 @@ export function evaluateUlcT10PilotDecision(input) {
     "T10 provider source mismatch.");
 
   const checks = [];
-  const add = (id, passed, detail) => checks.push(Object.freeze({
+  const add = (id, passed, detail, reasons = []) => checks.push(Object.freeze({
     id, status: passed ? "verified-in-repository" : "open", detail,
+    gate: id.startsWith("provider:")?"provider-evidence":id==="retention:legal"?"operator-declaration":"software-contract",
+    reasonCodes:Object.freeze([...new Set(passed?[]:reasons.length?reasons:
+      [id==="retention:legal"?"OPERATOR_DECLARATION_MISSING":"SOFTWARE_CONTRACT_NOT_VERIFIED"])].sort()),
   }));
+  const addProvider = (id, declared, evidence, detail) => add(id,
+    declared && evidence.status==="verified",detail,
+    [...(declared?[]:["EVIDENCE_NOT_DECLARED"]),...evidence.reasonCodes]);
   for (const moduleId of MODULES) {
     const module = modules[moduleId];
     checked(module?.moduleId === moduleId,
@@ -172,34 +160,54 @@ export function evaluateUlcT10PilotDecision(input) {
   checked(Array.isArray(ids) && JSON.stringify(ids) === JSON.stringify(requiredProviderIds),
     "T10 provider list changed; explicit audit required.");
   for (const item of provider.providerScope) {
-    add("provider:" + item.id,
-      item.appSpecificProductionEvidence === "verified" &&
-      hasCurrentUlcProductionEvidence(item.evidence),
+    addProvider("provider:" + item.id,item.appSpecificProductionEvidence==="verified",
+      inspectUlcProductionEvidence(item.evidence,now),
       "fresh account-bound app production evidence required; not a legal confirmation");
   }
   checked(Array.isArray(provider.dataFlows) &&
     provider.dataFlows.length === PREDEPLOYMENT_FLOWS.length,
     "T10 declared data-flow scope changed; explicit audit required.");
-  add("provider:data-flows",
-    provider.dataFlows.every((flow, index) =>
-      hasVerifiedT10PredeploymentFlow(flow, PREDEPLOYMENT_FLOWS[index])),
+  const flowEvidence=evidenceResult(PREDEPLOYMENT_FLOWS.flatMap((expected,index)=>
+    inspectT10PredeploymentFlow(provider.dataFlows[index],expected,now).reasonCodes));
+  addProvider("provider:data-flows",true,flowEvidence,
     "T10 requires all six exact provider paths to have fresh account-bound " +
       "predeployment evidence and explicit T11/STOP disposition; real live " +
       "traffic remains unverified until T11");
   for (const key of ["dataRegion","dpa","encryption","subprocessors"]) {
-    add("provider:" + key, provider.m5?.[key] === "verified" &&
-      hasCurrentUlcProductionEvidence(provider.productionEvidence?.[key]),
+    addProvider("provider:" + key,provider.m5?.[key]==="verified",
+      inspectUlcProductionEvidence(provider.productionEvidence?.[key],now),
       "app-specific fresh account-bound " + key + " proof required");
   }
 
   const open = Object.freeze(checks.filter(x => x.status === "open").map(x => x.id));
+  const resultFor=gate=>{
+    const assigned=checks.filter(x=>x.gate===gate);
+    const blockers=assigned.filter(x=>x.status==="open");
+    return Object.freeze({
+      status:blockers.length?"blocked":"verified",
+      checkCount:assigned.length,
+      openCheckIds:Object.freeze(blockers.map(x=>x.id)),
+      // One check may have several causes, no receipt contents are returned.
+      reasonCodes:Object.freeze([...new Set(blockers.flatMap(x=>x.reasonCodes))].sort()),
+    });
+  };
   return Object.freeze({
     schemaVersion: 1,
     application: "ulc-linz",
     source: "git-working-tree-only",
     checkedModules: Object.freeze([...MODULES]),
-    evidenceStatus: open.length === 0 ? "repository-prerequisites-verified" : "blocked",
-    readyForOperatorReview: open.length === 0,
+    evaluationKind,
+    evaluatedAt: now.toISOString(),
+    gates:Object.freeze({
+      softwareContract:resultFor("software-contract"),
+      providerEvidence:resultFor("provider-evidence"),
+      operatorDeclaration:resultFor("operator-declaration"),
+    }),
+    evidenceStatus: historical
+      ? (open.length===0?"historical-prerequisites-verified":"historical-prerequisites-blocked")
+      : (open.length===0?"repository-prerequisites-verified":"blocked"),
+    prerequisitesVerifiedAtEvaluationTime: open.length === 0,
+    readyForOperatorReview: !historical && open.length === 0,
     openChecks: open,
     checks: Object.freeze(checks),
     providerDataFlowEvidencePhase: "predeployment-only",
@@ -219,13 +227,24 @@ export function evaluateUlcT10PilotDecision(input) {
     personalDataActivationAuthorized: false,
     historicalRestorePromotionAuthorized: false,
     irreversibleActionsPerformed: false,
-    finalStatus: open.length === 0 && t10DeclarationRecorded
-      ? "T10-REPOSITORY-READY-T11-SEPARATE-AUTHORIZATION-REQUIRED"
-      : "NO-GO-until-separate-documented-T10-approval",
+    finalStatus: historical ? "HISTORICAL-REGRESSION-NOT-A-CURRENT-APPROVAL"
+      : open.length === 0 && t10DeclarationRecorded
+        ? "T10-REPOSITORY-READY-T11-SEPARATE-AUTHORIZATION-REQUIRED"
+        : "NO-GO-until-separate-documented-T10-approval",
   });
 }
 
-export async function readCurrentUlcT10PilotDecision(root = new URL("../", import.meta.url)) {
+/** Real-time readiness keeps the original signature and uses today's clock.
+ * The clock cannot be overridden through the CLI or caller options. */
+export function evaluateUlcT10PilotDecision(input) {
+  return evaluateT10(input,new Date(),"current-readiness");
+}
+/** Regression only. Even valid historic receipts cannot yield current readiness. */
+export function evaluateUlcT10HistoricalDecision(input,asOf) {
+  return evaluateT10(input,asOf,"historical-regression");
+}
+
+async function readT10Inputs(root) {
   const json = async (path) => JSON.parse(await readFile(new URL(path, root), "utf8"));
   const app = await json("apps/ulc-linz/appbasis.production.json");
   const modules = Object.fromEntries(await Promise.all(
@@ -239,7 +258,10 @@ export async function readCurrentUlcT10PilotDecision(root = new URL("../", impor
   const appDefinition = await json("apps/ulc-linz/appbasis.app.json");
   const scopedPilot = await verifyCurrentUlcProtectedModuleScope(
     fileURLToPath(root), appDefinition, app);
-  return evaluateUlcT10PilotDecision({app, modules, retention, provider, scopedPilot});
+  return {app,modules,retention,provider,scopedPilot};
+}
+export async function readCurrentUlcT10PilotDecision(root = new URL("../", import.meta.url)) {
+  return evaluateUlcT10PilotDecision(await readT10Inputs(root));
 }
 
 if (process.argv[1] && import.meta.url === new URL("file://" + process.argv[1]).href) {
