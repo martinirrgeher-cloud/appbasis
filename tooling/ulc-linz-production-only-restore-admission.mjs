@@ -26,6 +26,31 @@ export const RESTORE_PROVENANCE_PATHS=Object.freeze([
  "apps/ulc-linz/proposals/ap13/compatibility.json","apps/ulc-linz/proposals/ap14/compatibility.json",
  "apps/ulc-linz/proposals/ap15/compatibility.json","apps/ulc-linz/proposals/athlete-module-access/compatibility.json",
 ]);
+// Use the canonical no-renames AMD path inventory from the release runner.
+// A deleted/renamed-away migration matters just as much as an added one.
+// Unknown quoting or ambiguous paths are never silently discarded.
+const migrationRoots=Object.freeze([
+ "apps/ulc-linz/migrations/","packages/identity/drizzle/","packages/permissions/migrations/",
+ "modules/athletes/migrations/","modules/exercise-catalog/migrations/","modules/training-blocks/migrations/",
+ "modules/training-documentation/migrations/","modules/training-plans/migrations/",
+]);
+const schemaFiles=new Set(["apps/ulc-linz/appbasis.database.json",
+ "apps/ulc-linz/privacy/m5-data-inventory.json","tooling/ulc-linz-t29-exercise-options-migration.sql"]);
+export function restoreSchemaChanges(changes){
+ must(Array.isArray(changes),"schema diff inventory missing");
+ const seen=new Set(),result=[];
+ for(const entry of changes){
+  const path=entry?.path;
+  must(["A","M","D"].includes(entry?.status)&&typeof path==="string"&&
+   /^[A-Za-z0-9._/ -]+$/.test(path)&&!path.startsWith("/")&&
+   path.split("/").every(x=>x&&x!=="."&&x!=="..")&&!seen.has(path),"ambiguous canonical schema diff path");
+  seen.add(path);
+  if(schemaFiles.has(path)||migrationRoots.some(root=>path.startsWith(root))||
+   (path.startsWith("apps/ulc-linz/proposals/")&&(/\.sql$|\/compatibility\.json$/.test(path))))
+    result.push(entry);
+ }
+ return result;
+}
 export function readK2RestoreJob({run,jobs}={}){
  must(id(run?.id)&&run.path===RESTORE_WORKFLOW&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&
   run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success"&&sha.test(run.head_sha||""),"latest protected main restore run not successful");

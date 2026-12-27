@@ -87,3 +87,18 @@ Dieses Gate gilt dem bestehenden Worker-only-Operator; es autorisiert
 keine DDL und erzwingt nicht von selbst eine externe manuelle DB-Migration.
 AP24/V28 mit seinen gesonderten Owner-/Erasure-/Tenant-Fences und dem
 aktuellen Backup/Restore vor DB-GO bleibt getrennt CRITICAL STOP.
+
+
+## AP26.3.3 Korrektur – CI #7592 / Source-Policy #265
+
+Isoliertes PostgreSQL, Risiko- und Origin-Audit PASS. Zwei bestehende
+Schutztests (B12 und TP-01) identifizierten einen zweiten Git-Diff-Aufruf
+im neuen Restore-Source-Fence. Die Sicherheitsanforderung bleibt unverändert:
+alle Release- und Restore-Änderungsinventare verwenden dieselbe kanonische
+readChangedPaths-Funktion mit A/M/D und --no-renames. Der Restore-Filter
+erhält Löschungen und Umbenennungen aus relevanten Migrationseingaben,
+blockiert uneindeutige Pfade und lässt nicht-schema-relevante normale
+Änderungen zu. Restore-Prüfquellen werden zudem als identische reguläre
+100644 Git-Blobs inklusive Modus geprüft, nicht nur anhand der Objekt-SHA.
+Keine alte Schutzassertion abgeschwächt oder entfernt. Kein echter
+Wiederherstellungslauf und keine produktive Mutation.

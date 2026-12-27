@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createK2RestoreProof} from "./ulc-linz-k2-restore-proof.mjs";
-import {verifyK2RestoreAdmission as verify,readK2RestoreJob,fetchK2RestoreJobLog,RESTORE_MAX_AGE_MS,RESTORE_WORKFLOW} from "./ulc-linz-production-only-restore-admission.mjs";
+import {verifyK2RestoreAdmission as verify,readK2RestoreJob,fetchK2RestoreJobLog,restoreSchemaChanges,RESTORE_MAX_AGE_MS,RESTORE_WORKFLOW} from "./ulc-linz-production-only-restore-admission.mjs";
 const SHA="a".repeat(40),BACKUP="b".repeat(40),RUN=1023,JOB=1045;
 const completed="2026-09-10T12:00:00.500Z",NOW=Date.parse(completed)+60000;
 function fixture(){
@@ -74,8 +74,11 @@ test("production runner uses immutable source equivalence and pins restore at al
  const slice=(a,b)=>runner.slice(runner.indexOf(a),runner.indexOf(b));
  const src=slice("function verifyRestoreSources(","async function currentRestoreTableCount(");
  assert.match(src,/git\("merge-base","--all",proof\.runnerSha,sha\)/);
- assert.match(src,/git\("rev-parse",proof\.runnerSha\+":"\+path\)===git\("rev-parse",sha\+":"\+path\)/);
- assert.match(src,/proof\.backupSourceSha\+"\.\."\+sha/);
+ assert.match(src,/git\("--literal-pathspecs","ls-tree",proof\.runnerSha,"--",path\)/);
+ assert.match(src,/git\("--literal-pathspecs","ls-tree",sha,"--",path\)/);
+ assert.match(src,/from===to/);
+ assert.match(src,/restoreSchemaChanges\(readChangedPaths\(proof\.backupSourceSha\+"\.\."\+sha\)\)/);
+ assert.doesNotMatch(src,/git\("diff","--name-only"/);
  const db=slice("async function currentRestoreTableCount(","async function requireRestoreEvidence(");
  assert.match(db,/REPEATABLE READ, READ ONLY/);
  assert.match(db,/SELECT count\(\*\)::int AS count FROM pg_catalog\.pg_tables/);
@@ -86,5 +89,25 @@ test("production runner uses immutable source equivalence and pins restore at al
   const body=slice("async function "+phase+"()","async function "+next+"()");
   const at=body.indexOf("await requireRestoreEvidence(await currentRestoreTableCount(),s.restoreEvidence)");
   assert.ok(at>body.indexOf("await liveFence(s)")&&at<body.indexOf('"versions","'+phase+'"'));
+ }
+});
+
+test("restore schema filtering uses canonical AMD inventory, retains rename-away and ignores unrelated source",()=>{
+ const inventory=[
+  {status:"A",path:"docs/new-readme.md"},
+  {status:"D",path:"apps/ulc-linz/migrations/0023_old.sql"},
+  {status:"A",path:"docs/moved.sql"},
+  {status:"M",path:"modules/athletes/migrations/manifest.json"},
+  {status:"M",path:"apps/ulc-linz/proposals/ap26/compatibility.json"},
+  {status:"A",path:"apps/ulc-linz/proposals/ap26/README.md"},
+  {status:"M",path:"apps/ulc-linz/appbasis.database.json"},
+ ];
+ assert.deepEqual(restoreSchemaChanges(inventory),[inventory[1],inventory[3],inventory[4],inventory[6]]);
+ assert.deepEqual(restoreSchemaChanges([{status:"M",path:"apps/ulc-linz/worker/ui.ts"}]),[]);
+ for(const changes of [[{status:"R100",path:"apps/ulc-linz/migrations/a.sql"}],
+  [{status:"D",path:'"apps/ulc-linz/migrations/escaped\\t.sql"'}],
+  [{status:"M",path:"../apps/ulc-linz/migrations/a.sql"}],
+  [inventory[1],inventory[1]]]){
+  assert.throws(()=>restoreSchemaChanges(changes),/ambiguous canonical schema diff path/);
  }
 });

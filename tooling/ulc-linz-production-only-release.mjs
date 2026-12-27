@@ -1,6 +1,6 @@
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase} from "./ulc-linz-production-only-v27.mjs";
 import {ULC_PROVIDER_INVENTORY_PATH,requireCurrentUlcProviderAdmissionEvidence} from "./ulc-linz-production-only-provider-admission.mjs";
-import {RESTORE_PROVENANCE_PATHS,readK2RestoreJob,readK2RestoreMarker,verifyK2RestoreAdmission,fetchK2RestoreJobLog} from "./ulc-linz-production-only-restore-admission.mjs";
+import {RESTORE_PROVENANCE_PATHS,restoreSchemaChanges,readK2RestoreJob,readK2RestoreMarker,verifyK2RestoreAdmission,fetchK2RestoreJobLog} from "./ulc-linz-production-only-restore-admission.mjs";
 import {verifyV27SourceContract} from "./ulc-linz-v27-release-readiness.mjs";
 import {resolveRetentionBindings} from "./ulc-linz-v27-retention-hyperdrive.mjs";
 /**
@@ -1568,14 +1568,12 @@ function verifyRestoreSources(proof,sha){
     git("merge-base","--all",proof.backupSourceSha,proof.runnerSha)===proof.backupSourceSha,
     "restore/backup source is not reviewed Main ancestry");
   for(const path of RESTORE_PROVENANCE_PATHS){
-    must(git("rev-parse",proof.runnerSha+":"+path)===git("rev-parse",sha+":"+path),"restore validator source changed: "+path);
+    const from=git("--literal-pathspecs","ls-tree",proof.runnerSha,"--",path);
+    const to=git("--literal-pathspecs","ls-tree",sha,"--",path);
+    must(/^100644 blob [a-f0-9]{40}\t/.test(from)&&from.split("\t")[1]===path&&from===to,
+      "restore validator blob/mode changed: "+path);
   }
-  const changed=git("diff","--name-only","--no-renames",proof.backupSourceSha+".."+sha,"--",
-    "apps/ulc-linz/appbasis.database.json","apps/ulc-linz/migrations","apps/ulc-linz/proposals",
-    "apps/ulc-linz/privacy/m5-data-inventory.json","packages/identity/drizzle","packages/permissions/migrations",
-    "modules/athletes/migrations","modules/exercise-catalog/migrations","modules/training-blocks/migrations",
-    "modules/training-documentation/migrations","modules/training-plans/migrations","tooling/ulc-linz-t29-exercise-options-migration.sql")
-    .split("\n").filter(Boolean).filter(path=>/\.sql$|(?:compatibility|appbasis\.database|m5-data-inventory)\.json$/.test(path));
+  const changed=restoreSchemaChanges(readChangedPaths(proof.backupSourceSha+".."+sha));
   must(changed.length===0,"backup schema sources changed; new isolated restore evidence required");
   return true;
 }
