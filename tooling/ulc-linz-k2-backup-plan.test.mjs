@@ -388,8 +388,9 @@ test("K2 production SQL fits both process argument and environment transport",()
 // AP26.4: exercise the same declaration and decision functions as the real
 // runtime and existing K2 source, rather than a new version-specific workflow.
 import {createHash} from "node:crypto";
-import {loadUlcSchemaCatalog,readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH} from "./ulc-linz-production-only-schema-catalog.mjs";
+import {loadUlcSchemaCatalog,projectUlcSchemaCatalog,readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH} from "./ulc-linz-production-only-schema-catalog.mjs";
 import {ulcSchemaInventoryProfiles,matchUlcRuntimeInventoryProfile,ULC_PUBLIC_TABLE_INVENTORY_SQL} from "../apps/ulc-linz/worker/schema-inventory-contract.ts";
+import {isUlcCurrentSchemaAccepted,isUlcT54SchemaAccepted} from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
 const sha256=value=>createHash("sha256").update(value).digest("hex");
 const sourceRead=path=>readFileSync(new URL("../"+path,import.meta.url));
 const inventoryDigest=tables=>sha256([...tables].sort().join("\n"));
@@ -404,6 +405,13 @@ test("AP26 schema identity: reviewed profiles agree with actual pinned inventory
     assert.equal(inventoryDigest(c.tables),p.inventorySha256);
     const v27=p.baseContract==="v27"?true:null;
     assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,p.inventorySha256,v27)?.version,p.version);
+    // Real runtime entrypoint is directly imported by Node release tooling,
+    // not only by the bundled Worker. Keep this integration covered.
+    assert.equal(isUlcCurrentSchemaAccepted(c.tableCount,true,true,true,true,true,true,v27,p.inventorySha256),true);
+    assert.equal(isUlcT54SchemaAccepted("production",c.tableCount,true,true,true,true,true,true,v27,p.inventorySha256),true);
+    assert.equal(isUlcT54SchemaAccepted("preview",c.tableCount,true,true,true,true,true,true,v27,p.inventorySha256),false);
+    assert.equal(isUlcCurrentSchemaAccepted(c.tableCount,true,true,true,true,true,true,v27),false);
+    assert.equal(isUlcCurrentSchemaAccepted(c.tableCount,true,true,true,true,false,true,v27,p.inventorySha256),false);
     assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,inventoryDigest([...c.tables.slice(1),"unreviewed_same_size_decoy"]),v27),null);
     assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,p.inventorySha256,false),null);
     assert.equal(matchUlcRuntimeInventoryProfile(profiles,c.tableCount,p.inventorySha256,undefined),null);
@@ -429,23 +437,32 @@ test("AP26 schema identity: arbitrary reviewed additive profile uses the same en
   const digest=inventoryDigest([...base.tables,name]);
   r.profiles.push({version,contractPath,contractSha256:sha256(contract),tableCount:c.targetTableCount,
     inventorySha256:digest,baseContract:"v27"});
-  const overlay=new Map([[ULC_SCHEMA_REGISTRY_PATH,JSON.stringify(r)],[contractPath,contract],[migrationPath,migration]]);
+  const overlay=new Map([[contractPath,contract],[migrationPath,migration]]);
   const read=path=>overlay.get(path)??sourceRead(path);
-  const future=loadUlcSchemaCatalog(read,version)[version];
+  const future=projectUlcSchemaCatalog(read,r,version)[version];
   assert.deepEqual(future.tables,[...base.tables,name].sort());
   assert.equal(matchUlcRuntimeInventoryProfile(ulcSchemaInventoryProfiles(r),future.tableCount,digest,true)?.version,version);
   // A registered compatibility candidate is NOT automatically the release inventory.
-  assert.equal(loadUlcSchemaCatalog(read)[version],undefined);
+  assert.equal(projectUlcSchemaCatalog(read,r)[version],undefined);
   assert.equal(matchUlcRuntimeInventoryProfile(ulcSchemaInventoryProfiles(r),future.tableCount,digest,false),null);
   assert.equal(matchUlcRuntimeInventoryProfile(ulcSchemaInventoryProfiles(r),future.tableCount,inventoryDigest([...base.tables,"same_count_decoy"]),true),null);
   overlay.set(migrationPath,migration.replace(name,"drift"));
-  assert.throws(()=>loadUlcSchemaCatalog(read,version),/digest mismatch/);
+  assert.throws(()=>projectUlcSchemaCatalog(read,r,version),/digest mismatch/);
   overlay.set(migrationPath,migration);
   const bad=structuredClone(r);bad.profiles.at(-1).inventorySha256="a".repeat(64);
-  overlay.set(ULC_SCHEMA_REGISTRY_PATH,JSON.stringify(bad));
-  assert.throws(()=>loadUlcSchemaCatalog(read,version),/table identity differs/);
+  assert.throws(()=>projectUlcSchemaCatalog(read,bad,version),/table identity differs/);
+  assert.throws(()=>projectUlcSchemaCatalog(read,bad),/table identity differs/);
   const downgraded=structuredClone(r);downgraded.profiles.at(-1).baseContract="ap15";
   assert.throws(()=>ulcSchemaInventoryProfiles(downgraded),/Invalid or non-additive/);
   const duplicate=structuredClone(r);duplicate.profiles.at(-1).inventorySha256=r.profiles[1].inventorySha256;
   assert.throws(()=>ulcSchemaInventoryProfiles(duplicate),/Invalid or non-additive/);
+});
+
+test("AP26 schema identity: historical reads are bounded and the current registry is bound byte-for-byte",()=>{
+  const accesses=[];
+  const old=loadUlcSchemaCatalog(path=>{accesses.push(path);return sourceRead(path)},24);
+  assert.deepEqual(Object.keys(old),["24"]);
+  assert.ok(!accesses.some(path=>/ap14|ap15|athlete-module-access|schema-compatibility/.test(path)));
+  assert.throws(()=>loadUlcSchemaCatalog(path=>path===ULC_SCHEMA_REGISTRY_PATH?
+    Buffer.concat([sourceRead(path),Buffer.from(" ")]):sourceRead(path)),/digest mismatch/);
 });

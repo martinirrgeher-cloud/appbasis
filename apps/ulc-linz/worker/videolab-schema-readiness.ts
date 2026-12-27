@@ -1,4 +1,4 @@
-import registry from "../schema-compatibility.json";
+import registry from "../schema-compatibility.json" with { type: "json" };
 import { ulcSchemaInventoryProfiles, matchUlcRuntimeInventoryProfile } from "./schema-inventory-contract.ts";
 const runtimeInventoryProfiles=ulcSchemaInventoryProfiles(registry);
 /**

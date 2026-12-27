@@ -23,7 +23,11 @@ diesen temporären Runner reparieren; die normale Testarchitektur verwenden.
   verschärft die bestehenden V26/V27-Schutzregeln zusätzlich mit dieser
   exakten Identität. Alle historischen Prüfzweige bleiben unverändert. Registry und gemeinsamer
   Prüfcode gehören zum Restore-Provenance-Scope; frühere Restore-Nachweise
-  werden bei Änderungen nicht wiederverwendet.
+  werden bei Änderungen nicht wiederverwendet. Historische explizite
+  V24/V25-Projektionen lesen keinen späteren Vertrag; die aktuelle
+  Source-Projektion bindet die gewählte Registry bytegenau an den
+  geprüften Checkout. Der generische Projektionskern ist auch mit
+  synthetischen Testprofilen nutzbar, erteilt aber keine Freigabe.
 * Der Registry-Eintrag hat eine eigene Release-Inventar-Auswahl. Eine
   neu deklarierte kompatible Phase ist kein Migration-GO und keine
   Aktivierung. Vorhandenes V27-Objekt-/ACL-Profil bleibt verpflichtend;

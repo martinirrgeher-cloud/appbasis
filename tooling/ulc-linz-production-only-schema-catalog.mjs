@@ -29,12 +29,19 @@ function names(values){
 function createdTables(sql){
   return names([...sql.matchAll(/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?public\.([a-z_][a-z0-9_]*)\s*\(/gim)].map(x=>x[1]));
 }
-export function loadUlcSchemaCatalog(read,throughVersion){
+/** Pure projection engine. A supplied registry is source data, not a
+ * verified release receipt. The production-facing loader below binds it to
+ * the checked-out, reviewed registry bytes before using it. */
+export function projectUlcSchemaCatalog(read,registry,throughVersion){
   must(typeof read==="function","unsupported source reader");
-  const registry=JSON.parse(read(ULC_SCHEMA_REGISTRY_PATH).toString());
-  const profiles=ulcSchemaInventoryProfiles(registry);
-  const target=throughVersion??registry.releaseInventoryVersion;
+  const historicalOnly=throughVersion===24||throughVersion===25;
+  const profiles=historicalOnly?[]:ulcSchemaInventoryProfiles(registry);
+  const target=historicalOnly?throughVersion:throughVersion??registry.releaseInventoryVersion;
   must([24,25,...profiles.map(p=>p.version)].includes(target),"unsupported version");
+  // Explicit historical projections must not read later sources. The
+  // default release projection validates every declared compatibility
+  // profile, even a future one not selected as the release inventory.
+  const validateThrough=throughVersion??profiles.at(-1)?.version??target;
   const pinned=(path,digest=pins[path])=>{
     must(typeof path==="string"&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes("..")&&!path.startsWith("/")&&/^[a-f0-9]{64}$/.test(digest||""),"unreviewed source reference");
     const bytes=read(path);
@@ -57,7 +64,7 @@ export function loadUlcSchemaCatalog(read,throughVersion){
   };
   must(tables.length===ap13.tableCount,"V24 reviewed total differs");
   record(24);
-  {
+  if(validateThrough>=25){
     const c=reviewed("ap14");
     must(c.migration.fromVersion===24&&c.migration.version===25&&c.physicalPredecessor.tableCount===tables.length&&c.changes.persistentTableDelta===0&&
       createdTables(pinned(c.migration.path,c.migration.sha256)).length===0,"V25 no-table-change contract");
@@ -65,6 +72,7 @@ export function loadUlcSchemaCatalog(read,throughVersion){
   }
   for(const profile of profiles){
     const {version,contractPath,contractSha256}=profile;
+    if(version>validateThrough)break;
     // Historical pins remain immutable. New additive phases use precisely
     // the same normalized source contract; no version-specific loop branch.
     if(version===26||version===27)
@@ -82,6 +90,20 @@ export function loadUlcSchemaCatalog(read,throughVersion){
     record(version);
   }
   return Object.freeze(catalog);
+}
+export function loadUlcSchemaCatalog(read,throughVersion){
+  must(typeof read==="function","unsupported source reader");
+  // Historical calls against signed V24/V25 trees predate the registry.
+  if(throughVersion===24||throughVersion===25)
+    return projectUlcSchemaCatalog(read,null,throughVersion);
+  // Bind the source reader to the exact registry bytes in the reviewed
+  // checkout. No mutable observed digest and no second hand-maintained pin.
+  const expected=readFileSync(new URL(ULC_SCHEMA_REGISTRY_PATH,ROOT));
+  const supplied=read(ULC_SCHEMA_REGISTRY_PATH);
+  must((typeof supplied==="string"||Buffer.isBuffer(supplied))&&
+    createHash("sha256").update(supplied).digest("hex")===createHash("sha256").update(expected).digest("hex"),
+    "digest mismatch "+ULC_SCHEMA_REGISTRY_PATH);
+  return projectUlcSchemaCatalog(read,JSON.parse(expected.toString()),throughVersion);
 }
 export function readUlcSchemaCatalog(throughVersion){
   return loadUlcSchemaCatalog(path=>readFileSync(new URL(path,ROOT)),throughVersion);
