@@ -6,6 +6,7 @@ import test from "node:test";
 import { assertUlcBackupKey, ulcReleaseBackupPlan, ulcOfflineRestoreFenceAclSql, ULC_OFFLINE_RESTORE_FENCE_FUNCTIONS } from "./ulc-linz-k2-backup-plan.mjs";
 import { normalizeUlcOfflineRestoreBackupKey } from "./ulc-linz-k2-offline-restore-input.mjs";
 import { postgresTestImage } from "./postgres-test-image.mjs";
+import { createK2RestoreProof } from "./ulc-linz-k2-restore-proof.mjs";
 
 const workflow = readFileSync(
   new URL("../.github/workflows/ulc-linz-k2-offline-restore.yml", import.meta.url),
@@ -203,4 +204,28 @@ test("AP9 reports actual public table count and elapsed restore duration, withou
  assert.match(restore,/RESTORE_STARTED=\$SECONDS/);
  assert.match(restore,/SECONDS-RESTORE_STARTED/);
  assert.ok(restore.indexOf('test "$STRUCTURE" = t')<restore.indexOf("TABLE_COUNT="));
+});
+
+test("AP26 emits only bounded restore proof after all isolated SQL checks and no persistent artifact",()=>{
+ const restore=step("Restore actual ULC dump in network-disabled disposable PostgreSQL 18");
+ assert.match(restore,/RESTORE_RESULT="\$\(docker run --rm --network none --read-only/);
+ assert.ok(restore.indexOf('test "$OPERATIONS" = t')<restore.indexOf("ULC_K2_RESTORE_PROOF_V1"));
+ assert.match(restore,/test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
+ const input={manifest:{schemaVersion:1,appId:"ulc-linz",backupKind:"daily",dumpFile:"database.pgdump",
+   sourceGitSha:"a".repeat(40),objectKey:key,createdAt:"2026-12-03T00:01:00Z"},
+   object:{Metadata:{appbasisapp:"ulc-linz",sourcecommit:"a".repeat(40),sha256:"b".repeat(64)}},
+   runnerSha:"c".repeat(40),runId:123456,runAttempt:1,restoreOutput:"ULC K2 restored public tables: 78",
+   elapsedSeconds:12,completedAt:"2026-12-03T00:02:00.000Z",contractSql:["owners","structure","fence"]};
+ const proof=createK2RestoreProof(input);
+ assert.equal(proof.restoredPublicTableCount,78);
+ assert.equal(proof.originalAclParityProven,false);
+ assert.equal(proof.exactCurrentSchemaParityProven,false);
+ assert.equal(proof.restorePromotionAuthorized,false);
+ assert.equal(proof.status,"PASS");
+ assert.ok(!JSON.stringify(proof).includes(key));
+ for(const changes of [{runAttempt:2},{restoreOutput:"arbitrary output"},{elapsedSeconds:-1},
+   {completedAt:"2026-12-02T00:00:00.000Z"},{object:{Metadata:{...input.object.Metadata,sourcecommit:"d".repeat(40)}}}]){
+   assert.throws(()=>createK2RestoreProof({...input,...changes}),/RESTORE PROOF STOP/);
+ }
+ assert.notEqual(createK2RestoreProof({...input,contractSql:["owners","other","fence"]}).restoreContractSha256,proof.restoreContractSha256);
 });

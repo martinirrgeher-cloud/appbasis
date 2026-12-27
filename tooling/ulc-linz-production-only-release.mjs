@@ -68,7 +68,7 @@ import {isV23BootstrapCandidate,V23_BOOTSTRAP_MODE,isV24BootstrapCandidate,V24_B
 import {ULC_VIDEOLAB_SCHEMA_PROBE_SQL,ULC_VIDEOLAB_SELECTION_PROBE_SQL,ULC_VIDEOLAB_STATISTICS_PROBE_SQL}
   from "../apps/ulc-linz/worker/videolab-schema-readiness.ts";
 import {ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL,ULC_ROLE_PROFILE_BACKUP_PROBE_SQL} from "../apps/ulc-linz/worker/role-profile-schema-readiness.ts";
-import {verifyT41EncryptedBackupJobs,verifyT41ExactProductionUrls} from
+import {verifyT41EncryptedBackupJobs,verifyT41PinnedBackupJobs,verifyT41ExactProductionUrls} from
   "./ulc-linz-t41-production-evidence.mjs";
 import {assertT54ProductionHyperdriveReadback} from
   "./ulc-linz-t54-production-readiness.mjs";
@@ -1250,11 +1250,24 @@ async function recentBackup({v24=false}={}){
        (v24&&!isV24BackupCandidate(run)))continue;
     const jobs=await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1");
     try{
-      const proof=verifyT41EncryptedBackupJobs({run,jobs});
-      if(proof.encryptedR2BackupVerified===true)return run.id;
+      const proof=verifyT41PinnedBackupJobs({expectedRunId:run.id,run,jobs});
+      if(proof.encryptedR2BackupVerified===true){
+        console.log("BACKUP_SOURCE_EVIDENCE "+JSON.stringify(proof));
+        return run.id;
+      }
     }catch{ /* Not every successful job proves a real Production R2 upload. */ }
   }
   stop("no fresh K2 encrypted EU-R2 Production-origin backup in 48h");
+}
+async function requirePinnedBackupEvidence(id,{v24=false}={}){
+  must(Number.isSafeInteger(id)&&id>0,"invalid preflight K2 backup run ID");
+  const [run,jobs]=await Promise.all([
+    github("/actions/runs/"+id),github("/actions/runs/"+id+"/jobs?per_page=100&page=1"),
+  ]);
+  must(!v24||isV24BackupCandidate(run),"V24 selected backup contract changed");
+  const proof=verifyT41PinnedBackupJobs({expectedRunId:id,run,jobs});
+  console.log("BACKUP_SOURCE_EVIDENCE "+JSON.stringify(proof));
+  return proof;
 }
 async function worker(name){
   return cf("/workers/workers/"+name);
@@ -1723,6 +1736,7 @@ async function upload(){
     BETTER_AUTH_SECRET:authSecret()})+"\n",{flag:"wx",mode:0o600});
   await journal(s,"upload-started");
   try{
+    await requirePinnedBackupEvidence(s.backupRunId,{v24:s.sourceMode===V24_BOOTSTRAP_MODE});
     requireCurrentProviderEvidence("upload");
     run("pnpm",["exec","wrangler","versions","upload",
       "--cwd","../ulc-linz","--config",PROD_CONFIG,
@@ -1763,6 +1777,7 @@ async function deploy(){
   assertPermanentNewBindings({before:s.productionBindings,
     after:newBindings,buildSha:targetSource(s)});
   await journal(s,"traffic-switch-started");
+  await requirePinnedBackupEvidence(s.backupRunId,{v24:s.sourceMode===V24_BOOTSTRAP_MODE});
   requireCurrentProviderEvidence("deploy");
   run("pnpm",["exec","wrangler","versions","deploy",
     s.newVersion+"@100%","--name",K04_PRODUCTION_WORKER,

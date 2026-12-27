@@ -88,3 +88,15 @@ war vollständig PASS. Die neue Gesamt-CI/Source-Policy bleibt abzuwarten.
 Weiterhin offen: verbindlicher aktueller Restore-Nachweis für DB-GO bzw.
 risikorelevante Release-Änderungen sowie AP24/V28-spezifische Tenant- und
 DB-/Owner-Nachweise. Bestehende Backup-/Restore-Sicherheit bleibt unverändert.
+
+
+## AP26.3.2 – Backup-Recheck und Restore-Proof-Quelle
+
+Siehe [Backup-/Restore-Evidenz](AP26-BACKUP-RESTORE-EVIDENCE.md). Neuer
+Backup-Recheck bindet denselben echten Preflight-Upload-Run/Job/Source-SHA
+und prüft vor beiden Provider-Writes erneut die fachliche Gültigkeit
+(bestehende 48h-Grenze). Bestehender Offline-Restore emittiert nach allen
+isolierten Prüfungen einen strukturierten, datensparsamen Logmarker.
+Noch kein realer neuer Restore-Nachweis und keine verbindliche
+Restore-Admission; die bestehende separate Betreiberpflicht bleibt erhalten.
+CI #7590 vor dieser Änderung vollständig PASS.

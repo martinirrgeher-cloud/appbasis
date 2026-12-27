@@ -290,3 +290,19 @@ test("B42-P1 admission requires new path gates without rewriting historic CI evi
   assert.throws(()=>requiresSourcePolicyAt([{path:"packages/database/src/node-runtime.mjs"}],"invalid",()=>""),/STOP/);
   assert.throws(()=>requiresSourcePolicyAt([{path:"packages/database/src/node-runtime.mjs"}],"a".repeat(40),()=>{throw Error("missing history")}),/missing history/);
 });
+
+test("AP26 revalidates the same real backup during preflight and before every provider write",()=>{
+ const pre=runner.slice(runner.indexOf("async function preflight(){"),runner.indexOf("async function digest(dir)"));
+ assert.match(pre,/const backupRunId=await recentBackup\(/);
+ const selection=runner.slice(runner.indexOf("async function recentBackup("),runner.indexOf("async function requirePinnedBackupEvidence("));
+ assert.match(selection,/verifyT41PinnedBackupJobs\(\{expectedRunId:run\.id,run,jobs\}\)/);
+ for(const [phase,next] of [["upload","deploy"],["deploy","record"]]){
+  const body=runner.slice(runner.indexOf("async function "+phase+"(){"),runner.indexOf("async function "+next+"(){"));
+  const at=body.indexOf("await requirePinnedBackupEvidence(s.backupRunId");
+  assert.ok(at>body.indexOf("await liveFence(s)"));
+  assert.ok(at<body.indexOf('requireCurrentProviderEvidence("'+phase+'")'));
+  assert.ok(at<body.indexOf('"versions","'+phase+'"'));
+ }
+ const helper=runner.slice(runner.indexOf("async function requirePinnedBackupEvidence("),runner.indexOf("async function worker(name)"));
+ assert.match(helper,/verifyT41PinnedBackupJobs\(\{expectedRunId:id,run,jobs\}\)/);
+});

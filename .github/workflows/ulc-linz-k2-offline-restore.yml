@@ -184,10 +184,11 @@ jobs:
           export ULC_REQUIRED_SCHEMA_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs schema-sql)"
           export ULC_RESTORE_INTEGRITY_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs restore-integrity-sql)"
           export ULC_OFFLINE_FENCE_ACL_SQL="$(node ./tooling/ulc-linz-k2-backup-plan.mjs offline-fence-acl-sql)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           RESTORE_STARTED=$SECONDS
           # Stdin streams the dump directly into an unnetworked, read-only-rootfs
           # container with volatile /tmp. No target Neon URL or Docker volume mount.
-          docker run --rm --network none --read-only \
+          RESTORE_RESULT="$(docker run --rm --network none --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g \
             --pids-limit 256 --memory 2g --cpus 2 \
             --user postgres -i \
@@ -262,7 +263,21 @@ jobs:
                 echo "ULC K2 offline recovery missing the protected operations audit table." >&2
                 exit 1
               }
-            ' < "$WORK/database.pgdump"
+            ' < "$WORK/database.pgdump")"
+          export RESTORE_RESULT
+          export RESTORE_ELAPSED_SECONDS="$((SECONDS-RESTORE_STARTED))"
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { createK2RestoreProof } from './tooling/ulc-linz-k2-restore-proof.mjs';
+          const json = name => JSON.parse(readFileSync(join(process.env.WORK,name),'utf8'));
+          const proof = createK2RestoreProof({manifest:json('manifest.json'),object:json('object.json'),
+            runnerSha:process.env.GITHUB_SHA,runId:Number(process.env.GITHUB_RUN_ID),
+            runAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),restoreOutput:process.env.RESTORE_RESULT,
+            elapsedSeconds:Number(process.env.RESTORE_ELAPSED_SECONDS),completedAt:new Date().toISOString(),
+            contractSql:[process.env.ULC_REQUIRED_SCHEMA_SQL,process.env.ULC_RESTORE_INTEGRITY_SQL,process.env.ULC_OFFLINE_FENCE_ACL_SQL]});
+          console.log('ULC_K2_RESTORE_PROOF_V1 '+JSON.stringify(proof));
+          NODE
           {
             echo '### ULC K2 real encrypted backup – isolated offline PostgreSQL restore PASS'
             echo '- Authentic ULC EU-R2 ciphertext, SHA-256, AES-256-GCM and manifest validated'
