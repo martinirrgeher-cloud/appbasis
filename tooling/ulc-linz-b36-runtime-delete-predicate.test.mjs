@@ -8,41 +8,43 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
-import { join } from "node:path";
+import { join, extname, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import {assertHistoricalAp15Admission,assertDeclaredInventoryAdmission,assertAdmissionPrerequisites}
+  from "../apps/ulc-linz/test/support/schema-admission-contract.ts";
+import { ULC_PUBLIC_TABLE_INVENTORY_SQL } from "../apps/ulc-linz/worker/schema-inventory-contract.ts";
 
 const root="apps/ulc-linz/worker/";
 const permit="has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE')";
 const noTruncate="NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','TRUNCATE')";
 const deny="NOT has_table_privilege(current_user,'public.ulc_linz_exercise_option','DELETE,TRUNCATE')";
 
+// Mutation tests exercise the actual entry source, but import its actual
+// checked-out dependencies via native ESM. Rebase only relative TS module
+// specifiers; do not reconstruct an ever-growing graph of versioned data
+// modules or change SQL, authorization, registry data or feature predicates.
 function asDataModule(source) {
-  const script=stripTypeScriptTypes(source,{mode:"strip"});
+  const worker=resolve(process.cwd(),root);
+  const rebased=source.replace(/\bfrom\s+["'](\.\/[^"'\n]+)["']/g,(_match,specifier)=>{
+    const target=resolve(worker,extname(specifier)?specifier:specifier+".ts");
+    assert.ok(target.startsWith(worker+sep),"readiness dependency escaped worker root");
+    assert.ok(target.endsWith(".ts"),"unexpected readiness dependency type");
+    return "from "+JSON.stringify(pathToFileURL(target).href);
+  });
+  const script=stripTypeScriptTypes(rebased,{mode:"strip"});
   return "data:text/javascript;base64,"+Buffer.from(script,"utf8").toString("base64");
 }
 
-async function v27DependencyUrl() {
-  return asDataModule(await readFile(join(process.cwd(),root,"v27-schema-contract.ts"),"utf8"));
-}
-
-async function readinessDependencyUrl() {
-  const source=await readFile(join(process.cwd(),root,"videolab-schema-readiness.ts"),"utf8");
-  return asDataModule(source.replace('"./v27-schema-contract.ts"',JSON.stringify(await v27DependencyUrl())));
-}
+const nativeReadiness=()=>import("../apps/ulc-linz/worker/videolab-schema-readiness.ts");
 
 async function effectiveSQL(source,exportedFunction,errorCode) {
-  const dependency='"./videolab-schema-readiness"';
-  assert.ok(source.includes(dependency),"canonical schema readiness dependency missing");
-  const profilesDependency='"./role-profile-schema-readiness"';
-  assert.ok(source.includes(profilesDependency),"canonical AP5.1 schema readiness dependency missing");
-  const profilesSource=await readFile(join(process.cwd(),root,"role-profile-schema-readiness.ts"),"utf8");
-  const ap15Dependency='"./ap15-schema-readiness"';
-  assert.ok(source.includes(ap15Dependency),"canonical AP15 schema readiness dependency missing");
-  const ap15Source=await readFile(join(process.cwd(),root,"ap15-schema-readiness.ts"),"utf8");
-  const moduleUrl=asDataModule(source
-    .replace(dependency,JSON.stringify(await readinessDependencyUrl()))
-    .replace(profilesDependency,JSON.stringify(asDataModule(profilesSource)))
-    .replace(ap15Dependency,JSON.stringify(asDataModule(ap15Source)))
-    .replace('"./v27-schema-contract.ts"',JSON.stringify(await v27DependencyUrl())));
+  for(const [marker,reason] of [
+    ['"./videolab-schema-readiness"',"canonical schema readiness dependency missing"],
+    ['"./role-profile-schema-readiness"',"canonical AP5.1 schema readiness dependency missing"],
+    ['"./ap15-schema-readiness"',"canonical AP15 schema readiness dependency missing"],
+    ['"./schema-inventory-contract.ts"',"canonical table identity dependency missing"],
+  ]) assert.ok(source.includes(marker),reason);
+  const moduleUrl=asDataModule(source);
   const exports=await import(moduleUrl);
   const fn=exports[exportedFunction];
   assert.equal(typeof fn,"function","real readiness function missing: "+exportedFunction);
@@ -62,6 +64,8 @@ async function effectiveSQL(source,exportedFunction,errorCode) {
   assert.equal(issued[0],"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
   const query=issued[1];
   assert.equal(typeof query,"string");
+  assert.ok(query.includes(ULC_PUBLIC_TABLE_INVENTORY_SQL+" AS public_table_inventory_sha256"),
+    "actual shared exact table identity projection missing");
   assert.ok(query.includes("AS v27_schema_ready"),"actual V27 schema projection missing");
   assert.ok(query.includes("AS ap15_schema_ready"),"actual AP15 schema projection missing");
   assert.ok(query.includes("to_regclass('public.ulc_linz_masterdata_review')") &&
@@ -140,7 +144,7 @@ test("B36 P1: real SQL branch selection rejects unauthorized DELETE and broken o
 // Exercise the real shared helper, including all three new tables' readiness and
 // the existing exact Stage T54 admission; never accept a count alone for v20.
 test("VL-DB-01 shared schema admission keeps Stage isolated and v20 fail-closed",async()=>{
-  const {isUlcCurrentSchemaAccepted:current,isUlcT54SchemaAccepted:t54}=await import(await readinessDependencyUrl());
+  const {isUlcCurrentSchemaAccepted:current,isUlcT54SchemaAccepted:t54}=await nativeReadiness();
   for(const [count,options,video,accepted] of [
     [68,false,false,false],[69,false,false,true],[70,false,false,false],[70,true,false,true],
     [71,false,false,false],[71,false,true,false],[72,true,false,false],[72,false,true,true],
@@ -153,30 +157,15 @@ test("VL-DB-01 shared schema admission keeps Stage isolated and v20 fail-closed"
   ]) assert.equal(t54("production",count,options,video),accepted,JSON.stringify([count,options,video]));
 });
 
-test("AP15 admission: keep V25, reject partial and unknown 78-table states",async()=>{
-  const {isUlcCurrentSchemaAccepted:current,isUlcT54SchemaAccepted:t54}=await import(await readinessDependencyUrl());
-  assert.equal(current(76,true,true,true,true,true,null),true);
-  assert.equal(t54("production",76,true,true,true,true,true,null),true);
-  for(const count of [76,77,78,79]){
-    for(const ap15 of [false,null,true]){
-      if(count===76&&ap15===null)continue;
-      assert.equal(current(count,true,true,true,true,true,ap15),count===78&&ap15===true);
-      assert.equal(t54("production",count,true,true,true,true,true,ap15),count===78&&ap15===true);
-      assert.equal(t54("preview",count,true,true,true,true,true,ap15),false);
-    }
-  }
-  for(let i=0;i<5;i++){
-    const prerequisites=[true,true,true,true,true];prerequisites[i]=false;
-    assert.equal(current(78,...prerequisites,true),false);
-    assert.equal(t54("production",78,...prerequisites,true),false);
-  }
+test("AP15 admission: shared historical, declared inventory and prerequisite contract",async()=>{
+  const runtime=await nativeReadiness();
+  assertHistoricalAp15Admission(runtime);
+  assertDeclaredInventoryAdmission(runtime);
+  assertAdmissionPrerequisites(runtime);
 });
 
-// Release admission imports the TS schema via native Node ESM; Vitest's
-// bundler resolver is not evidence that this import works.
-test("V27 release runner native ESM import resolves shared schema",async()=>{
-  const runtime=await import("../apps/ulc-linz/worker/videolab-schema-readiness.ts");
-  assert.equal(runtime.isUlcCurrentSchemaAccepted(81,true,true,true,true,true,true,true),true);
-  assert.equal(runtime.isUlcCurrentSchemaAccepted(81,true,true,true,true,true,true,null),false);
+// Vitest's bundler resolver is not evidence that the actual release runner
+// imports successfully in native Node. Keep this integration assertion.
+test("release runner native ESM import resolves",async()=>{
   await import("./ulc-linz-production-only-release.mjs");
 });
