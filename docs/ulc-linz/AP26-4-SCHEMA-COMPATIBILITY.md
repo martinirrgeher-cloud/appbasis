@@ -67,3 +67,15 @@ fail-closed. Die V28-spezifische, artefaktgebundene Miniflare-CI-Ergänzung
 erst im gemeinsamen AP24-Anwendungsdelta durch nachweislich gleichwertige
 generische Prüfungen ersetzen. Kein neuer Workflow, kein zusätzlicher
 bereitgestellter Worker, keine produktive SQL-/Provider-Aktion.
+
+## Bestehende Regressionsprüfungen
+
+B36 prüft die tatsächlichen Readiness-Module mit ihren unveränderten
+nativen ESM-Abhängigkeiten; der Mutationsadapter löst relative
+TS-Imports auf, statt versionsspezifische Modulgraphen nachzubauen.
+Positive und negative Profilfälle nutzen die deklarierte
+Inventaridentität; fehlende oder falsche Identität muss abgewiesen
+werden. K03c prüft die vollständige Metadatenübergabe und die gemeinsame
+Inventarprojektion einschließlich gezielter negativer Mutationen.
+Die bisherigen SQL-, DML-, ACL- und Preview-Schutzprüfungen bleiben
+erhalten. Keine neue CI-Stufe, keine abgeschwächte Freigabebedingung.
