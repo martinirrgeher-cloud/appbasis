@@ -285,3 +285,34 @@ Die Wiederherstellung mit exakt kompiliertem Worker auf wiederhergestelltem
 V28 und die geschützte operative Recovery-/Receipt-/ACL-Parität sind
 dadurch noch nicht freigegeben. Keine Änderung der CI-Workflows oder
 Produktivkonfiguration; alle Admission-Sperren bleiben aktiv.
+
+
+### AP26.4c – kompilierte Recovery / B36
+
+CI #7617 bestätigte erstmals die tatsächliche 82-Tabellen-Kompatibilität
+des Kandidaten (Session, geschützter Lesezugriff und Anmeldung HTTP 200),
+sowie 82/82 Zeilenparität und die Kompatibilitätsprobe nach K2-Restore.
+Der historische Build bleibt auf 82 gesperrt. Der B36-Quellguard
+verlangte dagegen starr die alte neunstellige Argumentliste.
+
+B36 prüft weiterhin den historischen Pflichtpräfix, alle gemeinsamen
+projizierten Metadaten ohne Auslassung/Duplikat in beiden Aufrufen,
+Stage-/Production-Trennung und die bestehenden negativen Mutationen.
+Neue additive Projektionen werden automatisch in die Verdrahtungsprüfung
+und Mutationen aufgenommen; die bestehende native Verhaltensmatrix und
+die realen Rollenprüfungen bleiben maßgeblich.
+
+Die vorhandene kompilierte HTTP-Matrix erhält eine sechste Phase:
+Dump des exakten isolierten V28-Kandidaten mit dessen Testdaten,
+Rückbauprüfung auf V27, dann Wiederanlage ausschließlich der
+P4-Testdatenbank mit neuer OID und Restore des archivierten V28-Standes
+inklusive Eigentümer/ACLs. Reuse des vorhandenen PG18-Containers,
+Identitätsprüfung per Cluster-/DB-ID, 82-Tabellen-Zeilenparität,
+drei reale geschützte Readiness-Prüfungen und unveränderte JS-Datei.
+HTTP-Prüfung mit vorhandener Sitzung aus dem Archiv, frischer Anmeldung,
+Mandantenschutz, unversiegelter Delegationssperre und Sign-out.
+Der gemeinsame Report erkennt den sechsten isolierten Nachweis anhand
+Matrixphase, Archivdigest, unterschiedlicher DB-OIDs und Zeilenparität;
+historische fünfphasige Diagnosen bleiben lesbar, jedoch ohne
+Restore-PASS. Kein verifizierter operativer Recovery-Build, keine
+Provider-Receipt oder Freigabe aus diesem Test. CI-Workflow unverändert.

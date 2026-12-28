@@ -42,6 +42,16 @@ test("even positive post-schema HTTP is not an authenticated restore or recovery
   assert.equal(report.releaseAdmission,"BLOCKED");
   assert.ok(report.reasons.includes("OPERATIONAL_ADMISSION_NOT_VERIFIED"));
 });
+test("a fresh restored database and complete row parity prove isolated compiled recovery only",()=>{
+  const restored={...matrix,matrix:[...matrix.matrix.slice(0,3),row("candidate",12,200),matrix.matrix[4],{...row("candidate",12,200),restored:true,validSignIn:200}],isolatedRestore:{archiveSha256:"f".repeat(64),sourceDatabaseOid:"100",restoredDatabaseOid:"200",rowParityTables:12}};
+  const args={...evidence,matrix:restored,declaredPostCompatibility:{historical:false,candidate:true}};
+  const compatibility=assessCompiledTransitionMatrix(args);
+  assert.equal(compatibility.candidateRestoredPostCompatible,true);
+  assert.equal(compatibility.verifiedRecoveryBuild,false);
+  assert.equal(summarizeTransitionCi({...outcomes,compatibility}).releaseAdmission,"BLOCKED");
+  for(const field of [{rowParityTables:11},{restoredDatabaseOid:"100"},{archiveSha256:"bad"}])assert.throws(()=>assessCompiledTransitionMatrix({...args,matrix:{...restored,isolatedRestore:{...restored.isolatedRestore,...field}}}),/recovery evidence/);
+  assert.throws(()=>assessCompiledTransitionMatrix({...args,matrix:{...restored,matrix:restored.matrix.slice(0,5)}}),/recovery evidence/);
+});
 test("runtime failure, skipped software or absent diagnostic evidence never imply success",()=>{
   const compatibility=assessCompiledTransitionMatrix(evidence);
   const r=summarizeTransitionCi({...outcomes,runtimeOutcome:"failure",bundleOutcome:"skipped",httpOutcome:"skipped"});

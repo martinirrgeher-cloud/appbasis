@@ -1434,7 +1434,7 @@ describeLocal("P4 protected production role admission on real disposable canonic
       baseURL:"https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev",
       secret:randomBytes(32).toString("hex"),registrationCalendarActivation:"protected-production-v17",
     });
-    const sqlAdapter=adapter(ordinaryApp());
+    let sqlAdapter=adapter(ordinaryApp());
     const allChecks=[assertUlcProtectedCatalogT54ProductionReadiness,
       assertUlcVerifiedBlockUsageT54ProductionReadiness,assertUlcTrainingDocumentationT54ProductionReadiness];
     const start=async()=>{
@@ -1488,6 +1488,21 @@ describeLocal("P4 protected production role admission on real disposable canonic
       if(!isolatedUrl)throw Error("missing isolated owner fixture binding");
       const {verifyAp24CompiledCompatibility}=await import("./ap24-v28-compiled-compatibility");
       await verifyAp24CompiledCompatibility({dir:compiledDir,owner:database(),ownerUrl:isolatedUrl,appUrl,auditUrl,assertAccepted:accepted,assertRejected:rejected,
+        recreateDatabase:async()=>{
+          if(!createdDatabase||databaseName!=="neondb"||!isolatedUrl||!erasureUrl||!owner||!app||!erasure)throw Error("AP24 refuses non-fixture restore");
+          await app.client.end(); app=null;
+          await erasure.client.end(); erasure=null;
+          await owner.client.end(); owner=null;
+          await admin.client.unsafe("DROP DATABASE "+databaseName+" WITH (FORCE)");
+          createdDatabase=false;
+          await admin.client.unsafe("CREATE DATABASE "+databaseName);
+          createdDatabase=true;
+          owner=createPostgresDatabase(isolatedUrl.toString());
+          app=createPostgresDatabase(appUrl.toString());
+          erasure=createPostgresDatabase(erasureUrl.toString());
+          sqlAdapter=adapter(app);
+          return owner;
+        },
         applyV28:()=>runOverlay("apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql")});
     }
   },180_000);

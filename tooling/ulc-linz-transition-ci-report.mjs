@@ -32,21 +32,26 @@ export function assessCompiledTransitionMatrix({plan,sourceSha,manifest,matrix,h
      m.exactHistoricJs!==true||m.exactCandidateJs!==true||m.isolatedPostgres!==true||
      m.syntheticSignedSession!==true||m.outboundRequests!==0||m.allowsRelease!==false||
      m.allowsMigration!==false||m.allowsLegacyRollback!==false||m.candidateSigned!==false||
-     m.currentProviderReceiptVerified!==false||!Array.isArray(m.matrix)||m.matrix.length!==5)
+     m.currentProviderReceiptVerified!==false||!Array.isArray(m.matrix)||![5,6].includes(m.matrix.length))
     stop("foreign, incomplete or operationally overstated matrix");
+  const restored=m.matrix.length===6;
   const expected=[["historical",plan.preTables],["candidate",plan.preTables],
     ["historical",plan.postTables],["candidate",plan.postTables],["candidate",plan.preTables]];
+  if(restored)expected.push(["candidate",plan.postTables]);
   for(let i=0;i<expected.length;i++){
     const row=m.matrix[i], [bundle,schema]=expected[i];
-    if(row?.bundle!==bundle||row.schema!==schema||![row.session,row.protectedRead].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=599))
+    if(row?.bundle!==bundle||row.schema!==schema||(i===5?row.restored!==true:row.restored!==undefined)||![row.session,row.protectedRead].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=599))
       stop("unexpected matrix phase");
   }
-  const [oldPre,newPre,oldPost,newPost,newBack]=m.matrix;
+  const [oldPre,newPre,oldPost,newPost,newBack,newRestored]=m.matrix;
+  const recovery=m.isolatedRestore;
+  if(restored?(!digest.test(recovery?.archiveSha256??"")||!/^\d+$/.test(recovery?.sourceDatabaseOid??"")||!/^\d+$/.test(recovery?.restoredDatabaseOid??"")||recovery.sourceDatabaseOid===recovery.restoredDatabaseOid||recovery.rowParityTables!==plan.postTables||newRestored.validSignIn!==200||!isPass(newRestored)):recovery!==undefined)
+    stop("missing or inconsistent isolated recovery evidence");
   if(declaredPostCompatibility?.historical!==isPass(oldPost)||declaredPostCompatibility?.candidate!==isPass(newPost))stop("matrix compatibility flags disagree");
   return Object.freeze({scope:"isolated-compiled-http",sourceSha,planSha256:plan.planSha256,
     historicalPreCompatible:isPass(oldPre),candidatePreCompatible:isPass(newPre),
     historicalPostCompatible:isPass(oldPost),candidatePostCompatible:isPass(newPost),
-    candidatePreAfterReversal:isPass(newBack),candidateRestoredPostCompatible:false,
+    candidatePreAfterReversal:isPass(newBack),candidateRestoredPostCompatible:restored&&isPass(newRestored),
     verifiedRecoveryBuild:false,evidenceAuthenticated:false,allowsRelease:false});
 }
 
@@ -69,6 +74,7 @@ export function summarizeTransitionCi({sourceSha,softwareOutcome,runtimeOutcome,
   if(compiled==="PASS"&&!compatibility.historicalPreCompatible)reasons.push("HISTORICAL_PRE_SCHEMA_INCOMPATIBLE");
   if(compiled==="PASS"&&!compatibility.candidatePreCompatible)reasons.push("CANDIDATE_PRE_SCHEMA_INCOMPATIBLE");
   if(compiled==="PASS"&&!compatibility.candidatePostCompatible)reasons.push("CANDIDATE_POST_SCHEMA_INCOMPATIBLE");
+  if(compiled==="PASS"&&!compatibility.candidateRestoredPostCompatible)reasons.push("CANDIDATE_RESTORED_POST_SCHEMA_UNVERIFIED");
   reasons.push("VERIFIED_RECOVERY_BUILD_MISSING","OPERATIONAL_ADMISSION_NOT_VERIFIED");
   return Object.freeze({formatVersion:1,sourceSha,software,infrastructure,compiled,
     compatibility:compiled==="PASS"?compatibility:null,releaseAdmission:"BLOCKED",reasons,
@@ -98,6 +104,7 @@ async function main(){
     "| Isolated test infrastructure | "+result.infrastructure+" |\n"+
     "| Compiled HTTP verification | "+result.compiled+" |\n"+
     "| Candidate post-schema compatibility | "+(result.compatibility?result.compatibility.candidatePostCompatible?"PASS (isolated)":"BLOCKED":"NOT_COMPLETED")+" |\n"+
+    "| Candidate on restored schema | "+(result.compatibility?result.compatibility.candidateRestoredPostCompatible?"PASS (isolated)":"BLOCKED":"NOT_COMPLETED")+" |\n"+
     "| Release / recovery admission | BLOCKED |\n\n"+
     result.reasons.map(reason=>"- "+reason).join("\n")+"\n");
   // Preserve the existing required CI check until protected admission exists.

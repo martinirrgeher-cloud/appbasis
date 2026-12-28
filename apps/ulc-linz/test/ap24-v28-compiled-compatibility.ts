@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +14,7 @@ const BUNDLES = {
 } as const;
 type Bundle = "historical"|"candidate";
 type LocalRuntime = { dispatchFetch(url:string,init?:RequestInit):Promise<Response>; dispose():Promise<void> };
-type MatrixRow = { bundle:Bundle; schema:number; session:number; protectedRead:number; delegation?:number; validSignIn?:number };
+type MatrixRow = { bundle:Bundle; schema:number; session:number; protectedRead:number; delegation?:number; validSignIn?:number; restored?:true };
 type Database = ReturnType<typeof createPostgresDatabase>;
 
 function isolated(url:URL,role:string) {
@@ -34,12 +35,12 @@ function cookie(response:Response) {
   return value;
 }
 export async function verifyAp24CompiledCompatibility(args:{
-  dir:string; owner:Database; ownerUrl:URL; appUrl:URL; auditUrl:URL; applyV28:()=>Promise<void>; assertAccepted:()=>Promise<void>; assertRejected:()=>Promise<void>;
+  dir:string; owner:Database; ownerUrl:URL; appUrl:URL; auditUrl:URL; applyV28:()=>Promise<void>; assertAccepted:()=>Promise<void>; assertRejected:()=>Promise<void>; recreateDatabase:()=>Promise<Database>;
 }) {
-  const {dir,owner,ownerUrl,appUrl,auditUrl,applyV28,assertAccepted,assertRejected}=args;
+  const {dir,owner,ownerUrl,appUrl,auditUrl,applyV28,assertAccepted,assertRejected,recreateDatabase}=args;
   const application=isolated(appUrl,"ulc_linz_application"),audit=isolated(auditUrl,"ulc_ap10_fixture_audit");
   const ownerConnection=isolated(ownerUrl,"postgres");
-  const sql=owner.client;
+  let sql=owner.client;
   const count=async()=>Number((await sql.unsafe("SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.n);
   expect(await count()).toBe(81);
   expect((await sql.unsafe("SELECT current_database() AS name"))[0]?.name).toBe("neondb");
@@ -99,7 +100,7 @@ export async function verifyAp24CompiledCompatibility(args:{
   let signed="";
   let outbound=0;
   const matrix:MatrixRow[]=[];
-  async function phase(bundle:Bundle,schema:81|82,first=false,signOut=false) {
+  async function phase(bundle:Bundle,schema:81|82,first=false,signOut=false,restored=false) {
     expect(await count()).toBe(schema);
     const runtime=new mfModule.Miniflare(mfModule.convertV4MiniflareOptions({
       modules:true,scriptPath:paths[bundle],modulesRoot:dirname(paths[bundle]),
@@ -130,7 +131,7 @@ export async function verifyAp24CompiledCompatibility(args:{
       expect(signed).not.toBe("");
       const session=await send("/api/auth/session","GET",signed);
       const read=await send("/api/modules/training-plans","GET",signed);
-      const row:MatrixRow={bundle,schema,session:session.status,protectedRead:read.status};
+      const row:MatrixRow={bundle,schema,session:session.status,protectedRead:read.status,...(restored?{restored:true as const}:{})};
       if(schema===81||bundle==="candidate"){
         expect(session.status).toBe(200);
         expect(read.status).toBe(200);
@@ -169,6 +170,34 @@ export async function verifyAp24CompiledCompatibility(args:{
       expect(outbound).toBe(0);
     }finally{await runtime.dispose();}
   }
+  // Reuse the running PG18 CI service and its matching dump/restore tools.
+  // Never guess a container or run against an external database: bind the
+  // unique published port to the exact cluster and disposable database OID.
+  const docker=(args:string[],input?:Buffer)=>execFileSync("docker",args,{
+    ...(input?{input}:{}),maxBuffer:32*1024*1024,timeout:60_000
+  });
+  const containers=docker(["ps","--no-trunc","--filter","publish=5432","--format","{{.ID}}"]).toString().trim().split(/\s+/);
+  if(containers.length!==1||!/^[a-f0-9]{64}$/.test(containers[0]!))throw Error("AP24 requires one local PG service");
+  const container=containers[0]!;
+  const bindingQuery="SELECT system_identifier::text||':'||(SELECT oid::text FROM pg_database WHERE datname=current_database()) AS binding FROM pg_control_system()";
+  const binding=async()=>String((await sql.unsafe(bindingQuery))[0]?.binding);
+  const dockerBinding=()=>docker(["exec",container,"psql","-X","-U","postgres","-d","neondb","-tA","-v","ON_ERROR_STOP=1","-c",bindingQuery]).toString().trim();
+  const originalBinding=await binding();
+  expect(originalBinding).toMatch(/^\d+:\d+$/);
+  expect(dockerBinding()).toBe(originalBinding);
+  // A digest of every row in each public table, not exported records.
+  // Reuse the same source and restore query; no synthetic session re-seeding.
+  const snapshot=async()=>{
+    const names=await sql.unsafe("SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
+    const result=[];
+    for(const item of names){
+      const name=String(item.name);
+      const rows=await sql.unsafe("SELECT count(*)::text AS n, encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text)::text,'[]'),'UTF8')),'hex') AS digest FROM public."+name+" t");
+      result.push({name,n:rows[0]?.n,digest:rows[0]?.digest});
+    }
+    return result;
+  };
+  let archive:Buffer|undefined,sourceRows:Awaited<ReturnType<typeof snapshot>>|undefined;
   await phase("historical",81,true);
   await phase("candidate",81);
   // Only the P4-created localhost database; exact proposed SQL is supplied by
@@ -191,17 +220,38 @@ export async function verifyAp24CompiledCompatibility(args:{
     await phase("historical",82);
     await phase("candidate",82);
     expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation"))[0]?.n).toBe(0);
+    sourceRows=await snapshot();
+    expect(sourceRows).toHaveLength(82);
+    expect(dockerBinding()).toBe(originalBinding);
+    archive=docker(["exec",container,"pg_dump","-U","postgres","--format=custom","neondb"]);
+    expect(archive.length).toBeGreaterThan(100);
   }finally{
     await sql.begin(async tx=>{
       await tx.unsafe("DROP TABLE public.ulc_linz_athlete_module_delegation");
       await tx.unsafe("DROP INDEX public.ulc_linz_membership_identity_org_v28_uidx");
     });
   }
-  await phase("candidate",81,false,true);
-  expect(matrix).toHaveLength(5);
+  await phase("candidate",81);
+  if(!archive||!sourceRows)throw Error("AP24 missing V28 recovery archive");
+  const archiveSha256=createHash("sha256").update(archive).digest("hex");
+  // The protected runtime requires the actual database name neondb. The
+  // owning P4 fixture closes all pools and recreates ONLY its own database.
+  sql=(await recreateDatabase()).client;
+  const restoredBinding=await binding();
+  expect(restoredBinding.split(":")[0]).toBe(originalBinding.split(":")[0]);
+  expect(restoredBinding).not.toBe(originalBinding);
+  expect(dockerBinding()).toBe(restoredBinding);
+  expect(await count()).toBe(0);
+  // Deliberately retain archive ownership and ACLs; no replay grants.
+  docker(["exec","-i",container,"pg_restore","-U","postgres","--exit-on-error","--single-transaction","-d","neondb"],archive);
+  expect(await snapshot()).toEqual(sourceRows);
+  await assertAccepted();
+  await phase("candidate",82,false,true,true);
+  expect(matrix).toHaveLength(6);
   console.log("AP24 COMPILED HTTP MATRIX "+JSON.stringify({
     matrix,candidateSourceSha:head,candidateJsSha256:bundles.candidate.sha256,exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
     old82Compatible:false,candidate82Compatible:true,canonicalBuildCanaryOnlyOn82:false,
+    isolatedRestore:{archiveSha256,sourceDatabaseOid:originalBinding.split(":")[1],restoredDatabaseOid:restoredBinding.split(":")[1],rowParityTables:sourceRows.length},
     candidateSigned:false,currentProviderReceiptVerified:false,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false,outboundRequests:outbound,
   }));
 }
