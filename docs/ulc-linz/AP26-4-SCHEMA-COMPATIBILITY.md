@@ -389,3 +389,53 @@ Restpunkte und Grenzen:
 Kein CI-Workflow-Umbau, Runtime-Siegel, Merge, Deployment oder
 Produktivmigration. Der historische Worker bleibt auf V28 inkompatibel;
 ein Legacy-Rollback nach V28 ist nicht freigegeben.
+
+
+### AP26.4c – Operational Admission / getrennte Freigabestufen
+
+Stand 28.12.2026: #7622 (HEAD fe5c410aa74c) liefert 20/24
+isolierte berichtete Nachweise. Vier bleiben echte operative Pflichtbelege.
+K2 Backup #64 (52094303416, 27.12.) und Offline-Restore #18
+(51410412558, 23.12., 81 Tabellen) sowie LIVE-Receipt #50
+(51955441114, 26.12., V27) sind historische Betriebsbelege, keine
+V28-Archiv-/Lösch- oder neue Live-Identität. Kein fiktiver PASS.
+
+| Stufe | Pflichtumfang |
+|---|---|
+| Source | Exakter Draft-HEAD, bestehende Software-/PG-/HTTP-Nachweise, unabhängiger Review. Operative Nachweise sind separat sichtbar; der bestehende Source-/Release-Fence bleibt unverändert. |
+| Vor Migration | Live-V27-Identität und Providerbindung erneut prüfen; frischer exakt gebundener verschlüsselter V27-Checkpoint + K2-Restore; getesteter und gesondert offline signierter Recovery-Build. V27-Altworker fällt auf 82 aus: zwingend separat freigegebene, LIVE-verifizierte kompatible Worker-first-Brücke auf 81 vor Migration; kein Migration-first und kein Legacy-Rollback auf 82. |
+| Nach Migration, vor fachlicher Freigabe | Exaktes geprüftes 82-Tabellen-Schema (nicht bloße Anzahl), authentifiziertes V28-K2-Archiv und isolierter Restore; geschützter acht-Owner-Lösch-/Restore-Abgleich; aktuelle Provider-/LIVE-Receipt-Bindung und separate Freigabe. Keine Restore-Promotion. |
+
+Die rein lesende Auswertung `assessV28OperationalAdmission` verwendet
+`assessV28RunEvidence`, die bestehende Artefaktmessung und
+`verifyK2RestoreAdmission`; 81- und 82-Archivnachweis sind nicht
+austauschbar. Der kanonische K2-Verifier liefert nur begrenzte strukturelle
+Evidenz, nicht Live-ACL-, exakte Schema-, Zeilen- oder Löschparität.
+Ein maximal 90 Tage alter Restore ist kein frischer Migrationscheckpoint.
+Die beiden Lösch-Checks bleiben gesperrt: geschützte acht-Owner-Prüfung,
+eindeutiger Marker/Global-Actor-Abgleich, manuelle Freitextprüfung,
+Audit-Aufbewahrungsentscheidung, externer Medien-Abwesenheitsbeleg und
+geprüftes Löschjournal. Bei Wiederherstellung Archividentität und
+Journal-Stichtag binden, alle danach erfolgten Löschungen vor jeder
+Promotion abgleichen und alle acht Owner erneut prüfen. Keine PII
+in Actions-Artefakten oder Nachweisprotokollen.
+
+Recovery: Die PR-CI bewahrt die bereits im bestehenden HTTP-Test verwendeten
+synthetischen JS-/Map-/README-Bytes und das Manifest für sieben Tage auf;
+kein Wiederholungsbuild, keine DB-Sicherung, kein neuer Job.
+Ein geschützter unabhängiger Operator muss exakten Actions-Run/Job und
+Logs authentifizieren, das exakt zugehörige Artefakt prüfen und den
+Schlüssel-Fingerprint aus separat geprüfter Konfiguration beziehen.
+`ulc-offline-recovery-build-v1` ist **kein LIVE-Receipt**.
+Der kanonische JSON-Inhalt (UTF-8, Feldreihenfolge wie im Verifier)
+bindet Source, Plan, Run/Job, Proof-, JS-, Manifest- und All-Files-Digests
+sowie signierte/ablaufende Zeitpunkte (max. 30 Tage).
+Ed25519-Signatur (Base64) und SPKI-SHA256-Schlüsselpin sind erforderlich;
+kein privater Schlüssel, keine Signatur und kein Vertrauensanker im Draft.
+Bei Drift an Datei, Manifest, Source, Plan, Run/Job, Key oder Frist STOP.
+Die tatsächliche Signatur und geschützte Vertrauenskonfiguration sind
+noch gesondert zu genehmigen. Der Offline-Verifier stellt niemals
+Providerbindung, Migration, Release oder Legacy-Rollback frei.
+
+Nur Source-Implementierung, kein geschützter Workflow ausgelöst;
+kein produktiver Pin, keine Änderung der bisherigen Freigabegates.

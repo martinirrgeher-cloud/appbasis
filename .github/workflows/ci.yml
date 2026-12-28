@@ -357,6 +357,22 @@ jobs:
           pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "V27 Worker-first: full canonical runtime starts on exact V26 and V27, rejects partial/count/ACL/fence drift" | tee "$output"
           test "$(grep -c 'AP24 COMPILED HTTP MATRIX ' "$output")" = 1
 
+      # Retain exactly the already-tested synthetic build, not a second build,
+      # database dump, credentials or provider deployment. The final admission
+      # step remains fail-closed; a protected operator may review these bytes.
+      - name: Retain tested AP24 offline recovery candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && steps.ap24-http.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 Node 24
+        with:
+          name: ap24-tested-recovery-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ap24-verified-compiled/current-evidence.json
+            ${{ runner.temp }}/ap24-verified-compiled/current-candidate/canonical-protected.js
+            ${{ runner.temp }}/ap24-verified-compiled/current-candidate/canonical-protected.js.map
+            ${{ runner.temp }}/ap24-verified-compiled/current-candidate/README.md
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Report software verification and enforce separate transition admission
         if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.number == 1063 }}
         env:

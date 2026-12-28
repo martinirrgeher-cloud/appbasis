@@ -6,7 +6,8 @@ export {V28_EXPORT_SQL,V28_RETENTION_SQL,V28_ERASURE_RECONCILIATION_SQL};
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH,reviewedUlcInventoryIdentity} from './ulc-linz-production-only-schema-catalog.mjs';
-import {buildUlcTransitionPlan,assessUlcTransitionObservations,combineUlcIsolatedTransitionReports,ULC_TRANSITION_CHECKS} from './ulc-linz-production-only-transition-evidence.mjs';
+import {buildUlcTransitionPlan,assessUlcTransitionObservations,combineUlcIsolatedTransitionReports,assessUlcOperationalTransition,ULC_TRANSITION_CHECKS} from './ulc-linz-production-only-transition-evidence.mjs';
+import {inspectV28BundleDirectory} from './ulc-linz-v28-offline-bundle-evidence.mjs';
 import {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
 import {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 export {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL};
@@ -333,5 +334,36 @@ export function assessV28RunEvidence({sourceSha,run,job,log,now}={}){
     proofSha256,observedAt:new Date(report.at).toISOString(),status:'PASS'
   }));
   const compiled=assessUlcTransitionObservations({plan,observations,environmentSha256,runId:run.id,jobId:job.id,now,scope:c.scope});
-  return combineUlcIsolatedTransitionReports({plan,postgres,compiled,runId:run.id,jobId:job.id});
+  const combined=combineUlcIsolatedTransitionReports({plan,postgres,compiled,runId:run.id,jobId:job.id});
+  // Only a new-format report with both digests can be bound to retained bytes.
+  return Object.freeze({...combined,offlineRecoveryBinding:c.matrixSha256&&c.manifestSha256?Object.freeze({
+    sourceSha,planSha256:plan.planSha256,runId:run.id,jobId:job.id,proofSha256,
+    candidateJsSha256:m.candidateJsSha256,manifestSha256:c.manifestSha256,observedAt:new Date(report.at).toISOString(),
+    candidatePreCompatible:c.candidatePreCompatible,candidatePostCompatible:c.candidatePostCompatible,
+    candidateRestoredPostCompatible:c.candidateRestoredPostCompatible,
+  }):null});
+}
+
+// Protected caller must authenticate GitHub run/job/logs and retrieve the
+// exact retained candidate. No credentials, upload, deployment or DB access
+// here. An offline receipt is intentionally distinct from the LIVE receipt.
+export async function assessV28OperationalAdmission({runEvidence,preRestore,postRestore,recovery,now}={}){
+  const isolated=assessV28RunEvidence({...runEvidence,now});
+  const plan=buildV28TransitionPlan(runEvidence.sourceSha);
+  let input;
+  if(recovery!==undefined){
+    const binding=isolated.offlineRecoveryBinding;
+    const manifest=recovery.manifest;
+    if(!binding||!manifest||sha256(JSON.stringify(manifest))!==binding.manifestSha256||
+      manifest.result?.candidateSourceSha!==plan.sourceSha||manifest.result?.candidateSigned!==false||
+      !Array.isArray(manifest.candidateFiles))stop('recovery manifest not bound to exact compiled report');
+    const actual=await inspectV28BundleDirectory(recovery.directory);
+    const js=actual.files.filter(f=>/\.(?:m?js)$/.test(f.path));
+    if(js.length!==1||js[0].path!=='canonical-protected.js'||js[0].hash!==binding.candidateJsSha256||
+      actual.jsSha256!==manifest.result.candidateJsSha256||actual.allFilesSha256!==manifest.result.candidateAllFilesSha256||
+      JSON.stringify(actual.files)!==JSON.stringify(manifest.candidateFiles))stop('recovery retained artifact byte mismatch');
+    input={receipt:recovery.receipt,signature:recovery.signature,publicKey:recovery.publicKey,
+      trustedKeySha256:recovery.trustedKeySha256,proof:{...binding,allFilesSha256:actual.allFilesSha256}};
+  }
+  return assessUlcOperationalTransition({plan,isolated,preRestore,postRestore,recovery:input,now});
 }

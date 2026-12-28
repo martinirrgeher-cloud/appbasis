@@ -223,8 +223,9 @@ test('AP26.4c partial rehearsal observations cannot replace compiled or operatio
  assert.throws(()=>buildV28RehearsalMarker({...input,jobKey:'other'}),/invalid isolated/);
 });
 
-import {assessV28RunEvidence} from './ulc-linz-v28-admission-candidate.mjs';
-test('AP26.4c binds both diagnostic markers to actual run/job metadata and successful isolated step',()=>{
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {assessV28OperationalAdmission,assessV28RunEvidence} from './ulc-linz-v28-admission-candidate.mjs';
+test('AP26.4c binds both diagnostic markers to actual run/job metadata and successful isolated step',async()=>{
  const sourceSha='a'.repeat(40),runId=123,jobId=456,observedAt='2026-12-27T12:00:00.000Z';
  const preTables=readUlcSchemaCatalog(27)[27].tables,postTables=candidateV28Inventory(readUlcSchemaCatalog(27)[27]).tables;
  const proof={allowsRelease:false,fullErasureVerified:false,fullWorkerCompatibilityVerified:false};
@@ -252,6 +253,44 @@ test('AP26.4c binds both diagnostic markers to actual run/job metadata and succe
  const withCompiled=(m=matrix,r=report)=>({...f,job:{...job,steps},log:log+'\n2026-12-27T12:01:20Z AP24 COMPILED HTTP MATRIX '+JSON.stringify(m)+'\n2026-12-27T12:01:45Z ULC_TRANSITION_CI_REPORT_V1 '+JSON.stringify(r)});
  const combined=assessV28RunEvidence(withCompiled());
  assert.equal(combined.scope,'isolated-transition');
+ const operational=await assessV28OperationalAdmission({runEvidence:withCompiled(),now:f.now});
+ assert.equal(operational.sourceVerification,'blocked'); // fixture lacks row/ACL parity
+ assert.equal(operational.stages.beforeMigration,'blocked');
+ assert.equal(operational.checks.length,4);
+ assert.equal(operational.checks.every(c=>c.status==='blocked'),true);
+ assert.equal(operational.allowsMigration,false);
+ await assert.rejects(assessV28OperationalAdmission({runEvidence:withCompiled(),now:f.now,recovery:{}}),/manifest not bound/);
+ const dir=await mkdtemp(join(tmpdir(),'ap24-operational-test-'));
+ try{
+   const bytes='export default {};';
+   await writeFile(join(dir,'canonical-protected.js'),bytes);
+   await writeFile(join(dir,'README.md'),'synthetic offline test');
+   const actual=await inspectV28BundleDirectory(dir);
+   const candidateJsSha256=createHash('sha256').update(bytes).digest('hex');
+   const manifest={result:{candidateSourceSha:sourceSha,candidateSigned:false,candidateJsSha256:actual.jsSha256,candidateAllFilesSha256:actual.allFilesSha256},candidateFiles:actual.files};
+   const m={...matrix,candidateJsSha256};
+   const r={...report,compatibility:{...report.compatibility,matrixSha256:createHash('sha256').update(JSON.stringify(m)).digest('hex'),manifestSha256:createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}};
+   const runEvidence=withCompiled(m,r),binding=assessV28RunEvidence(runEvidence).offlineRecoveryBinding;
+   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+   const trustedKeySha256=createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('hex');
+   const receipt={formatVersion:1,kind:'ulc-offline-recovery-build-v1',sourceSha,planSha256:plan.planSha256,runId,jobId,
+     proofSha256:binding.proofSha256,candidateJsSha256,manifestSha256:binding.manifestSha256,allFilesSha256:actual.allFilesSha256,
+     signedAt:'2026-12-27T12:02:00.000Z',expiresAt:'2026-12-28T12:02:00.000Z'};
+   const signature=sign(null,Buffer.from(JSON.stringify(receipt)),privateKey).toString('base64');
+   const recovery={directory:dir,manifest,receipt,signature,publicKey:publicKey.export({type:'spki',format:'pem'}),trustedKeySha256};
+   const op=await assessV28OperationalAdmission({runEvidence,recovery,now:f.now});
+   assert.equal(op.checks[0].status,'verified-offline-build');
+   assert.equal(op.checks[0].evidence.providerReceiptVerified,false);
+   assert.equal(op.allowsRelease,false);assert.equal(op.allowsMigration,false);assert.equal(op.allowsLegacyRollback,false);
+   assert.equal(op.checks.slice(1).every(c=>c.status==='blocked'),true);
+   for(const [patch,pattern] of [[{trustedKeySha256:'0'.repeat(64)},/untrusted/],[{receipt:{...receipt,expiresAt:'2026-12-29T12:02:00.000Z'}},/signature/],[{receipt:{...receipt,jobId:999}},/bound/],[{signature:'x'},/signature/]]){
+     await assert.rejects(assessV28OperationalAdmission({runEvidence,recovery:{...recovery,...patch},now:f.now}),pattern);
+   }
+   await assert.rejects(assessV28OperationalAdmission({runEvidence,recovery,now:Date.parse(receipt.expiresAt)}),/expired/);
+   await writeFile(join(dir,'README.md'),'tampered');
+   await assert.rejects(assessV28OperationalAdmission({runEvidence,recovery,now:f.now}),/byte mismatch/);
+ }finally{await rm(dir,{recursive:true,force:true});}
+
  assert.equal(combined.checks.filter(c=>c.status==='reported-pass').length,18); // fixture has no row parity
  for(const id of ['pre:legacy-runtime','post:compatible-runtime','restore:compatible-runtime'])
    assert.equal(combined.checks.find(c=>c.id===id).evidenceScope,'isolated-compiled-http');
