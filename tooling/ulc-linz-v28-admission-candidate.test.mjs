@@ -260,6 +260,8 @@ test('AP26.4c binds both diagnostic markers to actual run/job metadata and succe
  assert.equal(operational.checks.every(c=>c.status==='blocked'),true);
  assert.equal(operational.allowsMigration,false);
  await assert.rejects(assessV28OperationalAdmission({runEvidence:withCompiled(),now:f.now,recovery:{}}),/manifest not bound/);
+ await assert.rejects(assessV28OperationalAdmission({runEvidence:withCompiled(),now:f.now,githubRecovery:{zip:'x',bundle:'y'}}),/another or incomplete/);
+ await assert.rejects(assessV28OperationalAdmission({runEvidence:withCompiled(),now:f.now,recovery:{},githubRecovery:{}}),/ambiguous recovery/);
  const dir=await mkdtemp(join(tmpdir(),'ap24-operational-test-'));
  try{
    const bytes='export default {};';
@@ -328,4 +330,37 @@ test('AP26.4c isolated row parity covers all exact names, preserves duplicate ro
  assert.equal(report.checks.find(c=>c.id==='restore:row-parity').status,'reported-pass');
  assert.equal(report.allowsRestorePromotion,false);assert.equal(report.allowsRelease,false);
  assert.throws(()=>buildV28RehearsalMarker({...input,isolatedRowParityTables:81}),/invalid isolated row parity count/);
+});
+
+import childProcess from 'node:child_process';
+import {verifyV28GithubRecoveryEvidence} from './ulc-linz-v28-admission-candidate.mjs';
+test('GitHub recovery uses only the pinned historic proof and actual verifier, not pasted claims',t=>{
+ const binding={sourceSha:'97548a85a6825aced09be853b6829bd0d7f888e1',
+  planSha256:'82f18dedb934b3c375c80eb2ee9fac68977e43b9d87d614d6350b4339fbe4a06',
+  runId:52276665901,jobId:161666574001,proofSha256:'9338decee841f9e58db21859379e9c93ed57f426b999cb887b86cb47acf50c6f',
+  candidateJsSha256:'5d44e58ffa8780ddecdde54a2b0b9adce9bdb5f41b0e55cd1a1e986184516cc5',
+  manifestSha256:'5f74f0d02d61d555d2c49e775febbdfadb40a8065bcae3f706c814c6dedebc97',
+  observedAt:'2026-12-28T10:37:19.556Z',candidatePreCompatible:true,candidatePostCompatible:true,candidateRestoredPostCompatible:true};
+ const claim={status:'verified-offline-build',sourceSha:binding.sourceSha,artifactId:18042462766,expiresAt:'2027-01-27T20:38:50.862Z',
+  providerReceiptVerified:false,allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,allowsLegacyRollback:false};
+ const input={binding,githubRecovery:{zip:'/protected/original.zip',bundle:'/protected/attestation.jsonl'},now:Date.parse('2026-12-28T21:00:00Z')};
+ let calls=0,result=claim,failed=false;
+ t.mock.method(childProcess,'execFileSync',(exe,args,opts)=>{
+  calls++;assert.equal(exe,'python3');assert.match(args[0],/ulc-linz-production-only-recovery-attestation\.py$/);
+  assert.deepEqual(args.slice(1),['verify','--zip',input.githubRecovery.zip,'--bundle',input.githubRecovery.bundle,'--trusted-main-sha','595bce0eaa81d8945f6841d11807c005b4c2f23a']);
+  assert.equal(opts.timeout,120000);assert.equal(opts.shell,undefined);
+  if(failed)throw Error('signature rejected');return JSON.stringify(result);
+ });
+ for(const changed of [{sourceSha:'a'.repeat(40)},{proofSha256:'0'.repeat(64)},{candidateRestoredPostCompatible:false},{jobId:1},{planSha256:'f'.repeat(64)}])
+  assert.throws(()=>verifyV28GithubRecoveryEvidence({...input,binding:{...binding,...changed}}),/another or incomplete/);
+ assert.throws(()=>verifyV28GithubRecoveryEvidence({...input,githubRecovery:claim}),/ZIP and signed bundle/);
+ assert.throws(()=>verifyV28GithubRecoveryEvidence({...input,githubRecovery:{...input.githubRecovery,signerSourceSha:'a'.repeat(40)}}),/ZIP and signed bundle/);
+ assert.equal(calls,0);
+ const verified=verifyV28GithubRecoveryEvidence(input);
+ assert.equal(verified.status,'verified-offline-build');assert.equal(verified.allowsRelease,false);
+ assert.equal(verified.allowsRestorePromotion,false);assert.equal(verified.providerReceiptVerified,false);
+ for(const patch of [{sourceSha:'a'.repeat(40)},{artifactId:1},{allowsMigration:true},{extra:true},{expiresAt:'2026-12-28T20:00:00.000Z'}]){
+  result={...claim,...patch};assert.throws(()=>verifyV28GithubRecoveryEvidence(input),/foreign, expired or overclaimed/);
+ }
+ failed=true;assert.throws(()=>verifyV28GithubRecoveryEvidence(input),/cryptographic verification failed/);
 });

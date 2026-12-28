@@ -5,6 +5,8 @@ export {V28_EXPORT_SQL,V28_RETENTION_SQL,V28_ERASURE_RECONCILIATION_SQL};
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import childProcess from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH,reviewedUlcInventoryIdentity} from './ulc-linz-production-only-schema-catalog.mjs';
 import {buildUlcTransitionPlan,assessUlcTransitionObservations,combineUlcIsolatedTransitionReports,assessUlcOperationalTransition,ULC_TRANSITION_CHECKS} from './ulc-linz-production-only-transition-evidence.mjs';
 import {inspectV28BundleDirectory} from './ulc-linz-v28-offline-bundle-evidence.mjs';
@@ -344,10 +346,54 @@ export function assessV28RunEvidence({sourceSha,run,job,log,now}={}){
   }):null});
 }
 
+// Only the already tested AP24 build is covered by the independently reviewed
+// GitHub signer on Main. Never promote this historical proof to another HEAD.
+// The reviewed Python helper verifies ZIP bytes, every candidate file and the
+// signed predicate via gh attestation verify; no caller-supplied result or key.
+const githubRecoveryBinding=Object.freeze({
+  sourceSha:'97548a85a6825aced09be853b6829bd0d7f888e1',
+  planSha256:'82f18dedb934b3c375c80eb2ee9fac68977e43b9d87d614d6350b4339fbe4a06',
+  runId:52276665901,jobId:161666574001,
+  proofSha256:'9338decee841f9e58db21859379e9c93ed57f426b999cb887b86cb47acf50c6f',
+  candidateJsSha256:'5d44e58ffa8780ddecdde54a2b0b9adce9bdb5f41b0e55cd1a1e986184516cc5',
+  manifestSha256:'5f74f0d02d61d555d2c49e775febbdfadb40a8065bcae3f706c814c6dedebc97',
+  observedAt:'2026-12-28T10:37:19.556Z',
+  candidatePreCompatible:true,candidatePostCompatible:true,candidateRestoredPostCompatible:true
+});
+const githubRecoverySigner='595bce0eaa81d8945f6841d11807c005b4c2f23a';
+// Protected offline consumer only; ZIP and bundle are data, never executed.
+// Passing a JSON assertion instead of the original ZIP and signed bundle is
+// impossible. The signer digest is pinned here, not taken from operator input.
+export function verifyV28GithubRecoveryEvidence({binding,githubRecovery,now}={}){
+  if(!Number.isFinite(now)||!binding||!Object.entries(githubRecoveryBinding).every(([k,v])=>binding[k]===v))
+    stop('GitHub recovery proof belongs to another or incomplete tested source');
+  if(!githubRecovery||typeof githubRecovery!=='object'||Array.isArray(githubRecovery)||
+    Object.keys(githubRecovery).length!==2||!['zip','bundle'].every(k=>Object.hasOwn(githubRecovery,k)&&typeof githubRecovery[k]==='string'&&githubRecovery[k].length>0))
+    stop('GitHub recovery requires original ZIP and signed bundle only');
+  let value;
+  try{
+    const out=childProcess.execFileSync('python3',[fileURLToPath(new URL('./ulc-linz-production-only-recovery-attestation.py',import.meta.url)),
+      'verify','--zip',githubRecovery.zip,'--bundle',githubRecovery.bundle,'--trusted-main-sha',githubRecoverySigner],
+      {encoding:'utf8',timeout:120_000,maxBuffer:64*1024,stdio:['ignore','pipe','pipe']});
+    value=JSON.parse(out);
+  }catch{stop('GitHub recovery cryptographic verification failed');}
+  const expected={status:'verified-offline-build',sourceSha:githubRecoveryBinding.sourceSha,artifactId:18042462766,
+    providerReceiptVerified:false,allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,allowsLegacyRollback:false};
+  const expiry=Date.parse(value?.expiresAt);
+  if(!value||Object.keys(value).length!==Object.keys(expected).length+1||
+    !Object.entries(expected).every(([k,v])=>value[k]===v)||!Number.isFinite(expiry)||
+    new Date(expiry).toISOString()!==value.expiresAt||now>=expiry)
+    stop('GitHub recovery verification returned foreign, expired or overclaimed evidence');
+  return Object.freeze({...value,planSha256:binding.planSha256,candidateJsSha256:binding.candidateJsSha256,
+    manifestSha256:binding.manifestSha256,allFilesSha256:'b4e03c0deb0b8b2bccb1d15d37b6a9481303f7f7d39214fb5e43b9f0b93a9b6b',
+    signerSourceSha:githubRecoverySigner,zipSha256:'313af29cea380533de2c7cf105e06990a86351e3c882d240d1687bb1c867b8cd'});
+}
+
 // Protected caller must authenticate GitHub run/job/logs and retrieve the
 // exact retained candidate. No credentials, upload, deployment or DB access
 // here. An offline receipt is intentionally distinct from the LIVE receipt.
-export async function assessV28OperationalAdmission({runEvidence,preRestore,postRestore,recovery,now}={}){
+export async function assessV28OperationalAdmission({runEvidence,preRestore,postRestore,recovery,githubRecovery,now}={}){
+  if(recovery!==undefined&&githubRecovery!==undefined)stop('ambiguous recovery proof mechanisms');
   const isolated=assessV28RunEvidence({...runEvidence,now});
   const plan=buildV28TransitionPlan(runEvidence.sourceSha);
   let input;
@@ -365,5 +411,12 @@ export async function assessV28OperationalAdmission({runEvidence,preRestore,post
     input={receipt:recovery.receipt,signature:recovery.signature,publicKey:recovery.publicKey,
       trustedKeySha256:recovery.trustedKeySha256,proof:{...binding,allFilesSha256:actual.allFilesSha256}};
   }
-  return assessUlcOperationalTransition({plan,isolated,preRestore,postRestore,recovery:input,now});
+  const admission=assessUlcOperationalTransition({plan,isolated,preRestore,postRestore,recovery:input,now});
+  if(githubRecovery===undefined)return admission;
+  const evidence=verifyV28GithubRecoveryEvidence({binding:isolated.offlineRecoveryBinding,githubRecovery,now});
+  // The generic assessor remains fail-closed. Replace precisely its offline
+  // recovery diagnostic after real signature verification, never any stage.
+  const checks=Object.freeze(admission.checks.map(check=>check.id==='recovery:verified-compatible-build'?
+    Object.freeze({...check,status:'verified-offline-build',reason:'LIVE_PROVIDER_BINDING_STILL_REQUIRED',evidence}):check));
+  return Object.freeze({...admission,checks});
 }

@@ -161,3 +161,22 @@ Alle bestehenden Rollen-/Audit-/Tenant-/Privacy-/Release-Sperren bleiben.
 Keine neue Action, keine produktive Migration, kein Merge nach Main,
 Deployment oder Codex-Auftrag. Unabhängiger Review und alle aktuellen
 Betriebsbelege bleiben offen.
+
+
+## AP24 – verified historical recovery attestation and operational handoff (28.12.2026)
+
+- Existing exact CI #7623, source `97548a85a6825aced09be853b6829bd0d7f888e1`, job 161666574001, original ZIP 18042462766. SHA-256 `313af29cea380533de2c7cf105e06990a86351e3c882d240d1687bb1c867b8cd`. The unmodified original archive was privately retained and its byte count, ZIP inventory, manifest and every candidate file digest rechecked against the reviewed helper. GitHub's original artifact expires 2027-01-04 10:37 UTC; the signature claim expires 2027-01-27 20:38 UTC. Do not modify the ZIP.
+- [Protected signing run #2](https://github.com/martinirrgeher-cloud/appbasis/actions/runs/52380861738) passed all steps on exact reviewed Main `595bce0eaa81d8945f6841d11807c005b4c2f23a`; operator m4-dr approval confirmed. [GitHub attestation 88043421](https://github.com/martinirrgeher-cloud/appbasis/attestations/88043421) is stored in the repository; the signed custom recovery-verification predicate was cryptographically verified. Main CI #7627 / Source Policy #300 PASS. No original-build provenance, live receipt or operator release authority claimed.
+- The existing `assessV28OperationalAdmission` accepts `githubRecovery: {zip, bundle}` instead of the legacy Ed25519 `recovery` input. Use the original ZIP and signed Sigstore bundle downloaded from the exact GitHub attestation, with the reviewed Python verifier, a compatible GitHub CLI and protected operator context. The caller must supply authenticated raw original run/job metadata and logs, and actual verification time. The verifier pins the exact historical code, plan, run/job, proof/JS/manifest digests, three compatible-runtime results, repository, signer SHA, ZIP inventory and custom claim; it rejects unsigned assertions, other source SHAs and competing proof mechanisms. Only the recovery diagnostic can become `verified-offline-build`; all operational stage flags remain false. The former Ed25519 verifier remains unchanged.
+- Replay of the original four CI markers and actual raw run/job data yields 20/24 isolated reported-pass. Targeted Node and Python tests exercise successor/foreign source, malformed output, expiry, rejected signatures and the existing Ed25519 path. The local integration replay substitutes the already separately verified result at the subprocess boundary; it is not a second cryptographic verification. This source-only consumer change has not rebuilt or newly attested its successor HEAD. Do not claim the historical attestation covers later source or a substitute bundle.
+
+### Remaining operational evidence (one sequence, not more CI refactoring)
+
+| Evidence | Earliest truthful completion | Existing evidence / action |
+|---|---|---|
+| Recovery build | Historical exact candidate only | Attestation above; verify original ZIP plus signed bundle through the protected consumer. A different candidate/HEAD needs its own exact binding; no automatic transfer. |
+| Authenticated V28 archive | After authorized V28 migration, before feature release | Reuse existing K2 archive and isolated restore verifier; require exact 82-table scope, checkpoint, archive identity, ACL/tenant parity and current provider receipt. Prior synthetic archive and V27 archive are not that receipt. |
+| Full eight-owner privacy/erasure | Protected operator assessment against actual authorized target | Reuse eight-owner diagnostics, exact linked deletion marker and global actor reconciliation; complete human free-text, audit-retention and media absence review. No personal data in GitHub evidence. |
+| Restored erasure | After exact authenticated V28 archive restore | Bind deletion ledger cutoff and reapply later deletions; verify all eight owner scopes, actor reconciliation, free text, audit retention and media absence on the isolated restored database. No promotion. |
+
+Pre-migration requirements remain a reviewed exact AP24 source, live compatible Worker-first bridge, current signed provider binding and fresh encrypted V27 checkpoint with verified isolated recovery. The V28 feature seal remains null; all migration/promotion/release decisions are separate. No workflow definition, production runtime, migration, credentials or provider settings changed here.
