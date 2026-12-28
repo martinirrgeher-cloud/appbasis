@@ -228,9 +228,8 @@ test("V27 release keeps source review, signed lineage and read-only separate ret
 });
 
 
-// Keep this guard with the release policy so new direct source dependencies
-// cannot silently fall outside either automatic source-policy trigger.
-test("B42-P1 source policy covers every direct local import on PR and main push",()=>{
+// Preserve the protected-path contract while making the PR check always present.
+test("B42-P1 source policy covers every direct local import and completes on unrelated PRs",async()=>{
   const entrypoints=[
     "tooling/ulc-linz-production-only-release.mjs",
     "tooling/ulc-linz-release-v2-admission.mjs",
@@ -245,25 +244,70 @@ test("B42-P1 source policy covers every direct local import on PR and main push"
     assert.ok(deps.has(sentinel),"Expected direct-import sentinel: "+sentinel);
   }
   const triggers=policy.slice(policy.indexOf("\non:\n"),policy.indexOf("\npermissions:"));
-  for(const event of ["pull_request","push"]){
-    const block=triggers.match(new RegExp("^  "+event+":\\n([\\s\\S]*?)(?=^  \\w+:|(?![\\s\\S]))","m"));
-    assert.ok(block,"Missing source-policy event: "+event);
-    // Only the explicit paths and single-segment '*' patterns used here
-    // are supported; fail closed if the policy's filter syntax changes.
-    const lines=block[1].split("\n");
-    assert.equal(lines[0],"    branches: [main]","Source-policy branch scope changed: "+event);
-    const start=lines.findIndex(line=>line==="    paths:");
-    assert.ok(start>=0,"Missing paths filter: "+event);
-    assert.ok(!lines.some(line=>line.trim().startsWith("paths-ignore:")));
-    const filterPaths=lines.slice(start+1).filter(line=>line.trim()).map(line=>{
-      const match=line.match(/^      - "([A-Za-z0-9._/*-]+)"$/);
-      assert.ok(match&&!match[1].includes("**"),"Unsupported path filter: "+line);
-      return match[1];
-    });
-    assert.deepEqual(filterPaths,SOURCE_POLICY_PATHS,"Release admission and "+event+" path filters differ");
-    const uncovered=[...deps].filter(path=>!requiresSourcePolicy([{path}])).sort();
-    assert.deepEqual(uncovered,[],"Uncovered "+event+" source-policy dependencies: "+uncovered.join(", "));
+  assert.match(triggers,/^\non:\n  pull_request:\n    branches: \[main\]\n  push:/);
+  const push=triggers.match(/^  push:\n    branches: \[main\]\n    paths:\n([\s\S]+)$/m);
+  assert.ok(push,"Missing main-push path filter");
+  const filterPaths=push[1].trimEnd().split("\n").map(line=>{
+    const match=line.match(/^      - "([A-Za-z0-9._/*-]+)"$/);
+    assert.ok(match&&!match[1].includes("**"),"Unsupported path filter: "+line);
+    return match[1];
+  });
+  assert.deepEqual(filterPaths,SOURCE_POLICY_PATHS,"Release admission and push path filters differ");
+  assert.deepEqual([...deps].filter(path=>!requiresSourcePolicy([{path}])).sort(),[],
+    "Uncovered source-policy dependencies");
+  assert.match(policy,/^  source-policy-no-provider:\n/m);
+  const steps=policy.slice(policy.indexOf("\n    steps:\n")).split(/^      - /m).slice(1);
+  assert.match(steps[0],/^uses: actions\/checkout@/);
+  assert.match(steps[1],/^name: Determine source-policy applicability[\s\S]*?\n        id: scope\n/);
+  assert.equal(steps.length,7);
+  for(const step of steps.slice(2)){
+    assert.match(step,/^        if: steps\.scope\.outputs\.required != 'false'$/m);
   }
+  // Execute the actual dependency-free workflow classifier against real Git
+  // history, not a second hand-written matcher. Failure must not mean skip.
+  const source=steps[1].match(/node --input-type=module <<'JS'\n([\s\S]*?)\n          JS/);
+  assert.ok(source,"Missing executable scope classifier");
+  const {mkdtempSync,mkdirSync,writeFileSync,rmSync,renameSync}=await import("node:fs");
+  const {tmpdir}=await import("node:os");
+  const {dirname}=await import("node:path");
+  const {execFileSync,spawnSync}=await import("node:child_process");
+  const dir=mkdtempSync(join(tmpdir(),"b42-source-scope-"));
+  const file=join(dir,".github/workflows/ulc-linz-production-only-source-policy.yml");
+  const output=join(dir,".git","scope-output");
+  const git=(...args)=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+  const write=(path,data)=>{const target=join(dir,path);mkdirSync(dirname(target),{recursive:true});writeFileSync(target,data);};
+  const commit=message=>{git("add","-A");git("commit","-qm",message);return git("rev-parse","HEAD");};
+  const scope=(base,head,event="pull_request")=>{
+    rmSync(output,{force:true});
+    const result=spawnSync(process.execPath,["--input-type=module"],{
+      cwd:dir,input:source[1],encoding:"utf8",env:{...process.env,
+        GITHUB_EVENT_NAME:event,PR_BASE_SHA:base,PR_HEAD_SHA:head,GITHUB_OUTPUT:output},
+    });
+    if(result.status!==0) return {status:result.status,stderr:result.stderr};
+    return {status:result.status,output:readFileSync(output,"utf8").trim()};
+  };
+  try{
+    git("init","-q");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture");
+    git("config","commit.gpgsign","false");
+    write(".github/workflows/ulc-linz-production-only-source-policy.yml",policy);
+    write("tooling/ulc-linz-production-only-fixture.mjs","protected");
+    const base=commit("base");
+    write("docs/unrelated.md","unrelated");
+    write("tooling/ulc-linz-production-only-sub/file.mjs","nested, not matched by single star");
+    const ordinary=commit("ordinary");
+    assert.deepEqual(scope(base,ordinary),{status:0,output:"required=false"});
+    write("packages/database/src/node-runtime.mjs","exact protected path");
+    const sensitive=commit("sensitive");
+    assert.deepEqual(scope(ordinary,sensitive),{status:0,output:"required=true"});
+    renameSync(join(dir,"tooling/ulc-linz-production-only-fixture.mjs"),join(dir,"tooling/unrelated.mjs"));
+    const renamed=commit("rename out of protected scope");
+    assert.deepEqual(scope(sensitive,renamed),{status:0,output:"required=true"});
+    assert.deepEqual(scope("","", "push"),{status:0,output:"required=true"});
+    assert.notEqual(scope("bad",renamed).status,0);
+    assert.notEqual(scope("f".repeat(40),renamed).status,0);
+    writeFileSync(file,policy.replace("    paths:\n","    paths-ignore:\n"));
+    assert.notEqual(scope(base,ordinary).status,0);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 

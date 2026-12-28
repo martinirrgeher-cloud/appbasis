@@ -4,40 +4,6 @@ name: ULC Permanent Production-only Source Policy (NO DEPLOY)
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "tooling/ulc-linz-production-only-*.mjs"
-      - "tooling/ulc-linz-release-v2-admission*.mjs"
-      - "apps/ulc-linz/worker/ap15-schema-readiness.ts"
-      - "apps/ulc-linz/worker/registration-calendar-activation.ts"
-      - "apps/ulc-linz/worker/role-profile-schema-readiness.ts"
-      - "apps/ulc-linz/worker/videolab-schema-readiness.ts"
-      - "packages/database/src/node-runtime.mjs"
-      - "tooling/appbasis-release-v2-risk.mjs"
-      - "tooling/ulc-linz-ap15-restore-shape.mjs"
-      - "tooling/ulc-linz-f11-reviewed-cumulative-bridge.mjs"
-      - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
-      - "tooling/ulc-linz-m5-provider-receipt-validation.mjs"
-      - "tooling/ulc-linz-k2-restore-proof.mjs"
-      - ".github/workflows/ulc-linz-k2-offline-restore.yml"
-      - "apps/ulc-linz/privacy/m5-provider-compliance-inventory.json"
-      - "tooling/ulc-linz-release-provenance.mjs"
-      - "tooling/ulc-linz-t41-production-evidence.mjs"
-      - "tooling/ulc-linz-t45-worker-only-release.mjs"
-      - "tooling/ulc-linz-t54-production-readiness.mjs"
-      - "tooling/ulc-linz-v2-reviewed-retirement-bridge.mjs"
-      - "tooling/ulc-linz-v27-release-readiness.mjs"
-      - "tooling/ulc-linz-v27-retention-hyperdrive.mjs"
-      - "tooling/ulc-linz-v28-*.mjs"
-      - "apps/ulc-linz/worker/v28-*.ts"
-      - "apps/ulc-linz/worker/athlete-v28-*.ts"
-      - "apps/ulc-linz/worker/athlete-module-delegation*.ts"
-      - "apps/ulc-linz/test/athlete-v28-*.test.ts"
-      - "apps/ulc-linz/tsconfig.json"
-      - "apps/ulc-linz/tsconfig.postgres-test.json"
-      - ".github/workflows/ulc-linz-production-only-*.yml"
-      - "docs/ulc-linz/B12-PERMANENT-PRODUCTION-ONLY-RELEASE.md"
-      - "releases/ulc-linz/production-only/current.json"
-      - "tooling/fixtures/ulc-linz-production-only-first-release.json"
   push:
     branches: [main]
     paths:
@@ -91,21 +57,67 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Determine source-policy applicability (no dependency install)
+        id: scope
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { spawnSync } from 'node:child_process';
+          const workflow = '.github/workflows/ulc-linz-production-only-source-policy.yml';
+          let required = true;
+          if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
+            const base = process.env.PR_BASE_SHA;
+            const head = process.env.PR_HEAD_SHA;
+            if (![base, head].every(sha => /^[0-9a-f]{40}$/.test(sha ?? ''))) {
+              throw Error('Missing exact PR base/head');
+            }
+            // The retained main-push filter is the single list; B42-P1
+            // checks its equivalence with the release-admission classifier.
+            const block = readFileSync(workflow, 'utf8').match(/^  push:\n    branches: \[main\]\n    paths:\n((?:      - "[A-Za-z0-9._/*-]+"\n)+)(?=\npermissions:)/m);
+            if (!block) throw Error('Missing or unsupported source-policy paths');
+            const paths = block[1].trimEnd().split('\n').map(line => line.match(/^      - "([^"]+)"$/)[1]);
+            if (paths.some(path => path.includes('**'))) throw Error('Unsupported recursive path glob');
+            const pathspecs = [...new Set([...paths, workflow])].map(path =>
+              path.includes('*') ? ':(glob)' + path : ':(literal)' + path);
+            // Three-dot compares the actual PR delta, not the pre-existing
+            // changes on main. Disable rename detection so both paths count.
+            const changed = spawnSync('git', ['diff', '--quiet', '--no-ext-diff', '--no-renames',
+              base + '...' + head, '--', ...pathspecs], { stdio: 'inherit' });
+            if (changed.error || ![0, 1].includes(changed.status)) {
+              throw Error('Source-policy change detection failed');
+            }
+            required = changed.status === 1;
+          } else if (process.env.GITHUB_EVENT_NAME !== 'push') {
+            throw Error('Unexpected source-policy event');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, 'required=' + required + '\n');
+          console.log(required ? 'Source policy required' : 'Source policy not applicable: no protected path changed');
+          JS
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        if: steps.scope.outputs.required != 'false'
         with:
           version: 11.21.0
           run_install: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.scope.outputs.required != 'false'
         with:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - name: Install pinned dependencies BEFORE import-chain tests
+        if: steps.scope.outputs.required != 'false'
         run: pnpm install --frozen-lockfile
       - name: Parse EXACT workflow YAML without executing it
+        if: steps.scope.outputs.required != 'false'
         run: |
           ruby -e "require 'yaml'; ARGV.each { |p| YAML.parse_file(p) }" .github/workflows/ulc-linz-production-only-release.yml .github/workflows/ulc-linz-production-only-reconcile.yml .github/workflows/ulc-linz-production-only-ap20-decision.yml
       - name: Test provider-free operator, source, route, saved-state and deployment fences
+        if: steps.scope.outputs.required != 'false'
         run: |
           set -euo pipefail
           node --check tooling/ulc-linz-production-only-reconcile.mjs
