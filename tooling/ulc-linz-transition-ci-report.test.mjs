@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
-import {assessCompiledTransitionMatrix,summarizeTransitionCi,readUniqueTransitionMarker} from "./ulc-linz-transition-ci-report.mjs";
+import {assessCompiledTransitionMatrix,summarizeTransitionCi,readUniqueTransitionMarker,compiledTransitionCheckIds} from "./ulc-linz-transition-ci-report.mjs";
 
 const sourceSha="a".repeat(40),old="b".repeat(64),candidate="c".repeat(64);
 const hash=value=>createHash("sha256").update(value).digest("hex");
@@ -48,6 +48,15 @@ test("a fresh restored database and complete row parity prove isolated compiled 
   const compatibility=assessCompiledTransitionMatrix(args);
   assert.equal(compatibility.candidateRestoredPostCompatible,true);
   assert.equal(compatibility.verifiedRecoveryBuild,false);
+  assert.deepEqual(compiledTransitionCheckIds(compatibility),["pre:legacy-runtime","post:compatible-runtime","restore:compatible-runtime"]);
+  const aclParity={sha256:"e".repeat(64),tableCount:12,tenantFenceVerified:true,driftDenied:true};
+  const ownerReview={owners:8,sourceAndRestoredDiagnosticMatch:true,fullErasureVerified:false,humanReviewRequired:true};
+  const expanded=assessCompiledTransitionMatrix({...args,matrix:{...restored,isolatedRestore:{...restored.isolatedRestore,aclParity,ownerReview}}});
+  assert.deepEqual(compiledTransitionCheckIds(expanded),["pre:legacy-runtime","post:compatible-runtime","restore:compatible-runtime","restore:acl-and-tenant-fence"]);
+  assert.equal(expanded.restoredOwnerDiagnosticParity,true);
+  assert.equal(expanded.fullErasureVerified,false);
+  assert.throws(()=>assessCompiledTransitionMatrix({...args,matrix:{...restored,isolatedRestore:{...restored.isolatedRestore,aclParity:{...aclParity,driftDenied:false}}}}),/ACL evidence/);
+  assert.throws(()=>assessCompiledTransitionMatrix({...args,matrix:{...restored,isolatedRestore:{...restored.isolatedRestore,ownerReview:{...ownerReview,fullErasureVerified:true}}}}),/owner diagnostic/);
   assert.equal(summarizeTransitionCi({...outcomes,compatibility}).releaseAdmission,"BLOCKED");
   for(const field of [{rowParityTables:11},{restoredDatabaseOid:"100"},{archiveSha256:"bad"}])assert.throws(()=>assessCompiledTransitionMatrix({...args,matrix:{...restored,isolatedRestore:{...restored.isolatedRestore,...field}}}),/recovery evidence/);
   assert.throws(()=>assessCompiledTransitionMatrix({...args,matrix:{...restored,matrix:restored.matrix.slice(0,5)}}),/recovery evidence/);

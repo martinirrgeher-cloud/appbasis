@@ -236,6 +236,38 @@ test('AP26.4c binds both diagnostic markers to actual run/job metadata and succe
  const log='2026-12-27T12:00:00Z # AP24 V28 ISOLATED PG18 EVIDENCE '+JSON.stringify(proof)+'\n2026-12-27T12:00:00Z # ULC_TRANSITION_OBSERVATIONS_V1 '+JSON.stringify(marker);
  const f={sourceSha,run,job,log,now:Date.parse(observedAt)+120000};
  assert.equal(assessV28RunEvidence(f).status,'blocked');
+ const plan=buildV28TransitionPlan(sourceSha);
+ const row=(bundle,schema,n)=>({bundle,schema,session:n,protectedRead:n});
+ const matrix={candidateSourceSha:sourceSha,candidateJsSha256:'d'.repeat(64),exactHistoricJs:true,exactCandidateJs:true,
+   isolatedPostgres:true,syntheticSignedSession:true,outboundRequests:0,allowsRelease:false,allowsMigration:false,allowsLegacyRollback:false,
+   candidateSigned:false,currentProviderReceiptVerified:false,old82Compatible:false,candidate82Compatible:true,
+   matrix:[row('historical',81,200),row('candidate',81,200),row('historical',82,500),row('candidate',82,200),row('candidate',81,200),{...row('candidate',82,200),restored:true,validSignIn:200}],
+   isolatedRestore:{archiveSha256:'e'.repeat(64),sourceDatabaseOid:'10',restoredDatabaseOid:'11',rowParityTables:82}};
+ const report={formatVersion:1,sourceSha,software:'PASS',infrastructure:'PASS',compiled:'PASS',releaseAdmission:'BLOCKED',
+   allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,compatibility:{scope:'isolated-compiled-http',sourceSha,planSha256:plan.planSha256,
+   historicalPreCompatible:true,candidatePreCompatible:true,historicalPostCompatible:false,candidatePostCompatible:true,candidatePreAfterReversal:true,
+   candidateRestoredPostCompatible:true,verifiedRecoveryBuild:false,evidenceAuthenticated:false,allowsRelease:false}};
+ const steps=[...job.steps,{name:'Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL',status:'completed',conclusion:'success',started_at:'2026-12-27T12:01:00Z',completed_at:'2026-12-27T12:01:30Z'},
+ {name:'Report software verification and enforce separate transition admission',status:'completed',conclusion:'failure',started_at:'2026-12-27T12:01:30Z',completed_at:'2026-12-27T12:02:00Z'}];
+ const withCompiled=(m=matrix,r=report)=>({...f,job:{...job,steps},log:log+'\n2026-12-27T12:01:20Z AP24 COMPILED HTTP MATRIX '+JSON.stringify(m)+'\n2026-12-27T12:01:45Z ULC_TRANSITION_CI_REPORT_V1 '+JSON.stringify(r)});
+ const combined=assessV28RunEvidence(withCompiled());
+ assert.equal(combined.scope,'isolated-transition');
+ assert.equal(combined.checks.filter(c=>c.status==='reported-pass').length,18); // fixture has no row parity
+ for(const id of ['pre:legacy-runtime','post:compatible-runtime','restore:compatible-runtime'])
+   assert.equal(combined.checks.find(c=>c.id===id).evidenceScope,'isolated-compiled-http');
+ for(const id of ['backup:authenticated-archive','post:privacy-erasure-all-owners','restore:erasure-reconciliation','recovery:verified-compatible-build'])
+   assert.equal(combined.checks.find(c=>c.id===id).status,'blocked');
+ const withAcl={...matrix,isolatedRestore:{...matrix.isolatedRestore,aclParity:{sha256:'f'.repeat(64),tableCount:82,tenantFenceVerified:true,driftDenied:true}}};
+ const aclReport={...report,compatibility:{...report.compatibility,restoredAclAndTenantFence:true}};
+ assert.equal(assessV28RunEvidence(withCompiled(withAcl,aclReport)).checks.find(c=>c.id==='restore:acl-and-tenant-fence').status,'reported-pass');
+ assert.throws(()=>assessV28RunEvidence(withCompiled(matrix,aclReport)),/contradictory/);
+ const digestReport={...report,compatibility:{...report.compatibility,matrixSha256:createHash('sha256').update(JSON.stringify(matrix)).digest('hex'),manifestSha256:'a'.repeat(64)}};
+ assert.equal(assessV28RunEvidence(withCompiled(matrix,digestReport)).scope,'isolated-transition');
+ assert.throws(()=>assessV28RunEvidence(withCompiled({...matrix,candidateJsSha256:'b'.repeat(64)},digestReport)),/digest mismatch/);
+ assert.throws(()=>assessV28RunEvidence(withCompiled({...matrix,candidateSourceSha:'c'.repeat(40)})),/binding/);
+ assert.throws(()=>assessV28RunEvidence(withCompiled(matrix,{...report,allowsRelease:true})),/binding/);
+ assert.throws(()=>assessV28RunEvidence({...withCompiled(),log:withCompiled().log+'\n2026-12-27T12:01:20Z AP24 COMPILED HTTP MATRIX '+JSON.stringify(matrix)}),/ambiguous/);
+
  assert.throws(()=>assessV28RunEvidence({...f,run:{...run,run_attempt:2}}),/provenance/);
  assert.throws(()=>assessV28RunEvidence({...f,log:log+'\n'+log}),/ambiguous/);
  assert.throws(()=>assessV28RunEvidence({...f,log:log.replace('"fullWorkerCompatibilityVerified":false','"fullWorkerCompatibilityVerified":true')}),/digest or timing/);

@@ -342,3 +342,50 @@ Lesezugriffsprüfungen vereinheitlicht und der tatsächliche B36-SQL-Pfad
 verwendet denselben Testhelfer. Keine Änderung der Worker-, Datenbank-,
 CI- oder Release-Konfiguration. Sechs gezielte native Tests und
 zusätzlicher echter Erasure-SQL-Pfad lokal PASS; vollständige CI offen.
+
+
+### AP26.4c – gebündelter Nachweisabschluss
+
+CI #7620 auf 83d41866e1d7: Quality Gate PASS (1.735 bestandene
+ULC-Tests), reguläre PG-Software, Infrastruktur, kompilierte
+V27/V28/Restore-Matrix und 82-Tabellen-Zeilenparität PASS;
+der finale operative Admission-STOP ist weiterhin notwendig.
+
+Die gemeinsame Auswertung liest die vorhandenen, eindeutigen
+K2- und HTTP-/Report-Marker aus demselben exakten GitHub-Run/Job.
+Zeitfenster, Source-/Plan-Bindung, positive HTTP-Ergebnisse und
+Archiv-/Datenbankwechsel sind zwingend. Für neue Reports zusätzlich
+Matrix- und Manifest-Digest. Die beiden isolierten Umgebungen
+werden getrennt geprüft; im gemeinsamen Ergebnis gibt es höchstens
+einen positiven Beleg pro semantischem Check. Die drei belegten
+Runtime-IDs können bereits aus #7620 übernommen werden
+(pre:legacy-runtime, post:compatible-runtime, restore:compatible-runtime).
+Keine neue Ausführung und keine nachträgliche Authentifizierung
+oder Release-Erlaubnis durch einen lokalen Report.
+
+Restpunkte und Grenzen:
+- restore:acl-and-tenant-fence: dieselbe bestehende kompilierte
+  Fixture vergleicht Eigentümer und normalisierte Objekt-, Spalten-,
+  Schema-, Funktions- und Default-ACLs vor/nach tatsächlichem
+  Restore im selben isolierten Cluster. Wiederholte echte
+  ACL-/Tenant-Trigger-Negativkontrollen; erst erfolgreicher neuer
+  Test liefert den vierten isolierten HTTP-Beleg. Kein Beleg
+  produktiver Original-ACLs.
+- post:privacy-erasure-all-owners / restore:erasure-reconciliation:
+  bestehender acht-Owner-Inspector auf derselben synthetischen
+  Quelle und deren Restore, Link-/Fremdmandant-Negativprüfung,
+  Vergleich des gesamten Diagnoseergebnisses; vorhandene V28-K2
+  lokale/globale Actor-Reconciliation bleibt erhalten. Frei­text,
+  Rechtsgrundlage der Audit-Aufbewahrung, Provider-Medien und
+  vollständige Owner-Löschbestätigung fehlen weiterhin. Kein
+  positiver Pflichtcheck aus bloßer Diagnoseparität.
+- recovery:verified-compatible-build: kompatibles exaktes JS ist
+  isoliert bewiesen; signierter, operativ verifizierter Recovery-Build
+  und Provider-/Receipt-Bindung erfordern gesonderte Betreiberfreigabe.
+- backup:authenticated-archive: vorhandene isolierte Archive nicht
+  als geschütztes authentifiziertes Betriebsarchiv ausgeben.
+  Bestehenden K2-Verifier erst mit geschütztem Betreiber-GO verwenden.
+
+Kein CI-Workflow-Umbau, Runtime-Siegel, Merge, Deployment oder
+Produktivmigration. Der historische Worker bleibt auf V28 inkompatibel;
+ein Legacy-Rollback nach V28 ist nicht freigegeben.

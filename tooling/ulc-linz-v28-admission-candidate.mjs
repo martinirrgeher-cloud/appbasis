@@ -6,7 +6,8 @@ export {V28_EXPORT_SQL,V28_RETENTION_SQL,V28_ERASURE_RECONCILIATION_SQL};
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH,reviewedUlcInventoryIdentity} from './ulc-linz-production-only-schema-catalog.mjs';
-import {buildUlcTransitionPlan,assessUlcTransitionObservations,ULC_TRANSITION_CHECKS} from './ulc-linz-production-only-transition-evidence.mjs';
+import {buildUlcTransitionPlan,assessUlcTransitionObservations,combineUlcIsolatedTransitionReports,ULC_TRANSITION_CHECKS} from './ulc-linz-production-only-transition-evidence.mjs';
+import {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
 import {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 export {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL};
 export const V28_SQL = 'apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql';
@@ -267,5 +268,70 @@ export function assessV28RunEvidence({sourceSha,run,job,log,now}={}){
      (marker.observations.some(r=>r?.checkId==='restore:row-parity')!==(proof?.isolatedRowParityTables===82))||marker.observations.some(r=>r?.proofSha256!==sha256(JSON.stringify(proof))||
        !Number.isFinite(Date.parse(r?.observedAt))||Date.parse(r.observedAt)<started||Date.parse(r.observedAt)>completed+1000))
     stop('isolated proof digest or timing mismatch');
-  return assessV28RehearsalMarker(marker,{sourceSha,runId:run.id,jobId:job.id,now});
+  const postgres=assessV28RehearsalMarker(marker,{sourceSha,runId:run.id,jobId:job.id,now});
+  // Old runs may contain only the original isolated PostgreSQL evidence.
+  // Never infer a compiled result from successful SQL/source-only probes.
+  const plan=buildV28TransitionPlan(sourceSha);
+  const optionalMarker=prefix=>{
+    // Ignore shell command echoes, never actual JSON marker duplicates.
+    const rows=log.split(/\r?\n/).filter(line=>line.includes(prefix+"{"));
+    if(rows.length===0)return null;
+    if(rows.length!==1)stop('ambiguous compiled evidence marker');
+    const line=rows[0],at=Date.parse(line.split(" ")[0]);
+    try{return {data:JSON.parse(line.slice(line.indexOf(prefix)+prefix.length).trim()),at};}
+    catch{stop('invalid compiled evidence marker');}
+  };
+  const matrix=optionalMarker('AP24 COMPILED HTTP MATRIX '),report=optionalMarker('ULC_TRANSITION_CI_REPORT_V1 ');
+  if(!matrix&&!report)return postgres;
+  const step=(name,expected)=>{
+    const matches=job.steps.filter(s=>s.name===name);
+    if(matches.length!==1||matches[0].status!=='completed'||matches[0].conclusion!==expected)stop('compiled step not verified');
+    const start=Date.parse(matches[0].started_at),end=Date.parse(matches[0].completed_at);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)stop('invalid compiled step timing');
+    return [start,end];
+  };
+  const http=step('Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL','success');
+  const final=step('Report software verification and enforce separate transition admission','failure');
+  if(!matrix||!report||!Number.isFinite(matrix.at)||!Number.isFinite(report.at)||matrix.at<http[0]||matrix.at>http[1]+1000||
+    report.at<final[0]||report.at>final[1]+1000||report.at<matrix.at||report.at>now)stop('compiled marker timing mismatch');
+  const m=matrix.data,r=report.data,c=r?.compatibility;
+  if(r?.formatVersion!==1||r.sourceSha!==sourceSha||r.software!=='PASS'||r.infrastructure!=='PASS'||r.compiled!=='PASS'||
+    r.releaseAdmission!=='BLOCKED'||r.allowsRelease!==false||r.allowsMigration!==false||r.allowsRestorePromotion!==false||
+    c?.scope!=='isolated-compiled-http'||c.sourceSha!==sourceSha||c.planSha256!==plan.planSha256||
+    c.evidenceAuthenticated!==false||c.verifiedRecoveryBuild!==false||c.allowsRelease!==false||
+    m?.candidateSourceSha!==sourceSha||!(/^[a-f0-9]{64}$/).test(m.candidateJsSha256??'')||
+    m.exactHistoricJs!==true||m.exactCandidateJs!==true||m.isolatedPostgres!==true||m.syntheticSignedSession!==true||
+    m.outboundRequests!==0||m.allowsRelease!==false||m.allowsMigration!==false||m.allowsLegacyRollback!==false||
+    m.candidateSigned!==false||m.currentProviderReceiptVerified!==false||!Array.isArray(m.matrix)||![5,6].includes(m.matrix.length))
+    stop('compiled evidence binding mismatch');
+  const expected=[['historical',plan.preTables],['candidate',plan.preTables],['historical',plan.postTables],['candidate',plan.postTables],['candidate',plan.preTables]];
+  if(m.matrix.length===6)expected.push(['candidate',plan.postTables]);
+  if(expected.some(([bundle,schema],i)=>m.matrix[i]?.bundle!==bundle||m.matrix[i].schema!==schema||
+    (i===5?m.matrix[i].restored!==true:m.matrix[i].restored!==undefined)))stop('compiled matrix phase mismatch');
+  const pass=row=>row?.session===200&&row?.protectedRead===200;
+  const [oldPre,newPre,oldPost,newPost,newBack,restored]=m.matrix;
+  const restore=m.isolatedRestore,acl=restore?.aclParity,owners=restore?.ownerReview;
+  if(c.matrixSha256!==undefined||c.manifestSha256!==undefined){
+    if(c.matrixSha256!==sha256(JSON.stringify(m))||!/^[a-f0-9]{64}$/.test(c.manifestSha256??''))stop('compiled matrix digest mismatch');
+  }
+  if(owners!==undefined&&(!restored||owners.owners!==8||owners.sourceAndRestoredDiagnosticMatch!==true||owners.fullErasureVerified!==false||owners.humanReviewRequired!==true))stop('invalid owner diagnostic');
+  if((c.restoredOwnerDiagnosticParity===true)!==(owners!==undefined)||c.fullErasureVerified===true)stop('contradictory owner diagnostic');
+  if(restored&&(!/^[a-f0-9]{64}$/.test(restore?.archiveSha256??'')||!/^\d+$/.test(restore?.sourceDatabaseOid??'')||
+    !/^\d+$/.test(restore?.restoredDatabaseOid??'')||restore.sourceDatabaseOid===restore.restoredDatabaseOid||
+    restore.rowParityTables!==plan.postTables||restored.validSignIn!==200))stop('compiled archive binding mismatch');
+  const aclPassed=!!restored&&!!acl&&/^[a-f0-9]{64}$/.test(acl.sha256??'')&&acl.tableCount===plan.postTables&&acl.tenantFenceVerified===true&&acl.driftDenied===true;
+  if(c.historicalPreCompatible!==pass(oldPre)||c.candidatePreCompatible!==pass(newPre)||c.historicalPostCompatible!==pass(oldPost)||
+    c.candidatePostCompatible!==pass(newPost)||c.candidatePreAfterReversal!==pass(newBack)||c.candidateRestoredPostCompatible!==pass(restored)||
+    (c.restoredAclAndTenantFence===true)!==aclPassed||m.old82Compatible!==pass(oldPost)||m.candidate82Compatible!==pass(newPost))
+    stop('contradictory compiled evidence');
+  const ids=compiledTransitionCheckIds(c);
+  if(r.workerChecks!==undefined&&JSON.stringify(r.workerChecks)!==JSON.stringify(ids))stop('compiled check mapping mismatch');
+  const environmentSha256=sha256(JSON.stringify({sourceSha,runId:run.id,jobId:job.id,scope:c.scope,candidateJsSha256:m.candidateJsSha256,archiveSha256:restore?.archiveSha256??null}));
+  const proofSha256=sha256(JSON.stringify({matrix:m,report:r}));
+  const observations=ULC_TRANSITION_CHECKS.filter(x=>ids.includes(x.id)).map(({id,phase})=>({
+    checkId:id,phase,scope:c.scope,sourceSha,planSha256:plan.planSha256,environmentSha256,runId:run.id,jobId:job.id,
+    proofSha256,observedAt:new Date(report.at).toISOString(),status:'PASS'
+  }));
+  const compiled=assessUlcTransitionObservations({plan,observations,environmentSha256,runId:run.id,jobId:job.id,now,scope:c.scope});
+  return combineUlcIsolatedTransitionReports({plan,postgres,compiled,runId:run.id,jobId:job.id});
 }

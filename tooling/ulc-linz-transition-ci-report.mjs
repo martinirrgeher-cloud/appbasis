@@ -4,6 +4,8 @@ import {createHash} from "node:crypto";
 import {appendFileSync,readFileSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
+import {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
+export {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
 
 const sha=/^[a-f0-9]{40}$/, digest=/^[a-f0-9]{64}$/;
 const hash=value=>createHash("sha256").update(value).digest("hex");
@@ -45,13 +47,19 @@ export function assessCompiledTransitionMatrix({plan,sourceSha,manifest,matrix,h
   }
   const [oldPre,newPre,oldPost,newPost,newBack,newRestored]=m.matrix;
   const recovery=m.isolatedRestore;
+  const acl=recovery?.aclParity,owners=recovery?.ownerReview;
+  if(owners!==undefined&&(!restored||owners?.owners!==8||owners?.sourceAndRestoredDiagnosticMatch!==true||owners?.fullErasureVerified!==false||owners?.humanReviewRequired!==true))stop("invalid isolated owner diagnostic");
+  if(acl!==undefined&&(!restored||!digest.test(acl?.sha256??"")||acl?.tableCount!==plan.postTables||acl?.tenantFenceVerified!==true||acl?.driftDenied!==true))stop("invalid isolated ACL evidence");
   if(restored?(!digest.test(recovery?.archiveSha256??"")||!/^\d+$/.test(recovery?.sourceDatabaseOid??"")||!/^\d+$/.test(recovery?.restoredDatabaseOid??"")||recovery.sourceDatabaseOid===recovery.restoredDatabaseOid||recovery.rowParityTables!==plan.postTables||newRestored.validSignIn!==200||!isPass(newRestored)):recovery!==undefined)
     stop("missing or inconsistent isolated recovery evidence");
   if(declaredPostCompatibility?.historical!==isPass(oldPost)||declaredPostCompatibility?.candidate!==isPass(newPost))stop("matrix compatibility flags disagree");
   return Object.freeze({scope:"isolated-compiled-http",sourceSha,planSha256:plan.planSha256,
+    matrixSha256:hash(JSON.stringify(m)),manifestSha256:hash(JSON.stringify(manifest)),
     historicalPreCompatible:isPass(oldPre),candidatePreCompatible:isPass(newPre),
     historicalPostCompatible:isPass(oldPost),candidatePostCompatible:isPass(newPost),
     candidatePreAfterReversal:isPass(newBack),candidateRestoredPostCompatible:restored&&isPass(newRestored),
+    ...(acl?{restoredAclAndTenantFence:true}:{}),
+    ...(owners?{restoredOwnerDiagnosticParity:true,fullErasureVerified:false}:{}),
     verifiedRecoveryBuild:false,evidenceAuthenticated:false,allowsRelease:false});
 }
 
@@ -77,7 +85,7 @@ export function summarizeTransitionCi({sourceSha,softwareOutcome,runtimeOutcome,
   if(compiled==="PASS"&&!compatibility.candidateRestoredPostCompatible)reasons.push("CANDIDATE_RESTORED_POST_SCHEMA_UNVERIFIED");
   reasons.push("VERIFIED_RECOVERY_BUILD_MISSING","OPERATIONAL_ADMISSION_NOT_VERIFIED");
   return Object.freeze({formatVersion:1,sourceSha,software,infrastructure,compiled,
-    compatibility:compiled==="PASS"?compatibility:null,releaseAdmission:"BLOCKED",reasons,
+    compatibility:compiled==="PASS"?compatibility:null,workerChecks:compiled==="PASS"?compiledTransitionCheckIds(compatibility):[],releaseAdmission:"BLOCKED",reasons,
     allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false});
 }
 

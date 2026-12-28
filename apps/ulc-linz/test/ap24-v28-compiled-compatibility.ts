@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { createPostgresDatabase } from "@appbasis/database/postgres-provisioning";
+import { PostgresUlcT07EightOwnerInspector } from "../worker/t07-eight-owner-reconciliation";
 import { createPostgresIdentityApplicationRuntime } from "@appbasis/identity/postgres-runtime";
 
 const ORIGIN = "https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
@@ -197,6 +198,55 @@ export async function verifyAp24CompiledCompatibility(args:{
     }
     return result;
   };
+  // Compare effective object ACLs and owners by stable names, not OIDs or
+  // array order. The same cluster retains role membership; no grants are
+  // reconstructed by the test after pg_restore.
+  const aclSnapshot=async()=>{
+    return (await sql.unsafe(`
+      WITH objects AS (
+        SELECT 'relation' AS kind,c.relname AS object,c.relowner AS owner,
+          coalesce(c.relacl,acldefault((CASE WHEN c.relkind='S' THEN 'S' ELSE 'r' END)::"char",c.relowner)) AS acl
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f')
+        UNION ALL
+        SELECT 'column',c.relname||'.'||a.attname,c.relowner,coalesce(a.attacl,ARRAY[]::aclitem[])
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid
+        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped
+        UNION ALL
+        SELECT 'function',p.proname||'('||pg_get_function_identity_arguments(p.oid)||')',p.proowner,
+          coalesce(p.proacl,acldefault('f',p.proowner))
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
+        UNION ALL
+        SELECT 'schema',nspname,nspowner,coalesce(nspacl,acldefault('n',nspowner)) FROM pg_namespace WHERE nspname='public'
+        UNION ALL
+        SELECT 'default',coalesce(n.nspname,'global')||':'||d.defaclobjtype::text||':'||pg_get_userbyid(d.defaclrole),
+          d.defaclrole,d.defaclacl FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
+          WHERE d.defaclnamespace=0 OR n.nspname='public'
+      )
+      SELECT kind,object,pg_get_userbyid(owner) AS owner_name,
+        coalesce((SELECT jsonb_agg(jsonb_build_array(pg_get_userbyid(a.grantor),
+          CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,a.privilege_type,a.is_grantable)
+          ORDER BY a.grantor,a.grantee,a.privilege_type,a.is_grantable) FROM aclexplode(objects.acl) a),'[]'::jsonb) AS acl
+      FROM objects ORDER BY kind COLLATE "C",object COLLATE "C"
+    `)).map(row=>({...row}));
+  };
+  const completedAt=new Date();
+  const inspectOwners=()=>sql.begin(async tx=>{
+    await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    const inspector=new PostgresUlcT07EightOwnerInspector(tx as unknown as ConstructorParameters<typeof PostgresUlcT07EightOwnerInspector>[0]);
+    const linked=await inspector.inspect(org,target,completedAt);
+    const foreignLink=await inspector.inspect("ap24-compiled-foreign-org",target,completedAt);
+    expect(linked.owners).toHaveLength(8);
+    expect(linked.linkedIdentityCount).toBe(1);
+    expect(linked.allEightOwnersProvenComplete).toBe(false);
+    expect(linked.privacyReady).toBe(false);
+    expect(linked.olderRestorePromotionAllowed).toBe(false);
+    expect(foreignLink.linkedIdentityCount).toBe(0);
+    expect(foreignLink.allEightOwnersProvenComplete).toBe(false);
+    return linked;
+  });
+  let sourceAcl:Awaited<ReturnType<typeof aclSnapshot>>|undefined;
+  let ownerReview:Awaited<ReturnType<typeof inspectOwners>>|undefined;
   let archive:Buffer|undefined,sourceRows:Awaited<ReturnType<typeof snapshot>>|undefined;
   await phase("historical",81,true);
   await phase("candidate",81);
@@ -220,6 +270,10 @@ export async function verifyAp24CompiledCompatibility(args:{
     await phase("historical",82);
     await phase("candidate",82);
     expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation"))[0]?.n).toBe(0);
+    await sql.unsafe("INSERT INTO public.ulc_linz_lifecycle_deletion(identity_id,organization_id,subject_id,source_role,completed_at,purge_after) VALUES($1,$2,$3,\'athlete\',$4::timestamptz,$4::timestamptz+interval \'35 days\')",[target,org,target,completedAt.toISOString()]);
+    ownerReview=await inspectOwners();
+    sourceAcl=await aclSnapshot();
+    expect(sourceAcl.filter(r=>r.kind==="relation").length).toBeGreaterThanOrEqual(82);
     sourceRows=await snapshot();
     expect(sourceRows).toHaveLength(82);
     expect(dockerBinding()).toBe(originalBinding);
@@ -232,7 +286,7 @@ export async function verifyAp24CompiledCompatibility(args:{
     });
   }
   await phase("candidate",81);
-  if(!archive||!sourceRows)throw Error("AP24 missing V28 recovery archive");
+  if(!archive||!sourceRows||!sourceAcl||!ownerReview)throw Error("AP24 missing V28 recovery archive");
   const archiveSha256=createHash("sha256").update(archive).digest("hex");
   // The protected runtime requires the actual database name neondb. The
   // owning P4 fixture closes all pools and recreates ONLY its own database.
@@ -245,13 +299,26 @@ export async function verifyAp24CompiledCompatibility(args:{
   // Deliberately retain archive ownership and ACLs; no replay grants.
   docker(["exec","-i",container,"pg_restore","-U","postgres","--exit-on-error","--single-transaction","-d","neondb"],archive);
   expect(await snapshot()).toEqual(sourceRows);
+  expect(await aclSnapshot()).toEqual(sourceAcl);
+  expect(await inspectOwners()).toEqual(ownerReview);
+  await assertAccepted();
+  // Mutation sensitivity after the actual restore; restore the precise
+  // archive state and re-check before dispatching the compiled JS.
+  await sql.unsafe("GRANT UPDATE ON public.ulc_linz_athlete_module_delegation TO ulc_linz_application");
+  try{
+    expect(await aclSnapshot()).not.toEqual(sourceAcl);
+    await assertRejected();
+  }finally{await sql.unsafe("REVOKE UPDATE ON public.ulc_linz_athlete_module_delegation FROM ulc_linz_application");}
+  await sql.unsafe("ALTER TABLE public.ulc_linz_athlete_module_delegation DISABLE TRIGGER ALL");
+  try{await assertRejected();}finally{await sql.unsafe("ALTER TABLE public.ulc_linz_athlete_module_delegation ENABLE TRIGGER ALL");}
+  expect(await aclSnapshot()).toEqual(sourceAcl);
   await assertAccepted();
   await phase("candidate",82,false,true,true);
   expect(matrix).toHaveLength(6);
   console.log("AP24 COMPILED HTTP MATRIX "+JSON.stringify({
     matrix,candidateSourceSha:head,candidateJsSha256:bundles.candidate.sha256,exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
     old82Compatible:false,candidate82Compatible:true,canonicalBuildCanaryOnlyOn82:false,
-    isolatedRestore:{archiveSha256,sourceDatabaseOid:originalBinding.split(":")[1],restoredDatabaseOid:restoredBinding.split(":")[1],rowParityTables:sourceRows.length},
+    isolatedRestore:{archiveSha256,sourceDatabaseOid:originalBinding.split(":")[1],restoredDatabaseOid:restoredBinding.split(":")[1],rowParityTables:sourceRows.length,aclParity:{sha256:createHash("sha256").update(JSON.stringify(sourceAcl)).digest("hex"),tableCount:sourceRows.length,tenantFenceVerified:true,driftDenied:true},ownerReview:{owners:ownerReview.owners.length,sourceAndRestoredDiagnosticMatch:true,fullErasureVerified:false,humanReviewRequired:true}},
     candidateSigned:false,currentProviderReceiptVerified:false,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false,outboundRequests:outbound,
   }));
 }

@@ -45,6 +45,7 @@ const checks=Object.freeze({
   "recovery:verified-compatible-build":"recovery",
 });
 export const ULC_TRANSITION_CHECKS=Object.freeze(Object.entries(checks).map(([id,phase])=>Object.freeze({id,phase})));
+const compiledIds=new Set(["pre:legacy-runtime","post:compatible-runtime","restore:compatible-runtime","restore:acl-and-tenant-fence"]);
 const inventoryIds=new Set(["pre:inventory","post:inventory","restore:inventory"]);
 
 // The pre/post inventory is derived from the exact pinned SQL and compatibility
@@ -95,19 +96,20 @@ const receiptKeys=["checkId","phase","scope","sourceSha","planSha256","environme
 // All observations belong to the same explicitly bound isolated rehearsal.
 // A separate protected verifier must authenticate run/job/proof references;
 // this function is deliberately NOT a substitute for that verifier.
-export function assessUlcTransitionObservations({plan,observations,environmentSha256,runId,jobId,now}={}){
+export function assessUlcTransitionObservations({plan,observations,environmentSha256,runId,jobId,now,scope="isolated-postgres"}={}){
   must(validPlan(plan),"invalid transition plan");
+  must(["isolated-postgres","isolated-compiled-http"].includes(scope),"unsupported observation scope");
   must(isDigest(environmentSha256)&&safeId(runId)&&safeId(jobId)&&Number.isFinite(now),"invalid rehearsal binding or clock");
   const results=[];
   const rows=Array.isArray(observations)?observations:[];
-  const unknown=rows.some(row=>!record(row)||typeof row.checkId!=="string"||!Object.hasOwn(checks,row.checkId));
+  const unknown=rows.some(row=>!record(row)||typeof row.checkId!=="string"||!Object.hasOwn(checks,row.checkId)||scope==="isolated-compiled-http"&&!compiledIds.has(row.checkId));
   for(const {id,phase} of ULC_TRANSITION_CHECKS){
     const matches=rows.filter(row=>row?.checkId===id);
     const row=matches[0];
     let reason=null;
     if(matches.length!==1)reason=matches.length?"DUPLICATE_CHECK":"MISSING_CHECK";
     else if(!exactKeys(row,inventoryIds.has(id)?[...receiptKeys,"tables"]:receiptKeys)||
-      row.phase!==phase||row.scope!=="isolated-postgres"||row.sourceSha!==plan.sourceSha||
+      row.phase!==phase||row.scope!==scope||scope==="isolated-compiled-http"&&!compiledIds.has(id)||row.sourceSha!==plan.sourceSha||
       row.planSha256!==plan.planSha256||row.environmentSha256!==environmentSha256||
       row.runId!==runId||row.jobId!==jobId||!isDigest(row.proofSha256)||
       !canonicalTime(row.observedAt)||Date.parse(row.observedAt)>now)reason="INVALID_OR_FOREIGN_EVIDENCE";
@@ -123,8 +125,40 @@ export function assessUlcTransitionObservations({plan,observations,environmentSh
   }
   if(unknown)results.push(Object.freeze({id:"inventory:unknown-check",phase:"contract",status:"blocked",reason:"UNKNOWN_CHECK",sourceSha:plan.sourceSha,evidenceRef:null}));
   return Object.freeze({status:results.some(r=>r.status==="blocked")?"blocked":"reported-complete",
-    sourceSha:plan.sourceSha,planSha256:plan.planSha256,scope:"isolated-postgres",
+    sourceSha:plan.sourceSha,planSha256:plan.planSha256,scope,
     evaluatedAt:new Date(now).toISOString(),checks:Object.freeze(results),
+    evidenceAuthenticated:false,operationalAdmissionVerified:false,allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false});
+}
+
+// Combine two independently validated scopes, never pretend their database
+// environments are identical. A duplicate positive or mismatched run is a STOP.
+// This is still a reported diagnostic, not operational evidence authentication.
+export function combineUlcIsolatedTransitionReports({plan,postgres,compiled,runId,jobId}={}){
+  must(validPlan(plan)&&safeId(runId)&&safeId(jobId),"invalid combined rehearsal binding");
+  for(const [report,scope] of [[postgres,"isolated-postgres"],[compiled,"isolated-compiled-http"]]){
+    must(report?.sourceSha===plan.sourceSha&&report.planSha256===plan.planSha256&&report.scope===scope&&
+      report.evidenceAuthenticated===false&&report.allowsRelease===false&&report.allowsMigration===false&&
+      report.allowsRestorePromotion===false&&Array.isArray(report.checks)&&report.checks.length===ULC_TRANSITION_CHECKS.length,
+      "invalid or expanded scoped report");
+    for(const {id,phase} of ULC_TRANSITION_CHECKS){
+      const matches=report.checks.filter(row=>row.id===id);
+      must(matches.length===1&&matches[0].phase===phase&&matches[0].sourceSha===plan.sourceSha,"invalid scoped check");
+      const row=matches[0];
+      if(row.status==="reported-pass")must((scope!=="isolated-compiled-http"||compiledIds.has(id))&&
+        row.evidenceRef?.runId===runId&&row.evidenceRef.jobId===jobId&&isDigest(row.evidenceRef.proofSha256),"foreign or expanded scoped check");
+      else must(row.status==="blocked","invalid scoped status");
+    }
+  }
+  const combined=ULC_TRANSITION_CHECKS.map(({id})=>{
+    const a=postgres.checks.find(c=>c.id===id),b=compiled.checks.find(c=>c.id===id);
+    must(!(a.status==="reported-pass"&&b.status==="reported-pass"),"duplicate scoped PASS");
+    must(b.status!=="reported-pass"||a.reason==="MISSING_CHECK","compiled scope cannot mask invalid PostgreSQL evidence");
+    const chosen=b.status==="reported-pass"?b:a;
+    return Object.freeze({...chosen,evidenceScope:chosen.status==="reported-pass"?
+      (chosen===b?compiled.scope:postgres.scope):null});
+  });
+  return Object.freeze({...postgres,scope:"isolated-transition",checks:Object.freeze(combined),
+    status:combined.some(c=>c.status==="blocked")?"blocked":"reported-complete",
     evidenceAuthenticated:false,operationalAdmissionVerified:false,allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false});
 }
 
