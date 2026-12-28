@@ -1487,7 +1487,7 @@ describeLocal("P4 protected production role admission on real disposable canonic
     if(compiledDir){
       if(!isolatedUrl)throw Error("missing isolated owner fixture binding");
       const {verifyAp24CompiledCompatibility}=await import("./ap24-v28-compiled-compatibility");
-      await verifyAp24CompiledCompatibility({dir:compiledDir,owner:database(),ownerUrl:isolatedUrl,appUrl,auditUrl,
+      await verifyAp24CompiledCompatibility({dir:compiledDir,owner:database(),ownerUrl:isolatedUrl,appUrl,auditUrl,assertAccepted:accepted,assertRejected:rejected,
         applyV28:()=>runOverlay("apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql")});
     }
   },180_000);

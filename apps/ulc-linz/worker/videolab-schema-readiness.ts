@@ -1,5 +1,5 @@
 import registry from "../schema-compatibility.json" with { type: "json" };
-import { ulcSchemaInventoryProfiles, matchUlcRuntimeInventoryProfile } from "./schema-inventory-contract.ts";
+import { ulcSchemaInventoryProfiles, matchUlcRuntimeInventoryProfile, isUlcV28LegacyInventoryAccepted } from "./schema-inventory-contract.ts";
 const runtimeInventoryProfiles=ulcSchemaInventoryProfiles(registry);
 /**
  * VL-DB-01: shared fail-closed read-only schema/ACL probe.
@@ -128,10 +128,12 @@ END
 // decision; a table count can never stand in for the actual catalog/ACL proof.
 function isCurrentAp15SchemaAccepted(publicTables:unknown, optionReady:unknown,
   videoLabReady:unknown, selectionReady:unknown,statisticsReady:unknown,
-  roleProfilesReady:unknown,ap15Ready:unknown,v27Ready:unknown,inventoryFingerprint:unknown):boolean {
+  roleProfilesReady:unknown,ap15Ready:unknown,v27Ready:unknown,inventoryFingerprint:unknown,v28CompatibilityReady:unknown):boolean {
   return ap15Ready===true && roleProfilesReady===true && statisticsReady===true &&
     videoLabReady===true && selectionReady===true && optionReady===true &&
-    matchUlcRuntimeInventoryProfile(runtimeInventoryProfiles,publicTables,inventoryFingerprint,v27Ready)!==null;
+    (v28CompatibilityReady===null
+      ? matchUlcRuntimeInventoryProfile(runtimeInventoryProfiles,publicTables,inventoryFingerprint,v27Ready)!==null
+      : isUlcV28LegacyInventoryAccepted(publicTables,inventoryFingerprint,v27Ready,v28CompatibilityReady));
 }
 
 export function isUlcCurrentSchemaAccepted(
@@ -144,8 +146,9 @@ export function isUlcCurrentSchemaAccepted(
   ap15Ready: unknown = null,
   v27Ready: unknown = null,
   inventoryFingerprint: unknown = null,
+  v28CompatibilityReady: unknown = null,
 ): boolean {
-  if(ap15Ready===true||v27Ready!=null)return isCurrentAp15SchemaAccepted(publicTables,optionReady,videoLabReady,selectionReady,statisticsReady,roleProfilesReady,ap15Ready,v27Ready,inventoryFingerprint);
+  if(ap15Ready===true||v27Ready!=null||v28CompatibilityReady!==null)return isCurrentAp15SchemaAccepted(publicTables,optionReady,videoLabReady,selectionReady,statisticsReady,roleProfilesReady,ap15Ready,v27Ready,inventoryFingerprint,v28CompatibilityReady);
   if(ap15Ready!=null)return false;
   if(roleProfilesReady===false||statisticsReady===false)return false;
   if(roleProfilesReady===true)return statisticsReady===true && videoLabReady===true && selectionReady===true &&
@@ -172,8 +175,9 @@ export function isUlcT54SchemaAccepted(
   ap15Ready: unknown = null,
   v27Ready: unknown = null,
   inventoryFingerprint: unknown = null,
+  v28CompatibilityReady: unknown = null,
 ): boolean {
-  if(ap15Ready===true||v27Ready!=null)return target==="production" && isCurrentAp15SchemaAccepted(publicTables,optionReady,videoLabReady,selectionReady,statisticsReady,roleProfilesReady,ap15Ready,v27Ready,inventoryFingerprint);
+  if(ap15Ready===true||v27Ready!=null||v28CompatibilityReady!==null)return target==="production" && isCurrentAp15SchemaAccepted(publicTables,optionReady,videoLabReady,selectionReady,statisticsReady,roleProfilesReady,ap15Ready,v27Ready,inventoryFingerprint,v28CompatibilityReady);
   if(ap15Ready!=null)return false;
   if(roleProfilesReady===false||statisticsReady===false)return false;
   if(roleProfilesReady===true)return target==="production" && publicTables===76 && optionReady===true && videoLabReady===true && selectionReady===true && statisticsReady===true;

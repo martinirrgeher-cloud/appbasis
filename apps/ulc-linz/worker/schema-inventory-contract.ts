@@ -62,3 +62,15 @@ export function matchUlcRuntimeInventoryProfile(
   const p=profiles.find(x=>x.tableCount===count&&x.inventorySha256===digest);
   return p&&(p.baseContract==="ap15"?v27Ready===null:v27Ready===true)?p:null;
 }
+
+/** Exact V28 compatibility-only inventory. The release registry remains
+ * at V27, and neither this identity nor its probe activates V28 features. */
+export const ULC_V28_LEGACY_COMPATIBILITY_INVENTORY = Object.freeze({
+  tableCount:82,
+  inventorySha256:"53ef35feab23f5419a9d44c22e4bee3932f1cfe46c4035280dbd350b2882527f",
+});
+export function isUlcV28LegacyInventoryAccepted(count:unknown,digest:unknown,v27Ready:unknown,v28CompatibilityReady:unknown):boolean {
+  return v27Ready===true&&v28CompatibilityReady===true&&
+    count===ULC_V28_LEGACY_COMPATIBILITY_INVENTORY.tableCount&&
+    digest===ULC_V28_LEGACY_COMPATIBILITY_INVENTORY.inventorySha256;
+}

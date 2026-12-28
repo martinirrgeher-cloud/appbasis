@@ -37,6 +37,11 @@ export const V28_CATALOG_SQL = `SELECT jsonb_build_object(
  'policies',(SELECT jsonb_agg(p.polname ORDER BY p.polname COLLATE "C") FROM pg_policy p WHERE p.polrelid=c.oid)
  )::text AS catalog FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='${V28_TABLE}'`;
 
+/** Compatibility-only metadata identity, independently reproduced on PG18
+ * in runs 52015913982, 52181084959, 52182388232, 52240101702.
+ * This is NOT the V28 feature seal or protected privacy admission. */
+export const V28_LEGACY_COMPATIBILITY_CATALOG_SHA256 = "f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9";
+
 /** pg_catalog only; the NULL seal emits literal FALSE, not an optional check. */
 export function ulcV28CatalogShapeSql(): string {
   const fingerprint: string | null = ULC_V28_EXPECTED_FINGERPRINT;
@@ -63,6 +68,35 @@ export const V28_RUNTIME_ACL_SQL = `has_table_privilege(current_user,to_regclass
       CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
       WHERE c.oid=to_regclass('public.${V28_TABLE}') AND acl.grantee=0)
     AND NOT pg_has_role(current_user,(SELECT relowner FROM pg_class WHERE oid=to_regclass('public.${V28_TABLE}')),'MEMBER')`;
+
+/** Compatibility-only probe for pre-existing protected routes. NULL is an
+ * intact predecessor; a partial overlay or ACL drift is never accepted.
+ * Its callers already enforce the exact database and application principal;
+ * using current_user here also lets the existing isolated non-owner restore
+ * rehearsal exercise precisely this ACL predicate. The feature seal remains separate. */
+export const V28_LEGACY_COMPATIBILITY_PROBE_SQL = `CASE
+ WHEN to_regclass('public.${V28_TABLE}') IS NULL
+  AND to_regclass('public.${V28_MEMBERSHIP_INDEX}') IS NULL THEN NULL
+ WHEN to_regclass('public.${V28_TABLE}') IS NULL
+  OR to_regclass('public.${V28_MEMBERSHIP_INDEX}') IS NULL THEN false
+ ELSE COALESCE(
+   (SELECT relowner FROM pg_class WHERE oid=to_regclass('public.${V28_TABLE}'))=
+       (SELECT relowner FROM pg_class WHERE oid=to_regclass('public.ulc_linz_permission_profile_catalog'))
+   AND (${V28_TENANT_FENCE_SQL})
+   AND (SELECT encode(sha256(convert_to(v.catalog,'UTF8')),'hex')='${V28_LEGACY_COMPATIBILITY_CATALOG_SHA256}' FROM (${V28_CATALOG_SQL}) v)
+   AND (${V28_RUNTIME_ACL_SQL})
+   AND NOT EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+     WHERE c.oid=to_regclass('public.${V28_TABLE}') AND a.grantee<>c.relowner
+     AND (a.is_grantable OR a.grantee=0 OR NOT (
+       (pg_get_userbyid(a.grantee)=current_user AND a.privilege_type IN ('SELECT','INSERT'))
+       OR (pg_get_userbyid(a.grantee)='ulc_linz_backup' AND a.privilege_type='SELECT')
+       OR (pg_get_userbyid(a.grantee)='ulc_linz_protected_retention' AND a.privilege_type IN ('SELECT','DELETE')))))
+   AND NOT EXISTS(SELECT 1 FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+     WHERE c.attrelid=to_regclass('public.${V28_TABLE}') AND c.attnum>0 AND NOT c.attisdropped
+     AND (a.is_grantable OR a.grantee=0 OR pg_get_userbyid(a.grantee)<>'ulc_linz_protected_retention'
+       OR c.attname<>'actor_principal_id' OR a.privilege_type<>'UPDATE')),
+   false)
+ END`;
 
 /** Production role/owner and reviewed catalog seal remain mandatory. No
  * caller-supplied role, owner or fingerprint can enable the Worker. */

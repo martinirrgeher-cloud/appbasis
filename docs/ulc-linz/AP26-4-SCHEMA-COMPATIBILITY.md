@@ -260,3 +260,28 @@ bleibt versionenspezifisch; eine spätere übergreifende Fixture- und
 Build-Input-Cache-Vereinheitlichung ist ein eigener Folgeschritt.
 Die Fallback-Reproduktion setzt die bestehende Lock-/Renderer-Parität
 voraus; bei Toolchain-Divergenz STOP, keine Ersatzfreigabe.
+
+
+### AP26.4c – Worker-Kompatibilität und isolierte Recovery
+
+CI #7616: reguläre Softwareprüfungen und tatsächliche HTTP-Ausführung
+erfolgreich, Kandidat und historischer Worker auf 82 Tabellen weiterhin
+HTTP 500. Ursache: gemeinsame V26/V27-Schemazulassung.
+
+Der Kandidat lässt die bestehenden geschützten Module auf exakt dem
+82-Tabellen-Inventar nur bei vollständiger V27-Basis, geprüftem
+V28-Katalogfingerabdruck, Mandantenschutz und minimalen SQL-Rechten zu.
+Teilzustände und abweichende ACLs bleiben gesperrt. Die V28-Fachfunktion
+bleibt unversiegelt; keine V28-Produktivzulassung, keine Erweiterung
+der aktiven Release-Inventarversion.
+
+Vorhandene Prüfungen werden erweitert: reale HTTP-Matrix auf 81/82
+und nach isoliertem Rückbau auf 81, Fehlerszenarien für Katalog, ACL
+und Tenant-Fence sowie dieselbe Kompatibilitätsprobe auf dem isoliert
+wiederhergestellten V28-Schema. Historischer Worker bleibt auf V28
+gesperrt. Lokaler Zulassungsmatrix-Test PASS; tatsächliche Ausführung
+in PostgreSQL/workerd durch die bestehende CI noch ausstehend.
+Die Wiederherstellung mit exakt kompiliertem Worker auf wiederhergestelltem
+V28 und die geschützte operative Recovery-/Receipt-/ACL-Parität sind
+dadurch noch nicht freigegeben. Keine Änderung der CI-Workflows oder
+Produktivkonfiguration; alle Admission-Sperren bleiben aktiv.

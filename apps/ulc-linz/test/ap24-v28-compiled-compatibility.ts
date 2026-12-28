@@ -34,9 +34,9 @@ function cookie(response:Response) {
   return value;
 }
 export async function verifyAp24CompiledCompatibility(args:{
-  dir:string; owner:Database; ownerUrl:URL; appUrl:URL; auditUrl:URL; applyV28:()=>Promise<void>;
+  dir:string; owner:Database; ownerUrl:URL; appUrl:URL; auditUrl:URL; applyV28:()=>Promise<void>; assertAccepted:()=>Promise<void>; assertRejected:()=>Promise<void>;
 }) {
-  const {dir,owner,ownerUrl,appUrl,auditUrl,applyV28}=args;
+  const {dir,owner,ownerUrl,appUrl,auditUrl,applyV28,assertAccepted,assertRejected}=args;
   const application=isolated(appUrl,"ulc_linz_application"),audit=isolated(auditUrl,"ulc_ap10_fixture_audit");
   const ownerConnection=isolated(ownerUrl,"postgres");
   const sql=owner.client;
@@ -131,7 +131,7 @@ export async function verifyAp24CompiledCompatibility(args:{
       const session=await send("/api/auth/session","GET",signed);
       const read=await send("/api/modules/training-plans","GET",signed);
       const row:MatrixRow={bundle,schema,session:session.status,protectedRead:read.status};
-      if(schema===81){
+      if(schema===81||bundle==="candidate"){
         expect(session.status).toBe(200);
         expect(read.status).toBe(200);
         expect(await read.json()).toMatchObject({module:{moduleId:"training_planning"},access:{view:true}});
@@ -141,10 +141,17 @@ export async function verifyAp24CompiledCompatibility(args:{
           expect(delegation.status).toBe(503);
           expect((await send(route,"POST",signed,change)).status).toBe(503);
           expect((await send("/api/admin/users/"+foreign+"/module-delegation","POST",signed,change)).status).toBe(403);
+          if(schema===82){
+            // Fresh sign-in as well as an existing signed session must work.
+            const login=await send("/api/auth/sign-in","POST",undefined,{username,password});
+            row.validSignIn=login.status;
+            expect(login.status).toBe(200);
+            signed=cookie(login);
+          }
         }
       }else{
-        // A build canary alone is NOT runtime compatibility. Even valid
-        // existing sessions and credentials must fail the current global gate.
+        // The historical build must still reject the successor schema. A
+        // build canary alone is never a compatibility or rollback proof.
         for(const response of [session,read]){
           expect(response.status).toBe(500);
           expect(await response.json()).toMatchObject({error:{code:"INTERNAL_ERROR"}});
@@ -168,7 +175,19 @@ export async function verifyAp24CompiledCompatibility(args:{
   // the existing fixture. Neither credentials nor actual provider are used.
   await applyV28();
   try{
+    await assertRejected(); // exact DDL without minimum grants is not safe
     await sql.unsafe("GRANT SELECT, INSERT ON public.ulc_linz_athlete_module_delegation TO ulc_linz_application");
+    await assertAccepted();
+    await sql.unsafe("GRANT UPDATE ON public.ulc_linz_athlete_module_delegation TO ulc_linz_application");
+    await assertRejected();
+    await sql.unsafe("REVOKE UPDATE ON public.ulc_linz_athlete_module_delegation FROM ulc_linz_application");
+    await sql.unsafe("ALTER TABLE public.ulc_linz_athlete_module_delegation ADD COLUMN ap24_drift text");
+    await assertRejected();
+    await sql.unsafe("ALTER TABLE public.ulc_linz_athlete_module_delegation DROP COLUMN ap24_drift");
+    await sql.unsafe("ALTER TABLE public.ulc_linz_athlete_module_delegation DISABLE TRIGGER ALL");
+    await assertRejected();
+    await sql.unsafe("ALTER TABLE public.ulc_linz_athlete_module_delegation ENABLE TRIGGER ALL");
+    await assertAccepted();
     await phase("historical",82);
     await phase("candidate",82);
     expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation"))[0]?.n).toBe(0);
@@ -182,7 +201,7 @@ export async function verifyAp24CompiledCompatibility(args:{
   expect(matrix).toHaveLength(5);
   console.log("AP24 COMPILED HTTP MATRIX "+JSON.stringify({
     matrix,candidateSourceSha:head,candidateJsSha256:bundles.candidate.sha256,exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
-    old82Compatible:false,candidate82Compatible:false,canonicalBuildCanaryOnlyOn82:true,
+    old82Compatible:false,candidate82Compatible:true,canonicalBuildCanaryOnlyOn82:false,
     candidateSigned:false,currentProviderReceiptVerified:false,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false,outboundRequests:outbound,
   }));
 }
