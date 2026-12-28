@@ -133,7 +133,9 @@ def verify(path, bundle, trusted_main_sha, now):
     require(re.fullmatch(r"[a-f0-9]{40}",trusted_main_sha), "missing independently reviewed main commit")
     zip_evidence(path)
     cmd=["gh","attestation","verify",str(path),"--bundle",str(bundle),"--repo",REPO,
-         "--predicate-type",PREDICATE_TYPE,"--signer-workflow",REPO+"/"+WORKFLOW,
+         # gh marks cert-identity and signer-workflow mutually exclusive.
+         # The exact SAN below binds workflow path AND main ref.
+         "--predicate-type",PREDICATE_TYPE,
          "--source-ref","refs/heads/main","--source-digest",trusted_main_sha,
          "--signer-digest",trusted_main_sha,
          "--cert-identity","https://github.com/"+REPO+"/"+WORKFLOW+"@refs/heads/main",

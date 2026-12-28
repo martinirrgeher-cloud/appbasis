@@ -40,10 +40,18 @@ class RecoveryAttestationTest(unittest.TestCase):
             run.return_value.stdout=json.dumps(result())
             self.assertEqual(m.verify("x.zip","bundle.json","a"*40,NOW)["status"],"verified-offline-build")
             cmd=run.call_args.args[0]
-            for flag,value in (("--repo",m.REPO),("--source-ref","refs/heads/main"),("--source-digest","a"*40),("--signer-digest","a"*40),("--signer-workflow",m.REPO+"/"+m.WORKFLOW),("--predicate-type",m.PREDICATE_TYPE)):
+            for flag,value in (("--repo",m.REPO),("--source-ref","refs/heads/main"),("--source-digest","a"*40),("--signer-digest","a"*40),("--cert-identity","https://github.com/"+m.REPO+"/"+m.WORKFLOW+"@refs/heads/main"),("--predicate-type",m.PREDICATE_TYPE)):
                 self.assertEqual(cmd[cmd.index(flag)+1],value)
+            # Cobra rejects combinations of these identity selectors. Bind exactly one.
+            selectors=("--cert-identity","--cert-identity-regex","--signer-repo","--signer-workflow")
+            self.assertEqual([x for x in selectors if x in cmd],["--cert-identity"])
             self.assertIn("--deny-self-hosted-runners",cmd)
             self.assertTrue(run.call_args.kwargs["check"])
         with self.assertRaisesRegex(ValueError,"reviewed main"):m.verify("x.zip","bundle.json","main",NOW)
+
+    def test_cli_failure_does_not_accept_claim(self):
+        with patch.object(m,"zip_evidence"), patch.object(m.subprocess,"run") as run:
+            run.side_effect=m.subprocess.CalledProcessError(1,["gh","attestation","verify"])
+            with self.assertRaises(m.subprocess.CalledProcessError):m.verify("x.zip","bundle.json","a"*40,NOW)
 
 if __name__=="__main__":unittest.main()
