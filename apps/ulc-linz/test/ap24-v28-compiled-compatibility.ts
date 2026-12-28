@@ -201,6 +201,9 @@ export async function verifyAp24CompiledCompatibility(args:{
   // Compare effective object ACLs and owners by stable names, not OIDs or
   // array order. The same cluster retains role membership; no grants are
   // reconstructed by the test after pg_restore.
+  // PostgreSQL represents an empty ACL as a zero-dimensional array.
+  // aclexplode rejects that shape; NULL means no entries, not default grants.
+  const aclEntries=(expression:string)=>`aclexplode(CASE WHEN cardinality(${expression})>0 THEN ${expression} ELSE NULL::aclitem[] END)`;
   const aclSnapshot=async()=>{
     return (await sql.unsafe(`
       WITH objects AS (
@@ -226,7 +229,7 @@ export async function verifyAp24CompiledCompatibility(args:{
       SELECT kind,object,pg_get_userbyid(owner) AS owner_name,
         coalesce((SELECT jsonb_agg(jsonb_build_array(pg_get_userbyid(a.grantor),
           CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,a.privilege_type,a.is_grantable)
-          ORDER BY a.grantor,a.grantee,a.privilege_type,a.is_grantable) FROM aclexplode(objects.acl) a),'[]'::jsonb) AS acl
+          ORDER BY a.grantor,a.grantee,a.privilege_type,a.is_grantable) FROM ${aclEntries('objects.acl')} a),'[]'::jsonb) AS acl
       FROM objects ORDER BY kind COLLATE "C",object COLLATE "C"
     `)).map(row=>({...row}));
   };
@@ -272,6 +275,9 @@ export async function verifyAp24CompiledCompatibility(args:{
     expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation"))[0]?.n).toBe(0);
     await sql.unsafe("INSERT INTO public.ulc_linz_lifecycle_deletion(identity_id,organization_id,subject_id,source_role,completed_at,purge_after) VALUES($1,$2,$3,\'athlete\',$4::timestamptz,$4::timestamptz+interval \'35 days\')",[target,org,target,completedAt.toISOString()]);
     ownerReview=await inspectOwners();
+    // Exercise both catalog representations of no explicit column grants.
+    const emptyAcl=await sql.unsafe(`SELECT count(*)::int AS n FROM (VALUES (NULL::aclitem[]),(ARRAY[]::aclitem[])) v(acl) CROSS JOIN LATERAL ${aclEntries('v.acl')} a`);
+    expect(emptyAcl[0]?.n).toBe(0);
     sourceAcl=await aclSnapshot();
     expect(sourceAcl.filter(r=>r.kind==="relation").length).toBeGreaterThanOrEqual(82);
     sourceRows=await snapshot();
