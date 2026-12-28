@@ -56,8 +56,8 @@ jobs:
           gh api "$repo/actions/runs/52276665901" > "$dir/run.json"
           gh api "$repo/actions/runs/52276665901/jobs?per_page=100" > "$dir/jobs.json"
           gh api "$repo/actions/runs/52276665901/artifacts?per_page=100" > "$dir/artifacts.json"
-          gh api "$repo/actions/jobs/161666574001/logs" > "$dir/job.log"
-          gh api "$repo/actions/artifacts/18042462766/zip" > "$dir/recovery.zip"
+          gh api --allow-escape-sequences "$repo/actions/jobs/161666574001/logs" > "$dir/job.log"
+          gh api --allow-escape-sequences "$repo/actions/artifacts/18042462766/zip" > "$dir/recovery.zip"
           python3 tooling/ulc-linz-production-only-recovery-attestation.py prepare --directory "$dir"
       - name: GitHub OIDC attest the verified existing ZIP (not original build provenance)
         id: attest
