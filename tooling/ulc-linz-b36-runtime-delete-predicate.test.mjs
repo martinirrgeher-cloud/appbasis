@@ -12,6 +12,7 @@ import { join, extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {assertHistoricalAp15Admission,assertDeclaredInventoryAdmission,assertAdmissionPrerequisites}
   from "../apps/ulc-linz/test/support/schema-admission-contract.ts";
+import { assertReadOnlyMetadataQueries } from "../apps/ulc-linz/test/support/read-only-metadata-sql.ts";
 import { ULC_PUBLIC_TABLE_INVENTORY_SQL } from "../apps/ulc-linz/worker/schema-inventory-contract.ts";
 
 const root="apps/ulc-linz/worker/";
@@ -60,8 +61,7 @@ async function effectiveSQL(source,exportedFunction,errorCode) {
   await assert.rejects(fn(isolatedClient),
     error=>error?.code===errorCode,
     "readiness must fail closed with no trusted PostgreSQL row");
-  assert.equal(issued.length,2,"must reach read-only metadata query");
-  assert.equal(issued[0],"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+  assertReadOnlyMetadataQueries(issued);
   const query=issued[1];
   assert.equal(typeof query,"string");
   assert.ok(query.includes(ULC_PUBLIC_TABLE_INVENTORY_SQL+" AS public_table_inventory_sha256"),

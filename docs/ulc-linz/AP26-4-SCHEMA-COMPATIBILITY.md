@@ -316,3 +316,29 @@ Matrixphase, Archivdigest, unterschiedlicher DB-OIDs und Zeilenparität;
 historische fünfphasige Diagnosen bleiben lesbar, jedoch ohne
 Restore-PASS. Kein verifizierter operativer Recovery-Build, keine
 Provider-Receipt oder Freigabe aus diesem Test. CI-Workflow unverändert.
+
+
+### AP26.4c – gemeinsame Read-only-Testprüfung
+
+CI #7618: B36 und die sechste tatsächliche HTTP-Matrixphase PASS.
+Neuanlage der Testdatenbank mit unterschiedlicher OID, Zeilenparität
+82/82, bestehende Sitzung, geschützter Lesezugriff und frische Anmeldung
+auf wiederhergestelltem V28 HTTP 200; unversiegelte Rechte gesperrt.
+Der isolierte Recovery-Beleg ist positiv, der verifizierte operative
+Recovery-Build und die geschützte Zulassung fehlen weiter.
+Quality Gate: drei falsche Negative durch das Wort GRANT in
+privilege-Argumenten der read-only SELECT-Metadatenabfrage.
+
+Gemeinsame testseitige Prüfung erzwingt genau zwei Aufrufe: die
+unveränderte REPEATABLE READ, READ ONLY-Transaktionskonfiguration
+und eine einzelne SELECT-Metadatenabfrage. SQL-Literale, Bezeichner
+und Kommentare werden getrennt von Befehlswörtern behandelt.
+Schreibsyntax, zusätzliche Befehle, schreibende CTEs, Zeilensperren
+und bekannte zustandsändernde Funktionen werden abgelehnt. Kein
+allgemeiner PostgreSQL-Parser und keine Autorisierungsgrenze;
+die reale READ ONLY-Transaktion bleibt maßgeblich.
+Bestehende fachliche SQL-Assertions bleiben erhalten, zwei verwandte
+Lesezugriffsprüfungen vereinheitlicht und der tatsächliche B36-SQL-Pfad
+verwendet denselben Testhelfer. Keine Änderung der Worker-, Datenbank-,
+CI- oder Release-Konfiguration. Sechs gezielte native Tests und
+zusätzlicher echter Erasure-SQL-Pfad lokal PASS; vollständige CI offen.

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { assertReadOnlyMetadataQueries } from "./support/read-only-metadata-sql.ts";
 
 import {
   assertUlcProtectedCatalogProductionReadiness,
@@ -68,12 +69,8 @@ const block = Object.freeze({
   may_read_plan_item: true,
 });
 
-// The AP15 metadata SELECT inspects privilege grant options, not SQL GRANT.
-// Mask only that exact quoted privilege argument; retain all previous DML checks.
+// Preserve the specific AP15 privilege-semantic assertion independently of SQL safety.
 const ap15GrantOptionLiteral = "'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,DELETE WITH GRANT OPTION'";
-function withoutAp15PrivilegeArgument(sql: string): string {
-  return sql.replaceAll(ap15GrantOptionLiteral, "'<privilege-list>'");
-}
 
 function harness(row: Record<string,unknown>|null, fail=false) {
   const statements:string[]=[];
@@ -107,8 +104,7 @@ describe("P3 production protected-writing admission is opt-in and fail-closed",(
     expect(h.statements[1]).toContain("ulc_linz_video_sync_grant");
     expect(h.statements[1]).toContain("AS ap15_schema_ready");
     expect(h.statements[1]).toContain(ap15GrantOptionLiteral);
-    // Match DML keywords, not the legitimate metadata relation name *_grant.
-    expect(h.statements.every(x=>!/\b(?:GRANT|INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+public|TRUNCATE\s+TABLE)\b/i.test(withoutAp15PrivilegeArgument(x)))).toBe(true);
+    assertReadOnlyMetadataQueries(h.statements);
   });
   it("fails closed for undocumented production SQL/trigger or public/app EXECUTE drift",async()=>{
     for(const drift of [
@@ -143,7 +139,7 @@ describe("P3 production protected-writing admission is opt-in and fail-closed",(
       expect(h.statements[1]).toContain("ulc_linz_training_subject_write_fence()");
       expect(h.statements[1]).toContain("AS ap15_schema_ready");
       expect(h.statements[1]).toContain(ap15GrantOptionLiteral);
-      expect(h.statements.every(x=>!/\b(?:GRANT|INSERT INTO|DELETE FROM|UPDATE\s+public|TRUNCATE TABLE)\b/i.test(withoutAp15PrivilegeArgument(x)))).toBe(true);
+      assertReadOnlyMetadataQueries(h.statements);
     }
   });
   it("rejects wrong database, role, table counts, missing fences and marker privileges for catalog",async()=>{

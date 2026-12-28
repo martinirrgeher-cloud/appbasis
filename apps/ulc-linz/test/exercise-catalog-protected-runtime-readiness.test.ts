@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { assertReadOnlyMetadataQueries } from "./support/read-only-metadata-sql.ts";
 
 import {
   assertUlcProtectedCatalogPreviewReadiness,
@@ -24,12 +25,8 @@ const READY = Object.freeze({
   may_mutate_marker: false,
 });
 
-// The AP15 metadata SELECT inspects privilege grant options, not SQL GRANT.
-// Mask only that exact quoted privilege argument; retain all previous DML checks.
+// Preserve the specific AP15 privilege-semantic assertion independently of SQL safety.
 const ap15GrantOptionLiteral = "'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,DELETE WITH GRANT OPTION'";
-function withoutAp15PrivilegeArgument(sql: string): string {
-  return sql.replaceAll(ap15GrantOptionLiteral, "'<privilege-list>'");
-}
 
 function harness(row: Record<string, unknown> | null = READY, fail = false) {
   const statements: string[] = [];
@@ -67,7 +64,7 @@ describe("P2-D isolated protected catalog Preview readiness", () => {
     expect(h.statements[1]).toContain("AS ap15_schema_ready");
     expect(h.statements[1]).toContain(ap15GrantOptionLiteral);
     expect(h.statements).toHaveLength(2);
-    expect(h.statements.every((statement) => !/\b(GRANT|INSERT INTO|DELETE FROM|UPDATE\s+appbasis_)\b/i.test(withoutAp15PrivilegeArgument(statement)))).toBe(true);
+    assertReadOnlyMetadataQueries(h.statements);
   });
 
   it("accepts 69-table Preview only when all three training fences exist and ordinary marker access is denied", async () => {
