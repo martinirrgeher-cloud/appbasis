@@ -37,7 +37,7 @@ function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupE
     if(query.includes("SELECT ag.athlete_id FROM public.appbasis_athlete_group_membership"))return parameters[2]==="subject-1"?[{athlete_id:parameters[2]}]:[];
     if(query.includes("FROM appbasis_permission_principal_role"))return [{role_id:"ulc-linz:athlete"}];
     if(query.includes("FROM appbasis_permission_principal_grant")||query.includes("FROM appbasis_permission_principal_revoke"))return [];
-    if(query.includes("FROM appbasis_permission_principal"))return [{principal_id:parameters[0]}];
+    if(query.includes("FROM appbasis_permission_principal")||query.includes("UPDATE appbasis_permission_principal"))return [{principal_id:parameters[0]}];
     if(query.includes("FROM appbasis_permission_role_capability"))return [];
     if(query.includes("FROM appbasis_permission_role"))return [{role_id:"ulc-linz:athlete"}];
     throw new Error("Unexpected query: "+query);
@@ -79,6 +79,10 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
     expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(f.client,actor,"admin",org);
     expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(f.client,target,"athlete",org,true);
     expect(f.queries.every(q=>!q.query.includes("principal_grant")&&!q.query.includes("principal_revoke"))).toBe(true);
+    const version=f.queries.findIndex(q=>q.query.includes("UPDATE appbasis_permission_principal"));
+    const append=f.queries.findIndex(q=>q.query.includes("INSERT INTO public.ulc_linz_athlete_module_delegation"));
+    expect(version).toBeGreaterThanOrEqual(0);
+    expect(version).toBeLessThan(append);
     expect(f.queries.some(q=>q.query.includes("FOR SHARE")&&q.parameters[0]===org&&q.parameters[1]==="g1")).toBe(true);
     await expect(f.service.adminConfiguration(org,actor,target,config)).rejects.toMatchObject({code:"STALE"});
   });

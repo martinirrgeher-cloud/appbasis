@@ -117,7 +117,7 @@ export class PostgresExerciseCatalogRepository
     this.#usageWriteMode = usageMode;
   }
 
-  // Import-only binding: do not open a second connection or start a read-only
+  // Caller-owned binding: do not open a second connection or start a read-only
   // nested transaction. The caller owns the outer transaction and its locks.
   #catalogSnapshot<T>(read:(tx:ExerciseCatalogPostgresQueryClient)=>Promise<T>):Promise<T>{
     if(this.#catalogImportTransaction)return read(this.#catalogImportTransaction);
@@ -134,7 +134,7 @@ export class PostgresExerciseCatalogRepository
   async listItems(
     organizationId: string,
   ): Promise<readonly ExerciseCatalogItem[]> {
-    return readItemsConsistently(this.#client, organizationId);
+    return this.#catalogSnapshot(transaction => readItems(transaction, organizationId));
   }
 
   async listItemsWithFavorites(
@@ -156,10 +156,8 @@ export class PostgresExerciseCatalogRepository
     organizationId: string,
     exerciseId: string,
   ): Promise<ExerciseCatalogItem | undefined> {
-    const items = await readItemsConsistently(
-      this.#client,
-      organizationId,
-      exerciseId,
+    const items = await this.#catalogSnapshot(
+      transaction => readItems(transaction, organizationId, exerciseId),
     );
     return items[0];
   }
@@ -731,19 +729,6 @@ async function readFavoriteExerciseIds(
   return Object.freeze(
     rows.map((row) => requiredRowString(row.exercise_id, "exercise_id")),
   );
-}
-
-async function readItemsConsistently(
-  client: ExerciseCatalogPostgresClient,
-  organizationId: string,
-  exerciseId?: string,
-): Promise<readonly ExerciseCatalogItem[]> {
-  return client.begin(async (transaction) => {
-    await transaction.unsafe(
-      "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-    );
-    return readItems(transaction, organizationId, exerciseId);
-  });
 }
 
 async function readItems(

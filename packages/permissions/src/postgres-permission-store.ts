@@ -20,6 +20,27 @@ export interface PermissionPostgresClient {
   ): PromiseLike<readonly Record<string, unknown>[]>;
 }
 
+/**
+ * Advance the existing principal's MVCC row version before mutating any of
+ * its authorization children. A row lock alone does not invalidate a waiting
+ * REPEATABLE READ transaction whose snapshot predates the mutation.
+ * The primary key is unchanged, and the same transaction holds the lock
+ * through its child writes and audit. No schema or extra privilege required.
+ */
+export async function advancePermissionPrincipalVersion(
+  transaction: PermissionPostgresClient,
+  id: PrincipalId,
+): Promise<boolean> {
+  const rows = await transaction.unsafe(
+    `UPDATE appbasis_permission_principal
+     SET principal_id = principal_id
+     WHERE principal_id = $1
+     RETURNING principal_id`,
+    [id],
+  );
+  return rows.length === 1 && rows[0]?.principal_id === id;
+}
+
 export class PostgresPermissionStore implements PermissionStore {
   readonly #client: PermissionPostgresClient;
 

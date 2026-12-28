@@ -9,7 +9,7 @@ import {
   type RoleKind,
   type RoleState,
 } from "./contracts";
-import type { PermissionPostgresClient } from "./postgres-permission-store";
+import { advancePermissionPrincipalVersion, type PermissionPostgresClient } from "./postgres-permission-store";
 
 const ROLE_ID_PATTERN = /^[a-z0-9][a-z0-9:_-]{0,119}$/;
 const MAX_DISPLAY_NAME_LENGTH = 120;
@@ -314,14 +314,7 @@ export class PostgresRoleAdministration {
     const audit = normalizeAuditContext(auditContext);
 
     return this.#client.begin(async (transaction) => {
-      const principals = await transaction.unsafe(
-        `SELECT principal_id
-         FROM appbasis_permission_principal
-         WHERE principal_id = $1
-         FOR UPDATE`,
-        [normalizedPrincipalId],
-      );
-      if (principals.length !== 1) {
+      if (!await advancePermissionPrincipalVersion(transaction, normalizedPrincipalId)) {
         throw new RoleAdministrationError(
           "PRINCIPAL_NOT_FOUND",
           "Permission principal does not exist.",

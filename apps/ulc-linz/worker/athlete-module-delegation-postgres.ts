@@ -1,4 +1,4 @@
-import { can, capabilityId, PostgresPermissionStore, PostgresPrincipalPermissionAdministration, principalId, roleId, type PermissionPostgresClient } from "@appbasis/permissions";
+import { advancePermissionPrincipalVersion, can, capabilityId, PostgresPermissionStore, PostgresPrincipalPermissionAdministration, principalId, roleId, type PermissionPostgresClient } from "@appbasis/permissions";
 import { AthleteVideoAccessError, lockVideoActor, type AthleteAccessSql } from "./athlete-videolab-access";
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
@@ -116,6 +116,16 @@ function lockedTargetRelations(tx:PermissionPostgresClient):Pick<AthleteDataScop
   };
 }
 
+/** Serialization conflicts must roll back authorization and data together.
+ * Do not retry an already-started operation on a stale permission snapshot. */
+async function delegatedTransaction<T>(sql:AthleteAccessSql,operation:(tx:PermissionPostgresClient)=>Promise<T>):Promise<T>{
+  try{return await sql.begin(operation);}
+  catch(error){
+    if(error&&typeof error==="object"&&"code" in error&&error.code==="40001")return fail("STALE");
+    throw error;
+  }
+}
+
 /** One central target authorization + transaction for reads and mutations.
  * resolveTarget must derive the target from the stored resource (or checked new
  * resource subject/group), including any needed resource write lock. The
@@ -131,7 +141,7 @@ export async function withDelegatedAthleteTarget<T>(
   resolveTarget:(tx:PermissionPostgresClient)=>Promise<AthleteDataTarget>,
   operation:(tx:PermissionPostgresClient,target:AthleteDataTarget)=>Promise<T>,
 ):Promise<T>{
-  return sql.begin(async tx=>{
+  return delegatedTransaction(sql,async tx=>{
     const context=await bindLockedDelegationContext(tx,current,input.organizationId,input.moduleKey);
     try{
       const assignment=await resolveAthleteDelegatedScope(current,context,input);
@@ -153,7 +163,7 @@ export async function withDelegatedAthleteScope<T>(
   input:Readonly<{organizationId:string;moduleKey:AthleteDelegationModule;action:"view"|"edit"}>,
   operation:(tx:PermissionPostgresClient,assignment:AthleteScopeAssignment,assertTarget:(target:AthleteDataTarget)=>Promise<void>,canEdit:boolean)=>Promise<T>,
 ):Promise<T>{
-  return sql.begin(async tx=>{
+  return delegatedTransaction(sql,async tx=>{
     await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const context=await bindLockedDelegationContext(tx,current,input.organizationId,input.moduleKey);
     try{
@@ -285,6 +295,11 @@ export class PostgresAthleteModuleDelegation {
             {grants:overrides.grants.map(capabilityId),revokes:overrides.revokes.map(capabilityId)},
             {actorPrincipalId:principalId(actor),reason:"ULC athlete module permission and scope changed"},
             {expectedGrants:principal.grants,expectedRevokes:principal.revokes});
+        }else if(!await advancePermissionPrincipalVersion(tx,principalId(target))){
+          // Even a pending scope revision can supersede an earlier active
+          // assignment. Invalidate pre-existing snapshots, without granting
+          // or revoking any capability.
+          return fail("DENIED");
         }
         const state=admitted?"active":"pending";
         const rows=await tx.unsafe(`INSERT INTO ${TABLE}(identity_id,organization_id,module_key,revision,role_revision,level,scope,actor_principal_id,state)

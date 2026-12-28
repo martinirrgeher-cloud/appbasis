@@ -46,6 +46,34 @@ describe("B14.2 catalog detail: one organization-scoped item plus favorite", () 
     )).resolves.toEqual({item:undefined,isFavorite:false});
   });
 
+  it("joins the caller's write snapshot for plain list and detail reads", async () => {
+    const calls: {sql:string; params: readonly ExerciseCatalogSqlParameter[]}[] = [];
+    const outer: ExerciseCatalogPostgresQueryClient = {
+      async unsafe(sql, params = []) {
+        calls.push({sql, params});
+        if (sql.startsWith("SET TRANSACTION")) throw Error("cannot change the established write snapshot");
+        if (sql.includes("FROM appbasis_exercise_catalog_item\n")) {
+          return params[0] === "org-1" && (params.length === 1 || params[1] === "exercise-1")
+            ? [{id:EXERCISE.id,organization_id:EXERCISE.organizationId,name:EXERCISE.name,
+                category_key:EXERCISE.categoryKey,subcategory:null,difficulty_key:null,goal:null,
+                description:null,coaching_cues:null,common_mistakes:null,equipment:["cones"],video_url:null,is_active:true}]
+            : [];
+        }
+        return [];
+      },
+    };
+    const pool: ExerciseCatalogPostgresClient = {
+      async unsafe() { throw Error("pooled query forbidden"); },
+      async begin() { throw Error("nested transaction forbidden"); },
+    };
+    const repository = new PostgresExerciseCatalogRepository(pool,{catalogImportTransaction:outer});
+    await expect(repository.listItems("org-1")).resolves.toEqual([EXERCISE]);
+    await expect(repository.findItemById("org-1","exercise-1")).resolves.toEqual(EXERCISE);
+    await expect(repository.findItemById("other-org","exercise-1")).resolves.toBeUndefined();
+    expect(calls.every(call=>!call.sql.startsWith("SET TRANSACTION"))).toBe(true);
+    expect(calls.some(call=>call.params.length===2&&call.params[0]==="org-1"&&call.params[1]==="exercise-1")).toBe(true);
+  });
+
   it("reads a single ID and a single principal favorite in the same read-only snapshot", async () => {
     const calls: {sql:string; params: readonly ExerciseCatalogSqlParameter[]}[] = [];
     let favorite=true;
