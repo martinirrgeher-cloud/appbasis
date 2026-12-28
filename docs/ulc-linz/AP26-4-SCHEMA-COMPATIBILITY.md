@@ -187,3 +187,31 @@ Kein neuer CI-Job, kein bereitgestellter Worker, keine Provider-Aktion,
 kein Datenbank- oder Produktiv-Release. Der ausdrückliche
 Compiled-/Recovery-STOP bleibt aktiv; kein berichteter Teil-PASS
 berechtigt zu Migration, Merge oder Deployment.
+
+### AP26.4c – lokaler Runtime-Fix nach CI #7614
+
+CI #7614 (HEAD `c3cdb2662997`) bestätigte 16/24 isolierte
+Pflichtbeobachtungen inklusive vollständiger Zeilenparität aller 82
+Tabellen; historische JS-Identität und aktueller Offline-Build waren
+erfolgreich. Die Miniflare-v5-Konvertierung war erfolgreich, jedoch
+verweigerte das gepinnte workerd die kanonische Compatibility-Date
+2026-08-21 (unterstützt bis 2026-08-11). Keine HTTP-Matrix, kein
+Recovery-PASS. Das Produktionsdatum muss unverändert bleiben.
+
+Nur der bestehende gezielte AP24-PR-Test nutzt jetzt
+`MINIFLARE_WORKERD_PATH`, einen explizit unterstützten Override der
+bereits gepinnten Miniflare-Version. Verwendet wird der offizielle
+Linux-x64-Release [workerd v1.20260825.1](https://github.com/cloudflare/workerd/releases/tag/v1.20260825.1)
+mit festem SHA-256 des komprimierten Assets
+`45fb5f0e630c224884311d7321c477cbabab1951ba0d894bd8c6ea6f99ad5143`.
+HTTPS, Plattformprüfung, Digest vor Dekompression, temporärer
+privater Pfad, Versionsausgabe und Cleanup sind zwingend; bei Fehler
+STOP. Keine Änderung der Wrangler-/Miniflare-/pnpm-Locks, der
+Produktionskonfiguration oder der HTTP-/Recovery-Assertions.
+Das frühere historische JS-Archiv bleibt digestgebunden; der
+aktuelle Kandidat wird wie bisher exakt zum jeweiligen HEAD
+offline gebaut (CI #7614 hat ihn nicht als Artefakt gespeichert).
+Kein zusätzlicher Job, keine Provider-/Produktivaktion.
+Die Ausführung mit der neuen lokalen Binärdatei und die vollständige
+HTTP-Matrix sind erst durch die neue CI nachgewiesen; der
+Compiled-/Recovery-STOP bleibt aktiv.

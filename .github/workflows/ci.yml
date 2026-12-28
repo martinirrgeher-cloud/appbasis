@@ -249,8 +249,25 @@ jobs:
           AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # CI #7614: the locked Miniflare adapter starts, but its bundled
+          # workerd (1.20260804.1) cannot accept the canonical 2026-08-21 date.
+          # Use its explicit executable override ONLY for this isolated test.
+          # Keep the production toolchain/compatibility date and JS bytes intact.
+          test "$(uname -s):$(uname -m)" = "Linux:x86_64"
+          umask 077
+          runtime_dir="$(mktemp -d "$RUNNER_TEMP/ap24-workerd.XXXXXX")"
+          trap 'rm -rf -- "$runtime_dir"' EXIT
+          curl --silent --show-error --fail --location --retry 2 --max-time 120 \
+            --proto '=https' --proto-redir '=https' \
+            'https://github.com/cloudflare/workerd/releases/download/v1.20260825.1/workerd-linux-64.gz' \
+            --output "$runtime_dir/workerd.gz"
+          echo "45fb5f0e630c224884311d7321c477cbabab1951ba0d894bd8c6ea6f99ad5143  $runtime_dir/workerd.gz" | sha256sum --check
+          gzip -dc "$runtime_dir/workerd.gz" > "$runtime_dir/workerd"
+          chmod 0500 "$runtime_dir/workerd"
+          "$runtime_dir/workerd" --version
+          echo "AP24 LOCAL WORKERD release=v1.20260825.1 archiveSha256=45fb5f0e630c224884311d7321c477cbabab1951ba0d894bd8c6ea6f99ad5143 scope=isolated-test-only"
           output="$RUNNER_TEMP/ap24-compiled-matrix.log"
-          pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "V27 Worker-first: full canonical runtime starts on exact V26 and V27, rejects partial/count/ACL/fence drift" | tee "$output"
+          MINIFLARE_WORKERD_PATH="$runtime_dir/workerd" pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "V27 Worker-first: full canonical runtime starts on exact V26 and V27, rejects partial/count/ACL/fence drift" | tee "$output"
           test "$(grep -c 'AP24 COMPILED HTTP MATRIX ' "$output")" = 1
 
       - name: Enforce unresolved AP24 exact compiled compatibility gate
