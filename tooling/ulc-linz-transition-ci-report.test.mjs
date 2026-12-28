@@ -92,3 +92,20 @@ test("the existing CI keeps all ordinary tests before diagnostic execution and e
   assert.match(pg,/always\(\) && github\.event_name == 'pull_request' && github\.event\.pull_request\.number == 1063/);
   assert.doesNotMatch(pg,/echo "blocked=true"/);
 });
+
+import {transitionSoftwareExitCode} from './ulc-linz-transition-compiled-checks.mjs';
+test("software green only when actual candidate and restore compatibility pass; operating permission remains false",()=>{
+ const c={scope:'isolated-compiled-http',sourceSha,allowsRelease:false,verifiedRecoveryBuild:false,evidenceAuthenticated:false,
+  historicalPreCompatible:true,historicalPostCompatible:false,candidatePreCompatible:true,candidatePostCompatible:true,
+  candidatePreAfterReversal:true,candidateRestoredPostCompatible:true,restoredAclAndTenantFence:true};
+ const report=summarizeTransitionCi({...outcomes,compatibility:c});
+ assert.equal(transitionSoftwareExitCode(report),0);
+ assert.equal(report.releaseAdmission,'BLOCKED');
+ for(const k of ['allowsRelease','allowsMigration','allowsRestorePromotion'])assert.equal(report[k],false);
+ for(const k of ['historicalPreCompatible','candidatePreCompatible','candidatePostCompatible','candidatePreAfterReversal','candidateRestoredPostCompatible','restoredAclAndTenantFence'])
+  assert.equal(transitionSoftwareExitCode({...report,compatibility:{...c,[k]:false}}),1,k);
+ for(const k of ['software','infrastructure','compiled'])assert.equal(transitionSoftwareExitCode({...report,[k]:'FAIL'}),1,k);
+ assert.equal(transitionSoftwareExitCode({...report,allowsRelease:true}),1);
+ assert.equal(transitionSoftwareExitCode({...report,releaseAdmission:'PASS'}),1);
+ assert.equal(transitionSoftwareExitCode(summarizeTransitionCi({...outcomes,compatibility:c,evidenceError:true})),1);
+});

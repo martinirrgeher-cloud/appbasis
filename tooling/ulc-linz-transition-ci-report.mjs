@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {appendFileSync,readFileSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
-import {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
+import {compiledTransitionCheckIds,transitionSoftwareExitCode} from "./ulc-linz-transition-compiled-checks.mjs";
 export {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
 
 const sha=/^[a-f0-9]{40}$/, digest=/^[a-f0-9]{64}$/;
@@ -115,8 +115,8 @@ async function main(){
     "| Candidate on restored schema | "+(result.compatibility?result.compatibility.candidateRestoredPostCompatible?"PASS (isolated)":"BLOCKED":"NOT_COMPLETED")+" |\n"+
     "| Release / recovery admission | BLOCKED |\n\n"+
     result.reasons.map(reason=>"- "+reason).join("\n")+"\n");
-  // Preserve the existing required CI check until protected admission exists.
-  // Never authorize an operation from an isolated diagnostic report.
-  process.exitCode=1;
+  // Exit reflects software/isolated compatibility only; the structured
+  // operational release admission above remains BLOCKED in every case.
+  process.exitCode=transitionSoftwareExitCode(result);
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url)await main();

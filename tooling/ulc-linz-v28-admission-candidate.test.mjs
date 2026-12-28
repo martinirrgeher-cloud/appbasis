@@ -301,6 +301,9 @@ test('AP26.4c binds both diagnostic markers to actual run/job metadata and succe
  const withAcl={...matrix,isolatedRestore:{...matrix.isolatedRestore,aclParity:{sha256:'f'.repeat(64),tableCount:82,tenantFenceVerified:true,driftDenied:true}}};
  const aclReport={...report,compatibility:{...report.compatibility,restoredAclAndTenantFence:true}};
  assert.equal(assessV28RunEvidence(withCompiled(withAcl,aclReport)).checks.find(c=>c.id==='restore:acl-and-tenant-fence').status,'reported-pass');
+ const successfulFinal=f=>({...f,job:{...f.job,conclusion:'success',steps:f.job.steps.map(s=>s.name==='Report software verification and enforce separate transition admission'?{...s,conclusion:'success'}:s)}});
+ assert.equal(assessV28RunEvidence(successfulFinal(withCompiled(withAcl,aclReport))).checks.find(c=>c.id==='restore:acl-and-tenant-fence').status,'reported-pass');
+ assert.throws(()=>assessV28RunEvidence(successfulFinal(withCompiled())),/false successful software gate/);
  assert.throws(()=>assessV28RunEvidence(withCompiled(matrix,aclReport)),/contradictory/);
  const digestReport={...report,compatibility:{...report.compatibility,matrixSha256:createHash('sha256').update(JSON.stringify(matrix)).digest('hex'),manifestSha256:'a'.repeat(64)}};
  assert.equal(assessV28RunEvidence(withCompiled(matrix,digestReport)).scope,'isolated-transition');
@@ -363,4 +366,31 @@ test('GitHub recovery uses only the pinned historic proof and actual verifier, n
   result={...claim,...patch};assert.throws(()=>verifyV28GithubRecoveryEvidence(input),/foreign, expired or overclaimed/);
  }
  failed=true;assert.throws(()=>verifyV28GithubRecoveryEvidence(input),/cryptographic verification failed/);
+});
+
+import {assertV28RecoveryBuildEquivalence} from './ulc-linz-v28-admission-candidate.mjs';
+test('successor recovery reuses only identical JS and source-map and timestamp-only metadata',()=>{
+ const sourceSha='b'.repeat(40),plan=buildV28TransitionPlan(sourceSha);
+ const hash=x=>createHash('sha256').update(x).digest('hex');
+ const js={path:'canonical-protected.js',hash:'5d44e58ffa8780ddecdde54a2b0b9adce9bdb5f41b0e55cd1a1e986184516cc5',bytes:5601537};
+ const map={path:'canonical-protected.js.map',hash:'71327f3456feef44a7389f166d38b17481a62562ab7684d68cd859eb8a26014a',bytes:9539986};
+ const readme='This folder contains the built output assets for the worker "appbasis-ulc-linz-production" generated at 2026-12-28T20:53:44.042Z.';
+ const evidence=(files=[js,map,{path:'README.md',hash:hash(readme),bytes:Buffer.byteLength(readme)}],text=readme)=>{
+  const actual={files,jsSha256:hash(JSON.stringify([{path:js.path,hash:js.hash}])),allFilesSha256:hash(JSON.stringify(files))};
+  const manifest={candidateFiles:files,result:{candidateSourceSha:sourceSha,candidateSigned:false,allowsRelease:false,allowsMigration:false,
+    candidateJsSha256:actual.jsSha256,candidateAllFilesSha256:actual.allFilesSha256}};
+  const binding={sourceSha,planSha256:plan.planSha256,manifestSha256:hash(JSON.stringify(manifest)),candidateJsSha256:js.hash,
+    candidatePreCompatible:true,candidatePostCompatible:true,candidateRestoredPostCompatible:true,proofSha256:'c'.repeat(64),runId:123,jobId:456};
+  return {binding,manifest,actual,readme:text};
+ };
+ const baseline=evidence(),result=assertV28RecoveryBuildEquivalence(baseline);
+ assert.equal(result.executableAndSourceMapByteIdentical,true);
+ assert.equal(result.currentSourceSha,sourceSha);
+ const files=baseline.actual.files;
+ for(const altered of [[{...js,hash:'a'.repeat(64)},map,files[2]],[js,{...map,hash:'a'.repeat(64)},files[2]],[js,map,files[2],{path:'extra',hash:'e'.repeat(64),bytes:1}],[js,map,{...files[2],path:'bad.md'}]])
+  assert.throws(()=>assertV28RecoveryBuildEquivalence(evidence(altered)),/not equivalent|README/);
+ const bad=readme.replace('appbasis-ulc-linz-production','appbasis-ulc-linz-evilxxxxxx');
+ assert.throws(()=>assertV28RecoveryBuildEquivalence(evidence([js,map,{path:'README.md',hash:hash(bad),bytes:Buffer.byteLength(bad)}],bad)),/README/);
+ for(const patch of [{planSha256:'a'.repeat(64)},{manifestSha256:'b'.repeat(64)},{candidatePostCompatible:false}])
+  assert.throws(()=>assertV28RecoveryBuildEquivalence({...baseline,binding:{...baseline.binding,...patch}}),/not equivalent/);
 });

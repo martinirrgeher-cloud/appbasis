@@ -7,10 +7,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import childProcess from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import {readUlcSchemaCatalog,ULC_SCHEMA_REGISTRY_PATH,reviewedUlcInventoryIdentity} from './ulc-linz-production-only-schema-catalog.mjs';
 import {buildUlcTransitionPlan,assessUlcTransitionObservations,combineUlcIsolatedTransitionReports,assessUlcOperationalTransition,ULC_TRANSITION_CHECKS} from './ulc-linz-production-only-transition-evidence.mjs';
 import {inspectV28BundleDirectory} from './ulc-linz-v28-offline-bundle-evidence.mjs';
-import {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
+import {compiledTransitionCheckIds,transitionSoftwareExitCode} from "./ulc-linz-transition-compiled-checks.mjs";
 import {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL} from '../apps/ulc-linz/worker/v28-schema-contract.ts';
 export {V28_TABLE,V28_CATALOG_SQL,V28_TENANT_FENCE_SQL};
 export const V28_SQL = 'apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql';
@@ -288,16 +289,19 @@ export function assessV28RunEvidence({sourceSha,run,job,log,now}={}){
   if(!matrix&&!report)return postgres;
   const step=(name,expected)=>{
     const matches=job.steps.filter(s=>s.name===name);
-    if(matches.length!==1||matches[0].status!=='completed'||matches[0].conclusion!==expected)stop('compiled step not verified');
+    if(matches.length!==1||matches[0].status!=='completed'||![expected].flat().includes(matches[0].conclusion))stop('compiled step not verified');
     const start=Date.parse(matches[0].started_at),end=Date.parse(matches[0].completed_at);
     if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)stop('invalid compiled step timing');
     return [start,end];
   };
   const http=step('Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL','success');
-  const final=step('Report software verification and enforce separate transition admission','failure');
+  const finalName='Report software verification and enforce separate transition admission';
+  const final=step(finalName,['success','failure']);
   if(!matrix||!report||!Number.isFinite(matrix.at)||!Number.isFinite(report.at)||matrix.at<http[0]||matrix.at>http[1]+1000||
     report.at<final[0]||report.at>final[1]+1000||report.at<matrix.at||report.at>now)stop('compiled marker timing mismatch');
   const m=matrix.data,r=report.data,c=r?.compatibility;
+  if(job.steps.find(x=>x.name===finalName).conclusion==='success'&&
+    (job.conclusion!=='success'||transitionSoftwareExitCode(r)!==0))stop('false successful software gate');
   if(r?.formatVersion!==1||r.sourceSha!==sourceSha||r.software!=='PASS'||r.infrastructure!=='PASS'||r.compiled!=='PASS'||
     r.releaseAdmission!=='BLOCKED'||r.allowsRelease!==false||r.allowsMigration!==false||r.allowsRestorePromotion!==false||
     c?.scope!=='isolated-compiled-http'||c.sourceSha!==sourceSha||c.planSha256!==plan.planSha256||
@@ -389,6 +393,41 @@ export function verifyV28GithubRecoveryEvidence({binding,githubRecovery,now}={})
     signerSourceSha:githubRecoverySigner,zipSha256:'313af29cea380533de2c7cf105e06990a86351e3c882d240d1687bb1c867b8cd'});
 }
 
+// Cross-build equivalence is narrower than source or ZIP identity. The
+// original signed ZIP stays the recovery subject; the current tested build
+// must match every executable/debug byte, the pinned schema contract and
+// the exact generated README format. No new signature is claimed.
+const originalRecoveryFiles=Object.freeze([
+  Object.freeze({path:'canonical-protected.js',hash:githubRecoveryBinding.candidateJsSha256,bytes:5601537}),
+  Object.freeze({path:'canonical-protected.js.map',hash:'71327f3456feef44a7389f166d38b17481a62562ab7684d68cd859eb8a26014a',bytes:9539986})
+]);
+export function assertV28RecoveryBuildEquivalence({binding,manifest,actual,readme}={}){
+  const b=binding,r=manifest?.result,f=actual?.files;
+  if(!b||b.sourceSha===githubRecoveryBinding.sourceSha||
+    b.planSha256!==buildV28TransitionPlan(b.sourceSha).planSha256||
+    buildV28TransitionPlan(githubRecoveryBinding.sourceSha).planSha256!==githubRecoveryBinding.planSha256||
+    b.candidatePreCompatible!==true||b.candidatePostCompatible!==true||b.candidateRestoredPostCompatible!==true||
+    b.candidateJsSha256!==githubRecoveryBinding.candidateJsSha256||
+    !manifest||sha256(JSON.stringify(manifest))!==b.manifestSha256||
+    r?.candidateSourceSha!==b.sourceSha||r?.candidateSigned!==false||
+    r?.allowsRelease!==false||r?.allowsMigration!==false||
+    !Array.isArray(f)||f.length!==3||!Array.isArray(manifest.candidateFiles)||
+    JSON.stringify(f)!==JSON.stringify(manifest.candidateFiles)||
+    actual.allFilesSha256!==sha256(JSON.stringify(f))||actual.allFilesSha256!==r.candidateAllFilesSha256||
+    actual.jsSha256!==sha256(JSON.stringify([originalRecoveryFiles[0]].map(({path,hash})=>({path,hash}))))||
+    actual.jsSha256!==r.candidateJsSha256||
+    !originalRecoveryFiles.every(expected=>f.some(x=>x.path===expected.path&&x.hash===expected.hash&&x.bytes===expected.bytes)))
+    stop('successor recovery artifact or transition contract not equivalent');
+  const metadata=f.find(x=>x.path==='README.md');
+  const match=typeof readme==='string'&&readme.match(/^This folder contains the built output assets for the worker "appbasis-ulc-linz-production" generated at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\.$/);
+  if(!metadata||typeof readme!=='string'||metadata.bytes!==129||Buffer.byteLength(readme)!==metadata.bytes||sha256(readme)!==metadata.hash||
+    !match||!Number.isFinite(Date.parse(match[1]))||new Date(match[1]).toISOString()!==match[1])
+    stop('successor recovery README is not generated timestamp metadata');
+  return Object.freeze({currentSourceSha:b.sourceSha,currentPlanSha256:b.planSha256,currentManifestSha256:b.manifestSha256,
+    currentProofSha256:b.proofSha256,currentRunId:b.runId,currentJobId:b.jobId,
+    executableAndSourceMapByteIdentical:true,onlyGeneratedTimestampMetadataDiffers:true});
+}
+
 // Protected caller must authenticate GitHub run/job/logs and retrieve the
 // exact retained candidate. No credentials, upload, deployment or DB access
 // here. An offline receipt is intentionally distinct from the LIVE receipt.
@@ -413,7 +452,24 @@ export async function assessV28OperationalAdmission({runEvidence,preRestore,post
   }
   const admission=assessUlcOperationalTransition({plan,isolated,preRestore,postRestore,recovery:input,now});
   if(githubRecovery===undefined)return admission;
-  const evidence=verifyV28GithubRecoveryEvidence({binding:isolated.offlineRecoveryBinding,githubRecovery,now});
+  let evidence;
+  const binding=isolated.offlineRecoveryBinding;
+  if(binding?.sourceSha===githubRecoveryBinding.sourceSha){
+    evidence=verifyV28GithubRecoveryEvidence({binding,githubRecovery,now});
+  }else{
+    if(admission.sourceVerification!=='reported-complete'||!githubRecovery||
+      Object.keys(githubRecovery).length!==3||!['zip','bundle','current'].every(k=>Object.hasOwn(githubRecovery,k))||
+      !githubRecovery.current||Object.keys(githubRecovery.current).length!==2||
+      typeof githubRecovery.current.directory!=='string'||!githubRecovery.current.manifest)
+      stop('GitHub recovery proof belongs to another or incomplete tested source');
+    const {zip,bundle,current}=githubRecovery;
+    const actual=await inspectV28BundleDirectory(current.directory);
+    const readme=readFileSync(join(current.directory,'README.md'),'utf8');
+    const equivalence=assertV28RecoveryBuildEquivalence({binding,manifest:current.manifest,actual,readme});
+    const original=verifyV28GithubRecoveryEvidence({binding:githubRecoveryBinding,githubRecovery:{zip,bundle},now});
+    evidence=Object.freeze({...original,...equivalence,attestedSourceSha:original.sourceSha,
+      attestedPlanSha256:original.planSha256,attestsCurrentSource:false});
+  }
   // The generic assessor remains fail-closed. Replace precisely its offline
   // recovery diagnostic after real signature verification, never any stage.
   const checks=Object.freeze(admission.checks.map(check=>check.id==='recovery:verified-compatible-build'?
