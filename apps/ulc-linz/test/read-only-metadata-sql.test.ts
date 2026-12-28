@@ -28,7 +28,7 @@ it("rejects actual writes, additional commands, row locks and data-modifying CTE
     "SELECT set_config('transaction_read_only','off',true)","SELECT pg_advisory_lock(1)",
     "SELECT 1;;","SELECT 'unterminated","SELECT /* unterminated","SELECT $tag$unterminated",
     "SELECT 'ambiguous\\' ; DELETE FROM x",
-  ])assert.throws(()=>check(sql),undefined,sql);
+  ])assert.throws(()=>check(sql),Error,sql);
 });
 
 it("requires the exact read-only isolation and exactly two issued commands",()=>{
