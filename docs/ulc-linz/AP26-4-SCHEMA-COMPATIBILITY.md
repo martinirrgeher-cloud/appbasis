@@ -215,3 +215,48 @@ Kein zusätzlicher Job, keine Provider-/Produktivaktion.
 Die Ausführung mit der neuen lokalen Binärdatei und die vollständige
 HTTP-Matrix sind erst durch die neue CI nachgewiesen; der
 Compiled-/Recovery-STOP bleibt aktiv.
+
+## AP26.4d – getrennte Softwareverifikation und Release-Admission
+
+CI #7615 bestätigte erstmals die exakte historische/aktuelle HTTP-Matrix:
+V27 positiv, V28 für beide Builds geschlossen (HTTP 500), isolierter
+Rückbau auf V27 positiv. Keine kompatible V28-Recovery. Die bisherige
+hartcodierte Sperre vor 16 weiteren PostgreSQL-Schritten verschleierte
+dieses Ergebnis und ließ reguläre Tests ausfallen.
+
+Der vorhandene PostgreSQL-Job trennt nun vier Statusachsen:
+1. Testlaufzeit-Preflight vor den teuren Tests (ursprüngliches
+   Actions-Outcome bleibt bei Fehler erhalten).
+2. Alle anwendbaren regulären PostgreSQL-Tests einschließlich K2,
+   mit Abschlussmarker vor der spezialisierten Compiled-Probe.
+3. Artefakt-/Runtime-Infrastruktur und exakte HTTP-Matrix als eigene
+   diagnostische Nachweise. Keine nochmalige Gesamtsuite. Die
+   geprüfte historische ZIP wird wiederverwendet; ausschließlich bei
+   HTTP 404/410 darf der bereits vorhandene Offline-Reproduktionsweg
+   den historischen Build und den aktuellen Kandidaten herstellen.
+   Historischer JS-Digest muss unverändert stimmen; andere Fehler
+   bleiben STOP.
+4. Schlussbericht `ULC_TRANSITION_CI_REPORT_V1` mit getrennten
+   Statusachsen und festen Reason-IDs. Keine Release-Autorisierung
+   aus einem isolierten Report. Der vorhandene erforderliche CI-Check
+   bleibt bis zur geschützten Zulassung am Ende rot, jedoch nicht
+   mehr vor den regulären Softwaretests. Kein zusätzlicher Job.
+
+Der generische Matrix-Reader bindet die realen fünf Phasen an den
+Transition-Plan und die exakten JS-/Manifest-Digests, ohne feste
+Tabellenzahlen. Er unterscheidet Testausführung von tatsächlicher
+Kompatibilität und unterscheidet den isolierten Rückbau vom
+verifizierten Recovery-Build. V28-spezifische bestehende Marker
+werden nur am Eingangsadapter normalisiert. Kein Doppelzählen der
+separaten Matrix im K2-Nachweis: deren isolierte Umgebungen sind
+unterschiedlich. Fehlende, fremde, widersprüchliche, übersprungene
+oder abgebrochene Nachweise werden nicht positiv gewertet.
+
+Die fachlichen Tests, produktives Compatibility-Datum, Build-Lock,
+Feature-Siegel, Migration und aktiven Admission-Gates bleiben
+unverändert. Neue Schemaprofile brauchen weiterhin unabhängige
+Objekt-/ACL-/Datenschutzprüfung. Die bestehende V28-HTTP-Fixture
+bleibt versionenspezifisch; eine spätere übergreifende Fixture- und
+Build-Input-Cache-Vereinheitlichung ist ein eigener Folgeschritt.
+Die Fallback-Reproduktion setzt die bestehende Lock-/Renderer-Parität
+voraus; bei Toolchain-Divergenz STOP, keine Ersatzfreigabe.

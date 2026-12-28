@@ -1,0 +1,75 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {assessCompiledTransitionMatrix,summarizeTransitionCi,readUniqueTransitionMarker} from "./ulc-linz-transition-ci-report.mjs";
+
+const sourceSha="a".repeat(40),old="b".repeat(64),candidate="c".repeat(64);
+const hash=value=>createHash("sha256").update(value).digest("hex");
+// Intentionally non-V28 numbers to show the report follows the plan.
+const plan={sourceSha,preTables:10,postTables:12,planSha256:"d".repeat(64)};
+const manifest={result:{historicalExpectedJsSha256:old,historicalRebuiltJsSha256:old,
+  historicalReceiptJsDigestMatched:true,candidateSourceSha:sourceSha,allowsRelease:false,candidateSigned:false,
+  candidateJsSha256:hash(JSON.stringify([{path:"canonical-protected.js",hash:candidate}]))}};
+const row=(bundle,schema,n)=>({bundle,schema,session:n,protectedRead:n});
+const matrix={candidateSourceSha:sourceSha,candidateJsSha256:candidate,exactHistoricJs:true,exactCandidateJs:true,
+  isolatedPostgres:true,syntheticSignedSession:true,outboundRequests:0,allowsRelease:false,allowsMigration:false,
+  allowsLegacyRollback:false,candidateSigned:false,currentProviderReceiptVerified:false,
+  matrix:[row("historical",10,200),row("candidate",10,200),row("historical",12,500),row("candidate",12,500),row("candidate",10,200)]};
+const evidence={plan,sourceSha,manifest,matrix,historicalJsSha256:old,declaredPostCompatibility:{historical:false,candidate:false}};
+const outcomes={sourceSha,softwareOutcome:"success",runtimeOutcome:"success",bundleOutcome:"success",httpOutcome:"success"};
+
+test("ordinary software and diagnostic execution pass while actual compatibility and release remain blocked",()=>{
+  const compatibility=assessCompiledTransitionMatrix(evidence);
+  assert.equal(compatibility.historicalPreCompatible,true);
+  assert.equal(compatibility.candidatePostCompatible,false);
+  assert.equal(compatibility.candidatePreAfterReversal,true);
+  assert.equal(compatibility.verifiedRecoveryBuild,false);
+  const report=summarizeTransitionCi({...outcomes,compatibility});
+  assert.equal(report.software,"PASS");
+  assert.equal(report.compiled,"PASS");
+  assert.equal(report.releaseAdmission,"BLOCKED");
+  assert.ok(report.reasons.includes("CANDIDATE_POST_SCHEMA_INCOMPATIBLE"));
+  assert.equal(report.allowsRelease,false);
+  assert.equal(report.allowsRestorePromotion,false);
+});
+test("even positive post-schema HTTP is not an authenticated restore or recovery build",()=>{
+  const changed={...matrix,matrix:matrix.matrix.map((r,i)=>i===3?row("candidate",12,200):r)};
+  const compatibility=assessCompiledTransitionMatrix({...evidence,matrix:changed,declaredPostCompatibility:{historical:false,candidate:true}});
+  const report=summarizeTransitionCi({...outcomes,compatibility});
+  assert.equal(compatibility.candidatePostCompatible,true);
+  assert.equal(compatibility.candidateRestoredPostCompatible,false);
+  assert.equal(report.releaseAdmission,"BLOCKED");
+  assert.ok(report.reasons.includes("OPERATIONAL_ADMISSION_NOT_VERIFIED"));
+});
+test("runtime failure, skipped software or absent diagnostic evidence never imply success",()=>{
+  const compatibility=assessCompiledTransitionMatrix(evidence);
+  const r=summarizeTransitionCi({...outcomes,runtimeOutcome:"failure",bundleOutcome:"skipped",httpOutcome:"skipped"});
+  assert.equal(r.software,"PASS");
+  assert.equal(r.infrastructure,"FAIL");
+  assert.equal(r.compiled,"NOT_COMPLETED");
+  assert.equal(r.releaseAdmission,"BLOCKED");
+  assert.equal(summarizeTransitionCi({...outcomes,softwareOutcome:"skipped",compatibility}).compiled,"FAIL");
+  assert.equal(summarizeTransitionCi({...outcomes,evidenceError:true}).compiled,"FAIL");
+  assert.equal(summarizeTransitionCi({...outcomes}).compiled,"FAIL");
+});
+test("foreign source, altered manifest, duplicate phase and contradictory claims are rejected",()=>{
+  assert.throws(()=>assessCompiledTransitionMatrix({...evidence,matrix:{...matrix,candidateSourceSha:"e".repeat(40)}}),/foreign/);
+  assert.throws(()=>assessCompiledTransitionMatrix({...evidence,matrix:{...matrix,candidateJsSha256:"e".repeat(64)}}),/foreign/);
+  assert.throws(()=>assessCompiledTransitionMatrix({...evidence,matrix:{...matrix,matrix:[...matrix.matrix.slice(0,4),matrix.matrix[3]]}}),/phase/);
+  assert.throws(()=>assessCompiledTransitionMatrix({...evidence,declaredPostCompatibility:{historical:false,candidate:true}}),/disagree/);
+  assert.throws(()=>readUniqueTransitionMarker("MARK {}\nMARK {}","MARK "),/duplicate/);
+  assert.deepEqual(readUniqueTransitionMarker("some log\nMARK {\"a\":1}","MARK "),{a:1});
+});
+test("the existing CI keeps all ordinary tests before diagnostic execution and enforces the final gate",()=>{
+  const ci=readFileSync(new URL("../.github/workflows/ci.yml",import.meta.url),"utf8");
+  const pg=ci.slice(ci.indexOf("  identity-postgres-e2e:"),ci.indexOf("  quality-gate:"));
+  assert.ok(pg.indexOf("Preflight isolated Worker runtime")<pg.indexOf("Run real PostgreSQL identity"));
+  assert.ok(pg.indexOf("Run m3-preview PostgreSQL E2E tests")<pg.indexOf("Record completed PostgreSQL software verification"));
+  assert.ok(pg.indexOf("Record completed PostgreSQL software verification")<pg.indexOf("Recover immutable AP24"));
+  assert.ok(pg.indexOf("Recover immutable AP24")<pg.indexOf("Verify exact AP24 compiled canonical HTTP matrix"));
+  assert.ok(pg.indexOf("Verify exact AP24 compiled canonical HTTP matrix")<pg.indexOf("Report software verification and enforce separate transition admission"));
+  assert.match(pg,/RUNTIME_OUTCOME: \$\{\{ steps\.ap24-runtime\.outcome \}\}/);
+  assert.match(pg,/always\(\) && github\.event_name == 'pull_request' && github\.event\.pull_request\.number == 1063/);
+  assert.doesNotMatch(pg,/echo "blocked=true"/);
+});
