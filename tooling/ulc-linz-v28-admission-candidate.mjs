@@ -365,23 +365,81 @@ const githubRecoveryBinding=Object.freeze({
   candidatePreCompatible:true,candidatePostCompatible:true,candidateRestoredPostCompatible:true
 });
 const githubRecoverySigner='595bce0eaa81d8945f6841d11807c005b4c2f23a';
+// AP24 #1063, CI #7630, attestation #88241821. Expected binding was
+// independently reconstructed from the authenticated GitHub run/logs and original ZIP.
+// Reuse the reviewed Main verifier; the signed predicate is not a source of expected values.
+const attestedRecoveryBinding=Object.freeze({
+  "formatVersion": 1,
+  "kind": "ulc-github-recovery-verification-v1",
+  "repository": "martinirrgeher-cloud/appbasis",
+  "sourceSha": "354bd8e91a9fb874911541de086a3051af0f9048",
+  "planSha256": "ffc562a8a122e1ccfe55c190a0f3840525252432248224353e78b86e1a15534b",
+  "runId": 52388821587,
+  "jobId": 162047931536,
+  "artifactId": 18088847735,
+  "zipSha256": "53f81fbe211705b74531e50d0315c3804c2e0d078a75d433f29b6c7f08e0487c",
+  "proofSha256": "0318c8efc00ae6b5522f173d65aa8990076c78164dfd66222a9ce79ec7cb88cd",
+  "matrixSha256": "152da17ae3838efe319d3af3bea6033e0ea3dce59b7d5d49c07c73d5131a9d57",
+  "candidateJsSha256": "785fa17f2f2edde9874bab225b34388be6da14bc3187076caee6300faaeb942a",
+  "manifestSha256": "3040525fa027e6721deac7a39ef04518b38b5e3f63c9b3b6ac07c97748ea99ad",
+  "allFilesSha256": "6b029aa52eaa7b1ae6af2a3f38e46f5e5673ad99399559d5a26675fc2ba13dab",
+  "observedAt": "2026-12-28T21:29:42.275Z",
+  "candidatePreCompatible": true,
+  "candidatePostCompatible": true,
+  "candidateRestoredPostCompatible": true,
+  "originalBuildProvenance": false,
+  "providerReceiptVerified": false,
+  "allowsRelease": false,
+  "allowsMigration": false,
+  "allowsRestorePromotion": false,
+  "allowsLegacyRollback": false
+});
+const attestedRecoverySigner='e0685b0dfcddc564650427c4dd0f63ee57b9ad84';
+const attestedRecoveryFiles=Object.freeze([
+  {
+    "path": "canonical-protected.js",
+    "hash": "785fa17f2f2edde9874bab225b34388be6da14bc3187076caee6300faaeb942a",
+    "bytes": 5601773
+  },
+  {
+    "path": "canonical-protected.js.map",
+    "hash": "cc7b29379ddf8959d08bc603d8a4f0812612d15aa80f19ac793e04dc785d351f",
+    "bytes": 9541191
+  }
+].map(Object.freeze));
+const recoveryProofFor=b=>b?.candidateJsSha256===attestedRecoveryBinding.candidateJsSha256
+  ? {binding:attestedRecoveryBinding,signer:attestedRecoverySigner,files:attestedRecoveryFiles,
+     artifactId:attestedRecoveryBinding.artifactId,zipSha256:attestedRecoveryBinding.zipSha256,
+     allFilesSha256:attestedRecoveryBinding.allFilesSha256,reusable:true}
+  : {binding:githubRecoveryBinding,signer:githubRecoverySigner,files:originalRecoveryFiles,
+     artifactId:18042462766,zipSha256:'313af29cea380533de2c7cf105e06990a86351e3c882d240d1687bb1c867b8cd',
+     allFilesSha256:'b4e03c0deb0b8b2bccb1d15d37b6a9481303f7f7d39214fb5e43b9f0b93a9b6b',reusable:false};
+
 // Protected offline consumer only; ZIP and bundle are data, never executed.
 // Passing a JSON assertion instead of the original ZIP and signed bundle is
 // impossible. The signer digest is pinned here, not taken from operator input.
 export function verifyV28GithubRecoveryEvidence({binding,githubRecovery,now}={}){
-  if(!Number.isFinite(now)||!binding||!Object.entries(githubRecoveryBinding).every(([k,v])=>binding[k]===v))
+  const proof=recoveryProofFor(binding);
+  if(!Number.isFinite(now)||!binding||!Object.keys(githubRecoveryBinding).every(k=>binding[k]===proof.binding[k]))
     stop('GitHub recovery proof belongs to another or incomplete tested source');
   if(!githubRecovery||typeof githubRecovery!=='object'||Array.isArray(githubRecovery)||
     Object.keys(githubRecovery).length!==2||!['zip','bundle'].every(k=>Object.hasOwn(githubRecovery,k)&&typeof githubRecovery[k]==='string'&&githubRecovery[k].length>0))
     stop('GitHub recovery requires original ZIP and signed bundle only');
   let value;
   try{
-    const out=childProcess.execFileSync('python3',[fileURLToPath(new URL('./ulc-linz-production-only-recovery-attestation.py',import.meta.url)),
-      'verify','--zip',githubRecovery.zip,'--bundle',githubRecovery.bundle,'--trusted-main-sha',githubRecoverySigner],
+    // Static adapter to the already reviewed reusable verify() API. Paths and
+    // the independently pinned binding are argv data, never Python source.
+    const args=proof.reusable?[
+      '-c','import datetime,json,runpy,sys; from pathlib import Path; verify=runpy.run_path(sys.argv[1])["verify"]; print(json.dumps(verify(Path(sys.argv[2]),Path(sys.argv[3]),sys.argv[4],json.loads(sys.argv[5]),datetime.datetime.now(datetime.timezone.utc))))',
+      fileURLToPath(new URL('./ulc-linz-production-only-recovery-attestation-reusable.py',import.meta.url)),
+      githubRecovery.zip,githubRecovery.bundle,proof.signer,JSON.stringify(proof.binding)
+    ]:[fileURLToPath(new URL('./ulc-linz-production-only-recovery-attestation.py',import.meta.url)),
+      'verify','--zip',githubRecovery.zip,'--bundle',githubRecovery.bundle,'--trusted-main-sha',proof.signer];
+    const out=childProcess.execFileSync('python3',args,
       {encoding:'utf8',timeout:120_000,maxBuffer:64*1024,stdio:['ignore','pipe','pipe']});
     value=JSON.parse(out);
   }catch{stop('GitHub recovery cryptographic verification failed');}
-  const expected={status:'verified-offline-build',sourceSha:githubRecoveryBinding.sourceSha,artifactId:18042462766,
+  const expected={status:'verified-offline-build',sourceSha:proof.binding.sourceSha,artifactId:proof.artifactId,
     providerReceiptVerified:false,allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,allowsLegacyRollback:false};
   const expiry=Date.parse(value?.expiresAt);
   if(!value||Object.keys(value).length!==Object.keys(expected).length+1||
@@ -389,8 +447,8 @@ export function verifyV28GithubRecoveryEvidence({binding,githubRecovery,now}={})
     new Date(expiry).toISOString()!==value.expiresAt||now>=expiry)
     stop('GitHub recovery verification returned foreign, expired or overclaimed evidence');
   return Object.freeze({...value,planSha256:binding.planSha256,candidateJsSha256:binding.candidateJsSha256,
-    manifestSha256:binding.manifestSha256,allFilesSha256:'b4e03c0deb0b8b2bccb1d15d37b6a9481303f7f7d39214fb5e43b9f0b93a9b6b',
-    signerSourceSha:githubRecoverySigner,zipSha256:'313af29cea380533de2c7cf105e06990a86351e3c882d240d1687bb1c867b8cd'});
+    manifestSha256:binding.manifestSha256,allFilesSha256:proof.allFilesSha256,
+    signerSourceSha:proof.signer,zipSha256:proof.zipSha256});
 }
 
 // Cross-build equivalence is narrower than source or ZIP identity. The
@@ -403,20 +461,21 @@ const originalRecoveryFiles=Object.freeze([
 ]);
 export function assertV28RecoveryBuildEquivalence({binding,manifest,actual,readme}={}){
   const b=binding,r=manifest?.result,f=actual?.files;
-  if(!b||b.sourceSha===githubRecoveryBinding.sourceSha||
+  const proof=recoveryProofFor(b), original=proof.binding, originalFiles=proof.files;
+  if(!b||b.sourceSha===original.sourceSha||
     b.planSha256!==buildV28TransitionPlan(b.sourceSha).planSha256||
-    buildV28TransitionPlan(githubRecoveryBinding.sourceSha).planSha256!==githubRecoveryBinding.planSha256||
+    buildV28TransitionPlan(original.sourceSha).planSha256!==original.planSha256||
     b.candidatePreCompatible!==true||b.candidatePostCompatible!==true||b.candidateRestoredPostCompatible!==true||
-    b.candidateJsSha256!==githubRecoveryBinding.candidateJsSha256||
+    b.candidateJsSha256!==original.candidateJsSha256||
     !manifest||sha256(JSON.stringify(manifest))!==b.manifestSha256||
     r?.candidateSourceSha!==b.sourceSha||r?.candidateSigned!==false||
     r?.allowsRelease!==false||r?.allowsMigration!==false||
     !Array.isArray(f)||f.length!==3||!Array.isArray(manifest.candidateFiles)||
     JSON.stringify(f)!==JSON.stringify(manifest.candidateFiles)||
     actual.allFilesSha256!==sha256(JSON.stringify(f))||actual.allFilesSha256!==r.candidateAllFilesSha256||
-    actual.jsSha256!==sha256(JSON.stringify([originalRecoveryFiles[0]].map(({path,hash})=>({path,hash}))))||
+    actual.jsSha256!==sha256(JSON.stringify([originalFiles[0]].map(({path,hash})=>({path,hash}))))||
     actual.jsSha256!==r.candidateJsSha256||
-    !originalRecoveryFiles.every(expected=>f.some(x=>x.path===expected.path&&x.hash===expected.hash&&x.bytes===expected.bytes)))
+    !originalFiles.every(expected=>f.some(x=>x.path===expected.path&&x.hash===expected.hash&&x.bytes===expected.bytes)))
     stop('successor recovery artifact or transition contract not equivalent');
   const metadata=f.find(x=>x.path==='README.md');
   const match=typeof readme==='string'&&readme.match(/^This folder contains the built output assets for the worker "appbasis-ulc-linz-production" generated at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\.$/);
@@ -454,7 +513,8 @@ export async function assessV28OperationalAdmission({runEvidence,preRestore,post
   if(githubRecovery===undefined)return admission;
   let evidence;
   const binding=isolated.offlineRecoveryBinding;
-  if(binding?.sourceSha===githubRecoveryBinding.sourceSha){
+  const proof=recoveryProofFor(binding);
+  if(binding?.sourceSha===proof.binding.sourceSha){
     evidence=verifyV28GithubRecoveryEvidence({binding,githubRecovery,now});
   }else{
     if(admission.sourceVerification!=='reported-complete'||!githubRecovery||
@@ -466,7 +526,7 @@ export async function assessV28OperationalAdmission({runEvidence,preRestore,post
     const actual=await inspectV28BundleDirectory(current.directory);
     const readme=readFileSync(join(current.directory,'README.md'),'utf8');
     const equivalence=assertV28RecoveryBuildEquivalence({binding,manifest:current.manifest,actual,readme});
-    const original=verifyV28GithubRecoveryEvidence({binding:githubRecoveryBinding,githubRecovery:{zip,bundle},now});
+    const original=verifyV28GithubRecoveryEvidence({binding:proof.binding,githubRecovery:{zip,bundle},now});
     evidence=Object.freeze({...original,...equivalence,attestedSourceSha:original.sourceSha,
       attestedPlanSha256:original.planSha256,attestsCurrentSource:false});
   }

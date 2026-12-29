@@ -394,3 +394,63 @@ test('successor recovery reuses only identical JS and source-map and timestamp-o
  for(const patch of [{planSha256:'a'.repeat(64)},{manifestSha256:'b'.repeat(64)},{candidatePostCompatible:false}])
   assert.throws(()=>assertV28RecoveryBuildEquivalence({...baseline,binding:{...baseline.binding,...patch}}),/not equivalent/);
 });
+
+test('current AP24 attested proof uses the existing reusable verifier and binds exact original',t=>{
+ const binding={sourceSha:'354bd8e91a9fb874911541de086a3051af0f9048',
+  planSha256:'ffc562a8a122e1ccfe55c190a0f3840525252432248224353e78b86e1a15534b',
+  runId:52388821587,jobId:162047931536,proofSha256:'0318c8efc00ae6b5522f173d65aa8990076c78164dfd66222a9ce79ec7cb88cd',
+  candidateJsSha256:'785fa17f2f2edde9874bab225b34388be6da14bc3187076caee6300faaeb942a',
+  manifestSha256:'3040525fa027e6721deac7a39ef04518b38b5e3f63c9b3b6ac07c97748ea99ad',
+  observedAt:'2026-12-28T21:29:42.275Z',candidatePreCompatible:true,candidatePostCompatible:true,candidateRestoredPostCompatible:true};
+ const claim={status:'verified-offline-build',sourceSha:binding.sourceSha,artifactId:18088847735,expiresAt:'2027-01-28T07:10:28.047Z',
+  providerReceiptVerified:false,allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,allowsLegacyRollback:false};
+ const input={binding,githubRecovery:{zip:'/protected/current.zip',bundle:'/protected/current.jsonl'},now:Date.parse('2026-12-29T08:00:00Z')};
+ let calls=0,result=claim,failed=false;
+ t.mock.method(childProcess,'execFileSync',(exe,args,opts)=>{
+  calls++;assert.equal(exe,'python3');assert.equal(args[0],'-c');
+  assert.match(args[2],/ulc-linz-production-only-recovery-attestation-reusable\.py$/);
+  assert.deepEqual(args.slice(3,6),[input.githubRecovery.zip,input.githubRecovery.bundle,'e0685b0dfcddc564650427c4dd0f63ee57b9ad84']);
+  const expected=JSON.parse(args[6]);
+  for(const [k,v] of Object.entries(binding))assert.equal(expected[k],v);
+  assert.equal(expected.artifactId,18088847735);
+  assert.equal(expected.zipSha256,'53f81fbe211705b74531e50d0315c3804c2e0d078a75d433f29b6c7f08e0487c');
+  assert.equal(expected.matrixSha256,'152da17ae3838efe319d3af3bea6033e0ea3dce59b7d5d49c07c73d5131a9d57');
+  assert.equal(expected.allFilesSha256,'6b029aa52eaa7b1ae6af2a3f38e46f5e5673ad99399559d5a26675fc2ba13dab');
+  assert.equal(expected.originalBuildProvenance,false);assert.equal(expected.allowsRelease,false);
+  assert.equal(opts.shell,undefined);
+  if(failed)throw Error('signature rejected');return JSON.stringify(result);
+ });
+ for(const changed of [{sourceSha:'b'.repeat(40)},{proofSha256:'0'.repeat(64)},{jobId:1},{candidateJsSha256:'0'.repeat(64)}])
+  assert.throws(()=>verifyV28GithubRecoveryEvidence({...input,binding:{...binding,...changed}}),/another or incomplete/);
+ assert.equal(calls,0);
+ const proof=verifyV28GithubRecoveryEvidence(input);
+ assert.equal(proof.artifactId,18088847735);assert.equal(proof.allowsRelease,false);
+ assert.equal(proof.signerSourceSha,'e0685b0dfcddc564650427c4dd0f63ee57b9ad84');
+ for(const patch of [{artifactId:18042462766},{allowsRelease:true},{expiresAt:'2026-12-29T07:00:00.000Z'}]){
+  result={...claim,...patch};assert.throws(()=>verifyV28GithubRecoveryEvidence(input),/foreign, expired or overclaimed/);
+ }
+ failed=true;assert.throws(()=>verifyV28GithubRecoveryEvidence(input),/cryptographic verification failed/);
+});
+
+test('current attestation reused only for successor with identical JS and source-map',()=>{
+ const sourceSha='b'.repeat(40),plan=buildV28TransitionPlan(sourceSha);
+ const hash=x=>createHash('sha256').update(x).digest('hex');
+ const js={path:'canonical-protected.js',hash:'785fa17f2f2edde9874bab225b34388be6da14bc3187076caee6300faaeb942a',bytes:5601773};
+ const map={path:'canonical-protected.js.map',hash:'cc7b29379ddf8959d08bc603d8a4f0812612d15aa80f19ac793e04dc785d351f',bytes:9541191};
+ const readme='This folder contains the built output assets for the worker "appbasis-ulc-linz-production" generated at 2026-12-29T08:00:00.000Z.';
+ const evidence=(files=[js,map,{path:'README.md',hash:hash(readme),bytes:Buffer.byteLength(readme)}])=>{
+  const actual={files,jsSha256:hash(JSON.stringify([{path:js.path,hash:js.hash}])),allFilesSha256:hash(JSON.stringify(files))};
+  const manifest={candidateFiles:files,result:{candidateSourceSha:sourceSha,candidateSigned:false,allowsRelease:false,allowsMigration:false,
+    candidateJsSha256:actual.jsSha256,candidateAllFilesSha256:actual.allFilesSha256}};
+  const binding={sourceSha,planSha256:plan.planSha256,manifestSha256:hash(JSON.stringify(manifest)),candidateJsSha256:js.hash,
+    candidatePreCompatible:true,candidatePostCompatible:true,candidateRestoredPostCompatible:true,proofSha256:'c'.repeat(64),runId:123,jobId:456};
+  return {binding,manifest,actual,readme};
+ };
+ const baseline=evidence(),result=assertV28RecoveryBuildEquivalence(baseline);
+ assert.equal(result.executableAndSourceMapByteIdentical,true);
+ assert.equal(result.currentSourceSha,sourceSha);
+ const files=baseline.actual.files;
+ assert.throws(()=>assertV28RecoveryBuildEquivalence(evidence([js,{...map,hash:'0'.repeat(64)},files[2]])),/not equivalent/);
+ assert.throws(()=>assertV28RecoveryBuildEquivalence(evidence([{...js,hash:'0'.repeat(64)},map,files[2]])),/not equivalent/);
+ assert.throws(()=>assertV28RecoveryBuildEquivalence({...baseline,binding:{...baseline.binding,sourceSha:'354bd8e91a9fb874911541de086a3051af0f9048'}}),/not equivalent/);
+});
