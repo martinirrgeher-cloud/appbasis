@@ -1,0 +1,232 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {verifyV28WorkerFirstCheckpoint as checkpoint,assertV28WorkerFirstMatrix as matrixCheck,assertV28WorkerFirstBuild as buildCheck} from "./ulc-linz-production-only-v28-controller.mjs";
+import {ulcReleaseBackupPlan} from "./ulc-linz-k2-backup-plan.mjs";
+const sha="a".repeat(40),owner={login:"martinirrgeher-cloud"},backupId=12345678,restoreId=12345679,
+ born="2026-12-29T10:01:00Z",ended="2026-12-29T10:03:00Z",restored="2026-12-29T10:06:00Z",
+ now=Date.parse(restored)+1000;
+const hash=x=>createHash("sha256").update(x).digest("hex");
+const step=(name,i,start,end,conclusion="success")=>({name,number:i+1,status:"completed",conclusion,started_at:start,completed_at:end});
+function fixture(){
+ const common={head_branch:"main",event:"workflow_dispatch",run_attempt:1,head_sha:sha,status:"completed",conclusion:"success",actor:owner};
+ const backupRun={...common,id:backupId,path:".github/workflows/ulc-linz-k2-encrypted-backup.yml",created_at:"2026-12-29T10:00:00Z"};
+ const backupJob={...common,id:999,run_id:backupId,name:"ULC-Datenbank separat und verschlüsselt sichern",started_at:backupRun.created_at,completed_at:ended,steps:[
+ "Confirm local preflight passed without uploading","Verify exact ULC Production Neon source origin before backup dump","Verify target is ULC and capture consistent PostgreSQL custom dump","Create bounded manifest, encrypt archive, remove plaintext","Require exact ULC R2 30-day backup lifecycle","Store immutable ciphertext and verify provider metadata","Verify pre-existing immutable daily backup before new dump"
+ ].map((name,i)=>step(name,i,born,ended,i===0?"skipped":"success"))};
+ const restoreRun={...common,id:restoreId,path:".github/workflows/ulc-linz-k2-offline-restore.yml"};
+ const restoreJob={...common,id:1000,run_id:restoreId,name:"Echten EU-R2-Ciphertext nur in kurzlebiges, netzloses PostgreSQL 18 einspielen",started_at:"2026-12-29T10:04:00Z",completed_at:restored,steps:[
+ "Require exact explicit operator confirmation and immutable main","Check out pinned repository","Set up Node",
+ "Verify source key, encryption tools and recovery safety contract","Validate EU bucket and authenticated encryption key (read-only)",
+ "Read exact immutable backup and verify provider checksum","Authenticate encrypted archive and check exact ULC backup manifest",
+ "Restore actual ULC dump in network-disabled disposable PostgreSQL 18","Destroy transient confidential backup files"
+ ].map((name,i)=>step(name,i,"2026-12-29T10:04:00Z",restored))};
+ const proof={version:1,checkId:"restore:k2-authenticated-isolated-pg18",status:"PASS",runnerSha:sha,runId:restoreId,runAttempt:1,backupSourceSha:sha,
+ ciphertextSha256:"b".repeat(64),backupKeySha256:hash(ulcReleaseBackupPlan(new Date(born),"neondb",sha,String(backupId)).key),
+ backupCreatedAt:born,completedAt:restored,elapsedSeconds:120,restoredPublicTableCount:81,restoreContractSha256:"c".repeat(64),
+ scope:"supported-owner-schema-and-write-fence-integrity-isolated-pg18",networkIsolated:true,productionWrites:0,restorePromotionAuthorized:false,
+ exactCurrentSchemaParityProven:false,sourceRowParityProven:false,originalAclParityProven:false,mediaRecoveryProven:false,legalDeletionReconciliationProven:false};
+ const log=p=>restored+" ULC_K2_RESTORE_PROOF_V1 "+JSON.stringify(p);
+ return {args:{sourceSha:sha,backup:{run:backupRun,jobs:{total_count:1,jobs:[backupJob]}},restore:{run:restoreRun,jobs:{total_count:1,jobs:[restoreJob]},log:log(proof)},sourceVerified:true,now},proof,log};
+}
+test("fresh exact run-scoped V27 release checkpoint and restore, never release or migration authority",()=>{
+ const {args}=fixture(),v=checkpoint(args);
+ assert.equal(v.status,"verified-limited");assert.equal(v.restoredTables,81);
+ assert.equal(v.backupRunId,backupId);assert.equal(v.restoreRunId,restoreId);
+ assert.equal(v.allowsRelease,false);assert.equal(v.allowsMigration,false);assert.equal(v.originalAclParityProven,false);
+});
+test("daily, other run, wrong schema/source, stale, scheduled, or foreign operator checkpoint STOP",()=>{
+ for(const patch of [
+  p=>p.proof.backupKeySha256=hash("appbasis/ulc-linz/pilot/db/neondb/daily/2026-12-29.tar.aesgcm"),
+  p=>p.proof.backupKeySha256=hash(ulcReleaseBackupPlan(new Date(born),"neondb",sha,"12345677").key),
+  p=>p.proof.restoredPublicTableCount=82,
+  p=>p.proof.backupSourceSha="d".repeat(40),
+  p=>p.args.now+=49*3600000,
+  p=>p.args.backup.run.event="schedule",
+  p=>p.args.restore.run.actor={login:"unknown"},
+  p=>p.args.sourceVerified=false,
+  p=>p.proof.backupCreatedAt="2026-12-29T09:00:00Z",
+ ]){
+  const f=fixture();patch(f);f.args.restore.log=f.log(f.proof);assert.throws(()=>checkpoint(f.args));
+ }
+});
+function matrix(){
+ const r=(schema,delegation,extra={})=>({bundle:"candidate",schema,session:200,protectedRead:200,delegation,...extra});
+ const d=initialRevision=>({initialRevision,revokedRevision:initialRevision+2,foreignDenied:true});
+ return {matrix:[{bundle:"historical",schema:81,session:200,protectedRead:200},
+  r(81,503),{bundle:"historical",schema:82,session:500,protectedRead:500,validSignIn:500},
+  r(82,200,{noncanonicalDelegation:503,canonicalDelegation:d(0),validSignIn:200}),r(81,503),
+  r(82,200,{restored:true,validSignIn:200,canonicalDelegation:d(2)})],candidateSourceSha:sha,candidateJsSha256:"d".repeat(64),
+  exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
+  old82Compatible:false,candidate82Compatible:true,canonicalBuildCanaryOnlyOn82:false,
+  isolatedRestore:{archiveSha256:"e".repeat(64),sourceDatabaseOid:"10",restoredDatabaseOid:"11",rowParityTables:82,
+   aclParity:{sha256:"f".repeat(64),tableCount:82,tenantFenceVerified:true,driftDenied:true},
+   ownerReview:{owners:8,sourceAndRestoredDiagnosticMatch:true,fullErasureVerified:false,humanReviewRequired:true}},
+  candidateSigned:false,currentProviderReceiptVerified:false,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false,outboundRequests:0};
+}
+test("all emitted current V28 matrix fields must be present and semantically consistent",()=>{
+ const plan={preTables:81,postTables:82};assert.equal(matrixCheck(matrix(),plan),true);
+ // Mutate every leaf and remove every member (including nested objects).
+ // No copy of validator rules: the producer-shaped fixture supplies targets.
+ const paths=[];
+ const visit=(v,path=[])=>{if(v&&typeof v==="object")for(const [k,value] of Object.entries(v)){
+  const next=[...path,k];paths.push(next);visit(value,next);
+ }};
+ visit(matrix());
+ for(const path of paths){
+  const name=path.join(".");
+  for(const kind of ["remove","wrong type or value"]){
+   const f=matrix();const parent=path.slice(0,-1).reduce((v,k)=>v[k],f);const key=path.at(-1);
+   if(kind==="remove")delete parent[key];
+   else {const v=parent[key];parent[key]=typeof v==="boolean"?!v:typeof v==="number"?v+1:null;}
+   assert.throws(()=>matrixCheck(f,plan),undefined,name+" "+kind);
+  }
+ }
+ for(const change of [
+  f=>f.matrix[2].validSignIn=200,
+  f=>f.matrix[3].validSignIn=500,
+  f=>{f.matrix[2].validSignIn=200;f.matrix[3].validSignIn=500;},
+  f=>{delete f.matrix[2].validSignIn;delete f.matrix[3].validSignIn;},
+  f=>f.matrix[1].validSignIn=200,
+  f=>f.matrix[0].delegation=503,
+  f=>f.matrix[3].canonicalDelegation.extra=true,
+  f=>f.matrix[5].noncanonicalDelegation=503,
+  f=>f.matrix.reverse(),
+  f=>f.matrix.push(f.matrix[5]),
+  f=>f.isolatedRestore.restoredDatabaseOid=f.isolatedRestore.sourceDatabaseOid,
+  f=>f.isolatedRestore.restoredDatabaseOid="010",
+  f=>f.allowsRestorePromotion=true,
+ ]){const f=matrix();change(f);assert.throws(()=>matrixCheck(f,plan));}
+ // Field order is not a semantic part of JSON evidence.
+ const reorder=v=>Array.isArray(v)?v.map(reorder):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).reverse().map(([k,x])=>[k,reorder(x)])):v;
+ assert.equal(matrixCheck(reorder(matrix()),plan),true);
+});
+test("exact actual JS digest required, historical or different source bytes rejected",()=>{
+ const candidateJsFileSha256="b".repeat(64);
+ const compiled={status:"verified-isolated",reviewHead:sha,candidateJsFileSha256,candidateJsManifestSha256:hash(JSON.stringify([{path:"canonical-protected.js",hash:candidateJsFileSha256}]))};
+ assert.equal(buildCheck({compiled,reviewHead:sha,bundleSha256:compiled.candidateJsManifestSha256}),true);
+ assert.throws(()=>buildCheck({compiled,reviewHead:sha,bundleSha256:"c".repeat(64)}));
+ assert.throws(()=>buildCheck({compiled,reviewHead:sha,bundleSha256:candidateJsFileSha256}));
+ assert.throws(()=>buildCheck({compiled,reviewHead:"d".repeat(40),bundleSha256:compiled.candidateJsManifestSha256}));
+});
+
+import {verifyV28WorkerFirstCompiled} from "./ulc-linz-production-only-v28-controller.mjs";
+import {buildV28TransitionPlan,buildV28RehearsalMarker,candidateV28Inventory} from "./ulc-linz-v28-admission-candidate.mjs";
+import {readUlcSchemaCatalog} from "./ulc-linz-production-only-schema-catalog.mjs";
+test("whole exact CI marker parser binds the final positive matrix to the tested JS manifest",()=>{
+ const sourceSha=sha,runId=123,jobId=456,observedAt="2026-12-27T12:00:00.000Z";
+ const pre=readUlcSchemaCatalog(27)[27],post=candidateV28Inventory(pre);
+ const proof={allowsRelease:false,fullErasureVerified:false,fullWorkerCompatibilityVerified:false};
+ const marker=buildV28RehearsalMarker({sourceSha,runId,jobKey:"identity-postgres-e2e",environmentSha256:"b".repeat(64),
+   proofSha256:hash(JSON.stringify(proof)),observedAt,preTables:pre.tables,postTables:post.tables,restoreTables:post.tables});
+ const run={id:runId,head_sha:sourceSha,event:"pull_request",path:".github/workflows/ci.yml",run_attempt:1,status:"completed",conclusion:"success"};
+ const job={id:jobId,run_id:runId,head_sha:sourceSha,name:"Identity PostgreSQL E2E",status:"completed",conclusion:"success",run_attempt:1,steps:[
+ {name:"Verify K2 quarantine restore structure and V28 on disposable PostgreSQL 18",status:"completed",conclusion:"success",started_at:"2026-12-27T11:59:00Z",completed_at:"2026-12-27T12:01:00Z"},
+ {name:"Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL",status:"completed",conclusion:"success",started_at:"2026-12-27T12:01:00Z",completed_at:"2026-12-27T12:01:30Z"},
+ {name:"Report software verification and enforce separate transition admission",status:"completed",conclusion:"success",started_at:"2026-12-27T12:01:30Z",completed_at:"2026-12-27T12:02:00Z"}]};
+ const initialLog="2026-12-27T12:00:00Z # AP24 V28 ISOLATED PG18 EVIDENCE "+JSON.stringify(proof)+"\n2026-12-27T12:00:00Z # ULC_TRANSITION_OBSERVATIONS_V1 "+JSON.stringify(marker);
+ const plan=buildV28TransitionPlan(sourceSha);
+ const m=matrix();
+ const report={formatVersion:1,sourceSha,software:"PASS",infrastructure:"PASS",compiled:"PASS",releaseAdmission:"BLOCKED",allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,
+ compatibility:{scope:"isolated-compiled-http",sourceSha,planSha256:plan.planSha256,historicalPreCompatible:true,candidatePreCompatible:true,historicalPostCompatible:false,candidatePostCompatible:true,candidatePreAfterReversal:true,candidateRestoredPostCompatible:true,
+ restoredAclAndTenantFence:true,restoredOwnerDiagnosticParity:true,fullErasureVerified:false,verifiedRecoveryBuild:false,evidenceAuthenticated:false,allowsRelease:false,matrixSha256:hash(JSON.stringify(m)),manifestSha256:"a".repeat(64)}};
+ const log=(data,r)=>initialLog+"\n2026-12-27T12:01:20Z AP24 COMPILED HTTP MATRIX "+JSON.stringify(data)+"\n2026-12-27T12:01:45Z ULC_TRANSITION_CI_REPORT_V1 "+JSON.stringify(r);
+ const args={reviewHead:sourceSha,run,job,log:log(m,report),now:Date.parse(observedAt)+120000};
+ const verified=verifyV28WorkerFirstCompiled(args);assert.equal(verified.candidateJsFileSha256,m.candidateJsSha256);assert.equal(verified.allowsRelease,false);
+ for(const mutate of [f=>f.matrix[3].delegation=503,f=>f.matrix[2].validSignIn=200,f=>f.matrix[3].validSignIn=500,
+  f=>delete f.matrix[2].validSignIn,f=>delete f.matrix[3].validSignIn]){
+  const broken=structuredClone(m);mutate(broken);
+  const edited=structuredClone(report);edited.compatibility.matrixSha256=hash(JSON.stringify(broken));
+  assert.throws(()=>verifyV28WorkerFirstCompiled({...args,log:log(broken,edited)}),/sign-in or positive grant/);
+ }
+ assert.throws(()=>verifyV28WorkerFirstCompiled({...args,run:{...run,conclusion:"failure"}}),/did not pass/);
+});
+
+import {assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
+import {readFileSync} from "node:fs";
+test("provider must return exactly the tested executable module; extras, missing or different bytes STOP",()=>{
+ const versionId="deadbeef-1234-5678-9876-123456789abc",bytes=Buffer.from("export default {fetch(){return new Response('ok')}};");
+ const compiled={status:"verified-isolated",reviewHead:sha,candidateJsFileSha256:hash(bytes)};
+ const fixture=()=>({response:{success:true,result:{id:versionId,main_module:"canonical-protected.js",modules:[
+  {name:"canonical-protected.js",content_type:"application/javascript+module",content_base64:bytes.toString("base64")}
+ ]}},versionId,compiled:{...compiled}});
+ assert.equal(assertV28UploadedVersion(fixture()),true);
+ const map=fixture();map.response.result.modules.push({name:"canonical-protected.js.map",content_type:"application/source-map"});assert.equal(assertV28UploadedVersion(map),true);
+ for(const patch of [
+  f=>f.response.success=false,
+  f=>f.response.result.id="00000000-0000-0000-0000-000000000000",
+  f=>f.response.result.main_module="other.js",
+  f=>f.response.result.modules[0].content_base64=Buffer.from("other").toString("base64"),
+  f=>f.response.result.modules[0].content_base64+="!",
+  f=>delete f.response.result.modules[0].content_base64,
+  f=>f.response.result.modules.push({name:"other.js",content_type:"application/javascript+module"}),
+  f=>f.response.result.modules.push({name:"canonical-protected.js.map",content_type:"application/javascript+module"}),
+  f=>f.response.result.modules.push({...f.response.result.modules[0]}),
+  f=>f.compiled.status="unknown",
+ ]){const f=fixture();patch(f);assert.throws(()=>assertV28UploadedVersion(f));}
+});
+test("protected runner places V28 gates before irreversible operations and preserves generic STOP",()=>{
+ const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+ const fn=(name,next)=>runner.slice(runner.indexOf("async function "+name+"("),runner.indexOf("async function "+next+"("));
+ const before=(body,a,b)=>assert.ok(body.indexOf(a)>=0&&body.indexOf(b)>body.indexOf(a),a+" must precede "+b);
+ const plan=fn("automaticV2Plan","readPlan");
+ before(plan,"verifyOwnerConfirmedReview({pr,previousSha,mergedSha:sha","assertCumulativeReviewReport({scope");
+ before(plan,"assertCumulativeReviewReport({scope","verifyV28WorkerFirstCompiled({reviewHead:pr.head.sha");
+ before(plan,"verifyV28WorkerFirstCompiled({reviewHead:pr.head.sha",'sourceMode:"reviewed-v28-worker-first"');
+ assert.match(plan,/payload\.v28WorkerFirstSourceSha===undefined/);
+ assert.match(plan,/PRODUCTION_OPERATOR_GO"\)==="ULC-PRODUCTION-ONLY-APPROVED:"\+sha/);
+ before(fn("build","upload"),"assertV28WorkerFirstBuild","await save(");
+ const upload=fn("upload","deploy");
+ before(upload,"await requireV28WriteBoundary(s)",'"versions","upload"');
+ before(upload,"await requireV28UploadedBytes(s,newVersion)",'phase:"uploaded"');
+ const deploy=fn("deploy","record");
+ before(deploy,"await requireV28UploadedBytes(s,s.newVersion)",'"versions","deploy"');
+ before(deploy,"await requireV28WriteBoundary(s)",'"versions","deploy"');
+ const record=fn("record","verifyAp18RecoveryPolicy");
+ before(record,"await requireV28UploadedBytes(s,s.newVersion)",'github("/deployments",{method:"POST"');
+ assert.match(record,/allowsMigration:false,allowsLegacyRollback:false/);
+ const generic=readFileSync(new URL("./ulc-linz-v28-source-fence.mjs",import.meta.url),"utf8");
+ assert.match(generic,/V28 ADMISSION STOP/);
+});
+
+// Both consumers execute the same checked-in contract in regular CI. No
+// independent test invocation or operational attestation is necessary.
+import {execFileSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+test("Python reusable attestation contract regressions run in the current CI",()=>{
+ execFileSync("python3",["-B",fileURLToPath(new URL("./ulc-linz-production-only-recovery-attestation-reusable.test.py",import.meta.url))],
+  {timeout:30000,stdio:"pipe"});
+});
+
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {V28_HISTORICAL_BUNDLE} from "./ulc-linz-v28-offline-bundle-evidence.mjs";
+test("the real CI report entrypoint rejects contradictory or incomplete current matrix evidence",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"ap24-matrix-ci-"));
+ try{
+  const manifest={result:{historicalExpectedJsSha256:V28_HISTORICAL_BUNDLE.bundleSha256,
+   historicalRebuiltJsSha256:V28_HISTORICAL_BUNDLE.bundleSha256,historicalReceiptJsDigestMatched:true,
+   candidateSourceSha:sha,allowsRelease:false,candidateSigned:false,
+   candidateJsSha256:hash(JSON.stringify([{path:"canonical-protected.js",hash:matrix().candidateJsSha256}]))}};
+  mkdirSync(join(dir,"ap24-verified-compiled"));
+  writeFileSync(join(dir,"ap24-verified-compiled/current-evidence.json"),JSON.stringify(manifest));
+  const reportPath=fileURLToPath(new URL("./ulc-linz-transition-ci-report.mjs",import.meta.url));
+  const env={...process.env,AP24_EXPECTED_HEAD:sha,RUNNER_TEMP:dir,GITHUB_STEP_SUMMARY:"",SOFTWARE_OUTCOME:"success",RUNTIME_OUTCOME:"success",BUNDLE_OUTCOME:"success",HTTP_OUTCOME:"success"};
+  const run=m=>{
+   writeFileSync(join(dir,"ap24-compiled-matrix.log"),"AP24 COMPILED HTTP MATRIX "+JSON.stringify(m));
+   const result=spawnSync(process.execPath,[reportPath],{env,encoding:"utf8",timeout:15000});
+   assert.ifError(result.error);
+   const report=JSON.parse(result.stdout.split("ULC_TRANSITION_CI_REPORT_V1 ")[1]);
+   assert.equal(report.releaseAdmission,"BLOCKED");assert.equal(report.allowsRelease,false);
+   return [result.status,report.compiled];
+  };
+  assert.deepEqual(run(matrix()),[0,"PASS"]);
+  for(const mutate of [m=>m.matrix[2].validSignIn=200,m=>m.matrix[3].validSignIn=500,
+    m=>delete m.matrix[2].validSignIn,m=>delete m.matrix[3].validSignIn,
+    m=>m.canonicalBuildCanaryOnlyOn82=true,m=>m.isolatedRestore.ownerReview.owners=7]){
+   const f=matrix();mutate(f);assert.deepEqual(run(f),[1,"FAIL"]);
+  }
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

@@ -76,6 +76,19 @@ def reviewed(comments, source):
             "no completed clean existing review of selected source")
 
 
+def verify_compiled_http_matrix(matrix):
+    # Run only the checked-in protected Main validator, not the tested ZIP or
+    # any candidate-controlled source. JSON input is passed as inert stdin.
+    validator = Path(__file__).with_name("ulc-linz-production-only-v28-http-matrix.mjs").resolve()
+    try:
+        result = subprocess.run(["node", str(validator)], input=compact(matrix),
+                                capture_output=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("RECOVERY ATTESTATION STOP: shared compiled HTTP validator unavailable") from exc
+    require(result.returncode == 0 and result.stdout == b"V28 HTTP MATRIX PASS\n",
+            "compiled HTTP matrix mismatch")
+
+
 def binding(directory, pr_number, source, run_id, artifact_id):
     sha(source, 40)
     pr, run, jobs, artifacts, comments = (legacy.read_json(directory/f"{n}.json")
@@ -132,12 +145,7 @@ def binding(directory, pr_number, source, run_id, artifact_id):
     all_flags(matrix, "exactHistoricJs exactCandidateJs isolatedPostgres syntheticSignedSession candidate82Compatible")
     all_flags(matrix, "old82Compatible candidateSigned currentProviderReceiptVerified allowsLegacyRollback allowsRelease allowsMigration", False)
     all_flags(report, "allowsRelease allowsMigration allowsRestorePromotion", False)
-    rows = matrix["matrix"]
-    require(len(rows) == 6 and [(r["bundle"],r["schema"],r["session"],r["protectedRead"]) for r in rows] ==
-            [("historical",81,200,200),("candidate",81,200,200),("historical",82,500,500),
-             ("candidate",82,200,200),("candidate",81,200,200),("candidate",82,200,200)]
-            and rows[-1]["restored"] is True and matrix["outboundRequests"] == 0
-            and all(r["delegation"] == 503 for r in rows if r["bundle"] == "candidate"), "compiled HTTP matrix mismatch")
+    verify_compiled_http_matrix(matrix)
     restore = matrix["isolatedRestore"]
     require(restore["rowParityTables"] == restore["aclParity"]["tableCount"] == 82
             and restore["sourceDatabaseOid"] != restore["restoredDatabaseOid"], "restore parity mismatch")

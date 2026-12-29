@@ -104,7 +104,7 @@ test("the existing CI keeps all ordinary tests before diagnostic execution and e
   // Retain a restricted PR selector (legacy numeric PR or exact branch).
   // A push, unrelated PR or unrestricted condition must not enter this lane.
   // The exact approved selector is shared by every diagnostic step.
-  assert.match(scope,/^github\.event_name == 'pull_request' && \(github\.event\.pull_request\.number == [1-9][0-9]* \|\| github\.head_ref == '[a-z0-9-]+'\)$/);
+  assert.equal(scope,"github.event_name == 'pull_request' && (github.event.pull_request.number == 1063 || github.head_ref == 'ap24-v28-final-release' || github.head_ref == 'ap24-v28-release-controller')");
   assert.equal(condition("Record completed PostgreSQL software verification"),scope);
   assert.equal(condition("Recover immutable AP24 compiled bundle evidence (test-only)"),scope+" && steps.ap24-runtime.outcome == 'success'");
   assert.equal(condition("Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL"),scope+" && steps.ap24-bundles.outcome == 'success'");

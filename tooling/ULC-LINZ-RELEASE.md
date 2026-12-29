@@ -276,3 +276,59 @@ Einzelne Squashes und begrenzte post-V27-Ketten werden unterstützt; inklusive e
 * Operative Zulassung bleibt bis zur gesondert geprüften Anpassung des bestehenden Production-only-Controllers STOP. Vor dem späteren produktiven Worker-Start: vorhandenen K2-Workflow für ein verschlüsseltes V27-Release-Backup auf dem finalen Main-SHA und den vorhandenen netzisolierten Restore verwenden. Bestehende Production-only-Freigabe mit SHA-spezifischem GO, Worker zuerst bei weiterhin 81 Tabellen. Keine DDL und kein Stage-Deployment durch diesen Ablauf.
 * Erst nach signiertem Live-Worker-Nachweis und eigener Migrationsfreigabe: unveränderte V28-DDL und exakter V28-ACL-Plan, danach Lesekontrolle (82 Tabellen, Fingerabdruck, Runtime- und Retention-Rechte), fachliche Abnahme der Modulrechte sowie erneutes K2-Backup und Offline-Restore. Bei Abweichung STOP; keine automatische Rückstufung oder Wiederherstellung.
 * Die archivierte GitHub-Attestierung bleibt für ihren ursprünglichen Worker gültig. Sie signiert nicht die neuen Bytes. Der neue Worker nutzt die bestehende kompilierte CI-Verifikation und den kanonischen signierten Live-Release-Nachweis. Keine weitere separate Attestierungsrunde; der isolierte Restore bescheinigt weder ursprüngliche ACL-Parität noch vollständige Acht-Owner-Löschung.
+
+### AP24 V28 Worker-first / cumulative review recovery (Source candidate)
+
+This section and its modules are a **source-only preparation**. The generic
+V28 admission fence remains unchanged. Neither the review-scope command nor
+any isolated, checkpoint, or report validator grants Worker, migration, or
+restore-promotion permission.
+
+1. For a corrective PR on the current Main, invoke the read-only
+   `node tooling/ulc-linz-production-only-review-recovery-scope.mjs <PR_NUMBER>`
+   with a complete clean checkout of its exact HEAD, `GITHUB_REPOSITORY`
+   bound to the repository, and an authorized read-only `GH_TOKEN`.
+   It validates the latest canonical signed deployment receipt, every prior
+   linear squash, its retained reviewed tree, all applicable PR checks (including historical canonical path applicability and unique PR lifetime on a reused HEAD) and the
+   corresponding Main CI, and all bounded review inventories. It reports
+   the exact cumulative base, candidate HEAD/tree and obligations. Historical
+   negative or unknown Recorder states remain negative or unknown. Every
+   historical top-level finding and non-clean Recorder state is accounted for.
+2. The independent reviewer must review the full cumulative range and
+   substantiate every obligation on the corrected candidate. The original
+   report contains one `ulc-cumulative-review-recovery:v1` marker with exact
+   base/head/tree/scope digest, PASS, no open findings and explicit individual
+   dispositions. Its authenticity must be validated by the existing
+   independently reviewed owner-confirmed external review contract (including
+   immutable squash pin and protected Recorder evidence), not by the marker
+   itself. The scope validator only checks exact identity and completeness.
+3. The existing required CI includes the exact dedicated
+   `ap24-v28-release-controller` branch in the isolated compiled HTTP matrix.
+   A changed Worker must earn new positive V28 delegation grant/revoke,
+   tenant denial, negative predecessor and noncanonical-owner checks, and
+   restored revision/ACL/tenant parity. The isolated JS file digest and
+   canonical JS-manifest digest are distinct; the protected release build
+   must match the latter. No historical signature is transferred.
+4. Before any Worker-first upload, the existing explicit K2
+   `release_checkpoint=true` backup on exact reviewed Main and the isolated
+   restore of that exact run-scoped immutable key must be verified within
+   48 hours. A daily backup, unrelated checkpoint, 82-table restore, stale
+   or foreign run is rejected. Original ACL and source row parity are not
+   inferred from the real K2 restore.
+5. The existing protected production-only runner contains a dedicated
+   Worker-first lane, restricted to the exact controller PR/merge, signed
+   V27 predecessor, complete cumulative external review and owner SHA-specific
+   Production GO. It checks V27 structure/ACL, absence of both V28 markers,
+   the exact checkpoint and tested JS manifest before upload and traffic.
+   The authenticated Cloudflare version/modules readback must confirm the
+   actual executable bytes before traffic and again before receipt signing.
+   Missing provider read permission or mismatched bytes stops the lane;
+   a partially uploaded version is never treated as live. The signed
+   Worker-first receipt explicitly leaves the database on V27 and blocks
+   generic subsequent releases. A later separately reviewed V28 migration
+   controller requires its own current signed Worker receipt and checkpoint/
+   restore; no historical Worker fallback or restore promotion.
+
+Current source candidate does not implement or authorize migration.
+No new provider secret, workflow dispatch, deployment, or SQL execution
+is authorized by these source changes.

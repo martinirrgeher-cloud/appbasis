@@ -13,14 +13,14 @@
       "appSpecificProductionEvidence": "verified",
       "evidence": [
         {
-          "observedAt": "2026-11-27T14:23:32.000Z",
-          "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+          "observedAt": "2026-12-29T14:45:25.929Z",
+          "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
           "appEnvironment": "ulc-linz-production",
-          "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216",
+          "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189243693",
           "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
         }
       ],
-      "evidenceScope": "Production Worker/account association from operator-authenticated screenshots only. Does not approve DPA validity, actual live traffic, data transfers or subcontractors."
+      "evidenceScope": "Production Worker/account association freshly verified through authenticated read-only Cloudflare API; historical operator-authenticated screenshots retained as stable account anchor. Does not approve DPA validity, actual user traffic, data transfers or subcontractors."
     },
     {
       "id": "neon-postgresql",
@@ -31,14 +31,14 @@
       "appSpecificProductionEvidence": "verified",
       "evidence": [
         {
-          "observedAt": "2026-11-27T14:36:26.000Z",
-          "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+          "observedAt": "2026-12-29T14:45:25.929Z",
+          "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
           "appEnvironment": "ulc-linz-production",
-          "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220919708",
+          "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189244207",
           "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
         }
       ],
-      "evidenceScope": "Named production project, organization admin association and Frankfurt project region corroborated by read-only connected Neon project. Not evidence of individual DPA acceptance or Cloudflare runtime binding."
+      "evidenceScope": "Named production project, organization admin association, Frankfurt region and default endpoint freshly verified through authenticated read-only Neon API; historical screenshots retained as stable account anchor. Exact Cloudflare origin cross-check documented separately. Not evidence of individual DPA acceptance."
     }
   ],
   "dataFlows": [
@@ -50,13 +50,13 @@
       "predeployment": {
         "evidenceStatus": "verified",
         "operationalDisposition": "t11-first-live",
-        "scope": "Protected Worker architecture is source/SHA verified; actual authorised user HTTP ingress must be observed only in T11, not presumed now.",
+        "scope": "Protected Worker architecture/source previously verified; current deployed Worker identity read back via authenticated API. Actual authorised user HTTP traffic not measured by this evidence review.",
         "evidence": [
           {
-            "observedAt": "2026-11-27T14:23:32.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/pull/740",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189243693",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
           }
         ]
@@ -70,20 +70,20 @@
       "predeployment": {
         "evidenceStatus": "verified",
         "operationalDisposition": "t11-first-live",
-        "scope": "Protected PostgreSQL persistence and Cloudflare/Neon account bindings source-verified; first authorised production record remains T11.",
+        "scope": "Current protected application Hyperdrive binding and its Frankfurt PostgreSQL origin read back; no new application record or end-to-end traffic test performed.",
         "evidence": [
           {
-            "observedAt": "2026-11-27T14:23:32.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/pull/740",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189243693",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
           },
           {
-            "observedAt": "2026-11-27T14:36:26.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220919708",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189244207",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
           }
         ]
@@ -97,20 +97,20 @@
       "predeployment": {
         "evidenceStatus": "verified",
         "operationalDisposition": "t11-first-live",
-        "scope": "Security-log database connection exists in protected runtime by source tests; real log persistence requires T11 authorised request.",
+        "scope": "Separate security-log Hyperdrive binding and Frankfurt PostgreSQL origin read back; no real log record or new authorised request performed.",
         "evidence": [
           {
-            "observedAt": "2026-11-27T14:23:32.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/pull/740",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189243693",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
           },
           {
-            "observedAt": "2026-11-27T14:36:26.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220919708",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189244207",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
           }
         ]
@@ -124,13 +124,13 @@
       "predeployment": {
         "evidenceStatus": "verified",
         "operationalDisposition": "out-of-app-runtime-read-only-source",
-        "scope": "Operator-authenticated Cloudflare console screenshots were read for account evidence; AppBasis control-plane production traffic is NOT claimed or enabled.",
+        "scope": "Authenticated read-only Cloudflare API observed exact production account/Worker/R2 metadata; no AppBasis control-plane live traffic claimed or enabled.",
         "evidence": [
           {
-            "observedAt": "2026-11-27T14:23:32.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189243693",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
           }
         ]
@@ -147,10 +147,10 @@
         "scope": "Read-only Neon account/project/branch evidence was observed separately from the ULC production app; no AppBasis control-plane live traffic is claimed.",
         "evidence": [
           {
-            "observedAt": "2026-11-27T14:36:26.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220919708",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189244207",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
           }
         ]
@@ -164,13 +164,13 @@
       "predeployment": {
         "evidenceStatus": "verified",
         "operationalDisposition": "quarantine-no-promotion",
-        "scope": "Existing Neon history/branch/snapshot inventory reviewed; unmanaged old backup parent has no expiry and restore promotion into any live writer is strictly prohibited.",
+        "scope": "Current Neon history, branch, snapshot and schedule inventory read through authenticated API; historical backup parent still has no expiry value; restore promotion into any live writer strictly prohibited.",
         "evidence": [
           {
-            "observedAt": "2026-11-27T14:36:26.000Z",
-            "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+            "observedAt": "2026-12-29T14:45:25.929Z",
+            "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
             "appEnvironment": "ulc-linz-production",
-            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220942153",
+            "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189244207",
             "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
           }
         ]
@@ -289,22 +289,22 @@
   "productionEvidence": {
     "dpa": [
       {
-        "observedAt": "2026-11-27T14:23:32.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://www.cloudflare.com/cloudflare-customer-dpa/",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
       },
       {
-        "observedAt": "2026-11-27T14:36:26.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://neon.com/platform-terms",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
       },
       {
-        "observedAt": "2026-11-27T14:36:26.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://www.databricks.com/legal/mcsa",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
@@ -312,45 +312,45 @@
     ],
     "encryption": [
       {
-        "observedAt": "2026-11-27T14:23:32.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://developers.cloudflare.com/r2/reference/data-security/",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
       },
       {
-        "observedAt": "2026-11-27T14:36:26.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://neon.com/security",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
       },
       {
-        "observedAt": "2026-11-27T14:23:32.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
-        "reference": "https://github.com/martinirrgeher-cloud/appbasis/actions/runs/45178485082",
+        "reference": "https://github.com/martinirrgeher-cloud/appbasis/actions/runs/52507345675",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
       }
     ],
     "subprocessors": [
       {
-        "observedAt": "2026-11-27T14:23:32.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://www.cloudflare.com/gdpr/subprocessors/cloudflare-services/",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
       },
       {
-        "observedAt": "2026-11-27T14:36:26.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://www.databricks.com/legal/databricks-subprocessors",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
       },
       {
-        "observedAt": "2026-11-27T14:36:26.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://neon.com/platform-terms",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
@@ -358,29 +358,29 @@
     ],
     "dataRegion": [
       {
-        "observedAt": "2026-11-27T14:36:26.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
-        "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220919708",
+        "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189244207",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220996997"
       },
       {
-        "observedAt": "2026-11-27T14:23:32.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
-        "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220882117",
+        "reference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-8189243693",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
       },
       {
-        "observedAt": "2026-11-27T14:23:32.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://developers.cloudflare.com/workers/configuration/placement/",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
       },
       {
-        "observedAt": "2026-11-27T14:23:32.000Z",
-        "validUntilOrReviewAt": "2026-12-27T00:00:00.000Z",
+        "observedAt": "2026-12-29T14:45:25.929Z",
+        "validUntilOrReviewAt": "2027-01-28T00:00:00.000Z",
         "appEnvironment": "ulc-linz-production",
         "reference": "https://www.cloudflare.com/cloudflare-customer-dpa/",
         "accountBindingReference": "https://github.com/martinirrgeher-cloud/appbasis/issues/716#issuecomment-7220724216"
@@ -389,12 +389,12 @@
   },
   "standardProviderEvidenceLimits": {
     "assessedFor": "documented Cloudflare/Neon standard self-service plan and named ULC production accounts only",
-    "dpa": "Verified that Cloudflare and Neon/Databricks public standard service agreements incorporate their published DPA. Neon Schedule binds users by access (14 Oct 2026); Cloudflare account DPA link and self-service inclusion recorded in Issue #716. This is NOT an individual legal-operator signoff, negotiated contract search or new acceptance of terms.",
-    "encryption": "Verified public baseline encryption controls for Neon service (in transit and at rest), Cloudflare R2 (AES-256 at rest/TLS transport) and already tested application AES-GCM backup; NOT an end-to-end measurement of every predeployment HTTP/Worker/PostgreSQL route, private media or all exported copies.",
+    "dpa": "Re-read Cloudflare and Neon/Databricks published standard contract chains and DPA documents on 29 Dec 2026; Neon Schedule dated 14 Oct 2026 and Cloudflare DPA v6.4 effective 3 Apr 2026. Historic account-bound references remain the stable binding anchors; refreshed API and public-document evidence is recorded separately in Issue #716. This is NOT an individual legal-operator signoff, negotiated contract search or new acceptance of terms.",
+    "encryption": "Re-read public baseline Neon (TLS 1.2+, AES-256) and Cloudflare R2 (AES-256 at rest/TLS transport) controls; actual 29 Dec 2026 K2 production-origin encrypted backup run 52507345675 successfully uploaded ciphertext and checked metadata; NOT an end-to-end measurement of every HTTP/Worker/PostgreSQL route, private media or all exported copies.",
     "subprocessors": "Verified relevant public Cloudflare and Databricks provider lists and Neon Schedule's additional Grafana Labs disclosure; NOT a claim that ULC sends data to every listed subprocessor or that every support transfer stays in the EU.",
-    "stillOpen": "Actual ULC user-to-Worker HTTP, Cloudflare-to-Neon persistence/security-log traffic remains OPEN until authorised T11. Historical Neon backup-parent expiry remains unproven; old restore promotion remains prohibited. App/club-specific legal acceptance of disclosed global Cloudflare and third-country subprocessors is still pending; no EU-only claim.",
+    "stillOpen": "Actual ULC user-to-Worker HTTP and Cloudflare-to-Neon persistence/security-log traffic remains OPEN for the scope of this evidence refresh (no new user traffic or writes tested). Historical Neon backup-parent expiry remains unproven; old restore promotion remains prohibited. App/club-specific legal acceptance of global Cloudflare processing and third-country subprocessors is not established by this refresh; no EU-only claim.",
     "legalApprovalNotIncluded": true,
-    "reviewedSourceDate": "2026-11-28",
-    "dataRegion": "Documented real architecture: Neon primary database aws-eu-central-1 Frankfurt (direct production Neon API and account-bound screenshot), Cloudflare R2 daily backup EU jurisdiction, and Cloudflare Workers executed on a globally distributed network. The status means truthful region/transfer disclosure ONLY; it does NOT mean all processing or support is confined to the EU, nor does it itself approve third-country transfers. Controller must explicitly accept international processing risk before legalApproval/privacy GO."
+    "reviewedSourceDate": "2026-12-29",
+    "dataRegion": "Current authenticated API metadata: Neon primary database aws-eu-central-1 Frankfurt; Cloudflare R2 daily backup EU jurisdiction, Cloudflare Workers use a globally distributed network and the current Worker has no explicit placement hint. The status means truthful region/transfer disclosure ONLY; it does NOT mean all processing or support is confined to the EU, nor does it itself approve third-country transfers. Controller must explicitly accept international processing risk before legalApproval/privacy GO."
   }
 }
