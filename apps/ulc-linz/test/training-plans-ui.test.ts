@@ -61,6 +61,56 @@ describe("ULC E7B6 training plan block template UI", () => {
     expect(ULC_LINZ_APP_SCRIPT).toContain('if (target === "training-plans") prepareTrainingPlansView();');
   });
 
+  it("refreshes staff and delegated planning dependencies from the current response, preserving invalid or stale snapshots", async () => {
+    const script = ULC_TRAINING_PLANS_SCRIPT;
+    const begin = script.indexOf("async function refreshTrainingPlanDependencies()");
+    const end = script.indexOf("\nfunction refreshTrainingPlanControls()", begin);
+    expect(begin).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(begin);
+
+    const build = new Function("requestJson", "stale", "initialDelegated", [
+      'let trainingPlanSessionGeneration = 1;',
+      'let trainingPlansCanEdit = true, trainingPlanDelegatedSubject = initialDelegated;',
+      'let trainingPlanSubjects = [{id:"old-subject"}], trainingPlanOverviewGroups = [{id:"old-group"}], trainingPlanBlockTemplates = [{id:"old-template"}];',
+      'let trainingPlanSelectedSubjectId = "old-subject", trainingPlanSelectedOverviewGroupId = "old-group";',
+      'let trainingPlanWeekPlans = [1], trainingPlanWeekAttendance = [1], trainingPlanRegistrations = [1], trainingPlanWeekLoaded = true, trainingPlanOverview = {old:true};',
+      'let trainingPlanPickerMode = "block", renders = 0;',
+      'const isTrainingPlanSubject = v => typeof v?.id === "string";',
+      'const isTrainingPlanOverviewGroup = isTrainingPlanSubject, isTrainingPlanBlockTemplateSummary = isTrainingPlanSubject;',
+      'const renderTrainingPlanSubjects = () => ++renders, renderTrainingPlanOverviewGroups = renderTrainingPlanSubjects, renderTrainingPlanBlockTemplates = renderTrainingPlanSubjects, renderTrainingPlanPicker = renderTrainingPlanSubjects;',
+      script.slice(begin, end),
+      'const snapshot = () => ({edit:trainingPlansCanEdit, delegated:trainingPlanDelegatedSubject, subjects:trainingPlanSubjects, groups:trainingPlanOverviewGroups, templates:trainingPlanBlockTemplates, subject:trainingPlanSelectedSubjectId, group:trainingPlanSelectedOverviewGroupId, weekLoaded:trainingPlanWeekLoaded, overview:trainingPlanOverview, renders});',
+      'return {snapshot, run: () => { const result = refreshTrainingPlanDependencies(); if (stale) ++trainingPlanSessionGeneration; return result; }};',
+    ].join("\n"));
+
+    for (const delegated of [undefined, false, true]) {
+      const expectedDelegated = delegated === true;
+      const fixture = {
+        module: { moduleId: "training_planning", features: delegated === undefined ? undefined : { delegatedSubject: delegated } },
+        access: { view: true, edit: expectedDelegated },
+        subjects: [{ id: "new-subject" }],
+        overviewGroups: [{ id: "new-group" }],
+        blockTemplates: [{ id: "new-template" }],
+      };
+      const refreshed = build(async () => fixture, false, !expectedDelegated);
+      await refreshed.run();
+      expect(refreshed.snapshot()).toEqual({
+        edit: expectedDelegated, delegated: expectedDelegated, subjects: fixture.subjects, groups: fixture.overviewGroups,
+        templates: fixture.blockTemplates, subject: "new-subject", group: "new-group",
+        weekLoaded: false, overview: null, renders: 4,
+      });
+      for (const [response, stale] of [
+        [{ ...fixture, blockTemplates: null }, false],
+        [fixture, true],
+      ] as const) {
+        const retained = build(async () => response, stale, !expectedDelegated);
+        const initial = retained.snapshot();
+        await retained.run();
+        expect(retained.snapshot()).toEqual(initial);
+      }
+    }
+  });
+
   it("explains automatic saving and keeps a resilient compact editor heading", () => {
     expect(ULC_TRAINING_PLANS_HTML).toContain(
       "Änderungen werden automatisch gespeichert.",

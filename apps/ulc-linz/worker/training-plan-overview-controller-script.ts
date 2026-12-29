@@ -221,7 +221,7 @@ async function refreshTrainingPlanDependencies() {
       throw new Error("INVALID_TRAINING_PLAN_DEPENDENCY_REFRESH");
     }
     trainingPlansCanEdit = payload.access.edit;
-    trainingPlanDelegatedSubject = features?.delegatedSubject===true;
+    trainingPlanDelegatedSubject = payload?.module?.features?.delegatedSubject === true;
     trainingPlanSubjects = payload.subjects.slice();
     trainingPlanOverviewGroups = payload.overviewGroups.slice();
     trainingPlanBlockTemplates = payload.blockTemplates.slice();

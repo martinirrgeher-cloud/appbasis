@@ -1,4 +1,5 @@
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase} from "./ulc-linz-production-only-v27.mjs";
+import {buildCumulativeReviewRecoveryScope} from "./ulc-linz-production-only-review-recovery.mjs";
 import {ULC_PROVIDER_INVENTORY_PATH,requireCurrentUlcProviderAdmissionEvidence} from "./ulc-linz-production-only-provider-admission.mjs";
 import {RESTORE_PROVENANCE_PATHS,restoreSchemaChanges,readK2RestoreJob,readK2RestoreMarker,verifyK2RestoreAdmission,fetchK2RestoreJobLog} from "./ulc-linz-production-only-restore-admission.mjs";
 import {verifyV27SourceContract} from "./ulc-linz-v27-release-readiness.mjs";
@@ -562,6 +563,66 @@ function authSecret(){
   must(h===EXPECTED_AUTH_HMAC,
     "signed Production Better Auth secret fingerprint changed");
   return s;
+}
+/** Read-only preparation of the exact range for a NEW independent cumulative
+ * review. This is intentionally not an automatic release-plan branch. */
+export async function readProductionReviewRecoveryScope(candidatePrNumber){
+  must(env("GITHUB_REPOSITORY")==="martinirrgeher-cloud/appbasis"&&
+    Number.isSafeInteger(candidatePrNumber)&&candidatePrNumber>0&&git("status","--porcelain")==="",
+    "recovery review requires exact clean repository checkout");
+  const headSha=git("rev-parse","HEAD");
+  const previousSha=(await github("/branches/main"))?.commit?.sha;
+  const candidate=await github("/pulls/"+candidatePrNumber);
+  must(SHA.test(headSha)&&SHA.test(previousSha||"")&&candidate?.state==="open"&&candidate.merged===false&&
+    candidate.head?.sha===headSha&&candidate.base?.ref==="main"&&candidate.base.sha===previousSha&&
+    candidate.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&candidate.head.repo.owner?.login==="martinirrgeher-cloud",
+    "recovery review candidate must be based on current Main and exact PR head");
+  const history=await github("/deployments?environment="+encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
+  must(Array.isArray(history)&&history.length===1,"latest signed production receipt required");
+  const receipt=history[0],payload=typeof receipt.payload==="string"?JSON.parse(receipt.payload):receipt.payload;
+  const liveBaseline={sourceSha:receipt.sha,productionVersion:payload?.productionVersion,
+    deploymentReceiptId:receipt.id,runId:payload?.runId,environment:PERMANENT_EVIDENCE};
+  must(SHA.test(receipt.sha||"")&&UUID.test(payload?.productionVersion||"")&&Number.isSafeInteger(receipt.id)&&receipt.id>0&&
+    Number.isSafeInteger(payload?.runId)&&payload.runId>0&&payload.kind==="ulc-permanent-production-worker-live",
+    "recovery source requires actual canonical signed production predecessor");
+  const [statuses,run,jobs]=await Promise.all([
+    github("/deployments/"+receipt.id+"/statuses?per_page=100"),github("/actions/runs/"+payload.runId),
+    github("/actions/runs/"+payload.runId+"/jobs?per_page=100&page=1")]);
+  assertPreviousProductionReceipt({plan:{baseline:liveBaseline},receipt,statuses,run,jobs});
+  const baseSha=receipt.sha;
+  must(git("merge-base","--all",baseSha,previousSha)===baseSha,"signed predecessor is not Main ancestry");
+  const shas=git("rev-list","--first-parent","--reverse",baseSha+".."+previousSha).split("\n").filter(Boolean);
+  must(shas.length>0&&shas.length<=31&&shas.every(x=>SHA.test(x)),"recovery history outside bounded source corridor");
+  const configs={ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",policy:"ulc-linz-production-only-source-policy.yml",canonical:"ulc-linz-k03c-canonical-build.yml"};
+  const segments=[];
+  for(const mergeSha of shas){
+    const linked=await github("/commits/"+mergeSha+"/pulls?per_page=100");
+    must(Array.isArray(linked)&&linked.length===1&&linked[0].merge_commit_sha===mergeSha&&linked[0].merged_at!==null,
+      "recovery segment lacks unique merged PR");
+    const pr=await github("/pulls/"+linked[0].number);
+    must(pr?.merged===true&&pr.merge_commit_sha===mergeSha&&SHA.test(pr.head?.sha||"")&&
+      pr.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&pr.head.repo.owner?.login==="martinirrgeher-cloud"&&pr.base?.ref==="main",
+      "recovery segment identity drift");
+    fetchReviewedPullRef("refs/pull/"+pr.number+"/head");
+    must(git("rev-parse","--verify","FETCH_HEAD^{commit}")===pr.head.sha,"retained reviewed PR head drift");
+    const [reviews,comments,issueComments,branchPrs]=await Promise.all([
+      github("/pulls/"+pr.number+"/reviews?per_page=100"),github("/pulls/"+pr.number+"/comments?per_page=100"),
+      github("/issues/"+pr.number+"/comments?per_page=100"),
+      github("/pulls?state=all&head="+encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+"&per_page=100&page=1")]);
+    const checks=Object.fromEntries(await Promise.all(Object.entries(configs).map(async([key,file])=>{
+      const inventory=await github("/actions/workflows/"+file+"/runs?event=pull_request&head_sha="+pr.head.sha+"&per_page=100&page=1");
+      must(inventory?.total_count===1&&inventory.workflow_runs?.length===1,"recovery PR workflow inventory not exact");
+      const jobs=await github("/actions/runs/"+inventory.workflow_runs[0].id+"/jobs?per_page=100&page=1");
+      return [key,{inventory,jobs}];
+    })));
+    must(verifyV2PRGates({pr,checks,requirePolicy:true,requireCanonical:true,branchPrs})&&
+      await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha:mergeSha,token:env("GH_TOKEN")}),
+      "historic PR or Main CI failed");
+    segments.push({pr,mergeSha,reviews,comments,issueComments});
+  }
+  must((await github("/branches/main"))?.commit?.sha===previousSha&&
+    (await github("/pulls/"+candidatePrNumber))?.head?.sha===headSha,"source drift during cumulative review readback");
+  return buildCumulativeReviewRecoveryScope({baseSha,headSha,previousSha,segments,git});
 }
 async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=false){
   // No handwritten follow-up manifest: derive the source and release baseline
