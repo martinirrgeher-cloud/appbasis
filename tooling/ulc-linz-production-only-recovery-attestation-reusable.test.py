@@ -57,20 +57,21 @@ class ReusableAttestationTest(unittest.TestCase):
             "digest":"sha256:"+m.digest(path.read_bytes()),"size_in_bytes":path.stat().st_size}]})
         isolated = {**dict.fromkeys("archiveRestore aclMatrix runtimeAclFence protectedAclFence tenantRestoreFence isolatedK2BackupPredicate isolatedK2RestorePredicate".split(),True),
             "preTables":81,"postTables":82,"restoreTables":82,"isolatedRowParityTables":82}
-        rows = [{"bundle":b,"schema":s,"session":v,"protectedRead":v,"delegation":503}
+        rows = [{"bundle":b,"schema":s,"session":v,"protectedRead":v,**({"delegation":503} if b=="candidate" else {})}
                 for b,s,v in [("historical",81,200),("candidate",81,200),("historical",82,500),
                               ("candidate",82,200),("candidate",81,200),("candidate",82,200)]]
-        rows[3].update(delegation=200, noncanonicalDelegation=503,
+        rows[2]["validSignIn"]=500
+        rows[3].update(delegation=200, noncanonicalDelegation=503, validSignIn=200,
                        canonicalDelegation={"initialRevision":0,"revokedRevision":2,"foreignDenied":True})
         rows[-1].update(delegation=200, restored=True, validSignIn=200,
                         canonicalDelegation={"initialRevision":2,"revokedRevision":4,"foreignDenied":True})
         matrix = {"matrix":rows,"candidateSourceSha":SOURCE,"candidateJsSha256":files[0]["hash"],
             "outboundRequests":0,
             **dict.fromkeys("exactHistoricJs exactCandidateJs isolatedPostgres syntheticSignedSession candidate82Compatible".split(),True),
-            **dict.fromkeys("old82Compatible candidateSigned currentProviderReceiptVerified allowsLegacyRollback allowsRelease allowsMigration".split(),False),
-            "isolatedRestore":{"rowParityTables":82,"sourceDatabaseOid":"1","restoredDatabaseOid":"2",
-              "aclParity":{"tableCount":82,"tenantFenceVerified":True,"driftDenied":True},
-              "ownerReview":{"sourceAndRestoredDiagnosticMatch":True,"humanReviewRequired":True,"fullErasureVerified":False}}}
+            **dict.fromkeys("old82Compatible canonicalBuildCanaryOnlyOn82 candidateSigned currentProviderReceiptVerified allowsLegacyRollback allowsRelease allowsMigration".split(),False),
+            "isolatedRestore":{"archiveSha256":"e"*64,"rowParityTables":82,"sourceDatabaseOid":"1","restoredDatabaseOid":"2",
+              "aclParity":{"sha256":"f"*64,"tableCount":82,"tenantFenceVerified":True,"driftDenied":True},
+              "ownerReview":{"owners":8,"sourceAndRestoredDiagnosticMatch":True,"humanReviewRequired":True,"fullErasureVerified":False}}}
         report = {"formatVersion":1,"sourceSha":SOURCE,"software":"PASS","infrastructure":"PASS","compiled":"PASS",
             "releaseAdmission":"BLOCKED","allowsRelease":False,"allowsMigration":False,"allowsRestorePromotion":False,
             "compatibility":{"sourceSha":SOURCE,"scope":"isolated-compiled-http","planSha256":"c"*64,
@@ -107,6 +108,15 @@ class ReusableAttestationTest(unittest.TestCase):
             lambda m: m["matrix"][5].update(delegation=503),
             lambda m: m["matrix"][5]["canonicalDelegation"].update(initialRevision=0,revokedRevision=2),
             lambda m: m["matrix"][5].update(validSignIn=500),
+            lambda m: m["matrix"][2].update(validSignIn=200),
+            lambda m: m["matrix"][3].update(validSignIn=500),
+            lambda m: m["matrix"][2].pop("validSignIn"),
+            lambda m: m["matrix"][3].pop("validSignIn"),
+            lambda m: m["matrix"][5].pop("validSignIn"),
+            lambda m: m["matrix"][1].update(validSignIn=200),
+            lambda m: m.update(canonicalBuildCanaryOnlyOn82=True),
+            lambda m: m["isolatedRestore"]["ownerReview"].update(owners=7),
+            lambda m: m["isolatedRestore"]["aclParity"].pop("sha256"),
             lambda m: m["matrix"][3].update(restored=True),
             lambda m: m["matrix"].pop(),
             lambda m: m.update(outboundRequests=1),

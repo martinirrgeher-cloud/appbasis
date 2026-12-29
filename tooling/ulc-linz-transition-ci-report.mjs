@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {appendFileSync,readFileSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
+import {assertV28WorkerFirstMatrix} from "./ulc-linz-production-only-v28-http-matrix.mjs";
 import {compiledTransitionCheckIds,transitionSoftwareExitCode} from "./ulc-linz-transition-compiled-checks.mjs";
 export {compiledTransitionCheckIds} from "./ulc-linz-transition-compiled-checks.mjs";
 
@@ -98,7 +99,11 @@ async function main(){
       const {V28_HISTORICAL_BUNDLE}=await import("./ulc-linz-v28-offline-bundle-evidence.mjs");
       const matrix=readUniqueTransitionMarker(readFileSync(join(env.RUNNER_TEMP,"ap24-compiled-matrix.log"),"utf8"),"AP24 COMPILED HTTP MATRIX ");
       const manifest=JSON.parse(readFileSync(join(env.RUNNER_TEMP,"ap24-verified-compiled/current-evidence.json"),"utf8"));
-      compatibility=assessCompiledTransitionMatrix({plan:buildV28TransitionPlan(sourceSha),sourceSha,manifest,matrix,historicalJsSha256:V28_HISTORICAL_BUNDLE.bundleSha256,
+      const plan=buildV28TransitionPlan(sourceSha);
+      // A current AP24 CI may report PASS only if the emitted evidence is
+      // accepted by the very same contract as its protected consumers.
+      assertV28WorkerFirstMatrix(matrix,plan);
+      compatibility=assessCompiledTransitionMatrix({plan,sourceSha,manifest,matrix,historicalJsSha256:V28_HISTORICAL_BUNDLE.bundleSha256,
         declaredPostCompatibility:{historical:matrix.old82Compatible,candidate:matrix.candidate82Compatible}});
     }catch{evidenceError=true;}
   }

@@ -53,29 +53,53 @@ test("daily, other run, wrong schema/source, stale, scheduled, or foreign operat
 function matrix(){
  const r=(schema,delegation,extra={})=>({bundle:"candidate",schema,session:200,protectedRead:200,delegation,...extra});
  const d=initialRevision=>({initialRevision,revokedRevision:initialRevision+2,foreignDenied:true});
- return {outboundRequests:0,matrix:[{bundle:"historical",schema:81,session:200,protectedRead:200},
-  r(81,503),{bundle:"historical",schema:82,session:500,protectedRead:500},
-  r(82,200,{noncanonicalDelegation:503,canonicalDelegation:d(0)}),r(81,503),
-  r(82,200,{restored:true,validSignIn:200,canonicalDelegation:d(2)})]};
+ return {matrix:[{bundle:"historical",schema:81,session:200,protectedRead:200},
+  r(81,503),{bundle:"historical",schema:82,session:500,protectedRead:500,validSignIn:500},
+  r(82,200,{noncanonicalDelegation:503,canonicalDelegation:d(0),validSignIn:200}),r(81,503),
+  r(82,200,{restored:true,validSignIn:200,canonicalDelegation:d(2)})],candidateSourceSha:sha,candidateJsSha256:"d".repeat(64),
+  exactHistoricJs:true,exactCandidateJs:true,isolatedPostgres:true,syntheticSignedSession:true,
+  old82Compatible:false,candidate82Compatible:true,canonicalBuildCanaryOnlyOn82:false,
+  isolatedRestore:{archiveSha256:"e".repeat(64),sourceDatabaseOid:"10",restoredDatabaseOid:"11",rowParityTables:82,
+   aclParity:{sha256:"f".repeat(64),tableCount:82,tenantFenceVerified:true,driftDenied:true},
+   ownerReview:{owners:8,sourceAndRestoredDiagnosticMatch:true,fullErasureVerified:false,humanReviewRequired:true}},
+  candidateSigned:false,currentProviderReceiptVerified:false,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false,outboundRequests:0};
 }
-test("positive grant/revoke and restored revision parity mandatory, negative V27 and noncanonical owner retained",()=>{
+test("all emitted current V28 matrix fields must be present and semantically consistent",()=>{
  const plan={preTables:81,postTables:82};assert.equal(matrixCheck(matrix(),plan),true);
- for(const change of [
-  f=>f.matrix[1].delegation=200,
-  f=>f.matrix[3].delegation=503,
-  f=>f.matrix[3].noncanonicalDelegation=200,
-  f=>f.matrix[5].canonicalDelegation.foreignDenied=false,
-  f=>f.matrix[5].canonicalDelegation.initialRevision=0,
-  f=>f.matrix[5].canonicalDelegation.revokedRevision=2,
-  f=>f.matrix[5].validSignIn=500,
-  f=>f.matrix[4].delegation=200,
-  f=>f.matrix[2].session=200,
-  f=>f.matrix[3].restored=true,
-  f=>f.outboundRequests=1,
-  f=>f.matrix.pop(),
- ]){
-  const f=matrix();change(f);assert.throws(()=>matrixCheck(f,plan));
+ // Mutate every leaf and remove every member (including nested objects).
+ // No copy of validator rules: the producer-shaped fixture supplies targets.
+ const paths=[];
+ const visit=(v,path=[])=>{if(v&&typeof v==="object")for(const [k,value] of Object.entries(v)){
+  const next=[...path,k];paths.push(next);visit(value,next);
+ }};
+ visit(matrix());
+ for(const path of paths){
+  const name=path.join(".");
+  for(const kind of ["remove","wrong type or value"]){
+   const f=matrix();const parent=path.slice(0,-1).reduce((v,k)=>v[k],f);const key=path.at(-1);
+   if(kind==="remove")delete parent[key];
+   else {const v=parent[key];parent[key]=typeof v==="boolean"?!v:typeof v==="number"?v+1:null;}
+   assert.throws(()=>matrixCheck(f,plan),undefined,name+" "+kind);
+  }
  }
+ for(const change of [
+  f=>f.matrix[2].validSignIn=200,
+  f=>f.matrix[3].validSignIn=500,
+  f=>{f.matrix[2].validSignIn=200;f.matrix[3].validSignIn=500;},
+  f=>{delete f.matrix[2].validSignIn;delete f.matrix[3].validSignIn;},
+  f=>f.matrix[1].validSignIn=200,
+  f=>f.matrix[0].delegation=503,
+  f=>f.matrix[3].canonicalDelegation.extra=true,
+  f=>f.matrix[5].noncanonicalDelegation=503,
+  f=>f.matrix.reverse(),
+  f=>f.matrix.push(f.matrix[5]),
+  f=>f.isolatedRestore.restoredDatabaseOid=f.isolatedRestore.sourceDatabaseOid,
+  f=>f.isolatedRestore.restoredDatabaseOid="010",
+  f=>f.allowsRestorePromotion=true,
+ ]){const f=matrix();change(f);assert.throws(()=>matrixCheck(f,plan));}
+ // Field order is not a semantic part of JSON evidence.
+ const reorder=v=>Array.isArray(v)?v.map(reorder):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).reverse().map(([k,x])=>[k,reorder(x)])):v;
+ assert.equal(matrixCheck(reorder(matrix()),plan),true);
 });
 test("exact actual JS digest required, historical or different source bytes rejected",()=>{
  const candidateJsFileSha256="b".repeat(64);
@@ -102,21 +126,19 @@ test("whole exact CI marker parser binds the final positive matrix to the tested
  {name:"Report software verification and enforce separate transition admission",status:"completed",conclusion:"success",started_at:"2026-12-27T12:01:30Z",completed_at:"2026-12-27T12:02:00Z"}]};
  const initialLog="2026-12-27T12:00:00Z # AP24 V28 ISOLATED PG18 EVIDENCE "+JSON.stringify(proof)+"\n2026-12-27T12:00:00Z # ULC_TRANSITION_OBSERVATIONS_V1 "+JSON.stringify(marker);
  const plan=buildV28TransitionPlan(sourceSha);
- const m={candidateSourceSha:sourceSha,candidateJsSha256:"d".repeat(64),exactHistoricJs:true,exactCandidateJs:true,
- isolatedPostgres:true,syntheticSignedSession:true,outboundRequests:0,allowsRelease:false,allowsMigration:false,allowsLegacyRollback:false,
- candidateSigned:false,currentProviderReceiptVerified:false,old82Compatible:false,candidate82Compatible:true,
- matrix:matrix().matrix,
- isolatedRestore:{archiveSha256:"e".repeat(64),sourceDatabaseOid:"10",restoredDatabaseOid:"11",rowParityTables:82,
- aclParity:{sha256:"f".repeat(64),tableCount:82,tenantFenceVerified:true,driftDenied:true}}};
+ const m=matrix();
  const report={formatVersion:1,sourceSha,software:"PASS",infrastructure:"PASS",compiled:"PASS",releaseAdmission:"BLOCKED",allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,
  compatibility:{scope:"isolated-compiled-http",sourceSha,planSha256:plan.planSha256,historicalPreCompatible:true,candidatePreCompatible:true,historicalPostCompatible:false,candidatePostCompatible:true,candidatePreAfterReversal:true,candidateRestoredPostCompatible:true,
- restoredAclAndTenantFence:true,verifiedRecoveryBuild:false,evidenceAuthenticated:false,allowsRelease:false,matrixSha256:hash(JSON.stringify(m)),manifestSha256:"a".repeat(64)}};
+ restoredAclAndTenantFence:true,restoredOwnerDiagnosticParity:true,fullErasureVerified:false,verifiedRecoveryBuild:false,evidenceAuthenticated:false,allowsRelease:false,matrixSha256:hash(JSON.stringify(m)),manifestSha256:"a".repeat(64)}};
  const log=(data,r)=>initialLog+"\n2026-12-27T12:01:20Z AP24 COMPILED HTTP MATRIX "+JSON.stringify(data)+"\n2026-12-27T12:01:45Z ULC_TRANSITION_CI_REPORT_V1 "+JSON.stringify(r);
  const args={reviewHead:sourceSha,run,job,log:log(m,report),now:Date.parse(observedAt)+120000};
  const verified=verifyV28WorkerFirstCompiled(args);assert.equal(verified.candidateJsFileSha256,m.candidateJsSha256);assert.equal(verified.allowsRelease,false);
- const broken=structuredClone(m);broken.matrix[3].delegation=503;
- const edited=structuredClone(report);edited.compatibility.matrixSha256=hash(JSON.stringify(broken));
- assert.throws(()=>verifyV28WorkerFirstCompiled({...args,log:log(broken,edited)}),/positive grant/);
+ for(const mutate of [f=>f.matrix[3].delegation=503,f=>f.matrix[2].validSignIn=200,f=>f.matrix[3].validSignIn=500,
+  f=>delete f.matrix[2].validSignIn,f=>delete f.matrix[3].validSignIn]){
+  const broken=structuredClone(m);mutate(broken);
+  const edited=structuredClone(report);edited.compatibility.matrixSha256=hash(JSON.stringify(broken));
+  assert.throws(()=>verifyV28WorkerFirstCompiled({...args,log:log(broken,edited)}),/sign-in or positive grant/);
+ }
  assert.throws(()=>verifyV28WorkerFirstCompiled({...args,run:{...run,conclusion:"failure"}}),/did not pass/);
 });
 
@@ -174,4 +196,37 @@ import {fileURLToPath} from "node:url";
 test("Python reusable attestation contract regressions run in the current CI",()=>{
  execFileSync("python3",["-B",fileURLToPath(new URL("./ulc-linz-production-only-recovery-attestation-reusable.test.py",import.meta.url))],
   {timeout:30000,stdio:"pipe"});
+});
+
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {V28_HISTORICAL_BUNDLE} from "./ulc-linz-v28-offline-bundle-evidence.mjs";
+test("the real CI report entrypoint rejects contradictory or incomplete current matrix evidence",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"ap24-matrix-ci-"));
+ try{
+  const manifest={result:{historicalExpectedJsSha256:V28_HISTORICAL_BUNDLE.bundleSha256,
+   historicalRebuiltJsSha256:V28_HISTORICAL_BUNDLE.bundleSha256,historicalReceiptJsDigestMatched:true,
+   candidateSourceSha:sha,allowsRelease:false,candidateSigned:false,
+   candidateJsSha256:hash(JSON.stringify([{path:"canonical-protected.js",hash:matrix().candidateJsSha256}]))}};
+  mkdirSync(join(dir,"ap24-verified-compiled"));
+  writeFileSync(join(dir,"ap24-verified-compiled/current-evidence.json"),JSON.stringify(manifest));
+  const reportPath=fileURLToPath(new URL("./ulc-linz-transition-ci-report.mjs",import.meta.url));
+  const env={...process.env,AP24_EXPECTED_HEAD:sha,RUNNER_TEMP:dir,GITHUB_STEP_SUMMARY:"",SOFTWARE_OUTCOME:"success",RUNTIME_OUTCOME:"success",BUNDLE_OUTCOME:"success",HTTP_OUTCOME:"success"};
+  const run=m=>{
+   writeFileSync(join(dir,"ap24-compiled-matrix.log"),"AP24 COMPILED HTTP MATRIX "+JSON.stringify(m));
+   const result=spawnSync(process.execPath,[reportPath],{env,encoding:"utf8",timeout:15000});
+   assert.ifError(result.error);
+   const report=JSON.parse(result.stdout.split("ULC_TRANSITION_CI_REPORT_V1 ")[1]);
+   assert.equal(report.releaseAdmission,"BLOCKED");assert.equal(report.allowsRelease,false);
+   return [result.status,report.compiled];
+  };
+  assert.deepEqual(run(matrix()),[0,"PASS"]);
+  for(const mutate of [m=>m.matrix[2].validSignIn=200,m=>m.matrix[3].validSignIn=500,
+    m=>delete m.matrix[2].validSignIn,m=>delete m.matrix[3].validSignIn,
+    m=>m.canonicalBuildCanaryOnlyOn82=true,m=>m.isolatedRestore.ownerReview.owners=7]){
+   const f=matrix();mutate(f);assert.deepEqual(run(f),[1,"FAIL"]);
+  }
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
