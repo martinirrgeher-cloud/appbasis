@@ -289,7 +289,7 @@ restore-promotion permission.
    with a complete clean checkout of its exact HEAD, `GITHUB_REPOSITORY`
    bound to the repository, and an authorized read-only `GH_TOKEN`.
    It validates the latest canonical signed deployment receipt, every prior
-   linear squash, its retained reviewed tree, all four PR checks and the
+   linear squash, its retained reviewed tree, all applicable PR checks (including historical canonical path applicability and unique PR lifetime on a reused HEAD) and the
    corresponding Main CI, and all bounded review inventories. It reports
    the exact cumulative base, candidate HEAD/tree and obligations. Historical
    negative or unknown Recorder states remain negative or unknown. Every
@@ -315,15 +315,20 @@ restore-promotion permission.
    48 hours. A daily backup, unrelated checkpoint, 82-table restore, stale
    or foreign run is rejected. Original ACL and source row parity are not
    inferred from the real K2 restore.
-5. The remaining production-only wiring must consume these verifiers on
-   the actual protected source/CI/live-origin path and at the pre-upload and
-   pre-traffic boundaries. The Worker-first lane must retain exact read-only
-   V27 structure/ACL and deny partial V28 installation; it must compare the
-   tested manifest to the actual compiled/uploaded bytes, then record the
-   compatible live Worker independently. A later separately approved V28
-   migration requires a current signed Worker receipt and fresh checkpoint/
+5. The existing protected production-only runner contains a dedicated
+   Worker-first lane, restricted to the exact controller PR/merge, signed
+   V27 predecessor, complete cumulative external review and owner SHA-specific
+   Production GO. It checks V27 structure/ACL, absence of both V28 markers,
+   the exact checkpoint and tested JS manifest before upload and traffic.
+   The authenticated Cloudflare version/modules readback must confirm the
+   actual executable bytes before traffic and again before receipt signing.
+   Missing provider read permission or mismatched bytes stops the lane;
+   a partially uploaded version is never treated as live. The signed
+   Worker-first receipt explicitly leaves the database on V27 and blocks
+   generic subsequent releases. A later separately reviewed V28 migration
+   controller requires its own current signed Worker receipt and checkpoint/
    restore; no historical Worker fallback or restore promotion.
 
-Current source candidate does not yet enable steps 5 or any migration.
+Current source candidate does not implement or authorize migration.
 No new provider secret, workflow dispatch, deployment, or SQL execution
 is authorized by these source changes.

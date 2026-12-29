@@ -112,3 +112,50 @@ test("whole exact CI marker parser binds the final positive matrix to the tested
  assert.throws(()=>verifyV28WorkerFirstCompiled({...args,log:log(broken,edited)}),/positive grant/);
  assert.throws(()=>verifyV28WorkerFirstCompiled({...args,run:{...run,conclusion:"failure"}}),/did not pass/);
 });
+
+import {assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
+import {readFileSync} from "node:fs";
+test("provider must return exactly the tested executable module; extras, missing or different bytes STOP",()=>{
+ const versionId="deadbeef-1234-5678-9876-123456789abc",bytes=Buffer.from("export default {fetch(){return new Response('ok')}};");
+ const compiled={status:"verified-isolated",reviewHead:sha,candidateJsFileSha256:hash(bytes)};
+ const fixture=()=>({response:{success:true,result:{id:versionId,main_module:"canonical-protected.js",modules:[
+  {name:"canonical-protected.js",content_type:"application/javascript+module",content_base64:bytes.toString("base64")}
+ ]}},versionId,compiled:{...compiled}});
+ assert.equal(assertV28UploadedVersion(fixture()),true);
+ const map=fixture();map.response.result.modules.push({name:"canonical-protected.js.map",content_type:"application/source-map"});assert.equal(assertV28UploadedVersion(map),true);
+ for(const patch of [
+  f=>f.response.success=false,
+  f=>f.response.result.id="00000000-0000-0000-0000-000000000000",
+  f=>f.response.result.main_module="other.js",
+  f=>f.response.result.modules[0].content_base64=Buffer.from("other").toString("base64"),
+  f=>f.response.result.modules[0].content_base64+="!",
+  f=>delete f.response.result.modules[0].content_base64,
+  f=>f.response.result.modules.push({name:"other.js",content_type:"application/javascript+module"}),
+  f=>f.response.result.modules.push({name:"canonical-protected.js.map",content_type:"application/javascript+module"}),
+  f=>f.response.result.modules.push({...f.response.result.modules[0]}),
+  f=>f.compiled.status="unknown",
+ ]){const f=fixture();patch(f);assert.throws(()=>assertV28UploadedVersion(f));}
+});
+test("protected runner places V28 gates before irreversible operations and preserves generic STOP",()=>{
+ const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+ const fn=(name,next)=>runner.slice(runner.indexOf("async function "+name+"("),runner.indexOf("async function "+next+"("));
+ const before=(body,a,b)=>assert.ok(body.indexOf(a)>=0&&body.indexOf(b)>body.indexOf(a),a+" must precede "+b);
+ const plan=fn("automaticV2Plan","readPlan");
+ before(plan,"verifyOwnerConfirmedReview({pr,previousSha,mergedSha:sha","assertCumulativeReviewReport({scope");
+ before(plan,"assertCumulativeReviewReport({scope","verifyV28WorkerFirstCompiled({reviewHead:pr.head.sha");
+ before(plan,"verifyV28WorkerFirstCompiled({reviewHead:pr.head.sha",'sourceMode:"reviewed-v28-worker-first"');
+ assert.match(plan,/payload\.v28WorkerFirstSourceSha===undefined/);
+ assert.match(plan,/PRODUCTION_OPERATOR_GO"\)==="ULC-PRODUCTION-ONLY-APPROVED:"\+sha/);
+ before(fn("build","upload"),"assertV28WorkerFirstBuild","await save(");
+ const upload=fn("upload","deploy");
+ before(upload,"await requireV28WriteBoundary(s)",'"versions","upload"');
+ before(upload,"await requireV28UploadedBytes(s,newVersion)",'phase:"uploaded"');
+ const deploy=fn("deploy","record");
+ before(deploy,"await requireV28UploadedBytes(s,s.newVersion)",'"versions","deploy"');
+ before(deploy,"await requireV28WriteBoundary(s)",'"versions","deploy"');
+ const record=fn("record","verifyAp18RecoveryPolicy");
+ before(record,"await requireV28UploadedBytes(s,s.newVersion)",'github("/deployments",{method:"POST"');
+ assert.match(record,/allowsMigration:false,allowsLegacyRollback:false/);
+ const generic=readFileSync(new URL("./ulc-linz-v28-source-fence.mjs",import.meta.url),"utf8");
+ assert.match(generic,/V28 ADMISSION STOP/);
+});

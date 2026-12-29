@@ -50,3 +50,26 @@ test("changed live finding invalidates the previously scoped report",()=>{
  const after=build(f);assert.notEqual(before.scopeSha256,after.scopeSha256);
  assert.throws(()=>assess({scope:after,reportBody:report(before)}));
 });
+
+import {selectRecoveryPRRunInventory,recoveryCanonicalRequired} from "./ulc-linz-production-only-review-recovery.mjs";
+test("reused HEAD CI belongs to one exact PR lifetime; never discard repeated selected runs",()=>{
+ const head={sha:"a".repeat(40),ref:"ap24-v28-final-release",repo:{full_name:"martinirrgeher-cloud/appbasis",owner:{login:"martinirrgeher-cloud"}}};
+ const old={number:1072,head,base:{ref:"main"},state:"closed",created_at:"2026-12-28T10:00:00Z",closed_at:"2026-12-28T11:00:00Z",merged_at:null};
+ const pr={...old,number:1073,created_at:"2026-12-28T11:01:00Z",closed_at:"2026-12-28T13:00:00Z",merged_at:"2026-12-28T13:00:00Z"};
+ const r=(id,created_at)=>({id,created_at,head_sha:head.sha,head_branch:head.ref,event:"pull_request",pull_requests:[]});
+ const earlier=r(1,"2026-12-28T10:01:00Z"),current=r(2,"2026-12-28T11:02:00Z"),repeat=r(3,"2026-12-28T11:03:00Z");
+ const select=(workflow_runs,branchPrs=[old,pr])=>selectRecoveryPRRunInventory({pr,branchPrs,inventory:{total_count:workflow_runs.length,workflow_runs}});
+ assert.deepEqual(select([current,earlier]).workflow_runs,[current]);
+ assert.equal(select([current,earlier,repeat]).total_count,2);
+ assert.throws(()=>select([current,earlier],[{...old,closed_at:pr.closed_at},pr]));
+ assert.throws(()=>select([current,earlier],[{...old,merged_at:old.closed_at},pr]));
+ assert.throws(()=>select([{...current,pull_requests:[{number:1072,head:{sha:head.sha}}]}]));
+});
+test("canonical CI required only for matching historical immutable path filters",()=>{
+ const workflowText='on:\n  pull_request:\n    paths:\n      - "apps/ulc-linz/worker/**"\n      - "tooling/canonical.mjs"\n\npermissions:\n';
+ const check=path=>recoveryCanonicalRequired({workflowText,changes:[{path,status:"M"}]});
+ assert.equal(check("tooling/other.mjs"),false);
+ assert.equal(check("apps/ulc-linz/worker/training-plan.ts"),true);
+ assert.equal(check("tooling/canonical.mjs"),true);
+ assert.throws(()=>recoveryCanonicalRequired({workflowText:workflowText.replace("worker/**","worker/*"),changes:[{path:"a"}]}));
+});

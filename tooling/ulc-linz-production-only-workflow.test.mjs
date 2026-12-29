@@ -337,7 +337,9 @@ test("B42-P1 admission requires new path gates without rewriting historic CI evi
 
 test("AP26 revalidates the same real backup during preflight and before every provider write",()=>{
  const pre=runner.slice(runner.indexOf("async function preflight(){"),runner.indexOf("async function digest(dir)"));
- assert.match(pre,/const backupRunId=await recentBackup\(/);
+ assert.match(pre,/let backupRunId=plan\.v28WorkerFirst\?null:await recentBackup\(/);
+ assert.match(pre,/v28Checkpoint=await requireV28CheckpointEvidence\(\)/);
+ assert.match(pre,/backupRunId=v28Checkpoint\.backupRunId/);
  const selection=runner.slice(runner.indexOf("async function recentBackup("),runner.indexOf("async function requirePinnedBackupEvidence("));
  assert.match(selection,/verifyT41PinnedBackupJobs\(\{expectedRunId:run\.id,run,jobs\}\)/);
  for(const [phase,next] of [["upload","deploy"],["deploy","record"]]){
@@ -371,17 +373,20 @@ test("AP26 restore live-table recheck gets only the existing application-role DB
       env.set(entry[1],entry[2]);
     }
     releaseSteps.set(phase,env);
-    if(phase==="upload"||phase==="deploy"){
+    if(phase==="upload"||phase==="deploy"||phase==="record"){
       assert.equal(env.get("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL"),undefined);
       assert.equal(env.get("ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL"),undefined);
       assert.equal(env.get("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"),undefined);
     }
   }
   assert.deepEqual([...releaseSteps].filter(([,env])=>env.has(variable)).map(([phase])=>phase),
-    ["preflight","upload","deploy"]);
-  for(const phase of ["preflight","upload","deploy"]){
+    ["preflight","upload","deploy","record"]);
+  for(const phase of ["preflight","upload","deploy","record"]){
     assert.equal(releaseSteps.get(phase)?.get(variable),expected,"missing/wrong application DB secret in "+phase);
   }
+  assert.equal(releaseSteps.get("build")?.get(variable),undefined);
+  const record=runner.slice(runner.indexOf("async function record(){"),runner.indexOf("async function verifyAp18RecoveryPolicy("));
+  assert.ok(record.indexOf("await requireV28WriteBoundary(s)")>=0&&record.indexOf("await requireV28WriteBoundary(s)")<record.indexOf('github("/deployments",{method:"POST"'));
   // The job-level environment must not expose the database credential to other steps.
   assert.doesNotMatch(workflow.split(/^    steps:/m)[0],/ULC_LINZ_PRODUCTION_DATABASE_URL/);
   const readCount=runner.slice(runner.indexOf("async function currentRestoreTableCount(){"),

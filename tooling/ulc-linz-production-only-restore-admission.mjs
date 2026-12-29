@@ -109,8 +109,8 @@ export function verifyK2RestoreAdmission({run,jobs,log,tableCount,sourceVerified
 }
 // GitHub provides a short-lived log download redirect. Never forward the
 // Actions token to the storage host, log its signed URL, or retain raw logs.
-export async function fetchK2RestoreJobLog({repo,jobId,token,fetchFn=fetch}={}){
- must(repo==="martinirrgeher-cloud/appbasis"&&id(jobId)&&typeof token==="string"&&token.length>0,"invalid log source");
+export async function fetchK2RestoreJobLog({repo,jobId,token,fetchFn=fetch,maxBytes=2*1024*1024}={}){
+ must([2*1024*1024,32*1024*1024].includes(maxBytes)&&repo==="martinirrgeher-cloud/appbasis"&&id(jobId)&&typeof token==="string"&&token.length>0,"invalid log source");
  let response,download;
  try{
   response=await fetchFn("https://api.github.com/repos/"+repo+"/actions/jobs/"+jobId+"/logs",{
@@ -123,7 +123,7 @@ export async function fetchK2RestoreJobLog({repo,jobId,token,fetchFn=fetch}={}){
   download=await fetchFn(url,{redirect:"error",signal:AbortSignal.timeout(30000)});
   must(download.ok&&download.body,"restore log download unavailable");
   const chunks=[];let size=0;
-  for await(const chunk of download.body){size+=chunk.byteLength;must(size<=2*1024*1024,"restore log exceeds bound");chunks.push(Buffer.from(chunk));}
+  for await(const chunk of download.body){size+=chunk.byteLength;must(size<=maxBytes,"restore log exceeds bound");chunks.push(Buffer.from(chunk));}
   return Buffer.concat(chunks).toString("utf8");
  }catch{throw Error("RESTORE ADMISSION STOP: authenticated bounded job log unavailable");}
 }

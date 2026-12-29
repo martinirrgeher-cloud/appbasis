@@ -87,3 +87,26 @@ export function assertV28WorkerFirstBuild({compiled,reviewHead,bundleSha256}={})
     bundleSha256===compiled.candidateJsManifestSha256,"actual built JS differs from exact tested candidate");
   return true;
 }
+
+/** Actual provider version readback, not a local manifest or upload claim.
+ * Only the one tested executable module and an optional non-executable
+ * sourcemap are accepted. Never print provider module contents. */
+export function assertV28UploadedVersion({response,versionId,compiled}={}){
+  const v=response?.result;
+  must(response?.success===true&&typeof versionId==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(versionId)&&
+    v?.id===versionId&&v.main_module==="canonical-protected.js"&&Array.isArray(v.modules)&&
+    v.modules.length>=1&&v.modules.length<=2&&compiled?.status==="verified-isolated"&&sha(compiled.reviewHead)&&hex(compiled.candidateJsFileSha256),
+    "provider version or main module identity missing");
+  const executable=v.modules.filter(x=>x?.name==="canonical-protected.js");
+  must(executable.length===1&&executable[0].content_type==="application/javascript+module"&&
+    v.modules.every(x=>x===executable[0]||x?.name==="canonical-protected.js.map"&&
+      ["application/source-map","application/json"].includes(x.content_type)),
+    "unexpected executable or auxiliary provider module");
+  const encoded=executable[0].content_base64;
+  must(typeof encoded==="string"&&encoded.length>0&&encoded.length<=32*1024*1024,
+    "provider executable bytes unavailable");
+  const bytes=Buffer.from(encoded,"base64");
+  must(bytes.toString("base64")===encoded&&hash(bytes)===compiled.candidateJsFileSha256,
+    "uploaded executable differs from tested JS");
+  return true;
+}

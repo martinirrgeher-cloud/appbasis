@@ -101,3 +101,39 @@ export function assertCumulativeReviewReport({scope,reportBody}={}){
   return Object.freeze({status:"scope-matched",scopeSha256:scope.scopeSha256,reviewHead:scope.headSha,
     historicalReviewReclassified:false,reviewAuthenticated:false,allowsRelease:false});
 }
+
+/** Same HEAD may have two separate PR lifetimes. Partition only where each
+ * run has exactly one historical owner, and excluded runs belong to closed
+ * unmerged predecessors. Never discard an attempt of the selected PR. */
+export function selectRecoveryPRRunInventory({pr,branchPrs,inventory}={}){
+  must(Array.isArray(branchPrs)&&branchPrs.length>0&&branchPrs.length<100&&
+    Array.isArray(inventory?.workflow_runs)&&inventory.total_count===inventory.workflow_runs.length&&inventory.total_count<100,
+    "historical CI inventory missing or truncated");
+  const eligible=branchPrs.filter(p=>p?.head?.sha===pr.head.sha&&p.head.ref===pr.head.ref&&
+    p.head.repo?.full_name===repo&&p.head.repo.owner?.login==="martinirrgeher-cloud"&&p.base?.ref==="main");
+  must(eligible.some(p=>p.number===pr.number&&p.created_at===pr.created_at),"selected PR lifetime absent");
+  const selected=[];
+  for(const run of inventory.workflow_runs){
+    const at=Date.parse(run.created_at);
+    must(Number.isFinite(at)&&run.head_sha===pr.head.sha&&run.head_branch===pr.head.ref&&run.event==="pull_request"&&
+      Array.isArray(run.pull_requests)&&run.pull_requests.length<=1,"foreign CI run");
+    const owners=eligible.filter(p=>Number.isFinite(Date.parse(p.created_at))&&Date.parse(p.created_at)<=at&&
+      (p.closed_at===null||Number.isFinite(Date.parse(p.closed_at))&&at<=Date.parse(p.closed_at)));
+    must(owners.length===1&&(!run.pull_requests.length||run.pull_requests[0]?.number===owners[0].number&&run.pull_requests[0]?.head?.sha===pr.head.sha),
+      "ambiguous CI PR lifetime");
+    const owner=owners[0];
+    if(owner.number===pr.number)selected.push(run);
+    else must(owner.state==="closed"&&owner.merged_at===null&&Date.parse(owner.closed_at)<Date.parse(pr.created_at),
+      "excluded CI run is not an unmerged predecessor");
+  }
+  return {...inventory,total_count:selected.length,workflow_runs:selected};
+}
+/** Recover exact historical applicability from the immutable workflow bytes,
+ * not a new rule or an assumption that all four checks always ran. */
+export function recoveryCanonicalRequired({workflowText,changes}={}){
+  const block=typeof workflowText==="string"&&workflowText.match(/^on:\n  pull_request:\n    paths:\n((?:      - "[A-Za-z0-9._/*-]+"\n)+)/m);
+  must(block&&Array.isArray(changes)&&changes.length>0,"canonical workflow path contract unavailable");
+  const paths=block[1].trimEnd().split("\n").map(line=>line.match(/^      - "([^"]+)"$/)?.[1]);
+  must(paths.every(p=>p&&(!p.includes("*")||p.endsWith("/**")&&p.indexOf("*")===p.length-2)),"unsupported canonical path filter");
+  return changes.some(c=>paths.some(p=>p.endsWith("/**")?c.path.startsWith(p.slice(0,-2)):c.path===p));
+}
