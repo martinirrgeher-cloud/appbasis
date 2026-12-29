@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { appendFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { verifyUlcLinzM5LifecycleExecutorBinding } from "./ulc-linz-m5-lifecycle-executor-binding.mjs";
 
@@ -314,4 +317,31 @@ test("still fails closed after the bounded GitHub evidence retry budget is exhau
     /current main head is unavailable/,
   );
   assert.equal(calls, 3);
+});
+
+test("rejects unknown V28 executor or protected dependency bytes before reading live evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(),"ulc-lifecycle-source-"));
+  const worker = "apps/ulc-linz/worker";
+  const workflow = ".github/workflows/m5-ulc-protected-lifecycle-operations.yml";
+  try {
+    await mkdir(join(root,"apps/ulc-linz"),{recursive:true});
+    await mkdir(join(root,".github/workflows"),{recursive:true});
+    await cp(worker,join(root,worker),{recursive:true});
+    await cp(workflow,join(root,workflow));
+    for (const file of [
+      "protected-lifecycle-operations.ts",
+      "athlete-v28-protected-privacy.ts",
+      "v28-schema-contract.ts",
+    ]) {
+      const path=join(worker,file);
+      await appendFile(join(root,path),"\n// unreviewed source change\n");
+      let calls=0;
+      await assert.rejects(verifyUlcLinzM5LifecycleExecutorBinding(root,{
+        fetchImpl:async()=>{calls++;throw Error("unexpected live evidence read");},
+        now:()=>NOW,sleep:async()=>{},
+      }),/executor baseline drifted/);
+      assert.equal(calls,0);
+      await cp(path,join(root,path));
+    }
+  } finally { await rm(root,{recursive:true,force:true}); }
 });

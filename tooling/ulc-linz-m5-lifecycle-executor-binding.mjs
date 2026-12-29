@@ -23,6 +23,21 @@ const V27_EXECUTOR_DEPENDENCIES = Object.freeze([
   ["apps/ulc-linz/worker/scope-persistence.ts","a66f31a586d9e9cfffe0d18adc0e8818c663a8b7"],
   ["apps/ulc-linz/worker/retention.ts","bd9f3ec760fd4d2b143371a6ef2e113cd3103241"],
 ]);
+// Protected lifecycle versions are explicit source contracts, not feature-wide
+// snapshots. V27 remains byte-exact. V28 binds only the executor and the new
+// protected composition dependencies as one ordered version digest.
+const V28_EXECUTOR_SOURCE_PATHS = Object.freeze([
+  "apps/ulc-linz/worker/protected-lifecycle-operations.ts",
+  "apps/ulc-linz/worker/athlete-v28-protected-privacy.ts",
+  "apps/ulc-linz/worker/athlete-v28-protected-operator.ts",
+  "apps/ulc-linz/worker/v28-schema-contract.ts",
+  "apps/ulc-linz/worker/v28-privacy-sql.ts",
+  "apps/ulc-linz/worker/athlete-videolab-access.ts",
+  "apps/ulc-linz/worker/athlete-module-delegation.ts",
+  "apps/ulc-linz/worker/trainer-identity-admin-access.ts",
+  "apps/ulc-linz/worker/authorization.ts",
+]);
+const V28_EXECUTOR_SOURCE_SHA256 = "cb66764c67503768cf184775f9c14f209febe4ce2d0d1159f7b9a4a4c03194b9";
 const CREDENTIAL_ADAPTER_GIT_BLOB_SHA =
   "ce2d1e47cd400f269daf8f36fb8a2c98923c1ad1";
 const GITHUB_API_BASE_URL = "https://api.github.com";
@@ -130,6 +145,21 @@ const FORBIDDEN_WORKFLOW_ANCHORS = Object.freeze([
   "custom_domains:",
 ]);
 
+// Only fixed, repository-owned versions are accepted. Unknown bytes fail
+// before any live evidence request; no flag, caller digest or anchor-only
+// fallback can turn an unreviewed executor into an accepted version.
+async function verifyProtectedLifecycleExecutorVersion(root, executor) {
+  if (gitBlobSha(executor) === EXECUTOR_GIT_BLOB_SHA) return 27;
+  const entries = await Promise.all(V28_EXECUTOR_SOURCE_PATHS.map(async path => [
+    path, gitBlobSha(path === EXECUTOR_PATH ? executor : await readFile(join(root,path),"utf8")),
+  ]));
+  const digest = createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+  if (digest !== V28_EXECUTOR_SOURCE_SHA256) {
+    throw new Error("ULC protected lifecycle executor baseline drifted.");
+  }
+  return 28;
+}
+
 export async function verifyUlcLinzM5LifecycleExecutorBinding(
   repositoryRoot,
   { fetchImpl = fetch, now = Date.now, sleep = defaultSleep } = {},
@@ -145,9 +175,7 @@ export async function verifyUlcLinzM5LifecycleExecutorBinding(
   if (gitBlobSha(workflow) !== WORKFLOW_GIT_BLOB_SHA) {
     throw new Error("ULC protected lifecycle workflow baseline drifted.");
   }
-  if (gitBlobSha(executor) !== EXECUTOR_GIT_BLOB_SHA) {
-    throw new Error("ULC protected lifecycle executor baseline drifted.");
-  }
+  await verifyProtectedLifecycleExecutorVersion(root, executor);
   for (const [path, expected] of V27_EXECUTOR_DEPENDENCIES) {
     if (gitBlobSha(await readFile(join(root,path),"utf8")) !== expected) {
       throw new Error("ULC V27 protected lifecycle dependency baseline drifted.");
