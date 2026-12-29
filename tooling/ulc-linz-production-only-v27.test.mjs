@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {currentV27WorkflowMatches,withHistoricalV27Source} from "./test-fixtures/ulc-linz-v27-historical-source.mjs";
 import {admitV2Release} from "./ulc-linz-release-v2-admission.mjs";
 const SHA="b".repeat(40),HEAD="d".repeat(40),PREVIOUS="a".repeat(40);
 const compare={status:"ahead",total_commits:1,commits:[{sha:SHA}]};
@@ -45,15 +46,23 @@ test("V27 admission exact AP18 receipt, final PR head, policy and CI; no generic
     {presentation:{}},{maintenanceEvidence:{}}])
     assert.throws(()=>admitV2Release({...v27good,...variant}),/ULC RELEASE V2 STOP/);
 });
-test("V27 migration is separate exact-SHA source-only handoff, never automatic",()=>{
+test("V27 migration is separate exact-SHA source-only handoff, never automatic",async()=>{
   const ready={mainSha:SHA,workerReceiptVerified:true,backupRestoreVerified:true,
     preflight:{status:"pre-migration-read-only-pass",tables:78,allowsRelease:false},
     confirmation:"ULC-V27-MIGRATION-APPROVED:"+SHA};
-  const plan=planV27Migration(ready);
-  assert.equal(plan.status,"source-only");
-  assert.equal(plan.automaticApply,false);
-  assert.equal(plan.migration.version,27);
-  assert.equal(plan.acl.length,12);
+  const checkPlan=plan=>{
+    assert.equal(plan.status,"source-only");
+    assert.equal(plan.automaticApply,false);
+    assert.equal(plan.migration.version,27);
+    assert.equal(plan.acl.length,12);
+  };
+  await withHistoricalV27Source(({admission,replaceWorkflow})=>{
+    checkPlan(admission.planV27Migration(ready));
+    replaceWorkflow("unreviewed workflow bytes");
+    assert.throws(()=>admission.planV27Migration(ready),/V27 READINESS STOP: pinned source drift/);
+  });
+  if(currentV27WorkflowMatches())checkPlan(planV27Migration(ready));
+  else assert.throws(()=>planV27Migration(ready),/V27 READINESS STOP: pinned source drift/);
   for(const variant of [{workerReceiptVerified:false},{backupRestoreVerified:false},
     {confirmation:"ULC-PRODUCTION-ONLY-APPROVED:"+SHA},{preflight:{...ready.preflight,tables:81}}])
     assert.throws(()=>planV27Migration({...ready,...variant}),/V27 admission STOP/);

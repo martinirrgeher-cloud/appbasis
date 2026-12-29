@@ -1,0 +1,422 @@
+name: M5 ULC Protected Lifecycle Operations
+
+run-name: ${{ inputs.chain_attempt_id || inputs.operation }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Choose preflight for non-destructive binding verification with transient authentication or retention for the destructive canonical retention run'
+        required: true
+        default: preflight
+        type: choice
+        options:
+          - preflight
+          - retention
+      confirmation:
+        description: 'Preflight: VERIFY-ULC-M5-LIFECYCLE-BINDING; retention: RUN-ULC-M5-PRODUCTION-RETENTION'
+        required: true
+        type: string
+      administrator_username:
+        description: 'Existing technical Better Auth production administrator username'
+        required: true
+        type: string
+      expected_head_sha:
+        description: 'Optional exact commit SHA; required by the M6 production refresh chain'
+        required: false
+        type: string
+      chain_attempt_id:
+        description: 'Optional unique parent-chain attempt ID for fail-closed dispatch correlation'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m6-ulc-production-runtime-config
+  cancel-in-progress: false
+
+jobs:
+  protected-lifecycle-operation:
+    name: Execute protected ULC lifecycle operation
+    if: github.ref == 'refs/heads/main'
+    environment: m4-dr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Require exact chain head when supplied
+        if: inputs.expected_head_sha != ''
+        shell: bash
+        env:
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1 || { echo 'Chain-dispatched child reruns cannot reuse an earlier M6 production approval.' >&2; exit 1; }
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected chain head SHA is invalid.' >&2; exit 1; }
+          test "$GITHUB_SHA" = "$EXPECTED_HEAD_SHA" || { echo 'Workflow head differs from the chain-approved exact SHA.' >&2; exit 1; }
+
+      - name: Require exact protected lifecycle approval
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          CHAIN_ATTEMPT_ID: ${{ inputs.chain_attempt_id }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main" || {
+            echo 'ULC protected lifecycle operations must run from main.' >&2
+            exit 1
+          }
+          if test -n "$CHAIN_ATTEMPT_ID"; then
+            [[ "$CHAIN_ATTEMPT_ID" =~ ^m6-chain-[1-9][0-9]*-1-lifecycle_preflight$ ]] || {
+              echo 'Lifecycle chain correlation token must identify the lifecycle_preflight step.' >&2
+              exit 1
+            }
+            test "$OPERATION" = "preflight" || {
+              echo 'Chain-correlated lifecycle runs are restricted to the non-destructive preflight operation.' >&2
+              exit 1
+            }
+          fi
+          case "$OPERATION" in
+            preflight)
+              test "$CONFIRMATION" = "VERIFY-ULC-M5-LIFECYCLE-BINDING" || {
+                echo 'Exact non-destructive lifecycle-binding confirmation is required.' >&2
+                exit 1
+              }
+              ;;
+            retention)
+              test "$CONFIRMATION" = "RUN-ULC-M5-PRODUCTION-RETENTION" || {
+                echo 'Exact destructive production-retention confirmation is required.' >&2
+                exit 1
+              }
+              ;;
+            *)
+              echo 'Unsupported protected lifecycle operation.' >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11.21.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify exact repository contracts
+        run: pnpm run verify:repo
+
+      - name: Validate and mask protected inputs
+        shell: bash
+        env:
+          ADMINISTRATOR_USERNAME: ${{ inputs.administrator_username }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_ADMIN_PASSWORD: ${{ secrets.ULC_LINZ_PRODUCTION_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in \
+            CLOUDFLARE_ACCOUNT_ID \
+            CLOUDFLARE_API_TOKEN \
+            CLOUDFLARE_API_WRITE_TOKEN \
+            ULC_LINZ_PRODUCTION_DATABASE_URL \
+            ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL \
+            ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET \
+            ULC_LINZ_PRODUCTION_ADMIN_PASSWORD
+          do
+            value="${!name:-}"
+            test -n "$value" || { echo "Missing $name." >&2; exit 1; }
+            echo "::add-mask::$value"
+          done
+          node --input-type=module <<'NODE'
+          import { validateRetentionUrls } from './tooling/ulc-linz-v27-retention-hyperdrive.mjs';
+          validateRetentionUrls(process.env.ULC_LINZ_PRODUCTION_DATABASE_URL, process.env.ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL);
+          const secret = process.env.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET ?? '';
+          if (secret.length < 32 || secret !== secret.trim()) {
+            throw new Error('ULC production Better Auth secret is invalid.');
+          }
+          const username = process.env.ADMINISTRATOR_USERNAME ?? '';
+          if (!/^[a-z0-9._]{3,30}$/.test(username)) {
+            throw new Error('ULC production administrator username is invalid.');
+          }
+          const password = process.env.ULC_LINZ_PRODUCTION_ADMIN_PASSWORD ?? '';
+          if (password.length < 8 || password.length > 128 || password.trim().length === 0) {
+            throw new Error('ULC production administrator credential is invalid.');
+          }
+          NODE
+
+      - name: Resolve separate canonical production Hyperdrives
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          bindings="$(node ./tooling/ulc-linz-v27-retention-hyperdrive.mjs)"
+          app="$(jq -er .applicationId <<< "$bindings")"
+          retention="$(jq -er .retentionId <<< "$bindings")"
+          runtime="$(jq -er .runtimeRole <<< "$bindings")"
+          test "$app" != "$retention"
+          echo "::add-mask::$app"
+          echo "::add-mask::$retention"
+          echo "::add-mask::$runtime"
+          printf 'APP_HYPERDRIVE_ID=%s\nRETENTION_HYPERDRIVE_ID=%s\nPROTECTED_RUNTIME_ROLE=%s\n' "$app" "$retention" "$runtime" >> "$GITHUB_ENV"
+
+      - name: Require existing workers.dev account subdomain
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/workers-subdomain-before.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" > "$state"
+          SUBDOMAIN_STATE="$state" node --input-type=module <<'NODE' >> "$GITHUB_ENV"
+          import { readFileSync } from 'node:fs';
+          const response = JSON.parse(readFileSync(process.env.SUBDOMAIN_STATE, 'utf8'));
+          const subdomain = response?.result?.subdomain;
+          if (response?.success !== true || typeof subdomain !== 'string' || !/^[A-Za-z0-9-]{1,63}$/.test(subdomain)) {
+            throw new Error('Protected lifecycle operation refuses remote execution without an existing workers.dev account subdomain.');
+          }
+          process.stdout.write(`WORKERS_DEV_SUBDOMAIN_BEFORE=${subdomain}\n`);
+          NODE
+
+      - name: Render isolated protected lifecycle harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          HARNESS="$GITHUB_WORKSPACE/apps/ulc-linz/m5-protected-lifecycle.generated.ts"
+          cat > "$HARNESS" <<'TS'
+          import { runUlcLinzProtectedLifecycleWithAdministratorCredentials } from './worker/protected-lifecycle-credential-operation';
+
+          type LifecycleEnv = {
+            HYPERDRIVE?: { connectionString?: unknown };
+            RETENTION_HYPERDRIVE?: { connectionString?: unknown };
+            RUNTIME_ROLE?: unknown;
+            BETTER_AUTH_SECRET?: unknown;
+            ADMINISTRATOR_USERNAME?: unknown;
+            ADMINISTRATOR_PASSWORD?: unknown;
+            LIFECYCLE_OPERATION_TOKEN?: unknown;
+          };
+
+          export default {
+            async fetch(request: Request, env: LifecycleEnv): Promise<Response> {
+              const url = new URL(request.url);
+              const expectedToken = env.LIFECYCLE_OPERATION_TOKEN;
+              const suppliedToken = request.headers.get('x-appbasis-lifecycle-token');
+              if (
+                request.method !== 'POST' ||
+                url.pathname !== '/__appbasis/m5/protected-lifecycle' ||
+                typeof expectedToken !== 'string' ||
+                expectedToken.length < 32 ||
+                suppliedToken !== expectedToken
+              ) {
+                return new Response(null, { status: 404 });
+              }
+              const connectionString = env.HYPERDRIVE?.connectionString;
+              const retentionConnectionString = env.RETENTION_HYPERDRIVE?.connectionString;
+              const runtimeRole = env.RUNTIME_ROLE;
+              const secret = env.BETTER_AUTH_SECRET;
+              const administratorUsername = env.ADMINISTRATOR_USERNAME;
+              const administratorPassword = env.ADMINISTRATOR_PASSWORD;
+              if (
+                typeof connectionString !== 'string' ||
+                connectionString.length === 0 ||
+                typeof retentionConnectionString !== 'string' ||
+                retentionConnectionString.length === 0 ||
+                retentionConnectionString === connectionString ||
+                typeof runtimeRole !== 'string' ||
+                typeof secret !== 'string' ||
+                secret.length < 32 ||
+                typeof administratorUsername !== 'string' ||
+                !/^[a-z0-9._]{3,30}$/.test(administratorUsername) ||
+                typeof administratorPassword !== 'string' ||
+                administratorPassword.length < 8 ||
+                administratorPassword.length > 128
+              ) {
+                return new Response(null, { status: 503 });
+              }
+              const operation = request.headers.get('x-appbasis-lifecycle-operation');
+              if (operation !== 'preflight' && operation !== 'retention') {
+                return new Response(null, { status: 404 });
+              }
+              try {
+                const result = await runUlcLinzProtectedLifecycleWithAdministratorCredentials(
+                  {
+                    connectionString,
+                    retentionConnectionString,
+                    runtimeRole,
+                    baseURL: 'https://app.ulc-linz.at',
+                    secret,
+                    administratorUsername,
+                    administratorPassword,
+                  },
+                  operation,
+                );
+                if (result.status === 'verified') {
+                  return Response.json({ status: 'verified' });
+                }
+                return Response.json({
+                  status: result.status,
+                  deferredAthleteCount: result.result.deferredAthleteIdentityIds.length,
+                  deletedCount: result.result.deletedIdentityIds.length,
+                  exceptionCount: result.result.exceptionIdentityIds.length,
+                  purgedAppDeletionMarkers: result.result.purgedAppDeletionMarkers,
+                  purgedIdentityDeletionTombstones: result.result.purgedIdentityDeletionTombstones,
+                  purgedLifecycleAuditEvents: result.result.purgedLifecycleAuditEvents,
+                });
+              } catch {
+                return new Response(null, { status: 503 });
+              }
+            },
+          };
+          TS
+          CONFIG="$RUNNER_TEMP/m5-protected-lifecycle.wrangler.json"
+          CONFIG="$CONFIG" HARNESS="$HARNESS" node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          import { renderGeneratedProductionWranglerConfig } from './tooling/generated-production-deploy-config.mjs';
+          const expected = renderGeneratedProductionWranglerConfig({
+            appId: 'ulc-linz',
+            hyperdriveId: process.env.APP_HYPERDRIVE_ID,
+            securityLogHyperdriveId: 'unused-protected-lifecycle-binding',
+            baseURL: 'https://app.ulc-linz.at',
+            entrypoint: './worker/index.ts',
+          });
+          const config = {
+            name: 'appbasis-ulc-linz-m5-protected-lifecycle',
+            main: process.env.HARNESS,
+            compatibility_date: expected.compatibility_date,
+            compatibility_flags: expected.compatibility_flags,
+            hyperdrive: [{ binding: 'HYPERDRIVE', id: process.env.APP_HYPERDRIVE_ID }, { binding: 'RETENTION_HYPERDRIVE', id: process.env.RETENTION_HYPERDRIVE_ID }],
+            dev: { ip: '127.0.0.1', port: 8787 },
+          };
+          writeFileSync(process.env.CONFIG, `${JSON.stringify(config)}\n`, { mode: 0o600 });
+          NODE
+          printf 'LIFECYCLE_WRANGLER_CONFIG=%s\n' "$CONFIG" >> "$GITHUB_ENV"
+
+      - name: Execute isolated protected lifecycle operation
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_ADMIN_USERNAME: ${{ inputs.administrator_username }}
+          ULC_LINZ_PRODUCTION_ADMIN_PASSWORD: ${{ secrets.ULC_LINZ_PRODUCTION_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          operation_token="$(node --input-type=module -e "import { randomBytes } from 'node:crypto'; process.stdout.write(randomBytes(32).toString('hex'))")"
+          echo "::add-mask::$operation_token"
+          log="$RUNNER_TEMP/m5-protected-lifecycle-wrangler.log"
+          pnpm --dir apps/reference exec wrangler dev --remote \
+            --config "$LIFECYCLE_WRANGLER_CONFIG" \
+            --ip 127.0.0.1 \
+            --port 8787 \
+            --var "RUNTIME_ROLE:$PROTECTED_RUNTIME_ROLE" \
+            --var "BETTER_AUTH_SECRET:$ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET" \
+            --var "ADMINISTRATOR_USERNAME:$ULC_LINZ_PRODUCTION_ADMIN_USERNAME" \
+            --var "ADMINISTRATOR_PASSWORD:$ULC_LINZ_PRODUCTION_ADMIN_PASSWORD" \
+            --var "LIFECYCLE_OPERATION_TOKEN:$operation_token" > "$log" 2>&1 &
+          dev_pid=$!
+          cleanup() { kill "$dev_pid" 2>/dev/null || true; wait "$dev_pid" 2>/dev/null || true; }
+          trap cleanup EXIT
+          ready=false
+          for _ in $(seq 1 60); do
+            if curl --silent --show-error --connect-timeout 1 --max-time 2 -o /dev/null http://127.0.0.1:8787/; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$dev_pid" 2>/dev/null; then
+              sed -n '1,120p' "$log" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$ready" = true || { sed -n '1,120p' "$log" >&2; exit 1; }
+          body="$RUNNER_TEMP/m5-protected-lifecycle-result.json"
+          status="$(curl --silent --show-error --connect-timeout 5 --max-time 120 \
+            -o "$body" -w '%{http_code}' -X POST \
+            -H "x-appbasis-lifecycle-token: $operation_token" \
+            -H "x-appbasis-lifecycle-operation: $OPERATION" \
+            http://127.0.0.1:8787/__appbasis/m5/protected-lifecycle)"
+          test "$status" = "200" || {
+            echo 'Protected ULC lifecycle operation failed.' >&2
+            exit 1
+          }
+          RESULT_PATH="$body" OPERATION="$OPERATION" node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          const value = JSON.parse(readFileSync(process.env.RESULT_PATH, 'utf8'));
+          if (process.env.OPERATION === 'preflight') {
+            if (value?.status !== 'verified' || Object.keys(value).length !== 1) throw new Error('Lifecycle preflight result is invalid.');
+          } else {
+            const fields = ['deletedCount', 'exceptionCount', 'purgedAppDeletionMarkers', 'purgedIdentityDeletionTombstones', 'purgedLifecycleAuditEvents'];
+            if (!['completed', 'partial-needs-review'].includes(value?.status) ||
+                !Number.isSafeInteger(value.deferredAthleteCount) || value.deferredAthleteCount < 0 ||
+                (value.status === 'completed' && value.deferredAthleteCount !== 0) ||
+                (value.status === 'partial-needs-review' && value.deferredAthleteCount === 0) ||
+                fields.some((field) => !Number.isSafeInteger(value[field]) || value[field] < 0)) {
+              throw new Error('Lifecycle retention result is invalid.');
+            }
+            if (value.status === 'partial-needs-review') {
+              process.stdout.write('::warning::T07 athlete deletion deferred; manual review required.\n');
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+                'ULC retention PARTIAL: Athlete erasure is pending separately authorized T07 review.\n');
+            }
+          }
+          NODE
+          cleanup
+          trap - EXIT
+
+      - name: Verify workers.dev account subdomain remained unchanged
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/workers-subdomain-after.json"
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" > "$state"
+          SUBDOMAIN_STATE="$state" node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const response = JSON.parse(readFileSync(process.env.SUBDOMAIN_STATE, 'utf8'));
+          if (response?.success !== true || response?.result?.subdomain !== process.env.WORKERS_DEV_SUBDOMAIN_BEFORE) {
+            throw new Error('Protected lifecycle operation changed the workers.dev account subdomain state.');
+          }
+          NODE
+
+      - name: Record sanitized protected lifecycle outcome
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          if test "$OPERATION" = "preflight"; then
+            echo 'ULC protected lifecycle binding preflight passed through an isolated Cloudflare remote harness with a transient technical administrator session that was removed before completion. No retention or deletion write was requested.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'ULC protected retention executor completed independent eligible owners. If PARTIAL is marked above, athlete erasure remains pending T07 manual review; this is not full privacy clearance.' >> "$GITHUB_STEP_SUMMARY"
+          fi

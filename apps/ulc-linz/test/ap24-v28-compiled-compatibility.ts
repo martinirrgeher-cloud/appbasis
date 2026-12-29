@@ -149,11 +149,20 @@ export async function verifyAp24CompiledCompatibility(args:{
           }
           if(schema===82){
             if(!restored){
-              // Only this bound disposable DB; the compatibility predicate
-              // also requires the prior catalog table to have the same owner.
+              // Canonicalize the complete owner-equivalence group, not only
+              // the V28 table. AP15/V27 require their tables and reservation
+              // trigger function to match the profile-catalog owner.
+              // The P4 fixture creates this NOLOGIN role only on its own DB.
               await sql.begin(async tx=>{
-                await tx.unsafe("ALTER TABLE public.ulc_linz_permission_profile_catalog OWNER TO neondb_owner");
-                await tx.unsafe("ALTER TABLE public.ulc_linz_athlete_module_delegation OWNER TO neondb_owner");
+                for(const table of [
+                  "ulc_linz_permission_profile_catalog",
+                  "ulc_linz_masterdata_review","ulc_linz_person_created_event",
+                  "ulc_linz_athlete_module_scope","ulc_linz_athlete_identity_reservation",
+                  "ulc_linz_user_role_change","ulc_linz_athlete_module_delegation",
+                ] as const){
+                  await tx.unsafe("ALTER TABLE public."+table+" OWNER TO neondb_owner");
+                }
+                await tx.unsafe("ALTER FUNCTION public.ulc_linz_reserve_athlete_identity() OWNER TO neondb_owner");
               });
               await assertAccepted();
             }
