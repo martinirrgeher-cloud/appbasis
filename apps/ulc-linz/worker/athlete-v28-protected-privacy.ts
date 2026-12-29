@@ -82,6 +82,27 @@ export async function purgeExpiredV28DelegationMetadata(sql:AthleteAccessSql,run
   });
 }
 
+/** Count-only progress from the independently committed V28 transaction.
+ * Unknown is intentional when a transaction/connection fails before its
+ * successful commit is acknowledged; never claim an unconfirmed rollback. */
+export type V28MetadataRetentionOutcome = Readonly<
+  {status:"not-started"|"not-applicable"|"unknown"} |
+  {status:"committed";count:number}
+>;
+
+export async function runV28RetentionWithOutcome<T extends object>(
+  purge:()=>Promise<number>, general:()=>Promise<T>,
+  observe:(outcome:V28MetadataRetentionOutcome)=>void,
+):Promise<T & {readonly v28MetadataRetention:V28MetadataRetentionOutcome}>{
+  observe(Object.freeze({status:"unknown"}));
+  const count=await purge();
+  if(!Number.isSafeInteger(count)||count<0)stop("INVALID_RETENTION_RESULT");
+  const outcome=Object.freeze({status:"committed" as const,count});
+  // Record before any independent general retention or cleanup can fail.
+  observe(outcome);
+  return Object.freeze({...await general(),v28MetadataRetention:outcome});
+}
+
 /** Protected, organization-only residual review against an exact unexpired
  * athlete-deletion marker. This does not perform erasure, expose global actor
  * counts, authorize restore promotion, or claim eight-owner completeness. */

@@ -212,6 +212,7 @@ jobs:
           HARNESS="$GITHUB_WORKSPACE/apps/ulc-linz/m5-protected-lifecycle.generated.ts"
           cat > "$HARNESS" <<'TS'
           import { runUlcLinzProtectedLifecycleWithAdministratorCredentials } from './worker/protected-lifecycle-credential-operation';
+          import type { V28MetadataRetentionOutcome } from './worker/athlete-v28-protected-privacy';
 
           type LifecycleEnv = {
             HYPERDRIVE?: { connectionString?: unknown };
@@ -264,6 +265,7 @@ jobs:
               if (operation !== 'preflight' && operation !== 'retention') {
                 return new Response(null, { status: 404 });
               }
+              let v28MetadataRetention: V28MetadataRetentionOutcome = {status:'not-started'};
               try {
                 const result = await runUlcLinzProtectedLifecycleWithAdministratorCredentials(
                   {
@@ -274,6 +276,7 @@ jobs:
                     secret,
                     administratorUsername,
                     administratorPassword,
+                    onV28RetentionOutcome: outcome => { v28MetadataRetention = outcome; },
                   },
                   operation,
                 );
@@ -288,9 +291,14 @@ jobs:
                   purgedAppDeletionMarkers: result.result.purgedAppDeletionMarkers,
                   purgedIdentityDeletionTombstones: result.result.purgedIdentityDeletionTombstones,
                   purgedLifecycleAuditEvents: result.result.purgedLifecycleAuditEvents,
+                  v28MetadataRetention,
                 });
               } catch {
-                return new Response(null, { status: 503 });
+                // No raw exception or account data; preserve a count-only
+                // acknowledged subcommit even if general retention or cleanup fails.
+                return operation === 'retention'
+                  ? Response.json({status:'failed',v28MetadataRetention},{status:503})
+                  : new Response(null, { status: 503 });
               }
             },
           };
@@ -358,21 +366,44 @@ jobs:
           done
           test "$ready" = true || { sed -n '1,120p' "$log" >&2; exit 1; }
           body="$RUNNER_TEMP/m5-protected-lifecycle-result.json"
-          status="$(curl --silent --show-error --connect-timeout 5 --max-time 120 \
+          if ! status="$(curl --silent --show-error --connect-timeout 5 --max-time 120 \
             -o "$body" -w '%{http_code}' -X POST \
             -H "x-appbasis-lifecycle-token: $operation_token" \
             -H "x-appbasis-lifecycle-operation: $OPERATION" \
-            http://127.0.0.1:8787/__appbasis/m5/protected-lifecycle)"
-          test "$status" = "200" || {
-            echo 'Protected ULC lifecycle operation failed.' >&2
+            http://127.0.0.1:8787/__appbasis/m5/protected-lifecycle)"; then
+            if test "$OPERATION" = "retention"; then
+              echo 'ULC V28 metadata retention outcome: UNKNOWN (transport failed; reconcile before retry).' >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 1
-          }
-          RESULT_PATH="$body" OPERATION="$OPERATION" node --input-type=module <<'NODE'
+          fi
+          RESULT_PATH="$body" OPERATION="$OPERATION" HTTP_STATUS="$status" node --input-type=module <<'NODE'
           import { readFileSync, appendFileSync } from 'node:fs';
-          const value = JSON.parse(readFileSync(process.env.RESULT_PATH, 'utf8'));
+          const summary = message => appendFileSync(process.env.GITHUB_STEP_SUMMARY,message+'\n');
+          let value;
+          try { value = JSON.parse(readFileSync(process.env.RESULT_PATH, 'utf8')); }
+          catch {
+            if (process.env.OPERATION === 'retention') summary('ULC V28 metadata retention outcome: UNKNOWN (invalid response; reconcile before retry).');
+            throw new Error('Protected ULC lifecycle operation failed.');
+          }
           if (process.env.OPERATION === 'preflight') {
-            if (value?.status !== 'verified' || Object.keys(value).length !== 1) throw new Error('Lifecycle preflight result is invalid.');
+            if (process.env.HTTP_STATUS !== '200' || value?.status !== 'verified' || Object.keys(value).length !== 1) throw new Error('Lifecycle preflight result is invalid.');
           } else {
+            const part=value?.v28MetadataRetention;
+            const committed=part?.status==='committed' && Object.keys(part).length===2 &&
+              Number.isSafeInteger(part.count) && part.count>=0;
+            const stateOnly=part && Object.keys(part).length===1 &&
+              ['not-started','not-applicable','unknown'].includes(part.status);
+            if(!committed&&!stateOnly){
+              summary('ULC V28 metadata retention outcome: UNKNOWN (invalid receipt; reconcile before retry).');
+              throw new Error('V28 metadata retention outcome is invalid.');
+            }
+            summary(committed?'ULC V28 metadata retention: COMMITTED, affected rows '+part.count+'.':
+              'ULC V28 metadata retention: '+part.status.toUpperCase()+'.');
+            if(process.env.HTTP_STATUS!=='200'){
+              summary('ULC general retention or protected cleanup FAILED; no overall success or automatic retry.');
+              throw new Error('Protected ULC lifecycle operation failed.');
+            }
+            if(!committed&&part.status!=='not-applicable')throw new Error('V28 metadata retention completion is unverified.');
             const fields = ['deletedCount', 'exceptionCount', 'purgedAppDeletionMarkers', 'purgedIdentityDeletionTombstones', 'purgedLifecycleAuditEvents'];
             if (!['completed', 'partial-needs-review'].includes(value?.status) ||
                 !Number.isSafeInteger(value.deferredAthleteCount) || value.deferredAthleteCount < 0 ||
@@ -388,6 +419,7 @@ jobs:
             }
           }
           NODE
+          test "$status" = "200"
           cleanup
           trap - EXIT
 

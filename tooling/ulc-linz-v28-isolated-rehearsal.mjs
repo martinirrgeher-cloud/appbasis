@@ -102,6 +102,26 @@ async function proveRuntimeTransition(client,databaseName,phase,hasV28){
       assert.deepEqual(plain(await tx.unsafe(compatibilityQuery)),[{ready:true}]);
       await tx.unsafe('RESET ROLE');
     }
+    if(hasV28){
+      // Positive exact production role/owner predicate, but only inside the
+      // disposable PostgreSQL transaction; restore the original ACL/owners.
+      await tx.unsafe('SAVEPOINT ap24_v28_exact_role');
+      for(const name of ['neondb_owner','ulc_linz_application']){
+        const existing=await tx.unsafe('SELECT 1 FROM pg_roles WHERE rolname=$1',[name]);
+        if(!existing.length)await tx.unsafe('CREATE ROLE '+name+' NOLOGIN NOINHERIT');
+      }
+      await tx.unsafe('ALTER TABLE '+relation+' OWNER TO neondb_owner');
+      await tx.unsafe('GRANT SELECT, INSERT ON '+relation+' TO ulc_linz_application');
+      await tx.unsafe('SET LOCAL ROLE ulc_linz_application');
+      assert.deepEqual(plain(await tx.unsafe(ulcV28RuntimeReadinessSql())),[{ready:true}]);
+      await tx.unsafe('RESET ROLE');
+      await tx.unsafe('GRANT UPDATE ON '+relation+' TO ulc_linz_application');
+      await tx.unsafe('SET LOCAL ROLE ulc_linz_application');
+      assert.deepEqual(plain(await tx.unsafe(ulcV28RuntimeReadinessSql())),[{ready:false}]);
+      await tx.unsafe('RESET ROLE');
+      await tx.unsafe('ROLLBACK TO SAVEPOINT ap24_v28_exact_role');
+      await tx.unsafe('RELEASE SAVEPOINT ap24_v28_exact_role');
+    }
     await tx.unsafe('DROP OWNED BY '+role);await tx.unsafe('DROP ROLE '+role);
     return {phase,tables:hasV28?82:81,legacyRuntimePredicate:true,candidateDelegationReady:false,legacyExcessAclDenied:true,delegationRelationPresent:hasV28,compatibilityOnlyProbe:hasV28?true:null,compatibilityExcessAclDenied:hasV28};
   });
@@ -133,10 +153,11 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   await v27shape(q);await integrity(q);await tenantFence(q);
   transition.push(await proveRuntimeTransition(db.client,dbName,'v28-empty',true));
   const fingerprint=await catalog(q);assert.equal(fingerprint,reference.catalogSha256,'independent prior PG18 reference mismatch');
-  assert.deepEqual(plain(await q(ulcV28RuntimeReadinessSql())),[{ready:false}]); // V28: no seal
-  // Neither positive isolated evidence nor a passed migration can authorize a live K2 path.
-  assert.throws(()=>ulcV28BackupOwnerSchemaSql('neondb'),/fingerprint missing/);
-  assert.throws(()=>ulcV28RestoreIntegritySql('neondb'),/fingerprint missing/);
+  assert.deepEqual(plain(await q(ulcV28RuntimeReadinessSql())),[{ready:false}]); // V28: owner must still be denied
+  // The pinned live predicates must use the same proven catalog; the
+  // following isolated read-only check never authorizes a live operation.
+  assert.ok(ulcV28BackupOwnerSchemaSql('neondb').includes(fingerprint));
+  assert.ok(ulcV28RestoreIntegritySql('neondb').includes(fingerprint));
   await proveK2Reference(db.client,dbName,'backup');
   // Historical entrypoints must still reject 82, not silently allow it.
   assert.equal((await q(ulcRestoreIntegritySql('neondb')))[0]?.restored_integrity_ok,false);

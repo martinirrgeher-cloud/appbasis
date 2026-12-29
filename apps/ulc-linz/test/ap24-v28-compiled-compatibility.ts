@@ -15,7 +15,7 @@ const BUNDLES = {
 } as const;
 type Bundle = "historical"|"candidate";
 type LocalRuntime = { dispatchFetch(url:string,init?:RequestInit):Promise<Response>; dispose():Promise<void> };
-type MatrixRow = { bundle:Bundle; schema:number; session:number; protectedRead:number; delegation?:number; validSignIn?:number; restored?:true };
+type MatrixRow = { bundle:Bundle; schema:number; session:number; protectedRead:number; delegation?:number; noncanonicalDelegation?:503; canonicalDelegation?:{ initialRevision:number; revokedRevision:number; foreignDenied:true }; validSignIn?:number; restored?:true };
 type Database = ReturnType<typeof createPostgresDatabase>;
 
 function isolated(url:URL,role:string) {
@@ -92,9 +92,9 @@ export async function verifyAp24CompiledCompatibility(args:{
     await sql.unsafe("INSERT INTO public.appbasis_permission_principal(principal_id) VALUES($1)",[principal]);
     await sql.unsafe("INSERT INTO public.appbasis_permission_principal_role(principal_id,role_id) VALUES($1,$2)",[principal,"ulc-linz:"+role]);
   }
-  for(const cap of ["ulc-linz:module:athletes:edit","ulc-linz:module:training_planning:view","ulc-linz:module:training_planning:edit"]){
+  for(const cap of ["ulc-linz:module:athletes:edit","ulc-linz:module:training_planning:view","ulc-linz:module:training_planning:edit","ulc-linz:module:u12:view","ulc-linz:module:u12:edit"]){
     await sql.unsafe("INSERT INTO public.appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING",[cap]);
-    await sql.unsafe("INSERT INTO public.appbasis_permission_role_capability(role_id,capability_id) VALUES('ulc-linz:admin',$1) ON CONFLICT DO NOTHING",[cap]);
+    if(!cap.includes(":u12:"))await sql.unsafe("INSERT INTO public.appbasis_permission_role_capability(role_id,capability_id) VALUES('ulc-linz:admin',$1) ON CONFLICT DO NOTHING",[cap]);
   }
   const route="/api/admin/users/"+target+"/module-delegation";
   const change={moduleKey:"u12",revision:0,roleRevision:0,level:"view",scope:{kind:"own"}};
@@ -138,12 +138,61 @@ export async function verifyAp24CompiledCompatibility(args:{
         expect(read.status).toBe(200);
         expect(await read.json()).toMatchObject({module:{moduleId:"training_planning"},access:{view:true}});
         if(bundle==="candidate"){
-          const delegation=await send(route,"GET",signed);
-          row.delegation=delegation.status;
-          expect(delegation.status).toBe(503);
-          expect((await send(route,"POST",signed,change)).status).toBe(503);
-          expect((await send("/api/admin/users/"+foreign+"/module-delegation","POST",signed,change)).status).toBe(403);
+          const foreignRoute="/api/admin/users/"+foreign+"/module-delegation";
+          if(schema===81||!restored){
+            const delegation=await send(route,"GET",signed);
+            row.delegation=delegation.status;
+            expect(delegation.status).toBe(503);
+            if(schema===82)row.noncanonicalDelegation=503;
+            expect((await send(route,"POST",signed,change)).status).toBe(503);
+            expect((await send(foreignRoute,"POST",signed,change)).status).toBe(403);
+          }
           if(schema===82){
+            if(!restored){
+              // Canonicalize the complete owner-equivalence group, not only
+              // the V28 table. AP15/V27 require their tables and reservation
+              // trigger function to match the profile-catalog owner.
+              // The P4 fixture creates this NOLOGIN role only on its own DB.
+              await sql.begin(async tx=>{
+                for(const table of [
+                  "ulc_linz_permission_profile_catalog",
+                  "ulc_linz_masterdata_review","ulc_linz_person_created_event",
+                  "ulc_linz_athlete_module_scope","ulc_linz_athlete_identity_reservation",
+                  "ulc_linz_user_role_change","ulc_linz_athlete_module_delegation",
+                ] as const){
+                  await tx.unsafe("ALTER TABLE public."+table+" OWNER TO neondb_owner");
+                }
+                await tx.unsafe("ALTER FUNCTION public.ulc_linz_reserve_athlete_identity() OWNER TO neondb_owner");
+              });
+              await assertAccepted();
+            }
+            expect((await sql.unsafe("SELECT pg_get_userbyid(relowner) AS owner FROM pg_class WHERE oid=to_regclass('public.ulc_linz_athlete_module_delegation')"))[0]?.owner).toBe("neondb_owner");
+            const configuration=async(response:Response,revision:number,level:"none"|"view")=>{
+              expect(response.status).toBe(200);
+              const result=await response.json() as {status:string;roleRevision:number;modules:unknown[]};
+              expect(result).toMatchObject({status:"module-configuration",roleRevision:0});
+              expect(result.modules).toEqual(expect.arrayContaining([expect.objectContaining({
+                moduleKey:"u12",revision,roleRevision:0,level,scope:level==="view"?{kind:"own"}:null,
+                activationAvailable:true,effectiveLevel:level,
+              })]));
+            };
+            const revision=restored?2:0;
+            const initial=await send(route,"GET",signed);
+            row.delegation=initial.status;
+            await configuration(initial,revision,"none");
+            const grant={...change,revision};
+            await configuration(await send(route,"POST",signed,grant),revision+1,"view");
+            await configuration(await send(route,"GET",signed),revision+1,"view");
+            expect((await send(foreignRoute,"GET",signed)).status).toBe(403);
+            expect((await send(foreignRoute,"POST",signed,grant)).status).toBe(403);
+            expect((await send(route,"POST",signed,grant)).status).toBe(409);
+            await configuration(await send(route,"POST",signed,{...grant,revision:revision+1,level:"none",scope:null}),revision+2,"none");
+            await configuration(await send(route,"GET",signed),revision+2,"none");
+            const history=await sql.unsafe("SELECT revision,level,state FROM public.ulc_linz_athlete_module_delegation WHERE identity_id=$1 AND module_key='u12' ORDER BY revision",[target]);
+            expect(history.map(r=>({...r}))).toEqual(Array.from({length:revision+2},(_,i)=>({revision:i+1,level:i%2===0?"view":"none",state:"active"})));
+            expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation WHERE identity_id=$1",[foreign]))[0]?.n).toBe(0);
+            row.canonicalDelegation={initialRevision:revision,revokedRevision:revision+2,foreignDenied:true};
+
             // Fresh sign-in as well as an existing signed session must work.
             const login=await send("/api/auth/sign-in","POST",undefined,{username,password});
             row.validSignIn=login.status;
@@ -272,7 +321,7 @@ export async function verifyAp24CompiledCompatibility(args:{
     await assertAccepted();
     await phase("historical",82);
     await phase("candidate",82);
-    expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation"))[0]?.n).toBe(0);
+    expect((await sql.unsafe("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation"))[0]?.n).toBe(2);
     await sql.unsafe("INSERT INTO public.ulc_linz_lifecycle_deletion(identity_id,organization_id,subject_id,source_role,completed_at,purge_after) VALUES($1,$2,$3,\'athlete\',$4::timestamptz,$4::timestamptz+interval \'35 days\')",[target,org,target,completedAt.toISOString()]);
     ownerReview=await inspectOwners();
     // Exercise both catalog representations of no explicit column grants.

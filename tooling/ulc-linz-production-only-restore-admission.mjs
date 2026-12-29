@@ -24,6 +24,9 @@ export const RESTORE_PROVENANCE_PATHS=Object.freeze([
  "apps/ulc-linz/worker/v27-schema-contract.ts","apps/ulc-linz/worker/role-profile-schema-readiness.ts",
  "apps/ulc-linz/schema-compatibility.json","apps/ulc-linz/worker/schema-inventory-contract.ts",
  "apps/ulc-linz/privacy/m5-data-inventory.json","tooling/ulc-linz-t29-exercise-options-migration.sql",
+ "apps/ulc-linz/worker/v28-schema-contract.ts","tooling/ulc-linz-v28-admission-candidate.mjs",
+ "apps/ulc-linz/proposals/athlete-module-access-v28/compatibility-candidate.json",
+ "apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql",
  "apps/ulc-linz/proposals/ap13/compatibility.json","apps/ulc-linz/proposals/ap14/compatibility.json",
  "apps/ulc-linz/proposals/ap15/compatibility.json","apps/ulc-linz/proposals/athlete-module-access/compatibility.json",
 ]);

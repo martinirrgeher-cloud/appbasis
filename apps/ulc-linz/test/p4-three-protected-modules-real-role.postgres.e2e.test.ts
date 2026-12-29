@@ -481,6 +481,7 @@ describeLocal("P4 protected production role admission on real disposable canonic
   let createdRole = false;
   let createdErasureRole = false;
   let createdAuditRole = false;
+  let createdV28Owner = false;
   function database(): Database {
     if (!owner) throw new Error("P4 disposable schema was not initialized.");
     return owner;
@@ -647,6 +648,10 @@ describeLocal("P4 protected production role admission on real disposable canonic
         if (createdDatabase) {
           await admin.client.unsafe("DROP DATABASE " + databaseName + " WITH (FORCE)");
           createdDatabase = false;
+        }
+        if (createdV28Owner) {
+          await admin.client.unsafe("DROP ROLE neondb_owner");
+          createdV28Owner = false;
         }
         if (createdRole) {
           await admin.client.unsafe("DROP ROLE " + applicationRole);
@@ -1487,6 +1492,10 @@ describeLocal("P4 protected production role admission on real disposable canonic
     if(compiledDir){
       if(!isolatedUrl)throw Error("missing isolated owner fixture binding");
       const {verifyAp24CompiledCompatibility}=await import("./ap24-v28-compiled-compatibility");
+      const canonicalOwner=await admin.client.unsafe("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='neondb_owner') AS present");
+      if(canonicalOwner[0]?.present!==false)throw Error("AP24 refuses pre-existing canonical owner");
+      await admin.client.unsafe("CREATE ROLE neondb_owner NOLOGIN NOINHERIT");
+      createdV28Owner=true;
       await verifyAp24CompiledCompatibility({dir:compiledDir,owner:database(),ownerUrl:isolatedUrl,appUrl,auditUrl,assertAccepted:accepted,assertRejected:rejected,
         recreateDatabase:async()=>{
           if(!createdDatabase||databaseName!=="neondb"||!isolatedUrl||!erasureUrl||!owner||!app||!erasure)throw Error("AP24 refuses non-fixture restore");

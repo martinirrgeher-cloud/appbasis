@@ -551,6 +551,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       process.stdout.write(assertUlcBackupBucket(process.env.APPBASIS_ULC_R2_BUCKET) + "\n");
     } else if (command === "schema-sql") {
       process.stdout.write(ulcK2OwnerSchemaSql(process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME) + "\n");
+    } else if (command === "schema-v28-sql") {
+      process.stdout.write(ulcV28BackupOwnerSchemaSql(process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME) + "\n");
+    } else if (command === "restore-v28-integrity-sql") {
+      process.stdout.write(ulcV28RestoreIntegritySql(process.env.APPBASIS_ULC_EXPECTED_DATABASE_NAME) + "\n");
     } else if (command === "offline-fence-acl-sql") {
       process.stdout.write(ulcOfflineRestoreFenceAclSql() + "\n");
     } else if (command === "restore-integrity-sql") {

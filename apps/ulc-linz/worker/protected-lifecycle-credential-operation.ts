@@ -8,6 +8,8 @@ import {
   type UlcLinzProtectedLifecycleOperations,
 } from "./protected-lifecycle-operations";
 
+import type { V28MetadataRetentionOutcome } from "./athlete-v28-protected-privacy";
+
 export type UlcLinzProtectedLifecycleCredentialOperation = "preflight" | "retention";
 
 export interface UlcLinzProtectedLifecycleCredentialOptions {
@@ -18,6 +20,7 @@ export interface UlcLinzProtectedLifecycleCredentialOptions {
   readonly secret: string;
   readonly administratorUsername: string;
   readonly administratorPassword: string;
+  readonly onV28RetentionOutcome?: (outcome:V28MetadataRetentionOutcome)=>void;
 }
 
 export async function runUlcLinzProtectedLifecycleWithAdministratorCredentials(
@@ -71,6 +74,7 @@ export async function runUlcLinzProtectedLifecycleWithAdministratorCredentials(
       baseURL,
       secret,
       administrativeSessionToken: sessionToken,
+      ...(options.onV28RetentionOutcome?{onV28RetentionOutcome:options.onV28RetentionOutcome}:{}),
     });
     await lifecycle.verifyBinding();
     if (operation === "preflight") {

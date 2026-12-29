@@ -48,10 +48,10 @@ import {ulcV28CatalogShapeSql,ulcV28FingerprintPinned} from '../apps/ulc-linz/wo
 import {readUlcSchemaCatalog} from './ulc-linz-production-only-schema-catalog.mjs';
 import {ulcK2OwnerSchemaSql,ulcRestoreIntegritySql,ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql,ulcV28IsolatedK2EvidenceSql} from './ulc-linz-k2-backup-plan.mjs';
 import {assertV28NotGenericallyAdmitted} from './ulc-linz-v28-source-fence.mjs';
-test('one shared fingerprint seal blocks runtime, backup and restore without a verified pin',()=>{
- assert.equal(ulcV28FingerprintPinned(),false);assert.equal(ulcV28CatalogShapeSql(),'FALSE');
+test('one shared reproduced fingerprint is required by runtime, backup and restore',()=>{
+ assert.equal(ulcV28FingerprintPinned(),true);assert.match(ulcV28CatalogShapeSql(),/f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9/);
  for(const f of [ulcV28BackupOwnerSchemaSql,ulcV28RestoreIntegritySql]){
-  assert.throws(()=>f('neondb'),/fingerprint missing/);
+  assert.ok(f('neondb').includes(ulcV28CatalogShapeSql()));
   assert.throws(()=>f('preview'),/production database binding/);
  }
  const inventory=candidateV28Inventory(readUlcSchemaCatalog(27)[27]);
@@ -86,7 +86,7 @@ test('isolated K2 proof does not open live or unbound V28 paths',()=>{
  const input={databaseName:'ulc_k2_integrity_123456abcdef',phase:'backup',referenceSha256:'a'.repeat(64)};
  for(const invalid of [{databaseName:'neondb'},{databaseName:'ulc_k2_recovered'},{databaseName:"ulc_k2_integrity_123456abcdef' OR true"},{phase:'deploy'},{referenceSha256:'invalid'}])assert.throws(()=>ulcV28IsolatedK2EvidenceSql({...input,...invalid}),/denied/);
  for(const phase of ['backup','restore']){const sql=ulcV28IsolatedK2EvidenceSql({...input,phase});assert.match(sql,/current_database\(\)='ulc_k2_integrity_123456abcdef'/);assert.match(sql,/current_setting\('transaction_read_only'\)='on'/);assert.match(sql,/session_user='postgres'/);assert.match(sql,/isolated_integrity_ok/);assert.match(sql,/membershipIndex/);}
- assert.throws(()=>ulcV28BackupOwnerSchemaSql('neondb'),/fingerprint missing/);assert.throws(()=>ulcV28RestoreIntegritySql('neondb'),/fingerprint missing/);
+ assert.throws(()=>ulcV28BackupOwnerSchemaSql('preview'),/production database binding/);assert.throws(()=>ulcV28RestoreIntegritySql('preview'),/production database binding/);
 });
 
 test('V28 operator remains in the existing protected typecheck lane and outside public privacy imports',()=>{
@@ -104,7 +104,7 @@ import {V28_RUNTIME_ACL_SQL,ulcV28RuntimeReadinessSql} from '../apps/ulc-linz/wo
 test('Worker and isolated PG use one runtime ACL predicate; public column grants and missing seal block',()=>{
  const probe=ulcV28RuntimeReadinessSql();
  assert.ok(probe.includes(V28_RUNTIME_ACL_SQL));
- assert.ok(probe.includes('(FALSE)'));
+ assert.ok(probe.includes(ulcV28CatalogShapeSql()));
  assert.match(probe,/current_user='ulc_linz_application'/);
  assert.match(probe,/='neondb_owner'/);
  assert.ok(V28_RUNTIME_ACL_SQL.includes("has_column_privilege('public',a.attrelid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES')"));
@@ -156,7 +156,7 @@ test('protected ACL shares real predicate; global actor reconciliation remains o
 import {buildV28K2ProductionContract,buildV28K2IsolatedContract,inspectV28K2IsolatedPhase} from './ulc-linz-v28-k2-contract.mjs';
 test('V28 K2 versioned paired caller is sealed for production, isolated only and binds both database names',async()=>{
  const a='ulc_k2_integrity_123456abcdef',b='ulc_k2_integrity_abcdef123456';
- assert.throws(()=>buildV28K2ProductionContract('neondb'),/seal missing/);
+ assert.equal(buildV28K2ProductionContract('neondb').descriptor.tableCount,82);assert.equal(buildV28K2ProductionContract('neondb').allowsRelease,false);
  assert.throws(()=>buildV28K2ProductionContract(a),/binding/);
  for(const pair of [[a,a],[a,'neondb'],['ulc_k2_recovered',b],[a,b+"' OR true"]])assert.throws(()=>buildV28K2IsolatedContract(...pair),/disposable databases/);
  const c=buildV28K2IsolatedContract(a,b);assert.equal(c.descriptor.tableCount,82);assert.equal(c.descriptor.mode,'isolated-pg18');
@@ -200,7 +200,7 @@ test('AP26.4c V28 candidate uses reviewed generic transition without registering
  assert.equal(p.migrationSha256,verifyV28MigrationSource().sha256);
  assert.equal(p.preInventorySha256,createHash('sha256').update(old.tables.join('\n')).digest('hex'));
  assert.equal(p.postInventorySha256,createHash('sha256').update(candidate.tables.join('\n')).digest('hex'));
- assert.equal(ulcV28FingerprintPinned(),false);
+ assert.equal(ulcV28FingerprintPinned(),true);
 });
 test('AP26.4c partial rehearsal observations cannot replace compiled or operational proofs',()=>{
  const sourceSha='a'.repeat(40),runId=123,jobId=456,observedAt='2026-12-27T12:00:00.000Z';

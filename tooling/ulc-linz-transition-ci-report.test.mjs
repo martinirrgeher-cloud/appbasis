@@ -89,7 +89,27 @@ test("the existing CI keeps all ordinary tests before diagnostic execution and e
   assert.ok(pg.indexOf("Recover immutable AP24")<pg.indexOf("Verify exact AP24 compiled canonical HTTP matrix"));
   assert.ok(pg.indexOf("Verify exact AP24 compiled canonical HTTP matrix")<pg.indexOf("Report software verification and enforce separate transition admission"));
   assert.match(pg,/RUNTIME_OUTCOME: \$\{\{ steps\.ap24-runtime\.outcome \}\}/);
-  assert.match(pg,/always\(\) && github\.event_name == 'pull_request' && github\.event\.pull_request\.number == 1063/);
+  // The final report must always execute for the same transition scope as
+  // the diagnostics, including failed/skipped diagnostic outcomes. Do not
+  // repeat a historical PR number in every assertion.
+  const steps=pg.split(/^      - name: /m).slice(1);
+  const condition=name=>{
+    const found=steps.filter(step=>step.startsWith(name+"\n"));
+    assert.equal(found.length,1,name);
+    const matches=[...found[0].matchAll(/^        if: (.+)$/gm)];
+    assert.equal(matches.length,1,name);
+    return matches[0][1].trim().replace(/^\$\{\{\s*|\s*\}\}$/g,"");
+  };
+  const scope=condition("Preflight isolated Worker runtime (no provider access)");
+  // Retain a restricted PR selector (legacy numeric PR or exact branch).
+  // A push, unrelated PR or unrestricted condition must not enter this lane.
+  // The exact approved selector is shared by every diagnostic step.
+  assert.match(scope,/^github\.event_name == 'pull_request' && \(github\.event\.pull_request\.number == [1-9][0-9]* \|\| github\.head_ref == '[a-z0-9-]+'\)$/);
+  assert.equal(condition("Record completed PostgreSQL software verification"),scope);
+  assert.equal(condition("Recover immutable AP24 compiled bundle evidence (test-only)"),scope+" && steps.ap24-runtime.outcome == 'success'");
+  assert.equal(condition("Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL"),scope+" && steps.ap24-bundles.outcome == 'success'");
+  assert.equal(condition("Retain tested AP24 offline recovery candidate"),scope+" && steps.ap24-http.outcome == 'success'");
+  assert.equal(condition("Report software verification and enforce separate transition admission"),"always() && "+scope);
   assert.doesNotMatch(pg,/echo "blocked=true"/);
 });
 

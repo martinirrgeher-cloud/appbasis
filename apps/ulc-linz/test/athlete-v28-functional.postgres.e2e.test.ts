@@ -68,7 +68,7 @@ const suite=fixtureUrl?describe:describe.skip;
 suite("AP24 V28 real isolated functional adapter",()=>{
   it("binds grants, scopes, targets, revocation, stale epoch and failed-write rollback in real transactions",async()=>{
     const {url,u}=checkedFixtureUrl();
-    expect(ULC_V28_EXPECTED_FINGERPRINT).toBeNull();
+    expect(ULC_V28_EXPECTED_FINGERPRINT).toBe("f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9");
     expect(ulcV28FingerprintPinned()).toBe(false);
     const db=createPostgresDatabase(url);
     const role="v28_func_"+u.pathname.slice(-12),org="v28-func-org",other="v28-func-other",
@@ -196,7 +196,7 @@ suite("AP24 V28 real isolated functional adapter",()=>{
           expect(after.map(row=>({...row}))).toEqual([{revision:4,actor_principal_id:null}]);
           expect((await q("SELECT actor_principal_id FROM public."+V28_TABLE+" WHERE identity_id=$1",[guest]))[0]?.actor_principal_id).toBe(admin);
         }finally{testActivation.protected=false;}
-        expect(ULC_V28_EXPECTED_FINGERPRINT).toBeNull();
+        expect(ULC_V28_EXPECTED_FINGERPRINT).toBe("f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9");
         const countdown={moduleKey:"countdown",revision:0,roleRevision:1,level:"view",scope:{kind:"personal"}};
         await service.adminConfiguration(org,admin,athlete,countdown);
         await expect(service.authorizePersonalCountdown(caller)).resolves.toBe(true);

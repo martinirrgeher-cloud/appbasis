@@ -97,7 +97,7 @@ async function build(root,head,out){
 async function main(){
   const mode=process.argv[2];
   if(!((mode==='verify'&&process.argv.length===3)||(mode==='verify-candidate'&&process.argv.length===4))||process.env.CI!=='true'||process.env.GITHUB_EVENT_NAME!=='pull_request'||
-    process.env.GITHUB_REPOSITORY!=='martinirrgeher-cloud/appbasis'||process.env.AP24_PR_NUMBER!=='1063')stop('exact AP24 PR CI only');
+    process.env.GITHUB_REPOSITORY!=='martinirrgeher-cloud/appbasis'||!(process.env.AP24_PR_NUMBER==='1063'||(/^[1-9][0-9]*$/.test(process.env.AP24_PR_NUMBER??'')&&process.env.AP24_PR_BRANCH==='ap24-v28-final-release')))stop('exact AP24 PR CI only');
   const head=process.env.AP24_EXPECTED_HEAD,runnerTemp=process.env.RUNNER_TEMP;
   if(!sha(head)||git(ROOT,'rev-parse','HEAD')!==head||!runnerTemp||!resolve(runnerTemp).startsWith('/home/runner/'))stop('exact CI checkout/runner binding');
   for(const name of ['CLOUDFLARE_API_TOKEN','CLOUDFLARE_API_WRITE_TOKEN','CLOUDFLARE_ACCOUNT_ID','DATABASE_URL','APPBASIS_DATABASE_URL','NEON_API_KEY','ULC_LINZ_PRODUCTION_DATABASE_URL','ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET','GH_TOKEN','GITHUB_TOKEN'])if(process.env[name])stop('unexpected credential '+name);

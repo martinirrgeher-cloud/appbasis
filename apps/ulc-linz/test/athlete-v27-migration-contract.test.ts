@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect,it } from "vitest";
 import contract from "../proposals/athlete-module-access/compatibility.json";
+import {historicalV27PinnedEntries,historicalV27SourcePath} from "../../../tooling/test-fixtures/ulc-linz-v27-historical-pins.ts";
 
 it("pins the V26 physical predecessor and V27 overlay without altering the frozen manifest",async()=>{
-  for(const entry of [contract.canonicalManifest,contract.independentInventory,...contract.predecessorContracts,...contract.predecessorOverlays,contract.migration,contract.aclContract,contract.privacyOverlay,contract.restoreStructure,contract.runtimeSchemaContract,contract.releaseReadiness,contract.protectedAclPlan,contract.retentionBinding,contract.retentionHyperdrive,contract.retentionWorkflow]){
-    const source=await readFile(new URL("../../../"+entry.path,import.meta.url));
+  // Check the exact archived V27 workflow and all other original pins against
+  // the checkout. Live V27 admission separately rejects evolved workflow bytes.
+  for(const entry of historicalV27PinnedEntries(contract)){
+    const source=await readFile(new URL("../../../"+historicalV27SourcePath(entry),import.meta.url));
     expect(createHash("sha256").update(source).digest("hex"),entry.path).toBe(entry.sha256);
   }
   expect(contract).toMatchObject({status:"source-only",automaticApply:false,requiresSeparateApproval:true,predecessorTableCount:78,targetTableCount:81,migration:{owner:"ulc-linz-lifecycle",fromVersion:26,version:27,atomic:true}});

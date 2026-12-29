@@ -1,13 +1,42 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {historicalV27PinnedEntries,historicalV27SourcePath,V27_HISTORICAL_WORKFLOW} from "./test-fixtures/ulc-linz-v27-historical-pins.ts";
+import {currentV27WorkflowMatches,withHistoricalV27Source} from "./test-fixtures/ulc-linz-v27-historical-source.mjs";
 import {verifyV27SourceContract,assertV27DatabaseReadOnly,V27_DATABASE_SHAPE_SQL} from "./ulc-linz-v27-release-readiness.mjs";
 import {ulcK2OwnerSchemaSql,ulcRestoreIntegritySql,ulcOfflineRestoreFenceAclSql} from "./ulc-linz-k2-backup-plan.mjs";
 import {ULC_V27_EXPECTED_FINGERPRINT} from "./ulc-linz-v27-restore-shape.mjs";
 import {readUlcSchemaCatalog} from "./ulc-linz-production-only-schema-catalog.mjs";
 const {tableCount:targetCount}=readUlcSchemaCatalog()[27];
 
-test("V27 source preparation preserves V26 and is never release authorization",()=>{
-  assert.equal(verifyV27SourceContract().targetTableCount,targetCount);
+test("shared historical V27 test pins preserve every original digest and only archive the exact historical workflow",()=>{
+  const root=new URL("../",import.meta.url);
+  const c=JSON.parse(readFileSync(new URL("apps/ulc-linz/proposals/athlete-module-access/compatibility.json",root),"utf8"));
+  const entries=historicalV27PinnedEntries(c);
+  assert.equal(entries.length,21);
+  const archived=entries.filter(entry=>historicalV27SourcePath(entry)!==entry.path);
+  assert.deepEqual(archived,[c.retentionWorkflow]);
+  for(const entry of entries){
+    const bytes=readFileSync(new URL(historicalV27SourcePath(entry),root));
+    assert.equal(createHash("sha256").update(bytes).digest("hex"),entry.sha256,entry.path);
+  }
+  assert.equal(historicalV27SourcePath(c.retentionWorkflow),V27_HISTORICAL_WORKFLOW.archive);
+  for(const altered of [{...c.retentionWorkflow,sha256:"0".repeat(64)},
+    {...c.retentionWorkflow,path:"other.yml"}])
+    assert.throws(()=>historicalV27PinnedEntries({...c,retentionWorkflow:altered}),/historical workflow pin drift/);
+  assert.throws(()=>historicalV27SourcePath({...c.retentionWorkflow,sha256:"0".repeat(64)}),/historical workflow pin drift/);
+});
+
+test("V27 source preparation preserves V26 and is never release authorization",async()=>{
+  await withHistoricalV27Source(({readiness,replaceWorkflow})=>{
+    assert.equal(readiness.verifyV27SourceContract().targetTableCount,targetCount);
+    replaceWorkflow("unreviewed workflow bytes");
+    assert.throws(()=>readiness.verifyV27SourceContract(),/V27 READINESS STOP: pinned source drift/);
+  });
+  // An evolved current workflow may never reopen the historical V27 lane.
+  if(currentV27WorkflowMatches())assert.equal(verifyV27SourceContract().targetTableCount,targetCount);
+  else assert.throws(()=>verifyV27SourceContract(),/V27 READINESS STOP: pinned source drift/);
   assert.match(ULC_V27_EXPECTED_FINGERPRINT,/^[a-f0-9]{64}$/);
   assert.ok(V27_DATABASE_SHAPE_SQL.includes(ULC_V27_EXPECTED_FINGERPRINT));
   assert.ok(ulcK2OwnerSchemaSql("neondb").includes(")="+targetCount+" AND "));
