@@ -1,3 +1,4 @@
+import { V28_LEGACY_COMPATIBILITY_PROBE_SQL } from "./v28-schema-contract.ts";
 import { ULC_PUBLIC_TABLE_INVENTORY_SQL } from "./schema-inventory-contract.ts";
 import { ULC_V27_RUNTIME_PROBE_SQL } from "./v27-schema-contract.ts";
 import { ULC_AP15_SCHEMA_PROBE_SQL } from "./ap15-schema-readiness";
@@ -97,6 +98,7 @@ async function assertProtectedCatalogReadiness(
           ${ULC_ROLE_PROFILE_SCHEMA_PROBE_SQL} AS role_profiles_ready,
           ${ULC_AP15_SCHEMA_PROBE_SQL} AS ap15_schema_ready,
           ${ULC_V27_RUNTIME_PROBE_SQL} AS v27_schema_ready,
+          ${V28_LEGACY_COMPATIBILITY_PROBE_SQL} AS v28_legacy_compatibility_ready,
           -- Exact 70-table T29 requires the new options schema and DML rights;
           -- historical 68/69-table admissions stay unchanged.
           CASE WHEN to_regclass('public.ulc_linz_exercise_option') IS NULL
@@ -189,8 +191,8 @@ async function assertProtectedCatalogReadiness(
       const row = rows?.[0];
       if (
         rows?.length !== 1 ||
-        (environment === "preview" && row?.v27_schema_ready != null) ||
-        (t54Delete && !isUlcT54SchemaAccepted(environment, row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready, row?.public_table_inventory_sha256)) ||
+        (environment === "preview" && (row?.v27_schema_ready != null || row?.v28_legacy_compatibility_ready != null)) ||
+        (t54Delete && !isUlcT54SchemaAccepted(environment, row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready, row?.public_table_inventory_sha256, row?.v28_legacy_compatibility_ready)) ||
         row?.database_name !== (environment === "production" ? "neondb" : "appbasis_ulc_linz_preview") ||
         row?.principal_name !== (environment === "production" ? "ulc_linz_application" : "appbasis_ulc_linz_preview_application") ||
         !(
@@ -201,7 +203,7 @@ async function assertProtectedCatalogReadiness(
             row?.training_subject_marker_exists === false &&
             row?.training_subject_fence_triggers === 0 &&
             row?.may_access_training_subject_marker === false) ||
-          (isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready, row?.public_table_inventory_sha256) &&
+          (isUlcCurrentSchemaAccepted(row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready, row?.public_table_inventory_sha256, row?.v28_legacy_compatibility_ready) &&
             row?.training_subject_marker_exists === true &&
             row?.training_subject_fence_triggers === 3 &&
             row?.may_access_training_subject_marker === false)

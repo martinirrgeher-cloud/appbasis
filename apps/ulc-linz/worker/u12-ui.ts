@@ -455,6 +455,7 @@ function updateU12CategoryCatalog(categories) {
 
 let u12Ready = false;
 let u12WriteAllowed = true;
+let u12DelegatedSubject = false;
 let u12Groups = [];
 let u12LoadedGroupId = "";
 let u12LoadedDate = "";
@@ -499,6 +500,7 @@ function resetU12SessionState() {
   u12LoadId += 1;
   u12Ready = false;
   u12WriteAllowed = true;
+  u12DelegatedSubject = false;
   u12CalendarBusy = false;
   u12CalendarWeekCache = new Map();
   u12CalendarEnabled = false;
@@ -596,6 +598,8 @@ async function bootstrapU12() {
       throw new Error("U12_MODULE_INVALID");
     }
     u12Ready = true;
+    u12WriteAllowed = payload.access.edit !== false;
+    u12DelegatedSubject = payload.access.delegatedSubject === true;
     u12Groups = groups;
     u12GroupOptions();
     refreshAppAvailability();
@@ -649,7 +653,7 @@ function u12MissingTrainingDetails() {
   return {
     content: hasPresentAthlete &&
       (u12ContentTitles.length === 0 || u12ContentTitles.some((title) => !title.trim())),
-    trainers: hasPresentAthlete && u12TrainerPresent.size === 0,
+    trainers: !u12DelegatedSubject && hasPresentAthlete && u12TrainerPresent.size === 0,
   };
 }
 
@@ -1218,7 +1222,7 @@ function renderU12Trainers() {
   if (!u12Snapshot) return;
   if (trainers.length === 0) {
     const empty = document.createElement("small");
-    empty.textContent = "Dieser Gruppe sind keine aktiven Trainer zugeordnet.";
+    empty.textContent = u12DelegatedSubject ? "Traineranwesenheit ist nicht Teil dieser Freigabe." : "Dieser Gruppe sind keine aktiven Trainer zugeordnet.";
     u12Ui.trainerRows.append(empty);
   }
   for (const trainer of trainers) {

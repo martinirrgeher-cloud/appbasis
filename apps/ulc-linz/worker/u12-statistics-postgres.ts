@@ -306,6 +306,22 @@ export class PostgresUlcU12StatisticsRepository {
     private readonly sql: UlcU12StatisticsSqlClient,
     private readonly moduleId: UlcTrainingModule = "u12",
   ) {}
+  /** Subject-scoped reports deliberately omit trainer presence and counts.
+   * Select only attendance rows for the already authorized roster. */
+  async readScoped(organizationId:string,groupId:string,from:string,to:string,roster:readonly UlcU12StatisticsAthleteName[]):Promise<UlcU12StatisticsReport>{
+    const interval=validateU12StatisticsDateRange(from,to);
+    const rows=await this.sql.unsafe(`SELECT session.id AS session_id,session.session_date::text AS session_date,
+      session.training_content_titles AS content_titles,session.training_content_items AS content_items,
+      0 AS trainer_count,ARRAY[]::text[] AS trainer_ids,attendance.athlete_id,attendance.status,attendance.training_content_slots AS content_slots
+      FROM ulc_linz_training_session session JOIN ulc_linz_training_attendance attendance
+        ON attendance.organization_id=session.organization_id AND attendance.session_id=session.id
+      WHERE session.organization_id=$1 AND session.group_id=$2 AND session.module_id=$5 AND session.state='scheduled'
+        AND session.session_date >= $3::date AND session.session_date <= $4::date
+        AND attendance.athlete_id IN (SELECT jsonb_array_elements_text($6::jsonb))
+      ORDER BY session.session_date DESC,session.id,attendance.athlete_id`,
+      [identifier(organizationId),identifier(groupId),interval.from,interval.to,this.moduleId,JSON.stringify(roster.map(a=>identifier(a.athleteId)))]);
+    return aggregateU12Statistics(rows,roster,interval.from,interval.to,[]);
+  }
   async read(
     organizationId: string,
     groupId: string,

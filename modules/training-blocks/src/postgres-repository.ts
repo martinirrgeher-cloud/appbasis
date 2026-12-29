@@ -45,15 +45,24 @@ export interface TrainingBlockPostgresClient
 export class PostgresTrainingBlockRepository implements TrainingBlockRepository {
   readonly #client: TrainingBlockPostgresClient;
 
-  constructor(client: TrainingBlockPostgresClient) {
+  readonly #outerSnapshot:TrainingBlockPostgresQueryClient|undefined;
+  constructor(client: TrainingBlockPostgresClient, outerSnapshot?:TrainingBlockPostgresQueryClient) {
     this.#client = client;
+    this.#outerSnapshot=outerSnapshot;
+  }
+
+  /** For caller-owned repeatable-read transactions (authorization + data).
+   * No nested read-only transaction may be opened after the actor was locked. */
+  #snapshot<T>(read:(tx:TrainingBlockPostgresQueryClient)=>Promise<T>):Promise<T>{
+    if(this.#outerSnapshot)return read(this.#outerSnapshot);
+    return this.#client.begin(async tx=>{
+      await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      return read(tx);
+    });
   }
 
   async listCurrent(organizationId: string): Promise<readonly TrainingBlockSnapshot[]> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       return readCurrentBlocks(transaction, organizationId);
     });
   }
@@ -62,10 +71,7 @@ export class PostgresTrainingBlockRepository implements TrainingBlockRepository 
     organizationId: string,
     blockId: string,
   ): Promise<TrainingBlockSnapshot | undefined> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       const blocks = await readCurrentBlocks(transaction, organizationId, blockId);
       return blocks[0];
     });
@@ -1141,10 +1147,7 @@ export class PostgresTrainingBlockRepository implements TrainingBlockRepository 
     organizationId: string,
     blockId: string,
   ): Promise<readonly TrainingBlockRevision[]> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       return readRevisions(transaction, organizationId, blockId);
     });
   }
@@ -1154,10 +1157,7 @@ export class PostgresTrainingBlockRepository implements TrainingBlockRepository 
     blockId: string,
     revision: number,
   ): Promise<TrainingBlockRevision | undefined> {
-    return this.#client.begin(async (transaction) => {
-      await transaction.unsafe(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
+    return this.#snapshot(async (transaction) => {
       const revisions = await readRevisions(
         transaction,
         organizationId,

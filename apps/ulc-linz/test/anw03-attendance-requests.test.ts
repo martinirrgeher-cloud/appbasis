@@ -31,14 +31,14 @@ function initialDraft(): Draft {
     ],
   };
 }
-function weeklyHarness(draft = initialDraft()) {
+function weeklyHarness(draft = initialDraft(), writable = true) {
   const script = ULC_IRG_WEEKLY_CONTROLLER_SCRIPT;
   const start = script.indexOf("function updateKindertrainingWeekSnapshot(");
   const end = script.indexOf("async function saveKindertrainingWeek()", start);
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   const counters: Counters = { autosaves: 0, renders: 0 };
-  const make = new Function("draft", "counters", [
+  const make = new Function("draft", "counters", "kindertrainingWriteAllowed", [
     "let kindertrainingWeekSnapshots = [draft];",
     "let kindertrainingWeekDirtyDates = new Set();",
     "const kindertrainingLoading = false, kindertrainingWeekSaving = false;",
@@ -52,8 +52,8 @@ function weeklyHarness(draft = initialDraft()) {
     "  input: handleKindertrainingWeekInput,",
     "  dirty: () => Array.from(kindertrainingWeekDirtyDates),",
     "  snapshots: () => kindertrainingWeekSnapshots };",
-  ].join("\n")) as (draft: Draft, counters: Counters) => WeeklyHarness;
-  return { ...make(draft, counters), counters };
+  ].join("\n")) as (draft: Draft, counters: Counters, writable: boolean) => WeeklyHarness;
+  return { ...make(draft, counters, writable), counters };
 }
 function clickEvent(
   kind: "bulk" | "single", status: string,
@@ -85,6 +85,18 @@ describe("ANW-03: unchanged weekly attendance drafts do not trigger POST autosav
     expect(h.counters).toEqual({ autosaves: 0, renders: 0 });
     expect(h.snapshots()[0]).toBe(original);
     expect(h.snapshots()[0]?.session.revision).toBe("42");
+  });
+
+  it("read-only delegated weekly attendance does not mutate a draft or schedule autosave", () => {
+    const h = weeklyHarness(initialDraft(), false);
+    const original=h.snapshots()[0];
+    h.click(clickEvent("single","absent"));
+    h.click(clickEvent("bulk","present"));
+    h.change({target:{dataset:{kindertrainingStateDate:date},value:"cancelled"}});
+    h.input({target:{dataset:{kindertrainingNoteDate:date},value:"changed"}});
+    expect(h.snapshots()[0]).toBe(original);
+    expect(h.dirty()).toEqual([]);
+    expect(h.counters).toEqual({autosaves:0,renders:0});
   });
 
   it("preserves actual edits, CAS revision and existing dirty state", () => {

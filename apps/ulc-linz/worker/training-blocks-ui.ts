@@ -781,6 +781,8 @@ const trainingBlockElements = Object.freeze({
 let trainingBlockSessionGeneration = 0;
 let trainingBlocksReady = false;
 let trainingBlocksCanEdit = false;
+let trainingBlockUsageSummary = true;
+let trainingBlockScopedCatalog=null;
 let trainingBlocks = [];
 let trainingBlockAudiences = [];
 // Reuse a freshly loaded, session-scoped bootstrap overview exactly once.
@@ -892,6 +894,7 @@ async function bootstrapTrainingBlocks() {
   trainingBlockReuseFreshBootstrapOnce = false;
   trainingBlocksReady = false;
   trainingBlocksCanEdit = false;
+  trainingBlockScopedCatalog=null;
   trainingBlocks = [];
   trainingBlockAudiences = [];
   closeTrainingBlockEditor(true);
@@ -911,7 +914,7 @@ async function bootstrapTrainingBlocks() {
       features?.revisions !== true ||
       features?.revisionComparison !== true ||
       features?.favorites !== true ||
-      features?.usageSummary !== true ||
+      (features?.usageSummary !== true && !(features?.usageSummary===false && features?.delegatedShared===true)) ||
       features?.duplicate !== true ||
       features?.multipleAudiences !== true ||
       payload?.access?.view !== true ||
@@ -925,6 +928,8 @@ async function bootstrapTrainingBlocks() {
     }
     trainingBlocksReady = true;
     trainingBlocksCanEdit = payload.access.edit;
+    updateTrainingBlockScopedCatalog(payload);
+    trainingBlockUsageSummary = payload.module.features?.usageSummary!==false;
     trainingBlocks = blocks.slice();
     trainingBlockAudiences = audiences.slice();
     trainingBlockOverviewLoadedAt = Date.now();
@@ -979,6 +984,8 @@ async function refreshTrainingBlockAudienceDependency() {
       throw new Error("INVALID_TRAINING_BLOCK_OVERVIEW");
     }
     trainingBlocksCanEdit = payload.access.edit;
+    updateTrainingBlockScopedCatalog(payload);
+    trainingBlockUsageSummary = payload.module.features?.usageSummary!==false;
     trainingBlocks = payload.blocks.slice();
     trainingBlockAudiences = payload.audiences.slice();
     renderTrainingBlockAudienceFilter();
@@ -1044,8 +1051,20 @@ function trainingBlockAudienceSetLabel(ids) {
   return ids.map(trainingBlockAudienceLabel).join(", ");
 }
 
+function updateTrainingBlockScopedCatalog(payload){
+  if(payload?.module?.features?.delegatedShared!==true){trainingBlockScopedCatalog=null;return;}
+  const catalog=payload.catalog;
+  if(!Array.isArray(catalog?.items)||!Array.isArray(catalog?.trainingGroups)||!catalog.trainingGroups.every(isExerciseCatalogGroup)||!Array.isArray(catalog?.vocabulary)||!catalog.vocabulary.every(isExerciseCatalogOption))throw new Error("INVALID_BLOCK_CATALOG_DEPENDENCY");
+  const prior=exerciseCatalogVocabulary;
+  try{exerciseCatalogVocabulary=catalog.vocabulary.slice();if(!catalog.items.every(isExerciseCatalogItem))throw new Error("INVALID_BLOCK_CATALOG_DEPENDENCY");}
+  finally{exerciseCatalogVocabulary=prior;}
+  trainingBlockScopedCatalog={items:catalog.items.slice(),groups:catalog.trainingGroups.slice(),vocabulary:catalog.vocabulary.slice()};
+}
+function trainingBlockCatalogItems(){return trainingBlockScopedCatalog?.items||exerciseCatalogItems;}
+function trainingBlockCatalogGroups(){return trainingBlockScopedCatalog?.groups||exerciseCatalogGroups;}
+function trainingBlockCatalogReady(){return trainingBlockScopedCatalog!==null||exerciseCatalogReady;}
 function trainingBlockExerciseItem(id) {
-  return exerciseCatalogItems.find((item) => item.id === id) || null;
+  return trainingBlockCatalogItems().find((item) => item.id === id) || null;
 }
 
 function renderTrainingBlockAudienceFilter() {
@@ -1079,14 +1098,14 @@ function renderTrainingBlockAudienceFilter() {
 }
 
 function trainingBlockCategoryLabel(value) {
-  return value ? categoryLabel(value) : "Ohne Kategorie";
+  return value ? (trainingBlockScopedCatalog?.vocabulary.find(o=>o.kind==="category"&&o.key===value)?.label||categoryLabel(value)) : "Ohne Kategorie";
 }
 
 // Stable keys remain stored in block revisions; labels come from the same
 // managed catalog vocabulary as the exercise catalog, without another GET.
 function trainingBlockAvailableCategories() {
-  return exerciseCatalogOptionManagementEnabled()
-    ? exerciseCatalogVocabulary.filter((option) =>
+  return (trainingBlockScopedCatalog!==null||exerciseCatalogOptionManagementEnabled())
+    ? (trainingBlockScopedCatalog?.vocabulary||exerciseCatalogVocabulary).filter((option) =>
         option.kind === "category" && option.isActive === true)
     : EXERCISE_CATEGORIES;
 }
@@ -1294,10 +1313,10 @@ function renderTrainingBlocks() {
         trainingBlockCategoryLabel(block.revision.category),
         String(block.revision.exercises.length) + " Übung(en)",
         block.isFavorite ? "★ Favorit" : null,
-        block.usageCount === 0
+        !trainingBlockUsageSummary ? null : block.usageCount === 0
           ? "Noch nicht verwendet"
           : String(block.usageCount) + "× verwendet",
-        block.lastUsedAt
+        trainingBlockUsageSummary && block.lastUsedAt
           ? "Zuletzt " + new Date(block.lastUsedAt).toLocaleDateString("de-AT")
           : null,
         "Version " + String(block.currentRevision),
@@ -1521,11 +1540,11 @@ function refreshTrainingBlockParityMetadata() {
   }
   if (trainingBlockElements.deleteUnused) {
     trainingBlockElements.deleteUnused.hidden =
-      !block ||
+      !trainingBlockUsageSummary || !block ||
       !trainingBlocksCanEdit ||
       block.usageCount !== 0;
     trainingBlockElements.deleteUnused.disabled =
-      !block ||
+      !trainingBlockUsageSummary || !block ||
       !trainingBlocksCanEdit ||
       block.usageCount !== 0 ||
       trainingBlockSaveBusy ||
@@ -1537,6 +1556,8 @@ function refreshTrainingBlockParityMetadata() {
   }
   if (trainingBlockElements.usageInfo) {
     if (!block) {
+      trainingBlockElements.usageInfo.textContent = "";
+    } else if (!trainingBlockUsageSummary) {
       trainingBlockElements.usageInfo.textContent = "";
     } else if (block.usageCount === 0) {
       trainingBlockElements.usageInfo.textContent = "Noch nicht verwendet";
@@ -1595,7 +1616,7 @@ function refreshTrainingBlockEditorLock() {
   }
   if (trainingBlockElements.deleteUnused) {
     trainingBlockElements.deleteUnused.disabled =
-      locked ||
+      !trainingBlockUsageSummary || locked ||
       !trainingBlocksCanEdit ||
       !trainingBlockSelected ||
       trainingBlockSelected.usageCount !== 0 ||
@@ -1701,7 +1722,7 @@ function renderTrainingBlockExercisePicker() {
   const select = trainingBlockElements.exercisePicker;
   if (!select) return;
   select.replaceChildren();
-  const activeCategories = [...new Set(exerciseCatalogItems.filter((item) => item.isActive).map((item) => item.categoryKey))].sort();
+  const activeCategories = [...new Set(trainingBlockCatalogItems().filter((item) => item.isActive).map((item) => item.categoryKey))].sort();
   const categorySelect = trainingBlockElements.exerciseCategory;
   const previouslySelectedCategory = categorySelect?.value || "";
   if (categorySelect) {
@@ -1719,7 +1740,7 @@ function renderTrainingBlockExercisePicker() {
     categorySelect.value = activeCategories.includes(previouslySelectedCategory) ? previouslySelectedCategory : "";
   }
   const selectedCategory = categorySelect?.value || "";
-  const activeItems = exerciseCatalogItems
+  const activeItems = trainingBlockCatalogItems()
     .filter((item) => item.isActive && (!selectedCategory || item.categoryKey === selectedCategory))
     .sort((a, b) =>
       a.name.localeCompare(b.name, "de", { sensitivity: "base" }),
@@ -1727,7 +1748,7 @@ function renderTrainingBlockExercisePicker() {
   const placeholder = document.createElement("option");
   placeholder.value = "";
   placeholder.textContent =
-    exerciseCatalogReady && activeItems.length > 0
+    trainingBlockCatalogReady() && activeItems.length > 0
       ? "Übung auswählen"
       : "Übungskatalog nicht verfügbar";
   select.append(placeholder);
@@ -1747,7 +1768,7 @@ function renderTrainingBlockExercisePicker() {
     (trainingBlockDraft?.exercises.length || 0) >= 200;
   select.disabled =
     !editable ||
-    !exerciseCatalogReady ||
+    !trainingBlockCatalogReady() ||
     activeItems.length === 0 ||
     atExerciseLimit;
   if (trainingBlockElements.exerciseAdd) {
@@ -1756,7 +1777,7 @@ function renderTrainingBlockExercisePicker() {
   if (trainingBlockElements.catalogHint) {
     trainingBlockElements.catalogHint.textContent = atExerciseLimit
       ? "Maximal 200 Übungen pro Trainingsblock."
-      : exerciseCatalogReady
+      : trainingBlockCatalogReady()
         ? "Dieselbe Übung kann mehrfach hinzugefügt werden."
         : "Übungen können erst hinzugefügt werden, wenn der Übungskatalog geladen ist.";
   }
@@ -2512,6 +2533,7 @@ function resetTrainingBlockSessionState() {
 
   trainingBlocksReady = false;
   trainingBlocksCanEdit = false;
+  trainingBlockScopedCatalog=null;
   trainingBlocks = [];
   trainingBlockAudiences = [];
   trainingBlockOverviewLoadedAt = 0;
@@ -2861,13 +2883,13 @@ function renderTrainingBlockExerciseInfo() {
   } else if (trainingBlockInfoTab === "zuordnung") {
     const groups = item.groupIds
       .map((id) => {
-        const group = exerciseCatalogGroups.find((value) => value.id === id);
+        const group = trainingBlockCatalogGroups().find((value) => value.id === id);
         return group?.shortName
           ? group.name + " (" + group.shortName + ")"
           : group?.name || id;
       });
     const similar = item.similarExerciseIds
-      .map((id) => exerciseCatalogItems.find((value) => value.id === id)?.name || id);
+      .map((id) => trainingBlockCatalogItems().find((value) => value.id === id)?.name || id);
     appendTrainingBlockInfoCard(
       grid,
       "Geeignete Gruppen",
@@ -3108,6 +3130,7 @@ async function duplicateTrainingBlock() {
 }
 
 async function deleteUnusedTrainingBlock() {
+  if(!trainingBlockUsageSummary)return;
   if (
     trainingBlockSaveBusy ||
     trainingBlockFavoriteBusy ||

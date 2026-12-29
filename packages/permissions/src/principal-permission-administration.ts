@@ -4,7 +4,7 @@ import {
   type CapabilityId,
   type PrincipalId,
 } from "./contracts";
-import type { PermissionPostgresClient } from "./postgres-permission-store";
+import { advancePermissionPrincipalVersion, type PermissionPostgresClient } from "./postgres-permission-store";
 import type {
   RoleAdministrationAuditContext,
   RoleAdministrationPostgresClient,
@@ -70,14 +70,7 @@ export class PostgresPrincipalPermissionAdministration {
     const audit = normalizeAuditContext(auditContext);
 
     return this.#client.begin(async (transaction) => {
-      const principals = await transaction.unsafe(
-        `SELECT principal_id
-         FROM appbasis_permission_principal
-         WHERE principal_id = $1
-         FOR UPDATE`,
-        [normalizedPrincipalId],
-      );
-      if (principals.length !== 1) {
+      if (!await advancePermissionPrincipalVersion(transaction, normalizedPrincipalId)) {
         throw new PrincipalPermissionAdministrationError(
           "PRINCIPAL_NOT_FOUND",
           "Permission principal does not exist.",

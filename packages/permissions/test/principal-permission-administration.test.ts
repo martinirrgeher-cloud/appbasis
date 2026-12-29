@@ -50,7 +50,9 @@ function clientWithPreviousGrants(
 ): RoleAdministrationPostgresClient {
   const transaction: PermissionPostgresClient = {
     async unsafe(query, parameters = []) {
-      if (query.includes("FROM appbasis_permission_principal\n")) {
+      if (query.includes("UPDATE appbasis_permission_principal\n")) {
+        expect(query).toContain("SET principal_id = principal_id");
+        expect(query).toContain("RETURNING principal_id");
         return [{ principal_id: parameters[0] }];
       }
       if (query.includes("FROM appbasis_permission_principal_grant")) {

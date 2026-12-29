@@ -152,6 +152,33 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Preflight isolated Worker runtime (no provider access)
+        id: ap24-runtime
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        # A diagnostic setup failure must not suppress ordinary software tests.
+        # The final required gate evaluates the original outcome, not conclusion.
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          # CI #7614: the locked Miniflare adapter starts, but its bundled
+          # workerd (1.20260804.1) cannot accept the canonical 2026-08-21 date.
+          # Use its explicit executable override ONLY for this isolated test.
+          # Keep the production toolchain/compatibility date and JS bytes intact.
+          test "$(uname -s):$(uname -m)" = "Linux:x86_64"
+          umask 077
+          runtime_dir="$(mktemp -d "$RUNNER_TEMP/ap24-workerd.XXXXXX")"
+          curl --silent --show-error --fail --location --retry 2 --max-time 120 \
+            --proto '=https' --proto-redir '=https' \
+            'https://github.com/cloudflare/workerd/releases/download/v1.20260825.1/workerd-linux-64.gz' \
+            --output "$runtime_dir/workerd.gz"
+          echo "45fb5f0e630c224884311d7321c477cbabab1951ba0d894bd8c6ea6f99ad5143  $runtime_dir/workerd.gz" | sha256sum --check
+          gzip -dc "$runtime_dir/workerd.gz" > "$runtime_dir/workerd"
+          chmod 0500 "$runtime_dir/workerd"
+          "$runtime_dir/workerd" --version
+          echo "path=$runtime_dir/workerd" >> "$GITHUB_OUTPUT"
+          echo "AP24 LOCAL WORKERD release=v1.20260825.1 archiveSha256=45fb5f0e630c224884311d7321c477cbabab1951ba0d894bd8c6ea6f99ad5143 scope=isolated-test-only"
+
       - name: Verify legacy dump column option on the K2 restore image
         run: |
           docker exec -i "${{ job.services.postgres.id }}" psql -X -U postgres -v ON_ERROR_STOP=1 <<'SQL'
@@ -206,7 +233,9 @@ jobs:
           node --test ./tooling/ulc-linz-p24-favorites-deadlock-safe.postgres.test.mjs
           node --test ./tooling/ulc-linz-p24-lock-order-concurrency.postgres.test.mjs
 
-      - name: Verify K2 quarantine restore full 69-table structural integrity on disposable PostgreSQL 18
+      - name: Verify K2 quarantine restore structure and V28 on disposable PostgreSQL 18
+        env:
+          ULC_V28_ISOLATED_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: node --test ./tooling/ulc-linz-k2-restore-integrity.postgres.test.mjs
 
       - name: Validate P02-H exact new-table application SQL privileges
@@ -261,6 +290,99 @@ jobs:
         if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false'
         run: pnpm --filter @appbasis/app-m3-preview test:postgres
 
+      - name: Record completed PostgreSQL software verification
+        id: ap24-software
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        run: echo "All applicable ordinary PostgreSQL steps completed."
+
+      - name: Recover immutable AP24 compiled bundle evidence (test-only)
+        id: ap24-bundles
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && steps.ap24-runtime.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ap24-verified-compiled"
+          mkdir "$dir"
+          # An expired Actions artifact is a storage event, not an application
+          # regression. Reproduce from the immutable historical source only
+          # on absence; authentication, transport and digest failures STOP.
+          if http_code=$(curl --silent --show-error --fail --location --retry 2 --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/martinirrgeher-cloud/appbasis/actions/artifacts/17992348192/zip" \
+            --output "$dir/archive.zip" --write-out '%{http_code}'); then
+            test "$http_code" = 200
+          else
+            case "$http_code" in
+              404|410)
+                env -u DATABASE_URL -u GH_TOKEN AP24_PR_NUMBER=1063 AP24_EXPECTED_HEAD="$AP24_EXPECTED_HEAD" \
+                  node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify
+                node --input-type=module -e 'import {readFileSync} from "node:fs"; const x=JSON.parse(readFileSync(process.env.RUNNER_TEMP+"/ap24-v28-bundle-evidence/evidence.json","utf8")); if(x.result?.historicalReceiptJsDigestMatched!==true)process.exit(1)'
+                mv "$RUNNER_TEMP/ap24-v28-bundle-evidence/historical" "$dir/historical"
+                mv "$RUNNER_TEMP/ap24-v28-bundle-evidence/candidate" "$dir/current-candidate"
+                mv "$RUNNER_TEMP/ap24-v28-bundle-evidence/evidence.json" "$dir/current-evidence.json"
+                echo "dir=$dir" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              *) echo "::error::Historical bundle download failed (HTTP $http_code)"; exit 1 ;;
+            esac
+          fi
+          echo "eb34f7372c2dec174e4e30c0f8e665ff29867e08c005a3c981097a240d1a1b66  $dir/archive.zip" | sha256sum --check
+          python3 - "$dir" <<'PYTHON'
+          import sys, pathlib, zipfile
+          root = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root / "archive.zip") as archive:
+              expected = {"evidence.json"} | {f"{kind}/{name}" for kind in ("historical", "candidate") for name in ("canonical-protected.js", "canonical-protected.js.map", "README.md")}
+              assert set(archive.namelist()) == expected and len(archive.namelist()) == len(expected)
+              archive.extractall(root)
+          PYTHON
+          # Reuse the attested historical archive; rebuild only the current candidate.
+          env -u DATABASE_URL -u GH_TOKEN AP24_PR_NUMBER=1063 AP24_EXPECTED_HEAD="$AP24_EXPECTED_HEAD" \
+            node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify-candidate "$dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL
+        id: ap24-http
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && steps.ap24-bundles.outcome == 'success'
+        env:
+          AP24_COMPILED_BUNDLE_DIR: ${{ steps.ap24-bundles.outputs.dir }}
+          AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          MINIFLARE_WORKERD_PATH: ${{ steps.ap24-runtime.outputs.path }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/ap24-compiled-matrix.log"
+          test -x "$MINIFLARE_WORKERD_PATH"
+          pnpm --filter @appbasis/app-ulc-linz exec vitest run --maxWorkers=1 ./test/p4-three-protected-modules-real-role.postgres.e2e.test.ts -t "V27 Worker-first: full canonical runtime starts on exact V26 and V27, rejects partial/count/ACL/fence drift" | tee "$output"
+          test "$(grep -c 'AP24 COMPILED HTTP MATRIX ' "$output")" = 1
+
+      # Retain exactly the already-tested synthetic build, not a second build,
+      # database dump, credentials or provider deployment. The final admission
+      # step remains fail-closed; a protected operator may review these bytes.
+      - name: Retain tested AP24 offline recovery candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && steps.ap24-http.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 Node 24
+        with:
+          name: ap24-tested-recovery-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ap24-verified-compiled/current-evidence.json
+            ${{ runner.temp }}/ap24-verified-compiled/current-candidate/canonical-protected.js
+            ${{ runner.temp }}/ap24-verified-compiled/current-candidate/canonical-protected.js.map
+            ${{ runner.temp }}/ap24-verified-compiled/current-candidate/README.md
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Report software verification and enforce separate transition admission
+        if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.number == 1063 }}
+        env:
+          AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          SOFTWARE_OUTCOME: ${{ steps.ap24-software.outcome }}
+          RUNTIME_OUTCOME: ${{ steps.ap24-runtime.outcome }}
+          BUNDLE_OUTCOME: ${{ steps.ap24-bundles.outcome }}
+          HTTP_OUTCOME: ${{ steps.ap24-http.outcome }}
+        run: node tooling/ulc-linz-transition-ci-report.mjs
+
   quality-gate:
     name: Quality gate
     needs: pr-scope
@@ -313,6 +435,23 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Reproduce historical AP24 Worker JS and candidate bundle (OFFLINE only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && github.event.pull_request.head.sha == '0362d9b0405fba9594464b8ded11d2c1da8115b0'
+        env:
+          AP24_PR_NUMBER: ${{ github.event.pull_request.number }}
+          AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify
+
+      - name: Retain synthetic offline AP24 bundle evidence for exact subsequent compatibility tests
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && github.event.pull_request.head.sha == '0362d9b0405fba9594464b8ded11d2c1da8115b0'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 Node 24
+        with:
+          name: ap24-v28-offline-bundles-${{ github.run_id }}
+          path: ${{ runner.temp }}/ap24-v28-bundle-evidence
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
 
       - name: Typecheck
         if: steps.ulc-ui-scope.outputs.run_cross_app_pg != 'false' && (github.event_name != 'push' || needs.pr-scope.result != 'success' || (needs.pr-scope.outputs.reuse_typecheck != 'full' && needs.pr-scope.outputs.reuse_typecheck != 'ulc'))
@@ -461,7 +600,7 @@ jobs:
         run: node --test ./tooling/ulc-linz-p02-j-privacy-inventory.test.mjs
 
       - name: Test ULC K2 isolated backup and restore policy (no provider access)
-        run: node --test ./tooling/ulc-linz-k2-backup-plan.test.mjs
+        run: node --test ./tooling/ulc-linz-k2-backup-plan.test.mjs ./tooling/ulc-linz-transition-ci-report.test.mjs
 
       - name: Guard actual ULC K2 offline restore workflow against external mutations
         run: node --test ./tooling/ulc-linz-k2-offline-restore-workflow.test.mjs

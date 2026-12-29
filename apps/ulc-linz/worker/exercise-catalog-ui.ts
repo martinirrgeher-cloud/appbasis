@@ -1395,7 +1395,7 @@ function applyExerciseCatalogOverviewPayload(payload) {
   exerciseCatalogCanEdit = edit;
   exerciseCatalogFeatures = { ...features, optionManagement: management };
   if(elements.exerciseCatalogOptionsManager)
-    elements.exerciseCatalogOptionsManager.hidden=!management;
+    elements.exerciseCatalogOptionsManager.hidden=!management || features.delegatedShared===true;
   exerciseCatalogItems = items.slice();
   exerciseCatalogGroups = groups.slice();
   if (typeof refreshTrainingBlockCatalogDependency === "function")
@@ -1636,9 +1636,9 @@ function prepareExerciseCatalogView() {
     elements.exerciseCatalogExport.disabled = exerciseCatalogBusy;
   }
   if (elements.exerciseCatalogImportOpen) {
-    elements.exerciseCatalogImportOpen.hidden = !exerciseCatalogCanEdit;
+    elements.exerciseCatalogImportOpen.hidden = !exerciseCatalogCanEdit || exerciseCatalogFeatures.delegatedShared===true;
     elements.exerciseCatalogImportOpen.disabled =
-      !exerciseCatalogCanEdit || exerciseCatalogBusy;
+      !exerciseCatalogCanEdit || exerciseCatalogBusy || exerciseCatalogFeatures.delegatedShared===true;
   }
   if (elements.exerciseCatalogNew) {
     elements.exerciseCatalogNew.hidden = !exerciseCatalogCanEdit;
@@ -3728,6 +3728,7 @@ elements.exerciseCatalogIncludeInactive?.addEventListener("change", () => {
 });
 elements.exerciseCatalogList?.addEventListener("click", handleExerciseCatalogListClick);
 elements.exerciseCatalogImportOpen?.addEventListener("click", () => {
+  if(exerciseCatalogFeatures.delegatedShared===true)return;
   if (!exerciseCatalogCanEdit || exerciseCatalogBusy) return;
   elements.exerciseCatalogImportFile?.click();
 });

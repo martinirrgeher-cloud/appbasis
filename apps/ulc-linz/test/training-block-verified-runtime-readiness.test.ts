@@ -1,3 +1,4 @@
+import { assertReadOnlyMetadataQueries } from "./support/read-only-metadata-sql.ts";
 import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
@@ -123,13 +124,7 @@ describe("P02-C verified plan/block runtime preflight", () => {
     expect(sql.queries[1]).toContain("trigger.tgenabled IN ('O', 'A')");
     expect(sql.queries[1]).toContain("(trigger.tgtype::integer & 23) = 23");
     expect(sql.queries[1]).toContain("ulc_linz_training_subject_write_fence()");
-    // The read-only metadata query must check the absence of TRUNCATE
-    // privileges, so the literal string '...TRUNCATE' is expected. Strip
-    // quoted SQL values and comments before checking actual SQL operators.
-    const structureOnly = (sql.queries[1] ?? "")
-      .replace(/'(?:''|[^'])*'/g, "''")
-      .replace(/--[^\n]*/g, "");
-    expect(structureOnly).not.toMatch(/\b(DELETE\s+FROM|UPDATE\s+public|INSERT\s+INTO|TRUNCATE|GRANT|DROP)\b/i);
+    assertReadOnlyMetadataQueries(sql.queries);
   });
 
   it("accepts only the complete 68-table catalog transition, never a partial guard", async () => {

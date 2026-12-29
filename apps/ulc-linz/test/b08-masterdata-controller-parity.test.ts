@@ -5,6 +5,7 @@ import { ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT } from "../worker/masterdata-c
 import { ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT } from "../worker/masterdata-editor-controller-script";
 
 /**
+ * AP24 intentionally adds subject-scoped athlete edit controls (no group administration).
  * AP14 changes the scoped person editor and catalog row actions.
  * Exact fingerprints of evaluated Masterdata controller JS (AP4.5 approved list-only filtering).
  * The B08 assembly order and authenticated module boundaries are preserved.
@@ -25,7 +26,7 @@ function beforeAP51(script: string): string {
 describe("B08 Masterdata controllers preserve original app script", () => {
   it.each([
     ["Stammdaten-Import und Traineridentität", ULC_MASTERDATA_CATALOG_CONTROLLER_SCRIPT, 50090, "38ba94ef069e82c1"],
-    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 53046, "609e85d53d93644b"],
+    ["Stammdaten-Dialoge und Formulare", ULC_MASTERDATA_EDITOR_CONTROLLER_SCRIPT, 53449, "9d5c8f027cc4dc44"],
   ] as const)("pins emitted content of %s", (_area, script, count, checksum) => {
     const historical = _area === "Stammdaten-Import und Traineridentität" ? beforeAP51(script) : script;
     expect(historical.length).toBe(count);

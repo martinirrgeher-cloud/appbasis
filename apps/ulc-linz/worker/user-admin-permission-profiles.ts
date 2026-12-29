@@ -5,19 +5,9 @@
  * "Funktionär" cannot grant organization-admin authority or bypass the
  * membership/subject authorization checks.
  */
-export const ULC_USER_ACCESS_MODULES = Object.freeze([
-  { key: "kindertraining", label: "Kindertraining" },
-  { key: "u12", label: "U12" },
-  { key: "u14", label: "U14" },
-  { key: "irrgeher", label: "Irrgeher" },
-  { key: "athletes", label: "Stammdaten" },
-  { key: "exercise_catalog", label: "Übungskatalog" },
-  { key: "training_blocks", label: "Trainingsblöcke" },
-  { key: "training_planning", label: "Trainingsplanung" },
-  { key: "training_documentation", label: "Trainingsdokumentation" },
-  { key: "countdown", label: "Countdown" },
-  { key: "videolab_statistics", label: "Statistik · Zeitmessung" },
-] as const);
+import { ULC_MODULE_ADMIN_OPTIONS } from "./module-access-policy";
+
+export const ULC_USER_ACCESS_MODULES = ULC_MODULE_ADMIN_OPTIONS;
 
 export type UlcUserSourceRole = "admin" | "trainer" | "athlete" | "parent" | "functionary";
 export type UlcUserAccessChoice = "none" | "view" | "edit";

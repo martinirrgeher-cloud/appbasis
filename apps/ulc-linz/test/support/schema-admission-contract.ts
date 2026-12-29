@@ -23,6 +23,7 @@ export function assertHistoricalAp15Admission(runtime: Runtime) {
 }
 
 export function assertDeclaredInventoryAdmission(runtime: Runtime) {
+  assertV28LegacyCompatibility(runtime);
   const profiles = registry.profiles;
   assert.ok(profiles.some(p=>p.version===26&&p.baseContract==="ap15"&&p.tableCount===78), "historical V26 profile");
   assert.ok(profiles.some(p=>p.version===27&&p.baseContract==="v27"&&p.tableCount===81), "historical V27 profile");
@@ -57,5 +58,23 @@ export function assertAdmissionPrerequisites(runtime: Runtime) {
           false, "profile "+profile.version+" missing/unsafe prerequisite "+i+" "+String(invalid));
       }
     }
+  }
+}
+
+// The compatibility-only profile is outside the release registry and cannot
+// satisfy the V28 feature seal. It must still match inventory and every base
+// probe, including rejection of a partial overlay on the predecessor.
+export function assertV28LegacyCompatibility(runtime: Runtime) {
+  const digest="53ef35feab23f5419a9d44c22e4bee3932f1cfe46c4035280dbd350b2882527f";
+  const v27=registry.profiles.find(p=>p.version===27)!;
+  assertAdmission(runtime,[82,true,true,true,true,true,true,true,digest,true],true,"exact compatibility-only V28");
+  for(const probe of [null,false,undefined])assertAdmission(runtime,[82,true,true,true,true,true,true,true,digest,probe],false,"missing V28 compatibility proof");
+  assertAdmission(runtime,[82,true,true,true,true,true,true,true,v27.inventorySha256,true],false,"foreign V28 inventory");
+  assertAdmission(runtime,[81,true,true,true,true,true,true,true,v27.inventorySha256,false],false,"partial V28 on V27");
+  assertAdmission(runtime,[81,true,true,true,true,true,true,true,v27.inventorySha256,true],false,"wrong V28 count");
+  for(let i=1;i<=7;i++){
+    const bad:Probe=[82,true,true,true,true,true,true,true,digest,true];
+    bad[i]=false;
+    assertAdmission(runtime,bad,false,"missing base proof "+i);
   }
 }

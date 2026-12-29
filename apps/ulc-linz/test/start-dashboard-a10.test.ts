@@ -11,7 +11,7 @@ describe("ULC A10 compact start dashboard", () => {
       .map(match => match[1]);
     expect(views).toEqual([
       "registration", "attendance", "training-plans", "training-documentation",
-      "exercise-catalog", "training-blocks", "countdown", "masterdata", "users",
+      "exercise-catalog", "training-blocks", "countdown", "useful", "masterdata", "users",
     ]);
     expect(home).toContain('class="dashboard-grid" aria-label="ULC Linz Funktionen"');
     // AP21.2 moves the existing quick guides to the central help dialog.
@@ -29,11 +29,13 @@ describe("ULC A10 compact start dashboard", () => {
   it("only exposes modules already permitted by the existing navigation checks", () => {
     for (const view of [
       "registration", "attendance", "training-plans", "training-documentation",
-      "exercise-catalog", "training-blocks", "countdown", "masterdata", "users",
+      "exercise-catalog", "training-blocks", "countdown", "useful", "masterdata", "users",
     ]) {
       expect(home).toMatch(new RegExp('<article[^>]*(?:data-dashboard-view="' + view + '"[^>]*hidden|hidden[^>]*data-dashboard-view="' + view + '")'));
     }
     expect(ULC_LINZ_APP_SCRIPT).toContain('card.hidden = !isAppNavigationAvailable(card.dataset.dashboardView || "")');
+    expect(home).toContain('data-open-view="useful"');
+    expect(ULC_LINZ_APP_SCRIPT).toContain('if (section === "useful") return masterdataReady || videoLabConnectionReady || videoLabStatisticsReady;');
     expect(home).not.toMatch(/data-role=|data-new-permission=|data-dashboard-role=/);
   });
 

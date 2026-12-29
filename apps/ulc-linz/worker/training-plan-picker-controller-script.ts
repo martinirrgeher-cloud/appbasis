@@ -36,7 +36,7 @@ export const ULC_TRAINING_PLAN_PICKER_SCRIPT = `async function openTrainingPlanP
     trainingPlanPickerLoading = true;
     renderTrainingPlanPicker();
     try {
-      const payload = await requestJson("/api/modules/exercise-catalog");
+      const payload = await requestJson(typeof trainingPlanDelegatedSubject!=="undefined"&&trainingPlanDelegatedSubject?"/api/modules/training-plans/exercise-options":"/api/modules/exercise-catalog");
       if (generation !== trainingPlanSessionGeneration) return;
       const items = payload?.catalog?.items;
       const vocabulary = payload?.catalog?.vocabulary;

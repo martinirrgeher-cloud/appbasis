@@ -255,17 +255,27 @@ export function assertK03cAdmissionBoundaries(trees) {
       "signed Production DELETE denial absent: " + file);
     assert.ok(canonical.includes(LEGACY_DENIAL),
       "canonical default DELETE denial absent: " + file);
-    // Every invocation must carry the same named metadata contract.
-    // Generic registry additions do not change this wiring or its tests.
+    // Retain the historical positional prefix, but discover additive shared
+    // probes from the actual metadata projections. Their names must be
+    // forwarded in BOTH admission calls, with no omission or duplication.
+    // The existing native behavior matrix and real PG role tests prove the
+    // decision itself; this guard only checks the module's wiring.
     const calls=[...canonical.matchAll(/\b(isUlcCurrentSchemaAccepted|isUlcT54SchemaAccepted)\(([^()]*)\)/g)];
     const requiredFields=["public_tables","t29_option_schema_ready","videolab_schema_ready",
       "videolab_selection_ready","videolab_statistics_ready","role_profiles_ready","ap15_schema_ready",
       "v27_schema_ready","public_table_inventory_sha256"].map(field=>"row?."+field);
-    const validCalls=calls.length===2&&new Set(calls.map(call=>call[1])).size===2&&calls.every(call=>{
+    const projected=[...canonical.matchAll(/(?:\$\{[A-Z0-9_]+\}|[A-Z0-9_]+\s*\+\s*")\s+AS\s+([a-z0-9_]+),/g)]
+      .map(match=>"row?."+match[1]);
+    const expected=new Set([...requiredFields,...projected]);
+    const metadataCalls=calls.map(call=>{
       const args=call[2].split(",").map(arg=>arg.trim());
-      const metadata=call[1]==="isUlcT54SchemaAccepted"?args.slice(1):args;
-      return JSON.stringify(metadata)===JSON.stringify(requiredFields);
+      return call[1]==="isUlcT54SchemaAccepted"?args.slice(1):args;
     });
+    const validCalls=calls.length===2&&new Set(calls.map(call=>call[1])).size===2&&
+      metadataCalls.every(metadata=>metadata.length===expected.size&&
+        new Set(metadata).size===expected.size&&metadata.every(arg=>expected.has(arg))&&
+        requiredFields.every((field,i)=>metadata[i]===field))&&
+      metadataCalls[0].every((arg,i)=>arg===metadataCalls[1][i]);
     assert.ok(canonical.includes("ULC_AP15_SCHEMA_PROBE_SQL") &&
       canonical.includes("AS ap15_schema_ready,") &&
       canonical.includes("ULC_V27_RUNTIME_PROBE_SQL") && canonical.includes("AS v27_schema_ready,") &&
@@ -290,7 +300,7 @@ export function assertK03cAdmissionBoundaries(trees) {
       canonicalDoc.includes(TRUNCATE_DENIED) &&
       canonicalDoc.includes(LEGACY_DENIAL) &&
       canonicalDoc.includes('row?.database_name !== (target==="stage" ?') &&
-      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production", row?.public_tables, row?.t29_option_schema_ready, row?.videolab_schema_ready, row?.videolab_selection_ready, row?.videolab_statistics_ready, row?.role_profiles_ready, row?.ap15_schema_ready, row?.v27_schema_ready, row?.public_table_inventory_sha256)') &&
+      canonicalDoc.includes('target!=="production" && !isUlcT54SchemaAccepted(target==="stage"?"preview":"production",') &&
       canonicalDoc.includes('assertUlcTrainingDocumentationT54StageReadiness'),
     "canonical Stage/Production documentation guards are not isolated");
 }
@@ -367,7 +377,8 @@ test("B36 canonical source guards reject simulated unsafe Stage/Production varia
   // from every protected entrypoint. A single correct call cannot mask a
   // second call that has dropped a probe or the exact inventory.
   for(const file of READINESS){
-    for(const field of ["ap15_schema_ready","v27_schema_ready","public_table_inventory_sha256"]){
+    const projected=[...canonical.get(file).matchAll(/(?:\$\{[A-Z0-9_]+\}|[A-Z0-9_]+\s*\+\s*")\s+AS\s+([a-z0-9_]+),/g)].map(match=>match[1]);
+    for(const field of new Set(["ap15_schema_ready","v27_schema_ready","public_table_inventory_sha256",...projected])){
       const mutated=new Map(canonical);
       const original=mutated.get(file);
       const absent=original.replace(", row?."+field,"");

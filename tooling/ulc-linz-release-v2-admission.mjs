@@ -1,3 +1,4 @@
+import {assertV28NotGenericallyAdmitted} from "./ulc-linz-v28-source-fence.mjs";
 import {V27_MODE,verifyV27Admission} from "./ulc-linz-production-only-v27.mjs";
 /**
  * V2 admission: one independently reviewed squash PR since the last signed
@@ -1164,6 +1165,7 @@ export function admitV2Release({baseline,mainSha,pr,compare,changes,
     baseline.environment==="ulc-linz-production-only-evidence"&&
     baseline.sourceSha!==mainSha,
     "signed previous release and new main must be distinct");
+  assertV28NotGenericallyAdmitted({pr,changes});
   const v27=v27Evidence!==undefined;
   if(v27){
     must(!maintenanceEvidence&&!additiveEvidence&&!ap13Evidence&&!ap131Evidence&&!ap132Evidence&&!ap17Evidence&&!presentation,"V27 evidence must be isolated");

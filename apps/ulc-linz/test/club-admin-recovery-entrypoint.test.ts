@@ -41,5 +41,7 @@ describe("Protected ULC admin recovery Node entrypoints", () => {
       },
     );
     expect(output.trim()).toBe("");
-  });
+    // The subprocess already has a hard 30 s bound. Allow its result to
+    // settle under concurrent CI typechecking instead of timing out at 5 s.
+  }, 35_000);
 });

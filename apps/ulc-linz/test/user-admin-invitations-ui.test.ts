@@ -289,7 +289,7 @@ it("keeps trainer choice disabled when the roster refresh fails", async () => {
   expect(showMessage).toHaveBeenCalledWith({}, "Trainer und Athleten konnten nicht geladen werden.");
 });
 
-it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while preserving all eleven selectors", () => {
+it("groups all modules by purpose while preserving all eleven selectors and separate role change", () => {
   const script = ULC_USER_ADMIN_SCRIPT;
   const start = script.indexOf("function userAdminAccessChoices() {");
   const end = script.indexOf("\nasync function saveUserAdminAccess(", start);
@@ -337,11 +337,11 @@ it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while pr
   )({ createElement: element }, elements, snapshot) as { renderUserAdminAccess: () => void; applyUserAdminPermissionProfile: () => void; userAdminAccessChangeCount: () => number };
   render.renderUserAdminAccess();
   const headings = accessList.children.filter(child => child.tag === "h3");
-  expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Weitere Module"]);
+  expect(headings.map(child => child.textContent)).toEqual(["Anwesenheit", "Training", "Organisation", "VideoLab"]);
   expect(headings.every(child => child.className === "user-admin-access-group-heading")).toBe(true);
   const rows = accessList.children.filter(child => child.tag === "div" && child.className === "user-admin-access-row");
   // Role change is a distinct action, not an additional module selector.
-  const rolePanels = accessList.children.filter(child => child.tag === "div" && child.className === "card");
+  const rolePanels = accessList.children.filter(child => child.tag === "div" && child.className === "card user-admin-role-change-panel");
   expect(rolePanels).toHaveLength(1);
   expect(rolePanels[0]?.children.map(child => child.textContent)).toEqual(["Rolle ändern", "Zum Athleten wechseln"]);
   expect(accessList.querySelectorAll("[data-user-access-module]")).toHaveLength(11);
@@ -350,7 +350,10 @@ it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while pr
   expect(rows.map(row => [
     row.children[1]?.dataset.userAccessModule,
     row.children[0]?.textContent,
-  ])).toEqual(ULC_USER_ACCESS_MODULES.map(module => [module.key, module.label]));
+  ])).toEqual([
+    "kindertraining", "u12", "u14", "irrgeher", "exercise_catalog", "training_blocks",
+    "training_planning", "training_documentation", "countdown", "athletes", "videolab_statistics",
+  ].map(key => [key, ULC_USER_ACCESS_MODULES.find(module => module.key === key)?.label]));
   expect(rows.slice(0, 4).map(row => row.children[0]?.textContent)).toEqual([
     "Kindertraining", "U12", "U14", "Irrgeher",
   ]);
@@ -358,7 +361,7 @@ it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while pr
   expect(rows[0]?.children[1]?.value).toBe("none");
   expect(rows[2]?.children[1]?.value).toBe("none");
   expect(accessList.children[0]?.textContent).toBe("Anwesenheit");
-  expect(accessList.children[5]?.textContent).toBe("Weitere Module");
+  expect(accessList.children[5]?.textContent).toBe("Training");
   expect(elements.accessSave.disabled).toBe(true);
   expect(elements.profileStatus.textContent).toContain("Individuelle");
   const u12 = rows[1]!;
@@ -380,17 +383,17 @@ it("groups attendance permissions as Kindertraining, U12, U14, Irrgeher while pr
   for (const role of ["admin", "parent", "functionary"]) {
     snapshot.sourceRole = role;
     render.renderUserAdminAccess();
-    expect(accessList.children.filter(child => child.className === "card")).toHaveLength(0);
+    expect(accessList.children.filter(child => child.className === "card user-admin-role-change-panel")).toHaveLength(0);
     expect(accessList.querySelectorAll("[data-user-access-module]")).toHaveLength(11);
   }
   snapshot.sourceRole = "trainer";
   snapshot.editable = false;
   render.renderUserAdminAccess();
-  expect(accessList.children.filter(child => child.className === "card")).toHaveLength(0);
+  expect(accessList.children.filter(child => child.className === "card user-admin-role-change-panel")).toHaveLength(0);
   snapshot.sourceRole = "athlete";
   snapshot.editable = true;
   render.renderUserAdminAccess();
-  expect(accessList.children.filter(child => child.className === "card")[0]?.children[1]?.textContent).toBe("Zum Trainer wechseln");
+  expect(accessList.children.filter(child => child.className === "card user-admin-role-change-panel")[0]?.children[1]?.textContent).toBe("Zum Trainer wechseln");
   expect(accessList.children.some(child => child.textContent === "VideoLab-Berechtigungen sind derzeit nicht verfügbar.")).toBe(true);
 
 });

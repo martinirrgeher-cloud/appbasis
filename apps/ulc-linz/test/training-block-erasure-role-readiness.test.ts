@@ -1,3 +1,4 @@
+import { assertReadOnlyMetadataQueries } from "./support/read-only-metadata-sql.ts";
 import { describe, expect, it } from "vitest";
 import {
   assertUlcDedicatedBlockErasureRoleReady,
@@ -75,8 +76,7 @@ describe("P02 dedicated erasure SQL role: offline control-plane proof", () => {
     expect(h.queries[1]).toContain(
       "'public.appbasis_training_block_usage_subject','INSERT'");
     expect(h.queries[1]).toContain("other_writable_tables");
-    const shape = h.queries[1]!.replace(/'(?:''|[^'])*'/g, "''");
-    expect(shape).not.toMatch(/\b(?:GRANT|REVOKE|CREATE ROLE|INSERT INTO|DELETE FROM|UPDATE\s+public)\b/i);
+    assertReadOnlyMetadataQueries(h.queries);
   });
 
   it("requires the exact independent Preview login in Preview", async () => {

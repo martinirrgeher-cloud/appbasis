@@ -1,3 +1,4 @@
+import {assertV28IsolatedRehearsal} from "./ulc-linz-v28-isolated-rehearsal.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -438,6 +439,8 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await query(ulcOfflineRestoreFenceAclSql());
     assert.equal(await backupReady(),true,"reconstruct fixed denials before both schema gates");
     assert.equal(await verified(),true);
+    await assertV28IsolatedRehearsal({db,admin,databaseUrl:DATABASE_URL,dbName});
+    assert.equal(await verified(),true,"V27 legacy gate after V28 fixture teardown");
     await query("ALTER TABLE public.ulc_linz_user_role_change DROP CONSTRAINT ulc_linz_user_role_change_previous_athlete_id_fkey");
     assert.equal(await verified(),false,"missing subject-erasure FK");
     assert.equal(await backupReady(),false);
