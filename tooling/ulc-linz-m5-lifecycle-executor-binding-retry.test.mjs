@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { appendFile, cp, mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -344,4 +345,61 @@ test("rejects unknown V28 executor or protected dependency bytes before reading 
       await cp(path,join(root,path));
     }
   } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test("rejects unknown V28 workflow or credential adapter before any live evidence read",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"ulc-lifecycle-boundary-"));
+  const worker="apps/ulc-linz/worker";
+  const workflow=".github/workflows/m5-ulc-protected-lifecycle-operations.yml";
+  const adapter=worker+"/protected-lifecycle-credential-operation.ts";
+  const dependencies=["ulc-linz-v27-protected-acl.mjs","ulc-linz-v27-retention-hyperdrive.mjs"];
+  try{
+    await mkdir(join(root,"apps/ulc-linz"),{recursive:true});
+    await mkdir(join(root,".github/workflows"),{recursive:true});
+    await mkdir(join(root,"tooling"),{recursive:true});
+    await cp(worker,join(root,worker),{recursive:true});
+    await cp(workflow,join(root,workflow));
+    for(const file of dependencies)await cp("tooling/"+file,join(root,"tooling",file));
+    for(const [path,reason] of [[workflow,/workflow baseline drifted/],[adapter,/credential adapter baseline drifted/]]){
+      await appendFile(join(root,path),"\n# unreviewed bytes\n");
+      let calls=0;
+      await assert.rejects(verifyUlcLinzM5LifecycleExecutorBinding(root,{
+        fetchImpl:async()=>{calls++;throw Error("unexpected live evidence read");},
+        now:()=>NOW,sleep:async()=>{},
+      }),reason);
+      assert.equal(calls,0);
+      await cp(path,join(root,path));
+    }
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test("protected lifecycle workflow preserves independent V28 commit outcome and still fails closed", async()=>{
+  const workflow=await readFile(".github/workflows/m5-ulc-protected-lifecycle-operations.yml","utf8");
+  const marker="RESULT_PATH=\"$body\" OPERATION=\"$OPERATION\" HTTP_STATUS=\"$status\" node --input-type=module <<'NODE'";
+  const lines=workflow.split("\n"), start=lines.findIndex(line=>line.trim()===marker);
+  assert.ok(start>=0);
+  const end=lines.findIndex((line,i)=>i>start&&line.trim()==="NODE");
+  assert.ok(end>start);
+  const parser=lines.slice(start+1,end).map(line=>line.slice(10)).join("\n");
+  const root=await mkdtemp(join(tmpdir(),"ulc-v28-retention-result-"));
+  try{
+    const body=join(root,"result.json"),summary=join(root,"summary.txt");
+    const complete={status:"completed",deferredAthleteCount:0,deletedCount:0,exceptionCount:0,purgedAppDeletionMarkers:0,purgedIdentityDeletionTombstones:0,purgedLifecycleAuditEvents:0};
+    for(const [http,operation,payload,ok,reported] of [
+      ["200","preflight",{status:"verified"},true,""],
+      ["200","retention",{...complete,v28MetadataRetention:{status:"committed",count:0}},true,"affected rows 0"],
+      ["200","retention",{...complete,v28MetadataRetention:{status:"not-applicable"}},true,"NOT-APPLICABLE"],
+      ["503","retention",{status:"failed",v28MetadataRetention:{status:"committed",count:4}},false,"affected rows 4"],
+      ["503","retention",{status:"failed",v28MetadataRetention:{status:"unknown"}},false,"UNKNOWN"],
+      ["200","retention",{...complete,v28MetadataRetention:{status:"unknown"}},false,"UNKNOWN"],
+      ["200","retention",{...complete,v28MetadataRetention:{status:"committed",count:-1}},false,"UNKNOWN"],
+      ["200","retention",complete,false,"UNKNOWN"],
+    ]){
+      await writeFile(body,JSON.stringify(payload));await writeFile(summary,"");
+      const run=spawnSync(process.execPath,["--input-type=module","-e",parser],{env:{...process.env,RESULT_PATH:body,GITHUB_STEP_SUMMARY:summary,OPERATION:operation,HTTP_STATUS:http},encoding:"utf8"});
+      assert.equal(run.status===0,ok,run.stderr);
+      const report=await readFile(summary,"utf8");assert.ok(report.includes(reported),report);
+      if(http==="503")assert.match(report,/FAILED/);
+    }
+  }finally{await rm(root,{recursive:true,force:true});}
 });

@@ -37,7 +37,9 @@ const V28_EXECUTOR_SOURCE_PATHS = Object.freeze([
   "apps/ulc-linz/worker/trainer-identity-admin-access.ts",
   "apps/ulc-linz/worker/authorization.ts",
 ]);
-const V28_EXECUTOR_SOURCE_SHA256 = "cb66764c67503768cf184775f9c14f209febe4ce2d0d1159f7b9a4a4c03194b9";
+const V28_EXECUTOR_SOURCE_SHA256 = "34a0c7ff62166f0bb64348a9a0b86d434b7ad6e90012386ac47688cc71cdc523";
+const V28_WORKFLOW_GIT_BLOB_SHA = "9d0425cc388a8fa2edf94b0ec2bedcdc1a747f66";
+const V28_CREDENTIAL_ADAPTER_GIT_BLOB_SHA = "35089fd1eb73aa00c212ba9c37386509b31a6391";
 const CREDENTIAL_ADAPTER_GIT_BLOB_SHA =
   "ce2d1e47cd400f269daf8f36fb8a2c98923c1ad1";
 const GITHUB_API_BASE_URL = "https://api.github.com";
@@ -172,16 +174,16 @@ export async function verifyUlcLinzM5LifecycleExecutorBinding(
     readFile(join(root, PUBLIC_ENTRYPOINT_PATH), "utf8"),
   ]);
 
-  if (gitBlobSha(workflow) !== WORKFLOW_GIT_BLOB_SHA) {
+  const version=await verifyProtectedLifecycleExecutorVersion(root, executor);
+  if (gitBlobSha(workflow) !== (version===28 ? V28_WORKFLOW_GIT_BLOB_SHA : WORKFLOW_GIT_BLOB_SHA)) {
     throw new Error("ULC protected lifecycle workflow baseline drifted.");
   }
-  await verifyProtectedLifecycleExecutorVersion(root, executor);
   for (const [path, expected] of V27_EXECUTOR_DEPENDENCIES) {
     if (gitBlobSha(await readFile(join(root,path),"utf8")) !== expected) {
       throw new Error("ULC V27 protected lifecycle dependency baseline drifted.");
     }
   }
-  if (gitBlobSha(credentialAdapter) !== CREDENTIAL_ADAPTER_GIT_BLOB_SHA) {
+  if (gitBlobSha(credentialAdapter) !== (version===28 ? V28_CREDENTIAL_ADAPTER_GIT_BLOB_SHA : CREDENTIAL_ADAPTER_GIT_BLOB_SHA)) {
     throw new Error("ULC protected lifecycle credential adapter baseline drifted.");
   }
   if (!REQUIRED_WORKFLOW_ANCHORS.every((anchor) => workflow.includes(anchor))) {

@@ -1,6 +1,6 @@
 import { assertProtectedRetentionBinding } from "./protected-retention-binding";
 import { assertV27RetentionReady } from "./athlete-v27-privacy";
-import { assertV28ProtectedPrivacyReady, purgeExpiredV28DelegationMetadata } from "./athlete-v28-protected-privacy";
+import { assertV28ProtectedPrivacyReady, purgeExpiredV28DelegationMetadata, runV28RetentionWithOutcome, type V28MetadataRetentionOutcome } from "./athlete-v28-protected-privacy";
 import { V28_TABLE, V28_MEMBERSHIP_INDEX } from "./v28-schema-contract";
 import { createUlcLinzTrainerIdentityAdminAccessService } from "./trainer-identity-admin-access";
 import type { AthleteAccessSql } from "./athlete-videolab-access";
@@ -25,11 +25,12 @@ export interface UlcLinzProtectedLifecycleOptions {
   readonly baseURL: string;
   readonly secret: string;
   readonly administrativeSessionToken: string;
+  readonly onV28RetentionOutcome?: (outcome:V28MetadataRetentionOutcome)=>void;
 }
 
 export interface UlcLinzProtectedLifecycleOperations {
   verifyBinding(): Promise<void>;
-  runRetention(): Promise<UlcLinzRetentionRunResult>;
+  runRetention(): Promise<UlcLinzRetentionRunResult & {readonly v28MetadataRetention?:V28MetadataRetentionOutcome}>;
   exportV27Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>):ReturnType<typeof exportV27Account>;
   exportV28Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>):ReturnType<typeof import("./athlete-v28-protected-operator").exportV28CombinedAccount>;
   close(): Promise<void>;
@@ -200,10 +201,15 @@ export async function createUlcLinzProtectedLifecycleOperations(
           const admin=await createUlcLinzTrainerIdentityAdminAccessService({
             sql: lifecycleClient,permissions,memberships:scopes,subjectScopes:scopes,
           }).assertAdminAccess(current);
-          await purgeExpiredV28DelegationMetadata(connection.client as unknown as AthleteAccessSql,options.runtimeRole,current,{
-            confirmation:"PURGE-ULC-V28-ORG-METADATA",organizationId:admin.organizationId,
-          });
+          return runV28RetentionWithOutcome(
+            ()=>purgeExpiredV28DelegationMetadata(connection.client as unknown as AthleteAccessSql,options.runtimeRole,current,{
+              confirmation:"PURGE-ULC-V28-ORG-METADATA",organizationId:admin.organizationId,
+            }),
+            ()=>runUlcLinzRetention(dependencies),
+            outcome=>options.onV28RetentionOutcome?.(outcome),
+          );
         }
+        options.onV28RetentionOutcome?.(Object.freeze({status:"not-applicable"}));
         return runUlcLinzRetention(dependencies);
       },
       async close() {
