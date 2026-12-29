@@ -8,13 +8,12 @@ import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} fr
 import {tmpdir} from "node:os";
 import {dirname,join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
+import {historicalV27PinnedEntries,historicalV27SourcePath,V27_HISTORICAL_WORKFLOW} from "./ulc-linz-v27-historical-pins.ts";
 
 const ROOT=fileURLToPath(new URL("../../",import.meta.url));
 const CONTRACT="apps/ulc-linz/proposals/athlete-module-access/compatibility.json";
-const WORKFLOW=".github/workflows/m5-ulc-protected-lifecycle-operations.yml";
-const ARCHIVE="tooling/test-fixtures/ulc-linz-v27-lifecycle-workflow.yml.txt";
+const {path:WORKFLOW,archive:ARCHIVE,sha256:historicalWorkflowSha256}=V27_HISTORICAL_WORKFLOW;
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
-const historicalWorkflowSha256="cb849c5866d2724066865af605e5e7aae501c9637a70c402cf12b8fcc3efeff5";
 
 export function currentV27WorkflowMatches(){
   return digest(readFileSync(join(ROOT,WORKFLOW)))===historicalWorkflowSha256;
@@ -26,10 +25,12 @@ export async function withHistoricalV27Source(check){
   const archive=readFileSync(join(ROOT,ARCHIVE));
   assert.equal(digest(archive),historicalWorkflowSha256);
   const root=mkdtempSync(join(tmpdir(),"ulc-v27-historical-source-"));
-  function copy(path){
+  function copy(path,destination=path){
     assert.match(path,/^[a-zA-Z0-9_./-]+$/);
     assert.ok(!path.startsWith("/")&&!path.includes(".."));
-    const target=join(root,path);
+    assert.match(destination,/^[a-zA-Z0-9_./-]+$/);
+    assert.ok(!destination.startsWith("/")&&!destination.includes(".."));
+    const target=join(root,destination);
     mkdirSync(dirname(target),{recursive:true});
     copyFileSync(join(ROOT,path),target);
   }
@@ -47,11 +48,8 @@ export async function withHistoricalV27Source(check){
       "apps/ulc-linz/worker/role-profile-schema-readiness.ts",
       "apps/ulc-linz/worker/v28-schema-contract.ts",
       "apps/ulc-linz/worker/v28-privacy-sql.ts"])copy(path);
-    for(const entry of [c.canonicalManifest,c.independentInventory,...c.predecessorContracts,
-      ...c.predecessorOverlays,c.migration,c.aclContract,c.privacyOverlay,c.restoreStructure,
-      c.runtimeSchemaContract,c.releaseReadiness,c.protectedAclPlan,c.retentionBinding,
-      c.retentionHyperdrive,c.retentionWorkflow])copy(entry.path);
-    writeFileSync(join(root,WORKFLOW),archive);
+    for(const entry of historicalV27PinnedEntries(c))
+      copy(historicalV27SourcePath(entry),entry.path);
     const readiness=await import(pathToFileURL(join(root,"tooling/ulc-linz-v27-release-readiness.mjs")).href);
     const admission=await import(pathToFileURL(join(root,"tooling/ulc-linz-production-only-v27.mjs")).href);
     await check({readiness,admission,replaceWorkflow:bytes=>writeFileSync(join(root,WORKFLOW),bytes)});
