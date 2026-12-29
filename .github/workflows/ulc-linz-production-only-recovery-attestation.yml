@@ -8,8 +8,24 @@ on:
         description: Independently reviewed exact main commit
         required: true
         type: string
+      pr_number:
+        description: PR number of the tested candidate
+        required: true
+        type: string
+      candidate_sha:
+        description: Exact reviewed candidate HEAD (40 hex)
+        required: true
+        type: string
+      ci_run_id:
+        description: Successful CI run ID (not run number)
+        required: true
+        type: string
+      artifact_id:
+        description: Existing recovery artifact ID
+        required: true
+        type: string
       confirmation:
-        description: Type ULC-AP26-RECOVERY-ATTEST-7623
+        description: Type ULC-RECOVERY-ATTEST
         required: true
         type: string
 
@@ -22,7 +38,7 @@ concurrency:
 
 jobs:
   attest:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.expected_head_sha == github.sha && inputs.confirmation == 'ULC-AP26-RECOVERY-ATTEST-7623'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.expected_head_sha == github.sha && inputs.confirmation == 'ULC-RECOVERY-ATTEST'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Must be confirmed independently to require approval before dispatch.
@@ -43,6 +59,10 @@ jobs:
       - name: Read exact existing CI metadata and archive; verify without executing artifact
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -52,13 +72,22 @@ jobs:
           dir="$RUNNER_TEMP/ulc-ap26-recovery"
           mkdir "$dir"
           repo=repos/martinirrgeher-cloud/appbasis
-          gh api "$repo/pulls/1063" > "$dir/pr.json"
-          gh api "$repo/actions/runs/52276665901" > "$dir/run.json"
-          gh api "$repo/actions/runs/52276665901/jobs?per_page=100" > "$dir/jobs.json"
-          gh api "$repo/actions/runs/52276665901/artifacts?per_page=100" > "$dir/artifacts.json"
-          gh api --allow-escape-sequences "$repo/actions/jobs/161666574001/logs" > "$dir/job.log"
-          gh api --allow-escape-sequences "$repo/actions/artifacts/18042462766/zip" > "$dir/recovery.zip"
-          python3 tooling/ulc-linz-production-only-recovery-attestation.py prepare --directory "$dir"
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$CI_RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          gh api "$repo/pulls/$PR_NUMBER" > "$dir/pr.json"
+          gh api "$repo/actions/runs/$CI_RUN_ID" > "$dir/run.json"
+          gh api "$repo/actions/runs/$CI_RUN_ID/jobs?per_page=100" > "$dir/jobs.json"
+          gh api "$repo/actions/runs/$CI_RUN_ID/artifacts?per_page=100" > "$dir/artifacts.json"
+          gh api --paginate --slurp "$repo/issues/$PR_NUMBER/comments?per_page=100" | jq 'add' > "$dir/comments.json"
+          job_id=$(jq -er '[.jobs[] | select(.name == "Identity PostgreSQL E2E")] | select(length == 1) | .[0].id' "$dir/jobs.json")
+          [[ "$job_id" =~ ^[1-9][0-9]{0,15}$ ]]
+          gh api --allow-escape-sequences "$repo/actions/jobs/$job_id/logs" > "$dir/job.log"
+          gh api --allow-escape-sequences "$repo/actions/artifacts/$ARTIFACT_ID/zip" > "$dir/recovery.zip"
+          python3 tooling/ulc-linz-production-only-recovery-attestation-reusable.py prepare \
+            --directory "$dir" --pr "$PR_NUMBER" --candidate-sha "$CANDIDATE_SHA" \
+            --run-id "$CI_RUN_ID" --artifact-id "$ARTIFACT_ID"
       - name: GitHub OIDC attest the verified existing ZIP (not original build provenance)
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # verified actions/attest v4 tag
@@ -72,13 +101,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 tooling/ulc-linz-production-only-recovery-attestation.py verify \
-            --zip "$RUNNER_TEMP/ulc-ap26-recovery/recovery.zip" \
+          python3 tooling/ulc-linz-production-only-recovery-attestation-reusable.py verify \
+            --directory "$RUNNER_TEMP/ulc-ap26-recovery" --pr "$PR_NUMBER" \
+            --candidate-sha "$CANDIDATE_SHA" --run-id "$CI_RUN_ID" --artifact-id "$ARTIFACT_ID" \
             --bundle "$BUNDLE_PATH" --trusted-main-sha "$GITHUB_SHA"
       - name: Destroy transient files
         if: always()
         shell: bash
         run: rm -rf -- "$RUNNER_TEMP/ulc-ap26-recovery"
+
