@@ -57,14 +57,22 @@ def archive(path, zip_sha, size, source):
 
 
 def reviewed(comments, source):
-    # Only the existing GitHub bot result is read; never request another review.
-    states = []
-    for c in comments:
-        if c["user"].get("login") == "chatgpt-codex-connector[bot]" and c["user"].get("type") == "Bot":
-            for value in re.findall(r"<!-- codex-review-state:v1 (\{[^\n]*\}) -->", c["body"]):
-                states.append(json.loads(value)["code_review"])
-    require(len(states) == 1 and states[0]["commit_sha"] == source and states[0]["status"] == "completed"
-            and states[0]["has_any_findings"] is False and states[0]["has_unresolved_findings"] is False,
+    # Mirror reviewOk in ulc-linz-release-v2-admission.mjs: GitHub's
+    # paginated issue-comment list is in ascending ID order. Superseded
+    # summaries remain in history; only the latest authenticated state counts.
+    prefix = "<!-- codex-review-state:v1 "
+    reports = [c["body"] for c in comments
+               if c["user"].get("login") == "chatgpt-codex-connector[bot]"
+               and c["user"].get("type") == "Bot" and prefix in c["body"]]
+    require(bool(reports), "no existing authenticated review")
+    latest = reports[-1]
+    matches = re.findall(r"<!-- codex-review-state:v1 (\{[^\n]*\}) -->", latest)
+    require(latest.count(prefix) == len(matches) == 1, "malformed or ambiguous latest review")
+    data = json.loads(matches[0])
+    state = data.get("code_review") if isinstance(data, dict) else None
+    require(isinstance(state, dict) and state.get("commit_sha") == source
+            and state.get("status") == "completed" and state.get("has_any_findings") is False
+            and state.get("has_unresolved_findings") is False,
             "no completed clean existing review of selected source")
 
 

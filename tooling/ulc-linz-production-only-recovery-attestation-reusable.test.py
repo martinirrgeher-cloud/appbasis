@@ -110,6 +110,29 @@ class ReusableAttestationTest(unittest.TestCase):
         self.put("comments",data)
         with self.assertRaises(ValueError): self.bind()
 
+    def test_superseded_reviews_use_latest_authenticated_summary(self):
+        clean = self.get("comments")[0]
+        def summary(source, status="completed", findings=False, unresolved=False):
+            return {**clean, "body":"<!-- codex-review-state:v1 "+json.dumps({"code_review":{
+                "commit_sha":source,"status":status,"has_any_findings":findings,
+                "has_unresolved_findings":unresolved}})+" -->"}
+        old = summary("b"*40, findings=True, unresolved=True)
+        self.put("comments",[old,clean])
+        self.assertEqual(self.bind()["sourceSha"],SOURCE)
+        # A newer untrusted comment must not replace the authenticated summary.
+        impersonator = {**old,"user":{"login":"chatgpt-codex-connector[bot]","type":"User"}}
+        self.put("comments",[old,clean,impersonator])
+        self.assertEqual(self.bind()["sourceSha"],SOURCE)
+        # Never search backwards for an older PASS when the latest bot state blocks.
+        for latest in (old,summary(SOURCE,status="in_progress"),
+                       summary(SOURCE,findings=True,unresolved=True),
+                       summary(SOURCE,unresolved=True),
+                       {**clean,"body":"<!-- codex-review-state:v1 invalid -->"},
+                       {**clean,"body":clean["body"]+"\n"+clean["body"]}):
+            with self.subTest(latest=latest["body"]):
+                self.put("comments",[old,clean,latest])
+                with self.assertRaises(ValueError): self.bind()
+
     def test_expired_or_tampered_archive(self):
         data=self.get("artifacts");data["artifacts"][0]["expired"]=True
         self.put("artifacts",data)
