@@ -7,6 +7,8 @@ import {verifyT41PinnedBackupJobs} from "./ulc-linz-t41-production-evidence.mjs"
 import {verifyK2RestoreAdmission,readK2RestoreMarker} from "./ulc-linz-production-only-restore-admission.mjs";
 import {ulcReleaseBackupPlan} from "./ulc-linz-k2-backup-plan.mjs";
 import {assessV28RunEvidence,buildV28TransitionPlan} from "./ulc-linz-v28-admission-candidate.mjs";
+import {assertV28WorkerFirstMatrix} from "./ulc-linz-production-only-v28-http-matrix.mjs";
+export {assertV28WorkerFirstMatrix};
 const must=(v,why)=>{if(!v)throw Error("V28 WORKER-FIRST STOP: "+why);};
 const sha=v=>typeof v==="string"&&/^[a-f0-9]{40}$/.test(v);
 const hex=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
@@ -64,21 +66,6 @@ export function verifyV28WorkerFirstCompiled({reviewHead,run,job,log,now=Date.no
     candidateJsFileSha256:binding.candidateJsSha256,
     candidateJsManifestSha256:hash(JSON.stringify([{path:"canonical-protected.js",hash:binding.candidateJsSha256}])),manifestSha256:binding.manifestSha256,
     planSha256:binding.planSha256,allowsLegacyRollback:false,allowsRelease:false,allowsMigration:false});
-}
-/** Extra HTTP contract not inferred from generic matrix status. */
-export function assertV28WorkerFirstMatrix(matrix,plan){
-    const pre=matrix.matrix.filter(x=>x.bundle==="candidate"&&x.schema===plan.preTables);
-  const post=matrix.matrix.filter(x=>x.bundle==="candidate"&&x.schema===plan.postTables);
-  must(pre.length===2&&pre.every(x=>x.delegation===503)&&post.length===2&&post[0].restored===undefined&&post[1].restored===true,
-    "predecessor/target/restore phase mismatch");
-  must(post[0].noncanonicalDelegation===503&&post[1].noncanonicalDelegation===undefined&&
-    post.every(x=>x.delegation===200&&
-    x.canonicalDelegation?.foreignDenied===true&&Number.isSafeInteger(x.canonicalDelegation.initialRevision)&&
-    x.canonicalDelegation.initialRevision>=0&&x.canonicalDelegation.revokedRevision===x.canonicalDelegation.initialRevision+2)&&
-    post[0].canonicalDelegation.initialRevision===0&&
-    post[1].canonicalDelegation.initialRevision===post[0].canonicalDelegation.revokedRevision,
-    "canonical positive grant/revoke or negative tenant/owner proof missing");
-  return true;
 }
 export function assertV28WorkerFirstBuild({compiled,reviewHead,bundleSha256}={}){
   must(compiled?.status==="verified-isolated"&&compiled.reviewHead===reviewHead&&sha(reviewHead)&&

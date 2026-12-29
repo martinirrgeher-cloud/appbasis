@@ -51,19 +51,27 @@ test("daily, other run, wrong schema/source, stale, scheduled, or foreign operat
  }
 });
 function matrix(){
- const r=(schema,delegation,extra={})=>({bundle:"candidate",schema,delegation,...extra});
+ const r=(schema,delegation,extra={})=>({bundle:"candidate",schema,session:200,protectedRead:200,delegation,...extra});
  const d=initialRevision=>({initialRevision,revokedRevision:initialRevision+2,foreignDenied:true});
- return {matrix:[r(81,503),r(82,200,{noncanonicalDelegation:503,canonicalDelegation:d(0)}),r(81,503),r(82,200,{restored:true,canonicalDelegation:d(2)})]};
+ return {outboundRequests:0,matrix:[{bundle:"historical",schema:81,session:200,protectedRead:200},
+  r(81,503),{bundle:"historical",schema:82,session:500,protectedRead:500},
+  r(82,200,{noncanonicalDelegation:503,canonicalDelegation:d(0)}),r(81,503),
+  r(82,200,{restored:true,validSignIn:200,canonicalDelegation:d(2)})]};
 }
 test("positive grant/revoke and restored revision parity mandatory, negative V27 and noncanonical owner retained",()=>{
  const plan={preTables:81,postTables:82};assert.equal(matrixCheck(matrix(),plan),true);
  for(const change of [
-  f=>f.matrix[0].delegation=200,
-  f=>f.matrix[1].delegation=503,
-  f=>f.matrix[1].noncanonicalDelegation=200,
-  f=>f.matrix[3].canonicalDelegation.foreignDenied=false,
-  f=>f.matrix[3].canonicalDelegation.initialRevision=0,
-  f=>f.matrix[3].canonicalDelegation.revokedRevision=2,
+  f=>f.matrix[1].delegation=200,
+  f=>f.matrix[3].delegation=503,
+  f=>f.matrix[3].noncanonicalDelegation=200,
+  f=>f.matrix[5].canonicalDelegation.foreignDenied=false,
+  f=>f.matrix[5].canonicalDelegation.initialRevision=0,
+  f=>f.matrix[5].canonicalDelegation.revokedRevision=2,
+  f=>f.matrix[5].validSignIn=500,
+  f=>f.matrix[4].delegation=200,
+  f=>f.matrix[2].session=200,
+  f=>f.matrix[3].restored=true,
+  f=>f.outboundRequests=1,
   f=>f.matrix.pop(),
  ]){
   const f=matrix();change(f);assert.throws(()=>matrixCheck(f,plan));
@@ -94,11 +102,10 @@ test("whole exact CI marker parser binds the final positive matrix to the tested
  {name:"Report software verification and enforce separate transition admission",status:"completed",conclusion:"success",started_at:"2026-12-27T12:01:30Z",completed_at:"2026-12-27T12:02:00Z"}]};
  const initialLog="2026-12-27T12:00:00Z # AP24 V28 ISOLATED PG18 EVIDENCE "+JSON.stringify(proof)+"\n2026-12-27T12:00:00Z # ULC_TRANSITION_OBSERVATIONS_V1 "+JSON.stringify(marker);
  const plan=buildV28TransitionPlan(sourceSha);
- const candidates=matrix().matrix.map(x=>({...x,session:200,protectedRead:200,...(x.restored?{validSignIn:200}:{})}));
  const m={candidateSourceSha:sourceSha,candidateJsSha256:"d".repeat(64),exactHistoricJs:true,exactCandidateJs:true,
  isolatedPostgres:true,syntheticSignedSession:true,outboundRequests:0,allowsRelease:false,allowsMigration:false,allowsLegacyRollback:false,
  candidateSigned:false,currentProviderReceiptVerified:false,old82Compatible:false,candidate82Compatible:true,
- matrix:[{bundle:"historical",schema:81,session:200,protectedRead:200},candidates[0],{bundle:"historical",schema:82,session:500,protectedRead:500},...candidates.slice(1)],
+ matrix:matrix().matrix,
  isolatedRestore:{archiveSha256:"e".repeat(64),sourceDatabaseOid:"10",restoredDatabaseOid:"11",rowParityTables:82,
  aclParity:{sha256:"f".repeat(64),tableCount:82,tenantFenceVerified:true,driftDenied:true}}};
  const report={formatVersion:1,sourceSha,software:"PASS",infrastructure:"PASS",compiled:"PASS",releaseAdmission:"BLOCKED",allowsRelease:false,allowsMigration:false,allowsRestorePromotion:false,
@@ -158,4 +165,13 @@ test("protected runner places V28 gates before irreversible operations and prese
  assert.match(record,/allowsMigration:false,allowsLegacyRollback:false/);
  const generic=readFileSync(new URL("./ulc-linz-v28-source-fence.mjs",import.meta.url),"utf8");
  assert.match(generic,/V28 ADMISSION STOP/);
+});
+
+// Both consumers execute the same checked-in contract in regular CI. No
+// independent test invocation or operational attestation is necessary.
+import {execFileSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+test("Python reusable attestation contract regressions run in the current CI",()=>{
+ execFileSync("python3",["-B",fileURLToPath(new URL("./ulc-linz-production-only-recovery-attestation-reusable.test.py",import.meta.url))],
+  {timeout:30000,stdio:"pipe"});
 });

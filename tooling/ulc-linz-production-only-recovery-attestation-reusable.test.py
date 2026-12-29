@@ -60,7 +60,10 @@ class ReusableAttestationTest(unittest.TestCase):
         rows = [{"bundle":b,"schema":s,"session":v,"protectedRead":v,"delegation":503}
                 for b,s,v in [("historical",81,200),("candidate",81,200),("historical",82,500),
                               ("candidate",82,200),("candidate",81,200),("candidate",82,200)]]
-        rows[-1]["restored"]=True
+        rows[3].update(delegation=200, noncanonicalDelegation=503,
+                       canonicalDelegation={"initialRevision":0,"revokedRevision":2,"foreignDenied":True})
+        rows[-1].update(delegation=200, restored=True, validSignIn=200,
+                        canonicalDelegation={"initialRevision":2,"revokedRevision":4,"foreignDenied":True})
         matrix = {"matrix":rows,"candidateSourceSha":SOURCE,"candidateJsSha256":files[0]["hash"],
             "outboundRequests":0,
             **dict.fromkeys("exactHistoricJs exactCandidateJs isolatedPostgres syntheticSignedSession candidate82Compatible".split(),True),
@@ -92,6 +95,34 @@ class ReusableAttestationTest(unittest.TestCase):
         b = self.bind()
         self.assertEqual((b["sourceSha"],b["runId"],b["jobId"],b["artifactId"]),(SOURCE,21,32,41))
         self.assertFalse(b["allowsRelease"])
+
+    def test_matrix_checks_fail_even_with_recomputed_report_digest(self):
+        original = self.log.read_text().splitlines()
+        for mutate in (
+            lambda m: m["matrix"][1].update(delegation=200),
+            lambda m: m["matrix"][3].update(delegation=503),
+            lambda m: m["matrix"][3].update(noncanonicalDelegation=200),
+            lambda m: m["matrix"][3]["canonicalDelegation"].update(foreignDenied=False),
+            lambda m: m["matrix"][4].update(delegation=200),
+            lambda m: m["matrix"][5].update(delegation=503),
+            lambda m: m["matrix"][5]["canonicalDelegation"].update(initialRevision=0,revokedRevision=2),
+            lambda m: m["matrix"][5].update(validSignIn=500),
+            lambda m: m["matrix"][3].update(restored=True),
+            lambda m: m["matrix"].pop(),
+            lambda m: m.update(outboundRequests=1),
+            lambda m: [row.update(delegation=503) for row in m["matrix"] if row["bundle"]=="candidate"],
+        ):
+            matrix=json.loads(original[1].split("AP24 COMPILED HTTP MATRIX ",1)[1])
+            report=json.loads(original[2].split("ULC_TRANSITION_CI_REPORT_V1 ",1)[1])
+            mutate(matrix)
+            report["compatibility"]["matrixSha256"]=m.digest(m.compact(matrix))
+            self.log.write_text("\n".join((original[0],
+                original[1].split("{",1)[0]+m.compact(matrix).decode(),
+                original[2].split("{",1)[0]+m.compact(report).decode())))
+            with self.assertRaisesRegex(ValueError,"compiled HTTP matrix mismatch"):
+                self.bind()
+        self.log.write_text("\n".join(original))
+        self.assertFalse(self.bind()["allowsRelease"])
 
     def test_foreign_source_run_artifact(self):
         for args in (("9"*40,21,41),(SOURCE,22,41),(SOURCE,21,42)):
