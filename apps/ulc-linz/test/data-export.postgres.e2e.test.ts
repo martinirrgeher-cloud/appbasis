@@ -191,7 +191,7 @@ if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
       } finally {
         await connection.client.end();
       }
-    });
+    }, 30_000); // Includes disposable DB migrations and real password hashing on CI.
   });
 }
 
