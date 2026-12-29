@@ -1,5 +1,9 @@
 import { assertProtectedRetentionBinding } from "./protected-retention-binding";
 import { assertV27RetentionReady } from "./athlete-v27-privacy";
+import { assertV28ProtectedPrivacyReady, purgeExpiredV28DelegationMetadata } from "./athlete-v28-protected-privacy";
+import { V28_TABLE, V28_MEMBERSHIP_INDEX } from "./v28-schema-contract";
+import { createUlcLinzTrainerIdentityAdminAccessService } from "./trainer-identity-admin-access";
+import type { AthleteAccessSql } from "./athlete-videolab-access";
 import { exportV27Account } from "./athlete-v27-export";
 import { createPostgresDatabase } from "@appbasis/database";
 import { createBetterAuthRuntime } from "@appbasis/identity/better-auth";
@@ -27,6 +31,7 @@ export interface UlcLinzProtectedLifecycleOperations {
   verifyBinding(): Promise<void>;
   runRetention(): Promise<UlcLinzRetentionRunResult>;
   exportV27Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>):ReturnType<typeof exportV27Account>;
+  exportV28Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>):ReturnType<typeof import("./athlete-v28-protected-operator").exportV28CombinedAccount>;
   close(): Promise<void>;
 }
 
@@ -132,6 +137,17 @@ export async function createUlcLinzProtectedLifecycleOperations(
       identityDeletionRetention,
     });
 
+    const verifyV28IfPresent = async () => {
+      const rows = await connection.client.unsafe(
+        "SELECT to_regclass($1) IS NOT NULL AS relation, to_regclass($2) IS NOT NULL AS parent_index",
+        ["public."+V28_TABLE,"public."+V28_MEMBERSHIP_INDEX],
+      );
+      const row = rows[0];
+      if (rows.length!==1 || typeof row?.relation!=="boolean" ||
+          row.relation!==row.parent_index) throw new Error("V28_SCHEMA_PARTIAL");
+      if (row.relation) await assertV28ProtectedPrivacyReady(lifecycleClient,options.runtimeRole);
+      return row.relation;
+    };
     return Object.freeze({
       async verifyBinding() {
         await assertProtectedRetentionBinding(connection.client,options.runtimeRole);
@@ -152,6 +168,7 @@ export async function createUlcLinzProtectedLifecycleOperations(
           secret,
         );
         await verifyLifecycleDatabaseCapabilities(connection.client);
+        await verifyV28IfPresent();
         await scopes.evaluateRetention();
       },
       async exportV27Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>) {
@@ -160,12 +177,33 @@ export async function createUlcLinzProtectedLifecycleOperations(
         await verifyAdministrativeSessionReadOnly(connection.client,administrativeSessionToken,secret);
         const current=await identityRuntime.service.getCurrentIdentity(administrativeSessionToken);
         if(!current)throw new Error("V27_EXPORT_DENIED");
+        if(await verifyV28IfPresent())throw new Error("V28_COMBINED_EXPORT_REQUIRED");
         return exportV27Account(lifecycleClient,identityRuntime.stateStore,current,request);
+      },
+      async exportV28Account(request:Readonly<{confirmation:string;organizationId:string;identityId:string}>) {
+        await assertProtectedRetentionBinding(connection.client,options.runtimeRole);
+        if(request.confirmation!=="EXPORT-ULC-V28-COMBINED-ACCOUNT")throw new Error("V28_EXPORT_CONFIRMATION_REQUIRED");
+        await verifyAdministrativeSessionReadOnly(connection.client,administrativeSessionToken,secret);
+        if(!await verifyV28IfPresent())throw new Error("V28_SCHEMA_NOT_READY");
+        const current=await identityRuntime.service.getCurrentIdentity(administrativeSessionToken);
+        if(!current)throw new Error("V28_EXPORT_DENIED");
+        const {exportV28CombinedAccount}=await import("./athlete-v28-protected-operator");
+        return exportV28CombinedAccount(connection.client as unknown as AthleteAccessSql,options.runtimeRole,current,request);
       },
       async runRetention() {
         await assertProtectedRetentionBinding(connection.client,options.runtimeRole);
         await verifyAdministrativeSessionReadOnly(connection.client,administrativeSessionToken,secret);
         await verifyLifecycleDatabaseCapabilities(connection.client);
+        if(await verifyV28IfPresent()){
+          const current=await identityRuntime.service.getCurrentIdentity(administrativeSessionToken);
+          if(!current)throw new Error("V28_RETENTION_DENIED");
+          const admin=await createUlcLinzTrainerIdentityAdminAccessService({
+            sql: lifecycleClient,permissions,memberships:scopes,subjectScopes:scopes,
+          }).assertAdminAccess(current);
+          await purgeExpiredV28DelegationMetadata(connection.client as unknown as AthleteAccessSql,options.runtimeRole,current,{
+            confirmation:"PURGE-ULC-V28-ORG-METADATA",organizationId:admin.organizationId,
+          });
+        }
         return runUlcLinzRetention(dependencies);
       },
       async close() {

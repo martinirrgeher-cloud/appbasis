@@ -15,7 +15,7 @@ describe("V28 protected control-plane boundary",()=>{
   });
 });
 
-// The real production seal is still null. The synthetic dependency seam below
+// The synthetic missing-seal case above deliberately overrides the source pin. The dependency seam below
 // verifies transaction composition, not the database/session or actual rights.
 
 it("joins both mandatory export projections in one transaction, returns neither on failure",async()=>{

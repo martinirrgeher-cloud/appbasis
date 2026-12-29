@@ -11,14 +11,14 @@ import {V28_TABLE,V28_MEMBERSHIP_INDEX,ULC_V28_EXPECTED_FINGERPRINT} from "../wo
 const input=process.env.ULC_V28_OPERATION_DATABASE_URL;
 const suite=input?describe:describe.skip;
 suite("AP24 V28 actual candidate HTTP / signed synthetic session",()=>{
-  it("keeps V28 blocked on both exact schema versions and denies foreign target and revoked administrator",async()=>{
+  it("denies delegation to the noncanonical owner on both exact schema versions and denies foreign target and revoked administrator",async()=>{
     if(!input)throw Error("missing V28 isolated restore binding");
     const u=new URL(input),parent=new URL(process.env.DATABASE_URL??"invalid"),source=process.env.ULC_V28_OPERATION_SOURCE_DATABASE_NAME;
     if(!["postgres:","postgresql:"].includes(u.protocol)||!["localhost","127.0.0.1","::1"].includes(u.hostname)||
        u.port!=="5432"||u.username!=="postgres"||!/^\/ulc_k2_integrity_[a-f0-9]{12}$/.test(u.pathname)||
        parent.hostname!==u.hostname||parent.port!==u.port||parent.username!==u.username||parent.password!==u.password||
        parent.pathname!=="/appbasis_identity_e2e"||!source||!/^ulc_k2_integrity_[a-f0-9]{12}$/.test(source)||source===u.pathname.slice(1))throw Error("V28 HTTP isolated binding denied");
-    expect(ULC_V28_EXPECTED_FINGERPRINT).toBeNull();
+    expect(ULC_V28_EXPECTED_FINGERPRINT).toBe("f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9");
     const db=createPostgresDatabase(input),logging=new URL(u);logging.searchParams.set("application_name","v28-http-isolated-security");
     const BASE="https://v28-synthetic-ulc.example.test",SECRET="AP24-V28-synthetic-only-Better-Auth-session-secret-2026";
     const password="Synthetic-V28-Temporary-2026!",nextPassword="Synthetic-V28-Changed-2026!";

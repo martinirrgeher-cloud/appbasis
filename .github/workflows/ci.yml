@@ -154,7 +154,7 @@ jobs:
 
       - name: Preflight isolated Worker runtime (no provider access)
         id: ap24-runtime
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 1063 || github.head_ref == 'ap24-v28-final-release')
         # A diagnostic setup failure must not suppress ordinary software tests.
         # The final required gate evaluates the original outcome, not conclusion.
         continue-on-error: true
@@ -292,15 +292,17 @@ jobs:
 
       - name: Record completed PostgreSQL software verification
         id: ap24-software
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 1063 || github.head_ref == 'ap24-v28-final-release')
         run: echo "All applicable ordinary PostgreSQL steps completed."
 
       - name: Recover immutable AP24 compiled bundle evidence (test-only)
         id: ap24-bundles
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && steps.ap24-runtime.outcome == 'success'
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 1063 || github.head_ref == 'ap24-v28-final-release') && steps.ap24-runtime.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          AP24_PR_NUMBER: ${{ github.event.pull_request.number }}
+          AP24_PR_BRANCH: ${{ github.head_ref }}
         shell: bash
         run: |
           set -euo pipefail
@@ -317,7 +319,7 @@ jobs:
           else
             case "$http_code" in
               404|410)
-                env -u DATABASE_URL -u GH_TOKEN AP24_PR_NUMBER=1063 AP24_EXPECTED_HEAD="$AP24_EXPECTED_HEAD" \
+                env -u DATABASE_URL -u GH_TOKEN AP24_EXPECTED_HEAD="$AP24_EXPECTED_HEAD" \
                   node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify
                 node --input-type=module -e 'import {readFileSync} from "node:fs"; const x=JSON.parse(readFileSync(process.env.RUNNER_TEMP+"/ap24-v28-bundle-evidence/evidence.json","utf8")); if(x.result?.historicalReceiptJsDigestMatched!==true)process.exit(1)'
                 mv "$RUNNER_TEMP/ap24-v28-bundle-evidence/historical" "$dir/historical"
@@ -339,13 +341,13 @@ jobs:
               archive.extractall(root)
           PYTHON
           # Reuse the attested historical archive; rebuild only the current candidate.
-          env -u DATABASE_URL -u GH_TOKEN AP24_PR_NUMBER=1063 AP24_EXPECTED_HEAD="$AP24_EXPECTED_HEAD" \
+          env -u DATABASE_URL -u GH_TOKEN AP24_EXPECTED_HEAD="$AP24_EXPECTED_HEAD" \
             node tooling/ulc-linz-v28-offline-bundle-evidence.mjs verify-candidate "$dir"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
       - name: Verify exact AP24 compiled canonical HTTP matrix on disposable PostgreSQL
         id: ap24-http
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && steps.ap24-bundles.outcome == 'success'
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 1063 || github.head_ref == 'ap24-v28-final-release') && steps.ap24-bundles.outcome == 'success'
         env:
           AP24_COMPILED_BUNDLE_DIR: ${{ steps.ap24-bundles.outputs.dir }}
           AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -361,7 +363,7 @@ jobs:
       # database dump, credentials or provider deployment. The final admission
       # step remains fail-closed; a protected operator may review these bytes.
       - name: Retain tested AP24 offline recovery candidate
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1063 && steps.ap24-http.outcome == 'success'
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 1063 || github.head_ref == 'ap24-v28-final-release') && steps.ap24-http.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 Node 24
         with:
           name: ap24-tested-recovery-candidate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -374,7 +376,7 @@ jobs:
           retention-days: 7
 
       - name: Report software verification and enforce separate transition admission
-        if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.number == 1063 }}
+        if: ${{ always() && github.event_name == 'pull_request' && (github.event.pull_request.number == 1063 || github.head_ref == 'ap24-v28-final-release') }}
         env:
           AP24_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           SOFTWARE_OUTCOME: ${{ steps.ap24-software.outcome }}

@@ -1,8 +1,8 @@
-/** AP24 V28 shared catalog contract. The expected fingerprint is deliberately
- * absent until an independently reproduced isolated PostgreSQL rehearsal has
- * been authorized and reviewed. Never infer the expected hash from live state.
- * No environment/HTTP setting or observed digest can enable this seal. */
-export const ULC_V28_EXPECTED_FINGERPRINT: string | null = null;
+/** AP24: pin the independently reproduced PostgreSQL 18 catalog. The
+ * Worker remains compatible with V27 and enables delegation only on the exact
+ * V28 schema with the canonical owner and least-privilege application role.
+ * No observed digest or environment/HTTP setting can change the reference. */
+export const ULC_V28_EXPECTED_FINGERPRINT: string | null = "f129e1a28345a202af177af2d11ab7d1428d256f03cd965793cb2c9a0c56acc9";
 export const V28_TABLE = 'ulc_linz_athlete_module_delegation';
 // Separate absence from failed readiness; a present-but-untrusted relation must not enable legacy fallback.
 export const V28_RELATION_PRESENT_SQL = `SELECT to_regclass('public.${V28_TABLE}') IS NOT NULL AS present`;

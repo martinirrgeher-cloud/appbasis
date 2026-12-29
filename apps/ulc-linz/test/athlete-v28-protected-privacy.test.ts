@@ -5,6 +5,8 @@ import type {PermissionPostgresClient} from "@appbasis/permissions";
 import type {UlcLinzCurrentIdentity} from "../worker/authorization";
 import {ulcV28CatalogShapeSql} from "../worker/v28-schema-contract";
 
+vi.mock("../worker/v28-schema-contract",async importOriginal=>({...await importOriginal<typeof import("../worker/v28-schema-contract")>(),ulcV28FingerprintPinned:()=>false,ulcV28CatalogShapeSql:()=>"FALSE"}));
+
 describe("V28 protected privacy source quarantine",()=>{
   it("refuses an unreviewed catalog before any DB access or mutation",async()=>{
     const unsafe=vi.fn(async()=>[{ready:true}]);
