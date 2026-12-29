@@ -1,4 +1,4 @@
-import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase} from "./ulc-linz-production-only-v27.mjs";
+import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase,verifyV27ReleaseDatabaseForV28WorkerFirst} from "./ulc-linz-production-only-v27.mjs";
 import {verifyV28WorkerFirstCheckpoint,verifyV28WorkerFirstCompiled,assertV28WorkerFirstBuild,assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
 import {verifyV28MigrationSource} from "./ulc-linz-v28-admission-candidate.mjs";
 import {buildCumulativeReviewRecoveryScope,assertCumulativeReviewReport,selectRecoveryPRRunInventory,recoveryCanonicalRequired} from "./ulc-linz-production-only-review-recovery.mjs";
@@ -1435,7 +1435,8 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
     (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset"))&&
     (!requireAp18||js.includes("/api/modules/attendance/registration-calendar/exception")));
 }
-async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null,v27Phase=null}={}){
+async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null,v27Phase=null,v28WorkerFirst=false}={}){
+  must(!v28WorkerFirst||ap18V26&&v27Phase==="post"&&additiveMigration===null,"V28 predecessor requires authenticated V27 post phase");
   must(v27Phase===null||(["pre","post"].includes(v27Phase)&&ap18V26),"V27 requires inherited AP18 checks");
   const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
   const owner=manifest.owners.find(x=>x.id==="ulc-linz-lifecycle");
@@ -1513,7 +1514,8 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
         const exactAcl=acl.every(r=>r.valid===true)&&JSON.stringify(rights)===JSON.stringify(expected)&&
           effective.length===1&&effective[0].ready===true;
         await verifyUlcG04ProductionCalendarReadiness(tx);
-        if(v27Phase)await verifyV27ReleaseDatabase(tx,v27Phase);
+        if(v28WorkerFirst)await verifyV27ReleaseDatabaseForV28WorkerFirst(tx);
+        else if(v27Phase)await verifyV27ReleaseDatabase(tx,v27Phase);
         if(v27Phase==="post"){
           await verifyAp13Ready(tx,ap18OwnerModel,{ap18V26:true,v27:true});
           const v26Count=ap18OwnerModel.catalog[26].tableCount;
@@ -1720,7 +1722,7 @@ async function requireV28PredecessorSchema(){
       await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
       const rows=await tx.unsafe("SELECT (SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname='public')=81 AND to_regclass('public.ulc_linz_athlete_module_delegation') IS NULL AND to_regclass('public.ulc_linz_membership_identity_org_v28_uidx') IS NULL AS ready");
       must(rows.length===1&&rows[0].ready===true,"V28 Worker-first requires complete V27 and no partial V28 installation");
-      await verifyV27ReleaseDatabase(tx,"post");
+      await verifyV27ReleaseDatabaseForV28WorkerFirst(tx);
     });
   }finally{await db.client.end().catch(()=>{});}
 }
@@ -1775,7 +1777,7 @@ async function preflight(){
   const dbOptions={ap18V26,ap13:ap18V26||plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
     ap15WorkerFirst:plan.sourceMode===AP15_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
-    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null,v27Phase:plan.v27Phase??null};
+    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null,v27Phase:plan.v27Phase??null,v28WorkerFirst:Boolean(plan.v28WorkerFirst)};
   let dbEvidence;
   // Only the exact fifth reviewed AP5.1 squash can enter this recovery:
   // old signed V23 refuses 76 tables, even for unauthenticated requests.

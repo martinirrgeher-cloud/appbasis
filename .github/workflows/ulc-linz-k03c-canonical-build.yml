@@ -5,6 +5,11 @@ on:
   pull_request:
     paths:
       - "tooling/ulc-linz-k03c-canonical-offline-build.mjs"
+      - "tooling/ulc-linz-production-only-release.mjs"
+      - "tooling/ulc-linz-production-only-v27.mjs"
+      - "tooling/ulc-linz-production-only-v28-controller.mjs"
+      - "tooling/ulc-linz-production-only-v28-controller.test.mjs"
+      - "tooling/ulc-linz-production-only-v28-predecessor-source.mjs"
       - "tooling/ulc-linz-k04-canonical-release-adapter.mjs"
       - "tooling/ulc-linz-k04-canonical-release-adapter.test.mjs"
       - "tooling/ulc-linz-k04-production-contract.mjs"

@@ -230,3 +230,77 @@ test("the real CI report entrypoint rejects contradictory or incomplete current 
   }
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+import {verifyV28WorkerFirstV27SourceContract} from "./ulc-linz-production-only-v28-predecessor-source.mjs";
+import {verifyV27SourceContract} from "./ulc-linz-v27-release-readiness.mjs";
+test("actual checked-out V28 tree satisfies all V27 predecessor pins, without relaxing generic V27",()=>{
+ const c=verifyV28WorkerFirstV27SourceContract();
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url));
+ const entries=[c.canonicalManifest,c.independentInventory,...c.predecessorContracts,...c.predecessorOverlays,
+  c.migration,c.aclContract,c.privacyOverlay,c.restoreStructure,c.runtimeSchemaContract,c.releaseReadiness,
+  c.protectedAclPlan,c.retentionBinding,c.retentionHyperdrive,c.retentionWorkflow];
+ const workflow=c.retentionWorkflow.path;
+ const archive="tooling/test-fixtures/ulc-linz-v27-lifecycle-workflow.yml.txt";
+ assert.equal(entries.length,21);
+ assert.equal(hash(read(archive)),c.retentionWorkflow.sha256);
+ assert.notEqual(hash(read(workflow)),c.retentionWorkflow.sha256);
+ assert.throws(()=>verifyV27SourceContract(),/pinned source drift/);
+ for(const changed of ["apps/ulc-linz/proposals/athlete-module-access/compatibility.json",archive,...entries.map(e=>e.path)]){
+  assert.throws(()=>verifyV28WorkerFirstV27SourceContract(path=>path===changed?Buffer.concat([read(path),Buffer.from("\n")]):read(path)),/V28 V27-PREDECESSOR SOURCE STOP/,changed);
+ }
+});
+test("actual Worker-first preflight and all three later boundaries share the same strict V27 predecessor DB path",()=>{
+ const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+ const v27=readFileSync(new URL("./ulc-linz-production-only-v27.mjs",import.meta.url),"utf8");
+ assert.match(runner,/v28WorkerFirst:Boolean\(plan\.v28WorkerFirst\)/);
+ assert.match(runner,/if\(v28WorkerFirst\)await verifyV27ReleaseDatabaseForV28WorkerFirst\(tx\);\s*else if\(v27Phase\)await verifyV27ReleaseDatabase\(tx,v27Phase\)/);
+ const predecessor=runner.slice(runner.indexOf("async function requireV28PredecessorSchema("),runner.indexOf("async function requireV28CheckpointEvidence("));
+ assert.match(predecessor,/READ ONLY/);
+ assert.match(predecessor,/verifyV27ReleaseDatabaseForV28WorkerFirst\(tx\)/);
+ assert.match(v27,/verifyV27SourceContract\(\);\s*return await verifyV27DatabaseAndAcl\(tx,phase\)/);
+ assert.match(v27,/verifyV28WorkerFirstV27SourceContract\(\);\s*return await verifyV27DatabaseAndAcl\(tx,"post"\)/);
+ assert.match(v27,/async function verifyV27DatabaseAndAcl[\s\S]*?assertV27DatabaseReadOnly[\s\S]*?assertV27RetentionAcl/);
+});
+
+import {verifyV27ReleaseDatabaseForV28WorkerFirst,V27_ROLES} from "./ulc-linz-production-only-v27.mjs";
+import {V27_RETENTION_BASE_ACL,V27_TABLES} from "./ulc-linz-v27-protected-acl.mjs";
+import {V27_DATABASE_SHAPE_SQL} from "./ulc-linz-v27-release-readiness.mjs";
+import {recoveryCanonicalRequired} from "./ulc-linz-production-only-review-recovery.mjs";
+test("execute the real production V28 predecessor entry: source, shape, integrity, exact grants, retention and final column fence",async()=>{
+ const roles=V27_ROLES, all=[roles.ownerRole,roles.runtimeRole,roles.backupRole,roles.retentionRole];
+ const privileges=["SELECT","INSERT","UPDATE","DELETE","TRUNCATE","REFERENCES","TRIGGER","MAINTAIN"];
+ const expected={...V27_RETENTION_BASE_ACL,extra:[]};
+ for(const t of V27_TABLES)expected[t]=t.endsWith("_reservation")?["SELECT"]:["SELECT","UPDATE","DELETE"];
+ const tx=drift=>({unsafe:async(q,p)=>{
+   if(q==="SHOW transaction_read_only")return [{transaction_read_only:drift==="write"?"off":"on"}];
+   if(q===V27_DATABASE_SHAPE_SQL)return [{database_name:roles.databaseName,runtime_role:roles.runtimeRole,
+      tables:drift==="schema"?82:81,v26:true,v27:true,v27_runtime:true}];
+   if(q.includes("AS restored_integrity_ok"))return [{restored_integrity_ok:drift!=="integrity"}];
+   if(q.includes("SELECT rolname,rolsuper"))return all.map(rolname=>({rolname,rolsuper:false,rolcreaterole:drift==="role"&&rolname===roles.runtimeRole,rolbypassrls:false}));
+   if(q.includes("AS owner"))return [{owner:roles.ownerRole}];
+   if(q.includes("AS separate"))return [{separate:true}];
+   if(q.includes("AS clean"))return [{clean:drift!=="public"}];
+   if(q.includes("unnest(string_to_array($3")){const [role,table,privs]=p;
+     const allowed=role===roles.runtimeRole?["SELECT","INSERT"]:role===roles.backupRole||table.endsWith("_reservation")?["SELECT"]:["SELECT","UPDATE","DELETE"];
+     return privs.split(",").map(p=>({p,allowed:allowed.includes(p)||(drift==="grant"&&p==="TRUNCATE")}));
+   }
+   if(q.includes("rolcanlogin AND NOT rolinherit"))return [{ready:drift!=="retention-role"}];
+   if(q.includes("c.relkind IN ('r','p','v','m','f')"))return Object.entries(expected).flatMap(([relname,rights])=>
+     privileges.map(p=>({relname,p,allowed:rights.includes(p)||(drift==="retention"&&relname==="extra"&&p==="INSERT"),grantable:false})));
+   if(q.includes("aclexplode(a.attacl)"))return [{relname:"appbasis_permission_role",attname:"description",privilege_type:"UPDATE",is_grantable:drift==="column"}];
+   if(q.includes("c.relkind='S'"))return ["ulc_linz_lifecycle_audit_event_id_seq","appbasis_permission_administration_audit_event_id_seq"].flatMap(relname=>
+     ["USAGE","SELECT","UPDATE"].map(p=>({relname,p,allowed:p==="USAGE",grantable:drift==="sequence"})));
+   if(q.includes("SELECT count(*)::int=3"))return [{ready:drift!=="final"}];
+   throw Error("unexpected predecessor query");
+ }});
+ assert.deepEqual(await verifyV27ReleaseDatabaseForV28WorkerFirst(tx()),{status:"post-migration-read-only-pass",tables:81,allowsRelease:false});
+ for(const drift of ["write","schema","integrity","role","public","grant","retention-role","retention","column","sequence","final"]){
+   await assert.rejects(verifyV27ReleaseDatabaseForV28WorkerFirst(tx(drift)),/V27 .*STOP:/,drift);
+ }
+});
+test("canonical CI remains required for Worker-first controller-only corrections",()=>{
+ const workflowText=readFileSync(new URL("../.github/workflows/ulc-linz-k03c-canonical-build.yml",import.meta.url),"utf8");
+ for(const path of ["tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-v28-predecessor-source.mjs"]){
+  assert.equal(recoveryCanonicalRequired({workflowText,changes:[{status:"M",path}]}),true);
+ }
+});

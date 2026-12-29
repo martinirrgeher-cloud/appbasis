@@ -332,3 +332,16 @@ restore-promotion permission.
 Current source candidate does not implement or authorize migration.
 No new provider secret, workflow dispatch, deployment, or SQL execution
 is authorized by these source changes.
+
+**AP24 Worker-first preflight predecessor-source correction.** The V27
+compatibility manifest and original verifier remain immutable and reject current
+V28 workflow bytes in the generic V27 lane. The authenticated V28 Worker-first
+lane instead verifies the original manifest digest, all 21 historical pins
+(including the exact archived V27 lifecycle workflow), and the separate fixed
+digest of the reviewed current V28 lifecycle workflow. It then executes the
+same V27 read-only schema, integrity, effective role, retention and column/ACL
+checks in preflight and again at upload, traffic and receipt boundaries. The
+ordinary CI executes this actual predecessor-source entrypoint, including
+mutation and SQL/ACL negative cases. Controller-only changes trigger the existing
+canonical bundle workflow as well. No runtime, DDL, ACL, provider permission,
+or migration change is authorized by this correction.

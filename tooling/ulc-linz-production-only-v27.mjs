@@ -149,6 +149,16 @@ export async function assertV27RetentionAcl(tx,{phase}){
 }
 export async function verifyV27ReleaseDatabase(tx,phase){
   verifyV27SourceContract();
+  return await verifyV27DatabaseAndAcl(tx,phase);
+}
+// Dedicated authenticated V28 Worker-first path. V27 generic source checks
+// remain strict and all existing SQL/ACL checks are shared without change.
+export async function verifyV27ReleaseDatabaseForV28WorkerFirst(tx){
+  const {verifyV28WorkerFirstV27SourceContract}=await import("./ulc-linz-production-only-v28-predecessor-source.mjs");
+  verifyV28WorkerFirstV27SourceContract();
+  return await verifyV27DatabaseAndAcl(tx,"post");
+}
+async function verifyV27DatabaseAndAcl(tx,phase){
   const proof=await assertV27DatabaseReadOnly(tx,{...roles,phase});
   await assertV27RetentionAcl(tx,{phase});
   if(phase==="post"){
