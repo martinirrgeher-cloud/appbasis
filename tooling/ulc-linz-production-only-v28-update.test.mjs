@@ -70,3 +70,77 @@ test('isolated changes to any runtime authorization surface require exact functi
     assert.equal(requiresV28FunctionalAcceptance([{path,status:'M'}]),false,path);
   assert.throws(()=>requiresV28FunctionalAcceptance([]));
 });
+
+import {regularV28SquashChain,readRegularV28PRChecks} from './ulc-linz-production-only-v28-update.mjs';
+test('pending V28 app squash plus independently reviewed controller squash form one exact linear chain',()=>{
+ const baseSha='a'.repeat(40),app='b'.repeat(40),fix='c'.repeat(40);
+ const git=(...args)=>{
+  if(args[0]==='merge-base')return baseSha;
+  if(args[0]==='rev-list')return app+'\n'+fix;
+  if(args[0]==='show')return args.at(-1)===app?baseSha:app;
+  throw Error('unexpected git');
+ };
+ assert.deepEqual(regularV28SquashChain({baseSha,headSha:app,git:(...args)=>args[0]==='rev-list'?app:git(...args)}),[{previousSha:baseSha,mergedSha:app}]);
+ assert.deepEqual(regularV28SquashChain({baseSha,headSha:fix,git}),[{previousSha:baseSha,mergedSha:app},{previousSha:app,mergedSha:fix}]);
+ for(const bad of [
+  (...args)=>args[0]==='show'&&args.at(-1)===fix?baseSha:git(...args),
+  (...args)=>args[0]==='show'&&args.at(-1)===fix?app+' '+baseSha:git(...args),
+  (...args)=>args[0]==='rev-list'?app:git(...args),
+  (...args)=>args[0]==='merge-base'?app:git(...args),
+ ])assert.throws(()=>regularV28SquashChain({baseSha,headSha:fix,git:bad}));
+ for(const n of [3,4,5]){
+  const commits=[app,...Array.from({length:n-2},(_,i)=>String(i+1).repeat(40)),fix];
+  const oversized=(...args)=>args[0]==='rev-list'?commits.join('\n'):args[0]==='show'?assert.fail('oversized chain must stop before segment reads'):git(...args);
+  assert.throws(()=>regularV28SquashChain({baseSha,headSha:fix,git:oversized}),/outside bounded corridor/);
+ }
+});
+test('new PR with same HEAD but distinct branch selects only its complete CI; no weakened duplicate gate',async()=>{
+ const head='d'.repeat(40),repo='martinirrgeher-cloud/appbasis',pr={number:1079,created_at:'2026-12-30T13:29:01Z',closed_at:'2026-12-30T15:03:24Z',merged_at:'2026-12-30T15:03:24Z',state:'closed',head:{sha:head,ref:'rebind/final',repo:{full_name:repo,owner:{login:'martinirrgeher-cloud'}}},base:{ref:'main'}};
+ const run={id:123,created_at:'2026-12-30T13:30:01Z',head_sha:head,head_branch:pr.head.ref,event:'pull_request',pull_requests:[]};
+ const old={...run,id:456,head_branch:'old-branch'};
+ const calls=[];
+ const make=items=>async path=>{
+  calls.push(path);
+  if(path.includes('/workflows/')){
+   assert.ok(path.includes('head_sha='+head)&&path.includes('branch=rebind%2Ffinal'));
+   return {total_count:items.length,workflow_runs:items};
+  }
+  assert.ok(path.includes('/runs/123/jobs?'));
+  return {total_count:1,jobs:[{id:789}]};
+ };
+ const checks=await readRegularV28PRChecks({pr,branchPrs:[pr],github:make([run])});
+ assert.equal(Object.keys(checks).length,4);assert.equal(calls.length,8);
+ for(const rows of [[],[run,run],[old],[run,old],[{...run,created_at:'2026-12-30T12:00:00Z'}],[{...run,pull_requests:[{number:1078,head:{sha:head}}]}]])
+  await assert.rejects(readRegularV28PRChecks({pr,branchPrs:[pr],github:make(rows)}));
+});
+
+import {verifyV2PRGates} from './ulc-linz-release-v2-admission.mjs';
+test('selected successor runs pass the unchanged production CI gate; failed jobs and reruns still stop',async()=>{
+ const head='d'.repeat(40),repo='martinirrgeher-cloud/appbasis';
+ const pr={number:1079,merged:true,created_at:'2026-12-30T13:29:01Z',closed_at:'2026-12-30T15:03:24Z',merged_at:'2026-12-30T15:03:24Z',head:{sha:head,ref:'rebind/final',repo:{full_name:repo,owner:{login:'martinirrgeher-cloud'}}},base:{ref:'main'}};
+ const cfg=[
+  ['ci.yml',['PR scope','Quality gate','Identity PostgreSQL E2E']],
+  ['appbasis-release-v2-policy.yml',['Classify actual Git diff, verify tests (NO PROVIDER WRITE)']],
+  ['ulc-linz-production-only-source-policy.yml',['source-policy-no-provider']],
+  ['ulc-linz-k03c-canonical-build.yml',['Canonical Stage/Production Wrangler bundles (NO PROVIDER)']]
+ ];
+ const github=async path=>{
+  if(path.includes('/workflows/')){
+   const i=cfg.findIndex(([file])=>path.includes('/workflows/'+file+'/'));
+   assert.ok(i>=0&&path.includes('branch=rebind%2Ffinal'));
+   return {total_count:1,workflow_runs:[{id:100+i,path:'.github/workflows/'+cfg[i][0],created_at:'2026-12-30T13:30:01Z',head_sha:head,head_branch:pr.head.ref,event:'pull_request',pull_requests:[],status:'completed',conclusion:'success',run_attempt:1}]};
+  }
+  const id=Number(path.match(/runs\/(\d+)\/jobs/)[1]);
+  const jobs=cfg[id-100][1].map(name=>({name,run_id:id,status:'completed',conclusion:'success',run_attempt:1}));
+  return {total_count:jobs.length,jobs};
+ };
+ const checks=await readRegularV28PRChecks({pr,branchPrs:[pr],github});
+ const validate=checks=>verifyV2PRGates({pr,checks,requirePolicy:true,requireCanonical:true,branchPrs:[pr]});
+ assert.equal(validate(checks),true);
+ for(const mutate of [
+  x=>x.ci.inventory.workflow_runs[0].run_attempt=2,
+  x=>x.ci.jobs.jobs[2].conclusion='failure',
+  x=>x.canonical.jobs.jobs[0].conclusion='skipped',
+  x=>x.policy.inventory.workflow_runs[0].head_sha='e'.repeat(40)
+ ]){const bad=structuredClone(checks);mutate(bad);assert.throws(()=>validate(bad));}
+});
