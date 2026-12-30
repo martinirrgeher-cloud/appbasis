@@ -2157,3 +2157,15 @@ test("AP22.1 evidence adapter verifies exact retained tree, regular pinned app b
     assert.throws(()=>readAp22MenuEvidence({...request,runGit:altered}));
   }
 });
+
+import {hasCanonicalExternalReviewPass,isPinnedV28ControllerReviewRecovery} from "./ulc-linz-release-v2-admission.mjs";
+test("review formatting requires the canonical pass marker; descriptive text alone cannot authorize release",()=>{
+ assert.equal(hasCanonicalExternalReviewPass("report\nAP24.1 REVIEW PASS\n"),true);
+ assert.equal(hasCanonicalExternalReviewPass("report\nAP24.1 RELEASE CONTROLLER REVIEW PASS\n"),false);
+ assert.equal(hasCanonicalExternalReviewPass("AP24.1 REVIEW FAIL\nAP24.1 REVIEW PASS"),false);
+ const pr={number:1080,head:{sha:"f5be6e648b1b3201e509fe61d054f377d3aec611"}};
+ const report="review\nAP24.1 RELEASE CONTROLLER REVIEW PASS";
+ const candidate={pr,previousSha:"8797fd5dd0cd9b8d936b4b9878921c6b5ef1f601",mergedSha:"eb504032b1d9bf5d53d554c0457c9c30085abe42",comment:{id:8226433857,body:report},report};
+ assert.equal(isPinnedV28ControllerReviewRecovery(candidate),false,"a different body cannot recover even the exact PR and comment ID");
+ assert.equal(isPinnedV28ControllerReviewRecovery({...candidate,pr:{...pr,number:1081}}),false);
+});

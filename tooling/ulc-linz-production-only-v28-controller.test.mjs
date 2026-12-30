@@ -405,7 +405,7 @@ test("protected migration authenticates exact one-squash source, checks checkpoi
 test("regular V28 reserves a full bounded recorder/CI proof for each pending squash within 1000 core calls",()=>{
  const mode="regular-update",limit=1000;
  const rate=remaining=>({resources:{core:{limit,remaining,reset:123}}});
- for(const [historicalSegments,plan,budgets] of [[1,128,[464,306,160]],[2,192,[656,434,224]]]){
+ for(const [historicalSegments,plan,budgets] of [[1,112,[416,274,144]],[2,160,[560,370,192]],[3,208,[704,466,240]]]){
   assert.ok(plan+budgets[0]<=limit,"first full plan plus all remaining reserves must fit normal quota");
   for(const [i,phase] of ["preflight","upload","deploy"].entries()){
    const required=budgets[i];
@@ -415,6 +415,15 @@ test("regular V28 reserves a full bounded recorder/CI proof for each pending squ
   }
   assert.equal(assertV28RestBudget({rate:rate(limit-plan),historicalSegments,mode,phase:"preflight"}).required,budgets[0]);
  }
- for(const historicalSegments of [3,4,5])for(const phase of ["preflight","upload","deploy"])
+ for(const historicalSegments of [4,5])for(const phase of ["preflight","upload","deploy"])
   assert.throws(()=>v28RemainingRestBudget({historicalSegments,mode,phase}),/regular-update history size/);
+});
+
+test("regular V28 selects at most one bounded review lane and source replay grants no release authority",()=>{
+ const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+ assert.match(runner,/const ap20Review=!hasExternalReviewIntent\(issueComments\)&&!unifiedRightsUpdate/);
+ const source=runner.slice(runner.indexOf("export async function replayPendingV28SourceEvidence"),runner.indexOf("async function readPlan"));
+ assert.match(source,/automaticV2Plan\(baseSha,false,\{sourceReplay:true\}\)/);
+ assert.match(source,/allowsRelease:false/);
+ assert.doesNotMatch(source,/provider|deploy\(|upload\(|record\(|PRODUCTION_OPERATOR_GO|writeFile/);
 });
