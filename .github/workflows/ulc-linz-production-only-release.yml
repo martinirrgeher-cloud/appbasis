@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA; AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA)"
+        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA; AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA; V28 separate schema activation: ULC-V28-MIGRATION-APPROVED:exact-main-SHA)"
         required: true
         type: string
 
@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   production-only-worker:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED' || inputs.confirmation == format('ULC-PRODUCTION-ONLY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED' || inputs.confirmation == format('ULC-PRODUCTION-ONLY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-V28-MIGRATION-APPROVED:{0}', github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: m4-dr
@@ -45,6 +45,9 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = "1"
           if [[ "$PRODUCTION_OPERATOR_GO" == "ULC-AP18-RECOVERY-APPROVED:$GITHUB_SHA" ]]; then
             test "$GITHUB_SHA" != "075a9beef4b62bdb83a3372ebf1601b330fc77e9"
+          elif [[ "$PRODUCTION_OPERATOR_GO" == "ULC-V28-MIGRATION-APPROVED:$GITHUB_SHA" ]]; then
+            test "$GITHUB_ACTOR" = martinirrgeher-cloud
+            test "$GITHUB_TRIGGERING_ACTOR" = martinirrgeher-cloud
           elif [[ "$PRODUCTION_OPERATOR_GO" != "ULC-PRODUCTION-ONLY-APPROVED" ]]; then
             test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED:$GITHUB_SHA"
           fi
@@ -74,6 +77,7 @@ jobs:
           node --check tooling/ulc-linz-release-v2-admission.mjs
           node --test tooling/ulc-linz-production-only-contract.test.mjs \
             tooling/ulc-linz-production-only-workflow.test.mjs \
+            tooling/ulc-linz-production-only-v28-controller.test.mjs \
             tooling/ulc-linz-production-only-provider-admission.test.mjs \
             tooling/ulc-linz-production-only-restore-admission.test.mjs \
             tooling/ulc-linz-t41-production-evidence.test.mjs \
@@ -82,6 +86,7 @@ jobs:
           pnpm --filter @appbasis/app-ulc-linz typecheck
           test -z "$(git status --porcelain)"
       - name: READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup
+        if: "!startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')"
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -92,13 +97,13 @@ jobs:
           ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
         run: node tooling/ulc-linz-production-only-release.mjs preflight
       - name: OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)
-        if: "!startsWith(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:')"
+        if: "!startsWith(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:') && !startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')"
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node tooling/ulc-linz-production-only-release.mjs build
       - name: Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)
-        if: "!startsWith(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:')"
+        if: "!startsWith(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:') && !startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')"
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -113,6 +118,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node tooling/ulc-linz-production-only-release.mjs recovery-prepare
       - name: Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON
+        if: "!startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')"
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -120,13 +126,25 @@ jobs:
           ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
         run: node tooling/ulc-linz-production-only-release.mjs deploy
       - name: Sign independent Permanent Production-only LIVE receipt; user Fachabnahme and Stage mirroring still separate
+        if: "!startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')"
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
         run: node tooling/ulc-linz-production-only-release.mjs record
+      - name: AP24 atomic V28 database migration only and sign separate schema receipt
+        if: startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+        run: node tooling/ulc-linz-production-only-release.mjs migrate-v28
       - name: Preserve scrubbed permanent recovery journal in signed Actions artifact even on upload/traffic FAIL
-        if: always()
+        if: "always() && !startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 Node 24
         with:
           name: ulc-permanent-production-recovery-${{ github.run_id }}
@@ -134,7 +152,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
       - name: Cleanup ONLY permanent generated configs and private temporary release state
-        if: always()
+        if: "always() && !startsWith(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:')"
         run: |
           if test -f tooling/ulc-linz-production-only-release.mjs; then
             node tooling/ulc-linz-production-only-release.mjs cleanup

@@ -350,3 +350,52 @@ test("only non-mutating build and immediate upload readback reuse a plan; every 
  assert.match(fence,/await firstAttemptOnly\(\)/);
  assert.match(fence,/await liveSnapshot\(plan\)/);
 });
+
+import {V28_MIGRATION_BASE as migrationBase,V28_MIGRATION_PATHS,
+  assertV28MigrationOperator,assertV28MigrationPaths,assertV28MigrationReceipt,
+  applyV28MigrationInTransaction} from "./ulc-linz-production-only-v28-migration.mjs";
+test("separate exact migration GO, one-shot reviewed policy scope and exact live Worker receipt",()=>{
+  const e={GITHUB_REPOSITORY:"martinirrgeher-cloud/appbasis",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REF:"refs/heads/main",
+    GITHUB_ACTOR:"martinirrgeher-cloud",GITHUB_TRIGGERING_ACTOR:"martinirrgeher-cloud",GITHUB_RUN_ATTEMPT:"1",
+    GITHUB_RUN_ID:"1234567",GITHUB_SHA:sha,EXPECTED_MAIN_SHA:sha,
+    GITHUB_WORKFLOW_REF:"martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main",
+    PRODUCTION_OPERATOR_GO:"ULC-V28-MIGRATION-APPROVED:"+sha};
+  assert.doesNotThrow(()=>assertV28MigrationOperator(e));
+  for(const variant of [{GITHUB_ACTOR:"other"},{GITHUB_TRIGGERING_ACTOR:"other"},{GITHUB_RUN_ATTEMPT:"2"},
+    {GITHUB_REF:"refs/heads/other"},{PRODUCTION_OPERATOR_GO:"ULC-PRODUCTION-ONLY-APPROVED:"+sha},{EXPECTED_MAIN_SHA:migrationBase.sourceSha}])
+    assert.throws(()=>assertV28MigrationOperator({...e,...variant}),/MIGRATION STOP/);
+  assert.doesNotThrow(()=>assertV28MigrationPaths(V28_MIGRATION_PATHS));
+  assert.throws(()=>assertV28MigrationPaths([...V28_MIGRATION_PATHS,{status:"M",path:"apps/ulc-linz/worker/index.ts"}]),/scope drift/);
+  const b=migrationBase,receipt={id:b.receiptId,sha:b.sourceSha,creator:{login:"github-actions[bot]"}};
+  const payload={kind:"ulc-permanent-production-worker-live",mainSha:b.sourceSha,runId:b.runId,productionVersion:b.productionVersion,
+    stageVersion:b.stageVersion,stageUnchanged:true,v28WorkerFirstSourceSha:b.sourceSha,v28SchemaAtRelease:"V27",v27SchemaAtRelease:"V27",
+    v28CompiledReviewHead:b.reviewHead,v28CompiledJsFileSha256:b.fileSha256,v28RecoveryScopeSha256:b.scopeSha256,bundleDigest:b.bundleSha256,
+    v28CheckpointBackupRunId:b.checkpointBackup,v28CheckpointRestoreRunId:b.checkpointRestore,databaseWrites:0,roleChanges:0,secretChanges:0,
+    allowsMigration:false,allowsLegacyRollback:false};
+  assert.equal(assertV28MigrationReceipt({receipt,payload}).candidateJsFileSha256,b.fileSha256);
+  for(const change of [{v28SchemaAtRelease:"V28"},{allowsMigration:true},{v28CompiledJsFileSha256:"0".repeat(64)},{databaseWrites:1},{productionVersion:"foreign"}])
+    assert.throws(()=>assertV28MigrationReceipt({receipt,payload:{...payload,...change}}),/receipt required/);
+  assert.throws(()=>assertV28MigrationReceipt({receipt:{...receipt,id:1},payload}),/receipt required/);
+});
+test("atomic migration rejects wrong database, owner or partial schema before DDL and ACL",async()=>{
+  for(const [databaseName,responses] of [["foreign",[]],["neondb",[{ready:false}]],["neondb",[{ready:true},{ready:false}]]]){
+    let checks=0;const calls=[];
+    const tx={unsafe:async query=>{calls.push(query);return query.startsWith("SELECT")?[responses[checks++]]:[];}};
+    await assert.rejects(applyV28MigrationInTransaction(tx,{databaseName}),/MIGRATION STOP/);
+    assert.ok(!calls.some(sql=>sql.includes("CREATE TABLE")||sql.includes("GRANT SELECT")));
+  }
+});
+test("protected migration authenticates exact one-squash source, checks checkpoint/origin before atomic SQL and signs separate receipt after post-verification",()=>{
+  const source=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+  const body=source.slice(source.indexOf("async function migrateV28(){"),source.indexOf("async function cleanup(){"));
+  const at=x=>{const i=body.indexOf(x);assert.ok(i>=0,x);return i;};
+  for(const x of ["readV28MigrationPolicy()","firstAttemptOnly()","migrationLiveProof()","requireV28CheckpointEvidence(checkpoint)","verifyT41ExactProductionUrls","remaining>=64","main drift after committed migration"]){
+    if(x!=="main drift after committed migration")assert.ok(at(x)<at("owner.client.begin"));
+  }
+  assert.ok(at("owner.client.begin")<at("applyV28MigrationInTransaction(tx"));
+  assert.ok(at("applyV28MigrationInTransaction(tx")<at("V28 MIGRATION COMMITTED"));
+  assert.ok(at("assertV28RuntimePost(tx)")<at('github("/deployments",{method:"POST"'));
+  assert.match(body,/environment:V28_MIGRATION_ENV/);
+  assert.doesNotMatch(body,/wrangler|"versions","upload"|"versions","deploy"|CLOUDFLARE_API_WRITE_TOKEN/);
+  assert.match(body,/OUTCOME NOT CONFIRMED; DO NOT RETRY/);
+});

@@ -360,3 +360,40 @@ the next provider write. This reserve is sized for the actual history length;
 it is not a guarantee against unrelated clients consuming shared quota or
 secondary rate limits. No retry, token substitution, historical evidence
 weakening or automatic migration is introduced.
+
+### AP24 V28 – separater, einmaliger Migrationscontroller (Source candidate)
+
+Der Worker ist bereits mit Receipt 8953015900 (Run 52704783537,
+Source e403e5352fb7ab70b34062951ec50ee724271d4e, Version
+199e680e-77af-413f-b969-c9f9a50a2150) auf V27 live. Der neue
+Controller ist ausschließlich eine Schema-Aktivierung: ein unabhängig
+CRITICAL-geprüfter Squash auf exakt diesem Worker-Stand, vollständige
+PR-/Main-CI und Source Policy, Owner-Kommentar/Recorder/Squash-Pin,
+frisches verschlüsseltes V27-Release-Checkpoint-Backup und Offline-Restore
+auf dem neuen Controller-Main. Keine Änderung des Worker-Bundles,
+keine neuen Workflows, keine neue Secret- oder Rollenprovisionierung.
+
+Erst nach separatem persönlichem DB-GO über den bestehenden geschützten
+Production-only-Workflow mit
+`ULC-V28-MIGRATION-APPROVED:<exact-controller-main-SHA>`: Live-Receipt,
+tatsächliche Worker-Bytes, Stage-Isolation, Produktionsursprung,
+Runtime-/Retention-Rollen, V27-Integrität/ACL und Backup-/Restore-Bindung
+erneut prüfen. Die bestehende Migration 0027 und der unveränderte
+least-privilege V28-ACL-Plan werden in *einer* PostgreSQL-Transaktion
+unter der gebundenen Owner-Verbindung ausgeführt. Vor COMMIT: exakt 82
+Tabellen, gepinnter Katalog, Tenant-FK, effektive und direkte ACLs,
+keine bestehenden ACL-/Owner-Änderungen und keine Delegationsdatensätze.
+Bei Fehler Rollback bzw. bei nicht bestätigtem Verbindungs-/Commit-Ergebnis
+UNKNOWN; kein automatischer Retry. Nach COMMIT wird der Runtime-Readback,
+die unveränderte Provider-Version und der geschützte HTTP-Smoke geprüft.
+Ein Ausfall nach COMMIT ist kein Rollback: die Logmarke
+`V28 MIGRATION COMMITTED` ist maßgeblich; ohne Receipt nur lesende
+Statusklärung. Die getrennte bot-signierte Migrationsevidenz ersetzt
+**nicht** den Worker-Receipt und gewährt keine Worker-Schreibberechtigung.
+
+Nach erfolgreichem Receipt: fachliche Abnahme der individuellen
+Athletenrechte und aktuelles V28-K2-Backup samt Offline-Restore auf
+82 Tabellen. Keine Legacy-Rückschaltung oder Restore-Promotion. Die
+vollständige Erasure-Verifikation bleibt offen; die generische
+Next-Worker-Release-Zulassung bleibt absichtlich gesperrt, bis deren
+eigener V28-Nachweisvertrag die separate Migrationsevidenz akzeptiert.
