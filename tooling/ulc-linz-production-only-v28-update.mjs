@@ -2,6 +2,7 @@
  * receipt is evidence of activation, never authorization to release. */
 import {V28_MIGRATION_BASE,V28_MIGRATION_ENV,assertV28MigrationReceipt} from "./ulc-linz-production-only-v28-migration.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
+import {selectRecoveryPRRunInventory} from "./ulc-linz-production-only-review-recovery.mjs";
 export const V28_ACTIVATION=Object.freeze({
   policySha:"af0cf985abbaf7f0a10c541231e54c037301e124",policyPr:1077,
   receiptId:8953908571,runId:52711987270,jobId:163136256244,
@@ -144,4 +145,38 @@ export function verifyV28FunctionalAcceptance({comments,head,pr}={}){
     c.body?.split(/\r?\n/).filter(l=>l.trim()===line).length===1);
   must(matches.length===1,"owner functional acceptance on exact reviewed PR HEAD required before merge/deployment");
   return true;
+}
+
+// Enumerate the complete pending first-parent chain before reading any
+// segment evidence. No merge commit, skipped squash or rewritten anchor.
+export function regularV28SquashChain({baseSha,headSha,git}={}){
+  must(sha(baseSha)&&sha(headSha)&&baseSha!==headSha&&typeof git==="function"&&
+    git("merge-base","--all",baseSha,headSha)===baseSha,"exact V28 source ancestry required");
+  const commits=git("rev-list","--first-parent","--reverse",baseSha+".."+headSha).split("\n").filter(Boolean);
+  must(commits.length>=1&&commits.length<=4&&commits.at(-1)===headSha&&
+    commits.every(sha)&&new Set(commits).size===commits.length,"V28 pending chain outside bounded corridor");
+  let previousSha=baseSha;
+  return commits.map(mergedSha=>{
+    must(git("show","-s","--format=%P",mergedSha)===previousSha,"V28 source segment is not one linear squash");
+    const segment=Object.freeze({previousSha,mergedSha});
+    previousSha=mergedSha;
+    return segment;
+  });
+}
+
+// Branch-qualified GitHub inventory is essential: a successor PR may
+// intentionally reuse the exact same HEAD on a different branch. The
+// retained historical PR-lifetime validator still rejects repeats on the
+// selected PR, missing/mixed branch history, and ambiguous ownership.
+export async function readRegularV28PRChecks({pr,branchPrs,github}={}){
+  must(sha(pr?.head?.sha)&&typeof pr.head.ref==="string"&&pr.head.ref.length>0&&typeof github==="function","PR workflow identity missing");
+  const configs={ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",policy:"ulc-linz-production-only-source-policy.yml",canonical:"ulc-linz-k03c-canonical-build.yml"};
+  return Object.fromEntries(await Promise.all(Object.entries(configs).map(async([key,file])=>{
+    const raw=await github("/actions/workflows/"+file+"/runs?event=pull_request&head_sha="+pr.head.sha+"&branch="+encodeURIComponent(pr.head.ref)+"&per_page=100&page=1");
+    const inventory=selectRecoveryPRRunInventory({pr,branchPrs,inventory:raw});
+    must(inventory.total_count===1,"exactly one PR-specific V28 workflow required: "+key);
+    const run=inventory.workflow_runs[0];
+    must(Number.isSafeInteger(run.id)&&run.id>0,"invalid V28 workflow run id");
+    return [key,{inventory,jobs:await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1")}];
+  })));
 }

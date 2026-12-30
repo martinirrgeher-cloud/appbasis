@@ -9,9 +9,13 @@ const must=(v,why)=>{if(!v)throw Error("V28 API BUDGET STOP: "+why);};
 // current Main fences and AP20's two bounded 10-page scans + first-page checks.
 export const V28_HISTORICAL_REST_BOUND=15;
 export const V28_FINAL_PLAN_REST_BOUND=64;
-export function v28RemainingRestBudget({historicalSegments,phase}={}){
+export function v28RemainingRestBudget({historicalSegments,phase,mode="worker-first"}={}){
   must(Number.isSafeInteger(historicalSegments)&&historicalSegments>=1&&historicalSegments<=31,"invalid history size");
-  const plan=V28_HISTORICAL_REST_BOUND*historicalSegments+V28_FINAL_PLAN_REST_BOUND;
+  must(mode==="worker-first"||mode==="regular-update"&&historicalSegments<=4,"invalid budget mode");
+  // Each regular segment can independently require two bounded recorder scans,
+  // readbacks, four CI inventories/jobs, Main CI and two job-log fetches.
+  const perSegment=mode==="regular-update"?64:V28_HISTORICAL_REST_BOUND;
+  const plan=perSegment*historicalSegments+V28_FINAL_PLAN_REST_BOUND;
   // Build reuses the same-job preflight plan. Upload's immediate readback
   // reuses the just-authenticated upload plan; every write boundary and the
   // final receipt still run a fresh complete source proof.
@@ -19,8 +23,8 @@ export function v28RemainingRestBudget({historicalSegments,phase}={}){
   must(Object.hasOwn(remaining,phase),"invalid budget boundary");
   return remaining[phase];
 }
-export function assertV28RestBudget({rate,historicalSegments,phase}={}){
-  const required=v28RemainingRestBudget({historicalSegments,phase});
+export function assertV28RestBudget({rate,historicalSegments,phase,mode="worker-first"}={}){
+  const required=v28RemainingRestBudget({historicalSegments,phase,mode});
   const core=rate?.resources?.core;
   must(Number.isSafeInteger(core?.limit)&&core.limit>0&&Number.isSafeInteger(core.remaining)&&
     core.remaining>=0&&core.remaining<=core.limit&&Number.isSafeInteger(core.reset)&&core.reset>0,
@@ -28,11 +32,11 @@ export function assertV28RestBudget({rate,historicalSegments,phase}={}){
   must(core.remaining>=required,"insufficient remaining core quota before "+phase+" ("+core.remaining+" < "+required+")");
   return Object.freeze({phase,historicalSegments,remaining:core.remaining,required,reset:core.reset});
 }
-export async function readV28RestBudget({token,historicalSegments,phase,request=fetch}={}){
+export async function readV28RestBudget({token,historicalSegments,phase,mode="worker-first",request=fetch}={}){
   must(typeof token==="string"&&token.length>0,"authenticated token required");
   const response=await request("https://api.github.com/rate_limit",{
     headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},
     redirect:"error",signal:AbortSignal.timeout(30000)});
   must(response.ok,"GitHub rate-limit read failed");
-  return assertV28RestBudget({rate:await response.json(),historicalSegments,phase});
+  return assertV28RestBudget({rate:await response.json(),historicalSegments,phase,mode});
 }

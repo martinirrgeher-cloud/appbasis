@@ -336,13 +336,13 @@ test("only non-mutating build and immediate upload readback reuse a plan; every 
  const before=(body,a,b)=>assert.ok(body.indexOf(a)>=0&&body.indexOf(b)>body.indexOf(a),a+" must precede "+b);
  assert.match(pre,/await sourceAndMainFence\(\)/);
  assert.match(pre,/v28SourcePlan:plan,v28SourcePlanRunId:env\("GITHUB_RUN_ID"\)/);
- before(pre,'requireV28ApiBudget(plan.v28WorkerFirst,"preflight")','await writeFile(STATE');
+ before(pre,'requireV28ApiBudget(plan.v28WorkerFirst,"preflight",plan.v28Update)','await writeFile(STATE');
  assert.match(build,/liveFence\(s,\{useV28PreflightPlan:Boolean\(s.v28WorkerFirst\|\|s.v28Update\)\}\)/);
  assert.match(upload,/const plan=await liveFence\(s\)/);
- before(upload,'await requireV28ApiBudget(s.v28WorkerFirst,"upload")','"versions","upload"');
+ before(upload,'await requireV28ApiBudget(s.v28WorkerFirst,"upload",s.v28Update)','"versions","upload"');
  assert.match(upload,/liveSnapshot\(s.v28WorkerFirst\|\|s.v28Update\?plan:await readPlan\(\)\)/);
  assert.match(deploy,/await liveFence\(s\)/);
- before(deploy,'await requireV28ApiBudget(s.v28WorkerFirst,"deploy")','"versions","deploy"');
+ before(deploy,'await requireV28ApiBudget(s.v28WorkerFirst,"deploy",s.v28Update)','"versions","deploy"');
  before(record,'await sourceAndMainFence(true)','github("/deployments",{method:"POST"');
  assert.match(record,/V28 receipt complete source plan drift/);
  const fence=fn("liveFence","requireV28ApiBudget");
@@ -400,4 +400,15 @@ test("protected migration authenticates exact one-squash source, checks checkpoi
   assert.match(body,/environment:V28_MIGRATION_ENV/);
   assert.doesNotMatch(body,/wrangler|"versions","upload"|"versions","deploy"|CLOUDFLARE_API_WRITE_TOKEN/);
   assert.match(body,/OUTCOME NOT CONFIRMED; DO NOT RETRY/);
+});
+
+test("regular V28 reserves a full bounded recorder/CI proof for each pending squash",()=>{
+ const mode="regular-update",historicalSegments=2;
+ for(const [phase,required] of [["preflight",656],["upload",434],["deploy",224]]){
+  assert.equal(v28RemainingRestBudget({historicalSegments,mode,phase}),required);
+  const rate=remaining=>({resources:{core:{limit:1000,remaining,reset:123}}});
+  assert.equal(assertV28RestBudget({rate:rate(required),historicalSegments,mode,phase}).required,required);
+  assert.throws(()=>assertV28RestBudget({rate:rate(required-1),historicalSegments,mode,phase}),/insufficient/);
+ }
+ assert.throws(()=>v28RemainingRestBudget({historicalSegments:5,mode,phase:"deploy"}));
 });
