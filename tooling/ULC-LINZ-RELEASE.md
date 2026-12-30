@@ -345,3 +345,18 @@ ordinary CI executes this actual predecessor-source entrypoint, including
 mutation and SQL/ACL negative cases. Controller-only changes trigger the existing
 canonical bundle workflow as well. No runtime, DDL, ACL, provider permission,
 or migration change is authorized by this correction.
+
+**AP24 Worker-first GitHub REST budget.** Four full authenticated source-plan
+reconstructions remain mandatory: preflight, immediately before upload and
+traffic, and before the signed receipt. The non-mutating build reuses the
+private same-run preflight plan; immediate upload readback reuses the freshly
+verified upload plan. The main/worktree, live baseline, provider, database and
+checkpoint fences at the write boundaries remain intact. The complete plan
+must match the preflight plan. Before preflight completes and immediately
+before upload and traffic, the authenticated GitHub core rate-limit response
+must cover the remaining bounded history walks and reserve for other calls,
+including receipt publication. Insufficient or unavailable quota stops before
+the next provider write. This reserve is sized for the actual history length;
+it is not a guarantee against unrelated clients consuming shared quota or
+secondary rate limits. No retry, token substitution, historical evidence
+weakening or automatic migration is introduced.

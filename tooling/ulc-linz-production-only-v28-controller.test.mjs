@@ -300,7 +300,53 @@ test("execute the real production V28 predecessor entry: source, shape, integrit
 });
 test("canonical CI remains required for Worker-first controller-only corrections",()=>{
  const workflowText=readFileSync(new URL("../.github/workflows/ulc-linz-k03c-canonical-build.yml",import.meta.url),"utf8");
- for(const path of ["tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-v28-predecessor-source.mjs"]){
+ for(const path of ["tooling/ulc-linz-production-only-release.mjs","tooling/ulc-linz-production-only-v28-predecessor-source.mjs","tooling/ulc-linz-production-only-v28-api-budget.mjs"]){
   assert.equal(recoveryCanonicalRequired({workflowText,changes:[{status:"M",path}]}),true);
  }
+});
+
+import {v28RemainingRestBudget,assertV28RestBudget,readV28RestBudget} from "./ulc-linz-production-only-v28-api-budget.mjs";
+test("V28 reserves conservative API budget across four full plans through signed receipt",async()=>{
+ const rate=remaining=>({resources:{core:{limit:1000,remaining,reset:1798675200}}});
+ assert.equal(v28RemainingRestBudget({historicalSegments:9,phase:"preflight"}),677);
+ assert.equal(v28RemainingRestBudget({historicalSegments:9,phase:"upload"}),448);
+ assert.equal(v28RemainingRestBudget({historicalSegments:9,phase:"deploy"}),231);
+ for(const phase of ["preflight","upload","deploy"]){
+  const required=v28RemainingRestBudget({historicalSegments:9,phase});
+  assert.equal(assertV28RestBudget({rate:rate(required),historicalSegments:9,phase}).required,required);
+  assert.throws(()=>assertV28RestBudget({rate:rate(required-1),historicalSegments:9,phase}),/insufficient/);
+  assert.throws(()=>assertV28RestBudget({rate:{},historicalSegments:9,phase}),/unavailable/);
+ }
+ assert.throws(()=>v28RemainingRestBudget({historicalSegments:32,phase:"deploy"}),/history/);
+ const request=async(url,options)=>{
+  assert.equal(url,"https://api.github.com/rate_limit");
+  assert.equal(options.headers.Authorization,"Bearer test-only");
+  assert.equal(options.redirect,"error");
+  return {ok:true,json:async()=>rate(450)};
+ };
+ assert.equal((await readV28RestBudget({token:"test-only",historicalSegments:9,phase:"upload",request})).required,448);
+ await assert.rejects(readV28RestBudget({token:"test-only",historicalSegments:9,phase:"deploy",request:async()=>({ok:false})}),/read failed/);
+});
+test("only non-mutating build and immediate upload readback reuse a plan; every write and receipt is freshly fenced",()=>{
+ const runner=readFileSync(new URL("./ulc-linz-production-only-release.mjs",import.meta.url),"utf8");
+ const fn=(name,next)=>runner.slice(runner.indexOf("async function "+name+"("),runner.indexOf("async function "+next+"("));
+ const pre=fn("preflight","digest"),build=fn("build","upload"),upload=fn("upload","deploy"),deploy=fn("deploy","record"),record=fn("record","verifyAp18RecoveryPolicy");
+ const before=(body,a,b)=>assert.ok(body.indexOf(a)>=0&&body.indexOf(b)>body.indexOf(a),a+" must precede "+b);
+ assert.match(pre,/await sourceAndMainFence\(\)/);
+ assert.match(pre,/v28SourcePlan:plan,v28SourcePlanRunId:env\("GITHUB_RUN_ID"\)/);
+ before(pre,'requireV28ApiBudget(plan.v28WorkerFirst,"preflight")','await writeFile(STATE');
+ assert.match(build,/liveFence\(s,\{useV28PreflightPlan:Boolean\(s.v28WorkerFirst\)\}\)/);
+ assert.match(upload,/const plan=await liveFence\(s\)/);
+ before(upload,'await requireV28ApiBudget(s.v28WorkerFirst,"upload")','"versions","upload"');
+ assert.match(upload,/liveSnapshot\(s.v28WorkerFirst\?plan:await readPlan\(\)\)/);
+ assert.match(deploy,/await liveFence\(s\)/);
+ before(deploy,'await requireV28ApiBudget(s.v28WorkerFirst,"deploy")','"versions","deploy"');
+ before(record,'await sourceAndMainFence(true)','github("/deployments",{method:"POST"');
+ assert.match(record,/V28 receipt complete source plan drift/);
+ const fence=fn("liveFence","requireV28ApiBudget");
+ assert.match(fence,/s.phase==="preflight"/);
+ assert.match(fence,/s.v28SourcePlanRunId===env\("GITHUB_RUN_ID"\)/);
+ assert.match(fence,/JSON.stringify\(plan\)===JSON.stringify\(s.v28SourcePlan\)/);
+ assert.match(fence,/await firstAttemptOnly\(\)/);
+ assert.match(fence,/await liveSnapshot\(plan\)/);
 });

@@ -1,5 +1,6 @@
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase,verifyV27ReleaseDatabaseForV28WorkerFirst} from "./ulc-linz-production-only-v27.mjs";
 import {verifyV28WorkerFirstCheckpoint,verifyV28WorkerFirstCompiled,assertV28WorkerFirstBuild,assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
+import {readV28RestBudget} from "./ulc-linz-production-only-v28-api-budget.mjs";
 import {verifyV28MigrationSource} from "./ulc-linz-v28-admission-candidate.mjs";
 import {buildCumulativeReviewRecoveryScope,assertCumulativeReviewReport,selectRecoveryPRRunInventory,recoveryCanonicalRequired} from "./ulc-linz-production-only-review-recovery.mjs";
 import {ULC_PROVIDER_INVENTORY_PATH,requireCurrentUlcProviderAdmissionEvidence} from "./ulc-linz-production-only-provider-admission.mjs";
@@ -843,7 +844,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     return Object.freeze({version:2,releaseId:"ulc-v2-"+sha.slice(0,16),baseline:Object.freeze(liveBaseline),
       reviewed:Object.freeze({sourceSha:sha,pullRequest:pr.number,reviewHeadSha:pr.head.sha}),risk:"CRITICAL",
       sourceMode:"reviewed-v28-worker-first",sourceDiffPaths:Object.freeze(changes.map(x=>x.path).sort()),
-      v27Phase:"post",v27WorkerSourceSha:v27Marker,v28WorkerFirst:Object.freeze({scopeSha256:report.scopeSha256,compiled})});
+      v27Phase:"post",v27WorkerSourceSha:v27Marker,v28WorkerFirst:Object.freeze({scopeSha256:report.scopeSha256,historicalSegments:scope.segments.length,compiled})});
   }
   // Permanent, bounded source-only maintenance prefix. This is only READ
   // operations: prove every squash parent, independently reviewed GitHub PR,
@@ -1304,13 +1305,13 @@ async function readPlan(){
   must(plan?.version===2,"invalid signed automatic V2 source plan");
   return plan;
 }
-async function sourceAndMainFence(allowGenerated=false){
+async function sourceAndMainFence(allowGenerated=false,preflightPlan){
   const sha=env("GITHUB_SHA");
   must(SHA.test(sha)&&git("rev-parse","HEAD")===sha,
     "checkout must equal approved immutable main HEAD");
   const branch=await github("/branches/main");
   must(branch?.commit?.sha===sha,"main drifted since approval");
-  const plan=await readPlan();
+  const plan=preflightPlan??await readPlan();
   // AutomaticV2Plan re-verifies exact reviewed PR, risk classification,
   // source ancestry, bot-signed latest live receipt and successful Main-CI.
   // This gate is repeated before each provider-write boundary.
@@ -1651,17 +1652,25 @@ async function assertOriginsStillBound(s) {
     "live Stage/Production application or audit origin changed");
   return true;
 }
-async function liveFence(s){
+async function liveFence(s,{useV28PreflightPlan=false}={}){
+  if(useV28PreflightPlan)must(s.phase==="preflight"&&s.v28WorkerFirst&&s.v28SourcePlan?.v28WorkerFirst&&
+    s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 preflight source plan not bound to this run");
   const plan=await sourceAndMainFence(s.phase==="built"||
-    s.phase==="uploaded"||s.phase==="deployed");
+    s.phase==="uploaded"||s.phase==="deployed",useV28PreflightPlan?s.v28SourcePlan:undefined);
   assertAdditiveState(plan,s);
   must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 preflight lineage drift");
   must(JSON.stringify(plan.v28WorkerFirst)===JSON.stringify(s.v28WorkerFirst),"V28 compiled/review binding drift");
+  if(s.v28WorkerFirst)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 complete source plan drift");
   await firstAttemptOnly();
   const actual=await liveSnapshot(plan);
   assertPermanentImmutableLive({before:s,after:actual});
   await assertOriginsStillBound(s);
-  return actual;
+  return plan;
+}
+async function requireV28ApiBudget(v28WorkerFirst,phase){
+  if(!v28WorkerFirst)return;
+  const proof=await readV28RestBudget({token:env("GH_TOKEN"),historicalSegments:v28WorkerFirst.historicalSegments,phase});
+  console.log("V28 API BUDGET "+JSON.stringify(proof));
 }
 function requireCurrentProviderEvidence(phase){
   const sha=env("GITHUB_SHA");
@@ -1854,10 +1863,11 @@ async function preflight(){
     ...(plan.v27Phase?{v27Phase:plan.v27Phase,v27WorkerSourceSha:plan.v27WorkerSourceSha}:{}),
     ...(plan.additiveMigration?{additiveMigration:plan.additiveMigration,
       additiveMigrationVerified:dbEvidence.additiveMigrationVerified}:{}),
-    ...(plan.v28WorkerFirst?{v28WorkerFirst:plan.v28WorkerFirst,v28Checkpoint}:{}),
+    ...(plan.v28WorkerFirst?{v28WorkerFirst:plan.v28WorkerFirst,v28Checkpoint,v28SourcePlan:plan,v28SourcePlanRunId:env("GITHUB_RUN_ID")}:{}),
     backupRunId,restoreEvidence,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
   if(recoveryRequested())assertAp18RecoveryState(preflightState,{policySha:env("GITHUB_SHA"),phase:"preflight"});
+  await requireV28ApiBudget(plan.v28WorkerFirst,"preflight");
   await writeFile(STATE,JSON.stringify(preflightState)+"\n",
     {flag:"wx",mode:0o600});
   await journal(preflightState,"preflight");
@@ -1883,7 +1893,7 @@ async function digest(dir){
 async function build(){
   guard();must(!recoveryRequested(),"recovery must never rebuild or upload");const s=await readState();
   must(s.phase==="preflight","cannot build without exact preflight");
-  await liveFence(s);
+  await liveFence(s,{useV28PreflightPlan:Boolean(s.v28WorkerFirst)});
   // Only runtime source and tests from the current reviewed main are built.
   // Typecheck/Vitest run without inherited Cloudflare, Neon, DB or GitHub
   // credentials even inside the separately approved protected Actions job.
@@ -1951,7 +1961,7 @@ async function upload(){
   guard();must(!recoveryRequested(),"recovery must never upload");const s=await readState();
   must(s.phase==="built"&&HEX64.test(s.bundleDigest||""),
     "source not compiled and accepted");
-  await liveFence(s);
+  const plan=await liveFence(s);
   if(s.v28WorkerFirst){
     must(await digest(join(DIR,"bundle-production"))===s.bundleDigest,"V28 local production bundle changed");
     assertV28WorkerFirstBuild({compiled:s.v28WorkerFirst.compiled,reviewHead:s.v28WorkerFirst.compiled.reviewHead,bundleSha256:s.bundleDigest});
@@ -1969,6 +1979,7 @@ async function upload(){
     await requireRestoreEvidence(await currentRestoreTableCount(),s.restoreEvidence);
     await requireV28WriteBoundary(s);
     requireCurrentProviderEvidence("upload");
+    await requireV28ApiBudget(s.v28WorkerFirst,"upload");
     run("pnpm",["exec","wrangler","versions","upload",
       "--cwd","../ulc-linz","--config",PROD_CONFIG,
       "--name",K04_PRODUCTION_WORKER,"--secrets-file",secretFile,
@@ -1985,7 +1996,7 @@ async function upload(){
     must(UUID.test(newVersion)&&newVersion!==s.productionVersion,
       "new uploaded Production Worker version invalid");
     await requireV28UploadedBytes(s,newVersion);
-    const current=await liveSnapshot(await readPlan());
+    const current=await liveSnapshot(s.v28WorkerFirst?plan:await readPlan());
     assertPermanentImmutableLive({before:s,after:current});
     const newBindings=await bindings(K04_PRODUCTION_WORKER,newVersion);
     assertPermanentNewBindings({before:s.productionBindings,
@@ -2015,6 +2026,7 @@ async function deploy(){
   await requireV28WriteBoundary(s);
   await requireV28UploadedBytes(s,s.newVersion);
   requireCurrentProviderEvidence("deploy");
+  await requireV28ApiBudget(s.v28WorkerFirst,"deploy");
   run("pnpm",["exec","wrangler","versions","deploy",
     s.newVersion+"@100%","--name",K04_PRODUCTION_WORKER,
     "--message","Permanent Production-only "+targetSource(s),
@@ -2085,6 +2097,7 @@ async function record(){
   const plan=await sourceAndMainFence(true);await firstAttemptOnly();
   must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 receipt lineage drift");
   must(JSON.stringify(plan.v28WorkerFirst)===JSON.stringify(s.v28WorkerFirst),"V28 receipt compiled/review binding drift");
+  if(s.v28WorkerFirst)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 receipt complete source plan drift");
   await requireV28WriteBoundary(s);
   await requireV28UploadedBytes(s,s.newVersion);
   const [stage,prod,prodBindings,stageBindings,prodCanary]=await Promise.all([
