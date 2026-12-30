@@ -31,3 +31,21 @@ test("AP26 schema DDL contract ignores only generated outer key; detects structu
   assert.throws(() => normalizeSchemaDump(Buffer.from([0xff])));
   assert.throws(() => compareSchemaDumpContracts({}, expected));
 });
+
+test("AP26 schema DDL contract rejects non-string or malformed digests on either side", () => {
+  const valid = buildSchemaDumpContract({
+    shapeDump: dump("KeyOne", "CREATE TABLE public.goal (id integer);"),
+    ownerAclDump: dump("KeyTwo", "CREATE TABLE public.goal (id integer);"),
+  });
+  for (const field of ["shapeSha256", "ownerAclDdlSha256"]) {
+    const hash = valid[field];
+    for (const value of [[hash], new String(hash), { toString: () => hash }, null, undefined, 42,
+      hash.toUpperCase(), hash + "\n", hash.slice(1)]) {
+      const malformed = { ...valid, [field]: value };
+      assert.throws(() => compareSchemaDumpContracts(malformed, malformed), /Invalid schema dump contract/);
+      assert.throws(() => compareSchemaDumpContracts(valid, malformed), /Invalid schema dump contract/);
+      assert.throws(() => compareSchemaDumpContracts(malformed, valid), /Invalid schema dump contract/);
+    }
+  }
+  assert.equal(compareSchemaDumpContracts(valid, JSON.parse(JSON.stringify(valid))).shapeMatched, true);
+});

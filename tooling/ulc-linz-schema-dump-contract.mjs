@@ -37,10 +37,13 @@ export function buildSchemaDumpContract({ shapeDump, ownerAclDump }) {
   });
 }
 
+const isSha256 = value => typeof value === "string" && value.length === 64 && /^[a-f0-9]{64}$/.test(value);
+
 function assertContract(value) {
-  if (value?.format !== SCHEMA_DUMP_CONTRACT_FORMAT ||
-      !/^[a-f0-9]{64}$/.test(value.shapeSha256 ?? "") ||
-      !/^[a-f0-9]{64}$/.test(value.ownerAclDdlSha256 ?? "")) {
+  if (value === null || typeof value !== "object" || Array.isArray(value) ||
+      value.format !== SCHEMA_DUMP_CONTRACT_FORMAT ||
+      !isSha256(value.shapeSha256) ||
+      !isSha256(value.ownerAclDdlSha256)) {
     throw new Error("Invalid schema dump contract");
   }
 }
