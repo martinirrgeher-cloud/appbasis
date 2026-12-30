@@ -49,7 +49,7 @@ export function verifyV28ActivationAnchor({workerReceipt,workerPayload,receipt,s
 
 // Inherit the historical V27 SQL and role fences against the actual 82-table successor.
 import {V27_DATABASE_SHAPE_SQL} from "./ulc-linz-v27-release-readiness.mjs";
-import {ulcRestoreIntegritySql} from "./ulc-linz-k2-backup-plan.mjs";
+import {ulcV28RestoreIntegritySql} from "./ulc-linz-k2-backup-plan.mjs";
 import {V27_PROTECTED_RETENTION_ROLE} from "./ulc-linz-v27-protected-acl.mjs";
 const tables=["ulc_linz_athlete_module_scope","ulc_linz_athlete_identity_reservation","ulc_linz_user_role_change"];
 const privileges=["SELECT","INSERT","UPDATE","DELETE","TRUNCATE","REFERENCES","TRIGGER","MAINTAIN"];
@@ -63,7 +63,7 @@ export async function assertV28InheritedDatabaseReadOnly(tx,{phase,databaseName,
   const x=rows[0];
   must(rows.length===1&&x?.database_name===databaseName&&x.runtime_role===runtimeRole&&x.v26===true&&
     Number(x.tables)===82&&x.v27===true&&x.v27_runtime===true,"exact V26/V27 structure");
-  const integrity=await tx.unsafe(ulcRestoreIntegritySql(databaseName));
+  const integrity=await tx.unsafe(ulcV28RestoreIntegritySql(databaseName));
   must(integrity.length===1&&integrity[0]?.restored_integrity_ok===true,"historical owner/fence integrity");
   const roleRows=await tx.unsafe(`SELECT rolname,rolsuper,rolcreaterole,rolbypassrls FROM pg_roles WHERE rolname IN ($1,$2,$3,$4)`,roles);
   must(roleRows.length===4&&roleRows.every(r=>r.rolname===ownerRole||(!r.rolsuper&&!r.rolcreaterole&&!r.rolbypassrls)),"non-owner role authority drift");

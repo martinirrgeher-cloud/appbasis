@@ -9,21 +9,19 @@ const must=(v,why)=>{if(!v)throw Error("V28 API BUDGET STOP: "+why);};
 // current Main fences and AP20's two bounded 10-page scans + first-page checks.
 export const V28_HISTORICAL_REST_BOUND=15;
 export const V28_FINAL_PLAN_REST_BOUND=64;
-// One review lane per regular segment, enforced in the controller. Bound:
-// 1 linked PR + 1 PR + 4 inventories + 8 workflow/job reads + 1 Main CI +
-// 2 log requests + 22 bounded AP20 pagination reads (10 pages + readback
-// each) + 1 workflow + 2 comment readbacks + 1 base PR + 1 recorder job = 44.
-// Reserve 48 per segment, retaining the existing fixed 64 and phase reserves.
-// Three pending segments: 208 per plan, 704 remaining, 912 total <= 1000.
-export const V28_REGULAR_SEGMENT_REST_BOUND=48;
-export const V28_REGULAR_MAX_PENDING_SQUASHES=3;
+// One review lane per regular segment. The repository-wide AP20 status
+// inventory is shared only inside each fresh plan (<=11 calls + final readback).
+// Per segment: 44 prior maximum - 11 shared status reads = 33; reserve 37.
+// Four pending segments: 224 per plan, 752 remaining, 976 total <= 1000.
+export const V28_REGULAR_SEGMENT_REST_BOUND=37;
+export const V28_REGULAR_PLAN_FIXED_BOUND=V28_FINAL_PLAN_REST_BOUND+12;
+export const V28_REGULAR_MAX_PENDING_SQUASHES=4;
 export function v28RemainingRestBudget({historicalSegments,phase,mode="worker-first"}={}){
   must(Number.isSafeInteger(historicalSegments)&&historicalSegments>=1&&historicalSegments<=31,"invalid history size");
   must(mode==="worker-first"||mode==="regular-update"&&historicalSegments<=V28_REGULAR_MAX_PENDING_SQUASHES,"invalid budget mode or regular-update history size");
-  // Each regular segment can independently require two bounded recorder scans,
-  // readbacks, four CI inventories/jobs, Main CI and two job-log fetches.
+  // Each regular segment still requires its own recorder-run scan and evidence.
   const perSegment=mode==="regular-update"?V28_REGULAR_SEGMENT_REST_BOUND:V28_HISTORICAL_REST_BOUND;
-  const plan=perSegment*historicalSegments+V28_FINAL_PLAN_REST_BOUND;
+  const plan=perSegment*historicalSegments+(mode==="regular-update"?V28_REGULAR_PLAN_FIXED_BOUND:V28_FINAL_PLAN_REST_BOUND);
   // Build reuses the same-job preflight plan. Upload's immediate readback
   // reuses the just-authenticated upload plan; every write boundary and the
   // final receipt still run a fresh complete source proof.

@@ -405,7 +405,7 @@ test("protected migration authenticates exact one-squash source, checks checkpoi
 test("regular V28 reserves a full bounded recorder/CI proof for each pending squash within 1000 core calls",()=>{
  const mode="regular-update",limit=1000;
  const rate=remaining=>({resources:{core:{limit,remaining,reset:123}}});
- for(const [historicalSegments,plan,budgets] of [[1,112,[416,274,144]],[2,160,[560,370,192]],[3,208,[704,466,240]]]){
+ for(const [historicalSegments,plan,budgets] of [[1,113,[419,276,145]],[2,150,[530,350,182]],[3,187,[641,424,219]],[4,224,[752,498,256]]]){
   assert.ok(plan+budgets[0]<=limit,"first full plan plus all remaining reserves must fit normal quota");
   for(const [i,phase] of ["preflight","upload","deploy"].entries()){
    const required=budgets[i];
@@ -415,7 +415,7 @@ test("regular V28 reserves a full bounded recorder/CI proof for each pending squ
   }
   assert.equal(assertV28RestBudget({rate:rate(limit-plan),historicalSegments,mode,phase:"preflight"}).required,budgets[0]);
  }
- for(const historicalSegments of [4,5])for(const phase of ["preflight","upload","deploy"])
+ for(const historicalSegments of [5,6])for(const phase of ["preflight","upload","deploy"])
   assert.throws(()=>v28RemainingRestBudget({historicalSegments,mode,phase}),/regular-update history size/);
 });
 

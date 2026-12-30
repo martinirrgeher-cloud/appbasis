@@ -206,11 +206,7 @@ export function verifyAp20Decision({pr,previousSha,current,decision,externalWitn
     run.repository?.full_name===REPOSITORY&&run.head_repository?.full_name===REPOSITORY&&
     run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success";
 }
-// The only API reader for both direct and cumulative lanes. No combined
-// status (would hide prior revocations), no truncated or changing inventories.
-export async function readAp20History({pr,issueComments,github}={}){
-  if(typeof github!=="function"||!validId(pr?.number)||!Array.isArray(issueComments)||issueComments.length>=100)return undefined;
-  const readPages=async(path,key)=>{
+async function readAp20Pages(github,path,key){
     const records=[];let total=null,first=null;
     for(let page=1;page<=10;page++){
       const raw=await github(path+(path.includes("?")?"&":"?")+`per_page=100&page=${page}`);
@@ -228,12 +224,28 @@ export async function readAp20History({pr,issueComments,github}={}){
       }
     }
     return null;
-  };
+  }
+const statusPath=`/commits/${AP20_LEDGER_SHA}/statuses`;
+export async function readAp20StatusHistory({github}={}){
+  const statuses=await readAp20Pages(github,statusPath);
+  return statuses&&statuses.every(x=>typeof x.context==="string")?statuses:undefined;
+}
+// Shared only within one freshly reconstructed plan. Check again after all
+// segments so a new ledger event during the plan fails closed.
+export async function assertAp20StatusHistoryUnchanged({github,statusHistory}={}){
+  const fresh=await github(statusPath+"?per_page=100&page=1");
+  if(!Array.isArray(statusHistory)||!Array.isArray(fresh)||
+    JSON.stringify(fresh)!==JSON.stringify(statusHistory.slice(0,100)))throw Error("AP20 ledger changed during V28 source proof");
+}
+// The only API reader for both direct and cumulative lanes. No combined
+// status (would hide prior revocations), no truncated or changing inventories.
+export async function readAp20History({pr,issueComments,github,statusHistory}={}){
+  if(typeof github!=="function"||!validId(pr?.number)||!Array.isArray(issueComments)||issueComments.length>=100)return undefined;
   const created=timestamp(pr.created_at);if(!Number.isFinite(created))return undefined;
   const workflowPath=`/actions/workflows/${AP20_WORKFLOW_PATH.split("/").at(-1)}`;
   const [statuses,runs,workflow]=await Promise.all([
-    readPages(`/commits/${AP20_LEDGER_SHA}/statuses`),
-    readPages(`${workflowPath}/runs?event=issue_comment&created=${encodeURIComponent(">="+pr.created_at)}`,"workflow_runs"),
+    statusHistory===undefined?readAp20StatusHistory({github}):statusHistory,
+    readAp20Pages(github,`${workflowPath}/runs?event=issue_comment&created=${encodeURIComponent(">="+pr.created_at)}`,"workflow_runs"),
     github(workflowPath),
   ]);
   if(!statuses||!runs||workflow?.state!=="active"||workflow.path!==AP20_WORKFLOW_PATH||!validId(workflow.id)||
@@ -259,9 +271,9 @@ export function isAp20HistoryClear({pr,issueComments,history}={}){
     history.runs.every(x=>typeof x.display_title==="string"&&typeof x.actor?.login==="string")&&
     relevantAp20Runs(history.runs,pr.number).length===0;
 }
-export async function readAp20DecisionEvidence({pr,previousSha,issueComments,github,externalWitness=false}={}){
+export async function readAp20DecisionEvidence({pr,previousSha,issueComments,github,externalWitness=false,statusHistory}={}){
   if((!externalWitness&&!hasAp20Assessment(issueComments))||!SHA.test(previousSha||""))return undefined;
-  const history=await readAp20History({pr,issueComments,github});
+  const history=await readAp20History({pr,issueComments,github,statusHistory});
   if(!history)return undefined;
   const bases=await github(`/commits/${previousSha}/pulls?per_page=100`);
   if(!Array.isArray(bases)||bases.length>=100)return undefined;

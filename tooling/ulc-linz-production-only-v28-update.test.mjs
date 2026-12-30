@@ -91,7 +91,10 @@ test('pending V28 app squash plus independently reviewed controller squash form 
  const third='e'.repeat(40);
  const three=(...args)=>args[0]==='rev-list'?[app,fix,third].join('\n'):args[0]==='show'&&args.at(-1)===third?fix:git(...args);
  assert.deepEqual(regularV28SquashChain({baseSha,headSha:third,git:three}),[{previousSha:baseSha,mergedSha:app},{previousSha:app,mergedSha:fix},{previousSha:fix,mergedSha:third}]);
- for(const n of [4,5]){
+ const fourth="f".repeat(40);
+ const four=(...args)=>args[0]==="rev-list"?[app,fix,third,fourth].join("\n"):args[0]==="show"&&args.at(-1)===fourth?third:three(...args);
+ assert.equal(regularV28SquashChain({baseSha,headSha:fourth,git:four}).length,4);
+ for(const n of [5,6]){
   const commits=[app,...Array.from({length:n-2},(_,i)=>String(i+1).repeat(40)),fix];
   const oversized=(...args)=>args[0]==='rev-list'?commits.join('\n'):args[0]==='show'?assert.fail('oversized chain must stop before segment reads'):git(...args);
   assert.throws(()=>regularV28SquashChain({baseSha,headSha:fix,git:oversized}),/outside bounded corridor/);
@@ -146,4 +149,59 @@ test('selected successor runs pass the unchanged production CI gate; failed jobs
   x=>x.canonical.jobs.jobs[0].conclusion='skipped',
   x=>x.policy.inventory.workflow_runs[0].head_sha='e'.repeat(40)
  ]){const bad=structuredClone(checks);mutate(bad);assert.throws(()=>validate(bad));}
+});
+
+import {assertV28InheritedDatabaseReadOnly} from './ulc-linz-production-only-v28-update.mjs';
+import {V27_ROLES} from './ulc-linz-production-only-v27.mjs';
+import {V27_DATABASE_SHAPE_SQL} from './ulc-linz-v27-release-readiness.mjs';
+import {ulcRestoreIntegritySql,ulcV28RestoreIntegritySql} from './ulc-linz-k2-backup-plan.mjs';
+test('regular V28 inherited gate selects exact 82-table integrity contract; historical V27 predicate would fail',async()=>{
+ const roles=V27_ROLES, all=[roles.ownerRole,roles.runtimeRole,roles.backupRole,roles.retentionRole];
+ const correct=ulcV28RestoreIntegritySql('neondb'), legacy=ulcRestoreIntegritySql('neondb');
+ assert.notEqual(correct,legacy);
+ let checked=0;
+ const tx=fail=>({unsafe:async(q,p)=>{
+   if(q==='SHOW transaction_read_only')return [{transaction_read_only:'on'}];
+   if(q===V27_DATABASE_SHAPE_SQL)return [{database_name:roles.databaseName,runtime_role:roles.runtimeRole,tables:82,v26:true,v27:true,v27_runtime:true}];
+   if(q===legacy)return [{restored_integrity_ok:false}];
+   if(q===correct){checked++;return [{restored_integrity_ok:!fail}];}
+   if(q.includes('SELECT rolname,rolsuper'))return all.map(rolname=>({rolname,rolsuper:false,rolcreaterole:false,rolbypassrls:false}));
+   if(q.includes('AS owner'))return [{owner:roles.ownerRole}];
+   if(q.includes('AS separate'))return [{separate:true}];
+   if(q.includes('AS clean'))return [{clean:true}];
+   if(q.includes('unnest(string_to_array($3')){const [role,table,privs]=p;
+     const allowed=role===roles.runtimeRole?['SELECT','INSERT']:role===roles.backupRole||table.endsWith('_reservation')?['SELECT']:['SELECT','UPDATE','DELETE'];
+     return privs.split(',').map(p=>({p,allowed:allowed.includes(p)}));
+   }
+   throw Error('unexpected query');
+ }});
+ assert.deepEqual(await assertV28InheritedDatabaseReadOnly(tx(false),{...roles,phase:'post'}),{status:'post-migration-read-only-pass',tables:82,allowsRelease:false});
+ await assert.rejects(assertV28InheritedDatabaseReadOnly(tx(true),{...roles,phase:'post'}),/historical owner\/fence integrity/);
+ assert.equal(checked,2);
+});
+
+import {readAp20StatusHistory,assertAp20StatusHistoryUnchanged,readAp20History,readAp20DecisionEvidence,AP20_WORKFLOW_PATH} from './ulc-linz-production-only-ap20.mjs';
+test('one complete AP20 ledger snapshot per regular plan, separate recorder runs and final drift fence',async()=>{
+ const statuses=Array.from({length:105},(_,i)=>({id:200-i,context:'ap20/test',state:'success'}));
+ let reads=0,runReads=0,drift=false;
+ const github=async path=>{
+   if(path.includes('/statuses?')){reads++;return path.endsWith('page=2')?statuses.slice(100):drift?[{id:201,context:'new',state:'failure'},...statuses.slice(0,99)]:statuses.slice(0,100);}
+   if(path.includes('/runs?')){runReads++;return {total_count:0,workflow_runs:[]};}
+   if(path.startsWith('/actions/workflows/'))return {id:123,state:'active',path:AP20_WORKFLOW_PATH};
+   if(path.startsWith('/issues/'))return [];
+   if(path.includes('/pulls?'))return [];
+   throw Error('Unexpected request '+path);
+ };
+ const statusHistory=await readAp20StatusHistory({github});
+ assert.deepEqual(statusHistory,statuses);assert.equal(reads,3);
+ for(const number of [1,2,3,4]){
+   const history=await readAp20History({pr:{number,created_at:'2026-01-01T00:00:00Z'},issueComments:[],github,statusHistory});
+   assert.equal(history.complete,true);assert.deepEqual(history.statuses,statuses);
+ }
+ assert.equal(runReads,4);assert.equal(reads,3);
+ await readAp20DecisionEvidence({pr:{number:1,created_at:'2026-01-01T00:00:00Z'},previousSha:'a'.repeat(40),issueComments:[],github,statusHistory,externalWitness:true});
+ assert.equal(runReads,5);assert.equal(reads,3);
+ await assertAp20StatusHistoryUnchanged({github,statusHistory});assert.equal(reads,4);
+ drift=true;
+ await assert.rejects(assertAp20StatusHistoryUnchanged({github,statusHistory}),/ledger changed/);
 });
