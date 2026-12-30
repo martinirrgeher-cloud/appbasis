@@ -1,3 +1,6 @@
+import "./ulc-linz-schema-dump-contract.test.mjs";
+import { execFileSync } from "node:child_process";
+import { buildSchemaDumpContract, compareSchemaDumpContracts } from "./ulc-linz-schema-dump-contract.mjs";
 import {assertV28IsolatedRehearsal} from "./ulc-linz-v28-isolated-rehearsal.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -453,3 +456,91 @@ test("K2 restore: historical 69/current T29 70 tables PASS; extra tables, missin
     await admin.client.end().catch(()=>{});
   }
 });
+
+
+test("AP26 generic schema contract: successive additive migrations, archive restore and drift", {
+  skip: !DATABASE_URL,
+  timeout: 90_000,
+}, async () => {
+  const container = process.env.ULC_V28_ISOLATED_PG_CONTAINER;
+  assert.match(container ?? "", /^[a-f0-9]{64}$/);
+  const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+  const source = "ulc_ap26_src_" + suffix;
+  const restored = "ulc_ap26_dst_" + suffix;
+  const admin = createPostgresDatabase(DATABASE_URL);
+  const docker = (args, options = {}) => execFileSync("docker", ["exec", ...args], {
+    timeout: 20_000, maxBuffer: 8 * 1024 * 1024, ...options,
+  });
+  const sql = (db, command) => docker([container, "psql", "-X", "-U", "postgres", "-d", db,
+    "-v", "ON_ERROR_STOP=1", "-tA", "-c", command], { encoding: "utf8" }).trim();
+  const capture = db => buildSchemaDumpContract({
+    shapeDump: docker([container, "pg_dump", "-U", "postgres", "--schema-only", "--no-owner", "--no-acl", "--encoding=UTF8", db]),
+    ownerAclDump: docker([container, "pg_dump", "-U", "postgres", "--schema-only", "--encoding=UTF8", db]),
+  });
+  let sourceCreated = false;
+  let restoredCreated = false;
+  const migrate = command => sql(source, "BEGIN; " + command + "; COMMIT;");
+  try {
+    await admin.client.unsafe("CREATE DATABASE " + source);
+    sourceCreated = true;
+    assert.equal(sql(source, "SELECT current_database()"), source);
+    migrate("CREATE TABLE public.athlete_fixture (tenant_id int, id int, PRIMARY KEY (tenant_id,id)); INSERT INTO public.athlete_fixture VALUES (1,1)");
+    let previous = capture(source);
+    const phases = [
+      {
+        migration: "CREATE TABLE public.goal_fixture (tenant_id int, id int, athlete_id int NOT NULL, PRIMARY KEY (tenant_id,id), FOREIGN KEY (tenant_id,athlete_id) REFERENCES public.athlete_fixture (tenant_id,id)); CREATE INDEX ON public.goal_fixture (tenant_id,athlete_id); INSERT INTO public.goal_fixture VALUES (1,10,1)",
+        query: "SELECT tenant_id,id,athlete_id FROM public.goal_fixture ORDER BY tenant_id,id",
+        result: "1|10|1",
+      },
+      {
+        migration: "ALTER TABLE public.goal_fixture ADD COLUMN achieved boolean NOT NULL DEFAULT false; CREATE TABLE public.goal_note_fixture (tenant_id int, goal_id int, note text NOT NULL, FOREIGN KEY (tenant_id,goal_id) REFERENCES public.goal_fixture (tenant_id,id)); INSERT INTO public.goal_note_fixture VALUES (1,10,'synthetic')",
+        query: "SELECT g.tenant_id,g.id,g.athlete_id,g.achieved,n.note FROM public.goal_fixture g JOIN public.goal_note_fixture n ON (g.tenant_id,g.id)=(n.tenant_id,n.goal_id) ORDER BY g.tenant_id,g.id",
+        result: "1|10|1|f|synthetic",
+      },
+    ];
+    for (const phase of phases) {
+      migrate(phase.migration);
+      const expected = capture(source);
+      assert.equal(compareSchemaDumpContracts(previous, expected).shapeMatched, false);
+      assert.deepEqual(capture(source), expected, "stable source without generated-key drift");
+      assert.equal(sql(source, phase.query), phase.result);
+      const archive = docker([container, "pg_dump", "-U", "postgres", "--format=custom", source]);
+      assert.ok(archive.length > 100);
+      await admin.client.unsafe("CREATE DATABASE " + restored);
+      restoredCreated = true;
+      assert.equal(sql(restored, "SELECT current_database()"), restored);
+      docker(["-i", container, "pg_restore", "-U", "postgres", "--exit-on-error", "-d", restored], { input: archive });
+      const parity = compareSchemaDumpContracts(expected, capture(restored));
+      assert.equal(parity.shapeMatched, true);
+      assert.equal(parity.ownerAclDdlMatched, true);
+      assert.equal(parity.allowsRelease, false);
+      assert.equal(sql(restored, phase.query), phase.result);
+      sql(restored, "GRANT SELECT ON public.goal_fixture TO PUBLIC");
+      const aclDrift = compareSchemaDumpContracts(expected, capture(restored));
+      assert.equal(aclDrift.shapeMatched, true);
+      assert.equal(aclDrift.ownerAclDdlMatched, false);
+      sql(restored, "CREATE TABLE public.unexpected_fixture (id int)");
+      assert.equal(compareSchemaDumpContracts(expected, capture(restored)).shapeMatched, false);
+      assert.deepEqual(capture(source), expected, "restore and drift probes leave source unchanged");
+      assert.equal(sql(source, phase.query), phase.result);
+      await admin.client.unsafe("DROP DATABASE " + restored + " WITH (FORCE)");
+      restoredCreated = false;
+      previous = expected;
+    }
+    console.log("AP26 GENERIC SCHEMA CONTRACT REAL PG PASS", JSON.stringify({
+      additiveMigrations: 2, archiveRestores: 2, shapeParity: true, ownerAclDdlParity: true,
+      syntheticDataParity: true, aclDriftRejected: true, extraTableRejected: true, allowsRelease: false,
+    }));
+  } finally {
+    try {
+      if (restoredCreated) await admin.client.unsafe("DROP DATABASE " + restored + " WITH (FORCE)");
+    } finally {
+      try {
+        if (sourceCreated) await admin.client.unsafe("DROP DATABASE " + source + " WITH (FORCE)");
+      } finally {
+        await admin.client.end();
+      }
+    }
+  }
+});
+
