@@ -11,14 +11,21 @@ vi.mock("../worker/athlete-module-delegation-postgres",async original=>({...awai
   resolveBoundUnifiedModuleAccess:vi.fn(),assertBoundUnifiedTarget:vi.fn()}));
 const caller:UlcLinzCurrentIdentity={identity:{identityId:"member",username:"member",displayName:"Member",contactEmail:null,personId:null,mustChangePassword:false,createdAt:new Date(),updatedAt:new Date(),passwordChangedAt:new Date(),disabledAt:null,accountStatus:"active"},access:"full",sessionToken:"test"};
 const config:VideoLabAccessConfig={revision:1,connection:null,statistics:{level:"view",scope:{kind:"groups",groupIds:["team"]}}};
-function service(role:"athlete"|"trainer"){
-  const tx={unsafe:vi.fn(async(q:string)=>q.includes("AS present")?[{present:true}]:[{source_role:role}])};
+function service(role:"athlete"|"trainer",trainerActive=true){
+  const tx={unsafe:vi.fn(async(q:string)=>q.includes("AS present")?[{present:true}]:q.includes("JOIN public.appbasis_trainer")?(trainerActive?[{id:"trainer-subject"}]:[]):[{source_role:role}])};
   let rollbacks=0;
   const gateway=new AthleteVideoLabHttp({unsafe:tx.unsafe,begin:async(fn:(q:unknown)=>Promise<unknown>)=>{try{return await fn(tx);}catch(e){rollbacks++;throw e;}}} as never);
   const request=(path:string,method="GET",body?:unknown)=>{const url=new URL("https://club.invalid/api/modules/videolab"+path);return gateway.handle(new Request(url,{method,...(body===undefined?{}:{body:JSON.stringify(body)})}),url,async()=>caller);};
   return {request,rolledBack:()=>rollbacks};
 }
 describe("AP24.1 independent V28 VideoLab routes",()=>{
+  it("denies VideoLab and statistics for a trainer whose linked subject was deactivated",async()=>{
+    vi.mocked(effectiveVideoAccess).mockResolvedValue({...config,connection:{kind:"groups",groupIds:["team"]}});
+    const f=service("trainer",false);
+    expect((await f.request("/link/access"))?.status).toBe(403);
+    expect((await f.request("/statistics/access"))?.status).toBe(403);
+    expect(f.rolledBack()).toBe(2);
+  });
   it("statistics view does not implicitly grant a connection, masterdata, or publishing",async()=>{
     vi.mocked(effectiveVideoAccess).mockResolvedValue(config);
     vi.mocked(resolveBoundUnifiedModuleAccess).mockRejectedValue(new AthleteVideoAccessError("DENIED"));

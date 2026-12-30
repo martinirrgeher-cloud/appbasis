@@ -2,10 +2,10 @@ import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import { PostgresPermissionStore, principalId, roleId, type PermissionPostgresClient } from "@appbasis/permissions";
 import {UlcLinzAuthorizationDeniedError,type UlcLinzCurrentIdentity} from "./authorization";
 import type {AthleteScopeAssignment} from "./athlete-module-scope";
-import {assertBoundUnifiedTarget,resolveBoundUnifiedModuleAccess} from "./athlete-module-delegation-postgres";
+import {assertBoundUnifiedTarget,resolveBoundUnifiedModuleAccess,lockUnifiedModuleActor} from "./athlete-module-delegation-postgres";
 import {ap15Ready} from "./ap15-http";
 import {saveAp15GuardedExistingVideo} from "./ap15-legacy-guard";
-import { assignment, AthleteVideoAccessError, effectiveVideoAccess, lockVideoActor, readVideoLabScope, videoLabScopeReady, type AthleteAccessSql, type VideoLabAccessConfig, type VideoScope } from "./athlete-videolab-access";
+import { assignment, AthleteVideoAccessError, effectiveVideoAccess, readVideoLabScope, videoLabScopeReady, type AthleteAccessSql, type VideoLabAccessConfig, type VideoScope } from "./athlete-videolab-access";
 import { PostgresUlcVideoLabRepository, type VideoLabMeasurement } from "./videolab-postgres";
 import { V28_RELATION_PRESENT_SQL } from "./v28-schema-contract";
 import { videoLabHttpResponse, VIDEO_LAB_API_PREFIX, videoLabReply } from "./videolab-http";
@@ -92,7 +92,7 @@ export class AthleteVideoLabHttp {
         if(schema[0].present===false)return null;
       }
       if(current){if(current.access!=="full")throw new AthleteVideoAccessError("DENIED");assertIdentityActionAllowed(current,"application");}
-      const org=await lockVideoActor(tx,id,sourceRole);
+      const org=await lockUnifiedModuleActor(tx,id,sourceRole);
       // A token or account may have changed while waiting for the lock.
       if(token){const grant=await repo.authorize(token);if(!grant||grant.organizationId!==org||grant.identityId!==id)throw new AthleteVideoAccessError("DENIED");}
       if(!await videoLabScopeReady(tx))throw new AthleteVideoAccessError("UNAVAILABLE");

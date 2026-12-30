@@ -6,7 +6,7 @@
  */
 import {describe,expect,it,vi} from "vitest";
 import {createPostgresDatabase} from "../../../packages/database/src/client.ts";
-import {PostgresAthleteModuleDelegation,resolveBoundUnifiedModuleAccess,assertBoundUnifiedTarget,readDelegatedAthleteSubjectIds,withDelegatedAthleteTarget,withDelegatedAthleteScope} from "../worker/athlete-module-delegation-postgres";
+import {PostgresAthleteModuleDelegation,lockUnifiedModuleActor,resolveBoundUnifiedModuleAccess,assertBoundUnifiedTarget,readDelegatedAthleteSubjectIds,withDelegatedAthleteTarget,withDelegatedAthleteScope} from "../worker/athlete-module-delegation-postgres";
 import {createUnifiedMasterdataRuntime} from "../worker/unified-masterdata-runtime";
 import {createScopedAthleteYouthRuntime} from "../worker/athlete-youth-runtime";
 import {createAthleteSharedModuleRuntime} from "../worker/athlete-shared-module-runtime";
@@ -246,13 +246,14 @@ suite("AP24 V28 real isolated functional adapter",()=>{
         await q('GRANT SELECT, DELETE ON public."session",public.ulc_linz_video_sync_grant TO '+role);
         await q("INSERT INTO public.appbasis_trainer_group_membership(organization_id,trainer_id,group_id) VALUES($1,$2,$3)",[org,trainer,group]);
         await q("GRANT SELECT ON public.appbasis_trainer,public.appbasis_trainer_group_membership,public.appbasis_athlete_contact TO "+role);
+        await q("GRANT UPDATE (first_name) ON public.appbasis_trainer TO "+role); // row-lock privilege only in disposable fixture
         const unified=new PostgresAthleteModuleDelegation(sql,ATHLETE_DELEGATION_MODULES);
         for(const [target,targetRole] of [[athlete,"athlete"],[trainer,"trainer"]] as const){
           const before=await unified.unifiedAdminConfiguration(org,admin,target);
           expect(before?.sourceRole).toBe(targetRole);
           expect(before?.modules).toHaveLength(10);
           const change={roleRevision:before!.roleRevision,modules:before!.modules.map(m=>({
-            moduleKey:m.key,revision:m.revision,level:m.key==="athletes"?"edit":m.key==="u12"?"view":"none",
+            moduleKey:m.key,revision:m.revision,level:m.key==="athletes"?"edit":m.key==="u12"?(targetRole==="trainer"?"edit":"view"):"none",
             scope:m.key==="athletes"?{kind:"groups",groupIds:[group]}:null
           })),videoLab:{revision:before!.videoLab.revision,connection:targetRole==="athlete"?{kind:"own"}:{kind:"groups",groupIds:[group]},
             statistics:{level:"view",scope:{kind:"groups",groupIds:[group]}}}};
@@ -282,8 +283,32 @@ suite("AP24 V28 real isolated functional adapter",()=>{
             expect(snapshot.athletes.map(a=>a.id).sort()).toEqual([self,team].sort());
             expect(snapshot.trainers.map(t=>t.id)).toEqual([trainer]);
             expect(snapshot.athleteContacts).toEqual([]);
-            await expect(resolveBoundUnifiedModuleAccess(tx,current(target),org,"u12","edit")).rejects.toThrow();
+            if(targetRole==="trainer")await expect(resolveBoundUnifiedModuleAccess(tx,current(target),org,"u12","edit")).resolves.toMatchObject({moduleKey:"u12"});
+            else await expect(resolveBoundUnifiedModuleAccess(tx,current(target),org,"u12","edit")).rejects.toThrow();
           });
+          if(targetRole==="trainer"){
+            // A real existing session and explicit grants survive masterdata-only
+            // deactivation. Reuse its resolved current identity; the shared
+            // authorization must reject both read and write before the callback.
+            const sessionToken="v28-func-existing-trainer-token";
+            await q('INSERT INTO public."session"(id,user_id,token,expires_at,updated_at) VALUES($1,$2,$3,now()+interval \'1 hour\',now())',[trainer+"-session",trainer,sessionToken]);
+            const existingSession={...current(trainer),sessionToken};
+            const attendance=(action:"view"|"edit")=>withDelegatedAthleteTarget(sql,existingSession,{organizationId:org,moduleKey:"u12",action},
+              async()=>({kind:"group",groupId:group}),async()=>true);
+            await expect(attendance("view")).resolves.toBe(true);
+            await expect(attendance("edit")).resolves.toBe(true);
+            await expect(begin(tx=>lockUnifiedModuleActor(tx,trainer,"trainer",org))).resolves.toBe(org);
+            await q("UPDATE public.appbasis_trainer SET is_active=false WHERE id=$1 AND organization_id=$2",[trainer,org]);
+            expect((await q('SELECT count(*)::int AS n FROM public."session" WHERE token=$1 AND user_id=$2',[sessionToken,trainer]))[0]?.n).toBe(1);
+            expect((await q("SELECT count(*)::int AS n FROM public.ulc_linz_membership WHERE identity_id=$1 AND active AND ended_at IS NULL",[trainer]))[0]?.n).toBe(1);
+            expect((await q("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation WHERE identity_id=$1 AND module_key='u12' AND level='edit' AND state='active'",[trainer]))[0]?.n).toBe(1);
+            await expect(attendance("view")).rejects.toMatchObject(denied);
+            await expect(attendance("edit")).rejects.toMatchObject(denied);
+            await expect(begin(tx=>lockUnifiedModuleActor(tx,trainer,"trainer",org))).rejects.toMatchObject(denied);
+            await q("UPDATE public.appbasis_trainer SET is_active=true WHERE id=$1 AND organization_id=$2",[trainer,org]);
+            await expect(attendance("edit")).resolves.toBe(true);
+            console.log("AP24.1 INACTIVE TRAINER EXISTING SESSION READ WRITE AND VIDEOLAB DENIED PASS");
+          }
           const revoke={roleRevision:next!.roleRevision,modules:next!.modules.map(m=>({moduleKey:m.key,revision:m.revision,level:"none",scope:null})),
             videoLab:{revision:next!.videoLab.revision,connection:null,statistics:{level:"none",scope:null}}};
           // Force a late SQL failure after the principal and module revisions,

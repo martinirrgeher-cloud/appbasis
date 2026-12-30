@@ -66,6 +66,23 @@ export function bindAthleteDelegationReader(tx: PermissionPostgresClient,sourceR
   } };
 }
 
+/** Preserve the active trainer subject invariant on every unified V28
+ * path. The historical actor lock stays byte-exact for protected lifecycle.
+ * The membership is already locked; hold the trainer row through commit. */
+export async function lockUnifiedModuleActor(tx:PermissionPostgresClient,id:string,role:UnifiedRole,org?:string,allowPasswordChange=false):Promise<string>{
+  const found=allowPasswordChange?await lockVideoActor(tx,id,role,org,true):await lockVideoActor(tx,id,role,org);
+  if(role==="trainer"){
+    const trainers=await tx.unsafe(`SELECT t.id FROM public.ulc_linz_membership m
+      JOIN public.appbasis_trainer t ON t.id=m.subject_id AND t.organization_id=m.organization_id
+      WHERE m.identity_id=$1 AND m.organization_id=$2 AND m.source_role='trainer'
+      AND m.active AND m.ended_at IS NULL AND t.is_active=true
+      FOR SHARE OF t`,[id,found]);
+    const subject= trainers[0]?.id;
+    if(trainers.length!==1||typeof subject!=="string"||!idOk(subject))return fail("DENIED");
+  }
+  return found;
+}
+
 /** One transaction-bound actor context for every V28 data adapter. A locked
  * authoritative membership is never inferred from an HTTP role or group claim. */
 async function bindLockedDelegationContext(tx:PermissionPostgresClient,current:UlcLinzCurrentIdentity,organizationId:string,moduleKey:AthleteDelegationModule,writeGroup=false){
@@ -77,7 +94,7 @@ async function bindLockedDelegationContext(tx:PermissionPostgresClient,current:U
   const roles=await tx.unsafe("SELECT source_role,organization_id FROM ulc_linz_membership WHERE identity_id=$1 AND organization_id=$2",[identityId,organizationId]);
   const sourceRole=roles[0]?.source_role;
   if(roles.length!==1||roles[0]?.organization_id!==organizationId||!isUnifiedRole(sourceRole))return fail("DENIED");
-  await lockVideoActor(tx,identityId,sourceRole,organizationId);
+  await lockUnifiedModuleActor(tx,identityId,sourceRole,organizationId);
   return {
     permissions:new PostgresPermissionStore(tx),
     memberships:{async resolveMembership(expected:{identityId:string;organizationId:string}){
@@ -289,7 +306,7 @@ export class PostgresAthleteModuleDelegation {
       if(actor===target)return fail("DENIED");
       const sourceRole:UnifiedRole=row.source_role;
       if(typeof row.username!=="string"||String(row.role||"").split(",").some(r=>["admin","superadmin"].includes(r.trim())))return fail("DENIED");
-      await lockVideoActor(tx,target,sourceRole,org,true);
+      await lockUnifiedModuleActor(tx,target,sourceRole,org,true);
       if(!await athleteDelegationSchemaReady(tx)||!await videoLabScopeReady(tx)||
         ATHLETE_DELEGATION_MODULES.some(key=>!this.admitted.includes(key)))return fail("UNAVAILABLE");
       const roleRevision=await currentRoleRevision(tx,org,target);
