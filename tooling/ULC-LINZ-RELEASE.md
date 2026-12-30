@@ -406,7 +406,7 @@ der Quellanker; danach der jeweils zuletzt signierte V28-Worker. Nur ein
 identischer, linearer neuer Squash mit exaktem PR-/Main-CI, Quellpolicy,
 kanonischem JS-Nachweis, realem isoliertem Rechte-Test und dem nach AP20.2 erforderlichen Reviewnachweis wird zugelassen. Historische
 AP24-Segmente werden nicht erneut kumulativ gelesen. Der Betreiber bestätigt
-bei Rechteänderungen die isolierte Fachabnahme **vor** Merge und Deployment durch die eigene Zeile
+bei Änderungen am Worker, an ausführbaren Modul-/Core-Abhängigkeiten oder bei CRITICAL-Risiko die isolierte Fachabnahme **vor** Merge und Deployment durch die eigene Zeile
 `ULC V28 FACHABNAHME PASS: <vollständiger geprüfter PR-HEAD>` im einzigen authentifizierten Owner-Review-Kommentar.
 
 Vor jedem späteren Produktivschreibschritt: aktueller SHA-spezifischer GO,

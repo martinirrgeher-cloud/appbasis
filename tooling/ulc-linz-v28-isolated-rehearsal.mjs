@@ -225,7 +225,7 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   const unifiedMarkers=functionalOutput.split('\n').filter(l=>l.includes('AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE '));
   assert.equal(unifiedMarkers.length,1,'unified rights fixture must run, not skip');
   const unified=JSON.parse(unifiedMarkers[0].slice(unifiedMarkers[0].indexOf('{'),unifiedMarkers[0].lastIndexOf('}')+1));
-  assert.deepEqual(unified,{bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true});
+  assert.deepEqual(unified,{bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true,inactiveTrainerSharedAndDelegated:true});
   console.log('AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE '+JSON.stringify(unified));
 
   const suffix=dbName.slice(-12),roles={runtime:'v28_r_'+suffix,backup:'v28_b_'+suffix,retention:'v28_t_'+suffix};

@@ -2,6 +2,7 @@ import { advancePermissionPrincipalVersion, can, capabilityId, PostgresPermissio
 import { AthleteVideoAccessError, lockVideoActor, readVideoLabScope, videoLabScopeReady, effectiveVideoAccess, parseVideoLabAccessConfig, type AthleteAccessSql } from "./athlete-videolab-access";
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
+import { activeTrainerSubject } from "./active-trainer-module-access";
 import { ATHLETE_SCOPED_MODULES, assertAthleteTargetWithinAssignment, type AthleteDataTarget, type AthleteDataScopeDependencies, type AthleteScopeAssignment } from "./athlete-module-scope";
 import { ULC_MODULE_ACCESS_POLICY, ulcModuleScopeOptions, planUlcModulePermissionOverrides, ulcModuleCapability } from "./module-access-policy";
 import { athleteSubjectScopeSql } from "./athlete-subject-scope-sql";
@@ -71,15 +72,7 @@ export function bindAthleteDelegationReader(tx: PermissionPostgresClient,sourceR
  * The membership is already locked; hold the trainer row through commit. */
 export async function lockUnifiedModuleActor(tx:PermissionPostgresClient,id:string,role:UnifiedRole,org?:string,allowPasswordChange=false):Promise<string>{
   const found=allowPasswordChange?await lockVideoActor(tx,id,role,org,true):await lockVideoActor(tx,id,role,org);
-  if(role==="trainer"){
-    const trainers=await tx.unsafe(`SELECT t.id FROM public.ulc_linz_membership m
-      JOIN public.appbasis_trainer t ON t.id=m.subject_id AND t.organization_id=m.organization_id
-      WHERE m.identity_id=$1 AND m.organization_id=$2 AND m.source_role='trainer'
-      AND m.active AND m.ended_at IS NULL AND t.is_active=true
-      FOR SHARE OF t`,[id,found]);
-    const subject= trainers[0]?.id;
-    if(trainers.length!==1||typeof subject!=="string"||!idOk(subject))return fail("DENIED");
-  }
+  if(role==="trainer"&&!await activeTrainerSubject(tx,id,found,true))return fail("DENIED");
   return found;
 }
 

@@ -15,7 +15,12 @@ import type {AthleteAccessSql} from "../worker/athlete-videolab-access";
 import type {UlcLinzCurrentIdentity} from "../worker/authorization";
 import {PostgresUlcT07EightOwnerInspector} from "../worker/t07-eight-owner-reconciliation";
 import {ATHLETE_DELEGATION_MODULES} from "../worker/athlete-module-delegation";
-import type {PermissionPostgresClient} from "@appbasis/permissions";
+import {can,capabilityId,principalId,PostgresPermissionStore,type PermissionPostgresClient} from "@appbasis/permissions";
+import {PostgresUlcLinzScopePersistence} from "../worker/scope-persistence";
+import {withActiveTrainerMembership} from "../worker/active-trainer-module-access";
+import {createUlcLinzExerciseCatalogAccessService} from "../worker/exercise-catalog-access";
+import {createUlcLinzTrainingBlocksAccessService} from "../worker/training-blocks-access";
+import {createUlcLinzCountdownAccessService} from "../worker/countdown-access";
 import {exportV28DelegationAccount,purgeExpiredV28DelegationMetadata} from "../worker/athlete-v28-protected-privacy";
 import {V28_TABLE,V28_PROTECTED_ACL_SQL,ULC_V28_EXPECTED_FINGERPRINT,ulcV28FingerprintPinned} from "../worker/v28-schema-contract";
 
@@ -253,7 +258,9 @@ suite("AP24 V28 real isolated functional adapter",()=>{
           expect(before?.sourceRole).toBe(targetRole);
           expect(before?.modules).toHaveLength(10);
           const change={roleRevision:before!.roleRevision,modules:before!.modules.map(m=>({
-            moduleKey:m.key,revision:m.revision,level:m.key==="athletes"?"edit":m.key==="u12"?(targetRole==="trainer"?"edit":"view"):"none",
+            moduleKey:m.key,revision:m.revision,level:m.key==="athletes"?"edit":m.key==="u12"?(targetRole==="trainer"?"edit":"view"):
+              targetRole==="trainer"&&(m.key==="exercise_catalog"||m.key==="training_blocks")?"edit":
+              targetRole==="trainer"&&m.key==="countdown"?"view":"none",
             scope:m.key==="athletes"?{kind:"groups",groupIds:[group]}:null
           })),videoLab:{revision:before!.videoLab.revision,connection:targetRole==="athlete"?{kind:"own"}:{kind:"groups",groupIds:[group]},
             statistics:{level:"view",scope:{kind:"groups",groupIds:[group]}}}};
@@ -295,6 +302,20 @@ suite("AP24 V28 real isolated functional adapter",()=>{
             const existingSession={...current(trainer),sessionToken};
             const attendance=(action:"view"|"edit")=>withDelegatedAthleteTarget(sql,existingSession,{organizationId:org,moduleKey:"u12",action},
               async()=>({kind:"group",groupId:group}),async()=>true);
+            const shared=(module:"exercise_catalog"|"training_blocks"|"countdown",action:"view"|"edit")=>begin(async tx=>{
+              const permissions=new PostgresPermissionStore(tx);
+              const scopes=new PostgresUlcLinzScopePersistence(tx);
+              const memberships=withActiveTrainerMembership(tx,scopes);
+              // Prove the canonical capability survives independently of the
+              // activity check, using the same real non-owner connection.
+              expect(await can(permissions,{principalId:principalId(trainer),capability:capabilityId("ulc-linz:module:"+module+":"+action)})).toBe(true);
+              if(module==="countdown")return createUlcLinzCountdownAccessService({sql:tx,permissions}).assertViewAccess(existingSession);
+              const deps={sql:tx,permissions,memberships,subjectScopes:scopes};
+              const access=module==="exercise_catalog"?createUlcLinzExerciseCatalogAccessService(deps):createUlcLinzTrainingBlocksAccessService(deps);
+              return action==="view"?access.assertViewAccess(existingSession):access.assertEditAccess(existingSession);
+            });
+            const sharedRoutes=[["exercise_catalog","view"],["exercise_catalog","edit"],["training_blocks","view"],["training_blocks","edit"],["countdown","view"]] as const;
+            for(const [module,action] of sharedRoutes)await expect(shared(module,action)).resolves.toMatchObject({organizationId:org});
             await expect(attendance("view")).resolves.toBe(true);
             await expect(attendance("edit")).resolves.toBe(true);
             await expect(begin(tx=>lockUnifiedModuleActor(tx,trainer,"trainer",org))).resolves.toBe(org);
@@ -302,11 +323,13 @@ suite("AP24 V28 real isolated functional adapter",()=>{
             expect((await q('SELECT count(*)::int AS n FROM public."session" WHERE token=$1 AND user_id=$2',[sessionToken,trainer]))[0]?.n).toBe(1);
             expect((await q("SELECT count(*)::int AS n FROM public.ulc_linz_membership WHERE identity_id=$1 AND active AND ended_at IS NULL",[trainer]))[0]?.n).toBe(1);
             expect((await q("SELECT count(*)::int AS n FROM public.ulc_linz_athlete_module_delegation WHERE identity_id=$1 AND module_key='u12' AND level='edit' AND state='active'",[trainer]))[0]?.n).toBe(1);
+            for(const [module,action] of sharedRoutes)await expect(shared(module,action)).rejects.toMatchObject({code:module==="countdown"?"ULC_LINZ_COUNTDOWN_ACCESS_DENIED":"ULC_LINZ_ACCESS_DENIED"});
             await expect(attendance("view")).rejects.toMatchObject(denied);
             await expect(attendance("edit")).rejects.toMatchObject(denied);
             await expect(begin(tx=>lockUnifiedModuleActor(tx,trainer,"trainer",org))).rejects.toMatchObject(denied);
             await q("UPDATE public.appbasis_trainer SET is_active=true WHERE id=$1 AND organization_id=$2",[trainer,org]);
             await expect(attendance("edit")).resolves.toBe(true);
+            for(const [module,action] of sharedRoutes)await expect(shared(module,action)).resolves.toMatchObject({organizationId:org});
             console.log("AP24.1 INACTIVE TRAINER EXISTING SESSION READ WRITE AND VIDEOLAB DENIED PASS");
           }
           const revoke={roleRevision:next!.roleRevision,modules:next!.modules.map(m=>({moduleKey:m.key,revision:m.revision,level:"none",scope:null})),
@@ -323,7 +346,7 @@ suite("AP24 V28 real isolated functional adapter",()=>{
           await expect(withDelegatedAthleteTarget(sql,current(target),access,async()=>({kind:"subject",subjectId:team}),async()=>true)).rejects.toMatchObject(denied);
         }
         await expect(unified.unifiedAdminConfiguration(org,admin,guest)).rejects.toMatchObject(denied);
-        console.log("AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE "+JSON.stringify({bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true}));
+        console.log("AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE "+JSON.stringify({bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true,inactiveTrainerSharedAndDelegated:true}));
         // Re-run the unchanged historical eight-owner inspector on the same
         // synthetic V28 schema. Its report remains explicitly non-final.
         const completed=new Date();

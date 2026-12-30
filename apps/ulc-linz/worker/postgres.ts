@@ -127,6 +127,7 @@ import {
   assertUlcVerifiedBlockUsageT54ProductionReadiness,
 } from "./training-block-verified-runtime-readiness";
 import { PostgresUlcLinzScopePersistence } from "./scope-persistence";
+import { withActiveTrainerMembership } from "./active-trainer-module-access";
 import { PostgresUlcVideoLabRepository } from "./videolab-postgres";
 import { PostgresUlcTrainingSessionRepository } from "./training-session-postgres";
 import { PostgresUlcLinzTrainingModuleGroupReader } from "./training-module-group-postgres";
@@ -333,6 +334,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       },
     };
     const scopes = new PostgresUlcLinzScopePersistence(applicationSql);
+    const moduleMemberships = withActiveTrainerMembership(applicationSql, scopes);
     const securityEvents = createPostgresUlcLinzSecurityEventLogger(
       securityConnection.client,
     );
@@ -344,32 +346,32 @@ export async function createGeneratedPostgresApplicationRuntime(
     const athletesAccess = createUlcLinzAthletesAccessService({
       sql: applicationSql,
       permissions,
-      memberships: scopes,
+      memberships: moduleMemberships,
       subjectScopes: scopes,
       securityEvents,
     });
     const videoLabStatisticsAccess = createUlcLinzAthletesAccessService({
-      sql: applicationSql, permissions, memberships: scopes, subjectScopes: scopes,
+      sql: applicationSql, permissions, memberships: moduleMemberships, subjectScopes: scopes,
       securityEvents, moduleKey: "videolab_statistics",
     });
     const exerciseCatalogAccess = createUlcLinzExerciseCatalogAccessService({
       sql: applicationSql,
       permissions,
-      memberships: scopes,
+      memberships: moduleMemberships,
       subjectScopes: scopes,
       securityEvents,
     });
     const trainingBlocksAccess = createUlcLinzTrainingBlocksAccessService({
       sql: applicationSql,
       permissions,
-      memberships: scopes,
+      memberships: moduleMemberships,
       subjectScopes: scopes,
       securityEvents,
     });
     const trainingPlansAccess = createUlcLinzTrainingPlansAccessService({
       sql: applicationSql,
       permissions,
-      memberships: scopes,
+      memberships: moduleMemberships,
       subjectScopes: scopes,
       securityEvents,
     });
@@ -377,7 +379,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       createUlcLinzTrainingDocumentationAccessService({
         sql: applicationSql,
         permissions,
-        memberships: scopes,
+        memberships: moduleMemberships,
         subjectScopes: scopes,
         securityEvents,
       });
@@ -385,7 +387,7 @@ export async function createGeneratedPostgresApplicationRuntime(
     const kindertrainingAccess = createUlcLinzKindertrainingAccessService({
       sql: applicationSql,
       permissions,
-      memberships: scopes,
+      memberships: moduleMemberships,
       subjectScopes: scopes,
       securityEvents,
     });
@@ -393,25 +395,25 @@ export async function createGeneratedPostgresApplicationRuntime(
       createUlcLinzSelfRegistrationAccessService({
         staff: kindertrainingAccess,
         irrgeherStaff: createUlcLinzYouthModuleAccessService("irrgeher", {
-          sql: applicationSql, permissions, memberships: scopes, subjectScopes: scopes, securityEvents,
+          sql: applicationSql, permissions, memberships: moduleMemberships, subjectScopes: scopes, securityEvents,
         }),
         sql: applicationSql,
         permissions,
-        memberships: scopes,
+        memberships: moduleMemberships,
         subjectScopes: scopes,
         securityEvents,
       });
     const u12Access = createUlcLinzU12AccessService({
       sql: applicationSql,
       permissions,
-      memberships: scopes,
+      memberships: moduleMemberships,
       subjectScopes: scopes,
       securityEvents,
     });
     const u14Access = createUlcLinzU14AccessService({
       sql: applicationSql,
       permissions,
-      memberships: scopes,
+      memberships: moduleMemberships,
       subjectScopes: scopes,
       securityEvents,
     });
@@ -419,7 +421,7 @@ export async function createGeneratedPostgresApplicationRuntime(
       createUlcLinzTrainerIdentityAdminAccessService({
         sql: applicationSql,
         permissions,
-        memberships: scopes,
+        memberships: moduleMemberships,
         subjectScopes: scopes,
         securityEvents,
       });

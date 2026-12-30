@@ -19,7 +19,7 @@ test('reject missing or inconsistent schema and Worker evidence',()=>{
     const f=fixture();change(f);assert.throws(()=>verifyV28ActivationAnchor(f));
   }
 });
-import {regularV28SourceAnchor,verifyV28UpdateBuildEvidence,verifyV28UnifiedRightsEvidence,verifyV28FunctionalAcceptance,signedV28LiveCompiled} from './ulc-linz-production-only-v28-update.mjs';
+import {regularV28SourceAnchor,verifyV28UpdateBuildEvidence,verifyV28UnifiedRightsEvidence,verifyV28FunctionalAcceptance,requiresV28FunctionalAcceptance,signedV28LiveCompiled} from './ulc-linz-production-only-v28-update.mjs';
 test('regular V28 source anchor uses signed current Worker after first update',()=>{
   const anchor=verifyV28ActivationAnchor(fixture());
   assert.equal(regularV28SourceAnchor({activation:anchor,live:{sourceSha:b.sourceSha,deploymentReceiptId:b.receiptId},payload:fixture().workerPayload}),a.policySha);
@@ -38,9 +38,9 @@ test('exact canonical and isolated runtime evidence are independently required; 
   for(const wrong of [{log:''},{log:log+'\n'+log},{head:'3'.repeat(40)},{job:{...job,conclusion:'skipped'}}])
     assert.throws(()=>verifyV28UpdateBuildEvidence({head,run,job,log,...wrong}));
   const pgJob={...job,name:'Identity PostgreSQL E2E',steps:[{name:'Verify K2 quarantine restore structure and V28 on disposable PostgreSQL 18',conclusion:'success',status:'completed'}]};
-  const pgLog='AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE '+JSON.stringify({bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true});
+  const pgLog='AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE '+JSON.stringify({bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true,inactiveTrainerSharedAndDelegated:true});
   assert.deepEqual(verifyV28UnifiedRightsEvidence({head,run,job:pgJob,log:pgLog}),{runId:123,jobId:456,reviewHead:head});
-  for(const wrong of [{log:pgLog.replace('true','false')},{log:''},{log:pgLog+'\n'+pgLog},{job:{...pgJob,steps:[{...pgJob.steps[0],conclusion:'skipped'}]}}])
+  for(const wrong of [{log:pgLog.replace('true','false')},{log:pgLog.replace('"inactiveTrainerSharedAndDelegated":true','"inactiveTrainerSharedAndDelegated":false')},{log:pgLog.replace(',"inactiveTrainerSharedAndDelegated":true','')},{log:''},{log:pgLog+'\n'+pgLog},{job:{...pgJob,steps:[{...pgJob.steps[0],conclusion:'skipped'}]}}])
     assert.throws(()=>verifyV28UnifiedRightsEvidence({head,run,job:pgJob,log:pgLog,...wrong}));
 });
 test('functional acceptance exact HEAD from authenticated owner, single unedited pre-merge comment',()=>{
@@ -50,4 +50,23 @@ test('functional acceptance exact HEAD from authenticated owner, single unedited
   assert.equal(verifyV28FunctionalAcceptance({comments:[c],head,pr}),true);
   for(const comments of [[],[c,c],[{...c,updated_at:'2026-01-01T11:01:00Z'}],[{...c,body:c.body.replace(head,'4'.repeat(40))}],[{...c,user:{login:'bot',type:'Bot'}}]])
     assert.throws(()=>verifyV28FunctionalAcceptance({comments,head,pr}));
+});
+
+test('isolated changes to any runtime authorization surface require exact functional acceptance',()=>{
+  for(const path of [
+    'apps/ulc-linz/worker/unified-masterdata-runtime.ts',
+    'apps/ulc-linz/worker/group-masterdata-postgres.ts',
+    'apps/ulc-linz/worker/scoped-registration-calendar.ts',
+    'apps/ulc-linz/worker/athlete-youth-runtime.ts',
+    'apps/ulc-linz/worker/athlete-module-scope.ts',
+    'apps/ulc-linz/worker/active-trainer-module-access.ts',
+    'apps/ulc-linz/worker/countdown-access.ts',
+    'apps/ulc-linz/worker/new-unknown-runtime.ts',
+    'packages/permissions/src/new-authorization.ts',
+    'modules/exercise-catalog/src/new-data-scope.ts',
+    'tooling/ulc-linz-production-only-v28-update.mjs',
+  ])for(const status of ['A','M','D'])assert.equal(requiresV28FunctionalAcceptance([{path,status}]),true,path);
+  for(const path of ['docs/ulc-linz/README.md','apps/ulc-linz/src/styles.css'])
+    assert.equal(requiresV28FunctionalAcceptance([{path,status:'M'}]),false,path);
+  assert.throws(()=>requiresV28FunctionalAcceptance([]));
 });

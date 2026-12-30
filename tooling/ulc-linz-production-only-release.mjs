@@ -1,4 +1,4 @@
-import {V28_ACTIVATION,verifyV28ActivationAnchor,regularV28SourceAnchor,verifyV28UpdateBuildEvidence,verifyV28FunctionalAcceptance,verifyV28UnifiedRightsEvidence,signedV28LiveCompiled} from "./ulc-linz-production-only-v28-update.mjs";
+import {V28_ACTIVATION,verifyV28ActivationAnchor,regularV28SourceAnchor,verifyV28UpdateBuildEvidence,verifyV28FunctionalAcceptance,requiresV28FunctionalAcceptance,verifyV28UnifiedRightsEvidence,signedV28LiveCompiled} from "./ulc-linz-production-only-v28-update.mjs";
 import {V28_MIGRATION_BASE,V28_MIGRATION_ENV,assertV28MigrationOperator,assertV28MigrationReceipt,assertV28MigrationPaths,applyV28MigrationInTransaction,assertV28RuntimePost} from "./ulc-linz-production-only-v28-migration.mjs";
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase,verifyV27ReleaseDatabaseForV28WorkerFirst,verifyV27ReleaseDatabaseForV28Update} from "./ulc-linz-production-only-v27.mjs";
 import {verifyV28WorkerFirstCheckpoint,verifyV28WorkerFirstCompiled,assertV28WorkerFirstBuild,assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
@@ -719,7 +719,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     const verifiedPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:true});
     must(verifiedPRGates&&await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN")}),"V28 final PR or Main CI missing");
     const externalReview=await readExternalReviewEvidence({pr,previousSha,mergedSha:sha,files,issueComments,verifiedPRGates});
-    const unifiedRightsUpdate=files.some(x=>/^(?:apps\/ulc-linz\/worker\/(?:unified-module-rights|athlete-module-delegation|athlete-subject|athlete-videolab|user-admin-ui|index\.ts)|tooling\/ulc-linz-production-only-v28-update)/.test(x.path));
+    const unifiedRightsUpdate=requiresV28FunctionalAcceptance(files);
     // Preserve AP20.2 for genuinely noncritical updates. Rights and release
     // changes are critical and must retain the existing independent review.
     const ap20Review=!unifiedRightsUpdate&&await resolveAp20ReviewEvidence({eligible:true,pr,previousSha,mergedSha:sha,

@@ -46,10 +46,17 @@ function currentIdentity(
 function sqlMembership(input: {
   sourceRole?: "admin" | "trainer" | "athlete" | "parent";
   active?: boolean;
+  trainerActive?: boolean;
   rows?: readonly Record<string, unknown>[];
 } = {}): UlcLinzCountdownSqlClient {
   return {
     async unsafe(query, parameters) {
+      if (query.includes("JOIN public.appbasis_trainer")) {
+        expect(query).toContain("t.organization_id=m.organization_id");
+        expect(query).toContain("t.is_active=true");
+        expect(parameters).toEqual([IDENTITY_ID, ORGANIZATION_ID]);
+        return input.trainerActive === false ? [] : [{ id: "trainer-1" }];
+      }
       expect(query).toContain("FROM ulc_linz_membership");
       expect(query).toContain("WHERE identity_id = $1");
       expect(parameters).toEqual([IDENTITY_ID]);
@@ -99,6 +106,7 @@ function permissions(input: {
 function service(input: {
   sourceRole?: "admin" | "trainer" | "athlete" | "parent";
   active?: boolean;
+  trainerActive?: boolean;
   grant?: boolean;
   revoke?: boolean;
   extraRole?: boolean;
@@ -125,6 +133,11 @@ describe("ULC Linz countdown access", () => {
     await expect(service().assertViewAccess(currentIdentity())).resolves.toEqual({
       organizationId: ORGANIZATION_ID,
     });
+  });
+
+  it("denies a deactivated trainer even with an active session and membership grant", async () => {
+    await expect(service({ trainerActive: false }).assertViewAccess(currentIdentity()))
+      .rejects.toBeInstanceOf(UlcLinzCountdownAccessDeniedError);
   });
 
   it("allows an athlete without requiring a subject relation", async () => {

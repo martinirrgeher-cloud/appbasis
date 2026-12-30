@@ -1,6 +1,7 @@
 /** Read-only foundation for regular post-V28 source admission. A schema
  * receipt is evidence of activation, never authorization to release. */
 import {V28_MIGRATION_BASE,V28_MIGRATION_ENV,assertV28MigrationReceipt} from "./ulc-linz-production-only-v28-migration.mjs";
+import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 export const V28_ACTIVATION=Object.freeze({
   policySha:"af0cf985abbaf7f0a10c541231e54c037301e124",policyPr:1077,
   receiptId:8953908571,runId:52711987270,jobId:163136256244,
@@ -104,7 +105,7 @@ export function verifyV28UnifiedRightsEvidence({head,run,job,log}={}){
   const lines=log.split(/\r?\n/).filter(l=>l.includes(marker));
   must(lines.length===1,"unified rights fixture skipped or ambiguous");
   const x=JSON.parse(lines[0].slice(lines[0].indexOf(marker)+marker.length,lines[0].lastIndexOf("}")+1));
-  const keys=["bothRoles","atomicRollback","scopedTarget","staleRejected","revocation","foreignDenied","masterdataReadScope","attendanceRoster"];
+  const keys=["bothRoles","atomicRollback","scopedTarget","staleRejected","revocation","foreignDenied","masterdataReadScope","attendanceRoster","inactiveTrainerSharedAndDelegated"];
   must(x&&Object.keys(x).length===keys.length&&keys.every(k=>x[k]===true),"unified rights fixture incomplete");
   return Object.freeze({runId:run.id,jobId:job.id,reviewHead:head});
 }
@@ -123,6 +124,14 @@ export function regularV28SourceAnchor({activation,live,payload}={}){
     payload.v28WorkerFirstSourceSha===activation.actualLiveSource&&payload.allowsMigration===false&&payload.allowsLegacyRollback===false,
     "signed regular V28 receipt lineage drift");
   return live.sourceSha;
+}
+/** Fail closed on executable authorization surfaces, including indirect
+ * module/core dependencies. No filename allowlist of individual rights
+ * adapters can silently omit a new runtime adapter. */
+export function requiresV28FunctionalAcceptance(files){
+  const classification=classifyReleaseChanges(files);
+  return classification.risk==="CRITICAL" || files.some(({path})=>
+    /^(?:apps\/ulc-linz\/worker\/|packages\/|modules\/)/.test(path));
 }
 export function verifyV28FunctionalAcceptance({comments,head,pr}={}){
   must(sha(head)&&pr&&Number.isSafeInteger(pr.number)&&Array.isArray(comments)&&comments.length<100,"functional acceptance evidence incomplete");
