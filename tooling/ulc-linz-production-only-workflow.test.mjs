@@ -137,7 +137,7 @@ test("B12 recovery artifact is sanitized, always retained before cleanup",()=>{
   const cleanup=workflow.indexOf("Cleanup ONLY");
   assert.ok(i>0&&cleanup>i);
   assert.match(workflow,/retention-days: 30/);
-  assert.match(workflow,/if: always\(\)/);
+  assert.match(workflow,/if: "always\(\) && !startsWith\(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:'\)"/);
   assert.match(runner,/createPermanentRecoveryJournal/);
   assert.ok(!runner.includes("K05_RECOVERY_JOURNAL "));
   assert.match(runner,/await rm\(secretFile,\{force:true\}\)/);
@@ -222,7 +222,7 @@ test("V27 release keeps source review, signed lineage and read-only separate ret
   assert.match(policy,/v27Phase:"post"/);
   assert.match(policy,/v27SchemaAtRelease:s.v27Phase==="pre"\?"V26":"V27"/);
   assert.match(policy,/retentionDb\.client\.begin[\s\S]*?SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
-  assert.equal((workflow.match(/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: /g)||[]).length,1);
+  assert.equal((workflow.match(/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: /g)||[]).length,2);
   assert.match(workflow,/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: [^\n]+[\s\S]*?release\.mjs preflight/);
   assert.doesNotMatch(policy,/planV27Migration\(/);
 });
@@ -380,7 +380,7 @@ test("AP26 restore live-table recheck gets only the existing application-role DB
     }
   }
   assert.deepEqual([...releaseSteps].filter(([,env])=>env.has(variable)).map(([phase])=>phase),
-    ["preflight","upload","deploy","record"]);
+    ["preflight","upload","deploy","record","migrate-v28"]);
   for(const phase of ["preflight","upload","deploy","record"]){
     assert.equal(releaseSteps.get(phase)?.get(variable),expected,"missing/wrong application DB secret in "+phase);
   }
@@ -398,4 +398,19 @@ test("AP26 restore live-table recheck gets only the existing application-role DB
     const recheck=body.indexOf("await requireRestoreEvidence(await currentRestoreTableCount(),s.restoreEvidence)");
     assert.ok(recheck>=0&&recheck<body.indexOf('"versions","'+phase+'"'),"missing restore recheck before "+phase);
   }
+});
+
+test("AP24 migration mode never reaches original Worker writes or build, and shares the same protected concurrency lane",()=>{
+  const steps=workflow.split(/^      - /m).slice(1);
+  const migration=steps.find(s=>s.includes("release.mjs migrate-v28"));
+  assert.ok(migration);
+  assert.match(migration,/if: startsWith\(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:'\)/);
+  assert.match(migration,/ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL:/);
+  assert.doesNotMatch(migration,/CLOUDFLARE_API_WRITE_TOKEN|wrangler|release\.mjs (?:build|upload|deploy|record)\b/);
+  for(const phase of ["preflight","build","upload","deploy","record"]){
+    const step=steps.find(s=>s.includes("release.mjs "+phase));
+    assert.match(step,/!startsWith\(inputs.confirmation, 'ULC-V28-MIGRATION-APPROVED:'\)/,phase);
+  }
+  assert.equal((workflow.match(/^  production-only-worker:/gm)||[]).length,1);
+  assert.match(workflow,/group: m6-ulc-production-runtime-config/);
 });

@@ -1,3 +1,4 @@
+import {V28_MIGRATION_BASE,V28_MIGRATION_ENV,assertV28MigrationOperator,assertV28MigrationReceipt,assertV28MigrationPaths,applyV28MigrationInTransaction,assertV28RuntimePost} from "./ulc-linz-production-only-v28-migration.mjs";
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase,verifyV27ReleaseDatabaseForV28WorkerFirst} from "./ulc-linz-production-only-v27.mjs";
 import {verifyV28WorkerFirstCheckpoint,verifyV28WorkerFirstCompiled,assertV28WorkerFirstBuild,assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
 import {readV28RestBudget} from "./ulc-linz-production-only-v28-api-budget.mjs";
@@ -2375,16 +2376,157 @@ async function reconcileRecord(){
     description:"AP5.1 existing Production Worker verified LIVE (receipt only)",environment_url:K04_PRODUCTION_URL}});
   console.log("AP5.1 RECEIPT ONLY SIGNED "+JSON.stringify({receiptId:receipt.id,sourceSha:p.sourceSha,productionVersion:p.productionVersion,reconciliationSourceSha:env("GITHUB_SHA"),providerWrites:0}));
 }
+// AP24: distinct one-shot schema activation on the exact signed Worker-first
+// receipt. No new Worker build, upload, traffic, role or secret change.
+async function readV28MigrationPolicy(){
+  assertV28MigrationOperator(process.env);
+  const sha=env("GITHUB_SHA"),previousSha=V28_MIGRATION_BASE.sourceSha;
+  must(git("rev-parse","HEAD")===sha&&git("status","--porcelain")===""&&
+    git("show","-s","--format=%P",sha)===previousSha&&
+    (await github("/branches/main"))?.commit?.sha===sha,"V28 migration policy must be one clean squash after the signed Worker");
+  const files=readChangedPaths(previousSha+".."+sha);
+  assertV28MigrationPaths(files);
+  must(classifyReleaseChanges(files,{baseSha:previousSha,headSha:sha}).risk==="CRITICAL","V28 migration policy must be critical");
+  const associated=await github("/commits/"+sha+"/pulls?per_page=100");
+  must(Array.isArray(associated)&&associated.length<100,"migration PR inventory unavailable");
+  const matches=associated.filter(p=>p.merge_commit_sha===sha&&p.merged_at);
+  must(matches.length===1,"migration policy must be a single merged PR");
+  const pr=await github("/pulls/"+matches[0].number);
+  must(pr.merged===true&&pr.merge_commit_sha===sha&&pr.head?.ref==="ap24-v28-migration-controller"&&
+    pr.base?.ref==="main"&&pr.head.repo?.full_name===env("GITHUB_REPOSITORY")&&
+    pr.head.repo?.owner?.login==="martinirrgeher-cloud","wrong migration controller PR");
+  const [reviews,comments,issueComments,branchPrs]=await Promise.all([
+    github("/pulls/"+pr.number+"/reviews?per_page=100"),github("/pulls/"+pr.number+"/comments?per_page=100"),
+    github("/issues/"+pr.number+"/comments?per_page=100"),
+    github("/pulls?state=all&head="+encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+"&per_page=100&page=1")
+  ]);
+  const configs={ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",policy:"ulc-linz-production-only-source-policy.yml",canonical:"ulc-linz-k03c-canonical-build.yml"};
+  const checks=Object.fromEntries(await Promise.all(Object.entries(configs).map(async ([key,file])=>{
+    const inventory=await github("/actions/workflows/"+file+"/runs?event=pull_request&head_sha="+pr.head.sha+"&per_page=100&page=1");
+    must(inventory?.total_count===1&&inventory.workflow_runs?.length===1,"migration PR CI inventory drift: "+key);
+    const jobs=await github("/actions/runs/"+inventory.workflow_runs[0].id+"/jobs?per_page=100&page=1");
+    return [key,{inventory,jobs}];
+  })));
+  const verifiedPRGates=verifyV2PRGates({pr,checks,requirePolicy:true,requireCanonical:true,branchPrs});
+  must(verifiedPRGates&&await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN")}),"migration policy CI not green");
+  const mainPolicy=await github("/actions/workflows/ulc-linz-production-only-source-policy.yml/runs?event=push&head_sha="+sha+"&per_page=100&page=1");
+  must(mainPolicy?.total_count===1&&mainPolicy.workflow_runs?.length===1,"migration Main source policy inventory drift");
+  const policyRun=mainPolicy.workflow_runs[0];
+  must(policyRun.head_sha===sha&&policyRun.head_branch==="main"&&policyRun.event==="push"&&policyRun.run_attempt===1&&
+    policyRun.status==="completed"&&policyRun.conclusion==="success","migration Main source policy not green");
+  const policyJobs=await github("/actions/runs/"+policyRun.id+"/jobs?per_page=100&page=1");
+  must(policyJobs?.total_count===1&&policyJobs.jobs?.length===1&&policyJobs.jobs[0].name==="source-policy-no-provider"&&
+    policyJobs.jobs[0].conclusion==="success","migration Main source policy job not green");
+  const externalReview=await readExternalReviewEvidence({pr,previousSha,mergedSha:sha,files,issueComments,verifiedPRGates});
+  must(verifyOwnerConfirmedReview({pr,previousSha,mergedSha:sha,issueComments,evidence:externalReview})&&
+    verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha,mergedSha:sha}),"migration policy independent review/owner pin missing");
+  return {sha,reviewHead:pr.head.sha,prNumber:pr.number};
+}
+async function migrationLiveProof(){
+  const b=V28_MIGRATION_BASE;
+  const receipts=await github("/deployments?environment="+encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
+  must(Array.isArray(receipts)&&receipts.length===1,"latest Worker receipt missing");
+  const receipt=receipts[0],payload=typeof receipt.payload==="string"?JSON.parse(receipt.payload):receipt.payload;
+  const compiled=assertV28MigrationReceipt({receipt,payload});
+  const plan={baseline:{sourceSha:b.sourceSha,productionVersion:b.productionVersion,
+    deploymentReceiptId:b.receiptId,runId:b.runId,environment:PERMANENT_EVIDENCE}};
+  const live=await liveSnapshot(plan);
+  must(live.stageVersion===b.stageVersion,"Stage changed since signed Worker-first receipt");
+  assertV28UploadedVersion({response:await readV28VersionModules(live.productionVersion),versionId:live.productionVersion,compiled});
+  return {plan,live};
+}
+async function migrateV28(){
+  assertV28MigrationOperator(process.env);
+  const policy=await readV28MigrationPolicy(),b=V28_MIGRATION_BASE;
+  await firstAttemptOnly();
+  const receipts=await github("/deployments?environment="+encodeURIComponent(V28_MIGRATION_ENV)+"&per_page=1&page=1");
+  must(Array.isArray(receipts)&&receipts.length===0,"V28 migration receipt already exists; no retry");
+  requireCurrentProviderEvidence("V28 migration");authSecret();
+  const {plan,live}=await migrationLiveProof();
+  const checkpoint=await requireV28CheckpointEvidence();
+  must(checkpoint.sourceSha===policy.sha&&checkpoint.restoredTables===81,"fresh policy-specific checkpoint required");
+  const db=await dbReadOnly({ap18V26:true,ap13:true,v27Phase:"post",v28WorkerFirst:true});
+  must(db.tableCount===81,"V28 migration requires V27");
+  await requireV28PredecessorSchema();
+  await protectedHttp(K04_PRODUCTION_URL);
+  const ids=[live.productionBindings.find(x=>x.name==="HYPERDRIVE")?.id,live.productionBindings.find(x=>x.name==="SECURITY_LOG_HYPERDRIVE")?.id];
+  const [app,audit]=await Promise.all(ids.map(id=>cf("/hyperdrive/configs/"+id)));
+  assertT54ProductionHyperdriveReadback({applicationResponse:app,securityLogResponse:audit,
+    applicationUrl:env("ULC_LINZ_PRODUCTION_DATABASE_URL"),securityLogUrl:env("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL"),applicationId:ids[0],securityLogId:ids[1]});
+  const retention=await resolveRetentionBindings({applicationUrl:env("ULC_LINZ_PRODUCTION_DATABASE_URL"),
+    retentionUrl:env("ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL"),accountId:env("CLOUDFLARE_ACCOUNT_ID"),apiToken:env("CLOUDFLARE_API_TOKEN")});
+  must(retention.runtimeRole===V27_ROLES.runtimeRole&&retention.applicationId===ids[0]&&retention.retentionId!==ids[1],"protected retention origin drift");
+  const retained=createPostgresDatabase(env("ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL"));
+  try{await retained.client.begin(async tx=>{
+    await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    const rows=await tx.unsafe("SELECT current_database() AS database, current_user AS role, session_user AS login");
+    must(rows.length===1&&rows[0].database==="neondb"&&rows[0].role===V27_ROLES.retentionRole&&rows[0].login===V27_ROLES.retentionRole,"protected retention login drift");
+  });}finally{await retained.client.end().catch(()=>{});}
+  // Recheck the live version, origin and the same fresh checkpoint immediately
+  // before the sole write. Reserve time/quota for the subsequent signed receipt.
+  const current=await migrationLiveProof();
+  assertPermanentImmutableLive({before:live,after:current.live});
+  await assertOriginsStillBound(live);
+  await requireV28CheckpointEvidence(checkpoint);
+  must(verifyT41ExactProductionUrls({applicationUrl:env("ULC_LINZ_PRODUCTION_DATABASE_URL"),
+    migrationUrl:env("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL"),securityLogUrl:env("ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL")}).exactProductionOriginVerified===true,"migration origin drift");
+  const rate=await get("https://api.github.com/rate_limit",env("GH_TOKEN"));
+  must(Number.isSafeInteger(rate?.resources?.core?.remaining)&&rate.resources.core.remaining>=64,"insufficient API budget before migration");
+  must((await github("/branches/main"))?.commit?.sha===policy.sha&&git("status","--porcelain")==="","main or checkout drift before migration");
+  const owner=createPostgresDatabase(env("ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL"));
+  let transactionProof;
+  console.log("V28 MIGRATION TRANSACTION STARTED "+JSON.stringify({policySha:policy.sha,workerReceiptId:b.receiptId,runId:Number(env("GITHUB_RUN_ID"))}));
+  try{
+    transactionProof=await owner.client.begin(async tx=>{
+      await tx.unsafe("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ WRITE");
+      const login=await tx.unsafe("SELECT current_database()='neondb' AND current_user='neondb_owner' AND session_user=current_user AS ready");
+      must(login.length===1&&login[0].ready===true,"exact production owner login required");
+      return applyV28MigrationInTransaction(tx,{databaseName:"neondb"});
+    });
+  }catch(error){
+    console.error("V28 MIGRATION TRANSACTION OUTCOME NOT CONFIRMED; DO NOT RETRY; READ-ONLY STATE RECONCILIATION REQUIRED");
+    throw Error("V28 transaction did not return a confirmed commit; code="+(/^[A-Z0-9]{5}$/.test(error?.code||"")?error.code:"UNKNOWN"));
+  }finally{await owner.client.end().catch(()=>{});}
+  console.log("V28 MIGRATION COMMITTED "+JSON.stringify(transactionProof));
+  // Once committed, any later failure means a committed migration with
+  // incomplete evidence. Never retry SQL or silently return to V27.
+  const runtime=createPostgresDatabase(env("ULC_LINZ_PRODUCTION_DATABASE_URL"));
+  try{await runtime.client.begin(async tx=>{
+    await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    await assertV28RuntimePost(tx);
+  });}finally{await runtime.client.end().catch(()=>{});}
+  const after=await migrationLiveProof();
+  assertPermanentImmutableLive({before:live,after:after.live});
+  await assertOriginsStillBound(live);
+  must(await protectedHttp(K04_PRODUCTION_URL,{expectNew:true,requireVideoLab:true,requireRoleProfiles:true,requireAp18:true}),"post-migration live HTTP probe failed");
+  must((await github("/branches/main"))?.commit?.sha===policy.sha,"main drift after committed migration");
+  const signed=await github("/deployments",{method:"POST",body:{
+    ref:policy.sha,auto_merge:false,required_contexts:[],environment:V28_MIGRATION_ENV,
+    description:"ULC V28 verified atomic schema activation only",transient_environment:false,production_environment:true,
+    payload:{kind:"ulc-v28-schema-migration",policySha:policy.sha,policyReviewedHead:policy.reviewHead,
+      policyPr:policy.prNumber,runId:Number(env("GITHUB_RUN_ID")),workerSourceSha:b.sourceSha,workerReceiptId:b.receiptId,
+      productionVersion:b.productionVersion,stageVersion:b.stageVersion,backupRunId:checkpoint.backupRunId,
+      restoreRunId:checkpoint.restoreRunId,restoreProofSha256:checkpoint.restoreProofSha256,
+      ...transactionProof,status:"committed-runtime-verified",schema:"V28",aclChanges:true,workerUploads:0,trafficChanges:0,roleChanges:0,
+      secretChanges:0,fullErasureVerified:false,allowsLegacyRollback:false,allowsRestorePromotion:false,allowsRelease:false,
+      pending:"V28 functional acceptance and post-migration K2 backup/restore"}
+  }});
+  must(Number.isSafeInteger(signed?.id)&&signed.id>0&&signed.sha===policy.sha&&signed.environment===V28_MIGRATION_ENV&&signed.creator?.login==="github-actions[bot]","committed migration receipt creation failed");
+  await github("/deployments/"+signed.id+"/statuses",{method:"POST",body:{state:"success",auto_inactive:false,
+    description:"ULC V28 committed and live runtime verified",environment_url:K04_PRODUCTION_URL}});
+  console.log("V28 MIGRATION RECEIPT SIGNED "+JSON.stringify({receiptId:signed.id,policySha:policy.sha,workerReceiptId:b.receiptId,postTables:82,workerUploads:0,trafficChanges:0}));
+}
 async function cleanup(){
   for(const name of [STAGE_CONFIG,PROD_CONFIG])
     await rm(join(APP,name),{force:true});
   await rm(join(DIR,"auth.json"),{force:true});
   await rm(DIR,{recursive:true,force:true});
 }
-const modes=Object.freeze({preflight,build,upload,"recovery-prepare":recoveryPrepare,deploy,record,cleanup,"reconcile-check":reconcileCheck,"reconcile-record":reconcileRecord});
+const modes=Object.freeze({"migrate-v28":migrateV28,preflight,build,upload,"recovery-prepare":recoveryPrepare,deploy,record,cleanup,"reconcile-check":reconcileCheck,"reconcile-record":reconcileRecord});
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const name=process.argv[2];must(Object.hasOwn(modes,name),"unknown mode");
-  if(name==="reconcile-check"||name==="reconcile-record")assertReconcileOperator(process.env);
+  if(name==="migrate-v28")assertV28MigrationOperator(process.env);
+  else if(name==="reconcile-check"||name==="reconcile-record")assertReconcileOperator(process.env);
   else if(name!=="cleanup")guard();
   await modes[name]();
 }

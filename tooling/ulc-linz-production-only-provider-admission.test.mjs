@@ -117,6 +117,14 @@ test("existing operator rechecks exact Git inventory before every new provider w
     assert.ok(check>=0&&write>check);
     assert.equal(body.match(/requireCurrentProviderEvidence\(/g)?.length,1);
   }
-  assert.equal((runner.match(/requireCurrentProviderEvidence\("/g)||[]).length,3);
+  // The separate schema-only migration lane must have its OWN exact
+  // provider evidence check, while the three existing Worker gates stay.
+  const migration=section("async function migrateV28()","async function cleanup()");
+  const check=migration.indexOf('requireCurrentProviderEvidence("V28 migration")');
+  const write=migration.indexOf("owner.client.begin");
+  assert.ok(check>=0&&write>check);
+  assert.equal(migration.match(/requireCurrentProviderEvidence\(/g)?.length,1);
+  assert.deepEqual([...runner.matchAll(/requireCurrentProviderEvidence\("([^"]+)"\)/g)].map(m=>m[1]).sort(),
+    ["V28 migration","deploy","preflight","upload"].sort());
   assert.ok(!section("async function record()","async function recoveryPrepare()").includes("requireCurrentProviderEvidence("));
 });

@@ -1,6 +1,7 @@
 /** Test-only AP24 V28 rehearsal on the existing disposable localhost CI PG18 service.
  * No production bindings, secrets, provider calls, or release authority. */
 import assert from 'node:assert/strict';
+import {applyV28MigrationInTransaction,assertV28OwnerPost} from './ulc-linz-production-only-v28-migration.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
@@ -145,6 +146,36 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   const transition=[await proveRuntimeTransition(db.client,dbName,'v27-before',false)];
   const parentIndices=await membershipIndices(q);assert.ok(!parentIndices.some(r=>r.indexname===V28_MEMBERSHIP_INDEX));
   const migration=await readFile(new URL('../'+V28_SQL,import.meta.url));assert.equal(verifyV28MigrationSource(migration).sha256,reference.migrationSha256);
+  // Run the exact new atomic SQL body under the canonical owner in this
+  // disposable DB. Roll the entire successful DDL/ACL transaction back, then
+  // the existing independent rehearsal proceeds unchanged.
+  const rollback=new Error('isolated migration rollback after complete proof');
+  await assert.rejects(db.client.begin(async tx=>{
+    for(const role of Object.values(V28_ROLES)){
+      if(!(await tx.unsafe('SELECT 1 FROM pg_roles WHERE rolname=$1',[role])).length)
+        await tx.unsafe('CREATE ROLE '+role+' LOGIN NOINHERIT');
+      if(role!==V28_ROLES.owner)await tx.unsafe('ALTER ROLE '+role+' LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS');
+    }
+    await tx.unsafe('GRANT USAGE, CREATE ON SCHEMA public TO neondb_owner');
+    await tx.unsafe('ALTER TABLE public.ulc_linz_membership OWNER TO neondb_owner');
+    await tx.unsafe('ALTER TABLE public."user" OWNER TO neondb_owner');
+    await tx.unsafe('SET LOCAL ROLE neondb_owner');
+    const proof=await applyV28MigrationInTransaction(tx,{databaseName:dbName});
+    assert.equal(proof.status,'validated-before-commit');
+    assert.equal(proof.postTables,82);
+    assert.equal(proof.catalogSha256,reference.catalogSha256);
+    await tx.unsafe('RESET ROLE');
+    await tx.unsafe('SET LOCAL ROLE ulc_linz_application');
+    assert.deepEqual(plain(await tx.unsafe(ulcV28RuntimeReadinessSql())),[{ready:true}]);
+    await tx.unsafe('RESET ROLE');
+    await tx.unsafe('SET LOCAL ROLE neondb_owner');
+    await tx.unsafe('GRANT UPDATE ON '+relation+' TO ulc_linz_application');
+    await assert.rejects(assertV28OwnerPost(tx),/unexpected effective ACL|missing ready proof/);
+    throw rollback;
+  }),e=>e===rollback);
+  assert.deepEqual(await inventory(q),preTables);
+  assert.deepEqual(await membershipIndices(q),parentIndices);
+  console.log('AP24 V28 EXACT MIGRATION TRANSACTION + ROLLBACK PASS');
   await db.client.begin(tx=>tx.unsafe(migration.toString('utf8')));
   const postParentIndices=await membershipIndices(q);assert.equal(postParentIndices.length,parentIndices.length+1);
   assert.deepEqual(postParentIndices.filter(r=>r.indexname!==V28_MEMBERSHIP_INDEX),parentIndices);
