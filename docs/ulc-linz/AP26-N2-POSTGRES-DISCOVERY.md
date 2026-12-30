@@ -30,3 +30,7 @@ Die reguläre Konfiguration scheitert bei fehlender DATABASE_URL oder null gefun
 ## Nachweisgrenze
 
 Der abgeglichene Ausgangsbestand stammt aus dem erfolgreichen Main-CI-Log, nicht aus einem neuen vollständigen lokalen Vitest-Lauf. Die neue Konfiguration und tatsächliche Testauswahl werden im PR-CI geprüft. Kein produktives Deployment erforderlich.
+
+## Korrektur des historischen P03-E Testvertrags
+
+Im ersten PR-CI 52844328835 war die PostgreSQL-Ausführung bereits erfolgreich: 41 reguläre Dateien, 201 bestandene und zwei übersprungene Tests, erfolgreiche V28-Rehearsal und acht Kalender-Tests. Der Quality-Gate stoppte an einem historischen Textvergleich, der den wortwörtlichen P03-E-Dateinamen in `package.json` verlangte. Der reguläre Runner und dieser Test nutzen nun dieselbe kleine reine Auswahlfunktion. Die P03-E Assertion prüft die tatsächliche Dateiauswahl und weiterhin die Anbindung des Paket-Scripts; sämtliche anderen Sicherheits- und Erasure-Assertions bleiben erhalten. Eine Fixture prüft neue verschachtelte Tests, ausgeschlossene Spezialdateien, leere Auswahl und unsichere Dateinamen. Die nachfolgenden explizit aufgerufenen Tooling-Tests wurden auf weitere solche direkten Script-Pins geprüft; keine weiteren Treffer. Der neue CI-Lauf muss die tatsächliche Ausführungsäquivalenz erneut bestätigen.

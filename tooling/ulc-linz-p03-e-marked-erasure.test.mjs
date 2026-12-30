@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { selectPostgresTests } from "../apps/ulc-linz/postgres-test-selection.ts";
 import { test } from "node:test";
 
 test("P03-E canonical-erasure rehearsal stays completely disconnected from live ULC runtime", async () => {
@@ -30,7 +33,9 @@ test("P03-E canonical-erasure rehearsal stays completely disconnected from live 
   }
   assert.doesNotMatch(entry, /training-subject-marked-history-rehearsal/);
   assert.doesNotMatch(entry, /PostgresUlcMarkedTrainingHistoryRehearsalRepository/);
-  assert.match(script, /p03-e-marked-training-history\.postgres\.e2e\.test\.ts/);
+  assert.equal(JSON.parse(script).scripts["test:postgres"], "vitest run --config vitest.postgres.config.ts");
+  assert.ok(selectPostgresTests().includes("test/p03-e-marked-training-history.postgres.e2e.test.ts"),
+    "P03-E real PostgreSQL regression must be selected by the regular runner");
   assert.match(guard, /UNREGISTERED/);
   const db = JSON.parse(manifest);
   const lifecycle = db.owners.find(owner => owner.id === "ulc-linz-lifecycle");
@@ -43,4 +48,23 @@ test("P03-E canonical-erasure rehearsal stays completely disconnected from live 
   assert.ok(db.owners.every(owner =>
     owner.migrations.every(path => !path.includes("p03-d-training-subject-write-fence"))
   ));
+});
+
+test("regular PostgreSQL discovery includes new nested tests, excludes specialist fixtures and rejects an empty selection", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ulc-postgres-selection-"));
+  try {
+    assert.throws(() => selectPostgresTests(root), /Missing or unsafe/);
+    const ordinary = "test/new-module/new.postgres.e2e.test.ts";
+    await mkdir(join(root, "test/new-module"), { recursive: true });
+    await writeFile(join(root, ordinary), "");
+    for (const name of ["athlete-v28-functional", "athlete-v28-operational", "registration-calendar", "restored-production", "restored-production-export"]) {
+      await writeFile(join(root, "test", name + ".postgres.e2e.test.ts"), "");
+    }
+    await writeFile(join(root, "test/ordinary.test.ts"), "");
+    assert.deepEqual(selectPostgresTests(root), [ordinary]);
+    await writeFile(join(root, "test", "bad[glob].postgres.e2e.test.ts"), "");
+    assert.throws(() => selectPostgresTests(root), /Missing or unsafe/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
