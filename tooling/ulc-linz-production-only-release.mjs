@@ -25,7 +25,7 @@ import {AP51_LIVE,RECONCILE_KIND,RECONCILE_WORKFLOW,RECONCILE_PATHS,assertReconc
   assertReconcileOriginalRun,assertReconcileJournal,assertReconcilePolicy,assertReconcileTraffic,
   isRetryableRolloutRuntime} from "./ulc-linz-production-only-reconcile.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
-import {AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH,AP202_POLICY_PATH,AP202_VERSION,isAp20InventoryPath,parseAp20AssessmentComment,hasAp20Assessment,hasAp20Intent,readAp20History,isAp20HistoryClear,reviewInventoryDigest,isAp20PatchNoncritical,isAp20SourceNoncritical,readAp20DecisionEvidence,verifyAp20ReviewAdmission} from "./ulc-linz-production-only-ap20.mjs";
+import {AP20_POLICY_PATH,AP20_WORKFLOW_PATH,AP20_RECORDER_PATH,AP202_POLICY_PATH,AP202_VERSION,isAp20InventoryPath,parseAp20AssessmentComment,hasAp20Assessment,hasAp20Intent,readAp20History,readAp20StatusHistory,assertAp20StatusHistoryUnchanged,isAp20HistoryClear,reviewInventoryDigest,isAp20PatchNoncritical,isAp20SourceNoncritical,readAp20DecisionEvidence,verifyAp20ReviewAdmission} from "./ulc-linz-production-only-ap20.mjs";
 import {ap202SourceProof} from "./ulc-linz-production-only-ap202-risk.mjs";
 import {AP18_MODE,AP18_BRANCH,AP18_BASE,AP18_PARENT,AP18_HISTORY,
   AP18_CALENDAR_HEAD,AP18_CALENDAR_TREE,AP18_APP_TREE,AP18_POLICY_PATHS,
@@ -286,7 +286,7 @@ export async function historicalAp20Clear({pr,previousSha,issueComments,runGit=g
 // the exact squash commit message. Never fabricate a bot summary. Reading
 // the complete source tree is mandatory, including for routine app changes.
 export async function readExternalReviewEvidence({pr,previousSha,mergedSha,files,issueComments,verifiedPRGates,
-  runGit=git,fetchPullRef=fetchReviewedPullRef,readMessage=readExactMergeMessage,github:readGithub=github}={}){
+  runGit=git,fetchPullRef=fetchReviewedPullRef,readMessage=readExactMergeMessage,github:readGithub=github,statusHistory}={}){
   if(!hasExternalReviewIntent(issueComments)||verifiedPRGates!==true||!SHA.test(previousSha||"")||!SHA.test(mergedSha||"")||
     !Array.isArray(files)||files.length===0||files.length>150||!files.every(x=>x.status==="A"||x.status==="M"))return undefined;
   const mergeMessage=readMessage(mergedSha);
@@ -298,7 +298,7 @@ export async function readExternalReviewEvidence({pr,previousSha,mergedSha,files
   const bootstrap=pr.number===1048&&previousSha==="648e5ea9093e6b362b3e8ef0b30106ef2f9e5cbe"&&
     rows.every(row=>row==="")&&policies.every(path=>files.some(x=>x.path===path&&x.status==="A"));
   if(!bootstrap&&!rows.every((row,i)=>/^100644 blob [a-f0-9]{40}\t/.test(row)&&row.split("\t")[1]===policies[i]))return undefined;
-  const decision=bootstrap?undefined:await readAp20DecisionEvidence({pr,previousSha,issueComments,github:readGithub,externalWitness:true});
+  const decision=bootstrap?undefined:await readAp20DecisionEvidence({pr,previousSha,issueComments,github:readGithub,externalWitness:true,statusHistory});
   if(!bootstrap&&!decision)return undefined;
   return {baseSha:previousSha,headSha:pr.head.sha,mergedSha,mergeMessage,verifiedTree,verifiedPRGates,bootstrap,decision};
 }
@@ -695,6 +695,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     const cumulativeFiles=readChangedPaths(previousSha+".."+sha);
     must(cumulativeFiles.some(x=>x.path.startsWith("apps/ulc-linz/worker/"))&&restoreSchemaChanges(cumulativeFiles).length===0,
       "V28 update requires actual Worker change without schema/restore changes");
+    const statusHistory=await readAp20StatusHistory({github});
+    must(Array.isArray(statusHistory),"V28 complete AP20 status history required");
     const segments=[];
     for(const segment of chain){
       const {previousSha:parent,mergedSha}=segment;
@@ -719,10 +721,10 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       const requirePolicy=requiresSourcePolicyAt(files,mergedSha,(a,b)=>git("merge-base","--all",a,b));
       const verifiedPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:true});
       must(verifiedPRGates&&await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha:mergedSha,token:env("GH_TOKEN")}),"V28 segment PR or Main CI missing");
-      const externalReview=await readExternalReviewEvidence({pr,previousSha:parent,mergedSha,files,issueComments,verifiedPRGates});
+      const externalReview=await readExternalReviewEvidence({pr,previousSha:parent,mergedSha,files,issueComments,verifiedPRGates,statusHistory});
       const unifiedRightsUpdate=requiresV28FunctionalAcceptance(files);
       const ap20Review=!hasExternalReviewIntent(issueComments)&&!unifiedRightsUpdate&&await resolveAp20ReviewEvidence({eligible:true,pr,previousSha:parent,mergedSha,
-        targetSha:mergedSha,files,verifiedPRGates,reviews,comments,issueComments});
+        targetSha:mergedSha,files,verifiedPRGates,reviews,comments,issueComments,statusHistory});
       must(ap20Review||verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha:parent,mergedSha}),"V28 exact segment review evidence missing: PR #"+pr.number);
       if(unifiedRightsUpdate)verifyV28FunctionalAcceptance({comments:issueComments,head:pr.head.sha,pr});
       const pgRun=checks.ci.inventory.workflow_runs[0],pgJobs=checks.ci.jobs.jobs.filter(j=>j.name==="Identity PostgreSQL E2E");
@@ -736,6 +738,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       segments.push(Object.freeze({sourceSha:mergedSha,pullRequest:pr.number,reviewHeadSha:pr.head.sha,compiled,functional}));
       console.log("V28 verified source segment #"+pr.number+" "+mergedSha);
     }
+    await assertAp20StatusHistoryUnchanged({github,statusHistory});
     const final=segments.at(-1);
     verifyV28MigrationSource();
     return Object.freeze({version:2,releaseId:"ulc-v2-"+sha.slice(0,16),baseline:Object.freeze(liveBaseline),

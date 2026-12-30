@@ -444,13 +444,13 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Replay real pending V28 source evidence before recovery merge (READ ONLY)
-        if: github.event_name == 'pull_request' && github.head_ref == 'ap24-1-v28-review-recovery'
+        if: github.event_name == 'pull_request' && github.head_ref == 'ap24-1-v28-runtime-recovery'
         env:
           GH_TOKEN: ${{ github.token }}
           V28_REPLAY_MAIN: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          test "$V28_REPLAY_MAIN" = eb504032b1d9bf5d53d554c0457c9c30085abe42
+          test "$V28_REPLAY_MAIN" = 5d1d46f14d5af41333a88fb248af4a8d257fbdbb
           node --input-type=module -e 'import {replayPendingV28SourceEvidence} from "./tooling/ulc-linz-production-only-release.mjs"; await replayPendingV28SourceEvidence(process.env.V28_REPLAY_MAIN)'
 
       - name: Reproduce historical AP24 Worker JS and candidate bundle (OFFLINE only)
