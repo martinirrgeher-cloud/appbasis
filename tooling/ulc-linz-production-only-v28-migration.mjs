@@ -25,6 +25,7 @@ export const V28_MIGRATION_BASE=Object.freeze({
 export const V28_MIGRATION_PATHS=Object.freeze([
   ["M",".github/workflows/ulc-linz-production-only-release.yml"],
   ["M","tooling/ULC-LINZ-RELEASE.md"],
+  ["M","tooling/ulc-linz-production-only-provider-admission.test.mjs"],
   ["M","tooling/ulc-linz-production-only-release.mjs"],
   ["M","tooling/ulc-linz-production-only-v28-controller.test.mjs"],
   ["A","tooling/ulc-linz-production-only-v28-migration.mjs"],
