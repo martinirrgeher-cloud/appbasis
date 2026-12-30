@@ -1,5 +1,6 @@
+import {V28_ACTIVATION,verifyV28ActivationAnchor,regularV28SourceAnchor,verifyV28UpdateBuildEvidence,verifyV28FunctionalAcceptance,requiresV28FunctionalAcceptance,verifyV28UnifiedRightsEvidence,signedV28LiveCompiled} from "./ulc-linz-production-only-v28-update.mjs";
 import {V28_MIGRATION_BASE,V28_MIGRATION_ENV,assertV28MigrationOperator,assertV28MigrationReceipt,assertV28MigrationPaths,applyV28MigrationInTransaction,assertV28RuntimePost} from "./ulc-linz-production-only-v28-migration.mjs";
-import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase,verifyV27ReleaseDatabaseForV28WorkerFirst} from "./ulc-linz-production-only-v27.mjs";
+import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase,verifyV27ReleaseDatabaseForV28WorkerFirst,verifyV27ReleaseDatabaseForV28Update} from "./ulc-linz-production-only-v27.mjs";
 import {verifyV28WorkerFirstCheckpoint,verifyV28WorkerFirstCompiled,assertV28WorkerFirstBuild,assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
 import {readV28RestBudget} from "./ulc-linz-production-only-v28-api-budget.mjs";
 import {verifyV28MigrationSource} from "./ulc-linz-v28-admission-candidate.mjs";
@@ -670,7 +671,77 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   // exact reviewed tooling-only tree separately before treating it as the
   // source-admission anchor. Retain the actual live SHA for all provider
   // and cumulative-diff fences; never rewrite the signed live baseline.
-  must(payload.v28WorkerFirstSourceSha===undefined,"signed V28 Worker-first predecessor requires separate next-release/migration controller");
+  if(payload.v28WorkerFirstSourceSha!==undefined){
+    const a=V28_ACTIVATION,b=V28_MIGRATION_BASE;
+    const [activation,activationStatuses,activationRun,activationJobs,original,originalStatuses,originalRun,originalJobs]=await Promise.all([
+      github("/deployments/"+a.receiptId),github("/deployments/"+a.receiptId+"/statuses?per_page=100"),
+      github("/actions/runs/"+a.runId),github("/actions/runs/"+a.runId+"/jobs?per_page=100"),
+      github("/deployments/"+b.receiptId),github("/deployments/"+b.receiptId+"/statuses?per_page=100"),
+      github("/actions/runs/"+b.runId),github("/actions/runs/"+b.runId+"/jobs?per_page=100")]);
+    assertPreviousProductionReceipt({plan:{baseline:{sourceSha:b.sourceSha,productionVersion:b.productionVersion,
+      deploymentReceiptId:b.receiptId,runId:b.runId,environment:PERMANENT_EVIDENCE}},receipt:original,
+      statuses:originalStatuses,run:originalRun,jobs:originalJobs});
+    const originalPayload=typeof original.payload==="string"?JSON.parse(original.payload):original.payload;
+    must(SHA.test(originalPayload?.v27WorkerSourceSha||"")&&payload.v27WorkerSourceSha===originalPayload.v27WorkerSourceSha,
+      "V28 signed V27 predecessor identity drift");
+    const anchor=verifyV28ActivationAnchor({workerReceipt:original,workerPayload:originalPayload,receipt:activation,
+      statuses:activationStatuses,run:activationRun,jobs:activationJobs});
+    const previousSha=regularV28SourceAnchor({activation:anchor,live:liveBaseline,payload});
+    must(git("merge-base","--all",anchor.sourceAnchor,previousSha)===anchor.sourceAnchor&&
+      git("show","-s","--format=%P",sha)===previousSha,"regular V28 update requires one exact new squash after the authenticated source anchor");
+    must(!originalUploadVerified&&!recoveryRequested()&&env("GITHUB_ACTOR")==="martinirrgeher-cloud"&&
+      env("PRODUCTION_OPERATOR_GO")==="ULC-PRODUCTION-ONLY-APPROVED:"+sha,"V28 requires owner SHA-specific Production GO");
+    must(Array.isArray(associated)&&associated.length<100,"V28 merged PR inventory unavailable");
+    const matches=associated.filter(x=>x.merge_commit_sha===sha&&x.merged_at!==null);
+    must(matches.length===1,"V28 requires one exact merged PR");
+    const pr=await github("/pulls/"+matches[0].number);
+    must(pr.merged===true&&pr.merge_commit_sha===sha&&pr.base?.ref==="main"&&
+      pr.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&pr.head.repo.owner?.login==="martinirrgeher-cloud","V28 PR identity drift");
+    const files=readChangedPaths(previousSha+".."+sha);
+    // Regular V28 is Worker-only: no new migrations, schema manifests, restore
+    // validators or ACL/lifecycle contracts. Such changes require a separate controller.
+    must(verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:sha,previousSha,files})&&
+      files.some(x=>x.path.startsWith("apps/ulc-linz/worker/"))&&restoreSchemaChanges(files).length===0&&
+      files.every(x=>!/(?:migration|schema-contract|privacy-overlay|acl-contract|appbasis\.database|protected-lifecycle|retention-binding)/i.test(x.path)),
+      "V28 regular update must be reviewed Worker-only source; no schema/ACL/restore contract change");
+    const [reviews,comments,issueComments,branchPrs]=await Promise.all([
+      github("/pulls/"+pr.number+"/reviews?per_page=100"),github("/pulls/"+pr.number+"/comments?per_page=100"),
+      github("/issues/"+pr.number+"/comments?per_page=100"),github("/pulls?state=all&head="+encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+"&per_page=100&page=1")]);
+    must([reviews,comments,issueComments,branchPrs].every(x=>Array.isArray(x)&&x.length<100),"V28 review evidence incomplete");
+    const configs={ci:"ci.yml",risk:"appbasis-release-v2-policy.yml",policy:"ulc-linz-production-only-source-policy.yml",canonical:"ulc-linz-k03c-canonical-build.yml"};
+    const checks=Object.fromEntries(await Promise.all(Object.entries(configs).map(async([key,file])=>{
+      const inventory=await github("/actions/workflows/"+file+"/runs?event=pull_request&head_sha="+pr.head.sha+"&per_page=100&page=1");
+      must(inventory?.total_count===inventory?.workflow_runs?.length&&inventory.total_count<100,"V28 check inventory incomplete");
+      const run=inventory.workflow_runs[0];
+      return [key,{inventory,jobs:run?await github("/actions/runs/"+run.id+"/jobs?per_page=100&page=1"):{jobs:[],total_count:0}}];
+    })));
+    const requirePolicy=requiresSourcePolicyAt(files,sha,(a,b)=>git("merge-base","--all",a,b));
+    const verifiedPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:true});
+    must(verifiedPRGates&&await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha,token:env("GH_TOKEN")}),"V28 final PR or Main CI missing");
+    const externalReview=await readExternalReviewEvidence({pr,previousSha,mergedSha:sha,files,issueComments,verifiedPRGates});
+    const unifiedRightsUpdate=requiresV28FunctionalAcceptance(files);
+    // Preserve AP20.2 for genuinely noncritical updates. Rights and release
+    // changes are critical and must retain the existing independent review.
+    const ap20Review=!unifiedRightsUpdate&&await resolveAp20ReviewEvidence({eligible:true,pr,previousSha,mergedSha:sha,
+      targetSha:sha,files,verifiedPRGates,reviews,comments,issueComments});
+    must(ap20Review||verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha,mergedSha:sha}),"V28 exact new review evidence missing");
+    if(unifiedRightsUpdate)verifyV28FunctionalAcceptance({comments:issueComments,head:pr.head.sha,pr});
+    const pgRun=checks.ci.inventory.workflow_runs[0],pgJobs=checks.ci.jobs.jobs.filter(j=>j.name==="Identity PostgreSQL E2E");
+    must(pgJobs.length===1,"V28 isolated PostgreSQL job missing");
+    const pgLog=await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:pgJobs[0].id,token:env("GH_TOKEN"),maxBytes:32*1024*1024});
+    const functional=verifyV28UnifiedRightsEvidence({head:pr.head.sha,run:pgRun,job:pgJobs[0],log:pgLog});
+    const canonicalRun=checks.canonical.inventory.workflow_runs[0],job=checks.canonical.jobs.jobs.find(j=>j.name==="Canonical Stage/Production Wrangler bundles (NO PROVIDER)");
+    const log=await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:job.id,token:env("GH_TOKEN"),maxBytes:32*1024*1024});
+    const compiled=verifyV28UpdateBuildEvidence({head:pr.head.sha,run:canonicalRun,job,log});
+    verifyV28MigrationSource();
+    return Object.freeze({version:2,releaseId:"ulc-v2-"+sha.slice(0,16),baseline:Object.freeze(liveBaseline),
+      reviewed:Object.freeze({sourceSha:sha,pullRequest:pr.number,reviewHeadSha:pr.head.sha}),risk:classifyReleaseChanges(files,{baseSha:previousSha,headSha:sha}).risk,
+      sourceMode:"reviewed-v28-update",sourceDiffPaths:Object.freeze(readChangedPaths(liveBaseline.sourceSha+".."+sha).map(x=>x.path).sort()),
+      v27Phase:"post",v27WorkerSourceSha:payload.v27WorkerSourceSha,
+      v28Update:Object.freeze({anchor,previousSha,compiled,functional,liveCompiled:signedV28LiveCompiled(payload)})});
+  }
+  must(git("merge-base","--all",V28_ACTIVATION.policySha,liveBaseline.sourceSha)!==V28_ACTIVATION.policySha,
+    "missing signed V28 lineage after schema activation");
   const ap18Recovered=payload.kind===AP18_RECOVERY_KIND;
   const reconciled=payload.kind===RECONCILE_KIND||ap18Recovered;
   const policySha=ap18Recovered?payload.recoveryPolicySha:reconciled?payload.reconciliationSourceSha:null;
@@ -1437,7 +1508,8 @@ async function protectedHttp(url,{expectNew=false,requireVideoLab=false,requireR
     (!requireRoleProfiles||js.includes("ulc-role-profiles-session-reset"))&&
     (!requireAp18||js.includes("/api/modules/attendance/registration-calendar/exception")));
 }
-async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null,v27Phase=null,v28WorkerFirst=false}={}){
+async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,workerFirst=false,f3WorkerFirst=false,additiveMigration=null,v27Phase=null,v28WorkerFirst=false,v28Update=false}={}){
+  must(!v28Update||!v28WorkerFirst&&ap18V26&&v27Phase==="post"&&additiveMigration===null,"V28 update requires authenticated V28 phase");
   must(!v28WorkerFirst||ap18V26&&v27Phase==="post"&&additiveMigration===null,"V28 predecessor requires authenticated V27 post phase");
   must(v27Phase===null||(["pre","post"].includes(v27Phase)&&ap18V26),"V27 requires inherited AP18 checks");
   const manifest=JSON.parse(exactGitText(env("GITHUB_SHA"),"apps/ulc-linz/appbasis.database.json"));
@@ -1480,7 +1552,7 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
       const x=rows?.[0];
       let tableCount;
       if(ap18V26){
-        must(rows.length===1&&x?.tables===ap18OwnerModel.catalog[schemaVersion].tableCount&&profilesRequired&&ap13&&
+        must(rows.length===1&&x?.tables===ap18OwnerModel.catalog[schemaVersion].tableCount+(v28Update?1:0)&&profilesRequired&&ap13&&
           !workerFirst&&!f3WorkerFirst&&!ap15WorkerFirst&&additiveMigration===null,
           "AP18 requires exact existing V26/78-table runtime");
         // Both existing V26 predicates are needed: runtime grants plus full
@@ -1516,18 +1588,19 @@ async function dbReadOnly({ap18V26=false,ap15WorkerFirst=false,ap13=false,worker
         const exactAcl=acl.every(r=>r.valid===true)&&JSON.stringify(rights)===JSON.stringify(expected)&&
           effective.length===1&&effective[0].ready===true;
         await verifyUlcG04ProductionCalendarReadiness(tx);
-        if(v28WorkerFirst)await verifyV27ReleaseDatabaseForV28WorkerFirst(tx);
+        if(v28Update)await verifyV27ReleaseDatabaseForV28Update(tx);
+        else if(v28WorkerFirst)await verifyV27ReleaseDatabaseForV28WorkerFirst(tx);
         else if(v27Phase)await verifyV27ReleaseDatabase(tx,v27Phase);
         if(v27Phase==="post"){
-          await verifyAp13Ready(tx,ap18OwnerModel,{ap18V26:true,v27:true});
+          await verifyAp13Ready(tx,ap18OwnerModel,{ap18V26:true,v27:true,v28:v28Update});
           const v26Count=ap18OwnerModel.catalog[26].tableCount;
-          tableCount=ap18ProductionDbShape({...x,tables:v26Count},{...v26[0],exactAcl,calendar:true,ownerInventory:true})===v26Count?ap18OwnerModel.catalog[27].tableCount:null;
+          tableCount=ap18ProductionDbShape({...x,tables:v26Count},{...v26[0],exactAcl,calendar:true,ownerInventory:true})===v26Count?ap18OwnerModel.catalog[27].tableCount+(v28Update?1:0):null;
         }else{
           await verifyAp13Ready(tx,ap18OwnerModel,{ap18V26:true});
           tableCount=ap18ProductionDbShape(x,{...v26[0],exactAcl,calendar:true,ownerInventory:true});
         }
       }else tableCount=permanentProductionDbShape(x,{workerFirst,f3WorkerFirst});
-      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76||(ap18V26&&tableCount===ap18OwnerModel.catalog[schemaVersion].tableCount)),
+      must(rows.length===1&&tableCount!==null&&profilesRequired===(tableCount===76||(ap18V26&&tableCount===ap18OwnerModel.catalog[schemaVersion].tableCount+(v28Update?1:0))),
         "Production DB70/73/74/75/76 exact role/calendar/option/VideoLab/profile ACL or source schema drift");
       if(profilesRequired&&additiveMigration===null)await verifyV24ProfileReady(tx);
       if(ap13&&!ap18V26){
@@ -1654,14 +1727,15 @@ async function assertOriginsStillBound(s) {
   return true;
 }
 async function liveFence(s,{useV28PreflightPlan=false}={}){
-  if(useV28PreflightPlan)must(s.phase==="preflight"&&s.v28WorkerFirst&&s.v28SourcePlan?.v28WorkerFirst&&
+  if(useV28PreflightPlan)must(s.phase==="preflight"&&(s.v28WorkerFirst||s.v28Update)&&(s.v28SourcePlan?.v28WorkerFirst||s.v28SourcePlan?.v28Update)&&
     s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 preflight source plan not bound to this run");
   const plan=await sourceAndMainFence(s.phase==="built"||
     s.phase==="uploaded"||s.phase==="deployed",useV28PreflightPlan?s.v28SourcePlan:undefined);
   assertAdditiveState(plan,s);
   must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 preflight lineage drift");
+  must(JSON.stringify(plan.v28Update)===JSON.stringify(s.v28Update),"V28 update plan drift");
   must(JSON.stringify(plan.v28WorkerFirst)===JSON.stringify(s.v28WorkerFirst),"V28 compiled/review binding drift");
-  if(s.v28WorkerFirst)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 complete source plan drift");
+  if(s.v28WorkerFirst||s.v28Update)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 complete source plan drift");
   await firstAttemptOnly();
   const actual=await liveSnapshot(plan);
   assertPermanentImmutableLive({before:s,after:actual});
@@ -1736,7 +1810,7 @@ async function requireV28PredecessorSchema(){
     });
   }finally{await db.client.end().catch(()=>{});}
 }
-async function requireV28CheckpointEvidence(expected){
+async function requireV28CheckpointEvidence(expected,tableCount=81){
   const sourceSha=env("GITHUB_SHA");
   const list=await github("/actions/workflows/ulc-linz-k2-offline-restore.yml/runs?branch=main&per_page=1");
   must(list?.workflow_runs?.length===1,"latest isolated restore unavailable");
@@ -1756,7 +1830,7 @@ async function requireV28CheckpointEvidence(expected){
   for(const backup of backups){
     if(backup.head_sha!==sourceSha||backup.conclusion!=="success"||backup.event!=="workflow_dispatch")continue;
     const backupJobs=await github("/actions/runs/"+backup.id+"/jobs?per_page=100&page=1");
-    try{matches.push(verifyV28WorkerFirstCheckpoint({sourceSha,backup:{run:backup,jobs:backupJobs},restore:{run,jobs,log},sourceVerified}));}
+    try{matches.push(verifyV28WorkerFirstCheckpoint({sourceSha,backup:{run:backup,jobs:backupJobs},restore:{run,jobs,log},sourceVerified,tableCount}));}
     catch{/* unrelated or ineligible checkpoint is not evidence */}
   }
   must(matches.length===1&&(!expected||JSON.stringify(matches[0])===JSON.stringify(expected)),"unique fresh same-key V28 release checkpoint/restore required");
@@ -1768,26 +1842,30 @@ async function readV28VersionModules(versionId){
   return cf("/workers/workers/"+encodeURIComponent(K04_PRODUCTION_WORKER)+"/versions/"+encodeURIComponent(versionId)+"?include=modules");
 }
 async function requireV28UploadedBytes(s,versionId){
-  if(!s.v28WorkerFirst)return;
+  const lane=s.v28Update??s.v28WorkerFirst;if(!lane)return;
   const response=await readV28VersionModules(versionId);
-  assertV28UploadedVersion({response,versionId,compiled:s.v28WorkerFirst.compiled});
+  assertV28UploadedVersion({response,versionId,compiled:lane.compiled});
 }
 async function requireV28WriteBoundary(s){
-  if(!s.v28WorkerFirst)return;
+  if(!s.v28WorkerFirst&&!s.v28Update)return;
   must(s.v28Checkpoint&&s.backupRunId===s.v28Checkpoint.backupRunId,"V28 checkpoint state missing");
-  await requireV28CheckpointEvidence(s.v28Checkpoint);
-  await requireV28PredecessorSchema();
+  await requireV28CheckpointEvidence(s.v28Checkpoint,s.v28Update?82:81);
+  if(s.v28Update){
+    const db=createPostgresDatabase(env("ULC_LINZ_PRODUCTION_DATABASE_URL"));
+    try{await db.client.begin(async tx=>{await tx.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");await verifyV27ReleaseDatabaseForV28Update(tx);});}
+    finally{await db.client.end().catch(()=>{});}
+  }else await requireV28PredecessorSchema();
 }
 async function preflight(){
   guard();requireCurrentProviderEvidence("preflight");const plan=await sourceAndMainFence();await firstAttemptOnly();
   authSecret();
-  let backupRunId=plan.v28WorkerFirst?null:await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
+  let backupRunId=plan.v28WorkerFirst||plan.v28Update?null:await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
   const live=await liveSnapshot(plan);
   const ap18V26=requiresAp18V26(plan,(a,b)=>git("merge-base","--all",a,b));
   const dbOptions={ap18V26,ap13:ap18V26||plan.sourceMode===AP13_MODE||plan.sourceMode===AP131_MODE||plan.sourceMode===AP132_MODE||plan.sourceMode===AP17_MODE||plan.sourceMode===AP14_MODE||plan.sourceMode===AP15_MODE,
     ap15WorkerFirst:plan.sourceMode===AP15_MODE,
     workerFirst:plan.sourceMode===VL05_MODE,
-    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null,v27Phase:plan.v27Phase??null,v28WorkerFirst:Boolean(plan.v28WorkerFirst)};
+    f3WorkerFirst:plan.sourceMode===F3_MODE,additiveMigration:plan.additiveMigration??null,v27Phase:plan.v27Phase??null,v28WorkerFirst:Boolean(plan.v28WorkerFirst),v28Update:Boolean(plan.v28Update)};
   let dbEvidence;
   // Only the exact fifth reviewed AP5.1 squash can enter this recovery:
   // old signed V23 refuses 76 tables, even for unauthenticated requests.
@@ -1805,14 +1883,15 @@ async function preflight(){
     [dbEvidence]=await Promise.all([dbReadOnly(dbOptions),protectedHttp(K04_PRODUCTION_URL)]);
   }
   let v28Checkpoint;
-  if(plan.v28WorkerFirst){
-    must(dbEvidence.tableCount===81,"V28 Worker-first requires 81 live tables");
-    await requireV28PredecessorSchema();
+  if(plan.v28WorkerFirst||plan.v28Update){
+    must(dbEvidence.tableCount===(plan.v28Update?82:81),"V28 exact live schema count required");
+    if(plan.v28WorkerFirst)await requireV28PredecessorSchema();
     const existingVersion=await readV28VersionModules(live.productionVersion);
     must(existingVersion?.result?.id===live.productionVersion&&Array.isArray(existingVersion.result.modules)&&
       existingVersion.result.modules.some(m=>m.name===existingVersion.result.main_module&&typeof m.content_base64==="string"&&m.content_base64.length>0),
       "provider executable readback unavailable before upload");
-    v28Checkpoint=await requireV28CheckpointEvidence();
+    if(plan.v28Update)assertV28UploadedVersion({response:existingVersion,versionId:live.productionVersion,compiled:plan.v28Update.liveCompiled});
+    v28Checkpoint=await requireV28CheckpointEvidence(undefined,plan.v28Update?82:81);
     backupRunId=v28Checkpoint.backupRunId;
   }
   const restoreEvidence=await requireRestoreEvidence(dbEvidence.tableCount);
@@ -1864,7 +1943,7 @@ async function preflight(){
     ...(plan.v27Phase?{v27Phase:plan.v27Phase,v27WorkerSourceSha:plan.v27WorkerSourceSha}:{}),
     ...(plan.additiveMigration?{additiveMigration:plan.additiveMigration,
       additiveMigrationVerified:dbEvidence.additiveMigrationVerified}:{}),
-    ...(plan.v28WorkerFirst?{v28WorkerFirst:plan.v28WorkerFirst,v28Checkpoint,v28SourcePlan:plan,v28SourcePlanRunId:env("GITHUB_RUN_ID")}:{}),
+    ...((plan.v28WorkerFirst||plan.v28Update)?{v28WorkerFirst:plan.v28WorkerFirst,v28Update:plan.v28Update,v28Checkpoint,v28SourcePlan:plan,v28SourcePlanRunId:env("GITHUB_RUN_ID")}:{}),
     backupRunId,restoreEvidence,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
   if(recoveryRequested())assertAp18RecoveryState(preflightState,{policySha:env("GITHUB_SHA"),phase:"preflight"});
@@ -1894,7 +1973,7 @@ async function digest(dir){
 async function build(){
   guard();must(!recoveryRequested(),"recovery must never rebuild or upload");const s=await readState();
   must(s.phase==="preflight","cannot build without exact preflight");
-  await liveFence(s,{useV28PreflightPlan:Boolean(s.v28WorkerFirst)});
+  await liveFence(s,{useV28PreflightPlan:Boolean(s.v28WorkerFirst||s.v28Update)});
   // Only runtime source and tests from the current reviewed main are built.
   // Typecheck/Vitest run without inherited Cloudflare, Neon, DB or GitHub
   // credentials even inside the separately approved protected Actions job.
@@ -1947,7 +2026,7 @@ async function build(){
     assertPermanentCanonicalCandidate({mainSha:env("GITHUB_SHA"),
       stage:s.stageConfig,production:s.productionConfig,
       stageDigest:hashes[0],productionDigest:hashes[1]});
-    if(s.v28WorkerFirst)assertV28WorkerFirstBuild({compiled:s.v28WorkerFirst.compiled,reviewHead:s.v28WorkerFirst.compiled.reviewHead,bundleSha256:hashes[1]});
+    if(s.v28WorkerFirst||s.v28Update){const compiled=(s.v28Update??s.v28WorkerFirst).compiled;assertV28WorkerFirstBuild({compiled,reviewHead:compiled.reviewHead,bundleSha256:hashes[1]});}
     await save({...s,bundleDigest:hashes[0],phase:"built"});
     await journal({...s,bundleDigest:hashes[0]},"built");
     console.log("PERMANENT Production-only canonical dual JS byte parity PASS, "+
@@ -1963,9 +2042,10 @@ async function upload(){
   must(s.phase==="built"&&HEX64.test(s.bundleDigest||""),
     "source not compiled and accepted");
   const plan=await liveFence(s);
-  if(s.v28WorkerFirst){
+  if(s.v28WorkerFirst||s.v28Update){
     must(await digest(join(DIR,"bundle-production"))===s.bundleDigest,"V28 local production bundle changed");
-    assertV28WorkerFirstBuild({compiled:s.v28WorkerFirst.compiled,reviewHead:s.v28WorkerFirst.compiled.reviewHead,bundleSha256:s.bundleDigest});
+    const compiled=(s.v28Update??s.v28WorkerFirst).compiled;
+    assertV28WorkerFirstBuild({compiled,reviewHead:compiled.reviewHead,bundleSha256:s.bundleDigest});
   }
   const file=join(APP,PROD_CONFIG);
   must(JSON.stringify(JSON.parse(await readFile(file,"utf8")))===
@@ -1997,7 +2077,7 @@ async function upload(){
     must(UUID.test(newVersion)&&newVersion!==s.productionVersion,
       "new uploaded Production Worker version invalid");
     await requireV28UploadedBytes(s,newVersion);
-    const current=await liveSnapshot(s.v28WorkerFirst?plan:await readPlan());
+    const current=await liveSnapshot(s.v28WorkerFirst||s.v28Update?plan:await readPlan());
     assertPermanentImmutableLive({before:s,after:current});
     const newBindings=await bindings(K04_PRODUCTION_WORKER,newVersion);
     assertPermanentNewBindings({before:s.productionBindings,
@@ -2087,7 +2167,7 @@ async function deploy(){
   await journal(s,"live-verified");
   console.log("PERMANENT PROD technical LIVE PASS: canonical canary, P05/Kids JS, "+
     "protected APIs, route ON, source and binding freeze, Stage unchanged; "+
-    "operator functional acceptance remains outstanding");
+    (s.v28Update?"required source functional acceptance verified before release; Stage mirror separate GO":"operator functional acceptance remains outstanding"));
 }
 async function record(){
   guard();const s=await readState();
@@ -2097,8 +2177,9 @@ async function record(){
     "unverified Permanent production cannot be signed");
   const plan=await sourceAndMainFence(true);await firstAttemptOnly();
   must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 receipt lineage drift");
+  must(JSON.stringify(plan.v28Update)===JSON.stringify(s.v28Update),"V28 update plan drift");
   must(JSON.stringify(plan.v28WorkerFirst)===JSON.stringify(s.v28WorkerFirst),"V28 receipt compiled/review binding drift");
-  if(s.v28WorkerFirst)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 receipt complete source plan drift");
+  if(s.v28WorkerFirst||s.v28Update)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 receipt complete source plan drift");
   await requireV28WriteBoundary(s);
   await requireV28UploadedBytes(s,s.newVersion);
   const [stage,prod,prodBindings,stageBindings,prodCanary]=await Promise.all([
@@ -2127,6 +2208,10 @@ async function record(){
         v28CheckpointBackupRunId:s.v28Checkpoint.backupRunId,v28CheckpointRestoreRunId:s.v28Checkpoint.restoreRunId,
         v28CompiledReviewHead:s.v28WorkerFirst.compiled.reviewHead,v28CompiledJsFileSha256:s.v28WorkerFirst.compiled.candidateJsFileSha256,
         v28RecoveryScopeSha256:s.v28WorkerFirst.scopeSha256,allowsMigration:false,allowsLegacyRollback:false}:{}),
+      ...(s.v28Update?{v28WorkerFirstSourceSha:s.v28Update.anchor.actualLiveSource,v28SchemaAtRelease:"V28",
+        v28SchemaReceiptId:s.v28Update.anchor.schemaReceiptId,v28CheckpointBackupRunId:s.v28Checkpoint.backupRunId,
+        v28CheckpointRestoreRunId:s.v28Checkpoint.restoreRunId,v28CompiledReviewHead:s.v28Update.compiled.reviewHead,
+        v28CompiledJsFileSha256:s.v28Update.compiled.candidateJsFileSha256,allowsMigration:false,allowsLegacyRollback:false}:{}),
       priorProductionVersion:s.productionVersion,
       productionVersion:s.newVersion,stageVersion:s.stageVersion,
       stageUnchanged:true,sourceReviewedSha:s.reviewedSourceSha,
@@ -2134,7 +2219,7 @@ async function record(){
       bundleDigest:s.bundleDigest,existingBackupRunId:s.backupRunId,
       databaseWrites:0,roleChanges:0,secretChanges:0,
       prodIngressWorkersDev:true,stageTrafficChanges:0,
-      pending:"Production user functional acceptance; Stage mirror separate GO",
+      pending:s.v28Update?"Stage mirror separate GO":"Production user functional acceptance; Stage mirror separate GO",
     },
   };
   const receipt=await github("/deployments",{method:"POST",body});

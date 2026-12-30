@@ -1,4 +1,5 @@
 import { assertUlcLinzPersonalModuleAccess } from "./scoped-module-authorization";
+import { activeTrainerSubject } from "./active-trainer-module-access";
 import { COUNTDOWN_CAPABILITIES } from "@appbasis/countdown";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import type { PermissionStore } from "@appbasis/permissions";
@@ -71,7 +72,7 @@ export function createUlcLinzCountdownAccessService({
       }
 
       const rows = await sql.unsafe(
-        `SELECT organization_id, source_role, active
+        `SELECT organization_id, source_role, (active AND ended_at IS NULL) AS active
          FROM ulc_linz_membership
          WHERE identity_id = $1`,
         [identityId],
@@ -98,6 +99,10 @@ export function createUlcLinzCountdownAccessService({
           organizationId,
           "membership-denied",
         );
+      }
+
+      if (sourceRole === "trainer" && !await activeTrainerSubject(sql, identityId, organizationId)) {
+        deny(securityEvents, identityId, organizationId, "membership-denied");
       }
 
       try {

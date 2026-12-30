@@ -19,8 +19,8 @@ const utc=v=>typeof v==="string"?Date.parse(v):NaN;
 /** Require exact fresh on-demand release checkpoint, not a daily backup,
  * and prove that the *same* run-scoped immutable archive was restored.
  * The K2 verifier still explicitly disclaims original ACL/data parity. */
-export function verifyV28WorkerFirstCheckpoint({sourceSha,backup,restore,sourceVerified,now=Date.now()}={}){
-  must(sha(sourceSha)&&Number.isFinite(now),"invalid checkpoint source or clock");
+export function verifyV28WorkerFirstCheckpoint({sourceSha,backup,restore,sourceVerified,now=Date.now(),tableCount=81}={}){
+  must(sha(sourceSha)&&Number.isFinite(now)&&[81,82].includes(tableCount),"invalid checkpoint source or clock");
   const b=backup?.run,r=restore?.run;
   must(b?.head_sha===sourceSha&&r?.head_sha===sourceSha&&
     b.event==="workflow_dispatch"&&b.run_attempt===1&&b.actor?.login===owner&&
@@ -29,7 +29,7 @@ export function verifyV28WorkerFirstCheckpoint({sourceSha,backup,restore,sourceV
   const backupProof=verifyT41PinnedBackupJobs({expectedRunId:b.id,run:b,jobs:backup.jobs,now});
   must(backup.jobs.jobs[0].run_attempt===1&&backup.jobs.jobs[0].head_sha===sourceSha,"checkpoint job attempt drift");
   const restored=verifyK2RestoreAdmission({run:r,jobs:restore.jobs,log:restore.log,
-    tableCount:81,sourceVerified,now});
+    tableCount,sourceVerified,now});
   const marker=readK2RestoreMarker(restore.log);
   const started=utc(backup.jobs.jobs[0].started_at),ended=utc(backup.jobs.jobs[0].completed_at);
   const created=utc(marker.backupCreatedAt),restoreStarted=utc(restore.jobs.jobs[0].started_at),completed=utc(marker.completedAt);
@@ -43,7 +43,7 @@ export function verifyV28WorkerFirstCheckpoint({sourceSha,backup,restore,sourceV
   return Object.freeze({status:"verified-limited",sourceSha,backupRunId:backupProof.runId,backupJobId:backupProof.jobId,
     restoreRunId:restored.runId,restoreJobId:restored.jobId,restoreProofSha256:restored.proofSha256,
     ciphertextSha256:marker.ciphertextSha256,expiresAt:new Date(created+48*60*60*1000).toISOString(),
-    restoredTables:81,originalAclParityProven:false,sourceRowParityProven:false,allowsRelease:false,allowsMigration:false});
+    restoredTables:tableCount,originalAclParityProven:false,sourceRowParityProven:false,allowsRelease:false,allowsMigration:false});
 }
 /** Exact final PR-head compiled proof. The actual release build must compare
  * its JS manifest to candidateJsManifestSha256; no old signature or synthetic receipt

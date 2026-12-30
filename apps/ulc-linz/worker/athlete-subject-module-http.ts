@@ -3,12 +3,14 @@ import {AthleteVideoAccessError,type AthleteAccessSql} from "./athlete-videolab-
 import type {UlcLinzCurrentIdentity} from "./authorization";
 import {UlcLinzAuthorizationDeniedError} from "./authorization";
 import type {AthleteScopeAssignment,AthleteDataTarget} from "./athlete-module-scope";
-import {bindAthleteDelegationReader,withDelegatedAthleteScope} from "./athlete-module-delegation-postgres";
+import {withDelegatedAthleteScope} from "./athlete-module-delegation-postgres";
+import {V28_RELATION_PRESENT_SQL} from "./v28-schema-contract";
 import type {AthleteDelegationModule} from "./athlete-module-delegation";
 
 export type SubjectModule=Exclude<AthleteDelegationModule,"exercise_catalog"|"training_blocks"|"countdown">;
-export function delegatedSubjectModule(path:string):SubjectModule|null{
-  // Registration is an independently guarded existing self-service path.
+export function delegatedSubjectModule(path:string,area?:string|null):SubjectModule|null{
+  // Registration itself remains an independently guarded self-service path.
+  if(path==="/api/modules/youth-categories")return area==="kindertraining"||area==="u12"||area==="u14"?area:null;
   if(path==="/api/modules/kindertraining/registration"||path==="/api/modules/kindertraining/registration/proxy")return null;
   for(const [prefix,key] of [
     ["athletes","athletes"],["training-plans","training_planning"],["training-documentation","training_documentation"],
@@ -19,18 +21,21 @@ export function delegatedSubjectModule(path:string):SubjectModule|null{
   }
   return null;
 }
-export function delegatedSubjectRoute(path:string,method:string):"view"|"edit"|null{
-  const module=delegatedSubjectModule(path);if(!module)return null;
+export function delegatedSubjectRoute(path:string,method:string,area?:string|null):"view"|"edit"|null{
+  const module=delegatedSubjectModule(path,area);if(!module)return null;
+  if(path==="/api/modules/youth-categories")return method==="GET"?"view":null; // protected global catalog changes remain administrative
   const suffix=path.split("/").slice(4).join("/");
   if(module==="athletes"){
-    if(method==="GET"&&["","masterdata"].includes(suffix))return "view";
-    if(method==="POST"&&/^masterdata\/(?:athletes\/[^/]+\/update|athlete-contacts(?:\/[^/]+\/(?:update|delete))?)$/.test(suffix))return "edit";
+    if(method==="GET"&&["","masterdata","export.xlsx","template.xlsx","masterdata/exercise-options","registration-calendar","registration-calendar/exception","ap15/access"].includes(suffix))return "view";
+    if(method==="POST"&&["ap15/options","ap15/video"].includes(suffix))return "view"; // existing independently reviewed proposal workflow
+    if(method==="POST"&&(["import-preview","import-apply","registration-calendar","registration-calendar/exception"].includes(suffix)||
+      /^masterdata\/(?:athletes(?:\/create-complete|\/[^/]+\/(?:update|deactivate|reactivate))?|trainers(?:\/[^/]+\/(?:update|deactivate|reactivate))?|training-groups(?:\/[^/]+\/update)?|athlete-contacts(?:\/[^/]+\/(?:update|delete))?|athlete-group-memberships(?:\/end)?|trainer-group-memberships|exercise-options)$/.test(suffix)))return "edit";
     return null;
   }
   if(module==="training_planning"){
     if(method==="GET"&&(["","day","week","overview","transfer-options","exercise-options"].includes(suffix)||/^block-templates\/[^/]+(?:\/[^/]+)?$/.test(suffix)))return "view";
-    if(method==="POST"&&(suffix===""||/^[^/]+\/(?:update|copy|finalize-usage)$/.test(suffix)))return "edit";
-    return null; // cross-module template save-back is not an implicit right
+    if((method==="GET"&&suffix==="block-template-save-options")||(method==="POST"&&(suffix===""||suffix==="block-templates"||/^[^/]+\/(?:update|copy|finalize-usage)$/.test(suffix))))return "edit";
+    return null; // save-back is also checked against training_blocks in the same transaction
   }
   if(module==="training_documentation"){
     if(method==="GET"&&["","day"].includes(suffix))return "view";
@@ -48,17 +53,16 @@ export class PostgresAthleteSubjectModuleHttp{
   async handle(request:Request,url:URL,current:UlcLinzCurrentIdentity,
     dispatch:(tx:PermissionPostgresClient,assignment:AthleteScopeAssignment,assertTarget:(target:AthleteDataTarget)=>Promise<void>,canEdit:boolean)=>Promise<Response>
   ):Promise<Response|null>{
-    const moduleKey=delegatedSubjectModule(url.pathname);if(!moduleKey)return null;
+    const moduleKey=delegatedSubjectModule(url.pathname,url.searchParams.get("area"));if(!moduleKey)return null;
     const membership=await this.sql.unsafe("SELECT source_role,organization_id FROM ulc_linz_membership WHERE identity_id=$1",[current.identity.identityId]);
-    if(membership.length!==1||membership[0]?.source_role!=="athlete")return null;
+    if(membership.length!==1)return reply(403,"ULC_ACCESS_DENIED");
+    const role=membership[0]?.source_role;
+    if(role!=="athlete"&&role!=="trainer")return null;
     const org=membership[0]?.organization_id;if(typeof org!=="string")return reply(403,"ULC_ACCESS_DENIED");
-    // Legacy own documentation remains available until an explicit active
-    // assignment exists. All newly scoped staff paths fail closed.
-    if(moduleKey==="training_documentation"){
-      const row=await bindAthleteDelegationReader(this.sql).readCurrentDelegation({organizationId:org,identityId:current.identity.identityId,moduleKey});
-      if(!row?.latest)return null;
-    }
-    const action=delegatedSubjectRoute(url.pathname,request.method);
+    const schema=await this.sql.unsafe(V28_RELATION_PRESENT_SQL);
+    if(schema.length!==1||typeof schema[0]?.present!=="boolean")return reply(503,"UNAVAILABLE");
+    if(schema[0].present===false&&(role==="trainer"||moduleKey==="training_documentation"))return null; // V27 predecessor only
+    const action=delegatedSubjectRoute(url.pathname,request.method,url.searchParams.get("area"));
     if(!action||!this.admitted.includes(moduleKey))return reply(403,"ULC_ACCESS_DENIED");
     const origin=request.headers.get("Origin");if(origin!==null&&origin!==url.origin)return reply(403,"ULC_ACCESS_DENIED");
     try{return await withDelegatedAthleteScope(this.sql,current,{organizationId:org,moduleKey,action},async(tx,assignment,assertTarget,canEdit)=>{

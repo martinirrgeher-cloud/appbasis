@@ -173,7 +173,9 @@ test("protected runner places V28 gates before irreversible operations and prese
  before(plan,"verifyOwnerConfirmedReview({pr,previousSha,mergedSha:sha","assertCumulativeReviewReport({scope");
  before(plan,"assertCumulativeReviewReport({scope","verifyV28WorkerFirstCompiled({reviewHead:pr.head.sha");
  before(plan,"verifyV28WorkerFirstCompiled({reviewHead:pr.head.sha",'sourceMode:"reviewed-v28-worker-first"');
- assert.match(plan,/payload\.v28WorkerFirstSourceSha===undefined/);
+ assert.match(plan,/missing signed V28 lineage after schema activation/);
+ before(plan,"verifyV28ActivationAnchor","regularV28SourceAnchor");
+ before(plan,"verifyV28FunctionalAcceptance",'sourceMode:"reviewed-v28-update"');
  assert.match(plan,/PRODUCTION_OPERATOR_GO"\)==="ULC-PRODUCTION-ONLY-APPROVED:"\+sha/);
  before(fn("build","upload"),"assertV28WorkerFirstBuild","await save(");
  const upload=fn("upload","deploy");
@@ -335,10 +337,10 @@ test("only non-mutating build and immediate upload readback reuse a plan; every 
  assert.match(pre,/await sourceAndMainFence\(\)/);
  assert.match(pre,/v28SourcePlan:plan,v28SourcePlanRunId:env\("GITHUB_RUN_ID"\)/);
  before(pre,'requireV28ApiBudget(plan.v28WorkerFirst,"preflight")','await writeFile(STATE');
- assert.match(build,/liveFence\(s,\{useV28PreflightPlan:Boolean\(s.v28WorkerFirst\)\}\)/);
+ assert.match(build,/liveFence\(s,\{useV28PreflightPlan:Boolean\(s.v28WorkerFirst\|\|s.v28Update\)\}\)/);
  assert.match(upload,/const plan=await liveFence\(s\)/);
  before(upload,'await requireV28ApiBudget(s.v28WorkerFirst,"upload")','"versions","upload"');
- assert.match(upload,/liveSnapshot\(s.v28WorkerFirst\?plan:await readPlan\(\)\)/);
+ assert.match(upload,/liveSnapshot\(s.v28WorkerFirst\|\|s.v28Update\?plan:await readPlan\(\)\)/);
  assert.match(deploy,/await liveFence\(s\)/);
  before(deploy,'await requireV28ApiBudget(s.v28WorkerFirst,"deploy")','"versions","deploy"');
  before(record,'await sourceAndMainFence(true)','github("/deployments",{method:"POST"');

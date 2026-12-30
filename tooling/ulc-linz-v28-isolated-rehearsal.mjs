@@ -222,6 +222,11 @@ export async function assertV28IsolatedRehearsal({db,admin,databaseUrl,dbName}){
   const functional=JSON.parse(functionalMarkers[0].slice(functionalMarkers[0].indexOf('{'),functionalMarkers[0].lastIndexOf('}')+1));
   assert.deepEqual(functional,{realAdapter:true,realNonOwner:true,groupScope:true,personalCountdown:true,foreignDenied:true,unrelatedGrantPreserved:true,atomicAuditFailureRollback:true,revoke:true,staleRoleEpoch:true,canonicalAudit:true,fixtureRolledBack:true,historicalEightOwnerInspectorOnV28:true,protectedExportRealSql:true,exportAuditAtomic:true,protectedRetentionRealSql:true,retentionTenantIsolation:true,productionSessionVerified:false,fullErasureVerified:false,productionSeal:false,fullWorkerCompatibilityVerified:false});
   console.log('AP24 V28 FUNCTIONAL ADAPTER EVIDENCE '+JSON.stringify(functional));
+  const unifiedMarkers=functionalOutput.split('\n').filter(l=>l.includes('AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE '));
+  assert.equal(unifiedMarkers.length,1,'unified rights fixture must run, not skip');
+  const unified=JSON.parse(unifiedMarkers[0].slice(unifiedMarkers[0].indexOf('{'),unifiedMarkers[0].lastIndexOf('}')+1));
+  assert.deepEqual(unified,{bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true,inactiveTrainerSharedAndDelegated:true});
+  console.log('AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE '+JSON.stringify(unified));
 
   const suffix=dbName.slice(-12),roles={runtime:'v28_r_'+suffix,backup:'v28_b_'+suffix,retention:'v28_t_'+suffix};
   const org='v28-synthetic-org',neighbor='v28-synthetic-neighbor',actor='v28-test-actor',a='v28-test-a',b='v28-test-b';

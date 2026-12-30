@@ -9,7 +9,7 @@ describe("AP24 scoped roster",()=>{
   it("uses only server-resolved identifiers, tenant and explicit group scope",async()=>{
     const unsafe=vi.fn().mockResolvedValueOnce([{id:"a"}]).mockResolvedValueOnce([{id:"g"}]).mockResolvedValueOnce([subset("a")]);
     const snapshot=await readScopedAthleteRoster({unsafe} as never,assignment);
-    expect(unsafe.mock.calls[0]?.[0]).toContain("actor.source_role='athlete'");
+    expect(unsafe.mock.calls[0]?.[0]).toContain("actor.source_role IN ('athlete','trainer')");
     expect(unsafe.mock.calls[0]?.[1]).toEqual(["club","user",'["g"]']);
     expect(unsafe.mock.calls[2]?.[1]).toEqual(["club",'["a"]','["g"]',false]);
     expect(snapshot.athletes.map(a=>a.id)).toEqual(["a"]);

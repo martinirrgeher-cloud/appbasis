@@ -1,8 +1,13 @@
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
 import { PostgresPermissionStore, principalId, roleId, type PermissionPostgresClient } from "@appbasis/permissions";
-import type { UlcLinzCurrentIdentity } from "./authorization";
-import { assignment, AthleteVideoAccessError, effectiveVideoAccess, lockVideoActor, readVideoLabScope, videoLabScopeReady, type AthleteAccessSql, type VideoLabAccessConfig, type VideoScope } from "./athlete-videolab-access";
+import {UlcLinzAuthorizationDeniedError,type UlcLinzCurrentIdentity} from "./authorization";
+import type {AthleteScopeAssignment} from "./athlete-module-scope";
+import {assertBoundUnifiedTarget,resolveBoundUnifiedModuleAccess,lockUnifiedModuleActor} from "./athlete-module-delegation-postgres";
+import {ap15Ready} from "./ap15-http";
+import {saveAp15GuardedExistingVideo} from "./ap15-legacy-guard";
+import { assignment, AthleteVideoAccessError, effectiveVideoAccess, readVideoLabScope, videoLabScopeReady, type AthleteAccessSql, type VideoLabAccessConfig, type VideoScope } from "./athlete-videolab-access";
 import { PostgresUlcVideoLabRepository, type VideoLabMeasurement } from "./videolab-postgres";
+import { V28_RELATION_PRESENT_SQL } from "./v28-schema-contract";
 import { videoLabHttpResponse, VIDEO_LAB_API_PREFIX, videoLabReply } from "./videolab-http";
 
 /** Only canonical stored target data is accepted. Locks remain held until the
@@ -23,8 +28,19 @@ async function lockTarget(tx:PermissionPostgresClient,org:string,actor:string,id
   throw new AthleteVideoAccessError("DENIED");
 }
 class ScopedRepository extends PostgresUlcVideoLabRepository {
-  constructor(private readonly tx:PermissionPostgresClient,private readonly org:string,private readonly actor:string,private readonly config:VideoLabAccessConfig){super(tx);}
+  constructor(private readonly tx:PermissionPostgresClient,private readonly org:string,private readonly actor:string,private readonly config:VideoLabAccessConfig,
+    private readonly masterdata?:AthleteScopeAssignment,private readonly masterdataEdit=false){super(tx);}
   private checkOrg(org:string){if(org!==this.org)throw new AthleteVideoAccessError("DENIED");}
+  override async athleteSelection(org:string,id:string){
+    this.checkOrg(org);if(!this.masterdata)throw new AthleteVideoAccessError("DENIED");
+    await assertBoundUnifiedTarget(this.tx,this.masterdata,{kind:"subject",subjectId:id});
+    return super.athleteSelection(org,id);
+  }
+  override async setAthleteSelection(org:string,id:string,enabled:boolean,expected:boolean){
+    this.checkOrg(org);if(!this.masterdata||!this.masterdataEdit)throw new AthleteVideoAccessError("DENIED");
+    await assertBoundUnifiedTarget(this.tx,this.masterdata,{kind:"subject",subjectId:id});
+    return super.setAthleteSelection(org,id,enabled,expected);
+  }
   override async listAthletes(org:string){this.checkOrg(org);return super.listAthletesScoped(org,assignment(org,this.actor,"videolab",this.config.connection));}
   override async list(org:string,from:string,to:string){this.checkOrg(org);return super.listStatisticsScoped(org,from,to,assignment(org,this.actor,"videolab_statistics",this.config.statistics.scope));}
   private async target(org:string,id:string,external:boolean){this.checkOrg(org);if(this.config.statistics.level!=="edit")throw new AthleteVideoAccessError("DENIED");await lockTarget(this.tx,org,this.actor,id,this.config.statistics.scope);if(external)await lockTarget(this.tx,org,this.actor,id,this.config.connection);}
@@ -38,13 +54,18 @@ class ScopedRepository extends PostgresUlcVideoLabRepository {
   override async remove(org:string,id:string){await this.deleteTarget(org,id,true);return super.remove(org,id);}
   override async removePermanently(org:string,id:string){await this.deleteTarget(org,id,false);return super.removePermanently(org,id);}
 }
-/** Returns null only for a non-athlete request. Athlete requests must never
- * fall through to the legacy unscoped repository, even before migration. */
+class RejectedScopedVideoOperation extends Error{constructor(readonly response:Response){super("Rejected scoped VideoLab operation");}}
+/** V28 trainers and athletes must never fall through to the legacy unscoped
+ * repository. The V27 trainer path is only reached when V28 is absent. */
 export class AthleteVideoLabHttp {
   constructor(private readonly sql:AthleteAccessSql){}
   async staffGrant(grant:{organizationId:string;identityId:string}):Promise<boolean>{
     const rows=await this.sql.unsafe("SELECT source_role FROM ulc_linz_membership WHERE organization_id=$1 AND identity_id=$2 AND active AND ended_at IS NULL",[grant.organizationId,grant.identityId]);
     const role=String(rows[0]?.source_role);if(rows.length!==1||!["trainer","admin","functionary"].includes(role))return false;
+    if(role==="trainer"){
+      const schema=await this.sql.unsafe(V28_RELATION_PRESENT_SQL);
+      if(schema.length!==1||schema[0]?.present!==false)return false;
+    }
     const permissions=new PostgresPermissionStore(this.sql),expected=roleId("ulc-linz:"+role);
     const principal=await permissions.findPrincipal(principalId(grant.identityId));
     return principal?.roleIds.length===1&&principal.roleIds[0]===expected&&await permissions.findRole(expected)!==null;
@@ -62,23 +83,53 @@ export class AthleteVideoLabHttp {
         const grant=await repo.authorize(token);if(!grant)return null;id=grant.identityId;
       }
       const membership=await tx.unsafe("SELECT source_role FROM ulc_linz_membership WHERE identity_id=$1",[id]);
-      if(membership[0]?.source_role!=="athlete")return null;
+      const sourceRole=membership[0]?.source_role;
+      if(membership.length!==1)throw new AthleteVideoAccessError("DENIED");
+      if(sourceRole!=="athlete"&&sourceRole!=="trainer")return null;
+      if(sourceRole==="trainer"){
+        const schema=await tx.unsafe(V28_RELATION_PRESENT_SQL);
+        if(schema.length!==1||typeof schema[0]?.present!=="boolean")throw new AthleteVideoAccessError("UNAVAILABLE");
+        if(schema[0].present===false)return null;
+      }
       if(current){if(current.access!=="full")throw new AthleteVideoAccessError("DENIED");assertIdentityActionAllowed(current,"application");}
-      const org=await lockVideoActor(tx,id,"athlete");
+      const org=await lockUnifiedModuleActor(tx,id,sourceRole);
       // A token or account may have changed while waiting for the lock.
       if(token){const grant=await repo.authorize(token);if(!grant||grant.organizationId!==org||grant.identityId!==id)throw new AthleteVideoAccessError("DENIED");}
       if(!await videoLabScopeReady(tx))throw new AthleteVideoAccessError("UNAVAILABLE");
-      const config=await effectiveVideoAccess(tx,id,await readVideoLabScope(tx,org,id));
+      const stored=await effectiveVideoAccess(tx,id,await readVideoLabScope(tx,org,id));
+      const config:VideoLabAccessConfig=sourceRole==="trainer"?{...stored,connection:stored.connection?.kind==="own"?null:stored.connection,
+        statistics:stored.statistics.scope?.kind==="own"?{level:"none",scope:null}:stored.statistics}:stored;
       const denied=()=>videoLabReply({error:"ATHLETE_SCOPE_DENIED"},403,origin);
-      const scoped=new ScopedRepository(tx,org,id,config);
-      return videoLabHttpResponse(request,url,{
+      let masterdata:AthleteScopeAssignment|undefined;
+      let masterdataEdit=false;
+      if(current&&(sub==="/catalog"||sub==="/athlete-selection")){
+        masterdata=await resolveBoundUnifiedModuleAccess(tx,current,org,"athletes","view");
+        if(sub==="/catalog"&&masterdata.scope.kind!=="organization")throw new AthleteVideoAccessError("DENIED");
+        try{
+          await resolveBoundUnifiedModuleAccess(tx,current,org,"athletes","edit");masterdataEdit=true;
+        }catch(error){if(!(error instanceof UlcLinzAuthorizationDeniedError)&&!(error instanceof AthleteVideoAccessError&&error.code==="DENIED"))throw error;}
+      }
+      const scoped=new ScopedRepository(tx,org,id,config,masterdata,masterdataEdit);
+      const bound={unsafe:tx.unsafe.bind(tx),begin:<T>(fn:(q:PermissionPostgresClient)=>Promise<T>)=>fn(tx)};
+      const response=await videoLabHttpResponse(request,url,{
         repository:scoped,
-        authorize:async mode=>(sub==="/link"||sub==="/link/access")&&mode==="view"&&config.connection?{organizationId:org,canEdit:false}:denied(),
+        authorize:async mode=>{
+          if((sub==="/link"||sub==="/link/access")&&mode==="view"&&config.connection)return {organizationId:org,canEdit:false};
+          if(masterdata&&(mode==="view"||masterdataEdit))return {organizationId:org,canEdit:masterdataEdit};
+          return denied();
+        },
+        saveCatalog:async(o,expected,draft)=>{
+          if(o!==org||!masterdataEdit||masterdata?.scope.kind!=="organization")return denied();
+          if(!await ap15Ready(bound))throw new AthleteVideoAccessError("UNAVAILABLE");
+          return saveAp15GuardedExistingVideo(bound,id,org,expected,draft);
+        },
         authorizeStatistics:async mode=>config.statistics.level!=="none"&&(mode==="view"||config.statistics.level==="edit")?{organizationId:org,canEdit:config.statistics.level==="edit"}:denied(),
         currentIdentity:async()=>current??denied(),
         grantCanReadMasterdata:async grant=>grant.organizationId===org&&grant.identityId===id&&config.connection!==null,
         grantCanEditStatistics:async grant=>grant.organizationId===org&&grant.identityId===id&&config.statistics.level==="edit",
       });
-    });}catch(error){if(error instanceof AthleteVideoAccessError)return videoLabReply({error:error.code},error.code==="UNAVAILABLE"?503:403,origin);throw error;}
+      if(!response.ok)throw new RejectedScopedVideoOperation(response);
+      return response;
+    });}catch(error){if(error instanceof RejectedScopedVideoOperation)return error.response;if(error instanceof UlcLinzAuthorizationDeniedError)return videoLabReply({error:error.code},403,origin);if(error instanceof AthleteVideoAccessError)return videoLabReply({error:error.code},error.code==="UNAVAILABLE"?503:error.code==="STALE"?409:403,origin);throw error;}
   }
 }

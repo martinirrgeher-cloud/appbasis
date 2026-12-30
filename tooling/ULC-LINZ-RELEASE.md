@@ -397,3 +397,21 @@ Athletenrechte und aktuelles V28-K2-Backup samt Offline-Restore auf
 vollständige Erasure-Verifikation bleibt offen; die generische
 Next-Worker-Release-Zulassung bleibt absichtlich gesperrt, bis deren
 eigener V28-Nachweisvertrag die separate Migrationsevidenz akzeptiert.
+
+### AP24.1 – reguläres V28-Worker-Update (Source-Kandidat)
+
+Der separate signierte V28-Schema-Receipt und der signierte tatsächliche
+Live-Worker bleiben unabhängig. Beim ersten Update ist der Schema-Controller
+der Quellanker; danach der jeweils zuletzt signierte V28-Worker. Nur ein
+identischer, linearer neuer Squash mit exaktem PR-/Main-CI, Quellpolicy,
+kanonischem JS-Nachweis, realem isoliertem Rechte-Test und dem nach AP20.2 erforderlichen Reviewnachweis wird zugelassen. Historische
+AP24-Segmente werden nicht erneut kumulativ gelesen. Der Betreiber bestätigt
+bei Änderungen am Worker, an ausführbaren Modul-/Core-Abhängigkeiten oder bei CRITICAL-Risiko die isolierte Fachabnahme **vor** Merge und Deployment durch die eigene Zeile
+`ULC V28 FACHABNAHME PASS: <vollständiger geprüfter PR-HEAD>` im einzigen authentifizierten Owner-Review-Kommentar.
+
+Vor jedem späteren Produktivschreibschritt: aktueller SHA-spezifischer GO,
+exakte 82 Tabellen, unveränderte V27/V28-Fingerabdrücke und ACLs,
+passendes frisches K2-Backup plus isolierter Restore auf demselben Main,
+exakte kanonische JS-Hashes und Provider-Readback. Kein Schema- oder
+ACL-Update, keine Migration, keine Stage-Promotion, kein Legacy-Rollback.
+Der neue Pfad wird erst nach regulärer unabhängiger Source-Abnahme wirksam.

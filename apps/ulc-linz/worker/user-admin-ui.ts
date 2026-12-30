@@ -195,6 +195,12 @@ export const ULC_USER_ADMIN_CSS = `
 .user-admin-access-choices .button { min-width: var(--ab-touch-target); min-height: var(--ab-touch-target); padding: 2px; font-size: .72rem; white-space: nowrap; border-radius: 6px; }
 .user-admin-access-choices .button[aria-pressed="true"] { font-weight: 700; }
 .user-admin-access-row > select[hidden] { display: none; }
+.user-admin-access-scope-field { grid-column: 1 / -1; display: grid; gap: 4px; padding: 2px 0 6px; min-width: 0; }
+.user-admin-access-scope-field[hidden] { display: none; }
+.user-admin-access-scope-field select { width: 100%; }
+.user-admin-access-scope-field fieldset { display: grid; gap: 4px; border: 0; padding: 0; margin: 0; }
+.user-admin-access-scope-field fieldset[hidden] { display: none; }
+.user-admin-access-scope-field fieldset label { display: flex; gap: 8px; align-items: center; }
 .user-admin-access-choices .button::before, .user-admin-access-locked::before { content: ""; display: inline-block; width: 18px; height: 18px; background: currentColor; mask: var(--user-access-icon) center / contain no-repeat; pointer-events: none; }
 .user-admin-access-choices [data-user-access-choice="none"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012h14%22%2F%3E%3C%2Fsvg%3E"); }
 .user-admin-access-choices [data-user-access-choice="view"] { --user-access-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M2%2012s3.5-6%2010-6%2010%206%2010%206-3.5%206-10%206S2%2012%202%2012Z%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%222.5%22%2F%3E%3C%2Fsvg%3E"); }
@@ -706,6 +712,7 @@ function userAdminAccessChoices() {
 function userAdminAccessChangeCount() {
   const snapshot = userAdminAccessSnapshot;
   if (!snapshot) return 0;
+  if(snapshot.unified)return JSON.stringify(unifiedAccessPayload(snapshot))===JSON.stringify(snapshot.unifiedBaseline)?0:1;
   const choices = userAdminAccessChoices();
   return snapshot.modules.filter(module => choices.has(module.key) &&
     choices.get(module.key) !== module.level).length;
@@ -717,6 +724,12 @@ function userAdminAccessHasChanges() {
 
 function matchingUserAdminProfile(snapshot, choices) {
   const editable = snapshot.modules.filter(module => module.editable);
+  if(snapshot.unified){
+    // Templates specify levels, not data scope. A scoped configuration is individual.
+    const payload=unifiedAccessPayload(snapshot);
+    if(payload.videoLab.connection||payload.modules.some(m=>m.scope)||payload.videoLab.statistics.scope)return null;
+    editable.push({key:"videolab_statistics",editable:true});
+  }
   if (!snapshot.editable || !editable.length) return null;
   const matches = (snapshot.profiles || []).filter(profile => {
     if (profile.sourceRole !== snapshot.sourceRole) return false;
@@ -747,8 +760,10 @@ function updateUserAdminAccessDraft() {
     userAdminElements.profile.disabled = userAdminBusy || !snapshot?.editable;
     userAdminElements.profile.value = profile?.id || "";
   }
+  for(const field of userAdminElements.accessList?.querySelectorAll("[data-unified-scope-field] select, [data-unified-scope-field] input")||[])field.disabled=userAdminBusy||!snapshot?.editable;
   for (const select of userAdminElements.accessList?.querySelectorAll("[data-user-access-module]") || []) {
-    const module = snapshot?.modules.find(item => item.key === select.dataset.userAccessModule);
+    const module = snapshot?.modules.find(item => item.key === select.dataset.userAccessModule) ||
+      (snapshot?.unified&&select.dataset.userAccessModule==="videolab_statistics"?{level:snapshot.videoLab.statistics.level,editable:true}:null);
     if (!module) continue;
     const row = select.parentElement;
     if (!row) continue;
@@ -787,7 +802,7 @@ async function openUserAdminAccess(identityId) {
     if (generation !== userAdminGeneration) return;
     if (!Array.isArray(payload?.permissions?.modules)) throw new Error("INVALID_ACCESS");
     userAdminAccessSnapshot = payload.permissions;
-    if (payload.permissions.sourceRole === "athlete" && payload.permissions.editable) {
+    if (!payload.permissions.unified && payload.permissions.sourceRole === "athlete" && payload.permissions.editable) {
       try {
         const video = await requestJson("/api/admin/users/" + encodeURIComponent(identityId) + "/videolab-access");
         if (generation !== userAdminGeneration) return;
@@ -843,6 +858,7 @@ function renderUserAdminAccess() {
           ? "Persönlicher Datenzugriff bleibt eingeschränkt. Nicht verfügbare Module sind gesperrt."
           : "Individuelle Anpassungen gelten nur für diese Person. Technische Rolle und Systemrechte bleiben unverändert.";
   }
+  if(snapshot.unified && userAdminElements.accessScope) userAdminElements.accessScope.textContent = "Modulrechte und Datenbereiche für diese Person.";
   if (userAdminElements.accessSave) userAdminElements.accessSave.hidden = !snapshot.editable;
   if (userAdminElements.profileRow) {
     userAdminElements.profileRow.hidden = !snapshot.editable || !snapshot.profiles?.length;
@@ -872,7 +888,10 @@ function renderUserAdminAccess() {
     { label: "VideoLab", keys: ["videolab_statistics"] },
   ];
   const groupFor = key => groups.find(group => group.keys.includes(key))?.label || "Weitere Module";
-  const orderedModules = [...snapshot.modules].sort((a, b) => {
+  const displayModules = snapshot.unified ? [...snapshot.modules,
+    {key:"videolab_statistics",label:"Zeitmessungsstatistik",level:snapshot.videoLab.statistics.level,scope:snapshot.videoLab.statistics.scope,
+      scopeOptions:snapshot.sourceRole==="athlete"?["own","groups","organization"]:["groups","organization"],editable:true}] : snapshot.modules;
+  const orderedModules = [...displayModules].sort((a, b) => {
     const rank = key => { const index = groups.findIndex(group => group.keys.includes(key)); return index < 0 ? groups.length : index; };
     return rank(a.key) - rank(b.key);
   });
@@ -886,11 +905,17 @@ function renderUserAdminAccess() {
       if (section === "VideoLab" && snapshot.sourceRole === "athlete" && snapshot.videoLab?.config &&
           orderedModules.filter(item => groupFor(item.key) === section).every(item => item.key === "videolab_statistics")) heading.hidden = true;
       userAdminElements.accessList.append(heading);
+      if(snapshot.unified&&section==="VideoLab"){
+        const connectionRow=document.createElement("div");connectionRow.className="user-admin-access-row";
+        const label=document.createElement("span");label.textContent="VideoLab verbinden";connectionRow.append(label);
+        const field=unifiedScopeField(snapshot,"videolab",snapshot.sourceRole==="athlete"?["own","groups","organization"]:["groups","organization"],snapshot.videoLab.connection,true);
+        connectionRow.append(field);userAdminElements.accessList.append(connectionRow);
+      }
       previousSection = section;
     }
     const row = document.createElement("div");
     row.className = "user-admin-access-row";
-    if(snapshot.sourceRole==="athlete"&&snapshot.videoLab?.config&&module.key==="videolab_statistics")row.hidden=true;
+    if(!snapshot.unified&&snapshot.sourceRole==="athlete"&&snapshot.videoLab?.config&&module.key==="videolab_statistics")row.hidden=true;
     const name = document.createElement("span");
     name.textContent = String(module.label || module.key);
     const select = document.createElement("select");
@@ -937,20 +962,71 @@ function renderUserAdminAccess() {
         button.addEventListener("click", () => {
           if (userAdminBusy || select.disabled || userAdminAccessSnapshot !== snapshot) return;
           select.value = value;
+          if(snapshot.unified)syncUnifiedScopeVisibility();
           updateUserAdminAccessDraft();
         });
         choices.append(button);
       }
       row.append(choices);
     }
+    if(snapshot.unified&&module.scopeOptions?.length) {
+      row.append(unifiedScopeField(snapshot,module.key,module.scopeOptions,module.scope,false));
+    }
     userAdminElements.accessList.append(row);
   }
-  if (snapshot.sourceRole === "athlete" && snapshot.editable) {
+  if(snapshot.unified){
+    syncUnifiedScopeVisibility();
+    snapshot.unifiedBaseline=unifiedAccessPayload(snapshot);
+  }
+  if (!snapshot.unified && snapshot.sourceRole === "athlete" && snapshot.editable) {
     renderAthleteDelegationEditor(snapshot);
     renderAthleteVideoLabEditor(snapshot);
   }
   if (snapshot.editable && ["athlete","trainer"].includes(snapshot.sourceRole)) renderUserRoleChange(snapshot);
   updateUserAdminAccessDraft();
+}
+
+function unifiedScopeField(snapshot,key,options,initial,connection) {
+  const panel=document.createElement("div");panel.className="user-admin-access-scope-field";
+  panel.dataset.unifiedScopeField=key;
+  const label=document.createElement("label");label.textContent=connection?"Datenfreigabe":"Datenbereich";
+  const select=document.createElement("select");select.dataset.unifiedScope=key;
+  const choices=[["",connection?"Kein Zugriff":"Bitte auswählen"],...options.map(k=>[k,k==="own"?"Eigene Daten":k==="groups"?(key==="training_planning"||key==="training_documentation"?"Trainingsgruppe Irrgeher":"Ausgewählte Gruppen"):"Gesamter Verein"])];
+  for(const [value,title] of choices){const option=document.createElement("option");option.value=value;option.textContent=title;select.append(option);}
+  select.value=initial?.kind||"";label.append(select);panel.append(label);
+  if(key!=="training_planning"&&key!=="training_documentation"){
+    const fieldset=document.createElement("fieldset");fieldset.dataset.unifiedGroupList=key;
+    for(const group of snapshot.groups){
+      const entry=document.createElement("label"),check=document.createElement("input");check.type="checkbox";check.value=group.id;
+      check.checked=(initial?.groupIds||[]).includes(group.id);entry.append(check,document.createTextNode(String(group.name)));fieldset.append(entry);
+    }
+    panel.append(fieldset);
+  }
+  panel.addEventListener("change",()=>{syncUnifiedScopeVisibility();updateUserAdminAccessDraft();});
+  return panel;
+}
+function syncUnifiedScopeVisibility(){
+  const levels=userAdminAccessChoices();
+  for(const panel of userAdminElements.accessList?.querySelectorAll("[data-unified-scope-field]")||[]){
+    const key=panel.dataset.unifiedScopeField,select=panel.querySelector("select");
+    panel.hidden=key!=="videolab"&&levels.get(key)==="none";
+    const fieldset=panel.querySelector("fieldset");if(fieldset)fieldset.hidden=panel.hidden||select.value!=="groups";
+  }
+}
+function unifiedAccessPayload(snapshot){
+  const levels=userAdminAccessChoices();
+  const readScope=(key)=>{
+    const panel=[...(userAdminElements.accessList?.querySelectorAll("[data-unified-scope-field]")||[])].find(el=>el.dataset.unifiedScopeField===key);
+    const kind=panel?.querySelector("select")?.value;
+    if(!kind)return null;
+    if(kind==="groups")return {kind,groupIds:key==="training_planning"||key==="training_documentation"?["ulc-linz-irg"]:
+      [...(panel.querySelectorAll("input:checked")||[])].map(el=>el.value).sort()};
+    return {kind};
+  };
+  return {roleRevision:snapshot.roleRevision,modules:snapshot.modules.map(m=>{
+    const level=levels.get(m.key)||m.level;return {moduleKey:m.key,revision:m.revision,level,scope:level==="none"?null:readScope(m.key)};
+  }),videoLab:{revision:snapshot.videoLab.revision,connection:readScope("videolab"),statistics:{level:levels.get("videolab_statistics")||"none",
+    scope:levels.get("videolab_statistics")==="none"?null:readScope("videolab_statistics")}}};
 }
 
 function renderUserRoleChange(snapshot) {
@@ -1153,6 +1229,7 @@ function applyUserAdminPermissionProfile() {
       select.value = selections.get(select.dataset.userAccessModule);
     }
   }
+  if(snapshot.unified)syncUnifiedScopeVisibility();
   updateUserAdminAccessDraft();
 }
 
@@ -1168,6 +1245,13 @@ async function saveUserAdminAccess(event) {
     key: select.dataset.userAccessModule,
     level: select.value,
   }));
+  const unifiedInput=snapshot.unified?unifiedAccessPayload(snapshot):null;
+  if(unifiedInput){
+    const missing=unifiedInput.modules.some(m=>m.level!=="none"&&snapshot.modules.find(x=>x.key===m.moduleKey)?.scopeOptions?.length&&!m.scope)
+      || (unifiedInput.videoLab.statistics.level!=="none"&&!unifiedInput.videoLab.statistics.scope);
+    const emptyGroups=[...unifiedInput.modules.map(m=>m.scope),unifiedInput.videoLab.connection,unifiedInput.videoLab.statistics.scope].some(scope=>scope?.kind==="groups"&&!scope.groupIds.length);
+    if(missing||emptyGroups){showMessage(userAdminElements.accessMessage,"Bitte einen Datenbereich und gegebenenfalls mindestens eine Gruppe auswählen.");return;}
+  }
   userAdminBusy = true;
   updateUserAdminControls();
   showMessage(userAdminElements.message, "");
@@ -1176,7 +1260,7 @@ async function saveUserAdminAccess(event) {
     const payload = await requestJson("/api/admin/users/" +
       encodeURIComponent(snapshot.userId) + "/access", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(unifiedInput || {
         modules,
         expectedGrants: snapshot.expectedGrants,
         expectedRevokes: snapshot.expectedRevokes,

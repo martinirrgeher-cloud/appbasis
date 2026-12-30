@@ -1,3 +1,4 @@
+import ap241Hunks from "./fixtures/ap241-user-admin-exact-hunks.json";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
@@ -93,6 +94,13 @@ describe("T18: technical bootstrap account is hidden ONLY from user list", () =>
       "  if (userAdminElements.activeFilters) ulcRenderFilterChips(userAdminElements.activeFilters, [\n    [userAdminElements.listRoleFilter, \"all\", \"Rolle\"],\n    [userAdminElements.statusFilter, \"all\", \"Status\"],\n  ], userAdminElements.filterOpen);\n"
     ];
     let actual = liveUserAdminUi;
+    // AP24.1 changes exactly these rights-editor bytes; neither account
+    // administration nor the previously pinned T18/V27 protections are waived.
+    for(const [after,before] of ap241Hunks){
+      if(typeof after!=="string"||typeof before!=="string")throw Error("Invalid AP24.1 exact hunk");
+      expect(actual.split(after)).toHaveLength(2);
+      actual=actual.replace(after,before);
+    }
     // AP24 is a separate Critical source candidate, not part of the T18/V27 attestation.
     // Reverse ONLY its byte-exact additions/replacements; the historic equality
     // and V27 fingerprints below continue to guard all remaining code.

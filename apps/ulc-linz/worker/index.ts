@@ -1,7 +1,10 @@
 import { delegatedSubjectModule } from "./athlete-subject-module-http";
-import { readScopedAthleteRoster,createScopedAthletePlanRuntime } from "./athlete-subject-runtime";
+import { createScopedAthletePlanRuntime } from "./athlete-subject-runtime";
 import { createScopedAthleteYouthRuntime } from "./athlete-youth-runtime";
-import { PostgresAthleteMasterdataRepository } from "@appbasis/athletes";
+import { createUnifiedMasterdataRuntime } from "./unified-masterdata-runtime";
+import { PostgresUlcRegistrationCalendarRepository } from "./registration-calendar-postgres";
+import { PostgresUlcExerciseOptionRepository } from "./exercise-catalog-options";
+import { resolveBoundUnifiedModuleAccess } from "./athlete-module-delegation-postgres";
 import { sharedModuleKey, type SharedModuleAccess } from "./athlete-shared-module-http";
 import { createAthleteSharedModuleRuntime } from "./athlete-shared-module-runtime";
 import { athleteDelegationAdminHttp } from "./athlete-module-delegation-http";
@@ -322,7 +325,7 @@ export function createGeneratedWorker(
         }
         const delegatedShared=sharedModuleKey(url.pathname)&&runtime.athleteSharedModuleHttp
           ? await delegatedSharedModuleResponse(request,runtime,url):null;
-        const delegatedSubject=delegatedShared===null&&delegatedSubjectModule(url.pathname)&&runtime.athleteSubjectModuleHttp
+        const delegatedSubject=delegatedShared===null&&delegatedSubjectModule(url.pathname,url.searchParams.get("area"))&&runtime.athleteSubjectModuleHttp
           ? await delegatedSubjectModuleResponse(request,runtime,url):null;
         if(delegatedSubject!==null) {
           response=delegatedSubject;
@@ -490,7 +493,11 @@ export function createGeneratedWorker(
             authorize: async () => {
               const current = await identityHttp.resolveCurrentIdentity(request);
               if (current instanceof Response) return current;
-              try { return await delegationRuntime.trainerIdentityAccess.assertAdminAccess(current); }
+              try {
+                const access=await delegationRuntime.trainerIdentityAccess.assertAdminAccess(current);
+                if(await delegationRuntime.athleteModuleDelegation?.unifiedSchemaPresent())return Response.json({error:"USE_UNIFIED_ACCESS"},{status:409});
+                return access;
+              }
               catch (error) {
                 if (isPasswordChangeRequiredError(error)) return identityHttp.identityErrorResponse(error);
                 throw error;
@@ -553,7 +560,7 @@ export function createGeneratedWorker(
             try {
               assertIdentityActionAllowed(current, "application");
               response = await scopedRegistrationCalendarHttpResponse(
-                request, runtime, url, current.identity.identityId,
+                request, runtime, url, current.identity.identityId,current,
               );
             } catch (error) {
               if (!isPasswordChangeRequiredError(error)) throw error;
@@ -654,18 +661,49 @@ async function delegatedSubjectModuleResponse(request:Request,runtime:GeneratedP
       async assertEditAccess(candidate:typeof current){identity(candidate);if(!canEdit)deny();return baseAccess;},
     };
     if(assignment.moduleKey==="athletes"){
-      if([...url.searchParams.keys()].length)return invalidAthletesMasterdata();
-      if(url.pathname==="/api/modules/athletes")return Response.json({module:{moduleId:"athletes",capabilities:ATHLETE_CAPABILITIES,optionsEnabled:false},access:{view:true,edit:canEdit,organizationId,delegatedSubject:true}},{headers:{"cache-control":"private, no-store"}});
-      if(url.pathname==="/api/modules/athletes/masterdata")return Response.json({masterdata:await readScopedAthleteRoster(tx,assignment,true)},{headers:{"cache-control":"private, no-store"}});
-      const personal=new PostgresAthleteMasterdataRepository(tx);
-      const verify=async(o:string,id:string)=>{if(o!==organizationId||!canEdit)deny();await assertTarget({kind:"subject",subjectId:id});};
-      const scopedRuntime={...runtime,athletesAccess:accessService,athleteMasterdata:{...runtime.athleteMasterdata,
-        async updateAthlete(o:string,id:string,input:Parameters<typeof personal.updateAthlete>[2]){await verify(o,id);return personal.updateAthlete(o,id,input);},
-        async createAthleteContact(o:string,id:string,input:Parameters<typeof personal.createAthleteContact>[2]){await verify(o,id);return personal.createAthleteContact(o,id,input);},
-        async updateAthleteContact(o:string,id:string,c:string,input:Parameters<typeof personal.updateAthleteContact>[3]){await verify(o,id);return personal.updateAthleteContact(o,id,c,input);},
-        async deleteAthleteContact(o:string,id:string,c:string){await verify(o,id);return personal.deleteAthleteContact(o,id,c);},
-      }};
-      return athletesMasterdataMutationResponse(request,scopedRuntime,url);
+      const services=await createUnifiedMasterdataRuntime(tx,assignment,assertTarget,canEdit,!!runtime.ap15Sql,current);
+      const scopedRuntime:GeneratedPostgresApplicationRuntime={...runtime,athleteMasterdata:services.athleteMasterdata,
+        athletesAccess:{
+          async assertViewAccess(candidate){identity(candidate);return {...baseAccess,canEdit:services.whole&&canEdit};},
+          async assertEditAccess(candidate){identity(candidate);if(!services.whole||!canEdit)deny();return baseAccess;},
+        },
+        registrationCalendar:services.whole&&runtime.registrationCalendar?new PostgresUlcRegistrationCalendarRepository(tx):null,
+      };
+      if(services.groupMasterdata)scopedRuntime.groupMasterdata=services.groupMasterdata;else delete scopedRuntime.groupMasterdata;
+      if(runtime.ap15Sql)scopedRuntime.ap15Sql=services.bound;
+      if(runtime.exerciseCatalogOptions)scopedRuntime.exerciseCatalogOptions=new PostgresUlcExerciseOptionRepository(services.bound);
+      const path=url.pathname;
+      if(path==="/api/modules/athletes"){
+        if(url.searchParams.size)return invalidAthletesMasterdata();
+        return Response.json({module:{moduleId:"athletes",capabilities:ATHLETE_CAPABILITIES,optionsEnabled:services.whole&&!!runtime.exerciseCatalogOptions},
+          access:{view:true,edit:services.whole&&canEdit,organizationId,groupOnly:!services.whole,
+            ...(!services.whole&&canEdit?{groupEdit:true,groupIds:services.groupIds}:{})}},{headers:{"cache-control":"private, no-store"}});
+      }
+      if(path==="/api/modules/athletes/masterdata"){
+        if(url.searchParams.size)return invalidAthletesMasterdata();
+        return athletesMasterdataResponse(request,scopedRuntime,url);
+      }
+      if(path==="/api/modules/athletes/export.xlsx"||path==="/api/modules/athletes/template.xlsx"){
+        if(!services.whole)deny();
+        return athletesWorkbookResponse(request,scopedRuntime,url,path.endsWith("template.xlsx")?"template":"export");
+      }
+      if(path==="/api/modules/athletes/import-preview"||path==="/api/modules/athletes/import-apply"){
+        if(!services.whole||!canEdit)deny();
+        return path.endsWith("import-preview")?athletesImportPreviewResponse(request,scopedRuntime,url):athletesImportApplyResponse(request,scopedRuntime,url);
+      }
+      if(path==="/api/modules/athletes/registration-calendar"||path==="/api/modules/athletes/registration-calendar/exception"){
+        if(!services.whole)deny();
+        return registrationCalendarHttpResponse(request,scopedRuntime,url,authorizeAthletesRequest);
+      }
+      if(path==="/api/modules/athletes/masterdata/exercise-options"){
+        if(!services.whole)deny();
+        return exerciseCatalogOptionsHttpResponse(request,scopedRuntime,url,"masterdata");
+      }
+      if(AP15_PATHS.has(path)){
+        if(!services.whole||!scopedRuntime.ap15Sql)deny();
+        return ap15HttpResponse(request,url,services.bound,actorPrincipalId,scopedRuntime.exerciseCatalogOptions!==undefined);
+      }
+      return athletesMasterdataMutationResponse(request,scopedRuntime,url,true);
     }
     if(assignment.moduleKey==="training_planning"||assignment.moduleKey==="training_documentation"){
       const services=await createScopedAthletePlanRuntime(tx,assignment,assertTarget,canEdit,runtime.exerciseCatalogRuntimeMode,runtime.athleteVerifiedPlanUsage===true,createTrainingPlanOverviewReader(tx));
@@ -674,16 +712,32 @@ async function delegatedSubjectModuleResponse(request:Request,runtime:GeneratedP
         return Response.json({module:{moduleId:"exercise_catalog"},access:{view:true},catalog:await services.exerciseCatalog.list(organizationId,actorPrincipalId)},{headers:{"cache-control":"private, no-store"}});
       }
       const noOtherModule={async assertViewAccess(){return deny();},async assertEditAccess(){return deny();}};
+      let maySaveTemplate=false;
+      let registrationGroups:readonly string[]=[];
+      if(assignment.moduleKey==="training_planning"){
+        try{
+          const scope=await resolveBoundUnifiedModuleAccess(tx,current,organizationId,"training_blocks","edit");
+          maySaveTemplate=canEdit&&scope.scope.kind==="shared";
+        }catch(error){if(!(error instanceof UlcLinzAuthorizationDeniedError)&&!(error instanceof AthleteVideoAccessError&&error.code==="DENIED"))throw error;}
+        try{
+          const scope=await resolveBoundUnifiedModuleAccess(tx,current,organizationId,"irrgeher","view");
+          if(scope.scope.kind==="groups"&&scope.scope.groupIds.includes("ulc-linz-irg"))registrationGroups=["ulc-linz-irg"];
+        }catch(error){if(!(error instanceof UlcLinzAuthorizationDeniedError)&&!(error instanceof AthleteVideoAccessError&&error.code==="DENIED"))throw error;}
+      }
+      const blocksAccess={async assertViewAccess(candidate:typeof current){identity(candidate);if(!maySaveTemplate)deny();return baseAccess;},
+        async assertEditAccess(candidate:typeof current){identity(candidate);if(!maySaveTemplate)deny();return baseAccess;}};
+      const registrationAccess={async assertViewAccess(candidate:typeof current){identity(candidate);if(!registrationGroups.length)deny();return {...baseAccess,scope:"trainer" as const,trainerId:actorPrincipalId,groupIds:registrationGroups};},
+        async assertEditAccess(){return deny();}};
       const scopedRuntime={...runtime,...services,trainingPlansAccess:accessService,
         trainingDocumentationAccess:{
           async assertViewAccess(candidate:typeof current){return {...await accessService.assertViewAccess(candidate),subjectId:null};},
           async assertEditAccess(candidate:typeof current){return {...await accessService.assertEditAccess(candidate),subjectId:null};},
-        },kindertrainingAccess:noOtherModule,trainingBlocksAccess:noOtherModule,exerciseCatalogAccess:noOtherModule};
+        },kindertrainingAccess:registrationAccess,trainingBlocksAccess:blocksAccess,exerciseCatalogAccess:noOtherModule};
       if(assignment.moduleKey==="training_planning"){
         const response=await trainingPlansHttpResponse(request,scopedRuntime,url);
         if(response.ok&&request.method==="GET"&&url.pathname==="/api/modules/training-plans"){
           const payload=await response.json() as {module:{features:Record<string,boolean>}};
-          payload.module.features.delegatedSubject=true;payload.module.features.blockTemplateSaveBack=false;
+          payload.module.features.delegatedSubject=true;payload.module.features.blockTemplateSaveBack=maySaveTemplate;
           return Response.json(payload,{headers:{"cache-control":"private, no-store"}});
         }
         return response;
@@ -700,8 +754,9 @@ async function delegatedSubjectModuleResponse(request:Request,runtime:GeneratedP
     const scopedRuntime={...runtime,kindertraining:youth.kindertraining,u12:youth.u12,u14:youth.u14,kids:youth.kids,
       u12Statistics:youth.u12Statistics,u14Statistics:youth.u14Statistics,kidsStatistics:youth.kidsStatistics,
       athleteMasterdata:{...runtime.athleteMasterdata,...youth.masterdata},registrationCalendar:youth.calendar,
-      kindertrainingAccess:groupService,u12Access:groupService,u14Access:groupService};
+      kindertrainingAccess:groupService,u12Access:groupService,u14Access:groupService,youthCategories:youth.categories};
     const youthResponse=async()=>{
+    if(url.pathname==="/api/modules/youth-categories")return youthCategoriesResponse(request,scopedRuntime,url);
     if(assignment.moduleKey==="u14"||assignment.moduleKey==="kindertraining")return detailedYouthAreaResponse(request,scopedRuntime,url);
     if(assignment.moduleKey==="u12")return url.pathname.endsWith("/session")?u12SessionResponse(request,scopedRuntime,url):url.pathname.endsWith("/statistics")?u12StatisticsResponse(request,scopedRuntime,url):u12ModuleResponse(request,scopedRuntime,url);
     if(url.pathname.endsWith("/session"))return kindertrainingSessionResponse(request,scopedRuntime,url);
@@ -3133,6 +3188,7 @@ async function athleteVideoLabAdminResponse(request:Request,runtime:GeneratedPos
   const current=await identityHttp.resolveCurrentIdentity(request);if(current instanceof Response)return current;
   try{
     const access=await runtime.trainerIdentityAccess.assertAdminAccess(current);
+    if(await runtime.athleteModuleDelegation?.unifiedSchemaPresent())return Response.json({error:"USE_UNIFIED_ACCESS"},{status:409});
     let input:unknown;
     if(request.method==="POST"){
       if(Number(request.headers.get("content-length")||"0")>32768)return Response.json({error:"TOO_LARGE"},{status:413});
@@ -3183,6 +3239,7 @@ async function userAdminAccessResponse(
   if (request.method !== "GET" && request.method !== "POST") {
     return methodNotAllowedFor("GET, POST", "User permission administration");
   }
+  if(request.headers.get("Origin")!==null&&request.headers.get("Origin")!==url.origin)return Response.json({error:{code:"ORIGIN_DENIED"}},{status:403});
   if ([...url.searchParams.keys()].length > 0) {
     return Response.json(
       { error: { code: "INVALID_REQUEST", message: "Unexpected query parameters." } },
@@ -3215,12 +3272,24 @@ async function userAdminAccessResponse(
   }
 
   try {
+    let body:unknown;
+    if(request.method==="POST"){
+      if(Number(request.headers.get("content-length")||"0")>65536)return Response.json({error:{code:"TOO_LARGE"}},{status:413});
+      const raw=await request.text();if(new TextEncoder().encode(raw).byteLength>65536)return Response.json({error:{code:"TOO_LARGE"}},{status:413});
+      body=JSON.parse(raw);
+      if(!body||typeof body!=="object"||Array.isArray(body))return Response.json({error:{code:"INVALID_REQUEST"}},{status:400});
+    }
+    const unifiedCatalog=await runtime.roleProfiles?.read(access.organizationId);
+    const unified=await runtime.athleteModuleDelegation?.unifiedAdminConfiguration(access.organizationId,access.actorPrincipalId,userId,body);
+    if(unified){
+      const catalog=unifiedCatalog;
+      return Response.json({permissions:catalog?{...unified,profiles:activeRoleProfiles(catalog,unified.sourceRole)}:unified},{headers:{"Cache-Control":"private, no-store"}});
+    }
     if (request.method === "GET") {
       const permissions = await runtime.userAdminAccess.read(access.organizationId, userId);
       const catalog = await runtime.roleProfiles?.read(access.organizationId);
       return Response.json({ permissions: catalog ? {...permissions, profiles: activeRoleProfiles(catalog, permissions.sourceRole)} : permissions });
     }
-    const body: unknown = await request.json();
     // Resolve templates BEFORE the existing rights transaction.
     const catalog = await runtime.roleProfiles?.read(access.organizationId);
     const permissions = await runtime.userAdminAccess.update(
@@ -3231,6 +3300,7 @@ async function userAdminAccessResponse(
     );
     return Response.json({ permissions: catalog ? {...permissions, profiles: activeRoleProfiles(catalog, permissions.sourceRole)} : permissions });
   } catch (error) {
+    if(error instanceof AthleteVideoAccessError)return Response.json({error:{code:error.code}},{status:error.code==="STALE"?409:error.code==="INVALID"?400:error.code==="UNAVAILABLE"?503:403});
     if (error instanceof SyntaxError || error instanceof TypeError) {
       return Response.json({ error: { code: "INVALID_REQUEST" } }, { status: 400 });
     }
@@ -5524,6 +5594,7 @@ async function athletesMasterdataMutationResponse(
   request: Request,
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
+  unifiedGroup=false,
 ): Promise<Response> {
   if (request.method !== "POST") {
     return athletesMutationMethodNotAllowed();
@@ -5533,7 +5604,8 @@ async function athletesMasterdataMutationResponse(
   const base = "/api/modules/athletes/masterdata/";
   const route = url.pathname.slice(base.length);
   const scopedRoutes = new Set(["athletes/create-complete","trainers","athlete-contacts","athlete-group-memberships","athlete-group-memberships/end","trainer-group-memberships"]);
-  const scopedAllowed = scopedRoutes.has(route) || /^(athletes|trainers|athlete-contacts)\/[^/]+\/update$/.test(route);
+  const scopedAllowed = scopedRoutes.has(route) || /^(athletes|trainers|athlete-contacts)\/[^/]+\/update$/.test(route) ||
+    unifiedGroup&&/^athlete-contacts\/[^/]+\/delete$/.test(route);
   const scoped = global instanceof Response && global.status === 403 && scopedAllowed
     ? await resolveGroupMasterdata(request, runtime, url) : null;
   if (global instanceof Response && scoped === null) return global;
@@ -5814,7 +5886,7 @@ async function athletesMasterdataMutationResponse(
         ["athleteId"],
         ["athleteId"],
       );
-      const changed = await runtime.athleteMasterdata.deleteAthleteContact(
+      const changed = scoped ? await groupService!.deleteContact(scoped.current,body.athleteId as string,id) : await runtime.athleteMasterdata.deleteAthleteContact(
         access.organizationId,
         body.athleteId as string,
         id,

@@ -201,6 +201,7 @@ async function verify(){
     }
     assert.deepEqual(artifacts[0],artifacts[1],
       "canonical Stage and Production JS bundles differ despite same entrypoint");
+    console.log("ULC CANONICAL JS EVIDENCE "+JSON.stringify({head,files:artifacts[1].map(f=>({path:f.name,hash:f.sha256}))}));
     console.log("K03c canonical OFFLINE two-config Wrangler dry-run PASS; "+
       "same JS bundle digests for Stage and Production; "+
       "two synthetic Hyperdrive pairs, no provider credentials, PR "+head.slice(0,12));

@@ -67,7 +67,8 @@ export function filterGroupMasterdata(snapshot: AthleteMasterdataSnapshot, scope
 }
 
 export class PostgresUlcGroupMasterdata {
-  constructor(private readonly sql: TransactionSql,private readonly ap15PersonEvents=false) {}
+  constructor(private readonly sql: TransactionSql,private readonly ap15PersonEvents=false,
+    private readonly boundScope?: (tx:AthleteMasterdataPostgresClient,current:UlcLinzCurrentIdentity)=>Promise<UlcGroupMasterdataScope>) {}
 
   private async resolve(tx: AthleteMasterdataPostgresClient, current: UlcLinzCurrentIdentity): Promise<UlcGroupMasterdataScope> {
     assertIdentityActionAllowed(current, "application");
@@ -109,7 +110,7 @@ export class PostgresUlcGroupMasterdata {
 
   private run<T>(current: UlcLinzCurrentIdentity, operation: (tx: AthleteMasterdataPostgresClient, scope: UlcGroupMasterdataScope, repository: PostgresAthleteMasterdataRepository) => Promise<T>): Promise<T> {
     return this.sql.begin(async tx => {
-      const scope = await this.resolve(tx,current);
+      const scope = await (this.boundScope?this.boundScope(tx,current):this.resolve(tx,current));
       return operation(tx,scope,new PostgresAthleteMasterdataRepository(tx));
     });
   }
@@ -131,7 +132,8 @@ export class PostgresUlcGroupMasterdata {
     const table = type === "athlete" ? "appbasis_athlete" : "appbasis_trainer";
     const membership = type === "athlete" ? "appbasis_athlete_group_membership" : "appbasis_trainer_group_membership";
     const personColumn = type === "athlete" ? "athlete_id" : "trainer_id";
-    const dated = type === "athlete" ? "AND pm.started_on<=CURRENT_DATE AND (pm.ended_on IS NULL OR pm.ended_on>=CURRENT_DATE)" : "";
+    const today = this.boundScope ? "$4::date" : "CURRENT_DATE";
+    const dated = type === "athlete" ? `AND pm.started_on<=${today} AND (pm.ended_on IS NULL OR pm.ended_on>=${today})` : "";
     // Same athlete row lock as the ULC add/end membership service.
     const person = await tx.unsafe(
       `SELECT id FROM ${table} WHERE organization_id=$1 AND id=$2 AND is_active=true FOR UPDATE`,
@@ -142,7 +144,7 @@ export class PostgresUlcGroupMasterdata {
         WHERE pm.organization_id=$1 AND pm.${personColumn}=$2
           AND pm.group_id IN (SELECT jsonb_array_elements_text($3::jsonb)) ${dated}
         ORDER BY pm.group_id FOR SHARE OF pm`,
-      [scope.organizationId,personId,JSON.stringify(scope.groupIds)]);
+      [scope.organizationId,personId,JSON.stringify(scope.groupIds),...(type==="athlete"&&this.boundScope?[scope.today]:[])]);
     if (!matches.length || matches.some(m => !scope.groupIds.includes(String(m.group_id)))) return denied();
   }
 
@@ -198,6 +200,13 @@ export class PostgresUlcGroupMasterdata {
     return this.run(current, async (tx,scope,repository) => {
       await this.assertPerson(tx,scope,"athlete",athleteId);
       return repository.updateAthleteContact(scope.organizationId,athleteId,contactId,input);
+    });
+  }
+
+  deleteContact(current:UlcLinzCurrentIdentity,athleteId:string,contactId:string) {
+    return this.run(current,async(tx,scope,repository)=>{
+      await this.assertPerson(tx,scope,"athlete",athleteId);
+      return repository.deleteAthleteContact(scope.organizationId,athleteId,contactId);
     });
   }
 

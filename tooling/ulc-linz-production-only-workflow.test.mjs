@@ -337,8 +337,8 @@ test("B42-P1 admission requires new path gates without rewriting historic CI evi
 
 test("AP26 revalidates the same real backup during preflight and before every provider write",()=>{
  const pre=runner.slice(runner.indexOf("async function preflight(){"),runner.indexOf("async function digest(dir)"));
- assert.match(pre,/let backupRunId=plan\.v28WorkerFirst\?null:await recentBackup\(/);
- assert.match(pre,/v28Checkpoint=await requireV28CheckpointEvidence\(\)/);
+ assert.match(pre,/let backupRunId=plan\.v28WorkerFirst\|\|plan\.v28Update\?null:await recentBackup\(/);
+ assert.match(pre,/v28Checkpoint=await requireV28CheckpointEvidence\(undefined,plan\.v28Update\?82:81\)/);
  assert.match(pre,/backupRunId=v28Checkpoint\.backupRunId/);
  const selection=runner.slice(runner.indexOf("async function recentBackup("),runner.indexOf("async function requirePinnedBackupEvidence("));
  assert.match(selection,/verifyT41PinnedBackupJobs\(\{expectedRunId:run\.id,run,jobs\}\)/);

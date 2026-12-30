@@ -1,7 +1,8 @@
 import { advancePermissionPrincipalVersion, can, capabilityId, PostgresPermissionStore, PostgresPrincipalPermissionAdministration, principalId, roleId, type PermissionPostgresClient } from "@appbasis/permissions";
-import { AthleteVideoAccessError, lockVideoActor, type AthleteAccessSql } from "./athlete-videolab-access";
+import { AthleteVideoAccessError, lockVideoActor, readVideoLabScope, videoLabScopeReady, effectiveVideoAccess, parseVideoLabAccessConfig, type AthleteAccessSql } from "./athlete-videolab-access";
 import { UlcLinzAuthorizationDeniedError, type UlcLinzCurrentIdentity } from "./authorization";
 import { assertIdentityActionAllowed } from "@appbasis/identity/access";
+import { activeTrainerSubject } from "./active-trainer-module-access";
 import { ATHLETE_SCOPED_MODULES, assertAthleteTargetWithinAssignment, type AthleteDataTarget, type AthleteDataScopeDependencies, type AthleteScopeAssignment } from "./athlete-module-scope";
 import { ULC_MODULE_ACCESS_POLICY, ulcModuleScopeOptions, planUlcModulePermissionOverrides, ulcModuleCapability } from "./module-access-policy";
 import { athleteSubjectScopeSql } from "./athlete-subject-scope-sql";
@@ -10,7 +11,10 @@ import {
   type AthleteDelegationModule, type AthleteDelegationRevision, type AthleteDelegationRead,
 } from "./athlete-module-delegation";
 
-import { assertUlcLinzPersonalModuleAccess } from "./scoped-module-authorization";
+import { exactInput, unifiedRevision, parseUnifiedModuleInputs, isUnifiedRole, isAttendanceModule, isTrainingModule,
+  materializeUnifiedScope, validUnifiedStoredScope, unifiedScopeOptions, IRRGEHER_TRAINING_GROUP,
+  type UnifiedRole } from "./unified-module-rights";
+import { permissionPresetsForRole } from "./user-admin-permission-profiles";
 import { V28_RELATION_PRESENT_SQL, ulcV28RuntimeReadinessSql } from "./v28-schema-contract";
 
 const TABLE = "public.ulc_linz_athlete_module_delegation";
@@ -48,14 +52,14 @@ async function latestRows(tx: PermissionPostgresClient, org: string, id: string)
 /** Transaction-bound reader for future actual module-specific data paths.
  * Caller MUST hold the same authoritative actor/role/principal/target locks
  * through the data operation. Never use a request-provided role revision. */
-export function bindAthleteDelegationReader(tx: PermissionPostgresClient): AthleteDelegationRead {
+export function bindAthleteDelegationReader(tx: PermissionPostgresClient,sourceRole?:UnifiedRole,writeGroup=false): AthleteDelegationRead {
   return { async readCurrentDelegation({organizationId,identityId,moduleKey}) {
     if(!await athleteDelegationSchemaReady(tx)) return null;
     const rows=await latestRows(tx,organizationId,identityId);
     const row=rows.find(item=>item.moduleKey===moduleKey);
     // Pending proposals cannot become operational because of an old capability grant.
     let latest:AthleteDelegationRevision|null=null;
-    if(row?.state==="active"){
+    if(row?.state==="active"&&(!sourceRole||row.level==="none"||validUnifiedStoredScope(sourceRole,moduleKey,row.scope,await fixedAttendanceGroup(tx,organizationId,moduleKey,writeGroup)))){
       const {state: _state,...revision}=row;
       latest=revision;
     }
@@ -63,23 +67,43 @@ export function bindAthleteDelegationReader(tx: PermissionPostgresClient): Athle
   } };
 }
 
+/** Preserve the active trainer subject invariant on every unified V28
+ * path. The historical actor lock stays byte-exact for protected lifecycle.
+ * The membership is already locked; hold the trainer row through commit. */
+export async function lockUnifiedModuleActor(tx:PermissionPostgresClient,id:string,role:UnifiedRole,org?:string,allowPasswordChange=false):Promise<string>{
+  const found=allowPasswordChange?await lockVideoActor(tx,id,role,org,true):await lockVideoActor(tx,id,role,org);
+  if(role==="trainer"&&!await activeTrainerSubject(tx,id,found,true))return fail("DENIED");
+  return found;
+}
+
 /** One transaction-bound actor context for every V28 data adapter. A locked
  * authoritative membership is never inferred from an HTTP role or group claim. */
-async function bindLockedDelegationContext(tx:PermissionPostgresClient,current:UlcLinzCurrentIdentity,organizationId:string,moduleKey:AthleteDelegationModule){
+async function bindLockedDelegationContext(tx:PermissionPostgresClient,current:UlcLinzCurrentIdentity,organizationId:string,moduleKey:AthleteDelegationModule,writeGroup=false){
   assertIdentityActionAllowed(current,"application");
   if(current.access!=="full"||current.identity.accountStatus!=="active"||
      current.identity.disabledAt!==null||current.identity.mustChangePassword!==false||
      !idOk(organizationId)||!idOk(current.identity.identityId)||!ATHLETE_DELEGATION_MODULES.includes(moduleKey))return fail("DENIED");
   const identityId=current.identity.identityId;
-  await lockVideoActor(tx,identityId,"athlete",organizationId);
+  const roles=await tx.unsafe("SELECT source_role,organization_id FROM ulc_linz_membership WHERE identity_id=$1 AND organization_id=$2",[identityId,organizationId]);
+  const sourceRole=roles[0]?.source_role;
+  if(roles.length!==1||roles[0]?.organization_id!==organizationId||!isUnifiedRole(sourceRole))return fail("DENIED");
+  await lockUnifiedModuleActor(tx,identityId,sourceRole,organizationId);
   return {
     permissions:new PostgresPermissionStore(tx),
     memberships:{async resolveMembership(expected:{identityId:string;organizationId:string}){
       return expected.identityId===identityId&&expected.organizationId===organizationId
-        ? {organizationId,sourceRole:"athlete",active:true}:null;
+        ? {organizationId,sourceRole,active:true}:null;
     }},
-    ...bindAthleteDelegationReader(tx),
+    ...bindAthleteDelegationReader(tx,sourceRole,writeGroup),
   };
+}
+
+/** Secondary module checks, inside an already locked primary V28
+ * operation. No nested transaction or independent pooled authorization. */
+export async function resolveBoundUnifiedModuleAccess(tx:PermissionPostgresClient,current:UlcLinzCurrentIdentity,
+    org:string,moduleKey:AthleteDelegationModule,action:"view"|"edit",writeGroup=false){
+  const context=await bindLockedDelegationContext(tx,current,org,moduleKey,writeGroup);
+  return resolveAthleteDelegatedScope(current,context,{organizationId:org,moduleKey,action});
 }
 
 /** Canonical live target relationships, locked until the operation completes.
@@ -114,6 +138,10 @@ function lockedTargetRelations(tx:PermissionPostgresClient):Pick<AthleteDataScop
       },
     },
   };
+}
+
+export async function assertBoundUnifiedTarget(tx:PermissionPostgresClient,assignment:AthleteScopeAssignment,target:AthleteDataTarget){
+  return assertAthleteTargetWithinAssignment(assignment,lockedTargetRelations(tx),target);
 }
 
 /** Serialization conflicts must roll back authorization and data together.
@@ -224,15 +252,137 @@ export async function readDelegatedAthleteSubjectIds(
   return Object.freeze(ids);
 }
 
+async function fixedAttendanceGroup(tx:PermissionPostgresClient,org:string,key:AthleteDelegationModule,writeGroup=false):Promise<string|undefined>{
+  if(!isAttendanceModule(key))return undefined;
+  const rows=key==="irrgeher"
+    ? await tx.unsafe(`SELECT id AS group_id FROM public.appbasis_training_group WHERE organization_id=$1 AND id=$2 AND is_active FOR ${writeGroup?"UPDATE":"SHARE"}`,[org,IRRGEHER_TRAINING_GROUP])
+    : await tx.unsafe(`SELECT m.group_id FROM public.ulc_linz_training_module_group m JOIN public.appbasis_training_group g
+        ON g.organization_id=m.organization_id AND g.id=m.group_id WHERE m.organization_id=$1 AND m.module_id=$2 AND g.is_active ${writeGroup?"FOR UPDATE OF g FOR SHARE OF m":"FOR SHARE OF m,g"}`,[org,key]);
+  const id=rows[0]?.group_id;
+  if(rows.length!==1||typeof id!=="string"||!idOk(id)||(key!=="irrgeher"&&id===IRRGEHER_TRAINING_GROUP))return undefined;
+  return id;
+}
+async function assertActiveGroups(tx:PermissionPostgresClient,org:string,scope:import("./athlete-module-scope").AthleteDataScope|null){
+  if(scope?.kind!=="groups")return;
+  for(const group of scope.groupIds){
+    const rows=await tx.unsafe("SELECT id FROM public.appbasis_training_group WHERE organization_id=$1 AND id=$2 AND is_active FOR SHARE",[org,group]);
+    if(rows.length!==1||rows[0]?.id!==group)return fail("INVALID");
+  }
+}
+
 /** Source-only candidate for the explicit administrator configuration store.
  * Admitted modules persist the canonical grant/revoke and the scope in one
  * transaction. Non-admitted modules remain pending; no implied activation. */
 export class PostgresAthleteModuleDelegation {
   constructor(private readonly sql: AthleteAccessSql,private readonly admitted:readonly AthleteDelegationModule[]=[]) {}
-  /** Legacy fallback is only safe on V27 (no V28 relation) or for non-athletes.
-   * On V28, unavailable schema, pending, stale and none must never turn into
-   * legacy permission. A verified no-history athlete keeps the original
-   * personal capability check, under the same authoritative actor locks. */
+  async unifiedSchemaPresent():Promise<boolean>{
+    const rows=await this.sql.unsafe(V28_RELATION_PRESENT_SQL);
+    if(rows.length!==1||typeof rows[0]?.present!=="boolean")return fail("UNAVAILABLE");
+    return rows[0].present;
+  }
+  /** All twelve rights share the same membership/principal locks, revision
+   * comparison, capability plan and commit. No nested independent writes. */
+  async unifiedAdminConfiguration(org:string,actor:string,target:string,input?:unknown){
+    if(![org,actor,target].every(idOk))return fail("DENIED");
+    try{return await this.sql.begin(async tx=>{
+      const schema=await tx.unsafe(V28_RELATION_PRESENT_SQL);
+      if(schema.length!==1||typeof schema[0]?.present!=="boolean")return fail("UNAVAILABLE");
+      if(!schema[0].present)return null; // Historical V27 route only.
+      await lockVideoActor(tx,actor,"admin",org);
+      const permissions=new PostgresPermissionStore(tx);
+      if(!await can(permissions,{principalId:principalId(actor),capability:capabilityId("ulc-linz:module:athletes:edit")}))return fail("DENIED");
+      const targets=await tx.unsafe(`SELECT m.source_role,u.username,u.role FROM public.ulc_linz_membership m
+        JOIN public."user" u ON u.id=m.identity_id WHERE m.organization_id=$1 AND m.identity_id=$2 FOR UPDATE OF m,u`,[org,target]);
+      const row=targets[0];
+      if(targets.length!==1||!row)return fail("DENIED");
+      if(!isUnifiedRole(row.source_role))return null; // other roles keep their protected editor
+      if(actor===target)return fail("DENIED");
+      const sourceRole:UnifiedRole=row.source_role;
+      if(typeof row.username!=="string"||String(row.role||"").split(",").some(r=>["admin","superadmin"].includes(r.trim())))return fail("DENIED");
+      await lockUnifiedModuleActor(tx,target,sourceRole,org,true);
+      if(!await athleteDelegationSchemaReady(tx)||!await videoLabScopeReady(tx)||
+        ATHLETE_DELEGATION_MODULES.some(key=>!this.admitted.includes(key)))return fail("UNAVAILABLE");
+      const roleRevision=await currentRoleRevision(tx,org,target);
+      let existing=await latestRows(tx,org,target);
+      let video=await readVideoLabScope(tx,org,target);
+      const role=await permissions.findRole(roleId("ulc-linz:"+sourceRole));
+      let principal=await permissions.findPrincipal(principalId(target));
+      if(!role||!principal||principal.roleIds.length!==1||principal.roleIds[0]!==role.roleId)return fail("DENIED");
+      const fixedGroups=new Map<AthleteDelegationModule,string|undefined>();
+      for(const key of ATHLETE_DELEGATION_MODULES)if(isAttendanceModule(key))fixedGroups.set(key,await fixedAttendanceGroup(tx,org,key));
+      const groups=await tx.unsafe("SELECT id,name FROM public.appbasis_training_group WHERE organization_id=$1 AND is_active ORDER BY name,id",[org]);
+      if(groups.some(g=>typeof g.id!=="string"||typeof g.name!=="string"))return fail("UNAVAILABLE");
+      if(input!==undefined){
+        const body=exactInput(input,["roleRevision","modules","videoLab"]);
+        if(unifiedRevision(body.roleRevision)!==roleRevision)return fail("STALE");
+        const entries=parseUnifiedModuleInputs(sourceRole,body.modules);
+        const nextVideo=parseVideoLabAccessConfig(body.videoLab);
+        if(nextVideo.revision!==video.revision||video.revision>=2147483647)return fail("STALE");
+        for(const scope of [nextVideo.connection,nextVideo.statistics.scope]){
+          if(sourceRole==="trainer"&&scope?.kind==="own")return fail("INVALID");
+          await assertActiveGroups(tx,org,scope);
+        }
+        const changes=[];
+        for(const entry of entries){
+          const revision=existing.find(r=>r.moduleKey===entry.moduleKey)?.revision??0;
+          if(entry.revision!==revision||revision>=2147483647)return fail("STALE");
+          const scope=materializeUnifiedScope(entry,fixedGroups.get(entry.moduleKey));
+          await assertActiveGroups(tx,org,scope);
+          changes.push({...entry,scope});
+        }
+        const overrides=planUlcModulePermissionOverrides({grants:principal.grants,revokes:principal.revokes,defaults:role.capabilities},
+          [...changes.map(x=>({key:x.moduleKey,level:x.level})),{key:"videolab_statistics",level:nextVideo.statistics.level}]);
+        const connectionCapability=ulcModuleCapability("videolab","view");
+        const grants=new Set(overrides.grants),revokes=new Set(overrides.revokes);
+        grants.delete(connectionCapability);revokes.delete(connectionCapability);
+        if(nextVideo.connection&&!role.capabilities.includes(connectionCapability))grants.add(connectionCapability);
+        if(!nextVideo.connection&&role.capabilities.includes(connectionCapability))revokes.add(connectionCapability);
+        const admin=new PostgresPrincipalPermissionAdministration({unsafe:(query,parameters)=>tx.unsafe(query,parameters),begin:run=>run(tx)});
+        await admin.replacePrincipalPermissions(principalId(target),{grants:[...grants].map(capabilityId),revokes:[...revokes].map(capabilityId)},
+          {actorPrincipalId:principalId(actor),reason:"ULC unified module rights and scopes"},
+          {expectedGrants:principal.grants,expectedRevokes:principal.revokes});
+        for(const next of changes){
+          const rows=await tx.unsafe(`INSERT INTO ${TABLE}(identity_id,organization_id,module_key,revision,role_revision,level,scope,actor_principal_id,state)
+            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,'active') RETURNING revision`,
+            [target,org,next.moduleKey,next.revision+1,roleRevision,next.level,next.scope===null?null:JSON.stringify(next.scope),actor]);
+          if(rows.length!==1||rows[0]?.revision!==next.revision+1)return fail("UNAVAILABLE");
+        }
+        await tx.unsafe("INSERT INTO public.ulc_linz_athlete_module_scope(identity_id,organization_id,revision,connection_scope,statistics_scope,statistics_level,actor_principal_id) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)",
+          [target,org,video.revision+1,nextVideo.connection?JSON.stringify(nextVideo.connection):null,nextVideo.statistics.scope?JSON.stringify(nextVideo.statistics.scope):null,nextVideo.statistics.level,actor]);
+        await tx.unsafe("DELETE FROM ulc_linz_video_sync_grant WHERE organization_id=$1 AND identity_id=$2",[org,target]);
+        // Revocation also reaches accounts with an already active browser session.
+        await tx.unsafe('DELETE FROM "session" WHERE user_id=$1',[target]);
+        existing=await latestRows(tx,org,target);video=await readVideoLabScope(tx,org,target);
+        principal=await permissions.findPrincipal(principalId(target));if(!principal)return fail("UNAVAILABLE");
+      }
+      const modules=await Promise.all(ATHLETE_DELEGATION_MODULES.map(async key=>{
+        const row=existing.find(r=>r.moduleKey===key);
+        let level:"none"|"view"|"edit"="none";
+        const fixedTrainer=sourceRole==="trainer"&&(key==="exercise_catalog"||key==="training_blocks"||key==="countdown");
+        if(fixedTrainer||(row?.state==="active"&&row.roleRevision===roleRevision&&row.level!=="none"&&
+          validUnifiedStoredScope(sourceRole,key,row.scope,fixedGroups.get(key)))){
+          if(await can(permissions,{principalId:principalId(target),capability:ulcModuleCapability(key,"view")}))
+            level=(fixedTrainer||row?.level==="edit")&&await can(permissions,{principalId:principalId(target),capability:ulcModuleCapability(key,"edit")})?"edit":"view";
+        }
+        const scopeOptions=unifiedScopeOptions(sourceRole,key);
+        return {key,label:ULC_MODULE_ACCESS_POLICY[key].label,level,scope:level!=="none"&&scopeOptions.length?row?.scope??null:null,
+          revision:row?.revision??0,scopeOptions,editable:true};
+      }));
+      const effective=await effectiveVideoAccess(tx,target,video);
+      const connection=sourceRole==="trainer"&&effective.connection?.kind==="own"?null:effective.connection;
+      const statistics=sourceRole==="trainer"&&effective.statistics.scope?.kind==="own"?{level:"none" as const,scope:null}:effective.statistics;
+      return {unified:true as const,userId:target,username:row.username,sourceRole,roleRevision,editable:true,
+        profiles:permissionPresetsForRole(sourceRole),groups,modules,
+        videoLab:{revision:video.revision,connection,statistics}};
+    });}catch(error){
+      if(error instanceof UlcLinzAuthorizationDeniedError)return fail("INVALID");
+      if(error&&typeof error==="object"&&"code" in error&&["23505","40001","STALE_PRINCIPAL_PERMISSIONS"].includes(String(error.code)))return fail("STALE");
+      throw error;
+    }
+  }
+
+  /** V28 athlete countdown requires an explicit active revision; trainer
+   * countdown remains personal and uses its canonical capability. */
   async authorizePersonalCountdown(current:UlcLinzCurrentIdentity):Promise<boolean|null>{
     try{return await this.sql.begin(async tx=>{
       const identityId=current.identity.identityId;
@@ -246,12 +396,7 @@ export class PostgresAthleteModuleDelegation {
       if(!await athleteDelegationSchemaReady(tx))return false;
       const row=(await latestRows(tx,org,identityId)).find(item=>item.moduleKey==="countdown");
       const input={organizationId:org,moduleKey:"countdown" as const,action:"view" as const};
-      if(!row){
-        // No V28 history: preserve the historical personal capability, not a
-        // new grant. Lock remains held until that decision completes.
-        await assertUlcLinzPersonalModuleAccess(current,context,{...input,targetIdentityId:identityId});
-        return true;
-      }
+      if(!row)return false;
       if(row.state!=="active")return false;
       const assignment=await resolveAthleteDelegatedScope(current,context,input);
       await assertAthleteTargetWithinAssignment(assignment,lockedTargetRelations(tx),{kind:"personal",identityId});
