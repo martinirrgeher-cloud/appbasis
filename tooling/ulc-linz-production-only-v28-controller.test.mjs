@@ -402,13 +402,19 @@ test("protected migration authenticates exact one-squash source, checks checkpoi
   assert.match(body,/OUTCOME NOT CONFIRMED; DO NOT RETRY/);
 });
 
-test("regular V28 reserves a full bounded recorder/CI proof for each pending squash",()=>{
- const mode="regular-update",historicalSegments=2;
- for(const [phase,required] of [["preflight",656],["upload",434],["deploy",224]]){
-  assert.equal(v28RemainingRestBudget({historicalSegments,mode,phase}),required);
-  const rate=remaining=>({resources:{core:{limit:1000,remaining,reset:123}}});
-  assert.equal(assertV28RestBudget({rate:rate(required),historicalSegments,mode,phase}).required,required);
-  assert.throws(()=>assertV28RestBudget({rate:rate(required-1),historicalSegments,mode,phase}),/insufficient/);
+test("regular V28 reserves a full bounded recorder/CI proof for each pending squash within 1000 core calls",()=>{
+ const mode="regular-update",limit=1000;
+ const rate=remaining=>({resources:{core:{limit,remaining,reset:123}}});
+ for(const [historicalSegments,plan,budgets] of [[1,128,[464,306,160]],[2,192,[656,434,224]]]){
+  assert.ok(plan+budgets[0]<=limit,"first full plan plus all remaining reserves must fit normal quota");
+  for(const [i,phase] of ["preflight","upload","deploy"].entries()){
+   const required=budgets[i];
+   assert.equal(v28RemainingRestBudget({historicalSegments,mode,phase}),required);
+   assert.equal(assertV28RestBudget({rate:rate(required),historicalSegments,mode,phase}).required,required);
+   assert.throws(()=>assertV28RestBudget({rate:rate(required-1),historicalSegments,mode,phase}),/insufficient/);
+  }
+  assert.equal(assertV28RestBudget({rate:rate(limit-plan),historicalSegments,mode,phase:"preflight"}).required,budgets[0]);
  }
- assert.throws(()=>v28RemainingRestBudget({historicalSegments:5,mode,phase:"deploy"}));
+ for(const historicalSegments of [3,4,5])for(const phase of ["preflight","upload","deploy"])
+  assert.throws(()=>v28RemainingRestBudget({historicalSegments,mode,phase}),/regular-update history size/);
 });

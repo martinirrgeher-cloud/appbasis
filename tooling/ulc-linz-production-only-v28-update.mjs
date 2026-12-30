@@ -3,6 +3,7 @@
 import {V28_MIGRATION_BASE,V28_MIGRATION_ENV,assertV28MigrationReceipt} from "./ulc-linz-production-only-v28-migration.mjs";
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {selectRecoveryPRRunInventory} from "./ulc-linz-production-only-review-recovery.mjs";
+import {V28_REGULAR_MAX_PENDING_SQUASHES} from "./ulc-linz-production-only-v28-api-budget.mjs";
 export const V28_ACTIVATION=Object.freeze({
   policySha:"af0cf985abbaf7f0a10c541231e54c037301e124",policyPr:1077,
   receiptId:8953908571,runId:52711987270,jobId:163136256244,
@@ -153,7 +154,7 @@ export function regularV28SquashChain({baseSha,headSha,git}={}){
   must(sha(baseSha)&&sha(headSha)&&baseSha!==headSha&&typeof git==="function"&&
     git("merge-base","--all",baseSha,headSha)===baseSha,"exact V28 source ancestry required");
   const commits=git("rev-list","--first-parent","--reverse",baseSha+".."+headSha).split("\n").filter(Boolean);
-  must(commits.length>=1&&commits.length<=4&&commits.at(-1)===headSha&&
+  must(commits.length>=1&&commits.length<=V28_REGULAR_MAX_PENDING_SQUASHES&&commits.at(-1)===headSha&&
     commits.every(sha)&&new Set(commits).size===commits.length,"V28 pending chain outside bounded corridor");
   let previousSha=baseSha;
   return commits.map(mergedSha=>{

@@ -9,9 +9,13 @@ const must=(v,why)=>{if(!v)throw Error("V28 API BUDGET STOP: "+why);};
 // current Main fences and AP20's two bounded 10-page scans + first-page checks.
 export const V28_HISTORICAL_REST_BOUND=15;
 export const V28_FINAL_PLAN_REST_BOUND=64;
+// Regular release: with two segments the first plan (192) and all remaining
+// plans/reserve (656) consume at most 848 of the normal 1,000 core calls.
+// Keep this corridor shared with the source ancestry gate.
+export const V28_REGULAR_MAX_PENDING_SQUASHES=2;
 export function v28RemainingRestBudget({historicalSegments,phase,mode="worker-first"}={}){
   must(Number.isSafeInteger(historicalSegments)&&historicalSegments>=1&&historicalSegments<=31,"invalid history size");
-  must(mode==="worker-first"||mode==="regular-update"&&historicalSegments<=4,"invalid budget mode");
+  must(mode==="worker-first"||mode==="regular-update"&&historicalSegments<=V28_REGULAR_MAX_PENDING_SQUASHES,"invalid budget mode or regular-update history size");
   // Each regular segment can independently require two bounded recorder scans,
   // readbacks, four CI inventories/jobs, Main CI and two job-log fetches.
   const perSegment=mode==="regular-update"?64:V28_HISTORICAL_REST_BOUND;

@@ -80,14 +80,19 @@ test('pending V28 app squash plus independently reviewed controller squash form 
   if(args[0]==='show')return args.at(-1)===app?baseSha:app;
   throw Error('unexpected git');
  };
+ assert.deepEqual(regularV28SquashChain({baseSha,headSha:app,git:(...args)=>args[0]==='rev-list'?app:git(...args)}),[{previousSha:baseSha,mergedSha:app}]);
  assert.deepEqual(regularV28SquashChain({baseSha,headSha:fix,git}),[{previousSha:baseSha,mergedSha:app},{previousSha:app,mergedSha:fix}]);
  for(const bad of [
   (...args)=>args[0]==='show'&&args.at(-1)===fix?baseSha:git(...args),
   (...args)=>args[0]==='show'&&args.at(-1)===fix?app+' '+baseSha:git(...args),
   (...args)=>args[0]==='rev-list'?app:git(...args),
   (...args)=>args[0]==='merge-base'?app:git(...args),
-  (...args)=>args[0]==='rev-list'?[app,'1'.repeat(40),'2'.repeat(40),'3'.repeat(40),fix].join('\n'):git(...args),
  ])assert.throws(()=>regularV28SquashChain({baseSha,headSha:fix,git:bad}));
+ for(const n of [3,4,5]){
+  const commits=[app,...Array.from({length:n-2},(_,i)=>String(i+1).repeat(40)),fix];
+  const oversized=(...args)=>args[0]==='rev-list'?commits.join('\n'):args[0]==='show'?assert.fail('oversized chain must stop before segment reads'):git(...args);
+  assert.throws(()=>regularV28SquashChain({baseSha,headSha:fix,git:oversized}),/outside bounded corridor/);
+ }
 });
 test('new PR with same HEAD but distinct branch selects only its complete CI; no weakened duplicate gate',async()=>{
  const head='d'.repeat(40),repo='martinirrgeher-cloud/appbasis',pr={number:1079,created_at:'2026-12-30T13:29:01Z',closed_at:'2026-12-30T15:03:24Z',merged_at:'2026-12-30T15:03:24Z',state:'closed',head:{sha:head,ref:'rebind/final',repo:{full_name:repo,owner:{login:'martinirrgeher-cloud'}}},base:{ref:'main'}};
