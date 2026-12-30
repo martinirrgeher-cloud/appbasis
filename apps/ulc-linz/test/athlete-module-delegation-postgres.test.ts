@@ -26,6 +26,7 @@ function fixture(opts:{ready?:boolean;roleRevision?:number;rowOrg?:string;groupE
     if(query.includes("AS ready"))return [{ready:opts.ready??true}];
     if(query.includes("coalesce(max(revision)"))return [{revision:opts.roleRevision??0}];
     if(query.includes("SELECT DISTINCT ON (module_key)"))return rows.slice(-1);
+    if(query.includes("SELECT m.group_id FROM public.ulc_linz_training_module_group"))return opts.groupExists===false?[]:[{group_id:"g1"}];
     if(query.includes("SELECT id FROM public.appbasis_training_group"))return opts.groupExists===false?[]:[{id:parameters[1]}];
     if(query.includes("INSERT INTO public.ulc_linz_athlete_module_delegation")){
       rows.push({ identity_id:parameters[0], organization_id:opts.rowOrg??parameters[1], module_key:parameters[2],revision:parameters[3],role_revision:parameters[4],level:parameters[5],scope:parameters[6]===null?null:JSON.parse(String(parameters[6])),state:query.includes("'active'")?"active":"pending" });
@@ -190,10 +191,8 @@ describe("V28 source-only delegation persistence (mocked transaction; no DDL exe
       expect(f.queries.every(q=>!q.query.includes("SELECT DISTINCT ON"))).toBe(true);
     }
     const empty=fixture();
-    await expect(empty.service.authorizePersonalCountdown(current)).resolves.toBe(true);
-    expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(empty.client,target,"athlete",org);
-    vi.mocked(can).mockResolvedValueOnce(false);
     await expect(empty.service.authorizePersonalCountdown(current)).resolves.toBe(false);
+    expect(vi.mocked(lockVideoActor)).toHaveBeenCalledWith(empty.client,target,"athlete",org);
     for(const [state,level,scope,epoch,expected] of [
       ["pending","view",{kind:"personal"},0,false],
       ["active","none",null,0,false],

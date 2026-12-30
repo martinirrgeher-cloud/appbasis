@@ -489,6 +489,7 @@ jobs:
             ./tooling/ulc-linz-production-only-restore-admission.test.mjs \
             ./tooling/ulc-linz-production-only-review-recovery.test.mjs \
             ./tooling/ulc-linz-production-only-v28-controller.test.mjs \
+            ./tooling/ulc-linz-production-only-v28-update.test.mjs \
             ./tooling/ulc-linz-t41-production-evidence.test.mjs \
             ./tooling/ulc-linz-release-v2-admission.test.mjs \
             ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs \

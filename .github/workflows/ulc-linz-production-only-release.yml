@@ -78,6 +78,7 @@ jobs:
           node --test tooling/ulc-linz-production-only-contract.test.mjs \
             tooling/ulc-linz-production-only-workflow.test.mjs \
             tooling/ulc-linz-production-only-v28-controller.test.mjs \
+            tooling/ulc-linz-production-only-v28-update.test.mjs \
             tooling/ulc-linz-production-only-provider-admission.test.mjs \
             tooling/ulc-linz-production-only-restore-admission.test.mjs \
             tooling/ulc-linz-t41-production-evidence.test.mjs \

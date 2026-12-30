@@ -112,8 +112,8 @@ export function verifyV27Admission({baseline,mainSha,pr,compare,changes,confirma
 /** All existing lifecycle grants are verified, not inferred from the new-table
  * ACLs. The sole column grant is the harmless description column for row locks.
  * No table/sequence ownership, role inheritance, grant options or broad grants. */
-export async function assertV27RetentionAcl(tx,{phase}){
-  must(["pre","post"].includes(phase),"explicit DB phase");
+export async function assertV27RetentionAcl(tx,{phase,v28=false}){
+  must(["pre","post"].includes(phase)&&(!v28||phase==="post"),"explicit DB phase");
   const mode=await tx.unsafe("SHOW transaction_read_only");
   must(mode.length===1&&mode[0].transaction_read_only==="on","retention ACL requires read-only transaction");
   const t=V27_PROTECTED_RETENTION_ROLE;
@@ -126,6 +126,7 @@ export async function assertV27RetentionAcl(tx,{phase}){
   must(f.length===1&&f[0].ready===true,"retention login/ownership/role inheritance");
   const expect={...V27_RETENTION_BASE_ACL};
   if(phase==="post")for(const table of V27_TABLES)expect[table]=table.endsWith("_reservation")?["SELECT"]:["SELECT","UPDATE","DELETE"];
+  if(v28)expect.ulc_linz_athlete_module_delegation=["SELECT","DELETE"];
   const flags=await tx.unsafe(`SELECT c.relname,p,has_table_privilege($1,c.oid,p) AS allowed,
     has_table_privilege($1,c.oid,p||' WITH GRANT OPTION') AS grantable
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -137,8 +138,9 @@ export async function assertV27RetentionAcl(tx,{phase}){
     FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     CROSS JOIN LATERAL aclexplode(a.attacl) acl WHERE n.nspname='public' AND a.attnum>0 AND NOT a.attisdropped
       AND (acl.grantee=0 OR acl.grantee=(SELECT oid FROM pg_roles WHERE rolname=$1))`,[t]);
-  must(attrs.length===1&&attrs[0].relname==="appbasis_permission_role"&&attrs[0].attname==="description"&&
-    attrs[0].privilege_type==="UPDATE"&&attrs[0].is_grantable===false,"retention column ACL drift");
+  must(attrs.length===(v28?2:1)&&attrs.every(a=>a.privilege_type==="UPDATE"&&a.is_grantable===false)&&
+    attrs.filter(a=>a.relname==="appbasis_permission_role"&&a.attname==="description").length===1&&
+    (!v28||attrs.filter(a=>a.relname==="ulc_linz_athlete_module_delegation"&&a.attname==="actor_principal_id").length===1),"retention column ACL drift");
   const seq=await tx.unsafe(`SELECT c.relname,p,has_sequence_privilege($1,c.oid,p) AS allowed,
     has_sequence_privilege($1,c.oid,p||' WITH GRANT OPTION') AS grantable
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -158,9 +160,18 @@ export async function verifyV27ReleaseDatabaseForV28WorkerFirst(tx){
   verifyV28WorkerFirstV27SourceContract();
   return await verifyV27DatabaseAndAcl(tx,"post");
 }
-async function verifyV27DatabaseAndAcl(tx,phase){
-  const proof=await assertV27DatabaseReadOnly(tx,{...roles,phase});
-  await assertV27RetentionAcl(tx,{phase});
+export async function verifyV27ReleaseDatabaseForV28Update(tx){
+  const {verifyV28WorkerFirstV27SourceContract}=await import("./ulc-linz-production-only-v28-predecessor-source.mjs");
+  verifyV28WorkerFirstV27SourceContract();
+  const proof=await verifyV27DatabaseAndAcl(tx,"post",true);
+  const {assertV28RuntimePost}=await import("./ulc-linz-production-only-v28-migration.mjs");
+  await assertV28RuntimePost(tx);
+  return proof;
+}
+async function verifyV27DatabaseAndAcl(tx,phase,v28=false){
+  const read=v28?(await import("./ulc-linz-production-only-v28-update.mjs")).assertV28InheritedDatabaseReadOnly:assertV27DatabaseReadOnly;
+  const proof=await read(tx,{...roles,phase});
+  await assertV27RetentionAcl(tx,{phase,v28});
   if(phase==="post"){
     const rows=await tx.unsafe(`SELECT count(*)::int=3 AND bool_and(
       NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL)

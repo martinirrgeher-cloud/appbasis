@@ -1,3 +1,4 @@
+import type {UlcLinzCurrentIdentity} from "./authorization";
 import { ulcWriteLockConflictHttpResponse } from "./write-lock-conflict-http";
 import { UlcTrainingActorWriteBlockedError } from "./training-session-write-actor";
 import {
@@ -189,6 +190,7 @@ export async function scopedRegistrationCalendarHttpResponse(
   runtime: GeneratedPostgresApplicationRuntime,
   url: URL,
   identityId: string,
+  caller?:UlcLinzCurrentIdentity,
 ): Promise<Response> {
   const calendar = runtime.scopedRegistrationCalendar;
   if (!calendar) return error(503, "CALENDAR_NOT_ENABLED", "Calendar not enabled.");
@@ -196,7 +198,7 @@ export async function scopedRegistrationCalendarHttpResponse(
     if (url.pathname === "/api/modules/attendance/registration-calendar/groups") {
       if (request.method !== "GET") return error(405, "METHOD_NOT_ALLOWED", "GET required.");
       if (url.searchParams.size !== 0) fail("Unexpected query.");
-      return Response.json({ groups: await calendar.listGroups(identityId) }, { headers: HEADERS });
+      return Response.json({ groups: await calendar.listGroups(identityId,...(caller?[caller]:[])) }, { headers: HEADERS });
     }
     if (url.pathname !== "/api/modules/attendance/registration-calendar/exception") {
       return error(404, "CALENDAR_NOT_FOUND", "Calendar endpoint not found.");
@@ -210,7 +212,7 @@ export async function scopedRegistrationCalendarHttpResponse(
     const groupId = identifier(data.groupId);
     const sessionDate = validDay(data.sessionDate);
     if (request.method === "GET") {
-      const found = await calendar.readException(identityId, groupId, sessionDate);
+      const found = await calendar.readException(identityId, groupId, sessionDate,...(caller?[caller]:[]));
       return Response.json({ groupId, sessionDate, kind: found?.kind ?? null,
         revision: found?.revision ?? null }, { headers: HEADERS });
     }
@@ -218,7 +220,7 @@ export async function scopedRegistrationCalendarHttpResponse(
     const kind = data.kind;
     if (kind !== null && kind !== "extra" && kind !== "cancelled") fail("Invalid kind.");
     const saved = await calendar.writeException(identityId, groupId, sessionDate,
-      { expectedRevision: revision(data.expectedRevision), kind });
+      { expectedRevision: revision(data.expectedRevision), kind },...(caller?[caller]:[]));
     return Response.json({ groupId, sessionDate, ...saved }, { headers: HEADERS });
   } catch (cause) {
     const busy = ulcWriteLockConflictHttpResponse(cause);

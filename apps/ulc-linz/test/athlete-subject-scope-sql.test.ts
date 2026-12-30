@@ -31,7 +31,7 @@ describe("scoped VideoLab collection queries", () => {
     const result = athleteSubjectScopeSql({...assignment, scope:{kind:"organization"}}, "videolab", "club", 2);
     expect(result.predicate).toContain("a.is_active=true");
     expect(result.predicate).toContain("actor.organization_id=a.organization_id");
-    expect(result.predicate).toContain("actor.source_role='athlete'");
+    expect(result.predicate).toContain("actor.source_role IN ('athlete','trainer')");
     expect(result.predicate).toContain("actor.active=true");
   });
   it("fails closed for missing, foreign, wrong-module and incompatible assignments", async () => {

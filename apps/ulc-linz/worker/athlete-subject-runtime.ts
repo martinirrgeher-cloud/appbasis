@@ -6,6 +6,7 @@ import { PostgresTrainingBlockRepository } from "@appbasis/training-blocks";
 import type { PermissionPostgresClient } from "@appbasis/permissions";
 import { athleteSubjectScopeSql } from "./athlete-subject-scope-sql";
 import type { AthleteScopeAssignment, AthleteDataTarget } from "./athlete-module-scope";
+import { IRRGEHER_TRAINING_GROUP,isTrainingModule } from "./unified-module-rights";
 import { UlcLinzAuthorizationDeniedError } from "./authorization";
 import { createAthleteSharedModuleRuntime } from "./athlete-shared-module-runtime";
 import { createUlcTrainingPlanService, type UlcTrainingPlanOverviewReader } from "./training-plans-service";
@@ -39,7 +40,7 @@ export async function readScopedAthleteRoster(tx:PermissionPostgresClient,assign
        AND m.started_on<=(now() AT TIME ZONE 'Europe/Vienna')::date
        AND (m.ended_on IS NULL OR m.ended_on>=(now() AT TIME ZONE 'Europe/Vienna')::date))))
     ORDER BY g.id`,[org,assignment.scope.kind,JSON.stringify(assignment.scope.kind==="groups"?assignment.scope.groupIds:[]),JSON.stringify(ids)]);
-  const groupIds=groupRows.map(row=>checkedId(row.id));
+  const groupIds=groupRows.map(row=>checkedId(row.id)).filter(id=>!isTrainingModule(assignment.moduleKey)||id===IRRGEHER_TRAINING_GROUP);
   const snapshot=await new PostgresScopedAthleteReader(tx).readAthleteSubset(org,ids,groupIds,includePersonalFields);
   if(snapshot.athletes.some(a=>!ids.includes(a.id))||snapshot.trainingGroups.some(g=>!groupIds.includes(g.id)))return deny();
   return snapshot;
@@ -84,7 +85,14 @@ export async function createScopedAthletePlanRuntime(
     exerciseCatalog:new PostgresExerciseCatalogRepository(bound,{catalogImportTransaction:tx}),
     attendance:{async listAttendanceForAthleteDateRange(o,id,from,to){await subject(o,id);return sessions.listAttendanceForAthleteDateRange(o,id,from,to);}},
     blocks:shared.trainingBlocks,
-    overview:{async listSummaries(o,ids,from,to){scope(o);for(const id of ids)await subject(o,id);return overview.listSummaries(o,ids,from,to);},async listAttendanceSummaries(o,g,ids,from,to){scope(o);if(!masterdataSnapshot.trainingGroups.some(x=>x.id===g))deny();for(const id of ids)await subject(o,id);return overview.listAttendanceSummaries(o,g,ids,from,to);}},
+    overview:{async listSummaries(o,ids,from,to){scope(o);for(const id of ids)await subject(o,id);return overview.listSummaries(o,ids,from,to);},async listAttendanceSummaries(o,g,ids,from,to){scope(o);if(!masterdataSnapshot.trainingGroups.some(x=>x.id===g))deny();for(const id of ids)await subject(o,id);return overview.listAttendanceSummaries(o,g,ids,from,to);},
+      async listIntentions(o,groups,from,to,id){
+        scope(o);if(groups.length!==1||groups[0]!==IRRGEHER_TRAINING_GROUP)deny();
+        if(id)await subject(o,id);
+        const rows=await overview.listIntentions?.(o,groups,from,to,id)??[];
+        const ids=new Set(masterdataSnapshot.athletes.map(a=>a.id));
+        return rows.filter(r=>ids.has(r.subjectId)&&(!id||r.subjectId===id));
+      }},
     focusCategories:async o=>{scope(o);return (await shared.exerciseCatalogOptions.list(o)).filter(x=>x.kind==="category"&&x.isActive).map(x=>x.label);},
     ...(verifiedUsage?{verifiedUsageBooking:createUlcTrainingPlanVerifiedUsageBooking({plans:planRepo,usage:blocks})}:{}),
   });

@@ -24,7 +24,7 @@ export function athleteSubjectScopeSql(
   const membership = `a.is_active=true AND EXISTS (
     SELECT 1 FROM ulc_linz_membership actor
     WHERE actor.organization_id=a.organization_id AND actor.identity_id=${identity}
-      AND actor.source_role='athlete' AND actor.active=true AND actor.ended_at IS NULL
+      AND actor.source_role IN ('athlete','trainer') AND actor.active=true AND actor.ended_at IS NULL
   )`;
   let relation: string;
   switch (assignment.scope.kind) {
@@ -33,7 +33,7 @@ export function athleteSubjectScopeSql(
         JOIN ulc_linz_membership owner ON owner.identity_id=rel.identity_id
           AND owner.organization_id=rel.organization_id AND owner.subject_id=rel.subject_id
         WHERE rel.identity_id=${identity} AND rel.organization_id=a.organization_id
-          AND rel.subject_id=a.id AND rel.relation_type='self')`;
+          AND rel.subject_id=a.id AND rel.relation_type='self' AND owner.source_role='athlete')`;
       break;
     case "groups": {
       const groups = `$${firstParameter + 1}`;

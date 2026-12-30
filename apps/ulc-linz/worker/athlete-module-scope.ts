@@ -116,9 +116,9 @@ export async function resolveAthleteScopeAssignment(
   const organizationId=id(input.organizationId);
   const key=moduleKey(input.moduleKey);
   const authority=await resolveUlcLinzModuleCapability(current,dependencies,{organizationId,moduleKey:key,action:input.action},"strict");
-  if(authority.sourceRole!=="athlete")return deny();
+  if(authority.sourceRole!=="athlete"&&authority.sourceRole!=="trainer")return deny();
   const assignment=parseAthleteScopeAssignment(await dependencies.readScopeAssignment({identityId,organizationId,moduleKey:key}));
-  if(assignment.identityId!==identityId||assignment.organizationId!==organizationId||assignment.moduleKey!==key)return deny();
+  if(assignment.identityId!==identityId||assignment.organizationId!==organizationId||assignment.moduleKey!==key||(authority.sourceRole==="trainer"&&assignment.scope.kind==="own"))return deny();
   return assignment;
 }
 

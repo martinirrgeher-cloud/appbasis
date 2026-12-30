@@ -179,13 +179,14 @@ const columns=[
     "c1b30e3eeb1161609951466766c7bdb56a97cd0d9a09a6395b325e2cee803e19"],
 ];
 const prefix="appbasis_training_";
-export async function verifyAp13Ready(tx,{tables,bodies,catalog},{predecessor=false,ap18V26=false,v27=false}={}){
+export async function verifyAp13Ready(tx,{tables,bodies,catalog},{predecessor=false,ap18V26=false,v27=false,v28=false}={}){
   must(!ap18V26||!predecessor,"V26 cannot be a migration predecessor");
   must(!v27||ap18V26,"V27 must inherit V26");
   const version=v27?27:ap18V26?26:24;
-  const expected=catalog?.[version]?.tables;
+  must(!v28||v27,"V28 requires V27");
+  const expected=v28?[...catalog[27].tables,"ulc_linz_athlete_module_delegation"].sort():catalog?.[version]?.tables;
   must(Array.isArray(expected)&&Array.isArray(tables)&&JSON.stringify(tables)===JSON.stringify(catalog[24].tables)&&
-    expected.length===catalog[version].tableCount&&new Set(expected).size===expected.length,"owner inventory input");
+    expected.length===catalog[version].tableCount+(v28?1:0)&&new Set(expected).size===expected.length,"owner inventory input");
   const rows=await tx.unsafe(`SELECT c.relname,
     pg_get_userbyid(c.relowner)='neondb_owner' AND c.relkind='r'
     AND has_table_privilege('ulc_linz_backup',c.oid,'SELECT') AS ready

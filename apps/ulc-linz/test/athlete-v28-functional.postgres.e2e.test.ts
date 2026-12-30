@@ -6,12 +6,15 @@
  */
 import {describe,expect,it,vi} from "vitest";
 import {createPostgresDatabase} from "../../../packages/database/src/client.ts";
-import {PostgresAthleteModuleDelegation,readDelegatedAthleteSubjectIds,withDelegatedAthleteTarget,withDelegatedAthleteScope} from "../worker/athlete-module-delegation-postgres";
+import {PostgresAthleteModuleDelegation,resolveBoundUnifiedModuleAccess,assertBoundUnifiedTarget,readDelegatedAthleteSubjectIds,withDelegatedAthleteTarget,withDelegatedAthleteScope} from "../worker/athlete-module-delegation-postgres";
+import {createUnifiedMasterdataRuntime} from "../worker/unified-masterdata-runtime";
+import {createScopedAthleteYouthRuntime} from "../worker/athlete-youth-runtime";
 import {createAthleteSharedModuleRuntime} from "../worker/athlete-shared-module-runtime";
 import {PostgresAthleteSharedModuleHttp} from "../worker/athlete-shared-module-http";
 import type {AthleteAccessSql} from "../worker/athlete-videolab-access";
 import type {UlcLinzCurrentIdentity} from "../worker/authorization";
 import {PostgresUlcT07EightOwnerInspector} from "../worker/t07-eight-owner-reconciliation";
+import {ATHLETE_DELEGATION_MODULES} from "../worker/athlete-module-delegation";
 import type {PermissionPostgresClient} from "@appbasis/permissions";
 import {exportV28DelegationAccount,purgeExpiredV28DelegationMetadata} from "../worker/athlete-v28-protected-privacy";
 import {V28_TABLE,V28_PROTECTED_ACL_SQL,ULC_V28_EXPECTED_FINGERPRINT,ulcV28FingerprintPinned} from "../worker/v28-schema-contract";
@@ -96,11 +99,12 @@ suite("AP24 V28 real isolated functional adapter",()=>{
         await q("INSERT INTO public.appbasis_permission_principal_grant(principal_id,capability_id) VALUES($1,'ulc-linz:module:training_planning:view')",[athlete]);
         await q("INSERT INTO public.ulc_linz_subject_scope(identity_id,organization_id,subject_id,relation_type) VALUES($1,$2,$3,'self')",[athlete,org,self]);
         await q("INSERT INTO public.appbasis_training_group(id,organization_id,name) VALUES($1,$2,'Synthetic')",[group,org]);
+        await q("INSERT INTO public.ulc_linz_training_module_group(organization_id,module_id,group_id) VALUES($1,'u12',$2)",[org,group]);
         for(const id of [self,team])await q("INSERT INTO public.appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES($1,$2,$3,'2020-01-01')",[org,id,group]);
 
         await q("GRANT USAGE ON SCHEMA public TO "+role);
-        await q('GRANT SELECT ON public."user",public.appbasis_identity_security_state,public.ulc_linz_membership,public.appbasis_permission_principal,public.appbasis_permission_role,public.appbasis_permission_role_capability,public.appbasis_permission_capability,public.appbasis_permission_principal_role,public.appbasis_permission_principal_grant,public.appbasis_permission_principal_revoke,public.ulc_linz_user_role_change,public.appbasis_athlete,public.appbasis_training_group,public.appbasis_athlete_group_membership,public.ulc_linz_subject_scope TO '+role);
-        for(const [table,column] of [['"user"','name'],['appbasis_identity_security_state','updated_at'],['ulc_linz_membership','updated_at'],['appbasis_permission_principal','principal_id'],['appbasis_permission_role','description'],['appbasis_athlete','first_name'],['appbasis_training_group','name'],['appbasis_athlete_group_membership','started_on'],['ulc_linz_subject_scope','created_at']])
+        await q('GRANT SELECT ON public."user",public.appbasis_identity_security_state,public.ulc_linz_membership,public.appbasis_permission_principal,public.appbasis_permission_role,public.appbasis_permission_role_capability,public.appbasis_permission_capability,public.appbasis_permission_principal_role,public.appbasis_permission_principal_grant,public.appbasis_permission_principal_revoke,public.ulc_linz_user_role_change,public.appbasis_athlete,public.appbasis_training_group,public.appbasis_athlete_group_membership,public.ulc_linz_subject_scope,public.ulc_linz_training_module_group TO '+role);
+        for(const [table,column] of [['"user"','name'],['appbasis_identity_security_state','updated_at'],['ulc_linz_membership','updated_at'],['appbasis_permission_principal','principal_id'],['appbasis_permission_role','description'],['appbasis_athlete','first_name'],['appbasis_training_group','name'],['appbasis_athlete_group_membership','started_on'],['ulc_linz_subject_scope','created_at'],['ulc_linz_training_module_group','group_id']])
           await q("GRANT UPDATE ("+column+") ON public."+table+" TO "+role);
         await q("GRANT SELECT,INSERT ON public."+V28_TABLE+" TO "+role);
         await q("GRANT INSERT,DELETE ON public.appbasis_permission_principal_grant,public.appbasis_permission_principal_revoke TO "+role);
@@ -224,6 +228,77 @@ suite("AP24 V28 real isolated functional adapter",()=>{
           return runtime.trainingBlocks.create(org,{name:"AP24 invalid block",audienceId:group,exercises:[{exerciseId:"missing-exercise"}]});
         })).rejects.toMatchObject({code:"ULC_TRAINING_BLOCK_REFERENCE_INVALID"});
         expect((await q("SELECT count(*)::int AS n FROM public.appbasis_training_block WHERE organization_id=$1",[org]))[0]?.n).toBe(1);
+        // AP24.1 runs the full unified store on the same disposable real
+        // non-owner connection. No separate migration or database is needed.
+        const trainer="v28-func-trainer";
+        await q("INSERT INTO public.appbasis_trainer(id,organization_id,first_name,last_name) VALUES($1,$2,'Synthetic','Trainer')",[trainer,org]);
+        await q('INSERT INTO public."user"(id,name,email,username,banned) VALUES($1,$1,$2,$1,false)',[trainer,trainer+"@example.invalid"]);
+        await q("INSERT INTO public.appbasis_identity_security_state(identity_id,must_change_password) VALUES($1,false)",[trainer]);
+        await q("INSERT INTO public.ulc_linz_membership(identity_id,organization_id,subject_id,source_role) VALUES($1,$2,$1,'trainer')",[trainer,org]);
+        await q("INSERT INTO public.appbasis_permission_role(role_id) VALUES('ulc-linz:trainer') ON CONFLICT DO NOTHING");
+        await q("INSERT INTO public.appbasis_permission_principal(principal_id) VALUES($1)",[trainer]);
+        await q("INSERT INTO public.appbasis_permission_principal_role(principal_id,role_id) VALUES($1,'ulc-linz:trainer')",[trainer]);
+        for(const key of [...ATHLETE_DELEGATION_MODULES,"videolab","videolab_statistics"]){
+          for(const action of (key==="videolab"?["view"]:["view","edit"]))
+            await q("INSERT INTO public.appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING",["ulc-linz:module:"+key+":"+action]);
+        }
+        await q("GRANT SELECT, INSERT ON public.ulc_linz_athlete_module_scope TO "+role);
+        await q('GRANT SELECT, DELETE ON public."session",public.ulc_linz_video_sync_grant TO '+role);
+        await q("INSERT INTO public.appbasis_trainer_group_membership(organization_id,trainer_id,group_id) VALUES($1,$2,$3)",[org,trainer,group]);
+        await q("GRANT SELECT ON public.appbasis_trainer,public.appbasis_trainer_group_membership,public.appbasis_athlete_contact TO "+role);
+        const unified=new PostgresAthleteModuleDelegation(sql,ATHLETE_DELEGATION_MODULES);
+        for(const [target,targetRole] of [[athlete,"athlete"],[trainer,"trainer"]] as const){
+          const before=await unified.unifiedAdminConfiguration(org,admin,target);
+          expect(before?.sourceRole).toBe(targetRole);
+          expect(before?.modules).toHaveLength(10);
+          const change={roleRevision:before!.roleRevision,modules:before!.modules.map(m=>({
+            moduleKey:m.key,revision:m.revision,level:m.key==="athletes"?"edit":m.key==="u12"?"view":"none",
+            scope:m.key==="athletes"?{kind:"groups",groupIds:[group]}:null
+          })),videoLab:{revision:before!.videoLab.revision,connection:targetRole==="athlete"?{kind:"own"}:{kind:"groups",groupIds:[group]},
+            statistics:{level:"view",scope:{kind:"groups",groupIds:[group]}}}};
+          const next=await unified.unifiedAdminConfiguration(org,admin,target,change);
+          expect(next?.modules.find(m=>m.key==="athletes")).toMatchObject({level:"edit",scope:{kind:"groups",groupIds:[group]}});
+          expect(next?.videoLab.statistics).toMatchObject({level:"view",scope:{kind:"groups",groupIds:[group]}});
+          await expect(unified.unifiedAdminConfiguration(org,admin,target,change)).rejects.toMatchObject({code:"STALE"});
+          const access={organizationId:org,moduleKey:"athletes" as const,action:"edit" as const};
+          await expect(withDelegatedAthleteTarget(sql,current(target),access,async()=>({kind:"subject",subjectId:team}),async()=>true)).resolves.toBe(true);
+          await expect(withDelegatedAthleteTarget(sql,current(target),access,async()=>({kind:"subject",subjectId:outside}),async()=>true)).rejects.toMatchObject(denied);
+          await withDelegatedAthleteTarget(sql,current(target),access,async()=>({kind:"group",groupId:group}),async(tx)=>{
+            const assignment=await resolveBoundUnifiedModuleAccess(tx,current(target),org,"athletes","edit");
+            const bound=await createUnifiedMasterdataRuntime(tx,assignment,t=>assertBoundUnifiedTarget(tx,assignment,t),true,false,current(target));
+            const snapshot=await bound.athleteMasterdata.readOrganizationSnapshot(org);
+            expect(snapshot.athletes.map(a=>a.id).sort()).toEqual([self,team].sort());
+            expect(snapshot.trainingGroups.map(g=>g.id)).toEqual([group]);
+            expect(snapshot.trainers.map(t=>t.id)).toEqual([trainer]);
+            await expect(bound.athleteMasterdata.createTrainingGroup(org,{name:"Forbidden"})).rejects.toThrow("access denied");
+            await expect(bound.athleteMasterdata.readOrganizationSnapshot(other)).rejects.toThrow("access denied");
+            expect(bound.groupMasterdata).toBeDefined();
+          });
+          await withDelegatedAthleteTarget(sql,current(target),{organizationId:org,moduleKey:"u12",action:"view"},async()=>({kind:"group",groupId:group}),async(tx)=>{
+            const assignment=await resolveBoundUnifiedModuleAccess(tx,current(target),org,"u12","view");
+            const bound=await createScopedAthleteYouthRuntime(tx,assignment,t=>assertBoundUnifiedTarget(tx,assignment,t),false,false);
+            const snapshot=await bound.masterdata.readOrganizationSnapshot(org);
+            expect(snapshot.trainingGroups.map(g=>g.id)).toEqual([group]);
+            expect(snapshot.athletes.map(a=>a.id).sort()).toEqual([self,team].sort());
+            expect(snapshot.trainers.map(t=>t.id)).toEqual([trainer]);
+            expect(snapshot.athleteContacts).toEqual([]);
+            await expect(resolveBoundUnifiedModuleAccess(tx,current(target),org,"u12","edit")).rejects.toThrow();
+          });
+          const revoke={roleRevision:next!.roleRevision,modules:next!.modules.map(m=>({moduleKey:m.key,revision:m.revision,level:"none",scope:null})),
+            videoLab:{revision:next!.videoLab.revision,connection:null,statistics:{level:"none",scope:null}}};
+          // Force a late SQL failure after the principal and module revisions,
+          // without modifying the schema or the actual production privileges.
+          await q("REVOKE DELETE ON public.ulc_linz_video_sync_grant FROM "+role);
+          await expect(unified.unifiedAdminConfiguration(org,admin,target,revoke)).rejects.toMatchObject({code:"42501"});
+          await q("GRANT DELETE ON public.ulc_linz_video_sync_grant TO "+role);
+          expect(await unified.unifiedAdminConfiguration(org,admin,target)).toEqual(next);
+          const revoked=await unified.unifiedAdminConfiguration(org,admin,target,revoke);
+          expect(revoked?.modules.every(m=>m.level==="none")).toBe(true);
+          expect(revoked?.videoLab.connection).toBeNull();
+          await expect(withDelegatedAthleteTarget(sql,current(target),access,async()=>({kind:"subject",subjectId:team}),async()=>true)).rejects.toMatchObject(denied);
+        }
+        await expect(unified.unifiedAdminConfiguration(org,admin,guest)).rejects.toMatchObject(denied);
+        console.log("AP24.1 UNIFIED RIGHTS REAL PG EVIDENCE "+JSON.stringify({bothRoles:true,atomicRollback:true,scopedTarget:true,staleRejected:true,revocation:true,foreignDenied:true,masterdataReadScope:true,attendanceRoster:true}));
         // Re-run the unchanged historical eight-owner inspector on the same
         // synthetic V28 schema. Its report remains explicitly non-final.
         const completed=new Date();
@@ -265,12 +340,14 @@ suite("AP24 V28 real isolated functional adapter",()=>{
           await q("INSERT INTO public.appbasis_permission_principal(principal_id) VALUES($1)",[id]);
           await q("INSERT INTO public.appbasis_permission_principal_role(principal_id,role_id) VALUES($1,$2)",[id,roleId]);
         }
-        for(const key of ["athletes:edit","u12:view","training_blocks:view"]){
+        for(const key of ["athletes:edit","training_planning:view","training_blocks:view"]){
           const cap="ulc-linz:module:"+key;
           if((await q("INSERT INTO public.appbasis_permission_capability(capability_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING capability_id",[cap])).length)insertedCaps.push(cap);
         }
         await q("INSERT INTO public.appbasis_permission_principal_grant(principal_id,capability_id) VALUES($1,'ulc-linz:module:athletes:edit')",[admin]);
         await q("INSERT INTO public.ulc_linz_subject_scope(identity_id,organization_id,subject_id,relation_type) VALUES($1,$2,$3,'self')",[athlete,org,self]);
+        await q("INSERT INTO public.appbasis_training_group(id,organization_id,name) VALUES('ulc-linz-irg',$1,'Synthetic Irrgeher')",[org]);
+        for(const id of [self,team])await q("INSERT INTO public.appbasis_athlete_group_membership(organization_id,athlete_id,group_id,started_on) VALUES($1,$2,'ulc-linz-irg','2020-01-01')",[org,id]);
         await q("GRANT USAGE ON SCHEMA public TO "+role);
         await q('GRANT SELECT ON public."user",public.appbasis_identity_security_state,public.ulc_linz_membership,public.appbasis_permission_principal,public.appbasis_permission_role,public.appbasis_permission_role_capability,public.appbasis_permission_capability,public.appbasis_permission_principal_role,public.appbasis_permission_principal_grant,public.appbasis_permission_principal_revoke,public.ulc_linz_user_role_change,public.appbasis_athlete,public.appbasis_training_group,public.appbasis_athlete_group_membership,public.ulc_linz_subject_scope TO '+role);
         for(const [table,column] of [['"user"','name'],['appbasis_identity_security_state','updated_at'],['ulc_linz_membership','updated_at'],['appbasis_permission_principal','principal_id'],['appbasis_permission_role','description'],['appbasis_athlete','first_name'],['appbasis_training_group','name'],['appbasis_athlete_group_membership','started_on'],['ulc_linz_subject_scope','created_at']])
@@ -286,10 +363,10 @@ suite("AP24 V28 real isolated functional adapter",()=>{
         await tx.unsafe("SET LOCAL ROLE "+role);
         return run(tx as unknown as PermissionPostgresClient);
       }) as unknown as Promise<T>};
-      const admitted=["u12","training_blocks"] as const;
+      const admitted=["training_planning","training_blocks"] as const;
       const service=new PostgresAthleteModuleDelegation(sql,admitted);
       const caller=current(athlete);
-      const broad={moduleKey:"u12",revision:0,roleRevision:0,level:"view",scope:{kind:"organization"}};
+      const broad={moduleKey:"training_planning",revision:0,roleRevision:0,level:"view",scope:{kind:"groups",groupIds:["ulc-linz-irg"]}};
       const shared={moduleKey:"training_blocks",revision:0,roleRevision:0,level:"view",scope:{kind:"shared"}};
       await service.adminConfiguration(org,admin,athlete,broad);
       await service.adminConfiguration(org,admin,athlete,shared);
@@ -321,7 +398,7 @@ suite("AP24 V28 real isolated functional adapter",()=>{
           return await request(reader);
         }finally{commit.resolve();await changed;}
       };
-      const access={organizationId:org,moduleKey:"u12" as const,action:"view" as const};
+      const access={organizationId:org,moduleKey:"training_planning" as const,action:"view" as const};
       const readSubject=(reader:AthleteAccessSql,subjectId:string,operation:()=>void)=>withDelegatedAthleteScope(reader,caller,access,async(_tx,_assignment,assertTarget)=>{
         await assertTarget({kind:"subject",subjectId});operation();return true;
       });
@@ -357,6 +434,8 @@ suite("AP24 V28 real isolated functional adapter",()=>{
             await q("DELETE FROM public.appbasis_identity_security_state WHERE identity_id=$1",[id]);
             await q('DELETE FROM public."user" WHERE id=$1',[id]);
           }
+          await q("DELETE FROM public.appbasis_athlete_group_membership WHERE organization_id=$1",[org]);
+          await q("DELETE FROM public.appbasis_training_group WHERE organization_id=$1",[org]);
           await q("DELETE FROM public.appbasis_athlete WHERE organization_id=$1",[org]);
           for(const id of insertedRoles)await q("DELETE FROM public.appbasis_permission_role WHERE role_id=$1",[id]);
           for(const id of insertedCaps)await q("DELETE FROM public.appbasis_permission_capability WHERE capability_id=$1",[id]);

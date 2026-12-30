@@ -27,7 +27,8 @@ suite("AP24 V28 actual candidate HTTP / signed synthetic session",()=>{
     const q=(s:string,p:(string|number|boolean|null)[]=[])=>db.client.unsafe(s,p);
     const send=(path:string,method="GET",cookie?:string,data?:unknown)=>worker.fetch(new Request(BASE+path,{method,headers:{...(cookie?{cookie}:{}),...(data===undefined?{}:{"content-type":"application/json"})},...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
     const cookie=(r:Response)=>{const first=r.headers.get("set-cookie")?.split(";")[0];if(!first||!first.includes("better-auth.session_token="))throw Error("synthetic signed session missing");return first;};
-    const path=(id:string)=>"/api/admin/users/"+id+"/module-delegation";
+    const oldPath=(id:string)=>"/api/admin/users/"+id+"/module-delegation";
+    const path=(id:string)=>"/api/admin/users/"+id+"/access";
     const change={moduleKey:"u12",revision:0,roleRevision:0,level:"view",scope:{kind:"own"}};
     const count=async()=>Number((await q("SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public'"))[0]?.n);
     try{
@@ -65,6 +66,8 @@ suite("AP24 V28 actual candidate HTTP / signed synthetic session",()=>{
       expect((await send("/api/auth/session","GET",initial)).status).toBe(401);
       const tampered=signed.slice(0,signed.indexOf("=")+1)+"invalid-synthetic-signature";
       expect((await send(path(target),"GET",tampered)).status).toBe(401);
+      expect((await send(oldPath(target),"GET",signed)).status).toBe(409);
+      expect((await send(oldPath(target),"POST",signed,change)).status).toBe(409);
       expect((await send(path(target),"GET",signed)).status).toBe(503);
       expect((await send(path(target),"POST",signed,change)).status).toBe(503);
       expect((await send(path(foreign),"POST",signed,change)).status).toBe(403);
@@ -74,7 +77,7 @@ suite("AP24 V28 actual candidate HTTP / signed synthetic session",()=>{
       await q("DROP TABLE public."+V28_TABLE);await q("DROP INDEX public."+V28_MEMBERSHIP_INDEX);
       expect(await count()).toBe(81);
       expect((await send("/api/auth/session","GET",signed)).status).toBe(200);
-      expect((await send(path(target),"POST",signed,change)).status).toBe(503);
+      expect((await send(oldPath(target),"POST",signed,change)).status).toBe(503);
       await q("INSERT INTO public.appbasis_permission_principal_revoke(principal_id,capability_id) VALUES($1,$2)",[admin,cap]);
       expect((await send(path(target),"GET",signed)).status).toBe(403);
       expect((await send("/api/auth/sign-out","POST",signed)).status).toBe(204);
