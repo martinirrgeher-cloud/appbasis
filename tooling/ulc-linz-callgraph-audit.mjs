@@ -90,7 +90,71 @@ export function analyzeCallgraph({files,contents}){
     safety:"Candidate inventory only. Indirect imports, generated sources, dynamic commands and manually started workflows require independent proof before deleting any file."
   });
 }
-export function scanRepository(){
+// Inventory is a planning aid. A textual mention is not a test execution
+// and lack of an explicit mention is not evidence that a test is obsolete.
+const TEST_PATH=/\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const TEST_LITERAL=/[A-Za-z0-9._/-]+\.(?:test|spec)\.[cm]?[jt]sx?(?![\w./-])/gi;
+const MIGRATION_PATH=/(?:\/migrations?\/.*\.sql$|^tooling\/[^/]*migration[^/]*\.sql$)/i;
+export function buildTestInventory({files,contents}){
+  const paths=[...new Set(files)].sort();
+  const tests=paths.filter(path=>TEST_PATH.test(path));
+  const testSet=new Set(tests);
+  const references=new Map(tests.map(path=>[path,new Set()]));
+  const unresolved=new Set(),unknownSources=[];
+  const sources=paths.filter(path=>/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)||/(^|\/)package\.json$/.test(path));
+  for(const source of sources){
+    const body=contents.get(source);
+    if(body===undefined){unknownSources.push(source);continue;}
+    let candidates=[{label:source,text:body}];
+    const manifest=source.endsWith("package.json");
+    if(manifest){
+      try{
+        const scripts=JSON.parse(body).scripts??{};
+        if(typeof scripts!=="object"||Array.isArray(scripts))throw Error("Invalid scripts");
+        candidates=Object.entries(scripts).map(([name,value])=>{
+          if(typeof value!=="string")throw Error("Invalid script");
+          return {label:source+"#"+name,text:value};
+        });
+      }catch{unknownSources.push(source);continue;}
+    }
+    for(const {label,text} of candidates){
+      for(const match of text.matchAll(TEST_LITERAL)){
+        const literal=match[0],rootPath=posix.normalize(literal);
+        // Package scripts normally execute from the package directory; do not
+        // assume workflow working-directory, shell cd, or filters from text.
+        const possible=new Set([rootPath]);
+        if(manifest)possible.add(posix.normalize(posix.join(posix.dirname(source),literal)));
+        const resolved=[...possible].filter(path=>testSet.has(path));
+        if(resolved.length===1)references.get(resolved[0]).add(label);
+        else unresolved.add(label+" :: "+literal);
+      }
+    }
+  }
+  const testFiles=tests.map(path=>({
+    path,
+    area:path.startsWith("apps/ulc-linz/")?"ulc-linz":path.startsWith("tooling/")?"tooling":"other",
+    kind:/postgres|\.pg\./i.test(path)?"postgres-candidate":/browser|chromium|playwright/i.test(path)?"browser-candidate":"unclassified",
+    explicitReferences:[...references.get(path)].sort(),
+    disposition:"UNREVIEWED"
+  }));
+  const migrationCandidates=paths.filter(path=>MIGRATION_PATH.test(path));
+  return {
+    testFiles,migrationCandidates,
+    summary:{
+      tests:testFiles.length,
+      explicitReferences:testFiles.filter(test=>test.explicitReferences.length>0).length,
+      noExplicitReference:testFiles.filter(test=>test.explicitReferences.length===0).length,
+      migrationCandidates:migrationCandidates.length,
+      unresolvedReferences:unresolved.size,
+      unknownSources:unknownSources.length,
+      byArea:Object.fromEntries(["ulc-linz","tooling","other"].map(area=>[area,testFiles.filter(test=>test.area===area).length]))
+    },
+    unresolvedReferences:[...unresolved].sort(),unknownSources,
+    safety:"Static inventory only. Runner discovery, actual execution, active assertions and applied migrations require separate evidence. No deletion or release authorization."
+  };
+}
+
+export function scanRepository({inventory=false,includeInventorySummary=false}={}){
   const files=trackedPaths();
   const contents=new Map();
   for(const file of files){
@@ -100,11 +164,17 @@ export function scanRepository(){
       contents.set(file,readFileSync(resolve(ROOT,file),"utf8"));
     }catch{ /* missing or unreadable tracked file: classify as unknown, never delete */ }
   }
-  return analyzeCallgraph({files,contents});
+  const result=analyzeCallgraph({files,contents});
+  if(!inventory)return includeInventorySummary?{...result,testInventorySummary:buildTestInventory({files,contents}).summary}:result;
+  const revision=execFileSync("git",["rev-parse","HEAD"],{cwd:ROOT,encoding:"utf8"}).trim();
+  const trackedWorktreeClean=execFileSync("git",["status","--porcelain","--untracked-files=no"],{cwd:ROOT,encoding:"utf8"}).trim()==="";
+  return {...buildTestInventory({files,contents}),revision,trackedWorktreeClean};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  const result=scanRepository();
-  if(process.argv.includes("--summary")){
+  const inventory=process.argv.includes("--inventory");
+  const result=scanRepository({inventory,includeInventorySummary:process.argv.includes("--summary")});
+  if(inventory)console.log(JSON.stringify(result,null,2));
+  else if(process.argv.includes("--summary")){
     const safe={...result,staticUnreferencedTooling:result.staticUnreferencedTooling.slice(0,25),manualOnlyExamples:result.manualOnlyExamples.slice(0,10)};
     console.log(JSON.stringify(safe,null,2));
   }else console.log(JSON.stringify(result,null,2));
