@@ -8,7 +8,7 @@
     "allowImportingTsExtensions": true
   },
   "include": [
-    "test/*.postgres.e2e.test.ts",
+    "test/**/*.postgres.e2e.test.ts",
     "worker/**/*.ts",
     "../../packages/database/src/client.ts",
     "test/protected-athlete-erasure-*.test.ts",
