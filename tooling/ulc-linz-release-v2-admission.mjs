@@ -168,6 +168,22 @@ export function externalReviewPin({prNumber,baseSha,headSha,comment}={}){
   return "ULC-INDEPENDENT-REVIEW-V1:"+prNumber+":"+baseSha+":"+headSha+":"+comment.id+":"+
     createHash("sha256").update(comment.body,"utf8").digest("hex");
 }
+// Only the immutable #1080 owner report used a descriptive final verdict
+// rather than the canonical standalone REVIEW PASS. Its original P2 report
+// remains intact; the separately recorded final review closed it. No mutable
+// comment, future PR, different tree or different report bytes are admitted.
+export function isPinnedV28ControllerReviewRecovery({pr,previousSha,mergedSha,comment,report}={}){
+  return pr?.number===1080&&previousSha==="8797fd5dd0cd9b8d936b4b9878921c6b5ef1f601"&&
+    mergedSha==="eb504032b1d9bf5d53d554c0457c9c30085abe42"&&pr.head?.sha==="f5be6e648b1b3201e509fe61d054f377d3aec611"&&
+    comment?.id===8226433857&&typeof comment.body==="string"&&
+    createHash("sha256").update(comment.body,"utf8").digest("hex")==="99fdbf708fb9a5323fe6ede23e03ca8638c3f39c0d43818cab81f7deecdb10d0"&&
+    typeof report==="string"&&report.trimEnd().endsWith("\nAP24.1 RELEASE CONTROLLER REVIEW PASS");
+}
+// Reused by the live verifier and pre-merge report construction checks.
+export function hasCanonicalExternalReviewPass(report){
+  return typeof report==="string"&&/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW PASS$/m.test(report)&&
+    !/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW FAIL$/m.test(report);
+}
 export function verifyOwnerConfirmedReview({pr,previousSha,mergedSha,issueComments,evidence}={}){
   const owner="martinirrgeher-cloud",repo=owner+"/appbasis";
   if(!evidence||evidence.verifiedTree!==true||evidence.verifiedPRGates!==true||!SHA.test(previousSha||"")||!SHA.test(mergedSha||"")||
@@ -185,7 +201,9 @@ export function verifyOwnerConfirmedReview({pr,previousSha,mergedSha,issueCommen
     issueComments.some(x=>x?.user?.login===owner&&x.id!==c.id&&
       (!Number.isSafeInteger(x.id)||!Number.isFinite(reviewTimestamp(x.created_at))||x.id>c.id||reviewTimestamp(x.created_at)>at)))return false;
   const m=/^<!-- ulc-independent-review:v1 ([^\r\n]+) -->\n\n([\s\S]+)$/.exec(c.body);
-  if(!m||m[2].length<40||!m[2].includes(pr.head.sha)||!/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW PASS$/m.test(m[2])||/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW FAIL$/m.test(m[2]))return false;
+  if(!m||m[2].length<40||!m[2].includes(pr.head.sha)||
+    /^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW FAIL$/m.test(m[2])||
+    !(hasCanonicalExternalReviewPass(m[2])||isPinnedV28ControllerReviewRecovery({pr,previousSha,mergedSha,comment:c,report:m[2]})))return false;
   let a;try{a=JSON.parse(m[1]);}catch{return false;}
   if(a?.prNumber!==pr.number||a.baseSha!==previousSha||a.headSha!==pr.head.sha||a.provider!=="codex-chat"||
     a.verdict!=="PASS"||a.independent!==true||a.noOpenFindings!==true||a.ownerConfirmed!==true)return false;

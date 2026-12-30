@@ -638,10 +638,11 @@ async function collectProductionReviewRecoveryScope({baseSha,previousSha,headSha
   }
   return buildCumulativeReviewRecoveryScope({baseSha,headSha,previousSha,segments,git});
 }
-async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=false){
+async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=false,{sourceReplay=false}={}){
   // No handwritten follow-up manifest: derive the source and release baseline
   // only from the latest GitHub bot-signed successful live deployment.
   must(SHA.test(sha),"V2 main SHA missing");
+  if(sourceReplay)must(!originalUploadVerified&&env("GITHUB_EVENT_NAME")==="pull_request"&&env("GITHUB_REPOSITORY")==="martinirrgeher-cloud/appbasis","read-only source replay context required");
   if(originalUploadVerified)must(recoveryRequested()&&sha===AP18_UPLOAD.sourceSha,"historical GO proof only in recovery");
   const history=await github("/deployments?environment="+
     encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1");
@@ -688,7 +689,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       statuses:activationStatuses,run:activationRun,jobs:activationJobs});
     const previousSha=regularV28SourceAnchor({activation:anchor,live:liveBaseline,payload});
     must(git("merge-base","--all",anchor.sourceAnchor,previousSha)===anchor.sourceAnchor,"V28 signed source anchor drift");
-    must(!originalUploadVerified&&!recoveryRequested()&&env("GITHUB_ACTOR")==="martinirrgeher-cloud"&&
+    if(!sourceReplay)must(!originalUploadVerified&&!recoveryRequested()&&env("GITHUB_ACTOR")==="martinirrgeher-cloud"&&
       env("PRODUCTION_OPERATOR_GO")==="ULC-PRODUCTION-ONLY-APPROVED:"+sha,"V28 requires owner SHA-specific Production GO");
     const chain=regularV28SquashChain({baseSha:previousSha,headSha:sha,git});
     const cumulativeFiles=readChangedPaths(previousSha+".."+sha);
@@ -720,9 +721,9 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       must(verifiedPRGates&&await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha:mergedSha,token:env("GH_TOKEN")}),"V28 segment PR or Main CI missing");
       const externalReview=await readExternalReviewEvidence({pr,previousSha:parent,mergedSha,files,issueComments,verifiedPRGates});
       const unifiedRightsUpdate=requiresV28FunctionalAcceptance(files);
-      const ap20Review=!unifiedRightsUpdate&&await resolveAp20ReviewEvidence({eligible:true,pr,previousSha:parent,mergedSha,
+      const ap20Review=!hasExternalReviewIntent(issueComments)&&!unifiedRightsUpdate&&await resolveAp20ReviewEvidence({eligible:true,pr,previousSha:parent,mergedSha,
         targetSha:mergedSha,files,verifiedPRGates,reviews,comments,issueComments});
-      must(ap20Review||verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha:parent,mergedSha}),"V28 exact segment review evidence missing");
+      must(ap20Review||verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha:parent,mergedSha}),"V28 exact segment review evidence missing: PR #"+pr.number);
       if(unifiedRightsUpdate)verifyV28FunctionalAcceptance({comments:issueComments,head:pr.head.sha,pr});
       const pgRun=checks.ci.inventory.workflow_runs[0],pgJobs=checks.ci.jobs.jobs.filter(j=>j.name==="Identity PostgreSQL E2E");
       must(pgJobs.length===1,"V28 isolated PostgreSQL job missing");
@@ -733,6 +734,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       const log=await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:job.id,token:env("GH_TOKEN"),maxBytes:32*1024*1024});
       const compiled=verifyV28UpdateBuildEvidence({head:pr.head.sha,run:canonicalRun,job,log});
       segments.push(Object.freeze({sourceSha:mergedSha,pullRequest:pr.number,reviewHeadSha:pr.head.sha,compiled,functional}));
+      console.log("V28 verified source segment #"+pr.number+" "+mergedSha);
     }
     const final=segments.at(-1);
     verifyV28MigrationSource();
@@ -743,6 +745,7 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       v27Phase:"post",v27WorkerSourceSha:payload.v27WorkerSourceSha,
       v28Update:Object.freeze({anchor,previousSha,segments:Object.freeze(segments),compiled:final.compiled,functional:final.functional,liveCompiled:signedV28LiveCompiled(payload)})});
   }
+  must(!sourceReplay,"source replay is not a regular V28 release");
   must(git("merge-base","--all",V28_ACTIVATION.policySha,liveBaseline.sourceSha)!==V28_ACTIVATION.policySha,
     "missing signed V28 lineage after schema activation");
   const ap18Recovered=payload.kind===AP18_RECOVERY_KIND;
@@ -1358,6 +1361,18 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     admissionPolicySha:policySha,sourceDiffPaths:Object.freeze(fullChanges.map(x=>x.path).sort()),
     risk:classifyReleaseChanges(fullChanges,{baseSha:liveBaseline.sourceSha,headSha:sha}).risk});
 
+}
+// CI-only replay of already merged source evidence before another squash.
+// Deliberately no operator GO, provider credentials, database or release state.
+export async function replayPendingV28SourceEvidence(baseSha){
+  must(SHA.test(baseSha)&&env("GITHUB_EVENT_NAME")==="pull_request"&&env("GITHUB_REPOSITORY")==="martinirrgeher-cloud/appbasis","read-only source replay context required");
+  const main=await github("/git/ref/heads/main");
+  must(main.object?.sha===baseSha&&git("merge-base","--all",baseSha,git("rev-parse","HEAD"))===baseSha,"source replay requires exact current Main ancestor");
+  const plan=await automaticV2Plan(baseSha,false,{sourceReplay:true});
+  must(plan.sourceMode==="reviewed-v28-update"&&plan.reviewed.sourceSha===baseSha&&plan.v28Update?.segments.length>0,"source replay did not verify regular V28 chain");
+  const proof={baseSha,segments:plan.v28Update.segments.map(x=>({pullRequest:x.pullRequest,sourceSha:x.sourceSha,reviewHeadSha:x.reviewHeadSha})),allowsRelease:false};
+  console.log("V28 REAL SOURCE REPLAY PASS "+JSON.stringify(proof));
+  return Object.freeze(proof);
 }
 async function readPlan(){
   // B33: the operator explicitly opts into V2. No historical V1 manifest

@@ -403,7 +403,7 @@ eigener V28-Nachweisvertrag die separate Migrationsevidenz akzeptiert.
 Der separate signierte V28-Schema-Receipt und der signierte tatsächliche
 Live-Worker bleiben unabhängig. Beim ersten Update ist der Schema-Controller
 der Quellanker; danach der jeweils zuletzt signierte V28-Worker. Nur ein
-identischer, linearer neuer Squash (oder höchstens zwei lückenlos und einzeln nachgewiesene Squashes seit dem signierten Quellanker) mit exaktem PR-/Main-CI, Quellpolicy,
+identischer, linearer neuer Squash (oder höchstens drei lückenlos und einzeln nachgewiesene Squashes seit dem signierten Quellanker) mit exaktem PR-/Main-CI, Quellpolicy,
 kanonischem JS-Nachweis, realem isoliertem Rechte-Test und dem nach AP20.2 erforderlichen Reviewnachweis wird zugelassen. Historische
 AP24-Segmente werden nicht erneut kumulativ gelesen. Pro PR sind die Workflow-Inventare nach HEAD und Branch sowie historischer PR-Laufzeit gebunden; ein identischer HEAD eines geschlossenen Vorgänger-PR darf keinen fremden CI-Nachweis liefern. Auch ein reiner Controller-Fix nach einem noch nicht ausgelieferten Worker-Squash braucht alle eigenen Review-, Main-/PR-CI- und kanonischen Nachweise; ohne kumulierte Worker-Änderung keine Freigabe. Der Betreiber bestätigt
 bei Änderungen am Worker, an ausführbaren Modul-/Core-Abhängigkeiten oder bei CRITICAL-Risiko die isolierte Fachabnahme **vor** Merge und Deployment durch die eigene Zeile
@@ -414,5 +414,5 @@ exakte 82 Tabellen, unveränderte V27/V28-Fingerabdrücke und ACLs,
 passendes frisches K2-Backup plus isolierter Restore auf demselben Main,
 exakte kanonische JS-Hashes und Provider-Readback. Kein Schema- oder
 ACL-Update, keine Migration, keine Stage-Promotion, kein Legacy-Rollback.
-Reguläres V28-Update: höchstens zwei Squashes, gemeinsame Grenze für Abstammung und REST-Budget. Planobergrenze 192, verbleibende Reserven 656 (Preflight), 434 (Upload), 224 (Deploy); erster Plan plus Preflight-Reserve 848 von regulär 1.000 Core-Aufrufen. Die aktuelle Quote wird live geprüft; paralleler Verbrauch kann weiterhin zum sicheren STOP führen. Keine Reduktion der Nachweisprüfungen.
-Der neue Pfad wird erst nach regulärer unabhängiger Source-Abnahme wirksam.
+Reguläres V28-Update: höchstens drei Squashes, gemeinsame Grenze für Abstammung und REST-Budget. Je Segment maximal eine Review-Lane (externer Review oder AP20), konservative Obergrenze 48 REST-Aufrufe; Planobergrenze 208, verbleibende Reserven 704 (Preflight), 466 (Upload), 240 (Deploy); erster Plan plus Preflight-Reserve 912 von regulär 1.000 Core-Aufrufen. Die aktuelle Quote wird live geprüft; paralleler Verbrauch kann weiterhin zum sicheren STOP führen. Keine Reduktion der Nachweisprüfungen.
+Der historische, unveränderte Owner-Review #1080 trägt einen abweichenden abschließenden Review-Titel. Ausschließlich dieser SHA-/Kommentar-/Hash-gebundene Bericht wird unter Erhalt aller übrigen Review- und Recorder-Prüfungen anerkannt. Neue Owner-Berichte verlangen weiterhin die kanonische eigenständige REVIEW PASS-Zeile. Die Recovery-CI muss die echten bereits gemergten Segmente #1079/#1080 mit derselben Source-Planfunktion ausschließlich lesend vor dem Merge nachvollziehen; keine Provider-/DB-Schreibrechte oder Release-GO. Der neue Pfad wird erst nach regulärer unabhängiger Source-Abnahme wirksam.

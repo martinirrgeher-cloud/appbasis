@@ -88,7 +88,10 @@ test('pending V28 app squash plus independently reviewed controller squash form 
   (...args)=>args[0]==='rev-list'?app:git(...args),
   (...args)=>args[0]==='merge-base'?app:git(...args),
  ])assert.throws(()=>regularV28SquashChain({baseSha,headSha:fix,git:bad}));
- for(const n of [3,4,5]){
+ const third='e'.repeat(40);
+ const three=(...args)=>args[0]==='rev-list'?[app,fix,third].join('\n'):args[0]==='show'&&args.at(-1)===third?fix:git(...args);
+ assert.deepEqual(regularV28SquashChain({baseSha,headSha:third,git:three}),[{previousSha:baseSha,mergedSha:app},{previousSha:app,mergedSha:fix},{previousSha:fix,mergedSha:third}]);
+ for(const n of [4,5]){
   const commits=[app,...Array.from({length:n-2},(_,i)=>String(i+1).repeat(40)),fix];
   const oversized=(...args)=>args[0]==='rev-list'?commits.join('\n'):args[0]==='show'?assert.fail('oversized chain must stop before segment reads'):git(...args);
   assert.throws(()=>regularV28SquashChain({baseSha,headSha:fix,git:oversized}),/outside bounded corridor/);
