@@ -308,7 +308,9 @@ test("N4.3b composed readback: exact source, two Worker observations around six 
   const target=inspectReleaseTargetFingerprint({accountId,stage,production,canary});
   const dump=ddl=>["--","-- PostgreSQL database dump","--","","\\restrict A","",ddl,"","--","-- PostgreSQL database dump complete","--","","\\unrestrict A",""].join("\n");
   const shapeDump=dump("CREATE TABLE public.goal (id integer);"),ownerAclDump=dump("ALTER TABLE public.goal OWNER TO neondb_owner;");
-  const catalog={database:"neondb",user:roles[0],readOnly:true,version:"170005",roles:roles.map(rolname=>({rolname,rolsuper:false,rolinherit:true,rolcreaterole:false,rolcreatedb:false,rolcanlogin:true,rolreplication:false,rolbypassrls:false})),memberships:[],roleSettings:[],rights:roles.flatMap(r=>[[r,"database","neondb",{CONNECT:true}],[r,"relation","goal",{SELECT:true}]])};
+  const catalog={database:"neondb",user:roles[0],readOnly:true,version:"170005",roles:roles.map(rolname=>({rolname,rolsuper:false,rolinherit:true,rolcreaterole:false,rolcreatedb:false,rolcanlogin:true,rolreplication:false,rolbypassrls:false,rolconnlimit:-1,rolvaliduntil:null})),memberships:[],roleSettings:[],rights:roles.flatMap(r=>[[r,"database","neondb",{CONNECT:true}],[r,"relation","goal",{SELECT:true}]])};
+  catalog.roleInventory=structuredClone(catalog.roles);catalog.membershipEdges=[];catalog.memberships=roles.flatMap(a=>roles.filter(b=>a!==b).map(b=>[a,b,false,false,false,false]));
+  catalog.parameters=["session_replication_role"];catalog.parameterAcls=[];catalog.parameterRights=roles.map(r=>[r,"session_replication_role",{"SET":false,"ALTER SYSTEM":false,"SET WITH GRANT OPTION":false,"ALTER SYSTEM WITH GRANT OPTION":false}]);
   const acl=inspectReleaseEffectiveAclFingerprint({connection,catalog});
   const common={targetSha256:target.targetSha256,runtimeConfigSha256:target.runtimeConfigSha256,schema:{...local.baseline.schema,contract:buildSchemaDumpContract({shapeDump,ownerAclDump})}};
   const f=fixture({baseline:{...local.baseline,...common},candidate:{...local.candidate,...common},activeWorkerVersion:target.productionVersion}),ci=ciFixture(local.candidate.sourceSha);

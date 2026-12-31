@@ -29,16 +29,28 @@ and two fixed PostgreSQL catalog reads are compared against the signed baseline
 and independently pinned effective ACL fingerprint. Both CLI sessions use
 protected direct TLS host/database/inspection-role credentials; commands contain
 no passwords; catalog transactions are repeatable-read/read-only, no user rows.
-Catalog evidence covers the five production roles, privilege flags, transitive
-membership, relevant role settings, and effective DB/schema/relation/sequence/
-column/routine/type privileges including grant options. It does not prove RLS
-policy behavior or arbitrary executable routine semantics. Catalog completeness
-and PostgreSQL version/role/tool compatibility must be verified in an isolated
-PostgreSQL pilot before activation. A matching DDL hash alone is not an ACL pass.
+Catalog evidence covers the five production roles, privilege flags, the entire
+cluster-wide role inventory and direct membership graph (including grantor,
+ADMIN, INHERIT and SET options), the full directional matrix of effective
+MEMBER/USAGE/SET/ADMIN paths, global and current-database role settings, and
+DB/schema/relation/sequence/column/routine/type privileges including grant
+options. PostgreSQL 16+ is required for separate membership options. Global
+role/edge changes deliberately invalidate the pin even if they appear unrelated;
+implicit provider/owner memberships must be independently reviewed at bootstrap.
+Global parameter ACL grants (including PUBLIC and grant option) and effective
+SET/ALTER SYSTEM with grant-option rights are captured across all roles and
+all visible settings plus explicit custom parameter ACLs. Partial matrices,
+missing fields, stale pins or unsafe cross-protected-role membership stop.
+The effective ACL format is **`ulc-release-effective-acl-v2`**; V1 cannot be
+accepted or silently promoted. This does not prove RLS policy behavior or
+arbitrary executable routine semantics. Catalog completeness and native
+PostgreSQL tool/role compatibility must still be verified before activation.
+A matching DDL hash alone is not an ACL pass.
 
 The provider target/runtime digest format is newly defined here. Bootstrap must
 independently review and establish those exact canonical fingerprints plus the
-receipt-bound ACL pin; a candidate-generated fixture cannot establish trust.
+receipt-bound ACL V2 pin (`effectiveAclFormat`, `effectiveAclSha256`,
+`receiptSha256`, `databaseTargetSha256`); a candidate-generated fixture cannot establish trust.
 The existing receipt's schema dump format, including tool version/options and
 outer restriction-envelope normalization, is unchanged. No historical receipt
 can be rewritten to manufacture these pins. Standalone inspector/observer
@@ -59,6 +71,4 @@ disposable Git repository with the exact replay SQL inventory, verify the
 orchestration, request budget, credential handling, fail-closed drift checks
 and blocked release state. Synthetic command responses are NOT live evidence or
 an actual PostgreSQL execution of the metadata SQL. Existing production gates
-and CI workflows are untouched. Remaining before activation: isolated real
-PostgreSQL catalog query test, real protected read-only provider/database pilot,
-independently approved trust/receipt bootstrap, and independent CRITICAL review.
+and CI workflows are untouched. The opt-in isolated regression script `tooling/ulc-linz-release-live-database.isolated.mjs` executes the exact production catalog SQL using an ephemeral PGlite/PostgreSQL engine (set `ULC_ISOLATED_PGLITE_MODULE` to the absolute entry of the already installed PGlite package and run with Node). It exercises direct/transitive inbound memberships, SET/ADMIN/INHERIT changes, raw and effective parameter ACLs (PUBLIC, group and custom parameter), unchanged signed-pin rejection, and the previous read-only/role/object tests. Native pg_dump/psql/TLS, actual protected read-only provider/database pilot, independently approved trust/receipt bootstrap and independent CRITICAL re-review remain required before activation.
