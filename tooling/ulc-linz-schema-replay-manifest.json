@@ -1,0 +1,371 @@
+{
+  "format": "ulc-schema-replay-v1",
+  "entries": [
+    {
+      "path": "packages/identity/drizzle/0000_appbasis_identity_foundation.sql",
+      "sha256": "65d5cd10f922479683d28e63efab2d23bbcc240946e7e2addcff5646d1e82360",
+      "mode": "sql",
+      "owner": "identity"
+    },
+    {
+      "path": "packages/identity/drizzle/0001_appbasis_identity_foundation.sql",
+      "sha256": "4e74c915e15822dcc6ebeeebf8ed68bbfb0fbf075749aea4c0c20a60c9b84a6c",
+      "mode": "sql",
+      "owner": "identity"
+    },
+    {
+      "path": "packages/identity/drizzle/0002_appbasis_identity_provisioning_audit.sql",
+      "sha256": "781bf82ac17fd82c7859ea6313eb9283c85bc0872f5b351a6d79668a058a5a9b",
+      "mode": "sql",
+      "owner": "identity"
+    },
+    {
+      "path": "packages/permissions/migrations/0000_appbasis_permissions_foundation.sql",
+      "sha256": "6d3b8c3e2c35e1cedae2ebd6a2df0be1b8160a3d47db027b4783f4fd46ff88d9",
+      "mode": "sql",
+      "owner": "permissions"
+    },
+    {
+      "path": "packages/permissions/migrations/0001_appbasis_permission_role_lifecycle.sql",
+      "sha256": "5f62a224aafe7681a2d3a6811d878e4ab43bde1a46f7d431982d70568a1e3020",
+      "mode": "sql",
+      "owner": "permissions"
+    },
+    {
+      "path": "packages/permissions/migrations/0002_appbasis_permission_administration_audit.sql",
+      "sha256": "2edafe743ad64ce7157817a7a23ea9ae248dfe7c55d5a069d9e266d5ffe20342",
+      "mode": "sql",
+      "owner": "permissions"
+    },
+    {
+      "path": "packages/permissions/migrations/0003_appbasis_principal_permission_administration_audit.sql",
+      "sha256": "00dd19df0a56156328b4e97eb322c911835387f8a92d9a0722d52ac50ebaddd5",
+      "mode": "sql",
+      "owner": "permissions"
+    },
+    {
+      "path": "modules/athletes/migrations/0000_appbasis_athletes_foundation.sql",
+      "sha256": "e58a33918bf171a44ba598d68ee615caa4cf1c6f584b46fdd43ae05fe08e9592",
+      "mode": "sql",
+      "owner": "athletes"
+    },
+    {
+      "path": "modules/athletes/migrations/0001_appbasis_athletes_deletion_markers.sql",
+      "sha256": "4523759a3a7426063b2f696d34568541bc6a3b421ae9dab33c6c8a28cf15d6e6",
+      "mode": "sql",
+      "owner": "athletes"
+    },
+    {
+      "path": "modules/athletes/migrations/0002_appbasis_athlete_contacts.sql",
+      "sha256": "7733ef52034ed8809a6b858093033f487829811bde4dddf17e4eaaa2194db8bd",
+      "mode": "sql",
+      "owner": "athletes"
+    },
+    {
+      "path": "modules/athletes/migrations/0003_appbasis_training_group_attendance_mode.sql",
+      "sha256": "c9425dfe59078e7dd9ee3bbb84846476fc51e6f6077f26a0a09b12470992c7b3",
+      "mode": "sql",
+      "owner": "athletes"
+    },
+    {
+      "path": "modules/exercise-catalog/migrations/0000_appbasis_exercise_catalog_foundation.sql",
+      "sha256": "1149ff1b9f334c5c02928addcd321491a6bb697232f24d43f0f4991a525de927",
+      "mode": "sql",
+      "owner": "exercise-catalog"
+    },
+    {
+      "path": "modules/exercise-catalog/migrations/0001_appbasis_exercise_catalog_tenant_identity.sql",
+      "sha256": "564eb39f2ea07bfc6ea24b8185939564ae3898fe54cad13e2de001c9025c0730",
+      "mode": "sql",
+      "owner": "exercise-catalog"
+    },
+    {
+      "path": "modules/exercise-catalog/migrations/0002_appbasis_exercise_catalog_parity.sql",
+      "sha256": "7f2404d60845fa9b9db554199a020dc4abfcc7172a253b1391360f95cfb1022f",
+      "mode": "sql",
+      "owner": "exercise-catalog"
+    },
+    {
+      "path": "modules/exercise-catalog/migrations/0003_appbasis_exercise_catalog_private_media_delete_state.sql",
+      "sha256": "2b5aa6da9cc9adeaf139b524d4293194ad68134f51e5962f4f57cae3779f6a7f",
+      "mode": "sql",
+      "owner": "exercise-catalog"
+    },
+    {
+      "path": "modules/exercise-catalog/migrations/0004_appbasis_exercise_catalog_subject_lifecycle.sql",
+      "sha256": "d07d73c27c9a11a19437ae6edcbb8d5fe21c3290887b33982e95370732ad3672",
+      "mode": "sql",
+      "owner": "exercise-catalog"
+    },
+    {
+      "path": "modules/exercise-catalog/migrations/0005_appbasis_exercise_catalog_subject_deletion_write_fence.sql",
+      "sha256": "73e7b49a480fdbe5f3cdb9f8c63bb5411072d57298a894e2e2ba666ab4b7c72e",
+      "mode": "sql",
+      "owner": "exercise-catalog"
+    },
+    {
+      "path": "modules/training-blocks/migrations/0000_appbasis_training_blocks_foundation.sql",
+      "sha256": "29ac9b5a9800bc1f813c752eeb16dd6bb13edeb259bb6896aabf2b761efb689c",
+      "mode": "sql",
+      "owner": "training-blocks"
+    },
+    {
+      "path": "modules/training-blocks/migrations/0001_appbasis_training_blocks_parity_metadata.sql",
+      "sha256": "5547b26087efc9ee5032a238e68474595ae8f04dd29e980f69394d50e922f690",
+      "mode": "sql",
+      "owner": "training-blocks"
+    },
+    {
+      "path": "modules/training-blocks/migrations/0002_appbasis_training_block_multi_audience.sql",
+      "sha256": "1dab4317ea8e74cb81e1f1235568b2563e0a06ff18cffb8c4359fff385195c69",
+      "mode": "sql",
+      "owner": "training-blocks"
+    },
+    {
+      "path": "modules/training-blocks/migrations/0003_appbasis_training_block_category.sql",
+      "sha256": "5e10dce06011bd38f5d7c36c31e43df41321850884f9a776aa4535c1e3e3adcd",
+      "mode": "sql",
+      "owner": "training-blocks"
+    },
+    {
+      "path": "modules/training-blocks/migrations/0004_appbasis_training_block_favorite_deletion.sql",
+      "sha256": "9d6f75f54878b08ca4114843c79f909e34f9c931bae76ec091192d48ba301ac2",
+      "mode": "sql",
+      "owner": "training-blocks"
+    },
+    {
+      "path": "modules/training-blocks/migrations/0005_appbasis_training_block_usage_subject.sql",
+      "sha256": "b60136ab6cba4515dce2c2b43ef29f1cf7708f6f42216ce338f608a221377c4b",
+      "mode": "sql",
+      "owner": "training-blocks"
+    },
+    {
+      "path": "modules/training-blocks/migrations/0006_appbasis_training_block_usage_subject_tombstone_guard.sql",
+      "sha256": "773fa24525f77ee34b29d01510359e852a6a9738fb0062f8d90f346e188ec43b",
+      "mode": "sql",
+      "owner": "training-blocks"
+    },
+    {
+      "path": "modules/training-documentation/migrations/0000_appbasis_training_documentation_foundation.sql",
+      "sha256": "2e27856aaa6b3d3416b71874d48abe1e11673a19e657e49f4c416539f74488ed",
+      "mode": "sql",
+      "owner": "training-documentation"
+    },
+    {
+      "path": "modules/training-documentation/migrations/0001_appbasis_training_documentation_subject_deletion.sql",
+      "sha256": "aedf341a6bfbb742770881e9a2bd41158371bac54109e7b41922b8602c0f538f",
+      "mode": "sql",
+      "owner": "training-documentation"
+    },
+    {
+      "path": "modules/training-documentation/migrations/0002_unplanned_training_documentation.sql",
+      "sha256": "ec285aacdcaebf09f14e2e2bb8df78f723c2493e40eb354f97640bc2c00a0bd3",
+      "mode": "sql",
+      "owner": "training-documentation"
+    },
+    {
+      "path": "modules/training-plans/migrations/0000_appbasis_training_plans_foundation.sql",
+      "sha256": "88aaabbcd9192d567b614951cd210b812a07c5d07517f9fe4a4756df20bddf09",
+      "mode": "sql",
+      "owner": "training-plans"
+    },
+    {
+      "path": "modules/training-plans/migrations/0001_appbasis_training_plan_subject_deletion.sql",
+      "sha256": "4c3185b567ddfda6202a83a03ef1cb04867107aee6b07006f1f795e62eb6347a",
+      "mode": "sql",
+      "owner": "training-plans"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0000_ulc_linz_lifecycle_scope.sql",
+      "sha256": "48f16493460aece8d5968fa1a8e13a94978acd148dec5561cf2e5d8584bbd74b",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0001_ulc_linz_retention_deletion_claim.sql",
+      "sha256": "ccc9716fc8d496e86d89a031313461af1cb1635ea6897eb3f46f475d754cfacd",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0002_ulc_linz_security_event_log.sql",
+      "sha256": "77de2cf8e8595bc5f0e502ba6f580e05d68e375cc04264a8f12893fcbbb648d1",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0003_ulc_linz_security_event_access.sql",
+      "sha256": "53a04446fa4e31e6a9b6794d7c7d13b6e5f354008ae0198290bef58705fcdfe6",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0004_ulc_linz_training_sessions.sql",
+      "sha256": "f5be6266922716eb5bc64cb5ee348fb85f1d6fe68e2d48c47b79085241d32259",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0005_ulc_linz_trainer_identity_audit.sql",
+      "sha256": "7e22839b88da4462e8b4a17572b1de5dd9345be0ee7131def62f7349a180d930",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0006_ulc_linz_training_module_groups.sql",
+      "sha256": "e4ebc88a8517a95b97133dffb504312983db43507b8861ba823194713e077250",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0007_ulc_linz_exercise_catalog.sql",
+      "sha256": "941b7fe5c376c9fc38178006ab163883aad9fe6d51e709ef85d5e4a071115953",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0008_ulc_linz_session_registration.sql",
+      "sha256": "fc4747bd8c1aa26b25ee2a66da3b99e209405b2cf64c88482bfbb77a6b9edc31",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0009_ulc_linz_functionary_role.sql",
+      "sha256": "16094632cbd51917be709b5507e644a8e42b13e223f350903510c026d777dfe6",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0010_ulc_linz_registration_notes.sql",
+      "sha256": "9fec144a56f0ea4c3930e88aa6d24f46c3bdcbae48a6ab563b0d7fe6eedf333a",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0011_ulc_linz_youth_training_content.sql",
+      "sha256": "a7a0d8829e7f5ec69b64dac4e9e2c167294db412e1cd5e89380a3c5723f98044",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0012_ulc_linz_youth_training_catalog.sql",
+      "sha256": "6159d1e874790f26ccfdb22d15489fe465a0fd8cb7c2456bf21fa2fcf1f9ca88",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0013_ulc_linz_youth_categories.sql",
+      "sha256": "b9b2726356b5ea7c0e93bd2b62cccaa501229b2c4256ed9f380be9205ac89ffc",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0014_ulc_linz_youth_group_categories.sql",
+      "sha256": "28ad450227084533552289b0533b75b7c7020fa778de82df0113e17935841eb8",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0015_ulc_linz_training_trainer_attendance.sql",
+      "sha256": "6b32c712400a98c0542bc38e5d474f645abc74148d79db5724254a54767c39c1",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0016_ulc_linz_registration_calendar.sql",
+      "sha256": "38320d0bce06d3471d0abb9d3bbf0e12f306304173d33630f854dd6bf5e127d6",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0017_ulc_linz_training_subject_write_fence.sql",
+      "sha256": "a9d1b2eff4125365ed1f92ec099f03446ce1fe95b00a82a166fd2cda5b933656",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0018_ulc_linz_training_subject_isolation_reconciliation.sql",
+      "sha256": "eaf9db38ee5df1181df9afb8fd5cec56669c7f17fef25b6adfbb752a10ee461e",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0019_ulc_linz_video_measurements.sql",
+      "sha256": "2ce56ef9659a52b6600382f9beabf8535af6aa9aa47ece4d64ac5afccd2fff7a",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0020_ulc_linz_videolab_athlete_selection.sql",
+      "sha256": "2db7f68630d99c47366ca2f16f1d2929920ad45e31bd7b31772f66278f199974",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0021_ulc_linz_videolab_statistics_permission.sql",
+      "sha256": "8dbb7bdc06d51d078d6eb38e37620557f8aa9c358843b45c53200b02a2d77148",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0022_ulc_linz_videolab_distance.sql",
+      "sha256": "0f8aae0e7521e1327fdfb0bca4f0d11b98bb592ca4d8a2aeb42d5cb689ccbe12",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "apps/ulc-linz/migrations/0023_ulc_linz_permission_profile_catalog.sql",
+      "sha256": "c153b9304cee6df493b92d8f999452b82a1930730fae5e76d8d36f8cc3807eed",
+      "mode": "sql",
+      "owner": "ulc-linz-lifecycle"
+    },
+    {
+      "path": "tooling/ulc-linz-t29-exercise-options-migration.sql",
+      "sha256": "312719e002b925c12acd22589d1ad691b9a6f9a5604c17d69f2a1b10f699d10b",
+      "mode": "t29-shape",
+      "owner": null
+    },
+    {
+      "path": "apps/ulc-linz/proposals/t52/migrations/training-plans-v3/0002_appbasis_training_plan_individual_sets.sql",
+      "sha256": "77175d869b6d19e2aff5d5aaaa192837b6cca36e61772a0dabc48b5bd9645b16",
+      "mode": "sql",
+      "owner": null
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap13/training-plans-v4.sql",
+      "sha256": "fe6c383902f61c6911cbe06e829dd5e67004efde95255743e670dff8a1ce4663",
+      "mode": "sql",
+      "owner": null
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap13/training-blocks-v8.sql",
+      "sha256": "2b3f2330f959edc6d071d778c0791005f20bc043fd4863495c137c4dd35ea16b",
+      "mode": "sql",
+      "owner": null
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap14/migrations/0024_ulc_linz_irrgeher_staff_permission.sql",
+      "sha256": "e63db94f25cfb103fc56b2f2a9e52cc56be60c8b0e99a2bea6be1431b7944102",
+      "mode": "data-only",
+      "owner": null
+    },
+    {
+      "path": "apps/ulc-linz/proposals/ap15/migrations/0025_ulc_linz_masterdata_review.sql",
+      "sha256": "786147c948144c3f4a6159c290f24ed40e3df8fb62ed1851d6842625de32242e",
+      "mode": "sql",
+      "owner": null
+    },
+    {
+      "path": "apps/ulc-linz/proposals/athlete-module-access/migrations/0026_ulc_linz_athlete_module_scope.sql",
+      "sha256": "bb03601ca8ff4111292696698f5ba3a8b4fa5fe378eb92de8f87260a1de63837",
+      "mode": "sql",
+      "owner": null
+    },
+    {
+      "path": "apps/ulc-linz/proposals/athlete-module-access-v28/migrations/0027_ulc_linz_athlete_module_delegation.sql",
+      "sha256": "2bf7137dfbbaaeb78128b241caf088a028bb1860c3c91942868d3067ab17a95a",
+      "mode": "sql",
+      "owner": null
+    }
+  ]
+}
