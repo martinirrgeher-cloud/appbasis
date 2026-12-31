@@ -228,3 +228,88 @@ test("QA-04 exact functional squash reuses only proven compiler steps and otherw
     git("reset","--hard",base);write(file,"changed");write("package.json","{}");assert.equal(typecheckCandidate({...input,head:commitChanges()}),null);
   }finally{rmSync(cwd,{recursive:true,force:true});}
 });
+
+test("N4 native CI scope runs for sole shared-contract change and all release dependencies", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const job = workflow.split("  identity-postgres-e2e:")[1].split("  quality-gate:")[0];
+  const steps = job.split("      - name: N4 native PostgreSQL TLS and schema/ACL regression (disposable database)\n");
+  assert.equal(steps.length, 2);
+  const step = steps[1].split("\n      - name:")[0];
+  assert.doesNotMatch(step, /^\s+if:/m);
+  const script = step.split("        run: |\n")[1].split("\n")
+    .map(line => line.startsWith("          ") ? line.slice(10) : line).join("\n");
+  const dir = mkdtempSync(join(tmpdir(), "n4-native-scope-"));
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const relevant = [
+    "tooling/ulc-linz-m5-protected-object-contract.mjs",
+    "tooling/ulc-linz-release-live-native.mjs",
+    "tooling/ulc-linz-release-live-database.mjs",
+    "tooling/ulc-linz-release-live-runner.mjs",
+    "tooling/ulc-linz-release-live-target.mjs",
+    "tooling/ulc-linz-release-live-diagnostics.mjs",
+    "tooling/ulc-linz-release-live-database.isolated.mjs",
+    "tooling/ulc-linz-release-live-catalog.fixture.mjs",
+    "tooling/ulc-linz-release-live-preflight.mjs",
+    "tooling/ulc-linz-release-preflight.mjs",
+    "tooling/ulc-linz-release-github-evidence.mjs",
+    "tooling/ulc-linz-release-git-source.mjs",
+    "tooling/ulc-linz-release-attested-inputs.mjs",
+    "tooling/ulc-linz-release-shadow-plan.mjs",
+    "tooling/appbasis-release-v2-risk.mjs",
+    "tooling/ulc-linz-schema-dump-contract.mjs",
+    "tooling/ulc-linz-schema-replay-contract.mjs",
+    "tooling/ulc-linz-schema-replay-manifest.json",
+    ".github/workflows/ci.yml",
+  ];
+  const unrelated = "apps/ulc-linz/worker/design-system.ts";
+  const selected = "N4_NATIVE_SELECTED_FIXTURE";
+  const skipped = "N4 native regression not affected by this source diff.";
+  const run = (base, head, expected, label) => {
+    // Execute the actual workflow shell with Git in a disposable repository;
+    // stub only the expensive native PostgreSQL runner, not the selector.
+    const stub = 'node() { [[ "$#" -eq 2 && "$1" == "tooling/ulc-linz-release-live-native.mjs" && "$2" == "--isolated-ci" ]] || return 99; echo N4_NATIVE_SELECTED_FIXTURE; }\n';
+    const result = spawnSync("bash", ["-c", stub + script], {
+      cwd: dir, encoding: "utf8",
+      env: { ...process.env, N4_TEST_BASE: base, N4_TEST_HEAD: head },
+    });
+    assert.equal(result.status, 0, label + ": " + result.stderr);
+    assert.equal(result.stdout.trim(), expected, label);
+  };
+  try {
+    git("init", "--quiet");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "user.name", "N4 scope fixture");
+    for (const path of [...relevant, unrelated]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), "baseline\n");
+    }
+    git("add", ".");
+    git("commit", "--quiet", "-m", "baseline");
+    const base = git("rev-parse", "HEAD");
+    for (const path of [...relevant, unrelated]) {
+      git("reset", "--hard", base);
+      writeFileSync(join(dir, path), "changed\n");
+      git("add", "--", path);
+      git("commit", "--quiet", "-m", "change exactly one file");
+      const head = git("rev-parse", "HEAD");
+      assert.equal(git("diff", "--name-only", base, head), path);
+      if (path !== unrelated) {
+        assert.equal(classifyUlcScope({ event: "pull_request", base, head, cwd: dir }), "full", path);
+      }
+      run(base, head, path === unrelated ? skipped : selected, path);
+    }
+    run(base, base, skipped, "empty diff");
+    run("invalid", base, selected, "invalid base");
+    run("f".repeat(40), base, selected, "unavailable base");
+    git("reset", "--hard", base);
+    git("mv", relevant[0], "renamed-contract.mjs");
+    git("commit", "--quiet", "-m", "rename shared contract");
+    run(base, git("rev-parse", "HEAD"), selected, "rename shared contract out of scope");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

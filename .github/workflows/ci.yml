@@ -197,7 +197,11 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$N4_TEST_BASE" =~ ^[a-f0-9]{40}$ && "$N4_TEST_HEAD" =~ ^[a-f0-9]{40}$ ]] &&
-             git diff --quiet "$N4_TEST_BASE" "$N4_TEST_HEAD" -- 'tooling/ulc-linz-release-live-*.mjs' tooling/ulc-linz-schema-dump-contract.mjs .github/workflows/ci.yml; then
+             git diff --quiet --no-renames "$N4_TEST_BASE" "$N4_TEST_HEAD" -- \
+               'tooling/ulc-linz-release-*.mjs' 'tooling/ulc-linz-schema-*.mjs' \
+               tooling/ulc-linz-schema-replay-manifest.json \
+               tooling/ulc-linz-m5-protected-object-contract.mjs \
+               tooling/appbasis-release-v2-risk.mjs .github/workflows/ci.yml; then
             echo "N4 native regression not affected by this source diff."
           else
             node tooling/ulc-linz-release-live-native.mjs --isolated-ci
