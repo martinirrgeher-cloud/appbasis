@@ -1,5 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {inspectReleaseLiveTarget,inspectReleaseTargetFingerprint,inspectReleaseBootstrapTarget,observeReleaseLiveTarget,observeReleaseBootstrap} from "./ulc-linz-release-live-target.mjs";
 const id=n=>n.repeat(32),sha=n=>n.repeat(40),uuid=n=>`${n.repeat(8)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(12)}`;
 const result=result=>({success:true,result});
@@ -109,4 +110,13 @@ test("bootstrap diagnostics differentiate independent build, version and databas
   const f=bootstrapFixture();f.anchor[field]=value;
   assert.throws(()=>inspectReleaseBootstrapTarget(f),e=>liveFailureDetail(e)===code);
  }
+});
+
+test("production provider role digests bind app and audit origin independently without raw role names",()=>{
+ const f=fixture(),proof=inspectReleaseLiveTarget(f);
+ const digest=name=>createHash("sha256").update(JSON.stringify({format:"ulc-release-db-role-v1",name})).digest("hex");
+ assert.equal(proof.productionApplicationRoleSha256,digest("app"));
+ assert.equal(proof.productionSecurityRoleSha256,digest("audit"));
+ f.second.production.origins[1].result.origin.user="another-fixture-audit";
+ assert.throws(()=>inspectReleaseLiveTarget(f),/STOP/);
 });

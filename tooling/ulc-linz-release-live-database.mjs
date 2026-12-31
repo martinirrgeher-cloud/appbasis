@@ -12,19 +12,26 @@ const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 const match=(re,v)=>typeof v==="string"&&re.test(v);
 const object=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
-const roles=["neondb_owner","ulc_linz_application","ulc_linz_backup","ulc_linz_protected_retention","ulc_linz_security_log"];
-const scopedRoles=roles.slice(1);
-const ACL_FORMAT="ulc-release-effective-acl-v2";
+// Fixed database roles come from the existing AP13/V27 and M5 security
+// role-binding contracts. Security login names are credential-specific, not
+// hard-coded: the catalog must prove their exact distinct group memberships.
+const roles=["neondb_owner","ulc_linz_application","ulc_linz_backup","ulc_linz_protected_retention"];
+const securityGroups=["ulc_linz_security_event_ingest","ulc_linz_security_event_cleanup","ulc_linz_security_event_read"];
+const requiredRoles=[...roles,...securityGroups];
+const ACL_FORMAT="ulc-release-effective-acl-v3";
+const roleIdentity=name=>hash({format:"ulc-release-db-role-v1",name});
 const roleFlags=["rolsuper","rolinherit","rolcreaterole","rolcreatedb","rolcanlogin","rolreplication","rolbypassrls"];
 const parameterPrivileges=["SET","ALTER SYSTEM","SET WITH GRANT OPTION","ALTER SYSTEM WITH GRANT OPTION"];
-const roleSql=roles.map(n=>"'"+n+"'").join(",");
+const roleSql=requiredRoles.map(n=>"'"+n+"'").join(",");
 // Metadata only, never application rows or password hashes. Includes effective
 // privileges, grant options, global role graph and effective parameter ACLs. DDL
 // (including policies, ownership and direct ACL) is separately dump-bound.
 // This is an ACL fingerprint, not a proof of row-level authorization behavior.
 const QUERY=`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 WITH all_roles AS (SELECT oid,rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls,rolconnlimit,rolvaliduntil FROM pg_catalog.pg_roles),
-selected AS (SELECT * FROM all_roles WHERE rolname IN (${roleSql})),
+selected AS (SELECT r.* FROM all_roles r WHERE r.rolname IN (${roleSql})
+ OR (r.rolcanlogin AND r.oid IN (SELECT e.member FROM pg_catalog.pg_auth_members e JOIN all_roles g ON g.oid=e.roleid
+ WHERE g.rolname IN (${securityGroups.map(n=>"'"+n+"'").join(",")})))),
 parameters AS (SELECT name FROM pg_catalog.pg_settings UNION SELECT parname FROM pg_catalog.pg_parameter_acl),
 parameter_rights AS (SELECT r.rolname,p.name,jsonb_object_agg(priv,pg_catalog.has_parameter_privilege(r.oid,p.name,priv) ORDER BY priv) AS privileges FROM all_roles r CROSS JOIN parameters p CROSS JOIN unnest(ARRAY['SET','ALTER SYSTEM','SET WITH GRANT OPTION','ALTER SYSTEM WITH GRANT OPTION']) priv GROUP BY r.rolname,p.name),
 role_paths AS (SELECT a.rolname AS member,b.rolname AS target,pg_catalog.pg_has_role(a.oid,b.oid,'MEMBER') AS member_path,pg_catalog.pg_has_role(a.oid,b.oid,'USAGE') AS usage_path,pg_catalog.pg_has_role(a.oid,b.oid,'SET') AS set_path,pg_catalog.pg_has_role(a.oid,b.oid,'MEMBER WITH ADMIN OPTION') AS admin_path FROM all_roles a CROSS JOIN all_roles b WHERE a.oid<>b.oid),
@@ -61,10 +68,10 @@ function connectionIdentity(connection){
   return {host,port,database,user};
 }
 function proofIdentity(connection){const {host,port,database}=connectionIdentity(connection);return hash({format:"ulc-release-database-target-v1",host,port,database});}
-function roleDigest(report,identity){
+function roleDigest(report,identity,provider){
   stop(object(report)&&report.database===identity.database&&report.user===identity.user&&report.readOnly===true&&
-    match(/^[0-9]{6}$/,report.version)&&Number(report.version)>=160000&&Array.isArray(report.roles)&&report.roles.length===roles.length&&
-    Array.isArray(report.roleInventory)&&report.roleInventory.length>=roles.length&&report.roleInventory.length<=256&&
+    match(/^[0-9]{6}$/,report.version)&&Number(report.version)>=160000&&Array.isArray(report.roles)&&report.roles.length===requiredRoles.length+securityGroups.length&&
+    Array.isArray(report.roleInventory)&&report.roleInventory.length>=requiredRoles.length+securityGroups.length&&report.roleInventory.length<=256&&
     Array.isArray(report.membershipEdges)&&Array.isArray(report.memberships)&&Array.isArray(report.roleSettings)&&Array.isArray(report.rights)&&report.rights.length>0&&
     Array.isArray(report.parameters)&&Array.isArray(report.parameterAcls)&&Array.isArray(report.parameterRights),"incomplete read-only catalog evidence");
   const inventory=new Map();
@@ -74,9 +81,10 @@ function roleDigest(report,identity){
   }
   const seen=new Set();
   for(const row of report.roles){
-    stop(roles.includes(row?.rolname)&&!seen.has(row.rolname)&&inventory.has(row.rolname)&&hash(row)===hash(inventory.get(row.rolname)),"invalid protected role inventory");seen.add(row.rolname);
-    if(scopedRoles.includes(row.rolname))stop(row.rolcanlogin&&!row.rolsuper&&!row.rolcreaterole&&!row.rolcreatedb&&!row.rolreplication&&!row.rolbypassrls,"privileged application role");
+    stop(!seen.has(row?.rolname)&&inventory.has(row.rolname)&&hash(row)===hash(inventory.get(row.rolname)),"invalid protected role inventory");seen.add(row.rolname);
+    if(row.rolname!==roles[0])stop(row.rolcanlogin===!securityGroups.includes(row.rolname)&&!row.rolsuper&&!row.rolcreaterole&&!row.rolcreatedb&&!row.rolreplication&&!row.rolbypassrls,"privileged application role");
   }
+  stop(requiredRoles.every(name=>seen.has(name)),"invalid protected role inventory");
   const edges=new Set(),paths=new Map();
   for(const row of report.membershipEdges){
     stop(Array.isArray(row)&&row.length===6,"malformed role membership edge");
@@ -87,12 +95,45 @@ function roleDigest(report,identity){
     stop(Array.isArray(row)&&row.length===6,"malformed effective membership path");
     const key=JSON.stringify(row.slice(0,2));
     stop(row.length===6&&inventory.has(row[0])&&inventory.has(row[1])&&row[0]!==row[1]&&row.slice(2).every(v=>typeof v==="boolean")&&!paths.has(key),"malformed effective membership path");
-    stop(!(scopedRoles.includes(row[0])&&roles.includes(row[1])&&row.slice(2).some(Boolean)),"unsafe cross-role membership");paths.set(key,row);
+    paths.set(key,row);
   }
   stop(paths.size===inventory.size*(inventory.size-1)&&report.membershipEdges.every(row=>paths.get(JSON.stringify(row.slice(0,2)))?.[2]===true),"incomplete direct or transitive role membership coverage");
+  // Resolve each distinct login through its single direct M5 role binding.
+  // Never infer a login from its name or accept a group as a login. Owner
+  // administration edges are retained in the fingerprint but not login bindings.
+  const loginGroups=new Map();
+  for(const group of securityGroups){
+    const members=report.membershipEdges.filter(e=>e[1]===group&&e[0]!==roles[0]);
+    stop(members.length===1,"invalid security group membership");
+    const [login,,,_admin,inherit,set]=members[0],flags=paths.get(JSON.stringify([login,group]));
+    stop(seen.has(login)&&!requiredRoles.includes(login)&&!loginGroups.has(login)&&
+      inventory.get(login)?.rolcanlogin===true&&_admin===false&&inherit===true&&set===true&&
+      flags?.slice(2).every((v,i)=>v===[true,true,true,false][i])&&
+      report.membershipEdges.filter(e=>e[0]===login).length===1,"invalid security login membership");
+    loginGroups.set(login,group);
+  }
+  stop(seen.size===requiredRoles.length+loginGroups.size&&[...seen].every(name=>requiredRoles.includes(name)||loginGroups.has(name)),"invalid protected role inventory");
+  for(const row of report.memberships){
+    if(row[0]!==roles[0]&&seen.has(row[0])&&seen.has(row[1])&&loginGroups.get(row[0])!==row[1])
+      stop(!row.slice(2).some(Boolean),"unsafe cross-role membership");
+  }
+  if(provider!==undefined){
+    const ingest=[...loginGroups].find(([,group])=>group===securityGroups[0])?.[0];
+    stop(provider?.productionApplicationRoleSha256===roleIdentity(roles[1])&&provider?.productionSecurityRoleSha256===roleIdentity(ingest),"security login differs from provider origin");
+  }
   stop(report.roleSettings.every(row=>Array.isArray(row)&&row.length===3&&(row[0]===""||inventory.has(row[0]))&&(row[1]===""||row[1]===identity.database)&&Array.isArray(row[2])&&row[2].every(v=>typeof v==="string")),"malformed role settings");
-  stop(report.rights.every(row=>Array.isArray(row)&&row.length===4&&roles.includes(row[0])&&typeof row[1]==="string"&&typeof row[2]==="string"&&object(row[3])&&Object.values(row[3]).every(v=>typeof v==="boolean")),"malformed effective privilege matrix");
-  for(const role of roles)stop(report.rights.some(row=>row[0]===role&&row[1]==="database")&&report.rights.some(row=>row[0]===role&&row[1]==="relation"),"missing role privilege coverage");
+  stop(report.rights.every(row=>Array.isArray(row)&&row.length===4&&seen.has(row[0])&&typeof row[1]==="string"&&typeof row[2]==="string"&&object(row[3])&&Object.values(row[3]).every(v=>typeof v==="boolean")),"malformed effective privilege matrix");
+  const matrices=new Map([...seen].map(role=>[role,new Map()]));
+  for(const [role,kind,name,privileges] of report.rights){
+    const records=matrices.get(role),key=JSON.stringify([kind,name]),fields=Object.keys(privileges).sort();
+    stop(!records.has(key)&&fields.length>0,"malformed effective privilege matrix");
+    records.set(key,JSON.stringify(fields));
+  }
+  const ownerMatrix=matrices.get(roles[0]);
+  for(const [role,matrix] of matrices){
+    stop(report.rights.some(row=>row[0]===role&&row[1]==="database")&&report.rights.some(row=>row[0]===role&&row[1]==="relation")&&
+      matrix.size===ownerMatrix.size&&[...ownerMatrix].every(([key,fields])=>matrix.get(key)===fields),"missing role privilege coverage");
+  }
   const params=new Set(report.parameters),aclNames=new Set(),paramRights=new Set();
   stop(params.size===report.parameters.length&&params.has("session_replication_role")&&report.parameters.every(n=>typeof n==="string"&&n.length>0),"missing or duplicate parameter inventory");
   for(const row of report.parameterAcls){
@@ -109,16 +150,16 @@ function roleDigest(report,identity){
   stop(paramRights.size===inventory.size*params.size,"incomplete effective parameter privilege coverage");
   return hash({format:ACL_FORMAT,version:report.version,roles:report.roles,roleInventory:report.roleInventory,membershipEdges:report.membershipEdges,memberships:report.memberships,roleSettings:report.roleSettings,rights:report.rights,parameters:report.parameters,parameterAcls:report.parameterAcls,parameterRights:report.parameterRights});
 }
-function captureProof(x,identity){
+function captureProof(x,identity,provider){
   const schema=inLiveScope("SCHEMA",()=>{try{return buildSchemaDumpContract(x);}catch{throw fixedLiveFailure("SCHEMA_DUMP_INVALID");}});
-  const effectiveAclSha256=inLiveScope("ACL",()=>roleDigest(x.catalog,identity));
+  const effectiveAclSha256=inLiveScope("ACL",()=>roleDigest(x.catalog,identity,provider));
   return {schema,effectiveAclSha256};
 }
 function check({connection,baseline,provider,aclTrust,first,second}){
   const identity=connectionIdentity(connection),databaseTargetSha256=proofIdentity(connection);
   stop(hex(baseline?.receiptSha256)&&hex(baseline.targetSha256)&&provider?.targetSha256===baseline.targetSha256&&provider.productionDatabaseSha256===databaseTargetSha256&&provider.productionVersion===baseline.activeWorkerVersion&&provider.productionBuildSha===baseline.sourceSha,"database target does not match observed Worker baseline");
   stop(aclTrust?.receiptSha256===baseline.receiptSha256&&aclTrust.databaseTargetSha256===databaseTargetSha256&&aclTrust.effectiveAclFormat===ACL_FORMAT&&hex(aclTrust.effectiveAclSha256),"missing independently approved ACL pin for receipt and database");
-  const a=inLiveScope("MEASUREMENT_1",()=>captureProof(first,identity)),b=inLiveScope("MEASUREMENT_2",()=>captureProof(second,identity)),comparison=inLiveScope("SCHEMA",()=>compareSchemaDumpContracts(baseline.schema?.contract,a.schema));
+  const a=inLiveScope("MEASUREMENT_1",()=>captureProof(first,identity,provider)),b=inLiveScope("MEASUREMENT_2",()=>captureProof(second,identity,provider)),comparison=inLiveScope("SCHEMA",()=>compareSchemaDumpContracts(baseline.schema?.contract,a.schema));
   stop(hash(a)===hash(b),"schema or effective ACL changed between reads");
   stop(comparison.shapeMatched&&comparison.ownerAclDdlMatched,"schema or direct owner/ACL DDL differs from receipt");
   stop(a.effectiveAclSha256===aclTrust.effectiveAclSha256,"effective ACL differs from protected pin");
@@ -169,7 +210,7 @@ function bootstrapCheck({connection,provider,anchor,first,second}){
   const databaseTargetSha256=proofIdentity(connection);
   stop(hex(anchor?.databaseTargetSha256)&&anchor.databaseTargetSha256===databaseTargetSha256&&provider?.productionDatabaseSha256===databaseTargetSha256&&provider.productionVersion===anchor.activeWorkerVersion&&provider.productionBuildSha===anchor.sourceSha,"unbound bootstrap database target");
   const identity=connectionIdentity(connection);
-  const a=inLiveScope("MEASUREMENT_1",()=>captureProof(first,identity)),b=inLiveScope("MEASUREMENT_2",()=>captureProof(second,identity));
+  const a=inLiveScope("MEASUREMENT_1",()=>captureProof(first,identity,provider)),b=inLiveScope("MEASUREMENT_2",()=>captureProof(second,identity,provider));
   stop(hash(a)===hash(b),"schema or effective ACL changed between bootstrap reads");
   return {databaseTargetSha256,...a,effectiveAclFormat:ACL_FORMAT};
 }

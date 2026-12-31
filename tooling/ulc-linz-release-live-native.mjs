@@ -57,11 +57,22 @@ ALTER DATABASE neondb OWNER TO neondb_owner;
 CREATE ROLE ulc_linz_application LOGIN;
 CREATE ROLE ulc_linz_backup LOGIN;
 CREATE ROLE ulc_linz_protected_retention LOGIN;
-CREATE ROLE ulc_linz_security_log LOGIN;
+CREATE ROLE ulc_linz_security_event_ingest NOLOGIN;
+CREATE ROLE ulc_linz_security_event_cleanup NOLOGIN;
+CREATE ROLE ulc_linz_security_event_read NOLOGIN;
+CREATE ROLE fixture_native_ingest LOGIN;
+CREATE ROLE fixture_native_cleanup LOGIN;
+CREATE ROLE fixture_native_read LOGIN;
+GRANT ulc_linz_security_event_ingest TO fixture_native_ingest WITH INHERIT TRUE, SET TRUE;
+GRANT ulc_linz_security_event_cleanup TO fixture_native_cleanup WITH INHERIT TRUE, SET TRUE;
+GRANT ulc_linz_security_event_read TO fixture_native_read WITH INHERIT TRUE, SET TRUE;
 SET ROLE neondb_owner;
 CREATE TABLE public.n4_fixture(id integer PRIMARY KEY, label text);
 GRANT SELECT ON public.n4_fixture TO ulc_linz_backup;
 GRANT SELECT, INSERT ON public.n4_fixture TO ulc_linz_application;
+GRANT INSERT ON public.n4_fixture TO ulc_linz_security_event_ingest;
+GRANT SELECT, DELETE ON public.n4_fixture TO ulc_linz_security_event_cleanup;
+GRANT SELECT ON public.n4_fixture TO ulc_linz_security_event_read;
 RESET ROLE;
 `);
   stage="CLIENT_WRAPPERS";
@@ -70,7 +81,7 @@ RESET ROLE;
   process.env.PATH=bin+":/usr/bin:/bin";
   const connection={host,port:5432,database:"neondb",user:"neondb_owner",password,caFile:ca};
   const anchor={sourceSha:"a".repeat(40),activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:hash({format:"ulc-release-database-target-v1",host,port:5432,database:"neondb"})};
-  const provider={providerReadPerformed:true,productionDatabaseSha256:anchor.databaseTargetSha256,productionVersion:anchor.activeWorkerVersion,productionBuildSha:anchor.sourceSha};
+  const provider={providerReadPerformed:true,productionDatabaseSha256:anchor.databaseTargetSha256,productionVersion:anchor.activeWorkerVersion,productionBuildSha:anchor.sourceSha,productionApplicationRoleSha256:hash({format:"ulc-release-db-role-v1",name:"ulc_linz_application"}),productionSecurityRoleSha256:hash({format:"ulc-release-db-role-v1",name:"fixture_native_ingest"})};
   stage="NATIVE_CAPTURE";
   // Synthetic provider transport drives the real bootstrap orchestration,
   // while all six PostgreSQL commands use the actual pinned native clients.
@@ -83,7 +94,7 @@ RESET ROLE;
     return {name,version,app,audit,worker:response({name,subdomain:{enabled:true,previews_enabled:false},references:{domains:[]}}),
       deployment:response({deployments:[{id:production?"dddddddd-dddd-dddd-dddd-dddddddddddd":"cccccccc-cccc-cccc-cccc-cccccccccccc",versions:[{version_id:version,percentage:100}]}]}),
       config:response({id:version,resources:{bindings:[{name:"HYPERDRIVE",type:"hyperdrive",id:app},{name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:audit},{name:"APPBASIS_BUILD_SHA",type:"plain_text",text:production?anchor.sourceSha:"c".repeat(40)},{name:"APPBASIS_BASE_URL",type:"plain_text",text:"https://"+name+".martin-irrgeher.workers.dev"}]}}),
-      origins:[origin(app,"ulc_linz_application"),origin(audit,"ulc_linz_security_log")]};
+      origins:[origin(app,"ulc_linz_application"),origin(audit,"fixture_native_ingest")]};
   }
   const workers=[worker(false),worker(true)];
   globalThis.fetch=async (url,options)=>{
@@ -116,6 +127,13 @@ RESET ROLE;
   let compared;try{compared=observeReleaseLiveDatabase({connection,baseline,provider:trustedProvider,aclTrust});}catch(error){detail=safeFailure("LIVE",error);throw error;}
   assert.equal(compared.databaseReadPerformed,true);assert.equal(compared.allowsRelease,false);assert.equal(compared.baselineAuthenticated,false);
   assert.equal(compared.effectiveAclSha256,result.effectiveAclSha256);
+  stage="NATIVE_SECURITY_ROLE_NEGATIVE";
+  checkSql("GRANT ulc_linz_security_event_read TO fixture_native_ingest WITH INHERIT TRUE, SET TRUE;");
+  assert.throws(()=>observeReleaseBootstrapDatabase({connection,provider,anchor}),error=>{
+    detail=safeFailure("LIVE",error);return detail==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:MEASUREMENT_1:ACL:INVALID_SECURITY_LOGIN_MEMBERSHIP"||detail==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:MEASUREMENT_1:ACL:INVALID_SECURITY_GROUP_MEMBERSHIP";
+  });
+  checkSql("REVOKE ulc_linz_security_event_read FROM fixture_native_ingest;");
+  detail="";
   stage="NATIVE_NEGATIVE_TLS";
   openssl(["req","-x509","-newkey","rsa:2048","-nodes","-keyout",join(dir,"wrong.key"),"-out",wrongCa,"-days","1","-subj","/CN=Untrusted fixture CA","-addext","basicConstraints=critical,CA:TRUE"]);
   assert.throws(()=>observeReleaseBootstrapDatabase({connection:{...connection,caFile:wrongCa},provider,anchor}),error=>{detail=safeFailure("LIVE",error);return detail==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:MEASUREMENT_1:SHAPE_DUMP:CLI_TLS";});
