@@ -7,7 +7,7 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {buildSchemaDumpContract} from "./ulc-linz-schema-dump-contract.mjs";
-import {inspectReleaseLiveDatabase,inspectReleaseBootstrapDatabase,observeReleaseBootstrapDatabase,inspectReleaseEffectiveAclFingerprint,observeReleaseLiveDatabase} from "./ulc-linz-release-live-database.mjs";
+import {RELEASE_LIVE_DATABASE_CATALOG_SQL,inspectReleaseLiveDatabase,inspectReleaseBootstrapDatabase,observeReleaseBootstrapDatabase,inspectReleaseEffectiveAclFingerprint,observeReleaseLiveDatabase} from "./ulc-linz-release-live-database.mjs";
 const dg=x=>x.repeat(64);
 const groups=["ulc_linz_security_event_ingest","ulc_linz_security_event_cleanup","ulc_linz_security_event_read"];
 const logins=["fixture_security_writer","fixture_security_cleaner","fixture_security_reader"];
@@ -223,4 +223,11 @@ process.stdout.write(fs.readFileSync(cmd==="psql"?${JSON.stringify(catalog)}:arg
  assert.throws(()=>inspectReleaseBootstrapDatabase(badSchema),e=>liveFailureDetail(e)==="MEASUREMENT_1:SCHEMA:SCHEMA_DUMP_INVALID");
  const badAcl=bootstrapFixture();badAcl.second.catalog.roles.pop();
  assert.throws(()=>inspectReleaseBootstrapDatabase(badAcl),e=>liveFailureDetail(e)==="MEASUREMENT_2:ACL:INCOMPLETE_READ_ONLY_CATALOG_EVIDENCE");
+});
+
+test("both SQL inventories keep composite object identities as unbounded text",()=>{
+  const sql=RELEASE_LIVE_DATABASE_CATALOG_SQL;
+  assert.equal((sql.match(/current_database\(\)::text AS name/g)||[]).length,2);
+  assert.match(sql,/SELECT 'schema',n\.nspname::text FROM pg_catalog\.pg_namespace/);
+  assert.match(sql,/SELECT s\.rolname,'schema',n\.nspname::text,p\.priv/);
 });

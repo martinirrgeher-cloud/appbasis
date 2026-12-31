@@ -12,18 +12,19 @@ import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {clientWrapper,N4_CLIENT_IMAGE,safeFailure} from "./ulc-linz-release-live-runner.mjs";
 import {observeReleaseBootstrapDatabase,observeReleaseLiveDatabase,inspectReleaseEffectiveAclFingerprint,RELEASE_LIVE_DATABASE_CATALOG_SQL as catalogQuery} from "./ulc-linz-release-live-database.mjs";
+import {cliFailure} from "./ulc-linz-release-live-diagnostics.mjs";
 import {observeReleaseBootstrap} from "./ulc-linz-release-live-target.mjs";
 
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const dir=mkdtempSync(join(tmpdir(),"n4-native-ci-")),name="n4-native-ci-"+randomBytes(8).toString("hex"),runId=String(process.pid);
 const dockerEnv={PATH:"/usr/bin:/bin",HOME:dir,LC_ALL:"C"};
-const docker=(args,{input,timeout=120000}={})=>execFileSync("/usr/bin/docker",args,{env:dockerEnv,input,timeout,maxBuffer:4*1024*1024,stdio:[input===undefined?"ignore":"pipe","pipe","pipe"]}).toString().trim();
+const docker=(args,{input,timeout=120000,maxBuffer=4*1024*1024}={})=>execFileSync("/usr/bin/docker",args,{env:dockerEnv,input,timeout,maxBuffer,stdio:[input===undefined?"ignore":"pipe","pipe","pipe"]}).toString().trim();
 const openssl=args=>execFileSync("/usr/bin/openssl",args,{env:dockerEnv,stdio:"ignore",timeout:30000});
 const password="fixture-only-native-N4";
 const ca=join(dir,"ca.pem"),key=join(dir,"ca.key"),server=join(dir,"server.pem"),serverKey=join(dir,"server.key"),csr=join(dir,"server.csr"),ext=join(dir,"server.ext"),wrongCa=join(dir,"wrong.pem"),bin=join(dir,"bin");
 let stage="START",started=false,detail="";
 const prevPath=process.env.PATH;
-const checkSql=sql=>docker(["exec","-i",name,"psql","-X","-U","postgres","-d","neondb","-v","ON_ERROR_STOP=1","-qAt"],{input:sql,timeout:30000});
+const checkSql=(sql,maxBuffer)=>docker(["exec","-i",name,"psql","-X","-U","postgres","-d","neondb","-v","ON_ERROR_STOP=1","-qAt"],{input:sql,timeout:30000,maxBuffer});
 try{
   assert.deepEqual(process.argv.slice(2),["--isolated-ci"]);
   assert.equal(process.env.GITHUB_ACTIONS,"true","existing GitHub CI only");
@@ -85,6 +86,7 @@ GRANT SELECT ON public.ulc_linz_security_event_log TO ulc_linz_security_event_re
 GRANT SELECT ON SEQUENCE public.ulc_linz_security_event_log_id_seq TO ulc_linz_backup;
 CREATE SCHEMA pgx;
 CREATE TABLE pgx.fixture(id integer);
+CREATE TABLE pgx.long_fixture_relation_name_for_composite_identity_regression_ab(id integer);
 RESET ROLE;
 `);
   stage="CLIENT_WRAPPERS";
@@ -95,18 +97,32 @@ RESET ROLE;
   const securityRoleTrust={cleanupRoleSha256:hash({format:"ulc-release-db-role-v1",name:"fixture_native_cleanup"}),readRoleSha256:hash({format:"ulc-release-db-role-v1",name:"fixture_native_read"})};
   const anchor={securityRoleTrust,sourceSha:"a".repeat(40),activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:hash({format:"ulc-release-database-target-v1",host,port:5432,database:"neondb"})};
   const provider={providerReadPerformed:true,productionDatabaseSha256:anchor.databaseTargetSha256,productionVersion:anchor.activeWorkerVersion,productionBuildSha:anchor.sourceSha,productionApplicationRoleSha256:hash({format:"ulc-release-db-role-v1",name:"ulc_linz_application"}),productionSecurityRoleSha256:hash({format:"ulc-release-db-role-v1",name:"fixture_native_ingest"})};
-  stage="NATIVE_CATALOG_SHAPE";
-  const catalog=JSON.parse(checkSql("SET ROLE neondb_owner; "+catalogQuery));
-  const baselinePin=inspectReleaseEffectiveAclFingerprint({connection,catalog,securityRoleTrust});
+  stage="NATIVE_CATALOG_READ";
+  let rawCatalog;try{rawCatalog=checkSql("SET ROLE neondb_owner; "+catalogQuery,32*1024*1024);}catch(error){detail=safeFailure("LIVE",cliFailure(error));throw error;}
+  stage="NATIVE_CATALOG_JSON";
+  const catalog=JSON.parse(rawCatalog);
+  stage="NATIVE_CATALOG_FINGERPRINT";
+  let baselinePin;try{baselinePin=inspectReleaseEffectiveAclFingerprint({connection,catalog,securityRoleTrust});}catch(error){detail=safeFailure("LIVE",error);throw error;}
+  stage="NATIVE_CATALOG_FORMAT";
   assert.equal(baselinePin.effectiveAclFormat,"ulc-release-effective-acl-v4");
   const find=(user,kind,name)=>catalog.rights.find(r=>r[0]===user&&r[1]===kind&&JSON.stringify(JSON.parse(r[2]))===JSON.stringify(name))?.[3];
+  stage="NATIVE_CATALOG_SCHEMA_PREFIX";
   assert.ok(catalog.objectInventory.some(([kind,name])=>kind==="relation"&&JSON.stringify(JSON.parse(name))===JSON.stringify(["pgx","fixture"])));
+  stage="NATIVE_CATALOG_LONG_IDENTITY";
+  const longName=["pgx","long_fixture_relation_name_for_composite_identity_regression_ab"];
+  assert.ok(catalog.objectInventory.some(([kind,name])=>kind==="relation"&&JSON.stringify(JSON.parse(name))===JSON.stringify(longName)));
+  assert.equal(find("neondb_owner","relation",longName).SELECT,true);
   const cleanup="fixture_native_cleanup",ingest="fixture_native_ingest",read="fixture_native_read";
+  stage="NATIVE_CATALOG_CLEANUP_TABLE";
   assert.equal(find(cleanup,"relation",["public","ulc_linz_security_event_log"]).SELECT,false);
   assert.equal(find(cleanup,"relation",["public","ulc_linz_security_event_log"]).DELETE,false);
+  stage="NATIVE_CATALOG_CLEANUP_COLUMN";
   assert.equal(find(cleanup,"column",["public","ulc_linz_security_event_log","retained_until"]).SELECT,true);
+  stage="NATIVE_CATALOG_CLEANUP_ROUTINE";
   assert.equal(find(cleanup,"routine",["public","appbasis_ulc_linz_purge_expired_security_events",""]).EXECUTE,true);
+  stage="NATIVE_CATALOG_INGEST_SEQUENCE";
   assert.equal(find(ingest,"sequence",["public","ulc_linz_security_event_log_id_seq"]).USAGE,true);
+  stage="NATIVE_CATALOG_READ_TABLE";
   assert.equal(find(read,"relation",["public","ulc_linz_security_event_log"]).SELECT,true);
   stage="NATIVE_CAPTURE";
   // Synthetic provider transport drives the real bootstrap orchestration,

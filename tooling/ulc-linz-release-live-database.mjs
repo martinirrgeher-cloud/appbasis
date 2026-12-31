@@ -52,10 +52,12 @@ cols AS (SELECT r.oid,r.nspname,r.relname,a.attnum,a.attname FROM rels r JOIN pg
 procs AS (SELECT p.oid,n.nspname,p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS args FROM pg_catalog.pg_proc p JOIN ns n ON n.oid=p.pronamespace),
 types AS (SELECT t.oid,n.nspname,t.typname FROM pg_catalog.pg_type t JOIN ns n ON n.oid=t.typnamespace),
 object_inventory AS (
+ -- Force text in UNION columns: PostgreSQL name is bounded, but composite
+ -- JSON object identities (schema, name, arguments) can exceed 63 bytes.
  -- Independent raw catalog inventory, not projected from grouped rights or
  -- the rights-side rels/cols/procs/types CTEs.
- SELECT 'database' AS kind,current_database() AS name
- UNION ALL SELECT 'schema',n.nspname FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_'
+ SELECT 'database' AS kind,current_database()::text AS name
+ UNION ALL SELECT 'schema',n.nspname::text FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_'
  UNION ALL SELECT CASE WHEN c.relkind='S' THEN 'sequence' ELSE 'relation' END,jsonb_build_array(n.nspname,c.relname)::text
  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND c.relkind IN ('r','p','v','m','f','S')
@@ -74,8 +76,8 @@ object_inventory AS (
  UNION ALL SELECT 'function',p.proname,r.rolname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN all_roles r ON r.oid=p.proowner
  WHERE n.nspname='public' AND p.proname='appbasis_ulc_linz_purge_expired_security_events' AND p.pronargs=0 AND p.prokind='f'
 ), rights AS (
- SELECT s.rolname,'database' AS kind,current_database() AS name,p.priv,pg_catalog.has_database_privilege(s.oid,current_database(),p.priv) AS granted FROM selected s CROSS JOIN unnest(ARRAY['CONNECT','CREATE','TEMPORARY','CONNECT WITH GRANT OPTION','CREATE WITH GRANT OPTION','TEMPORARY WITH GRANT OPTION']) p(priv)
- UNION ALL SELECT s.rolname,'schema',n.nspname,p.priv,pg_catalog.has_schema_privilege(s.oid,n.oid,p.priv) FROM selected s CROSS JOIN ns n CROSS JOIN unnest(ARRAY['USAGE','CREATE','USAGE WITH GRANT OPTION','CREATE WITH GRANT OPTION']) p(priv)
+ SELECT s.rolname,'database' AS kind,current_database()::text AS name,p.priv,pg_catalog.has_database_privilege(s.oid,current_database(),p.priv) AS granted FROM selected s CROSS JOIN unnest(ARRAY['CONNECT','CREATE','TEMPORARY','CONNECT WITH GRANT OPTION','CREATE WITH GRANT OPTION','TEMPORARY WITH GRANT OPTION']) p(priv)
+ UNION ALL SELECT s.rolname,'schema',n.nspname::text,p.priv,pg_catalog.has_schema_privilege(s.oid,n.oid,p.priv) FROM selected s CROSS JOIN ns n CROSS JOIN unnest(ARRAY['USAGE','CREATE','USAGE WITH GRANT OPTION','CREATE WITH GRANT OPTION']) p(priv)
  UNION ALL SELECT s.rolname,'relation',jsonb_build_array(r.nspname,r.relname)::text,p.priv,pg_catalog.has_table_privilege(s.oid,r.oid,p.priv) FROM selected s CROSS JOIN rels r CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','SELECT WITH GRANT OPTION','INSERT WITH GRANT OPTION','UPDATE WITH GRANT OPTION','DELETE WITH GRANT OPTION','TRUNCATE WITH GRANT OPTION','REFERENCES WITH GRANT OPTION','TRIGGER WITH GRANT OPTION'] || CASE WHEN current_setting('server_version_num')::integer>=170000 THEN ARRAY['MAINTAIN','MAINTAIN WITH GRANT OPTION'] ELSE ARRAY[]::text[] END) p(priv) WHERE r.relkind<>'S'
  UNION ALL SELECT s.rolname,'sequence',jsonb_build_array(r.nspname,r.relname)::text,p.priv,pg_catalog.has_sequence_privilege(s.oid,r.oid,p.priv) FROM selected s CROSS JOIN rels r CROSS JOIN unnest(ARRAY['USAGE','SELECT','UPDATE','USAGE WITH GRANT OPTION','SELECT WITH GRANT OPTION','UPDATE WITH GRANT OPTION']) p(priv) WHERE r.relkind='S'
  UNION ALL SELECT s.rolname,'column',jsonb_build_array(c.nspname,c.relname,c.attname)::text,p.priv,pg_catalog.has_column_privilege(s.oid,c.oid,c.attnum,p.priv) FROM selected s CROSS JOIN cols c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES','SELECT WITH GRANT OPTION','INSERT WITH GRANT OPTION','UPDATE WITH GRANT OPTION','REFERENCES WITH GRANT OPTION']) p(priv)
