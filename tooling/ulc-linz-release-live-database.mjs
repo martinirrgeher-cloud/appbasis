@@ -70,10 +70,23 @@ object_inventory AS (
  WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_'
  UNION ALL SELECT 'type',jsonb_build_array(n.nspname,t.typname)::text FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace
  WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_'
+), protected_log_structure AS (
+ -- M5 only defines ACLs for one ordinary persistent log table.
+ -- Independently detect every direct inheritance edge in both directions
+ -- (including partition detach-pending edges); any descendant implies a
+ -- direct child, so no recursive traversal or name-based child filter needed.
+ SELECT c.relkind::text AS kind,c.relpersistence::text AS persistence,c.relispartition AS is_partition,
+   EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid) AS has_parent,
+   EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent=c.oid) AS has_child,
+   EXISTS(SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_rewrite w ON w.oid=d.objid
+     WHERE d.classid='pg_catalog.pg_rewrite'::regclass AND d.refclassid='pg_catalog.pg_class'::regclass
+       AND d.refobjid=c.oid AND w.ev_class<>c.oid) AS has_external_rewrite
+ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relname='ulc_linz_security_event_log'
 ), protected_owners AS (
  SELECT CASE WHEN c.relkind='S' THEN 'sequence' ELSE 'table' END AS kind,c.relname AS name,r.rolname AS owner
  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace JOIN all_roles r ON r.oid=c.relowner
- WHERE n.nspname='public' AND ((c.relname='ulc_linz_security_event_log' AND c.relkind IN ('r','p')) OR (c.relname='ulc_linz_security_event_log_id_seq' AND c.relkind='S'))
+ WHERE n.nspname='public' AND ((c.relname='ulc_linz_security_event_log' AND c.relkind='r') OR (c.relname='ulc_linz_security_event_log_id_seq' AND c.relkind='S'))
  UNION ALL SELECT 'function',p.proname,r.rolname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN all_roles r ON r.oid=p.proowner
  WHERE n.nspname='public' AND p.proname='appbasis_ulc_linz_purge_expired_security_events' AND p.pronargs=0 AND p.prokind='f'
 ), protected_grants AS (
@@ -82,11 +95,11 @@ object_inventory AS (
  SELECT CASE WHEN c.relkind='S' THEN 'sequence' ELSE 'table' END AS kind,c.relname::text AS name,NULL::text AS col,c.relowner AS owner_oid,a.grantee,a.grantor,a.privilege_type,a.is_grantable
  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(c.relacl,pg_catalog.acldefault(CASE WHEN c.relkind='S' THEN 'S'::"char" ELSE 'r'::"char" END,c.relowner))) a
- WHERE n.nspname='public' AND ((c.relname='ulc_linz_security_event_log' AND c.relkind IN ('r','p')) OR (c.relname='ulc_linz_security_event_log_id_seq' AND c.relkind='S'))
+ WHERE n.nspname='public' AND ((c.relname='ulc_linz_security_event_log' AND c.relkind='r') OR (c.relname='ulc_linz_security_event_log_id_seq' AND c.relkind='S'))
  UNION ALL SELECT 'column',c.relname::text,t.attname::text,c.relowner,a.grantee,a.grantor,a.privilege_type,a.is_grantable
  FROM pg_catalog.pg_attribute t JOIN pg_catalog.pg_class c ON c.oid=t.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  CROSS JOIN LATERAL pg_catalog.aclexplode(t.attacl) a
- WHERE n.nspname='public' AND c.relname='ulc_linz_security_event_log' AND c.relkind IN ('r','p') AND t.attnum>0 AND NOT t.attisdropped
+ WHERE n.nspname='public' AND c.relname='ulc_linz_security_event_log' AND c.relkind='r' AND t.attnum>0 AND NOT t.attisdropped
  UNION ALL SELECT 'function',p.proname::text,NULL::text,p.proowner,a.grantee,a.grantor,a.privilege_type,a.is_grantable
  FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
  CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
@@ -110,6 +123,7 @@ SELECT jsonb_build_object('database',current_database(),'user',current_user,'rea
  'parameterAcls',(SELECT coalesce(jsonb_agg(jsonb_build_array(p.parname,(SELECT coalesce(jsonb_agg(jsonb_build_array(pg_catalog.pg_get_userbyid(a.grantor),CASE WHEN a.grantee=0 THEN NULL ELSE pg_catalog.pg_get_userbyid(a.grantee) END,a.privilege_type,a.is_grantable) ORDER BY pg_catalog.pg_get_userbyid(a.grantor),CASE WHEN a.grantee=0 THEN '' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,a.privilege_type),'[]'::jsonb) FROM pg_catalog.aclexplode(p.paracl) a)) ORDER BY p.parname),'[]'::jsonb) FROM pg_catalog.pg_parameter_acl p),
  'parameterRights',(SELECT jsonb_agg(jsonb_build_array(rolname,name,privileges) ORDER BY rolname,name) FROM parameter_rights),
  'objectInventory',(SELECT jsonb_agg(jsonb_build_array(kind,name) ORDER BY kind,name) FROM object_inventory),
+ 'protectedLogStructure',(SELECT coalesce(jsonb_agg(jsonb_build_array(kind,persistence,is_partition,has_parent,has_child,has_external_rewrite) ORDER BY kind),'[]'::jsonb) FROM protected_log_structure),
  'protectedObjectOwners',(SELECT coalesce(jsonb_agg(jsonb_build_array(kind,name,owner) ORDER BY kind,name),'[]'::jsonb) FROM protected_owners),
  'protectedGrants',(SELECT coalesce(jsonb_agg(jsonb_build_array(kind,name,col,CASE WHEN grantee=0 THEN NULL ELSE pg_catalog.pg_get_userbyid(grantee) END,privilege_type,is_grantable,pg_catalog.pg_get_userbyid(grantor)) ORDER BY kind,name,col,CASE WHEN grantee=0 THEN '' ELSE pg_catalog.pg_get_userbyid(grantee)::text END,privilege_type,pg_catalog.pg_get_userbyid(grantor)),'[]'::jsonb) FROM protected_grants WHERE grantee<>owner_oid),
  'rights',(SELECT jsonb_agg(jsonb_build_array(rolname,kind,name,privileges) ORDER BY rolname,kind,name) FROM grouped));
@@ -153,6 +167,11 @@ function roleDigest(report,identity,provider,securityRoleTrust){
     paths.set(key,row);
   }
   stop(paths.size===inventory.size*(inventory.size-1)&&report.membershipEdges.every(row=>paths.get(JSON.stringify(row.slice(0,2)))?.[2]===true),"incomplete direct or transitive role membership coverage");
+  // The M5 ACL list is exhaustive only for a standalone permanent ordinary
+  // relation, not for separately addressable partition/inheritance children
+  // or external rewrite rules/views depending directly on the protected log.
+  stop(Array.isArray(report.protectedLogStructure)&&report.protectedLogStructure.length===1&&
+    JSON.stringify(report.protectedLogStructure[0])===JSON.stringify(["r","p",false,false,false,false]),"M5 protected log structure");
   // M5 protected table, sequence and zero-argument purge routine must all
   // have the actual inspection owner. Do not exempt a role just by its name.
   const ownerKeys=new Set(["table:ulc_linz_security_event_log","sequence:ulc_linz_security_event_log_id_seq","function:appbasis_ulc_linz_purge_expired_security_events"]);
@@ -230,13 +249,23 @@ function roleDigest(report,identity,provider,securityRoleTrust){
     const mapped=kind==="table"?"relation":kind==="function"?"routine":"sequence";
     stop(report.objectInventory.some(([k,v])=>{if(k!==mapped)return false;try{return JSON.stringify(JSON.parse(v))===JSON.stringify(kind==="function"?["public",name,""]:["public",name]);}catch{return false;}}),"invalid catalog object inventory");
   }
-  const matrices=new Map([...seen].map(role=>[role,new Set()]));
+  const matrices=new Map([...seen].map(role=>[role,new Map()]));
   for(const [role,kind,name,privileges] of report.rights){
     const records=matrices.get(role),key=JSON.stringify([kind,name]),fields=Object.keys(privileges).sort();
     stop(!records.has(key)&&objects.has(key)&&objects.get(key)===JSON.stringify(fields),"malformed effective privilege matrix");
-    records.add(key);
+    records.set(key,privileges);
   }
   for(const matrix of matrices.values())stop(matrix.size===objects.size,"missing role privilege coverage");
+  // An object grant has no operational meaning without the effective DB
+  // CONNECT and schema USAGE of the actual login (not just its NOLOGIN group).
+  // Application, backup, maintenance and all three bound security logins
+  // use the production database/public schema; owner is the inspection user.
+  const operationalLogins=[...roles.slice(1),...loginGroups.keys()];
+  for(const login of operationalLogins){
+    const effective=matrices.get(login);
+    stop(effective?.get(JSON.stringify(["database",identity.database]))?.CONNECT===true,"M5 operational database CONNECT required");
+    stop(effective?.get(JSON.stringify(["schema","public"]))?.USAGE===true,"M5 operational schema USAGE required");
+  }
   // The fingerprint must never bootstrap a stable but forbidden M5 state.
   // Validate direct grants for ALL grantees, including PUBLIC and outsiders.
   const expectedGrants=new Set(expectedM5ProtectedGrants(roles[2]).map(row=>JSON.stringify(row)));
@@ -286,7 +315,7 @@ function roleDigest(report,identity,provider,securityRoleTrust){
     const key=JSON.stringify(row.slice(0,2));stop(!paramRights.has(key),"duplicate effective parameter privilege record");paramRights.add(key);
   }
   stop(paramRights.size===inventory.size*params.size,"incomplete effective parameter privilege coverage");
-  return hash({format:ACL_FORMAT,version:report.version,roles:report.roles,roleInventory:report.roleInventory,membershipEdges:report.membershipEdges,memberships:report.memberships,roleSettings:report.roleSettings,objectInventory:report.objectInventory,protectedObjectOwners:report.protectedObjectOwners,protectedGrants:report.protectedGrants,securityRoleTrust:{cleanupRoleSha256:securityRoleTrust.cleanupRoleSha256,readRoleSha256:securityRoleTrust.readRoleSha256},rights:report.rights,parameters:report.parameters,parameterAcls:report.parameterAcls,parameterRights:report.parameterRights});
+  return hash({format:ACL_FORMAT,version:report.version,roles:report.roles,roleInventory:report.roleInventory,membershipEdges:report.membershipEdges,memberships:report.memberships,roleSettings:report.roleSettings,objectInventory:report.objectInventory,protectedLogStructure:report.protectedLogStructure,protectedObjectOwners:report.protectedObjectOwners,protectedGrants:report.protectedGrants,securityRoleTrust:{cleanupRoleSha256:securityRoleTrust.cleanupRoleSha256,readRoleSha256:securityRoleTrust.readRoleSha256},rights:report.rights,parameters:report.parameters,parameterAcls:report.parameterAcls,parameterRights:report.parameterRights});
 }
 function captureProof(x,identity,provider,securityRoleTrust){
   const schema=inLiveScope("SCHEMA",()=>{try{return buildSchemaDumpContract(x);}catch{throw fixedLiveFailure("SCHEMA_DUMP_INVALID");}});

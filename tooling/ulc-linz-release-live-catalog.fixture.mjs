@@ -18,6 +18,7 @@ export function populateN4FixtureCatalog(catalog,logins){
     ["type",n(["public","goal"]),["USAGE"]]
   ];
   catalog.objectInventory=defs.map(([kind,name])=>[kind,name]);
+  catalog.protectedLogStructure=[["r","p",false,false,false,false]];
   catalog.protectedObjectOwners=[["table",table,owner],["sequence",seq,owner],["function",routine,owner]];
   catalog.protectedGrants=[
     ...ingestColumns.map(c=>["column",table,c,groups[0],"INSERT",false,owner]),
@@ -30,6 +31,7 @@ export function populateN4FixtureCatalog(catalog,logins){
   ];
   const has=(r,kind,name,p)=>{
     if(name==="neondb")return p==="CONNECT";
+    if(kind==="schema"&&name==="public")return p==="USAGE";
     if(name===n(["public","goal"])&&kind==="relation")return p==="SELECT"||p==="INSERT"&&r==="ulc_linz_application";
     if(r===owner&&[table,seq,routine].includes(JSON.parse(name.startsWith("[")?name:"[]")[1]))return true;
     const principal=logins.includes(r)?groups[logins.indexOf(r)]:r;

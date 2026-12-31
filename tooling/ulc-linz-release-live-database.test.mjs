@@ -112,6 +112,40 @@ const edge=(c,member,target,grantor=roles[0],options=[false,true,true],flags=[tr
 };
 const m5Table="ulc_linz_security_event_log",m5Seq=m5Table+"_id_seq",m5Routine="appbasis_ulc_linz_purge_expired_security_events";
 const m5Rights=(c,role,kind,parts)=>c.rights.find(r=>r[0]===role&&r[1]===kind&&r[2]===JSON.stringify(parts))[3];
+test("M5 rejects non-standalone or nonpersistent log structure before any reference is emitted",()=>{
+ for(const structure of [
+  undefined,[],[["r","p",false,false,false,false],["r","p",false,false,false,false]],
+  [["p","p",false,false,true,false]], // partitioned parent
+  [["r","p",true,true,false,false]], // partition of another relation
+  [["r","p",false,false,true,false]], // ordinary inheritance parent
+  [["r","p",false,true,false,false]], // ordinary inheritance child
+  [["r","p",false,false,false,true]], // external rewrite/view depends on log
+  [["r","u",false,false,false,false]], // unlogged is not durable M5 storage
+  [["v","p",false,false,false,false]], // same-name replacement
+  [["r","p",false,false,"false",false]], // malformed catalog
+ ])bootstrapReject(f=>both(f,c=>c.protectedLogStructure=structure),"M5_PROTECTED_LOG_STRUCTURE");
+});
+test("M5 operational login cannot seed a reference without effective CONNECT and public USAGE",()=>{
+ for(const role of [...roles.slice(1,4),...logins]){
+  bootstrapReject(f=>both(f,c=>c.rights.find(r=>r[0]===role&&r[1]==="database"&&r[2]==="neondb")[3].CONNECT=false),"M5_OPERATIONAL_DATABASE_CONNECT_REQUIRED");
+  bootstrapReject(f=>both(f,c=>c.rights.find(r=>r[0]===role&&r[1]==="schema"&&r[2]==="public")[3].USAGE=false),"M5_OPERATIONAL_SCHEMA_USAGE_REQUIRED");
+ }
+ // Neither an omitted public schema nor equal incomplete measurements can pass.
+ bootstrapReject(f=>both(f,c=>{
+   c.objectInventory=c.objectInventory.filter(r=>!(r[0]==="schema"&&r[1]==="public"));
+   c.rights=c.rights.filter(r=>!(r[1]==="schema"&&r[2]==="public"));
+ }),"M5_OPERATIONAL_SCHEMA_USAGE_REQUIRED");
+});
+test("ordinary expansion outside the protected log remains generic",()=>{
+ const f=bootstrapFixture();both(f,c=>{
+  const name=JSON.stringify(["public","future_partition"]),source=JSON.stringify(["public","goal"]);
+  c.objectInventory.push(["relation",name]);
+  c.rights.push(...c.rights.filter(r=>r[1]==="relation"&&r[2]===source).map(r=>[r[0],r[1],name,{...r[3]}]));
+ });
+ const r=inspectReleaseBootstrapDatabase(f);
+ assert.notEqual(r.effectiveAclSha256,f.aclTrust.effectiveAclSha256);
+ assert.equal(r.referenceValuesApproved,false);
+});
 test("M5 first reference rejects stable unauthorized, missing, delegated or duplicate direct grants including outsider and PUBLIC",()=>{
  for(const edit of [
   c=>c.protectedGrants.push(["table",m5Table,null,roles[1],"SELECT",false,roles[0]]),

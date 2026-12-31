@@ -26,6 +26,11 @@ const ca=join(dir,"ca.pem"),key=join(dir,"ca.key"),server=join(dir,"server.pem")
 let stage="START",started=false,detail="";
 const prevPath=process.env.PATH;
 const checkSql=(sql,maxBuffer)=>docker(["exec","-i",name,"psql","-X","-U","postgres","-d","neondb","-v","ON_ERROR_STOP=1","-qAt"],{input:sql,timeout:30000,maxBuffer});
+// Independent M5 fixture grants reused for a correctly granted partition
+// parent in the negative structural test; no policy-derived expected data.
+const m5TableGrants=`GRANT INSERT(schema_version,app_id,category,event_type,occurred_at,actor_principal_id,organization_id,action,target_type,target_id,operation,http_status,error_code,reason_code,retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_ingest;
+GRANT SELECT(retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_cleanup;
+GRANT SELECT ON public.ulc_linz_security_event_log TO ulc_linz_security_event_read,ulc_linz_backup;`;
 try{
   assert.deepEqual(process.argv.slice(2),["--isolated-ci"]);
   assert.equal(process.env.GITHUB_ACTIONS,"true","existing GitHub CI only");
@@ -79,11 +84,9 @@ CREATE TABLE public.ulc_linz_security_event_log (
  operation text, http_status integer, error_code text, reason_code text, retained_until timestamptz, recorded_at timestamptz DEFAULT statement_timestamp());
 CREATE FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$ DECLARE deleted_rows bigint; BEGIN DELETE FROM public.ulc_linz_security_event_log WHERE retained_until < statement_timestamp(); GET DIAGNOSTICS deleted_rows = ROW_COUNT; RETURN deleted_rows; END $fn$;
 REVOKE ALL ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() FROM PUBLIC;
-GRANT INSERT(schema_version,app_id,category,event_type,occurred_at,actor_principal_id,organization_id,action,target_type,target_id,operation,http_status,error_code,reason_code,retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_ingest;
+${m5TableGrants}
 GRANT USAGE ON SEQUENCE public.ulc_linz_security_event_log_id_seq TO ulc_linz_security_event_ingest;
-GRANT SELECT(retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_cleanup;
 GRANT EXECUTE ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() TO ulc_linz_security_event_cleanup;
-GRANT SELECT ON public.ulc_linz_security_event_log TO ulc_linz_security_event_read,ulc_linz_backup;
 GRANT SELECT ON SEQUENCE public.ulc_linz_security_event_log_id_seq TO ulc_linz_backup;
 CREATE SCHEMA pgx;
 CREATE TABLE pgx.fixture(id integer);
@@ -225,6 +228,45 @@ RESET ROLE;
     denyBootstrap("M5_DIRECT_PROTECTED_GRANT_BOUNDARY");
     checkSql("SET ROLE neondb_owner; "+restore+"; RESET ROLE;");
   }
+  stage="NATIVE_M5_STRUCTURE_NEGATIVE";
+  // A correct parent ACL does not constrain direct access to an inheritance
+  // child. All mutations are on this disposable Docker fixture.
+  checkSql("SET ROLE neondb_owner; CREATE TABLE public.n4_log_child () INHERITS (public.ulc_linz_security_event_log); GRANT SELECT ON public.n4_log_child TO ulc_linz_application; RESET ROLE;");
+  assert.equal(checkSql("SELECT NOT has_table_privilege('ulc_linz_application','public.ulc_linz_security_event_log','SELECT'),has_table_privilege('ulc_linz_application','public.n4_log_child','SELECT');"),"t|t");
+  denyBootstrap("M5_PROTECTED_LOG_STRUCTURE");
+  checkSql("SET ROLE neondb_owner; DROP TABLE public.n4_log_child; CREATE TABLE public.n4_log_parent(id bigint); ALTER TABLE public.ulc_linz_security_event_log INHERIT public.n4_log_parent; RESET ROLE;");
+  denyBootstrap("M5_PROTECTED_LOG_STRUCTURE");
+  checkSql("SET ROLE neondb_owner; ALTER TABLE public.ulc_linz_security_event_log NO INHERIT public.n4_log_parent; DROP TABLE public.n4_log_parent; RESET ROLE;");
+  // Correctly granted partitioned parent with a separately granted child.
+  checkSql(`SET ROLE neondb_owner;
+    ALTER TABLE public.ulc_linz_security_event_log RENAME TO n4_original_security_log;
+    CREATE TABLE public.ulc_linz_security_event_log (LIKE public.n4_original_security_log INCLUDING DEFAULTS) PARTITION BY RANGE(id);
+    CREATE TABLE public.n4_log_partition PARTITION OF public.ulc_linz_security_event_log FOR VALUES FROM (0) TO (100);
+    ${m5TableGrants}
+    GRANT SELECT ON public.n4_log_partition TO ulc_linz_application;
+    RESET ROLE;`);
+  assert.equal(checkSql("SELECT NOT has_table_privilege('ulc_linz_application','public.ulc_linz_security_event_log','SELECT'),has_table_privilege('ulc_linz_application','public.n4_log_partition','SELECT'),has_column_privilege('fixture_native_ingest','public.ulc_linz_security_event_log','schema_version','INSERT');"),"t|t|t");
+  denyBootstrap("M5_PROTECTED_LOG_STRUCTURE");
+  checkSql("SET ROLE neondb_owner; DROP TABLE public.ulc_linz_security_event_log; ALTER TABLE public.n4_original_security_log RENAME TO ulc_linz_security_event_log; RESET ROLE;");
+  // The same separately addressable-object boundary also covers direct
+  // rewrite dependencies such as an owner-defined view over the log.
+  checkSql("SET ROLE neondb_owner; CREATE VIEW public.n4_log_view AS SELECT id FROM public.ulc_linz_security_event_log; GRANT SELECT ON public.n4_log_view TO ulc_linz_application; RESET ROLE;");
+  assert.equal(checkSql("SELECT NOT has_table_privilege('ulc_linz_application','public.ulc_linz_security_event_log','SELECT'),has_table_privilege('ulc_linz_application','public.n4_log_view','SELECT');"),"t|t");
+  denyBootstrap("M5_PROTECTED_LOG_STRUCTURE");
+  checkSql("SET ROLE neondb_owner; DROP VIEW public.n4_log_view; RESET ROLE;");
+  stage="NATIVE_M5_OPERATIONAL_ACCESS_NEGATIVE";
+  // Test a missing prerequisite on exactly one login while keeping its
+  // object grants and the other operational logins' access intact.
+  const otherConnect="ulc_linz_application,ulc_linz_backup,ulc_linz_protected_retention,fixture_native_cleanup,fixture_native_read";
+  checkSql("SET ROLE neondb_owner; REVOKE CONNECT ON DATABASE neondb FROM PUBLIC; GRANT CONNECT ON DATABASE neondb TO "+otherConnect+"; RESET ROLE;");
+  assert.equal(checkSql("SELECT NOT has_database_privilege('fixture_native_ingest','neondb','CONNECT'),has_sequence_privilege('fixture_native_ingest','public.ulc_linz_security_event_log_id_seq','USAGE');"),"t|t");
+  denyBootstrap("M5_OPERATIONAL_DATABASE_CONNECT_REQUIRED");
+  checkSql("SET ROLE neondb_owner; GRANT CONNECT ON DATABASE neondb TO PUBLIC; REVOKE CONNECT ON DATABASE neondb FROM "+otherConnect+"; RESET ROLE;");
+  const otherUsage="ulc_linz_application,ulc_linz_backup,ulc_linz_protected_retention,fixture_native_ingest,fixture_native_read";
+  checkSql("SET ROLE neondb_owner; REVOKE USAGE ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO "+otherUsage+"; RESET ROLE;");
+  assert.equal(checkSql("SELECT NOT has_schema_privilege('fixture_native_cleanup','public','USAGE'),has_function_privilege('fixture_native_cleanup','public.appbasis_ulc_linz_purge_expired_security_events()','EXECUTE');"),"t|t");
+  denyBootstrap("M5_OPERATIONAL_SCHEMA_USAGE_REQUIRED");
+  checkSql("SET ROLE neondb_owner; GRANT USAGE ON SCHEMA public TO PUBLIC; REVOKE USAGE ON SCHEMA public FROM "+otherUsage+"; RESET ROLE;");
   assert.equal(observeReleaseBootstrapDatabase({connection,provider,anchor}).effectiveAclSha256,result.effectiveAclSha256);
   detail="";
   stage="NATIVE_NEGATIVE_TLS";

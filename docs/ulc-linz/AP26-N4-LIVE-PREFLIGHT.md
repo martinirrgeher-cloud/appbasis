@@ -79,6 +79,20 @@ missing grants and delegated grants stop. The effective matrix must also
 match for the application, backup, retention, three groups and their three
 independently bound login roles, including inherited table SELECT on columns.
 The protected table must include id, recorded_at and all M5 ingest columns.
+It must be one ordinary permanent table: a separate read-only catalog query
+checks relkind, relpersistence, relispartition and both directions of pg_inherits.
+Any inheritance/partition relationship (including pending detach) stops before
+either reference or comparison; partition support would require a separately
+reviewed M5 contract. The same closed object boundary rejects external
+rewrite dependencies directly referencing the log (including views/materialized
+views that would otherwise provide independently grantable read access). A
+transitive view chain must contain a first direct dependent rewrite. This does
+not prove arbitrary dynamic SQL or function semantics. Other tables'
+hierarchy is not restricted by this gate.
+The application, backup, protected-retention and three independently bound
+security logins must have effective CONNECT on the exact database and USAGE
+on public. This checks necessary operational ACL prerequisites, not credential
+validity or actual RLS/routine behavior.
 Other tables retain generic inventory/fingerprint semantics; new protected
 columns inherit only approved table-level privileges, not new ingest rights.
 The v4 format is still unmerged; the corrected digest includes direct grants
@@ -306,3 +320,5 @@ Deployment oder eine Freigabe aus.
 The role-aware V4 reference requires a fresh protected candidate measurement and independent approval; previous ACL V1/V2/V3 fingerprints are not interchangeable. No production role changes are performed. Native and isolated fixtures now model separate security login/group memberships.
 
 Native stable bootstrap negatives cover forbidden application SELECT, missing ingest sequence USAGE, forbidden recorded_at INSERT, PUBLIC routine EXECUTE and a delegated read grant option. Synthetic tests additionally isolate effective-only mismatches, outsider grants, missing columns and generically inherited rights on new protected columns.
+
+Native structural negatives retain correct parent grants but grant the application direct access to an inheritance child or partition; a log inheriting from another relation and a separately granted dependent view also stop. Native operational negatives revoke CONNECT for only the ingest login and public USAGE for only the cleanup login while maintaining object privileges. The tests restore the initial permissions and check the same ACL fingerprint. Synthetic negatives cover missing/malformed structure and each operational login's prerequisites. The corrected ACL V4 digest includes the structure record and requires a fresh independently approved candidate.
