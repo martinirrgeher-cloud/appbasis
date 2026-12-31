@@ -2,10 +2,11 @@
  * Separate source-only candidate; not wired into the production gates.
  */
 import { createHash } from "node:crypto";
+import { liveFailure, inLiveScopeAsync } from "./ulc-linz-release-live-diagnostics.mjs";
 import { runReleaseSourcePreflight } from "./ulc-linz-release-preflight.mjs";
 import { observeReleaseLiveTargetAndDatabase } from "./ulc-linz-release-live-target.mjs";
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
-const stop=(ok,why)=>{if(!ok)throw Error("ULC live preflight STOP: "+why);};
+const stop=(ok,why)=>{if(!ok)throw liveFailure("preflight",why);};
 const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
 /** All inputs (including provider/DB credentials and ACL pin) must originate
  * in the independently protected runner. Never accepts pre-verified inputs,
@@ -15,7 +16,7 @@ const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Obj
 export async function runReleaseLivePreflight({sourceInput,accountId,apiToken,connection,aclTrust,expectedSourceSha}){
   stop(typeof expectedSourceSha==="string"&&/^[0-9a-f]{40}$/.test(expectedSourceSha),"exact expected source SHA required");
   const databasePolicy=structuredClone({accountId,apiToken,connection,aclTrust});
-  const source=await runReleaseSourcePreflight(sourceInput);
+  const source=await inLiveScopeAsync("SOURCE_EVIDENCE",()=>runReleaseSourcePreflight(sourceInput));
   const start=Date.parse(source.report.observedAt),expires=Date.parse(source.report.sourceProof.buildExpiresAt);
   stop(source.report.sourceEvidenceVerified===true&&source.report.status==="BLOCKED"&&source.report.allowsRelease===false&&Number.isFinite(start)&&Number.isFinite(expires)&&start<=Date.now()&&Date.now()<expires,"source proof missing or expired");
   stop(source.plan.candidate.sourceSha===expectedSourceSha,"signed candidate differs from expected source SHA");

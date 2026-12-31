@@ -7,11 +7,12 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { liveFailureDetail } from "./ulc-linz-release-live-diagnostics.mjs";
 import { observeReleaseBootstrap } from "./ulc-linz-release-live-target.mjs";
 import { runReleaseLivePreflight } from "./ulc-linz-release-live-preflight.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis", CONFIRM="CHECK-ULC-N4-LIVE-ONLY", BOOT_CONFIRM="CHECK-ULC-N4-BOOTSTRAP-ONLY";
-const IMAGE="postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15";
+export const N4_CLIENT_IMAGE="postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15";
 const MIB=1024*1024, MAX_ZIP=44*MIB;
 const SHA=/^[a-f0-9]{40}$/, DIGEST=/^[a-f0-9]{64}$/, RUN=/^[1-9][0-9]{0,15}$/;
 const FIELDS={"receipt.json":65536,"receipt.bundle.json":4*MIB,"worker-artifact.bin":32*MIB,"build.bundle.json":4*MIB};
@@ -34,10 +35,11 @@ function parsePolicy(raw){
   stop(raw.length<=48000,"POLICY_SIZE");
   try{return JSON.parse(raw);}catch{throw new N4StopError("POLICY_JSON");}
 }
-function safeFailure(stage,error){
+export function safeFailure(stage,error){
+  if(!["INPUT","SETUP","HEAD_LOCAL","HEAD_REMOTE","ARCHIVE","CLIENTS","CLIENT_PULL","LIVE","FINAL_HEAD","REPORT"].includes(stage))return "ULC_N4_LIVE_PREFLIGHT_STOP:UNCLASSIFIED";
   const code=error instanceof N4StopError?error.message:null;
   const detail=stage==="INPUT"?(inputCodes.has(code)?code:"UNCLASSIFIED"):
-    stage==="CLIENTS"&&code==="CLIENT_VERSION"?code:null;
+    stage==="CLIENTS"&&code==="CLIENT_VERSION"?code:stage==="LIVE"?(liveFailureDetail(error)??"UNCLASSIFIED"):null;
   return "ULC_N4_LIVE_PREFLIGHT_STOP:"+stage+(detail?":"+detail:"");
 }
 export function parseN4ProtectedInputs(e){
@@ -125,7 +127,7 @@ export function readN4EvidenceArchive(path,bytes,policy){
 // plaintext credentials are never interpolated into command arguments.
 export function clientWrapper(command,runId,uid,gid){
   stop(["pg_dump","psql"].includes(command)&&match(RUN,runId)&&Number.isInteger(uid)&&uid>0&&Number.isInteger(gid)&&gid>0,"CLIENT_WRAPPER");
-  return `#!/bin/bash\nset -euo pipefail\nexec /usr/bin/docker run --rm --pull=never --read-only --cap-drop=ALL --security-opt=no-new-privileges --label ulc-n4-run=${runId} --user ${uid}:${gid} --mount "type=bind,src=$PGSSLROOTCERT,dst=/ulc-ca.pem,readonly" --env PGHOST --env PGPORT --env PGDATABASE --env PGUSER --env PGPASSWORD --env PGSSLMODE --env PGSSLROOTCERT=/ulc-ca.pem --env PGCHANNELBINDING=require --env PGPASSFILE --env PGSERVICEFILE --env PGCONNECT_TIMEOUT --env PGCLIENTENCODING --env PGOPTIONS --env LC_ALL --entrypoint /usr/local/bin/${command} ${IMAGE} "$@"\n`;
+  return `#!/bin/bash\nset -euo pipefail\nexec /usr/bin/docker run --rm --pull=never --read-only --cap-drop=ALL --security-opt=no-new-privileges --label ulc-n4-run=${runId} --user ${uid}:${gid} --mount "type=bind,src=$PGSSLROOTCERT,dst=/ulc-ca.pem,readonly" --env PGHOST --env PGPORT --env PGDATABASE --env PGUSER --env PGPASSWORD --env PGSSLMODE --env PGSSLROOTCERT=/ulc-ca.pem --env PGCHANNELBINDING=require --env PGPASSFILE --env PGSERVICEFILE --env PGCONNECT_TIMEOUT --env PGCLIENTENCODING --env PGOPTIONS --env LC_ALL --entrypoint /usr/local/bin/${command} ${N4_CLIENT_IMAGE} "$@"\n`;
 }
 function safeSummary(result,head){
   const r=result?.report;
@@ -146,22 +148,24 @@ async function main(){
     // Remove protected values from the inherited environment before GitHub CLI,
     // Git, Docker or unzip execute. Keep only the job token for GitHub reads.
     for(const n of privateNames)delete process.env[n];
+    stage="SETUP";
     const repo=realpathSync(process.env.GITHUB_WORKSPACE),temp=realpathSync(process.env.RUNNER_TEMP),runId=process.env.GITHUB_RUN_ID;
     dir=join(temp,"ulc-n4-live-"+runId);mkdirSync(dir,{mode:0o700});
     const gitEnv={PATH:process.env.PATH,HOME:"/",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null",GIT_NO_REPLACE_OBJECTS:"1",LC_ALL:"C"};
-    stage="HEAD";
+    stage="HEAD_LOCAL";
     stop(fixedExec("/usr/bin/git",["-C",repo,"rev-parse","HEAD"],{env:gitEnv}).toString().trim()===head,"HEAD");
     const ghEnv={PATH:process.env.PATH,HOME:dir,GH_CONFIG_DIR:dir,GH_HOST:"github.com",GH_TOKEN:input.token,GH_PROMPT_DISABLED:"1",GH_NO_UPDATE_NOTIFIER:"1",GH_NO_EXTENSION_UPDATE_NOTIFIER:"1",LC_ALL:"C"};
     const mainHead=()=>JSON.parse(fixedExec("gh",["api","--method","GET","repos/"+REPO+"/git/ref/heads/main"],{env:ghEnv,maxBuffer:65536})).object?.sha;
-    stop(mainHead()===head,"HEAD");
+    stage="HEAD_REMOTE";stop(mainHead()===head,"HEAD");
     let evidence;
     if(!boot){stage="ARCHIVE";const bytes=downloadN4EvidenceArchive(p.evidenceArchiveId,ghEnv);evidence=readN4EvidenceArchive(join(dir,"evidence.zip"),bytes,p);}
     stage="CLIENTS";
     const caFile=join(dir,"ca.pem"),bin=join(dir,"bin");writeFileSync(caFile,input.ca,{mode:0o600,flag:"wx"});mkdirSync(bin,{mode:0o700});
     const dockerEnv={PATH:process.env.PATH,HOME:dir,LC_ALL:"C"};
-    fixedExec("/usr/bin/docker",["pull",IMAGE],{env:dockerEnv,timeout:120000});
+    stage="CLIENT_PULL";fixedExec("/usr/bin/docker",["pull",N4_CLIENT_IMAGE],{env:dockerEnv,timeout:120000});
+    stage="CLIENTS";
     for(const cmd of ["pg_dump","psql"]){
-      const output=fixedExec("/usr/bin/docker",["run","--rm","--pull=never","--network=none","--read-only","--cap-drop=ALL","--security-opt=no-new-privileges","--label","ulc-n4-run="+runId,"--entrypoint","/usr/local/bin/"+cmd,IMAGE,"--version"],{env:dockerEnv,maxBuffer:4096}).toString().trim();
+      const output=fixedExec("/usr/bin/docker",["run","--rm","--pull=never","--network=none","--read-only","--cap-drop=ALL","--security-opt=no-new-privileges","--label","ulc-n4-run="+runId,"--entrypoint","/usr/local/bin/"+cmd,N4_CLIENT_IMAGE,"--version"],{env:dockerEnv,maxBuffer:4096}).toString().trim();
       stop(output===`${cmd} (PostgreSQL) ${p.pgClientVersion}`,"CLIENT_VERSION");
       writeFileSync(join(bin,cmd),clientWrapper(cmd,runId,process.getuid(),process.getgid()),{mode:0o700,flag:"wx"});
     }

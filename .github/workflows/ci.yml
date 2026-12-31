@@ -189,6 +189,20 @@ jobs:
           ROLLBACK;
           SQL
 
+      - name: N4 native PostgreSQL TLS and schema/ACL regression (disposable database)
+        shell: bash
+        env:
+          N4_TEST_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          N4_TEST_HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$N4_TEST_BASE" =~ ^[a-f0-9]{40}$ && "$N4_TEST_HEAD" =~ ^[a-f0-9]{40}$ ]] &&
+             git diff --quiet "$N4_TEST_BASE" "$N4_TEST_HEAD" -- 'tooling/ulc-linz-release-live-*.mjs' tooling/ulc-linz-schema-dump-contract.mjs .github/workflows/ci.yml; then
+            echo "N4 native regression not affected by this source diff."
+          else
+            node tooling/ulc-linz-release-live-native.mjs --isolated-ci
+          fi
+
       - name: Run real PostgreSQL identity E2E tests
         run: pnpm run test:identity:e2e
 

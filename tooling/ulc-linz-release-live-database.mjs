@@ -3,10 +3,11 @@
  * Never run a production query from fixture/CI or accept a caller PASS flag.
  */
 import { createHash } from "node:crypto";
+import { liveFailure, fixedLiveFailure, inLiveScope, cliFailure } from "./ulc-linz-release-live-diagnostics.mjs";
 import { execFileSync } from "node:child_process";
 import { buildSchemaDumpContract, compareSchemaDumpContracts } from "./ulc-linz-schema-dump-contract.mjs";
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
-const stop=(ok,why)=>{if(!ok)throw Error("ULC live database STOP: "+why);};
+const stop=(ok,why)=>{if(!ok)throw liveFailure("database",why);};
 const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 const match=(re,v)=>typeof v==="string"&&re.test(v);
 const object=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
@@ -108,12 +109,16 @@ function roleDigest(report,identity){
   stop(paramRights.size===inventory.size*params.size,"incomplete effective parameter privilege coverage");
   return hash({format:ACL_FORMAT,version:report.version,roles:report.roles,roleInventory:report.roleInventory,membershipEdges:report.membershipEdges,memberships:report.memberships,roleSettings:report.roleSettings,rights:report.rights,parameters:report.parameters,parameterAcls:report.parameterAcls,parameterRights:report.parameterRights});
 }
+function captureProof(x,identity){
+  const schema=inLiveScope("SCHEMA",()=>{try{return buildSchemaDumpContract(x);}catch{throw fixedLiveFailure("SCHEMA_DUMP_INVALID");}});
+  const effectiveAclSha256=inLiveScope("ACL",()=>roleDigest(x.catalog,identity));
+  return {schema,effectiveAclSha256};
+}
 function check({connection,baseline,provider,aclTrust,first,second}){
   const identity=connectionIdentity(connection),databaseTargetSha256=proofIdentity(connection);
   stop(hex(baseline?.receiptSha256)&&hex(baseline.targetSha256)&&provider?.targetSha256===baseline.targetSha256&&provider.productionDatabaseSha256===databaseTargetSha256&&provider.productionVersion===baseline.activeWorkerVersion&&provider.productionBuildSha===baseline.sourceSha,"database target does not match observed Worker baseline");
   stop(aclTrust?.receiptSha256===baseline.receiptSha256&&aclTrust.databaseTargetSha256===databaseTargetSha256&&aclTrust.effectiveAclFormat===ACL_FORMAT&&hex(aclTrust.effectiveAclSha256),"missing independently approved ACL pin for receipt and database");
-  const capture=x=>({schema:buildSchemaDumpContract({shapeDump:x.shapeDump,ownerAclDump:x.ownerAclDump}),effectiveAclSha256:roleDigest(x.catalog,identity)});
-  const a=capture(first),b=capture(second),comparison=compareSchemaDumpContracts(baseline.schema?.contract,a.schema);
+  const a=inLiveScope("MEASUREMENT_1",()=>captureProof(first,identity)),b=inLiveScope("MEASUREMENT_2",()=>captureProof(second,identity)),comparison=inLiveScope("SCHEMA",()=>compareSchemaDumpContracts(baseline.schema?.contract,a.schema));
   stop(hash(a)===hash(b),"schema or effective ACL changed between reads");
   stop(comparison.shapeMatched&&comparison.ownerAclDdlMatched,"schema or direct owner/ACL DDL differs from receipt");
   stop(a.effectiveAclSha256===aclTrust.effectiveAclSha256,"effective ACL differs from protected pin");
@@ -125,7 +130,7 @@ export function inspectReleaseEffectiveAclFingerprint({connection,catalog}){retu
 function cliEnv(connection){
   const id=connectionIdentity(connection);
   stop(typeof connection.password==="string"&&connection.password.length>0&&connection.password.length<=1024&&typeof connection.caFile==="string"&&connection.caFile.startsWith("/")&&!connection.caFile.includes("\0"),"missing protected TLS credentials");
-  return {PATH:process.env.PATH,HOME:"/",LC_ALL:"C",PGHOST:id.host,PGPORT:String(id.port),PGDATABASE:id.database,PGUSER:id.user,PGPASSWORD:connection.password,PGSSLMODE:"verify-full",PGSSLROOTCERT:connection.caFile,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:"10",PGCLIENTENCODING:"UTF8",PGOPTIONS:"-c default_transaction_read_only=on -c statement_timeout=30000 -c lock_timeout=10000 -c search_path=pg_catalog"};
+  return {PATH:process.env.PATH,HOME:"/",LC_ALL:"C",PGHOST:id.host,PGPORT:String(id.port),PGDATABASE:id.database,PGUSER:id.user,PGPASSWORD:connection.password,PGSSLMODE:"verify-full",PGCHANNELBINDING:"require",PGSSLROOTCERT:connection.caFile,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:"10",PGCLIENTENCODING:"UTF8",PGOPTIONS:"-c default_transaction_read_only=on -c statement_timeout=30000 -c lock_timeout=10000 -c search_path=pg_catalog"};
 }
 /** Actual fixed CLI read-only metadata operations, no shell, arbitrary SQL,
  * caller callback or database writes. Credentials never enter argv or output.
@@ -143,14 +148,17 @@ export function observeReleaseLiveDatabase({connection,baseline,provider,aclTrus
 }
 
 function captureDatabase(env,started){
-  const call=(cmd,args)=>{try{return execFileSync(cmd,args,{env,timeout:45000,maxBuffer:32*1024*1024,stdio:["ignore","pipe","pipe"]});}catch{throw Error("ULC live database STOP: bounded read-only metadata command failed");}};
+  const call=(cmd,args)=>{try{return execFileSync(cmd,args,{env,timeout:45000,maxBuffer:32*1024*1024,stdio:["ignore","pipe","pipe"]});}catch(error){throw cliFailure(error);}};
   const capture=()=>{
     const args=["--schema-only","--no-password","--lock-wait-timeout=10000","--format=plain"];
-    const shapeDump=call("pg_dump",[...args,"--no-owner","--no-acl"]),ownerAclDump=call("pg_dump",args);
-    let catalog;try{catalog=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(call("psql",["-X","--no-password","--quiet","--tuples-only","--no-align","--set=ON_ERROR_STOP=1","--command",QUERY])));}catch{throw Error("ULC live database STOP: catalog response invalid");}
+    const shapeDump=inLiveScope("SHAPE_DUMP",()=>call("pg_dump",[...args,"--no-owner","--no-acl"])),ownerAclDump=inLiveScope("OWNER_ACL_DUMP",()=>call("pg_dump",args));
+    const catalog=inLiveScope("CATALOG",()=>{
+      const bytes=call("psql",["-X","--no-password","--quiet","--tuples-only","--no-align","--set=ON_ERROR_STOP=1","--set=VERBOSITY=verbose","--command",QUERY]);
+      try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{throw fixedLiveFailure("CATALOG_JSON");}
+    });
     return {shapeDump,ownerAclDump,catalog};
   };
-  const first=capture(),second=capture(),now=Date.now();
+  const first=inLiveScope("MEASUREMENT_1",capture),second=inLiveScope("MEASUREMENT_2",capture),now=Date.now();
   stop(now>=started&&now-started<=180000,"database observation window exceeded");
   return {first,second,now};
 }
@@ -160,8 +168,8 @@ function captureDatabase(env,started){
 function bootstrapCheck({connection,provider,anchor,first,second}){
   const databaseTargetSha256=proofIdentity(connection);
   stop(hex(anchor?.databaseTargetSha256)&&anchor.databaseTargetSha256===databaseTargetSha256&&provider?.productionDatabaseSha256===databaseTargetSha256&&provider.productionVersion===anchor.activeWorkerVersion&&provider.productionBuildSha===anchor.sourceSha,"unbound bootstrap database target");
-  const capture=x=>({schema:buildSchemaDumpContract(x),effectiveAclSha256:roleDigest(x.catalog,connectionIdentity(connection))});
-  const a=capture(first),b=capture(second);
+  const identity=connectionIdentity(connection);
+  const a=inLiveScope("MEASUREMENT_1",()=>captureProof(first,identity)),b=inLiveScope("MEASUREMENT_2",()=>captureProof(second,identity));
   stop(hash(a)===hash(b),"schema or effective ACL changed between bootstrap reads");
   return {databaseTargetSha256,...a,effectiveAclFormat:ACL_FORMAT};
 }

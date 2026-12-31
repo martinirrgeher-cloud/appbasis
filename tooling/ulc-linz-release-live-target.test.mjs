@@ -66,3 +66,47 @@ function bootstrapFixture(){const f=fixture(),fp=inspectReleaseTargetFingerprint
 test("bootstrap learns only candidate hashes, never authorizes or authenticates",()=>{const f=bootstrapFixture(),r=inspectReleaseBootstrapTarget(f);assert.equal(r.targetSha256,f.baseline.targetSha256);assert.equal(r.referenceValuesApproved,false);assert.equal(r.baselineAuthenticated,false);assert.equal(r.providerReadPerformed,false);assert.equal(r.allowsRelease,false);});
 test("bootstrap rejects independent anchor mismatch and provider drift",()=>{for(const edit of [f=>f.anchor.sourceSha=sha("e"),f=>f.anchor.activeWorkerVersion=uuid("e"),f=>f.anchor.databaseTargetSha256="e".repeat(64),f=>f.second.production.deployment.result.deployments[0].id=uuid("e"),f=>f.second.production.version.result.resources.bindings[3].text="changed"]){const f=bootstrapFixture();edit(f);assert.throws(()=>inspectReleaseBootstrapTarget(f),/STOP/);}});
 test("bootstrap cannot call database on missing independent anchor",()=>{assert.throws(()=>observeReleaseBootstrap({accountId:id("a"),apiToken:"fixture-token-not-production",connection:{}}),/missing bootstrap anchor/);});
+
+test("provider diagnostics distinguish first/second read, endpoint and HTTP/transport failure without raw values",async()=>{
+ const {liveFailureDetail}=await import("./ulc-linz-release-live-diagnostics.mjs");
+ const {safeFailure}=await import("./ulc-linz-release-live-runner.mjs");
+ const f=fixture(),token="fixture-token-never-log",original=globalThis.fetch;
+ const base="/client/v4/accounts/"+f.accountId;
+ function reply(url){
+  const u=new URL(url);
+  if(u.hostname.endsWith(".workers.dev"))return Response.json(f.first.canary);
+  for(const row of [f.first.stage,f.first.production]){
+   if(u.pathname===base+"/workers/workers/"+row.name)return Response.json(row.worker);
+   if(u.pathname===base+"/workers/scripts/"+row.name+"/deployments")return Response.json(row.deployment);
+   if(u.pathname===base+"/workers/scripts/"+row.name+"/versions/"+row.version.result.id)return Response.json(row.version);
+   for(const origin of row.origins)if(u.pathname===base+"/hyperdrive/configs/"+origin.result.id)return Response.json(origin);
+  }
+  throw Error("fixture-private-value");
+ }
+ const cases=[
+  {path:"/workers/workers/appbasis-ulc-linz",label:"STAGE:WORKER:GET_HTTP_403",fail:()=>new Response("fixture-private-value",{status:403})},
+  {path:"/workers/scripts/appbasis-ulc-linz-production/deployments",label:"PRODUCTION:DEPLOYMENT:GET_HTTP_429",fail:()=>new Response("fixture-private-value",{status:429})},
+  {path:"/workers/scripts/appbasis-ulc-linz-production/versions/"+f.first.production.version.result.id,label:"PRODUCTION:VERSION:GET_BODY_INVALID",fail:()=>new Response("fixture-private-value")},
+  {path:"/hyperdrive/configs/"+f.first.production.origins[0].result.id,label:"PRODUCTION:HYPERDRIVE:GET_TIMEOUT",fail:()=>{throw new DOMException("fixture-private-value","TimeoutError");}},
+  {path:"/api/health/canonical-build",label:"CANARY:GET_HTTP_5XX",fail:()=>new Response("fixture-private-value",{status:503})}
+ ];
+ try{
+  for(const c of cases)for(const round of [1,2]){
+   let count=0;
+   globalThis.fetch=async url=>new URL(url).pathname===((c.path.startsWith("/api/"))?c.path:base+c.path)&&++count===round?c.fail():reply(url);
+   await assert.rejects(observeReleaseLiveTarget({accountId:f.accountId,apiToken:token,baseline:f.baseline}),e=>{
+    const expected="PROVIDER_"+(round===1?"FIRST":"SECOND")+":"+c.label;
+    assert.equal(liveFailureDetail(e),expected);assert.equal(safeFailure("LIVE",e),"ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:"+expected);
+    assert.doesNotMatch(safeFailure("LIVE",e),/fixture-private|fixture-token/);return true;
+   });
+  }
+ }finally{globalThis.fetch=original;}
+});
+
+test("bootstrap diagnostics differentiate independent build, version and database mismatches",async()=>{
+ const {liveFailureDetail}=await import("./ulc-linz-release-live-diagnostics.mjs");
+ for(const [field,value,code] of [["sourceSha",sha("e"),"BOOTSTRAP_BUILD_DIFFERS"],["activeWorkerVersion",uuid("e"),"BOOTSTRAP_WORKER_VERSION_DIFFERS"],["databaseTargetSha256","e".repeat(64),"BOOTSTRAP_DATABASE_DIFFERS"]]){
+  const f=bootstrapFixture();f.anchor[field]=value;
+  assert.throws(()=>inspectReleaseBootstrapTarget(f),e=>liveFailureDetail(e)===code);
+ }
+});

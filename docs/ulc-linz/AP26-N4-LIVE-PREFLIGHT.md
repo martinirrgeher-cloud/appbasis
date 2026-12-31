@@ -210,6 +210,30 @@ Ursache prüfen, ggf. geschützte Eingabe korrigieren und einen neuen Dispatch
 mit aktuellem geprüftem Main-SHA beginnen. Die bestehende Freigabe über
 `m4-dr` bleibt notwendig, solange der Owner-Zugang verwendet wird.
 
+Für Live-Fehler gibt der Runner ausschließlich feste, kontextgebundene
+Fehlercodes aus, z. B. `LIVE:PROVIDER_FIRST:PRODUCTION:VERSION:GET_HTTP_403`,
+`LIVE:IDENTITY_FIRST:BOOTSTRAP_DATABASE_DIFFERS` oder
+`LIVE:DATABASE:MEASUREMENT_2:CATALOG:CLI_PERMISSION`. Die GET-Stufen
+(Worker, Deployment, Versionsdetails, Hyperdrive, Canary), Bindungs- und
+Driftprüfungen, beide DB-Messungen (Shape-Dump, Owner/ACL-Dump und Katalog),
+Schema-Normalisierung und ACL-Validierung sind getrennt diagnostizierbar.
+Native Fehler werden ausschließlich lokal auf feste Kategorien abgebildet:
+TLS, Channel Binding, Authentifizierung, Verbindungsfehler, Berechtigungen,
+Timeout, SQL, Prozessstart/Ausgabelimit oder generischer Exit. Roh-Fehler,
+SQL-Ergebnisse, HTTP-Bodies oder Secrets werden nicht ausgegeben.
+Unbekannte Fehler bleiben `UNCLASSIFIED`. Diese Diagnose ist kein Nachweis
+einer bestimmten Live-Ursache und ändert kein Schutzgate.
+
+Der vorhandene CI-Job **Identity PostgreSQL E2E** prüft bei N4-relevanten
+Quelländerungen mit `ulc-linz-release-live-native.mjs --isolated-ci` genau
+das bereits gepinnte native PostgreSQL-Client-Image, den echten Docker-Wrapper,
+eine separat erzeugte, nicht veröffentlichte PostgreSQL-Testdatenbank mit
+synthetischen Rollen und TLS-Zertifikaten, zwei vollständige native Messungen
+und die Ablehnung eines fremden CA-Zertifikats sowie eines falschen Passworts.
+Es werden keine geschützten Eingaben, Cloudflare-Aufrufe oder Produktionsdaten
+verwendet; kein neuer Workflow. Native CI muss erfolgreich sein, bevor
+ein weiterer geschützter Bootstrap gestartet werden darf.
+
 Zwei vollständige Provider-Beobachtungen umschließen zwei lesende DB-Messungen.
 Abweichungen, falsche Ziele, unsichere Rollen oder unvollständiges Catalog-Ergebnis
 stoppen den Lauf. Der Job gibt ausschließlich Kandidaten für Ziel-, Runtime-,
