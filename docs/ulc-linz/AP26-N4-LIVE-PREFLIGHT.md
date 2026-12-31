@@ -72,3 +72,65 @@ orchestration, request budget, credential handling, fail-closed drift checks
 and blocked release state. Synthetic command responses are NOT live evidence or
 an actual PostgreSQL execution of the metadata SQL. Existing production gates
 and CI workflows are untouched. The opt-in isolated regression script `tooling/ulc-linz-release-live-database.isolated.mjs` executes the exact production catalog SQL using an ephemeral PGlite/PostgreSQL engine (set `ULC_ISOLATED_PGLITE_MODULE` to the absolute entry of the already installed PGlite package and run with Node). It exercises direct/transitive inbound memberships, SET/ADMIN/INHERIT changes, raw and effective parameter ACLs (PUBLIC, group and custom parameter), unchanged signed-pin rejection, and the previous read-only/role/object tests. Native pg_dump/psql/TLS, actual protected read-only provider/database pilot, independently approved trust/receipt bootstrap and independent CRITICAL re-review remain required before activation.
+
+## Existing protected Origin Audit — manual N4 mode (source candidate)
+
+The existing `ULC Linz – Canonical production origin audit (read only)`
+workflow gains a separate choice `n4-live-preflight`. Its default remains
+`origin-only`; the scheduled audit (cron, old commands and credential scope),
+normal manual audit, push paths and production release operator remain unchanged.
+The N4 job is manual-only on `main`, first attempt, with exact reviewed full
+`expected_head_sha` and confirmation `CHECK-ULC-N4-LIVE-ONLY`. The old audit jobs
+are skipped for this mode, and no new workflow is created. PRs run only offline
+regressions. The existing `m4-dr` protection must be independently confirmed
+before use. The job token has contents/actions/deployments/attestations **read**
+permissions only; no signing, upload, deployment or provider-write permissions.
+
+The runner needs these independently controlled **environment secrets**, not
+workflow inputs, fixture values, source commits, chat messages or log entries:
+
+- Existing `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`: confirm the token
+  has Workers and Hyperdrive GET/read permissions and no mutation privileges.
+- Existing `ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL`: must be the independently
+  confirmed direct `neondb_owner@.../neondb` endpoint (port 5432, not pooler).
+  This is an owner identity, not a read-only role. The exact fixed queries,
+  native client commands, default read-only transaction, `verify-full` TLS,
+  channel binding and protected code/runner boundary constrain its use here.
+  Never copy the migration or deploy token to this mode.
+- `ULC_N4_POSTGRES_CA_PEM`: approved PEM CA chain for the actual direct DB,
+  out-of-band verified. `ULC_N4_LIVE_PREFLIGHT_POLICY`: strict JSON object with
+  `format: ulc-n4-live-runner-policy-v1`, `controllerSha` (exact approved main),
+  `evidenceArchiveId` (positive GitHub Actions artifact ID),
+  `evidenceArchiveSha256` (SHA256 of the downloaded ZIP), `caSha256` (SHA256 of
+  the exact CA secret bytes), `pgClientVersion` (exact 18.x native version),
+  `signerTrust`, `trust`, `ciTrust` (the N4.2/N4.3a policies), `aclTrust` (the
+  independently approved receipt-bound effective ACL V2 pin). No policy is
+  fabricated or populated by this code.
+
+The independently selected existing evidence carrier must contain exactly four
+root members: `receipt.json`, `receipt.bundle.json`, `worker-artifact.bin`,
+`build.bundle.json`. The ZIP itself is digest-pinned, capped at 44 MiB and read
+as bytes; individual members are bounded and never unpacked/executed as paths.
+The N4 receipt/build predicates, signer workflow identities, latest ledger/run
+and required CI jobs are actually verified by the existing N4 wrapper. An old
+recovery attestation or historical production receipt in a different format
+cannot substitute for these artifacts. The signed candidate must be exactly the
+dispatch/main SHA; drift before or after the read is STOP.
+
+The runner downloads the exact digest-pinned PostgreSQL-18 client image already
+used in K2, checks the approved `pg_dump` and `psql` versions without networking,
+and runs only those native executables (no database server or additional Worker).
+The client container has a read-only filesystem, dropped capabilities, CA
+read-only mount and only the fixed libpq environment; no GitHub/Cloudflare tokens.
+Passwords are never command arguments. Temporary files/containers are removed.
+Only fixed status and hashes appear in the job summary, and even successful
+live evidence leaves `status=BLOCKED`, `preflightReady=false`,
+`allowsRelease=false`, `deploymentAuthorized=false`.
+
+This source adapter does not provide the protected policy, genuine signed
+receipt/build bundle, independently approved ACL pin or CA, verify the existing
+secret values/permissions, or execute a production read. The real positive
+attestation/receipt bootstrap and native client/TLS live compatibility remain
+separate prerequisites, not satisfied by offline regression PASS. No signing,
+secret provisioning, provider mutation, migration, deployment or release is
+performed by this mode.

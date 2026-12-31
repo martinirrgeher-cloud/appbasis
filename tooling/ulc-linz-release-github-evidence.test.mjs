@@ -344,7 +344,10 @@ else{assert.ok(a.includes('-X'));assert.match(a.at(-1),/BEGIN ISOLATION LEVEL RE
         for(const origin of row.origins)if(u.pathname===base+"/hyperdrive/configs/"+origin.result.id)return Response.json(origin);
       }throw Error("unexpected read");
     };
-    const result=await runReleaseLivePreflight({sourceInput,accountId,apiToken:"fixture-cloudflare-token",connection,aclTrust});
+    await assert.rejects(runReleaseLivePreflight({sourceInput,accountId,apiToken:"fixture-cloudflare-token",connection,aclTrust}),/exact expected source SHA/);
+    await assert.rejects(runReleaseLivePreflight({sourceInput,accountId,apiToken:"fixture-cloudflare-token",connection,aclTrust,expectedSourceSha:"f".repeat(40)}),/signed candidate differs/);
+    assert.equal(events.filter(x=>x!=="github").length,0);events.length=0;
+    const result=await runReleaseLivePreflight({sourceInput,accountId,apiToken:"fixture-cloudflare-token",connection,aclTrust,expectedSourceSha:local.candidate.sourceSha});
     assert.equal(result.report.checks.filter(row=>row.status==="VERIFIED").length,5);
     assert.ok(!result.report.blockedPreflightChecks.includes("live-target-and-schema-match"));
     assert.ok(result.report.blockedPreflightChecks.includes("stage-acceptance"));

@@ -12,11 +12,13 @@ const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Obj
  * arbitrary callbacks, network URLs, SQL, caller clock or caller PASS flags.
  * A matching point-in-time proof is not a pre-mutation fence or release GO.
  */
-export async function runReleaseLivePreflight({sourceInput,accountId,apiToken,connection,aclTrust}){
+export async function runReleaseLivePreflight({sourceInput,accountId,apiToken,connection,aclTrust,expectedSourceSha}){
+  stop(typeof expectedSourceSha==="string"&&/^[0-9a-f]{40}$/.test(expectedSourceSha),"exact expected source SHA required");
   const databasePolicy=structuredClone({accountId,apiToken,connection,aclTrust});
   const source=await runReleaseSourcePreflight(sourceInput);
   const start=Date.parse(source.report.observedAt),expires=Date.parse(source.report.sourceProof.buildExpiresAt);
   stop(source.report.sourceEvidenceVerified===true&&source.report.status==="BLOCKED"&&source.report.allowsRelease===false&&Number.isFinite(start)&&Number.isFinite(expires)&&start<=Date.now()&&Date.now()<expires,"source proof missing or expired");
+  stop(source.plan.candidate.sourceSha===expectedSourceSha,"signed candidate differs from expected source SHA");
   const baseline=source.plan.baseline;
   const live=await observeReleaseLiveTargetAndDatabase({...databasePolicy,baseline});
   const now=Date.now(),dbAt=Date.parse(live.database.observedAt),providerAt=Date.parse(live.provider.observedAt);
