@@ -1,17 +1,8 @@
 import { createPostgresDatabase } from "../packages/database/src/node-runtime.mjs";
 import { parseUlcLinzProductionDatabaseUrl } from "./ulc-linz-m6-production-hyperdrive.mjs";
 
-const GROUPS = Object.freeze({
-  ingest: "ulc_linz_security_event_ingest",
-  cleanup: "ulc_linz_security_event_cleanup",
-  read: "ulc_linz_security_event_read",
-});
+import { M5_SECURITY_GROUPS as GROUPS, M5_INGEST_COLUMNS as ALLOWED_INGEST_COLUMNS, expectedM5ProtectedGrants } from "./ulc-linz-m5-protected-object-contract.mjs";
 const ROLE_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]{0,62}$/;
-const ALLOWED_INGEST_COLUMNS = Object.freeze([
-  "schema_version", "app_id", "category", "event_type", "occurred_at",
-  "actor_principal_id", "organization_id", "action", "target_type", "target_id",
-  "operation", "http_status", "error_code", "reason_code", "retained_until",
-]);
 const ROOT_FIELDS = Object.freeze([
   "applicationRole", "groupRoles", "loginRoles", "applicationPrivileges", "ingestPrivileges", "cleanupPrivileges",
   "readPrivileges", "aclBoundary", "retentionContract",
@@ -493,18 +484,7 @@ async function aclBoundary(client, users) {
 }
 
 function expectedGrantKeys(backupUsername) {
-  const backup = roleName(backupUsername);
-  const keys = new Set();
-  for (const column of ALLOWED_INGEST_COLUMNS) {
-    keys.add(grantKey("column", "ulc_linz_security_event_log", column, GROUPS.ingest, "INSERT"));
-  }
-  keys.add(grantKey("sequence", "ulc_linz_security_event_log_id_seq", null, GROUPS.ingest, "USAGE"));
-  keys.add(grantKey("column", "ulc_linz_security_event_log", "retained_until", GROUPS.cleanup, "SELECT"));
-  keys.add(grantKey("function", "appbasis_ulc_linz_purge_expired_security_events", null, GROUPS.cleanup, "EXECUTE"));
-  keys.add(grantKey("table", "ulc_linz_security_event_log", null, GROUPS.read, "SELECT"));
-  keys.add(grantKey("table", "ulc_linz_security_event_log", null, backup, "SELECT"));
-  keys.add(grantKey("sequence", "ulc_linz_security_event_log_id_seq", null, backup, "SELECT"));
-  return keys;
+  return new Set(expectedM5ProtectedGrants(roleName(backupUsername)).map(row => grantKey(...row)));
 }
 
 function grantKey(objectKind, objectName, column, grantee, privilege) {

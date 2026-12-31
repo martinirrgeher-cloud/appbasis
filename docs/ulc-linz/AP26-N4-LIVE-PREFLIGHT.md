@@ -70,7 +70,19 @@ The effective ACL format is **`ulc-release-effective-acl-v4`**; V1/V2/V3 cannot 
 accepted or silently promoted. This does not prove RLS policy behavior or
 arbitrary executable routine semantics. Catalog completeness and native
 PostgreSQL tool/role compatibility must still be verified before activation.
-A matching DDL hash alone is not an ACL pass.
+A matching DDL hash alone is not an ACL pass. Before either candidate bootstrap
+or authenticated comparison, the same M5 protected-object contract used by
+the existing M5 verifier is applied to the read-only catalog. The exact
+non-owner direct grant set (including column ACLs, default PUBLIC privileges,
+grantors and grant options) must match; unauthorised outsiders and PUBLIC,
+missing grants and delegated grants stop. The effective matrix must also
+match for the application, backup, retention, three groups and their three
+independently bound login roles, including inherited table SELECT on columns.
+The protected table must include id, recorded_at and all M5 ingest columns.
+Other tables retain generic inventory/fingerprint semantics; new protected
+columns inherit only approved table-level privileges, not new ingest rights.
+The v4 format is still unmerged; the corrected digest includes direct grants
+and cannot match a pre-correction candidate. No old candidate may be approved.
 
 The provider target/runtime digest format is newly defined here. Bootstrap must
 independently review and establish those exact canonical fingerprints plus the
@@ -281,13 +293,16 @@ stoppen den Lauf. Der Job gibt ausschließlich Kandidaten für Ziel-, Runtime-,
 DB-, Schema-, DDL- und effektive ACL-Hashes sowie Build/Version aus.
 Keine Roh-DDL, keine Rollenlisten oder Rechte-Matrizen, keine Secrets.
 Alle Freigabe- und Authentifizierungsflags sind false, Status BLOCKED.
-Ein grüner Bootstrap bedeutet nur eine stabile Messung, nicht fachlich
-korrekte Rechte oder eine authentifizierte Baseline. Die ACL-Kandidaten
-müssen getrennt gegen die beabsichtigte Rechtepolitik geprüft werden; der Hash
-allein ersetzt diese Prüfung nicht. Erst ein separat bestätigter Nachweis,
+Ein grüner Bootstrap bedeutet eine stabile Messung mit erfülltem M5-
+Objekt-Rechtevertrag, jedoch keine fachliche Gesamtfreigabe oder authentifizierte
+Baseline. Die sonstigen ACL- und Parameterrechte müssen weiterhin unabhängig
+gegen die beabsichtigte Rechtepolitik geprüft werden; der Hash allein ersetzt
+diese Prüfung nicht. Erst ein separat bestätigter Nachweis,
 passender signierter Receipt/Build und unabhängig hinterlegte Referenzwerte
 dürfen den bisherigen authentifizierten Preflight speisen. Der Bootstrap
 schreibt weder Secrets noch Evidenz-Ledger und führt keine Migration, kein
 Deployment oder eine Freigabe aus.
 
 The role-aware V4 reference requires a fresh protected candidate measurement and independent approval; previous ACL V1/V2/V3 fingerprints are not interchangeable. No production role changes are performed. Native and isolated fixtures now model separate security login/group memberships.
+
+Native stable bootstrap negatives cover forbidden application SELECT, missing ingest sequence USAGE, forbidden recorded_at INSERT, PUBLIC routine EXECUTE and a delegated read grant option. Synthetic tests additionally isolate effective-only mismatches, outsider grants, missing columns and generically inherited rights on new protected columns.

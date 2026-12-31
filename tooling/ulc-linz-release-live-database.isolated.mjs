@@ -18,7 +18,7 @@ let count=0;
  await owner(`CREATE TABLE public.ulc_linz_security_event_log (
  id bigserial PRIMARY KEY, schema_version text, app_id text, category text, event_type text, occurred_at timestamptz,
  actor_principal_id text, organization_id text, action text, target_type text, target_id text,
- operation text, http_status integer, error_code text, reason_code text, retained_until timestamptz);
+ operation text, http_status integer, error_code text, reason_code text, retained_until timestamptz, recorded_at timestamptz DEFAULT statement_timestamp());
 CREATE FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$ DECLARE deleted_rows bigint; BEGIN DELETE FROM public.ulc_linz_security_event_log WHERE retained_until < statement_timestamp(); GET DIAGNOSTICS deleted_rows = ROW_COUNT; RETURN deleted_rows; END $fn$;
 REVOKE ALL ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() FROM PUBLIC;
 GRANT INSERT(schema_version,app_id,category,event_type,occurred_at,actor_principal_id,organization_id,action,target_type,target_id,operation,http_status,error_code,reason_code,retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_ingest;

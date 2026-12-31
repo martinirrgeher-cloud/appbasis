@@ -76,7 +76,7 @@ GRANT SELECT, INSERT ON public.n4_fixture TO ulc_linz_application;
 CREATE TABLE public.ulc_linz_security_event_log (
  id bigserial PRIMARY KEY, schema_version text, app_id text, category text, event_type text, occurred_at timestamptz,
  actor_principal_id text, organization_id text, action text, target_type text, target_id text,
- operation text, http_status integer, error_code text, reason_code text, retained_until timestamptz);
+ operation text, http_status integer, error_code text, reason_code text, retained_until timestamptz, recorded_at timestamptz DEFAULT statement_timestamp());
 CREATE FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$ DECLARE deleted_rows bigint; BEGIN DELETE FROM public.ulc_linz_security_event_log WHERE retained_until < statement_timestamp(); GET DIAGNOSTICS deleted_rows = ROW_COUNT; RETURN deleted_rows; END $fn$;
 REVOKE ALL ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() FROM PUBLIC;
 GRANT INSERT(schema_version,app_id,category,event_type,occurred_at,actor_principal_id,organization_id,action,target_type,target_id,operation,http_status,error_code,reason_code,retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_ingest;
@@ -127,6 +127,7 @@ RESET ROLE;
   assert.equal(find(cleanup,"routine",["public","appbasis_ulc_linz_purge_expired_security_events",""]).EXECUTE,true);
   stage="NATIVE_CATALOG_INGEST_SEQUENCE";
   assert.equal(find(ingest,"sequence",["public","ulc_linz_security_event_log_id_seq"]).USAGE,true);
+  assert.equal(find(ingest,"column",["public","ulc_linz_security_event_log","recorded_at"]).INSERT,false);
   stage="NATIVE_CATALOG_READ_TABLE";
   assert.equal(find(read,"relation",["public","ulc_linz_security_event_log"]).SELECT,true);
   stage="NATIVE_CAPTURE";
@@ -210,6 +211,21 @@ RESET ROLE;
   checkSql("REVOKE ulc_linz_security_event_cleanup FROM fixture_native_cleanup; REVOKE ulc_linz_security_event_read FROM fixture_native_read; GRANT ulc_linz_security_event_cleanup TO fixture_native_read; GRANT ulc_linz_security_event_read TO fixture_native_cleanup;");
   denyBootstrap("SECURITY_LOGIN_DIFFERS_FROM_INDEPENDENT_IDENTITY_PIN");
   checkSql("REVOKE ulc_linz_security_event_cleanup FROM fixture_native_read; REVOKE ulc_linz_security_event_read FROM fixture_native_cleanup; GRANT ulc_linz_security_event_cleanup TO fixture_native_cleanup; GRANT ulc_linz_security_event_read TO fixture_native_read;");
+  detail="";
+  stage="NATIVE_M5_BOOTSTRAP_NEGATIVE";
+  // Stable forbidden/missing grants, not merely drift from an approved pin.
+  for(const [change,restore] of [
+    ["GRANT SELECT ON public.ulc_linz_security_event_log TO ulc_linz_application","REVOKE SELECT ON public.ulc_linz_security_event_log FROM ulc_linz_application"],
+    ["REVOKE USAGE ON SEQUENCE public.ulc_linz_security_event_log_id_seq FROM ulc_linz_security_event_ingest","GRANT USAGE ON SEQUENCE public.ulc_linz_security_event_log_id_seq TO ulc_linz_security_event_ingest"],
+    ["GRANT INSERT(recorded_at) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_ingest","REVOKE INSERT(recorded_at) ON public.ulc_linz_security_event_log FROM ulc_linz_security_event_ingest"],
+    ["GRANT EXECUTE ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() TO PUBLIC","REVOKE EXECUTE ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() FROM PUBLIC"],
+    ["GRANT SELECT ON public.ulc_linz_security_event_log TO ulc_linz_security_event_read WITH GRANT OPTION","REVOKE GRANT OPTION FOR SELECT ON public.ulc_linz_security_event_log FROM ulc_linz_security_event_read"]
+  ]){
+    checkSql("SET ROLE neondb_owner; "+change+"; RESET ROLE;");
+    denyBootstrap("M5_DIRECT_PROTECTED_GRANT_BOUNDARY");
+    checkSql("SET ROLE neondb_owner; "+restore+"; RESET ROLE;");
+  }
+  assert.equal(observeReleaseBootstrapDatabase({connection,provider,anchor}).effectiveAclSha256,result.effectiveAclSha256);
   detail="";
   stage="NATIVE_NEGATIVE_TLS";
   openssl(["req","-x509","-newkey","rsa:2048","-nodes","-keyout",join(dir,"wrong.key"),"-out",wrongCa,"-days","1","-subj","/CN=Untrusted fixture CA","-addext","basicConstraints=critical,CA:TRUE"]);

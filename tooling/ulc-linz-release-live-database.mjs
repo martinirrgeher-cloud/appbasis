@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import { liveFailure, fixedLiveFailure, inLiveScope, cliFailure } from "./ulc-linz-release-live-diagnostics.mjs";
+import { M5_SECURITY_GROUPS, M5_INGEST_COLUMNS, M5_LOG_TABLE, M5_LOG_SEQUENCE, M5_PURGE_ROUTINE, expectedM5ProtectedGrants } from "./ulc-linz-m5-protected-object-contract.mjs";
 import { execFileSync } from "node:child_process";
 import { buildSchemaDumpContract, compareSchemaDumpContracts } from "./ulc-linz-schema-dump-contract.mjs";
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -16,7 +17,7 @@ const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Obj
 // role-binding contracts. Security login names are credential-specific, not
 // hard-coded: the catalog must prove their exact distinct group memberships.
 const roles=["neondb_owner","ulc_linz_application","ulc_linz_backup","ulc_linz_protected_retention"];
-const securityGroups=["ulc_linz_security_event_ingest","ulc_linz_security_event_cleanup","ulc_linz_security_event_read"];
+const securityGroups=Object.values(M5_SECURITY_GROUPS);
 const requiredRoles=[...roles,...securityGroups];
 const ACL_FORMAT="ulc-release-effective-acl-v4";
 const roleIdentity=name=>hash({format:"ulc-release-db-role-v1",name});
@@ -75,6 +76,21 @@ object_inventory AS (
  WHERE n.nspname='public' AND ((c.relname='ulc_linz_security_event_log' AND c.relkind IN ('r','p')) OR (c.relname='ulc_linz_security_event_log_id_seq' AND c.relkind='S'))
  UNION ALL SELECT 'function',p.proname,r.rolname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN all_roles r ON r.oid=p.proowner
  WHERE n.nspname='public' AND p.proname='appbasis_ulc_linz_purge_expired_security_events' AND p.pronargs=0 AND p.prokind='f'
+), protected_grants AS (
+ -- Same direct-grant scope as M5, including default PUBLIC function
+ -- EXECUTE and per-column ACLs. Owner grants are implicit/owner-controlled.
+ SELECT CASE WHEN c.relkind='S' THEN 'sequence' ELSE 'table' END AS kind,c.relname::text AS name,NULL::text AS col,c.relowner AS owner_oid,a.grantee,a.grantor,a.privilege_type,a.is_grantable
+ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(c.relacl,pg_catalog.acldefault(CASE WHEN c.relkind='S' THEN 'S'::"char" ELSE 'r'::"char" END,c.relowner))) a
+ WHERE n.nspname='public' AND ((c.relname='ulc_linz_security_event_log' AND c.relkind IN ('r','p')) OR (c.relname='ulc_linz_security_event_log_id_seq' AND c.relkind='S'))
+ UNION ALL SELECT 'column',c.relname::text,t.attname::text,c.relowner,a.grantee,a.grantor,a.privilege_type,a.is_grantable
+ FROM pg_catalog.pg_attribute t JOIN pg_catalog.pg_class c ON c.oid=t.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ CROSS JOIN LATERAL pg_catalog.aclexplode(t.attacl) a
+ WHERE n.nspname='public' AND c.relname='ulc_linz_security_event_log' AND c.relkind IN ('r','p') AND t.attnum>0 AND NOT t.attisdropped
+ UNION ALL SELECT 'function',p.proname::text,NULL::text,p.proowner,a.grantee,a.grantor,a.privilege_type,a.is_grantable
+ FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+ CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+ WHERE n.nspname='public' AND p.proname='appbasis_ulc_linz_purge_expired_security_events' AND p.pronargs=0 AND p.prokind='f'
 ), rights AS (
  SELECT s.rolname,'database' AS kind,current_database()::text AS name,p.priv,pg_catalog.has_database_privilege(s.oid,current_database(),p.priv) AS granted FROM selected s CROSS JOIN unnest(ARRAY['CONNECT','CREATE','TEMPORARY','CONNECT WITH GRANT OPTION','CREATE WITH GRANT OPTION','TEMPORARY WITH GRANT OPTION']) p(priv)
  UNION ALL SELECT s.rolname,'schema',n.nspname::text,p.priv,pg_catalog.has_schema_privilege(s.oid,n.oid,p.priv) FROM selected s CROSS JOIN ns n CROSS JOIN unnest(ARRAY['USAGE','CREATE','USAGE WITH GRANT OPTION','CREATE WITH GRANT OPTION']) p(priv)
@@ -95,6 +111,7 @@ SELECT jsonb_build_object('database',current_database(),'user',current_user,'rea
  'parameterRights',(SELECT jsonb_agg(jsonb_build_array(rolname,name,privileges) ORDER BY rolname,name) FROM parameter_rights),
  'objectInventory',(SELECT jsonb_agg(jsonb_build_array(kind,name) ORDER BY kind,name) FROM object_inventory),
  'protectedObjectOwners',(SELECT coalesce(jsonb_agg(jsonb_build_array(kind,name,owner) ORDER BY kind,name),'[]'::jsonb) FROM protected_owners),
+ 'protectedGrants',(SELECT coalesce(jsonb_agg(jsonb_build_array(kind,name,col,CASE WHEN grantee=0 THEN NULL ELSE pg_catalog.pg_get_userbyid(grantee) END,privilege_type,is_grantable,pg_catalog.pg_get_userbyid(grantor)) ORDER BY kind,name,col,CASE WHEN grantee=0 THEN '' ELSE pg_catalog.pg_get_userbyid(grantee)::text END,privilege_type,pg_catalog.pg_get_userbyid(grantor)),'[]'::jsonb) FROM protected_grants WHERE grantee<>owner_oid),
  'rights',(SELECT jsonb_agg(jsonb_build_array(rolname,kind,name,privileges) ORDER BY rolname,kind,name) FROM grouped));
 ROLLBACK;`;
 // Tests execute these exact bytes against a disposable PostgreSQL engine.
@@ -111,7 +128,7 @@ function roleDigest(report,identity,provider,securityRoleTrust){
     match(/^[0-9]{6}$/,report.version)&&Number(report.version)>=160000&&Array.isArray(report.roles)&&report.roles.length===requiredRoles.length+securityGroups.length&&
     Array.isArray(report.roleInventory)&&report.roleInventory.length>=requiredRoles.length+securityGroups.length&&report.roleInventory.length<=256&&
     Array.isArray(report.membershipEdges)&&Array.isArray(report.memberships)&&Array.isArray(report.roleSettings)&&Array.isArray(report.rights)&&report.rights.length>0&&
-    Array.isArray(report.objectInventory)&&Array.isArray(report.protectedObjectOwners)&&Array.isArray(report.parameters)&&Array.isArray(report.parameterAcls)&&Array.isArray(report.parameterRights),"incomplete read-only catalog evidence");
+    Array.isArray(report.objectInventory)&&Array.isArray(report.protectedObjectOwners)&&Array.isArray(report.protectedGrants)&&Array.isArray(report.parameters)&&Array.isArray(report.parameterAcls)&&Array.isArray(report.parameterRights),"incomplete read-only catalog evidence");
   const inventory=new Map();
   for(const row of report.roleInventory){
     stop(typeof row?.rolname==="string"&&row.rolname.length>0&&!inventory.has(row.rolname)&&roleFlags.every(k=>typeof row[k]==="boolean")&&Number.isInteger(row.rolconnlimit)&&(row.rolvaliduntil===null||typeof row.rolvaliduntil==="string"),"invalid global role inventory");
@@ -220,6 +237,41 @@ function roleDigest(report,identity,provider,securityRoleTrust){
     records.add(key);
   }
   for(const matrix of matrices.values())stop(matrix.size===objects.size,"missing role privilege coverage");
+  // The fingerprint must never bootstrap a stable but forbidden M5 state.
+  // Validate direct grants for ALL grantees, including PUBLIC and outsiders.
+  const expectedGrants=new Set(expectedM5ProtectedGrants(roles[2]).map(row=>JSON.stringify(row)));
+  const seenGrants=new Set();
+  for(const row of report.protectedGrants){
+    stop(Array.isArray(row)&&row.length===7&&row[5]===false&&row[6]===owner&&
+      expectedGrants.has(JSON.stringify(row.slice(0,5)))&&!seenGrants.has(JSON.stringify(row.slice(0,5))),"M5 direct protected grant boundary");
+    seenGrants.add(JSON.stringify(row.slice(0,5)));
+  }
+  stop(seenGrants.size===expectedGrants.size,"M5 direct protected grant boundary");
+  // Check every column, including new ones. Required M5 columns must exist;
+  // no new ingest/cleanup grants become legitimate just because they are stable.
+  const protectedObject=(kind,name)=>{
+    if(!["relation","sequence","column","routine"].includes(kind))return null;
+    let parts;try{parts=JSON.parse(name);}catch{return null;}
+    if(!Array.isArray(parts)||parts[0]!=="public")return null;
+    if(kind==="relation"&&parts.length===2&&parts[1]===M5_LOG_TABLE)return ["table",null];
+    if(kind==="column"&&parts.length===3&&parts[1]===M5_LOG_TABLE)return ["column",parts[2]];
+    if(kind==="sequence"&&parts.length===2&&parts[1]===M5_LOG_SEQUENCE)return ["sequence",null];
+    if(kind==="routine"&&parts.length===3&&parts[1]===M5_PURGE_ROUTINE&&parts[2]==="")return ["function",null];
+    return null;
+  };
+  const columns=new Set(report.objectInventory.map(([k,n])=>protectedObject(k,n)).filter(o=>o?.[0]==="column").map(o=>o[1]));
+  stop(["id","recorded_at",...M5_INGEST_COLUMNS].every(c=>columns.has(c)),"M5 required protected column inventory");
+  for(const [role,kind,name,privileges] of report.rights){
+    const protectedIdentity=protectedObject(kind,name);
+    if(!protectedIdentity||role===owner)continue; // actual object owner verified above
+    const [objectKind,column]=protectedIdentity,principal=loginGroups.get(role)??role;
+    const grantName=objectKind==="sequence"?M5_LOG_SEQUENCE:objectKind==="function"?M5_PURGE_ROUTINE:M5_LOG_TABLE;
+    for(const [priv,actual] of Object.entries(privileges)){
+      const permitted=expectedGrants.has(JSON.stringify([objectKind,grantName,column,principal,priv]))||
+        (objectKind==="column"&&expectedGrants.has(JSON.stringify(["table",M5_LOG_TABLE,null,principal,priv])));
+      stop(actual===permitted,"M5 effective protected privilege boundary");
+    }
+  }
   const params=new Set(report.parameters),aclNames=new Set(),paramRights=new Set();
   stop(params.size===report.parameters.length&&params.has("session_replication_role")&&report.parameters.every(n=>typeof n==="string"&&n.length>0),"missing or duplicate parameter inventory");
   for(const row of report.parameterAcls){
@@ -234,7 +286,7 @@ function roleDigest(report,identity,provider,securityRoleTrust){
     const key=JSON.stringify(row.slice(0,2));stop(!paramRights.has(key),"duplicate effective parameter privilege record");paramRights.add(key);
   }
   stop(paramRights.size===inventory.size*params.size,"incomplete effective parameter privilege coverage");
-  return hash({format:ACL_FORMAT,version:report.version,roles:report.roles,roleInventory:report.roleInventory,membershipEdges:report.membershipEdges,memberships:report.memberships,roleSettings:report.roleSettings,objectInventory:report.objectInventory,protectedObjectOwners:report.protectedObjectOwners,securityRoleTrust:{cleanupRoleSha256:securityRoleTrust.cleanupRoleSha256,readRoleSha256:securityRoleTrust.readRoleSha256},rights:report.rights,parameters:report.parameters,parameterAcls:report.parameterAcls,parameterRights:report.parameterRights});
+  return hash({format:ACL_FORMAT,version:report.version,roles:report.roles,roleInventory:report.roleInventory,membershipEdges:report.membershipEdges,memberships:report.memberships,roleSettings:report.roleSettings,objectInventory:report.objectInventory,protectedObjectOwners:report.protectedObjectOwners,protectedGrants:report.protectedGrants,securityRoleTrust:{cleanupRoleSha256:securityRoleTrust.cleanupRoleSha256,readRoleSha256:securityRoleTrust.readRoleSha256},rights:report.rights,parameters:report.parameters,parameterAcls:report.parameterAcls,parameterRights:report.parameterRights});
 }
 function captureProof(x,identity,provider,securityRoleTrust){
   const schema=inLiveScope("SCHEMA",()=>{try{return buildSchemaDumpContract(x);}catch{throw fixedLiveFailure("SCHEMA_DUMP_INVALID");}});

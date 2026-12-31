@@ -312,7 +312,7 @@ test("N4.3b composed readback: exact source, two Worker observations around six 
   const dump=ddl=>["--","-- PostgreSQL database dump","--","","\\restrict A","",ddl,"","--","-- PostgreSQL database dump complete","--","","\\unrestrict A",""].join("\n");
   const shapeDump=dump("CREATE TABLE public.goal (id integer);"),ownerAclDump=dump("ALTER TABLE public.goal OWNER TO neondb_owner;");
   const catalog={database:"neondb",user:roles[0],readOnly:true,version:"170005",roles:roles.map(rolname=>({rolname,rolsuper:false,rolinherit:true,rolcreaterole:false,rolcreatedb:false,rolcanlogin:!groups.includes(rolname),rolreplication:false,rolbypassrls:false,rolconnlimit:-1,rolvaliduntil:null})),memberships:[],roleSettings:[],rights:[]};
-  populateN4FixtureCatalog(catalog);
+  populateN4FixtureCatalog(catalog,logins);
   catalog.roleInventory=structuredClone(catalog.roles);
   catalog.membershipEdges=logins.map((login,i)=>[login,groups[i],roles[0],false,true,true]);
   catalog.memberships=roles.flatMap(a=>roles.filter(b=>a!==b).map(b=>[a,b,...(logins.includes(a)&&groups[logins.indexOf(a)]===b?[true,true,true,false]:[false,false,false,false])]));

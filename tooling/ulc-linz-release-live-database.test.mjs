@@ -18,7 +18,7 @@ const dump=(key,ddl)=>["--","-- PostgreSQL database dump","--","","\\restrict "+
 function fixture(){
   const connection={host:"prod.example.invalid",database:"neondb",port:5432,user:roles[0],password:"fixture-secret",caFile:"/protected/ca.pem"};
   const catalog={database:"neondb",user:roles[0],readOnly:true,version:"170005",roles:roles.map(rolname=>({rolname,rolsuper:false,rolinherit:true,rolcreaterole:false,rolcreatedb:false,rolcanlogin:!groups.includes(rolname),rolreplication:false,rolbypassrls:false,rolconnlimit:-1,rolvaliduntil:null})),memberships:[],roleSettings:[],rights:[]};
-  populateN4FixtureCatalog(catalog);
+  populateN4FixtureCatalog(catalog,logins);
   catalog.roleInventory=[...structuredClone(catalog.roles),{...catalog.roles[1],rolname:"fixture_outsider"},{...catalog.roles[1],rolname:"fixture_group",rolcanlogin:false},{...catalog.roles[1],rolname:"fixture_superuser",rolsuper:true}];
   const all=catalog.roleInventory.map(r=>r.rolname);catalog.membershipEdges=logins.map((login,i)=>[login,groups[i],roles[0],false,true,true]);catalog.memberships=all.flatMap(a=>all.filter(b=>a!==b).map(b=>[a,b,...(logins.includes(a)&&groups[logins.indexOf(a)]===b?[true,true,true,false]:[false,false,false,false])]));
   catalog.parameters=["session_replication_role"];catalog.parameterAcls=[];catalog.parameterRights=all.map(r=>[r,"session_replication_role",{"SET":false,"ALTER SYSTEM":false,"SET WITH GRANT OPTION":false,"ALTER SYSTEM WITH GRANT OPTION":false}]);
@@ -110,6 +110,53 @@ const bootstrapReject=(edit,code)=>{
 const edge=(c,member,target,grantor=roles[0],options=[false,true,true],flags=[true,true,true,false])=>{
   c.membershipEdges.push([member,target,grantor,...options]);path(c,member,target).splice(2,4,...flags);
 };
+const m5Table="ulc_linz_security_event_log",m5Seq=m5Table+"_id_seq",m5Routine="appbasis_ulc_linz_purge_expired_security_events";
+const m5Rights=(c,role,kind,parts)=>c.rights.find(r=>r[0]===role&&r[1]===kind&&r[2]===JSON.stringify(parts))[3];
+test("M5 first reference rejects stable unauthorized, missing, delegated or duplicate direct grants including outsider and PUBLIC",()=>{
+ for(const edit of [
+  c=>c.protectedGrants.push(["table",m5Table,null,roles[1],"SELECT",false,roles[0]]),
+  c=>c.protectedGrants.push(["table",m5Table,null,"fixture_outsider","SELECT",false,roles[0]]),
+  c=>c.protectedGrants.push(["function",m5Routine,null,null,"EXECUTE",false,roles[0]]),
+  c=>c.protectedGrants.push(["column",m5Table,"recorded_at",groups[0],"INSERT",false,roles[0]]),
+  c=>c.protectedGrants.splice(c.protectedGrants.findIndex(r=>r[0]==="sequence"&&r[3]===groups[0]),1),
+  c=>c.protectedGrants.find(r=>r[0]==="function")[5]=true,
+  c=>c.protectedGrants[0][6]="fixture_superuser",
+  c=>c.protectedGrants.push([...c.protectedGrants[0]]),
+ ])bootstrapReject(f=>both(f,edit),"M5_DIRECT_PROTECTED_GRANT_BOUNDARY");
+});
+test("M5 first reference checks exact effective rights independently of direct-grant list",()=>{
+ for(const [role,kind,parts,priv,allowed] of [
+  [roles[1],"relation",["public",m5Table],"SELECT",true],
+  [roles[3],"column",["public",m5Table,"target_id"],"SELECT",true],
+  [groups[0],"column",["public",m5Table,"recorded_at"],"INSERT",true],
+  [logins[0],"column",["public",m5Table,"id"],"INSERT",true],
+  [logins[0],"column",["public",m5Table,"schema_version"],"INSERT",false],
+  [groups[0],"sequence",["public",m5Seq],"USAGE",false],
+  [logins[0],"sequence",["public",m5Seq],"USAGE WITH GRANT OPTION",true],
+  [groups[1],"routine",["public",m5Routine,""],"EXECUTE",false],
+  [logins[1],"column",["public",m5Table,"target_id"],"SELECT",true],
+  [logins[2],"relation",["public",m5Table],"SELECT",false],
+  [roles[2],"sequence",["public",m5Seq],"SELECT",false],
+ ])bootstrapReject(f=>both(f,c=>m5Rights(c,role,kind,parts)[priv]=allowed),"M5_EFFECTIVE_PROTECTED_PRIVILEGE_BOUNDARY");
+});
+test("M5 required recorded_at inventory cannot disappear consistently",()=>{
+ bootstrapReject(f=>both(f,c=>{
+  const key=JSON.stringify(["public",m5Table,"recorded_at"]);
+  c.objectInventory=c.objectInventory.filter(r=>r[1]!==key);
+  c.rights=c.rights.filter(r=>r[2]!==key);
+ }),"M5_REQUIRED_PROTECTED_COLUMN_INVENTORY");
+});
+test("new security-log columns generically inherit only whole-table read privileges",()=>{
+ const f=bootstrapFixture();both(f,c=>{
+  const previous=JSON.stringify(["public",m5Table,"recorded_at"]),next=JSON.stringify(["public",m5Table,"future_field"]);
+  c.objectInventory.push(["column",next]);
+  c.rights.push(...c.rights.filter(r=>r[2]===previous).map(r=>[r[0],r[1],next,{...r[3]}]));
+ });
+ const r=inspectReleaseBootstrapDatabase(f);assert.equal(r.referenceValuesApproved,false);
+ assert.notEqual(r.effectiveAclSha256,f.aclTrust.effectiveAclSha256);
+ both(f,c=>m5Rights(c,logins[0],"column",["public",m5Table,"future_field"]).INSERT=true);
+ assert.throws(()=>inspectReleaseBootstrapDatabase(f),e=>liveFailureDetail(e)==="MEASUREMENT_1:ACL:M5_EFFECTIVE_PROTECTED_PRIVILEGE_BOUNDARY");
+});
 test("M5 owner must own exactly the protected table, sequence and purge function",()=>{
   bootstrapReject(f=>both(f,c=>c.protectedObjectOwners[0][2]="fixture_outsider"),"INVALID_PROTECTED_OBJECT_OWNERSHIP");
   bootstrapReject(f=>both(f,c=>c.protectedObjectOwners.pop()),"INVALID_PROTECTED_OBJECT_OWNERSHIP");
