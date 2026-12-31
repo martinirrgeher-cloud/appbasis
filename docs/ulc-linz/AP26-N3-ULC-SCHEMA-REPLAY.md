@@ -39,28 +39,40 @@ angepasst werden muss.
 
 ## Prüfung und Grenzen
 
-Die bestehende PostgreSQL-18-CI führt die isolierte Probe aus: Neuaufbau,
-historische Tabellenidentität, vollständiges Archiv in eine zweite lokale DB
-zurückspielen, DDL-/Owner-/ACL-Parität prüfen und zusätzliche Tabelle sowie
-ACL-Abweichung als Drift erkennen. CI #7678 hat den historischen Neuaufbau
-(82 exakte Namen) bestanden; die beiden einfachen Dump-Digests nach Restore
-waren jedoch unterschiedlich. Der allgemeine bisherige Dump-Vertrag bleibt
-unverändert. Für diesen komplexeren Replay wird das vollständige native
-Schema-Archivverzeichnis deterministisch nach Objektbeschreibung geordnet;
-alle Einträge bleiben erhalten, mehrdeutige Einträge führen zu STOP.
-pg_restore rendert daraus SQL ohne Datenbankziel, niemals einen ausgeführten
-Restore. Die generierte SQL wird weiterhin bytegenau verglichen (nur der
-zufällige äußere Restriction-Key bleibt normalisiert). Raw- und geordnete
-Dumps liefern begrenzte Abweichungsdiagnostik ausschließlich für die
-isolierten Testschemas. Ob die ursprüngliche Abweichung ausschließlich auf
-Objektreihenfolge beruht, muss der neue CI-Lauf noch nachweisen. Beide DBs werden anschließend
-gelöscht. Das ist keine echte K2-Rückspielprobe, keine Produktionsevidenz,
-kein Beleg vollständiger produktiver Migrationen, effektiver Rechte,
-globaler Rollen, Tenant-/Erasure- oder DML-Parität. Die vorhandenen
-separaten Tests und Zulassungsgates bleiben bestehen.
+Die bestehende PostgreSQL-18-CI führt die isolierte Probe aus. CI #7678
+bestand den historischen Neuaufbau (82 exakte Namen), aber die Dumps
+unterschieden sich nach Restore. CI #7679 bestätigte identische vollständige
+TOC-Identität; die diagnostizierte erste Abweichung ist die von PostgreSQL
+beim erneuten Parsen abgeflachte AND-Klammerung einer CHECK-Bedingung.
+Eine Sortierung allein genügte nicht. SQL-Text wird weiterhin nicht mit
+Regex oder durch Entfernen von Klammern verändert.
+
+Der Sollzustand wird deshalb aus dem originalen SQL-Neuaufbau in einer dritten
+leeren lokalen Referenz-DB per *plain schema-only pg_dump und psql* erstellt.
+Die tatsächliche Wiederherstellung bleibt ein vollständiges Custom-Archiv
+und pg_restore in einer eigenen DB. Danach werden Referenz und tatsächlicher
+Restore bytegenau in gleicher PostgreSQL-Darstellungsphase verglichen.
+Die exakte ursprüngliche Tabellen- und vollständige TOC-Identität (inkl.
+Eigentümerbeschreibung, ohne transiente IDs) muss in allen drei DBs erhalten
+bleiben; die ursprüngliche Quelle bleibt unverändert. Die vollständige TOC
+wird für die SQL-Darstellung deterministisch geordnet, niemals für die
+Ausführung. Der allgemeine bisherige Dump-Vertrag bleibt unverändert.
+Eine gezielt geänderte ACL, eine gleichnamige abgeschwächte CHECK-Bedingung
+(inklusive tatsächlichem abgelehnten/erlaubten Insert) und eine zusätzliche
+Tabelle müssen weiterhin erkannt werden. Die isolierten Fehlerdiagnosen
+bleiben erhalten. Die drei DBs werden anschließend gelöscht.
+
+Die so geprüfte Gleichheit betrifft die PostgreSQL-normalisierte
+Schema-Repräsentation und Archivdeskriptoren, nicht die ursprüngliche
+Parser-Textdarstellung. Gemeinsame Serialisierungslücken von pg_dump
+kann der Vergleich nicht ausschließen. Das ist keine echte K2-Rückspielprobe,
+keine Produktionsevidenz, kein Beleg vollständiger produktiver Migrationen,
+effektiver Rechte, globaler Rollen, Tenant-/Erasure- oder DML-Parität.
+Die vorhandenen separaten Tests und Zulassungsgates bleiben bestehen.
 
 Nächster Baustein: unabhängige Soll-Identität für aktuellen Kandidaten,
 Migrations- und Datenverantwortungsvertrag, danach read-only Shadow-Vergleich
 mit aktueller Runtime/Backup/Restore. Vor jeder produktiven Aktivierung
 unabhängiger Review und gesonderte Betreiberentscheidung.
+
 
