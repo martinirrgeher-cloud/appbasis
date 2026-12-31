@@ -11,7 +11,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {clientWrapper,N4_CLIENT_IMAGE,safeFailure} from "./ulc-linz-release-live-runner.mjs";
-import {observeReleaseBootstrapDatabase,observeReleaseLiveDatabase} from "./ulc-linz-release-live-database.mjs";
+import {observeReleaseBootstrapDatabase,observeReleaseLiveDatabase,inspectReleaseEffectiveAclFingerprint,RELEASE_LIVE_DATABASE_CATALOG_SQL as catalogQuery} from "./ulc-linz-release-live-database.mjs";
 import {observeReleaseBootstrap} from "./ulc-linz-release-live-target.mjs";
 
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -66,13 +66,25 @@ CREATE ROLE fixture_native_read LOGIN;
 GRANT ulc_linz_security_event_ingest TO fixture_native_ingest WITH INHERIT TRUE, SET TRUE;
 GRANT ulc_linz_security_event_cleanup TO fixture_native_cleanup WITH INHERIT TRUE, SET TRUE;
 GRANT ulc_linz_security_event_read TO fixture_native_read WITH INHERIT TRUE, SET TRUE;
+GRANT ulc_linz_security_event_ingest TO neondb_owner WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
 SET ROLE neondb_owner;
 CREATE TABLE public.n4_fixture(id integer PRIMARY KEY, label text);
 GRANT SELECT ON public.n4_fixture TO ulc_linz_backup;
 GRANT SELECT, INSERT ON public.n4_fixture TO ulc_linz_application;
-GRANT INSERT ON public.n4_fixture TO ulc_linz_security_event_ingest;
-GRANT SELECT, DELETE ON public.n4_fixture TO ulc_linz_security_event_cleanup;
-GRANT SELECT ON public.n4_fixture TO ulc_linz_security_event_read;
+CREATE TABLE public.ulc_linz_security_event_log (
+ id bigserial PRIMARY KEY, schema_version text, app_id text, category text, event_type text, occurred_at timestamptz,
+ actor_principal_id text, organization_id text, action text, target_type text, target_id text,
+ operation text, http_status integer, error_code text, reason_code text, retained_until timestamptz);
+CREATE FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$ DECLARE deleted_rows bigint; BEGIN DELETE FROM public.ulc_linz_security_event_log WHERE retained_until < statement_timestamp(); GET DIAGNOSTICS deleted_rows = ROW_COUNT; RETURN deleted_rows; END $fn$;
+REVOKE ALL ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() FROM PUBLIC;
+GRANT INSERT(schema_version,app_id,category,event_type,occurred_at,actor_principal_id,organization_id,action,target_type,target_id,operation,http_status,error_code,reason_code,retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_ingest;
+GRANT USAGE ON SEQUENCE public.ulc_linz_security_event_log_id_seq TO ulc_linz_security_event_ingest;
+GRANT SELECT(retained_until) ON public.ulc_linz_security_event_log TO ulc_linz_security_event_cleanup;
+GRANT EXECUTE ON FUNCTION public.appbasis_ulc_linz_purge_expired_security_events() TO ulc_linz_security_event_cleanup;
+GRANT SELECT ON public.ulc_linz_security_event_log TO ulc_linz_security_event_read,ulc_linz_backup;
+GRANT SELECT ON SEQUENCE public.ulc_linz_security_event_log_id_seq TO ulc_linz_backup;
+CREATE SCHEMA pgx;
+CREATE TABLE pgx.fixture(id integer);
 RESET ROLE;
 `);
   stage="CLIENT_WRAPPERS";
@@ -80,8 +92,22 @@ RESET ROLE;
   for(const cmd of ["pg_dump","psql"])writeFileSync(join(bin,cmd),clientWrapper(cmd,runId,process.getuid(),process.getgid()),{mode:0o700,flag:"wx"});
   process.env.PATH=bin+":/usr/bin:/bin";
   const connection={host,port:5432,database:"neondb",user:"neondb_owner",password,caFile:ca};
-  const anchor={sourceSha:"a".repeat(40),activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:hash({format:"ulc-release-database-target-v1",host,port:5432,database:"neondb"})};
+  const securityRoleTrust={cleanupRoleSha256:hash({format:"ulc-release-db-role-v1",name:"fixture_native_cleanup"}),readRoleSha256:hash({format:"ulc-release-db-role-v1",name:"fixture_native_read"})};
+  const anchor={securityRoleTrust,sourceSha:"a".repeat(40),activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:hash({format:"ulc-release-database-target-v1",host,port:5432,database:"neondb"})};
   const provider={providerReadPerformed:true,productionDatabaseSha256:anchor.databaseTargetSha256,productionVersion:anchor.activeWorkerVersion,productionBuildSha:anchor.sourceSha,productionApplicationRoleSha256:hash({format:"ulc-release-db-role-v1",name:"ulc_linz_application"}),productionSecurityRoleSha256:hash({format:"ulc-release-db-role-v1",name:"fixture_native_ingest"})};
+  stage="NATIVE_CATALOG_SHAPE";
+  const catalog=JSON.parse(checkSql("SET ROLE neondb_owner; "+catalogQuery));
+  const baselinePin=inspectReleaseEffectiveAclFingerprint({connection,catalog,securityRoleTrust});
+  assert.equal(baselinePin.effectiveAclFormat,"ulc-release-effective-acl-v4");
+  const find=(user,kind,name)=>catalog.rights.find(r=>r[0]===user&&r[1]===kind&&JSON.stringify(JSON.parse(r[2]))===JSON.stringify(name))?.[3];
+  assert.ok(catalog.objectInventory.some(([kind,name])=>kind==="relation"&&JSON.stringify(JSON.parse(name))===JSON.stringify(["pgx","fixture"])));
+  const cleanup="fixture_native_cleanup",ingest="fixture_native_ingest",read="fixture_native_read";
+  assert.equal(find(cleanup,"relation",["public","ulc_linz_security_event_log"]).SELECT,false);
+  assert.equal(find(cleanup,"relation",["public","ulc_linz_security_event_log"]).DELETE,false);
+  assert.equal(find(cleanup,"column",["public","ulc_linz_security_event_log","retained_until"]).SELECT,true);
+  assert.equal(find(cleanup,"routine",["public","appbasis_ulc_linz_purge_expired_security_events",""]).EXECUTE,true);
+  assert.equal(find(ingest,"sequence",["public","ulc_linz_security_event_log_id_seq"]).USAGE,true);
+  assert.equal(find(read,"relation",["public","ulc_linz_security_event_log"]).SELECT,true);
   stage="NATIVE_CAPTURE";
   // Synthetic provider transport drives the real bootstrap orchestration,
   // while all six PostgreSQL commands use the actual pinned native clients.
@@ -123,7 +149,7 @@ RESET ROLE;
   assert.match(result.schema.shapeSha256,/^[a-f0-9]{64}$/);assert.match(result.effectiveAclSha256,/^[a-f0-9]{64}$/);
   stage="NATIVE_AUTHENTICATED_COMPARISON";
   const receiptSha256="e".repeat(64),targetSha256=composed.provider.targetSha256;
-  const baseline={...anchor,receiptSha256,targetSha256,schema:{contract:result.schema}},trustedProvider={...provider,targetSha256},aclTrust={receiptSha256,databaseTargetSha256:anchor.databaseTargetSha256,effectiveAclFormat:result.effectiveAclFormat,effectiveAclSha256:result.effectiveAclSha256};
+  const baseline={...anchor,receiptSha256,targetSha256,schema:{contract:result.schema}},trustedProvider={...provider,targetSha256},aclTrust={securityRoleTrust,receiptSha256,databaseTargetSha256:anchor.databaseTargetSha256,effectiveAclFormat:result.effectiveAclFormat,effectiveAclSha256:result.effectiveAclSha256};
   let compared;try{compared=observeReleaseLiveDatabase({connection,baseline,provider:trustedProvider,aclTrust});}catch(error){detail=safeFailure("LIVE",error);throw error;}
   assert.equal(compared.databaseReadPerformed,true);assert.equal(compared.allowsRelease,false);assert.equal(compared.baselineAuthenticated,false);
   assert.equal(compared.effectiveAclSha256,result.effectiveAclSha256);
@@ -133,6 +159,30 @@ RESET ROLE;
     detail=safeFailure("LIVE",error);return detail==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:MEASUREMENT_1:ACL:INVALID_SECURITY_LOGIN_MEMBERSHIP"||detail==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:MEASUREMENT_1:ACL:INVALID_SECURITY_GROUP_MEMBERSHIP";
   });
   checkSql("REVOKE ulc_linz_security_event_read FROM fixture_native_ingest;");
+  detail="";
+  // Each negative is stable and checks the specific bootstrap ACL failure,
+  // not a stale pin or unequal measurement. All SQL is on disposable Docker.
+  const denyBootstrap=code=>assert.throws(()=>observeReleaseBootstrapDatabase({connection,provider,anchor}),error=>{
+    detail=safeFailure("LIVE",error);
+    return detail==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:MEASUREMENT_1:ACL:"+code;
+  });
+  stage="NATIVE_OWNER_NEGATIVE";
+  checkSql("GRANT ulc_linz_security_event_ingest TO neondb_owner WITH ADMIN TRUE, INHERIT FALSE, SET TRUE;");
+  denyBootstrap("INVALID_PROTECTED_OWNER_MEMBERSHIP");
+  checkSql("GRANT ulc_linz_security_event_ingest TO neondb_owner WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;");
+  checkSql("CREATE ROLE fixture_native_grantor NOLOGIN; GRANT ulc_linz_security_event_ingest TO fixture_native_grantor WITH ADMIN TRUE, INHERIT FALSE, SET FALSE; SET ROLE fixture_native_grantor; GRANT ulc_linz_security_event_ingest TO neondb_owner WITH ADMIN TRUE, INHERIT FALSE, SET FALSE; RESET ROLE;");
+  denyBootstrap("INVALID_PROTECTED_OWNER_MEMBERSHIP");
+  checkSql("SET ROLE fixture_native_grantor; REVOKE ulc_linz_security_event_ingest FROM neondb_owner; RESET ROLE; REVOKE ulc_linz_security_event_ingest FROM fixture_native_grantor; DROP ROLE fixture_native_grantor;");
+  stage="NATIVE_BOUNDARY_NEGATIVE";
+  checkSql("CREATE ROLE fixture_native_outside NOLOGIN; GRANT fixture_native_outside TO ulc_linz_backup;");
+  denyBootstrap("UNSAFE_CROSS_ROLE_MEMBERSHIP");
+  checkSql("REVOKE fixture_native_outside FROM ulc_linz_backup; GRANT fixture_native_read TO fixture_native_outside;");
+  denyBootstrap("UNSAFE_CROSS_ROLE_MEMBERSHIP");
+  checkSql("REVOKE fixture_native_read FROM fixture_native_outside; DROP ROLE fixture_native_outside;");
+  stage="NATIVE_IDENTITY_SWAP";
+  checkSql("REVOKE ulc_linz_security_event_cleanup FROM fixture_native_cleanup; REVOKE ulc_linz_security_event_read FROM fixture_native_read; GRANT ulc_linz_security_event_cleanup TO fixture_native_read; GRANT ulc_linz_security_event_read TO fixture_native_cleanup;");
+  denyBootstrap("SECURITY_LOGIN_DIFFERS_FROM_INDEPENDENT_IDENTITY_PIN");
+  checkSql("REVOKE ulc_linz_security_event_cleanup FROM fixture_native_read; REVOKE ulc_linz_security_event_read FROM fixture_native_cleanup; GRANT ulc_linz_security_event_cleanup TO fixture_native_cleanup; GRANT ulc_linz_security_event_read TO fixture_native_read;");
   detail="";
   stage="NATIVE_NEGATIVE_TLS";
   openssl(["req","-x509","-newkey","rsa:2048","-nodes","-keyout",join(dir,"wrong.key"),"-out",wrongCa,"-days","1","-subj","/CN=Untrusted fixture CA","-addext","basicConstraints=critical,CA:TRUE"]);

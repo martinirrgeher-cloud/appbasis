@@ -33,9 +33,20 @@ Catalog evidence covers the existing owner, application, backup and protected
 retention roles, the three M5 NOLOGIN security event groups (ingest, cleanup,
 read) and their distinct credential-specific login members. Each login must have
 exactly its non-admin direct INHERIT/SET group binding; unexpected group/login
-or cross-protected-role membership stops. The production Hyperdrive app and
+or any unauthorized inbound/outbound membership at the protected boundary stops.
+The ownership of the exact public security-log table, sequence and zero-argument
+purge function must match the pinned inspection owner. Only one M5 creator
+back-reference per protected role may be present, granted by a catalog superuser
+with ADMIN=true, INHERIT=false, SET=false; no operational owner path is exempt.
+Implicit PostgreSQL superuser privilege paths are distinguished from explicit
+membership edges, all of which are checked. The production Hyperdrive app and
 security-ingest identities are checked against the catalog using internal
-role digests; raw role names and role digests are not printed in bootstrap logs.
+role digests; cleanup and read are separately pinned by independently verified
+credential identity, not learned from the catalog. Raw role names and role
+digests are not printed in bootstrap logs. An independent raw catalog object
+inventory, literal pg_ exclusion, and version-specific exact privilege fields
+are required for every measured role; identical holes in all privilege matrices
+are rejected.
 The catalog captures privilege flags, the entire
 cluster-wide role inventory and direct membership graph (including grantor,
 ADMIN, INHERIT and SET options), the full directional matrix of effective
@@ -48,7 +59,7 @@ Global parameter ACL grants (including PUBLIC and grant option) and effective
 SET/ALTER SYSTEM with grant-option rights are captured across all roles and
 all visible settings plus explicit custom parameter ACLs. Partial matrices,
 missing fields, stale pins or unsafe cross-protected-role membership stop.
-The effective ACL format is **`ulc-release-effective-acl-v3`**; V1/V2 cannot be
+The effective ACL format is **`ulc-release-effective-acl-v4`**; V1/V2/V3 cannot be
 accepted or silently promoted. This does not prove RLS policy behavior or
 arbitrary executable routine semantics. Catalog completeness and native
 PostgreSQL tool/role compatibility must still be verified before activation.
@@ -56,8 +67,8 @@ A matching DDL hash alone is not an ACL pass.
 
 The provider target/runtime digest format is newly defined here. Bootstrap must
 independently review and establish those exact canonical fingerprints plus the
-receipt-bound ACL V3 pin (`effectiveAclFormat`, `effectiveAclSha256`,
-`receiptSha256`, `databaseTargetSha256`); a candidate-generated fixture cannot establish trust.
+receipt-bound ACL V4 pin (`effectiveAclFormat`, `effectiveAclSha256`,
+`receiptSha256`, `databaseTargetSha256`, `securityRoleTrust`); a candidate-generated fixture cannot establish trust.
 The existing receipt's schema dump format, including tool version/options and
 outer restriction-envelope normalization, is unchanged. No historical receipt
 can be rewritten to manufacture these pins. Standalone inspector/observer
@@ -106,12 +117,12 @@ workflow inputs, fixture values, source commits, chat messages or log entries:
   Never copy the migration or deploy token to this mode.
 - `ULC_N4_POSTGRES_CA_PEM`: approved PEM CA chain for the actual direct DB,
   out-of-band verified. `ULC_N4_LIVE_PREFLIGHT_POLICY`: strict JSON object with
-  `format: ulc-n4-live-runner-policy-v1`, `controllerSha` (exact approved main),
+  `format: ulc-n4-live-runner-policy-v2`, `controllerSha` (exact approved main),
   `evidenceArchiveId` (positive GitHub Actions artifact ID),
   `evidenceArchiveSha256` (SHA256 of the downloaded ZIP), `caSha256` (SHA256 of
   the exact CA secret bytes), `pgClientVersion` (exact 18.x native version),
   `signerTrust`, `trust`, `ciTrust` (the N4.2/N4.3a policies), `aclTrust` (the
-  independently approved receipt-bound effective ACL V3 pin). No policy is
+  independently approved receipt-bound effective ACL V4 pin). No policy is
   fabricated or populated by this code.
 
 The independently selected existing evidence carrier must contain exactly four
@@ -172,17 +183,33 @@ als tatsächliche Referenzen übernehmen):
 
 ```json
 {
-  "format": "ulc-n4-bootstrap-policy-v1",
+  "format": "ulc-n4-bootstrap-policy-v2",
   "controllerSha": "<vollständiger geprüfter Main-SHA>",
   "caSha256": "<SHA-256 der unabhängig bestätigten CA-PEM-Bytes; empfohlen LF ohne letzte Leerzeile>",
   "pgClientVersion": "<exakte 18.x-Version des gepinnten Images>",
   "anchor": {
     "sourceSha": "<bereits unabhängig bestätigter aktiver Produktions-Build>",
     "activeWorkerVersion": "<bereits unabhängig bestätigte aktive Worker-UUID>",
-    "databaseTargetSha256": "<unabhängig bestätigter direkter DB-Zielhash>"
+    "databaseTargetSha256": "<unabhängig bestätigter direkter DB-Zielhash>",
+    "securityRoleTrust": {
+      "cleanupRoleSha256": "<unabhängig bestätigter Cleanup-Login-Hash>",
+      "readRoleSha256": "<unabhängig bestätigter Read-Login-Hash>"
+    }
   }
 }
 ```
+
+**Neue Pflichtfelder nach CRITICAL-Review #1097:** Beide Rollen-Pins
+müssen getrennt aus dem bereits geschützten, unabhängig bestätigten Cleanup-
+bzw. Read-Credential für genau dieselbe Produktionsdatenbank stammen (nicht aus
+dem gemessenen Katalog). Der Rollenhash ist SHA-256 über die kompakten UTF-8-
+JSON-Bytes mit Feldreihenfolge `{"format":"ulc-release-db-role-v1","name":"<exakter dekodierter Loginname>"}`.
+Nur im geschützten Betreiberkontext bilden; keine URL, kein Passwort, keinen
+Rollennamen und keinen Rollenhash in Chat, PR, Logs oder Ausgabe übernehmen.
+Die beiden Hashes müssen unterschiedlich sein. Die identische Struktur kommt
+im authentifizierten Policy-V2 unter `aclTrust.securityRoleTrust` zum Einsatz.
+Die bisherigen Policy-V1- und ACL-V1/V2/V3-Werte sind nicht verwendbar.
+Keine neuen Secrets, Credential-Zugriffe oder Workflow-Änderungen sind dafür nötig.
 
 Der DB-Zielhash ist SHA-256 über die UTF-8-Bytes des kompakten JSON-Objekts
 mit exakt dieser Feldreihenfolge: format = ulc-release-database-target-v1,
@@ -256,4 +283,4 @@ dürfen den bisherigen authentifizierten Preflight speisen. Der Bootstrap
 schreibt weder Secrets noch Evidenz-Ledger und führt keine Migration, kein
 Deployment oder eine Freigabe aus.
 
-The role-aware V3 reference requires a fresh protected candidate measurement and independent approval; previous ACL V1/V2 fingerprints are not interchangeable. No production role changes are performed. Native and isolated fixtures now model separate security login/group memberships.
+The role-aware V4 reference requires a fresh protected candidate measurement and independent approval; previous ACL V1/V2/V3 fingerprints are not interchangeable. No production role changes are performed. Native and isolated fixtures now model separate security login/group memberships.
