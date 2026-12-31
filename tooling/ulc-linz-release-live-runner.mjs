@@ -16,18 +16,34 @@ const MIB=1024*1024, MAX_ZIP=44*MIB;
 const SHA=/^[a-f0-9]{40}$/, DIGEST=/^[a-f0-9]{64}$/, RUN=/^[1-9][0-9]{0,15}$/;
 const FIELDS={"receipt.json":65536,"receipt.bundle.json":4*MIB,"worker-artifact.bin":32*MIB,"build.bundle.json":4*MIB};
 const privateNames=["ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_BOOTSTRAP_POLICY","ULC_N4_POSTGRES_CA_PEM","CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL"];
-const stop=(ok,code)=>{if(!ok)throw Error(code);};
+class N4StopError extends Error {}
+const stop=(ok,code)=>{if(!ok)throw new N4StopError(code);};
 const hash=x=>createHash("sha256").update(x).digest("hex");
 const match=(re,x)=>typeof x==="string"&&re.test(x);
 const exact=(x,fields)=>x!==null&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).sort().join(",")===[...fields].sort().join(",");
 const signatureRule=x=>exact(x,["workflowPath","controllerSha"])&&match(SHA,x.controllerSha)&&match(/^\.github\/workflows\/[a-zA-Z0-9_-]+\.yml$/,x.workflowPath);
 function policyRule(x,events){return exact(x,["workflowId","event","actor","jobs"])&&Number.isSafeInteger(x.workflowId)&&x.workflowId>0&&events.includes(x.event)&&match(/^[a-zA-Z0-9_-]+(?:\[bot\])?$/,x.actor)&&Array.isArray(x.jobs)&&x.jobs.length>0&&x.jobs.length<=20&&x.jobs.every(j=>exact(j,["name","steps"])&&typeof j.name==="string"&&j.name.length>0&&Array.isArray(j.steps)&&j.steps.length>0&&j.steps.length<=100&&j.steps.every(s=>typeof s==="string"&&s.length>0));}
+// Only fixed codes originating in this adapter may leave the protected runner.
+const inputCodes=new Set(["DISPATCH","PROTECTED_INPUTS_POLICY","PROTECTED_INPUTS_CA","PROTECTED_INPUTS_ACCOUNT","PROTECTED_INPUTS_PROVIDER_TOKEN","PROTECTED_INPUTS_DB","PROTECTED_INPUTS_GITHUB_TOKEN","POLICY","POLICY_SIZE","POLICY_JSON","POLICY_FORMAT","POLICY_HEAD","POLICY_CA_PIN","POLICY_CLIENT_VERSION","TRUST","ACL_PIN","BOOTSTRAP_ANCHOR","TLS_CA_FORMAT","TLS_CA_HASH","DB_TARGET_URL","DB_TARGET_HOST","DB_TARGET_PORT","DB_TARGET_NAME","DB_TARGET_ROLE","DB_TARGET_PASSWORD","DB_TARGET_FRAGMENT","DB_OPTIONS","DB_PIN","PROVIDER_ACCOUNT","PROVIDER_TOKEN"]);
+function requiredInputs(e,policyName){
+  for(const [name,code] of [[policyName,"POLICY"],["ULC_N4_POSTGRES_CA_PEM","CA"],["CLOUDFLARE_ACCOUNT_ID","ACCOUNT"],["CLOUDFLARE_API_TOKEN","PROVIDER_TOKEN"],["ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL","DB"],["GH_TOKEN","GITHUB_TOKEN"]]){
+    stop(typeof e[name]==="string"&&e[name].length>0,"PROTECTED_INPUTS_"+code);
+  }
+}
+function parsePolicy(raw){
+  stop(raw.length<=48000,"POLICY_SIZE");
+  try{return JSON.parse(raw);}catch{throw new N4StopError("POLICY_JSON");}
+}
+function safeFailure(stage,error){
+  const code=error instanceof N4StopError?error.message:null;
+  const detail=stage==="INPUT"?(inputCodes.has(code)?code:"UNCLASSIFIED"):
+    stage==="CLIENTS"&&code==="CLIENT_VERSION"?code:null;
+  return "ULC_N4_LIVE_PREFLIGHT_STOP:"+stage+(detail?":"+detail:"");
+}
 export function parseN4ProtectedInputs(e){
   stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_RUN_ATTEMPT==="1"&&e.ULC_N4_CONFIRMATION===CONFIRM&&match(SHA,e.GITHUB_SHA)&&e.ULC_N4_EXPECTED_HEAD===e.GITHUB_SHA&&match(RUN,e.GITHUB_RUN_ID),"DISPATCH");
-  stop(privateNames.filter(n=>n!=="ULC_N4_BOOTSTRAP_POLICY").every(n=>typeof e[n]==="string"&&e[n].length>0)&&typeof e.GH_TOKEN==="string"&&e.GH_TOKEN.length>0,"PROTECTED_INPUTS");
-  const raw=e.ULC_N4_LIVE_PREFLIGHT_POLICY;
-  stop(raw.length<=48000,"POLICY");
-  let p;try{p=JSON.parse(raw);}catch{throw Error("POLICY");}
+  requiredInputs(e,"ULC_N4_LIVE_PREFLIGHT_POLICY");
+  const p=parsePolicy(e.ULC_N4_LIVE_PREFLIGHT_POLICY);
   stop(exact(p,["format","controllerSha","evidenceArchiveId","evidenceArchiveSha256","caSha256","pgClientVersion","signerTrust","trust","ciTrust","aclTrust"])&&p.format==="ulc-n4-live-runner-policy-v1"&&p.controllerSha===e.GITHUB_SHA&&Number.isSafeInteger(p.evidenceArchiveId)&&p.evidenceArchiveId>0&&match(DIGEST,p.evidenceArchiveSha256)&&match(DIGEST,p.caSha256)&&match(/^18\.[0-9]+$/,p.pgClientVersion),"POLICY");
   const s=p.signerTrust,t=p.trust,a=p.aclTrust;
   stop(exact(s,["targetSha256","receiptSigner","buildSigner","maxBuildAgeMs"])&&match(DIGEST,s.targetSha256)&&signatureRule(s.receiptSigner)&&signatureRule(s.buildSigner)&&Number.isSafeInteger(s.maxBuildAgeMs)&&s.maxBuildAgeMs>0&&s.maxBuildAgeMs<=30*86400000&&exact(t,["anchor","receiptRun","buildRun"])&&exact(t.anchor,["deploymentId","receiptSha256"])&&Number.isSafeInteger(t.anchor.deploymentId)&&t.anchor.deploymentId>0&&match(DIGEST,t.anchor.receiptSha256)&&policyRule(t.receiptRun,["workflow_dispatch"])&&policyRule(t.buildRun,["workflow_dispatch","push"])&&policyRule(p.ciTrust,["push"]),"TRUST");
@@ -36,31 +52,50 @@ export function parseN4ProtectedInputs(e){
 }
 export function parseN4BootstrapInputs(e){
   stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_RUN_ATTEMPT==="1"&&e.ULC_N4_CONFIRMATION===BOOT_CONFIRM&&match(SHA,e.GITHUB_SHA)&&e.ULC_N4_EXPECTED_HEAD===e.GITHUB_SHA&&match(RUN,e.GITHUB_RUN_ID),"DISPATCH");
-  stop(privateNames.filter(n=>n!=="ULC_N4_LIVE_PREFLIGHT_POLICY").every(n=>typeof e[n]==="string"&&e[n].length>0)&&typeof e.GH_TOKEN==="string"&&e.GH_TOKEN.length>0,"PROTECTED_INPUTS");
-  const raw=e.ULC_N4_BOOTSTRAP_POLICY;
-  stop(raw.length<=48000,"POLICY");
-  let p;try{p=JSON.parse(raw);}catch{throw Error("POLICY");}
-  stop(exact(p,["format","controllerSha","caSha256","pgClientVersion","anchor"])&&p.format==="ulc-n4-bootstrap-policy-v1"&&p.controllerSha===e.GITHUB_SHA&&match(DIGEST,p.caSha256)&&match(/^18\.[0-9]+$/,p.pgClientVersion),"POLICY");
+  requiredInputs(e,"ULC_N4_BOOTSTRAP_POLICY");
+  const p=parsePolicy(e.ULC_N4_BOOTSTRAP_POLICY);
+  stop(exact(p,["format","controllerSha","caSha256","pgClientVersion","anchor"])&&p.format==="ulc-n4-bootstrap-policy-v1","POLICY_FORMAT");
+  stop(p.controllerSha===e.GITHUB_SHA,"POLICY_HEAD");
+  stop(match(DIGEST,p.caSha256),"POLICY_CA_PIN");
+  stop(match(/^18\.[0-9]+$/,p.pgClientVersion),"POLICY_CLIENT_VERSION");
   const a=p.anchor;
   stop(exact(a,["sourceSha","activeWorkerVersion","databaseTargetSha256"])&&match(SHA,a.sourceSha)&&match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,a.activeWorkerVersion)&&match(DIGEST,a.databaseTargetSha256),"BOOTSTRAP_ANCHOR");
-  return parseConnection(e,p,a.databaseTargetSha256);
+  return parseConnection(e,p,a.databaseTargetSha256,true);
 }
-function parseConnection(e,p,databaseTargetSha256){
-  const ca=e.ULC_N4_POSTGRES_CA_PEM;
-  stop(ca.length<=48000&&hash(ca)===p.caSha256,"TLS_CA");
+function bootstrapCa(raw,pin){
+  // GitHub browser secret entry can change CRLF/LF or the final newline.
+  // Never strip other whitespace, accept bare CR, or bypass the independent pin.
+  stop(raw.length<=48000&&!/\r(?!\n)/.test(raw),"TLS_CA_FORMAT");
+  const canonical=raw.replace(/\r\n/g,"\n").replace(/\n$/,"");
+  stop(canonical.startsWith("-----BEGIN CERTIFICATE-----\n")&&canonical.endsWith("\n-----END CERTIFICATE-----"),"TLS_CA_FORMAT");
+  const crlf=canonical.replace(/\n/g,"\r\n");
+  stop([canonical,canonical+"\n",crlf,crlf+"\r\n"].some(x=>hash(x)===pin),"TLS_CA_HASH");
+  return canonical+"\n";
+}
+function parseConnection(e,p,databaseTargetSha256,bootstrap=false){
+  const raw=e.ULC_N4_POSTGRES_CA_PEM;
+  const ca=bootstrap?bootstrapCa(raw,p.caSha256):raw;
+  if(!bootstrap)stop(ca.length<=48000&&hash(ca)===p.caSha256,"TLS_CA_HASH");
   // The protected CA input must consist solely of PEM CA certificates, not a
   // private key or arbitrary content. libpq performs real verify-full later.
   const certs=ca.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)??[];
-  stop(certs.length>0&&certs.length<=16&&ca.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g,"").trim()==="","TLS_CA");
-  try{stop(certs.every(x=>new X509Certificate(x).ca),"TLS_CA");}catch{throw Error("TLS_CA");}
+  stop(certs.length>0&&certs.length<=16&&ca.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g,"").trim()==="","TLS_CA_FORMAT");
+  try{stop(certs.every(x=>new X509Certificate(x).ca),"TLS_CA_FORMAT");}catch{throw new N4StopError("TLS_CA_FORMAT");}
   let u,user,password;
-  try{u=new URL(e.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL);user=decodeURIComponent(u.username);password=decodeURIComponent(u.password);}catch{throw Error("DB_TARGET");}
+  try{u=new URL(e.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL);user=decodeURIComponent(u.username);password=decodeURIComponent(u.password);}catch{throw new N4StopError("DB_TARGET_URL");}
   const host=u.hostname,port=u.port?Number(u.port):5432,database=u.pathname.slice(1);
-  stop(["postgres:","postgresql:"].includes(u.protocol)&&match(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,host)&&!host.includes("-pooler.")&&port===5432&&database==="neondb"&&user==="neondb_owner"&&password.length>0&&password.length<=1024&&!/[\x00-\x1f\x7f]/.test(password)&&!u.hash,"DB_TARGET");
+  stop(["postgres:","postgresql:"].includes(u.protocol),"DB_TARGET_URL");
+  stop(match(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,host)&&!host.includes("-pooler."),"DB_TARGET_HOST");
+  stop(port===5432,"DB_TARGET_PORT");
+  stop(database==="neondb","DB_TARGET_NAME");
+  stop(user==="neondb_owner","DB_TARGET_ROLE");
+  stop(password.length>0&&password.length<=1024&&!/[\x00-\x1f\x7f]/.test(password),"DB_TARGET_PASSWORD");
+  stop(!u.hash,"DB_TARGET_FRAGMENT");
   const opts=[...u.searchParams];
   stop(new Set(opts.map(([k])=>k)).size===opts.length&&opts.every(([k,v])=>k==="sslmode"?["require","verify-full"].includes(v):k==="channel_binding"?["require","prefer"].includes(v):false),"DB_OPTIONS");
   stop(hash(JSON.stringify({format:"ulc-release-database-target-v1",host,port,database}))===databaseTargetSha256,"DB_PIN");
-  stop(match(/^[a-f0-9]{32}$/,e.CLOUDFLARE_ACCOUNT_ID)&&e.CLOUDFLARE_API_TOKEN.length>=20&&e.CLOUDFLARE_API_TOKEN.length<=4096&&!/[\r\n]/.test(e.CLOUDFLARE_API_TOKEN),"PROVIDER_INPUT");
+  stop(match(/^[a-f0-9]{32}$/,e.CLOUDFLARE_ACCOUNT_ID),"PROVIDER_ACCOUNT");
+  stop(e.CLOUDFLARE_API_TOKEN.length>=20&&e.CLOUDFLARE_API_TOKEN.length<=4096&&!/[\r\n]/.test(e.CLOUDFLARE_API_TOKEN),"PROVIDER_TOKEN");
   return {policy:p,ca,connection:{host,port,database,user,password},accountId:e.CLOUDFLARE_ACCOUNT_ID,apiToken:e.CLOUDFLARE_API_TOKEN,token:e.GH_TOKEN};
 }
 function fixedExec(cmd,args,{env,timeout=30000,maxBuffer=4*MIB}={}){return execFileSync(cmd,args,{env,timeout,maxBuffer,stdio:["ignore","pipe","pipe"]});}
@@ -137,7 +172,7 @@ async function main(){
     stage="REPORT";const summary=boot?bootstrapSummary(result,head):safeSummary(result,head);
     if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,"\n### N4.3b "+(boot?"BOOTSTRAP CANDIDATES (NOT APPROVED; RELEASE BLOCKED)":"(READ ONLY; RELEASE BLOCKED)")+"\n\n`"+summary+"`\n");
     console.log(summary);
-  }catch{console.error("ULC_N4_LIVE_PREFLIGHT_STOP:"+stage);process.exitCode=1;}
+  }catch(error){console.error(safeFailure(stage,error));process.exitCode=1;}
   finally{if(dir)rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)await main();
