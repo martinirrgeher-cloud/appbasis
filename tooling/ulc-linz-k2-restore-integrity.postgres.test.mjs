@@ -544,3 +544,76 @@ test("AP26 generic schema contract: successive additive migrations, archive rest
   }
 });
 
+
+
+// Source-only replay of the actual reviewed ULC SQL chain. The imported
+// unit tests run even when local PostgreSQL is unavailable.
+import "./ulc-linz-schema-replay-contract.test.mjs";
+import { loadSchemaReplay, HISTORICAL_SOURCE_COUNT, HISTORICAL_INVENTORY_SHA256 } from "./ulc-linz-schema-replay-contract.mjs";
+import { createHash } from "node:crypto";
+
+test("AP26 ULC source replay: actual historical structure and full isolated archive restore", {
+  skip: !DATABASE_URL,
+  timeout: 180_000,
+}, async () => {
+  const plan=loadSchemaReplay();
+  const container=process.env.ULC_V28_ISOLATED_PG_CONTAINER;
+  assert.match(container??"",/^[a-f0-9]{64}$/);
+  const suffix=randomUUID().replaceAll("-","").slice(0,12);
+  const source="ulc_ap26_replay_src_"+suffix, restored="ulc_ap26_replay_dst_"+suffix;
+  const admin=createPostgresDatabase(DATABASE_URL);
+  const docker=(args,options={})=>execFileSync("docker",["exec",...args],{timeout:30_000,maxBuffer:32*1024*1024,...options});
+  const sql=(db,command)=>docker([container,"psql","-X","-U","postgres","-d",db,"-v","ON_ERROR_STOP=1","-tA","-c",command],{encoding:"utf8"}).trim();
+  const capture=db=>buildSchemaDumpContract({
+    shapeDump:docker([container,"pg_dump","-U","postgres","--schema-only","--no-owner","--no-acl","--encoding=UTF8",db]),
+    ownerAclDump:docker([container,"pg_dump","-U","postgres","--schema-only","--encoding=UTF8",db]),
+  });
+  const inventory=db=>sql(db,"SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE \"C\"");
+  let sourceCreated=false,restoredCreated=false;
+  try {
+    assert.ok(Number(sql("appbasis_identity_e2e","SHOW server_version_num"))>=180000);
+    await admin.client.unsafe("CREATE DATABASE "+source);
+    sourceCreated=true;
+    assert.equal(sql(source,"SELECT current_database()"),source);
+    assert.equal(inventory(source),"");
+    for(const [index,entry] of plan.entries.entries()){
+      if(entry.sql!==null) {
+        try {
+          docker(["-i",container,"psql","-X","-U","postgres","-d",source,"-v","ON_ERROR_STOP=1","--single-transaction","-f","-"],{input:entry.sql,stdio:["pipe","pipe","pipe"]});
+        } catch(error) {
+          throw new Error("Isolated schema replay failed: "+entry.path+"\n"+String(error.stderr??"").slice(-2000),{cause:error});
+        }
+      }
+      if(index+1===HISTORICAL_SOURCE_COUNT) {
+        assert.equal(createHash("sha256").update(inventory(source)).digest("hex"),HISTORICAL_INVENTORY_SHA256,"historical V28 exact public table identity");
+      }
+    }
+    const expected=capture(source);
+    assert.deepEqual(capture(source),expected);
+    const archive=docker([container,"pg_dump","-U","postgres","--format=custom",source]);
+    assert.ok(archive.length>100);
+    await admin.client.unsafe("CREATE DATABASE "+restored);
+    restoredCreated=true;
+    assert.equal(sql(restored,"SELECT current_database()"),restored);
+    docker(["-i",container,"pg_restore","-U","postgres","--exit-on-error","-d",restored],{input:archive});
+    assert.deepEqual(compareSchemaDumpContracts(expected,capture(restored)),{
+      format:expected.format,shapeMatched:true,ownerAclDdlMatched:true,allowsRelease:false,
+    });
+    assert.equal(inventory(source),inventory(restored));
+    sql(restored,"CREATE TABLE public.ap26_replay_unexpected_"+suffix+" (id int)");
+    assert.equal(compareSchemaDumpContracts(expected,capture(restored)).shapeMatched,false);
+    assert.deepEqual(capture(source),expected);
+    console.log("AP26 ULC ISOLATED SOURCE REPLAY PASS",JSON.stringify({
+      sources:plan.entries.length,manifestSha256:plan.manifestSha256,
+      schemaShapeAndDumpAclParity:true,productionAclParity:false,fullMigrationDataParity:false,allowsRelease:false,
+    }));
+  } finally {
+    try {
+      if(restoredCreated)await admin.client.unsafe("DROP DATABASE "+restored+" WITH (FORCE)");
+    } finally {
+      try {
+        if(sourceCreated)await admin.client.unsafe("DROP DATABASE "+source+" WITH (FORCE)");
+      } finally { await admin.client.end(); }
+    }
+  }
+});
