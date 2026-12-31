@@ -3,7 +3,7 @@
  * Never release authority. Only the protected composed preflight may consume it.
  */
 import { createHash } from "node:crypto";
-import { observeReleaseLiveDatabase } from "./ulc-linz-release-live-database.mjs";
+import { observeReleaseLiveDatabase, observeReleaseBootstrapDatabase } from "./ulc-linz-release-live-database.mjs";
 const ORIGIN="https://api.cloudflare.com/client/v4/accounts/";
 const WORKERS=["appbasis-ulc-linz","appbasis-ulc-linz-production"];
 const HOST=".martin-irrgeher.workers.dev";
@@ -95,6 +95,16 @@ function compare({accountId,first,second,baseline}){
     a.targetSha256===baseline.targetSha256&&a.runtimeConfigSha256===baseline.runtimeConfigSha256,"signed baseline identity differs");
   return a;
 }
+function compareBootstrap({accountId,first,second,anchor}){
+  stop(match(SHA,anchor?.sourceSha)&&match(UUID,anchor.activeWorkerVersion)&&match(DIGEST,anchor.databaseTargetSha256),"invalid independent bootstrap identity");
+  const a=snapshot(accountId,first.stage,first.production,first.canary),b=snapshot(accountId,second.stage,second.production,second.canary);
+  stop(equal(a,b),"live observation changed between reads");
+  stop(a.productionVersion===anchor.activeWorkerVersion&&a.productionBuildSha===anchor.sourceSha&&a.productionDatabaseSha256===anchor.databaseTargetSha256,"independent bootstrap identity differs");
+  return a;
+}
+export function inspectReleaseBootstrapTarget(input){
+  return freeze({...compareBootstrap(input),providerReadPerformed:false,referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});
+}
 // Pure diagnostics: no caller-supplied fixture can acquire authenticated status.
 export function inspectReleaseLiveTarget(input){return freeze({...compare(input),providerReadPerformed:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});}
 // Pure fingerprint bootstrap helper. Not an authenticated receipt or live proof.
@@ -114,9 +124,10 @@ async function readJson(url,token){
 /** Real fixed-host GETs; no configurable URLs, callbacks, status or clock.
  * A protected controller must authenticate the baseline separately.
  */
-async function observe({accountId,apiToken,baseline},database){
+async function observe({accountId,apiToken,baseline,anchor},database){
   stop(match(ID,accountId)&&typeof apiToken==="string"&&apiToken.length>=20&&apiToken.length<=4096,"invalid protected provider credentials");
-  const expected=structuredClone(baseline),started=Date.now();
+  const boot=anchor!==undefined,expected=structuredClone(boot?anchor:baseline),started=Date.now();
+  const compareReads=(first,second)=>boot?compareBootstrap({accountId,first,second,anchor:expected}):compare({accountId,first,second,baseline:expected});
   const get=path=>readJson(ORIGIN+accountId+path,apiToken);
   async function observeWorker(name){
     const [worker,deployment]=await Promise.all([get("/workers/workers/"+name),get("/workers/scripts/"+name+"/deployments")]);
@@ -132,17 +143,23 @@ async function observe({accountId,apiToken,baseline},database){
     return {stage,production,canary};
   }
   const first=await read();
-  const initial=compare({accountId,first,second:first,baseline:expected});
-  const dbProof=database?observeReleaseLiveDatabase({connection:database.connection,baseline:expected,provider:{...initial,providerReadPerformed:true},aclTrust:database.aclTrust}):null;
+  const initial=compareReads(first,first);
+  const dbProof=database?(boot?observeReleaseBootstrapDatabase({connection:database.connection,anchor:expected,provider:{...initial,providerReadPerformed:true}}):observeReleaseLiveDatabase({connection:database.connection,baseline:expected,provider:{...initial,providerReadPerformed:true},aclTrust:database.aclTrust})):null;
   const second=await read(),observedAt=Date.now();
   stop(observedAt>=started&&observedAt-started<=(database?270000:90000),"observation window exceeded");
-  const proof=compare({accountId,first,second,baseline:expected});
+  const proof=compareReads(first,second);
+  if(boot)return freeze({format:"ulc-release-bootstrap-v1",provider:{...proof,observedAt:new Date(observedAt).toISOString(),providerReadPerformed:true},database:dbProof,referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});
   const report={format:"ulc-release-live-target-v1",...proof,observedAt:new Date(observedAt).toISOString(),providerReadPerformed:true,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false};
   const provider=freeze({...report,evidenceSha256:hash(report)});
   return database?freeze({provider,database:dbProof,allowsRelease:false,deploymentAuthorized:false}):provider;
 }
-export function observeReleaseLiveTarget(input){return observe(input,null);}
+export function observeReleaseLiveTarget({accountId,apiToken,baseline}){return observe({accountId,apiToken,baseline},null);}
 /** Fixed real database observation between the two provider reads; no callback. */
 export function observeReleaseLiveTargetAndDatabase({accountId,apiToken,baseline,connection,aclTrust}){
   return observe({accountId,apiToken,baseline},structuredClone({connection,aclTrust}));
+}
+
+export function observeReleaseBootstrap({accountId,apiToken,anchor,connection}){
+  stop(anchor!==undefined,"missing bootstrap anchor");
+  return observe({accountId,apiToken,anchor},structuredClone({connection}));
 }
