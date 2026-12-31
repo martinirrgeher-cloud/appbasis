@@ -82,3 +82,57 @@ else{if(!args.includes("--schema-only")||!args.includes("--no-password"))process
  assert.doesNotMatch(JSON.stringify(r),/fixture-secret|prod.example|goal/);
  assert.doesNotMatch(JSON.stringify(rows),/fixture-secret/);
 });
+
+test("native command error classification is fixed and discards all raw output",async()=>{
+ const {cliFailure,liveFailureDetail,inLiveScope}=await import("./ulc-linz-release-live-diagnostics.mjs");
+ const {safeFailure}=await import("./ulc-linz-release-live-runner.mjs");
+ const cases=[
+  [{code:"ETIMEDOUT"},"CLI_TIMEOUT"],
+  [{code:"ENOBUFS"},"CLI_OUTPUT_LIMIT"],
+  [{code:"ENOENT"},"CLI_START"],
+  [{stderr:Buffer.from("pg_dump: error: connection to server at fixture-secret failed: SSL error: certificate verify failed")},"CLI_TLS"],
+  [{stderr:"channel binding required but not supported by server fixture-secret"},"CLI_CHANNEL_BINDING"],
+  [{stderr:"FATAL: password authentication failed for fixture-secret"},"CLI_AUTH"],
+  [{stderr:"ERROR:  42501: permission denied for fixture-private"},"CLI_PERMISSION"],
+  [{stderr:"ERROR:  57014: canceling statement due to statement timeout"},"CLI_TIMEOUT"],
+  [{stderr:"connection refused fixture-private"},"CLI_CONNECTION"],
+  [{stderr:"ERROR:  42703: fixture-private"},"CLI_SQL"],
+  [{stderr:"fixture-private unknown native error",stdout:"fixture-secret"},"CLI_EXIT"]
+ ];
+ for(const [raw,code] of cases){
+  const e=cliFailure(raw);assert.equal(liveFailureDetail(e),code);
+  assert.throws(()=>inLiveScope("CATALOG",()=>{throw e;}),err=>safeFailure("LIVE",err)==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:CATALOG:"+code);
+ }
+ assert.equal(safeFailure("LIVE",new Error("CLI_AUTH fixture-secret")),"ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:UNCLASSIFIED");
+ assert.equal(safeFailure("fixture-private",new Error("fixture-secret")),"ULC_N4_LIVE_PREFLIGHT_STOP:UNCLASSIFIED");
+});
+
+test("database failure is attributed to exact measurement, operation, schema or ACL",async t=>{
+ const {liveFailureDetail}=await import("./ulc-linz-release-live-diagnostics.mjs");
+ const f=bootstrapFixture(),dir=mkdtempSync(join(tmpdir(),"n4-native-diagnostics-")),old=process.env.PATH;
+ t.after(()=>{process.env.PATH=old;rmSync(dir,{recursive:true,force:true});});
+ const count=join(dir,"count"),catalog=join(dir,"catalog"),shape=join(dir,"shape"),acl=join(dir,"acl"),mode=join(dir,"mode");
+ writeFileSync(catalog,JSON.stringify(f.first.catalog));writeFileSync(shape,f.first.shapeDump);writeFileSync(acl,f.first.ownerAclDump);
+ const entry=`#!${process.execPath}
+const fs=require("node:fs"),args=process.argv.slice(2),cmd=require("node:path").basename(process.argv[1]);
+if(process.env.PGCHANNELBINDING!=="require"||process.env.PGSSLMODE!=="verify-full")process.exit(8);
+const file=${JSON.stringify(count)},n=Number(fs.readFileSync(file,"utf8"))+1;fs.writeFileSync(file,String(n));
+const [fail,type]=fs.readFileSync(${JSON.stringify(mode)},"utf8").split(":");
+if(n===Number(fail)&&type==="permission"){process.stderr.write("ERROR: 42501: permission denied for fixture-private");process.exit(1);}
+if(n===Number(fail)&&type==="json"){process.stdout.write("fixture-private");process.exit(0);}
+process.stdout.write(fs.readFileSync(cmd==="psql"?${JSON.stringify(catalog)}:args.includes("--no-acl")?${JSON.stringify(shape)}:${JSON.stringify(acl)}));
+`;
+ for(const cmd of ["pg_dump","psql"])writeFileSync(join(dir,cmd),entry,{mode:0o700});
+ process.env.PATH=dir+":"+old;f.provider.providerReadPerformed=true;
+ for(let n=1;n<=6;n++){
+  writeFileSync(count,"0");writeFileSync(mode,n+":permission");
+  const expected="MEASUREMENT_"+(n<=3?1:2)+":"+["SHAPE_DUMP","OWNER_ACL_DUMP","CATALOG"][(n-1)%3]+":CLI_PERMISSION";
+  assert.throws(()=>observeReleaseBootstrapDatabase(f),e=>liveFailureDetail(e)===expected);
+ }
+ writeFileSync(count,"0");writeFileSync(mode,"3:json");
+ assert.throws(()=>observeReleaseBootstrapDatabase(f),e=>liveFailureDetail(e)==="MEASUREMENT_1:CATALOG:CATALOG_JSON");
+ const badSchema=bootstrapFixture();badSchema.first.shapeDump="fixture-private";
+ assert.throws(()=>inspectReleaseBootstrapDatabase(badSchema),e=>liveFailureDetail(e)==="MEASUREMENT_1:SCHEMA:SCHEMA_DUMP_INVALID");
+ const badAcl=bootstrapFixture();badAcl.second.catalog.roles.pop();
+ assert.throws(()=>inspectReleaseBootstrapDatabase(badAcl),e=>liveFailureDetail(e)==="MEASUREMENT_2:ACL:INCOMPLETE_READ_ONLY_CATALOG_EVIDENCE");
+});

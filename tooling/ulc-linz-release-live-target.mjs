@@ -3,6 +3,7 @@
  * Never release authority. Only the protected composed preflight may consume it.
  */
 import { createHash } from "node:crypto";
+import { liveFailure, fixedLiveFailure, inLiveScope, inLiveScopeAsync, liveFailureDetail, httpFailure } from "./ulc-linz-release-live-diagnostics.mjs";
 import { observeReleaseLiveDatabase, observeReleaseBootstrapDatabase } from "./ulc-linz-release-live-database.mjs";
 const ORIGIN="https://api.cloudflare.com/client/v4/accounts/";
 const WORKERS=["appbasis-ulc-linz","appbasis-ulc-linz-production"];
@@ -11,7 +12,7 @@ const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const ID=/^[a-f0-9]{32}$/;
 const SHA=/^[a-f0-9]{40}$/;
 const DIGEST=/^[a-f0-9]{64}$/;
-const stop=(ok,why)=>{if(!ok)throw Error("ULC live target STOP: "+why);};
+const stop=(ok,why)=>{if(!ok)throw liveFailure("target",why);};
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const object=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
@@ -72,7 +73,7 @@ function worker({name,worker,deployment,version,origins}){
 }
 function snapshot(accountId,stage,production,canary){
   stop(match(ID,accountId)&&stage.name===WORKERS[0]&&production.name===WORKERS[1],"wrong account or Worker target");
-  const s=worker(stage),p=worker(production),all=[...s.origins,...p.origins];
+  const s=inLiveScope("STAGE",()=>worker(stage)),p=inLiveScope("PRODUCTION",()=>worker(production)),all=[...s.origins,...p.origins];
   stop(s.traffic.version!==p.traffic.version&&new Set(all.map(x=>x.id)).size===all.length,"shared Worker version or Hyperdrive");
   stop(s.origins.every(x=>p.origins.every(y=>x.host!==y.host)),"Stage/Production origin alias");
   stop(canary?.kind==="ulc-linz-k04-canonical"&&canary.gitSha===p.buildSha,"production canary mismatch");
@@ -99,7 +100,9 @@ function compareBootstrap({accountId,first,second,anchor}){
   stop(match(SHA,anchor?.sourceSha)&&match(UUID,anchor.activeWorkerVersion)&&match(DIGEST,anchor.databaseTargetSha256),"invalid independent bootstrap identity");
   const a=snapshot(accountId,first.stage,first.production,first.canary),b=snapshot(accountId,second.stage,second.production,second.canary);
   stop(equal(a,b),"live observation changed between reads");
-  stop(a.productionVersion===anchor.activeWorkerVersion&&a.productionBuildSha===anchor.sourceSha&&a.productionDatabaseSha256===anchor.databaseTargetSha256,"independent bootstrap identity differs");
+  stop(a.productionVersion===anchor.activeWorkerVersion,"independent bootstrap Worker version differs");
+  stop(a.productionBuildSha===anchor.sourceSha,"independent bootstrap build differs");
+  stop(a.productionDatabaseSha256===anchor.databaseTargetSha256,"independent bootstrap database differs");
   return a;
 }
 export function inspectReleaseBootstrapTarget(input){
@@ -114,12 +117,16 @@ export function inspectReleaseTargetFingerprint({accountId,stage,production,cana
 async function readJson(url,token){
   try{
     const r=await fetch(url,{method:"GET",redirect:"error",signal:AbortSignal.timeout(15000),headers:{Accept:"application/json","Cache-Control":"no-cache",...(token?{Authorization:"Bearer "+token}:{})}});
-    stop(r.ok&&r.body,"GET failed");
+    if(!r.ok)throw httpFailure(r.status);
+    if(!r.body)throw fixedLiveFailure("GET_BODY_MISSING");
     const reader=r.body.getReader(),chunks=[];let size=0;
-    try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;stop(size<=2*1024*1024,"oversized GET response");chunks.push(value);}}
-    finally{await reader.cancel();}
-    return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
-  }catch{throw Error("ULC live target STOP: bounded read-only GET failed");}
+    try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2*1024*1024)throw fixedLiveFailure("GET_BODY_TOO_LARGE");chunks.push(value);}}
+    finally{try{await reader.cancel();}catch{/* preserve the original bounded result/error */}}
+    try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));}catch{throw fixedLiveFailure("GET_BODY_INVALID");}
+  }catch(error){
+    if(liveFailureDetail(error))throw error;
+    throw fixedLiveFailure(error?.name==="TimeoutError"||error?.name==="AbortError"?"GET_TIMEOUT":"GET_TRANSPORT");
+  }
 }
 /** Real fixed-host GETs; no configurable URLs, callbacks, status or clock.
  * A protected controller must authenticate the baseline separately.
@@ -130,24 +137,34 @@ async function observe({accountId,apiToken,baseline,anchor},database){
   const compareReads=(first,second)=>boot?compareBootstrap({accountId,first,second,anchor:expected}):compare({accountId,first,second,baseline:expected});
   const get=path=>readJson(ORIGIN+accountId+path,apiToken);
   async function observeWorker(name){
-    const [worker,deployment]=await Promise.all([get("/workers/workers/"+name),get("/workers/scripts/"+name+"/deployments")]);
-    ingress(worker,name);const {version:id}=active(deployment);
-    const version=await get("/workers/scripts/"+name+"/versions/"+id);
-    const rows=bindings(version,id).filter(x=>x.type==="hyperdrive");
-    stop(rows.length>=2&&rows.length<=4,"Hyperdrive GET budget exceeded");
-    const origins=await Promise.all(rows.map(x=>get("/hyperdrive/configs/"+x.value)));
+    const [worker,deployment]=await Promise.all([
+      inLiveScopeAsync("WORKER",async()=>{const row=await get("/workers/workers/"+name);ingress(row,name);return row;}),
+      inLiveScopeAsync("DEPLOYMENT",async()=>{const row=await get("/workers/scripts/"+name+"/deployments");active(row);return row;})
+    ]);
+    const {version:id}=active(deployment);
+    const {version,rows}=await inLiveScopeAsync("VERSION",async()=>{
+      const version=await get("/workers/scripts/"+name+"/versions/"+id);
+      const rows=bindings(version,id).filter(x=>x.type==="hyperdrive");
+      stop(rows.length>=2&&rows.length<=4,"Hyperdrive GET budget exceeded");
+      return {version,rows};
+    });
+    const origins=await Promise.all(rows.map(x=>inLiveScopeAsync("HYPERDRIVE",async()=>{const row=await get("/hyperdrive/configs/"+x.value);origin(row,x.value);return row;})));
     return {name,worker,deployment,version,origins};
   }
   async function read(){
-    const [stage,production,canary]=await Promise.all([observeWorker(WORKERS[0]),observeWorker(WORKERS[1]),readJson("https://"+WORKERS[1]+HOST+"/api/health/canonical-build")]);
+    const [stage,production,canary]=await Promise.all([
+      inLiveScopeAsync("STAGE",()=>observeWorker(WORKERS[0])),
+      inLiveScopeAsync("PRODUCTION",()=>observeWorker(WORKERS[1])),
+      inLiveScopeAsync("CANARY",()=>readJson("https://"+WORKERS[1]+HOST+"/api/health/canonical-build"))
+    ]);
     return {stage,production,canary};
   }
-  const first=await read();
-  const initial=compareReads(first,first);
-  const dbProof=database?(boot?observeReleaseBootstrapDatabase({connection:database.connection,anchor:expected,provider:{...initial,providerReadPerformed:true}}):observeReleaseLiveDatabase({connection:database.connection,baseline:expected,provider:{...initial,providerReadPerformed:true},aclTrust:database.aclTrust})):null;
-  const second=await read(),observedAt=Date.now();
+  const first=await inLiveScopeAsync("PROVIDER_FIRST",read);
+  const initial=inLiveScope("IDENTITY_FIRST",()=>compareReads(first,first));
+  const dbProof=database?inLiveScope("DATABASE",()=>boot?observeReleaseBootstrapDatabase({connection:database.connection,anchor:expected,provider:{...initial,providerReadPerformed:true}}):observeReleaseLiveDatabase({connection:database.connection,baseline:expected,provider:{...initial,providerReadPerformed:true},aclTrust:database.aclTrust})):null;
+  const second=await inLiveScopeAsync("PROVIDER_SECOND",read),observedAt=Date.now();
   stop(observedAt>=started&&observedAt-started<=(database?270000:90000),"observation window exceeded");
-  const proof=compareReads(first,second);
+  const proof=inLiveScope("IDENTITY_FINAL",()=>compareReads(first,second));
   if(boot)return freeze({format:"ulc-release-bootstrap-v1",provider:{...proof,observedAt:new Date(observedAt).toISOString(),providerReadPerformed:true},database:dbProof,referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});
   const report={format:"ulc-release-live-target-v1",...proof,observedAt:new Date(observedAt).toISOString(),providerReadPerformed:true,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false};
   const provider=freeze({...report,evidenceSha256:hash(report)});
