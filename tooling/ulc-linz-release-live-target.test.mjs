@@ -1,0 +1,63 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {inspectReleaseLiveTarget,inspectReleaseTargetFingerprint,observeReleaseLiveTarget} from "./ulc-linz-release-live-target.mjs";
+const id=n=>n.repeat(32),sha=n=>n.repeat(40),uuid=n=>`${n.repeat(8)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(12)}`;
+const result=result=>({success:true,result});
+function makeWorker(prod){
+  const name=prod?"appbasis-ulc-linz-production":"appbasis-ulc-linz",version=uuid(prod?"b":"a"),host=prod?"prod.neon.example.invalid":"stage.neon.example.invalid",database=prod?"neondb":"preview";
+  const app=id(prod?"3":"1"),audit=id(prod?"4":"2"),build=sha(prod?"b":"a");
+  return {name,worker:result({name,subdomain:{enabled:true,previews_enabled:false},references:{domains:[]}}),
+    deployment:result({deployments:[{id:uuid(prod?"d":"c"),versions:[{version_id:version,percentage:100}]}]}),
+    version:result({id:version,resources:{bindings:[{name:"HYPERDRIVE",type:"hyperdrive",id:app},{name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:audit},{name:"APPBASIS_BUILD_SHA",type:"plain_text",text:build},{name:"APPBASIS_BASE_URL",type:"plain_text",text:"https://"+name+".martin-irrgeher.workers.dev"},{name:"AUTH_SECRET",type:"secret_text",text:"do-not-copy-me"}]}}),
+    origins:[result({id:app,name:"app",origin:{scheme:"postgres",host,port:5432,database,user:"app"},caching:{disabled:true}}),result({id:audit,name:"audit",origin:{scheme:"postgres",host,port:5432,database,user:"audit"},caching:{disabled:true}})]};
+}
+function fixture(){const first={stage:makeWorker(false),production:makeWorker(true),canary:{kind:"ulc-linz-k04-canonical",gitSha:sha("b")}},accountId=id("a"),fp=inspectReleaseTargetFingerprint({accountId,...first});return {accountId,first,second:structuredClone(first),baseline:{sourceSha:sha("b"),activeWorkerVersion:uuid("b"),targetSha256:fp.targetSha256,runtimeConfigSha256:fp.runtimeConfigSha256}};}
+const reject=(edit)=>{const f=fixture();edit(f);assert.throws(()=>inspectReleaseLiveTarget(f),/STOP/);};
+test("matching two observations remain unauthenticated, immutable and secret-free",()=>{const r=inspectReleaseLiveTarget(fixture());assert.equal(r.providerReadPerformed,false);assert.equal(r.baselineAuthenticated,false);assert.equal(r.allowsRelease,false);assert.equal(r.deploymentAuthorized,false);assert.ok(Object.isFrozen(r));assert.doesNotMatch(JSON.stringify(r),/do-not-copy-me|neon.example|AUTH_SECRET/);});
+test("wrong receipt target",()=>reject(f=>f.baseline.targetSha256="0".repeat(64)));
+test("wrong receipt version",()=>reject(f=>f.baseline.activeWorkerVersion=uuid("e")));
+test("wrong receipt source",()=>reject(f=>f.baseline.sourceSha=sha("c")));
+test("wrong receipt config",()=>reject(f=>f.baseline.runtimeConfigSha256="0".repeat(64)));
+test("traffic split",()=>reject(f=>f.first.production.deployment.result.deployments[0].versions[0].percentage=99));
+test("deployment changed even with same Worker version",()=>reject(f=>f.second.production.deployment.result.deployments[0].id=uuid("e")));
+test("stage deployment changed",()=>reject(f=>f.second.stage.deployment.result.deployments[0].id=uuid("e")));
+test("changed runtime variable",()=>reject(f=>f.second.production.version.result.resources.bindings[3].text="changed"));
+test("changed stage runtime variable",()=>reject(f=>f.second.stage.version.result.resources.bindings[3].text="changed"));
+test("incorrect active version readback",()=>reject(f=>f.first.stage.version.result.id=uuid("e")));
+test("foreign canary",()=>reject(f=>f.first.canary.gitSha=sha("c")));
+test("duplicate bindings",()=>reject(f=>f.first.production.version.result.resources.bindings.push(f.first.production.version.result.resources.bindings[0])));
+test("stage aliases production Hyperdrive",()=>reject(f=>{f.first.stage.version.result.resources.bindings[0].id=id("3");f.first.stage.origins[0].result.id=id("3");}));
+test("distinct Hyperdrive ids but aliased database endpoint",()=>reject(f=>{for(const r of f.first.stage.origins)r.result.origin.host=f.first.production.origins[0].result.origin.host;}));
+test("wrong origin identity",()=>reject(f=>f.first.stage.origins[0].result.id=id("5")));
+test("cached origin",()=>reject(f=>f.first.production.origins[0].result.caching.disabled=false));
+test("app and audit use same role",()=>reject(f=>f.first.production.origins[1].result.origin.user="app"));
+test("foreign app database",()=>reject(f=>f.first.production.origins[0].result.origin.database="other"));
+test("foreign ingress",()=>reject(f=>f.first.production.worker.result.references.domains=[{}]));
+test("unknown binding type fails closed",()=>reject(f=>f.first.production.version.result.resources.bindings[0].type="kv_namespace"));
+test("real observer rejects missing credentials without a provider call",async()=>{await assert.rejects(observeReleaseLiveTarget({accountId:"x",apiToken:"x",baseline:{}}),/STOP/);});
+
+test("real orchestration uses only fixed GETs, repeats both Worker reads, and never forwards token to canary (synthetic transport)",async()=>{
+  const f=fixture(),calls=[],token="fixture-token-not-production";
+  const original=globalThis.fetch;
+  try{
+    globalThis.fetch=async(url,options)=>{
+      const u=new URL(url);calls.push({url,method:options.method,authorization:options.headers.Authorization,redirect:options.redirect});
+      assert.equal(options.method,"GET");assert.equal(options.redirect,"error");
+      if(u.hostname.endsWith(".workers.dev")){assert.equal(options.headers.Authorization,undefined);return Response.json(f.first.canary);}
+      assert.equal(u.hostname,"api.cloudflare.com");assert.equal(options.headers.Authorization,"Bearer "+token);
+      const base="/client/v4/accounts/"+f.accountId;
+      for(const row of [f.first.stage,f.first.production]){
+        if(u.pathname===base+"/workers/workers/"+row.name)return Response.json(row.worker);
+        if(u.pathname===base+"/workers/scripts/"+row.name+"/deployments")return Response.json(row.deployment);
+        if(u.pathname===base+"/workers/scripts/"+row.name+"/versions/"+row.version.result.id)return Response.json(row.version);
+        for(const origin of row.origins)if(u.pathname===base+"/hyperdrive/configs/"+origin.result.id)return Response.json(origin);
+      }
+      throw Error("unexpected request");
+    };
+    const proof=await observeReleaseLiveTarget({accountId:f.accountId,apiToken:token,baseline:f.baseline});
+    assert.equal(calls.length,22);assert.equal(new Set(calls.map(x=>x.url)).size,11);
+    assert.equal(proof.baselineAuthenticated,false);assert.equal(proof.allowsRelease,false);
+    assert.match(proof.evidenceSha256,/^[a-f0-9]{64}$/);
+    assert.doesNotMatch(JSON.stringify(proof),/fixture-token|do-not-copy-me|neon.example/);
+  }finally{globalThis.fetch=original;}
+});

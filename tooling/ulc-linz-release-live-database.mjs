@@ -1,0 +1,151 @@
+/** N4.3b read-only schema/role evidence; not release admission.
+ * Requires a protected pg_dump/psql runner and independently reviewed ACL pin.
+ * Never run a production query from fixture/CI or accept a caller PASS flag.
+ */
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { buildSchemaDumpContract, compareSchemaDumpContracts } from "./ulc-linz-schema-dump-contract.mjs";
+const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
+const stop=(ok,why)=>{if(!ok)throw Error("ULC live database STOP: "+why);};
+const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+const match=(re,v)=>typeof v==="string"&&re.test(v);
+const object=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
+const roles=["neondb_owner","ulc_linz_application","ulc_linz_backup","ulc_linz_protected_retention","ulc_linz_security_log"];
+const scopedRoles=roles.slice(1);
+const ACL_FORMAT="ulc-release-effective-acl-v2";
+const roleFlags=["rolsuper","rolinherit","rolcreaterole","rolcreatedb","rolcanlogin","rolreplication","rolbypassrls"];
+const parameterPrivileges=["SET","ALTER SYSTEM","SET WITH GRANT OPTION","ALTER SYSTEM WITH GRANT OPTION"];
+const roleSql=roles.map(n=>"'"+n+"'").join(",");
+// Metadata only, never application rows or password hashes. Includes effective
+// privileges, grant options, global role graph and effective parameter ACLs. DDL
+// (including policies, ownership and direct ACL) is separately dump-bound.
+// This is an ACL fingerprint, not a proof of row-level authorization behavior.
+const QUERY=`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+WITH all_roles AS (SELECT oid,rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls,rolconnlimit,rolvaliduntil FROM pg_catalog.pg_roles),
+selected AS (SELECT * FROM all_roles WHERE rolname IN (${roleSql})),
+parameters AS (SELECT name FROM pg_catalog.pg_settings UNION SELECT parname FROM pg_catalog.pg_parameter_acl),
+parameter_rights AS (SELECT r.rolname,p.name,jsonb_object_agg(priv,pg_catalog.has_parameter_privilege(r.oid,p.name,priv) ORDER BY priv) AS privileges FROM all_roles r CROSS JOIN parameters p CROSS JOIN unnest(ARRAY['SET','ALTER SYSTEM','SET WITH GRANT OPTION','ALTER SYSTEM WITH GRANT OPTION']) priv GROUP BY r.rolname,p.name),
+role_paths AS (SELECT a.rolname AS member,b.rolname AS target,pg_catalog.pg_has_role(a.oid,b.oid,'MEMBER') AS member_path,pg_catalog.pg_has_role(a.oid,b.oid,'USAGE') AS usage_path,pg_catalog.pg_has_role(a.oid,b.oid,'SET') AS set_path,pg_catalog.pg_has_role(a.oid,b.oid,'MEMBER WITH ADMIN OPTION') AS admin_path FROM all_roles a CROSS JOIN all_roles b WHERE a.oid<>b.oid),
+ns AS (SELECT oid,nspname FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema') AND nspname NOT LIKE 'pg_%'),
+rels AS (SELECT c.oid,n.nspname,c.relname,c.relkind FROM pg_catalog.pg_class c JOIN ns n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f','S')),
+cols AS (SELECT r.oid,r.nspname,r.relname,a.attnum,a.attname FROM rels r JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid WHERE r.relkind<>'S' AND a.attnum>0 AND NOT a.attisdropped),
+procs AS (SELECT p.oid,n.nspname,p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS args FROM pg_catalog.pg_proc p JOIN ns n ON n.oid=p.pronamespace),
+types AS (SELECT t.oid,n.nspname,t.typname FROM pg_catalog.pg_type t JOIN ns n ON n.oid=t.typnamespace),
+rights AS (
+ SELECT s.rolname,'database' AS kind,current_database() AS name,p.priv,pg_catalog.has_database_privilege(s.oid,current_database(),p.priv) AS granted FROM selected s CROSS JOIN unnest(ARRAY['CONNECT','CREATE','TEMPORARY','CONNECT WITH GRANT OPTION','CREATE WITH GRANT OPTION','TEMPORARY WITH GRANT OPTION']) p(priv)
+ UNION ALL SELECT s.rolname,'schema',n.nspname,p.priv,pg_catalog.has_schema_privilege(s.oid,n.oid,p.priv) FROM selected s CROSS JOIN ns n CROSS JOIN unnest(ARRAY['USAGE','CREATE','USAGE WITH GRANT OPTION','CREATE WITH GRANT OPTION']) p(priv)
+ UNION ALL SELECT s.rolname,'relation',jsonb_build_array(r.nspname,r.relname)::text,p.priv,pg_catalog.has_table_privilege(s.oid,r.oid,p.priv) FROM selected s CROSS JOIN rels r CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','SELECT WITH GRANT OPTION','INSERT WITH GRANT OPTION','UPDATE WITH GRANT OPTION','DELETE WITH GRANT OPTION','TRUNCATE WITH GRANT OPTION','REFERENCES WITH GRANT OPTION','TRIGGER WITH GRANT OPTION'] || CASE WHEN current_setting('server_version_num')::integer>=170000 THEN ARRAY['MAINTAIN','MAINTAIN WITH GRANT OPTION'] ELSE ARRAY[]::text[] END) p(priv) WHERE r.relkind<>'S'
+ UNION ALL SELECT s.rolname,'sequence',jsonb_build_array(r.nspname,r.relname)::text,p.priv,pg_catalog.has_sequence_privilege(s.oid,r.oid,p.priv) FROM selected s CROSS JOIN rels r CROSS JOIN unnest(ARRAY['USAGE','SELECT','UPDATE','USAGE WITH GRANT OPTION','SELECT WITH GRANT OPTION','UPDATE WITH GRANT OPTION']) p(priv) WHERE r.relkind='S'
+ UNION ALL SELECT s.rolname,'column',jsonb_build_array(c.nspname,c.relname,c.attname)::text,p.priv,pg_catalog.has_column_privilege(s.oid,c.oid,c.attnum,p.priv) FROM selected s CROSS JOIN cols c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES','SELECT WITH GRANT OPTION','INSERT WITH GRANT OPTION','UPDATE WITH GRANT OPTION','REFERENCES WITH GRANT OPTION']) p(priv)
+ UNION ALL SELECT s.rolname,'routine',jsonb_build_array(f.nspname,f.proname,f.args)::text,p.priv,pg_catalog.has_function_privilege(s.oid,f.oid,p.priv) FROM selected s CROSS JOIN procs f CROSS JOIN unnest(ARRAY['EXECUTE','EXECUTE WITH GRANT OPTION']) p(priv)
+ UNION ALL SELECT s.rolname,'type',jsonb_build_array(t.nspname,t.typname)::text,p.priv,pg_catalog.has_type_privilege(s.oid,t.oid,p.priv) FROM selected s CROSS JOIN types t CROSS JOIN unnest(ARRAY['USAGE','USAGE WITH GRANT OPTION']) p(priv)
+), grouped AS (SELECT rolname,kind,name,jsonb_object_agg(priv,granted ORDER BY priv) AS privileges FROM rights GROUP BY rolname,kind,name)
+SELECT jsonb_build_object('database',current_database(),'user',current_user,'readOnly',current_setting('transaction_read_only')='on','version',current_setting('server_version_num'),
+ 'roles',(SELECT jsonb_agg(to_jsonb(s)-'oid' ORDER BY rolname) FROM selected s),
+ 'roleInventory',(SELECT jsonb_agg(to_jsonb(r)-'oid' ORDER BY rolname) FROM all_roles r),
+ 'membershipEdges',(SELECT coalesce(jsonb_agg(jsonb_build_array(m.rolname,r.rolname,g.rolname,e.admin_option,e.inherit_option,e.set_option) ORDER BY m.rolname,r.rolname,g.rolname),'[]'::jsonb) FROM pg_catalog.pg_auth_members e JOIN all_roles m ON m.oid=e.member JOIN all_roles r ON r.oid=e.roleid JOIN all_roles g ON g.oid=e.grantor),
+ 'memberships',(SELECT coalesce(jsonb_agg(jsonb_build_array(member,target,member_path,usage_path,set_path,admin_path) ORDER BY member,target),'[]'::jsonb) FROM role_paths),
+ 'roleSettings',(SELECT coalesce(jsonb_agg(jsonb_build_array(coalesce(r.rolname,''),coalesce(d.datname,''),x.setconfig) ORDER BY coalesce(r.rolname,''),coalesce(d.datname,'')),'[]'::jsonb) FROM pg_catalog.pg_db_role_setting x LEFT JOIN all_roles r ON r.oid=x.setrole LEFT JOIN pg_catalog.pg_database d ON d.oid=x.setdatabase WHERE (x.setdatabase=0 OR d.datname=current_database())),
+ 'parameters',(SELECT jsonb_agg(name ORDER BY name) FROM parameters),
+ 'parameterAcls',(SELECT coalesce(jsonb_agg(jsonb_build_array(p.parname,(SELECT coalesce(jsonb_agg(jsonb_build_array(pg_catalog.pg_get_userbyid(a.grantor),CASE WHEN a.grantee=0 THEN NULL ELSE pg_catalog.pg_get_userbyid(a.grantee) END,a.privilege_type,a.is_grantable) ORDER BY pg_catalog.pg_get_userbyid(a.grantor),CASE WHEN a.grantee=0 THEN '' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,a.privilege_type),'[]'::jsonb) FROM pg_catalog.aclexplode(p.paracl) a)) ORDER BY p.parname),'[]'::jsonb) FROM pg_catalog.pg_parameter_acl p),
+ 'parameterRights',(SELECT jsonb_agg(jsonb_build_array(rolname,name,privileges) ORDER BY rolname,name) FROM parameter_rights),
+ 'rights',(SELECT jsonb_agg(jsonb_build_array(rolname,kind,name,privileges) ORDER BY rolname,kind,name) FROM grouped));
+ROLLBACK;`;
+// Tests execute these exact bytes against a disposable PostgreSQL engine.
+export {QUERY as RELEASE_LIVE_DATABASE_CATALOG_SQL};
+function connectionIdentity(connection){
+  const {host,port,database,user}=connection??{};
+  stop(match(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,host)&&!host.includes("-pooler.")&&port===5432&&database==="neondb"&&user===roles[0],"invalid direct production inspection target");
+  return {host,port,database,user};
+}
+function proofIdentity(connection){const {host,port,database}=connectionIdentity(connection);return hash({format:"ulc-release-database-target-v1",host,port,database});}
+function roleDigest(report,identity){
+  stop(object(report)&&report.database===identity.database&&report.user===identity.user&&report.readOnly===true&&
+    match(/^[0-9]{6}$/,report.version)&&Number(report.version)>=160000&&Array.isArray(report.roles)&&report.roles.length===roles.length&&
+    Array.isArray(report.roleInventory)&&report.roleInventory.length>=roles.length&&report.roleInventory.length<=256&&
+    Array.isArray(report.membershipEdges)&&Array.isArray(report.memberships)&&Array.isArray(report.roleSettings)&&Array.isArray(report.rights)&&report.rights.length>0&&
+    Array.isArray(report.parameters)&&Array.isArray(report.parameterAcls)&&Array.isArray(report.parameterRights),"incomplete read-only catalog evidence");
+  const inventory=new Map();
+  for(const row of report.roleInventory){
+    stop(typeof row?.rolname==="string"&&row.rolname.length>0&&!inventory.has(row.rolname)&&roleFlags.every(k=>typeof row[k]==="boolean")&&Number.isInteger(row.rolconnlimit)&&(row.rolvaliduntil===null||typeof row.rolvaliduntil==="string"),"invalid global role inventory");
+    inventory.set(row.rolname,row);
+  }
+  const seen=new Set();
+  for(const row of report.roles){
+    stop(roles.includes(row?.rolname)&&!seen.has(row.rolname)&&inventory.has(row.rolname)&&hash(row)===hash(inventory.get(row.rolname)),"invalid protected role inventory");seen.add(row.rolname);
+    if(scopedRoles.includes(row.rolname))stop(row.rolcanlogin&&!row.rolsuper&&!row.rolcreaterole&&!row.rolcreatedb&&!row.rolreplication&&!row.rolbypassrls,"privileged application role");
+  }
+  const edges=new Set(),paths=new Map();
+  for(const row of report.membershipEdges){
+    stop(Array.isArray(row)&&row.length===6,"malformed role membership edge");
+    const key=JSON.stringify(row.slice(0,3));
+    stop(row.length===6&&row.slice(0,3).every(n=>inventory.has(n))&&row[0]!==row[1]&&row.slice(3).every(v=>typeof v==="boolean")&&!edges.has(key),"malformed role membership edge");edges.add(key);
+  }
+  for(const row of report.memberships){
+    stop(Array.isArray(row)&&row.length===6,"malformed effective membership path");
+    const key=JSON.stringify(row.slice(0,2));
+    stop(row.length===6&&inventory.has(row[0])&&inventory.has(row[1])&&row[0]!==row[1]&&row.slice(2).every(v=>typeof v==="boolean")&&!paths.has(key),"malformed effective membership path");
+    stop(!(scopedRoles.includes(row[0])&&roles.includes(row[1])&&row.slice(2).some(Boolean)),"unsafe cross-role membership");paths.set(key,row);
+  }
+  stop(paths.size===inventory.size*(inventory.size-1)&&report.membershipEdges.every(row=>paths.get(JSON.stringify(row.slice(0,2)))?.[2]===true),"incomplete direct or transitive role membership coverage");
+  stop(report.roleSettings.every(row=>Array.isArray(row)&&row.length===3&&(row[0]===""||inventory.has(row[0]))&&(row[1]===""||row[1]===identity.database)&&Array.isArray(row[2])&&row[2].every(v=>typeof v==="string")),"malformed role settings");
+  stop(report.rights.every(row=>Array.isArray(row)&&row.length===4&&roles.includes(row[0])&&typeof row[1]==="string"&&typeof row[2]==="string"&&object(row[3])&&Object.values(row[3]).every(v=>typeof v==="boolean")),"malformed effective privilege matrix");
+  for(const role of roles)stop(report.rights.some(row=>row[0]===role&&row[1]==="database")&&report.rights.some(row=>row[0]===role&&row[1]==="relation"),"missing role privilege coverage");
+  const params=new Set(report.parameters),aclNames=new Set(),paramRights=new Set();
+  stop(params.size===report.parameters.length&&params.has("session_replication_role")&&report.parameters.every(n=>typeof n==="string"&&n.length>0),"missing or duplicate parameter inventory");
+  for(const row of report.parameterAcls){
+    stop(Array.isArray(row)&&row.length===2&&params.has(row[0])&&!aclNames.has(row[0])&&Array.isArray(row[1]),"malformed parameter ACL record");aclNames.add(row[0]);
+    const grants=new Set();
+    for(const grant of row[1]){
+      stop(Array.isArray(grant)&&grant.length===4&&inventory.has(grant[0])&&(grant[1]===null||inventory.has(grant[1]))&&["SET","ALTER SYSTEM"].includes(grant[2])&&typeof grant[3]==="boolean"&&!grants.has(JSON.stringify(grant.slice(0,3))),"malformed parameter ACL grant");grants.add(JSON.stringify(grant.slice(0,3)));
+    }
+  }
+  for(const row of report.parameterRights){
+    stop(Array.isArray(row)&&row.length===3&&inventory.has(row[0])&&params.has(row[1])&&object(row[2])&&Object.keys(row[2]).length===parameterPrivileges.length&&parameterPrivileges.every(k=>typeof row[2][k]==="boolean"),"malformed effective parameter privilege matrix");
+    const key=JSON.stringify(row.slice(0,2));stop(!paramRights.has(key),"duplicate effective parameter privilege record");paramRights.add(key);
+  }
+  stop(paramRights.size===inventory.size*params.size,"incomplete effective parameter privilege coverage");
+  return hash({format:ACL_FORMAT,version:report.version,roles:report.roles,roleInventory:report.roleInventory,membershipEdges:report.membershipEdges,memberships:report.memberships,roleSettings:report.roleSettings,rights:report.rights,parameters:report.parameters,parameterAcls:report.parameterAcls,parameterRights:report.parameterRights});
+}
+function check({connection,baseline,provider,aclTrust,first,second}){
+  const identity=connectionIdentity(connection),databaseTargetSha256=proofIdentity(connection);
+  stop(hex(baseline?.receiptSha256)&&hex(baseline.targetSha256)&&provider?.targetSha256===baseline.targetSha256&&provider.productionDatabaseSha256===databaseTargetSha256&&provider.productionVersion===baseline.activeWorkerVersion&&provider.productionBuildSha===baseline.sourceSha,"database target does not match observed Worker baseline");
+  stop(aclTrust?.receiptSha256===baseline.receiptSha256&&aclTrust.databaseTargetSha256===databaseTargetSha256&&aclTrust.effectiveAclFormat===ACL_FORMAT&&hex(aclTrust.effectiveAclSha256),"missing independently approved ACL pin for receipt and database");
+  const capture=x=>({schema:buildSchemaDumpContract({shapeDump:x.shapeDump,ownerAclDump:x.ownerAclDump}),effectiveAclSha256:roleDigest(x.catalog,identity)});
+  const a=capture(first),b=capture(second),comparison=compareSchemaDumpContracts(baseline.schema?.contract,a.schema);
+  stop(hash(a)===hash(b),"schema or effective ACL changed between reads");
+  stop(comparison.shapeMatched&&comparison.ownerAclDdlMatched,"schema or direct owner/ACL DDL differs from receipt");
+  stop(a.effectiveAclSha256===aclTrust.effectiveAclSha256,"effective ACL differs from protected pin");
+  return {databaseTargetSha256,receiptSha256:baseline.receiptSha256,schema:a.schema,effectiveAclFormat:ACL_FORMAT,effectiveAclSha256:a.effectiveAclSha256};
+}
+/** Test fixture diagnostics never prove live or authenticated evidence. */
+export function inspectReleaseLiveDatabase(input){return freeze({...check(input),databaseReadPerformed:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});}
+export function inspectReleaseEffectiveAclFingerprint({connection,catalog}){return freeze({databaseTargetSha256:proofIdentity(connection),effectiveAclFormat:ACL_FORMAT,effectiveAclSha256:roleDigest(catalog,connectionIdentity(connection)),allowsRelease:false});}
+function cliEnv(connection){
+  const id=connectionIdentity(connection);
+  stop(typeof connection.password==="string"&&connection.password.length>0&&connection.password.length<=1024&&typeof connection.caFile==="string"&&connection.caFile.startsWith("/")&&!connection.caFile.includes("\0"),"missing protected TLS credentials");
+  return {PATH:process.env.PATH,HOME:"/",LC_ALL:"C",PGHOST:id.host,PGPORT:String(id.port),PGDATABASE:id.database,PGUSER:id.user,PGPASSWORD:connection.password,PGSSLMODE:"verify-full",PGSSLROOTCERT:connection.caFile,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:"10",PGCLIENTENCODING:"UTF8",PGOPTIONS:"-c default_transaction_read_only=on -c statement_timeout=30000 -c lock_timeout=10000 -c search_path=pg_catalog"};
+}
+/** Actual fixed CLI read-only metadata operations, no shell, arbitrary SQL,
+ * caller callback or database writes. Credentials never enter argv or output.
+ * Protected runner pins executable versions, provider proof and ACL trust.
+ */
+export function observeReleaseLiveDatabase({connection,baseline,provider,aclTrust}){
+  const c=structuredClone(connection),b=structuredClone(baseline),p=structuredClone(provider),trust=structuredClone(aclTrust),started=Date.now();
+  const env=cliEnv(c),targetSha=proofIdentity(c);
+  // Refuse to connect before binding to the provider observation and receipt.
+  stop(p?.providerReadPerformed===true&&p.productionDatabaseSha256===targetSha&&p.targetSha256===b?.targetSha256&&p.productionVersion===b.activeWorkerVersion&&p.productionBuildSha===b.sourceSha&&trust?.receiptSha256===b.receiptSha256&&trust.databaseTargetSha256===targetSha&&trust.effectiveAclFormat===ACL_FORMAT&&hex(trust.effectiveAclSha256),"unbound database read request");
+  const call=(cmd,args)=>{try{return execFileSync(cmd,args,{env,timeout:45000,maxBuffer:32*1024*1024,stdio:["ignore","pipe","pipe"]});}catch{throw Error("ULC live database STOP: bounded read-only metadata command failed");}};
+  const capture=()=>{
+    const args=["--schema-only","--no-password","--lock-wait-timeout=10000","--format=plain"];
+    const shapeDump=call("pg_dump",[...args,"--no-owner","--no-acl"]),ownerAclDump=call("pg_dump",args);
+    let catalog;try{catalog=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(call("psql",["-X","--no-password","--quiet","--tuples-only","--no-align","--set=ON_ERROR_STOP=1","--command",QUERY])));}catch{throw Error("ULC live database STOP: catalog response invalid");}
+    return {shapeDump,ownerAclDump,catalog};
+  };
+  const first=capture(),second=capture(),now=Date.now();
+  stop(now>=started&&now-started<=180000,"database observation window exceeded");
+  const proof=check({connection:c,baseline:b,provider:p,aclTrust:trust,first,second});
+  const report={format:"ulc-release-live-database-v1",...proof,observedAt:new Date(now).toISOString(),databaseReadPerformed:true,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false};
+  return freeze({...report,evidenceSha256:hash(report)});
+}

@@ -32,7 +32,7 @@ function assemble({evidence,source,ci,now},authenticated) {
     receiptRunId:github.receiptRun.runId,buildRunId:github.buildRun.runId,
     buildEvidenceSha256:plan.candidate.buildEvidenceSha256,planSha256,sourceCiRunId:ci.runId,
     githubEvidenceSha256:hash(github),sourceCiEvidenceSha256:hash(ci),
-    receiptObservedAt:github.observedAt,sourceCiObservedAt:ci.observedAt,
+    receiptObservedAt:github.observedAt,sourceCiObservedAt:ci.observedAt,buildExpiresAt:attested.build.expiresAt,
   };
   const supported={
     "authenticated-latest-receipt":"SIGNED_RECEIPT_AND_LATEST_GITHUB_READBACK",
