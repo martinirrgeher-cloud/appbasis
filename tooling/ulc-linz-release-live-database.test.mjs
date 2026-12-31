@@ -1,0 +1,35 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {buildSchemaDumpContract} from "./ulc-linz-schema-dump-contract.mjs";
+import {inspectReleaseLiveDatabase,inspectReleaseEffectiveAclFingerprint,observeReleaseLiveDatabase} from "./ulc-linz-release-live-database.mjs";
+const dg=x=>x.repeat(64);
+const roles=["neondb_owner","ulc_linz_application","ulc_linz_backup","ulc_linz_protected_retention","ulc_linz_security_log"];
+const dump=(key,ddl)=>["--","-- PostgreSQL database dump","--","","\\restrict "+key,"",ddl,"","--","-- PostgreSQL database dump complete","--","","\\unrestrict "+key,"",""].join("\n");
+function fixture(){
+  const connection={host:"prod.example.invalid",database:"neondb",port:5432,user:roles[0],password:"fixture-secret",caFile:"/protected/ca.pem"};
+  const catalog={database:"neondb",user:roles[0],readOnly:true,version:"170005",roles:roles.map(rolname=>({rolname,rolsuper:false,rolinherit:true,rolcreaterole:false,rolcreatedb:false,rolcanlogin:true,rolreplication:false,rolbypassrls:false})),memberships:[],roleSettings:[],rights:roles.flatMap(r=>[[r,"database","neondb",{CONNECT:true}],[r,"relation","[public, goal]",{SELECT:true,INSERT:r===roles[1]}]])};
+  const first={shapeDump:dump("A","CREATE TABLE public.goal (id integer);"),ownerAclDump:dump("B","ALTER TABLE public.goal OWNER TO neondb_owner;"),catalog};
+  const second=structuredClone(first);second.shapeDump=second.shapeDump.replaceAll("restrict A","restrict C");
+  const fp=inspectReleaseEffectiveAclFingerprint({connection,catalog});
+  const baseline={receiptSha256:dg("a"),targetSha256:dg("b"),activeWorkerVersion:"fixture-version",sourceSha:"fixture-source",schema:{contract:buildSchemaDumpContract(first)}};
+  const provider={targetSha256:baseline.targetSha256,productionDatabaseSha256:fp.databaseTargetSha256,productionVersion:baseline.activeWorkerVersion,productionBuildSha:baseline.sourceSha};
+  return {connection,baseline,provider,aclTrust:{receiptSha256:baseline.receiptSha256,databaseTargetSha256:fp.databaseTargetSha256,effectiveAclSha256:fp.effectiveAclSha256},first,second};
+}
+const reject=edit=>{const f=fixture();edit(f);assert.throws(()=>inspectReleaseLiveDatabase(f));};
+test("same catalog and DDL ignoring only restriction key; fixture never authenticates",()=>{const r=inspectReleaseLiveDatabase(fixture());assert.equal(r.databaseReadPerformed,false);assert.equal(r.baselineAuthenticated,false);assert.equal(r.allowsRelease,false);assert.equal(r.deploymentAuthorized,false);assert.ok(Object.isFrozen(r));assert.doesNotMatch(JSON.stringify(r),/fixture-secret|prod.example|goal/);});
+test("foreign database host",()=>reject(f=>f.connection.host="other.example.invalid"));
+test("foreign receipt ACL pin",()=>reject(f=>f.aclTrust.receiptSha256=dg("c")));
+test("pooled origin refused",()=>reject(f=>f.connection.host="prod-pooler.example.invalid"));
+test("foreign Worker version",()=>reject(f=>f.provider.productionVersion="foreign"));
+test("schema change",()=>reject(f=>f.second.shapeDump=f.second.shapeDump.replace("integer","text")));
+test("owner ACL DDL change",()=>reject(f=>f.second.ownerAclDump=f.second.ownerAclDump.replace("neondb_owner","other_role")));
+test("matching observations cannot override signed DDL",()=>reject(f=>{f.first.shapeDump=f.first.shapeDump.replace("integer","text");f.second.shapeDump=f.second.shapeDump.replace("integer","text");}));
+test("effective ACL drift",()=>reject(f=>f.second.catalog.rights[1][3].INSERT=true));
+test("consistent but unapproved effective ACL",()=>reject(f=>{f.first.catalog.rights[1][3].INSERT=true;f.second.catalog.rights[1][3].INSERT=true;}));
+test("role bypass RLS",()=>reject(f=>f.first.catalog.roles[1].rolbypassrls=true));
+test("role membership into owner",()=>reject(f=>f.first.catalog.memberships.push([roles[1],roles[0],false])));
+test("missing role",()=>reject(f=>f.first.catalog.roles.pop()));
+test("missing effective matrix",()=>reject(f=>f.first.catalog.rights=[]));
+test("non-read-only catalog",()=>reject(f=>f.first.catalog.readOnly=false));
+test("wrong session user",()=>reject(f=>f.first.catalog.user=roles[1]));
+test("real CLI refuses unbound production request before launching process",()=>{const f=fixture();assert.throws(()=>observeReleaseLiveDatabase(f),/unbound database read request/);});
