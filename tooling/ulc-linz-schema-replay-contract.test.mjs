@@ -39,3 +39,6 @@ test("a future registered suffix is accepted without changing the verifier and a
   x.manifest.entries.at(-1).mode="data-only";
   assert.throws(()=>verifySchemaReplay(x),/registered full SQL/);
 });
+
+// Source-only controller contract, exercised by the existing PostgreSQL CI suite.
+import "./ulc-linz-release-shadow-plan.test.mjs";
