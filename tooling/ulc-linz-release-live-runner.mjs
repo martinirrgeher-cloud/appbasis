@@ -49,6 +49,13 @@ export function parseN4ProtectedInputs(e){
   return {policy:p,ca,connection:{host,port,database,user,password},accountId:e.CLOUDFLARE_ACCOUNT_ID,apiToken:e.CLOUDFLARE_API_TOKEN,token:e.GH_TOKEN};
 }
 function fixedExec(cmd,args,{env,timeout=30000,maxBuffer=4*MIB}={}){return execFileSync(cmd,args,{env,timeout,maxBuffer,stdio:["ignore","pipe","pipe"]});}
+// gh api writes the response body to a pipe as binary bytes. Do not use
+// undocumented flags, JSON formatting, a TTY, or a text encoding here.
+// The production caller supplies only the fixed GitHub host and job read token.
+export function downloadN4EvidenceArchive(artifactId,ghEnv){
+  stop(Number.isSafeInteger(artifactId)&&artifactId>0,"ARCHIVE_ID");
+  return fixedExec("gh",["api","--method","GET","repos/"+REPO+"/actions/artifacts/"+artifactId+"/zip"],{env:ghEnv,timeout:60000,maxBuffer:MAX_ZIP});
+}
 // ZIP members are bytes only, never extracted. No additional, duplicated or
 // traversing entries; the independent digest covers the exact archive.
 export function readN4EvidenceArchive(path,bytes,policy){
@@ -91,7 +98,7 @@ async function main(){
     const mainHead=()=>JSON.parse(fixedExec("gh",["api","--method","GET","repos/"+REPO+"/git/ref/heads/main"],{env:ghEnv,maxBuffer:65536})).object?.sha;
     stop(mainHead()===head,"HEAD");
     stage="ARCHIVE";
-    const bytes=fixedExec("gh",["api","--method","GET","--allow-escape-sequences","repos/"+REPO+"/actions/artifacts/"+p.evidenceArchiveId+"/zip"],{env:ghEnv,timeout:60000,maxBuffer:MAX_ZIP});
+    const bytes=downloadN4EvidenceArchive(p.evidenceArchiveId,ghEnv);
     const evidence=readN4EvidenceArchive(join(dir,"evidence.zip"),bytes,p);
     stage="CLIENTS";
     const caFile=join(dir,"ca.pem"),bin=join(dir,"bin");writeFileSync(caFile,input.ca,{mode:0o600,flag:"wx"});mkdirSync(bin,{mode:0o700});

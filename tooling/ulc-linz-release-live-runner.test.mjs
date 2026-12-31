@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseN4ProtectedInputs, readN4EvidenceArchive, clientWrapper } from "./ulc-linz-release-live-runner.mjs";
+import { createServer } from "node:https";
+import { promisify } from "node:util";
+import { parseN4ProtectedInputs, downloadN4EvidenceArchive, readN4EvidenceArchive, clientWrapper } from "./ulc-linz-release-live-runner.mjs";
 const hash=x=>createHash("sha256").update(x).digest("hex"),sha="a".repeat(40),digest="b".repeat(64),repo="martinirrgeher-cloud/appbasis";
 const rule=event=>({workflowId:12,event,actor:"operator",jobs:[{name:"a",steps:["b"]}]});
 function fixture(t){
@@ -56,5 +58,38 @@ test("CLI missing protected or valid policy is hard STOP without raw values",t=>
   const f=fixture(t),path=fileURLToPath(new URL("./ulc-linz-release-live-runner.mjs",import.meta.url));const r=spawnSync(process.execPath,[path],{env:{...f.env,ULC_N4_LIVE_PREFLIGHT_POLICY:"fixture-sensitive-invalid"},encoding:"utf8"});assert.equal(r.status,1);assert.equal(r.stdout,"");assert.equal(r.stderr.trim(),"ULC_N4_LIVE_PREFLIGHT_STOP:INPUT");
 });
 test("existing workflow isolates manual N4 job and keeps scheduled/ordinary audit with no N4 protected input",()=>{
-  const w=readFileSync(new URL("../.github/workflows/ulc-linz-canonical-origin-audit.yml",import.meta.url),"utf8"),[old,mode]=w.split("\n  n4-live-read-only:\n");assert.ok(mode);assert.match(old,/cron: "19 5 \* \* \*"/);assert.match(old,/default: origin-only/);assert.equal((old.match(/github.event_name != 'workflow_dispatch' \|\| inputs.mode == 'origin-only'/g)||[]).length,2);assert.doesNotMatch(old,/ULC_N4_POSTGRES_CA_PEM|ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL/);assert.match(mode,/if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.mode == 'n4-live-preflight'/);assert.match(mode,/environment: m4-dr/);assert.match(mode,/fetch-depth: 0/);assert.match(mode,/test "\$GITHUB_RUN_ATTEMPT" = 1/);assert.match(mode,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);assert.match(mode,/if: always\(\)/);assert.doesNotMatch(mode,/write\s*$|WRITE_TOKEN|MIGRATION_DATABASE_URL|actions\/attest@|wrangler|pg_restore|upload-artifact/m);assert.deepEqual([...mode.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(x=>x[1]).sort(),["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL","ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_POSTGRES_CA_PEM"].sort());
+  const w=readFileSync(new URL("../.github/workflows/ulc-linz-canonical-origin-audit.yml",import.meta.url),"utf8"),[old,mode]=w.split("\n  n4-live-read-only:\n");assert.ok(mode);assert.match(old,/cron: "19 5 \* \* \*"/);assert.match(old,/default: origin-only/);assert.match(old,/gh attestation verify --help/);for(const flag of ["--bundle","--repo","--predicate-type","--source-ref","--source-digest","--signer-digest","--cert-identity","--deny-self-hosted-runners","--format"])assert.ok(old.includes(flag));assert.equal((old.match(/github.event_name != 'workflow_dispatch' \|\| inputs.mode == 'origin-only'/g)||[]).length,2);assert.doesNotMatch(old,/ULC_N4_POSTGRES_CA_PEM|ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL/);assert.match(mode,/if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.mode == 'n4-live-preflight'/);assert.match(mode,/environment: m4-dr/);assert.match(mode,/fetch-depth: 0/);assert.match(mode,/test "\$GITHUB_RUN_ATTEMPT" = 1/);assert.match(mode,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);assert.match(mode,/if: always\(\)/);assert.doesNotMatch(mode,/write\s*$|WRITE_TOKEN|MIGRATION_DATABASE_URL|actions\/attest@|wrangler|pg_restore|upload-artifact/m);assert.deepEqual([...mode.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(x=>x[1]).sort(),["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL","ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_POSTGRES_CA_PEM"].sort());
+});
+
+
+// Exercise the real gh binary with the production download function, not a
+// mock CLI or a live API. TLS and both redirect origins are loopback-only.
+test("real gh ZIP GET is byte-exact over TLS redirect; no token forwarded and failures stop",async t=>{
+  const f=fixture(t),cert=join(f.dir,"https-cert.pem"),key=join(f.dir,"https-key.pem");
+  execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-keyout",key,"-out",cert,"-days","1","-subj","/CN=fixture-only","-addext","subjectAltName=IP:127.0.0.1,IP:127.0.0.2","-addext","basicConstraints=critical,CA:TRUE"],{stdio:"ignore"});
+  const binary=Buffer.from([0,255,1,27,91,51,49,109,0,13,10,128,254]);
+  const members={"receipt.json":f.receipt,"receipt.bundle.json":"fixture-rb","worker-artifact.bin":binary,"build.bundle.json":"fixture-bb"};
+  for(const [name,value] of Object.entries(members))writeFileSync(join(f.dir,name),value);
+  execFileSync("zip",["-0","-q",join(f.dir,"binary.zip"),...Object.keys(members)],{cwd:f.dir});
+  const zip=readFileSync(join(f.dir,"binary.zip")),p={...f.policy,evidenceArchiveSha256:hash(zip)};
+  const tls={key:readFileSync(key),cert:readFileSync(cert)},requests=[];
+  let response=zip,apiStatus=302,downloadStatus=200;
+  const listen=async(server,host)=>{await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,host,resolve);});t.after(()=>new Promise(resolve=>server.close(resolve)));return server.address().port;};
+  const download=createServer(tls,(req,res)=>{requests.push({origin:"download",method:req.method,path:req.url,auth:req.headers.authorization});res.writeHead(downloadStatus,{"Content-Type":"application/zip"});res.end(response);});
+  const downloadPort=await listen(download,"127.0.0.2");
+  const api=createServer(tls,(req,res)=>{requests.push({origin:"api",method:req.method,path:req.url,auth:req.headers.authorization});if(apiStatus===302){res.writeHead(302,{Location:`https://127.0.0.2:${downloadPort}/signed-zip?fixture=1`});res.end();}else{res.writeHead(apiStatus,{"Content-Type":"application/json"});res.end('{"message":"fixture failure"}');}});
+  const port=await listen(api,"127.0.0.1");
+  const env={PATH:process.env.PATH,HOME:f.dir,GH_CONFIG_DIR:f.dir,GH_HOST:`127.0.0.1:${port}`,GH_ENTERPRISE_TOKEN:"fixture-only-token",GH_PROMPT_DISABLED:"1",GH_NO_UPDATE_NOTIFIER:"1",GH_NO_EXTENSION_UPDATE_NOTIFIER:"1",SSL_CERT_FILE:cert,NO_PROXY:"127.0.0.1,127.0.0.2",LC_ALL:"C"};
+  const moduleUrl=new URL("./ulc-linz-release-live-runner.mjs",import.meta.url).href;
+  const run=()=>promisify(execFile)(process.execPath,["--input-type=module","-e",`import { downloadN4EvidenceArchive } from ${JSON.stringify(moduleUrl)}; try { process.stdout.write(downloadN4EvidenceArchive(123,process.env)); } catch { process.exitCode=1; }`],{env,encoding:"buffer",timeout:15000,maxBuffer:45*1024*1024});
+  const {stdout}=await run();assert.deepEqual(stdout,zip);
+  assert.deepEqual(requests,[{origin:"api",method:"GET",path:`/api/v3/repos/${repo}/actions/artifacts/123/zip`,auth:requests[0]?.auth},{origin:"download",method:"GET",path:"/signed-zip?fixture=1",auth:undefined}]);
+  assert.match(requests[0].auth,/^(?:token|Bearer) fixture-only-token$/i);
+  assert.deepEqual(readN4EvidenceArchive(join(f.dir,"downloaded.zip"),stdout,p).artifactBytes,binary);
+  response=Buffer.from(zip);response[response.length-1]^=1;
+  const tampered=(await run()).stdout;assert.throws(()=>readN4EvidenceArchive(join(f.dir,"tampered.zip"),tampered,p),/ARCHIVE_DIGEST/);
+  response=Buffer.from("not a ZIP");const wrong=(await run()).stdout;assert.throws(()=>readN4EvidenceArchive(join(f.dir,"wrong-body.zip"),wrong,p),/ARCHIVE_DIGEST/);
+  downloadStatus=403;await assert.rejects(run());
+  apiStatus=404;await assert.rejects(run());
+  for(const value of [0,-1,"123",Number.MAX_SAFE_INTEGER+1,"123/../../other"])assert.throws(()=>downloadN4EvidenceArchive(value,env),/ARCHIVE_ID/);
 });

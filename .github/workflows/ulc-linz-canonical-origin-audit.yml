@@ -88,7 +88,16 @@ jobs:
 
       - name: Test N4 manual runner without protected inputs or network
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'n4-live-preflight')
-        run: node --test tooling/ulc-linz-release-live-runner.test.mjs tooling/ulc-linz-release-github-evidence.test.mjs tooling/ulc-linz-release-live-target.test.mjs tooling/ulc-linz-release-live-database.test.mjs
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Assert the installed hosted CLI actually supports the downstream
+          # verifier flags, before any protected job can access live inputs.
+          help=$(gh attestation verify --help 2>/dev/null) || { echo 'N4 gh attestation verify unavailable'; exit 1; }
+          for flag in --bundle --repo --predicate-type --source-ref --source-digest --signer-digest --cert-identity --deny-self-hosted-runners --format; do
+            grep -Fq -- "$flag" <<< "$help" || { echo "N4 missing gh verifier option: $flag"; exit 1; }
+          done
+          node --test tooling/ulc-linz-release-live-runner.test.mjs tooling/ulc-linz-release-github-evidence.test.mjs tooling/ulc-linz-release-live-target.test.mjs tooling/ulc-linz-release-live-database.test.mjs
 
   cloudflare-read-only:
     name: Compare both Worker origins without changing traffic

@@ -110,7 +110,14 @@ workflow inputs, fixture values, source commits, chat messages or log entries:
 The independently selected existing evidence carrier must contain exactly four
 root members: `receipt.json`, `receipt.bundle.json`, `worker-artifact.bin`,
 `build.bundle.json`. The ZIP itself is digest-pinned, capped at 44 MiB and read
-as bytes; individual members are bounded and never unpacked/executed as paths.
+as binary bytes through the supported `gh api --method GET` command with
+non-TTY stdout. No undocumented flags or text conversions. The offline
+regression uses the actual `gh` executable against two local TLS fixture
+origins to verify byte-exact ZIP transfer and absence of forwarded tokens
+on the cross-origin redirect. The offline hosted-runner gate additionally
+checks the installed `gh attestation verify --help` for the fixed verifier
+options before the protected job can run. Individual members are bounded and never
+unpacked/executed as paths.
 The N4 receipt/build predicates, signer workflow identities, latest ledger/run
 and required CI jobs are actually verified by the existing N4 wrapper. An old
 recovery attestation or historical production receipt in a different format
