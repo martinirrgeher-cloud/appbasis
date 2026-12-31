@@ -41,15 +41,15 @@ test("matching observations cannot override signed DDL",()=>reject(f=>{f.first.s
 test("effective ACL drift",()=>reject(f=>f.second.catalog.rights[1][3].INSERT=true));
 test("consistent but unapproved effective ACL",()=>reject(f=>{f.first.catalog.rights[1][3].INSERT=true;f.second.catalog.rights[1][3].INSERT=true;}));
 test("role bypass RLS",()=>reject(f=>f.first.catalog.roles[1].rolbypassrls=f.first.catalog.roleInventory[1].rolbypassrls=true));
-test("role membership into owner",()=>reject(f=>f.first.catalog.memberships.find(r=>r[0]===roles[1]&&r[1]===roles[0])[2]=true));
+test("role membership into owner",()=>bootstrapReject(f=>both(f,c=>path(c,roles[1],roles[0])[2]=true),"UNSAFE_OWNER_MEMBERSHIP"));
 test("missing role",()=>reject(f=>f.first.catalog.roles.pop()));
 test("missing effective matrix",()=>reject(f=>f.first.catalog.rights=[]));
 test("missing/duplicate security role privilege records or missing field fail closed",()=>{
- for(const edit of [
-  c=>c.rights.splice(c.rights.findIndex(r=>r[0]===logins[0]&&r[1]==="relation"),1),
-  c=>c.rights.push(c.rights.find(r=>r[0]===groups[0]&&r[1]==="relation")),
-  c=>delete c.rights.find(r=>r[0]===logins[0]&&r[1]==="relation")[3].INSERT
- ])reject(f=>edit(f.first.catalog));
+ for(const [edit,code] of [
+  [c=>c.rights.splice(c.rights.findIndex(r=>r[0]===logins[0]&&r[1]==="relation"),1),"MISSING_ROLE_PRIVILEGE_COVERAGE"],
+  [c=>c.rights.push(c.rights.find(r=>r[0]===groups[0]&&r[1]==="relation")),"MALFORMED_EFFECTIVE_PRIVILEGE_MATRIX"],
+  [c=>delete c.rights.find(r=>r[0]===logins[0]&&r[1]==="relation")[3].INSERT,"MALFORMED_EFFECTIVE_PRIVILEGE_MATRIX"]
+ ])bootstrapReject(f=>both(f,edit),code);
 });
 test("non-read-only catalog",()=>reject(f=>f.first.catalog.readOnly=false));
 test("wrong session user",()=>reject(f=>f.first.catalog.user=roles[1]));
@@ -125,6 +125,20 @@ test("protected boundary rejects both incoming and outgoing edges and effective 
  for(const [a,b] of [[groups[0],"fixture_group"],["fixture_outsider",logins[0]],[roles[2],"fixture_group"],["fixture_outsider",roles[2]]])
   bootstrapReject(f=>both(f,c=>edge(c,a,b)),"UNSAFE_CROSS_ROLE_MEMBERSHIP");
  bootstrapReject(f=>both(f,c=>path(c,"fixture_outsider",logins[0]).splice(2,4,true,true,true,false)),"UNSAFE_CROSS_ROLE_MEMBERSHIP");
+});
+test("verified owner rejects explicit incoming grants and all non-superuser effective paths at bootstrap",()=>{
+ for(const member of ["fixture_outsider","fixture_group","fixture_superuser",roles[1]])
+  bootstrapReject(f=>both(f,c=>edge(c,member,roles[0],"fixture_superuser")),"UNSAFE_OWNER_MEMBERSHIP");
+ for(const flags of [[true,false,false,false],[true,true,false,false],[true,false,true,false],[true,false,false,true]])
+  bootstrapReject(f=>both(f,c=>path(c,"fixture_outsider",roles[0]).splice(2,4,...flags)),"UNSAFE_OWNER_MEMBERSHIP");
+ bootstrapReject(f=>both(f,c=>{edge(c,"fixture_outsider","fixture_group");edge(c,"fixture_group",roles[0],"fixture_superuser");path(c,"fixture_outsider",roles[0]).splice(2,4,true,true,true,false);}),"UNSAFE_OWNER_MEMBERSHIP");
+});
+test("implicit superuser access and outbound owner provider edges are not inbound grants",()=>{
+ const f=bootstrapFixture();both(f,c=>{
+  path(c,"fixture_superuser",roles[0]).splice(2,4,true,true,true,true);
+  edge(c,roles[0],"fixture_group","fixture_superuser");
+ });
+ assert.equal(inspectReleaseBootstrapDatabase(f).referenceValuesApproved,false);
 });
 test("cleanup/read swap with identical observations fails independent identity pin",()=>{
  bootstrapReject(f=>{[f.anchor.securityRoleTrust.cleanupRoleSha256,f.anchor.securityRoleTrust.readRoleSha256]=[f.anchor.securityRoleTrust.readRoleSha256,f.anchor.securityRoleTrust.cleanupRoleSha256];},"SECURITY_LOGIN_DIFFERS_FROM_INDEPENDENT_IDENTITY_PIN");

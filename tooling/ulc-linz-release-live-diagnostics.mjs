@@ -75,7 +75,8 @@ const messages=Object.freeze({
     "unbound bootstrap database read request": "UNBOUND_BOOTSTRAP_DATABASE_READ_REQUEST",
     "unbound bootstrap database target": "UNBOUND_BOOTSTRAP_DATABASE_TARGET",
     "unbound database read request": "UNBOUND_DATABASE_READ_REQUEST",
-    "unsafe cross-role membership": "UNSAFE_CROSS_ROLE_MEMBERSHIP"
+    "unsafe cross-role membership": "UNSAFE_CROSS_ROLE_MEMBERSHIP",
+    "unsafe owner membership": "UNSAFE_OWNER_MEMBERSHIP"
   },
   "preflight": {
     "exact expected source SHA required": "EXACT_EXPECTED_SOURCE_SHA_REQUIRED",

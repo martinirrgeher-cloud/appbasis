@@ -38,8 +38,15 @@ The ownership of the exact public security-log table, sequence and zero-argument
 purge function must match the pinned inspection owner. Only one M5 creator
 back-reference per protected role may be present, granted by a catalog superuser
 with ADMIN=true, INHERIT=false, SET=false; no operational owner path is exempt.
-Implicit PostgreSQL superuser privilege paths are distinguished from explicit
-membership edges, all of which are checked. The production Hyperdrive app and
+All explicit grants **into** the verified object owner are rejected, including
+those to superusers or NOLOGIN roles. Every effective MEMBER/USAGE/SET/ADMIN
+path into that owner from a non-superuser is rejected, including indirect paths.
+There is no assumed provider-role name exception. PostgreSQL's inherent
+superuser paths are allowed without an explicit grant; the implicit database-owner
+membership in `pg_database_owner` is outbound, not an inbound grant. Other
+outbound owner/provider edges remain fully fingerprinted; outbound M5 creator
+edges must satisfy the exact conditions above. Provider-specific inbound grants,
+if any, need an independently established contract before they can be admitted. The production Hyperdrive app and
 security-ingest identities are checked against the catalog using internal
 role digests; cleanup and read are separately pinned by independently verified
 credential identity, not learned from the catalog. Raw role names and role
@@ -89,7 +96,7 @@ disposable Git repository with the exact replay SQL inventory, verify the
 orchestration, request budget, credential handling, fail-closed drift checks
 and blocked release state. Synthetic command responses are NOT live evidence or
 an actual PostgreSQL execution of the metadata SQL. Existing production gates
-and CI workflows are untouched. The opt-in isolated regression script `tooling/ulc-linz-release-live-database.isolated.mjs` executes the exact production catalog SQL using an ephemeral PGlite/PostgreSQL engine (set `ULC_ISOLATED_PGLITE_MODULE` to the absolute entry of the already installed PGlite package and run with Node). It exercises direct/transitive inbound memberships, SET/ADMIN/INHERIT changes, raw and effective parameter ACLs (PUBLIC, group and custom parameter), unchanged signed-pin rejection, and the previous read-only/role/object tests. Native pg_dump/psql/TLS, actual protected read-only provider/database pilot, independently approved trust/receipt bootstrap and independent CRITICAL re-review remain required before activation.
+and CI workflows are untouched. The existing native CI job also runs the complete shared isolated catalog scenario (23 checks, ending with an explicit `RESULT`), reusing its disposable PostgreSQL container after recreating only the synthetic database and roles. No extra job or dependency is required. The opt-in isolated regression script `tooling/ulc-linz-release-live-database.isolated.mjs` executes the exact production catalog SQL using an ephemeral PGlite/PostgreSQL engine (set `ULC_ISOLATED_PGLITE_MODULE` to the absolute entry of the already installed PGlite package and run with Node). It exercises direct/transitive inbound memberships, SET/ADMIN/INHERIT changes, raw and effective parameter ACLs (PUBLIC, group and custom parameter), unchanged signed-pin rejection, and the previous read-only/role/object tests. Native pg_dump/psql/TLS, actual protected read-only provider/database pilot, independently approved trust/receipt bootstrap and independent CRITICAL re-review remain required before activation.
 
 ## Existing protected Origin Audit — manual N4 mode (source candidate)
 

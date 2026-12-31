@@ -14,6 +14,7 @@ import {clientWrapper,N4_CLIENT_IMAGE,safeFailure} from "./ulc-linz-release-live
 import {observeReleaseBootstrapDatabase,observeReleaseLiveDatabase,inspectReleaseEffectiveAclFingerprint,RELEASE_LIVE_DATABASE_CATALOG_SQL as catalogQuery} from "./ulc-linz-release-live-database.mjs";
 import {cliFailure} from "./ulc-linz-release-live-diagnostics.mjs";
 import {observeReleaseBootstrap} from "./ulc-linz-release-live-target.mjs";
+import {runIsolatedCatalogRegression} from "./ulc-linz-release-live-database.isolated.mjs";
 
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const dir=mkdtempSync(join(tmpdir(),"n4-native-ci-")),name="n4-native-ci-"+randomBytes(8).toString("hex"),runId=String(process.pid);
@@ -103,6 +104,10 @@ RESET ROLE;
   const catalog=JSON.parse(rawCatalog);
   stage="NATIVE_CATALOG_FINGERPRINT";
   let baselinePin;try{baselinePin=inspectReleaseEffectiveAclFingerprint({connection,catalog,securityRoleTrust});}catch(error){detail=safeFailure("LIVE",error);throw error;}
+  stage="NATIVE_IMPLICIT_OWNER_PATHS";
+  assert.ok(catalog.memberships.some(([member,target,memberPath,usage])=>member==="neondb_owner"&&target==="pg_database_owner"&&memberPath&&usage));
+  assert.ok(catalog.memberships.some(([member,target,memberPath,usage,set,admin])=>member==="postgres"&&target==="neondb_owner"&&memberPath&&usage&&set&&admin));
+  assert.ok(!catalog.membershipEdges.some(([,target])=>target==="neondb_owner"));
   stage="NATIVE_CATALOG_FORMAT";
   assert.equal(baselinePin.effectiveAclFormat,"ulc-release-effective-acl-v4");
   const find=(user,kind,name)=>catalog.rights.find(r=>r[0]===user&&r[1]===kind&&JSON.stringify(JSON.parse(r[2]))===JSON.stringify(name))?.[3];
@@ -189,6 +194,12 @@ RESET ROLE;
   checkSql("CREATE ROLE fixture_native_grantor NOLOGIN; GRANT ulc_linz_security_event_ingest TO fixture_native_grantor WITH ADMIN TRUE, INHERIT FALSE, SET FALSE; SET ROLE fixture_native_grantor; GRANT ulc_linz_security_event_ingest TO neondb_owner WITH ADMIN TRUE, INHERIT FALSE, SET FALSE; RESET ROLE;");
   denyBootstrap("INVALID_PROTECTED_OWNER_MEMBERSHIP");
   checkSql("SET ROLE fixture_native_grantor; REVOKE ulc_linz_security_event_ingest FROM neondb_owner; RESET ROLE; REVOKE ulc_linz_security_event_ingest FROM fixture_native_grantor; DROP ROLE fixture_native_grantor;");
+  stage="NATIVE_OWNER_INBOUND_NEGATIVE";
+  checkSql("CREATE ROLE fixture_native_owner_intruder LOGIN; CREATE ROLE fixture_native_owner_bridge NOLOGIN; GRANT neondb_owner TO fixture_native_owner_intruder WITH ADMIN FALSE, INHERIT TRUE, SET TRUE;");
+  denyBootstrap("UNSAFE_OWNER_MEMBERSHIP");
+  checkSql("REVOKE neondb_owner FROM fixture_native_owner_intruder; GRANT neondb_owner TO fixture_native_owner_bridge WITH ADMIN FALSE, INHERIT FALSE, SET TRUE; GRANT fixture_native_owner_bridge TO fixture_native_owner_intruder WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;");
+  denyBootstrap("UNSAFE_OWNER_MEMBERSHIP");
+  checkSql("REVOKE fixture_native_owner_bridge FROM fixture_native_owner_intruder; REVOKE neondb_owner FROM fixture_native_owner_bridge; DROP ROLE fixture_native_owner_intruder, fixture_native_owner_bridge;");
   stage="NATIVE_BOUNDARY_NEGATIVE";
   checkSql("CREATE ROLE fixture_native_outside NOLOGIN; GRANT fixture_native_outside TO ulc_linz_backup;");
   denyBootstrap("UNSAFE_CROSS_ROLE_MEMBERSHIP");
@@ -207,6 +218,19 @@ RESET ROLE;
   stage="NATIVE_NEGATIVE_AUTH";
   assert.throws(()=>observeReleaseBootstrapDatabase({connection:{...connection,password:"incorrect-fixture-only"},provider,anchor}),error=>{detail=safeFailure("LIVE",error);return detail==="ULC_N4_LIVE_PREFLIGHT_STOP:LIVE:MEASUREMENT_1:SHAPE_DUMP:CLI_AUTH";});
   detail="";
+  // Reuse the same disposable CI container, with a fresh DB and fixed fixture
+  // roles only. No additional job, dependency, server or production connection.
+  stage="NATIVE_ISOLATED_CATALOG_RESET";
+  docker(["exec","-i",name,"psql","-X","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-qAt"],{input:`DROP DATABASE neondb;
+DROP ROLE fixture_native_ingest, fixture_native_cleanup, fixture_native_read, ulc_linz_application, ulc_linz_backup, ulc_linz_protected_retention, ulc_linz_security_event_ingest, ulc_linz_security_event_cleanup, ulc_linz_security_event_read, neondb_owner;
+CREATE ROLE neondb_owner LOGIN CREATEROLE;
+CREATE DATABASE neondb OWNER neondb_owner;`,timeout:30000});
+  stage="NATIVE_ISOLATED_CATALOG_REGRESSION";
+  const isolated=await runIsolatedCatalogRegression({engine:"native-postgres",admin:sql=>checkSql(sql),owner:sql=>checkSql("SET ROLE neondb_owner; "+sql),
+    capture:()=>JSON.parse(checkSql("SET ROLE neondb_owner; "+catalogQuery,32*1024*1024)),
+    assertReadOnlyWriteRejected:()=>assert.throws(()=>checkSql("SET ROLE neondb_owner; BEGIN READ ONLY; INSERT INTO isolated.goal(id,label) VALUES (9,'blocked'); ROLLBACK;"),e=>/cannot execute INSERT in a read-only transaction/i.test(String(e.stderr)))
+  });
+  assert.deepEqual(isolated,{checks:23,status:"PASS",engine:"native-postgres",productionAccess:false,nativePgDumpTested:false,tlsTested:false});
   console.log("N4_NATIVE_POSTGRES_PASS: composed bootstrap and authenticated comparison, verify-full, channel binding, TLS/auth negative cases; release blocked");
 }catch{
   // Never print native stderr, stdout, arguments, or raw exception.

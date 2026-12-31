@@ -159,6 +159,16 @@ function roleDigest(report,identity,provider,securityRoleTrust){
     loginGroups.set(login,group);
   }
   stop(seen.size===requiredRoles.length+loginGroups.size&&[...seen].every(name=>requiredRoles.includes(name)||loginGroups.has(name)),"invalid protected role inventory");
+  // No explicit inbound grant of the verified object owner is authorized.
+  // This includes grants to superusers, NOLOGIN roles and unrelated logins.
+  // Provider-owned superusers already have implicit PostgreSQL access; their
+  // implicit paths are not grants. The owner's outbound provider memberships
+  // remain fully pinned, and M5 creator edges remain subject to the gate above.
+  for(const [,target] of report.membershipEdges)stop(target!==owner,"unsafe owner membership");
+  for(const [member,target,memberPath,usage,set,admin] of report.memberships){
+    if(target===owner&&inventory.get(member)?.rolsuper!==true)
+      stop(![memberPath,usage,set,admin].some(Boolean),"unsafe owner membership");
+  }
   // Check BOTH directions for every protected boundary, not just paths
   // between the selected roles. Global superusers have implicit effective
   // rights in PostgreSQL; their explicit edges are still checked here.
