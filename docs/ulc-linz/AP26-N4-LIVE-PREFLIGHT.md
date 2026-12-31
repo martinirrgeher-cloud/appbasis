@@ -141,3 +141,69 @@ attestation/receipt bootstrap and native client/TLS live compatibility remain
 separate prerequisites, not satisfied by offline regression PASS. No signing,
 secret provisioning, provider mutation, migration, deployment or release is
 performed by this mode.
+
+## Geschützter Bootstrap (ausschließlich Kandidaten, keine Freigabe)
+
+Der bestehende Canonical Production Origin Audit bietet zusätzlich den manuellen
+Modus `n4-bootstrap`. Der Modus ist ausschließlich für den ersten Lauf auf
+dem aktuellen, unabhängig geprüften Main-Commit vorgesehen. Kein PR, Zeitplan,
+Wiederholungslauf oder anderer Branch erhält die Bootstrap-Zugänge. Der normale
+Origin-Audit und der authentifizierte `n4-live-preflight` bleiben getrennt.
+
+Vor dem Start über das bestehende Environment `m4-dr` müssen der Betreiber
+und die unabhängige Prüfung die Identität des aktuellen Produktion-Workers
+(Build-SHA und aktive Versions-UUID aus einem vertrauenswürdigen, bereits
+bestätigten Produktionsnachweis oder direkt aus dem Cloudflare-Dashboard),
+die direkte DB-Zielidentität aus der vertrauenswürdigen Produktionsverwaltung,
+das CA-Bundle und die exakte Version der bereits gepinnten PostgreSQL-18-Clients
+bestätigen. Der verwendete Cloudflare-Token muss unabhängig als auf die
+notwendigen lesenden Berechtigungen beschränkt bestätigt werden.
+Keine Werte aus dem Bootstrap selbst zur initialen Verankerung verwenden.
+
+Separates Environment-Secret `ULC_N4_BOOTSTRAP_POLICY` (keine Beispielwerte
+als tatsächliche Referenzen übernehmen):
+
+```json
+{
+  "format": "ulc-n4-bootstrap-policy-v1",
+  "controllerSha": "<vollständiger geprüfter Main-SHA>",
+  "caSha256": "<SHA-256 der exakten geschützten CA-PEM-Bytes>",
+  "pgClientVersion": "<exakte 18.x-Version des gepinnten Images>",
+  "anchor": {
+    "sourceSha": "<bereits unabhängig bestätigter aktiver Produktions-Build>",
+    "activeWorkerVersion": "<bereits unabhängig bestätigte aktive Worker-UUID>",
+    "databaseTargetSha256": "<unabhängig bestätigter direkter DB-Zielhash>"
+  }
+}
+```
+
+Der DB-Zielhash ist SHA-256 über die UTF-8-Bytes des kompakten JSON-Objekts
+mit exakt dieser Feldreihenfolge: format = ulc-release-database-target-v1,
+host = direkter Hostname in Kleinbuchstaben, port = Zahl 5432, database =
+neondb. Host und echte Zugangsdaten ausschließlich im geschützten Kontext
+verarbeiten. Das bestehende Owner-URL-Secret muss exakt zu diesem Hash passen;
+der beobachtete produktive Hyperdrive ebenfalls, noch vor dem ersten DB-Aufruf.
+CA-PEM aus der unabhängigen vertrauenswürdigen Quelle als
+`ULC_N4_POSTGRES_CA_PEM`; TLS bleibt verify-full. Der Bootstrap verwendet keine
+Preflight-Policy, keinen Receipt, kein Build-Archiv und keine Signaturrechte.
+
+Manueller Start erst nach CRITICAL Review, Merge, vollständiger Main-CI,
+erfolgreichem Origin-Audit und separater Betreiberfreigabe:
+- mode: `n4-bootstrap`
+- confirmation: `CHECK-ULC-N4-BOOTSTRAP-ONLY`
+- expected_head_sha: aktueller vollständiger geprüfter Main-SHA
+
+Zwei vollständige Provider-Beobachtungen umschließen zwei lesende DB-Messungen.
+Abweichungen, falsche Ziele, unsichere Rollen oder unvollständiges Catalog-Ergebnis
+stoppen den Lauf. Der Job gibt ausschließlich Kandidaten für Ziel-, Runtime-,
+DB-, Schema-, DDL- und effektive ACL-Hashes sowie Build/Version aus.
+Keine Roh-DDL, keine Rollenlisten oder Rechte-Matrizen, keine Secrets.
+Alle Freigabe- und Authentifizierungsflags sind false, Status BLOCKED.
+Ein grüner Bootstrap bedeutet nur eine stabile Messung, nicht fachlich
+korrekte Rechte oder eine authentifizierte Baseline. Die ACL-Kandidaten
+müssen getrennt gegen die beabsichtigte Rechtepolitik geprüft werden; der Hash
+allein ersetzt diese Prüfung nicht. Erst ein separat bestätigter Nachweis,
+passender signierter Receipt/Build und unabhängig hinterlegte Referenzwerte
+dürfen den bisherigen authentifizierten Preflight speisen. Der Bootstrap
+schreibt weder Secrets noch Evidenz-Ledger und führt keine Migration, kein
+Deployment oder eine Freigabe aus.

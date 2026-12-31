@@ -35,13 +35,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Select ordinary origin audit or manual N4.3b metadata-only preflight"
+        description: "Select ordinary origin audit or manual N4.3b preflight / bootstrap"
         required: true
         default: origin-only
         type: choice
-        options: [origin-only, n4-live-preflight]
+        options: [origin-only, n4-live-preflight, n4-bootstrap]
       confirmation:
-        description: "Exact confirmation: CHECK-ULC-ORIGIN-ONLY or CHECK-ULC-N4-LIVE-ONLY"
+        description: "Exact confirmation: CHECK-ULC-ORIGIN-ONLY, CHECK-ULC-N4-LIVE-ONLY or CHECK-ULC-N4-BOOTSTRAP-ONLY"
         required: true
         type: string
       expected_head_sha:
@@ -72,8 +72,9 @@ jobs:
         run: node --test tooling/ulc-linz-canonical-origin-audit.test.mjs tooling/ulc-linz-legacy-bindings-audit.test.mjs tooling/ulc-linz-backup-freshness.test.mjs
 
       - name: Reject invalid N4 dispatch before protected job eligibility
-        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'n4-live-preflight'
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'n4-live-preflight' || inputs.mode == 'n4-bootstrap')
         env:
+          MODE: ${{ inputs.mode }}
           APPROVAL: ${{ inputs.confirmation }}
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
         shell: bash
@@ -82,12 +83,16 @@ jobs:
           test "$GITHUB_REPOSITORY" = martinirrgeher-cloud/appbasis
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$APPROVAL" = CHECK-ULC-N4-LIVE-ONLY
+          case "$MODE" in
+            n4-live-preflight) test "$APPROVAL" = CHECK-ULC-N4-LIVE-ONLY ;;
+            n4-bootstrap) test "$APPROVAL" = CHECK-ULC-N4-BOOTSTRAP-ONLY ;;
+            *) exit 1 ;;
+          esac
           test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
           [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
 
       - name: Test N4 manual runner without protected inputs or network
-        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'n4-live-preflight')
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'n4-live-preflight' || inputs.mode == 'n4-bootstrap'))
         shell: bash
         run: |
           set -euo pipefail
@@ -211,6 +216,65 @@ jobs:
           ULC_N4_EXPECTED_HEAD: ${{ inputs.expected_head_sha }}
           ULC_N4_CONFIRMATION: ${{ inputs.confirmation }}
           ULC_N4_LIVE_PREFLIGHT_POLICY: ${{ secrets.ULC_N4_LIVE_PREFLIGHT_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node tooling/ulc-linz-release-live-runner.mjs
+      - name: Destroy transient N4 files and client containers even after failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          containers=$(docker ps -aq --filter "label=ulc-n4-run=$GITHUB_RUN_ID")
+          if [ -n "$containers" ]; then
+            docker rm -f $containers >/dev/null
+          fi
+          rm -rf -- "$RUNNER_TEMP/ulc-n4-live-$GITHUB_RUN_ID"
+
+  n4-bootstrap-read-only:
+    name: N4.3b bootstrap candidate fingerprints (NO TRUST OR RELEASE)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'n4-bootstrap'
+    needs: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: m4-dr
+    permissions:
+      contents: read
+    steps:
+      - name: Require main, first attempt and separately approved exact N4 mode
+        env:
+          APPROVAL: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martinirrgeher-cloud/appbasis
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$APPROVAL" = CHECK-ULC-N4-BOOTSTRAP-ONLY
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Collect N4 bootstrap candidates with independently protected identity anchors
+        shell: bash
+        env:
+          ULC_N4_EXPECTED_HEAD: ${{ inputs.expected_head_sha }}
+          ULC_N4_CONFIRMATION: ${{ inputs.confirmation }}
+          ULC_N4_BOOTSTRAP_POLICY: ${{ secrets.ULC_N4_BOOTSTRAP_POLICY }}
           ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

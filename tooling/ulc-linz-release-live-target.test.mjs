@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {inspectReleaseLiveTarget,inspectReleaseTargetFingerprint,observeReleaseLiveTarget} from "./ulc-linz-release-live-target.mjs";
+import {inspectReleaseLiveTarget,inspectReleaseTargetFingerprint,inspectReleaseBootstrapTarget,observeReleaseLiveTarget,observeReleaseBootstrap} from "./ulc-linz-release-live-target.mjs";
 const id=n=>n.repeat(32),sha=n=>n.repeat(40),uuid=n=>`${n.repeat(8)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(12)}`;
 const result=result=>({success:true,result});
 function makeWorker(prod){
@@ -61,3 +61,8 @@ test("real orchestration uses only fixed GETs, repeats both Worker reads, and ne
     assert.doesNotMatch(JSON.stringify(proof),/fixture-token|do-not-copy-me|neon.example/);
   }finally{globalThis.fetch=original;}
 });
+
+function bootstrapFixture(){const f=fixture(),fp=inspectReleaseTargetFingerprint({accountId:f.accountId,...f.first});return {...f,anchor:{sourceSha:fp.productionBuildSha,activeWorkerVersion:fp.productionVersion,databaseTargetSha256:fp.productionDatabaseSha256}};}
+test("bootstrap learns only candidate hashes, never authorizes or authenticates",()=>{const f=bootstrapFixture(),r=inspectReleaseBootstrapTarget(f);assert.equal(r.targetSha256,f.baseline.targetSha256);assert.equal(r.referenceValuesApproved,false);assert.equal(r.baselineAuthenticated,false);assert.equal(r.providerReadPerformed,false);assert.equal(r.allowsRelease,false);});
+test("bootstrap rejects independent anchor mismatch and provider drift",()=>{for(const edit of [f=>f.anchor.sourceSha=sha("e"),f=>f.anchor.activeWorkerVersion=uuid("e"),f=>f.anchor.databaseTargetSha256="e".repeat(64),f=>f.second.production.deployment.result.deployments[0].id=uuid("e"),f=>f.second.production.version.result.resources.bindings[3].text="changed"]){const f=bootstrapFixture();edit(f);assert.throws(()=>inspectReleaseBootstrapTarget(f),/STOP/);}});
+test("bootstrap cannot call database on missing independent anchor",()=>{assert.throws(()=>observeReleaseBootstrap({accountId:id("a"),apiToken:"fixture-token-not-production",connection:{}}),/missing bootstrap anchor/);});

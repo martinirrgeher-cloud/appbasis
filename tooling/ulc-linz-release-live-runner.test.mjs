@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:https";
 import { promisify } from "node:util";
-import { parseN4ProtectedInputs, downloadN4EvidenceArchive, readN4EvidenceArchive, clientWrapper } from "./ulc-linz-release-live-runner.mjs";
+import { parseN4ProtectedInputs, parseN4BootstrapInputs, bootstrapSummary, downloadN4EvidenceArchive, readN4EvidenceArchive, clientWrapper } from "./ulc-linz-release-live-runner.mjs";
 const hash=x=>createHash("sha256").update(x).digest("hex"),sha="a".repeat(40),digest="b".repeat(64),repo="martinirrgeher-cloud/appbasis";
 const rule=event=>({workflowId:12,event,actor:"operator",jobs:[{name:"a",steps:["b"]}]});
 function fixture(t){
@@ -58,7 +58,7 @@ test("CLI missing protected or valid policy is hard STOP without raw values",t=>
   const f=fixture(t),path=fileURLToPath(new URL("./ulc-linz-release-live-runner.mjs",import.meta.url));const r=spawnSync(process.execPath,[path],{env:{...f.env,ULC_N4_LIVE_PREFLIGHT_POLICY:"fixture-sensitive-invalid"},encoding:"utf8"});assert.equal(r.status,1);assert.equal(r.stdout,"");assert.equal(r.stderr.trim(),"ULC_N4_LIVE_PREFLIGHT_STOP:INPUT");
 });
 test("existing workflow isolates manual N4 job and keeps scheduled/ordinary audit with no N4 protected input",()=>{
-  const w=readFileSync(new URL("../.github/workflows/ulc-linz-canonical-origin-audit.yml",import.meta.url),"utf8"),[old,mode]=w.split("\n  n4-live-read-only:\n");assert.ok(mode);assert.match(old,/cron: "19 5 \* \* \*"/);assert.match(old,/default: origin-only/);assert.match(old,/gh attestation verify --help/);for(const flag of ["--bundle","--repo","--predicate-type","--source-ref","--source-digest","--signer-digest","--cert-identity","--deny-self-hosted-runners","--format"])assert.ok(old.includes(flag));assert.equal((old.match(/github.event_name != 'workflow_dispatch' \|\| inputs.mode == 'origin-only'/g)||[]).length,2);assert.doesNotMatch(old,/ULC_N4_POSTGRES_CA_PEM|ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL/);assert.match(mode,/if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.mode == 'n4-live-preflight'/);assert.match(mode,/environment: m4-dr/);assert.match(mode,/fetch-depth: 0/);assert.match(mode,/test "\$GITHUB_RUN_ATTEMPT" = 1/);assert.match(mode,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);assert.match(mode,/if: always\(\)/);assert.doesNotMatch(mode,/write\s*$|WRITE_TOKEN|MIGRATION_DATABASE_URL|actions\/attest@|wrangler|pg_restore|upload-artifact/m);assert.deepEqual([...mode.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(x=>x[1]).sort(),["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL","ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_POSTGRES_CA_PEM"].sort());
+  const w=readFileSync(new URL("../.github/workflows/ulc-linz-canonical-origin-audit.yml",import.meta.url),"utf8"),[old,tail]=w.split("\n  n4-live-read-only:\n"),[mode,boot]=tail.split("\n  n4-bootstrap-read-only:\n");assert.ok(mode);assert.match(old,/cron: "19 5 \* \* \*"/);assert.match(old,/default: origin-only/);assert.match(old,/gh attestation verify --help/);for(const flag of ["--bundle","--repo","--predicate-type","--source-ref","--source-digest","--signer-digest","--cert-identity","--deny-self-hosted-runners","--format"])assert.ok(old.includes(flag));assert.equal((old.match(/github.event_name != 'workflow_dispatch' \|\| inputs.mode == 'origin-only'/g)||[]).length,2);assert.doesNotMatch(old,/ULC_N4_POSTGRES_CA_PEM|ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL/);assert.match(mode,/if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.mode == 'n4-live-preflight'/);assert.match(mode,/environment: m4-dr/);assert.match(mode,/fetch-depth: 0/);assert.match(mode,/test "\$GITHUB_RUN_ATTEMPT" = 1/);assert.match(mode,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);assert.match(mode,/if: always\(\)/);assert.doesNotMatch(mode,/write\s*$|WRITE_TOKEN|MIGRATION_DATABASE_URL|actions\/attest@|wrangler|pg_restore|upload-artifact/m);assert.deepEqual([...mode.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(x=>x[1]).sort(),["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL","ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_POSTGRES_CA_PEM"].sort());
 });
 
 
@@ -92,4 +92,21 @@ test("real gh ZIP GET is byte-exact over TLS redirect; no token forwarded and fa
   downloadStatus=403;await assert.rejects(run());
   apiStatus=404;await assert.rejects(run());
   for(const value of [0,-1,"123",Number.MAX_SAFE_INTEGER+1,"123/../../other"])assert.throws(()=>downloadN4EvidenceArchive(value,env),/ARCHIVE_ID/);
+});
+
+test("bootstrap policy is distinct, main-only, and requires independently pinned DB identity and CA",t=>{
+ const f=fixture(t),p={format:"ulc-n4-bootstrap-policy-v1",controllerSha:sha,caSha256:f.policy.caSha256,pgClientVersion:"18.7",anchor:{sourceSha:sha,activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:f.policy.aclTrust.databaseTargetSha256}};
+ const e={...f.env,ULC_N4_CONFIRMATION:"CHECK-ULC-N4-BOOTSTRAP-ONLY",ULC_N4_BOOTSTRAP_POLICY:JSON.stringify(p)};delete e.ULC_N4_LIVE_PREFLIGHT_POLICY;
+ assert.equal(parseN4BootstrapInputs(e).connection.user,"neondb_owner");assert.throws(()=>parseN4ProtectedInputs(e),/DISPATCH/);
+ for(const [k,v] of Object.entries({GITHUB_RUN_ATTEMPT:"2",GITHUB_REF:"refs/heads/other",GITHUB_EVENT_NAME:"push",ULC_N4_CONFIRMATION:"CHECK-ULC-N4-LIVE-ONLY",ULC_N4_EXPECTED_HEAD:"c".repeat(40)}))assert.throws(()=>parseN4BootstrapInputs({...e,[k]:v}),/DISPATCH/);
+ for(const edit of [x=>x.anchor.databaseTargetSha256=digest,x=>x.caSha256=digest,x=>x.anchor.activeWorkerVersion="wrong",x=>x.controllerSha="c".repeat(40),x=>x.referenceValuesApproved=true]){const x=structuredClone(p);edit(x);assert.throws(()=>parseN4BootstrapInputs({...e,ULC_N4_BOOTSTRAP_POLICY:JSON.stringify(x)}));}
+});
+test("bootstrap summary emits only candidate hashes and never release authority",()=>{
+ const r={format:"ulc-release-bootstrap-v1",referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false,provider:{providerReadPerformed:true,productionBuildSha:sha,productionVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",targetSha256:digest,runtimeConfigSha256:digest,productionDatabaseSha256:digest,secret:"fixture-secret"},database:{databaseReadPerformed:true,referenceValuesApproved:false,allowsRelease:false,deploymentAuthorized:false,databaseTargetSha256:digest,effectiveAclSha256:digest,effectiveAclFormat:"ulc-release-effective-acl-v2",schema:{format:"pg-dump-schema-ddl-v1",shapeSha256:digest,ownerAclDdlSha256:digest},raw:"fixture-catalog"}};
+ const s=bootstrapSummary(r,sha);assert.doesNotMatch(s,/fixture-secret|fixture-catalog/);assert.equal(JSON.parse(s).status,"BLOCKED");assert.equal(JSON.parse(s).referenceValuesApproved,false);
+ assert.throws(()=>bootstrapSummary({...r,referenceValuesApproved:true},sha),/BOOTSTRAP_REPORT/);assert.throws(()=>bootstrapSummary({...r,allowsRelease:true},sha),/BOOTSTRAP_REPORT/);
+});
+test("bootstrap job is separately guarded with only contents read and own protected policy",()=>{
+ const w=readFileSync(new URL("../.github/workflows/ulc-linz-canonical-origin-audit.yml",import.meta.url),"utf8"),boot=w.split("\n  n4-bootstrap-read-only:\n")[1];
+ assert.ok(boot);assert.match(boot,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.mode == 'n4-bootstrap'/);assert.match(boot,/environment: m4-dr/);assert.match(boot,/permissions:\n      contents: read\n    steps:/);assert.match(boot,/CHECK-ULC-N4-BOOTSTRAP-ONLY/);assert.match(boot,/test "\$GITHUB_RUN_ATTEMPT" = 1/);assert.match(boot,/if: always\(\)/);assert.doesNotMatch(boot,/ULC_N4_LIVE_PREFLIGHT_POLICY|write\s*$|actions\/attest@|upload-artifact|wrangler|pg_restore/m);
 });

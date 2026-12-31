@@ -136,6 +136,13 @@ export function observeReleaseLiveDatabase({connection,baseline,provider,aclTrus
   const env=cliEnv(c),targetSha=proofIdentity(c);
   // Refuse to connect before binding to the provider observation and receipt.
   stop(p?.providerReadPerformed===true&&p.productionDatabaseSha256===targetSha&&p.targetSha256===b?.targetSha256&&p.productionVersion===b.activeWorkerVersion&&p.productionBuildSha===b.sourceSha&&trust?.receiptSha256===b.receiptSha256&&trust.databaseTargetSha256===targetSha&&trust.effectiveAclFormat===ACL_FORMAT&&hex(trust.effectiveAclSha256),"unbound database read request");
+  const {first,second,now}=captureDatabase(env,started);
+  const proof=check({connection:c,baseline:b,provider:p,aclTrust:trust,first,second});
+  const report={format:"ulc-release-live-database-v1",...proof,observedAt:new Date(now).toISOString(),databaseReadPerformed:true,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false};
+  return freeze({...report,evidenceSha256:hash(report)});
+}
+
+function captureDatabase(env,started){
   const call=(cmd,args)=>{try{return execFileSync(cmd,args,{env,timeout:45000,maxBuffer:32*1024*1024,stdio:["ignore","pipe","pipe"]});}catch{throw Error("ULC live database STOP: bounded read-only metadata command failed");}};
   const capture=()=>{
     const args=["--schema-only","--no-password","--lock-wait-timeout=10000","--format=plain"];
@@ -145,7 +152,26 @@ export function observeReleaseLiveDatabase({connection,baseline,provider,aclTrus
   };
   const first=capture(),second=capture(),now=Date.now();
   stop(now>=started&&now-started<=180000,"database observation window exceeded");
-  const proof=check({connection:c,baseline:b,provider:p,aclTrust:trust,first,second});
-  const report={format:"ulc-release-live-database-v1",...proof,observedAt:new Date(now).toISOString(),databaseReadPerformed:true,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false};
-  return freeze({...report,evidenceSha256:hash(report)});
+  return {first,second,now};
+}
+
+// Bootstrap only measures stable candidates; there is deliberately no receipt
+// or independently approved ACL comparison and no authenticated status.
+function bootstrapCheck({connection,provider,anchor,first,second}){
+  const databaseTargetSha256=proofIdentity(connection);
+  stop(hex(anchor?.databaseTargetSha256)&&anchor.databaseTargetSha256===databaseTargetSha256&&provider?.productionDatabaseSha256===databaseTargetSha256&&provider.productionVersion===anchor.activeWorkerVersion&&provider.productionBuildSha===anchor.sourceSha,"unbound bootstrap database target");
+  const capture=x=>({schema:buildSchemaDumpContract(x),effectiveAclSha256:roleDigest(x.catalog,connectionIdentity(connection))});
+  const a=capture(first),b=capture(second);
+  stop(hash(a)===hash(b),"schema or effective ACL changed between bootstrap reads");
+  return {databaseTargetSha256,...a,effectiveAclFormat:ACL_FORMAT};
+}
+export function inspectReleaseBootstrapDatabase(input){
+  return freeze({...bootstrapCheck(input),databaseReadPerformed:false,referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});
+}
+export function observeReleaseBootstrapDatabase({connection,provider,anchor}){
+  const c=structuredClone(connection),p=structuredClone(provider),a=structuredClone(anchor),started=Date.now();
+  const env=cliEnv(c),targetSha=proofIdentity(c);
+  stop(p?.providerReadPerformed===true&&hex(a?.databaseTargetSha256)&&a.databaseTargetSha256===targetSha&&p.productionDatabaseSha256===targetSha&&p.productionVersion===a.activeWorkerVersion&&p.productionBuildSha===a.sourceSha,"unbound bootstrap database read request");
+  const {first,second,now}=captureDatabase(env,started);
+  return freeze({...bootstrapCheck({connection:c,provider:p,anchor:a,first,second}),observedAt:new Date(now).toISOString(),databaseReadPerformed:true,referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});
 }

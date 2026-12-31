@@ -7,14 +7,15 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { observeReleaseBootstrap } from "./ulc-linz-release-live-target.mjs";
 import { runReleaseLivePreflight } from "./ulc-linz-release-live-preflight.mjs";
 
-const REPO="martinirrgeher-cloud/appbasis", CONFIRM="CHECK-ULC-N4-LIVE-ONLY";
+const REPO="martinirrgeher-cloud/appbasis", CONFIRM="CHECK-ULC-N4-LIVE-ONLY", BOOT_CONFIRM="CHECK-ULC-N4-BOOTSTRAP-ONLY";
 const IMAGE="postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15";
 const MIB=1024*1024, MAX_ZIP=44*MIB;
 const SHA=/^[a-f0-9]{40}$/, DIGEST=/^[a-f0-9]{64}$/, RUN=/^[1-9][0-9]{0,15}$/;
 const FIELDS={"receipt.json":65536,"receipt.bundle.json":4*MIB,"worker-artifact.bin":32*MIB,"build.bundle.json":4*MIB};
-const privateNames=["ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_POSTGRES_CA_PEM","CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL"];
+const privateNames=["ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_BOOTSTRAP_POLICY","ULC_N4_POSTGRES_CA_PEM","CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL"];
 const stop=(ok,code)=>{if(!ok)throw Error(code);};
 const hash=x=>createHash("sha256").update(x).digest("hex");
 const match=(re,x)=>typeof x==="string"&&re.test(x);
@@ -23,7 +24,7 @@ const signatureRule=x=>exact(x,["workflowPath","controllerSha"])&&match(SHA,x.co
 function policyRule(x,events){return exact(x,["workflowId","event","actor","jobs"])&&Number.isSafeInteger(x.workflowId)&&x.workflowId>0&&events.includes(x.event)&&match(/^[a-zA-Z0-9_-]+(?:\[bot\])?$/,x.actor)&&Array.isArray(x.jobs)&&x.jobs.length>0&&x.jobs.length<=20&&x.jobs.every(j=>exact(j,["name","steps"])&&typeof j.name==="string"&&j.name.length>0&&Array.isArray(j.steps)&&j.steps.length>0&&j.steps.length<=100&&j.steps.every(s=>typeof s==="string"&&s.length>0));}
 export function parseN4ProtectedInputs(e){
   stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_RUN_ATTEMPT==="1"&&e.ULC_N4_CONFIRMATION===CONFIRM&&match(SHA,e.GITHUB_SHA)&&e.ULC_N4_EXPECTED_HEAD===e.GITHUB_SHA&&match(RUN,e.GITHUB_RUN_ID),"DISPATCH");
-  stop(privateNames.every(n=>typeof e[n]==="string"&&e[n].length>0)&&typeof e.GH_TOKEN==="string"&&e.GH_TOKEN.length>0,"PROTECTED_INPUTS");
+  stop(privateNames.filter(n=>n!=="ULC_N4_BOOTSTRAP_POLICY").every(n=>typeof e[n]==="string"&&e[n].length>0)&&typeof e.GH_TOKEN==="string"&&e.GH_TOKEN.length>0,"PROTECTED_INPUTS");
   const raw=e.ULC_N4_LIVE_PREFLIGHT_POLICY;
   stop(raw.length<=48000,"POLICY");
   let p;try{p=JSON.parse(raw);}catch{throw Error("POLICY");}
@@ -31,6 +32,20 @@ export function parseN4ProtectedInputs(e){
   const s=p.signerTrust,t=p.trust,a=p.aclTrust;
   stop(exact(s,["targetSha256","receiptSigner","buildSigner","maxBuildAgeMs"])&&match(DIGEST,s.targetSha256)&&signatureRule(s.receiptSigner)&&signatureRule(s.buildSigner)&&Number.isSafeInteger(s.maxBuildAgeMs)&&s.maxBuildAgeMs>0&&s.maxBuildAgeMs<=30*86400000&&exact(t,["anchor","receiptRun","buildRun"])&&exact(t.anchor,["deploymentId","receiptSha256"])&&Number.isSafeInteger(t.anchor.deploymentId)&&t.anchor.deploymentId>0&&match(DIGEST,t.anchor.receiptSha256)&&policyRule(t.receiptRun,["workflow_dispatch"])&&policyRule(t.buildRun,["workflow_dispatch","push"])&&policyRule(p.ciTrust,["push"]),"TRUST");
   stop(exact(a,["effectiveAclFormat","effectiveAclSha256","receiptSha256","databaseTargetSha256"])&&a.effectiveAclFormat==="ulc-release-effective-acl-v2"&&[a.effectiveAclSha256,a.receiptSha256,a.databaseTargetSha256].every(x=>match(DIGEST,x)),"ACL_PIN");
+  return parseConnection(e,p,a.databaseTargetSha256);
+}
+export function parseN4BootstrapInputs(e){
+  stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_RUN_ATTEMPT==="1"&&e.ULC_N4_CONFIRMATION===BOOT_CONFIRM&&match(SHA,e.GITHUB_SHA)&&e.ULC_N4_EXPECTED_HEAD===e.GITHUB_SHA&&match(RUN,e.GITHUB_RUN_ID),"DISPATCH");
+  stop(privateNames.filter(n=>n!=="ULC_N4_LIVE_PREFLIGHT_POLICY").every(n=>typeof e[n]==="string"&&e[n].length>0)&&typeof e.GH_TOKEN==="string"&&e.GH_TOKEN.length>0,"PROTECTED_INPUTS");
+  const raw=e.ULC_N4_BOOTSTRAP_POLICY;
+  stop(raw.length<=48000,"POLICY");
+  let p;try{p=JSON.parse(raw);}catch{throw Error("POLICY");}
+  stop(exact(p,["format","controllerSha","caSha256","pgClientVersion","anchor"])&&p.format==="ulc-n4-bootstrap-policy-v1"&&p.controllerSha===e.GITHUB_SHA&&match(DIGEST,p.caSha256)&&match(/^18\.[0-9]+$/,p.pgClientVersion),"POLICY");
+  const a=p.anchor;
+  stop(exact(a,["sourceSha","activeWorkerVersion","databaseTargetSha256"])&&match(SHA,a.sourceSha)&&match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,a.activeWorkerVersion)&&match(DIGEST,a.databaseTargetSha256),"BOOTSTRAP_ANCHOR");
+  return parseConnection(e,p,a.databaseTargetSha256);
+}
+function parseConnection(e,p,databaseTargetSha256){
   const ca=e.ULC_N4_POSTGRES_CA_PEM;
   stop(ca.length<=48000&&hash(ca)===p.caSha256,"TLS_CA");
   // The protected CA input must consist solely of PEM CA certificates, not a
@@ -44,7 +59,7 @@ export function parseN4ProtectedInputs(e){
   stop(["postgres:","postgresql:"].includes(u.protocol)&&match(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,host)&&!host.includes("-pooler.")&&port===5432&&database==="neondb"&&user==="neondb_owner"&&password.length>0&&password.length<=1024&&!/[\x00-\x1f\x7f]/.test(password)&&!u.hash,"DB_TARGET");
   const opts=[...u.searchParams];
   stop(new Set(opts.map(([k])=>k)).size===opts.length&&opts.every(([k,v])=>k==="sslmode"?["require","verify-full"].includes(v):k==="channel_binding"?["require","prefer"].includes(v):false),"DB_OPTIONS");
-  stop(hash(JSON.stringify({format:"ulc-release-database-target-v1",host,port,database}))===a.databaseTargetSha256,"DB_PIN");
+  stop(hash(JSON.stringify({format:"ulc-release-database-target-v1",host,port,database}))===databaseTargetSha256,"DB_PIN");
   stop(match(/^[a-f0-9]{32}$/,e.CLOUDFLARE_ACCOUNT_ID)&&e.CLOUDFLARE_API_TOKEN.length>=20&&e.CLOUDFLARE_API_TOKEN.length<=4096&&!/[\r\n]/.test(e.CLOUDFLARE_API_TOKEN),"PROVIDER_INPUT");
   return {policy:p,ca,connection:{host,port,database,user,password},accountId:e.CLOUDFLARE_ACCOUNT_ID,apiToken:e.CLOUDFLARE_API_TOKEN,token:e.GH_TOKEN};
 }
@@ -82,10 +97,17 @@ function safeSummary(result,head){
   stop(result?.format==="ulc-release-live-preflight-result-v1"&&result.plan?.candidate?.sourceSha===head&&r?.status==="BLOCKED"&&r.preflightReady===false&&r.allowsRelease===false&&r.deploymentAuthorized===false&&result.allowsRelease===false&&result.deploymentAuthorized===false&&r.checks.filter(x=>x.checkId==="live-target-and-schema-match"&&x.status==="VERIFIED").length===1&&[r.reportSha256,r.sourceReportSha256,r.providerEvidenceSha256,r.databaseEvidenceSha256].every(x=>match(DIGEST,x)),"REPORT");
   return JSON.stringify({sourceSha:head,liveTargetAndSchemaMatch:"VERIFIED",status:"BLOCKED",preflightReady:false,allowsRelease:false,deploymentAuthorized:false,reportSha256:r.reportSha256,sourceReportSha256:r.sourceReportSha256,providerEvidenceSha256:r.providerEvidenceSha256,databaseEvidenceSha256:r.databaseEvidenceSha256});
 }
+// Allowlist only candidate fingerprints, never raw provider/catalog/DDL data.
+export function bootstrapSummary(result,head){
+  const p=result?.provider,d=result?.database,c=d?.schema;
+  stop(result?.format==="ulc-release-bootstrap-v1"&&result.referenceValuesApproved===false&&result.baselineAuthenticated===false&&result.allowsRelease===false&&result.deploymentAuthorized===false&&p?.providerReadPerformed===true&&d?.databaseReadPerformed===true&&d.referenceValuesApproved===false&&d.allowsRelease===false&&d.deploymentAuthorized===false&&match(SHA,head)&&match(SHA,p.productionBuildSha)&&match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,p.productionVersion)&&d.databaseTargetSha256===p.productionDatabaseSha256&&d.effectiveAclFormat==="ulc-release-effective-acl-v2"&&c?.format==="pg-dump-schema-ddl-v1"&&[p.targetSha256,p.runtimeConfigSha256,d.databaseTargetSha256,c.shapeSha256,c.ownerAclDdlSha256,d.effectiveAclSha256].every(x=>match(DIGEST,x)),"BOOTSTRAP_REPORT");
+  return JSON.stringify({format:"ulc-n4-bootstrap-candidates-v1",controllerSha:head,productionBuildSha:p.productionBuildSha,activeWorkerVersion:p.productionVersion,targetSha256:p.targetSha256,runtimeConfigSha256:p.runtimeConfigSha256,databaseTargetSha256:d.databaseTargetSha256,schema:{format:c.format,shapeSha256:c.shapeSha256,ownerAclDdlSha256:c.ownerAclDdlSha256},effectiveAclFormat:d.effectiveAclFormat,effectiveAclSha256:d.effectiveAclSha256,status:"BLOCKED",referenceValuesApproved:false,baselineAuthenticated:false,preflightReady:false,allowsRelease:false,deploymentAuthorized:false});
+}
 async function main(){
   let stage="INPUT",dir;
   try{
-    const input=parseN4ProtectedInputs(process.env),p=input.policy,head=p.controllerSha;
+    const boot=process.env.ULC_N4_CONFIRMATION===BOOT_CONFIRM;
+    const input=boot?parseN4BootstrapInputs(process.env):parseN4ProtectedInputs(process.env),p=input.policy,head=p.controllerSha;
     // Remove protected values from the inherited environment before GitHub CLI,
     // Git, Docker or unzip execute. Keep only the job token for GitHub reads.
     for(const n of privateNames)delete process.env[n];
@@ -97,9 +119,8 @@ async function main(){
     const ghEnv={PATH:process.env.PATH,HOME:dir,GH_CONFIG_DIR:dir,GH_HOST:"github.com",GH_TOKEN:input.token,GH_PROMPT_DISABLED:"1",GH_NO_UPDATE_NOTIFIER:"1",GH_NO_EXTENSION_UPDATE_NOTIFIER:"1",LC_ALL:"C"};
     const mainHead=()=>JSON.parse(fixedExec("gh",["api","--method","GET","repos/"+REPO+"/git/ref/heads/main"],{env:ghEnv,maxBuffer:65536})).object?.sha;
     stop(mainHead()===head,"HEAD");
-    stage="ARCHIVE";
-    const bytes=downloadN4EvidenceArchive(p.evidenceArchiveId,ghEnv);
-    const evidence=readN4EvidenceArchive(join(dir,"evidence.zip"),bytes,p);
+    let evidence;
+    if(!boot){stage="ARCHIVE";const bytes=downloadN4EvidenceArchive(p.evidenceArchiveId,ghEnv);evidence=readN4EvidenceArchive(join(dir,"evidence.zip"),bytes,p);}
     stage="CLIENTS";
     const caFile=join(dir,"ca.pem"),bin=join(dir,"bin");writeFileSync(caFile,input.ca,{mode:0o600,flag:"wx"});mkdirSync(bin,{mode:0o700});
     const dockerEnv={PATH:process.env.PATH,HOME:dir,LC_ALL:"C"};
@@ -111,10 +132,10 @@ async function main(){
     }
     process.env.PATH=bin+":"+process.env.PATH;
     stage="LIVE";
-    const result=await runReleaseLivePreflight({sourceInput:{repositoryDir:repo,...evidence,signerTrust:p.signerTrust,trust:p.trust,ciTrust:p.ciTrust,token:input.token},accountId:input.accountId,apiToken:input.apiToken,connection:{...input.connection,caFile},aclTrust:p.aclTrust,expectedSourceSha:head});
+    const result=boot?await observeReleaseBootstrap({accountId:input.accountId,apiToken:input.apiToken,connection:{...input.connection,caFile},anchor:p.anchor}):await runReleaseLivePreflight({sourceInput:{repositoryDir:repo,...evidence,signerTrust:p.signerTrust,trust:p.trust,ciTrust:p.ciTrust,token:input.token},accountId:input.accountId,apiToken:input.apiToken,connection:{...input.connection,caFile},aclTrust:p.aclTrust,expectedSourceSha:head});
     stage="FINAL_HEAD";stop(mainHead()===head,"FINAL_HEAD");
-    stage="REPORT";const summary=safeSummary(result,head);
-    if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,"\n### N4.3b (READ ONLY; RELEASE BLOCKED)\n\n`"+summary+"`\n");
+    stage="REPORT";const summary=boot?bootstrapSummary(result,head):safeSummary(result,head);
+    if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,"\n### N4.3b "+(boot?"BOOTSTRAP CANDIDATES (NOT APPROVED; RELEASE BLOCKED)":"(READ ONLY; RELEASE BLOCKED)")+"\n\n`"+summary+"`\n");
     console.log(summary);
   }catch{console.error("ULC_N4_LIVE_PREFLIGHT_STOP:"+stage);process.exitCode=1;}
   finally{if(dir)rmSync(dir,{recursive:true,force:true});}
