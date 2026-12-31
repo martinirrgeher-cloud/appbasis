@@ -42,3 +42,5 @@ test("a future registered suffix is accepted without changing the verifier and a
 
 // Source-only controller contract, exercised by the existing PostgreSQL CI suite.
 import "./ulc-linz-release-shadow-plan.test.mjs";
+
+import "./ulc-linz-release-git-source.test.mjs";
