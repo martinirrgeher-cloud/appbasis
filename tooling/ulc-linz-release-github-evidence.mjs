@@ -1,0 +1,218 @@
+/** AP26.N4.2b: authenticated readback of durable release and run evidence.
+ * No signing, writes, provider checks, deployment or release authority.
+ */
+import { createHash } from "node:crypto";
+import { verifyReleaseAttestations } from "./ulc-linz-release-attested-inputs.mjs";
+
+const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462;
+const API="https://api.github.com/repos/"+REPO;
+const ENV="ulc-linz-production-only-evidence";
+const LIVE_URL="https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev";
+const DESCRIPTION="ULC generic release LIVE verified";
+const BOT="github-actions[bot]",MAX_RESPONSE=4*1024*1024;
+const stop=(ok,why)=>{if(!ok)throw Error("ULC GitHub evidence STOP: "+why);};
+const id=x=>Number.isSafeInteger(x)&&x>0;
+const hex=(x,n)=>typeof x==="string"&&x.length===n&&/^[0-9a-f]+$/.test(x);
+const object=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+const keys=(x,fields)=>object(x)&&Object.keys(x).sort().join(",")===[...fields].sort().join(",");
+const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
+const digest=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
+const time=x=>{
+  stop(typeof x==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(x),"invalid evidence timestamp");
+  const t=Date.parse(x);stop(Number.isFinite(t)&&new Date(t).toISOString()===(x.length===20?x.slice(0,-1)+".000Z":x),"invalid evidence timestamp");return t;
+};
+const bot=x=>x?.login===BOT&&x.type==="Bot";
+const repo=x=>x?.id===REPO_ID&&x.full_name===REPO;
+function runRule(x,receipt) {
+  stop(keys(x,["workflowId","event","actor","jobs"])&&id(x.workflowId)&&
+    (receipt?x.event==="workflow_dispatch":["workflow_dispatch","push"].includes(x.event))&&
+    typeof x.actor==="string"&&/^[a-zA-Z0-9_-]+(?:\[bot\])?$/.test(x.actor)&&Array.isArray(x.jobs)&&x.jobs.length>0&&x.jobs.length<=20,"invalid trusted run rule");
+  const names=new Set();
+  const jobs=x.jobs.map(j=>{
+    stop(keys(j,["name","steps"])&&typeof j.name==="string"&&j.name.length>0&&!names.has(j.name)&&
+      Array.isArray(j.steps)&&j.steps.length>0&&j.steps.length<=100&&j.steps.every(s=>typeof s==="string"&&s.length>0)&&new Set(j.steps).size===j.steps.length,"invalid trusted job rule");
+    names.add(j.name);return {name:j.name,steps:[...j.steps]};
+  });
+  return {workflowId:x.workflowId,event:x.event,actor:x.actor,jobs};
+}
+function ledgerPolicy(trust) {
+  stop(keys(trust,["anchor","receiptRun","buildRun"])&&keys(trust.anchor,["deploymentId","receiptSha256"])&&
+    id(trust.anchor.deploymentId)&&hex(trust.anchor.receiptSha256,64)&&trust.anchor.receiptSha256!=="0".repeat(64),"missing independently verified receipt anchor");
+  return {anchor:{...trust.anchor},receiptRun:runRule(trust.receiptRun,true),buildRun:runRule(trust.buildRun,false)};
+}
+const payload=x=>{
+  try{return typeof x?.payload==="string"?JSON.parse(x.payload):x?.payload;}
+  catch{throw Error("ULC GitHub evidence STOP: invalid deployment payload");}
+};
+function deploymentSummary(row) {
+  const p=payload(row);
+  stop(object(row)&&id(row.id)&&row.environment===ENV&&bot(row.creator)&&hex(row.sha,40)&&
+    keys(p,["kind","receiptSha256","previousReceiptSha256","sourceSha","targetSha256","activeWorkerVersion","runId"])&&
+    p.kind==="ulc-generic-release-live-v1"&&hex(p.receiptSha256,64)&&hex(p.previousReceiptSha256,64)&&
+    p.sourceSha===row.sha&&hex(p.targetSha256,64)&&typeof p.activeWorkerVersion==="string"&&
+    /^[a-zA-Z0-9_-]{1,128}$/.test(p.activeWorkerVersion)&&id(p.runId),"foreign or legacy deployment record");
+  time(row.created_at);
+  return {id:row.id,sourceSha:row.sha,createdAt:row.created_at,receiptSha256:p.receiptSha256,
+    previousReceiptSha256:p.previousReceiptSha256,targetSha256:p.targetSha256,activeWorkerVersion:p.activeWorkerVersion,runId:p.runId};
+}
+function headPair(rows,anchor,target) {
+  stop(Array.isArray(rows)&&rows.length>0&&rows.length<=2,"missing or ambiguous latest deployment");
+  const latest=deploymentSummary(rows[0]);
+  stop(latest.targetSha256===target,"foreign production target");
+  if(rows.length===2)stop(id(rows[1]?.id)&&rows[1].id<latest.id&&rows[1].environment===ENV&&
+    time(rows[1].created_at)<=time(latest.createdAt),"deployment inventory order invalid");
+  if(latest.id===anchor.deploymentId) {
+    stop(latest.receiptSha256===anchor.receiptSha256,"trusted anchor moved");
+  } else {
+    stop(rows.length===2&&latest.id>anchor.deploymentId,"latest receipt is not a direct anchored successor");
+    const previous=deploymentSummary(rows[1]);
+    stop(previous.id===anchor.deploymentId&&previous.receiptSha256===anchor.receiptSha256&&
+      previous.targetSha256===target&&latest.previousReceiptSha256===anchor.receiptSha256&&
+      latest.receiptSha256!==anchor.receiptSha256&&time(previous.createdAt)<=time(latest.createdAt),"receipt chain gap or foreign predecessor");
+  }
+  return latest;
+}
+function statusSummary(rows,latest,now) {
+  stop(Array.isArray(rows)&&rows.length===1,"missing latest deployment status");
+  const s=rows[0],created=time(s?.created_at);
+  stop(id(s.id)&&s.state==="success"&&bot(s.creator)&&s.environment===ENV&&
+    s.environment_url===LIVE_URL&&s.description===DESCRIPTION&&
+    s.log_url==="https://github.com/"+REPO+"/actions/runs/"+latest.runId&&
+    created>=time(latest.createdAt)&&created<=now,"latest deployment is not a verified successful record");
+  return {id:s.id,createdAt:s.created_at,state:s.state,runId:latest.runId};
+}
+function runSummary({run,inventory,runId,rule,signer,claimedAt,now}) {
+  stop(run?.id===runId&&run.workflow_id===rule.workflowId&&run.event===rule.event&&
+    run.head_sha===signer.controllerSha&&run.head_branch==="main"&&run.path===signer.workflowPath&&
+    repo(run.repository)&&repo(run.head_repository)&&run.actor?.login===rule.actor&&
+    run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success","foreign or unsuccessful workflow run");
+  const started=time(run.created_at),updated=time(run.updated_at),claim=time(claimedAt);
+  // REST timestamps have second precision; permit rounding of the signed UTC millisecond within that second.
+  stop(started<=claim&&claim<=updated+999&&updated>=started&&updated<=now,"workflow claim chronology mismatch");
+  const jobs=inventory?.jobs;
+  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&jobs.length>0&&jobs.length<=100,"incomplete job inventory");
+  const names=new Set(),ids=new Set();
+  for(const j of jobs) {
+    stop(id(j.id)&&!ids.has(j.id)&&typeof j.name==="string"&&!names.has(j.name)&&
+      j.run_id===runId&&j.run_attempt===1&&j.head_sha===signer.controllerSha&&j.status==="completed","foreign or ambiguous job inventory");
+    ids.add(j.id);names.add(j.name);
+  }
+  const required=rule.jobs.map(expected=>{
+    const job=jobs.find(j=>j.name===expected.name);
+    stop(job?.conclusion==="success"&&Array.isArray(job.steps)&&job.steps.length>0&&job.steps.length<=200,"required job not successful");
+    let last=0;
+    for(const name of expected.steps) {
+      const steps=job.steps.filter(s=>s.name===name);
+      stop(steps.length===1&&id(steps[0].number)&&steps[0].number>last&&steps[0].status==="completed"&&steps[0].conclusion==="success","missing, unsuccessful or unordered required step");
+      last=steps[0].number;
+    }
+    return {id:job.id,name:job.name};
+  });
+  return {runId,workflowId:rule.workflowId,controllerSha:signer.controllerSha,requiredJobs:required};
+}
+
+/** Pure record inspection; accepts untrusted input for fixture tests and
+ * never declares it authenticated. The actual adapter performs the reads
+ * and signature verification itself.
+ */
+export function inspectReleaseGitHubRecords({attested,signerTrust,trust,records,now}) {
+  const p=ledgerPolicy(trust);
+  stop(Number.isSafeInteger(now)&&now>0&&attested?.format==="ulc-release-attestation-claims-v1"&&
+    object(attested.baseline)&&object(attested.candidate)&&object(attested.receipt)&&object(attested.build),"invalid attested input or clock");
+  const latest=headPair(records.deployments,p.anchor,signerTrust.targetSha256);
+  const b=attested.baseline,r=attested.receipt,c=attested.candidate;
+  stop(latest.receiptSha256===b.receiptSha256&&latest.previousReceiptSha256===r.previousReceiptSha256&&
+    latest.sourceSha===b.sourceSha&&latest.targetSha256===b.targetSha256&&latest.targetSha256===c.targetSha256&&
+    latest.activeWorkerVersion===b.activeWorkerVersion&&latest.runId===r.runId&&
+    time(r.recordedAt)<=time(latest.createdAt)+999&&time(latest.createdAt)<=now,"signed receipt is not the latest matching deployment");
+  const status=statusSummary(records.statuses,latest,now);
+  const receiptRun=runSummary({run:records.receiptRun,inventory:records.receiptJobs,runId:r.runId,
+    rule:p.receiptRun,signer:signerTrust.receiptSigner,claimedAt:r.recordedAt,now});
+  stop(time(latest.createdAt)>=time(records.receiptRun.created_at)&&
+    time(status.createdAt)<=time(records.receiptRun.updated_at)+999,"deployment/status outside receipt run");
+  const buildRun=runSummary({run:records.buildRun,inventory:records.buildJobs,runId:attested.build.runId,
+    rule:p.buildRun,signer:signerTrust.buildSigner,claimedAt:attested.build.issuedAt,now});
+  stop(time(attested.build.issuedAt)<=now&&now<time(attested.build.expiresAt),"build expired during evidence read");
+  const finalLatest=headPair(records.finalDeployments,p.anchor,signerTrust.targetSha256);
+  const finalStatus=statusSummary(records.finalStatuses,finalLatest,now);
+  stop(digest(latest)===digest(finalLatest)&&digest(status)===digest(finalStatus),"receipt or status drift during readback");
+  return freeze({format:"ulc-release-github-records-v1",deployment:latest,status,receiptRun,buildRun,
+    observedAt:new Date(now).toISOString(),latestReceiptVerified:false,runEvidenceVerified:false,allowsRelease:false,deploymentAuthorized:false});
+}
+
+class ResponseLimitError extends Error {}
+async function readBoundedJson(response,abort) {
+  // Content-Length is only an early conservative rejection hint; it need
+  // not exist and may describe compressed bytes. The decoded stream must
+  // independently fit the limit. No response.text()/json() buffering.
+  const length=response.headers?.get("content-length");
+  if(length!==null&&length!==undefined) {
+    stop(/^\d+$/.test(length),"invalid GitHub content length");
+    if(Number(length)>MAX_RESPONSE)throw new ResponseLimitError();
+  }
+  stop(response.body&&typeof response.body.getReader==="function","missing GitHub response stream");
+  const stream=response.body.getReader(),buffer=Buffer.allocUnsafe(MAX_RESPONSE);
+  let used=0,complete=false;
+  try {
+    for(;;) {
+      const {done,value}=await stream.read();
+      if(done){complete=true;break;}
+      stop(value instanceof Uint8Array,"invalid GitHub stream chunk");
+      if(value.byteLength>MAX_RESPONSE-used)throw new ResponseLimitError();
+      buffer.set(value,used);used+=value.byteLength;
+    }
+  } finally {
+    if(!complete) {
+      // Abort immediately, including concurrent sibling reads. Do not wait
+      // on cancellation of a remote stream before returning a STOP.
+      abort();
+      try {void stream.cancel().catch(()=>{});} catch {}
+    }
+    stream.releaseLock();
+  }
+  return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(buffer.subarray(0,used)));
+}
+
+function reader(token) {
+  stop(typeof token==="string"&&token.length>0&&!/[\r\n]/.test(token),"GitHub read token missing");
+  const controller=new AbortController();
+  return async path=>{
+    try {
+      const response=await fetch(API+path,{method:"GET",redirect:"error",cache:"no-store",headers:{
+        Authorization:"Bearer "+token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",
+      },signal:AbortSignal.any([controller.signal,AbortSignal.timeout(20000)])});
+      stop(response.ok===true,"GitHub read failed");
+      return await readBoundedJson(response,()=>controller.abort());
+    } catch(error) {
+      controller.abort();
+      if(error instanceof ResponseLimitError)throw Error("ULC GitHub evidence STOP: response exceeds 4 MiB");
+      throw Error("ULC GitHub evidence STOP: authenticated GitHub read failed");
+    }
+  };
+}
+
+/** Read-only orchestration; fetch and gh come from the trusted execution
+ * environment. No injected verification result, HTTP client or clock.
+ * Latestness is a point-in-time observation, not a pre-mutation fence.
+ */
+export async function verifyLatestReleaseEvidence({receiptBytes,receiptBundleBytes,artifactBytes,buildBundleBytes,signerTrust,trust,token}) {
+  const p=ledgerPolicy(trust);
+  // Snapshot trusted policy and byte inputs before async readback.
+  const s=structuredClone(signerTrust),read=reader(token);
+  const attested=verifyReleaseAttestations({receiptBytes,receiptBundleBytes,artifactBytes,buildBundleBytes,trust:s});
+  const list="/deployments?environment="+encodeURIComponent(ENV)+"&per_page=2&page=1";
+  const getStatuses=deploymentId=>read("/deployments/"+deploymentId+"/statuses?per_page=1&page=1");
+  const getRun=runId=>{stop(id(runId),"invalid run ID");return read("/actions/runs/"+runId);};
+  const getJobs=runId=>{stop(id(runId),"invalid run ID");return read("/actions/runs/"+runId+"/jobs?per_page=100&page=1");};
+  const deployments=await read(list),first=headPair(deployments,p.anchor,s.targetSha256);
+  stop(first.receiptSha256===attested.baseline.receiptSha256&&first.runId===attested.receipt.runId,"attested receipt is not latest");
+  const [statuses,receiptRun,receiptJobs,buildRun,buildJobs]=await Promise.all([
+    getStatuses(first.id),getRun(attested.receipt.runId),getJobs(attested.receipt.runId),getRun(attested.build.runId),getJobs(attested.build.runId),
+  ]);
+  const finalDeployments=await read(list),last=headPair(finalDeployments,p.anchor,s.targetSha256);
+  const finalStatuses=await getStatuses(last.id);
+  const github=inspectReleaseGitHubRecords({attested,signerTrust:s,trust:p,
+    records:{deployments,statuses,receiptRun,receiptJobs,buildRun,buildJobs,finalDeployments,finalStatuses},now:Date.now()});
+  return freeze({format:"ulc-release-verified-evidence-v1",attested:{...attested,latestReceiptVerified:true},
+    github:{...github,latestReceiptVerified:true,runEvidenceVerified:true},allowsRelease:false,deploymentAuthorized:false});
+}

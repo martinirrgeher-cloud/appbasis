@@ -46,3 +46,5 @@ import "./ulc-linz-release-shadow-plan.test.mjs";
 import "./ulc-linz-release-git-source.test.mjs";
 
 import "./ulc-linz-release-attested-inputs.test.mjs";
+
+import "./ulc-linz-release-github-evidence.test.mjs";
