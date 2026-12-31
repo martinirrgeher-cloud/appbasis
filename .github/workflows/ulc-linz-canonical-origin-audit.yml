@@ -14,6 +14,8 @@ on:
       - "tooling/ulc-linz-m6-production-hyperdrive.mjs"
       - "tooling/ulc-linz-cloudflare-current-deployment.mjs"
       - "docs/ULC-LINZ-CANONICAL-URL.md"
+      - "tooling/ulc-linz-release-live-*.mjs"
+      - "tooling/ulc-linz-release-github-evidence.test.mjs"
   push:
     branches: [main]
     paths:
@@ -32,8 +34,14 @@ on:
     - cron: "19 5 * * *"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Select ordinary origin audit or manual N4.3b metadata-only preflight"
+        required: true
+        default: origin-only
+        type: choice
+        options: [origin-only, n4-live-preflight]
       confirmation:
-        description: "Exact manual confirmation: CHECK-ULC-ORIGIN-ONLY"
+        description: "Exact confirmation: CHECK-ULC-ORIGIN-ONLY or CHECK-ULC-N4-LIVE-ONLY"
         required: true
         type: string
       expected_head_sha:
@@ -63,9 +71,37 @@ jobs:
       - name: Test canonical-only Worker and secret isolation
         run: node --test tooling/ulc-linz-canonical-origin-audit.test.mjs tooling/ulc-linz-legacy-bindings-audit.test.mjs tooling/ulc-linz-backup-freshness.test.mjs
 
+      - name: Reject invalid N4 dispatch before protected job eligibility
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'n4-live-preflight'
+        env:
+          APPROVAL: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martinirrgeher-cloud/appbasis
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$APPROVAL" = CHECK-ULC-N4-LIVE-ONLY
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+
+      - name: Test N4 manual runner without protected inputs or network
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'n4-live-preflight')
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Assert the installed hosted CLI actually supports the downstream
+          # verifier flags, before any protected job can access live inputs.
+          help=$(gh attestation verify --help 2>/dev/null) || { echo 'N4 gh attestation verify unavailable'; exit 1; }
+          for flag in --bundle --repo --predicate-type --source-ref --source-digest --signer-digest --cert-identity --deny-self-hosted-runners --format; do
+            grep -Fq -- "$flag" <<< "$help" || { echo "N4 missing gh verifier option: $flag"; exit 1; }
+          done
+          node --test tooling/ulc-linz-release-live-runner.test.mjs tooling/ulc-linz-release-github-evidence.test.mjs tooling/ulc-linz-release-live-target.test.mjs tooling/ulc-linz-release-live-database.test.mjs
+
   cloudflare-read-only:
     name: Compare both Worker origins without changing traffic
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'origin-only')
     needs: contract
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -107,7 +143,7 @@ jobs:
 
   backup-evidence-read-only:
     name: Verify age of actual ULC backup upload (GitHub GET only)
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'origin-only')
     needs: contract
     permissions:
       contents: read
@@ -133,3 +169,65 @@ jobs:
         run: |
           set -euo pipefail
           node tooling/ulc-linz-backup-freshness.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+
+  n4-live-read-only:
+    name: N4.3b authenticated live target and schema metadata (NO RELEASE)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'n4-live-preflight'
+    needs: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: m4-dr
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      attestations: read
+    steps:
+      - name: Require main, first attempt and separately approved exact N4 mode
+        env:
+          APPROVAL: ${{ inputs.confirmation }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martinirrgeher-cloud/appbasis
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$APPROVAL" = CHECK-ULC-N4-LIVE-ONLY
+          test "$EXPECTED_HEAD_SHA" = "$GITHUB_SHA"
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Run exact N4 read-only preflight with independently protected inputs
+        shell: bash
+        env:
+          ULC_N4_EXPECTED_HEAD: ${{ inputs.expected_head_sha }}
+          ULC_N4_CONFIRMATION: ${{ inputs.confirmation }}
+          ULC_N4_LIVE_PREFLIGHT_POLICY: ${{ secrets.ULC_N4_LIVE_PREFLIGHT_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node tooling/ulc-linz-release-live-runner.mjs
+      - name: Destroy transient N4 files and client containers even after failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          containers=$(docker ps -aq --filter "label=ulc-n4-run=$GITHUB_RUN_ID")
+          if [ -n "$containers" ]; then
+            docker rm -f $containers >/dev/null
+          fi
+          rm -rf -- "$RUNNER_TEMP/ulc-n4-live-$GITHUB_RUN_ID"
