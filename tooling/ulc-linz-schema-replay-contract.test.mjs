@@ -44,3 +44,5 @@ test("a future registered suffix is accepted without changing the verifier and a
 import "./ulc-linz-release-shadow-plan.test.mjs";
 
 import "./ulc-linz-release-git-source.test.mjs";
+
+import "./ulc-linz-release-attested-inputs.test.mjs";
