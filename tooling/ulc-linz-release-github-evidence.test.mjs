@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { inspectReleaseGitHubRecords, verifyLatestReleaseEvidence } from "./ulc-linz-release-github-evidence.mjs";
+import { join, dirname } from "node:path";
+import { inspectReleaseGitHubRecords, verifyLatestReleaseEvidence, inspectCandidateSourceCI } from "./ulc-linz-release-github-evidence.mjs";
 import { inspectReleaseAttestationClaims, RECEIPT_PREDICATE, BUILD_PREDICATE } from "./ulc-linz-release-attested-inputs.mjs";
+import { loadSchemaReplay } from "./ulc-linz-schema-replay-contract.mjs";
+import { buildGitBoundShadowPlan } from "./ulc-linz-release-git-source.mjs";
+import { inspectReleasePreflight, runReleaseSourcePreflight } from "./ulc-linz-release-preflight.mjs";
 
 const hash=x=>createHash("sha256").update(x).digest("hex");
 const d=x=>x.repeat(64),git=x=>x.repeat(40);
@@ -15,14 +19,14 @@ const bot={login:"github-actions[bot]",type:"Bot"};
 const statement=(predicateType,sha,predicate)=>[{verificationResult:{statement:{
   _type:"https://in-toto.io/Statement/v1",predicateType,subject:[{name:"subject",digest:{sha256:sha}}],predicate,
 }}}];
-function fixture() {
+function fixture(source={}) {
   const artifactBytes=Buffer.from("exact Worker artifact");
   const common={sourceSha:git("1"),treeSha:git("2"),workerArtifactSha256:d("3"),runtimeConfigSha256:d("4"),targetSha256:d("5"),
-    schema:{replayManifestSha256:d("a"),contract:{format:"pg-dump-schema-ddl-v1",shapeSha256:d("b"),ownerAclDdlSha256:d("c")}}};
+    schema:{replayManifestSha256:d("a"),contract:{format:"pg-dump-schema-ddl-v1",shapeSha256:d("b"),ownerAclDdlSha256:d("c")}},...source.baseline};
   const receipt={kind:"ulc-release-receipt-v1",...common,activeWorkerVersion:"worker-v1",previousReceiptSha256:d("6"),runId:123,recordedAt:at(-120000)};
   const receiptBytes=Buffer.from(JSON.stringify(receipt)),receiptSha256=hash(receiptBytes);
   const rp={kind:receipt.kind,receiptSha256,sourceSha:receipt.sourceSha,targetSha256:receipt.targetSha256,runId:123,recordedAt:receipt.recordedAt};
-  const bp={kind:"ulc-release-build-v1",...common,sourceSha:git("7"),treeSha:git("8"),workerArtifactSha256:hash(artifactBytes),runId:124,
+  const bp={kind:"ulc-release-build-v1",...common,sourceSha:git("7"),treeSha:git("8"),workerArtifactSha256:hash(artifactBytes),runId:124,...source.candidate,
     issuedAt:at(-60000),expiresAt:at(60000)};
   const receiptResult=statement(RECEIPT_PREDICATE,receiptSha256,rp),buildResult=statement(BUILD_PREDICATE,hash(artifactBytes),bp);
   const signerTrust={targetSha256:common.targetSha256,receiptSigner:{workflowPath:".github/workflows/receipt.yml",controllerSha:git("9")},
@@ -176,4 +180,111 @@ process.stdout.write(fs.readFileSync(args[args.indexOf("--bundle")+1],"utf8"));
     globalThis.fetch=async()=>({ok:false});
     await assert.rejects(verifyLatestReleaseEvidence(input),/authenticated GitHub read failed/);
   } finally {globalThis.fetch=oldFetch;Date.now=oldNow;if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
+});
+
+function ciFixture(sourceSha) {
+  const trust={workflowId:332259776,event:"push",actor:"martinirrgeher-cloud",jobs:[
+    {name:"Quality gate",steps:["Typecheck","Verify repository and toolchain"]},
+    {name:"Identity PostgreSQL E2E",steps:["Run real PostgreSQL identity E2E tests"]},
+  ]};
+  const run={name:"CI",id:125,workflow_id:trust.workflowId,event:"push",head_sha:sourceSha,head_branch:"main",
+    path:".github/workflows/ci.yml",repository:repo,head_repository:repo,actor:{login:trust.actor},run_attempt:1,
+    status:"completed",conclusion:"success",created_at:at(-90000),updated_at:at(-80000)};
+  const inventory={total_count:trust.jobs.length,jobs:trust.jobs.map((j,i)=>({name:j.name,id:1300+i,run_id:125,run_attempt:1,
+    head_sha:sourceSha,status:"completed",conclusion:"success",steps:j.steps.map((name,n)=>({name,number:n+1,status:"completed",conclusion:"success"}))}))};
+  return {sourceSha,trust,history:{total_count:1,workflow_runs:[run]},inventory,now};
+}
+test("exact candidate main push CI is distinct from build/signer CI; latest failure never falls back",()=>{
+  const f=ciFixture(git("7"));assert.equal(inspectCandidateSourceCI(f).sourceCiVerified,false);
+  for(const mutate of [
+    f=>{f.history.workflow_runs[0].head_sha=git("9");},
+    f=>{f.history.workflow_runs[0].event="pull_request";},
+    f=>{f.history.workflow_runs[0].path=".github/workflows/build.yml";},
+    f=>{f.history.workflow_runs[0].conclusion="failure";},
+    f=>{f.history.workflow_runs[0].run_attempt=2;},
+    f=>{f.inventory.jobs[0].steps[0].conclusion="skipped";},
+    f=>{f.inventory.jobs.pop();},
+    f=>{f.history.workflow_runs.push({...f.history.workflow_runs[0]});},
+  ]) {const g=ciFixture(git("7"));mutate(g);assert.throws(()=>inspectCandidateSourceCI(g),/STOP/);}
+});
+
+function localGitFixture(t,ui="apps/ulc-linz/src/view.tsx") {
+  const dir=mkdtempSync(join(tmpdir(),"ulc-preflight-git-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith("GIT_")));
+  const git=(...args)=>execFileSync("git",["-C",dir,...args],{env:{...env,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"},stdio:["ignore","pipe","pipe"]}).toString().trim();
+  const write=(path,data)=>{const file=join(dir,path);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,data);};
+  git("init","-q","--object-format=sha1");git("config","user.name","AP26 test");git("config","user.email","ap26@example.invalid");git("config","commit.gpgsign","false");
+  const original=path=>readFileSync(new URL("../"+path,import.meta.url));
+  const replay=loadSchemaReplay();
+  for(const entry of replay.entries)write(entry.path,original(entry.path));
+  for(const path of ["apps/ulc-linz/appbasis.database.json","tooling/ulc-linz-schema-replay-manifest.json"])write(path,original(path));
+  write(ui,"export const view = 1;");
+  const commit=message=>{git("add","-A");git("commit","-qm",message);return {sourceSha:git("rev-parse","HEAD"),treeSha:git("rev-parse","HEAD^{tree}")};};
+  const baseline={...commit("base"),schema:{replayManifestSha256:replay.manifestSha256,
+    contract:{format:"pg-dump-schema-ddl-v1",shapeSha256:d("b"),ownerAclDdlSha256:d("c")}}};
+  write(ui,"export const view = 2;");
+  return {dir,baseline,candidate:commit("candidate")};
+}
+test("composed preflight real Git objects plus synthetic transport: exact CI and source proof, remaining live gates BLOCKED",async t=>{
+  const local=localGitFixture(t),f=fixture(local),ci=ciFixture(local.candidate.sourceSha);
+  const dir=mkdtempSync(join(tmpdir(),"ulc-source-preflight-transport-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  // Synthetic CLI/fetch only. Real Git commits, actual replay SQL, actual
+  // composition. No real signature, provider or GitHub network operation.
+  writeFileSync(join(dir,"gh"),"#!"+process.execPath+"\n"+`
+const fs=require("node:fs");
+const args=process.argv.slice(2);
+process.stdout.write(fs.readFileSync(args[args.indexOf("--bundle")+1],"utf8"));
+`,{mode:0o700});
+  const oldPath=process.env.PATH,oldFetch=globalThis.fetch,oldNow=Date.now;
+  const calls=[],list="/deployments?environment="+env+"&per_page=2&page=1",statusPath="/deployments/101/statuses?per_page=1&page=1";
+  const ciPath="/actions/workflows/"+ci.trust.workflowId+"/runs?branch=main&head_sha="+ci.sourceSha+"&event=push&per_page=1&page=1";
+  const data=new Map([[list,f.records.deployments],[statusPath,f.records.statuses],
+    ["/actions/runs/123",f.records.receiptRun],["/actions/runs/124",f.records.buildRun],
+    ["/actions/runs/123/jobs?per_page=100&page=1",f.records.receiptJobs],["/actions/runs/124/jobs?per_page=100&page=1",f.records.buildJobs],
+    [ciPath,ci.history],["/actions/runs/125/jobs?per_page=100&page=1",ci.inventory]]);
+  const input={repositoryDir:local.dir,receiptBytes:f.receiptBytes,artifactBytes:f.artifactBytes,signerTrust:f.signerTrust,trust:f.trust,ciTrust:ci.trust,token:"fixture-token",
+    receiptBundleBytes:Buffer.from(JSON.stringify(f.receiptResult)),buildBundleBytes:Buffer.from(JSON.stringify(f.buildResult))};
+  try {
+    process.env.PATH=dir+":"+oldPath;Date.now=()=>now;
+    globalThis.fetch=async(url,options)=>{
+      const prefix="https://api.github.com/repos/"+full;
+      assert.ok(url.startsWith(prefix));const path=url.slice(prefix.length);
+      assert.equal(options.method,"GET");assert.equal(options.redirect,"error");assert.ok(data.has(path));calls.push(path);
+      return new Response(JSON.stringify(data.get(path)));
+    };
+    const result=await runReleaseSourcePreflight(input);
+    assert.equal(result.plan.risk,"FAST");
+    assert.equal(result.report.sourceEvidenceVerified,true);assert.equal(result.report.status,"BLOCKED");
+    assert.equal(result.report.checks.filter(x=>x.status==="VERIFIED").length,4);
+    assert.ok(result.report.blockedPreflightChecks.includes("live-target-and-schema-match"));
+    assert.ok(result.report.blockedPreflightChecks.includes("stage-acceptance"));
+    assert.equal(result.report.preflightReady,false);assert.equal(result.allowsRelease,false);
+    assert.equal(calls.length,10);assert.equal(calls.at(-2),ciPath);
+    const {reportSha256,...report}=result.report;assert.equal(reportSha256,hash(JSON.stringify(report)));
+    // Caller-assembled fixtures remain non-authenticating even when flags
+    // are spoofed; mismatched exact identities must be rejected.
+    const source=buildGitBoundShadowPlan({repositoryDir:local.dir,baseline:f.attested.baseline,candidate:f.attested.candidate});
+    const github=inspect(f);
+    const evidence={format:"ulc-release-verified-evidence-v1",attested:f.attested,github,allowsRelease:false,deploymentAuthorized:false};
+    const inspected=inspectReleasePreflight({evidence,source,ci:inspectCandidateSourceCI(ci),now});
+    assert.equal(inspected.checks.filter(x=>x.status==="VERIFIED").length,0);
+    assert.throws(()=>inspectReleasePreflight({evidence,source,ci:{...inspectCandidateSourceCI(ci),sourceSha:git("f")},now}),/identity mismatch/);
+    ci.history.workflow_runs[0].conclusion="failure";calls.length=0;
+    await assert.rejects(runReleaseSourcePreflight(input),/latest source CI is not successful/);
+    assert.equal(calls.at(-1),ciPath);assert.equal(calls.length,9);
+  } finally {globalThis.fetch=oldFetch;Date.now=oldNow;if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
+});
+
+
+test("critical source plan retains independent review and recovery requirements before any production GO",t=>{
+  const local=localGitFixture(t,"apps/ulc-linz/src/auth.ts"),f=fixture(local),ci=ciFixture(local.candidate.sourceSha);
+  const source=buildGitBoundShadowPlan({repositoryDir:local.dir,baseline:f.attested.baseline,candidate:f.attested.candidate});
+  assert.equal(source.plan.risk,"CRITICAL");
+  const evidence={format:"ulc-release-verified-evidence-v1",attested:f.attested,github:inspect(f),allowsRelease:false,deploymentAuthorized:false};
+  const result=inspectReleasePreflight({evidence,source,ci:inspectCandidateSourceCI(ci),now});
+  assert.ok(result.blockedPreflightChecks.includes("independent-exact-scope-review"));
+  assert.ok(result.blockedPreflightChecks.includes("isolated-restore-proof"));
+  assert.ok(result.checks.some(x=>x.checkId==="authenticated-plan-bound-production-approval"&&x.status==="BLOCKED"));
+  assert.equal(result.preflightReady,false);
 });

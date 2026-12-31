@@ -86,7 +86,7 @@ function runSummary({run,inventory,runId,rule,signer,claimedAt,now}) {
     run.head_sha===signer.controllerSha&&run.head_branch==="main"&&run.path===signer.workflowPath&&
     repo(run.repository)&&repo(run.head_repository)&&run.actor?.login===rule.actor&&
     run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success","foreign or unsuccessful workflow run");
-  const started=time(run.created_at),updated=time(run.updated_at),claim=time(claimedAt);
+  const started=time(run.created_at),updated=time(run.updated_at),claim=claimedAt===undefined?started:time(claimedAt);
   // REST timestamps have second precision; permit rounding of the signed UTC millisecond within that second.
   stop(started<=claim&&claim<=updated+999&&updated>=started&&updated<=now,"workflow claim chronology mismatch");
   const jobs=inventory?.jobs;
@@ -215,4 +215,41 @@ export async function verifyLatestReleaseEvidence({receiptBytes,receiptBundleByt
     records:{deployments,statuses,receiptRun,receiptJobs,buildRun,buildJobs,finalDeployments,finalStatuses},now:Date.now()});
   return freeze({format:"ulc-release-verified-evidence-v1",attested:{...attested,latestReceiptVerified:true},
     github:{...github,latestReceiptVerified:true,runEvidenceVerified:true},allowsRelease:false,deploymentAuthorized:false});
+}
+
+
+/** Source CI is the exact candidate's latest main push CI, not a successful
+ * signer/controller run or a prior PR CI. Pure fixture inspection does not
+ * authenticate REST records. Required jobs/steps come from protected policy.
+ */
+export function inspectCandidateSourceCI({sourceSha,trust,history,inventory,now}) {
+  stop(hex(sourceSha,40)&&Number.isSafeInteger(now)&&now>0,"invalid source CI identity or clock");
+  const rule=runRule(trust,false);
+  stop(rule.event==="push"&&Array.isArray(history?.workflow_runs)&&history.workflow_runs.length===1&&
+    id(history.total_count),"missing latest source CI");
+  const run=history.workflow_runs[0];
+  stop(run?.name==="CI"&&id(run.id),"foreign source CI");
+  // Push CI has no signed observation timestamp; the run itself supplies its
+  // created/completed interval. Same strict job and repository checks apply.
+  const ci=runSummary({run,inventory,runId:run.id,rule,signer:{controllerSha:sourceSha,workflowPath:".github/workflows/ci.yml"},now});
+  return freeze({format:"ulc-release-source-ci-v1",sourceSha,...ci,observedAt:new Date(now).toISOString(),
+    sourceCiVerified:false,allowsRelease:false,deploymentAuthorized:false});
+}
+
+/** Authenticated latest-candidate-CI read. No historical fallback, no
+ * injected HTTP or verification callback, no mutation.
+ */
+export async function verifyCandidateSourceCI({sourceSha,trust,token}) {
+  stop(hex(sourceSha,40),"invalid candidate SHA");
+  const p=runRule(trust,false),read=reader(token);
+  stop(p.event==="push","candidate CI must be main push");
+  const history=await read("/actions/workflows/"+p.workflowId+"/runs?branch=main&head_sha="+sourceSha+"&event=push&per_page=1&page=1");
+  stop(Array.isArray(history?.workflow_runs)&&history.workflow_runs.length===1&&id(history.workflow_runs[0]?.id),"missing latest source CI");
+  const run=history.workflow_runs[0];
+  // Reject a failed/foreign latest run before requesting its job inventory.
+  stop(run.head_sha===sourceSha&&run.workflow_id===p.workflowId&&run.path===".github/workflows/ci.yml"&&
+    run.head_branch==="main"&&run.event==="push"&&run.status==="completed"&&run.conclusion==="success"&&run.run_attempt===1,"latest source CI is not successful");
+  const inventory=await read("/actions/runs/"+run.id+"/jobs?per_page=100&page=1");
+  const ci=inspectCandidateSourceCI({sourceSha,trust:p,history,inventory,now:Date.now()});
+  return freeze({...ci,sourceCiVerified:true});
 }
