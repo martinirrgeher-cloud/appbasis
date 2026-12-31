@@ -40,9 +40,20 @@ angepasst werden muss.
 ## Prüfung und Grenzen
 
 Die bestehende PostgreSQL-18-CI führt die isolierte Probe aus: Neuaufbau,
-historische Tabellenidentität, stabiler DDL-/Owner-/ACL-Dump-Vertrag,
-vollständiges Archiv in eine zweite lokale DB zurückspielen, Parität prüfen
-und zusätzliche Tabelle als Drift erkennen. Beide DBs werden anschließend
+historische Tabellenidentität, vollständiges Archiv in eine zweite lokale DB
+zurückspielen, DDL-/Owner-/ACL-Parität prüfen und zusätzliche Tabelle sowie
+ACL-Abweichung als Drift erkennen. CI #7678 hat den historischen Neuaufbau
+(82 exakte Namen) bestanden; die beiden einfachen Dump-Digests nach Restore
+waren jedoch unterschiedlich. Der allgemeine bisherige Dump-Vertrag bleibt
+unverändert. Für diesen komplexeren Replay wird das vollständige native
+Schema-Archivverzeichnis deterministisch nach Objektbeschreibung geordnet;
+alle Einträge bleiben erhalten, mehrdeutige Einträge führen zu STOP.
+pg_restore rendert daraus SQL ohne Datenbankziel, niemals einen ausgeführten
+Restore. Die generierte SQL wird weiterhin bytegenau verglichen (nur der
+zufällige äußere Restriction-Key bleibt normalisiert). Raw- und geordnete
+Dumps liefern begrenzte Abweichungsdiagnostik ausschließlich für die
+isolierten Testschemas. Ob die ursprüngliche Abweichung ausschließlich auf
+Objektreihenfolge beruht, muss der neue CI-Lauf noch nachweisen. Beide DBs werden anschließend
 gelöscht. Das ist keine echte K2-Rückspielprobe, keine Produktionsevidenz,
 kein Beleg vollständiger produktiver Migrationen, effektiver Rechte,
 globaler Rollen, Tenant-/Erasure- oder DML-Parität. Die vorhandenen
@@ -52,3 +63,4 @@ Nächster Baustein: unabhängige Soll-Identität für aktuellen Kandidaten,
 Migrations- und Datenverantwortungsvertrag, danach read-only Shadow-Vergleich
 mit aktueller Runtime/Backup/Restore. Vor jeder produktiven Aktivierung
 unabhängiger Review und gesonderte Betreiberentscheidung.
+

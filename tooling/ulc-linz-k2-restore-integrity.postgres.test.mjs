@@ -551,6 +551,9 @@ test("AP26 generic schema contract: successive additive migrations, archive rest
 import "./ulc-linz-schema-replay-contract.test.mjs";
 import { loadSchemaReplay, HISTORICAL_SOURCE_COUNT, HISTORICAL_INVENTORY_SHA256 } from "./ulc-linz-schema-replay-contract.mjs";
 import { createHash } from "node:crypto";
+import { normalizeSchemaDump } from "./ulc-linz-schema-dump-contract.mjs";
+import "./ulc-linz-schema-archive-order.test.mjs";
+import { canonicalArchiveTocList } from "./ulc-linz-schema-archive-order.mjs";
 
 test("AP26 ULC source replay: actual historical structure and full isolated archive restore", {
   skip: !DATABASE_URL,
@@ -564,10 +567,39 @@ test("AP26 ULC source replay: actual historical structure and full isolated arch
   const admin=createPostgresDatabase(DATABASE_URL);
   const docker=(args,options={})=>execFileSync("docker",["exec",...args],{timeout:30_000,maxBuffer:32*1024*1024,...options});
   const sql=(db,command)=>docker([container,"psql","-X","-U","postgres","-d",db,"-v","ON_ERROR_STOP=1","-tA","-c",command],{encoding:"utf8"}).trim();
-  const capture=db=>buildSchemaDumpContract({
+  const capturePlain=db=>({
     shapeDump:docker([container,"pg_dump","-U","postgres","--schema-only","--no-owner","--no-acl","--encoding=UTF8",db]),
     ownerAclDump:docker([container,"pg_dump","-U","postgres","--schema-only","--encoding=UTF8",db]),
   });
+  // pg_dump's dependency order may vary with object creation history.
+  // Sort the complete archive TOC by object descriptors (not SQL lines),
+  // render using pg_restore without a database target, and then compare ALL
+  // emitted DDL exactly. The ordered list is never used for actual restore.
+  const captureOrdered=db=>{
+    const archive=docker([container,"pg_dump","-U","postgres","--schema-only","--format=custom","--encoding=UTF8",db]);
+    const toc=docker(["-i",container,"pg_restore","--list"],{input:archive,encoding:"utf8"});
+    const list=canonicalArchiveTocList(toc);
+    const path=docker([container,"mktemp","/tmp/ulc_ap26_toc.XXXXXXXXXX"],{encoding:"utf8"}).trim();
+    assert.match(path,/^\/tmp\/ulc_ap26_toc\.[A-Za-z0-9]+$/);
+    try {
+      docker(["-i",container,"sh","-c",'cat > "$1"',"sh",path],{input:list});
+      const render=options=>docker(["-i",container,"pg_restore","--exit-on-error","--schema-only","--file=-","--use-list="+path,...options],{input:archive});
+      return {shapeDump:render(["--no-owner","--no-acl"]),ownerAclDump:render([]),
+        tocIdentity: createHash("sha256").update(list.replace(/^\d+; \d+ \d+ /gm,"")).digest("hex")};
+    } finally { docker([container,"rm","-f","--",path]); }
+  };
+  const capture=db=>buildSchemaDumpContract(captureOrdered(db));
+  // Diagnostic only, narrowly scoped to the isolated, synthetic SQL schemas.
+  // On mismatch retain the first differing line in CI instead of just hashes.
+  const diagnose=(label,before,after)=>{
+    for(const field of ["shapeDump","ownerAclDump"]){
+      const a=normalizeSchemaDump(before[field]).split("\n"),b=normalizeSchemaDump(after[field]).split("\n");
+      const index=Array.from({length:Math.max(a.length,b.length)},(_,i)=>i).find(i=>a[i]!==b[i]);
+      if(index!==undefined)console.log("AP26 schema comparison difference",JSON.stringify({
+        label,field,line:index+1,before:a.slice(Math.max(0,index-2),index+3).map(x=>x.slice(0,250)),after:b.slice(Math.max(0,index-2),index+3).map(x=>x.slice(0,250)),beforeLines:a.length,afterLines:b.length,
+      }));
+    }
+  };
   const inventory=db=>sql(db,"SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE \"C\"");
   let sourceCreated=false,restoredCreated=false;
   try {
@@ -588,7 +620,8 @@ test("AP26 ULC source replay: actual historical structure and full isolated arch
         assert.equal(createHash("sha256").update(inventory(source)).digest("hex"),HISTORICAL_INVENTORY_SHA256,"historical V28 exact public table identity");
       }
     }
-    const expected=capture(source);
+    const plainBefore=capturePlain(source), orderedBefore=captureOrdered(source);
+    const expected=buildSchemaDumpContract(orderedBefore);
     assert.deepEqual(capture(source),expected);
     const archive=docker([container,"pg_dump","-U","postgres","--format=custom",source]);
     assert.ok(archive.length>100);
@@ -596,10 +629,20 @@ test("AP26 ULC source replay: actual historical structure and full isolated arch
     restoredCreated=true;
     assert.equal(sql(restored,"SELECT current_database()"),restored);
     docker(["-i",container,"pg_restore","-U","postgres","--exit-on-error","-d",restored],{input:archive});
-    assert.deepEqual(compareSchemaDumpContracts(expected,capture(restored)),{
+    const plainAfter=capturePlain(restored), orderedAfter=captureOrdered(restored);
+    diagnose("plain",plainBefore,plainAfter);
+    diagnose("ordered",orderedBefore,orderedAfter);
+    assert.equal(orderedAfter.tocIdentity,orderedBefore.tocIdentity,"exact schema archive object descriptors (without transient IDs)");
+    assert.deepEqual(compareSchemaDumpContracts(expected,buildSchemaDumpContract(orderedAfter)),{
       format:expected.format,shapeMatched:true,ownerAclDdlMatched:true,allowsRelease:false,
     });
     assert.equal(inventory(source),inventory(restored));
+    // Real ACL drift still changes the owner/ACL evidence, not structure.
+    sql(restored,"GRANT SELECT ON public.ulc_linz_athlete_module_delegation TO PUBLIC");
+    const aclDrift=compareSchemaDumpContracts(expected,capture(restored));
+    assert.equal(aclDrift.shapeMatched,true);
+    assert.equal(aclDrift.ownerAclDdlMatched,false);
+    sql(restored,"REVOKE SELECT ON public.ulc_linz_athlete_module_delegation FROM PUBLIC");
     sql(restored,"CREATE TABLE public.ap26_replay_unexpected_"+suffix+" (id int)");
     assert.equal(compareSchemaDumpContracts(expected,capture(restored)).shapeMatched,false);
     assert.deepEqual(capture(source),expected);
@@ -617,3 +660,4 @@ test("AP26 ULC source replay: actual historical structure and full isolated arch
     }
   }
 });
+
