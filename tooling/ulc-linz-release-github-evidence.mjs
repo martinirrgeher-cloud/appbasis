@@ -140,19 +140,54 @@ export function inspectReleaseGitHubRecords({attested,signerTrust,trust,records,
     observedAt:new Date(now).toISOString(),latestReceiptVerified:false,runEvidenceVerified:false,allowsRelease:false,deploymentAuthorized:false});
 }
 
+class ResponseLimitError extends Error {}
+async function readBoundedJson(response,abort) {
+  // Content-Length is only an early conservative rejection hint; it need
+  // not exist and may describe compressed bytes. The decoded stream must
+  // independently fit the limit. No response.text()/json() buffering.
+  const length=response.headers?.get("content-length");
+  if(length!==null&&length!==undefined) {
+    stop(/^\d+$/.test(length),"invalid GitHub content length");
+    if(Number(length)>MAX_RESPONSE)throw new ResponseLimitError();
+  }
+  stop(response.body&&typeof response.body.getReader==="function","missing GitHub response stream");
+  const stream=response.body.getReader(),buffer=Buffer.allocUnsafe(MAX_RESPONSE);
+  let used=0,complete=false;
+  try {
+    for(;;) {
+      const {done,value}=await stream.read();
+      if(done){complete=true;break;}
+      stop(value instanceof Uint8Array,"invalid GitHub stream chunk");
+      if(value.byteLength>MAX_RESPONSE-used)throw new ResponseLimitError();
+      buffer.set(value,used);used+=value.byteLength;
+    }
+  } finally {
+    if(!complete) {
+      // Abort immediately, including concurrent sibling reads. Do not wait
+      // on cancellation of a remote stream before returning a STOP.
+      abort();
+      try {void stream.cancel().catch(()=>{});} catch {}
+    }
+    stream.releaseLock();
+  }
+  return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(buffer.subarray(0,used)));
+}
+
 function reader(token) {
   stop(typeof token==="string"&&token.length>0&&!/[\r\n]/.test(token),"GitHub read token missing");
+  const controller=new AbortController();
   return async path=>{
-    let response,raw;
     try {
-      response=await fetch(API+path,{method:"GET",redirect:"error",cache:"no-store",headers:{
+      const response=await fetch(API+path,{method:"GET",redirect:"error",cache:"no-store",headers:{
         Authorization:"Bearer "+token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",
-      },signal:AbortSignal.timeout(20000)});
+      },signal:AbortSignal.any([controller.signal,AbortSignal.timeout(20000)])});
       stop(response.ok===true,"GitHub read failed");
-      raw=await response.text();
-      stop(Buffer.byteLength(raw)<=MAX_RESPONSE,"oversized GitHub response");
-      return JSON.parse(raw);
-    } catch {throw Error("ULC GitHub evidence STOP: authenticated GitHub read failed");}
+      return await readBoundedJson(response,()=>controller.abort());
+    } catch(error) {
+      controller.abort();
+      if(error instanceof ResponseLimitError)throw Error("ULC GitHub evidence STOP: response exceeds 4 MiB");
+      throw Error("ULC GitHub evidence STOP: authenticated GitHub read failed");
+    }
   };
 }
 

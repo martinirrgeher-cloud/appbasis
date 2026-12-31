@@ -129,13 +129,50 @@ process.stdout.write(fs.readFileSync(args[args.indexOf("--bundle")+1],"utf8"));
       assert.ok(url.startsWith(prefix));const path=url.slice(prefix.length);
       assert.equal(options.method,"GET");assert.equal(options.redirect,"error");assert.equal(options.cache,"no-store");
       assert.equal(options.headers.Authorization,"Bearer fixture-token");assert.ok(data.has(path));calls.push(path);
-      return {ok:true,text:async()=>JSON.stringify(data.get(path))};
+      return new Response(JSON.stringify(data.get(path)));
     };
     const input={receiptBytes:f.receiptBytes,artifactBytes:f.artifactBytes,signerTrust:f.signerTrust,trust:f.trust,token:"fixture-token",
       receiptBundleBytes:Buffer.from(JSON.stringify(f.receiptResult)),buildBundleBytes:Buffer.from(JSON.stringify(f.buildResult))};
     const result=await verifyLatestReleaseEvidence(input);
     assert.equal(result.allowsRelease,false);assert.equal(result.deploymentAuthorized,false);
     assert.equal(calls.length,8);assert.equal(calls[0],list);assert.equal(calls.at(-2),list);assert.equal(calls.at(-1),statusPath);
+    const goodFetch=globalThis.fetch;
+    // Exactly 4 MiB is accepted; padding is valid JSON whitespace. No call
+    // to text()/json() is possible on the synthetic streaming responses.
+    globalThis.fetch=async(url,options)=>{
+      if(!url.endsWith(list))return goodFetch(url,options);
+      const raw=Buffer.from(JSON.stringify(f.records.deployments)),padding=Buffer.alloc(4*1024*1024-raw.length,32);
+      return {ok:true,headers:new Headers(),body:new ReadableStream({
+        start(c){c.enqueue(raw);c.enqueue(padding);c.close();}
+      })};
+    };
+    assert.equal((await verifyLatestReleaseEvidence(input)).allowsRelease,false);
+    // Oversized advertised body: no body read at all, request aborted.
+    let advertisedRead=false,advertisedSignal;
+    globalThis.fetch=async(url,options)=>{
+      advertisedSignal=options.signal;
+      return {ok:true,headers:new Headers({"content-length":String(4*1024*1024+1)}),body:{getReader(){advertisedRead=true;throw Error("must not read");}}};
+    };
+    await assert.rejects(verifyLatestReleaseEvidence(input),/response exceeds 4 MiB/);
+    assert.equal(advertisedRead,false);assert.equal(advertisedSignal.aborted,true);
+    // Chunked response with no advertised length: stop on first excess
+    // byte, never pull any later data. Exercise in concurrent job reads
+    // and prove that the shared controller aborts all five requests.
+    let pulls=0,cancelled=false;const signals=[];
+    globalThis.fetch=async(url,options)=>{
+      if(url.includes("/actions/runs/")||url.endsWith(statusPath))signals.push(options.signal);
+      if(!url.includes("/actions/runs/123/jobs?"))return goodFetch(url,options);
+      return {ok:true,headers:new Headers(),body:new ReadableStream({
+        pull(c){pulls++;c.enqueue(new Uint8Array(pulls===1?4*1024*1024:1));},
+        cancel(){cancelled=true;}
+      },{highWaterMark:0})};
+    };
+    await assert.rejects(verifyLatestReleaseEvidence(input),/response exceeds 4 MiB/);
+    assert.equal(pulls,2);assert.equal(cancelled,true);assert.equal(signals.length,5);
+    assert.ok(signals.every(signal=>signal.aborted));
+    // Reject invalid UTF-8 rather than quietly replacing malformed bytes.
+    globalThis.fetch=async()=>new Response(new Uint8Array([0x22,0xff,0x22]));
+    await assert.rejects(verifyLatestReleaseEvidence(input),/authenticated GitHub read failed/);
     globalThis.fetch=async()=>({ok:false});
     await assert.rejects(verifyLatestReleaseEvidence(input),/authenticated GitHub read failed/);
   } finally {globalThis.fetch=oldFetch;Date.now=oldNow;if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}

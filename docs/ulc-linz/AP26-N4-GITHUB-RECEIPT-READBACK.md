@@ -44,7 +44,10 @@ token. It reconstructs:
 - a second latest deployment/status readback and current build expiry.
 
 Eight bounded metadata GETs on the normal path, no history pagination or
-old PR replay. A protected context must supply read access and trusted
+old PR replay. Each decoded response stream is limited to 4 MiB before
+JSON decoding; an oversized advertised length is rejected before reading,
+and the first excess byte stops and aborts the stream and sibling requests.
+No unbounded response.text()/json() buffering. A protected context must supply read access and trusted
 GitHub CLI/fetch runtime independent of candidate code. The receipt and
 build signer workflows must themselves enforce truthful claim/run bindings;
 their real protected configuration, signing and genuine positive pilot
@@ -67,5 +70,7 @@ payload changes, wrong target, chain gaps, ambiguous/missing status, foreign
 run/workflow/repository/actor, failed or incomplete jobs, missing/reordered
 steps, chronology, expiry and moving latest state. An explicitly synthetic
 transport fixture uses fake gh and fetch to check fixed GET paths, no
-redirects and error handling; it does not verify a genuine signature or
+redirects, exact byte-limit boundary, oversized advertised/chunked bodies,
+immediate cancellation of concurrent reads, invalid UTF-8 and error handling;
+it does not verify a genuine signature or
 call GitHub. All tests are added to the existing CI entry.
