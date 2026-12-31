@@ -167,7 +167,7 @@ als tatsächliche Referenzen übernehmen):
 {
   "format": "ulc-n4-bootstrap-policy-v1",
   "controllerSha": "<vollständiger geprüfter Main-SHA>",
-  "caSha256": "<SHA-256 der exakten geschützten CA-PEM-Bytes>",
+  "caSha256": "<SHA-256 der unabhängig bestätigten CA-PEM-Bytes; empfohlen LF ohne letzte Leerzeile>",
   "pgClientVersion": "<exakte 18.x-Version des gepinnten Images>",
   "anchor": {
     "sourceSha": "<bereits unabhängig bestätigter aktiver Produktions-Build>",
@@ -184,7 +184,13 @@ neondb. Host und echte Zugangsdaten ausschließlich im geschützten Kontext
 verarbeiten. Das bestehende Owner-URL-Secret muss exakt zu diesem Hash passen;
 der beobachtete produktive Hyperdrive ebenfalls, noch vor dem ersten DB-Aufruf.
 CA-PEM aus der unabhängigen vertrauenswürdigen Quelle als
-`ULC_N4_POSTGRES_CA_PEM`; TLS bleibt verify-full. Der Bootstrap verwendet keine
+`ULC_N4_POSTGRES_CA_PEM`; TLS bleibt verify-full. Ausschließlich im Bootstrap
+werden LF/CRLF und das Vorhandensein eines einzelnen abschließenden Zeilenumbruchs
+als Transportvarianten desselben gepinnten PEM-Inhalts akzeptiert. Der unabhängige
+SHA-256-Pin muss einer dieser vier Bytevarianten entsprechen; andere Inhalts-
+oder Whitespace-Änderungen, private Schlüssel und ungültige CA-Zertifikate
+werden nicht akzeptiert. Der authentifizierte Live-Preflight behält die exakte
+Byte-Bindung. Der Bootstrap verwendet keine
 Preflight-Policy, keinen Receipt, kein Build-Archiv und keine Signaturrechte.
 
 Manueller Start erst nach CRITICAL Review, Merge, vollständiger Main-CI,
@@ -192,6 +198,17 @@ erfolgreichem Origin-Audit und separater Betreiberfreigabe:
 - mode: `n4-bootstrap`
 - confirmation: `CHECK-ULC-N4-BOOTSTRAP-ONLY`
 - expected_head_sha: aktueller vollständiger geprüfter Main-SHA
+
+Bei Eingabefehlern erscheint ausschließlich ein fester, wertfreier Code
+`ULC_N4_LIVE_PREFLIGHT_STOP:INPUT:<CODE>`, z. B. `POLICY_JSON`,
+`POLICY_HEAD`, `TLS_CA_FORMAT`, `TLS_CA_HASH`, `DB_PIN`, `DB_OPTIONS`
+oder `PROVIDER_TOKEN`. Fehlende Eingaben werden nach Eingabeart unterschieden.
+Eine abweichende native Clientversion ergibt `STOP:CLIENTS:CLIENT_VERSION`
+(mit demselben Präfix). Unbekannte Fehler bleiben generisch, ohne Secrets,
+Roh-Ausnahmen, Soll-/Ist-Referenzen oder Verbindungsdaten. Kein blinder Rerun:
+Ursache prüfen, ggf. geschützte Eingabe korrigieren und einen neuen Dispatch
+mit aktuellem geprüftem Main-SHA beginnen. Die bestehende Freigabe über
+`m4-dr` bleibt notwendig, solange der Owner-Zugang verwendet wird.
 
 Zwei vollständige Provider-Beobachtungen umschließen zwei lesende DB-Messungen.
 Abweichungen, falsche Ziele, unsichere Rollen oder unvollständiges Catalog-Ergebnis

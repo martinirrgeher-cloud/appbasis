@@ -55,7 +55,7 @@ test("client container starts exactly native executables, forwards only fixed li
   assert.throws(()=>clientWrapper("postgres","123",1001,1001));assert.throws(()=>clientWrapper("psql","0;bad",1001,1001));assert.throws(()=>clientWrapper("psql","123",0,0));
 });
 test("CLI missing protected or valid policy is hard STOP without raw values",t=>{
-  const f=fixture(t),path=fileURLToPath(new URL("./ulc-linz-release-live-runner.mjs",import.meta.url));const r=spawnSync(process.execPath,[path],{env:{...f.env,ULC_N4_LIVE_PREFLIGHT_POLICY:"fixture-sensitive-invalid"},encoding:"utf8"});assert.equal(r.status,1);assert.equal(r.stdout,"");assert.equal(r.stderr.trim(),"ULC_N4_LIVE_PREFLIGHT_STOP:INPUT");
+  const f=fixture(t),path=fileURLToPath(new URL("./ulc-linz-release-live-runner.mjs",import.meta.url));const r=spawnSync(process.execPath,[path],{env:{...f.env,ULC_N4_LIVE_PREFLIGHT_POLICY:"fixture-sensitive-invalid"},encoding:"utf8"});assert.equal(r.status,1);assert.equal(r.stdout,"");assert.equal(r.stderr.trim(),"ULC_N4_LIVE_PREFLIGHT_STOP:INPUT:POLICY_JSON");
 });
 test("existing workflow isolates manual N4 job and keeps scheduled/ordinary audit with no N4 protected input",()=>{
   const w=readFileSync(new URL("../.github/workflows/ulc-linz-canonical-origin-audit.yml",import.meta.url),"utf8"),[old,tail]=w.split("\n  n4-live-read-only:\n"),[mode,boot]=tail.split("\n  n4-bootstrap-read-only:\n");assert.ok(mode);assert.match(old,/cron: "19 5 \* \* \*"/);assert.match(old,/default: origin-only/);assert.match(old,/gh attestation verify --help/);for(const flag of ["--bundle","--repo","--predicate-type","--source-ref","--source-digest","--signer-digest","--cert-identity","--deny-self-hosted-runners","--format"])assert.ok(old.includes(flag));assert.equal((old.match(/github.event_name != 'workflow_dispatch' \|\| inputs.mode == 'origin-only'/g)||[]).length,2);assert.doesNotMatch(old,/ULC_N4_POSTGRES_CA_PEM|ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL/);assert.match(mode,/if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.mode == 'n4-live-preflight'/);assert.match(mode,/environment: m4-dr/);assert.match(mode,/fetch-depth: 0/);assert.match(mode,/test "\$GITHUB_RUN_ATTEMPT" = 1/);assert.match(mode,/test "\$EXPECTED_HEAD_SHA" = "\$GITHUB_SHA"/);assert.match(mode,/if: always\(\)/);assert.doesNotMatch(mode,/write\s*$|WRITE_TOKEN|MIGRATION_DATABASE_URL|actions\/attest@|wrangler|pg_restore|upload-artifact/m);assert.deepEqual([...mode.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(x=>x[1]).sort(),["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL","ULC_N4_LIVE_PREFLIGHT_POLICY","ULC_N4_POSTGRES_CA_PEM"].sort());
@@ -94,6 +94,69 @@ test("real gh ZIP GET is byte-exact over TLS redirect; no token forwarded and fa
   for(const value of [0,-1,"123",Number.MAX_SAFE_INTEGER+1,"123/../../other"])assert.throws(()=>downloadN4EvidenceArchive(value,env),/ARCHIVE_ID/);
 });
 
+function bootstrapFixture(f){
+ const policy={format:"ulc-n4-bootstrap-policy-v1",controllerSha:sha,caSha256:f.policy.caSha256,pgClientVersion:"18.7",anchor:{sourceSha:sha,activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:f.policy.aclTrust.databaseTargetSha256}};
+ const env={...f.env,ULC_N4_CONFIRMATION:"CHECK-ULC-N4-BOOTSTRAP-ONLY",ULC_N4_BOOTSTRAP_POLICY:JSON.stringify(policy)};delete env.ULC_N4_LIVE_PREFLIGHT_POLICY;
+ return {env,policy};
+}
+test("bootstrap permits only LF/CRLF and single final newline variations of the independently pinned CA",t=>{
+ const f=fixture(t),b=bootstrapFixture(f),lf=f.env.ULC_N4_POSTGRES_CA_PEM.trimEnd(),crlf=lf.replace(/\n/g,"\r\n");
+ const variants=[lf,lf+"\n",crlf,crlf+"\r\n"];
+ for(const pinned of variants)for(const supplied of variants){
+   const env={...b.env,ULC_N4_BOOTSTRAP_POLICY:JSON.stringify({...b.policy,caSha256:hash(pinned)}),ULC_N4_POSTGRES_CA_PEM:supplied};
+   assert.equal(parseN4BootstrapInputs(env).ca,lf+"\n");
+ }
+ for(const supplied of [lf+"\n\n"," "+lf,lf+" ",lf.replace(/\n/,"\r"),lf.replace(/\n([A-Za-z0-9])/,"\nZ$1"),lf+"\n"+lf]){
+   assert.throws(()=>parseN4BootstrapInputs({...b.env,ULC_N4_POSTGRES_CA_PEM:supplied}),/TLS_CA_(FORMAT|HASH)/);
+ }
+ const privateKey=readFileSync(join(f.dir,"key.pem"),"utf8"),mixed=lf+"\n"+privateKey,notCert="-----BEGIN CERTIFICATE-----\nNOT-A-CERTIFICATE\n-----END CERTIFICATE-----";
+ for(const supplied of [privateKey,mixed,notCert]){
+   assert.throws(()=>parseN4BootstrapInputs({...b.env,ULC_N4_BOOTSTRAP_POLICY:JSON.stringify({...b.policy,caSha256:hash(supplied)}),ULC_N4_POSTGRES_CA_PEM:supplied}),/TLS_CA_FORMAT/);
+ }
+ // The stronger authenticated preflight byte pin is not normalized.
+ assert.throws(()=>parseN4ProtectedInputs({...f.env,ULC_N4_POSTGRES_CA_PEM:crlf}),/TLS_CA_HASH/);
+ assert.equal(parseN4ProtectedInputs(f.env).ca,f.env.ULC_N4_POSTGRES_CA_PEM);
+});
+test("bootstrap input diagnostics are deterministic and never expose supplied values",t=>{
+ const f=fixture(t),b=bootstrapFixture(f),u=b.env.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL,path=fileURLToPath(new URL("./ulc-linz-release-live-runner.mjs",import.meta.url));
+ const policy=edit=>{const p=structuredClone(b.policy);edit(p);return JSON.stringify(p);};
+ const cases=[
+   ["PROTECTED_INPUTS_POLICY",{ULC_N4_BOOTSTRAP_POLICY:""}],
+   ["PROTECTED_INPUTS_CA",{ULC_N4_POSTGRES_CA_PEM:""}],
+   ["PROTECTED_INPUTS_DB",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:""}],
+   ["PROTECTED_INPUTS_ACCOUNT",{CLOUDFLARE_ACCOUNT_ID:""}],
+   ["PROTECTED_INPUTS_PROVIDER_TOKEN",{CLOUDFLARE_API_TOKEN:""}],
+   ["PROTECTED_INPUTS_GITHUB_TOKEN",{GH_TOKEN:""}],
+   ["DISPATCH",{GITHUB_RUN_ATTEMPT:"2"}],
+   ["POLICY_JSON",{ULC_N4_BOOTSTRAP_POLICY:"fixture-sensitive-invalid"}],
+   ["POLICY_SIZE",{ULC_N4_BOOTSTRAP_POLICY:"a".repeat(48001)}],
+   ["POLICY_FORMAT",{ULC_N4_BOOTSTRAP_POLICY:policy(p=>p.extra="fixture-sensitive")}],
+   ["POLICY_HEAD",{ULC_N4_BOOTSTRAP_POLICY:policy(p=>p.controllerSha="c".repeat(40))}],
+   ["POLICY_CA_PIN",{ULC_N4_BOOTSTRAP_POLICY:policy(p=>p.caSha256="fixture-sensitive")}],
+   ["POLICY_CLIENT_VERSION",{ULC_N4_BOOTSTRAP_POLICY:policy(p=>p.pgClientVersion="17.1")}],
+   ["BOOTSTRAP_ANCHOR",{ULC_N4_BOOTSTRAP_POLICY:policy(p=>p.anchor.activeWorkerVersion="fixture-sensitive")}],
+   ["TLS_CA_FORMAT",{ULC_N4_POSTGRES_CA_PEM:"fixture-sensitive-invalid"}],
+   ["TLS_CA_HASH",{ULC_N4_BOOTSTRAP_POLICY:policy(p=>p.caSha256=digest)}],
+   ["DB_TARGET_URL",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:"fixture-sensitive-invalid"}],
+   ["DB_TARGET_HOST",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u.replace("ep-test","ep-test-pooler")}],
+   ["DB_TARGET_PORT",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u.replace(".invalid/",".invalid:5433/")}],
+   ["DB_TARGET_NAME",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u.replace("/neondb?","/foreign?")}],
+   ["DB_TARGET_ROLE",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u.replace("neondb_owner","foreign")}],
+   ["DB_TARGET_PASSWORD",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u.replace("fixture%40password","%0A")}],
+   ["DB_TARGET_FRAGMENT",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u+"#fixture-sensitive"}],
+   ["DB_OPTIONS",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u+"&sslmode=require"}],
+   ["DB_OPTIONS",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u.replace("sslmode=require","sslmode=disable")}],
+   ["DB_PIN",{ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:u.replace("ep-test","foreign")}],
+   ["PROVIDER_ACCOUNT",{CLOUDFLARE_ACCOUNT_ID:"fixture-sensitive-invalid"}],
+   ["PROVIDER_TOKEN",{CLOUDFLARE_API_TOKEN:"fixture-sensitive\ninvalid"}]
+ ];
+ for(const [code,edit] of cases){
+   // No working directory or credentials for external commands: all must stop at INPUT.
+   const r=spawnSync(process.execPath,[path],{env:{...b.env,...edit},encoding:"utf8",timeout:10000});
+   assert.equal(r.status,1,code);assert.equal(r.stdout,"",code);
+   assert.equal(r.stderr.trim(),"ULC_N4_LIVE_PREFLIGHT_STOP:INPUT:"+code,code);
+ }
+});
 test("bootstrap policy is distinct, main-only, and requires independently pinned DB identity and CA",t=>{
  const f=fixture(t),p={format:"ulc-n4-bootstrap-policy-v1",controllerSha:sha,caSha256:f.policy.caSha256,pgClientVersion:"18.7",anchor:{sourceSha:sha,activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:f.policy.aclTrust.databaseTargetSha256}};
  const e={...f.env,ULC_N4_CONFIRMATION:"CHECK-ULC-N4-BOOTSTRAP-ONLY",ULC_N4_BOOTSTRAP_POLICY:JSON.stringify(p)};delete e.ULC_N4_LIVE_PREFLIGHT_POLICY;
