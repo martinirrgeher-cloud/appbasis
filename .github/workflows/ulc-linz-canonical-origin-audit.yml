@@ -14,8 +14,10 @@ on:
       - "tooling/ulc-linz-m6-production-hyperdrive.mjs"
       - "tooling/ulc-linz-cloudflare-current-deployment.mjs"
       - "docs/ULC-LINZ-CANONICAL-URL.md"
-      - "tooling/ulc-linz-release-live-*.mjs"
-      - "tooling/ulc-linz-release-github-evidence.test.mjs"
+      - "tooling/ulc-linz-release-*.mjs"
+      - "tooling/ulc-linz-schema-*.mjs"
+      - "tooling/ulc-linz-schema-replay-manifest.json"
+      - "tooling/ulc-linz-m5-protected-object-contract.mjs"
   push:
     branches: [main]
     paths:

@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareSchemaDumpContracts } from "./ulc-linz-schema-dump-contract.mjs";
+import { LEGACY_TRANSITION_KIND, LEGACY_TRANSITION_PREDICATE, parseLegacyTransitionSubject } from "./ulc-linz-release-transition-contract.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis";
 const PREFIX="https://github.com/"+REPO+"/attestations/";
@@ -133,4 +134,31 @@ export function verifyReleaseAttestations({receiptBytes,receiptBundleBytes,artif
     const result=inspectReleaseAttestationClaims({receiptBytes:receipt,artifactBytes:artifact,receiptResult,buildResult,trust:p,now:Date.now()});
     return freeze({...result,receiptSignatureVerified:true,buildSignatureVerified:true});
   } finally {rmSync(dir,{recursive:true,force:true});}
+}
+
+// Separate transition signature contract; it can never become an N4.2 receipt.
+function legacyTransitionPolicy(trust){
+  stop(keys(trust,["anchorSha256","signer","signerRunId"])&&hex(trust.anchorSha256,64)&&
+    trust.anchorSha256!=="0".repeat(64)&&id(trust.signerRunId),"missing independent legacy transition approval");
+  return {anchorSha256:trust.anchorSha256,signer:signer(trust.signer),signerRunId:trust.signerRunId};
+}
+export function inspectLegacyTransitionAttestation({subjectBytes,result,trust,now}){
+  const p=legacyTransitionPolicy(trust),raw=bytes(subjectBytes,MAX_JSON),anchor=parseLegacyTransitionSubject(raw),anchorSha256=hash(raw);
+  stop(Number.isSafeInteger(now)&&now>0&&anchorSha256===p.anchorSha256,"legacy anchor differs from approved subject");
+  const claim=predicate(result,LEGACY_TRANSITION_PREDICATE,anchorSha256);
+  stop(keys(claim,["kind","anchorSha256","runId","observedAt"])&&claim.kind===LEGACY_TRANSITION_KIND&&claim.anchorSha256===anchorSha256&&
+    claim.runId===p.signerRunId&&time(claim.observedAt)<=now,"legacy transition claim mismatch");
+  return freeze({format:"ulc-legacy-transition-attestation-v1",anchor,anchorSha256,signerRunId:claim.runId,observedAt:claim.observedAt,
+    signatureVerified:false,latestLegacyLedgerVerified:false,originalArtifactVerified:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false});
+}
+/** Cryptographic verification only. Latest ledger/live re-observation,
+ * signer run/job evidence and atomic cutover remain separate requirements. */
+export function verifyLegacyTransitionAttestation({subjectBytes,bundleBytes,trust}){
+  const p=legacyTransitionPolicy(trust),raw=bytes(subjectBytes,MAX_JSON),bundle=bytes(bundleBytes,MAX_BUNDLE);
+  parseLegacyTransitionSubject(raw);stop(hash(raw)===p.anchorSha256,"legacy anchor differs from approved subject");
+  const dir=mkdtempSync(join(tmpdir(),"ulc-legacy-anchor-"));
+  try{
+    const result=verifySubject(dir,"legacy-anchor.json",raw,bundle,p.signer,LEGACY_TRANSITION_PREDICATE);
+    return freeze({...inspectLegacyTransitionAttestation({subjectBytes:raw,result,trust:p,now:Date.now()}),signatureVerified:true});
+  }finally{rmSync(dir,{recursive:true,force:true});}
 }

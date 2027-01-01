@@ -258,6 +258,8 @@ test("N4 native CI scope runs for sole shared-contract change and all release de
     "tooling/ulc-linz-release-github-evidence.mjs",
     "tooling/ulc-linz-release-git-source.mjs",
     "tooling/ulc-linz-release-attested-inputs.mjs",
+    "tooling/ulc-linz-release-transition.mjs",
+    "tooling/ulc-linz-release-transition-contract.mjs",
     "tooling/ulc-linz-release-shadow-plan.mjs",
     "tooling/appbasis-release-v2-risk.mjs",
     "tooling/ulc-linz-schema-dump-contract.mjs",
