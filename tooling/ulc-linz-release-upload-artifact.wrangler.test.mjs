@@ -34,7 +34,7 @@ test('N4.4b pinned Wrangler builds once: actual dry-run outfile is captured and 
     // Remove source/config/output before replay so a hidden rebuild cannot pass.
     rmSync(join(dir,'main.js'));rmSync(join(dir,'wrangler.json'));rmSync(outfile);
     const replay=await replayPublicUpload({artifact,approved,expectedSha256:digest});
-    assert.deepEqual(capturePublicUpload(replay.body,approved),artifact);assert.equal(replay.providerUploadVerified,false);assert.equal(replay.allowsRelease,false);
+    assert.ok(capturePublicUpload(replay.body,approved).equals(artifact),'replayed artifact differs');assert.equal(replay.providerUploadVerified,false);assert.equal(replay.allowsRelease,false);
     console.log('N4_PUBLIC_UPLOAD_ARTIFACT_FIXTURE_PASS: pinned Wrangler dry-run, all public part bytes replayed, no provider upload or authorization');
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -42,10 +42,10 @@ test('N4.4b pinned Wrangler builds once: actual dry-run outfile is captured and 
 /** N4.4c real app case: same source/renderer as the existing Production-only
  * runner. No actual provider IDs, tokens, auth secret or production upload. */
 test('N4.4c actual canonical ULC app builds once and binds every emitted public upload part',async()=>{
-  const {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata}=await import('./ulc-linz-release-upload-app-contract.mjs');
+  const {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflinePackageDependencies}=await import('./ulc-linz-release-upload-app-contract.mjs');
   const {renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,K04_STAGE_CALENDAR_RESTORE_GO}=await import('./ulc-linz-k04-canonical-release-adapter.mjs');
   const {randomUUID}=await import('node:crypto');
-  const {existsSync,readdirSync}=await import('node:fs');
+  const {existsSync,readdirSync,statSync}=await import('node:fs');
   const root=fileURLToPath(new URL('../',import.meta.url));
   const app=fileURLToPath(new URL('../apps/ulc-linz/',import.meta.url));
   const dir=mkdtempSync(join(tmpdir(),'ulc-n44c-'));
@@ -82,6 +82,10 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     const configs=renderK04CanonicalWorkerConfigs(offlineCanonicalInputs(sourceSha));
     const {production}=renderK04StageCalendarRestoreConfig({configs,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO});
     const targetSha256=assertOfflineCanonicalConfig(production,sourceSha);
+    const dependencyInventory=()=>expectedOfflinePackageDependencies(
+      JSON.parse(readFileSync(join(app,'package.json'),'utf8')),
+      name=>JSON.parse(readFileSync(join(app,'node_modules',name,'package.json'),'utf8')));
+    const expectedDependencies=dependencyInventory();
     const configBytes=JSON.stringify(production);
     writeFileSync(configPath,configBytes,{flag:'wx',mode:0o600});ownsConfig=true;
     const outfile=join(dir,'public-upload.bin');
@@ -92,8 +96,9 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     assert.match(String(build.stdout)+'\n'+String(build.stderr),/dry.run/i);
     assert.equal(readFileSync(configPath,'utf8'),configBytes,'config changed during compiler execution');
     clean();assert.equal(git('rev-parse','HEAD'),sourceSha);assert.equal(git('rev-parse','HEAD^{tree}'),treeSha);
-    const raw=readFileSync(outfile);
-    assert.ok(raw.length>0&&raw.length<=33*1024*1024,'actual upload exceeds public artifact limits');
+    const size=statSync(outfile).size;
+    assert.ok(size>0&&size<=33*1024*1024,'actual upload exceeds public artifact limits');
+    const raw=readFileSync(outfile);assert.equal(raw.length,size,'actual upload size changed');
     const first=raw.indexOf('\r\n');assert.ok(first>2&&first<=80);
     const boundary=raw.subarray(2,first).toString('ascii');
     const parse=(body,contentType)=>new Request('https://offline.invalid/',{method:'POST',headers:{'content-type':contentType},body}).formData();
@@ -101,25 +106,38 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     const field=f.get('metadata');assert.ok(field);
     const bytes=async v=>typeof v==='string'?Buffer.from(v):Buffer.from(await v.arrayBuffer());
     const metaBytes=await bytes(field),m=JSON.parse(metaBytes);
-    assertOfflineCanonicalMetadata(m,sourceSha);
+    assert.deepEqual(dependencyInventory(),expectedDependencies,'installed dependency inventory changed during build');
+    assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies);
     const approved={sourceSha,treeSha,targetSha256,metadataSha256:hash(metaBytes)};
     const artifact=capturePublicUpload(raw,approved),digest=hash(artifact);
     const check=inspectPublicUpload(artifact,approved,digest);
     assert.equal(check.allowsRelease,false);assert.equal(check.signatureVerified,false);
     assert.deepEqual([...f.keys()],check.parts.map(p=>p.name));
-    for(const p of check.parts)assert.deepEqual(await bytes(f.get(p.name)),p.bytes);
+    for(const p of check.parts){
+      const value=f.get(p.name);
+      assert.ok((await bytes(value)).equals(p.bytes),'independent parser public bytes differ');
+      if(p.filename!==null)assert.equal(value.type,p.type,'independent parser MIME differs');
+      else assert.equal(typeof value,'string');
+    }
     const main=check.parts.find(p=>p.name===m.main_module);
     assert.ok(main&&main.bytes.includes(Buffer.from('/api/health/canonical-build'))&&main.bytes.includes(Buffer.from('ulc-linz-k04-canonical')),'actual canonical app canary missing from compiled entrypoint');
     // No source/config path is passed to the replay function. Remove build
     // output and generated config before replay; never invoke Wrangler again.
     rmSync(configPath);ownsConfig=false;rmSync(outfile);
     const replay=await replayPublicUpload({artifact,approved,expectedSha256:digest});
-    assert.deepEqual(capturePublicUpload(replay.body,approved),artifact);
+    assert.ok(capturePublicUpload(replay.body,approved).equals(artifact),'replayed artifact differs');
     assert.equal(replay.publicPartParity,true);assert.equal(replay.providerUploadVerified,false);
     assert.equal(replay.allowsRelease,false);assert.equal(replay.deploymentAuthorized,false);
     const roundtrip=await parse(replay.body,replay.contentType);
     assert.deepEqual([...roundtrip.keys()],[...f.keys()]);
-    for(const p of check.parts)assert.deepEqual(await bytes(roundtrip.get(p.name)),p.bytes);
+    for(const p of check.parts){
+      const value=roundtrip.get(p.name),original=f.get(p.name);
+      assert.ok((await bytes(value)).equals(p.bytes),'independent parser public bytes differ');
+      if(p.filename!==null){
+        assert.equal(value.type,p.type,'replay MIME differs');
+        assert.equal(value.name,original.name,'replay filename differs in independent parser');
+      }else assert.equal(typeof value,'string');
+    }
     const changed=Buffer.from(artifact);changed[changed.length-1]^=1;
     assert.throws(()=>inspectPublicUpload(changed,approved,digest),/STOP/);
     for(const field of Object.keys(approved))assert.throws(()=>inspectPublicUpload(artifact,{...approved,[field]:'f'.repeat(approved[field].length)},digest),/STOP/);
@@ -130,3 +148,4 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
       wrangler:'4.121.0',builds:1,providerUploadVerified:false,allowsRelease:false}));
   }finally{if(ownsConfig)rmSync(configPath,{force:true});rmSync(dir,{recursive:true,force:true});}
 });
+

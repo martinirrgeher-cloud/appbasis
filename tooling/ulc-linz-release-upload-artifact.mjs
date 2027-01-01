@@ -14,11 +14,27 @@ const utf8=b=>new TextDecoder('utf-8',{fatal:true}).decode(b);
 function json(b){try{return JSON.parse(utf8(b));}catch{throw Error('ULC public upload artifact STOP: invalid JSON');}}
 function bounded(b,max=MAX){stop(Buffer.isBuffer(b)&&b.length>0&&b.length<=max,'missing or oversized bytes');return Buffer.from(b);}
 function headerText(b){stop(b.every(x=>x===13||x===10||(x>=32&&x<=126)),'non-ASCII multipart header');return b.toString('ascii');}
+// Wrangler 4.121.0 reports public npm dependency inventory. This is a
+// narrowly supported representation, not permission to accept other metadata.
+const packageName=v=>typeof v==='string'&&v.length<=214&&!/\s/.test(v)&&/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(v);
+const pinnedVersion=v=>typeof v==='string'&&v.length<=64&&!/\s/.test(v)&&/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(v);
+export function assertPublicPackageDependencies(rows){
+  stop(Array.isArray(rows)&&rows.length>0&&rows.length<=200,'invalid public dependency inventory');
+  const seen=new Set();
+  for(const row of rows){
+    stop(keys(row,['name','packageJsonVersion','installedVersion'])&&
+      packageName(row.name)&&pinnedVersion(row.packageJsonVersion)&&
+      row.installedVersion===row.packageJsonVersion&&!seen.has(row.name),
+      'invalid/duplicate or unpinned public package dependency');
+    seen.add(row.name);
+  }
+  return true;
+}
 // Explicitly small supported metadata subset for the offline pilot. Unknown
 // production features must be reviewed before expanding this contract.
 function metadata(raw){
   const m=json(raw);stop(raw.equals(Buffer.from(JSON.stringify(m))),'noncanonical or duplicate metadata');
-  const fields=new Set(['main_module','bindings','compatibility_date','compatibility_flags','keep_bindings','annotations','logpush','observability','placement','limits','tail_consumers']);
+  const fields=new Set(['main_module','bindings','compatibility_date','compatibility_flags','keep_bindings','annotations','logpush','observability','placement','limits','tail_consumers','package_dependencies']);
   stop(m&&typeof m==='object'&&!Array.isArray(m)&&Object.keys(m).every(k=>fields.has(k))&&moduleName(m.main_module),'unsupported metadata');
   stop(typeof m.compatibility_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(m.compatibility_date),'missing compatibility date');
   stop(Array.isArray(m.bindings)&&m.bindings.length<=MAX_PARTS,'invalid bindings');
@@ -26,6 +42,7 @@ function metadata(raw){
     stop(typeof b?.name==='string'&&/^[A-Z][A-Z0-9_]{0,127}$/.test(b.name)&&!names.has(b.name)&&!/(SECRET|TOKEN|PASSWORD|PRIVATE_KEY|DATABASE_URL)/i.test(b.name),'nonpublic or duplicate binding');names.add(b.name);
     stop((b.type==='plain_text'&&keys(b,['type','name','text'])&&typeof b.text==='string')||(b.type==='hyperdrive'&&keys(b,['type','name','id'])&&hex(b.id,32)),'unsupported/nonpublic binding');
   }
+  if(Object.hasOwn(m,'package_dependencies'))assertPublicPackageDependencies(m.package_dependencies);
   // Non-binding metadata is matched byte-for-byte to the independent pin.
   return m;
 }

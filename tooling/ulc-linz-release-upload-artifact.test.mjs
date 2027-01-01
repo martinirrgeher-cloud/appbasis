@@ -73,7 +73,7 @@ test('N4.4b rejects hidden non-ASCII header prefixes, injected header lines and 
  for(const filename of ['a\r\nContent-Type: text/plain','../../metadata.json','wrong.json'])assert.throws(()=>capturePublicUpload(multipart([{...parts[0],filename,type:'application/json'},...parts.slice(1)]),approved),/STOP/);
 });
 
-import {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata} from './ulc-linz-release-upload-app-contract.mjs';
+import {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflinePackageDependencies} from './ulc-linz-release-upload-app-contract.mjs';
 test('N4.4c independent offline canonical app metadata/config fence rejects semantic drift',()=>{
   const sha='a'.repeat(40), origin='https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev';
   const cfg={$schema:'./node_modules/wrangler/config-schema.json',name:'appbasis-ulc-linz-production',main:'./worker/canonical-protected.ts',
@@ -86,16 +86,60 @@ test('N4.4c independent offline canonical app metadata/config fence rejects sema
   assert.ok([...inputs.productionBindings,...inputs.stageBindings].filter(x=>x.type==='secret_text').every(x=>Object.keys(x).length===2));
   for(const delta of [{name:'other'},{main:'./worker/index.ts'},{keep_vars:false},{routes:[]},{vars:{...cfg.vars,EXTRA:'x'}},{hyperdrive:cfg.hyperdrive.slice(0,1)}])
     assert.throws(()=>assertOfflineCanonicalConfig({...cfg,...delta},sha));
+  const dependencies=expectedOfflinePackageDependencies({
+    name:'@appbasis/app-ulc-linz',dependencies:{'@appbasis/identity':'workspace:*',hono:'4.13.1'},
+    devDependencies:{'@types/node':'24.13.3',typescript:'5.9.3',vitest:'4.1.10'}},
+    name=>({name,version:{hono:'4.13.1','@types/node':'24.13.3',typescript:'5.9.3',vitest:'4.1.10'}[name]}));
   const m={main_module:'canonical-protected.js',compatibility_date:cfg.compatibility_date,compatibility_flags:cfg.compatibility_flags,
-    keep_bindings:['plain_text','json','secret_text'],
+    keep_bindings:['plain_text','json','secret_text','secret_key'],annotations:{},package_dependencies:dependencies,
     bindings:[{type:'plain_text',name:'APPBASIS_BASE_URL',text:origin},{type:'plain_text',name:'APPBASIS_BUILD_SHA',text:sha},
       {type:'hyperdrive',name:'HYPERDRIVE',id:'1'.repeat(32)},{type:'hyperdrive',name:'SECURITY_LOG_HYPERDRIVE',id:'2'.repeat(32)}]};
-  assert.equal(assertOfflineCanonicalMetadata(m,sha),true);
-  assert.equal(assertOfflineCanonicalMetadata({...m,bindings:[...m.bindings].reverse()},sha),true);
+  assert.equal(assertOfflineCanonicalMetadata(m,sha,dependencies),true);
+  assert.equal(assertOfflineCanonicalMetadata({...m,bindings:[...m.bindings].reverse(),package_dependencies:[...dependencies].reverse()},sha,dependencies),true);
   for(const delta of [{main_module:'index.js'},{compatibility_date:'2026-08-20'},{compatibility_flags:[]},{keep_bindings:['secret_text']},
-    {keep_bindings:[...m.keep_bindings,'unknown']},{bindings:m.bindings.slice(0,3)},{bindings:[...m.bindings,m.bindings[0]]},
+    {keep_bindings:[...m.keep_bindings,'unknown']},{keep_bindings:m.keep_bindings.slice(0,3)},{keep_bindings:[...m.keep_bindings,'secret_key']},{bindings:m.bindings.slice(0,3)},{bindings:[...m.bindings,m.bindings[0]]},
     {bindings:m.bindings.map((b,i)=>i===2?{...b,id:'9'.repeat(32)}:b)},{bindings:m.bindings.map((b,i)=>i===1?{...b,text:'b'.repeat(40)}:b)},
     {bindings:[...m.bindings,{name:'BETTER_AUTH_SECRET',type:'secret_text',text:'not-allowed'}]},
-    {observability:{enabled:true}},{annotations:{extra:'x'}},{unknown:true}])
-    assert.throws(()=>assertOfflineCanonicalMetadata({...m,...delta},sha));
+    {observability:{enabled:true}},{annotations:{extra:'x'}},{annotations:undefined},{unknown:true},
+    {package_dependencies:undefined},{package_dependencies:dependencies.slice(1)},{package_dependencies:[...dependencies,dependencies[0]]},
+    {package_dependencies:dependencies.map((d,i)=>i===0?{...d,installedVersion:'0.0.1'}:d)},
+    {package_dependencies:dependencies.map((d,i)=>i===0?{...d,installedVersion:'0.0.1',packageJsonVersion:'0.0.1'}:d)},
+    {package_dependencies:[...dependencies,{name:'extra',packageJsonVersion:'1.0.0',installedVersion:'1.0.0'}]}])
+    assert.throws(()=>assertOfflineCanonicalMetadata({...m,...delta},sha,dependencies));
+});
+
+
+
+test('N4.4c independent dependency inventory fails closed for missing/unpinned/ambiguous installed manifests',()=>{
+  const base={name:'@appbasis/app-ulc-linz',dependencies:{hono:'4.13.1','@appbasis/identity':'workspace:*'},devDependencies:{}};
+  const read=name=>({name,version:'4.13.1'});
+  assert.deepEqual(expectedOfflinePackageDependencies(base,read),[{name:'hono',packageJsonVersion:'4.13.1',installedVersion:'4.13.1'}]);
+  for(const delta of [{name:'other'},{dependencies:{hono:'^4.13.1'}},{dependencies:{hono:'file:../hono'}},
+    {dependencies:{hono:'4.13.1','../unsafe':'1.0.0'}},{dependencies:{'other':'workspace:*'}},
+    {devDependencies:{hono:'4.13.1'}},{dependencies:{}},{devDependencies:null}])
+    assert.throws(()=>expectedOfflinePackageDependencies({...base,...delta},read));
+  for(const bad of [()=>null,()=>({name:'other',version:'4.13.1'}),()=>({name:'hono',version:'4.13.2'}),()=>{throw Error('missing');}])
+    assert.throws(()=>expectedOfflinePackageDependencies(base,bad));
+});
+
+test('N4.4c public dependency metadata is byte-bound and schema-checked even with a matching fresh candidate pin',async()=>{
+  const row={name:'hono',packageJsonVersion:'4.13.1',installedVersion:'4.13.1'};
+  const pack=rows=>{
+    const bytes=Buffer.from(JSON.stringify({...meta,package_dependencies:rows}));
+    return {raw:multipart([{...parts[0],bytes},...parts.slice(1)]),pin:{...approved,metadataSha256:hash(bytes)},bytes};
+  };
+  const good=pack([row]),artifact=capturePublicUpload(good.raw,good.pin),digest=hash(artifact);
+  const replay=await replayPublicUpload({artifact,approved:good.pin,expectedSha256:digest});
+  assert.deepEqual(capturePublicUpload(replay.body,good.pin),artifact);
+  assert.deepEqual(inspectPublicUpload(artifact,good.pin,digest).parts[0].bytes,good.bytes);
+  const drift=pack([{...row,packageJsonVersion:'4.13.2',installedVersion:'4.13.2'}]);
+  assert.throws(()=>capturePublicUpload(drift.raw,good.pin),/STOP/);
+  assert.throws(()=>inspectPublicUpload(capturePublicUpload(drift.raw,drift.pin),drift.pin,digest),/STOP/);
+  for(const rows of [null,{},[],[row,row],[{...row,installedVersion:'4.13.2'}],
+    [{...row,packageJsonVersion:'^4.13.1'}],[{...row,name:'../unsafe'}],
+    [{...row,name:'https://example.invalid/package'}],[{...row,secret:'synthetic'}],
+    [{...row,installedVersion:'4.13.1\n'}],[{...row,name:'hono\n'}],
+    [{...row,packageJsonVersion:'4.13.1\n',installedVersion:'4.13.1\n'}],Array.from({length:201},(_,i)=>({...row,name:'pkg'+i}))]){
+    const bad=pack(rows);assert.throws(()=>capturePublicUpload(bad.raw,bad.pin),/STOP/);
+  }
 });

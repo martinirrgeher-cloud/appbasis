@@ -92,3 +92,33 @@ inferred from synthetic tests or a green job alone.
 No protected signer, production approval, actual provider request, secret
 insertion, release-ledger transition, deployment or migration is authorized.
 The protected operator and existing workflow files remain unchanged.
+
+
+
+### N4.4c metadata correction (CI #7724)
+
+The real-app build succeeded but the semantic fence correctly rejected a field
+not in the synthetic fixture. The pinned Wrangler 4.121.0 source
+(`packages/deploy-helpers/src/deploy/versions-upload.ts`,
+`helpers/create-worker-upload-form.ts` and `helpers/package-dependencies.ts`)
+shows that versions upload includes `package_dependencies` by default when
+the project has installed dependencies. Keep this public metadata in the
+artifact, rather than strip or disable instrumentation.
+
+The parser permits only a bounded, unique list of strictly shaped public
+npm names and identical exact declared/installed version pins. The app fence
+independently derives the complete expected list from its checked-out package
+manifest and direct installed package manifests before compilation, checks the
+installed inventory again afterwards, and compares it exactly before creating
+the metadata byte pin. Only the existing `@appbasis/*` workspace declarations
+with `workspace:*` are excluded; unknown ranges, missing installations, extra
+entries, duplicate names, altered versions or unexpected fields stop. This is
+not proof that installed package contents were independently signed.
+
+Pinned versions upload also always retains both secret kinds, in addition to
+plain_text and json when keep_vars is set; all four kinds and empty annotations
+are now mandatory for this actual app case. No secret values may enter the
+public artifact. Non-versioned logpush and observability must not appear.
+Regression tests cover missing/changed/extra inventory, invalid shapes,
+independent installed-manifest drift, byte pin and replay. No production config
+or provider changes, and no new workflow.

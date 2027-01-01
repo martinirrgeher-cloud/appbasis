@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {isDeepStrictEqual} from 'node:util';
 const exact=(actual,expected,message)=>assert.ok(isDeepStrictEqual(actual,expected),message||'unexpected metadata value');
 import {createHash} from 'node:crypto';
+import {assertPublicPackageDependencies} from './ulc-linz-release-upload-artifact.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const SHA=/^[a-f0-9]{40}$/;
 const ORIGIN='https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev';
@@ -38,14 +39,44 @@ export function assertOfflineCanonicalConfig(config,sourceSha){
   return hash(Buffer.from(JSON.stringify(config)));
 }
 const byName=(a,b)=>a.name<b.name?-1:a.name>b.name?1:0;
+// Construct the independent public inventory from the checked-out manifest
+// and direct installed package manifests, never from Wrangler's upload bytes.
+// Wrangler skips workspace dependencies. Reject any other non-exact version
+// spec rather than silently filtering a dependency or accepting mutable ranges.
+export function expectedOfflinePackageDependencies(manifest,readInstalled){
+  assert.equal(manifest?.name,'@appbasis/app-ulc-linz','wrong application manifest');
+  const result=[],seen=new Set();
+  for(const group of ['dependencies','devDependencies']){
+    const deps=manifest[group];
+    assert.ok(deps&&typeof deps==='object'&&!Array.isArray(deps),'missing dependency group');
+    for(const [name,version] of Object.entries(deps)){
+      assert.ok(!seen.has(name),'ambiguous dependency declaration');seen.add(name);
+      if(version==='workspace:*'){
+        assert.ok(/^@appbasis\/[a-z0-9][a-z0-9-]*$/.test(name)&&!/\s/.test(name),'unexpected workspace dependency');
+        continue;
+      }
+      // Validate before passing a name to the filesystem reader.
+      assertPublicPackageDependencies([{name,packageJsonVersion:version,installedVersion:version}]);
+      const installed=readInstalled(name);
+      assert.ok(installed?.name===name&&installed.version===version,'installed dependency differs from exact manifest pin');
+      result.push({name,packageJsonVersion:version,installedVersion:installed.version});
+    }
+  }
+  assertPublicPackageDependencies(result);
+  return result.sort(byName);
+}
 // Do NOT accept arbitrary fields just because they came from the compiler.
 // The byte pin is minted only after checking against independently specified
 // binding values and metadata semantics. It is an offline candidate pin only.
-export function assertOfflineCanonicalMetadata(m,sourceSha){
+export function assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies){
   assert.match(sourceSha,SHA);
   assert.ok(m&&typeof m==='object'&&!Array.isArray(m));
-  const allowed=['main_module','bindings','compatibility_date','compatibility_flags','keep_bindings','logpush','observability','annotations','tail_consumers'];
-  assert.ok(Object.keys(m).every(k=>allowed.includes(k)),'unexpected actual metadata field');
+  const allowed=['main_module','bindings','compatibility_date','compatibility_flags','keep_bindings','annotations','tail_consumers','package_dependencies'];
+  const unknown=Object.keys(m).filter(k=>!allowed.includes(k));
+  assert.equal(unknown.length,0,'unexpected actual metadata field count');
+  assertPublicPackageDependencies(expectedDependencies);
+  assertPublicPackageDependencies(m.package_dependencies);
+  exact([...m.package_dependencies].sort(byName),[...expectedDependencies].sort(byName),'unexpected actual public package dependency inventory');
   assert.equal(m.main_module,'canonical-protected.js');
   assert.equal(m.compatibility_date,'2026-08-21');
   exact(m.compatibility_flags,['nodejs_compat']);
@@ -56,16 +87,12 @@ export function assertOfflineCanonicalMetadata(m,sourceSha){
     {type:'hyperdrive',name:'HYPERDRIVE',id:HYPERDRIVE},
     {type:'hyperdrive',name:'SECURITY_LOG_HYPERDRIVE',id:AUDIT},
   ],'unexpected actual public bindings');
-  // Wrangler may additionally preserve existing secret kinds for versions
-  // upload. No secret payload is permitted; keep_vars must retain both kinds.
-  const k=m.keep_bindings;
-  assert.ok(Array.isArray(k)&&new Set(k).size===k.length&&
-    k.includes('plain_text')&&k.includes('json')&&
-    k.every(x=>['plain_text','json','secret_text','secret_key'].includes(x)),
-    'unexpected keep_bindings policy');
-  if(Object.hasOwn(m,'logpush'))assert.equal(m.logpush,false);
-  if(Object.hasOwn(m,'observability'))exact(m.observability,{enabled:false});
-  if(Object.hasOwn(m,'annotations'))exact(m.annotations,{});
+  // Pinned versions-upload always retains both secret kinds in addition to
+  // keep_vars. No secret payload is permitted; retention metadata is exact.
+  assert.ok(Array.isArray(m.keep_bindings),'missing keep_bindings policy');
+  exact([...m.keep_bindings].sort(),['json','plain_text','secret_key','secret_text'],'unexpected keep_bindings policy');
+  exact(m.annotations,{});
   if(Object.hasOwn(m,'tail_consumers'))exact(m.tail_consumers,[]);
   return true;
 }
+
