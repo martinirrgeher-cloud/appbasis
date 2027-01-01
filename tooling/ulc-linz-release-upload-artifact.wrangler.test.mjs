@@ -11,6 +11,8 @@ import {capturePublicUpload,inspectPublicUpload,replayPublicUpload,admitProducti
 import {prepareSigningInputs} from './ulc-linz-release-signing-inputs.mjs';
 import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs} from './ulc-linz-release-signing-provision.mjs';
 import {syntheticProvisionFixture} from './ulc-linz-release-signing-provision.fixture.mjs';
+import {inspectSigningApprovalDelivery} from './ulc-linz-release-signing-approval.mjs';
+import {syntheticApprovalFixture} from './ulc-linz-release-signing-approval.fixture.mjs';
 import {canonicalLegacyTransitionSubject,LEGACY_TRANSITION_KIND} from './ulc-linz-release-transition-contract.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const reference=fileURLToPath(new URL('../apps/reference/',import.meta.url));
@@ -228,6 +230,25 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
       intentSha256:buildInput.intentSha256,grantSha256:buildInput.grantSha256,policySha256:buildInput.policySha256,
       unsignedSubjects:2,builds:1,policyAuthenticated:false,legacyObservationAuthenticated:false,signatureVerified:false,
       runEvidenceVerified:false,allowsRelease:false}));
+    // N4.4g: same actual app artifact, synthetic owner approval records
+    // and both active signer runs. No real approval or authenticated readback.
+    const buildApproval=syntheticApprovalFixture(buildProvision,signingPolicy,now);
+    const legacyApproval=syntheticApprovalFixture(legacyProvision,signingPolicy,now);
+    const delivered=inspectSigningApprovalDelivery({...buildApproval,inputs:{legacyObservation:buildProvision.legacyObservation,artifact,productionConfig:production}});
+    const legacyDelivered=inspectSigningApprovalDelivery({...legacyApproval,inputs:{legacyObservation:legacyProvision.legacyObservation,artifact,productionConfig:production}});
+    assert.deepEqual(delivered.unsigned,buildInput);assert.deepEqual(legacyDelivered.unsigned,legacyInput);
+    assert.equal(delivered.receiptSha256,legacyDelivered.receiptSha256);
+    assert.equal(delivered.approvalReadVerified,false);assert.equal(delivered.activeRunReadVerified,false);
+    assert.equal(delivered.consumptionVerified,false);assert.equal(delivered.signatureVerified,false);
+    assert.throws(()=>inspectSigningApprovalDelivery({...buildApproval,directComment:{...buildApproval.directComment,body:buildApproval.directComment.body+' '},
+      inputs:{legacyObservation:buildProvision.legacyObservation,artifact,productionConfig:production}}),/STOP/);
+    console.log('N4_SYNTHETIC_PROTECTED_APPROVAL_DELIVERY_PASS '+JSON.stringify({
+      sourceSha,treeSha,workerArtifactSha256:digest,artifactBytes:artifact.length,metadataSha256:prepared.metadataSha256,
+      publicUploadTargetSha256:prepared.publicUploadTargetSha256,legacyAnchorSha256:legacyInput.subjectSha256,
+      intentSha256:buildInput.intentSha256,grantSha256:buildInput.grantSha256,policySha256:buildInput.policySha256,
+      approvalReceiptSha256:delivered.receiptSha256,unsignedSubjects:2,builds:1,
+      approvalReadVerified:false,activeRunReadVerified:false,consumptionVerified:false,policyAuthenticated:false,
+      signatureVerified:false,runEvidenceVerified:false,allowsRelease:false}));
     // Only public digests and the exact part inventory survive in CI logs.
     console.log('N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS '+JSON.stringify({
       ...approved,workerArtifactSha256:digest,artifactBytes:artifact.length,

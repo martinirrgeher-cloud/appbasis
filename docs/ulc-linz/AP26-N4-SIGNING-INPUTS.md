@@ -119,3 +119,72 @@ prints `N4_SYNTHETIC_PROTECTED_POLICY_PROVISION_PASS` (public digests only).
 Fixtures exercise the two phases, invalid input/pin/context/expiry/observation
 and exact reconstruction for the existing N4.4e verifier. No actual
 credentials, genuine signatures or provider transport are used.
+
+## AP26.N4.4g – bounded owner approval delivery (source-only)
+
+The future grant channel is a **dedicated, open, locked issue** in the exact
+repository, created by the independently pinned repository owner. No issue,
+comment, secret or workflow is created/configured by this source slice.
+A separate protected canonical JSON value
+`ULC_N4_SIGNING_APPROVAL_CHANNEL` and independently approved
+`ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256` bind format
+`ulc-n44g-approval-channel-v1`, repositoryId, ownerId, ownerLogin, issueId,
+issueNumber and the exact protected intentSha256. The fixed repository and
+owner numeric GitHub IDs must match. No caller-supplied URL, fallback grant,
+repository, credential or clock is accepted by the runtime adapter.
+
+The owner approval comment begins with `ULC_N4_SIGNING_APPROVAL_V1` and a
+single newline; the rest is exact canonical JSON with format
+`ulc-n44g-owner-approval-v1`, grantJson (the exact N4.4f grant JSON string)
+and grantSha256. Only public digests, run IDs and timestamps belong in the
+grant. **Do not post the static intent, secret values, tokens, private data
+or raw artifacts to GitHub.** The authorized operator independently approves
+the grant and final policy digest; a candidate-generated hash is not approval.
+The dedicated channel is for exactly one grant; missing, malformed, ambiguous,
+foreign or paginated/incomplete inventories stop. No selection of a newest
+comment or historical fallback. Authenticated owner ID/login/type and OWNER
+association, no GitHub App author, repository/issue/comment URL and numeric
+identity, unedited visible timestamps, approval/posting chronology and expiry
+are required. The approval is posted within 30 seconds of its claimed approval
+instant (GitHub timestamp rounding allowed), and the previous five-minute
+observation-to-grant-expiry limit still applies.
+
+The existing bounded authenticated GitHub GET reader reads the issue and
+complete bounded comment inventory, both independently pinned active first
+attempt signer runs and their jobs, the exact comment by ID, and the final
+issue/comment inventory. It refuses redirects, non-GET operations, malformed
+responses or drift. Signer workflow/controller, repository, actor and
+triggering actor, main branch, exact job inventory, ordered successful
+prerequisites, currently active approved signing step and claim chronology
+must match. The existing N4.4f adapter binds the exact legacy observation
+predicate, artifact/config and reconstructed v1 policy. Either two overlapping
+runs or a single coordinated run/job can prepare the two distinct subjects.
+The source adapter is not wired to a workflow; a missing approval stops
+immediately. A future operator-controlled bounded wait/delivery sequence
+inside the signing step still requires separate authorization.
+
+The result includes a public digest-only receipt binding the channel,
+comment ID/body digest, grant/policy and actual run/job IDs. The runtime
+adapter may assert that the authenticated GET reads succeeded; it does not
+authenticate the static protected environment or supplied live observation,
+verify a real signature, prove completed signer runs or authorize release.
+Synthetic fixture inspection never asserts authenticated reads.
+
+**Replay/immutability limits:** exact run/attempt/intent/observation/time
+binding prevents foreign or expired grant reuse, and repeated reads must
+have the same receipt for an unchanged grant. Two snapshots and direct
+read detect visible edits or deletion during delivery. GitHub comments are
+not immutable storage: edits within REST timestamp precision, or deletion
+before the first read, cannot be ruled out by this mechanism. Readback is a
+point-in-time observation, not an atomic pre-signing fence. A repeated
+read of the same unexpired grant is intentionally idempotent and
+`consumptionVerified` stays false. Durable single-use/retained receipt and
+post-signing readback must be bound before any real signing authorization;
+do not infer them from this synthetic slice.
+
+The unchanged isolated B21 suite reuses the actual one-build artifact and
+prints `N4_SYNTHETIC_PROTECTED_APPROVAL_DELIVERY_PASS` matching the N4.4f
+intent/grant/policy digest and artifact. Pure fixture and synthetic GET
+transport tests cover foreign/edited/ambiguous/missing/stale grants, wrong
+runs/jobs/steps, alternate grant sources and changed direct read; no real
+approval, genuine signature or protected production mutation is performed.

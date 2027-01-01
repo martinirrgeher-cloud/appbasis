@@ -458,3 +458,121 @@ test('N4.4f runtime adapter ignores caller policy/environment/clock and fails cl
     assert.throws(()=>prepareProvisionedSigningInputs(f),/STOP: DISPATCH/);
   }finally{if(prior!==undefined)process.env.ULC_N4_SIGNING_CONFIRMATION=prior;}
 });
+
+import {inspectSigningApprovalDelivery} from './ulc-linz-release-signing-approval.mjs';
+import {readProtectedSigningApproval} from './ulc-linz-release-github-evidence.mjs';
+import {syntheticApprovalFixture} from './ulc-linz-release-signing-approval.fixture.mjs';
+function approvalFixture(kind='build',now=signNow){
+  const f=signingFixture(),p=structuredClone(f.p),shift=now-signNow;
+  for(const field of ['legacyObservedAt','buildIssuedAt','buildExpiresAt'])p[field]=new Date(Date.parse(p[field])+shift).toISOString();
+  const provision=syntheticProvisionFixture(p,kind,now,f.inputs.legacyAnchorBytes),a=syntheticApprovalFixture(provision,p,now);
+  return {...a,inputs:{legacyObservation:provision.legacyObservation,artifact:f.inputs.artifact,productionConfig:f.inputs.productionConfig},provision};
+}
+test('N4.4g exact owner approval, stable issue/comment receipt and both active run/job steps bind unchanged unsigned inputs',()=>{
+  const results=[];
+  for(const kind of ['legacy','build']){
+    const f=approvalFixture(kind),v=inspectSigningApprovalDelivery(f),u=inspectProvisionedSigningInputs({...f.inputs,environment:f.provision.environment,now:f.now});
+    assert.deepEqual(v.unsigned,u);
+    assert.equal(v.receipt.policySha256,u.policySha256);
+    assert.equal(v.receipt.commentId,12345679);
+    for(const flag of ['approvalReadVerified','activeRunReadVerified','policyAuthenticated','signatureVerified','runEvidenceVerified','consumptionVerified','allowsRelease','deploymentAuthorized'])assert.equal(v[flag],false);
+    assert.equal(inspectSigningApprovalDelivery(f).receiptSha256,v.receiptSha256); // idempotent read, NOT durable consumption
+    results.push(v);
+  }
+  assert.equal(results[0].receiptSha256,results[1].receiptSha256);
+});
+test('N4.4g foreign identity, changed/deleted/ambiguous approval, stale or cross-run replay and inactive jobs fail closed',()=>{
+  const allRows=f=>[f.firstComments[0],f.directComment,f.lastComments[0]];
+  for(const mutate of [
+    f=>{f.environment.ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256='a'.repeat(64);},
+    f=>{f.environment.ULC_N4_SIGNING_GRANT=f.provision.environment.ULC_N4_SIGNING_GRANT;},
+    f=>{f.environment.GITHUB_ACTOR='other';},
+    f=>{f.environment.GITHUB_RUN_ATTEMPT='2';},
+    f=>{f.environment.GITHUB_RUN_ID='999';},
+    f=>{f.firstIssue.locked=false;},
+    f=>{f.firstIssue.id++;},
+    f=>{f.firstIssue.state='closed';},
+    f=>{f.firstIssue.pull_request={};},
+    f=>{f.firstIssue.comments=100;},
+    f=>{f.firstComments=[];},
+    f=>{f.lastComments=[];f.lastIssue.comments=0;},
+    f=>{f.firstComments.push({...f.firstComments[0],id:99});f.firstIssue.comments=2;},
+    f=>{f.firstComments.push({...f.firstComments[0]});f.firstIssue.comments=2;},
+    f=>{f.firstComments[0].user.id++;},
+    f=>{f.firstComments[0].user.login='other';},
+    f=>{f.firstComments[0].author_association='MEMBER';},
+    f=>{f.firstComments[0].performed_via_github_app={id:1};},
+    f=>{f.firstComments[0].issue_url='https://api.github.com/repos/other/repo/issues/1';},
+    f=>{f.firstComments[0].updated_at=signAt(1000);},
+    f=>{f.directComment.id++;f.directComment.url=f.directComment.url.replace(/\d+$/,'12345680');},
+    f=>{f.directComment.body+=' ';},
+    f=>{f.lastComments[0].body+=' ';},
+    f=>{for(const r of allRows(f)){r.created_at=signAt(-40000);r.updated_at=r.created_at;}},
+    f=>{for(const r of allRows(f)){r.created_at=signAt(1000);r.updated_at=r.created_at;}},
+    f=>{for(const r of allRows(f)){r.body=r.body.replace(/"grantSha256":"[a-f0-9]+"/,'"grantSha256":"'+'f'.repeat(64)+'"');}},
+    f=>{f.now=signNow+10000;},
+    f=>{f.records.build.run.run_attempt=2;},
+    f=>{f.records.build.run.status='completed';f.records.build.run.conclusion='success';},
+    f=>{f.records.build.run.triggering_actor.login='other';},
+    f=>{f.records.legacy.run.repository.id++;},
+    f=>{f.records.build.run.head_sha='e'.repeat(40);},
+    f=>{f.records.build.run.workflow_id++;},
+    f=>{f.records.build.inventory.total_count++;},
+    f=>{f.records.build.inventory.jobs[0].status='completed';},
+    f=>{f.records.build.inventory.jobs[0].run_attempt=2;},
+    f=>{f.records.build.inventory.jobs[0].run_id++;},
+    f=>{f.records.build.inventory.jobs[0].steps[0].conclusion='failure';},
+    f=>{f.records.build.inventory.jobs[0].steps[1].status='completed';},
+    f=>{f.records.build.inventory.jobs[0].steps[1].started_at=signAt(-1000);},
+    f=>{f.inputs.legacyObservation.predicate.observedAt=signAt(-3000);},
+    f=>{f.inputs.artifact=Buffer.concat([f.inputs.artifact,Buffer.from('x')]);},
+  ]){const f=approvalFixture();mutate(f);assert.throws(()=>inspectSigningApprovalDelivery(f),/STOP/);}
+});
+test('N4.4g protected adapter uses bounded authenticated GET only, rejects alternate grant source and changed direct read (synthetic transport)',async t=>{
+  const f=approvalFixture('build',Date.now()),prior={};
+  const env={...f.environment,GH_TOKEN:'fixture-token-not-real'};
+  for(const k of [...Object.keys(env),'ULC_N4_SIGNING_GRANT','ULC_N4_SIGNING_GRANT_SHA256']){
+    prior[k]=process.env[k];
+    if(env[k]===undefined)delete process.env[k];else process.env[k]=env[k];
+  }
+  const api='https://api.github.com/repos/martinirrgeher-cloud/appbasis',path='/issues/'+f.firstIssue.number,
+    direct='/issues/comments/'+f.directComment.id,calls=[];
+  let changed=false;
+  const fetchMock=t.mock.method(globalThis,'fetch',async (url,options)=>{
+    assert.equal(options.method,'GET');assert.equal(options.redirect,'error');assert.equal(options.headers.Authorization,'Bearer fixture-token-not-real');
+    assert.ok(url.startsWith(api+'/'));const key=url.slice(api.length);calls.push(key);
+    let response;
+    if(key===path)response=f.firstIssue;
+    else if(key===path+'/comments?per_page=100&page=1')response=f.firstComments;
+    else if(key===direct)response=changed?{...f.directComment,body:f.directComment.body+' '}:f.directComment;
+    else{
+      const m=/^\/actions\/runs\/(\d+)(\/jobs\?per_page=100&page=1)?$/.exec(key);assert.ok(m);
+      const record=Object.values(f.records).find(x=>x.run.id===Number(m[1]));assert.ok(record);
+      response=m[2]?record.inventory:record.run;
+    }
+    return new Response(JSON.stringify(response),{status:200});
+  });
+  try{
+    const v=await readProtectedSigningApproval({...f.inputs,environment:{},now:0});
+    assert.equal(v.approvalReadVerified,true);assert.equal(v.activeRunReadVerified,true);assert.equal(v.consumptionVerified,false);
+    assert.equal(v.signatureVerified,false);assert.equal(v.policyAuthenticated,false);
+    assert.equal(calls.length,9);assert.equal(calls.filter(x=>x===path).length,2);
+    changed=true;await assert.rejects(()=>readProtectedSigningApproval(f.inputs),/STOP/);
+    const count=calls.length;process.env.ULC_N4_SIGNING_GRANT='foreign';
+    await assert.rejects(()=>readProtectedSigningApproval(f.inputs),/STOP: FOREIGN_GRANT_SOURCE/);assert.equal(calls.length,count);
+  }finally{fetchMock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+test('N4.4g coordinated single run can prepare both subjects with one approval and identical receipt',()=>{
+  const f=signingFixture(),p=structuredClone(f.p);
+  p.buildSigner=structuredClone(p.legacySigner);
+  const a=kind=>{
+    const provision=syntheticProvisionFixture(p,kind,f.now,f.inputs.legacyAnchorBytes),records=syntheticApprovalFixture(provision,p,f.now);
+    return inspectSigningApprovalDelivery({...records,inputs:{legacyObservation:provision.legacyObservation,artifact:f.inputs.artifact,productionConfig:f.inputs.productionConfig}});
+  };
+  const legacy=a('legacy'),build=a('build');
+  assert.equal(legacy.receiptSha256,build.receiptSha256);
+  assert.equal(build.receipt.legacyRunId,build.receipt.buildRunId);
+  assert.equal(build.receipt.legacyJobId,build.receipt.buildJobId);
+  assert.notEqual(legacy.unsigned.subjectSha256,build.unsigned.subjectSha256);
+  assert.equal(build.consumptionVerified,false);
+});

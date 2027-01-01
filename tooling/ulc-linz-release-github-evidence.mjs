@@ -6,6 +6,7 @@ import { verifyReleaseAttestations, inspectStandaloneBuildAttestation, verifySta
   inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation } from "./ulc-linz-release-attested-inputs.mjs";
 import {prepareSigningInputs} from "./ulc-linz-release-signing-inputs.mjs";
 import {isDeepStrictEqual} from "node:util";
+import {snapshotSigningApprovalEnvironment,readSigningApprovalChannel,inspectSigningApprovalCandidate,inspectSigningApprovalDelivery} from "./ulc-linz-release-signing-approval.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462;
 const API="https://api.github.com/repos/"+REPO;
@@ -391,4 +392,30 @@ export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,bu
   const [legacyRecords,buildRecords]=await Promise.all([readRun(prepared.legacy.signer.runId),readRun(prepared.build.signer.runId)]);
   const evidence=inspectSignerRun({prepared,legacy,build,records:{legacy:legacyRecords,build:buildRecords},now:Date.now()});
   return freeze({...evidence,signatureVerified:true,runEvidenceVerified:true});
+}
+
+// N4.4g future protected delivery. No injected HTTP, clock, env, token,
+// approval record or trust verdict; no network writes. A point-in-time
+// authenticated read is not durable consumption or a pre-mutation fence.
+export async function readProtectedSigningApproval({legacyObservation,artifact,productionConfig}){
+  const environment=snapshotSigningApprovalEnvironment(process.env),channel=readSigningApprovalChannel(environment);
+  stop(Buffer.isBuffer(artifact)&&artifact.length>0&&artifact.length<=32*1024*1024&&
+    Buffer.isBuffer(legacyObservation?.subjectBytes)&&legacyObservation.subjectBytes.length>0&&legacyObservation.subjectBytes.length<=65536,"signing approval input sizes");
+  const inputs={artifact:Buffer.from(artifact),productionConfig:structuredClone(productionConfig),
+    legacyObservation:{...structuredClone(legacyObservation),subjectBytes:Buffer.from(legacyObservation.subjectBytes)}};
+  const read=reader(process.env.GH_TOKEN),path="/issues/"+channel.issueNumber;
+  const list=()=>read(path+"/comments?per_page=100&page=1");
+  const [firstIssue,firstComments]=await Promise.all([read(path),list()]);
+  const first=inspectSigningApprovalCandidate({environment,issue:firstIssue,comments:firstComments,inputs,now:Date.now()});
+  const getRun=async runId=>{
+    stop(id(runId),"invalid signer run ID");
+    const [run,inventory]=await Promise.all([read("/actions/runs/"+runId),read("/actions/runs/"+runId+"/jobs?per_page=100&page=1")]);
+    return {run,inventory};
+  };
+  const lp=first.policy.legacySigner,bp=first.policy.buildSigner;
+  const legacyPromise=getRun(lp.runId),buildPromise=lp.runId===bp.runId?legacyPromise:getRun(bp.runId);
+  const [legacy,build]=await Promise.all([legacyPromise,buildPromise]);
+  const [directComment,lastIssue,lastComments]=await Promise.all([read("/issues/comments/"+first.receipt.commentId),read(path),list()]);
+  const result=inspectSigningApprovalDelivery({environment,firstIssue,firstComments,directComment,lastIssue,lastComments,records:{legacy,build},inputs,now:Date.now()});
+  return freeze({...result,approvalReadVerified:true,activeRunReadVerified:true});
 }
