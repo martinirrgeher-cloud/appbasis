@@ -373,3 +373,65 @@ the real signing job. The completed signature evidence must then be
 bound to the actual existing production preflight, provider write fences
 and independent activation/readback/receipt publication. No existing
 production path is made eligible by this source-only foundation.
+
+### N4.6 protected owner dispatch and encrypted reservation retention
+
+The owner authorized publishing encrypted GitHub Actions artifacts (the
+repository is public). The new reservation protocol uses a random 256-bit
+key in protected environment secret `ULC_N4_RETENTION_KEY`, encoded as
+64 lowercase hexadecimal characters. Do not generate or print a live
+key in CI or place it in any repository artifact. The implementation uses
+HKDF-SHA-256 (fresh 256-bit salt) plus AES-256-GCM (fresh 96-bit nonce,
+128-bit authentication tag), and authenticates the fixed repository ID,
+exact Main/controller SHA, signer run ID, signer job ID, legacy anchor
+SHA-256 and independently pinned canonical reservation SHA-256. No
+plaintext, key or unredacted exception is written to the public archive.
+
+The proposed protected owner dispatch confirmation is
+`ULC-N4-RELEASE-SIGN:<exact-main-sha>:<protected-intent-sha256>`.
+The reviewed existing workflow must set the exact run display title from
+that input. The private intent and independently pinned digest still
+originate inside the protected environment. The real adapter double-reads
+the owner/triggering actor, run title, Main, attempt, active reservation
+step, and exact job inventory using GitHub API. It derives the bounded
+private grant after the authenticated live observation, rather than
+assuming an environment secret can be updated while the job is running.
+The same immutable intent pins both distinct unsigned subjects, candidate,
+metadata, target and signer rule. A separate receipt format distinguishes
+owner dispatch approval from the old locked-comment protocol; its original
+dispatch time and title are re-checked during completed signature readback.
+
+The protected coordinated reservation writes only
+`reservation.n46.sealed` to a new private runner-temp directory and
+creates the digest-only immutable reservation tag. It does NOT return
+signing inputs or create a sign-start marker. The reviewed workflow must
+upload only this one ciphertext file under the exact name
+`ulc-n4-private-reservation-<signer-run-id>`, without overwrite.
+A later step must call the independent remote readback adapter: exact
+artifact list and run/branch/repository identity, immutable archive ID,
+size and SHA-256, strict HTTPS Azure blob redirect with no forwarded
+GitHub credential, single ZIP member without extraction, authenticated
+decryption, second inventory read, and current immutable tag verification.
+Only then may the signer call the create-only sign-start fence, within
+the original approval expiry. Expired, absent, replaced, ambiguous,
+corrupted, wrong-context, or unauthenticated artifacts stop; no plaintext
+fallback for coordinated release signing. GitHub artifacts can expire:
+absence is a terminal stop, not an authorization to retry.
+
+Local source tests use real encryption and a real ZIP with synthetic
+REST/run records; no real artifact publication, real signing or provider
+operation is performed. The completed-signature readback and exact-upload
+preparation adapters now use the same protected retention reader.
+
+**Operational wiring is not completed by this change.** The current
+workflow remains unchanged and cannot execute the proposed dispatch.
+Before enabling a production signing or upload mode, integrate the real
+canonical application build and private signed-subject/bundle transport,
+the existing source/backup/restore/provider gates, the explicit separate
+signer/release dispatch rule (the existing production controller rejects
+multiple dispatches for one SHA), actual exact-body provider upload and
+version readback, activation, and authenticated generic receipt publication
+and next-predecessor selection. These must be tested together; do not
+relax the existing production guard or enable provider mutation on the
+basis of these synthetic proofs. No configuration or live change has
+been performed.

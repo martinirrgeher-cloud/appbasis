@@ -4,7 +4,7 @@
  */
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
-import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs} from "./ulc-linz-release-signing-provision.mjs";
+import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs,deriveCoordinatedDispatchGrant} from "./ulc-linz-release-signing-provision.mjs";
 import {parseSigningPolicy,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462,OWNER="martinirrgeher-cloud",OWNER_ID=237611517;
@@ -169,4 +169,32 @@ export function inspectSigningApprovalDelivery({environment,firstIssue,firstComm
   return Object.freeze({format:"ulc-n44g-signing-approval-delivery-v1",receipt,receiptSha256:hash(JSON.stringify(receipt)),
     unsigned:last.unsigned,approvalExpiresAt:last.approvalExpiresAt,policyJson:JSON.stringify(last.policy),intentJson:e.ULC_N4_SIGNING_INTENT,grantJson:last.grantJson,approvalReadVerified:false,activeRunReadVerified:false,policyAuthenticated:false,
     signatureVerified:false,runEvidenceVerified:false,consumptionVerified:false,allowsRelease:false,deploymentAuthorized:false});
+}
+
+/** A protected exact owner dispatch is the independent intent approval.
+ * The run's display title is set from the dispatch input by the reviewed
+ * workflow. The private intent itself is never published. The actual
+ * fresh observation fixes dynamic timestamps only after the owner GO.
+ * Pure fixture input never claims real API authentication.
+ */
+export function inspectCoordinatedDispatchApproval({environment,records,inputs,now}){
+  const e=snapshotSigningApprovalEnvironment(environment);
+  stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
+    e.GITHUB_ACTOR===OWNER&&e.GITHUB_TRIGGERING_ACTOR===OWNER&&e.GITHUB_RUN_ATTEMPT==='1'&&
+    e.GITHUB_SHA===e.GITHUB_WORKFLOW_SHA&&e.GITHUB_JOB==='n4-release-signing'&&hex(e.ULC_N4_SIGNING_INTENT_SHA256),'DISPATCH_CONTEXT');
+  stop(e.ULC_N4_SIGNING_APPROVAL_CHANNEL===undefined&&e.ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256===undefined&&
+    e.ULC_N4_PRIVATE_SIGNING_GRANT===undefined&&e.ULC_N4_PRIVATE_SIGNING_GRANT_SHA256===undefined,'FOREIGN_APPROVAL_MODE');
+  const title='ULC-N4-RELEASE-SIGN:'+e.GITHUB_SHA+':'+e.ULC_N4_SIGNING_INTENT_SHA256;
+  stop(environment.ULC_N4_RELEASE_SIGNING_CONFIRMATION===title&&records?.run?.display_title===title,'OWNER_DISPATCH_PIN');
+  const grant=deriveCoordinatedDispatchGrant({environment:e,legacyObservation:inputs.legacyObservation,now});
+  const unsigned=inspectProvisionedSigningInputs({...inputs,environment:grant.provision,now});
+  const p=grant.policy,legacy=active(p.legacySigner,p.legacyObservedAt,records,now),build=active(p.buildSigner,p.buildIssuedAt,records,now);
+  stop(legacy.runId===build.runId&&legacy.jobId===build.jobId&&unsigned.runId===legacy.runId,'DISPATCH_RUN_BINDING');
+  const receipt={format:'ulc-n46-dispatch-receipt-v1',intentSha256:unsigned.intentSha256,grantSha256:unsigned.grantSha256,
+    policySha256:unsigned.policySha256,ownerId:OWNER_ID,createdAt:records.run.created_at,dispatchSha256:hash(title),
+    legacyRunId:legacy.runId,legacyJobId:legacy.jobId,buildRunId:build.runId,buildJobId:build.jobId};
+  return {format:'ulc-n46-dispatch-delivery-v1',receipt,receiptSha256:hash(JSON.stringify(receipt)),unsigned,
+    approvalExpiresAt:grant.approvalExpiresAt,policyJson:JSON.stringify(p),intentJson:e.ULC_N4_SIGNING_INTENT,
+    grantJson:grant.grantJson,approvalReadVerified:false,activeRunReadVerified:false,policyAuthenticated:false,
+    signatureVerified:false,allowsRelease:false,deploymentAuthorized:false};
 }

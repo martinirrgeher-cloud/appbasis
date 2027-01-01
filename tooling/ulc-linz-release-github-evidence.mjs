@@ -6,7 +6,7 @@ import { verifyReleaseAttestations, inspectStandaloneBuildAttestation, verifySta
   inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation } from "./ulc-linz-release-attested-inputs.mjs";
 import {prepareSigningInputs,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 import {isDeepStrictEqual} from "node:util";
-import {snapshotSigningApprovalEnvironment,readSigningApprovalChannel,inspectSigningApprovalCandidate,inspectSigningApprovalDelivery} from "./ulc-linz-release-signing-approval.mjs";
+import {snapshotSigningApprovalEnvironment,readSigningApprovalChannel,inspectSigningApprovalCandidate,inspectSigningApprovalDelivery,inspectCoordinatedDispatchApproval} from "./ulc-linz-release-signing-approval.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462;
 const API="https://api.github.com/repos/"+REPO;
@@ -397,7 +397,7 @@ export function inspectPreparedSigningEvidence({inputs,legacyResult,buildResult,
  * clock, signature output or signing command. The independent policy pin
  * still needs protected provisioning; this is not ledger or release approval.
  */
-export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,buildBundleBytes,token}){
+export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,buildBundleBytes,token,dispatchReceipt}){
   const prepared=prepareSigningInputs({...inputs,now:Date.now()}),trust=signingTrust(prepared);
   const legacy=verifyLegacyTransitionAttestation({subjectBytes:inputs.legacyAnchorBytes,bundleBytes:legacyBundleBytes,trust:trust.legacy});
   const build=verifyStandaloneBuildAttestation({artifactBytes:inputs.artifact,buildBundleBytes,trust:trust.build});
@@ -408,6 +408,13 @@ export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,bu
   };
   const [legacyRecords,buildRecords]=await Promise.all([readRun(prepared.legacy.signer.runId),readRun(prepared.build.signer.runId)]);
   const evidence=inspectSignerRun({prepared,legacy,build,records:{legacy:legacyRecords,build:buildRecords},now:Date.now()});
+  if(dispatchReceipt!==undefined){
+    const title='ULC-N4-RELEASE-SIGN:'+prepared.legacy.signer.identity.controllerSha+':'+dispatchReceipt.intentSha256;
+    stop(dispatchReceipt.format==='ulc-n46-dispatch-receipt-v1'&&isCoordinatedReleaseSigner(prepared.legacy.signer)&&
+      createHash('sha256').update(title).digest('hex')===dispatchReceipt.dispatchSha256&&
+      [legacyRecords.run,buildRecords.run].every(run=>run.display_title===title&&run.created_at===dispatchReceipt.createdAt&&run.actor.id===dispatchReceipt.ownerId)&&
+      evidence.legacyRun.signingJobId===dispatchReceipt.legacyJobId&&evidence.buildRun.signingJobId===dispatchReceipt.buildJobId,'dispatch receipt readback');
+  }
   return freeze({...evidence,signatureVerified:true,runEvidenceVerified:true});
 }
 
@@ -436,4 +443,27 @@ export async function readProtectedSigningApproval({legacyObservation,artifact,p
   const [directComment,lastIssue,lastComments]=await Promise.all([read("/issues/comments/"+first.receipt.commentId),read(path),list()]);
   const result=inspectSigningApprovalDelivery({environment,firstIssue,firstComments,directComment,lastIssue,lastComments,records:{legacy,build},inputs,now:Date.now()});
   return freeze({...result,approvalReadVerified:true,activeRunReadVerified:true});
+}
+
+/** Authenticated read of the owner dispatch instead of a post-start secret.
+ * Double-read the actual run/job inventory; candidate data cannot choose a
+ * different run or substitute an approval result.
+ */
+export async function readProtectedDispatchApproval({legacyObservation,artifact,productionConfig}){
+  const environment={...snapshotSigningApprovalEnvironment(process.env),ULC_N4_RELEASE_SIGNING_CONFIRMATION:process.env.ULC_N4_RELEASE_SIGNING_CONFIRMATION};
+  const runId=Number(environment.GITHUB_RUN_ID);
+  stop(id(runId)&&String(runId)===environment.GITHUB_RUN_ID&&environment.GITHUB_JOB==='n4-release-signing','dispatch run ID');
+  stop(Buffer.isBuffer(artifact)&&artifact.length>0&&artifact.length<=32*1024*1024&&
+    Buffer.isBuffer(legacyObservation?.subjectBytes)&&legacyObservation.subjectBytes.length>0&&legacyObservation.subjectBytes.length<=65536,'dispatch input sizes');
+  const inputs={artifact:Buffer.from(artifact),productionConfig:structuredClone(productionConfig),
+    legacyObservation:{...structuredClone(legacyObservation),subjectBytes:Buffer.from(legacyObservation.subjectBytes)}};
+  const read=reader(process.env.GH_TOKEN),get=async()=>{
+    const [run,inventory]=await Promise.all([read('/actions/runs/'+runId),read('/actions/runs/'+runId+'/jobs?per_page=100&page=1')]);
+    return {run,inventory};
+  };
+  const first=await get(),last=await get(),now=Date.now();
+  const a=inspectCoordinatedDispatchApproval({environment,records:first,inputs,now}),
+    b=inspectCoordinatedDispatchApproval({environment,records:last,inputs,now});
+  stop(isDeepStrictEqual(a,b),'dispatch receipt drift');
+  return freeze({...b,approvalReadVerified:true,activeRunReadVerified:true});
 }
