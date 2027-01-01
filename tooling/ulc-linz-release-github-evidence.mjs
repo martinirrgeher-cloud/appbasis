@@ -399,6 +399,7 @@ export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,bu
 // authenticated read is not durable consumption or a pre-mutation fence.
 export async function readProtectedSigningApproval({legacyObservation,artifact,productionConfig}){
   const environment=snapshotSigningApprovalEnvironment(process.env),channel=readSigningApprovalChannel(environment);
+  stop(channel.format==="ulc-n45-approval-channel-v2","digest-only approval required");
   stop(Buffer.isBuffer(artifact)&&artifact.length>0&&artifact.length<=32*1024*1024&&
     Buffer.isBuffer(legacyObservation?.subjectBytes)&&legacyObservation.subjectBytes.length>0&&legacyObservation.subjectBytes.length<=65536,"signing approval input sizes");
   const inputs={artifact:Buffer.from(artifact),productionConfig:structuredClone(productionConfig),

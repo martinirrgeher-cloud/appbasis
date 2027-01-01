@@ -243,3 +243,33 @@ provider upload/traffic operations, genuine receipt signing/publication,
 and verified first-successor adoption remain blocked until their separate
 protected operational gates. No workflow, real signer, provider mutation,
 migration, or deployment is enabled or executed by this source PR.
+
+## N4.5 — protected configuration preparation
+
+The public ledger stores only the SHA-256 digest of each canonical protected
+record as the annotated tag message. It never submits the private record to
+the tag endpoint, even for an unreferenced tag object. Readback checks the
+public digest, an independently pinned expected digest and exact retained
+private bytes. The protected approval channel V2 likewise publishes only a
+grant digest after its fixed marker; signed-intent/grant bytes and reservation
+records require independent protected delivery. V1 remains synthetic only
+for regression fixtures; the real adapter rejects it.
+
+The configuration contract requires two independently pinned active tag
+rulesets: creation limited to the designated integration, and update/deletion
+prohibited without bypass. The read-only verifier checks the actual repository
+identity and complete ruleset inventory before ledger operations. The
+existing production workflow has a mutually exclusive, protected, manual
+configuration-only mode. It checks the exact main invocation and workflow
+trigger inventory and actual ruleset contract, with contents read only.
+It cannot sign, create ledger records or access the provider. No new workflow
+is introduced.
+
+A configuration PASS proves only ruleset/trigger agreement. Writer
+capability, protected retention and delivery of run-specific private inputs
+(including timing of their availability), authentic signatures, and provider
+operations require separate actual verification. In particular, matching
+private reservation bytes must be available before consumption; a digest
+alone is not sufficient. Missing or divergent inputs stop. The preparation
+mode intentionally has no signing or deployment authority. No real
+configuration, writer credentials or signing inputs are created by this source.

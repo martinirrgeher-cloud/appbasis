@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync,symlinkSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,symlinkSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {capturePublicUpload,inspectPublicUpload,replayPublicUpload} from './ulc-linz-release-upload-artifact.mjs';
@@ -530,6 +530,15 @@ test('N4.4g foreign identity, changed/deleted/ambiguous approval, stale or cross
 });
 test('N4.4g protected adapter uses bounded authenticated GET only, rejects alternate grant source and changed direct read (synthetic transport)',async t=>{
   const f=approvalFixture('build',Date.now()),prior={};
+  const grant=JSON.parse(f.directComment.body.split('\n')[1]);
+  const channel=JSON.parse(f.environment.ULC_N4_SIGNING_APPROVAL_CHANNEL);
+  channel.format='ulc-n45-approval-channel-v2';
+  f.environment.ULC_N4_SIGNING_APPROVAL_CHANNEL=JSON.stringify(channel);
+  f.environment.ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256=hash(JSON.stringify(channel));
+  f.environment.ULC_N4_PRIVATE_SIGNING_GRANT=grant.grantJson;
+  f.environment.ULC_N4_PRIVATE_SIGNING_GRANT_SHA256=grant.grantSha256;
+  const body='ULC_N4_SIGNING_APPROVAL_V2\n'+grant.grantSha256;
+  for(const row of [...f.firstComments,...f.lastComments,f.directComment])if(row.id===f.directComment.id)row.body=body;
   const env={...f.environment,GH_TOKEN:'fixture-token-not-real'};
   for(const k of [...Object.keys(env),'ULC_N4_SIGNING_GRANT','ULC_N4_SIGNING_GRANT_SHA256']){
     prior[k]=process.env[k];
@@ -557,6 +566,14 @@ test('N4.4g protected adapter uses bounded authenticated GET only, rejects alter
     assert.equal(v.approvalReadVerified,true);assert.equal(v.activeRunReadVerified,true);assert.equal(v.consumptionVerified,false);
     assert.equal(v.signatureVerified,false);assert.equal(v.policyAuthenticated,false);
     assert.equal(calls.length,9);assert.equal(calls.filter(x=>x===path).length,2);
+    const countGood=calls.length;
+    process.env.ULC_N4_PRIVATE_SIGNING_GRANT_SHA256='f'.repeat(64);
+    await assert.rejects(()=>readProtectedSigningApproval(f.inputs),/PRIVATE_GRANT_PIN/);
+    assert.equal(calls.length,countGood);
+    process.env.ULC_N4_PRIVATE_SIGNING_GRANT_SHA256=grant.grantSha256;
+    f.firstComments[0].body='ULC_N4_SIGNING_APPROVAL_V1\n'+JSON.stringify(grant);
+    await assert.rejects(()=>readProtectedSigningApproval(f.inputs),/OWNER_APPROVAL/);
+    f.firstComments[0].body=body;
     changed=true;await assert.rejects(()=>readProtectedSigningApproval(f.inputs),/STOP/);
     const count=calls.length;process.env.ULC_N4_SIGNING_GRANT='foreign';
     await assert.rejects(()=>readProtectedSigningApproval(f.inputs),/STOP: FOREIGN_GRANT_SOURCE/);assert.equal(calls.length,count);
@@ -579,6 +596,7 @@ test('N4.4g coordinated single run can prepare both subjects with one approval a
 
 import {exerciseFinalSource,verifyRetainedSigningReadback} from './ulc-linz-release-final-controller.mjs';
 import {protectedFinalStore} from './ulc-linz-release-final-store.mjs';
+import {inspectLedgerRules,parseLedgerConfiguration,inspectLedgerWorkflowTriggers} from './ulc-linz-release-ledger-config.mjs';
 function finalFixture(){
   const f=signingFixture(),p=structuredClone(f.p);
   p.buildSigner=structuredClone(p.legacySigner);
@@ -641,8 +659,35 @@ test('N4.4h changed retained receipt, job, artifact, live baseline or upload res
   await assert.rejects(()=>verifyRetainedSigningReadback({reservationBytes:[...f.records.values()][0],
     expectedReservationSha256:'c'.repeat(64),inputs:{}}),/RECORD_PIN/);
 });
+function ledgerRulesFixture(){
+  const policy={format:'ulc-n45-ledger-config-v1',creationRulesetId:21,immutableRulesetId:22,writerAppId:23};
+  const base={target:'tag',source_type:'Repository',source:'martinirrgeher-cloud/appbasis',enforcement:'active'};
+  const conditions={ref_name:{exclude:[],include:['refs/tags/ulc-n4-*']}};
+  const creation={...base,id:21,conditions:structuredClone(conditions),rules:[{type:'creation'}],bypass_actors:[{actor_id:23,actor_type:'Integration',bypass_mode:'always'}]};
+  const immutable={...base,id:22,conditions:structuredClone(conditions),rules:[{type:'update'},{type:'deletion'}],bypass_actors:[]};
+  const inventory=[{...base,id:21},{...base,id:22}];
+  return {policy,creation,immutable,inventory,repository:{id:1331284462,full_name:'martinirrgeher-cloud/appbasis',private:false}};
+}
+test('N4.5 exact two active tag rulesets, independent app pin and tag-trigger inventory fail closed without authority',()=>{
+  const f=ledgerRulesFixture(),p=JSON.stringify(f.policy);
+  assert.deepEqual(parseLedgerConfiguration(p,hash(p)),f.policy);
+  assert.equal(inspectLedgerRules(f).rulesetMatchesPolicy,true);
+  assert.equal(inspectLedgerRules(f).allowsSigning,false);
+  for(const change of [
+    x=>x.inventory.pop(),x=>x.inventory.push({...x.inventory[0],id:99}),
+    x=>x.immutable.bypass_actors.push(x.creation.bypass_actors[0]),x=>x.creation.bypass_actors[0].actor_id++,
+    x=>x.creation.conditions.ref_name.include=['refs/tags/*'],x=>x.immutable.enforcement='disabled',
+    x=>x.immutable.rules.pop(),x=>x.repository.id++,x=>x.immutable.conditions.ref_name.exclude=['refs/tags/ulc-n4-*']
+  ]){const x=ledgerRulesFixture();change(x);assert.throws(()=>inspectLedgerRules(x),/STOP/);}
+  assert.throws(()=>parseLedgerConfiguration(p,'0'.repeat(64)),/STOP/);
+  const event=events=>[{name:'test.yml',events}];
+  assert.equal(inspectLedgerWorkflowTriggers(event({push:{branches:['main']},workflow_dispatch:null})).allowsSigning,false);
+  for(const e of [{push:null},{push:{tags:['*']}},{push:{branches:['main'],tags:['*']}},{create:null},{}])
+    assert.throws(()=>inspectLedgerWorkflowTriggers(event(e)),/STOP/);
+});
 test('N4.4h GitHub atomic create-only tag/ref transport uses fixed endpoints, no overwrite or retry (synthetic REST)',async t=>{
-  const env={GH_TOKEN:'fixture-token',GITHUB_WORKFLOW_SHA:'9'.repeat(40),GITHUB_SHA:'9'.repeat(40),
+  const f=ledgerRulesFixture(),p=JSON.stringify(f.policy);
+  const env={ULC_N4_LEDGER_POLICY:p,ULC_N4_LEDGER_POLICY_SHA256:hash(p),GH_TOKEN:'fixture-token',GITHUB_WORKFLOW_SHA:'9'.repeat(40),GITHUB_SHA:'9'.repeat(40),
     GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
     GITHUB_RUN_ATTEMPT:'1',ULC_N4_FINAL_LEDGER_CONFIRMATION:'PROTECTED-ULC-N4-LEDGER-ONLY'};
   const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);
@@ -652,16 +697,39 @@ test('N4.4h GitHub atomic create-only tag/ref transport uses fixed endpoints, no
     const path=url.replace('https://api.github.com/repos/martinirrgeher-cloud/appbasis','');
     assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer fixture-token');calls.push([o.method,path]);
     let result,status;
-    if(path==='/git/tags'&&o.method==='POST'){const x=JSON.parse(o.body);tag={sha,tag:x.tag,message:x.message,object:{sha:x.object,type:x.type}};status=201;result=tag;}
+    if(path===''){status=200;result=f.repository;}
+    else if(path.startsWith('/rulesets?')){status=200;result=f.inventory;}
+    else if(path==='/rulesets/21'){status=200;result=f.creation;}
+    else if(path==='/rulesets/22'){status=200;result=f.immutable;}
+    else if(path==='/git/tags'&&o.method==='POST'){const x=JSON.parse(o.body);tag={sha,tag:x.tag,message:x.message,object:{sha:x.object,type:x.type}};status=201;result=tag;}
     else if(path==='/git/refs'&&o.method==='POST'){const x=JSON.parse(o.body);if(ref){status=422;result={};}else{ref={ref:x.ref,object:{type:'tag',sha:x.sha}};status=201;result=ref;}}
     else if(path==='/git/ref/tags/'+key){assert.equal(o.method,'GET');status=200;result=ref;}
     else if(path==='/git/tags/'+sha){assert.equal(o.method,'GET');status=200;result=tag;}
     else assert.fail('foreign request');
     return new Response(JSON.stringify(result),{status});
   });
-  try{const store=protectedFinalStore();assert.equal(await store.createOnly(key,raw),true);assert.deepEqual(await store.read(key),raw);
-    assert.equal(await store.createOnly(key,raw),false);assert.equal(calls.length,6);
-    await assert.rejects(()=>store.createOnly('foreign',raw),/INPUT/);assert.equal(calls.length,6);
+  try{const store=protectedFinalStore();assert.equal(await store.createOnly(key,raw),true);assert.equal(await store.readDigest(key),hash(raw));
+    assert.equal(tag.message,hash(raw));assert.ok(!tag.message.includes('fixture'));
+    assert.equal(await store.createOnly(key,raw),false);assert.equal(calls.length,18);
+    await assert.rejects(()=>store.createOnly('foreign',raw),/INPUT/);assert.equal(calls.length,18);
+    f.immutable.bypass_actors.push(f.creation.bypass_actors[0]);
+    await assert.rejects(()=>store.createOnly(key,raw),/RULESET_CONTRACT/);
+    assert.equal(calls.filter(([method])=>method==='POST').length,4);
     process.env.GITHUB_RUN_ATTEMPT='2';assert.throws(()=>protectedFinalStore(),/CONTEXT/);
   }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+
+test('N4.5 existing manual workflow has mutually exclusive configuration-only job with read-only permissions',()=>{
+  const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
+  const [prod,pilot]=workflow.split(/^  n4-pilot-preparation:\n/m);
+  assert.ok(pilot);
+  const oldGuard=prod.match(/^  production-only-worker:\n    if: (.*)$/m)[1];
+  assert.ok(!oldGuard.includes('ULC-N4-PILOT-PREPARE'));
+  assert.match(pilot,/^    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.confirmation == format\('ULC-N4-PILOT-PREPARE:\{0\}', github.sha\)$/m);
+  assert.match(pilot,/^    permissions:\n      contents: read\n    steps:/m);
+  assert.match(pilot,/^    environment: m4-dr$/m);
+  assert.match(pilot,/persist-credentials: false/);
+  assert.deepEqual([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_POLICY','ULC_N4_LEDGER_POLICY_SHA256']);
+  assert.doesNotMatch(pilot,/\b(?:write|wrangler|attest|deployments|id-token):/);
+  assert.match(pilot,/N4_PROTECTED_PILOT_CONFIGURATION_PASS/);
 });

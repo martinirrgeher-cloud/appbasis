@@ -4,6 +4,10 @@
  * updates/deletions forbidden (including bypass), and no tag-triggered release.
  * This module cannot assert those repository rules are in force.
  */
+import {verifyProtectedLedgerRules} from './ulc-linz-release-ledger-config.mjs';
+import {createHash} from 'node:crypto';
+const digest=b=>createHash('sha256').update(b).digest('hex');
+const digestOK=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&x!=='0'.repeat(64);
 const API='https://api.github.com/repos/martinirrgeher-cloud/appbasis';
 const stop=(ok,code)=>{if(!ok)throw Error('ULC final ledger STOP: '+code);};
 const keyOK=x=>typeof x==='string'&&/^ulc-n4-[a-f0-9]{64}-(reservation|sign-start|readback|upload-start|activation-start|cutover)$/.test(x);
@@ -30,8 +34,9 @@ export function protectedFinalStore(){
   return Object.freeze({
     async createOnly(key,raw){
       stop(keyOK(key)&&Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=MAX,'INPUT');
-      const message=new TextDecoder('utf-8',{fatal:true}).decode(raw);
-      stop(Buffer.from(message).equals(raw),'UTF8');
+      // Never publish raw protected evidence, even in an unreferenced tag object.
+      const message=digest(raw);
+      await verifyProtectedLedgerRules();
       // Creating an unreferenced tag object grants nothing. The unique ref
       // creation is the atomic operation. Never patch/delete, never retry.
       const tag=await request('POST','/git/tags',{tag:key,message,object:controller,type:'commit'});
@@ -42,14 +47,15 @@ export function protectedFinalStore(){
       stop(ref.ref==='refs/tags/'+key&&ref.object?.type==='tag'&&ref.object.sha===tag.sha,'REF_RESPONSE');
       return true;
     },
-    async read(key){
+    async readDigest(key){
       stop(keyOK(key),'KEY');
+      await verifyProtectedLedgerRules();
       const ref=await request('GET','/git/ref/tags/'+key);
       stop(ref.ref==='refs/tags/'+key&&ref.object?.type==='tag'&&sha(ref.object.sha),'REF_READBACK');
       const tag=await request('GET','/git/tags/'+ref.object.sha);
       stop(tag.sha===ref.object.sha&&tag.tag===key&&tag.object?.type==='commit'&&sha(tag.object.sha)&&
-        typeof tag.message==='string'&&Buffer.byteLength(tag.message)<=MAX,'TAG_READBACK');
-      return Buffer.from(tag.message);
+        digestOK(tag.message),'TAG_READBACK');
+      return tag.message;
     }
   });
 }

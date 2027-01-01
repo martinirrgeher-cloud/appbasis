@@ -29,11 +29,11 @@ const parse=(raw,pin)=>{
   let r;try{r=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));}catch{stop(false,'RECORD_JSON');}
   stop(bytes(r).equals(raw),'RECORD_CANONICAL');return r;
 };
-function reservation(delivery,inputs,now){
+function reservation(delivery,inputs,now,{privateRetention=false}={}){
   const r=delivery.receipt,p=Buffer.from(delivery.policyJson),policy=parseSigningPolicy(p,r.policySha256);
   const prepared=prepareSigningInputs({...inputs,policyBytes:p,expectedPolicySha256:r.policySha256,now});
   const u=delivery.unsigned;
-  stop(hash(bytes(r))===delivery.receiptSha256&&r.format==='ulc-n44g-approval-receipt-v1'&&
+  stop(hash(bytes(r))===delivery.receiptSha256&&r.format===(privateRetention?'ulc-n45-approval-receipt-v2':'ulc-n44g-approval-receipt-v1')&&
     r.intentSha256===u.intentSha256&&r.grantSha256===u.grantSha256&&r.policySha256===u.policySha256&&
     prepared.legacy.subjectSha256===u.legacyAnchorSha256&&prepared.build.subjectSha256===u.workerArtifactSha256&&
     r.legacyRunId===policy.legacySigner.runId&&r.buildRunId===policy.buildSigner.runId&&id(r.legacyJobId)&&id(r.buildJobId),'APPROVAL_BINDING');
@@ -41,22 +41,24 @@ function reservation(delivery,inputs,now){
   // or retry can inherit a consumed grant.
   stop(r.legacyRunId===r.buildRunId&&r.legacyJobId===r.buildJobId&&equal(policy.legacySigner,policy.buildSigner),'COORDINATED_SIGNER');
   stop(now<time(delivery.approvalExpiresAt),'APPROVAL_EXPIRED');
-  return {format:'ulc-n44h-reservation-v1',legacyAnchorSha256:prepared.legacy.subjectSha256,
+  return {format:privateRetention?'ulc-n45-reservation-v1':'ulc-n44h-reservation-v1',legacyAnchorSha256:prepared.legacy.subjectSha256,
     workerArtifactSha256:prepared.build.subjectSha256,approvalReceiptSha256:delivery.receiptSha256,
     approvalReceipt:r,approvalExpiresAt:delivery.approvalExpiresAt,policyJson:delivery.policyJson,intentJson:delivery.intentJson,grantJson:delivery.grantJson,
-    reservedAt:new Date(now).toISOString()};
+    ...(privateRetention?{approvalPostedAt:new Date(Date.parse(r.createdAt)).toISOString()}:{reservedAt:new Date(now).toISOString()})};
 }
 function inspectReservation(raw,pin,inputs,now){
   const r=parse(raw,pin);
-  stop(keys(r,['format','legacyAnchorSha256','workerArtifactSha256','approvalReceiptSha256','approvalReceipt','approvalExpiresAt','policyJson','intentJson','grantJson','reservedAt'])&&
-    r.format==='ulc-n44h-reservation-v1'&&hash(bytes(r.approvalReceipt))===r.approvalReceiptSha256&&
-    time(r.reservedAt)<=now&&time(r.reservedAt)<time(r.approvalExpiresAt),'RESERVATION');
+  stop(keys(r,['format','legacyAnchorSha256','workerArtifactSha256','approvalReceiptSha256','approvalReceipt','approvalExpiresAt','policyJson','intentJson','grantJson',r.format==='ulc-n45-reservation-v1'?'approvalPostedAt':'reservedAt'])&&
+    ['ulc-n44h-reservation-v1','ulc-n45-reservation-v1'].includes(r.format)&&hash(bytes(r.approvalReceipt))===r.approvalReceiptSha256&&
+    time(r.approvalPostedAt??r.reservedAt)<=now&&time(r.approvalPostedAt??r.reservedAt)<time(r.approvalExpiresAt),'RESERVATION');
   const a=r.approvalReceipt;
+  if(r.format==='ulc-n45-reservation-v1')stop(a.format==='ulc-n45-approval-receipt-v2'&&time(r.approvalPostedAt)===Date.parse(a.createdAt),'RETENTION_TIME');
+  else stop(a.format==='ulc-n44g-approval-receipt-v1','RECEIPT_FORMAT');
   const reconstructed=readProvisionedSigningPolicy({ULC_N4_SIGNING_INTENT:r.intentJson,ULC_N4_SIGNING_INTENT_SHA256:a.intentSha256,
     ULC_N4_SIGNING_GRANT:r.grantJson,ULC_N4_SIGNING_GRANT_SHA256:a.grantSha256});
   stop(reconstructed.policyBytes.equals(Buffer.from(r.policyJson))&&reconstructed.expectedPolicySha256===a.policySha256&&
     JSON.parse(r.grantJson).approvalExpiresAt===r.approvalExpiresAt&&
-    hash('ULC_N4_SIGNING_APPROVAL_V1\n'+JSON.stringify({format:'ulc-n44g-owner-approval-v1',grantJson:r.grantJson,grantSha256:a.grantSha256}))===a.bodySha256,
+    hash(r.format==='ulc-n45-reservation-v1'?'ULC_N4_SIGNING_APPROVAL_V2\n'+a.grantSha256:'ULC_N4_SIGNING_APPROVAL_V1\n'+JSON.stringify({format:'ulc-n44g-owner-approval-v1',grantJson:r.grantJson,grantSha256:a.grantSha256}))===a.bodySha256,
     'RETAINED_GRANT');
   const p=Buffer.from(r.policyJson),policy=parseSigningPolicy(p,r.approvalReceipt.policySha256);
   const prepared=prepareSigningInputs({...inputs,policyBytes:p,expectedPolicySha256:r.approvalReceipt.policySha256,now});
@@ -90,12 +92,27 @@ async function create(store,key,record){
   // A conflict, ambiguous response or failed readback is terminal. Do not
   // retry, recover authority from an existing marker or overwrite a record.
   stop(await store.createOnly(key,Buffer.from(raw))===true,'CREATE_CONFLICT_OR_UNKNOWN');
-  const read=await store.read(key);
-  stop(Buffer.isBuffer(read)&&read.equals(raw),'CREATE_READBACK');
+  if(typeof store.readDigest==='function')stop(await store.readDigest(key)===pin,'CREATE_READBACK');
+  else {const read=await store.read(key);stop(Buffer.isBuffer(read)&&read.equals(raw),'CREATE_READBACK');}
   return pin;
 }
 async function readExact(store,key,pin){
   const raw=await store.read(key);parse(raw,pin);return raw;
+}
+/** Protected record bytes are never obtained from a public tag. A separate
+ * protected retention source supplies them, and the immutable digest is
+ * checked against the independent pin and exact canonical bytes.
+ * No caller-supplied assertion can replace either verification.
+ */
+async function readRetainedExact(store,key,pin,raw){
+  stop(hex(pin)&&await store.readDigest(key)===pin,'PUBLIC_RECORD_PIN');
+  const copy=Buffer.isBuffer(raw)?Buffer.from(raw):Buffer.from(raw??'');
+  parse(copy,pin);return copy;
+}
+function protectedReservationBytes(){
+  const raw=process.env.ULC_N4_FINAL_RESERVATION_JSON;
+  stop(typeof raw==='string'&&Buffer.byteLength(raw)>0&&Buffer.byteLength(raw)<=128*1024,'PRIVATE_RETENTION_REQUIRED');
+  return Buffer.from(raw);
 }
 function phase(format,anchor,previousSha256,extra){
   return {format,legacyAnchorSha256:anchor,previousSha256,...extra};
@@ -178,9 +195,15 @@ export async function reserveProtectedFinalSigning({legacyObservation,artifact,p
   const delivery=await readProtectedSigningApproval({legacyObservation,artifact:source.artifact,productionConfig:source.productionConfig});
   stop(delivery.approvalReadVerified===true&&delivery.activeRunReadVerified===true,'APPROVAL_READ');
   await observe();
-  const r=reservation(delivery,source,Date.now()),anchor=r.legacyAnchorSha256;
+  const r=reservation(delivery,source,Date.now(),{privateRetention:true}),anchor=r.legacyAnchorSha256;
+  // Do not consume a grant or sign-start fence until exact private retention
+  // has been independently provisioned. The public marker alone cannot
+  // restore sensitive records. No fallback to a candidate or public payload.
+  const retained=protectedReservationBytes();
+  stop(retained.equals(bytes(r)),'PRIVATE_RETENTION_DRIFT');
+  stop(Date.now()<time(r.approvalExpiresAt),'APPROVAL_EXPIRED');
   const reservationSha256=await create(store,stageKey(anchor,'reservation'),r);
-  const raw=await readExact(store,stageKey(anchor,'reservation'),reservationSha256);
+  const raw=await readRetainedExact(store,stageKey(anchor,'reservation'),reservationSha256,retained);
   const {prepared}=inspectReservation(raw,reservationSha256,source,Date.now());
   stop(Date.now()<time(r.approvalExpiresAt),'APPROVAL_EXPIRED');
   const signStartSha256=await create(store,stageKey(anchor,'sign-start'),phase('ulc-n44h-sign-start-v1',anchor,reservationSha256,
@@ -195,10 +218,11 @@ export async function reserveProtectedFinalSigning({legacyObservation,artifact,p
 export async function verifyProtectedFinalReadback({inputs,legacyBundleBytes,buildBundleBytes}){
   const store=protectedFinalStore(),anchor=process.env.ULC_N4_FINAL_LEGACY_ANCHOR_SHA256,
     pin=process.env.ULC_N4_FINAL_RESERVATION_SHA256,startPin=process.env.ULC_N4_FINAL_SIGN_START_SHA256;
-  const raw=await readExact(store,stageKey(anchor,'reservation'),pin);
-  const r=parse(raw,pin),start=parse(await readExact(store,stageKey(anchor,'sign-start'),startPin),startPin);
-  stop(r.legacyAnchorSha256===anchor&&equal(start,phase('ulc-n44h-sign-start-v1',anchor,pin,
-    {approvalReceiptSha256:r.approvalReceiptSha256})),'SIGN_START_CHAIN');
+  const raw=await readRetainedExact(store,stageKey(anchor,'reservation'),pin,protectedReservationBytes());
+  const r=parse(raw,pin);
+  stop(r.format==='ulc-n45-reservation-v1'&&r.legacyAnchorSha256===anchor,'PRIVATE_RESERVATION_REQUIRED');
+  const start=bytes(phase('ulc-n44h-sign-start-v1',anchor,pin,{approvalReceiptSha256:r.approvalReceiptSha256}));
+  await readRetainedExact(store,stageKey(anchor,'sign-start'),startPin,start);
   const result=await verifyRetainedSigningReadback({reservationBytes:raw,expectedReservationSha256:pin,inputs,legacyBundleBytes,buildBundleBytes});
   return {...result,reservationSha256:pin,signStartSha256:startPin};
 }
@@ -214,7 +238,7 @@ export async function prepareProtectedFinalUpload({inputs,legacyBundleBytes,buil
   stop(process.env.ULC_N4_FINAL_UPLOAD_CONFIRMATION==='PREPARE-EXACT-ULC-UPLOAD-ONLY','UPLOAD_CONTEXT');
   const source={legacyAnchorBytes:Buffer.from(inputs.legacyAnchorBytes),artifact:Buffer.from(inputs.artifact),productionConfig:structuredClone(inputs.productionConfig)};
   const result=await verifyProtectedFinalReadback({inputs:source,legacyBundleBytes,buildBundleBytes});
-  const raw=await readExact(store,stageKey(anchor,'reservation'),pin);
+  const raw=await readRetainedExact(store,stageKey(anchor,'reservation'),pin,protectedReservationBytes());
   const {r,policy}=inspectReservation(raw,pin,source,Date.now());
   const {observeLegacyTransition}=await import('./ulc-linz-release-transition.mjs');
   const live=await observeLegacyTransition(observationInputs);
