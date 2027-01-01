@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,symlinkSync} from 'node:fs';
+import {join,dirname} from 'node:path';
+import {tmpdir} from 'node:os';
 import {capturePublicUpload,inspectPublicUpload,replayPublicUpload} from './ulc-linz-release-upload-artifact.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const meta={main_module:'main.js',bindings:[{type:'plain_text',name:'APPBASIS_BUILD_SHA',text:'a'.repeat(40)},{type:'hyperdrive',name:'HYPERDRIVE',id:'1'.repeat(32)}],compatibility_date:'2026-08-21',compatibility_flags:['nodejs_compat']};
@@ -73,7 +76,7 @@ test('N4.4b rejects hidden non-ASCII header prefixes, injected header lines and 
  for(const filename of ['a\r\nContent-Type: text/plain','../../metadata.json','wrong.json'])assert.throws(()=>capturePublicUpload(multipart([{...parts[0],filename,type:'application/json'},...parts.slice(1)]),approved),/STOP/);
 });
 
-import {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflinePackageDependencies} from './ulc-linz-release-upload-app-contract.mjs';
+import {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflinePackageDependencies,expectedOfflineDependencyInventory,readOfflineWranglerDependency} from './ulc-linz-release-upload-app-contract.mjs';
 test('N4.4c independent offline canonical app metadata/config fence rejects semantic drift',()=>{
   const sha='a'.repeat(40), origin='https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev';
   const cfg={$schema:'./node_modules/wrangler/config-schema.json',name:'appbasis-ulc-linz-production',main:'./worker/canonical-protected.ts',
@@ -89,7 +92,7 @@ test('N4.4c independent offline canonical app metadata/config fence rejects sema
   const dependencies=expectedOfflinePackageDependencies({
     name:'@appbasis/app-ulc-linz',dependencies:{'@appbasis/identity':'workspace:*',hono:'4.13.1'},
     devDependencies:{'@types/node':'24.13.3',typescript:'5.9.3',vitest:'4.1.10'}},
-    name=>({name,version:{hono:'4.13.1','@types/node':'24.13.3',typescript:'5.9.3',vitest:'4.1.10'}[name]}));
+    (name,version)=>({name,version,wranglerVersion:version,resolution:'resolved'}));
   const m={main_module:'canonical-protected.js',compatibility_date:cfg.compatibility_date,compatibility_flags:cfg.compatibility_flags,
     keep_bindings:['plain_text','json','secret_text','secret_key'],annotations:{},package_dependencies:dependencies,
     bindings:[{type:'plain_text',name:'APPBASIS_BASE_URL',text:origin},{type:'plain_text',name:'APPBASIS_BUILD_SHA',text:sha},
@@ -112,13 +115,13 @@ test('N4.4c independent offline canonical app metadata/config fence rejects sema
 
 test('N4.4c independent dependency inventory fails closed for missing/unpinned/ambiguous installed manifests',()=>{
   const base={name:'@appbasis/app-ulc-linz',dependencies:{hono:'4.13.1','@appbasis/identity':'workspace:*'},devDependencies:{}};
-  const read=name=>({name,version:'4.13.1'});
+  const read=name=>({name,version:'4.13.1',wranglerVersion:'4.13.1',resolution:'resolved'});
   assert.deepEqual(expectedOfflinePackageDependencies(base,read),[{name:'hono',packageJsonVersion:'4.13.1',installedVersion:'4.13.1'}]);
   for(const delta of [{name:'other'},{dependencies:{hono:'^4.13.1'}},{dependencies:{hono:'file:../hono'}},
     {dependencies:{hono:'4.13.1','../unsafe':'1.0.0'}},{dependencies:{'other':'workspace:*'}},
     {devDependencies:{hono:'4.13.1'}},{dependencies:{}},{devDependencies:null}])
     assert.throws(()=>expectedOfflinePackageDependencies({...base,...delta},read));
-  for(const bad of [()=>null,()=>({name:'other',version:'4.13.1'}),()=>({name:'hono',version:'4.13.2'}),()=>{throw Error('missing');}])
+  for(const bad of [()=>null,()=>({name:'other',version:'4.13.1'}),()=>({name:'hono',version:'4.13.2'}),()=>({name:'hono',version:'4.13.1',wranglerVersion:null,resolution:'unverified'}),()=>({name:'hono',version:'4.13.1',wranglerVersion:'4.13.2',resolution:'resolved'}),()=>{throw Error('missing');}])
     assert.throws(()=>expectedOfflinePackageDependencies(base,bad));
 });
 
@@ -142,4 +145,43 @@ test('N4.4c public dependency metadata is byte-bound and schema-checked even wit
     [{...row,packageJsonVersion:'4.13.1\n',installedVersion:'4.13.1\n'}],Array.from({length:201},(_,i)=>({...row,name:'pkg'+i}))]){
     const bad=pack(rows);assert.throws(()=>capturePublicUpload(bad.raw,bad.pin),/STOP/);
   }
+});
+
+
+test('N4.4c independent Wrangler 4.121.0 package resolution matches real Node export and nearest-manifest behavior',()=>{
+  const root=mkdtempSync(join(tmpdir(),'ulc-dep-resolution-'));
+  const put=(file,data)=>{mkdirSync(dirname(file),{recursive:true});writeFileSync(file,typeof data==='string'?data:JSON.stringify(data));};
+  const version='1.2.3',manifest={name:'@appbasis/app-ulc-linz',
+    dependencies:{'public-pkg':version,'nested-type-only':version,'import-only':version,'fallback-pkg':version},
+    devDependencies:{'@types/direct':version}};
+  const pkg=(name,extra)=>{const dir=join(root,'node_modules',name);put(join(dir,'package.json'),{name,version,...extra});return dir;};
+  try{
+    put(join(root,'package.json'),manifest);
+    pkg('public-pkg',{exports:{'./package.json':'./package.json'}});
+    pkg('@types/direct',{types:'index.d.ts'});
+    const nested=pkg('nested-type-only',{exports:{'.':{require:'./dist/cjs/index.cjs'}}});
+    put(join(nested,'dist/cjs/index.cjs'),'module.exports = {};');
+    put(join(nested,'dist/cjs/package.json'),{type:'commonjs'});
+    const esm=pkg('import-only',{type:'module',exports:{'.':{import:'./index.js'}}});
+    put(join(esm,'index.js'),'export default {};');
+    const fallback=pkg('fallback-pkg',{exports:{'.':'./dist/index.cjs'}});
+    put(join(fallback,'dist/index.cjs'),'module.exports = {};');
+    const read=(name,v)=>readOfflineWranglerDependency(root,name,v);
+    const inventory=expectedOfflineDependencyInventory(manifest,read);
+    assert.deepEqual(inventory.rows.map(d=>d.name),['@types/direct','fallback-pkg','public-pkg']);
+    assert.deepEqual(inventory.omitted,[{name:'import-only',reason:'unresolvable'},{name:'nested-type-only',reason:'versionless-subpackage'}]);
+    assert.deepEqual(expectedOfflineDependencyInventory(manifest,read),inventory);
+    assert.throws(()=>read('public-pkg','1.2.4'));
+    assert.throws(()=>read('missing','1.2.3'));
+    // A nested version override or a malformed manifest must stop, not omit.
+    put(join(nested,'dist/cjs/package.json'),{name:'nested-type-only',version:'9.9.9'});
+    assert.throws(()=>read('nested-type-only',version));
+    put(join(nested,'dist/cjs/package.json'),'{bad');
+    assert.throws(()=>read('nested-type-only',version));
+    const escape=pkg('escape-pkg',{exports:{'.':'./index.cjs'}});
+    const elsewhere=join(root,'elsewhere/index.cjs');
+    put(elsewhere,'module.exports = {};');
+    symlinkSync(elsewhere,join(escape,'index.cjs'));
+    assert.throws(()=>read('escape-pkg',version));
+  }finally{rmSync(root,{recursive:true,force:true});}
 });

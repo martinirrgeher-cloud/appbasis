@@ -42,7 +42,7 @@ test('N4.4b pinned Wrangler builds once: actual dry-run outfile is captured and 
 /** N4.4c real app case: same source/renderer as the existing Production-only
  * runner. No actual provider IDs, tokens, auth secret or production upload. */
 test('N4.4c actual canonical ULC app builds once and binds every emitted public upload part',async()=>{
-  const {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflinePackageDependencies}=await import('./ulc-linz-release-upload-app-contract.mjs');
+  const {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflineDependencyInventory,readOfflineWranglerDependency}=await import('./ulc-linz-release-upload-app-contract.mjs');
   const {renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,K04_STAGE_CALENDAR_RESTORE_GO}=await import('./ulc-linz-k04-canonical-release-adapter.mjs');
   const {randomUUID}=await import('node:crypto');
   const {existsSync,readdirSync,statSync}=await import('node:fs');
@@ -82,16 +82,19 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     const configs=renderK04CanonicalWorkerConfigs(offlineCanonicalInputs(sourceSha));
     const {production}=renderK04StageCalendarRestoreConfig({configs,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO});
     const targetSha256=assertOfflineCanonicalConfig(production,sourceSha);
-    const dependencyInventory=()=>expectedOfflinePackageDependencies(
+    const dependencyInventory=()=>expectedOfflineDependencyInventory(
       JSON.parse(readFileSync(join(app,'package.json'),'utf8')),
-      name=>JSON.parse(readFileSync(join(app,'node_modules',name,'package.json'),'utf8')));
-    const expectedDependencies=dependencyInventory();
+      (name,version)=>readOfflineWranglerDependency(app,name,version));
+    const expectedInventory=dependencyInventory();
+    const expectedDependencies=expectedInventory.rows;
+    console.log('N4_ACTUAL_APP_PACKAGE_RESOLUTION '+JSON.stringify({
+      included:expectedDependencies.map(d=>d.name),omitted:expectedInventory.omitted}));
     const configBytes=JSON.stringify(production);
     writeFileSync(configPath,configBytes,{flag:'wx',mode:0o600});ownsConfig=true;
     const outfile=join(dir,'public-upload.bin');
     const version=spawnSync('pnpm',['exec','wrangler','--version'],{cwd:reference,env,encoding:'utf8',timeout:30000});
     assert.equal(version.status,0,'pinned Wrangler unavailable');assert.match(version.stdout,/\b4\.121\.0\b/);
-    const build=spawnSync('pnpm',['exec','wrangler','versions','upload','--cwd',app,'--config',configName,'--dry-run','--outfile',outfile,'--experimental-provision=false','--experimental-auto-create=false'],{cwd:reference,env,encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});
+    const build=spawnSync('pnpm',['exec','wrangler','versions','upload','--cwd',app,'--config',configPath,'--dry-run','--outfile',outfile,'--experimental-provision=false','--experimental-auto-create=false'],{cwd:reference,env,encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});
     assert.equal(build.status,0,'actual canonical app offline Wrangler dry-run failed');
     assert.match(String(build.stdout)+'\n'+String(build.stderr),/dry.run/i);
     assert.equal(readFileSync(configPath,'utf8'),configBytes,'config changed during compiler execution');
@@ -106,7 +109,7 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     const field=f.get('metadata');assert.ok(field);
     const bytes=async v=>typeof v==='string'?Buffer.from(v):Buffer.from(await v.arrayBuffer());
     const metaBytes=await bytes(field),m=JSON.parse(metaBytes);
-    assert.deepEqual(dependencyInventory(),expectedDependencies,'installed dependency inventory changed during build');
+    assert.deepEqual(dependencyInventory(),expectedInventory,'installed dependency inventory changed during build');
     assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies);
     const approved={sourceSha,treeSha,targetSha256,metadataSha256:hash(metaBytes)};
     const artifact=capturePublicUpload(raw,approved),digest=hash(artifact);

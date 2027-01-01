@@ -122,3 +122,29 @@ public artifact. Non-versioned logpush and observability must not appear.
 Regression tests cover missing/changed/extra inventory, invalid shapes,
 independent installed-manifest drift, byte pin and replay. No production config
 or provider changes, and no new workflow.
+
+
+### N4.4c resolver correction (CI #7725)
+
+The actual metadata now passed the new schema, but strict comparison against
+all directly installed versions stopped. Wrangler 4.121.0's
+`packages/workers-utils/src/package-resolution.ts` resolves the package.json
+export, then the CommonJS entrypoint; it reads the nearest package.json
+starting at that resolved directory. An import-only package or an entrypoint
+inside a versionless subpackage manifest is therefore absent even if the
+direct installed package is present. This differs from a blanket list of
+installed manifests.
+
+The offline fence independently reproduces those Node resolution rules using
+the exact app project root and absolute generated config path. Every declared
+non-workspace package still needs a matching direct installed manifest and
+exact version. Only a proven lack of both resolvable exports or a valid
+versionless subpackage manifest may exclude an entry, and the complete
+included/omitted inventory is compared before and after the single build.
+Unexpected resolution errors, path escape, malformed manifests, different
+versions and additional or missing compiler-reported rows still stop.
+Diagnostics include only independently declared public package names and
+mismatch counts, never unknown metadata values. The test exercises actual
+Node export resolution on synthetic installed packages, not just mocks.
+This remains an offline source proof, not an installed-content signature or
+production approval.

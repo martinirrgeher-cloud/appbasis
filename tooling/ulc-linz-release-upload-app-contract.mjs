@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import {isDeepStrictEqual} from 'node:util';
 const exact=(actual,expected,message)=>assert.ok(isDeepStrictEqual(actual,expected),message||'unexpected metadata value');
 import {createHash} from 'node:crypto';
+import {createRequire} from 'node:module';
+import {readFileSync,realpathSync,statSync} from 'node:fs';
+import {dirname,join,relative,isAbsolute} from 'node:path';
 import {assertPublicPackageDependencies} from './ulc-linz-release-upload-artifact.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const SHA=/^[a-f0-9]{40}$/;
@@ -39,13 +42,64 @@ export function assertOfflineCanonicalConfig(config,sourceSha){
   return hash(Buffer.from(JSON.stringify(config)));
 }
 const byName=(a,b)=>a.name<b.name?-1:a.name>b.name?1:0;
-// Construct the independent public inventory from the checked-out manifest
-// and direct installed package manifests, never from Wrangler's upload bytes.
-// Wrangler skips workspace dependencies. Reject any other non-exact version
-// spec rather than silently filtering a dependency or accepting mutable ranges.
-export function expectedOfflinePackageDependencies(manifest,readInstalled){
+// Wrangler 4.121.0 uses CommonJS resolution (package.json export first,
+// entrypoint second) and reads the NEAREST package.json above that result.
+// In particular an installed ESM-only package or an entrypoint under a
+// type-only subpackage.json can be absent from instrumentation. Merely
+// reading node_modules/<name>/package.json does not model this behavior.
+// Always verify that direct installed manifest independently, and only omit
+// an entry for a locally proven resolver miss, never because emitted metadata
+// is missing it. No arbitrary ranges, aliases or escaping package roots.
+export function readOfflineWranglerDependency(projectRoot,name,version){
+  assertPublicPackageDependencies([{name,packageJsonVersion:version,installedVersion:version}]);
+  const pkgRoot=realpathSync(join(projectRoot,'node_modules',name));
+  const readManifest=path=>JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));
+  const direct=readManifest(join(pkgRoot,'package.json'));
+  assert.ok(direct?.name===name&&direct.version===version,'installed dependency differs from exact manifest pin');
+  const require=createRequire(join(projectRoot,'package.json'));
+  const resolveRequest=request=>{
+    try{return require.resolve(request,{paths:[projectRoot]});}
+    catch(e){
+      if(e?.code==='MODULE_NOT_FOUND'||e?.code==='ERR_PACKAGE_PATH_NOT_EXPORTED')return null;
+      throw e;
+    }
+  };
+  const entry=resolveRequest(name+'/package.json')??resolveRequest(name);
+  if(entry===null)return {name,version,wranglerVersion:null,resolution:'unresolvable'};
+  const contains=path=>{
+    const rel=relative(pkgRoot,path);
+    return rel===''||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('../')&&!rel.startsWith('..\\'));
+  };
+  let dir=dirname(realpathSync(entry));
+  assert.ok(contains(dir),'resolved dependency escaped its direct installed package');
+  while(contains(dir)){
+    const candidate=join(dir,'package.json');
+    let file=false;
+    try{file=statSync(candidate).isFile();}
+    catch(e){if(e?.code!=='ENOENT'&&e?.code!=='ENOTDIR')throw e;}
+    if(file){
+      assert.ok(contains(realpathSync(candidate)),'resolved package manifest escaped its installed package');
+      const manifest=readManifest(candidate);
+      assert.ok(manifest&&typeof manifest==='object'&&!Array.isArray(manifest),'invalid resolved dependency manifest');
+      // Wrangler's collector skips when nearest package.json has no version,
+      // e.g. nested {"type":"module"}. Never treat malformed or different
+      // versions, aliases or bundled-version override as a permissible miss.
+      if(dir!==pkgRoot&&!Object.hasOwn(manifest,'version')&&
+        (!Object.hasOwn(manifest,'name')||manifest.name===name)&&!Object.hasOwn(manifest,'bundledVersions'))
+        return {name,version,wranglerVersion:null,resolution:'versionless-subpackage'};
+      assert.ok(manifest.name===name&&manifest.version===version&&!Object.hasOwn(manifest,'bundledVersions'),
+        'resolved dependency differs from exact manifest pin');
+      return {name,version,wranglerVersion:version,resolution:'resolved'};
+    }
+    const parent=dirname(dir);if(parent===dir)break;dir=parent;
+  }
+  throw Error('offline dependency resolution stopped: no package manifest inside direct installation');
+}
+// Derive exact expected rows and the bounded explanation of omission before
+// compiling; neither is derived from the serialized upload.
+export function expectedOfflineDependencyInventory(manifest,readInstalled){
   assert.equal(manifest?.name,'@appbasis/app-ulc-linz','wrong application manifest');
-  const result=[],seen=new Set();
+  const rows=[],omitted=[],seen=new Set();
   for(const group of ['dependencies','devDependencies']){
     const deps=manifest[group];
     assert.ok(deps&&typeof deps==='object'&&!Array.isArray(deps),'missing dependency group');
@@ -55,15 +109,21 @@ export function expectedOfflinePackageDependencies(manifest,readInstalled){
         assert.ok(/^@appbasis\/[a-z0-9][a-z0-9-]*$/.test(name)&&!/\s/.test(name),'unexpected workspace dependency');
         continue;
       }
-      // Validate before passing a name to the filesystem reader.
       assertPublicPackageDependencies([{name,packageJsonVersion:version,installedVersion:version}]);
-      const installed=readInstalled(name);
+      const installed=readInstalled(name,version);
       assert.ok(installed?.name===name&&installed.version===version,'installed dependency differs from exact manifest pin');
-      result.push({name,packageJsonVersion:version,installedVersion:installed.version});
+      if(installed.wranglerVersion===null&&['unresolvable','versionless-subpackage'].includes(installed.resolution)){
+        omitted.push({name,reason:installed.resolution});continue;
+      }
+      assert.ok(installed.wranglerVersion===version&&installed.resolution==='resolved','unexpected dependency resolution result');
+      rows.push({name,packageJsonVersion:version,installedVersion:version});
     }
   }
-  assertPublicPackageDependencies(result);
-  return result.sort(byName);
+  assertPublicPackageDependencies(rows);
+  return {rows:rows.sort(byName),omitted:omitted.sort(byName)};
+}
+export function expectedOfflinePackageDependencies(manifest,readInstalled){
+  return expectedOfflineDependencyInventory(manifest,readInstalled).rows;
 }
 // Do NOT accept arbitrary fields just because they came from the compiler.
 // The byte pin is minted only after checking against independently specified
@@ -76,7 +136,16 @@ export function assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies)
   assert.equal(unknown.length,0,'unexpected actual metadata field count');
   assertPublicPackageDependencies(expectedDependencies);
   assertPublicPackageDependencies(m.package_dependencies);
-  exact([...m.package_dependencies].sort(byName),[...expectedDependencies].sort(byName),'unexpected actual public package dependency inventory');
+  const actual=[...m.package_dependencies].sort(byName),expected=[...expectedDependencies].sort(byName);
+  // Only print independently declared public names and mismatch counts, no
+  // unknown actual package names/values or serialized metadata.
+  const seen=new Map(actual.map(d=>[d.name,d]));
+  const expectedNames=new Set(expected.map(d=>d.name));
+  const missing=expected.filter(d=>!seen.has(d.name)).map(d=>d.name);
+  const mismatch=expected.filter(d=>seen.has(d.name)&&!isDeepStrictEqual(seen.get(d.name),d)).map(d=>d.name);
+  const extra=actual.filter(d=>!expectedNames.has(d.name)).length;
+  assert.ok(isDeepStrictEqual(actual,expected),'unexpected actual public package dependency inventory: '+JSON.stringify({
+    expectedCount:expected.length,actualCount:actual.length,missing,mismatch,extra}));
   assert.equal(m.main_module,'canonical-protected.js');
   assert.equal(m.compatibility_date,'2026-08-21');
   exact(m.compatibility_flags,['nodejs_compat']);
