@@ -58,3 +58,37 @@ actual request binding through the existing operator only, with all current
 read-only/write gates and run/job readback preserved. Atomic first-successor
 ledger/consumer cutover is separate. All release flags remain false. No new
 workflow, provider action, ledger entry, release or migration.
+
+## N4.4c — actual canonical application offline candidate
+
+The existing B21 CI step also builds the checked-out
+`apps/ulc-linz/worker/canonical-protected.ts` exactly once with the pinned
+Wrangler `versions upload --dry-run --outfile` command, using the same
+config renderers as the current Production-only operator. Four distinct
+synthetic Hyperdrive identities, secret-name-only inventory, fresh HOME and
+an explicit environment allowlist are used. No live credentials or provider
+operations. Exact checkout HEAD and tree are obtained from Git, compared
+with the CI checkout contract, and checked again after compilation; tracked
+drift and unexpected untracked app/workspace sources fail closed.
+
+The complete rendered Production-shaped config is checked against an
+explicit independent offline contract, including target, entrypoint, routes,
+compatibility and bindings. Before minting the candidate byte pin, the actual
+multipart metadata must match independently specified public binding values,
+entrypoint, compatibility flags/date, and supported retention/default fields.
+Unknown fields or conflicting values stop. This is not a trusted production
+metadata pin; real provider IDs are neither fetched nor accepted here.
+
+The original multipart and independent platform parser must agree on every
+emitted part and byte. The compiled canonical health canary is required.
+After removing generated config and raw outfile, replay must preserve the
+complete artifact (including all emitted auxiliary modules/maps, if present),
+and independent parsing must agree again. A modified artifact or source/tree/
+target/metadata identity fails. CI prints only the digest, length, part
+inventory and identity with `N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS`;
+the raw bundle is not archived. The marker is required in actual CI, not
+inferred from synthetic tests or a green job alone.
+
+No protected signer, production approval, actual provider request, secret
+insertion, release-ledger transition, deployment or migration is authorized.
+The protected operator and existing workflow files remain unchanged.

@@ -72,3 +72,30 @@ test('N4.4b rejects hidden non-ASCII header prefixes, injected header lines and 
  assert.throws(()=>capturePublicUpload(bad,approved),/STOP/);
  for(const filename of ['a\r\nContent-Type: text/plain','../../metadata.json','wrong.json'])assert.throws(()=>capturePublicUpload(multipart([{...parts[0],filename,type:'application/json'},...parts.slice(1)]),approved),/STOP/);
 });
+
+import {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata} from './ulc-linz-release-upload-app-contract.mjs';
+test('N4.4c independent offline canonical app metadata/config fence rejects semantic drift',()=>{
+  const sha='a'.repeat(40), origin='https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev';
+  const cfg={$schema:'./node_modules/wrangler/config-schema.json',name:'appbasis-ulc-linz-production',main:'./worker/canonical-protected.ts',
+    compatibility_date:'2026-08-21',compatibility_flags:['nodejs_compat'],workers_dev:true,preview_urls:false,keep_vars:true,
+    vars:{APPBASIS_BASE_URL:origin,APPBASIS_BUILD_SHA:sha},
+    hyperdrive:[{binding:'HYPERDRIVE',id:'1'.repeat(32)},{binding:'SECURITY_LOG_HYPERDRIVE',id:'2'.repeat(32)}]};
+  assert.match(assertOfflineCanonicalConfig(cfg,sha),/^[a-f0-9]{64}$/);
+  const inputs=offlineCanonicalInputs(sha);
+  assert.equal(new Set([...inputs.productionBindings,...inputs.stageBindings].filter(x=>x.type==='hyperdrive').map(x=>x.id)).size,4);
+  assert.ok([...inputs.productionBindings,...inputs.stageBindings].filter(x=>x.type==='secret_text').every(x=>Object.keys(x).length===2));
+  for(const delta of [{name:'other'},{main:'./worker/index.ts'},{keep_vars:false},{routes:[]},{vars:{...cfg.vars,EXTRA:'x'}},{hyperdrive:cfg.hyperdrive.slice(0,1)}])
+    assert.throws(()=>assertOfflineCanonicalConfig({...cfg,...delta},sha));
+  const m={main_module:'canonical-protected.js',compatibility_date:cfg.compatibility_date,compatibility_flags:cfg.compatibility_flags,
+    keep_bindings:['plain_text','json','secret_text'],
+    bindings:[{type:'plain_text',name:'APPBASIS_BASE_URL',text:origin},{type:'plain_text',name:'APPBASIS_BUILD_SHA',text:sha},
+      {type:'hyperdrive',name:'HYPERDRIVE',id:'1'.repeat(32)},{type:'hyperdrive',name:'SECURITY_LOG_HYPERDRIVE',id:'2'.repeat(32)}]};
+  assert.equal(assertOfflineCanonicalMetadata(m,sha),true);
+  assert.equal(assertOfflineCanonicalMetadata({...m,bindings:[...m.bindings].reverse()},sha),true);
+  for(const delta of [{main_module:'index.js'},{compatibility_date:'2026-08-20'},{compatibility_flags:[]},{keep_bindings:['secret_text']},
+    {keep_bindings:[...m.keep_bindings,'unknown']},{bindings:m.bindings.slice(0,3)},{bindings:[...m.bindings,m.bindings[0]]},
+    {bindings:m.bindings.map((b,i)=>i===2?{...b,id:'9'.repeat(32)}:b)},{bindings:m.bindings.map((b,i)=>i===1?{...b,text:'b'.repeat(40)}:b)},
+    {bindings:[...m.bindings,{name:'BETTER_AUTH_SECRET',type:'secret_text',text:'not-allowed'}]},
+    {observability:{enabled:true}},{annotations:{extra:'x'}},{unknown:true}])
+    assert.throws(()=>assertOfflineCanonicalMetadata({...m,...delta},sha));
+});
