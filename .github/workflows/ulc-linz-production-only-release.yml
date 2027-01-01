@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA; AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA; V28 separate schema activation: ULC-V28-MIGRATION-APPROVED:exact-main-SHA)"
+        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA; AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA; V28 separate schema activation: ULC-V28-MIGRATION-APPROVED:exact-main-SHA; N4 configuration only: ULC-N4-PILOT-PREPARE:exact-main-SHA)"
         required: true
         type: string
 
@@ -158,3 +158,41 @@ jobs:
           if test -f tooling/ulc-linz-production-only-release.mjs; then
             node tooling/ulc-linz-production-only-release.mjs cleanup
           fi
+
+  # Mutually exclusive with the existing production job. Configuration only.
+  n4-pilot-preparation:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == format('ULC-N4-PILOT-PREPARE:{0}', github.sha)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: m4-dr
+    permissions:
+      contents: read
+    steps:
+      - name: Require independent owner preparation GO before protected input access
+        shell: bash
+        env:
+          ULC_N4_PILOT_CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_TRIGGERING_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          test "$ULC_N4_PILOT_CONFIRMATION" = "ULC-N4-PILOT-PREPARE:$GITHUB_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+      - name: Verify protected ledger configuration and tag triggers (no signature)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ULC_N4_PILOT_CONFIRMATION: ${{ inputs.confirmation }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+        run: |
+          node --input-type=module -e 'import {inspectProtectedPilotConfiguration} from "./tooling/ulc-linz-release-ledger-config.mjs"; try { const r=await inspectProtectedPilotConfiguration(); if (!r.publicRulesMatchPolicy || !r.protectedAdministrativeSnapshotMatches || !r.workflowTriggerInventoryVerified || r.continuousAdministrativeStateVerified || r.exclusiveWriterVerified || r.writerCapabilityVerified || r.allowsSigning || r.allowsRelease) throw Error(); console.log("N4_PROTECTED_PILOT_CONFIGURATION_PASS"); } catch { console.error("N4_PROTECTED_PILOT_CONFIGURATION_STOP"); process.exitCode=1; }'

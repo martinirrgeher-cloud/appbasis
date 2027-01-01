@@ -243,3 +243,66 @@ provider upload/traffic operations, genuine receipt signing/publication,
 and verified first-successor adoption remain blocked until their separate
 protected operational gates. No workflow, real signer, provider mutation,
 migration, or deployment is enabled or executed by this source PR.
+
+## N4.5 — single-operator protected ledger preparation
+
+The public ledger stores only the SHA-256 digest of each canonical protected
+record as the annotated tag message. It never submits private record bytes.
+The protected V2 approval channel likewise carries only a grant digest
+publicly. Private approval, policy, and reservation material must be
+independently retained. An existing tag, even with the expected digest,
+cannot replace independent verified evidence or authorize a retry.
+
+For the single-administrator repository, use the existing GitHub Actions
+job token, not a separate GitHub App, deploy key, or persistent writer token.
+Configure exactly one active tag ruleset for the ledger namespace:
+updates and deletions restricted, no bypass actors. There is deliberately
+no separate creation restriction or exclusive writer identity. Another
+repository writer could create a marker and cause a terminal conflict.
+This availability risk is accepted for the single-operator model;
+the marker alone is never evidence of authority. Atomic ref creation
+must succeed, exact readback must match the reviewed source and digest,
+and every existing approval, run, signature, artifact and release gate
+remains independent. No automatic retry or tag overwrite is allowed.
+
+Once, the owner observes the complete ruleset using the reviewed Main
+checkout on a trusted local machine with a short-lived repository-scoped
+administrative credential. The observer uses GET only, checks authenticated
+owner and administrative permission, exact Main before/after, and two
+stable complete reads. Missing bypass fields during administrative
+observation stop; the empty list must actually be observed. Set the
+local ruleset ID and run
+`node tooling/ulc-linz-release-ledger-config.mjs --admin-observe <private-output-path>`.
+The private output must be outside the checkout; creation is exclusive;
+only the digest is printed. Review the exact local source before giving it
+credential access. Do not send admin credentials to Actions, commit them,
+or publish the record. Remove/revoke the local credential after use.
+
+The protected canonical observation and independently supplied SHA-256
+pin are the only two ledger configuration secrets. Its embedded policy
+identifies the exact immutable ruleset. The existing mutually exclusive
+configuration-only job is contents-read only. Initial configuration
+preparation requires an observation for exact Main no older than 15
+minutes, reads current Main before and after the current public rules,
+checks exact rule identity, conditions, revision timestamps, and workflow
+trigger inventory. Ruleset REST revision timestamps accept UTC and numeric
+offsets and are normalized to canonical UTC, preserving up to nine fractional
+digits without rounding. Invalid calendar values, unknown offsets or excess
+precision stop; a representation-only change is not revision drift. The
+same protected baseline is reusable on later
+releases if the actual visible rule revision and policy are unchanged;
+a changed revision requires a new owner observation. Visible bypass
+fields, if present, must match. This does not prove continuous hidden
+bypass state or exclude deliberate same-revision administrative tampering;
+the single owner controls ruleset administration. No exclusive writer
+identity or verified writer capability is claimed.
+
+The actual writer adapter is restricted to the exact owner-initiated
+first-attempt existing production job and Main source. It rechecks current
+rules before each store operation and rejects source/readback drift.
+The workflow is NOT granted contents-write in this preparation source,
+and no existing release mode calls this adapter. To enable it later,
+the protected job must pass the real writer/retention/signing integration
+and all existing release gates. No live administrative readback,
+configuration, key generation, signing, production write, or deployment
+takes place in CI or this source change.
