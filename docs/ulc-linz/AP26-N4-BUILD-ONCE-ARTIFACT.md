@@ -148,3 +148,53 @@ mismatch counts, never unknown metadata values. The test exercises actual
 Node export resolution on synthetic installed packages, not just mocks.
 This remains an offline source proof, not an installed-content signature or
 production approval.
+
+## N4.4d — independent production metadata and synthetic upload projection
+
+Source-only offline contract: no protected signer, provider transport, actual
+credentials, ledger update or release authorization. The current Production-only
+runner is untouched. Its exact existing version-upload annotations (reviewed
+source SHA message and permanent Production-only tag) are included in the
+single credential-free canonical app dry-run, not added after artifact capture.
+
+The new admission API requires an independently supplied policy: source/tree,
+target, public metadata and entire artifact SHA-256, two distinct Hyperdrive
+identities, and the independently expected package inventory. It validates the
+complete production-shaped config and exact target digest, then the original
+part bytes with the existing bounded artifact validator. Public metadata must
+match the exact reviewed entrypoint, compatibility date/flags, public vars,
+Hyperdrive identities, retention types, production annotations and package set.
+Unknown or extraneous fields fail closed. The main part must have the expected
+ES module MIME. A freshly hashed altered artifact cannot satisfy the independent
+semantic checks merely by agreeing with its own hashes.
+
+Only the reserved synthetic fixture format is accepted by the new offline
+request builder. It appends exactly one BETTER_AUTH_SECRET secret_text binding
+to the validated metadata, with no change to any module, filename, MIME, or part
+order. It rejects a fixture secret already present in any public part. This
+changes the outgoing metadata bytes on purpose: removing that exact appended
+row must recover the original canonical public metadata bytes. The entire
+outgoing multipart is independently parsed, compared byte-for-byte against the
+expected projection, checked for the exact content-type/boundary and canonical
+framing, then re-encoded as the original public artifact and compared in full.
+Neither the artifact nor its digest contains the synthetic secret. The transient
+request body is not written, archived or logged; CI clears its returned buffer
+after use. This is not a general memory-erasure guarantee.
+
+Existing B21 CI also parses the exact synthetic request using Node's platform
+multipart parser and verifies the single secret row plus every other emitted
+part on the same real canonical app build (no second Wrangler invocation).
+The required marker is N4_SYNTHETIC_PRODUCTION_UPLOAD_PROJECTION_PASS in addition
+to the existing N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS. Unit regressions
+cover independent target/config drift, freshly re-pinned semantic drift, all
+metadata MIME/filename variants, code/binary/map alterations, duplicated,
+relocated, absent or changed secret rows, extra parts, mismatched boundary and
+invalid framing. Existing native DB and other security checks are unchanged.
+
+The independent policy source is not authenticated by this pure contract;
+CI uses independently specified synthetic expectations and candidate byte pins.
+No actual provider upload, signer identity, protected policy provenance,
+account/endpoint/request transport, real secret injection, or deployment is
+proven. All trust/authorization flags remain false. Protected policy sourcing,
+genuine keyless signing and run/job readback, later actual request binding and
+atomic first-successor ledger cutover require separate reviewed integration.

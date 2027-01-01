@@ -7,7 +7,7 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {capturePublicUpload,inspectPublicUpload,replayPublicUpload} from './ulc-linz-release-upload-artifact.mjs';
+import {capturePublicUpload,inspectPublicUpload,replayPublicUpload,admitProductionPublicUpload,buildSyntheticProductionUpload,verifySyntheticProductionUpload} from './ulc-linz-release-upload-artifact.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const reference=fileURLToPath(new URL('../apps/reference/',import.meta.url));
 test('N4.4b pinned Wrangler builds once: actual dry-run outfile is captured and replayed without rebuilding',async()=>{
@@ -44,7 +44,7 @@ test('N4.4b pinned Wrangler builds once: actual dry-run outfile is captured and 
 test('N4.4c actual canonical ULC app builds once and binds every emitted public upload part',async()=>{
   const {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflineDependencyInventory,readOfflineWranglerDependency}=await import('./ulc-linz-release-upload-app-contract.mjs');
   const {renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,K04_STAGE_CALENDAR_RESTORE_GO}=await import('./ulc-linz-k04-canonical-release-adapter.mjs');
-  const {randomUUID}=await import('node:crypto');
+  const {randomUUID,randomBytes}=await import('node:crypto');
   const {existsSync,readdirSync,statSync}=await import('node:fs');
   const root=fileURLToPath(new URL('../',import.meta.url));
   const app=fileURLToPath(new URL('../apps/ulc-linz/',import.meta.url));
@@ -94,7 +94,7 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     const outfile=join(dir,'public-upload.bin');
     const version=spawnSync('pnpm',['exec','wrangler','--version'],{cwd:reference,env,encoding:'utf8',timeout:30000});
     assert.equal(version.status,0,'pinned Wrangler unavailable');assert.match(version.stdout,/\b4\.121\.0\b/);
-    const build=spawnSync('pnpm',['exec','wrangler','versions','upload','--cwd',app,'--config',configPath,'--dry-run','--outfile',outfile,'--experimental-provision=false','--experimental-auto-create=false'],{cwd:reference,env,encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});
+    const build=spawnSync('pnpm',['exec','wrangler','versions','upload','--cwd',app,'--config',configPath,'--dry-run','--outfile',outfile,'--tag','ulc-linz-permanent-production-only','--message','Permanent Production-only reviewed '+sourceSha,'--experimental-provision=false','--experimental-auto-create=false'],{cwd:reference,env,encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});
     assert.equal(build.status,0,'actual canonical app offline Wrangler dry-run failed');
     assert.match(String(build.stdout)+'\n'+String(build.stderr),/dry.run/i);
     assert.equal(readFileSync(configPath,'utf8'),configBytes,'config changed during compiler execution');
@@ -110,7 +110,7 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     const bytes=async v=>typeof v==='string'?Buffer.from(v):Buffer.from(await v.arrayBuffer());
     const metaBytes=await bytes(field),m=JSON.parse(metaBytes);
     assert.deepEqual(dependencyInventory(),expectedInventory,'installed dependency inventory changed during build');
-    assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies);
+    assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies,{'workers/message':'Permanent Production-only reviewed '+sourceSha,'workers/tag':'ulc-linz-permanent-production-only'});
     const approved={sourceSha,treeSha,targetSha256,metadataSha256:hash(metaBytes)};
     const artifact=capturePublicUpload(raw,approved),digest=hash(artifact);
     const check=inspectPublicUpload(artifact,approved,digest);
@@ -144,6 +144,37 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     const changed=Buffer.from(artifact);changed[changed.length-1]^=1;
     assert.throws(()=>inspectPublicUpload(changed,approved,digest),/STOP/);
     for(const field of Object.keys(approved))assert.throws(()=>inspectPublicUpload(artifact,{...approved,[field]:'f'.repeat(approved[field].length)},digest),/STOP/);
+    // Independent synthetic production policy: expected IDs and dependencies
+    // are not copied from the emitted metadata. Byte pins are fixture-candidate
+    // pins only; no protected approval or operational signer is simulated.
+    const policy={...approved,workerArtifactSha256:digest,
+      applicationHyperdriveId:'1'.repeat(32),securityLogHyperdriveId:'2'.repeat(32),packageDependencies:expectedDependencies};
+    const admission=admitProductionPublicUpload({artifact,policy,productionConfig:production});
+    assert.equal(admission.publicMetadataMatchesPolicy,true);assert.equal(admission.policyAuthenticated,false);
+    const syntheticSecret='ulc-n44d-synthetic-'+randomBytes(32).toString('hex');
+    const inputs={artifact,policy,productionConfig:production,syntheticSecret};
+    const request=buildSyntheticProductionUpload(inputs);
+    try{
+      const verified=verifySyntheticProductionUpload({...inputs,body:request.body,contentType:request.contentType});
+      assert.equal(verified.publicPartParity,true);assert.equal(verified.syntheticSecretProjectionVerified,true);
+      assert.equal(verified.providerUploadVerified,false);assert.equal(verified.allowsRelease,false);
+      const projected=await parse(request.body,request.contentType);
+      assert.deepEqual([...projected.keys()],[...f.keys()]);
+      const projectedMeta=JSON.parse(await bytes(projected.get('metadata')));
+      const row=projectedMeta.bindings.pop();
+      assert.ok(row.name==='BETTER_AUTH_SECRET'&&row.type==='secret_text'&&row.text===syntheticSecret&&Object.keys(row).length===3,
+        'independent parser did not observe exact synthetic binding');
+      assert.ok(Buffer.from(JSON.stringify(projectedMeta)).equals(metaBytes),'independent parser public metadata differs');
+      for(const p of check.parts.filter(p=>p.name!=='metadata')){
+        const value=projected.get(p.name),original=f.get(p.name);
+        assert.ok((await bytes(value)).equals(p.bytes),'independent request module differs');
+        assert.equal(value.type,p.type);assert.equal(value.name,original.name);
+      }
+      console.log('N4_SYNTHETIC_PRODUCTION_UPLOAD_PROJECTION_PASS '+JSON.stringify({
+        sourceSha,treeSha,targetSha256,metadataSha256:approved.metadataSha256,workerArtifactSha256:digest,
+        publicParts:check.parts.length,builds:1,policyAuthenticated:false,signatureVerified:false,
+        providerUploadVerified:false,allowsRelease:false,syntheticSecretProjectionVerified:true}));
+    }finally{request.body.fill(0);}
     // Only public digests and the exact part inventory survive in CI logs.
     console.log('N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS '+JSON.stringify({
       ...approved,workerArtifactSha256:digest,artifactBytes:artifact.length,
