@@ -58,3 +58,93 @@ actual request binding through the existing operator only, with all current
 read-only/write gates and run/job readback preserved. Atomic first-successor
 ledger/consumer cutover is separate. All release flags remain false. No new
 workflow, provider action, ledger entry, release or migration.
+
+## N4.4c — actual canonical application offline candidate
+
+The existing B21 CI step also builds the checked-out
+`apps/ulc-linz/worker/canonical-protected.ts` exactly once with the pinned
+Wrangler `versions upload --dry-run --outfile` command, using the same
+config renderers as the current Production-only operator. Four distinct
+synthetic Hyperdrive identities, secret-name-only inventory, fresh HOME and
+an explicit environment allowlist are used. No live credentials or provider
+operations. Exact checkout HEAD and tree are obtained from Git, compared
+with the CI checkout contract, and checked again after compilation; tracked
+drift and unexpected untracked app/workspace sources fail closed.
+
+The complete rendered Production-shaped config is checked against an
+explicit independent offline contract, including target, entrypoint, routes,
+compatibility and bindings. Before minting the candidate byte pin, the actual
+multipart metadata must match independently specified public binding values,
+entrypoint, compatibility flags/date, and supported retention/default fields.
+Unknown fields or conflicting values stop. This is not a trusted production
+metadata pin; real provider IDs are neither fetched nor accepted here.
+
+The original multipart and independent platform parser must agree on every
+emitted part and byte. The compiled canonical health canary is required.
+After removing generated config and raw outfile, replay must preserve the
+complete artifact (including all emitted auxiliary modules/maps, if present),
+and independent parsing must agree again. A modified artifact or source/tree/
+target/metadata identity fails. CI prints only the digest, length, part
+inventory and identity with `N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS`;
+the raw bundle is not archived. The marker is required in actual CI, not
+inferred from synthetic tests or a green job alone.
+
+No protected signer, production approval, actual provider request, secret
+insertion, release-ledger transition, deployment or migration is authorized.
+The protected operator and existing workflow files remain unchanged.
+
+
+
+### N4.4c metadata correction (CI #7724)
+
+The real-app build succeeded but the semantic fence correctly rejected a field
+not in the synthetic fixture. The pinned Wrangler 4.121.0 source
+(`packages/deploy-helpers/src/deploy/versions-upload.ts`,
+`helpers/create-worker-upload-form.ts` and `helpers/package-dependencies.ts`)
+shows that versions upload includes `package_dependencies` by default when
+the project has installed dependencies. Keep this public metadata in the
+artifact, rather than strip or disable instrumentation.
+
+The parser permits only a bounded, unique list of strictly shaped public
+npm names and identical exact declared/installed version pins. The app fence
+independently derives the complete expected list from its checked-out package
+manifest and direct installed package manifests before compilation, checks the
+installed inventory again afterwards, and compares it exactly before creating
+the metadata byte pin. Only the existing `@appbasis/*` workspace declarations
+with `workspace:*` are excluded; unknown ranges, missing installations, extra
+entries, duplicate names, altered versions or unexpected fields stop. This is
+not proof that installed package contents were independently signed.
+
+Pinned versions upload also always retains both secret kinds, in addition to
+plain_text and json when keep_vars is set; all four kinds and empty annotations
+are now mandatory for this actual app case. No secret values may enter the
+public artifact. Non-versioned logpush and observability must not appear.
+Regression tests cover missing/changed/extra inventory, invalid shapes,
+independent installed-manifest drift, byte pin and replay. No production config
+or provider changes, and no new workflow.
+
+
+### N4.4c resolver correction (CI #7725)
+
+The actual metadata now passed the new schema, but strict comparison against
+all directly installed versions stopped. Wrangler 4.121.0's
+`packages/workers-utils/src/package-resolution.ts` resolves the package.json
+export, then the CommonJS entrypoint; it reads the nearest package.json
+starting at that resolved directory. An import-only package or an entrypoint
+inside a versionless subpackage manifest is therefore absent even if the
+direct installed package is present. This differs from a blanket list of
+installed manifests.
+
+The offline fence independently reproduces those Node resolution rules using
+the exact app project root and absolute generated config path. Every declared
+non-workspace package still needs a matching direct installed manifest and
+exact version. Only a proven lack of both resolvable exports or a valid
+versionless subpackage manifest may exclude an entry, and the complete
+included/omitted inventory is compared before and after the single build.
+Unexpected resolution errors, path escape, malformed manifests, different
+versions and additional or missing compiler-reported rows still stop.
+Diagnostics include only independently declared public package names and
+mismatch counts, never unknown metadata values. The test exercises actual
+Node export resolution on synthetic installed packages, not just mocks.
+This remains an offline source proof, not an installed-content signature or
+production approval.

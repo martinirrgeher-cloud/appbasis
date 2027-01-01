@@ -34,7 +34,121 @@ test('N4.4b pinned Wrangler builds once: actual dry-run outfile is captured and 
     // Remove source/config/output before replay so a hidden rebuild cannot pass.
     rmSync(join(dir,'main.js'));rmSync(join(dir,'wrangler.json'));rmSync(outfile);
     const replay=await replayPublicUpload({artifact,approved,expectedSha256:digest});
-    assert.deepEqual(capturePublicUpload(replay.body,approved),artifact);assert.equal(replay.providerUploadVerified,false);assert.equal(replay.allowsRelease,false);
+    assert.ok(capturePublicUpload(replay.body,approved).equals(artifact),'replayed artifact differs');assert.equal(replay.providerUploadVerified,false);assert.equal(replay.allowsRelease,false);
     console.log('N4_PUBLIC_UPLOAD_ARTIFACT_FIXTURE_PASS: pinned Wrangler dry-run, all public part bytes replayed, no provider upload or authorization');
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+/** N4.4c real app case: same source/renderer as the existing Production-only
+ * runner. No actual provider IDs, tokens, auth secret or production upload. */
+test('N4.4c actual canonical ULC app builds once and binds every emitted public upload part',async()=>{
+  const {offlineCanonicalInputs,assertOfflineCanonicalConfig,assertOfflineCanonicalMetadata,expectedOfflineDependencyInventory,readOfflineWranglerDependency}=await import('./ulc-linz-release-upload-app-contract.mjs');
+  const {renderK04CanonicalWorkerConfigs,renderK04StageCalendarRestoreConfig,K04_STAGE_CALENDAR_RESTORE_GO}=await import('./ulc-linz-k04-canonical-release-adapter.mjs');
+  const {randomUUID}=await import('node:crypto');
+  const {existsSync,readdirSync,statSync}=await import('node:fs');
+  const root=fileURLToPath(new URL('../',import.meta.url));
+  const app=fileURLToPath(new URL('../apps/ulc-linz/',import.meta.url));
+  const dir=mkdtempSync(join(tmpdir(),'ulc-n44c-'));
+  const configName='wrangler.n44c.'+randomUUID()+'.generated.json';
+  const configPath=join(app,configName);
+  let ownsConfig=false;
+  try{
+    const home=join(dir,'home');mkdirSync(home,{mode:0o700});
+    const env={PATH:process.env.PATH,HOME:home,XDG_CONFIG_HOME:home,TMPDIR:dir,CI:'true',
+      WRANGLER_SEND_METRICS:'false',CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV:'false',
+      CLOUDFLARE_INCLUDE_PROCESS_ENV:'false',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'};
+    const git=(...args)=>{
+      const r=spawnSync('git',args,{cwd:root,env,encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024});
+      assert.equal(r.status,0,'local source identity/cleanliness check failed');
+      return r.stdout.trim();
+    };
+    const sourceSha=git('rev-parse','HEAD'),treeSha=git('rev-parse','HEAD^{tree}');
+    assert.match(sourceSha,/^[a-f0-9]{40}$/);assert.match(treeSha,/^[a-f0-9]{40}$/);
+    // CI deliberately checks out PR HEAD, not GitHub's synthetic merge SHA.
+    if(process.env.GITHUB_ACTIONS==='true'){
+      const event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
+      const expected=process.env.GITHUB_EVENT_NAME==='pull_request'?event.pull_request.head.sha:process.env.GITHUB_SHA;
+      assert.equal(sourceSha,expected,'wrong CI checkout');
+    }
+    const clean=()=>{
+      assert.equal(git('status','--porcelain','--untracked-files=no'),'','tracked source drift');
+      assert.equal(git('ls-files','--others','--exclude-standard','--','apps/ulc-linz','packages').split('\n').filter(x=>x&&x!=='apps/ulc-linz/'+configName).length,0,'unexpected untracked app/workspace sources');
+    };
+    clean();
+    for(const where of [root,app,reference]){
+      for(const name of readdirSync(where))assert.ok(!/^(?:\.env|\.dev\.vars)(?:\.(?!example$|sample$|template$).*)?$/.test(name),'local environment overlay forbidden');
+    }
+    assert.ok(existsSync(join(app,'worker/canonical-protected.ts')));
+    const configs=renderK04CanonicalWorkerConfigs(offlineCanonicalInputs(sourceSha));
+    const {production}=renderK04StageCalendarRestoreConfig({configs,operatorGo:K04_STAGE_CALENDAR_RESTORE_GO});
+    const targetSha256=assertOfflineCanonicalConfig(production,sourceSha);
+    const dependencyInventory=()=>expectedOfflineDependencyInventory(
+      JSON.parse(readFileSync(join(app,'package.json'),'utf8')),
+      (name,version)=>readOfflineWranglerDependency(app,name,version));
+    const expectedInventory=dependencyInventory();
+    const expectedDependencies=expectedInventory.rows;
+    console.log('N4_ACTUAL_APP_PACKAGE_RESOLUTION '+JSON.stringify({
+      included:expectedDependencies.map(d=>d.name),omitted:expectedInventory.omitted}));
+    const configBytes=JSON.stringify(production);
+    writeFileSync(configPath,configBytes,{flag:'wx',mode:0o600});ownsConfig=true;
+    const outfile=join(dir,'public-upload.bin');
+    const version=spawnSync('pnpm',['exec','wrangler','--version'],{cwd:reference,env,encoding:'utf8',timeout:30000});
+    assert.equal(version.status,0,'pinned Wrangler unavailable');assert.match(version.stdout,/\b4\.121\.0\b/);
+    const build=spawnSync('pnpm',['exec','wrangler','versions','upload','--cwd',app,'--config',configPath,'--dry-run','--outfile',outfile,'--experimental-provision=false','--experimental-auto-create=false'],{cwd:reference,env,encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});
+    assert.equal(build.status,0,'actual canonical app offline Wrangler dry-run failed');
+    assert.match(String(build.stdout)+'\n'+String(build.stderr),/dry.run/i);
+    assert.equal(readFileSync(configPath,'utf8'),configBytes,'config changed during compiler execution');
+    clean();assert.equal(git('rev-parse','HEAD'),sourceSha);assert.equal(git('rev-parse','HEAD^{tree}'),treeSha);
+    const size=statSync(outfile).size;
+    assert.ok(size>0&&size<=33*1024*1024,'actual upload exceeds public artifact limits');
+    const raw=readFileSync(outfile);assert.equal(raw.length,size,'actual upload size changed');
+    const first=raw.indexOf('\r\n');assert.ok(first>2&&first<=80);
+    const boundary=raw.subarray(2,first).toString('ascii');
+    const parse=(body,contentType)=>new Request('https://offline.invalid/',{method:'POST',headers:{'content-type':contentType},body}).formData();
+    const f=await parse(raw,'multipart/form-data; boundary='+boundary);
+    const field=f.get('metadata');assert.ok(field);
+    const bytes=async v=>typeof v==='string'?Buffer.from(v):Buffer.from(await v.arrayBuffer());
+    const metaBytes=await bytes(field),m=JSON.parse(metaBytes);
+    assert.deepEqual(dependencyInventory(),expectedInventory,'installed dependency inventory changed during build');
+    assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies);
+    const approved={sourceSha,treeSha,targetSha256,metadataSha256:hash(metaBytes)};
+    const artifact=capturePublicUpload(raw,approved),digest=hash(artifact);
+    const check=inspectPublicUpload(artifact,approved,digest);
+    assert.equal(check.allowsRelease,false);assert.equal(check.signatureVerified,false);
+    assert.deepEqual([...f.keys()],check.parts.map(p=>p.name));
+    for(const p of check.parts){
+      const value=f.get(p.name);
+      assert.ok((await bytes(value)).equals(p.bytes),'independent parser public bytes differ');
+      if(p.filename!==null)assert.equal(value.type,p.type,'independent parser MIME differs');
+      else assert.equal(typeof value,'string');
+    }
+    const main=check.parts.find(p=>p.name===m.main_module);
+    assert.ok(main&&main.bytes.includes(Buffer.from('/api/health/canonical-build'))&&main.bytes.includes(Buffer.from('ulc-linz-k04-canonical')),'actual canonical app canary missing from compiled entrypoint');
+    // No source/config path is passed to the replay function. Remove build
+    // output and generated config before replay; never invoke Wrangler again.
+    rmSync(configPath);ownsConfig=false;rmSync(outfile);
+    const replay=await replayPublicUpload({artifact,approved,expectedSha256:digest});
+    assert.ok(capturePublicUpload(replay.body,approved).equals(artifact),'replayed artifact differs');
+    assert.equal(replay.publicPartParity,true);assert.equal(replay.providerUploadVerified,false);
+    assert.equal(replay.allowsRelease,false);assert.equal(replay.deploymentAuthorized,false);
+    const roundtrip=await parse(replay.body,replay.contentType);
+    assert.deepEqual([...roundtrip.keys()],[...f.keys()]);
+    for(const p of check.parts){
+      const value=roundtrip.get(p.name),original=f.get(p.name);
+      assert.ok((await bytes(value)).equals(p.bytes),'independent parser public bytes differ');
+      if(p.filename!==null){
+        assert.equal(value.type,p.type,'replay MIME differs');
+        assert.equal(value.name,original.name,'replay filename differs in independent parser');
+      }else assert.equal(typeof value,'string');
+    }
+    const changed=Buffer.from(artifact);changed[changed.length-1]^=1;
+    assert.throws(()=>inspectPublicUpload(changed,approved,digest),/STOP/);
+    for(const field of Object.keys(approved))assert.throws(()=>inspectPublicUpload(artifact,{...approved,[field]:'f'.repeat(approved[field].length)},digest),/STOP/);
+    // Only public digests and the exact part inventory survive in CI logs.
+    console.log('N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS '+JSON.stringify({
+      ...approved,workerArtifactSha256:digest,artifactBytes:artifact.length,
+      parts:check.parts.map(p=>({name:p.name,filename:p.filename,type:p.type,length:p.bytes.length,sha256:hash(p.bytes)})),
+      wrangler:'4.121.0',builds:1,providerUploadVerified:false,allowsRelease:false}));
+  }finally{if(ownsConfig)rmSync(configPath,{force:true});rmSync(dir,{recursive:true,force:true});}
+});
+
