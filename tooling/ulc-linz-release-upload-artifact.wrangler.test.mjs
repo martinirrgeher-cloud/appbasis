@@ -1,3 +1,4 @@
+import {exerciseFinalSource} from './ulc-linz-release-final-controller.mjs';
 /** Pinned real Wrangler fixture in existing CI; never opens a provider connection. */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -249,6 +250,41 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
       approvalReceiptSha256:delivered.receiptSha256,unsignedSubjects:2,builds:1,
       approvalReadVerified:false,activeRunReadVerified:false,consumptionVerified:false,policyAuthenticated:false,
       signatureVerified:false,runEvidenceVerified:false,allowsRelease:false}));
+    // N4.4h: exercise the exact real app artifact through the common source
+    // request builder and the complete synthetic create-only predecessor chain.
+    const finalPolicy=structuredClone(signingPolicy);
+    finalPolicy.buildSigner=structuredClone(finalPolicy.legacySigner);
+    const finalProvision=syntheticProvisionFixture(finalPolicy,'build',now,legacyAnchorBytes);
+    const finalApproval={...syntheticApprovalFixture(finalProvision,finalPolicy,now),
+      inputs:{legacyObservation:finalProvision.legacyObservation,artifact,productionConfig:production}};
+    const finalPrepared=prepareSigningInputs({...signingInputs,policyBytes:finalProvision.finalBytes,
+      expectedPolicySha256:hash(finalProvision.finalBytes)});
+    const statement=x=>[{verificationResult:{statement:{_type:'https://in-toto.io/Statement/v1',predicateType:x.predicateType,
+      subject:[{name:'fixture',digest:{sha256:x.subjectSha256}}],predicate:structuredClone(x.predicate)}}}];
+    const completed=structuredClone(finalApproval.records.legacy);
+    completed.run.status='completed';completed.run.conclusion='success';completed.run.updated_at=at(0);
+    const job=completed.inventory.jobs[0];job.status='completed';job.conclusion='success';job.completed_at=at(0);
+    const step=job.steps[1];step.status='completed';step.conclusion='success';step.completed_at=at(0);
+    const ledger=new Map(),calls=[];
+    const store={async createOnly(k,b){if(ledger.has(k))return false;ledger.set(k,Buffer.from(b));return true;},async read(k){return ledger.get(k);}};
+    const nextVersion='01234567-1234-1234-1234-0123456789ac';
+    const finalArgs={approval:finalApproval,signing:{legacyResult:statement(finalPrepared.legacy),buildResult:statement(finalPrepared.build),
+      records:{legacy:completed,build:structuredClone(completed)}},store,syntheticSecret,now,
+      async simulateSign(){calls.push('sign');},
+      async simulateUpload(r){
+        calls.push('upload');const proof=verifySyntheticProductionUpload({...inputs,body:r.body,contentType:r.contentType});
+        assert.equal(proof.workerArtifactSha256,digest);return {uploadedWorkerVersion:nextVersion};
+      },
+      async simulateActivate(v){assert.equal(v,nextVersion);},
+      async simulateLive(phase){return phase!=='after'?{sourceSha:'f'.repeat(40),activeWorkerVersion:'01234567-1234-1234-1234-0123456789ab',
+        targetSha256:finalPolicy.candidate.targetSha256,legacyAnchorSha256:hash(legacyAnchorBytes)}:
+        {sourceSha,activeWorkerVersion:nextVersion,targetSha256:finalPolicy.candidate.targetSha256,workerArtifactSha256:digest};}};
+    const final=await exerciseFinalSource(finalArgs);
+    assert.deepEqual(calls,['sign','upload']);assert.equal(ledger.size,6);
+    await assert.rejects(()=>exerciseFinalSource(finalArgs),/CREATE_CONFLICT/);
+    assert.deepEqual(calls,['sign','upload']);assert.ok([...ledger.values()].every(b=>!b.includes(Buffer.from(syntheticSecret))));
+    console.log('N4_SYNTHETIC_FINAL_SOURCE_CHAIN_PASS '+JSON.stringify({sourceSha,treeSha,workerArtifactSha256:digest,artifactBytes:artifact.length,
+      builds:1,...final}));
     // Only public digests and the exact part inventory survive in CI logs.
     console.log('N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS '+JSON.stringify({
       ...approved,workerArtifactSha256:digest,artifactBytes:artifact.length,

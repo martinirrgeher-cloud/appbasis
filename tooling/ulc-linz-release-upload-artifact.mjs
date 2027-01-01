@@ -187,12 +187,17 @@ function syntheticProjection(parts,syntheticSecret){
   // Deliberately only accept the reserved synthetic fixture format; never read
   // a real secret or accept arbitrary credentials in this offline slice.
   stop(typeof syntheticSecret==='string'&&syntheticSecret.length===83&&/^ulc-n44d-synthetic-[a-f0-9]{64}$/.test(syntheticSecret),'synthetic secret required');
-  const bytes=Buffer.from(syntheticSecret);
-  stop(parts.every(p=>!p.bytes.includes(bytes)),'synthetic secret already exists in public artifact');
+  return secretProjection(parts,syntheticSecret);
+}
+function secretProjection(parts,secret){
+  stop(typeof secret==='string'&&Buffer.byteLength(secret)>=32&&Buffer.byteLength(secret)<=1024&&
+    Buffer.from(secret).toString('utf8')===secret&&!/[\u0000-\u001f\u007f]/.test(secret),'invalid secret projection input');
+  const bytes=Buffer.from(secret);
+  stop(parts.every(p=>!p.bytes.includes(bytes)),'secret already exists in public artifact');
   return parts.map(p=>{
     if(p.name!=='metadata')return p;
     const m=metadata(p.bytes);
-    m.bindings.push({name:'BETTER_AUTH_SECRET',type:'secret_text',text:syntheticSecret});
+    m.bindings.push({name:'BETTER_AUTH_SECRET',type:'secret_text',text:secret});
     return {...p,bytes:Buffer.from(JSON.stringify(m))};
   });
 }
@@ -203,6 +208,11 @@ const SYNTHETIC_MULTIPART_MAX=MAX_MULTIPART+4096;
 export function verifySyntheticProductionUpload({artifact,policy,productionConfig,syntheticSecret,body,contentType}){
   const admitted=productionAdmission(artifact,policy,productionConfig);
   const expected=syntheticProjection(admitted.parts,syntheticSecret);
+  verifyProjection({artifact,admitted,expected,body,contentType});
+  return {workerArtifactSha256:policy.workerArtifactSha256,publicPartParity:true,syntheticSecretProjectionVerified:true,
+    policyAuthenticated:false,signatureVerified:false,providerUploadVerified:false,allowsRelease:false,deploymentAuthorized:false};
+}
+function verifyProjection({artifact,admitted,expected,body,contentType}){
   const {parts,boundary}=parseMultipart(body,SYNTHETIC_MULTIPART_MAX);
   stop(contentType===`multipart/form-data; boundary=${boundary}`,'request content type/boundary differs');
   stop(parts.length===expected.length,'request part inventory differs');
@@ -221,8 +231,6 @@ export function verifySyntheticProductionUpload({artifact,policy,productionConfi
   });
   validate(publicParts,admitted.pin);
   stop(encode(publicParts,admitted.pin).equals(artifact),'request public projection does not match artifact');
-  return {workerArtifactSha256:policy.workerArtifactSha256,publicPartParity:true,syntheticSecretProjectionVerified:true,
-    policyAuthenticated:false,signatureVerified:false,providerUploadVerified:false,allowsRelease:false,deploymentAuthorized:false};
 }
 export function buildSyntheticProductionUpload({artifact,policy,productionConfig,syntheticSecret}){
   const admitted=productionAdmission(artifact,policy,productionConfig);
@@ -232,4 +240,20 @@ export function buildSyntheticProductionUpload({artifact,policy,productionConfig
   const result=verifySyntheticProductionUpload({artifact,policy,productionConfig,syntheticSecret,body,contentType});
   // Secret-bearing body is transient and must never be logged/archived.
   return {body,contentType,...result};
+}
+
+/** Shared actual request construction, no HTTP transport or release authority.
+ * The future protected controller must authenticate policy, read live state
+ * and enforce the upload-start fence before submitting these exact bytes.
+ * Caller must keep this transient body out of logs and erase it in finally.
+ */
+export function buildExactProductionUploadRequest({artifact,policy,productionConfig,secret}){
+  const admitted=productionAdmission(artifact,policy,productionConfig);
+  const expected=secretProjection(admitted.parts,secret);
+  const boundary=chooseBoundary(expected),body=serializeMultipart(expected,boundary);
+  const contentType=`multipart/form-data; boundary=${boundary}`;
+  try{verifyProjection({artifact,admitted,expected,body,contentType});}
+  catch(e){body.fill(0);throw e;}
+  return {body,contentType,workerArtifactSha256:policy.workerArtifactSha256,publicPartParity:true,
+    policyAuthenticated:false,signatureVerified:false,providerUploadVerified:false,allowsRelease:false,deploymentAuthorized:false};
 }

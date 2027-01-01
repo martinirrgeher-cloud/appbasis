@@ -576,3 +576,92 @@ test('N4.4g coordinated single run can prepare both subjects with one approval a
   assert.notEqual(legacy.unsigned.subjectSha256,build.unsigned.subjectSha256);
   assert.equal(build.consumptionVerified,false);
 });
+
+import {exerciseFinalSource,verifyRetainedSigningReadback} from './ulc-linz-release-final-controller.mjs';
+import {protectedFinalStore} from './ulc-linz-release-final-store.mjs';
+function finalFixture(){
+  const f=signingFixture(),p=structuredClone(f.p);
+  p.buildSigner=structuredClone(p.legacySigner);
+  const provision=syntheticProvisionFixture(p,'build',f.now,f.inputs.legacyAnchorBytes);
+  const approval={...syntheticApprovalFixture(provision,p,f.now),inputs:{legacyObservation:provision.legacyObservation,artifact:f.inputs.artifact,productionConfig:f.inputs.productionConfig}};
+  const signing={legacyResult:structuredClone(f.legacyResult),buildResult:structuredClone(f.buildResult),records:structuredClone(f.records)};
+  signing.buildResult[0].verificationResult.statement.predicate.runId=p.buildSigner.runId;
+  signing.records.build=structuredClone(signing.records.legacy);
+  for(const r of Object.values(signing.records))r.inventory.jobs[0].steps[1].completed_at=signAt(-1500);
+  const records=new Map(),calls=[];
+  const store={async createOnly(key,raw){if(records.has(key))return false;records.set(key,Buffer.from(raw));return true;},async read(key){return records.get(key);}};
+  const liveVersion='01234567-1234-1234-1234-0123456789ac';
+  const base={sourceSha:'f'.repeat(40),activeWorkerVersion:'01234567-1234-1234-1234-0123456789ab',targetSha256:p.candidate.targetSha256,legacyAnchorSha256:hash(f.inputs.legacyAnchorBytes)};
+  return {args:{approval,signing,store,syntheticSecret:synth,now:f.now,
+    async simulateSign(){calls.push('sign');},
+    async simulateUpload(r){calls.push('upload');assert.ok(r.body.includes(Buffer.from(synth)));return {uploadedWorkerVersion:liveVersion};},
+    async simulateActivate(v){calls.push('activate');assert.equal(v,liveVersion);},
+    async simulateLive(phase){calls.push(phase);return phase!=='after'?base:{sourceSha:p.candidate.sourceSha,activeWorkerVersion:liveVersion,
+      targetSha256:p.candidate.targetSha256,workerArtifactSha256:p.candidate.workerArtifactSha256};}},
+    records,calls,p};
+}
+test('N4.4h coordinated approval reservation, retained readback, exact upload and typed first successor commit; no live authority',async()=>{
+  const f=finalFixture(),v=await exerciseFinalSource(f.args);
+  assert.deepEqual(f.calls,['sign','before','upload','after-upload','activate','after']);assert.equal(f.records.size,6);
+  for(const k of ['allowsRelease','deploymentAuthorized','signatureVerified','consumptionVerified','providerUploadVerified','atomicProviderCutoverVerified'])assert.equal(v[k],false);
+  const list=[...f.records.values()],cut=JSON.parse(list[5]);
+  assert.equal(cut.receiptSha256,hash(Buffer.from(JSON.stringify(cut.receipt))));
+  assert.equal(cut.predecessor.kind,'ulc-first-successor-legacy-link-v1');
+  assert.equal(cut.receipt.previousReceiptSha256,hash(Buffer.from(JSON.stringify(cut.predecessor))));
+  assert.notEqual(cut.receipt.previousReceiptSha256,cut.legacyAnchorSha256);
+  assert.ok(list.every(b=>!b.includes(Buffer.from(synth))));
+  await assert.rejects(()=>exerciseFinalSource(f.args),/CREATE_CONFLICT/);
+  assert.equal(f.calls.length,6);
+});
+test('N4.4h concurrent reservation has one winner and every crash boundary blocks replay',async()=>{
+  const f=finalFixture(),results=await Promise.allSettled([exerciseFinalSource(f.args),exerciseFinalSource(f.args)]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);assert.equal(f.calls.filter(x=>x==='upload').length,1);
+  for(const fault of ['reservation','sign-start','readback','upload-start','activation-start','cutover','sign','before','upload','after-upload','activate','after']){
+    const g=finalFixture(),s=g.args.store,original=s.createOnly;
+    s.createOnly=async(k,b)=>{const v=await original(k,b);if(v&&k.endsWith('-'+fault))throw Error('uncertain write');return v;};
+    if(fault==='sign')g.args.simulateSign=async()=>{throw Error('sign crash');};
+    if(fault==='upload')g.args.simulateUpload=async()=>{throw Error('upload unknown');};
+    if(fault==='activate')g.args.simulateActivate=async()=>{throw Error('activation unknown');};
+    if(fault==='before'||fault==='after-upload'||fault==='after'){const live=g.args.simulateLive;g.args.simulateLive=async phase=>phase===fault?{}:live(phase);}
+    await assert.rejects(()=>exerciseFinalSource(g.args));
+    await assert.rejects(()=>exerciseFinalSource(g.args),/CREATE_CONFLICT/);
+  }
+});
+test('N4.4h changed retained receipt, job, artifact, live baseline or upload result fail closed',async()=>{
+  for(const mutate of [
+    f=>{const s=f.args.store,read=s.read;s.read=async k=>{const raw=await read(k);return Buffer.concat([raw,Buffer.from(' ')]);};},
+    f=>{f.args.signing.records.build.inventory.jobs[0].id++;},
+    f=>{f.args.signing.buildResult[0].verificationResult.statement.predicate.sourceSha='e'.repeat(40);},
+    f=>{f.args.approval.inputs.artifact=Buffer.concat([f.args.approval.inputs.artifact,Buffer.from('x')]);},
+    f=>{f.args.simulateLive=async()=>({});},
+    f=>{f.args.simulateUpload=async()=>({uploadedWorkerVersion:'01234567-1234-1234-1234-0123456789ab'});},
+  ]){const f=finalFixture();mutate(f);await assert.rejects(()=>exerciseFinalSource(f.args),/STOP/);assert.ok(![...f.records.keys()].some(k=>k.endsWith('-cutover')));}
+  // Real verifier rejects a foreign pin before attempting GH verification.
+  const f=finalFixture();await exerciseFinalSource(f.args);
+  await assert.rejects(()=>verifyRetainedSigningReadback({reservationBytes:[...f.records.values()][0],
+    expectedReservationSha256:'c'.repeat(64),inputs:{}}),/RECORD_PIN/);
+});
+test('N4.4h GitHub atomic create-only tag/ref transport uses fixed endpoints, no overwrite or retry (synthetic REST)',async t=>{
+  const env={GH_TOKEN:'fixture-token',GITHUB_WORKFLOW_SHA:'9'.repeat(40),GITHUB_SHA:'9'.repeat(40),
+    GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_RUN_ATTEMPT:'1',ULC_N4_FINAL_LEDGER_CONFIRMATION:'PROTECTED-ULC-N4-LEDGER-ONLY'};
+  const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);
+  const sha='1'.repeat(40),key='ulc-n4-'+'a'.repeat(64)+'-reservation',raw=Buffer.from('{"fixture":true}'),calls=[];
+  let tag,ref;
+  const mock=t.mock.method(globalThis,'fetch',async(url,o)=>{
+    const path=url.replace('https://api.github.com/repos/martinirrgeher-cloud/appbasis','');
+    assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer fixture-token');calls.push([o.method,path]);
+    let result,status;
+    if(path==='/git/tags'&&o.method==='POST'){const x=JSON.parse(o.body);tag={sha,tag:x.tag,message:x.message,object:{sha:x.object,type:x.type}};status=201;result=tag;}
+    else if(path==='/git/refs'&&o.method==='POST'){const x=JSON.parse(o.body);if(ref){status=422;result={};}else{ref={ref:x.ref,object:{type:'tag',sha:x.sha}};status=201;result=ref;}}
+    else if(path==='/git/ref/tags/'+key){assert.equal(o.method,'GET');status=200;result=ref;}
+    else if(path==='/git/tags/'+sha){assert.equal(o.method,'GET');status=200;result=tag;}
+    else assert.fail('foreign request');
+    return new Response(JSON.stringify(result),{status});
+  });
+  try{const store=protectedFinalStore();assert.equal(await store.createOnly(key,raw),true);assert.deepEqual(await store.read(key),raw);
+    assert.equal(await store.createOnly(key,raw),false);assert.equal(calls.length,6);
+    await assert.rejects(()=>store.createOnly('foreign',raw),/INPUT/);assert.equal(calls.length,6);
+    process.env.GITHUB_RUN_ATTEMPT='2';assert.throws(()=>protectedFinalStore(),/CONTEXT/);
+  }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
