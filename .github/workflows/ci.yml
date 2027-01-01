@@ -518,6 +518,8 @@ jobs:
           node --test \
             ./tooling/ulc-linz-production-only-contract.test.mjs \
             ./tooling/ulc-linz-production-only-workflow.test.mjs \
+            ./tooling/ulc-linz-release-upload-artifact.test.mjs \
+            ./tooling/ulc-linz-release-upload-artifact.wrangler.test.mjs \
             ./tooling/ulc-linz-production-only-provider-admission.test.mjs \
             ./tooling/ulc-linz-production-only-restore-admission.test.mjs \
             ./tooling/ulc-linz-production-only-review-recovery.test.mjs \
