@@ -22,6 +22,7 @@ import "./ulc-linz-production-only-f3.test.mjs";
 import "./ulc-linz-production-only-additive.test.mjs";
 import "./ulc-linz-production-only-maintenance.test.mjs";
 import "./ulc-linz-production-only-ap20.test.mjs";
+import "./ulc-linz-release-v2-admission-review-format.test.mjs";
 import "./ulc-linz-production-only-ap12.test.mjs";
 import {F3_BASE,F3_MAIN,F3_HEAD,F3_MODE,F3_PREDECESSOR_PATHS,F3_RECOVERY_PATHS,F3_CUMULATIVE_PATHS} from "./ulc-linz-production-only-f3.mjs";
 import {
@@ -1713,6 +1714,30 @@ test("AP20 automatic runner reads real Git trees, exact squash, structural patch
   assert.equal(admitV2Release(manualCandidate).reviewBasis,"owner-confirmed-independent-codex-chat");
   assert.equal(verifyV2SourceChainReview({pr:manualPr,previousSha,mergedSha:manualMerged,externalReview:manualProof,
     reviews:[],comments:[],issueComments:[manualComment]}),true);
+  // Both observed formatting failures must survive the actual Git squash,
+  // immutable owner witness and production admission composition.
+  const [manualHeader,manualReport]=manualComment.body.split("\n\n");
+  for(const body of [manualComment.body.replaceAll("\n","\r\n"),
+    manualHeader+"REVIEW PASS\n\n"+manualReport.replace(/\nREVIEW PASS$/,"")]){
+    const formattedComment={...manualComment,body};
+    const formattedPin=externalReviewPin({prNumber:p.number,baseSha:previousSha,headSha,comment:formattedComment});
+    assert.notEqual(formattedPin,pin);
+    const formattedMerged=g("commit-tree",g("rev-parse",mergedSha+"^{tree}"),"-p",previousSha,"-m","Formatted external review\n\n"+formattedPin);
+    const formattedPr={...manualPr,merge_commit_sha:formattedMerged};
+    const formattedRequest={...manualRequest,pr:formattedPr,mergedSha:formattedMerged,issueComments:[formattedComment],
+      github:async key=>key.includes("/comments?")?[formattedComment]:manualAPI(key)};
+    const formattedProof=await readExternalReviewEvidence(formattedRequest);
+    assert.equal(formattedProof?.verifiedTree,true);
+    const requestWithReview={pr:formattedPr,previousSha,mergedSha:formattedMerged,externalReview:formattedProof,
+      reviews:[],comments:[],issueComments:[formattedComment]};
+    assert.equal(verifyV2SourceChainReview(requestWithReview),true);
+    // Format normalization may never change the byte-exact message pin or
+    // authorize swapping an owner comment for a semantically equal body.
+    assert.equal(verifyV2SourceChainReview({...requestWithReview,issueComments:[manualComment]}),false);
+    assert.equal(verifyV2SourceChainReview({...requestWithReview,externalReview:{...formattedProof,mergeMessage:pin}}),false);
+    assert.equal(verifyV2SourceChainReview({...requestWithReview,
+      issueComments:[{...formattedComment,updated_at:"2026-12-24T10:01:00Z"}]}),false);
+  }
   for(const override of [{externalReview:undefined},{externalReview:{...manualProof,verifiedPRGates:false}},
     {externalReview:{...manualProof,mergeMessage:pin+"-changed"}},
     {externalReview:{...manualProof,decision:undefined}},

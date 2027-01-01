@@ -7,6 +7,8 @@ import {V27_MODE,verifyV27Admission} from "./ulc-linz-production-only-v27.mjs";
  */
 import {AP18_MODE,verifyAp18Chain} from "./ulc-linz-production-only-ap18.mjs";
 import {createHash} from "node:crypto";
+import {inspectExternalReviewFormat,hasCanonicalExternalReviewPass,externalReviewPin} from "./ulc-linz-release-v2-admission-review-format.mjs";
+export {hasCanonicalExternalReviewPass,externalReviewPin};
 import {classifyReleaseChanges} from "./appbasis-release-v2-risk.mjs";
 import {verifyAp20ReviewAdmission,verifyAp20Decision,AP20_LEDGER_SHA,hasAp20Intent,isAp20ReviewablePath,isAp20DeployablePath} from "./ulc-linz-production-only-ap20.mjs";
 import {AP12_MODE,ap12Docs,verifyAp12Recovery} from "./ulc-linz-production-only-ap12.mjs";
@@ -164,10 +166,7 @@ const EXTERNAL_MARKER="<!-- ulc-independent-review:v1 ";
 export const hasExternalReviewIntent=rows=>Array.isArray(rows)&&rows.some(c=>
   c?.user?.login==="martinirrgeher-cloud"&&typeof c.body==="string"&&c.body.includes(EXTERNAL_MARKER));
 const reviewTimestamp=value=>typeof value==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)?Date.parse(value):NaN;
-export function externalReviewPin({prNumber,baseSha,headSha,comment}={}){
-  return "ULC-INDEPENDENT-REVIEW-V1:"+prNumber+":"+baseSha+":"+headSha+":"+comment.id+":"+
-    createHash("sha256").update(comment.body,"utf8").digest("hex");
-}
+
 // Only the immutable #1080 owner report used a descriptive final verdict
 // rather than the canonical standalone REVIEW PASS. Its original P2 report
 // remains intact; the separately recorded final review closed it. No mutable
@@ -180,10 +179,7 @@ export function isPinnedV28ControllerReviewRecovery({pr,previousSha,mergedSha,co
     typeof report==="string"&&report.trimEnd().endsWith("\nAP24.1 RELEASE CONTROLLER REVIEW PASS");
 }
 // Reused by the live verifier and pre-merge report construction checks.
-export function hasCanonicalExternalReviewPass(report){
-  return typeof report==="string"&&/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW PASS$/m.test(report)&&
-    !/^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW FAIL$/m.test(report);
-}
+
 export function verifyOwnerConfirmedReview({pr,previousSha,mergedSha,issueComments,evidence}={}){
   const owner="martinirrgeher-cloud",repo=owner+"/appbasis";
   if(!evidence||evidence.verifiedTree!==true||evidence.verifiedPRGates!==true||!SHA.test(previousSha||"")||!SHA.test(mergedSha||"")||
@@ -200,13 +196,9 @@ export function verifyOwnerConfirmedReview({pr,previousSha,mergedSha,issueCommen
     !(created<=at&&at<merged)||c.updated_at!==c.created_at||
     issueComments.some(x=>x?.user?.login===owner&&x.id!==c.id&&
       (!Number.isSafeInteger(x.id)||!Number.isFinite(reviewTimestamp(x.created_at))||x.id>c.id||reviewTimestamp(x.created_at)>at)))return false;
-  const m=/^<!-- ulc-independent-review:v1 ([^\r\n]+) -->\n\n([\s\S]+)$/.exec(c.body);
-  if(!m||m[2].length<40||!m[2].includes(pr.head.sha)||
-    /^(?:AP[0-9]+(?:\.[0-9]+)? )?REVIEW FAIL$/m.test(m[2])||
-    !(hasCanonicalExternalReviewPass(m[2])||isPinnedV28ControllerReviewRecovery({pr,previousSha,mergedSha,comment:c,report:m[2]})))return false;
-  let a;try{a=JSON.parse(m[1]);}catch{return false;}
-  if(a?.prNumber!==pr.number||a.baseSha!==previousSha||a.headSha!==pr.head.sha||a.provider!=="codex-chat"||
-    a.verdict!=="PASS"||a.independent!==true||a.noOpenFindings!==true||a.ownerConfirmed!==true)return false;
+  const parsed=inspectExternalReviewFormat({body:c.body,prNumber:pr.number,baseSha:previousSha,headSha:pr.head.sha});
+  if(!parsed.ok&&!(parsed.code==="MISSING_VERDICT"&&
+    isPinnedV28ControllerReviewRecovery({pr,previousSha,mergedSha,comment:c,report:parsed.report})))return false;
   // Only the exact initial AP20 PR may predate the recorder. Its explicit
   // external review and human merge are still mandatory; not a waiver.
   if(evidence.bootstrap===true){
