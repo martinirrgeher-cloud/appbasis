@@ -15,11 +15,15 @@ const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x)&&x!=='0'.repeat(40);
 const MAX=128*1024;
 export function protectedFinalStore(){
   const token=process.env.GH_TOKEN,controller=process.env.GITHUB_WORKFLOW_SHA;
+  const job=process.env.GITHUB_JOB,confirmation=process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION;
+  const reservationOnly=job==='n4-release-signing'&&confirmation==='PROTECTED-ULC-N4-RESERVE-ONLY';
+  const production=job==='production-only-worker'&&confirmation==='PROTECTED-ULC-N4-LEDGER-ONLY';
+  const allowedKey=key=>keyOK(key)&&(!reservationOnly||key.endsWith('-reservation')||key.endsWith('-sign-start'));
   stop(typeof token==='string'&&token.length>0&&token.length<=4096&&sha(controller)&&process.env.GITHUB_REPOSITORY==='martinirrgeher-cloud/appbasis'&&
     process.env.GITHUB_REF==='refs/heads/main'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch'&&process.env.GITHUB_RUN_ATTEMPT==='1'&&
     process.env.GITHUB_SHA===controller&&process.env.GITHUB_ACTOR==='martinirrgeher-cloud'&&process.env.GITHUB_TRIGGERING_ACTOR==='martinirrgeher-cloud'&&
     process.env.GITHUB_WORKFLOW_REF==='martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main'&&
-    process.env.GITHUB_JOB==='production-only-worker'&&process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION==='PROTECTED-ULC-N4-LEDGER-ONLY','CONTEXT');
+    (reservationOnly||production),'CONTEXT');
   const request=async(method,path,body)=>{
     let response;
     const abort=AbortSignal.timeout(15000);
@@ -35,7 +39,7 @@ export function protectedFinalStore(){
   };
   return Object.freeze({
     async createOnly(key,raw){
-      stop(keyOK(key)&&Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=MAX,'INPUT');
+      stop(allowedKey(key)&&Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=MAX,'INPUT');
       // Never publish raw protected evidence, even in an unreferenced tag object.
       const message=digest(raw);
       await verifyProtectedLedgerRules();
@@ -50,7 +54,7 @@ export function protectedFinalStore(){
       return true;
     },
     async readDigest(key){
-      stop(keyOK(key),'KEY');
+      stop(allowedKey(key),'KEY');
       await verifyProtectedLedgerRules();
       const ref=await request('GET','/git/ref/tags/'+key);
       stop(ref.ref==='refs/tags/'+key&&ref.object?.type==='tag'&&sha(ref.object.sha),'REF_READBACK');

@@ -5,7 +5,7 @@
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs} from "./ulc-linz-release-signing-provision.mjs";
-import {parseSigningPolicy} from "./ulc-linz-release-signing-inputs.mjs";
+import {parseSigningPolicy,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462,OWNER="martinirrgeher-cloud",OWNER_ID=237611517;
 const API="https://api.github.com/repos/"+REPO;
@@ -20,7 +20,7 @@ const owner=x=>x?.id===OWNER_ID&&x.login===OWNER&&x.type==="User";
 const repo=x=>x?.id===REPO_ID&&x.full_name===REPO;
 const names=["ULC_N4_SIGNING_APPROVAL_CHANNEL","ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256","ULC_N4_SIGNING_INTENT","ULC_N4_SIGNING_INTENT_SHA256",
   "ULC_N4_SIGNING_GRANT","ULC_N4_SIGNING_GRANT_SHA256","ULC_N4_PRIVATE_SIGNING_GRANT","ULC_N4_PRIVATE_SIGNING_GRANT_SHA256","ULC_N4_SIGNING_CONFIRMATION","ULC_N4_SIGNING_KIND",
-  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR"];
+  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR"];
 export const snapshotSigningApprovalEnvironment=e=>Object.fromEntries(names.map(k=>[k,e?.[k]]));
 function canonical(raw,max,code){
   stop(typeof raw==="string"&&raw.length>0&&raw.length<=max&&Buffer.byteLength(raw)<=max,code);
@@ -52,7 +52,7 @@ export function readSigningApprovalChannel(e){
     typeof s.identity.workflowPath==="string"&&/^\.github\/workflows\/[a-zA-Z0-9_-]+\.yml$/.test(s.identity.workflowPath)&&
     s.rule?.event==="workflow_dispatch"&&e.GITHUB_SHA===s.identity.controllerSha&&e.GITHUB_WORKFLOW_SHA===s.identity.controllerSha&&
     e.GITHUB_WORKFLOW_REF===REPO+"/"+s.identity.workflowPath+"@refs/heads/main"&&
-    typeof s.rule.actor==="string"&&e.GITHUB_ACTOR===s.rule.actor&&typeof s.signingJobKey==="string"&&e.GITHUB_JOB===s.signingJobKey,"CONTEXT_PIN");
+    typeof s.rule.actor==="string"&&e.GITHUB_ACTOR===s.rule.actor&&(!isCoordinatedReleaseSigner(s)||e.GITHUB_TRIGGERING_ACTOR===s.rule.actor)&&typeof s.signingJobKey==="string"&&e.GITHUB_JOB===s.signingJobKey,"CONTEXT_PIN");
   return Object.freeze({...c,channelSha256:pin});
 }
 function issueSummary(c,issue){
@@ -110,22 +110,26 @@ function active(s,claim,records,now){
   stop(run?.id===s.runId&&run.workflow_id===s.rule.workflowId&&run.event===s.rule.event&&run.head_sha===s.identity.controllerSha&&
     run.head_branch==="main"&&run.path===s.identity.workflowPath&&repo(run.repository)&&repo(run.head_repository)&&
     run.actor?.login===s.rule.actor&&run.triggering_actor?.login===s.rule.actor&&run.run_attempt===1&&run.status==="in_progress"&&run.conclusion===null,"ACTIVE_RUN");
+  if(isCoordinatedReleaseSigner(s))stop(owner(run.actor)&&owner(run.triggering_actor),"RELEASE_SIGNER_OWNER");
   const created=time(run.created_at),updated=time(run.updated_at),claimed=time(claim);
   stop(created<=claimed&&created<=updated&&updated<=now&&claimed<=now,"RUN_TIME");
   const jobs=inventory?.jobs;
-  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&jobs.length===s.rule.jobs.length&&jobs.length>0&&jobs.length<=20,"ACTIVE_JOB_INVENTORY");
+  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&jobs.length===s.rule.jobs.length+expectedSkippedSigningJobs(s).length&&jobs.length>0&&jobs.length<=20,"ACTIVE_JOB_INVENTORY");
   const names=new Set(),ids=new Set();
   for(const j of jobs){
+    const skipped=expectedSkippedSigningJobs(s).includes(j.name);
     stop(id(j.id)&&!ids.has(j.id)&&typeof j.name==="string"&&!names.has(j.name)&&j.run_id===s.runId&&j.run_attempt===1&&
-      j.head_sha===s.identity.controllerSha&&s.rule.jobs.some(x=>x.name===j.name)&&
-      ((j.status==="completed"&&j.conclusion==="success")||(j.status==="in_progress"&&j.conclusion===null)),"ACTIVE_JOB");
+      j.head_sha===s.identity.controllerSha&&(skipped?
+        j.status==="completed"&&j.conclusion==="skipped"&&Array.isArray(j.steps)&&j.steps.length===0:
+        s.rule.jobs.some(x=>x.name===j.name)&&((j.status==="completed"&&j.conclusion==="success")||(j.status==="in_progress"&&j.conclusion===null))),"ACTIVE_JOB");
     ids.add(j.id);names.add(j.name);
   }
   const j=jobs.find(x=>x.name===s.signingJob),expected=s.rule.jobs.find(x=>x.name===s.signingJob);
   stop(j?.status==="in_progress"&&j.conclusion===null&&j.completed_at===null&&Array.isArray(j.steps)&&j.steps.length<=200,"SIGNING_JOB");
   const started=time(j.started_at);
   stop(created<=started&&started<=claimed,"SIGNING_JOB_TIME");
-  const index=expected.steps.indexOf(s.signingStep);
+  const activeStep=isCoordinatedReleaseSigner(s)?s.approvalStep:s.signingStep;
+  const index=expected.steps.indexOf(activeStep);
   let prev=0,previousEnd=started;
   stop(index>=0&&j.steps.every(x=>id(x.number))&&new Set(j.steps.map(x=>x.number)).size===j.steps.length,"SIGNING_STEP_INVENTORY");
   for(let n=0;n<=index;n++){

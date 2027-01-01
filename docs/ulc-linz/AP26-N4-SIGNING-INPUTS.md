@@ -337,3 +337,39 @@ creation, production configuration, migration, upload or deployment is
 performed by the pilot. CI tests only synthetic inputs and a fake CLI;
 the real action is never invoked by PR/push CI. Real signing requires a
 separate exact Main manual dispatch and protected environment approval.
+
+### N4.6 coordinated production-signing contract (source foundation only)
+
+A future protected release signing job in the existing manual workflow
+requires a single exact owner/first-attempt run and three explicitly
+skipped sibling modes (production-only-worker, n4-pilot-preparation,
+n4-signing-pilot). A missing or unexpected sibling, an executed skipped
+job, duplicate job/step, foreign triggering actor, or failed step stops.
+This exception is confined to the pinned existing workflow ID, path,
+owner and exact reserved job name n4-release-signing; legacy signer
+policies retain their original all-success inventory rule.
+
+The common reservation step is named Reserve protected release signing.
+Both unsigned claims are created during that step; later, the two distinct
+attestation steps Attest approved legacy anchor and Attest approved public
+build must succeed in order in the same completed first-attempt job. A
+claim may not be retroactively assigned to either signature step. Both
+signers share the exact same independent policy, owner, run, job and
+prerequisite inventory; only the distinct signing step differs. The
+future signer ledger context is reservation-only, never permitted to
+write/read upload, activation or cutover markers. The existing production
+writer context and signature predicates remain separate.
+
+These source regressions exercise the complete synthetic reservation,
+signature readback, exact upload and activation chain without granting
+release authority or enabling a job. **Operational integration is still
+blocked.** In particular, the v2 private grant and retained reservation
+currently require protected values including a live run/job and comment
+identity plus exact fresh observation times. Ordinary GitHub environment
+secrets are supplied at job start and cannot safely be assumed to provide
+new values to an already active signer step. An independently authenticated
+run-bound delivery/retention mechanism must be established before wiring
+the real signing job. The completed signature evidence must then be
+bound to the actual existing production preflight, provider write fences
+and independent activation/readback/receipt publication. No existing
+production path is made eligible by this source-only foundation.

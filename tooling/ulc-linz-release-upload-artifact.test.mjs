@@ -996,3 +996,118 @@ test('N4.5 existing dispatch workflow isolates real TEST signature from all prod
   assert.ok(pilot.indexOf('signing-pilot.mjs prepare')<pilot.indexOf('uses: actions/attest@'));
   assert.ok(pilot.indexOf('uses: actions/attest@')<pilot.indexOf('signing-pilot.mjs verify'));
 });
+
+function coordinatedReleaseFixture(){
+  const f=signingFixture(),p=structuredClone(f.p);
+  const job="n4-release-signing",approvalStep="Reserve protected release signing",
+    legacyStep="Attest approved legacy anchor",buildStep="Attest approved public build";
+  const skippedJobs=["n4-pilot-preparation","n4-signing-pilot","production-only-worker"];
+  const rule={workflowId:451191301,event:"workflow_dispatch",actor:"martinirrgeher-cloud",
+    jobs:[{name:job,steps:["Validate protected inputs",approvalStep,legacyStep,buildStep]}],skippedJobs};
+  const signer=signingStep=>({identity:{workflowPath:".github/workflows/ulc-linz-production-only-release.yml",controllerSha:p.candidate.sourceSha},
+    runId:21,rule:structuredClone(rule),signingJob:job,signingJobKey:job,signingStep,approvalStep});
+  p.legacySigner=signer(legacyStep);p.buildSigner=signer(buildStep);
+  const policyBytes=Buffer.from(JSON.stringify(p)),inputs={...f.inputs,policyBytes,expectedPolicySha256:hash(policyBytes)};
+  const prep=prepareSigningInputs({...inputs,now:f.now});
+  const claim=x=>[{verificationResult:{statement:{_type:"https://in-toto.io/Statement/v1",predicateType:x.predicateType,
+    subject:[{digest:{sha256:x.subjectSha256}}],predicate:structuredClone(x.predicate)}}}];
+  const provision=syntheticProvisionFixture(p,"build",f.now,f.inputs.legacyAnchorBytes);
+  provision.environment.GITHUB_TRIGGERING_ACTOR=rule.actor;
+  const approval={...syntheticApprovalFixture(provision,p,f.now),inputs:{legacyObservation:provision.legacyObservation,artifact:inputs.artifact,productionConfig:inputs.productionConfig}};
+  const owner={id:237611517,login:rule.actor,type:"User"},repo={id:1331284462,full_name:"martinirrgeher-cloud/appbasis"};
+  const base={run_id:21,head_sha:p.legacySigner.identity.controllerSha,run_attempt:1};
+  const record=complete=>{
+    const run={id:21,workflow_id:rule.workflowId,event:rule.event,head_sha:base.head_sha,head_branch:"main",path:p.legacySigner.identity.workflowPath,
+      repository:repo,head_repository:repo,actor:owner,triggering_actor:owner,run_attempt:1,status:complete?"completed":"in_progress",
+      conclusion:complete?"success":null,created_at:signAt(-10000),updated_at:signAt(complete?-100:-1000)};
+    const jobRecord={...base,id:121,name:job,status:complete?"completed":"in_progress",conclusion:complete?"success":null,started_at:signAt(-9000),completed_at:complete?signAt(-100):null,
+      steps:[{name:"Validate protected inputs",number:1,status:"completed",conclusion:"success",started_at:signAt(-8999),completed_at:signAt(-7000)},
+        {name:approvalStep,number:2,status:complete?"completed":"in_progress",conclusion:complete?"success":null,started_at:signAt(-5000),completed_at:complete?signAt(-1500):null},
+        {name:legacyStep,number:3,status:complete?"completed":"queued",conclusion:complete?"success":null,started_at:complete?signAt(-1400):null,completed_at:complete?signAt(-1000):null},
+        {name:buildStep,number:4,status:complete?"completed":"queued",conclusion:complete?"success":null,started_at:complete?signAt(-900):null,completed_at:complete?signAt(-200):null}]};
+    return {run,inventory:{total_count:4,jobs:[jobRecord,...skippedJobs.map((name,i)=>({...base,id:200+i,name,status:"completed",conclusion:"skipped",steps:[]}))]}};
+  };
+  approval.records={legacy:record(false),build:record(false)};
+  const signing={legacyResult:claim(prep.legacy),buildResult:claim(prep.build),records:{legacy:record(true),build:record(true)}};
+  return {p,inputs,approval,signing,now:f.now};
+}
+test("N4.6 protected coordinated signer accepts exactly skipped sibling modes and two later distinct signing steps",()=>{
+  const f=coordinatedReleaseFixture(),delivery=inspectSigningApprovalDelivery(f.approval);
+  const e=inspectPreparedSigningEvidence({...f.signing,inputs:f.inputs,now:f.now});
+  assert.equal(delivery.receipt.legacyJobId,delivery.receipt.buildJobId);assert.equal(e.legacyRun.signingJobId,e.buildRun.signingJobId);
+  assert.notEqual(e.legacyRun.signingStep,e.buildRun.signingStep);assert.equal(e.signatureVerified,false);assert.equal(delivery.allowsRelease,false);
+  for(const mutate of [
+    f=>f.approval.records.legacy.inventory.jobs[1].conclusion="success",
+    f=>f.approval.records.legacy.inventory.jobs[1].steps.push({name:"Unexpected",number:1}),
+    f=>f.approval.records.build.inventory.jobs[2].name="foreign",
+    f=>f.approval.records.build.inventory.jobs[0].steps[2].status="in_progress",
+    f=>f.approval.records.legacy.run.triggering_actor.id=99,
+    f=>f.approval.environment.GITHUB_TRIGGERING_ACTOR="other",
+  ]){const x=coordinatedReleaseFixture();mutate(x);assert.throws(()=>inspectSigningApprovalDelivery(x.approval),/STOP/);}
+  for(const mutate of [
+    f=>f.signing.records.legacy.inventory.jobs[1].conclusion="success",
+    f=>f.signing.records.legacy.inventory.jobs[1].steps.push({name:"Unexpected",number:1}),
+    f=>f.signing.records.build.inventory.jobs[2].name="foreign",
+    f=>f.signing.records.legacy.inventory.jobs[0].steps[2].started_at=signAt(-1600),
+    f=>f.signing.records.legacy.inventory.jobs[0].steps[3].started_at=signAt(-1100),
+    f=>f.signing.records.build.inventory.jobs[0].steps[3].conclusion="skipped",
+    f=>f.signing.records.build.run.triggering_actor.id=99,
+    f=>f.signing.records.build.inventory.jobs[0].steps[1].completed_at=signAt(-3000),
+  ]){const x=coordinatedReleaseFixture();mutate(x);assert.throws(()=>inspectPreparedSigningEvidence({...x.signing,inputs:x.inputs,now:x.now}),/STOP/);}
+  for(const mutate of [
+    p=>p.buildSigner.signingStep=p.legacySigner.signingStep,
+    p=>p.buildSigner.runId++,
+    p=>{p.legacySigner.identity.controllerSha=p.buildSigner.identity.controllerSha="7".repeat(40);},
+    p=>p.legacySigner.rule.skippedJobs.push("foreign"),
+    p=>p.legacySigner.rule.skippedJobs.pop(),
+    p=>p.buildSigner.rule.jobs[0].steps.reverse(),
+    p=>p.buildSigner.rule.actor="other",
+    p=>p.buildSigner.identity.workflowPath=".github/workflows/other.yml",
+  ]){const x=coordinatedReleaseFixture();mutate(x.p);repin(x);assert.throws(()=>prepareSigningInputs({...x.inputs,now:x.now}),/STOP/);}
+});
+test("N4.6 coordinated two-step signer composes existing reservation, signature readback, upload and activation fences (synthetic only)",async()=>{
+  const f=coordinatedReleaseFixture(),final=finalFixture();
+  final.args.approval=f.approval;final.args.signing=f.signing;
+  const result=await exerciseFinalSource(final.args);
+  assert.equal(final.records.size,6);assert.deepEqual(final.calls,["sign","before","upload","after-upload","activate","after"]);
+  assert.equal(result.syntheticOnly,true);assert.equal(result.signatureVerified,false);assert.equal(result.allowsRelease,false);
+  await assert.rejects(()=>exerciseFinalSource(final.args),/CREATE_CONFLICT/);
+});
+
+test("N4.6 protected future signing job cannot write or read upload, activation or cutover records",async t=>{
+  const original=administrativeFixture(),env={ULC_N4_LEDGER_ADMIN_OBSERVATION:original.args.raw,ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:original.args.pin,
+    GH_TOKEN:"fixture-not-real",GITHUB_WORKFLOW_SHA:original.args.sourceSha,GITHUB_SHA:original.args.sourceSha,
+    GITHUB_REPOSITORY:"martinirrgeher-cloud/appbasis",GITHUB_REF:"refs/heads/main",GITHUB_EVENT_NAME:"workflow_dispatch",
+    GITHUB_ACTOR:"martinirrgeher-cloud",GITHUB_TRIGGERING_ACTOR:"martinirrgeher-cloud",
+    GITHUB_WORKFLOW_REF:"martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main",
+    GITHUB_JOB:"n4-release-signing",GITHUB_RUN_ATTEMPT:"1",ULC_N4_FINAL_LEDGER_CONFIRMATION:"PROTECTED-ULC-N4-RESERVE-ONLY",ULC_N4_LEDGER_ADMIN_TOKEN:undefined};
+  const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  const calls=[],tags=new Map(),refs=new Map();
+  const mock=t.mock.method(globalThis,"fetch",async(url,o)=>{
+    const base="https://api.github.com/repos/martinirrgeher-cloud/appbasis",path=url.slice(base.length);
+    assert.ok(url.startsWith(base));calls.push([o.method,path]);let r,status=200;
+    if(path==="")r=original.f.repository;
+    else if(path==="/git/ref/heads/main")r={ref:"refs/heads/main",object:{type:"commit",sha:original.args.sourceSha}};
+    else if(path.startsWith("/rulesets?"))r=original.f.inventory;
+    else if(path==="/rulesets/22")r=original.args.live.immutable;
+    else if(path==="/git/tags"&&o.method==="POST"){const b=JSON.parse(o.body),sha=String(tags.size+1).repeat(40);r={tag:b.tag,sha,message:b.message,object:{sha:b.object,type:b.type}};tags.set(sha,r);status=201;}
+    else if(path==="/git/refs"&&o.method==="POST"){const b=JSON.parse(o.body);r={ref:b.ref,object:{sha:b.sha,type:"tag"}};refs.set(b.ref,r);status=201;}
+    else if(path.startsWith("/git/ref/tags/"))r=refs.get("refs/tags/"+path.slice("/git/ref/tags/".length));
+    else if(path.startsWith("/git/tags/"))r=tags.get(path.slice("/git/tags/".length));
+    else assert.fail("foreign network request");
+    return new Response(JSON.stringify(r),{status});
+  });
+  const key=s=>"ulc-n4-"+"a".repeat(64)+"-"+s,raw=Buffer.from('{"synthetic":true}');
+  try{
+    const store=protectedFinalStore();
+    for(const stage of ["readback","upload-start","activation-start","cutover"]){
+      await assert.rejects(()=>store.createOnly(key(stage),raw),/INPUT/);await assert.rejects(()=>store.readDigest(key(stage)),/KEY/);
+    }
+    assert.equal(calls.length,0);
+    for(const stage of ["reservation","sign-start"]){assert.equal(await store.createOnly(key(stage),raw),true);assert.equal(await store.readDigest(key(stage)),hash(raw));}
+    assert.equal(calls.filter(([method])=>method==="POST").length,4);
+    process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION="PROTECTED-ULC-N4-LEDGER-ONLY";assert.throws(()=>protectedFinalStore(),/CONTEXT/);
+    process.env.GITHUB_JOB="production-only-worker";process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION="PROTECTED-ULC-N4-RESERVE-ONLY";assert.throws(()=>protectedFinalStore(),/CONTEXT/);
+  }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});

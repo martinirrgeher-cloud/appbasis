@@ -17,7 +17,7 @@ const MAX_APPROVAL_WINDOW_MS=300000;
 const CONFIRM="PREPARE-ULC-N4-SIGNING-INPUTS-ONLY";
 const INTENT="ulc-n44f-signing-intent-v1",GRANT="ulc-n44f-signing-grant-v1";
 const names=["ULC_N4_SIGNING_INTENT","ULC_N4_SIGNING_INTENT_SHA256","ULC_N4_SIGNING_GRANT","ULC_N4_SIGNING_GRANT_SHA256","ULC_N4_SIGNING_CONFIRMATION","ULC_N4_SIGNING_KIND",
-  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR"];
+  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR"];
 // Capture just the named values, never expose other secrets or retain env.
 const snapshot=e=>Object.fromEntries(names.map(k=>[k,e?.[k]]));
 function pinned(raw,pin,code){
@@ -33,14 +33,14 @@ function materialize(e){
   const g=pinned(e.ULC_N4_SIGNING_GRANT,e.ULC_N4_SIGNING_GRANT_SHA256,"GRANT");
   stop(keys(i,["format","legacyAnchorSha256","candidate","uploadPolicy","legacySigner","buildSigner","maxBuildAgeMs"])&&i.format===INTENT,"INTENT_FIELDS");
   for(const s of [i.legacySigner,i.buildSigner])
-    stop(keys(s,["identity","rule","signingJob","signingJobKey","signingStep"]),"INTENT_SIGNER_FIELDS");
+    stop(keys(s,["identity","rule","signingJob","signingJobKey","signingStep",...(Object.hasOwn(s??{},"approvalStep")?["approvalStep"]:[])]),"INTENT_SIGNER_FIELDS");
   stop(keys(g,["format","intentSha256","legacyRunId","buildRunId","legacyObservedAt","buildIssuedAt","buildExpiresAt","approvedAt","approvalExpiresAt","finalPolicySha256"])&&
     g.format===GRANT&&g.intentSha256===e.ULC_N4_SIGNING_INTENT_SHA256&&hex(g.finalPolicySha256)&&id(g.legacyRunId)&&id(g.buildRunId),"GRANT_FIELDS");
   const observed=time(g.legacyObservedAt),issued=time(g.buildIssuedAt),expires=time(g.buildExpiresAt),
     approved=time(g.approvedAt),approvalExpires=time(g.approvalExpiresAt);
   stop(observed<=issued&&issued<=approved&&approved<approvalExpires&&approvalExpires<=expires&&
     approvalExpires-approved<=MAX_APPROVAL_WINDOW_MS&&approvalExpires-observed<=MAX_APPROVAL_WINDOW_MS,"GRANT_CHRONOLOGY");
-  const bind=(s,runId)=>({identity:s.identity,runId,rule:s.rule,signingJob:s.signingJob,signingJobKey:s.signingJobKey,signingStep:s.signingStep});
+  const bind=(s,runId)=>({identity:s.identity,runId,rule:s.rule,signingJob:s.signingJob,signingJobKey:s.signingJobKey,signingStep:s.signingStep,...(Object.hasOwn(s,"approvalStep")?{approvalStep:s.approvalStep}:{})});
   const p={format:"ulc-n44e-signing-policy-v1",legacyAnchorSha256:i.legacyAnchorSha256,legacyObservedAt:g.legacyObservedAt,
     candidate:i.candidate,uploadPolicy:i.uploadPolicy,legacySigner:bind(i.legacySigner,g.legacyRunId),
     buildSigner:bind(i.buildSigner,g.buildRunId),buildIssuedAt:g.buildIssuedAt,buildExpiresAt:g.buildExpiresAt,maxBuildAgeMs:i.maxBuildAgeMs};

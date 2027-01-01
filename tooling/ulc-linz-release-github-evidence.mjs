@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { verifyReleaseAttestations, inspectStandaloneBuildAttestation, verifyStandaloneBuildAttestation,
   inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation } from "./ulc-linz-release-attested-inputs.mjs";
-import {prepareSigningInputs} from "./ulc-linz-release-signing-inputs.mjs";
+import {prepareSigningInputs,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 import {isDeepStrictEqual} from "node:util";
 import {snapshotSigningApprovalEnvironment,readSigningApprovalChannel,inspectSigningApprovalCandidate,inspectSigningApprovalDelivery} from "./ulc-linz-release-signing-approval.mjs";
 
@@ -348,18 +348,35 @@ function inspectSignerRun({prepared,legacy,build,records,now}){
   stop(time(lp.observedAt)<=now&&now-time(lp.observedAt)<=prepared.maxBuildAgeMs&&time(bp.issuedAt)<=now&&now<time(bp.expiresAt),"signing input expired during readback");
   const check=(kind,claimedAt)=>{
     const s=prepared[kind].signer,{run,inventory}=records[kind];
-    const rule=runRule(s.rule,true);
+    const coordinated=isCoordinatedReleaseSigner(s),skipped=expectedSkippedSigningJobs(s);
+    const {skippedJobs,...rawRule}=s.rule,rule=runRule(rawRule,true);
     const summary=runSummary({run,inventory,runId:s.runId,rule,signer:s.identity,claimedAt,now});
-    // Unlike generic source CI, the signing job inventory is exact: no
-    // extra or skipped jobs, and the signed instant must be inside the
-    // independently named completed signing step of that exact run.
-    stop(inventory.jobs.length===rule.jobs.length&&inventory.jobs.every(j=>j.conclusion==="success"),"unexpected signer job inventory");
+    // Exact inventory: only the independently pinned non-signing modes may
+    // be skipped. The claim time must be inside the approved reservation
+    // step for coordinated signing, or the legacy single signing step.
+    stop(inventory.jobs.length===rule.jobs.length+skipped.length&&inventory.jobs.every(j=>skipped.includes(j.name)?
+      j.conclusion==="skipped"&&Array.isArray(j.steps)&&j.steps.length===0:
+      rule.jobs.some(x=>x.name===j.name)&&j.conclusion==="success"),"unexpected signer job inventory");
+    if(coordinated)stop(run.actor?.id===237611517&&run.actor.type==="User"&&run.triggering_actor?.login===rule.actor&&run.triggering_actor.id===237611517&&run.triggering_actor.type==="User","foreign signer triggering actor");
     const j=inventory.jobs.find(j=>j.name===s.signingJob);
-    const step=j.steps.find(x=>x.name===s.signingStep);
+    // The pinned claims are created during the approved reservation step,
+    // not retroactively during the two later attestation action steps.
+    const step=j.steps.find(x=>x.name===(coordinated?s.approvalStep:s.signingStep));
     const start=time(step.started_at),end=time(step.completed_at),claim=time(claimedAt);
     const jobStart=time(j.started_at),jobEnd=time(j.completed_at);
     stop(time(run.created_at)<=jobStart&&jobStart<=start&&start<=claim&&claim<=end+999&&
       start<=end&&end<=jobEnd&&jobEnd<=time(run.updated_at)+999&&jobEnd<=now,"signature claim outside approved signing step");
+    if(coordinated){
+      let previousEnd=end,previousNumber=step.number;
+      for(const name of ["Attest approved legacy anchor","Attest approved public build"]){
+        const matches=j.steps.filter(x=>x.name===name);
+        stop(matches.length===1,"missing or duplicate coordinated signature step");
+        const signed=matches[0],signedStart=time(signed.started_at),signedEnd=time(signed.completed_at);
+        stop(signed.status==="completed"&&signed.conclusion==="success"&&id(signed.number)&&signed.number>previousNumber&&
+          previousEnd<=signedStart&&signedStart<=signedEnd&&signedEnd<=jobEnd,"coordinated signature chronology mismatch");
+        previousEnd=signedEnd;previousNumber=signed.number;
+      }
+    }
     return {...summary,signingJobId:j.id,signingStep:s.signingStep};
   };
   return freeze({format:"ulc-n44e-signer-evidence-v1",policySha256:prepared.policySha256,

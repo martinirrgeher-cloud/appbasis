@@ -20,12 +20,28 @@ const time=x=>{const t=typeof x==="string"&&Date.parse(x);stop(Number.isFinite(t
 const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
 const equal=(a,b,why)=>stop(isDeepStrictEqual(a,b),why);
 
-function signer(x){
-  stop(keys(x,["identity","runId","rule","signingJob","signingJobKey","signingStep"])&&id(x.runId)&&typeof x.signingJobKey==="string"&&/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(x.signingJobKey)&&
+const releaseWorkflow=".github/workflows/ulc-linz-production-only-release.yml";
+const skippedReleaseJobs=["n4-pilot-preparation","n4-signing-pilot","production-only-worker"];
+const releaseSigningJob="n4-release-signing";
+const releaseApprovalStep="Reserve protected release signing";
+const releaseSigningSteps={legacy:"Attest approved legacy anchor",build:"Attest approved public build"};
+export function isCoordinatedReleaseSigner(s){return Object.hasOwn(s??{},"approvalStep");}
+export function coordinatedSignersMatch(legacy,build){
+  if(!isCoordinatedReleaseSigner(legacy)&&!isCoordinatedReleaseSigner(build))return isDeepStrictEqual(legacy,build);
+  if(!isCoordinatedReleaseSigner(legacy)||!isCoordinatedReleaseSigner(build))return false;
+  const {signingStep:l,...a}=legacy,{signingStep:b,...c}=build;
+  return l===releaseSigningSteps.legacy&&b===releaseSigningSteps.build&&isDeepStrictEqual(a,c);
+}
+// The sole exception to all-success job inventory is the explicitly pinned
+// set of other mutually exclusive modes of the existing protected workflow.
+export function expectedSkippedSigningJobs(s){return isCoordinatedReleaseSigner(s)?[...skippedReleaseJobs]:[];}
+function signer(x,kind){
+  const coordinated=isCoordinatedReleaseSigner(x);
+  stop(keys(x,["identity","runId","rule","signingJob","signingJobKey","signingStep",...(coordinated?["approvalStep"]:[])])&&id(x.runId)&&typeof x.signingJobKey==="string"&&/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(x.signingJobKey)&&
     keys(x.identity,["workflowPath","controllerSha"])&&hex(x.identity.controllerSha,40)&&
     typeof x.identity.workflowPath==="string"&&/^\.github\/workflows\/[a-zA-Z0-9_-]+\.yml$/.test(x.identity.workflowPath),"invalid signer identity");
   const r=x.rule;
-  stop(keys(r,["workflowId","event","actor","jobs"])&&id(r.workflowId)&&r.event==="workflow_dispatch"&&
+  stop(keys(r,["workflowId","event","actor","jobs",...(coordinated?["skippedJobs"]:[])])&&id(r.workflowId)&&r.event==="workflow_dispatch"&&
     typeof r.actor==="string"&&/^[a-zA-Z0-9_-]+(?:\[bot\])?$/.test(r.actor)&&
     Array.isArray(r.jobs)&&r.jobs.length>0&&r.jobs.length<=20,"invalid protected signer run rule");
   const names=new Set();
@@ -36,6 +52,15 @@ function signer(x){
     names.add(j.name);
   }
   stop(r.jobs.some(j=>j.name===x.signingJob&&j.steps.includes(x.signingStep)),"missing protected signing step");
+  if(coordinated){
+    stop(x.identity.workflowPath===releaseWorkflow&&r.workflowId===451191301&&r.actor==="martinirrgeher-cloud"&&
+      x.signingJob===releaseSigningJob&&x.signingJobKey===releaseSigningJob&&x.approvalStep===releaseApprovalStep&&
+      x.signingStep===releaseSigningSteps[kind]&&r.jobs.length===1&&r.jobs[0].name===releaseSigningJob&&
+      isDeepStrictEqual(r.skippedJobs,skippedReleaseJobs),"foreign coordinated signer rule");
+    const steps=r.jobs[0].steps;
+    stop(steps.includes(releaseApprovalStep)&&steps.indexOf(releaseApprovalStep)<steps.indexOf(releaseSigningSteps.legacy)&&
+      steps.indexOf(releaseSigningSteps.legacy)<steps.indexOf(releaseSigningSteps.build),"invalid coordinated signer steps");
+  }
   return x;
 }
 export function parseSigningPolicy(raw,pin){
@@ -44,10 +69,12 @@ export function parseSigningPolicy(raw,pin){
   stop(Buffer.from(JSON.stringify(p)).equals(raw),"noncanonical policy bytes");
   stop(keys(p,["format","legacyAnchorSha256","legacyObservedAt","candidate","uploadPolicy","legacySigner","buildSigner","buildIssuedAt","buildExpiresAt","maxBuildAgeMs"])&&
     p.format==="ulc-n44e-signing-policy-v1"&&hex(p.legacyAnchorSha256,64)&&Number.isSafeInteger(p.maxBuildAgeMs)&&p.maxBuildAgeMs>0&&p.maxBuildAgeMs<=30*86400000,"invalid protected policy");
-  signer(p.legacySigner);signer(p.buildSigner);
+  signer(p.legacySigner,"legacy");signer(p.buildSigner,"build");
+  if(isCoordinatedReleaseSigner(p.legacySigner)||isCoordinatedReleaseSigner(p.buildSigner))stop(coordinatedSignersMatch(p.legacySigner,p.buildSigner),"uncoordinated protected signing run");
   stop(keys(p.candidate,["sourceSha","treeSha","workerArtifactSha256","runtimeConfigSha256","targetSha256","schema"]),"invalid independently approved build identity");
   stop(keys(p.candidate.schema,["replayManifestSha256","contract"])&&keys(p.candidate.schema.contract,["format","shapeSha256","ownerAclDdlSha256"]),"invalid approved schema fields");
   const c=releaseBuildIdentity(p.candidate);
+  if(isCoordinatedReleaseSigner(p.legacySigner))stop(c.sourceSha===p.legacySigner.identity.controllerSha,"coordinated signer candidate source mismatch");
   stop([c.sourceSha,c.treeSha,c.workerArtifactSha256,c.runtimeConfigSha256,c.targetSha256,c.schema.replayManifestSha256,c.schema.contract.shapeSha256,c.schema.contract.ownerAclDdlSha256].every(x=>hex(x,x.length)),"zero identity digest");
   return p;
 }
@@ -89,6 +116,7 @@ export function inspectSigningContext({policyBytes,expectedPolicySha256,kind,env
   stop(e?.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_EVENT_NAME===s.rule.event&&
     e.GITHUB_SHA===s.identity.controllerSha&&e.GITHUB_WORKFLOW_SHA===s.identity.controllerSha&&
     e.GITHUB_WORKFLOW_REF===REPO+"/"+s.identity.workflowPath+"@refs/heads/main"&&
-    e.GITHUB_RUN_ID===String(s.runId)&&e.GITHUB_JOB===s.signingJobKey&&e.GITHUB_RUN_ATTEMPT==="1"&&e.GITHUB_ACTOR===s.rule.actor,"foreign signer invocation");
+    e.GITHUB_RUN_ID===String(s.runId)&&e.GITHUB_JOB===s.signingJobKey&&e.GITHUB_RUN_ATTEMPT==="1"&&e.GITHUB_ACTOR===s.rule.actor&&
+    (!isCoordinatedReleaseSigner(s)||e.GITHUB_TRIGGERING_ACTOR===s.rule.actor),"foreign signer invocation");
   return freeze({kind,policySha256:expectedPolicySha256,runId:s.runId,contextMatchesPolicy:true,policyAuthenticated:false,signatureVerified:false,allowsRelease:false,deploymentAuthorized:false});
 }

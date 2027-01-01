@@ -7,7 +7,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {inspectSigningApprovalDelivery} from './ulc-linz-release-signing-approval.mjs';
 import {inspectPreparedSigningEvidence,verifyPreparedSigningEvidence,readProtectedSigningApproval} from './ulc-linz-release-github-evidence.mjs';
 import {readProvisionedSigningPolicy} from './ulc-linz-release-signing-provision.mjs';
-import {parseSigningPolicy,prepareSigningInputs} from './ulc-linz-release-signing-inputs.mjs';
+import {parseSigningPolicy,prepareSigningInputs,coordinatedSignersMatch} from './ulc-linz-release-signing-inputs.mjs';
 import {parseLegacyTransitionSubject} from './ulc-linz-release-transition-contract.mjs';
 import {releaseBuildIdentity} from './ulc-linz-release-attested-inputs.mjs';
 import {protectedFinalStore} from './ulc-linz-release-final-store.mjs';
@@ -39,7 +39,7 @@ function reservation(delivery,inputs,now,{privateRetention=false}={}){
     r.legacyRunId===policy.legacySigner.runId&&r.buildRunId===policy.buildSigner.runId&&id(r.legacyJobId)&&id(r.buildJobId),'APPROVAL_BINDING');
   // One coordinated run/job, both subjects prepared together; no second run
   // or retry can inherit a consumed grant.
-  stop(r.legacyRunId===r.buildRunId&&r.legacyJobId===r.buildJobId&&equal(policy.legacySigner,policy.buildSigner),'COORDINATED_SIGNER');
+  stop(r.legacyRunId===r.buildRunId&&r.legacyJobId===r.buildJobId&&coordinatedSignersMatch(policy.legacySigner,policy.buildSigner),'COORDINATED_SIGNER');
   stop(now<time(delivery.approvalExpiresAt),'APPROVAL_EXPIRED');
   return {format:privateRetention?'ulc-n45-reservation-v1':'ulc-n44h-reservation-v1',legacyAnchorSha256:prepared.legacy.subjectSha256,
     workerArtifactSha256:prepared.build.subjectSha256,approvalReceiptSha256:delivery.receiptSha256,
@@ -65,7 +65,7 @@ function inspectReservation(raw,pin,inputs,now){
   stop(r.legacyAnchorSha256===prepared.legacy.subjectSha256&&r.workerArtifactSha256===prepared.build.subjectSha256&&
     r.approvalReceipt.legacyRunId===policy.legacySigner.runId&&r.approvalReceipt.buildRunId===policy.buildSigner.runId&&
     r.approvalReceipt.legacyRunId===r.approvalReceipt.buildRunId&&id(r.approvalReceipt.legacyJobId)&&
-    r.approvalReceipt.legacyJobId===r.approvalReceipt.buildJobId&&equal(policy.legacySigner,policy.buildSigner),'RESERVATION_BINDING');
+    r.approvalReceipt.legacyJobId===r.approvalReceipt.buildJobId&&coordinatedSignersMatch(policy.legacySigner,policy.buildSigner),'RESERVATION_BINDING');
   return {r,policy,prepared,signingInputs:{...inputs,policyBytes:p,expectedPolicySha256:r.approvalReceipt.policySha256}};
 }
 // The readback pin must originate in the independently retained reservation,
