@@ -8,6 +8,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {capturePublicUpload,inspectPublicUpload,replayPublicUpload,admitProductionPublicUpload,buildSyntheticProductionUpload,verifySyntheticProductionUpload} from './ulc-linz-release-upload-artifact.mjs';
+import {prepareSigningInputs} from './ulc-linz-release-signing-inputs.mjs';
+import {canonicalLegacyTransitionSubject,LEGACY_TRANSITION_KIND} from './ulc-linz-release-transition-contract.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const reference=fileURLToPath(new URL('../apps/reference/',import.meta.url));
 test('N4.4b pinned Wrangler builds once: actual dry-run outfile is captured and replayed without rebuilding',async()=>{
@@ -175,6 +177,33 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
         publicParts:check.parts.length,builds:1,policyAuthenticated:false,signatureVerified:false,
         providerUploadVerified:false,allowsRelease:false,syntheticSecretProjectionVerified:true}));
     }finally{request.body.fill(0);}
+    // Actual app bytes from the same one build, synthetic protected policy
+    // and anchor only. Neither CI candidate-derived byte pins nor fixture
+    // signer metadata are authentic operational approval.
+    const now=Date.now(),at=delta=>new Date(now+delta).toISOString();
+    const schema={format:'pg-dump-schema-ddl-v1',shapeSha256:'a'.repeat(64),ownerAclDdlSha256:'b'.repeat(64)};
+    const legacyAnchorBytes=canonicalLegacyTransitionSubject({kind:LEGACY_TRANSITION_KIND,
+      legacy:{deploymentId:11,statusId:12,runId:13,workflowId:14,jobId:15,sourceSha:'f'.repeat(40),
+        activeWorkerVersion:'01234567-1234-1234-1234-0123456789ab',legacyPayloadSha256:'c'.repeat(64),legacyBundleDigest:'d'.repeat(64)},
+      targetSha256:'e'.repeat(64),runtimeConfigSha256:'f'.repeat(64),databaseTargetSha256:'a'.repeat(64),schema,
+      effectiveAclFormat:'ulc-release-effective-acl-v4',effectiveAclSha256:'b'.repeat(64)});
+    const signer=(kind,runId)=>({identity:{workflowPath:'.github/workflows/'+kind+'.yml',controllerSha:'9'.repeat(40)},runId,
+      rule:{workflowId:22,event:'workflow_dispatch',actor:'fixture-operator',jobs:[{name:'signer',steps:['Validate','Sign']}]},signingJob:'signer',signingJobKey:'signer_job',signingStep:'Sign'});
+    const signingPolicy={format:'ulc-n44e-signing-policy-v1',legacyAnchorSha256:hash(legacyAnchorBytes),legacyObservedAt:at(-2000),
+      candidate:{sourceSha,treeSha,workerArtifactSha256:digest,runtimeConfigSha256:'f'.repeat(64),targetSha256:'e'.repeat(64),
+        schema:{replayManifestSha256:'d'.repeat(64),contract:schema}},uploadPolicy:policy,
+      legacySigner:signer('legacy',21),buildSigner:signer('build',22),buildIssuedAt:at(-1000),buildExpiresAt:at(30000),maxBuildAgeMs:60000};
+    const policyBytes=Buffer.from(JSON.stringify(signingPolicy));
+    const signingInputs={policyBytes,expectedPolicySha256:hash(policyBytes),legacyAnchorBytes,artifact,productionConfig:production,now};
+    const prepared=prepareSigningInputs(signingInputs);
+    assert.equal(prepared.build.subjectSha256,digest);assert.equal(prepared.legacy.subjectSha256,hash(legacyAnchorBytes));
+    assert.equal(prepared.metadataSha256,approved.metadataSha256);assert.equal(prepared.publicUploadTargetSha256,targetSha256);
+    assert.equal(prepared.policyAuthenticated,false);assert.equal(prepared.signatureVerified,false);assert.equal(prepared.runEvidenceVerified,false);
+    assert.throws(()=>prepareSigningInputs({...signingInputs,artifact:changed}),/STOP/);
+    console.log('N4_SYNTHETIC_PROTECTED_SIGNING_INPUTS_PASS '+JSON.stringify({
+      sourceSha,treeSha,workerArtifactSha256:digest,artifactBytes:artifact.length,metadataSha256:prepared.metadataSha256,
+      publicUploadTargetSha256:prepared.publicUploadTargetSha256,policySha256:prepared.policySha256,legacyAnchorSha256:prepared.legacy.subjectSha256,
+      builds:1,policyAuthenticated:false,signatureVerified:false,runEvidenceVerified:false,allowsRelease:false}));
     // Only public digests and the exact part inventory survive in CI logs.
     console.log('N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS '+JSON.stringify({
       ...approved,workerArtifactSha256:digest,artifactBytes:artifact.length,

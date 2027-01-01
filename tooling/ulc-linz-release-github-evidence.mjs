@@ -2,7 +2,10 @@
  * No signing, writes, provider checks, deployment or release authority.
  */
 import { createHash } from "node:crypto";
-import { verifyReleaseAttestations } from "./ulc-linz-release-attested-inputs.mjs";
+import { verifyReleaseAttestations, inspectStandaloneBuildAttestation, verifyStandaloneBuildAttestation,
+  inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation } from "./ulc-linz-release-attested-inputs.mjs";
+import {prepareSigningInputs} from "./ulc-linz-release-signing-inputs.mjs";
+import {isDeepStrictEqual} from "node:util";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462;
 const API="https://api.github.com/repos/"+REPO;
@@ -326,4 +329,66 @@ export async function readLegacyTransitionLedger({trust,token}){
   const last=inspectLegacyTransitionLedger({trust:p,deployments:finalDeployments,statuses:await getStatuses(),run,jobs,now:Date.now()});
   stop(digest(first)===digest(last),"legacy record or status drift");
   return freeze({...last,legacyLedgerReadVerified:true});
+}
+
+// N4.4e: exact independently approved signer run/job evidence for the
+// separate legacy anchor and complete public-upload build subjects.
+function signingTrust(prepared){
+  return {
+    legacy:{anchorSha256:prepared.legacy.subjectSha256,signer:prepared.legacy.signer.identity,signerRunId:prepared.legacy.signer.runId},
+    build:{targetSha256:prepared.build.predicate.targetSha256,buildSigner:prepared.build.signer.identity,maxBuildAgeMs:prepared.maxBuildAgeMs}
+  };
+}
+function inspectSignerRun({prepared,legacy,build,records,now}){
+  const lp=prepared.legacy.predicate,bp=prepared.build.predicate;
+  stop(legacy.anchorSha256===lp.anchorSha256&&legacy.signerRunId===lp.runId&&legacy.observedAt===lp.observedAt,"legacy signed predicate differs from prepared input");
+  const {buildEvidenceSha256,...candidate}=build.candidate;
+  stop(hex(buildEvidenceSha256,64)&&isDeepStrictEqual({kind:bp.kind,...candidate,...build.build},bp),"build signed predicate differs from prepared input");
+  stop(time(lp.observedAt)<=now&&now-time(lp.observedAt)<=prepared.maxBuildAgeMs&&time(bp.issuedAt)<=now&&now<time(bp.expiresAt),"signing input expired during readback");
+  const check=(kind,claimedAt)=>{
+    const s=prepared[kind].signer,{run,inventory}=records[kind];
+    const rule=runRule(s.rule,true);
+    const summary=runSummary({run,inventory,runId:s.runId,rule,signer:s.identity,claimedAt,now});
+    // Unlike generic source CI, the signing job inventory is exact: no
+    // extra or skipped jobs, and the signed instant must be inside the
+    // independently named completed signing step of that exact run.
+    stop(inventory.jobs.length===rule.jobs.length&&inventory.jobs.every(j=>j.conclusion==="success"),"unexpected signer job inventory");
+    const j=inventory.jobs.find(j=>j.name===s.signingJob);
+    const step=j.steps.find(x=>x.name===s.signingStep);
+    const start=time(step.started_at),end=time(step.completed_at),claim=time(claimedAt);
+    const jobStart=time(j.started_at),jobEnd=time(j.completed_at);
+    stop(time(run.created_at)<=jobStart&&jobStart<=start&&start<=claim&&claim<=end+999&&
+      start<=end&&end<=jobEnd&&jobEnd<=time(run.updated_at)+999&&jobEnd<=now,"signature claim outside approved signing step");
+    return {...summary,signingJobId:j.id,signingStep:s.signingStep};
+  };
+  return freeze({format:"ulc-n44e-signer-evidence-v1",policySha256:prepared.policySha256,
+    legacyAnchorSha256:lp.anchorSha256,workerArtifactSha256:bp.workerArtifactSha256,buildEvidenceSha256,
+    legacyRun:check("legacy",lp.observedAt),buildRun:check("build",bp.issuedAt),
+    policyAuthenticated:false,signatureVerified:false,runEvidenceVerified:false,latestLegacyLedgerVerified:false,
+    allowsRelease:false,deploymentAuthorized:false});
+}
+
+/** Synthetic CLI/REST records have no authenticity authority. */
+export function inspectPreparedSigningEvidence({inputs,legacyResult,buildResult,records,now}){
+  const prepared=prepareSigningInputs({...inputs,now}),trust=signingTrust(prepared);
+  const legacy=inspectLegacyTransitionAttestation({subjectBytes:inputs.legacyAnchorBytes,result:legacyResult,trust:trust.legacy,now});
+  const build=inspectStandaloneBuildAttestation({artifactBytes:inputs.artifact,buildResult,trust:trust.build,now});
+  return inspectSignerRun({prepared,legacy,build,records,now});
+}
+/** Future read-only protected adapter. No injected trust verdict, HTTP client,
+ * clock, signature output or signing command. The independent policy pin
+ * still needs protected provisioning; this is not ledger or release approval.
+ */
+export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,buildBundleBytes,token}){
+  const prepared=prepareSigningInputs({...inputs,now:Date.now()}),trust=signingTrust(prepared);
+  const legacy=verifyLegacyTransitionAttestation({subjectBytes:inputs.legacyAnchorBytes,bundleBytes:legacyBundleBytes,trust:trust.legacy});
+  const build=verifyStandaloneBuildAttestation({artifactBytes:inputs.artifact,buildBundleBytes,trust:trust.build});
+  const read=reader(token);
+  const readRun=async runId=>{
+    const [run,inventory]=await Promise.all([read("/actions/runs/"+runId),read("/actions/runs/"+runId+"/jobs?per_page=100&page=1")]);
+    return {run,inventory};
+  };
+  const [legacyRecords,buildRecords]=await Promise.all([readRun(prepared.legacy.signer.runId),readRun(prepared.build.signer.runId)]);
+  const evidence=inspectSignerRun({prepared,legacy,build,records:{legacy:legacyRecords,build:buildRecords},now:Date.now()});
+  return freeze({...evidence,signatureVerified:true,runEvidenceVerified:true});
 }
