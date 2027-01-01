@@ -128,7 +128,7 @@ export function expectedOfflinePackageDependencies(manifest,readInstalled){
 // Do NOT accept arbitrary fields just because they came from the compiler.
 // The byte pin is minted only after checking against independently specified
 // binding values and metadata semantics. It is an offline candidate pin only.
-export function assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies){
+export function assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies,expectedAnnotations={}){
   assert.match(sourceSha,SHA);
   assert.ok(m&&typeof m==='object'&&!Array.isArray(m));
   const allowed=['main_module','bindings','compatibility_date','compatibility_flags','keep_bindings','annotations','tail_consumers','package_dependencies'];
@@ -160,7 +160,7 @@ export function assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies)
   // keep_vars. No secret payload is permitted; retention metadata is exact.
   assert.ok(Array.isArray(m.keep_bindings),'missing keep_bindings policy');
   exact([...m.keep_bindings].sort(),['json','plain_text','secret_key','secret_text'],'unexpected keep_bindings policy');
-  exact(m.annotations,{});
+  exact(m.annotations,expectedAnnotations);
   if(Object.hasOwn(m,'tail_consumers'))exact(m.tail_consumers,[]);
   return true;
 }

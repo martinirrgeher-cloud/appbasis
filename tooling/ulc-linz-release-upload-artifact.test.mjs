@@ -185,3 +185,108 @@ test('N4.4c independent Wrangler 4.121.0 package resolution matches real Node ex
     assert.throws(()=>read('escape-pkg',version));
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+import {admitProductionPublicUpload,buildSyntheticProductionUpload,verifySyntheticProductionUpload} from './ulc-linz-release-upload-artifact.mjs';
+const synth='ulc-n44d-synthetic-'+'a'.repeat(64);
+const prodSource='1'.repeat(40),prodTree='2'.repeat(40);
+const prodDeps=[{name:'typescript',packageJsonVersion:'5.9.3',installedVersion:'5.9.3'}];
+const prodOrigin='https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev';
+const prodConfig={$schema:'./node_modules/wrangler/config-schema.json',name:'appbasis-ulc-linz-production',main:'./worker/canonical-protected.ts',
+  compatibility_date:'2026-08-21',compatibility_flags:['nodejs_compat'],workers_dev:true,preview_urls:false,keep_vars:true,
+  vars:{APPBASIS_BASE_URL:prodOrigin,APPBASIS_BUILD_SHA:prodSource},
+  hyperdrive:[{binding:'HYPERDRIVE',id:'1'.repeat(32)},{binding:'SECURITY_LOG_HYPERDRIVE',id:'2'.repeat(32)}]};
+const prodMeta={main_module:'canonical-protected.js',bindings:[
+  {type:'plain_text',name:'APPBASIS_BASE_URL',text:prodOrigin},{type:'plain_text',name:'APPBASIS_BUILD_SHA',text:prodSource},
+  {type:'hyperdrive',name:'HYPERDRIVE',id:'1'.repeat(32)},{type:'hyperdrive',name:'SECURITY_LOG_HYPERDRIVE',id:'2'.repeat(32)}],
+  compatibility_date:'2026-08-21',compatibility_flags:['nodejs_compat'],keep_bindings:['plain_text','json','secret_text','secret_key'],
+  annotations:{'workers/message':'Permanent Production-only reviewed '+prodSource,'workers/tag':'ulc-linz-permanent-production-only'},
+  package_dependencies:prodDeps};
+function productionFixture(m=prodMeta,{filename=null,type='text/plain',code=js}={}){
+  const ps=[{name:'metadata',filename,type,bytes:Buffer.from(JSON.stringify(m))},
+    {name:'canonical-protected.js',filename:'canonical-protected.js',type:'application/javascript+module',bytes:code},
+    ...parts.slice(2)];
+  const pin={sourceSha:prodSource,treeSha:prodTree,targetSha256:hash(Buffer.from(JSON.stringify(prodConfig))),metadataSha256:hash(ps[0].bytes)};
+  const artifact=capturePublicUpload(multipart(ps),pin);
+  return {artifact,policy:{...pin,workerArtifactSha256:hash(artifact),applicationHyperdriveId:'1'.repeat(32),
+    securityLogHyperdriveId:'2'.repeat(32),packageDependencies:prodDeps},productionConfig:prodConfig,syntheticSecret:synth};
+}
+test('N4.4d independent production config and metadata admission blocks changed policy and freshly re-pinned semantic drift',()=>{
+  const f=productionFixture();
+  const ok=admitProductionPublicUpload(f);
+  assert.equal(ok.publicMetadataMatchesPolicy,true);assert.equal(ok.policyAuthenticated,false);
+  assert.equal(ok.signatureVerified,false);assert.equal(ok.allowsRelease,false);
+  for(const field of ['sourceSha','treeSha','targetSha256','metadataSha256','workerArtifactSha256','applicationHyperdriveId','securityLogHyperdriveId'])
+    assert.throws(()=>admitProductionPublicUpload({...f,policy:{...f.policy,[field]:'f'.repeat(f.policy[field].length)}}),/STOP/);
+  for(const config of [{...prodConfig,workers_dev:false},{...prodConfig,vars:{...prodConfig.vars,EXTRA:'x'}},
+    {...prodConfig,hyperdrive:[...prodConfig.hyperdrive].reverse()},{...prodConfig,preview_urls:true},{...prodConfig,secrets:{required:['BETTER_AUTH_SECRET']}}])
+    assert.throws(()=>admitProductionPublicUpload({...f,productionConfig:config}),/STOP/);
+  for(const delta of [{compatibility_date:'2026-08-20'},{compatibility_flags:[]},{annotations:{}},
+    {annotations:{...prodMeta.annotations,'workers/tag':'other'}},{annotations:{...prodMeta.annotations,'workers/alias':'x'}},
+    {keep_bindings:['plain_text','json','secret_text']},{tail_consumers:[{service:'other'}]},{logpush:false},
+    {bindings:prodMeta.bindings.slice(0,3)},{bindings:prodMeta.bindings.map((b,i)=>i===2?{...b,id:'9'.repeat(32)}:b)},
+    {bindings:[...prodMeta.bindings,{type:'plain_text',name:'EXTRA',text:'x'}]},
+    {package_dependencies:[{...prodDeps[0],packageJsonVersion:'5.9.4',installedVersion:'5.9.4'}]}]){
+    const candidate=productionFixture({...prodMeta,...delta});
+    assert.throws(()=>admitProductionPublicUpload(candidate),/STOP/);
+  }
+  assert.throws(()=>admitProductionPublicUpload({...f,policy:{...f.policy,packageDependencies:[{...prodDeps[0],installedVersion:'5.9.4'}]}}),/STOP/);
+  assert.throws(()=>admitProductionPublicUpload({...f,policy:{...f.policy,allowsRelease:true}}),/STOP/);
+});
+test('N4.4d synthetic secret projection preserves exact public artifact including binary/maps and all metadata header variants',async()=>{
+  for(const filename of [null,'metadata.json','metadata','blob'])for(const type of ['application/json','text/plain']){
+    const f=productionFixture(prodMeta,{filename,type});
+    const original=Buffer.from(f.artifact),request=buildSyntheticProductionUpload(f);
+    try{
+      assert.equal(request.publicPartParity,true);assert.equal(request.syntheticSecretProjectionVerified,true);
+      assert.equal(request.providerUploadVerified,false);assert.equal(request.policyAuthenticated,false);assert.equal(request.allowsRelease,false);
+      const verified=verifySyntheticProductionUpload({...f,body:request.body,contentType:request.contentType});
+      assert.equal(verified.workerArtifactSha256,f.policy.workerArtifactSha256);
+      const form=await new Request('https://offline.invalid/',{method:'POST',headers:{'content-type':request.contentType},body:request.body}).formData();
+      const value=form.get('metadata');
+      const b=typeof value==='string'?Buffer.from(value):Buffer.from(await value.arrayBuffer());
+      const m=JSON.parse(b),row=m.bindings.pop();
+      assert.ok(row.name==='BETTER_AUTH_SECRET'&&row.type==='secret_text'&&row.text===synth);
+      assert.deepEqual(m,prodMeta);
+      assert.deepEqual(Buffer.from(await form.get('module.wasm').arrayBuffer()),wasm);
+      assert.deepEqual(Buffer.from(await form.get('main.js.map').arrayBuffer()),map);
+      assert.ok(f.artifact.equals(original));assert.ok(!f.artifact.includes(Buffer.from(synth)));
+      if(filename!==null){assert.equal(value.name,filename);assert.equal(value.type,type);}
+    }finally{request.body.fill(0);}
+  }
+});
+test('N4.4d rejects tampered actual request, extra or relocated secret, MIME/filename and every part mutation',()=>{
+  const f=productionFixture(),r=buildSyntheticProductionUpload(f);
+  const verify=(body,contentType=r.contentType)=>verifySyntheticProductionUpload({...f,body,contentType});
+  const mutate=(a,b)=>{const src=r.body.toString('latin1');assert.ok(src.includes(a));return Buffer.from(src.replace(a,b),'latin1');};
+  try{
+    for(const bad of [
+      mutate(synth,'ulc-n44d-synthetic-'+'b'.repeat(64)),
+      mutate('"name":"BETTER_AUTH_SECRET"','"name":"OTHER_SECRET"'),
+      mutate('"type":"secret_text"','"type":"plain_text"'),
+      mutate('"name":"BETTER_AUTH_SECRET"','"name":"BETTER_AUTH_SECRET","extra":true'),
+      mutate('"workers/tag":"ulc-linz-permanent-production-only"','"workers/tag":"other"'),
+      mutate('Content-Type: text/plain','Content-Type: application/json'),
+      mutate('filename="canonical-protected.js"','filename="other.js"'),
+      mutate('application/javascript+module','text/javascript'),
+      mutate('export default','export const x'),
+      mutate('{"version":3}','{"version":4}'),
+      mutate('Content-Disposition: form-data; name="metadata"','Content-Disposition: form-data; name="metadata"\r\nX-Extra: x'),
+      Buffer.concat([r.body,Buffer.from('trailing')]),r.body.subarray(0,-10),
+    ])assert.throws(()=>verify(bad),/STOP/);
+    const boundary=r.contentType.split('boundary=')[1];
+    const secretRow={name:'BETTER_AUTH_SECRET',type:'secret_text',text:synth};
+    const requestParts=[{name:'metadata',filename:null,type:'text/plain',bytes:Buffer.from(JSON.stringify({...prodMeta,bindings:[...prodMeta.bindings,secretRow]}))},
+      {name:'canonical-protected.js',filename:'canonical-protected.js',type:'application/javascript+module',bytes:js},...parts.slice(2)];
+    for(const bad of [requestParts.slice(0,-1),[...requestParts,requestParts[1]],
+      [requestParts[1],requestParts[0],...requestParts.slice(2)],
+      requestParts.map((p,i)=>i===0?{...p,bytes:Buffer.from(JSON.stringify({...prodMeta,bindings:[secretRow,...prodMeta.bindings]}))}:p),
+      requestParts.map((p,i)=>i===0?{...p,bytes:Buffer.from(JSON.stringify({...prodMeta,bindings:[...prodMeta.bindings,secretRow,secretRow]}))}:p),
+      requestParts.map((p,i)=>i===0?{...p,bytes:Buffer.from(JSON.stringify(prodMeta))}:p),
+      requestParts.map((p,i)=>i===2?{...p,bytes:Buffer.from([1,2,3])}:p)])
+      assert.throws(()=>verify(multipart(bad,boundary)),/STOP/);
+    assert.throws(()=>verify(r.body,'multipart/form-data; boundary=other'),/STOP/);
+    assert.throws(()=>verify(r.body,r.contentType+'; charset=utf-8'),/STOP/);
+    for(const secret of ['', 'not-a-fixture',synth+'\n',null])assert.throws(()=>buildSyntheticProductionUpload({...f,syntheticSecret:secret}),/STOP/);
+    assert.throws(()=>buildSyntheticProductionUpload(productionFixture(prodMeta,{code:Buffer.from(synth)})),/STOP/);
+  }finally{r.body.fill(0);}
+});
