@@ -16,7 +16,7 @@ function fixture(t){
   execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-keyout",join(dir,"key.pem"),"-out",join(dir,"ca.pem"),"-days","1","-subj","/CN=fixture-only","-addext","basicConstraints=critical,CA:TRUE"],{stdio:"ignore"});
   const ca=readFileSync(join(dir,"ca.pem"),"utf8"),host="ep-test.neon.example.invalid",database="neondb",receipt=Buffer.from("fixture receipt bytes");
   const signer={controllerSha:sha,workflowPath:".github/workflows/ci.yml"};
-  const policy={format:"ulc-n4-live-runner-policy-v1",controllerSha:sha,evidenceArchiveId:123,evidenceArchiveSha256:digest,caSha256:hash(ca),pgClientVersion:"18.7",signerTrust:{targetSha256:digest,receiptSigner:signer,buildSigner:signer,maxBuildAgeMs:1000},trust:{anchor:{deploymentId:12,receiptSha256:digest},receiptRun:rule("workflow_dispatch"),buildRun:rule("push")},ciTrust:rule("push"),aclTrust:{effectiveAclFormat:"ulc-release-effective-acl-v2",effectiveAclSha256:digest,receiptSha256:hash(receipt),databaseTargetSha256:hash(JSON.stringify({format:"ulc-release-database-target-v1",host,port:5432,database}))}};
+  const policy={format:"ulc-n4-live-runner-policy-v2",controllerSha:sha,evidenceArchiveId:123,evidenceArchiveSha256:digest,caSha256:hash(ca),pgClientVersion:"18.7",signerTrust:{targetSha256:digest,receiptSigner:signer,buildSigner:signer,maxBuildAgeMs:1000},trust:{anchor:{deploymentId:12,receiptSha256:digest},receiptRun:rule("workflow_dispatch"),buildRun:rule("push")},ciTrust:rule("push"),aclTrust:{securityRoleTrust:{cleanupRoleSha256:"c".repeat(64),readRoleSha256:"d".repeat(64)},effectiveAclFormat:"ulc-release-effective-acl-v4",effectiveAclSha256:digest,receiptSha256:hash(receipt),databaseTargetSha256:hash(JSON.stringify({format:"ulc-release-database-target-v1",host,port:5432,database}))}};
   const env={GITHUB_REPOSITORY:repo,GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_RUN_ID:"123",GITHUB_SHA:sha,ULC_N4_EXPECTED_HEAD:sha,ULC_N4_CONFIRMATION:"CHECK-ULC-N4-LIVE-ONLY",ULC_N4_LIVE_PREFLIGHT_POLICY:JSON.stringify(policy),ULC_N4_POSTGRES_CA_PEM:ca,CLOUDFLARE_ACCOUNT_ID:"c".repeat(32),CLOUDFLARE_API_TOKEN:"secret-fixture-not-a-token",ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL:`postgresql://neondb_owner:fixture%40password@${host}/neondb?sslmode=require&channel_binding=require`,GH_TOKEN:"fixture-gh"};
   return {dir,policy,env,receipt};
 }
@@ -95,7 +95,7 @@ test("real gh ZIP GET is byte-exact over TLS redirect; no token forwarded and fa
 });
 
 function bootstrapFixture(f){
- const policy={format:"ulc-n4-bootstrap-policy-v1",controllerSha:sha,caSha256:f.policy.caSha256,pgClientVersion:"18.7",anchor:{sourceSha:sha,activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:f.policy.aclTrust.databaseTargetSha256}};
+ const policy={format:"ulc-n4-bootstrap-policy-v2",controllerSha:sha,caSha256:f.policy.caSha256,pgClientVersion:"18.7",anchor:{securityRoleTrust:{cleanupRoleSha256:"c".repeat(64),readRoleSha256:"d".repeat(64)},sourceSha:sha,activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:f.policy.aclTrust.databaseTargetSha256}};
  const env={...f.env,ULC_N4_CONFIRMATION:"CHECK-ULC-N4-BOOTSTRAP-ONLY",ULC_N4_BOOTSTRAP_POLICY:JSON.stringify(policy)};delete env.ULC_N4_LIVE_PREFLIGHT_POLICY;
  return {env,policy};
 }
@@ -158,18 +158,25 @@ test("bootstrap input diagnostics are deterministic and never expose supplied va
  }
 });
 test("bootstrap policy is distinct, main-only, and requires independently pinned DB identity and CA",t=>{
- const f=fixture(t),p={format:"ulc-n4-bootstrap-policy-v1",controllerSha:sha,caSha256:f.policy.caSha256,pgClientVersion:"18.7",anchor:{sourceSha:sha,activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:f.policy.aclTrust.databaseTargetSha256}};
+ const f=fixture(t),p={format:"ulc-n4-bootstrap-policy-v2",controllerSha:sha,caSha256:f.policy.caSha256,pgClientVersion:"18.7",anchor:{securityRoleTrust:{cleanupRoleSha256:"c".repeat(64),readRoleSha256:"d".repeat(64)},sourceSha:sha,activeWorkerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",databaseTargetSha256:f.policy.aclTrust.databaseTargetSha256}};
  const e={...f.env,ULC_N4_CONFIRMATION:"CHECK-ULC-N4-BOOTSTRAP-ONLY",ULC_N4_BOOTSTRAP_POLICY:JSON.stringify(p)};delete e.ULC_N4_LIVE_PREFLIGHT_POLICY;
  assert.equal(parseN4BootstrapInputs(e).connection.user,"neondb_owner");assert.throws(()=>parseN4ProtectedInputs(e),/DISPATCH/);
  for(const [k,v] of Object.entries({GITHUB_RUN_ATTEMPT:"2",GITHUB_REF:"refs/heads/other",GITHUB_EVENT_NAME:"push",ULC_N4_CONFIRMATION:"CHECK-ULC-N4-LIVE-ONLY",ULC_N4_EXPECTED_HEAD:"c".repeat(40)}))assert.throws(()=>parseN4BootstrapInputs({...e,[k]:v}),/DISPATCH/);
  for(const edit of [x=>x.anchor.databaseTargetSha256=digest,x=>x.caSha256=digest,x=>x.anchor.activeWorkerVersion="wrong",x=>x.controllerSha="c".repeat(40),x=>x.referenceValuesApproved=true]){const x=structuredClone(p);edit(x);assert.throws(()=>parseN4BootstrapInputs({...e,ULC_N4_BOOTSTRAP_POLICY:JSON.stringify(x)}));}
 });
 test("bootstrap summary emits only candidate hashes and never release authority",()=>{
- const r={format:"ulc-release-bootstrap-v1",referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false,provider:{providerReadPerformed:true,productionBuildSha:sha,productionVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",targetSha256:digest,runtimeConfigSha256:digest,productionDatabaseSha256:digest,secret:"fixture-secret"},database:{databaseReadPerformed:true,referenceValuesApproved:false,allowsRelease:false,deploymentAuthorized:false,databaseTargetSha256:digest,effectiveAclSha256:digest,effectiveAclFormat:"ulc-release-effective-acl-v2",schema:{format:"pg-dump-schema-ddl-v1",shapeSha256:digest,ownerAclDdlSha256:digest},raw:"fixture-catalog"}};
+ const r={format:"ulc-release-bootstrap-v1",referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false,provider:{providerReadPerformed:true,productionBuildSha:sha,productionVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",targetSha256:digest,runtimeConfigSha256:digest,productionDatabaseSha256:digest,secret:"fixture-secret"},database:{databaseReadPerformed:true,referenceValuesApproved:false,allowsRelease:false,deploymentAuthorized:false,databaseTargetSha256:digest,effectiveAclSha256:digest,effectiveAclFormat:"ulc-release-effective-acl-v4",schema:{format:"pg-dump-schema-ddl-v1",shapeSha256:digest,ownerAclDdlSha256:digest},raw:"fixture-catalog"}};
  const s=bootstrapSummary(r,sha);assert.doesNotMatch(s,/fixture-secret|fixture-catalog/);assert.equal(JSON.parse(s).status,"BLOCKED");assert.equal(JSON.parse(s).referenceValuesApproved,false);
  assert.throws(()=>bootstrapSummary({...r,referenceValuesApproved:true},sha),/BOOTSTRAP_REPORT/);assert.throws(()=>bootstrapSummary({...r,allowsRelease:true},sha),/BOOTSTRAP_REPORT/);
 });
 test("bootstrap job is separately guarded with only contents read and own protected policy",()=>{
  const w=readFileSync(new URL("../.github/workflows/ulc-linz-canonical-origin-audit.yml",import.meta.url),"utf8"),boot=w.split("\n  n4-bootstrap-read-only:\n")[1];
  assert.ok(boot);assert.match(boot,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.mode == 'n4-bootstrap'/);assert.match(boot,/environment: m4-dr/);assert.match(boot,/permissions:\n      contents: read\n    steps:/);assert.match(boot,/CHECK-ULC-N4-BOOTSTRAP-ONLY/);assert.match(boot,/test "\$GITHUB_RUN_ATTEMPT" = 1/);assert.match(boot,/if: always\(\)/);assert.doesNotMatch(boot,/ULC_N4_LIVE_PREFLIGHT_POLICY|write\s*$|actions\/attest@|upload-artifact|wrangler|pg_restore/m);
+});
+
+test("protected policies require distinct independent cleanup/read pins",t=>{
+ const f=fixture(t);
+ for(const edit of [p=>delete p.aclTrust.securityRoleTrust,p=>p.aclTrust.securityRoleTrust.readRoleSha256=p.aclTrust.securityRoleTrust.cleanupRoleSha256,p=>p.aclTrust.securityRoleTrust.cleanupRoleSha256="fixture-private"]){
+  const p=structuredClone(f.policy);edit(p);assert.throws(()=>parseN4ProtectedInputs({...f.env,ULC_N4_LIVE_PREFLIGHT_POLICY:JSON.stringify(p)}),/ACL_PIN/);
+ }
 });

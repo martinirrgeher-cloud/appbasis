@@ -12,6 +12,7 @@ import { buildGitBoundShadowPlan } from "./ulc-linz-release-git-source.mjs";
 import { inspectReleasePreflight, runReleaseSourcePreflight } from "./ulc-linz-release-preflight.mjs";
 import { runReleaseLivePreflight } from "./ulc-linz-release-live-preflight.mjs";
 import { inspectReleaseTargetFingerprint } from "./ulc-linz-release-live-target.mjs";
+import {populateN4FixtureCatalog} from "./ulc-linz-release-live-catalog.fixture.mjs";
 import { inspectReleaseEffectiveAclFingerprint } from "./ulc-linz-release-live-database.mjs";
 import { buildSchemaDumpContract } from "./ulc-linz-schema-dump-contract.mjs";
 
@@ -296,25 +297,32 @@ test("critical source plan retains independent review and recovery requirements 
 
 test("N4.3b composed readback: exact source, two Worker observations around six DB metadata calls, remaining gates BLOCKED (synthetic transport)",async t=>{
   const local=localGitFixture(t),accountId="a".repeat(32),uuid=n=>`${n.repeat(8)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(4)}-${n.repeat(12)}`;
-  const roles=["neondb_owner","ulc_linz_application","ulc_linz_backup","ulc_linz_protected_retention","ulc_linz_security_log"];
+  const groups=["ulc_linz_security_event_ingest","ulc_linz_security_event_cleanup","ulc_linz_security_event_read"];
+  const logins=["fixture_evidence_ingest","fixture_evidence_cleanup","fixture_evidence_read"];
+  const roles=["neondb_owner","ulc_linz_application","ulc_linz_backup","ulc_linz_protected_retention",...groups,...logins];
   const wrap=result=>({success:true,result});
   const connection={host:"prod.neon.example.invalid",port:5432,database:"neondb",user:roles[0],password:"fixture-secret",caFile:"/protected/ca.pem"};
   const buildSha=local.baseline.sourceSha;
   function worker(prod){
     const name=prod?"appbasis-ulc-linz-production":"appbasis-ulc-linz",version=uuid(prod?"b":"a"),host=prod?connection.host:"stage.neon.example.invalid",database=prod?connection.database:"preview",app=(prod?"3":"1").repeat(32),audit=(prod?"4":"2").repeat(32);
-    return {name,worker:wrap({name,subdomain:{enabled:true,previews_enabled:false},references:{domains:[]}}),deployment:wrap({deployments:[{id:uuid(prod?"d":"c"),versions:[{version_id:version,percentage:100}]}]}),version:wrap({id:version,resources:{bindings:[{name:"HYPERDRIVE",type:"hyperdrive",id:app},{name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:audit},{name:"APPBASIS_BUILD_SHA",type:"plain_text",text:buildSha},{name:"APPBASIS_BASE_URL",type:"plain_text",text:"https://"+name+".martin-irrgeher.workers.dev"}]}}),origins:[wrap({id:app,name:"app",origin:{scheme:"postgres",host,port:5432,database,user:roles[1]},caching:{disabled:true}}),wrap({id:audit,name:"audit",origin:{scheme:"postgres",host,port:5432,database,user:roles[4]},caching:{disabled:true}})]};
+    return {name,worker:wrap({name,subdomain:{enabled:true,previews_enabled:false},references:{domains:[]}}),deployment:wrap({deployments:[{id:uuid(prod?"d":"c"),versions:[{version_id:version,percentage:100}]}]}),version:wrap({id:version,resources:{bindings:[{name:"HYPERDRIVE",type:"hyperdrive",id:app},{name:"SECURITY_LOG_HYPERDRIVE",type:"hyperdrive",id:audit},{name:"APPBASIS_BUILD_SHA",type:"plain_text",text:buildSha},{name:"APPBASIS_BASE_URL",type:"plain_text",text:"https://"+name+".martin-irrgeher.workers.dev"}]}}),origins:[wrap({id:app,name:"app",origin:{scheme:"postgres",host,port:5432,database,user:roles[1]},caching:{disabled:true}}),wrap({id:audit,name:"audit",origin:{scheme:"postgres",host,port:5432,database,user:logins[0]},caching:{disabled:true}})]};
   }
   const stage=worker(false),production=worker(true),canary={kind:"ulc-linz-k04-canonical",gitSha:buildSha};
   const target=inspectReleaseTargetFingerprint({accountId,stage,production,canary});
   const dump=ddl=>["--","-- PostgreSQL database dump","--","","\\restrict A","",ddl,"","--","-- PostgreSQL database dump complete","--","","\\unrestrict A",""].join("\n");
   const shapeDump=dump("CREATE TABLE public.goal (id integer);"),ownerAclDump=dump("ALTER TABLE public.goal OWNER TO neondb_owner;");
-  const catalog={database:"neondb",user:roles[0],readOnly:true,version:"170005",roles:roles.map(rolname=>({rolname,rolsuper:false,rolinherit:true,rolcreaterole:false,rolcreatedb:false,rolcanlogin:true,rolreplication:false,rolbypassrls:false,rolconnlimit:-1,rolvaliduntil:null})),memberships:[],roleSettings:[],rights:roles.flatMap(r=>[[r,"database","neondb",{CONNECT:true}],[r,"relation","goal",{SELECT:true}]])};
-  catalog.roleInventory=structuredClone(catalog.roles);catalog.membershipEdges=[];catalog.memberships=roles.flatMap(a=>roles.filter(b=>a!==b).map(b=>[a,b,false,false,false,false]));
+  const catalog={database:"neondb",user:roles[0],readOnly:true,version:"170005",roles:roles.map(rolname=>({rolname,rolsuper:false,rolinherit:true,rolcreaterole:false,rolcreatedb:false,rolcanlogin:!groups.includes(rolname),rolreplication:false,rolbypassrls:false,rolconnlimit:-1,rolvaliduntil:null})),memberships:[],roleSettings:[],rights:[]};
+  populateN4FixtureCatalog(catalog,logins);
+  catalog.roleInventory=structuredClone(catalog.roles);
+  catalog.membershipEdges=logins.map((login,i)=>[login,groups[i],roles[0],false,true,true]);
+  catalog.memberships=roles.flatMap(a=>roles.filter(b=>a!==b).map(b=>[a,b,...(logins.includes(a)&&groups[logins.indexOf(a)]===b?[true,true,true,false]:[false,false,false,false])]));
   catalog.parameters=["session_replication_role"];catalog.parameterAcls=[];catalog.parameterRights=roles.map(r=>[r,"session_replication_role",{"SET":false,"ALTER SYSTEM":false,"SET WITH GRANT OPTION":false,"ALTER SYSTEM WITH GRANT OPTION":false}]);
-  const acl=inspectReleaseEffectiveAclFingerprint({connection,catalog});
+  const securityRoleTrust={cleanupRoleSha256:hash(JSON.stringify({format:"ulc-release-db-role-v1",name:logins[1]})),readRoleSha256:hash(JSON.stringify({format:"ulc-release-db-role-v1",name:logins[2]}))};
+  const acl=inspectReleaseEffectiveAclFingerprint({connection,catalog,securityRoleTrust});
+  assert.equal(acl.effectiveAclFormat,"ulc-release-effective-acl-v4");
   const common={targetSha256:target.targetSha256,runtimeConfigSha256:target.runtimeConfigSha256,schema:{...local.baseline.schema,contract:buildSchemaDumpContract({shapeDump,ownerAclDump})}};
   const f=fixture({baseline:{...local.baseline,...common},candidate:{...local.candidate,...common},activeWorkerVersion:target.productionVersion}),ci=ciFixture(local.candidate.sourceSha);
-  const aclTrust={...acl,receiptSha256:f.attested.baseline.receiptSha256};
+  const aclTrust={...acl,securityRoleTrust,receiptSha256:f.attested.baseline.receiptSha256};
   const dir=mkdtempSync(join(tmpdir(),"ulc-live-preflight-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const log=join(dir,"db-calls");
   writeFileSync(join(dir,"gh"),"#!"+process.execPath+"\n"+`const fs=require('node:fs');const a=process.argv.slice(2);process.stdout.write(fs.readFileSync(a[a.indexOf('--bundle')+1],'utf8'));`,{mode:0o700});
@@ -354,7 +362,7 @@ else{assert.ok(a.includes('-X'));assert.match(a.at(-1),/BEGIN ISOLATION LEVEL RE
     assert.equal(result.report.status,"BLOCKED");assert.equal(result.report.preflightReady,false);assert.equal(result.allowsRelease,false);
     assert.equal(events.filter(x=>x==="github").length,10);assert.equal(events.filter(x=>x==="provider").length,20);assert.equal(events.filter(x=>x==="canary").length,2);
     assert.deepEqual(readFileSync(log,"utf8").trim().split("\n"),["pg_dump","pg_dump","psql","pg_dump","pg_dump","psql"]);
-    assert.doesNotMatch(JSON.stringify(result),/fixture-secret|prod.neon.example.invalid/);
+    assert.doesNotMatch(JSON.stringify(result),/fixture-secret|prod.neon.example.invalid|fixture_evidence_(?:ingest|cleanup|read)/);
     const {reportSha256,...r}=result.report;assert.equal(reportSha256,hash(JSON.stringify(r)));
   }finally{globalThis.fetch=oldFetch;Date.now=oldNow;if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
 });

@@ -8,6 +8,7 @@ import { appendFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { liveFailureDetail } from "./ulc-linz-release-live-diagnostics.mjs";
+import { validN4SecurityRoleTrust } from "./ulc-linz-release-live-database.mjs";
 import { observeReleaseBootstrap } from "./ulc-linz-release-live-target.mjs";
 import { runReleaseLivePreflight } from "./ulc-linz-release-live-preflight.mjs";
 
@@ -46,22 +47,22 @@ export function parseN4ProtectedInputs(e){
   stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_RUN_ATTEMPT==="1"&&e.ULC_N4_CONFIRMATION===CONFIRM&&match(SHA,e.GITHUB_SHA)&&e.ULC_N4_EXPECTED_HEAD===e.GITHUB_SHA&&match(RUN,e.GITHUB_RUN_ID),"DISPATCH");
   requiredInputs(e,"ULC_N4_LIVE_PREFLIGHT_POLICY");
   const p=parsePolicy(e.ULC_N4_LIVE_PREFLIGHT_POLICY);
-  stop(exact(p,["format","controllerSha","evidenceArchiveId","evidenceArchiveSha256","caSha256","pgClientVersion","signerTrust","trust","ciTrust","aclTrust"])&&p.format==="ulc-n4-live-runner-policy-v1"&&p.controllerSha===e.GITHUB_SHA&&Number.isSafeInteger(p.evidenceArchiveId)&&p.evidenceArchiveId>0&&match(DIGEST,p.evidenceArchiveSha256)&&match(DIGEST,p.caSha256)&&match(/^18\.[0-9]+$/,p.pgClientVersion),"POLICY");
+  stop(exact(p,["format","controllerSha","evidenceArchiveId","evidenceArchiveSha256","caSha256","pgClientVersion","signerTrust","trust","ciTrust","aclTrust"])&&p.format==="ulc-n4-live-runner-policy-v2"&&p.controllerSha===e.GITHUB_SHA&&Number.isSafeInteger(p.evidenceArchiveId)&&p.evidenceArchiveId>0&&match(DIGEST,p.evidenceArchiveSha256)&&match(DIGEST,p.caSha256)&&match(/^18\.[0-9]+$/,p.pgClientVersion),"POLICY");
   const s=p.signerTrust,t=p.trust,a=p.aclTrust;
   stop(exact(s,["targetSha256","receiptSigner","buildSigner","maxBuildAgeMs"])&&match(DIGEST,s.targetSha256)&&signatureRule(s.receiptSigner)&&signatureRule(s.buildSigner)&&Number.isSafeInteger(s.maxBuildAgeMs)&&s.maxBuildAgeMs>0&&s.maxBuildAgeMs<=30*86400000&&exact(t,["anchor","receiptRun","buildRun"])&&exact(t.anchor,["deploymentId","receiptSha256"])&&Number.isSafeInteger(t.anchor.deploymentId)&&t.anchor.deploymentId>0&&match(DIGEST,t.anchor.receiptSha256)&&policyRule(t.receiptRun,["workflow_dispatch"])&&policyRule(t.buildRun,["workflow_dispatch","push"])&&policyRule(p.ciTrust,["push"]),"TRUST");
-  stop(exact(a,["effectiveAclFormat","effectiveAclSha256","receiptSha256","databaseTargetSha256"])&&a.effectiveAclFormat==="ulc-release-effective-acl-v2"&&[a.effectiveAclSha256,a.receiptSha256,a.databaseTargetSha256].every(x=>match(DIGEST,x)),"ACL_PIN");
+  stop(exact(a,["effectiveAclFormat","effectiveAclSha256","receiptSha256","databaseTargetSha256","securityRoleTrust"])&&a.effectiveAclFormat==="ulc-release-effective-acl-v4"&&[a.effectiveAclSha256,a.receiptSha256,a.databaseTargetSha256].every(x=>match(DIGEST,x))&&validN4SecurityRoleTrust(a.securityRoleTrust),"ACL_PIN");
   return parseConnection(e,p,a.databaseTargetSha256);
 }
 export function parseN4BootstrapInputs(e){
   stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_RUN_ATTEMPT==="1"&&e.ULC_N4_CONFIRMATION===BOOT_CONFIRM&&match(SHA,e.GITHUB_SHA)&&e.ULC_N4_EXPECTED_HEAD===e.GITHUB_SHA&&match(RUN,e.GITHUB_RUN_ID),"DISPATCH");
   requiredInputs(e,"ULC_N4_BOOTSTRAP_POLICY");
   const p=parsePolicy(e.ULC_N4_BOOTSTRAP_POLICY);
-  stop(exact(p,["format","controllerSha","caSha256","pgClientVersion","anchor"])&&p.format==="ulc-n4-bootstrap-policy-v1","POLICY_FORMAT");
+  stop(exact(p,["format","controllerSha","caSha256","pgClientVersion","anchor"])&&p.format==="ulc-n4-bootstrap-policy-v2","POLICY_FORMAT");
   stop(p.controllerSha===e.GITHUB_SHA,"POLICY_HEAD");
   stop(match(DIGEST,p.caSha256),"POLICY_CA_PIN");
   stop(match(/^18\.[0-9]+$/,p.pgClientVersion),"POLICY_CLIENT_VERSION");
   const a=p.anchor;
-  stop(exact(a,["sourceSha","activeWorkerVersion","databaseTargetSha256"])&&match(SHA,a.sourceSha)&&match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,a.activeWorkerVersion)&&match(DIGEST,a.databaseTargetSha256),"BOOTSTRAP_ANCHOR");
+  stop(exact(a,["sourceSha","activeWorkerVersion","databaseTargetSha256","securityRoleTrust"])&&match(SHA,a.sourceSha)&&match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,a.activeWorkerVersion)&&match(DIGEST,a.databaseTargetSha256)&&validN4SecurityRoleTrust(a.securityRoleTrust),"BOOTSTRAP_ANCHOR");
   return parseConnection(e,p,a.databaseTargetSha256,true);
 }
 function bootstrapCa(raw,pin){
@@ -137,7 +138,7 @@ function safeSummary(result,head){
 // Allowlist only candidate fingerprints, never raw provider/catalog/DDL data.
 export function bootstrapSummary(result,head){
   const p=result?.provider,d=result?.database,c=d?.schema;
-  stop(result?.format==="ulc-release-bootstrap-v1"&&result.referenceValuesApproved===false&&result.baselineAuthenticated===false&&result.allowsRelease===false&&result.deploymentAuthorized===false&&p?.providerReadPerformed===true&&d?.databaseReadPerformed===true&&d.referenceValuesApproved===false&&d.allowsRelease===false&&d.deploymentAuthorized===false&&match(SHA,head)&&match(SHA,p.productionBuildSha)&&match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,p.productionVersion)&&d.databaseTargetSha256===p.productionDatabaseSha256&&d.effectiveAclFormat==="ulc-release-effective-acl-v2"&&c?.format==="pg-dump-schema-ddl-v1"&&[p.targetSha256,p.runtimeConfigSha256,d.databaseTargetSha256,c.shapeSha256,c.ownerAclDdlSha256,d.effectiveAclSha256].every(x=>match(DIGEST,x)),"BOOTSTRAP_REPORT");
+  stop(result?.format==="ulc-release-bootstrap-v1"&&result.referenceValuesApproved===false&&result.baselineAuthenticated===false&&result.allowsRelease===false&&result.deploymentAuthorized===false&&p?.providerReadPerformed===true&&d?.databaseReadPerformed===true&&d.referenceValuesApproved===false&&d.allowsRelease===false&&d.deploymentAuthorized===false&&match(SHA,head)&&match(SHA,p.productionBuildSha)&&match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,p.productionVersion)&&d.databaseTargetSha256===p.productionDatabaseSha256&&d.effectiveAclFormat==="ulc-release-effective-acl-v4"&&c?.format==="pg-dump-schema-ddl-v1"&&[p.targetSha256,p.runtimeConfigSha256,d.databaseTargetSha256,c.shapeSha256,c.ownerAclDdlSha256,d.effectiveAclSha256].every(x=>match(DIGEST,x)),"BOOTSTRAP_REPORT");
   return JSON.stringify({format:"ulc-n4-bootstrap-candidates-v1",controllerSha:head,productionBuildSha:p.productionBuildSha,activeWorkerVersion:p.productionVersion,targetSha256:p.targetSha256,runtimeConfigSha256:p.runtimeConfigSha256,databaseTargetSha256:d.databaseTargetSha256,schema:{format:c.format,shapeSha256:c.shapeSha256,ownerAclDdlSha256:c.ownerAclDdlSha256},effectiveAclFormat:d.effectiveAclFormat,effectiveAclSha256:d.effectiveAclSha256,status:"BLOCKED",referenceValuesApproved:false,baselineAuthenticated:false,preflightReady:false,allowsRelease:false,deploymentAuthorized:false});
 }
 async function main(){

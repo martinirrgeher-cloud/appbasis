@@ -81,9 +81,12 @@ function snapshot(accountId,stage,production,canary){
   // every observed Hyperdrive identity and origin, not live version IDs.
   const targetSha256=hash({format:"ulc-release-provider-target-v1",accountId,stage:{...s.target,origins:s.origins},production:{...p.target,origins:p.origins}});
   const runtimeConfigSha256=hash({format:"ulc-release-provider-runtime-v1",productionConfigSha256:p.configSha256});
-  const {host,port,database}=p.origins.find(o=>o.binding==="HYPERDRIVE");
+  const {host,port,database,user}=p.origins.find(o=>o.binding==="HYPERDRIVE");
+  const securityUser=p.origins.find(o=>o.binding==="SECURITY_LOG_HYPERDRIVE").user;
+  const productionApplicationRoleSha256=hash({format:"ulc-release-db-role-v1",name:user});
+  const productionSecurityRoleSha256=hash({format:"ulc-release-db-role-v1",name:securityUser});
   const productionDatabaseSha256=hash({format:"ulc-release-database-target-v1",host,port,database});
-  return {targetSha256,runtimeConfigSha256,productionDatabaseSha256,stageVersion:s.traffic.version,productionVersion:p.traffic.version,
+  return {targetSha256,runtimeConfigSha256,productionDatabaseSha256,productionApplicationRoleSha256,productionSecurityRoleSha256,stageVersion:s.traffic.version,productionVersion:p.traffic.version,
     stageDeploymentId:s.traffic.deploymentId,productionDeploymentId:p.traffic.deploymentId,
     stageBuildSha:s.buildSha,productionBuildSha:p.buildSha,stageConfigSha256:s.configSha256};
 }

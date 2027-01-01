@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { parseUlcLinzProductionDatabaseUrl } from "./ulc-linz-m6-production-hyperdrive.mjs";
+import { expectedM5ProtectedGrants } from "./ulc-linz-m5-protected-object-contract.mjs";
 
 const SOURCE_URL = new URL("./ulc-linz-m5-security-log-access-evidence.mjs", import.meta.url);
 const RESTORE_E2E_URL = new URL(
@@ -94,8 +95,19 @@ test("live ACL evidence binds the exact dedicated backup principal and grants", 
   assert.match(source, /role\(client, users\.backup\)/);
   assert.match(source, /backupRole\.login !== true \|\| elevated\(backupRole\)/);
   assert.match(source, /memberships\(backupRole\)\.length !== 0/);
-  assert.match(source, /grantKey\("table", "ulc_linz_security_event_log", null, backup, "SELECT"\)/);
-  assert.match(source, /grantKey\("sequence", "ulc_linz_security_event_log_id_seq", null, backup, "SELECT"\)/);
+  // The verifier now consumes the shared M5 contract. Preserve the binding
+  // check and validate the actual grant data rather than its old inline syntax.
+  assert.match(source, /import \{[^\n]*expectedM5ProtectedGrants[^\n]*\} from "\.\/ulc-linz-m5-protected-object-contract\.mjs"/);
+  assert.match(source, /const expected = expectedGrantKeys\(users\.backup\)/);
+  assert.match(source, /expectedM5ProtectedGrants\(roleName\(backupUsername\)\)\.map\(row => grantKey\(\.\.\.row\)\)/);
+  for (const backup of ["fixture_backup_a", "fixture_backup_b"]) {
+    const grants = expectedM5ProtectedGrants(backup);
+    assert.deepEqual(grants.filter(row => row[3] === backup), [
+      ["table", "ulc_linz_security_event_log", null, backup, "SELECT"],
+      ["sequence", "ulc_linz_security_event_log_id_seq", null, backup, "SELECT"],
+    ]);
+    assert.ok(!grants.some(row => row[3] === "ulc_linz_backup"), "backup role must not be hard-coded");
+  }
   assert.doesNotMatch(source, /verifyImplicitBackupReadOnlyGrants/);
 
   assert.match(workflow, /ULC_LINZ_PRODUCTION_BACKUP_DATABASE_URL: \$\{\{ secrets\.ULC_LINZ_PRODUCTION_BACKUP_DATABASE_URL \}\}/);
