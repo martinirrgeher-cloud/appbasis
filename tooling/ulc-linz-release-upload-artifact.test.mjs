@@ -38,3 +38,37 @@ test('N4.4b rejects malformed/ambiguous multipart and nonpublic metadata even wi
  }
  const duplicate=Buffer.from('{"main_module":"bad.js",'+metadata.toString().slice(1));assert.throws(()=>capturePublicUpload(multipart([{...parts[0],bytes:duplicate},...parts.slice(1)]),{...approved,metadataSha256:hash(duplicate)}),/STOP/);
 });
+
+test('N4.4b P2 preserves filename-less JSON MIME and all accepted metadata filename/MIME combinations',async()=>{
+ for(const filename of [null,'metadata.json','metadata','blob'])for(const type of ['application/json','text/plain']){
+   const ps=[{...parts[0],filename,type},...parts.slice(1)];
+   const artifact=capturePublicUpload(multipart(ps),approved),digest=hash(artifact);
+   const replay=await replayPublicUpload({artifact,approved,expectedSha256:digest});
+   const roundtrip=inspectPublicUpload(capturePublicUpload(replay.body,approved),approved,digest);
+   assert.deepEqual(roundtrip.parts[0],{...ps[0]});
+   const decoded=await new Request('https://offline.invalid/',{method:'POST',headers:{'content-type':replay.contentType},body:replay.body}).formData();
+   const observed=decoded.get('metadata');
+   if(filename===null){assert.equal(typeof observed,'string');assert.deepEqual(Buffer.from(observed),metadata);}
+   else{assert.equal(observed.name,filename);assert.equal(observed.type,type);assert.deepEqual(Buffer.from(await observed.arrayBuffer()),metadata);}
+   assert.equal(replay.publicPartParity,true);assert.equal(replay.providerUploadVerified,false);
+ }
+});
+
+test('N4.4b binary serialization retains nested module paths, MIME, CRLF and boundary-like payload bytes',async()=>{
+ const binary=Buffer.concat([Buffer.from([0,255,1,13,10]),Buffer.from('--fixture_123\r\n--not-the-real-boundary\r\n'),Buffer.from([0,254,13,10])]);
+ const extra={name:'assets/nested/module.bin',filename:'assets/nested/module.bin',type:'application/octet-stream',bytes:binary};
+ const ps=[...parts,extra],artifact=capturePublicUpload(multipart(ps,'actual_fixture_boundary'),approved),digest=hash(artifact);
+ const replay=await replayPublicUpload({artifact,approved,expectedSha256:digest});
+ const recaptured=inspectPublicUpload(capturePublicUpload(replay.body,approved),approved,digest);
+ assert.deepEqual(recaptured.parts.at(-1),extra);
+ const decoded=await new Request('https://offline.invalid/',{method:'POST',headers:{'content-type':replay.contentType},body:replay.body}).formData();
+ const file=decoded.get(extra.name);assert.equal(file.type,extra.type);assert.deepEqual(Buffer.from(await file.arrayBuffer()),binary);
+});
+test('N4.4b rejects hidden non-ASCII header prefixes, injected header lines and invalid filename variants',()=>{
+ const raw=multipart(),prefix=raw.indexOf('Content-Disposition:');
+ const bom=Buffer.concat([raw.subarray(0,prefix),Buffer.from([0xef,0xbb,0xbf]),raw.subarray(prefix)]);
+ assert.throws(()=>capturePublicUpload(bom,approved),/STOP/);
+ const bad=Buffer.from(raw.toString('latin1').replace('Content-Disposition: form-data; name="metadata"','Content-Disposition: form-data; name="metadata"\r\nX-Injected: yes'),'latin1');
+ assert.throws(()=>capturePublicUpload(bad,approved),/STOP/);
+ for(const filename of ['a\r\nContent-Type: text/plain','../../metadata.json','wrong.json'])assert.throws(()=>capturePublicUpload(multipart([{...parts[0],filename,type:'application/json'},...parts.slice(1)]),approved),/STOP/);
+});

@@ -1,6 +1,8 @@
 /** N4.4b offline public artifact contract. No provider transport or release authority. */
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 const MAX=32*1024*1024, MAX_PARTS=128;
+// Bound multipart framing separately from the retained subject/payload ceiling.
+const MAX_MULTIPART=MAX+MAX_PARTS*(1024+84)+84;
 const KIND='ulc-worker-public-upload-artifact-v1';
 const stop=(ok,why)=>{if(!ok)throw Error('ULC public upload artifact STOP: '+why);};
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -10,7 +12,8 @@ const moduleName=v=>typeof v==='string'&&v.length<=240&&/^[A-Za-z0-9_@.-]+(?:\/[
 const MIME=new Set(['application/javascript+module','application/javascript','text/javascript','application/wasm','application/octet-stream','text/plain','application/json','application/source-map']);
 const utf8=b=>new TextDecoder('utf-8',{fatal:true}).decode(b);
 function json(b){try{return JSON.parse(utf8(b));}catch{throw Error('ULC public upload artifact STOP: invalid JSON');}}
-function bounded(b){stop(Buffer.isBuffer(b)&&b.length>0&&b.length<=MAX,'missing or oversized bytes');return Buffer.from(b);}
+function bounded(b,max=MAX){stop(Buffer.isBuffer(b)&&b.length>0&&b.length<=max,'missing or oversized bytes');return Buffer.from(b);}
+function headerText(b){stop(b.every(x=>x===13||x===10||(x>=32&&x<=126)),'non-ASCII multipart header');return b.toString('ascii');}
 // Explicitly small supported metadata subset for the offline pilot. Unknown
 // production features must be reviewed before expanding this contract.
 function metadata(raw){
@@ -39,13 +42,13 @@ function validate(parts,p){
 // Capture the exact part bytes from Wrangler's serialized multipart outfile.
 // This parser rejects extra bytes, unknown headers, duplicate parts and malformed boundaries.
 export function capturePublicUpload(raw,approved){
-  const body=bounded(raw),p=identity(approved),first=body.indexOf('\r\n');
-  stop(first>2&&first<=80,'missing multipart boundary');const start=utf8(body.subarray(0,first));
+  const body=bounded(raw,MAX_MULTIPART),p=identity(approved),first=body.indexOf('\r\n');
+  stop(first>2&&first<=80,'missing multipart boundary');const start=headerText(body.subarray(0,first));
   stop(/^--[A-Za-z0-9_-]{1,70}$/.test(start),'invalid multipart boundary');const delimiter=Buffer.from('\r\n'+start),parts=[];
   let cursor=first+2;
   while(true){
     const end=body.indexOf('\r\n\r\n',cursor);stop(end>=cursor&&end-cursor<=1024,'invalid part headers');
-    const lines=utf8(body.subarray(cursor,end)).split('\r\n');
+    const lines=headerText(body.subarray(cursor,end)).split('\r\n');
     stop(lines.length===1||lines.length===2,'unsupported multipart headers');
     const disposition=/^Content-Disposition: form-data; name="([^"\r\n]+)"(?:; filename="([^"\r\n]+)")?$/i.exec(lines[0]);
     stop(disposition,'invalid multipart disposition');
@@ -76,10 +79,24 @@ export function inspectPublicUpload(artifact,approved,expectedSha256){
 // network, secret injection or alternate module sources. A future protected
 // adapter must separately verify its actual request's public part projection.
 export async function replayPublicUpload({artifact,approved,expectedSha256}){
-  const inspected=inspectPublicUpload(artifact,approved,expectedSha256),form=new FormData();
-  for(const p of inspected.parts){if(p.filename===null){stop(p.name==='metadata','nonfile module');form.append(p.name,utf8(p.bytes));}else form.append(p.name,new Blob([p.bytes],{type:p.type}),p.filename);}
-  const req=new Request('https://offline.invalid/',{method:'POST',body:form});
-  const body=Buffer.from(await req.arrayBuffer());
-  stop(capturePublicUpload(body,approved).equals(artifact),'serialized public upload differs from verified artifact');
-  return {body,contentType:req.headers.get('content-type'),workerArtifactSha256:expectedSha256,publicPartParity:true,providerUploadVerified:false,allowsRelease:false,deploymentAuthorized:false};
+  const raw=bounded(artifact),pin=identity(approved),inspected=inspectPublicUpload(raw,pin,expectedSha256);
+  // FormData string fields silently drop the explicitly declared MIME type;
+  // Blob fields add a filename. Serialize the validated part projection as
+  // binary instead. Only previously validated ASCII tokens become headers.
+  let boundary;
+  for(let i=0;i<8;i++){
+    const candidate='ulc-n44b-'+randomBytes(24).toString('hex');
+    const marker=Buffer.from('\r\n--'+candidate);
+    if(inspected.parts.every(p=>!p.bytes.includes(marker))){boundary=candidate;break;}
+  }
+  stop(boundary,'could not select collision-free multipart boundary');
+  const chunks=[];
+  for(const p of inspected.parts){
+    const disposition=`Content-Disposition: form-data; name="${p.name}"${p.filename===null?'':`; filename="${p.filename}"`}`;
+    chunks.push(Buffer.from(`--${boundary}\r\n${disposition}\r\nContent-Type: ${p.type}\r\n\r\n`,'ascii'),p.bytes,Buffer.from('\r\n'));
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`,'ascii'));
+  const body=Buffer.concat(chunks);
+  stop(capturePublicUpload(body,pin).equals(raw),'serialized public upload differs from verified artifact');
+  return {body,contentType:`multipart/form-data; boundary=${boundary}`,workerArtifactSha256:expectedSha256,publicPartParity:true,providerUploadVerified:false,allowsRelease:false,deploymentAuthorized:false};
 }

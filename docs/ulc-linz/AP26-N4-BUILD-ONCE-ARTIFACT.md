@@ -22,7 +22,11 @@ canonical subject digest is SHA256 of the entire framed file (max 32 MiB,
 matching N4.2's current verifier ceiling), not SHA256 of a JS directory or
 of a new build. Multipart boundary randomness is transport framing, not a
 module change. The offline replay only consumes the verified artifact in
-memory, serializes multipart, re-captures it and checks complete part equality.
+memory, serializes validated headers and unchanged payload bytes directly,
+re-captures it and checks complete part equality. This preserves MIME and
+filename independently, including filename-less application/json metadata;
+random collision-checked boundaries and separately bounded transport
+framing prevent replay from silently changing the retained subject.
 It exposes neither a provider client nor an upload/auth/signing operation.
 
 Only explicitly supported public metadata and binding types are accepted;
