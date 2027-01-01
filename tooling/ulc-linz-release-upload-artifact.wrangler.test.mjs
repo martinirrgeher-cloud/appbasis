@@ -9,6 +9,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {capturePublicUpload,inspectPublicUpload,replayPublicUpload,admitProductionPublicUpload,buildSyntheticProductionUpload,verifySyntheticProductionUpload} from './ulc-linz-release-upload-artifact.mjs';
 import {prepareSigningInputs} from './ulc-linz-release-signing-inputs.mjs';
+import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs} from './ulc-linz-release-signing-provision.mjs';
+import {syntheticProvisionFixture} from './ulc-linz-release-signing-provision.fixture.mjs';
 import {canonicalLegacyTransitionSubject,LEGACY_TRANSITION_KIND} from './ulc-linz-release-transition-contract.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const reference=fileURLToPath(new URL('../apps/reference/',import.meta.url));
@@ -204,6 +206,28 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
       sourceSha,treeSha,workerArtifactSha256:digest,artifactBytes:artifact.length,metadataSha256:prepared.metadataSha256,
       publicUploadTargetSha256:prepared.publicUploadTargetSha256,policySha256:prepared.policySha256,legacyAnchorSha256:prepared.legacy.subjectSha256,
       builds:1,policyAuthenticated:false,signatureVerified:false,runEvidenceVerified:false,allowsRelease:false}));
+    // N4.4f: synthetic, independently modeled intent and grant reconstruct
+    // the exact verifier policy and prepare each unsigned subject from this
+    // SAME captured artifact. No protected credentials, real observation
+    // or signing, second build, or authenticated readback.
+    const buildProvision=syntheticProvisionFixture(signingPolicy,'build',now,legacyAnchorBytes);
+    const legacyProvision=syntheticProvisionFixture(signingPolicy,'legacy',now,legacyAnchorBytes);
+    const bp=readProvisionedSigningPolicy(buildProvision.environment);
+    assert.ok(bp.policyBytes.equals(buildProvision.finalBytes));
+    const buildInput=inspectProvisionedSigningInputs({...buildProvision,artifact,productionConfig:production,now});
+    const legacyInput=inspectProvisionedSigningInputs({...legacyProvision,artifact,productionConfig:production,now});
+    assert.equal(buildInput.policySha256,legacyInput.policySha256);assert.equal(buildInput.policySha256,prepared.policySha256);
+    assert.equal(buildInput.subjectSha256,digest);assert.equal(legacyInput.subjectSha256,hash(legacyAnchorBytes));
+    assert.deepEqual(buildInput.predicate,prepared.build.predicate);assert.deepEqual(legacyInput.predicate,prepared.legacy.predicate);
+    assert.equal(buildInput.policyAuthenticated,false);assert.equal(buildInput.legacyObservationAuthenticated,false);
+    assert.equal(buildInput.signatureVerified,false);assert.equal(buildInput.runEvidenceVerified,false);
+    assert.throws(()=>inspectProvisionedSigningInputs({...buildProvision,artifact:changed,productionConfig:production,now}),/STOP/);
+    console.log('N4_SYNTHETIC_PROTECTED_POLICY_PROVISION_PASS '+JSON.stringify({
+      sourceSha,treeSha,workerArtifactSha256:digest,artifactBytes:artifact.length,metadataSha256:prepared.metadataSha256,
+      publicUploadTargetSha256:prepared.publicUploadTargetSha256,legacyAnchorSha256:legacyInput.subjectSha256,
+      intentSha256:buildInput.intentSha256,grantSha256:buildInput.grantSha256,policySha256:buildInput.policySha256,
+      unsignedSubjects:2,builds:1,policyAuthenticated:false,legacyObservationAuthenticated:false,signatureVerified:false,
+      runEvidenceVerified:false,allowsRelease:false}));
     // Only public digests and the exact part inventory survive in CI logs.
     console.log('N4_ACTUAL_APP_PUBLIC_UPLOAD_ARTIFACT_PASS '+JSON.stringify({
       ...approved,workerArtifactSha256:digest,artifactBytes:artifact.length,

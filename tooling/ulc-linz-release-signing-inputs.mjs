@@ -38,7 +38,7 @@ function signer(x){
   stop(r.jobs.some(j=>j.name===x.signingJob&&j.steps.includes(x.signingStep)),"missing protected signing step");
   return x;
 }
-function parsePolicy(raw,pin){
+export function parseSigningPolicy(raw,pin){
   stop(Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=65536&&hex(pin,64)&&hash(raw)===pin,"independent policy digest mismatch");
   let p;try{p=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));}catch{throw Error("ULC signing input STOP: invalid policy JSON");}
   stop(Buffer.from(JSON.stringify(p)).equals(raw),"noncanonical policy bytes");
@@ -58,7 +58,7 @@ function parsePolicy(raw,pin){
  * field. Consumers must hold that same independent pin during readback.
  */
 export function prepareSigningInputs({policyBytes,expectedPolicySha256,legacyAnchorBytes,artifact,productionConfig,now}){
-  const p=parsePolicy(policyBytes,expectedPolicySha256),c=releaseBuildIdentity(p.candidate);
+  const p=parseSigningPolicy(policyBytes,expectedPolicySha256),c=releaseBuildIdentity(p.candidate);
   stop(Number.isSafeInteger(now)&&now>0,"invalid clock");
   const observed=time(p.legacyObservedAt),issued=time(p.buildIssuedAt),expires=time(p.buildExpiresAt);
   stop(observed<=issued&&issued<=now&&now<expires&&expires-issued<=p.maxBuildAgeMs&&now-observed<=p.maxBuildAgeMs,"stale or future signing inputs");
@@ -83,7 +83,7 @@ export function prepareSigningInputs({policyBytes,expectedPolicySha256,legacyAnc
  * No signing command is constructed or executed.
  */
 export function inspectSigningContext({policyBytes,expectedPolicySha256,kind,environment}){
-  const p=parsePolicy(policyBytes,expectedPolicySha256);
+  const p=parseSigningPolicy(policyBytes,expectedPolicySha256);
   stop(["legacy","build"].includes(kind),"invalid signing kind");
   const s=p[kind+"Signer"],e=environment;
   stop(e?.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_EVENT_NAME===s.rule.event&&

@@ -391,3 +391,70 @@ test('N4.4e standalone signed-claim and signer REST fixtures bind exact predicat
     f=>{f.records.build.inventory.jobs.push({...f.records.build.inventory.jobs[0],name:'extra',id:999});f.records.build.inventory.total_count++;},
   ]){const f=signingFixture();mutate(f);assert.throws(()=>inspectPreparedSigningEvidence(f),/STOP/);}
 });
+
+import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs,prepareProvisionedSigningInputs} from './ulc-linz-release-signing-provision.mjs';
+import {syntheticProvisionFixture} from './ulc-linz-release-signing-provision.fixture.mjs';
+function provisionFixture(kind='build'){
+  const f=signingFixture(),s=syntheticProvisionFixture(f.p,kind,f.now,f.inputs.legacyAnchorBytes);
+  return {...s,artifact:f.inputs.artifact,productionConfig:f.inputs.productionConfig,now:f.now,claims:f};
+}
+const mutateProvision=(f,which,mutate,repin=false)=>{
+  const name='ULC_N4_SIGNING_'+which,p=JSON.parse(f.environment[name]);mutate(p);
+  f.environment[name]=JSON.stringify(p);
+  if(repin)f.environment[name+'_SHA256']=hash(f.environment[name]);
+};
+test('N4.4f independent intent and run-specific grant materialize exact v1 policy, bind both unsigned subjects and reuse N4.4e verification',()=>{
+  for(const kind of ['legacy','build']){
+    const f=provisionFixture(kind),v=inspectProvisionedSigningInputs(f),p=readProvisionedSigningPolicy(f.environment);
+    assert.ok(p.policyBytes.equals(f.finalBytes));assert.equal(v.policySha256,hash(f.finalBytes));
+    assert.equal(v.subjectSha256,kind==='legacy'?hash(f.legacyObservation.subjectBytes):hash(f.artifact));
+    assert.equal(v.runId,f.claims.p[kind+'Signer'].runId);
+    for(const flag of ['signatureVerified','runEvidenceVerified','policyAuthenticated','legacyObservationAuthenticated','allowsRelease','deploymentAuthorized'])assert.equal(v[flag],false);
+    assert.equal(Object.hasOwn(v,'policyBytes'),false);assert.equal(Object.hasOwn(v,'environment'),false);
+    const c=f.claims,readback=inspectPreparedSigningEvidence({...c,inputs:{...c.inputs,policyBytes:p.policyBytes,expectedPolicySha256:p.expectedPolicySha256}});
+    assert.equal(readback.policySha256,v.policySha256);assert.equal(readback.runEvidenceVerified,false);
+  }
+});
+test('N4.4f missing, altered, noncanonical or contradictory approval and stale or foreign signer context stop',()=>{
+  for(const mutate of [
+    f=>{delete f.environment.ULC_N4_SIGNING_INTENT;},
+    f=>{delete f.environment.ULC_N4_SIGNING_INTENT_SHA256;},
+    f=>{delete f.environment.ULC_N4_SIGNING_GRANT;},
+    f=>{delete f.environment.ULC_N4_SIGNING_GRANT_SHA256;},
+    f=>{delete f.environment.ULC_N4_SIGNING_KIND;},
+    f=>{delete f.environment.ULC_N4_SIGNING_CONFIRMATION;},
+    f=>{mutateProvision(f,'INTENT',p=>p.candidate.treeSha='d'.repeat(40));},
+    f=>{mutateProvision(f,'INTENT',p=>p.candidate.treeSha='d'.repeat(40),true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.buildRunId++,true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.legacyRunId++,true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.intentSha256='a'.repeat(64),true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.finalPolicySha256='d'.repeat(64),true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.approvedAt=signAt(1000),true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.approvalExpiresAt=signAt(0),true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.approvedAt=signAt(-5000),true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.approvalExpiresAt=signAt(60000),true);},
+    f=>{mutateProvision(f,'GRANT',p=>p.signatureVerified=true,true);},
+    f=>{f.environment.ULC_N4_SIGNING_GRANT=f.environment.ULC_N4_SIGNING_GRANT.replace('{"format":','{"format":"foreign","format":');f.environment.ULC_N4_SIGNING_GRANT_SHA256=hash(f.environment.ULC_N4_SIGNING_GRANT);},
+    f=>{f.environment.ULC_N4_SIGNING_INTENT='x'.repeat(48001);f.environment.ULC_N4_SIGNING_INTENT_SHA256=hash(f.environment.ULC_N4_SIGNING_INTENT);},
+    f=>{f.now=signNow+10000;},
+    f=>{f.now=signNow-2;},
+    f=>{f.environment.GITHUB_RUN_ID='999';},
+    f=>{f.environment.GITHUB_RUN_ATTEMPT='2';},
+    f=>{f.environment.GITHUB_JOB='foreign';},
+    f=>{f.environment.GITHUB_REF='refs/heads/feature';},
+    f=>{f.environment.GITHUB_ACTOR='other';},
+    f=>{f.environment.ULC_N4_SIGNING_KIND='legacy';},
+    f=>{f.legacyObservation.predicate.observedAt=signAt(-3000);},
+    f=>{f.legacyObservation.predicate.runId++;},
+    f=>{f.legacyObservation.signatureVerified=true;},
+    f=>{f.legacyObservation.subjectBytes=Buffer.concat([f.legacyObservation.subjectBytes,Buffer.from('x')]);},
+    f=>{f.artifact=Buffer.concat([f.artifact,Buffer.from('x')]);},
+    f=>{f.productionConfig={...f.productionConfig,preview_urls:true};},
+  ]){const f=provisionFixture();mutate(f);assert.throws(()=>inspectProvisionedSigningInputs(f),/STOP/);}
+});
+test('N4.4f runtime adapter ignores caller policy/environment/clock and fails closed without protected host inputs',()=>{
+  const f=provisionFixture(),prior=process.env.ULC_N4_SIGNING_CONFIRMATION;
+  try{delete process.env.ULC_N4_SIGNING_CONFIRMATION;
+    assert.throws(()=>prepareProvisionedSigningInputs(f),/STOP: DISPATCH/);
+  }finally{if(prior!==undefined)process.env.ULC_N4_SIGNING_CONFIRMATION=prior;}
+});
