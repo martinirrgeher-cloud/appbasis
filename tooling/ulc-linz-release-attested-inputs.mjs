@@ -29,7 +29,7 @@ const parse=x=>{
   catch{throw Error("ULC release attestation STOP: invalid evidence JSON");}
 };
 const commonKeys=["sourceSha","treeSha","workerArtifactSha256","runtimeConfigSha256","targetSha256","schema"];
-function identity(x) {
+export function releaseBuildIdentity(x) {
   stop(hex(x.sourceSha,40)&&hex(x.treeSha,40)&&
     [x.workerArtifactSha256,x.runtimeConfigSha256,x.targetSha256].every(v=>hex(v,64)),"invalid source/artifact/target identity");
   stop(keys(x.schema,["replayManifestSha256","contract"])&&hex(x.schema.replayManifestSha256,64)&&
@@ -74,7 +74,7 @@ export function inspectReleaseAttestationClaims({receiptBytes,artifactBytes,rece
     receipt.kind==="ulc-release-receipt-v1"&&id(receipt.runId)&&
     hex(receipt.previousReceiptSha256,64)&&receipt.previousReceiptSha256!=="0".repeat(64)&&receipt.previousReceiptSha256!==receiptSha256&&
     typeof receipt.activeWorkerVersion==="string"&&/^[a-zA-Z0-9_-]{1,128}$/.test(receipt.activeWorkerVersion),"invalid receipt payload");
-  const base=identity(receipt);
+  const base=releaseBuildIdentity(receipt);
   // Fixed canonical payload bytes prevent duplicate keys or ambiguous JSON.
   const canonical={kind:receipt.kind,...base,activeWorkerVersion:receipt.activeWorkerVersion,
     previousReceiptSha256:receipt.previousReceiptSha256,runId:receipt.runId,recordedAt:receipt.recordedAt};
@@ -84,20 +84,43 @@ export function inspectReleaseAttestationClaims({receiptBytes,artifactBytes,rece
   stop(keys(rp,["kind","receiptSha256","sourceSha","targetSha256","runId","recordedAt"])&&
     rp.kind===receipt.kind&&rp.receiptSha256===receiptSha256&&rp.sourceSha===base.sourceSha&&
     rp.targetSha256===base.targetSha256&&rp.runId===receipt.runId&&rp.recordedAt===receipt.recordedAt,"receipt claim mismatch");
+  const {candidate,build}=inspectBuildClaim({artifactSha256,buildResult,p,now});
+  return freeze({format:"ulc-release-attestation-claims-v1",
+    baseline:{...base,receiptSha256,activeWorkerVersion:receipt.activeWorkerVersion},
+    candidate,
+    receipt:{previousReceiptSha256:receipt.previousReceiptSha256,runId:receipt.runId,recordedAt:receipt.recordedAt},
+    build,
+    receiptSignatureVerified:false,buildSignatureVerified:false,latestReceiptVerified:false,
+    allowsRelease:false,deploymentAuthorized:false});
+}
+
+// Shared N4.2 build predicate semantics; the legacy transition is not a receipt.
+function inspectBuildClaim({artifactSha256,buildResult,p,now}){
   const bp=predicate(buildResult,BUILD_PREDICATE,artifactSha256);
   stop(keys(bp,[...commonKeys,"kind","runId","issuedAt","expiresAt"])&&bp.kind==="ulc-release-build-v1"&&id(bp.runId),"invalid build claim");
-  const candidate=identity(bp),issued=time(bp.issuedAt),expires=time(bp.expiresAt);
+  const candidate=releaseBuildIdentity(bp),issued=time(bp.issuedAt),expires=time(bp.expiresAt);
   stop(candidate.targetSha256===p.targetSha256&&candidate.workerArtifactSha256===artifactSha256,"foreign build target or artifact");
   stop(issued<=now&&now<expires&&expires-issued<=p.maxBuildAgeMs&&now-issued<=p.maxBuildAgeMs,"stale or future build claim");
   const buildEvidenceSha256=hash(JSON.stringify({kind:bp.kind,...candidate,runId:bp.runId,
     issuedAt:bp.issuedAt,expiresAt:bp.expiresAt,signer:p.buildSigner}));
-  return freeze({format:"ulc-release-attestation-claims-v1",
-    baseline:{...base,receiptSha256,activeWorkerVersion:receipt.activeWorkerVersion},
-    candidate:{...candidate,buildEvidenceSha256},
-    receipt:{previousReceiptSha256:receipt.previousReceiptSha256,runId:receipt.runId,recordedAt:receipt.recordedAt},
-    build:{runId:bp.runId,issuedAt:bp.issuedAt,expiresAt:bp.expiresAt},
-    receiptSignatureVerified:false,buildSignatureVerified:false,latestReceiptVerified:false,
-    allowsRelease:false,deploymentAuthorized:false});
+  return {candidate:{...candidate,buildEvidenceSha256},build:{runId:bp.runId,issuedAt:bp.issuedAt,expiresAt:bp.expiresAt}};
+}
+export function inspectStandaloneBuildAttestation({artifactBytes,buildResult,trust,now}){
+  stop(keys(trust,["targetSha256","buildSigner","maxBuildAgeMs"]),"invalid standalone build policy");
+  const p=policy({...trust,receiptSigner:trust.buildSigner});
+  stop(Number.isSafeInteger(now)&&now>0,"invalid clock");
+  const claims=inspectBuildClaim({artifactSha256:hash(bytes(artifactBytes,MAX_ARTIFACT)),buildResult,p,now});
+  return freeze({format:"ulc-release-build-attestation-v1",...claims,buildSignatureVerified:false,allowsRelease:false,deploymentAuthorized:false});
+}
+export function verifyStandaloneBuildAttestation({artifactBytes,buildBundleBytes,trust}){
+  stop(keys(trust,["targetSha256","buildSigner","maxBuildAgeMs"]),"invalid standalone build policy");
+  const p=policy({...trust,receiptSigner:trust.buildSigner});
+  const artifact=bytes(artifactBytes,MAX_ARTIFACT),bundle=bytes(buildBundleBytes,MAX_BUNDLE);
+  const dir=mkdtempSync(join(tmpdir(),"ulc-build-attest-"));
+  try{
+    const buildResult=verifySubject(dir,"worker-artifact.bin",artifact,bundle,p.buildSigner,BUILD_PREDICATE);
+    return freeze({...inspectStandaloneBuildAttestation({artifactBytes:artifact,buildResult,trust,now:Date.now()}),buildSignatureVerified:true});
+  }finally{rmSync(dir,{recursive:true,force:true});}
 }
 
 function verifySubject(dir,name,subject,bundle,signerConfig,type) {

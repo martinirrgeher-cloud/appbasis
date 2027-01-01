@@ -290,3 +290,104 @@ test('N4.4d rejects tampered actual request, extra or relocated secret, MIME/fil
     assert.throws(()=>buildSyntheticProductionUpload(productionFixture(prodMeta,{code:Buffer.from(synth)})),/STOP/);
   }finally{r.body.fill(0);}
 });
+
+import {prepareSigningInputs,inspectSigningContext} from './ulc-linz-release-signing-inputs.mjs';
+import {inspectPreparedSigningEvidence} from './ulc-linz-release-github-evidence.mjs';
+import {canonicalLegacyTransitionSubject,LEGACY_TRANSITION_KIND} from './ulc-linz-release-transition-contract.mjs';
+
+const signNow=Date.parse('2027-01-01T10:00:00.000Z');
+const signAt=offset=>new Date(signNow+offset).toISOString();
+function signingFixture(){
+  const f=productionFixture(),schema={format:'pg-dump-schema-ddl-v1',shapeSha256:'a'.repeat(64),ownerAclDdlSha256:'b'.repeat(64)};
+  const anchor={kind:LEGACY_TRANSITION_KIND,legacy:{deploymentId:11,statusId:12,runId:13,workflowId:14,jobId:15,sourceSha:'f'.repeat(40),
+    activeWorkerVersion:'01234567-1234-1234-1234-0123456789ab',legacyPayloadSha256:'c'.repeat(64),legacyBundleDigest:'d'.repeat(64)},
+    targetSha256:'e'.repeat(64),runtimeConfigSha256:'f'.repeat(64),databaseTargetSha256:'a'.repeat(64),schema,
+    effectiveAclFormat:'ulc-release-effective-acl-v4',effectiveAclSha256:'b'.repeat(64)};
+  const legacyAnchorBytes=canonicalLegacyTransitionSubject(anchor);
+  const signer=(kind,runId)=>({identity:{workflowPath:'.github/workflows/'+kind+'.yml',controllerSha:'9'.repeat(40)},runId,
+    rule:{workflowId:22,event:'workflow_dispatch',actor:'fixture-operator',jobs:[{name:'signer',steps:['Validate','Sign']}]},signingJob:'signer',signingJobKey:'signer_job',signingStep:'Sign'});
+  const p={format:'ulc-n44e-signing-policy-v1',legacyAnchorSha256:hash(legacyAnchorBytes),legacyObservedAt:signAt(-4000),
+    candidate:{sourceSha:f.policy.sourceSha,treeSha:f.policy.treeSha,workerArtifactSha256:f.policy.workerArtifactSha256,
+      runtimeConfigSha256:anchor.runtimeConfigSha256,targetSha256:anchor.targetSha256,schema:{replayManifestSha256:'d'.repeat(64),contract:schema}},
+    uploadPolicy:f.policy,legacySigner:signer('legacy',21),buildSigner:signer('build',22),buildIssuedAt:signAt(-2000),buildExpiresAt:signAt(30000),maxBuildAgeMs:60000};
+  const policyBytes=Buffer.from(JSON.stringify(p));
+  const inputs={policyBytes,expectedPolicySha256:hash(policyBytes),legacyAnchorBytes,artifact:f.artifact,productionConfig:f.productionConfig};
+  const prepared=prepareSigningInputs({...inputs,now:signNow});
+  const statement=x=>[{verificationResult:{statement:{_type:'https://in-toto.io/Statement/v1',predicateType:x.predicateType,subject:[{name:'fixture',digest:{sha256:x.subjectSha256}}],predicate:structuredClone(x.predicate)}}}];
+  const repo={id:1331284462,full_name:'martinirrgeher-cloud/appbasis'};
+  const recordsFor=(s,claimedAt)=>({run:{id:s.runId,workflow_id:s.rule.workflowId,event:s.rule.event,head_sha:s.identity.controllerSha,
+    head_branch:'main',path:s.identity.workflowPath,repository:repo,head_repository:repo,actor:{login:s.rule.actor},run_attempt:1,
+    status:'completed',conclusion:'success',created_at:signAt(-10000),updated_at:signAt(-1000)},
+    inventory:{total_count:1,jobs:[{id:s.runId+100,name:'signer',run_id:s.runId,run_attempt:1,head_sha:s.identity.controllerSha,
+      status:'completed',conclusion:'success',started_at:signAt(-9000),completed_at:signAt(-1000),steps:[
+        {name:'Validate',number:1,status:'completed',conclusion:'success'},
+        {name:'Sign',number:2,status:'completed',conclusion:'success',started_at:signAt(-5000),completed_at:claimedAt}]}]}});
+  return {p,inputs,legacyResult:statement(prepared.legacy),buildResult:statement(prepared.build),
+    records:{legacy:recordsFor(p.legacySigner,p.legacyObservedAt),build:recordsFor(p.buildSigner,p.buildIssuedAt)},now:signNow};
+}
+const repin=f=>{f.inputs.policyBytes=Buffer.from(JSON.stringify(f.p));f.inputs.expectedPolicySha256=hash(f.inputs.policyBytes);};
+test('N4.4e policy binds exact legacy and public upload subjects, distinct targets and proposed signer context without authority',()=>{
+  const f=signingFixture(),v=prepareSigningInputs({...f.inputs,now:f.now}),s=f.p.buildSigner;
+  assert.equal(v.legacy.subjectSha256,hash(f.inputs.legacyAnchorBytes));
+  assert.equal(v.build.subjectSha256,hash(f.inputs.artifact));
+  assert.notEqual(v.publicUploadTargetSha256,v.build.predicate.targetSha256);
+  assert.equal(v.policyAuthenticated,false);assert.equal(v.signatureVerified,false);assert.equal(v.allowsRelease,false);
+  const environment={GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:s.rule.event,
+    GITHUB_SHA:s.identity.controllerSha,GITHUB_WORKFLOW_SHA:s.identity.controllerSha,GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/'+s.identity.workflowPath+'@refs/heads/main',
+    GITHUB_RUN_ID:String(s.runId),GITHUB_JOB:s.signingJobKey,GITHUB_RUN_ATTEMPT:'1',GITHUB_ACTOR:s.rule.actor};
+  assert.equal(inspectSigningContext({...f.inputs,kind:'build',environment}).contextMatchesPolicy,true);
+  for(const field of Object.keys(environment))assert.throws(()=>inspectSigningContext({...f.inputs,kind:'build',environment:{...environment,[field]:'foreign'}}),/STOP/);
+  assert.throws(()=>inspectSigningContext({...f.inputs,kind:'legacy',environment}),/STOP/);
+});
+test('N4.4e fail closed on changed bytes, re-pinned contradictory policy and invalid time/pins',()=>{
+  for(const mutate of [
+    f=>{f.inputs.expectedPolicySha256='1'.repeat(64);},
+    f=>{f.inputs.artifact=Buffer.concat([f.inputs.artifact,Buffer.from('x')]);},
+    f=>{f.inputs.legacyAnchorBytes=Buffer.concat([f.inputs.legacyAnchorBytes,Buffer.from(' ')]);},
+    f=>{f.inputs.productionConfig={...f.inputs.productionConfig,preview_urls:true};},
+    f=>{f.p.candidate.targetSha256='1'.repeat(64);repin(f);},
+    f=>{f.p.candidate.runtimeConfigSha256='1'.repeat(64);repin(f);},
+    f=>{f.p.candidate.sourceSha='1'.repeat(39)+'2';repin(f);},
+    f=>{f.p.candidate.treeSha='1'.repeat(40);repin(f);},
+    f=>{f.p.candidate.workerArtifactSha256='1'.repeat(64);repin(f);},
+    f=>{f.p.uploadPolicy.metadataSha256='1'.repeat(64);repin(f);},
+    f=>{f.p.legacyAnchorSha256='1'.repeat(64);repin(f);},
+    f=>{f.p.buildSigner.rule.event='pull_request';repin(f);},
+    f=>{f.p.buildSigner.signingStep='other';repin(f);},
+    f=>{f.p.buildSigner.rule.jobs.push(f.p.buildSigner.rule.jobs[0]);repin(f);},
+    f=>{f.p.buildExpiresAt=signAt(0);repin(f);},
+    f=>{f.p.legacyObservedAt=signAt(-61000);repin(f);},
+    f=>{f.p.buildIssuedAt=signAt(1);repin(f);},
+    f=>{f.p.allowsRelease=true;repin(f);},
+    f=>{f.inputs.policyBytes=Buffer.from(f.inputs.policyBytes.toString().replace('{"format":','{"format":"foreign","format":'));f.inputs.expectedPolicySha256=hash(f.inputs.policyBytes);},
+  ]){const f=signingFixture();mutate(f);assert.throws(()=>prepareSigningInputs({...f.inputs,now:f.now}),/STOP/);}
+});
+test('N4.4e standalone signed-claim and signer REST fixtures bind exact predicates, jobs and times without authenticity',()=>{
+  const ok=inspectPreparedSigningEvidence(signingFixture());
+  assert.equal(ok.signatureVerified,false);assert.equal(ok.runEvidenceVerified,false);assert.equal(ok.latestLegacyLedgerVerified,false);
+  assert.equal(ok.legacyRun.signingJobId,121);assert.equal(ok.buildRun.signingJobId,122);
+  const pred=f=>f.buildResult[0].verificationResult.statement.predicate;
+  for(const mutate of [
+    f=>{pred(f).sourceSha='a'.repeat(40);},
+    f=>{pred(f).treeSha='a'.repeat(40);},
+    f=>{pred(f).schema.contract.shapeSha256='c'.repeat(64);},
+    f=>{pred(f).runId++;},
+    f=>{pred(f).issuedAt=signAt(-3000);},
+    f=>{pred(f).expiresAt=signAt(20000);},
+    f=>{f.legacyResult[0].verificationResult.statement.predicate.observedAt=signAt(-3000);},
+    f=>{f.legacyResult[0].verificationResult.statement.predicateType=f.buildResult[0].verificationResult.statement.predicateType;},
+    f=>{f.records.build.run.run_attempt=2;},
+    f=>{f.records.legacy.run.workflow_id++;},
+    f=>{f.records.build.run.head_sha='a'.repeat(40);},
+    f=>{f.records.build.run.actor.login='other';},
+    f=>{f.records.build.run.head_branch='feature';},
+    f=>{f.records.build.run.conclusion='failure';},
+    f=>{f.records.build.inventory.total_count++;},
+    f=>{f.records.build.inventory.jobs[0].conclusion='failure';},
+    f=>{f.records.build.inventory.jobs[0].steps.reverse();f.records.build.inventory.jobs[0].steps[0].number=1;f.records.build.inventory.jobs[0].steps[1].number=2;},
+    f=>{f.records.build.inventory.jobs[0].steps[1].started_at=signAt(-1000);},
+    f=>{f.records.build.inventory.jobs[0].steps[1].completed_at=signAt(-4000);},
+    f=>{f.records.build.inventory.jobs[0].run_id++;},
+    f=>{f.records.build.inventory.jobs.push({...f.records.build.inventory.jobs[0],name:'extra',id:999});f.records.build.inventory.total_count++;},
+  ]){const f=signingFixture();mutate(f);assert.throws(()=>inspectPreparedSigningEvidence(f),/STOP/);}
+});
