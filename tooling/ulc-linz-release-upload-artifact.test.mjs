@@ -596,7 +596,7 @@ test('N4.4g coordinated single run can prepare both subjects with one approval a
 
 import {exerciseFinalSource,verifyRetainedSigningReadback} from './ulc-linz-release-final-controller.mjs';
 import {protectedFinalStore} from './ulc-linz-release-final-store.mjs';
-import {normalizeGitHubRuleTimestamp,inspectLedgerRules,parseLedgerConfiguration,inspectLedgerWorkflowTriggers,inspectAdministrativeLedgerSnapshot,captureAdministrativeLedgerSnapshot,verifyProtectedLedgerRules,verifyPreparationRules} from './ulc-linz-release-ledger-config.mjs';
+import {normalizeGitHubRuleTimestamp,inspectLedgerRules,parseLedgerConfiguration,inspectLedgerWorkflowTriggers,inspectAdministrativeLedgerSnapshot,captureAdministrativeLedgerSnapshot,verifyProtectedLedgerRules,verifyPreparationRules,inspectSigningPilotContext,inspectSigningPilotPreparationEvidence,verifySigningPilotLedger} from './ulc-linz-release-ledger-config.mjs';
 function finalFixture(){
   const f=signingFixture(),p=structuredClone(f.p);
   p.buildSigner=structuredClone(p.legacySigner);
@@ -778,7 +778,8 @@ test('N4.4h GitHub atomic create-only tag/ref with single-owner baseline; any co
 });
 test('N4.5 existing manual workflow has mutually exclusive configuration-only job with read-only permissions',()=>{
   const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
-  const [prod,pilot]=workflow.split(/^  n4-pilot-preparation:\n/m);
+  const [prod,rest]=workflow.split(/^  n4-pilot-preparation:\n/m);
+  const [pilot]=rest.split(/^  n4-signing-pilot:\n/m);
   assert.ok(pilot);
   const oldGuard=prod.match(/^  production-only-worker:\n    if: (.*)$/m)[1];
   assert.ok(!oldGuard.includes('ULC-N4-PILOT-PREPARE'));
@@ -871,4 +872,127 @@ test('N4.5 preparation and store read current Main and public rules with ordinar
     process.env.ULC_N4_LEDGER_ADMIN_OBSERVATION=args.raw;
     calls.length=0;drift=true;await assert.rejects(()=>verifyPreparationRules(),/MAIN_DRIFT/);
   }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+
+import {signingPilotSubjects,inspectSigningPilotAttestation,verifySigningPilotAttestation,SIGNING_PILOT_PREDICATE,BUILD_PREDICATE,RECEIPT_PREDICATE} from './ulc-linz-release-attested-inputs.mjs';
+function signingPilotFixture(now=Date.now()){
+  const x=administrativeFixture(now),context={sourceSha:'8'.repeat(40),runId:1234,preparationRunId:123,
+    preparationSourceSha:x.args.sourceSha,preparationJobId:234};
+  const e={GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_ACTOR:'martinirrgeher-cloud',GITHUB_TRIGGERING_ACTOR:'martinirrgeher-cloud',GITHUB_RUN_ATTEMPT:'1',
+    GITHUB_SHA:context.sourceSha,GITHUB_WORKFLOW_SHA:context.sourceSha,GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main',
+    GITHUB_JOB:'n4-signing-pilot',GITHUB_RUN_ID:String(context.runId),ULC_N4_SIGNING_PILOT_CONFIRMATION:'ULC-N4-SIGN-PILOT:'+context.sourceSha+':'+context.preparationRunId,
+    ULC_N4_LEDGER_ADMIN_TOKEN:undefined,
+    ULC_N4_LEDGER_ADMIN_OBSERVATION:x.args.raw,ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:x.args.pin,GH_TOKEN:'fixture-token-not-real'};
+  const actor={id:237611517,login:'martinirrgeher-cloud'},repo={id:1331284462,full_name:'martinirrgeher-cloud/appbasis'};
+  const run={id:context.preparationRunId,workflow_id:451191301,event:'workflow_dispatch',head_sha:context.preparationSourceSha,head_branch:'main',
+    path:'.github/workflows/ulc-linz-production-only-release.yml',repository:repo,head_repository:repo,actor,triggering_actor:actor,
+    run_attempt:1,status:'completed',conclusion:'success',created_at:new Date(now-30000).toISOString(),updated_at:new Date(now-1000).toISOString()};
+  const base={run_id:run.id,head_sha:run.head_sha,run_attempt:1,status:'completed'};
+  const inventory={total_count:2,jobs:[
+    {...base,id:context.preparationJobId,name:'n4-pilot-preparation',conclusion:'success',steps:[
+      {name:'Require independent owner preparation GO before protected input access',number:2,status:'completed',conclusion:'success'},
+      {name:'Verify protected ledger configuration and tag triggers (no signature)',number:5,status:'completed',conclusion:'success'}]},
+    {...base,id:235,name:'production-only-worker',conclusion:'skipped',steps:[]}]};
+  return {x,e,context,run,inventory,now};
+}
+test('N4.5 isolated signer mode accepts only owner first-attempt exact Main, and exact successful prior preparation',()=>{
+  const f=signingPilotFixture(),inspect=f=>inspectSigningPilotPreparationEvidence({run:f.run,inventory:f.inventory,preparationRunId:f.context.preparationRunId,observationSourceSha:f.context.preparationSourceSha,now:f.now});
+  assert.equal(inspectSigningPilotContext(f.e).runId,f.context.runId);
+  assert.equal(inspect(f).preparationJobId,f.context.preparationJobId);
+  assert.equal(inspect(f).preparationEvidenceVerified,false);
+  for(const [k,v] of [['GITHUB_ACTOR','other'],['GITHUB_TRIGGERING_ACTOR','other'],['GITHUB_RUN_ATTEMPT','2'],['GITHUB_JOB','production-only-worker'],['GITHUB_WORKFLOW_SHA','a'.repeat(40)],
+    ['GITHUB_REF','refs/heads/other'],['GITHUB_EVENT_NAME','push'],['ULC_N4_SIGNING_PILOT_CONFIRMATION','ULC-PRODUCTION-ONLY-APPROVED'],['ULC_N4_SIGNING_PILOT_CONFIRMATION','ULC-N4-SIGN-PILOT:'+f.context.sourceSha+':0123'],
+    ['ULC_N4_SIGNING_PILOT_CONFIRMATION','ULC-N4-SIGN-PILOT:'+f.context.sourceSha+':1234'],['ULC_N4_LEDGER_ADMIN_TOKEN','never']]){
+    assert.throws(()=>inspectSigningPilotContext({...f.e,[k]:v}),/SIGNING_PILOT_CONTEXT/);
+  }
+  for(const mutate of [
+    f=>f.run.workflow_id++,f=>f.run.head_sha='7'.repeat(40),f=>f.run.triggering_actor={...f.run.triggering_actor,id:99},f=>f.run.run_attempt++,
+    f=>f.run.conclusion='failure',f=>f.inventory.total_count++,f=>f.inventory.jobs[1].conclusion='success',
+    f=>f.inventory.jobs[1].name='foreign',f=>f.inventory.jobs[0].steps[1].conclusion='skipped',
+    f=>f.inventory.jobs[0].steps[1].number=1,f=>f.inventory.jobs[0].steps.push(f.inventory.jobs[0].steps[1]),
+    f=>f.inventory.jobs[0].head_sha='7'.repeat(40),f=>f.inventory.jobs[0].run_attempt++,
+  ]){const x=signingPilotFixture();mutate(x);assert.throws(()=>inspect(x),/STOP/);}
+  const later=signingPilotFixture();later.inventory.jobs.push({...later.inventory.jobs[1],id:236,name:'n4-signing-pilot'});later.inventory.total_count++;
+  assert.equal(inspect(later).preparationJobId,234);
+});
+test('N4.5 signing pilot uses current protected rules and exact old preparation via GET only; changed evidence stops',async t=>{
+  const f=signingPilotFixture(),prior=Object.fromEntries(Object.keys(f.e).map(k=>[k,process.env[k]]));
+  for(const [k,v] of Object.entries(f.e)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  const calls=[];
+  const mock=t.mock.method(globalThis,'fetch',async(url,o)=>{
+    assert.equal(o.method,'GET');assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer fixture-token-not-real');calls.push(url);
+    const base='https://api.github.com/repos/martinirrgeher-cloud/appbasis';assert.ok(url.startsWith(base));const path=url.slice(base.length);
+    let r;if(path==='')r=f.x.args.live.repository;
+    else if(path==='/git/ref/heads/main')r={ref:'refs/heads/main',object:{type:'commit',sha:f.context.sourceSha}};
+    else if(path.startsWith('/rulesets?'))r=f.x.args.live.inventory;
+    else if(path==='/rulesets/22')r=f.x.args.live.immutable;
+    else if(path==='/actions/runs/123')r=f.run;
+    else if(path==='/actions/runs/123/jobs?per_page=100&page=1')r=f.inventory;
+    else assert.fail('foreign request');
+    return new Response(JSON.stringify(r),{status:200});
+  });
+  try{
+    assert.deepEqual(await verifySigningPilotLedger(),f.context);assert.equal(calls.length,8);
+    f.inventory.jobs[1].conclusion='success';await assert.rejects(()=>verifySigningPilotLedger(),/PILOT_PREPARATION_JOBS/);
+    f.inventory.jobs[1].conclusion='skipped';f.x.args.live.immutable.updated_at=new Date(f.now).toISOString();
+    await assert.rejects(()=>verifySigningPilotLedger(),/LIVE_RULE_DRIFT/);
+  }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+test('N4.5 pilot TEST subject and dedicated predicate cannot authenticate a production build or release',()=>{
+  const {context}=signingPilotFixture(),make=()=>{
+    const s=signingPilotSubjects(context),result=[{verificationResult:{statement:{_type:'https://in-toto.io/Statement/v1',predicateType:SIGNING_PILOT_PREDICATE,
+      subject:[{name:'pilot-subject.json',digest:{sha256:s.subjectSha256}}],predicate:JSON.parse(s.predicateBytes)}}}];
+    return {context,...s,result};
+  };
+  const x=make(),r=inspectSigningPilotAttestation(x);
+  assert.equal(r.pilotSignatureVerified,false);assert.equal(r.productionSignatureVerified,false);assert.equal(r.allowsRelease,false);
+  assert.equal(JSON.parse(x.subjectBytes).syntheticOnly,true);
+  for(const mutate of [
+    x=>x.result[0].verificationResult.statement.predicateType=BUILD_PREDICATE,
+    x=>x.result[0].verificationResult.statement.predicateType=RECEIPT_PREDICATE,
+    x=>x.result[0].verificationResult.statement.predicate.runId++,
+    x=>x.result[0].verificationResult.statement.predicate.allowsRelease=true,
+    x=>x.result[0].verificationResult.statement.subject[0].digest.sha256='f'.repeat(64),
+    x=>x.result.push(x.result[0]),x=>x.subjectBytes=Buffer.concat([x.subjectBytes,Buffer.from(' ')]),
+    x=>x.context={...x.context,preparationRunId:456},
+  ]){const x=make();mutate(x);assert.throws(()=>inspectSigningPilotAttestation(x),/STOP/);}
+});
+test('N4.5 pilot verifier reuses exact GitHub keyless CLI restrictions (fake executable only, no signature)',t=>{
+  const {context}=signingPilotFixture(),s=signingPilotSubjects(context),dir=mkdtempSync(join(tmpdir(),'ulc-pilot-cli-fixture-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const calls=join(dir,'calls.json'),gh=join(dir,'gh');
+  writeFileSync(gh,'#!'+process.execPath+'\n'+
+    'const fs=require("node:fs"),a=process.argv.slice(2);fs.writeFileSync(process.env.ULC_PILOT_TEST_CALLS,JSON.stringify(a));if(process.env.ULC_PILOT_TEST_FAIL==="1")process.exit(1);process.stdout.write(fs.readFileSync(a[a.indexOf("--bundle")+1],"utf8"));',{mode:0o700});
+  const result=[{verificationResult:{statement:{_type:'https://in-toto.io/Statement/v1',predicateType:SIGNING_PILOT_PREDICATE,
+    subject:[{name:'pilot-subject.json',digest:{sha256:s.subjectSha256}}],predicate:JSON.parse(s.predicateBytes)}}}];
+  const env={PATH:dir+':'+process.env.PATH,ULC_PILOT_TEST_CALLS:calls,ULC_PILOT_TEST_FAIL:'0'},prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  Object.assign(process.env,env);
+  try{
+    const r=verifySigningPilotAttestation({context,subjectBytes:s.subjectBytes,bundleBytes:Buffer.from(JSON.stringify(result))});
+    assert.equal(r.pilotSignatureVerified,true);assert.equal(r.productionSignatureVerified,false);assert.equal(r.allowsRelease,false);
+    const a=JSON.parse(readFileSync(calls)),get=k=>a[a.indexOf(k)+1];
+    assert.deepEqual(a.slice(0,2),['attestation','verify']);
+    assert.equal(get('--repo'),'martinirrgeher-cloud/appbasis');assert.equal(get('--source-ref'),'refs/heads/main');
+    assert.equal(get('--source-digest'),context.sourceSha);assert.equal(get('--signer-digest'),context.sourceSha);
+    assert.equal(get('--predicate-type'),SIGNING_PILOT_PREDICATE);
+    assert.equal(get('--cert-identity'),'https://github.com/martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main');
+    assert.ok(a.includes('--deny-self-hosted-runners'));
+    process.env.ULC_PILOT_TEST_FAIL='1';assert.throws(()=>verifySigningPilotAttestation({context,subjectBytes:s.subjectBytes,bundleBytes:Buffer.from(JSON.stringify(result))}),/verification failed/);
+  }finally{for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+test('N4.5 existing dispatch workflow isolates real TEST signature from all production and configuration modes',()=>{
+  const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
+  const [old,pilot]=workflow.split(/^  n4-signing-pilot:\n/m);
+  assert.ok(pilot);
+  for(const guard of old.matchAll(/^    if: (.*)$/gm))assert.doesNotMatch(guard[1],/ULC-N4-SIGN-PILOT/);
+  assert.match(pilot,/^    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && startsWith\(inputs.confirmation, format\('ULC-N4-SIGN-PILOT:\{0\}:', github.sha\)\)$/m);
+  assert.match(pilot,/^    environment: m4-dr\n    permissions:\n      contents: read\n      actions: read\n      id-token: write\n      attestations: write\n    steps:/m);
+  assert.deepEqual([...new Set([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]))].sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256']);
+  assert.doesNotMatch(pilot,/contents: write|deployments: write|LEDGER_ADMIN_TOKEN|wrangler|migrate-v28|production-only-release\.mjs|protectedFinalStore/);
+  assert.match(pilot,/uses: actions\/attest@1e69f48acb82d1966a394da916b4c1698aa569d6/);
+  assert.match(pilot,/predicate-type: https:\/\/github\.com\/martinirrgeher-cloud\/appbasis\/attestations\/ulc-signing-pilot\/v1/);
+  assert.match(pilot,/push-to-registry: false\n          create-storage-record: false/);
+  assert.ok(pilot.indexOf('signing-pilot.mjs prepare')<pilot.indexOf('uses: actions/attest@'));
+  assert.ok(pilot.indexOf('uses: actions/attest@')<pilot.indexOf('signing-pilot.mjs verify'));
 });

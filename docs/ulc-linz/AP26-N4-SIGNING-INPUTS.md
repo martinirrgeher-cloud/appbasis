@@ -306,3 +306,34 @@ the protected job must pass the real writer/retention/signing integration
 and all existing release gates. No live administrative readback,
 configuration, key generation, signing, production write, or deployment
 takes place in CI or this source change.
+
+
+### Standalone protected signing pilot (N4.5)
+
+The existing manual workflow has a mutually exclusive test-only dispatch
+confirmation `ULC-N4-SIGN-PILOT:<exact-main-sha>:<preparation-run-id>`.
+Only the owner, first attempt, exact Main, and protected m4-dr environment
+are accepted. The prior successful configuration-only run must have
+the same source as the pinned administrative observation (the successful
+preparation run is not proof of the current secret bytes); the current
+rules, policy pin and workflow triggers are checked independently both
+before signing and before verification. An absent, unsuccessful, retried
+or foreign preparation, production job not skipped, or current rule or
+Main drift stops. No new administrative token or observation freshness
+requirement is introduced for unchanged rules after initial preparation.
+
+The job constructs only a canonical, public synthetic test subject and
+its distinct `ulc-signing-pilot/v1` predicate, bound to the exact source,
+pilot run and prior preparation run/job. It uses the same pinned GitHub
+keyless attestation action as the recovery verifier, with no registry or
+attestation storage record. The existing GitHub CLI verifier checks
+the exact subject, claim, repository, source/ref, signer workflow/digest
+and hosted runner identity. The transient bundle and test files are not
+a release ledger, a build or legacy attestation, a production signature,
+or provider authorization. The only successful pilot marker is
+`N4_ISOLATED_SIGNING_PILOT_PASS` after real verification. Initial preparation,
+production execution and pilot dispatch are distinct. No publish, tag
+creation, production configuration, migration, upload or deployment is
+performed by the pilot. CI tests only synthetic inputs and a fake CLI;
+the real action is never invoked by PR/push CI. Real signing requires a
+separate exact Main manual dispatch and protected environment approval.
