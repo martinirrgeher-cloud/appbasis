@@ -596,7 +596,7 @@ test('N4.4g coordinated single run can prepare both subjects with one approval a
 
 import {exerciseFinalSource,verifyRetainedSigningReadback} from './ulc-linz-release-final-controller.mjs';
 import {protectedFinalStore} from './ulc-linz-release-final-store.mjs';
-import {inspectLedgerRules,parseLedgerConfiguration,inspectLedgerWorkflowTriggers} from './ulc-linz-release-ledger-config.mjs';
+import {inspectLedgerRules,parseLedgerConfiguration,inspectLedgerWorkflowTriggers,inspectAdministrativeLedgerSnapshot,captureAdministrativeLedgerSnapshot,verifyProtectedLedgerRules,verifyPreparationRules} from './ulc-linz-release-ledger-config.mjs';
 function finalFixture(){
   const f=signingFixture(),p=structuredClone(f.p);
   p.buildSigner=structuredClone(p.legacySigner);
@@ -729,7 +729,103 @@ test('N4.5 existing manual workflow has mutually exclusive configuration-only jo
   assert.match(pilot,/^    permissions:\n      contents: read\n    steps:/m);
   assert.match(pilot,/^    environment: m4-dr$/m);
   assert.match(pilot,/persist-credentials: false/);
-  assert.deepEqual([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_POLICY','ULC_N4_LEDGER_POLICY_SHA256']);
+  assert.deepEqual([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256','ULC_N4_LEDGER_POLICY','ULC_N4_LEDGER_POLICY_SHA256']);
+  assert.doesNotMatch(pilot,/LEDGER_ADMIN_TOKEN|--admin-observe/);
+  assert.match(pilot,/!r.protectedAdministrativeSnapshotMatches/);
   assert.doesNotMatch(pilot,/\b(?:write|wrangler|attest|deployments|id-token):/);
   assert.match(pilot,/N4_PROTECTED_PILOT_CONFIGURATION_PASS/);
+});
+
+function administrativeFixture(now=Date.now()){
+  const f=ledgerRulesFixture(),sourceSha='9'.repeat(40),policySha256=hash(JSON.stringify(f.policy));
+  for(const k of ['creation','immutable'])Object.assign(f[k],{node_id:'fixture-'+k,created_at:new Date(now-60000).toISOString(),updated_at:new Date(now-1000).toISOString()});
+  // The actual producer determines canonical field order. The pure fixture
+  // models the exact protected record (never a live credential or signature).
+  const projected=r=>({id:r.id,node_id:r.node_id,created_at:r.created_at,updated_at:r.updated_at,target:r.target,source_type:r.source_type,source:r.source,
+    enforcement:r.enforcement,conditions:r.conditions,rules:r.rules,bypass_actors:r.bypass_actors});
+  const inventory=f.inventory.map(r=>({id:r.id,target:r.target,source_type:r.source_type,source:r.source,enforcement:r.enforcement}));
+  const observation={format:'ulc-n45-admin-ledger-observation-v1',sourceSha,policySha256,observedAt:new Date(now).toISOString(),
+    repository:f.repository,inventory,creation:projected(f.creation),immutable:projected(f.immutable)};
+  const live=structuredClone(f);delete live.creation.bypass_actors;delete live.immutable.bypass_actors;
+  const raw=JSON.stringify(observation),pin=hash(raw);
+  return {f,observation,args:{raw,pin,policy:f.policy,policySha256,sourceSha,now,live}};
+}
+test('N4.5 protected administrative snapshot and current public fields match without live hidden bypass or write authority',()=>{
+  const x=administrativeFixture(),r=inspectAdministrativeLedgerSnapshot(x.args);
+  assert.equal(r.publicRulesMatchPolicy,true);assert.equal(r.protectedAdministrativeSnapshotMatches,true);
+  for(const key of ['liveBypassVerified','continuousAdministrativeStateVerified','writerCapabilityVerified','protectedRetentionVerified','allowsSigning','allowsRelease'])assert.equal(r[key],false);
+  assert.equal(inspectAdministrativeLedgerSnapshot({...x.args,live:x.f}).liveBypassVerified,true);
+  assert.throws(()=>inspectLedgerRules(x.args.live),/RULESET_CONTRACT/);
+  for(const mutate of [
+    x=>{x.args.pin='f'.repeat(64);},x=>{x.args.sourceSha='8'.repeat(40);},
+    x=>{x.args.policySha256='f'.repeat(64);},x=>{x.args.now+=15*60*1000+1;},x=>{x.args.now--;},
+    x=>{x.args.live.creation.updated_at=new Date(x.args.now).toISOString();},
+    x=>{x.args.live.creation.node_id='changed';},x=>{x.args.live.immutable.rules.pop();},
+    x=>{x.args.live.inventory.pop();},x=>{x.args.live.repository.id++;},
+    x=>{x.args.live.immutable.bypass_actors=[{actor_id:23,actor_type:'Integration',bypass_mode:'always'}];},
+    x=>{x.args.live.creation.bypass_actors=[];},
+    x=>{delete x.observation.immutable.bypass_actors;x.args.raw=JSON.stringify(x.observation);x.args.pin=hash(x.args.raw);},
+    x=>{x.observation.creation.bypass_actors[0].actor_id++;x.args.raw=JSON.stringify(x.observation);x.args.pin=hash(x.args.raw);},
+  ]){const x=administrativeFixture();mutate(x);assert.throws(()=>inspectAdministrativeLedgerSnapshot(x.args),/STOP/);}
+});
+test('N4.5 administrative observation local owner only, GET-only, bounded stable exact source, never available to store or Actions (synthetic transport)',async t=>{
+  const {f,args}=administrativeFixture(),env={ULC_N4_LEDGER_POLICY:JSON.stringify(f.policy),ULC_N4_LEDGER_POLICY_SHA256:args.policySha256,
+    ULC_N4_LEDGER_ADMIN_TOKEN:'fixture-admin-not-real',GH_TOKEN:'fixture-read-not-real',GITHUB_ACTIONS:undefined,GITHUB_RUN_ID:undefined,CI:undefined};
+  const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  const calls=[];let foreign=false,noAdmin=false,drift=false,hidden=false;
+  const mock=t.mock.method(globalThis,'fetch',async(url,o)=>{
+    assert.equal(o.method,'GET');assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer fixture-admin-not-real');calls.push(url);
+    const prefix='https://api.github.com/repos/martinirrgeher-cloud/appbasis';let r;
+    if(url==='https://api.github.com/user')r={id:foreign?99:237611517,login:'martinirrgeher-cloud',type:'User'};
+    else if(url===prefix)r={...f.repository,permissions:{admin:!noAdmin}};
+    else if(url===prefix+'/git/ref/heads/main')r={ref:'refs/heads/main',object:{type:'commit',sha:drift&&calls.filter(x=>x===url).length%2===0?'8'.repeat(40):args.sourceSha}};
+    else if(url.startsWith(prefix+'/rulesets?'))r=f.inventory;
+    else if(url===prefix+'/rulesets/21')r=f.creation;
+    else if(url===prefix+'/rulesets/22'){r=structuredClone(f.immutable);if(hidden)delete r.bypass_actors;}
+    else assert.fail('foreign request');
+    return new Response(JSON.stringify(r),{status:200});
+  });
+  try{
+    const raw=await captureAdministrativeLedgerSnapshot();
+    assert.equal(calls.length,11);assert.ok(!raw.includes('fixture-admin-not-real'));
+    const r=inspectAdministrativeLedgerSnapshot({...args,raw,pin:hash(raw),now:Date.now()});
+    assert.equal(r.protectedAdministrativeSnapshotMatches,true);assert.equal(r.allowsSigning,false);
+    const count=calls.length;await assert.rejects(()=>verifyProtectedLedgerRules(),/ADMIN_TOKEN_FORBIDDEN/);assert.equal(calls.length,count);
+    process.env.GITHUB_ACTIONS='true';await assert.rejects(()=>captureAdministrativeLedgerSnapshot(),/ADMIN_LOCAL_ONLY/);assert.equal(calls.length,count);
+    delete process.env.GITHUB_ACTIONS;
+    foreign=true;await assert.rejects(()=>captureAdministrativeLedgerSnapshot(),/ADMIN_OWNER/);foreign=false;
+    noAdmin=true;await assert.rejects(()=>captureAdministrativeLedgerSnapshot(),/ADMIN_PERMISSION/);noAdmin=false;
+    hidden=true;await assert.rejects(()=>captureAdministrativeLedgerSnapshot(),/RULESET_CONTRACT/);hidden=false;
+    calls.length=0;drift=true;await assert.rejects(()=>captureAdministrativeLedgerSnapshot(),/ADMIN_DRIFT/);
+  }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+
+test('N4.5 preparation reads only current Main and public rules with ordinary token; stale or missing protected evidence stops (synthetic transport)',async t=>{
+  const {args}=administrativeFixture(),p=JSON.stringify(args.policy);
+  const env={ULC_N4_LEDGER_POLICY:p,ULC_N4_LEDGER_POLICY_SHA256:hash(p),ULC_N4_LEDGER_ADMIN_OBSERVATION:args.raw,
+    ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:args.pin,GH_TOKEN:'fixture-read-only',GITHUB_SHA:args.sourceSha,ULC_N4_LEDGER_ADMIN_TOKEN:undefined};
+  const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  const calls=[];let drift=false;
+  const mock=t.mock.method(globalThis,'fetch',async(url,o)=>{
+    assert.equal(o.method,'GET');assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer fixture-read-only');
+    const base='https://api.github.com/repos/martinirrgeher-cloud/appbasis';assert.ok(url.startsWith(base));calls.push(url);
+    let r;if(url===base)r=args.live.repository;
+    else if(url===base+'/git/ref/heads/main')r={ref:'refs/heads/main',object:{type:'commit',sha:drift&&calls.filter(x=>x===url).length%2===0?'8'.repeat(40):args.sourceSha}};
+    else if(url.startsWith(base+'/rulesets?'))r=args.live.inventory;
+    else if(url===base+'/rulesets/21')r=args.live.creation;
+    else if(url===base+'/rulesets/22')r=args.live.immutable;else assert.fail('foreign request');
+    return new Response(JSON.stringify(r),{status:200});
+  });
+  try{
+    const r=await verifyPreparationRules();assert.equal(calls.length,6);
+    assert.equal(r.protectedAdministrativeSnapshotMatches,true);assert.equal(r.liveBypassVerified,false);assert.equal(r.allowsRelease,false);
+    await assert.rejects(()=>verifyProtectedLedgerRules(),/RULESET_CONTRACT/);
+    const count=calls.length;process.env.ULC_N4_LEDGER_ADMIN_TOKEN='not-allowed';
+    await assert.rejects(()=>verifyPreparationRules(),/ADMIN_TOKEN_FORBIDDEN/);assert.equal(calls.length,count);delete process.env.ULC_N4_LEDGER_ADMIN_TOKEN;
+    delete process.env.ULC_N4_LEDGER_ADMIN_OBSERVATION;await assert.rejects(()=>verifyPreparationRules(),/ADMIN_SNAPSHOT_PIN/);
+    process.env.ULC_N4_LEDGER_ADMIN_OBSERVATION=args.raw;
+    calls.length=0;drift=true;await assert.rejects(()=>verifyPreparationRules(),/MAIN_DRIFT/);
+  }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });

@@ -273,3 +273,36 @@ private reservation bytes must be available before consumption; a digest
 alone is not sufficient. Missing or divergent inputs stop. The preparation
 mode intentionally has no signing or deployment authority. No real
 configuration, writer credentials or signing inputs are created by this source.
+
+### Administrative readback separation (N4.5 correction)
+
+The GitHub ruleset API does not expose bypass actors to a credential that
+cannot edit rulesets. Therefore the production workflow MUST NOT be given
+administrative permission or an administrative credential for inspection.
+The owner performs a separate, GET-only observation from the reviewed
+exact Main checkout on a trusted local machine. The observer checks the
+authenticated owner, administrative permission, exact Main before/after,
+and two stable complete ruleset reads. Missing bypass fields are a STOP,
+not an empty list. The local observer command is
+`node tooling/ulc-linz-release-ledger-config.mjs --admin-observe <private-output-path>`.
+It uses an explicitly supplied local-only admin credential; never commit,
+publish, log, or transfer this credential to Actions. Use a short-lived,
+repository-scoped credential, remove it from the local process after
+inspection, and revoke it when no longer needed. The output path must be
+private and outside the checkout; creation is exclusive. Only the digest is
+printed. Do not use the command before reviewing the exact local source.
+
+The canonical private observation and its independently supplied SHA-256
+pin are delivered through the protected environment, never a public issue,
+artifact, tag or log. The existing configuration-only job checks the exact
+protected Main invocation, source and policy pins, maximum 15-minute age,
+complete observation shape, current Main before/after, current visible
+ruleset inventory and revision fields, plus the workflow trigger fence.
+Any visible bypass fields must also match. It has only contents-read
+permission and never receives the admin token. Administrative snapshot
+agreement is **not** continuous verification of hidden bypass state, does
+not authenticate a signature, and grants no writer/signing/release authority.
+Even a successful preparation run does not replace the live full-bypass
+check in the ledger writer; if that check cannot be made with the intended
+writer architecture, the writer remains blocked. No live administrative
+readback, configuration or protected secret provisioning is executed in CI.
