@@ -244,65 +244,61 @@ and verified first-successor adoption remain blocked until their separate
 protected operational gates. No workflow, real signer, provider mutation,
 migration, or deployment is enabled or executed by this source PR.
 
-## N4.5 — protected configuration preparation
+## N4.5 — single-operator protected ledger preparation
 
 The public ledger stores only the SHA-256 digest of each canonical protected
-record as the annotated tag message. It never submits the private record to
-the tag endpoint, even for an unreferenced tag object. Readback checks the
-public digest, an independently pinned expected digest and exact retained
-private bytes. The protected approval channel V2 likewise publishes only a
-grant digest after its fixed marker; signed-intent/grant bytes and reservation
-records require independent protected delivery. V1 remains synthetic only
-for regression fixtures; the real adapter rejects it.
+record as the annotated tag message. It never submits private record bytes.
+The protected V2 approval channel likewise carries only a grant digest
+publicly. Private approval, policy, and reservation material must be
+independently retained. An existing tag, even with the expected digest,
+cannot replace independent verified evidence or authorize a retry.
 
-The configuration contract requires two independently pinned active tag
-rulesets: creation limited to the designated integration, and update/deletion
-prohibited without bypass. The read-only verifier checks the actual repository
-identity and complete ruleset inventory before ledger operations. The
-existing production workflow has a mutually exclusive, protected, manual
-configuration-only mode. It checks the exact main invocation and workflow
-trigger inventory and actual ruleset contract, with contents read only.
-It cannot sign, create ledger records or access the provider. No new workflow
-is introduced.
+For the single-administrator repository, use the existing GitHub Actions
+job token, not a separate GitHub App, deploy key, or persistent writer token.
+Configure exactly one active tag ruleset for the ledger namespace:
+updates and deletions restricted, no bypass actors. There is deliberately
+no separate creation restriction or exclusive writer identity. Another
+repository writer could create a marker and cause a terminal conflict.
+This availability risk is accepted for the single-operator model;
+the marker alone is never evidence of authority. Atomic ref creation
+must succeed, exact readback must match the reviewed source and digest,
+and every existing approval, run, signature, artifact and release gate
+remains independent. No automatic retry or tag overwrite is allowed.
 
-A configuration PASS proves only ruleset/trigger agreement. Writer
-capability, protected retention and delivery of run-specific private inputs
-(including timing of their availability), authentic signatures, and provider
-operations require separate actual verification. In particular, matching
-private reservation bytes must be available before consumption; a digest
-alone is not sufficient. Missing or divergent inputs stop. The preparation
-mode intentionally has no signing or deployment authority. No real
-configuration, writer credentials or signing inputs are created by this source.
-
-### Administrative readback separation (N4.5 correction)
-
-The GitHub ruleset API does not expose bypass actors to a credential that
-cannot edit rulesets. Therefore the production workflow MUST NOT be given
-administrative permission or an administrative credential for inspection.
-The owner performs a separate, GET-only observation from the reviewed
-exact Main checkout on a trusted local machine. The observer checks the
-authenticated owner, administrative permission, exact Main before/after,
-and two stable complete ruleset reads. Missing bypass fields are a STOP,
-not an empty list. The local observer command is
+Once, the owner observes the complete ruleset using the reviewed Main
+checkout on a trusted local machine with a short-lived repository-scoped
+administrative credential. The observer uses GET only, checks authenticated
+owner and administrative permission, exact Main before/after, and two
+stable complete reads. Missing bypass fields during administrative
+observation stop; the empty list must actually be observed. Set the
+local ruleset ID and run
 `node tooling/ulc-linz-release-ledger-config.mjs --admin-observe <private-output-path>`.
-It uses an explicitly supplied local-only admin credential; never commit,
-publish, log, or transfer this credential to Actions. Use a short-lived,
-repository-scoped credential, remove it from the local process after
-inspection, and revoke it when no longer needed. The output path must be
-private and outside the checkout; creation is exclusive. Only the digest is
-printed. Do not use the command before reviewing the exact local source.
+The private output must be outside the checkout; creation is exclusive;
+only the digest is printed. Review the exact local source before giving it
+credential access. Do not send admin credentials to Actions, commit them,
+or publish the record. Remove/revoke the local credential after use.
 
-The canonical private observation and its independently supplied SHA-256
-pin are delivered through the protected environment, never a public issue,
-artifact, tag or log. The existing configuration-only job checks the exact
-protected Main invocation, source and policy pins, maximum 15-minute age,
-complete observation shape, current Main before/after, current visible
-ruleset inventory and revision fields, plus the workflow trigger fence.
-Any visible bypass fields must also match. It has only contents-read
-permission and never receives the admin token. Administrative snapshot
-agreement is **not** continuous verification of hidden bypass state, does
-not authenticate a signature, and grants no writer/signing/release authority.
-Even a successful preparation run does not replace the live full-bypass
-check in the ledger writer; if that check cannot be made with the intended
-writer architecture, the writer remains blocked. No live administrative
-readback, configuration or protected secret provisioning is executed in CI.
+The protected canonical observation and independently supplied SHA-256
+pin are the only two ledger configuration secrets. Its embedded policy
+identifies the exact immutable ruleset. The existing mutually exclusive
+configuration-only job is contents-read only. Initial configuration
+preparation requires an observation for exact Main no older than 15
+minutes, reads current Main before and after the current public rules,
+checks exact rule identity, conditions, revision timestamps, and workflow
+trigger inventory. The same protected baseline is reusable on later
+releases if the actual visible rule revision and policy are unchanged;
+a changed revision requires a new owner observation. Visible bypass
+fields, if present, must match. This does not prove continuous hidden
+bypass state or exclude deliberate same-revision administrative tampering;
+the single owner controls ruleset administration. No exclusive writer
+identity or verified writer capability is claimed.
+
+The actual writer adapter is restricted to the exact owner-initiated
+first-attempt existing production job and Main source. It rechecks current
+rules before each store operation and rejects source/readback drift.
+The workflow is NOT granted contents-write in this preparation source,
+and no existing release mode calls this adapter. To enable it later,
+the protected job must pass the real writer/retention/signing integration
+and all existing release gates. No live administrative readback,
+configuration, key generation, signing, production write, or deployment
+takes place in CI or this source change.

@@ -1,7 +1,7 @@
 /** Create-only GitHub ledger transport for the future protected controller.
  * Not provisioned or called by any workflow. Requires an independently
- * configured tag namespace with creation restricted to the protected writer,
- * updates/deletions forbidden (including bypass), and no tag-triggered release.
+ * configured immutable tag namespace; creation is not exclusive to this job.
+ * Conflicts stop, updates/deletions forbidden, and no tag-triggered release.
  * This module cannot assert those repository rules are in force.
  */
 import {verifyProtectedLedgerRules} from './ulc-linz-release-ledger-config.mjs';
@@ -17,7 +17,9 @@ export function protectedFinalStore(){
   const token=process.env.GH_TOKEN,controller=process.env.GITHUB_WORKFLOW_SHA;
   stop(typeof token==='string'&&token.length>0&&token.length<=4096&&sha(controller)&&process.env.GITHUB_REPOSITORY==='martinirrgeher-cloud/appbasis'&&
     process.env.GITHUB_REF==='refs/heads/main'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch'&&process.env.GITHUB_RUN_ATTEMPT==='1'&&
-    process.env.GITHUB_SHA===controller&&process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION==='PROTECTED-ULC-N4-LEDGER-ONLY','CONTEXT');
+    process.env.GITHUB_SHA===controller&&process.env.GITHUB_ACTOR==='martinirrgeher-cloud'&&process.env.GITHUB_TRIGGERING_ACTOR==='martinirrgeher-cloud'&&
+    process.env.GITHUB_WORKFLOW_REF==='martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main'&&
+    process.env.GITHUB_JOB==='production-only-worker'&&process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION==='PROTECTED-ULC-N4-LEDGER-ONLY','CONTEXT');
   const request=async(method,path,body)=>{
     let response;
     const abort=AbortSignal.timeout(15000);
@@ -53,7 +55,7 @@ export function protectedFinalStore(){
       const ref=await request('GET','/git/ref/tags/'+key);
       stop(ref.ref==='refs/tags/'+key&&ref.object?.type==='tag'&&sha(ref.object.sha),'REF_READBACK');
       const tag=await request('GET','/git/tags/'+ref.object.sha);
-      stop(tag.sha===ref.object.sha&&tag.tag===key&&tag.object?.type==='commit'&&sha(tag.object.sha)&&
+      stop(tag.sha===ref.object.sha&&tag.tag===key&&tag.object?.type==='commit'&&tag.object.sha===controller&&
         digestOK(tag.message),'TAG_READBACK');
       return tag.message;
     }

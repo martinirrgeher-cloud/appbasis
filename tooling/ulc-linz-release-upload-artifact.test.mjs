@@ -659,38 +659,52 @@ test('N4.4h changed retained receipt, job, artifact, live baseline or upload res
   await assert.rejects(()=>verifyRetainedSigningReadback({reservationBytes:[...f.records.values()][0],
     expectedReservationSha256:'c'.repeat(64),inputs:{}}),/RECORD_PIN/);
 });
-function ledgerRulesFixture(){
-  const policy={format:'ulc-n45-ledger-config-v1',creationRulesetId:21,immutableRulesetId:22,writerAppId:23};
+function ledgerRulesFixture(now=Date.now()){
+  const policy={format:'ulc-n45-ledger-config-v2',immutableRulesetId:22};
   const base={target:'tag',source_type:'Repository',source:'martinirrgeher-cloud/appbasis',enforcement:'active'};
   const conditions={ref_name:{exclude:[],include:['refs/tags/ulc-n4-*']}};
-  const creation={...base,id:21,conditions:structuredClone(conditions),rules:[{type:'creation'}],bypass_actors:[{actor_id:23,actor_type:'Integration',bypass_mode:'always'}]};
-  const immutable={...base,id:22,conditions:structuredClone(conditions),rules:[{type:'update'},{type:'deletion'}],bypass_actors:[]};
-  const inventory=[{...base,id:21},{...base,id:22}];
-  return {policy,creation,immutable,inventory,repository:{id:1331284462,full_name:'martinirrgeher-cloud/appbasis',private:false}};
+  const immutable={...base,id:22,conditions,rules:[{type:'update'},{type:'deletion'}],bypass_actors:[],
+    node_id:'fixture-immutable',created_at:new Date(now-60000).toISOString(),updated_at:new Date(now-1000).toISOString()};
+  const inventory=[{...base,id:22}];
+  return {policy,immutable,inventory,repository:{id:1331284462,full_name:'martinirrgeher-cloud/appbasis',private:false}};
 }
-test('N4.5 exact two active tag rulesets, independent app pin and tag-trigger inventory fail closed without authority',()=>{
+function administrativeFixture(now=Date.now()){
+  const f=ledgerRulesFixture(now),sourceSha='9'.repeat(40);
+  const r=f.immutable,immutable={id:r.id,node_id:r.node_id,created_at:r.created_at,updated_at:r.updated_at,target:r.target,source_type:r.source_type,source:r.source,
+    enforcement:r.enforcement,conditions:r.conditions,rules:r.rules,bypass_actors:r.bypass_actors};
+  const inventory=f.inventory.map(r=>({id:r.id,target:r.target,source_type:r.source_type,source:r.source,enforcement:r.enforcement}));
+  const observation={format:'ulc-n45-admin-ledger-observation-v2',sourceSha,policy:f.policy,observedAt:new Date(now).toISOString(),
+    repository:f.repository,inventory,immutable};
+  const live=structuredClone(f);delete live.immutable.bypass_actors;
+  const raw=JSON.stringify(observation),pin=hash(raw);
+  return {f,observation,args:{raw,pin,sourceSha,now,live}};
+}
+test('N4.5 single immutable tag ruleset and no-bypass administrative baseline, no exclusive writer or release authority',()=>{
   const f=ledgerRulesFixture(),p=JSON.stringify(f.policy);
   assert.deepEqual(parseLedgerConfiguration(p,hash(p)),f.policy);
-  assert.equal(inspectLedgerRules(f).rulesetMatchesPolicy,true);
-  assert.equal(inspectLedgerRules(f).allowsSigning,false);
+  const r=inspectLedgerRules(f);assert.equal(r.rulesetMatchesPolicy,true);assert.equal(r.exclusiveWriterVerified,false);assert.equal(r.allowsSigning,false);
   for(const change of [
     x=>x.inventory.pop(),x=>x.inventory.push({...x.inventory[0],id:99}),
-    x=>x.immutable.bypass_actors.push(x.creation.bypass_actors[0]),x=>x.creation.bypass_actors[0].actor_id++,
-    x=>x.creation.conditions.ref_name.include=['refs/tags/*'],x=>x.immutable.enforcement='disabled',
+    x=>x.immutable.bypass_actors.push({actor_id:23,actor_type:'Integration',bypass_mode:'always'}),
+    x=>delete x.immutable.bypass_actors,x=>x.immutable.rules.push({type:'creation'}),
+    x=>x.immutable.conditions.ref_name.include=['refs/tags/*'],x=>x.immutable.enforcement='disabled',
     x=>x.immutable.rules.pop(),x=>x.repository.id++,x=>x.immutable.conditions.ref_name.exclude=['refs/tags/ulc-n4-*']
   ]){const x=ledgerRulesFixture();change(x);assert.throws(()=>inspectLedgerRules(x),/STOP/);}
   assert.throws(()=>parseLedgerConfiguration(p,'0'.repeat(64)),/STOP/);
+  const old=JSON.stringify({format:'ulc-n45-ledger-config-v1',creationRulesetId:21,immutableRulesetId:22,writerAppId:23});
+  assert.throws(()=>parseLedgerConfiguration(old,hash(old)),/POLICY_FIELDS/);
   const event=events=>[{name:'test.yml',events}];
   assert.equal(inspectLedgerWorkflowTriggers(event({push:{branches:['main']},workflow_dispatch:null})).allowsSigning,false);
-  for(const e of [{push:null},{push:{tags:['*']}},{push:{branches:['main'],tags:['*']}},{create:null},{}])
-    assert.throws(()=>inspectLedgerWorkflowTriggers(event(e)),/STOP/);
+  for(const e of [{push:null},{push:{tags:['*']}},{push:{branches:['main'],tags:['*']}},{create:null},{}])assert.throws(()=>inspectLedgerWorkflowTriggers(event(e)),/STOP/);
 });
-test('N4.4h GitHub atomic create-only tag/ref transport uses fixed endpoints, no overwrite or retry (synthetic REST)',async t=>{
-  const f=ledgerRulesFixture(),p=JSON.stringify(f.policy);
-  const env={ULC_N4_LEDGER_POLICY:p,ULC_N4_LEDGER_POLICY_SHA256:hash(p),GH_TOKEN:'fixture-token',GITHUB_WORKFLOW_SHA:'9'.repeat(40),GITHUB_SHA:'9'.repeat(40),
+test('N4.4h GitHub atomic create-only tag/ref with single-owner baseline; any conflict is terminal even with matching digest (synthetic REST)',async t=>{
+  const {f,args}=administrativeFixture();
+  const env={ULC_N4_LEDGER_ADMIN_OBSERVATION:args.raw,ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:args.pin,GH_TOKEN:'fixture-token',GITHUB_WORKFLOW_SHA:args.sourceSha,GITHUB_SHA:args.sourceSha,
     GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
-    GITHUB_RUN_ATTEMPT:'1',ULC_N4_FINAL_LEDGER_CONFIRMATION:'PROTECTED-ULC-N4-LEDGER-ONLY'};
-  const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);
+    GITHUB_ACTOR:'martinirrgeher-cloud',GITHUB_TRIGGERING_ACTOR:'martinirrgeher-cloud',
+    GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main',GITHUB_JOB:'production-only-worker',
+    GITHUB_RUN_ATTEMPT:'1',ULC_N4_FINAL_LEDGER_CONFIRMATION:'PROTECTED-ULC-N4-LEDGER-ONLY',ULC_N4_LEDGER_ADMIN_TOKEN:undefined};
+  const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
   const sha='1'.repeat(40),key='ulc-n4-'+'a'.repeat(64)+'-reservation',raw=Buffer.from('{"fixture":true}'),calls=[];
   let tag,ref;
   const mock=t.mock.method(globalThis,'fetch',async(url,o)=>{
@@ -698,9 +712,9 @@ test('N4.4h GitHub atomic create-only tag/ref transport uses fixed endpoints, no
     assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer fixture-token');calls.push([o.method,path]);
     let result,status;
     if(path===''){status=200;result=f.repository;}
+    else if(path==='/git/ref/heads/main'){status=200;result={ref:'refs/heads/main',object:{type:'commit',sha:args.sourceSha}};}
     else if(path.startsWith('/rulesets?')){status=200;result=f.inventory;}
-    else if(path==='/rulesets/21'){status=200;result=f.creation;}
-    else if(path==='/rulesets/22'){status=200;result=f.immutable;}
+    else if(path==='/rulesets/22'){status=200;result=args.live.immutable;}
     else if(path==='/git/tags'&&o.method==='POST'){const x=JSON.parse(o.body);tag={sha,tag:x.tag,message:x.message,object:{sha:x.object,type:x.type}};status=201;result=tag;}
     else if(path==='/git/refs'&&o.method==='POST'){const x=JSON.parse(o.body);if(ref){status=422;result={};}else{ref={ref:x.ref,object:{type:'tag',sha:x.sha}};status=201;result=ref;}}
     else if(path==='/git/ref/tags/'+key){assert.equal(o.method,'GET');status=200;result=ref;}
@@ -710,15 +724,17 @@ test('N4.4h GitHub atomic create-only tag/ref transport uses fixed endpoints, no
   });
   try{const store=protectedFinalStore();assert.equal(await store.createOnly(key,raw),true);assert.equal(await store.readDigest(key),hash(raw));
     assert.equal(tag.message,hash(raw));assert.ok(!tag.message.includes('fixture'));
-    assert.equal(await store.createOnly(key,raw),false);assert.equal(calls.length,18);
-    await assert.rejects(()=>store.createOnly('foreign',raw),/INPUT/);assert.equal(calls.length,18);
-    f.immutable.bypass_actors.push(f.creation.bypass_actors[0]);
-    await assert.rejects(()=>store.createOnly(key,raw),/RULESET_CONTRACT/);
+    assert.equal(await store.createOnly(key,raw),false);assert.equal(calls.length,21);
+    await assert.rejects(()=>store.createOnly('foreign',raw),/INPUT/);assert.equal(calls.length,21);
+    tag.object.sha='8'.repeat(40);await assert.rejects(()=>store.readDigest(key),/TAG_READBACK/);tag.object.sha=args.sourceSha;
+    args.live.immutable.bypass_actors=[{actor_id:23,actor_type:'Integration',bypass_mode:'always'}];
+    await assert.rejects(()=>store.createOnly(key,raw),/LIVE_BYPASS_DRIFT/);
     assert.equal(calls.filter(([method])=>method==='POST').length,4);
-    process.env.GITHUB_RUN_ATTEMPT='2';assert.throws(()=>protectedFinalStore(),/CONTEXT/);
+    for(const [k,v] of [['GITHUB_RUN_ATTEMPT','2'],['GITHUB_ACTOR','other'],['GITHUB_JOB','n4-pilot-preparation']]){
+      const old=process.env[k];process.env[k]=v;assert.throws(()=>protectedFinalStore(),/CONTEXT/);process.env[k]=old;
+    }
   }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });
-
 test('N4.5 existing manual workflow has mutually exclusive configuration-only job with read-only permissions',()=>{
   const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
   const [prod,pilot]=workflow.split(/^  n4-pilot-preparation:\n/m);
@@ -729,47 +745,36 @@ test('N4.5 existing manual workflow has mutually exclusive configuration-only jo
   assert.match(pilot,/^    permissions:\n      contents: read\n    steps:/m);
   assert.match(pilot,/^    environment: m4-dr$/m);
   assert.match(pilot,/persist-credentials: false/);
-  assert.deepEqual([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256','ULC_N4_LEDGER_POLICY','ULC_N4_LEDGER_POLICY_SHA256']);
+  assert.deepEqual([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256']);
   assert.doesNotMatch(pilot,/LEDGER_ADMIN_TOKEN|--admin-observe/);
   assert.match(pilot,/!r.protectedAdministrativeSnapshotMatches/);
+  assert.match(pilot,/r.exclusiveWriterVerified/);
   assert.doesNotMatch(pilot,/\b(?:write|wrangler|attest|deployments|id-token):/);
   assert.match(pilot,/N4_PROTECTED_PILOT_CONFIGURATION_PASS/);
 });
-
-function administrativeFixture(now=Date.now()){
-  const f=ledgerRulesFixture(),sourceSha='9'.repeat(40),policySha256=hash(JSON.stringify(f.policy));
-  for(const k of ['creation','immutable'])Object.assign(f[k],{node_id:'fixture-'+k,created_at:new Date(now-60000).toISOString(),updated_at:new Date(now-1000).toISOString()});
-  // The actual producer determines canonical field order. The pure fixture
-  // models the exact protected record (never a live credential or signature).
-  const projected=r=>({id:r.id,node_id:r.node_id,created_at:r.created_at,updated_at:r.updated_at,target:r.target,source_type:r.source_type,source:r.source,
-    enforcement:r.enforcement,conditions:r.conditions,rules:r.rules,bypass_actors:r.bypass_actors});
-  const inventory=f.inventory.map(r=>({id:r.id,target:r.target,source_type:r.source_type,source:r.source,enforcement:r.enforcement}));
-  const observation={format:'ulc-n45-admin-ledger-observation-v1',sourceSha,policySha256,observedAt:new Date(now).toISOString(),
-    repository:f.repository,inventory,creation:projected(f.creation),immutable:projected(f.immutable)};
-  const live=structuredClone(f);delete live.creation.bypass_actors;delete live.immutable.bypass_actors;
-  const raw=JSON.stringify(observation),pin=hash(raw);
-  return {f,observation,args:{raw,pin,policy:f.policy,policySha256,sourceSha,now,live}};
-}
-test('N4.5 protected administrative snapshot and current public fields match without live hidden bypass or write authority',()=>{
+test('N4.5 protected snapshot matches current revision, reusable after initial preparation only; hidden bypass and writer identity never claimed',()=>{
   const x=administrativeFixture(),r=inspectAdministrativeLedgerSnapshot(x.args);
   assert.equal(r.publicRulesMatchPolicy,true);assert.equal(r.protectedAdministrativeSnapshotMatches,true);
-  for(const key of ['liveBypassVerified','continuousAdministrativeStateVerified','writerCapabilityVerified','protectedRetentionVerified','allowsSigning','allowsRelease'])assert.equal(r[key],false);
+  for(const key of ['liveBypassVerified','continuousAdministrativeStateVerified','exclusiveWriterVerified','writerCapabilityVerified','protectedRetentionVerified','allowsSigning','allowsRelease'])assert.equal(r[key],false);
   assert.equal(inspectAdministrativeLedgerSnapshot({...x.args,live:x.f}).liveBypassVerified,true);
   assert.throws(()=>inspectLedgerRules(x.args.live),/RULESET_CONTRACT/);
+  const later={...x.args,sourceSha:'8'.repeat(40),now:x.args.now+86400000};
+  assert.throws(()=>inspectAdministrativeLedgerSnapshot(later),/ADMIN_SNAPSHOT_CONTEXT/);
+  assert.equal(inspectAdministrativeLedgerSnapshot({...later,preparation:false}).allowsRelease,false);
   for(const mutate of [
-    x=>{x.args.pin='f'.repeat(64);},x=>{x.args.sourceSha='8'.repeat(40);},
-    x=>{x.args.policySha256='f'.repeat(64);},x=>{x.args.now+=15*60*1000+1;},x=>{x.args.now--;},
-    x=>{x.args.live.creation.updated_at=new Date(x.args.now).toISOString();},
-    x=>{x.args.live.creation.node_id='changed';},x=>{x.args.live.immutable.rules.pop();},
+    x=>{x.args.pin='f'.repeat(64);},x=>{x.args.sourceSha='8'.repeat(40);},x=>{x.args.now+=15*60*1000+1;},x=>{x.args.now--;},
+    x=>{x.args.live.immutable.updated_at=new Date(x.args.now).toISOString();},
+    x=>{x.args.live.immutable.node_id='changed';},x=>{x.args.live.immutable.rules.pop();},
     x=>{x.args.live.inventory.pop();},x=>{x.args.live.repository.id++;},
     x=>{x.args.live.immutable.bypass_actors=[{actor_id:23,actor_type:'Integration',bypass_mode:'always'}];},
-    x=>{x.args.live.creation.bypass_actors=[];},
     x=>{delete x.observation.immutable.bypass_actors;x.args.raw=JSON.stringify(x.observation);x.args.pin=hash(x.args.raw);},
-    x=>{x.observation.creation.bypass_actors[0].actor_id++;x.args.raw=JSON.stringify(x.observation);x.args.pin=hash(x.args.raw);},
+    x=>{x.observation.policy.immutableRulesetId++;x.args.raw=JSON.stringify(x.observation);x.args.pin=hash(x.args.raw);},
   ]){const x=administrativeFixture();mutate(x);assert.throws(()=>inspectAdministrativeLedgerSnapshot(x.args),/STOP/);}
+  const changed=administrativeFixture();changed.args.live.immutable.updated_at=new Date(changed.args.now).toISOString();
+  assert.throws(()=>inspectAdministrativeLedgerSnapshot({...changed.args,preparation:false}),/LIVE_RULE_DRIFT/);
 });
-test('N4.5 administrative observation local owner only, GET-only, bounded stable exact source, never available to store or Actions (synthetic transport)',async t=>{
-  const {f,args}=administrativeFixture(),env={ULC_N4_LEDGER_POLICY:JSON.stringify(f.policy),ULC_N4_LEDGER_POLICY_SHA256:args.policySha256,
+test('N4.5 administrative observation local owner only, GET-only, bounded stable exact source, never available to Actions (synthetic transport)',async t=>{
+  const {f,args}=administrativeFixture(),env={ULC_N4_LEDGER_RULESET_ID:'22',
     ULC_N4_LEDGER_ADMIN_TOKEN:'fixture-admin-not-real',GH_TOKEN:'fixture-read-not-real',GITHUB_ACTIONS:undefined,GITHUB_RUN_ID:undefined,CI:undefined};
   const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
@@ -781,14 +786,13 @@ test('N4.5 administrative observation local owner only, GET-only, bounded stable
     else if(url===prefix)r={...f.repository,permissions:{admin:!noAdmin}};
     else if(url===prefix+'/git/ref/heads/main')r={ref:'refs/heads/main',object:{type:'commit',sha:drift&&calls.filter(x=>x===url).length%2===0?'8'.repeat(40):args.sourceSha}};
     else if(url.startsWith(prefix+'/rulesets?'))r=f.inventory;
-    else if(url===prefix+'/rulesets/21')r=f.creation;
     else if(url===prefix+'/rulesets/22'){r=structuredClone(f.immutable);if(hidden)delete r.bypass_actors;}
     else assert.fail('foreign request');
     return new Response(JSON.stringify(r),{status:200});
   });
   try{
     const raw=await captureAdministrativeLedgerSnapshot();
-    assert.equal(calls.length,11);assert.ok(!raw.includes('fixture-admin-not-real'));
+    assert.equal(calls.length,9);assert.ok(!raw.includes('fixture-admin-not-real'));
     const r=inspectAdministrativeLedgerSnapshot({...args,raw,pin:hash(raw),now:Date.now()});
     assert.equal(r.protectedAdministrativeSnapshotMatches,true);assert.equal(r.allowsSigning,false);
     const count=calls.length;await assert.rejects(()=>verifyProtectedLedgerRules(),/ADMIN_TOKEN_FORBIDDEN/);assert.equal(calls.length,count);
@@ -800,11 +804,9 @@ test('N4.5 administrative observation local owner only, GET-only, bounded stable
     calls.length=0;drift=true;await assert.rejects(()=>captureAdministrativeLedgerSnapshot(),/ADMIN_DRIFT/);
   }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });
-
-test('N4.5 preparation reads only current Main and public rules with ordinary token; stale or missing protected evidence stops (synthetic transport)',async t=>{
-  const {args}=administrativeFixture(),p=JSON.stringify(args.policy);
-  const env={ULC_N4_LEDGER_POLICY:p,ULC_N4_LEDGER_POLICY_SHA256:hash(p),ULC_N4_LEDGER_ADMIN_OBSERVATION:args.raw,
-    ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:args.pin,GH_TOKEN:'fixture-read-only',GITHUB_SHA:args.sourceSha,ULC_N4_LEDGER_ADMIN_TOKEN:undefined};
+test('N4.5 preparation and store read current Main and public rules with ordinary token; missing evidence or drift stops (synthetic transport)',async t=>{
+  const {args}=administrativeFixture();
+  const env={ULC_N4_LEDGER_ADMIN_OBSERVATION:args.raw,ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:args.pin,GH_TOKEN:'fixture-read-only',GITHUB_SHA:args.sourceSha,ULC_N4_LEDGER_ADMIN_TOKEN:undefined};
   const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
   const calls=[];let drift=false;
@@ -814,17 +816,16 @@ test('N4.5 preparation reads only current Main and public rules with ordinary to
     let r;if(url===base)r=args.live.repository;
     else if(url===base+'/git/ref/heads/main')r={ref:'refs/heads/main',object:{type:'commit',sha:drift&&calls.filter(x=>x===url).length%2===0?'8'.repeat(40):args.sourceSha}};
     else if(url.startsWith(base+'/rulesets?'))r=args.live.inventory;
-    else if(url===base+'/rulesets/21')r=args.live.creation;
     else if(url===base+'/rulesets/22')r=args.live.immutable;else assert.fail('foreign request');
     return new Response(JSON.stringify(r),{status:200});
   });
   try{
-    const r=await verifyPreparationRules();assert.equal(calls.length,6);
+    const r=await verifyPreparationRules();assert.equal(calls.length,5);
     assert.equal(r.protectedAdministrativeSnapshotMatches,true);assert.equal(r.liveBypassVerified,false);assert.equal(r.allowsRelease,false);
-    await assert.rejects(()=>verifyProtectedLedgerRules(),/RULESET_CONTRACT/);
+    const live=await verifyProtectedLedgerRules();assert.equal(live.exclusiveWriterVerified,false);assert.equal(live.allowsRelease,false);
     const count=calls.length;process.env.ULC_N4_LEDGER_ADMIN_TOKEN='not-allowed';
     await assert.rejects(()=>verifyPreparationRules(),/ADMIN_TOKEN_FORBIDDEN/);assert.equal(calls.length,count);delete process.env.ULC_N4_LEDGER_ADMIN_TOKEN;
-    delete process.env.ULC_N4_LEDGER_ADMIN_OBSERVATION;await assert.rejects(()=>verifyPreparationRules(),/ADMIN_SNAPSHOT_PIN/);
+    delete process.env.ULC_N4_LEDGER_ADMIN_OBSERVATION;await assert.rejects(()=>verifyPreparationRules(),/ADMIN_SNAPSHOT_PIN/);assert.equal(calls.length,count);
     process.env.ULC_N4_LEDGER_ADMIN_OBSERVATION=args.raw;
     calls.length=0;drift=true;await assert.rejects(()=>verifyPreparationRules(),/MAIN_DRIFT/);
   }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}

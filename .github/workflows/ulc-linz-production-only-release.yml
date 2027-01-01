@@ -192,9 +192,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ULC_N4_PILOT_CONFIRMATION: ${{ inputs.confirmation }}
-          ULC_N4_LEDGER_POLICY: ${{ secrets.ULC_N4_LEDGER_POLICY }}
-          ULC_N4_LEDGER_POLICY_SHA256: ${{ secrets.ULC_N4_LEDGER_POLICY_SHA256 }}
           ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
           ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
         run: |
-          node --input-type=module -e 'import {inspectProtectedPilotConfiguration} from "./tooling/ulc-linz-release-ledger-config.mjs"; try { const r=await inspectProtectedPilotConfiguration(); if (!r.publicRulesMatchPolicy || !r.protectedAdministrativeSnapshotMatches || !r.workflowTriggerInventoryVerified || r.continuousAdministrativeStateVerified || r.writerCapabilityVerified || r.allowsSigning || r.allowsRelease) throw Error(); console.log("N4_PROTECTED_PILOT_CONFIGURATION_PASS"); } catch { console.error("N4_PROTECTED_PILOT_CONFIGURATION_STOP"); process.exitCode=1; }'
+          node --input-type=module -e 'import {inspectProtectedPilotConfiguration} from "./tooling/ulc-linz-release-ledger-config.mjs"; try { const r=await inspectProtectedPilotConfiguration(); if (!r.publicRulesMatchPolicy || !r.protectedAdministrativeSnapshotMatches || !r.workflowTriggerInventoryVerified || r.continuousAdministrativeStateVerified || r.exclusiveWriterVerified || r.writerCapabilityVerified || r.allowsSigning || r.allowsRelease) throw Error(); console.log("N4_PROTECTED_PILOT_CONFIGURATION_PASS"); } catch { console.error("N4_PROTECTED_PILOT_CONFIGURATION_STOP"); process.exitCode=1; }'

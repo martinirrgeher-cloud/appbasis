@@ -19,26 +19,22 @@ const pattern='refs/tags/ulc-n4-*';
 export function parseLedgerConfiguration(raw,pin){
   stop(typeof raw==='string'&&Buffer.byteLength(raw)<=4096&&hex(pin)&&hash(raw)===pin,'POLICY_PIN');
   let p;try{p=JSON.parse(raw);}catch{stop(false,'POLICY_JSON');}
-  stop(JSON.stringify(p)===raw&&keys(p,['format','creationRulesetId','immutableRulesetId','writerAppId'])&&
-    p.format==='ulc-n45-ledger-config-v1'&&[p.creationRulesetId,p.immutableRulesetId,p.writerAppId].every(id)&&
-    p.creationRulesetId!==p.immutableRulesetId,'POLICY_FIELDS');
+  stop(JSON.stringify(p)===raw&&keys(p,['format','immutableRulesetId'])&&
+    p.format==='ulc-n45-ledger-config-v2'&&id(p.immutableRulesetId),'POLICY_FIELDS');
   return p;
 }
-export function inspectLedgerRules({policy,repository,inventory,creation,immutable}){
+export function inspectLedgerRules({policy,repository,inventory,immutable}){
   stop(repository?.id===1331284462&&repository.full_name===REPO&&repository.private===false,'REPOSITORY');
   stop(Array.isArray(inventory)&&inventory.length<100&&inventory.every(x=>id(x?.id))&&new Set(inventory.map(x=>x.id)).size===inventory.length,'INVENTORY');
   const tags=inventory.filter(x=>x.target==='tag');
-  stop(tags.length===2&&tags.every(x=>x.enforcement==='active'&&x.source_type==='Repository'&&x.source===REPO)&&
-    tags.some(x=>x.id===policy.creationRulesetId)&&tags.some(x=>x.id===policy.immutableRulesetId),'TAG_RULESETS');
-  const check=(r,rid,types,bypass)=>{
-    stop(r?.id===rid&&r.target==='tag'&&r.source_type==='Repository'&&r.source===REPO&&r.enforcement==='active'&&
-      isDeepStrictEqual(r.conditions,{ref_name:{exclude:[],include:[pattern]}})&&
-      Array.isArray(r.rules)&&r.rules.every(x=>keys(x,['type']))&&
-      isDeepStrictEqual(r.rules.map(x=>x.type).sort(),types)&&isDeepStrictEqual(r.bypass_actors,bypass),'RULESET_CONTRACT');
-  };
-  check(creation,policy.creationRulesetId,['creation'],[{actor_id:policy.writerAppId,actor_type:'Integration',bypass_mode:'always'}]);
-  check(immutable,policy.immutableRulesetId,['deletion','update'],[]);
-  return {rulesetMatchesPolicy:true,writerCapabilityVerified:false,protectedRetentionVerified:false,allowsSigning:false,allowsRelease:false};
+  stop(tags.length===1&&tags[0].enforcement==='active'&&tags[0].source_type==='Repository'&&tags[0].source===REPO&&
+    tags[0].id===policy.immutableRulesetId,'TAG_RULESETS');
+  const r=immutable;
+  stop(r?.id===policy.immutableRulesetId&&r.target==='tag'&&r.source_type==='Repository'&&r.source===REPO&&r.enforcement==='active'&&
+    isDeepStrictEqual(r.conditions,{ref_name:{exclude:[],include:[pattern]}})&&
+    Array.isArray(r.rules)&&r.rules.every(x=>keys(x,['type']))&&
+    isDeepStrictEqual(r.rules.map(x=>x.type).sort(),['deletion','update'])&&isDeepStrictEqual(r.bypass_actors,[]),'RULESET_CONTRACT');
+  return {rulesetMatchesPolicy:true,exclusiveWriterVerified:false,writerCapabilityVerified:false,protectedRetentionVerified:false,allowsSigning:false,allowsRelease:false};
 }
 async function get(path,token){
   let r;try{r=await fetch(path==='/user'?'https://api.github.com/user':API+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000),headers:{
@@ -51,17 +47,9 @@ async function get(path,token){
 }
 function requiredToken(token){stop(typeof token==='string'&&token.length>0&&token.length<=4096,'TOKEN');return token;}
 async function readRules(p,token){
-  const [repository,inventory,creation,immutable]=await Promise.all([get('',token),get('/rulesets?per_page=100&page=1&includes_parents=true',token),
-    get('/rulesets/'+p.creationRulesetId,token),get('/rulesets/'+p.immutableRulesetId,token)]);
-  return {policy:p,repository,inventory,creation,immutable};
-}
-// The original live store must STILL obtain actual full bypass fields. A
-// preparation snapshot cannot substitute for them or authorize a write.
-export async function verifyProtectedLedgerRules(){
-  const e=process.env;
-  stop(e.ULC_N4_LEDGER_ADMIN_TOKEN===undefined,'ADMIN_TOKEN_FORBIDDEN');
-  const p=parseLedgerConfiguration(e.ULC_N4_LEDGER_POLICY,e.ULC_N4_LEDGER_POLICY_SHA256);
-  return inspectLedgerRules(await readRules(p,requiredToken(e.GH_TOKEN)));
+  const [repository,inventory,immutable]=await Promise.all([get('',token),get('/rulesets?per_page=100&page=1&includes_parents=true',token),
+    get('/rulesets/'+p.immutableRulesetId,token)]);
+  return {policy:p,repository,inventory,immutable};
 }
 function projectRepository(r){return {id:r?.id,full_name:r?.full_name,private:r?.private};}
 function projectInventory(rows){
@@ -76,7 +64,7 @@ function projectRule(r){
 function fullRule(r){return {...projectRule(r),bypass_actors:r.bypass_actors};}
 function administrativeState(data){
   inspectLedgerRules(data);
-  return {repository:projectRepository(data.repository),inventory:projectInventory(data.inventory),creation:fullRule(data.creation),immutable:fullRule(data.immutable)};
+  return {repository:projectRepository(data.repository),inventory:projectInventory(data.inventory),immutable:fullRule(data.immutable)};
 }
 async function mainSha(token){
   const r=await get('/git/ref/heads/main',token);
@@ -90,8 +78,9 @@ async function mainSha(token){
 export async function captureAdministrativeLedgerSnapshot(){
   const e=process.env;
   stop(!e.GITHUB_ACTIONS&&!e.GITHUB_RUN_ID&&!e.CI,'ADMIN_LOCAL_ONLY');
-  const token=requiredToken(e.ULC_N4_LEDGER_ADMIN_TOKEN),pin=e.ULC_N4_LEDGER_POLICY_SHA256,
-    p=parseLedgerConfiguration(e.ULC_N4_LEDGER_POLICY,pin);
+  const token=requiredToken(e.ULC_N4_LEDGER_ADMIN_TOKEN),rid=Number(e.ULC_N4_LEDGER_RULESET_ID);
+  stop(/^[1-9][0-9]*$/.test(e.ULC_N4_LEDGER_RULESET_ID??'')&&id(rid),'RULESET_ID');
+  const p={format:'ulc-n45-ledger-config-v2',immutableRulesetId:rid};
   const started=Date.now(),who=await get('/user',token);
   stop(who?.id===237611517&&who.login==='martinirrgeher-cloud'&&who.type==='User','ADMIN_OWNER');
   const sourceSha=await mainSha(token),first=await readRules(p,token);
@@ -100,42 +89,51 @@ export async function captureAdministrativeLedgerSnapshot(){
   stop(second.repository?.permissions?.admin===true&&isDeepStrictEqual(state,administrativeState(second))&&
     await mainSha(token)===sourceSha,'ADMIN_DRIFT');
   const now=Date.now();stop(now>=started&&now-started<=60000,'ADMIN_DURATION');
-  return JSON.stringify({format:'ulc-n45-admin-ledger-observation-v1',sourceSha,policySha256:pin,observedAt:new Date(now).toISOString(),...state});
+  return JSON.stringify({format:'ulc-n45-admin-ledger-observation-v2',sourceSha,policy:p,observedAt:new Date(now).toISOString(),...state});
 }
-/** Only matches a protected owner-supplied snapshot against current visible
- * fields. The pin authenticates the protected input boundary, not a signature
- * or continuous hidden bypass state. A missing live bypass field is never
- * represented as an empty list. No write path consumes this result.
+/** One-time independent administrative baseline. For ordinary releases it is
+ * reused only while the same live visible rule revision and policy match.
+ * The initial preparation additionally requires exact source and freshness.
+ * Hidden bypass state is NOT continuously verified and the ordinary token
+ * does NOT have an exclusive identity. This is the single-owner contract.
  */
-export function inspectAdministrativeLedgerSnapshot({raw,pin,policy,policySha256,sourceSha,now,live}){
-  stop(typeof raw==='string'&&Buffer.byteLength(raw)<=16384&&hex(pin)&&hash(raw)===pin&&hex(policySha256)&&sha(sourceSha)&&Number.isSafeInteger(now),'ADMIN_SNAPSHOT_PIN');
+function parseObservation(raw,pin,now){
+  stop(typeof raw==='string'&&Buffer.byteLength(raw)<=16384&&hex(pin)&&hash(raw)===pin&&Number.isSafeInteger(now),'ADMIN_SNAPSHOT_PIN');
   let s;try{s=JSON.parse(raw);}catch{stop(false,'ADMIN_SNAPSHOT_JSON');}
-  stop(JSON.stringify(s)===raw&&keys(s,['format','sourceSha','policySha256','observedAt','repository','inventory','creation','immutable'])&&
-    s.format==='ulc-n45-admin-ledger-observation-v1'&&s.sourceSha===sourceSha&&s.policySha256===policySha256&&
-    stamp(s.observedAt)&&Date.parse(s.observedAt)<=now&&now-Date.parse(s.observedAt)<=MAX_AGE,'ADMIN_SNAPSHOT_CONTEXT');
-  stop(isDeepStrictEqual(administrativeState({policy,...s}),{repository:s.repository,inventory:s.inventory,creation:s.creation,immutable:s.immutable}),'ADMIN_SNAPSHOT_FIELDS');
-  stop([s.creation,s.immutable].every(r=>Date.parse(r.updated_at)<=Date.parse(s.observedAt)),'ADMIN_SNAPSHOT_REVISION');
+  stop(JSON.stringify(s)===raw&&keys(s,['format','sourceSha','policy','observedAt','repository','inventory','immutable'])&&
+    s.format==='ulc-n45-admin-ledger-observation-v2'&&sha(s.sourceSha)&&stamp(s.observedAt)&&Date.parse(s.observedAt)<=now,'ADMIN_SNAPSHOT_CONTEXT');
+  const rawPolicy=JSON.stringify(s.policy),policy=parseLedgerConfiguration(rawPolicy,hash(rawPolicy));
+  stop(isDeepStrictEqual(administrativeState({policy,...s}),{repository:s.repository,inventory:s.inventory,immutable:s.immutable}),'ADMIN_SNAPSHOT_FIELDS');
+  stop(Date.parse(s.immutable.updated_at)<=Date.parse(s.observedAt),'ADMIN_SNAPSHOT_REVISION');
+  return s;
+}
+export function inspectAdministrativeLedgerSnapshot({raw,pin,sourceSha,now,live,preparation=true}){
+  stop(sha(sourceSha),'SOURCE_SHA');
+  const s=parseObservation(raw,pin,now);
+  if(preparation)stop(s.sourceSha===sourceSha&&now-Date.parse(s.observedAt)<=MAX_AGE,'ADMIN_SNAPSHOT_CONTEXT');
   stop(isDeepStrictEqual(projectRepository(live.repository),s.repository)&&isDeepStrictEqual(projectInventory(live.inventory),s.inventory),'LIVE_INVENTORY_DRIFT');
-  for(const key of ['creation','immutable']){
-    const {bypass_actors,...visible}=s[key],r=live[key];
-    stop(isDeepStrictEqual(projectRule(r),visible),'LIVE_RULE_DRIFT');
-    if(Object.hasOwn(r,'bypass_actors'))stop(isDeepStrictEqual(r.bypass_actors,bypass_actors),'LIVE_BYPASS_DRIFT');
-  }
+  const {bypass_actors,...visible}=s.immutable,r=live.immutable;
+  stop(isDeepStrictEqual(projectRule(r),visible),'LIVE_RULE_DRIFT');
+  if(Object.hasOwn(r,'bypass_actors'))stop(isDeepStrictEqual(r.bypass_actors,bypass_actors),'LIVE_BYPASS_DRIFT');
   return {publicRulesMatchPolicy:true,protectedAdministrativeSnapshotMatches:true,
-    liveBypassVerified:['creation','immutable'].every(k=>Object.hasOwn(live[k],'bypass_actors')),
-    continuousAdministrativeStateVerified:false,writerCapabilityVerified:false,protectedRetentionVerified:false,
+    liveBypassVerified:Object.hasOwn(r,'bypass_actors'),continuousAdministrativeStateVerified:false,
+    exclusiveWriterVerified:false,writerCapabilityVerified:false,protectedRetentionVerified:false,
     allowsSigning:false,allowsRelease:false};
 }
-export async function verifyPreparationRules(){
+async function verifyCurrentRules(preparation){
   const e=process.env;
   stop(e.ULC_N4_LEDGER_ADMIN_TOKEN===undefined,'ADMIN_TOKEN_FORBIDDEN');
-  const token=requiredToken(e.GH_TOKEN),p=parseLedgerConfiguration(e.ULC_N4_LEDGER_POLICY,e.ULC_N4_LEDGER_POLICY_SHA256);
+  const token=requiredToken(e.GH_TOKEN),raw=e.ULC_N4_LEDGER_ADMIN_OBSERVATION,pin=e.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256;
+  const s=parseObservation(raw,pin,Date.now());
   stop(await mainSha(token)===e.GITHUB_SHA,'MAIN_DRIFT');
-  const live=await readRules(p,token);
+  const live=await readRules(s.policy,token);
   stop(await mainSha(token)===e.GITHUB_SHA,'MAIN_DRIFT');
-  return inspectAdministrativeLedgerSnapshot({raw:e.ULC_N4_LEDGER_ADMIN_OBSERVATION,pin:e.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256,
-    policy:p,policySha256:e.ULC_N4_LEDGER_POLICY_SHA256,sourceSha:e.GITHUB_SHA,now:Date.now(),live});
+  return inspectAdministrativeLedgerSnapshot({raw,pin,sourceSha:e.GITHUB_SHA,now:Date.now(),live,preparation});
 }
+export async function verifyPreparationRules(){return verifyCurrentRules(true);}
+// Same read-only fence before each store operation; an old baseline is not
+// a grant. Any visible rule revision drift requires fresh owner observation.
+export async function verifyProtectedLedgerRules(){return verifyCurrentRules(false);}
 /** Inspect all parsed triggers, conservatively rejecting any create or
  * unfiltered/tag-capable push. Unknown trigger shapes stop, not pass.
  */
@@ -197,7 +195,7 @@ export async function inspectProtectedPilotConfiguration(){
     e.GITHUB_WORKFLOW_REF===REPO+'/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main'&&
     e.GITHUB_JOB==='n4-pilot-preparation'&&e.ULC_N4_PILOT_CONFIRMATION==='ULC-N4-PILOT-PREPARE:'+e.GITHUB_SHA,'CONTEXT');
   const trigger=inspectLedgerWorkflowTriggers(loadWorkflowTriggers()),rules=await verifyPreparationRules();
-  return {format:'ulc-n45-protected-preparation-v2',sourceSha:e.GITHUB_SHA,...trigger,...rules,
+  return {format:'ulc-n45-protected-preparation-v3',sourceSha:e.GITHUB_SHA,...trigger,...rules,
     signatureVerified:false,providerUploadVerified:false,deploymentAuthorized:false};
 }
 
