@@ -5,6 +5,7 @@
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs,deriveCoordinatedDispatchGrant} from "./ulc-linz-release-signing-provision.mjs";
+import {parseN46Confirmation} from './ulc-linz-release-n46-protocol.mjs';
 import {parseSigningPolicy,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462,OWNER="martinirrgeher-cloud",OWNER_ID=237611517;
@@ -184,14 +185,16 @@ export function inspectCoordinatedDispatchApproval({environment,records,inputs,n
     e.GITHUB_SHA===e.GITHUB_WORKFLOW_SHA&&e.GITHUB_JOB==='n4-release-signing'&&hex(e.ULC_N4_SIGNING_INTENT_SHA256),'DISPATCH_CONTEXT');
   stop(e.ULC_N4_SIGNING_APPROVAL_CHANNEL===undefined&&e.ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256===undefined&&
     e.ULC_N4_PRIVATE_SIGNING_GRANT===undefined&&e.ULC_N4_PRIVATE_SIGNING_GRANT_SHA256===undefined,'FOREIGN_APPROVAL_MODE');
-  const title='ULC-N4-RELEASE-SIGN:'+e.GITHUB_SHA+':'+e.ULC_N4_SIGNING_INTENT_SHA256;
-  stop(environment.ULC_N4_RELEASE_SIGNING_CONFIRMATION===title&&records?.run?.display_title===title,'OWNER_DISPATCH_PIN');
+  const baseTitle='ULC-N4-RELEASE-SIGN:'+e.GITHUB_SHA+':'+e.ULC_N4_SIGNING_INTENT_SHA256;
+  const title=environment.ULC_N4_RELEASE_SIGNING_CONFIRMATION,mode=parseN46Confirmation(title,e.GITHUB_SHA);
+  stop((title===baseTitle||mode?.mode==='sign'&&mode.intentSha256===e.ULC_N4_SIGNING_INTENT_SHA256)&&records?.run?.display_title===title,'OWNER_DISPATCH_PIN');
   const grant=deriveCoordinatedDispatchGrant({environment:e,legacyObservation:inputs.legacyObservation,now});
   const unsigned=inspectProvisionedSigningInputs({...inputs,environment:grant.provision,now});
   const p=grant.policy,legacy=active(p.legacySigner,p.legacyObservedAt,records,now),build=active(p.buildSigner,p.buildIssuedAt,records,now);
   stop(legacy.runId===build.runId&&legacy.jobId===build.jobId&&unsigned.runId===legacy.runId,'DISPATCH_RUN_BINDING');
   const receipt={format:'ulc-n46-dispatch-receipt-v1',intentSha256:unsigned.intentSha256,grantSha256:unsigned.grantSha256,
     policySha256:unsigned.policySha256,ownerId:OWNER_ID,createdAt:records.run.created_at,dispatchSha256:hash(title),
+    ...(mode?{preparationRunId:mode.preparationRunId,candidatePackageSha256:mode.packageSha256}:{}),
     legacyRunId:legacy.runId,legacyJobId:legacy.jobId,buildRunId:build.runId,buildJobId:build.jobId};
   return {format:'ulc-n46-dispatch-delivery-v1',receipt,receiptSha256:hash(JSON.stringify(receipt)),unsigned,
     approvalExpiresAt:grant.approvalExpiresAt,policyJson:JSON.stringify(p),intentJson:e.ULC_N4_SIGNING_INTENT,

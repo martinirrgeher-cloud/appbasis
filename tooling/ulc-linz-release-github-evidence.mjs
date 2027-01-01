@@ -409,7 +409,7 @@ export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,bu
   const [legacyRecords,buildRecords]=await Promise.all([readRun(prepared.legacy.signer.runId),readRun(prepared.build.signer.runId)]);
   const evidence=inspectSignerRun({prepared,legacy,build,records:{legacy:legacyRecords,build:buildRecords},now:Date.now()});
   if(dispatchReceipt!==undefined){
-    const title='ULC-N4-RELEASE-SIGN:'+prepared.legacy.signer.identity.controllerSha+':'+dispatchReceipt.intentSha256;
+    const title='ULC-N4-RELEASE-SIGN:'+prepared.legacy.signer.identity.controllerSha+':'+dispatchReceipt.intentSha256+(dispatchReceipt.preparationRunId!==undefined?':'+dispatchReceipt.preparationRunId+':'+dispatchReceipt.candidatePackageSha256:'');
     stop(dispatchReceipt.format==='ulc-n46-dispatch-receipt-v1'&&isCoordinatedReleaseSigner(prepared.legacy.signer)&&
       createHash('sha256').update(title).digest('hex')===dispatchReceipt.dispatchSha256&&
       [legacyRecords.run,buildRecords.run].every(run=>run.display_title===title&&run.created_at===dispatchReceipt.createdAt&&run.actor.id===dispatchReceipt.ownerId)&&

@@ -435,3 +435,48 @@ and next-predecessor selection. These must be tested together; do not
 relax the existing production guard or enable provider mutation on the
 basis of these synthetic proofs. No configuration or live change has
 been performed.
+
+### N4.6 first-successor workflow integration
+
+This section supersedes the earlier "workflow remains unchanged" statement.
+The existing protected Production-only workflow now has three independently
+owner-dispatched modes, sharing its original concurrency lane and environment:
+
+1. `ULC-N4-RELEASE-PREPARE:<main>`: reuse the exact reviewed source, backup,
+   restore and live admission; capture the actual production Wrangler dry-run
+   multipart bytes and compare JS parity to the offline Stage build. Retain
+   the proposed unsigned candidate as an authenticated encrypted artifact.
+   No provider writes or signing.
+2. `ULC-N4-RELEASE-SIGN:<main>:<intent-sha256>:<preparation-run-id>:<candidate-package-sha256>`:
+   exact prior successful job and encrypted candidate readback, live anchor
+   observation, single reservation, separately verified retained reservation,
+   immutable sign-start, two keyless attestations and encrypted signed package.
+   No upload or activation. The exact next confirmation is in the successful
+   run's summary.
+3. `ULC-N4-RELEASE-APPLY:<main>:<signer-run-id>:<signed-package-sha256>`:
+   independently verify the completed signer run and both signatures; repeat
+   source, backup, restore and live preflight. Never rebuild. Use the exact
+   signed public multipart artifact with the transient protected auth secret,
+   read back every uploaded module and the immutable live configuration,
+   activate exactly the new verified version at 100%, observe native live
+   database/schema/ACL and source, attest the final receipt, retain and
+   independently read back the encrypted receipt package, create the
+   cutover digest tag and publish/read back the generic release deployment
+   receipt. No new workflow or migration is introduced.
+
+All private artifacts use separate authenticated encryption domains and
+the existing protected retention key. Artifact retention is 30 days;
+missing evidence, drift, repeated dispatch or unknown mutation outcomes
+stop. The recovery journal is scrubbed. The protected bootstrap policy
+must independently bind the exact reviewed Main controller SHA and live
+legacy source/version; configuring or updating it is a separate operation.
+
+Scope: this is the **first legacy-to-generic Worker-only successor**.
+The historical legacy release and separate migration modes remain separate.
+The old automatic source admission cannot yet select an already-generic
+receipt as the predecessor of another release; absence of eligible legacy
+proof stops rather than falling back. Do not claim repeatable generic
+successor operation, or enable any genuine provider/signature operation
+on the basis of local synthetic tests alone. Existing CI must validate
+the exact changed head, followed by the agreed security review and
+separate live approvals.

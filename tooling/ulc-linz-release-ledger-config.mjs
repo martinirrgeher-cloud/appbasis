@@ -227,13 +227,13 @@ export function inspectSigningPilotPreparationEvidence({run,inventory,preparatio
     stamp(run.created_at)&&stamp(run.updated_at)&&Date.parse(run.created_at)<=Date.parse(run.updated_at)&&
     Date.parse(run.updated_at)<=now,'PILOT_PREPARATION_RUN');
   const jobs=inventory?.jobs;
-  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&[2,3].includes(jobs.length)&&
+  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&[2,3,5].includes(jobs.length)&&
     new Set(jobs.map(j=>j.id)).size===jobs.length&&new Set(jobs.map(j=>j.name)).size===jobs.length&&
     jobs.every(j=>id(j.id)&&j.run_id===preparationRunId&&j.head_sha===observationSourceSha&&j.run_attempt===1&&j.status==='completed'),
     'PILOT_PREPARATION_JOBS');
   const prep=jobs.find(j=>j.name==='n4-pilot-preparation');
   stop(prep?.conclusion==='success'&&Array.isArray(prep.steps)&&prep.steps.length<=100&&
-    jobs.filter(j=>j!==prep).every(j=>['production-only-worker','n4-signing-pilot'].includes(j.name)&&j.conclusion==='skipped'&&Array.isArray(j.steps)&&j.steps.length===0)&&
+    jobs.filter(j=>j!==prep).every(j=>(jobs.length===5?['production-only-worker','n4-signing-pilot','n4-release-signing','n4-production-apply']:['production-only-worker','n4-signing-pilot']).includes(j.name)&&j.conclusion==='skipped'&&Array.isArray(j.steps)&&j.steps.length===0)&&
     jobs.some(j=>j.name==='production-only-worker'),'PILOT_PREPARATION_JOBS');
   let last=0;
   for(const name of ['Require independent owner preparation GO before protected input access','Verify protected ledger configuration and tag triggers (no signature)']){

@@ -21,7 +21,7 @@ const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Obj
 const equal=(a,b,why)=>stop(isDeepStrictEqual(a,b),why);
 
 const releaseWorkflow=".github/workflows/ulc-linz-production-only-release.yml";
-const skippedReleaseJobs=["n4-pilot-preparation","n4-signing-pilot","production-only-worker"];
+const skippedReleaseJobs=["n4-pilot-preparation","n4-production-apply","n4-signing-pilot","production-only-worker"];
 const releaseSigningJob="n4-release-signing";
 const releaseApprovalStep="Reserve protected release signing";
 const releaseSigningSteps={legacy:"Attest approved legacy anchor",build:"Attest approved public build"};

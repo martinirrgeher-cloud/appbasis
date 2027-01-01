@@ -54,14 +54,14 @@ function inspectReservation(raw,pin,inputs,now){
     time(r.approvalPostedAt??r.reservedAt)<=now&&time(r.approvalPostedAt??r.reservedAt)<time(r.approvalExpiresAt),'RESERVATION');
   const a=r.approvalReceipt;
   if(r.format==='ulc-n45-reservation-v1')stop(a.format==='ulc-n45-approval-receipt-v2'&&time(r.approvalPostedAt)===Date.parse(a.createdAt),'RETENTION_TIME');
-  else if(r.format==='ulc-n46-reservation-v1')stop(keys(a,['format','intentSha256','grantSha256','policySha256','ownerId','createdAt','dispatchSha256','legacyRunId','legacyJobId','buildRunId','buildJobId'])&&
-    a.format==='ulc-n46-dispatch-receipt-v1'&&a.ownerId===237611517&&hex(a.dispatchSha256)&&time(r.approvalPostedAt)===Date.parse(a.createdAt),'DISPATCH_RECEIPT');
+  else if(r.format==='ulc-n46-reservation-v1')stop(keys(a,['format','intentSha256','grantSha256','policySha256','ownerId','createdAt','dispatchSha256',...(a.preparationRunId!==undefined?['preparationRunId','candidatePackageSha256']:[]),'legacyRunId','legacyJobId','buildRunId','buildJobId'])&&
+    a.format==='ulc-n46-dispatch-receipt-v1'&&a.ownerId===237611517&&hex(a.dispatchSha256)&&(a.preparationRunId===undefined||id(a.preparationRunId)&&hex(a.candidatePackageSha256))&&time(r.approvalPostedAt)===Date.parse(a.createdAt),'DISPATCH_RECEIPT');
   else stop(a.format==='ulc-n44g-approval-receipt-v1','RECEIPT_FORMAT');
   const reconstructed=readProvisionedSigningPolicy({ULC_N4_SIGNING_INTENT:r.intentJson,ULC_N4_SIGNING_INTENT_SHA256:a.intentSha256,
     ULC_N4_SIGNING_GRANT:r.grantJson,ULC_N4_SIGNING_GRANT_SHA256:a.grantSha256});
   stop(reconstructed.policyBytes.equals(Buffer.from(r.policyJson))&&reconstructed.expectedPolicySha256===a.policySha256&&
     JSON.parse(r.grantJson).approvalExpiresAt===r.approvalExpiresAt&&
-    (r.format==='ulc-n46-reservation-v1'?hash('ULC-N4-RELEASE-SIGN:'+JSON.parse(r.policyJson).legacySigner.identity.controllerSha+':'+a.intentSha256)===a.dispatchSha256:
+    (r.format==='ulc-n46-reservation-v1'?hash('ULC-N4-RELEASE-SIGN:'+JSON.parse(r.policyJson).legacySigner.identity.controllerSha+':'+a.intentSha256+(a.preparationRunId!==undefined?':'+a.preparationRunId+':'+a.candidatePackageSha256:''))===a.dispatchSha256:
     hash(r.format==='ulc-n45-reservation-v1'?'ULC_N4_SIGNING_APPROVAL_V2\n'+a.grantSha256:'ULC_N4_SIGNING_APPROVAL_V1\n'+JSON.stringify({format:'ulc-n44g-owner-approval-v1',grantJson:r.grantJson,grantSha256:a.grantSha256}))===a.bodySha256),
     'RETAINED_GRANT');
   const p=Buffer.from(r.policyJson),policy=parseSigningPolicy(p,r.approvalReceipt.policySha256);
@@ -336,4 +336,59 @@ export async function prepareProtectedFinalUpload({inputs,legacyBundleBytes,buil
     stop(Date.now()<time(policy.buildExpiresAt),'BUILD_EXPIRED');
     return {...request,readbackSha256,uploadStartSha256,...none};
   }catch(e){request.body.fill(0);throw e;}
+}
+
+/** One-time activation fence. The real production controller separately
+ * verifies exact uploaded module bytes, backups, restore, live and source.
+ * This adapter performs an additional independent native legacy observation.
+ */
+export async function startProtectedFinalActivation({inputs,uploadedWorkerVersion,readbackSha256,uploadStartSha256,observationInputs}){
+  stop(process.env.GITHUB_JOB==='n4-production-apply'&&process.env.ULC_N4_FINAL_RETENTION_MODE==='N46-ENCRYPTED-ARTIFACT'&&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(uploadedWorkerVersion),'ACTIVATION_CONTEXT');
+  const store=protectedFinalStore(),anchor=process.env.ULC_N4_FINAL_LEGACY_ANCHOR_SHA256,pin=process.env.ULC_N4_FINAL_RESERVATION_SHA256;
+  const raw=await readProtectedRetention(store,anchor,pin),{r,policy}=inspectReservation(raw,pin,inputs,Date.now());
+  const baseline=parseLegacyTransitionSubject(inputs.legacyAnchorBytes);
+  const {observeLegacyTransition}=await import('./ulc-linz-release-transition.mjs');
+  const live=await observeLegacyTransition(observationInputs);
+  stop(live.legacyLedgerReadVerified===true&&live.liveReadVerified===true&&live.subjectBytes.equals(inputs.legacyAnchorBytes)&&
+    uploadedWorkerVersion!==baseline.legacy.activeWorkerVersion,'ACTIVATION_LIVE_DRIFT');
+  stop(await store.readDigest(stageKey(anchor,'readback'))===readbackSha256,'READBACK_PIN');
+  const upload=bytes(phase('ulc-n44h-upload-start-v1',anchor,readbackSha256,{workerArtifactSha256:r.workerArtifactSha256,expectedLegacyVersion:baseline.legacy.activeWorkerVersion}));
+  await readRetainedExact(store,stageKey(anchor,'upload-start'),uploadStartSha256,upload);
+  stop(Date.now()<time(policy.buildExpiresAt),'BUILD_EXPIRED');
+  const activationSha256=await create(store,stageKey(anchor,'activation-start'),phase('ulc-n44h-activation-start-v1',anchor,uploadStartSha256,
+    {uploadedWorkerVersion,expectedLegacyVersion:baseline.legacy.activeWorkerVersion}));
+  stop(Date.now()<time(policy.buildExpiresAt),'BUILD_EXPIRED');
+  return {kind:'ulc-first-successor-legacy-link-v1',legacyAnchorSha256:anchor,reservationSha256:pin,
+    approvalReceiptSha256:r.approvalReceiptSha256,readbackSha256,uploadStartSha256,activationSha256};
+}
+export function canonicalN46Receipt({candidate,predecessor,activeWorkerVersion,runId,recordedAt}){
+  stop(keys(predecessor,['kind','legacyAnchorSha256','reservationSha256','approvalReceiptSha256','readbackSha256','uploadStartSha256','activationSha256'])&&
+    predecessor.kind==='ulc-first-successor-legacy-link-v1'&&Object.entries(predecessor).every(([k,v])=>k==='kind'||hex(v))&&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(activeWorkerVersion)&&id(runId)&&Number.isFinite(time(recordedAt)),'FINAL_RECEIPT');
+  const previousReceiptSha256=hash(bytes(predecessor));
+  const receipt={kind:'ulc-release-receipt-v1',...releaseBuildIdentity(candidate),activeWorkerVersion,previousReceiptSha256,runId,recordedAt};
+  const receiptBytes=bytes(receipt),receiptSha256=hash(receiptBytes);
+  return {receipt,receiptBytes,receiptSha256,predecessorSha256:previousReceiptSha256,
+    predicate:{kind:receipt.kind,receiptSha256,sourceSha:receipt.sourceSha,targetSha256:receipt.targetSha256,runId,recordedAt}};
+}
+export async function commitProtectedFinalCutover({inputs,predecessor,receiptBytes,receiptBundleBytes}){
+  stop(process.env.GITHUB_JOB==='n4-production-apply'&&process.env.ULC_N4_FINAL_RETENTION_MODE==='N46-ENCRYPTED-ARTIFACT','CUTOVER_CONTEXT');
+  const store=protectedFinalStore(),anchor=process.env.ULC_N4_FINAL_LEGACY_ANCHOR_SHA256,pin=process.env.ULC_N4_FINAL_RESERVATION_SHA256;
+  const raw=await readProtectedRetention(store,anchor,pin),{r,policy}=inspectReservation(raw,pin,inputs,Date.now());
+  const receipt=parse(receiptBytes,hash(receiptBytes)),baseline=parseLegacyTransitionSubject(inputs.legacyAnchorBytes);
+  stop(predecessor.legacyAnchorSha256===anchor&&predecessor.reservationSha256===pin&&predecessor.approvalReceiptSha256===r.approvalReceiptSha256&&
+    receipt.runId===Number(process.env.GITHUB_RUN_ID)&&receipt.activeWorkerVersion!==baseline.legacy.activeWorkerVersion,'CUTOVER_BINDING');
+  const canon=canonicalN46Receipt({candidate:policy.candidate,predecessor,activeWorkerVersion:receipt.activeWorkerVersion,runId:receipt.runId,recordedAt:receipt.recordedAt});
+  stop(canon.receiptBytes.equals(receiptBytes)&&time(receipt.recordedAt)<=Date.now(),'RECEIPT_DRIFT');
+  const activation=bytes(phase('ulc-n44h-activation-start-v1',anchor,predecessor.uploadStartSha256,
+    {uploadedWorkerVersion:receipt.activeWorkerVersion,expectedLegacyVersion:baseline.legacy.activeWorkerVersion}));
+  await readRetainedExact(store,stageKey(anchor,'activation-start'),predecessor.activationSha256,activation);
+  stop(await store.readDigest(stageKey(anchor,'upload-start'))===predecessor.uploadStartSha256&&
+    await store.readDigest(stageKey(anchor,'readback'))===predecessor.readbackSha256,'CUTOVER_CHAIN');
+  const {verifyStandaloneReleaseReceipt}=await import('./ulc-linz-release-attested-inputs.mjs');
+  verifyStandaloneReleaseReceipt({receiptBytes,receiptBundleBytes,trust:{workflowPath:policy.legacySigner.identity.workflowPath,controllerSha:receipt.sourceSha},expectedPredicate:canon.predicate});
+  const cutoverSha256=await create(store,stageKey(anchor,'cutover'),phase('ulc-n44h-first-successor-cutover-v1',anchor,predecessor.activationSha256,
+    {predecessor,predecessorSha256:canon.predecessorSha256,receipt,receiptSha256:canon.receiptSha256}));
+  return {receipt,receiptSha256:canon.receiptSha256,cutoverSha256,signatureVerified:true};
 }

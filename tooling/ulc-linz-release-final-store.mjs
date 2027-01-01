@@ -17,7 +17,7 @@ export function protectedFinalStore(){
   const token=process.env.GH_TOKEN,controller=process.env.GITHUB_WORKFLOW_SHA;
   const job=process.env.GITHUB_JOB,confirmation=process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION;
   const reservationOnly=job==='n4-release-signing'&&confirmation==='PROTECTED-ULC-N4-RESERVE-ONLY';
-  const production=job==='production-only-worker'&&confirmation==='PROTECTED-ULC-N4-LEDGER-ONLY';
+  const production=(job==='production-only-worker'||job==='n4-production-apply'&&process.env.ULC_N4_FINAL_RETENTION_MODE==='N46-ENCRYPTED-ARTIFACT')&&confirmation==='PROTECTED-ULC-N4-LEDGER-ONLY';
   const allowedKey=key=>keyOK(key)&&(!reservationOnly||key.endsWith('-reservation')||key.endsWith('-sign-start'));
   stop(typeof token==='string'&&token.length>0&&token.length<=4096&&sha(controller)&&process.env.GITHUB_REPOSITORY==='martinirrgeher-cloud/appbasis'&&
     process.env.GITHUB_REF==='refs/heads/main'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch'&&process.env.GITHUB_RUN_ATTEMPT==='1'&&

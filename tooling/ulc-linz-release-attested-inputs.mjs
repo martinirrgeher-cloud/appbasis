@@ -220,3 +220,19 @@ export function verifySigningPilotAttestation({context,subjectBytes,bundleBytes}
     return freeze({...inspectSigningPilotAttestation({context,subjectBytes:raw,result}),pilotSignatureVerified:true});
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
+
+/** Verify the current receipt's exact keyless claim before ledger publication.
+ * Full latestness/run completion is independently checked by the next reader. */
+export function verifyStandaloneReleaseReceipt({receiptBytes,receiptBundleBytes,trust,expectedPredicate}){
+  const raw=bytes(receiptBytes,MAX_JSON),bundle=bytes(receiptBundleBytes,MAX_BUNDLE),s=signer(trust);
+  const r=parse(raw),sha=hash(raw);
+  stop(r.kind==='ulc-release-receipt-v1'&&r.sourceSha===s.controllerSha&&expectedPredicate?.receiptSha256===sha&&
+    expectedPredicate.sourceSha===r.sourceSha&&expectedPredicate.targetSha256===r.targetSha256&&expectedPredicate.runId===r.runId&&
+    expectedPredicate.recordedAt===r.recordedAt&&time(r.recordedAt)<=Date.now(),'foreign receipt claim');
+  const dir=mkdtempSync(join(tmpdir(),'ulc-receipt-attest-'));
+  try{
+    const result=verifySubject(dir,'receipt.json',raw,bundle,s,RECEIPT_PREDICATE);
+    stop(isDeepStrictEqual(predicate(result,RECEIPT_PREDICATE,sha),expectedPredicate),'receipt predicate mismatch');
+    return {receiptSha256:sha,receiptSignatureVerified:true,allowsRelease:false};
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}

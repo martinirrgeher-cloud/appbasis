@@ -783,15 +783,17 @@ test('N4.5 existing manual workflow has mutually exclusive configuration-only jo
   assert.ok(pilot);
   const oldGuard=prod.match(/^  production-only-worker:\n    if: (.*)$/m)[1];
   assert.ok(!oldGuard.includes('ULC-N4-PILOT-PREPARE'));
-  assert.match(pilot,/^    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.confirmation == format\('ULC-N4-PILOT-PREPARE:\{0\}', github.sha\)$/m);
-  assert.match(pilot,/^    permissions:\n      contents: read\n    steps:/m);
+  assert.match(pilot,/ULC-N4-PILOT-PREPARE/);
+  assert.match(pilot,/ULC-N4-RELEASE-PREPARE/);
+  assert.match(pilot,/^    permissions:\n      contents: read\n      actions: read\n      deployments: read\n    steps:/m);
   assert.match(pilot,/^    environment: m4-dr$/m);
   assert.match(pilot,/persist-credentials: false/);
-  assert.deepEqual([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256']);
-  assert.doesNotMatch(pilot,/LEDGER_ADMIN_TOKEN|--admin-observe/);
-  assert.match(pilot,/!r.protectedAdministrativeSnapshotMatches/);
-  assert.match(pilot,/r.exclusiveWriterVerified/);
-  assert.doesNotMatch(pilot,/\b(?:write|wrangler|attest|deployments|id-token):/);
+  const config=pilot.split('      - name: Validate N4 preparation')[0];
+  assert.deepEqual([...config.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256']);
+  assert.doesNotMatch(pilot,/LEDGER_ADMIN_TOKEN|--admin-observe|contents: write|id-token: write|attestations: write|deployments: write/);
+  assert.match(config,/!r.protectedAdministrativeSnapshotMatches/);
+  assert.match(config,/r.exclusiveWriterVerified/);
+  assert.match(config,/if: startsWith\(inputs.confirmation, 'ULC-N4-PILOT-PREPARE:'\)/);
   assert.match(pilot,/N4_PROTECTED_PILOT_CONFIGURATION_PASS/);
 });
 test('N4.5 protected snapshot matches current revision, reusable after initial preparation only; hidden bypass and writer identity never claimed',()=>{
@@ -983,7 +985,8 @@ test('N4.5 pilot verifier reuses exact GitHub keyless CLI restrictions (fake exe
 });
 test('N4.5 existing dispatch workflow isolates real TEST signature from all production and configuration modes',()=>{
   const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
-  const [old,pilot]=workflow.split(/^  n4-signing-pilot:\n/m);
+  const [old,rest]=workflow.split(/^  n4-signing-pilot:\n/m);
+  const [pilot]=rest.split(/^  n4-release-signing:\n/m);
   assert.ok(pilot);
   for(const guard of old.matchAll(/^    if: (.*)$/gm))assert.doesNotMatch(guard[1],/ULC-N4-SIGN-PILOT/);
   assert.match(pilot,/^    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && startsWith\(inputs.confirmation, format\('ULC-N4-SIGN-PILOT:\{0\}:', github.sha\)\)$/m);
@@ -1001,7 +1004,7 @@ function coordinatedReleaseFixture(){
   const f=signingFixture(),p=structuredClone(f.p);
   const job="n4-release-signing",approvalStep="Reserve protected release signing",
     legacyStep="Attest approved legacy anchor",buildStep="Attest approved public build";
-  const skippedJobs=["n4-pilot-preparation","n4-signing-pilot","production-only-worker"];
+  const skippedJobs=["n4-pilot-preparation","n4-production-apply","n4-signing-pilot","production-only-worker"];
   const rule={workflowId:451191301,event:"workflow_dispatch",actor:"martinirrgeher-cloud",
     jobs:[{name:job,steps:["Validate protected inputs",approvalStep,legacyStep,buildStep]}],skippedJobs};
   const signer=signingStep=>({identity:{workflowPath:".github/workflows/ulc-linz-production-only-release.yml",controllerSha:p.candidate.sourceSha},
@@ -1025,7 +1028,7 @@ function coordinatedReleaseFixture(){
         {name:approvalStep,number:2,status:complete?"completed":"in_progress",conclusion:complete?"success":null,started_at:signAt(-5000),completed_at:complete?signAt(-1500):null},
         {name:legacyStep,number:3,status:complete?"completed":"queued",conclusion:complete?"success":null,started_at:complete?signAt(-1400):null,completed_at:complete?signAt(-1000):null},
         {name:buildStep,number:4,status:complete?"completed":"queued",conclusion:complete?"success":null,started_at:complete?signAt(-900):null,completed_at:complete?signAt(-200):null}]};
-    return {run,inventory:{total_count:4,jobs:[jobRecord,...skippedJobs.map((name,i)=>({...base,id:200+i,name,status:"completed",conclusion:"skipped",steps:[]}))]}};
+    return {run,inventory:{total_count:5,jobs:[jobRecord,...skippedJobs.map((name,i)=>({...base,id:200+i,name,status:"completed",conclusion:"skipped",steps:[]}))]}};
   };
   approval.records={legacy:record(false),build:record(false)};
   const signing={legacyResult:claim(prep.legacy),buildResult:claim(prep.build),records:{legacy:record(true),build:record(true)}};
@@ -1224,4 +1227,55 @@ test('N4.6 owner dispatch, sealed reservation, completed signer evidence and syn
   assert.equal(final.records.size,6);assert.deepEqual(final.calls,['sign','before','upload','after-upload','activate','after']);
   assert.equal(r.signatureVerified,false);assert.equal(r.allowsRelease,false);
   await assert.rejects(()=>exerciseFinalSource(final.args),/CREATE_CONFLICT/);
+});
+
+import {parseN46Confirmation,protectedN46Mode,inspectN46Run,inspectN46Job,inspectN46DispatchHistory,N46_SIGNER_STEPS,N46_WORKFLOW,N46_WORKFLOW_ID} from './ulc-linz-release-n46-protocol.mjs';
+import {inspectN46CandidatePackage,inspectN46SignedPackage,n46JsDigest,inspectN46ProviderModules} from './ulc-linz-release-n46-runtime.mjs';
+import {canonicalN46Receipt} from './ulc-linz-release-final-controller.mjs';
+test('N4.6 protected three-mode history, exact owner and job inventory, no replay',()=>{
+  const sha='a'.repeat(40),pin='b'.repeat(64),repo={id:1331284462,full_name:'martinirrgeher-cloud/appbasis'},actor={id:237611517,login:'martinirrgeher-cloud',type:'User'};
+  const titles=['ULC-N4-RELEASE-PREPARE:'+sha,'ULC-N4-RELEASE-SIGN:'+sha+':'+pin+':1:'+pin,'ULC-N4-RELEASE-APPLY:'+sha+':2:'+pin];
+  const runs=titles.map((display_title,i)=>({display_title,id:i+1,workflow_id:N46_WORKFLOW_ID,path:N46_WORKFLOW,event:'workflow_dispatch',head_branch:'main',head_sha:sha,actor,triggering_actor:actor,repository:repo,head_repository:repo,run_attempt:1,status:i===2?'in_progress':'completed',conclusion:i===2?null:'success'}));
+  const m=parseN46Confirmation(titles[2],sha);
+  assert.equal(inspectN46DispatchHistory({workflow_runs:runs,total_count:3},m,3).sign.id,2);
+  for(const mutate of [r=>r[0].run_attempt=2,r=>r[1].display_title=titles[1].replace(':1:',':9:'),r=>r[1].conclusion='failure',r=>r[2].triggering_actor={...actor,id:99},r=>r.push(r[0])]){
+    const rows=structuredClone(runs);mutate(rows);assert.throws(()=>inspectN46DispatchHistory({workflow_runs:rows,total_count:rows.length},m,3),/STOP/);
+  }
+  const e={PRODUCTION_OPERATOR_GO:titles[2],GITHUB_SHA:sha,GITHUB_REPOSITORY:repo.full_name,GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:actor.login,GITHUB_TRIGGERING_ACTOR:actor.login,GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_SHA:sha,GITHUB_WORKFLOW_REF:repo.full_name+'/'+N46_WORKFLOW+'@refs/heads/main',GITHUB_JOB:m.job,GITHUB_RUN_ID:'3'};
+  assert.equal(protectedN46Mode(e).mode,'apply');assert.throws(()=>protectedN46Mode({...e,GITHUB_JOB:'production-only-worker'}),/STOP/);
+  const jobs=['n4-pilot-preparation','n4-signing-pilot','n4-release-signing','production-only-worker','n4-production-apply'].map((name,i)=>({name,id:i+10,run_id:2,head_sha:sha,run_attempt:1,status:'completed',conclusion:name==='n4-release-signing'?'success':'skipped',steps:name==='n4-release-signing'?N46_SIGNER_STEPS.map((name,i)=>({name,number:i+1,status:'completed',conclusion:'success'})):[]}));
+  assert.equal(inspectN46Job({jobs,total_count:5},2,sha,'sign',N46_SIGNER_STEPS),12);
+  for(const mutate of [j=>j[0].conclusion='success',j=>j[2].steps.pop(),j=>j[2].steps[1].number=1,j=>j[4].steps.push({name:'unexpected'})]){
+    const rows=structuredClone(jobs);mutate(rows);assert.throws(()=>inspectN46Job({jobs:rows,total_count:5},2,sha,'sign',N46_SIGNER_STEPS),/STOP/);
+  }
+});
+test('N4.6 candidate, signed input and provider module bytes are individually pinned (synthetic only)',()=>{
+  const f=signingFixture(),a=JSON.parse(f.inputs.legacyAnchorBytes),sourceSha=f.p.candidate.sourceSha,rule={workflowId:N46_WORKFLOW_ID,event:'workflow_dispatch',actor:'martinirrgeher-cloud',jobs:[{name:'n4-release-signing',steps:N46_SIGNER_STEPS}],skippedJobs:['n4-pilot-preparation','n4-production-apply','n4-signing-pilot','production-only-worker']};
+  const signer=signingStep=>({identity:{workflowPath:N46_WORKFLOW,controllerSha:sourceSha},rule,signingJob:'n4-release-signing',signingJobKey:'n4-release-signing',signingStep,approvalStep:'Reserve protected release signing'});
+  const intent={format:'ulc-n44f-signing-intent-v1',legacyAnchorSha256:hash(f.inputs.legacyAnchorBytes),candidate:f.p.candidate,uploadPolicy:f.p.uploadPolicy,legacySigner:signer('Attest approved legacy anchor'),buildSigner:signer('Attest approved public build'),maxBuildAgeMs:3600000};
+  const candidate={format:'ulc-n46-candidate-v1',intent,legacyTrust:{deploymentId:a.legacy.deploymentId,runId:a.legacy.runId,workflowId:a.legacy.workflowId,sourceSha:a.legacy.sourceSha,activeWorkerVersion:a.legacy.activeWorkerVersion},legacyAnchor:f.inputs.legacyAnchorBytes.toString('base64'),workerArtifact:f.inputs.artifact.toString('base64'),productionConfig:f.inputs.productionConfig,bundleDigest:n46JsDigest(f.inputs.artifact,f.p.uploadPolicy)};
+  const raw=x=>Buffer.from(JSON.stringify(x));
+  const c=inspectN46CandidatePackage(raw(candidate));assert.equal(c.intentSha256,hash(raw(intent)));
+  const signed={format:'ulc-n46-signed-v1',candidate,pins:{reservationSha256:'c'.repeat(64),signStartSha256:'d'.repeat(64),legacyAnchorSha256:intent.legacyAnchorSha256,signerRunId:1,signerJobId:2},legacyBundle:'YQ==',buildBundle:'Yg=='};
+  assert.equal(inspectN46SignedPackage(raw(signed)).pins.signerRunId,1);
+  for(const mutate of [x=>x.candidate.bundleDigest='0'.repeat(64),x=>x.candidate.legacyTrust.runId++,x=>x.candidate.intent.buildSigner.rule.skippedJobs.pop(),x=>x.pins.legacyAnchorSha256='f'.repeat(64)]){
+    const x=structuredClone(signed);mutate(x);assert.throws(()=>inspectN46SignedPackage(raw(x)),/STOP/);
+  }
+  const u=intent.uploadPolicy,version='01234567-1234-1234-1234-0123456789ab',parts=inspectPublicUpload(c.artifact,{sourceSha:u.sourceSha,treeSha:u.treeSha,targetSha256:u.targetSha256,metadataSha256:u.metadataSha256},u.workerArtifactSha256).parts;
+  const response={success:true,result:{id:version,main_module:'canonical-protected.js',modules:parts.filter(p=>p.name!=='metadata').map(p=>({name:p.name,content_type:p.type,content_base64:p.bytes.toString('base64')}))}};
+  assert.equal(inspectN46ProviderModules(response,version,c),true);
+  response.result.modules[0].content_base64='YQ==';assert.throws(()=>inspectN46ProviderModules(response,version,c),/STOP/);
+  const predecessor={kind:'ulc-first-successor-legacy-link-v1',legacyAnchorSha256:intent.legacyAnchorSha256,reservationSha256:'a'.repeat(64),approvalReceiptSha256:'b'.repeat(64),readbackSha256:'c'.repeat(64),uploadStartSha256:'d'.repeat(64),activationSha256:'e'.repeat(64)};
+  const receipt=canonicalN46Receipt({candidate:intent.candidate,predecessor,activeWorkerVersion:version,runId:3,recordedAt:signAt(0)});
+  assert.equal(receipt.receipt.previousReceiptSha256,hash(raw(predecessor)));assert.equal(receipt.receipt.runId,3);
+  assert.notEqual(receipt.receiptSha256,canonicalN46Receipt({candidate:intent.candidate,predecessor,activeWorkerVersion:version,runId:4,recordedAt:signAt(0)}).receiptSha256);
+});
+test('N4.6 existing workflow isolates prepare, sign, apply and exact completion order',()=>{
+  const w=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8'),[before,tail]=w.split(/^  n4-release-signing:\n/m),[sign,apply]=tail.split(/^  n4-production-apply:\n/m);
+  assert.doesNotMatch(before,/ULC_N4_FINAL_UPLOAD_CONFIRMATION/);
+  assert.doesNotMatch(sign,/CLOUDFLARE_API_WRITE_TOKEN|deployments: write|production-only-release\.mjs (?:upload|deploy|record)/);
+  assert.match(sign,/Retain encrypted reservation[\s\S]*Verify retained reservation[\s\S]*Attest approved legacy anchor[\s\S]*Attest approved public build[\s\S]*Retain encrypted signed release inputs/);
+  assert.match(apply,/n46-apply-inputs[\s\S]*release\.mjs upload[\s\S]*release\.mjs deploy[\s\S]*release\.mjs record[\s\S]*Attest N4 release receipt[\s\S]*n46-seal-receipt[\s\S]*Retain encrypted final N4 receipt[\s\S]*n46-publish-receipt/);
+  assert.doesNotMatch(apply,/release\.mjs (?:build|migrate-v28)|LEDGER_ADMIN_TOKEN/);
+  assert.equal((w.match(/^on:/mg)||[]).length,1);
 });
