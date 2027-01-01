@@ -12,6 +12,29 @@ const id=x=>Number.isSafeInteger(x)&&x>0;
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&x!=='0'.repeat(64);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x)&&x!=='0'.repeat(40);
 const stamp=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===(x.length===20?x.slice(0,-1)+'.000Z':x);
+// Ruleset REST timestamps may use a numeric offset and fractional seconds.
+// Normalize only the API revision fields. Preserve sub-millisecond precision
+// so a changed revision cannot compare equal after Date.parse truncation.
+export function normalizeGitHubRuleTimestamp(x){
+  const m=typeof x==='string'&&/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(x);
+  stop(m&&m[0]===x,'RULE_REVISION_TIME');
+  const [,day,clock,part='',zone]=m;
+  const fraction=part.padEnd(3,'0');
+  const wall=day+'T'+clock+'.'+fraction.slice(0,3)+'Z',ms=Date.parse(wall);
+  stop(Number.isFinite(ms)&&new Date(ms).toISOString()===wall,'RULE_REVISION_TIME');
+  let offset=0;
+  if(zone!=='Z'){
+    const h=Number(zone.slice(1,3)),min=Number(zone.slice(4,6));
+    stop(h<=23&&min<=59&&zone!=='-00:00','RULE_REVISION_TIME');
+    offset=(zone[0]==='-'?-1:1)*(h*60+min)*60000;
+  }
+  const utc=new Date(ms-offset).toISOString();
+  stop(/^\d{4}-/.test(utc),'RULE_REVISION_TIME');
+  const tail=fraction.slice(3).replace(/0+$/,'');
+  return utc.slice(0,-1)+tail+'Z';
+}
+// All inputs are normalized UTC instants; compare at fixed nanosecond width.
+const revisionOrder=x=>x.replace(/\.(\d+)Z$/,(_,f)=>'.'+f.padEnd(9,'0')+'Z');
 const MAX_AGE=15*60*1000;
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const keys=(x,fields)=>x&&typeof x==='object'&&!Array.isArray(x)&&isDeepStrictEqual(Object.keys(x).sort(),[...fields].sort());
@@ -57,8 +80,9 @@ function projectInventory(rows){
   return rows.filter(x=>x.target==='tag').map(x=>({id:x.id,target:x.target,source_type:x.source_type,source:x.source,enforcement:x.enforcement})).sort((a,b)=>a.id-b.id);
 }
 function projectRule(r){
-  stop(typeof r?.node_id==='string'&&r.node_id.length>0&&r.node_id.length<=256&&stamp(r.created_at)&&stamp(r.updated_at)&&Date.parse(r.created_at)<=Date.parse(r.updated_at),'RULE_REVISION');
-  return {id:r.id,node_id:r.node_id,created_at:r.created_at,updated_at:r.updated_at,target:r.target,source_type:r.source_type,source:r.source,
+  const created_at=normalizeGitHubRuleTimestamp(r?.created_at),updated_at=normalizeGitHubRuleTimestamp(r?.updated_at);
+  stop(typeof r?.node_id==='string'&&r.node_id.length>0&&r.node_id.length<=256&&revisionOrder(created_at)<=revisionOrder(updated_at),'RULE_REVISION');
+  return {id:r.id,node_id:r.node_id,created_at,updated_at,target:r.target,source_type:r.source_type,source:r.source,
     enforcement:r.enforcement,conditions:r.conditions,rules:r.rules};
 }
 function fullRule(r){return {...projectRule(r),bypass_actors:r.bypass_actors};}
@@ -89,7 +113,9 @@ export async function captureAdministrativeLedgerSnapshot(){
   stop(second.repository?.permissions?.admin===true&&isDeepStrictEqual(state,administrativeState(second))&&
     await mainSha(token)===sourceSha,'ADMIN_DRIFT');
   const now=Date.now();stop(now>=started&&now-started<=60000,'ADMIN_DURATION');
-  return JSON.stringify({format:'ulc-n45-admin-ledger-observation-v2',sourceSha,policy:p,observedAt:new Date(now).toISOString(),...state});
+  const observedAt=new Date(now).toISOString();
+  stop(revisionOrder(state.immutable.updated_at)<=revisionOrder(observedAt),'ADMIN_SNAPSHOT_REVISION');
+  return JSON.stringify({format:'ulc-n45-admin-ledger-observation-v2',sourceSha,policy:p,observedAt,...state});
 }
 /** One-time independent administrative baseline. For ordinary releases it is
  * reused only while the same live visible rule revision and policy match.
@@ -104,7 +130,7 @@ function parseObservation(raw,pin,now){
     s.format==='ulc-n45-admin-ledger-observation-v2'&&sha(s.sourceSha)&&stamp(s.observedAt)&&Date.parse(s.observedAt)<=now,'ADMIN_SNAPSHOT_CONTEXT');
   const rawPolicy=JSON.stringify(s.policy),policy=parseLedgerConfiguration(rawPolicy,hash(rawPolicy));
   stop(isDeepStrictEqual(administrativeState({policy,...s}),{repository:s.repository,inventory:s.inventory,immutable:s.immutable}),'ADMIN_SNAPSHOT_FIELDS');
-  stop(Date.parse(s.immutable.updated_at)<=Date.parse(s.observedAt),'ADMIN_SNAPSHOT_REVISION');
+  stop(revisionOrder(s.immutable.updated_at)<=revisionOrder(normalizeGitHubRuleTimestamp(s.observedAt)),'ADMIN_SNAPSHOT_REVISION');
   return s;
 }
 export function inspectAdministrativeLedgerSnapshot({raw,pin,sourceSha,now,live,preparation=true}){

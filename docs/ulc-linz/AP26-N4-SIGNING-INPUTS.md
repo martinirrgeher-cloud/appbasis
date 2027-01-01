@@ -285,7 +285,11 @@ configuration-only job is contents-read only. Initial configuration
 preparation requires an observation for exact Main no older than 15
 minutes, reads current Main before and after the current public rules,
 checks exact rule identity, conditions, revision timestamps, and workflow
-trigger inventory. The same protected baseline is reusable on later
+trigger inventory. Ruleset REST revision timestamps accept UTC and numeric
+offsets and are normalized to canonical UTC, preserving up to nine fractional
+digits without rounding. Invalid calendar values, unknown offsets or excess
+precision stop; a representation-only change is not revision drift. The
+same protected baseline is reusable on later
 releases if the actual visible rule revision and policy are unchanged;
 a changed revision requires a new owner observation. Visible bypass
 fields, if present, must match. This does not prove continuous hidden

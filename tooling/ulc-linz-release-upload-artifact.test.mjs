@@ -596,7 +596,7 @@ test('N4.4g coordinated single run can prepare both subjects with one approval a
 
 import {exerciseFinalSource,verifyRetainedSigningReadback} from './ulc-linz-release-final-controller.mjs';
 import {protectedFinalStore} from './ulc-linz-release-final-store.mjs';
-import {inspectLedgerRules,parseLedgerConfiguration,inspectLedgerWorkflowTriggers,inspectAdministrativeLedgerSnapshot,captureAdministrativeLedgerSnapshot,verifyProtectedLedgerRules,verifyPreparationRules} from './ulc-linz-release-ledger-config.mjs';
+import {normalizeGitHubRuleTimestamp,inspectLedgerRules,parseLedgerConfiguration,inspectLedgerWorkflowTriggers,inspectAdministrativeLedgerSnapshot,captureAdministrativeLedgerSnapshot,verifyProtectedLedgerRules,verifyPreparationRules} from './ulc-linz-release-ledger-config.mjs';
 function finalFixture(){
   const f=signingFixture(),p=structuredClone(f.p);
   p.buildSigner=structuredClone(p.legacySigner);
@@ -679,6 +679,43 @@ function administrativeFixture(now=Date.now()){
   const raw=JSON.stringify(observation),pin=hash(raw);
   return {f,observation,args:{raw,pin,sourceSha,now,live}};
 }
+test('N4.5 actual ruleset REST timestamp shape, strict calendar and lossless UTC normalization',()=>{
+  const normalize=normalizeGitHubRuleTimestamp;
+  for(const [input,expected] of [
+    ['2027-01-02T20:08:13.637+01:00','2027-01-02T19:08:13.637Z'],
+    ['2027-01-01T00:15:00.1+01:00','2026-12-31T23:15:00.100Z'],
+    ['2026-12-31T23:15:00.12-05:30','2027-01-01T04:45:00.120Z'],
+    ['2024-02-29T12:00:00+00:00','2024-02-29T12:00:00.000Z'],
+    ['2027-01-02T20:08:13.637000+01:00','2027-01-02T19:08:13.637Z'],
+    ['2027-01-02T20:08:13.637000001+01:00','2027-01-02T19:08:13.637000001Z'],
+    ['2027-01-02T19:08:13.637100Z','2027-01-02T19:08:13.6371Z']
+  ]){assert.equal(normalize(input),expected);assert.equal(normalize(expected),expected);}
+  for(const invalid of [
+    null,1,'2027-02-29T12:00:00Z','2027-02-30T12:00:00+01:00','2027-01-02T24:00:00Z',
+    '2027-01-02T20:08:60Z','2027-01-02T20:08:13+24:00','2027-01-02T20:08:13+01:60',
+    '2027-01-02T20:08:13-00:00','2027-01-02T20:08:13','2027-01-02T20:08:13.1234567890Z',
+    '2027-01-02T20:08:13Z ', '2027-01-02T20:08:13Z\n','0000-01-01T00:00:00+01:00','9999-12-31T23:00:00-01:00'
+  ])assert.throws(()=>normalize(invalid),/RULE_REVISION_TIME/);
+});
+test('N4.5 observation and live fence compare exact instants including sub-millisecond revisions',()=>{
+  const x=administrativeFixture(Date.parse('2027-01-02T19:08:15.000Z'));
+  const r=x.observation.immutable;
+  r.created_at='2027-01-02T19:08:13.637Z';r.updated_at='2027-01-02T19:08:13.637000001Z';
+  const repin=()=>{x.args.raw=JSON.stringify(x.observation);x.args.pin=hash(x.args.raw);};
+  repin();
+  x.args.live.immutable.created_at='2027-01-02T20:08:13.637000000+01:00';
+  x.args.live.immutable.updated_at='2027-01-02T14:08:13.637000001-05:00';
+  assert.equal(inspectAdministrativeLedgerSnapshot(x.args).protectedAdministrativeSnapshotMatches,true);
+  x.args.live.immutable.updated_at='2027-01-02T19:08:13.637000002Z';
+  assert.throws(()=>inspectAdministrativeLedgerSnapshot(x.args),/LIVE_RULE_DRIFT/);
+  assert.throws(()=>inspectAdministrativeLedgerSnapshot({...x.args,preparation:false}),/LIVE_RULE_DRIFT/);
+  r.updated_at='2027-01-02T19:08:15.000000001Z';repin();
+  assert.throws(()=>inspectAdministrativeLedgerSnapshot(x.args),/ADMIN_SNAPSHOT_REVISION/);
+  r.created_at='2027-01-02T19:08:13.637000002Z';r.updated_at='2027-01-02T19:08:13.637000001Z';repin();
+  assert.throws(()=>inspectAdministrativeLedgerSnapshot(x.args),/RULE_REVISION/);
+  r.created_at='2027-01-02T20:08:13.637+01:00';repin();
+  assert.throws(()=>inspectAdministrativeLedgerSnapshot(x.args),/ADMIN_SNAPSHOT_FIELDS/);
+});
 test('N4.5 single immutable tag ruleset and no-bypass administrative baseline, no exclusive writer or release authority',()=>{
   const f=ledgerRulesFixture(),p=JSON.stringify(f.policy);
   assert.deepEqual(parseLedgerConfiguration(p,hash(p)),f.policy);
@@ -727,6 +764,10 @@ test('N4.4h GitHub atomic create-only tag/ref with single-owner baseline; any co
     assert.equal(await store.createOnly(key,raw),false);assert.equal(calls.length,21);
     await assert.rejects(()=>store.createOnly('foreign',raw),/INPUT/);assert.equal(calls.length,21);
     tag.object.sha='8'.repeat(40);await assert.rejects(()=>store.readDigest(key),/TAG_READBACK/);tag.object.sha=args.sourceSha;
+    const revision=args.live.immutable.updated_at;
+    args.live.immutable.updated_at=revision.replace(/Z$/,'001Z');
+    await assert.rejects(()=>store.createOnly(key,raw),/LIVE_RULE_DRIFT/);
+    args.live.immutable.updated_at=revision;
     args.live.immutable.bypass_actors=[{actor_id:23,actor_type:'Integration',bypass_mode:'always'}];
     await assert.rejects(()=>store.createOnly(key,raw),/LIVE_BYPASS_DRIFT/);
     assert.equal(calls.filter(([method])=>method==='POST').length,4);
@@ -786,7 +827,8 @@ test('N4.5 administrative observation local owner only, GET-only, bounded stable
     else if(url===prefix)r={...f.repository,permissions:{admin:!noAdmin}};
     else if(url===prefix+'/git/ref/heads/main')r={ref:'refs/heads/main',object:{type:'commit',sha:drift&&calls.filter(x=>x===url).length%2===0?'8'.repeat(40):args.sourceSha}};
     else if(url.startsWith(prefix+'/rulesets?'))r=f.inventory;
-    else if(url===prefix+'/rulesets/22'){r=structuredClone(f.immutable);if(hidden)delete r.bypass_actors;}
+    else if(url===prefix+'/rulesets/22'){r=structuredClone(f.immutable);if(hidden)delete r.bypass_actors;
+      if(calls.filter(x=>x===url).length%2===1)for(const k of ['created_at','updated_at'])r[k]=new Date(Date.parse(r[k])+3600000).toISOString().replace(/Z$/,'+01:00');}
     else assert.fail('foreign request');
     return new Response(JSON.stringify(r),{status:200});
   });
