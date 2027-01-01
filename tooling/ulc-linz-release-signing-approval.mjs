@@ -96,7 +96,7 @@ export function inspectSigningApprovalCandidate({environment,issue,comments,inpu
   const provision={...e,ULC_N4_SIGNING_GRANT:a.grantJson,ULC_N4_SIGNING_GRANT_SHA256:a.grantSha256};
   const unsigned=inspectProvisionedSigningInputs({...inputs,environment:provision,now});
   const p=readProvisionedSigningPolicy(provision),policy=parseSigningPolicy(p.policyBytes,p.expectedPolicySha256);
-  return {receipt:a.receipt,unsigned,policy};
+  return {receipt:a.receipt,unsigned,policy,approvalExpiresAt:JSON.parse(a.grantJson).approvalExpiresAt,grantJson:a.grantJson};
 }
 function active(s,claim,records,now){
   const {run,inventory}=records??{};
@@ -156,6 +156,6 @@ export function inspectSigningApprovalDelivery({environment,firstIssue,firstComm
   const receipt=Object.freeze({...last.receipt,policySha256:last.unsigned.policySha256,legacyRunId:legacy.runId,legacyJobId:legacy.jobId,
     buildRunId:build.runId,buildJobId:build.jobId});
   return Object.freeze({format:"ulc-n44g-signing-approval-delivery-v1",receipt,receiptSha256:hash(JSON.stringify(receipt)),
-    unsigned:last.unsigned,approvalReadVerified:false,activeRunReadVerified:false,policyAuthenticated:false,
+    unsigned:last.unsigned,approvalExpiresAt:last.approvalExpiresAt,policyJson:JSON.stringify(last.policy),intentJson:e.ULC_N4_SIGNING_INTENT,grantJson:last.grantJson,approvalReadVerified:false,activeRunReadVerified:false,policyAuthenticated:false,
     signatureVerified:false,runEvidenceVerified:false,consumptionVerified:false,allowsRelease:false,deploymentAuthorized:false});
 }

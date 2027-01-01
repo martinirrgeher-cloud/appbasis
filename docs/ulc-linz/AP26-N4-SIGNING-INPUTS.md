@@ -188,3 +188,58 @@ intent/grant/policy digest and artifact. Pure fixture and synthetic GET
 transport tests cover foreign/edited/ambiguous/missing/stale grants, wrong
 runs/jobs/steps, alternate grant sources and changed direct read; no real
 approval, genuine signature or protected production mutation is performed.
+
+## AP26.N4.4h — consolidated final source chain (no operational enablement)
+
+One coordinated signer run/job, attempt 1, prepares both subjects. The
+final controller reserves a unique name derived from the exact stable legacy
+anchor, retains the complete canonical owner approval receipt, intent, grant
+and reconstructed policy, and writes a separate sign-start fence. No grant
+re-use, automatic restart or overwrite is permitted. A failed/ambiguous
+write, missing readback, or changed predecessor blocks the path; a human
+reconciliation decision is required, not deletion of a marker. Retained
+approval data contains no secret-bearing HTTP upload body and must stay in
+the protected ledger (not logs). Rehydration checks both intent/grant pins,
+the original owner body digest and final policy digest; expiry remains the
+preparation deadline, while readback must still meet the original build
+expiry and exact completed run/job evidence.
+
+The source GitHub store creates an annotated tag object and atomically
+creates its unique `refs/tags/ulc-n4-<legacy-anchor-sha256>-<stage>` ref;
+a conflict/unknown outcome fails closed. It never PATCHes or DELETEs a ref
+and verifies exact readback. This is a proposed protected storage transport,
+not proof of existing repository rules or resilience against administrators.
+N4.5 must independently verify a namespace with restricted creation and
+no update/delete/bypass, absence of tag-triggered release, exact real
+readback, independently protected pins and signer context before any use.
+A synthetic REST fixture cannot establish any of these properties.
+The protected source entrypoint brackets authenticated approval retrieval
+with fresh independent legacy observations, then reserves and returns only
+the two proposed unsigned inputs and digests. The protected readback
+entrypoint uses the existing real CLI signature verifier and completed
+signer run/job checks, keyed to independently pinned reservation and
+sign-start records. Neither entrypoint is wired into the live workflow.
+
+The common exact upload request builder reconstructs the approved public
+multipart artifact and re-parses the complete byte projection, with only
+the one secret binding appended. No actual provider call is made; CI
+provides reserved synthetic secrets only. The end-to-end fixture creates
+reservation, sign-start, readback, upload-start, activation-start and first-successor cutover
+records, rejects changed live predecessor or wrong new version and binds
+the first ordinary receipt to a separately typed legacy link, never
+pretending the old legacy receipt was an N4.2 signed receipt. The cutover
+record is one create-only ledger operation, not a distributed transaction
+across the GitHub and Cloudflare services; provider activation and ledger
+publication require independent LIVE evidence, reconciliation on uncertain
+outcome, and explicit production GO.
+
+The actual Wrangler App artifact travels through the same fixture chain in
+the existing one-build CI test; all authenticity and authorization flags
+remain false. New marker: `N4_SYNTHETIC_FINAL_SOURCE_CHAIN_PASS`. Local
+contract tests simulate concurrency, disputed/missing records, failures at
+each phase, replay, altered artifacts, signer IDs and provider version.
+The live release-controller integration, provisioning, genuine signing,
+provider upload/traffic operations, genuine receipt signing/publication,
+and verified first-successor adoption remain blocked until their separate
+protected operational gates. No workflow, real signer, provider mutation,
+migration, or deployment is enabled or executed by this source PR.
