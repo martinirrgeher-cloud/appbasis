@@ -212,6 +212,61 @@ print(json.dumps(rows))`;
   catch{stop(false,'WORKFLOW_PARSER');}
   try{return JSON.parse(raw);}catch{stop(false,'WORKFLOW_JSON');}
 }
+const PILOT_WORKFLOW='.github/workflows/ulc-linz-production-only-release.yml';
+const owner=x=>x?.id===237611517&&x.login==='martinirrgeher-cloud';
+const pilotRepo=x=>x?.id===1331284462&&x.full_name===REPO;
+/** The prior successful configuration-only run is read independently; the
+ * current pinned observation and live rules are rechecked separately.
+ * The old run does not authenticate the current secret bytes. */
+export function inspectSigningPilotPreparationEvidence({run,inventory,preparationRunId,observationSourceSha,now}){
+  stop(id(preparationRunId)&&sha(observationSourceSha)&&Number.isSafeInteger(now)&&
+    run?.id===preparationRunId&&run.workflow_id===451191301&&run.event==='workflow_dispatch'&&
+    run.head_sha===observationSourceSha&&run.head_branch==='main'&&run.path===PILOT_WORKFLOW&&
+    pilotRepo(run.repository)&&pilotRepo(run.head_repository)&&owner(run.actor)&&owner(run.triggering_actor)&&
+    run.run_attempt===1&&run.status==='completed'&&run.conclusion==='success'&&
+    stamp(run.created_at)&&stamp(run.updated_at)&&Date.parse(run.created_at)<=Date.parse(run.updated_at)&&
+    Date.parse(run.updated_at)<=now,'PILOT_PREPARATION_RUN');
+  const jobs=inventory?.jobs;
+  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&[2,3].includes(jobs.length)&&
+    new Set(jobs.map(j=>j.id)).size===jobs.length&&new Set(jobs.map(j=>j.name)).size===jobs.length&&
+    jobs.every(j=>id(j.id)&&j.run_id===preparationRunId&&j.head_sha===observationSourceSha&&j.run_attempt===1&&j.status==='completed'),
+    'PILOT_PREPARATION_JOBS');
+  const prep=jobs.find(j=>j.name==='n4-pilot-preparation');
+  stop(prep?.conclusion==='success'&&Array.isArray(prep.steps)&&prep.steps.length<=100&&
+    jobs.filter(j=>j!==prep).every(j=>['production-only-worker','n4-signing-pilot'].includes(j.name)&&j.conclusion==='skipped'&&Array.isArray(j.steps)&&j.steps.length===0)&&
+    jobs.some(j=>j.name==='production-only-worker'),'PILOT_PREPARATION_JOBS');
+  let last=0;
+  for(const name of ['Require independent owner preparation GO before protected input access','Verify protected ledger configuration and tag triggers (no signature)']){
+    const s=prep.steps.filter(s=>s.name===name);
+    stop(s.length===1&&id(s[0].number)&&s[0].number>last&&s[0].status==='completed'&&s[0].conclusion==='success','PILOT_PREPARATION_STEP');
+    last=s[0].number;
+  }
+  return {preparationRunId,preparationSourceSha:observationSourceSha,preparationJobId:prep.id,preparationEvidenceVerified:false,allowsSigning:false,allowsRelease:false};
+}
+export function inspectSigningPilotContext(e){
+  const confirmation=e?.ULC_N4_SIGNING_PILOT_CONFIRMATION,match=typeof confirmation==='string'&&/^ULC-N4-SIGN-PILOT:([a-f0-9]{40}):([1-9][0-9]*)$/.exec(confirmation);
+  const runId=Number(e?.GITHUB_RUN_ID),preparationRunId=Number(match?.[2]);
+  stop(e?.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
+    e.GITHUB_ACTOR==='martinirrgeher-cloud'&&e.GITHUB_TRIGGERING_ACTOR==='martinirrgeher-cloud'&&e.GITHUB_RUN_ATTEMPT==='1'&&
+    sha(e.GITHUB_SHA)&&e.GITHUB_SHA===e.GITHUB_WORKFLOW_SHA&&e.GITHUB_WORKFLOW_REF===REPO+'/'+PILOT_WORKFLOW+'@refs/heads/main'&&
+    e.GITHUB_JOB==='n4-signing-pilot'&&match&&match[0]===confirmation&&match[1]===e.GITHUB_SHA&&
+    id(runId)&&String(runId)===e.GITHUB_RUN_ID&&id(preparationRunId)&&String(preparationRunId)===match[2]&&
+    preparationRunId!==runId&&e.ULC_N4_LEDGER_ADMIN_TOKEN===undefined,'SIGNING_PILOT_CONTEXT');
+  return {sourceSha:e.GITHUB_SHA,runId,preparationRunId};
+}
+export async function verifySigningPilotLedger(){
+  const e=process.env,context=inspectSigningPilotContext(e);
+  const s=parseObservation(e.ULC_N4_LEDGER_ADMIN_OBSERVATION,e.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256,Date.now());
+  const token=requiredToken(e.GH_TOKEN),path='/actions/runs/'+context.preparationRunId;
+  const trigger=inspectLedgerWorkflowTriggers(loadWorkflowTriggers()),rules=await verifyProtectedLedgerRules();
+  const [run,inventory]=await Promise.all([get(path,token),get(path+'/jobs?per_page=100&page=1',token)]);
+  const evidence=inspectSigningPilotPreparationEvidence({run,inventory,preparationRunId:context.preparationRunId,observationSourceSha:s.sourceSha,now:Date.now()});
+  stop(await mainSha(token)===context.sourceSha,'MAIN_DRIFT');
+  stop(rules.protectedAdministrativeSnapshotMatches&&rules.publicRulesMatchPolicy&&trigger.workflowTriggerInventoryVerified&&
+    !rules.allowsSigning&&!rules.allowsRelease&&!rules.exclusiveWriterVerified,'PILOT_LEDGER');
+  return {...context,preparationSourceSha:evidence.preparationSourceSha,preparationJobId:evidence.preparationJobId};
+}
+
 export async function inspectProtectedPilotConfiguration(){
   const e=process.env;
   stop(e.ULC_N4_LEDGER_ADMIN_TOKEN===undefined,'ADMIN_TOKEN_FORBIDDEN');

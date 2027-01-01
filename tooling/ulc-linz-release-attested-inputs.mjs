@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { compareSchemaDumpContracts } from "./ulc-linz-schema-dump-contract.mjs";
 import { LEGACY_TRANSITION_KIND, LEGACY_TRANSITION_PREDICATE, parseLegacyTransitionSubject } from "./ulc-linz-release-transition-contract.mjs";
 
@@ -11,6 +12,7 @@ const REPO="martinirrgeher-cloud/appbasis";
 const PREFIX="https://github.com/"+REPO+"/attestations/";
 export const RECEIPT_PREDICATE=PREFIX+"ulc-release-receipt/v1";
 export const BUILD_PREDICATE=PREFIX+"ulc-release-build/v1";
+export const SIGNING_PILOT_PREDICATE=PREFIX+"ulc-signing-pilot/v1";
 const DAY=86400000, MAX_ARTIFACT=32*1024*1024, MAX_BUNDLE=4*1024*1024, MAX_JSON=65536;
 const stop=(ok,why)=>{if(!ok)throw Error("ULC release attestation STOP: "+why);};
 const hash=x=>createHash("sha256").update(x).digest("hex");
@@ -183,5 +185,38 @@ export function verifyLegacyTransitionAttestation({subjectBytes,bundleBytes,trus
   try{
     const result=verifySubject(dir,"legacy-anchor.json",raw,bundle,p.signer,LEGACY_TRANSITION_PREDICATE);
     return freeze({...inspectLegacyTransitionAttestation({subjectBytes:raw,result,trust:p,now:Date.now()}),signatureVerified:true});
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+
+
+// Pilot-only subject and predicate: deliberately cannot be consumed as a
+// legacy transition, build, release receipt or production upload.
+const PILOT_KIND="ulc-signing-pilot-test-only-v1";
+export function signingPilotSubjects(context){
+  stop(keys(context,["sourceSha","runId","preparationRunId","preparationSourceSha","preparationJobId"])&&
+    hex(context.sourceSha,40)&&context.sourceSha!=="0".repeat(40)&&hex(context.preparationSourceSha,40)&&context.preparationSourceSha!=="0".repeat(40)&&
+    id(context.runId)&&id(context.preparationRunId)&&id(context.preparationJobId)&&context.runId!==context.preparationRunId,"invalid pilot context");
+  const {sourceSha,runId,preparationRunId,preparationSourceSha,preparationJobId}=context;
+  const subject={kind:PILOT_KIND,sourceSha,runId,runAttempt:1,preparationRunId,preparationSourceSha,preparationJobId,syntheticOnly:true,allowsRelease:false};
+  const subjectBytes=Buffer.from(JSON.stringify(subject)),subjectSha256=hash(subjectBytes);
+  const claim={...subject,subjectSha256};
+  return {subjectBytes,predicateBytes:Buffer.from(JSON.stringify(claim)),subjectSha256};
+}
+export function inspectSigningPilotAttestation({context,subjectBytes,result}){
+  const expected=signingPilotSubjects(context),raw=bytes(subjectBytes,MAX_JSON);
+  stop(raw.equals(expected.subjectBytes),"pilot subject differs from expected test-only bytes");
+  const claim=predicate(result,SIGNING_PILOT_PREDICATE,expected.subjectSha256);
+  stop(isDeepStrictEqual(claim,parse(expected.predicateBytes)),"pilot claim differs from expected test-only predicate");
+  return freeze({format:"ulc-signing-pilot-verification-v1",...context,subjectSha256:expected.subjectSha256,
+    syntheticOnly:true,pilotSignatureVerified:false,productionSignatureVerified:false,allowsRelease:false,deploymentAuthorized:false});
+}
+export function verifySigningPilotAttestation({context,subjectBytes,bundleBytes}){
+  const expected=signingPilotSubjects(context),raw=bytes(subjectBytes,MAX_JSON),bundle=bytes(bundleBytes,MAX_BUNDLE);
+  stop(raw.equals(expected.subjectBytes),"pilot subject differs from expected test-only bytes");
+  const dir=mkdtempSync(join(tmpdir(),"ulc-signing-pilot-verify-"));
+  try{
+    const result=verifySubject(dir,"pilot-subject.json",raw,bundle,
+      {workflowPath:".github/workflows/ulc-linz-production-only-release.yml",controllerSha:context.sourceSha},SIGNING_PILOT_PREDICATE);
+    return freeze({...inspectSigningPilotAttestation({context,subjectBytes:raw,result}),pilotSignatureVerified:true});
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
