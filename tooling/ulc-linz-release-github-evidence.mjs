@@ -253,3 +253,77 @@ export async function verifyCandidateSourceCI({sourceSha,trust,token}) {
   const ci=inspectCandidateSourceCI({sourceSha,trust:p,history,inventory,now:Date.now()});
   return freeze({...ci,sourceCiVerified:true});
 }
+
+// N4.4: a deliberately separate legacy transition format. Never accept it
+// as an N4.2 receipt, nor let the legacy path accept an N4.2 receipt.
+const LEGACY_WORKFLOW=".github/workflows/ulc-linz-production-only-release.yml";
+const LEGACY_STEPS=[
+  "Require independent Production GO and exact new-main-only main runner BEFORE provider access",
+  "READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup",
+  "OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)",
+  "Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)",
+  "Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON",
+  "Sign independent Permanent Production-only LIVE receipt; user Fachabnahme and Stage mirroring still separate",
+];
+const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
+function legacyTrust(x){
+  stop(keys(x,["deploymentId","runId","workflowId","sourceSha","activeWorkerVersion"])&&
+    [x.deploymentId,x.runId,x.workflowId].every(id)&&hex(x.sourceSha,40)&&uuid(x.activeWorkerVersion),"invalid independent legacy anchor");
+  return {...x};
+}
+// Canonical hash of the full payload, not a purported hash of the Worker bytes.
+function canonicalJson(x){
+  if(Array.isArray(x))return x.map(canonicalJson);
+  if(object(x))return Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonicalJson(x[k])]));
+  return x;
+}
+function legacyDeployment(rows,p){
+  stop(Array.isArray(rows)&&rows.length===1,"missing latest legacy deployment");
+  const row=rows[0],v=payload(row);
+  stop(row?.id===p.deploymentId&&row.environment===ENV&&bot(row.creator)&&row.sha===p.sourceSha&&
+    object(v)&&v.kind==="ulc-permanent-production-worker-live"&&v.mainSha===p.sourceSha&&
+    v.runId===p.runId&&v.productionVersion===p.activeWorkerVersion&&uuid(v.priorProductionVersion)&&
+    v.priorProductionVersion!==v.productionVersion&&uuid(v.stageVersion)&&v.stageUnchanged===true&&
+    v.databaseWrites===0&&v.roleChanges===0&&v.secretChanges===0&&v.stageTrafficChanges===0&&
+    v.prodIngressWorkersDev===true&&v.sourceMode==="canonical-protected-one-worker"&&
+    hex(v.sourceReviewedSha,40)&&hex(v.bundleDigest,64)&&id(v.existingBackupRunId),"latest legacy record differs from independently selected anchor");
+  time(row.created_at);
+  return {deploymentId:row.id,sourceSha:row.sha,runId:v.runId,activeWorkerVersion:v.productionVersion,
+    createdAt:row.created_at,legacyPayloadSha256:digest(canonicalJson(v)),legacyBundleDigest:v.bundleDigest};
+}
+function legacyStatus(rows,latest,now){
+  stop(Array.isArray(rows)&&rows.length===1,"missing latest legacy status");
+  const s=rows[0],created=time(s?.created_at);
+  // Old writer does not set log_url. Do not invent a link or accept a foreign one.
+  stop(id(s.id)&&s.state==="success"&&bot(s.creator)&&s.environment===ENV&&s.environment_url===LIVE_URL&&
+    s.description==="Permanent Production-only technical LIVE PASS; awaiting Fachabnahme"&&
+    (s.log_url===undefined||s.log_url===null||s.log_url===""||s.log_url==="https://github.com/"+REPO+"/actions/runs/"+latest.runId)&&
+    created>=time(latest.createdAt)&&created<=now,"latest legacy status not successful");
+  return {statusId:s.id,createdAt:s.created_at};
+}
+/** Pure inspection for fixtures. Never authenticates caller JSON. */
+export function inspectLegacyTransitionLedger({trust,deployments,statuses,run,jobs,now}){
+  const p=legacyTrust(trust);
+  stop(Number.isSafeInteger(now)&&now>0,"invalid legacy observation clock");
+  const legacy=legacyDeployment(deployments,p),status=legacyStatus(statuses,legacy,now);
+  const proof=runSummary({run,inventory:jobs,runId:p.runId,
+    rule:{workflowId:p.workflowId,event:"workflow_dispatch",actor:"martinirrgeher-cloud",jobs:[{name:"production-only-worker",steps:LEGACY_STEPS}]},
+    signer:{controllerSha:p.sourceSha,workflowPath:LEGACY_WORKFLOW},now});
+  stop(jobs.total_count===1&&time(legacy.createdAt)>=time(run.created_at)&&
+    time(status.createdAt)<=time(run.updated_at)+999,"legacy receipt outside successful release run");
+  return freeze({format:"ulc-legacy-transition-ledger-v1",legacy,status,run:proof,legacyLedgerReadVerified:false,allowsRelease:false,deploymentAuthorized:false});
+}
+/** Actual fixed, bounded GETs. No external records, callbacks or clock.
+ * Latest-only, no historical fallback. Re-read status/latest after run proof.
+ */
+export async function readLegacyTransitionLedger({trust,token}){
+  const p=legacyTrust(trust),read=reader(token),list="/deployments?environment="+encodeURIComponent(ENV)+"&per_page=1&page=1";
+  const getStatuses=()=>read("/deployments/"+p.deploymentId+"/statuses?per_page=1&page=1");
+  const deployments=await read(list);legacyDeployment(deployments,p);
+  const [statuses,run,jobs]=await Promise.all([getStatuses(),read("/actions/runs/"+p.runId),read("/actions/runs/"+p.runId+"/jobs?per_page=100&page=1")]);
+  const first=inspectLegacyTransitionLedger({trust:p,deployments,statuses,run,jobs,now:Date.now()});
+  const finalDeployments=await read(list);legacyDeployment(finalDeployments,p);
+  const last=inspectLegacyTransitionLedger({trust:p,deployments:finalDeployments,statuses:await getStatuses(),run,jobs,now:Date.now()});
+  stop(digest(first)===digest(last),"legacy record or status drift");
+  return freeze({...last,legacyLedgerReadVerified:true});
+}

@@ -364,5 +364,118 @@ else{assert.ok(a.includes('-X'));assert.match(a.at(-1),/BEGIN ISOLATION LEVEL RE
     assert.deepEqual(readFileSync(log,"utf8").trim().split("\n"),["pg_dump","pg_dump","psql","pg_dump","pg_dump","psql"]);
     assert.doesNotMatch(JSON.stringify(result),/fixture-secret|prod.neon.example.invalid|fixture_evidence_(?:ingest|cleanup|read)/);
     const {reportSha256,...r}=result.report;assert.equal(reportSha256,hash(JSON.stringify(r)));
+    // Reuse the same provider + native-client transport fixture for the actual
+    // legacy transition wrapper, not merely its pure subject constructor.
+    const {observeLegacyTransition,prepareApprovedLegacyTransition}=await import("./ulc-linz-release-transition.mjs");
+    const legacyTrust={deploymentId:101,runId:123,workflowId:11,sourceSha:buildSha,activeWorkerVersion:target.productionVersion};
+    const legacyList="/deployments?environment="+env+"&per_page=1&page=1";
+    gh.set(legacyList,[{...f.records.deployments[0],payload:{kind:"ulc-permanent-production-worker-live",mainSha:buildSha,runId:123,productionVersion:target.productionVersion,
+      priorProductionVersion:uuid("e"),stageVersion:uuid("a"),stageUnchanged:true,databaseWrites:0,roleChanges:0,secretChanges:0,stageTrafficChanges:0,prodIngressWorkersDev:true,
+      sourceMode:"canonical-protected-one-worker",sourceReviewedSha:buildSha,bundleDigest:d("3"),existingBackupRunId:999}}]);
+    gh.set(statusPath,[{...f.records.statuses[0],description:"Permanent Production-only technical LIVE PASS; awaiting Fachabnahme",log_url:null}]);
+    gh.set("/actions/runs/123",{...f.records.receiptRun,head_sha:buildSha,path:".github/workflows/ulc-linz-production-only-release.yml"});
+    const oldSteps=["Require independent Production GO and exact new-main-only main runner BEFORE provider access",
+      "READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup",
+      "OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)",
+      "Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)",
+      "Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON",
+      "Sign independent Permanent Production-only LIVE receipt; user Fachabnahme and Stage mirroring still separate"];
+    gh.set("/actions/runs/123/jobs?per_page=100&page=1",{total_count:1,jobs:[{...f.records.receiptJobs.jobs[0],head_sha:buildSha,name:"production-only-worker",steps:oldSteps.map((name,i)=>({name,number:i+1,status:"completed",conclusion:"success"}))}]});
+    const transitionInput={legacyTrust,anchor:{sourceSha:buildSha,activeWorkerVersion:target.productionVersion,databaseTargetSha256:acl.databaseTargetSha256,securityRoleTrust},token:"fixture-token",accountId,apiToken:"fixture-cloudflare-token",connection};
+    events.length=0;writeFileSync(log,"");
+    const transition=await observeLegacyTransition(transitionInput);
+    assert.equal(transition.legacyLedgerReadVerified,true);assert.equal(transition.liveReadVerified,true);assert.equal(transition.referenceValuesApproved,false);
+    assert.equal(transition.originalArtifactVerified,false);assert.equal(transition.allowsRelease,false);
+    assert.equal(events.filter(x=>x==="github").length,12);assert.ok(events.slice(0,6).every(x=>x==="github"));assert.ok(events.slice(-6).every(x=>x==="github"));
+    assert.equal(events.filter(x=>x==="provider").length,20);assert.equal(events.filter(x=>x==="canary").length,2);
+    assert.deepEqual(readFileSync(log,"utf8").trim().split("\n"),["pg_dump","pg_dump","psql","pg_dump","pg_dump","psql"]);
+    assert.doesNotMatch(transition.subjectBytes.toString("utf8"),/fixture-secret|prod.neon.example.invalid|fixture_evidence_(?:ingest|cleanup|read)|workerArtifactSha256/);
+    const prepared=await prepareApprovedLegacyTransition({...transitionInput,approvedAnchorSha256:transition.anchorSha256,signerRunId:456});
+    assert.ok(prepared.subjectBytes.equals(transition.subjectBytes));assert.equal(prepared.signatureVerified,false);assert.equal(prepared.allowsRelease,false);
+    await assert.rejects(prepareApprovedLegacyTransition({...transitionInput,approvedAnchorSha256:d("f"),signerRunId:456}),/fresh legacy anchor differs/);
+
   }finally{globalThis.fetch=oldFetch;Date.now=oldNow;if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
+});
+
+test("N4.4 legacy transition binds latest old receipt, real run structure and stable observation without inventing an artifact",async t=>{
+  const {inspectLegacyTransitionLedger}=await import("./ulc-linz-release-github-evidence.mjs");
+  const {inspectLegacyTransition}=await import("./ulc-linz-release-transition.mjs");
+  const {parseLegacyTransitionSubject,LEGACY_TRANSITION_PREDICATE}=await import("./ulc-linz-release-transition-contract.mjs");
+  const {inspectLegacyTransitionAttestation}=await import("./ulc-linz-release-attested-inputs.mjs");
+  const f=fixture(),v="11111111-2222-3333-4444-555555555555",old="11111111-2222-3333-4444-555555555556";
+  const trust={deploymentId:101,runId:123,workflowId:11,sourceSha:git("1"),activeWorkerVersion:v};
+  const deployments=[{...f.records.deployments[0],payload:{kind:"ulc-permanent-production-worker-live",mainSha:trust.sourceSha,runId:trust.runId,productionVersion:v,
+    priorProductionVersion:old,stageVersion:old,stageUnchanged:true,databaseWrites:0,roleChanges:0,secretChanges:0,stageTrafficChanges:0,
+    prodIngressWorkersDev:true,sourceReviewedSha:git("2"),sourceMode:"canonical-protected-one-worker",bundleDigest:d("3"),existingBackupRunId:999}}];
+  const statuses=[{...f.records.statuses[0],description:"Permanent Production-only technical LIVE PASS; awaiting Fachabnahme",log_url:null}];
+  const run={...f.records.receiptRun,head_sha:trust.sourceSha,path:".github/workflows/ulc-linz-production-only-release.yml"};
+  const stepNames=[
+    "Require independent Production GO and exact new-main-only main runner BEFORE provider access",
+    "READ-ONLY live Production latest signed Production baseline, source+main-CI, auth, Hyperdrives, G04-v17 Neon70 and existing K2 backup",
+    "OFFLINE build reviewed permanent canonical JS for both Stage and Production; byte-identical with route ON (NO PROVIDER WRITE)",
+    "Upload single NEW Production Worker version WITHOUT changing traffic; recheck every binding (NO STAGE)",
+    "Immutable pre-deploy source/live fence; deploy ONLY checked Production version to 100%; smoke and URL ON",
+    "Sign independent Permanent Production-only LIVE receipt; user Fachabnahme and Stage mirroring still separate",
+  ];
+  const jobs={total_count:1,jobs:[{...f.records.receiptJobs.jobs[0],head_sha:trust.sourceSha,name:"production-only-worker",steps:stepNames.map((name,i)=>({name,number:i+1,status:"completed",conclusion:"success"}))}]};
+  const input={trust,deployments,statuses,run,jobs,now},ledger=inspectLegacyTransitionLedger(input);
+  assert.equal(ledger.legacyLedgerReadVerified,false);
+  const live={format:"ulc-release-bootstrap-v1",referenceValuesApproved:false,baselineAuthenticated:false,allowsRelease:false,deploymentAuthorized:false,
+    provider:{productionVersion:v,productionBuildSha:trust.sourceSha,productionDatabaseSha256:d("4"),targetSha256:d("5"),runtimeConfigSha256:d("6")},
+    database:{databaseTargetSha256:d("4"),schema:f.attested.baseline.schema.contract,effectiveAclFormat:"ulc-release-effective-acl-v4",effectiveAclSha256:d("7"),referenceValuesApproved:false,allowsRelease:false,deploymentAuthorized:false}};
+  const candidate=inspectLegacyTransition({first:ledger,live,last:ledger}),anchor=parseLegacyTransitionSubject(candidate.subjectBytes);
+  assert.equal(anchor.legacy.legacyBundleDigest,d("3"));assert.equal("workerArtifactSha256" in anchor,false);
+  assert.equal(candidate.status,"BLOCKED");assert.equal(candidate.liveReadVerified,false);assert.equal(candidate.originalArtifactVerified,false);
+  const policy={anchorSha256:candidate.anchorSha256,signer:f.signerTrust.receiptSigner,signerRunId:456};
+  const result=statement(LEGACY_TRANSITION_PREDICATE,candidate.anchorSha256,{kind:anchor.kind,anchorSha256:candidate.anchorSha256,runId:456,observedAt:at(-1000)});
+  const signedInput={subjectBytes:candidate.subjectBytes,result,trust:policy,now};
+  assert.equal(inspectLegacyTransitionAttestation(signedInput).signatureVerified,false);
+  assert.throws(()=>inspectLegacyTransitionAttestation({...signedInput,trust:{...policy,anchorSha256:d("f")}}),/STOP/);
+  assert.throws(()=>inspectLegacyTransitionAttestation({...signedInput,result:f.receiptResult}),/STOP/);
+  assert.throws(()=>parseLegacyTransitionSubject(Buffer.concat([candidate.subjectBytes,Buffer.from("\n")])),/STOP/);
+  assert.throws(()=>inspectLegacyTransition({first:ledger,live,last:{...ledger,status:{statusId:999}}}),/STOP/);
+  assert.throws(()=>inspectLegacyTransition({first:ledger,live:{...live,provider:{...live.provider,productionBuildSha:git("9")}},last:ledger}),/STOP/);
+  for(const mutate of [
+    x=>x.deployments[0].id++,x=>x.deployments[0].payload.kind="ulc-generic-release-live-v1",x=>x.deployments[0].payload.databaseWrites=1,
+    x=>x.statuses[0].state="failure",x=>x.statuses[0].log_url="https://github.com/foreign",x=>x.run.run_attempt++,
+    x=>x.jobs.jobs[0].steps[3].conclusion="skipped",x=>x.run.head_repository={id:1,full_name:"foreign/repo"},
+    x=>x.jobs.jobs[0].steps[4].number=1,x=>x.deployments=[],
+  ]){const x=structuredClone(input);mutate(x);assert.throws(()=>inspectLegacyTransitionLedger(x),/STOP/);}
+  // Stable semantic change cannot reuse an independently approved anchor.
+  const changed=inspectLegacyTransition({first:ledger,last:ledger,live:{...live,database:{...live.database,effectiveAclSha256:d("8")}}});
+  assert.notEqual(changed.anchorSha256,candidate.anchorSha256);
+  assert.throws(()=>inspectLegacyTransitionAttestation({...signedInput,subjectBytes:changed.subjectBytes}),/STOP/);
+  // The actual read wrapper obtains its own bounded snapshots (synthetic transport).
+  const {readLegacyTransitionLedger}=await import("./ulc-linz-release-github-evidence.mjs");
+  const {verifyLegacyTransitionAttestation}=await import("./ulc-linz-release-attested-inputs.mjs");
+  const dir=mkdtempSync(join(tmpdir(),"ulc-transition-fixture-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeFileSync(join(dir,"gh"),"#!"+process.execPath+"\n"+`
+const fs=require("node:fs");const args=process.argv.slice(2);
+if(!args.includes("--deny-self-hosted-runners")||!args.includes(${JSON.stringify(LEGACY_TRANSITION_PREDICATE)})||!args.includes(${JSON.stringify(policy.signer.controllerSha)}))process.exit(1);
+process.stdout.write(fs.readFileSync(args[args.indexOf("--bundle")+1],"utf8"));
+`,{mode:0o700});
+  const oldFetch=globalThis.fetch,oldNow=Date.now,oldPath=process.env.PATH;
+  const list="/deployments?environment="+env+"&per_page=1&page=1",statusPath="/deployments/101/statuses?per_page=1&page=1";
+  const data=new Map([[list,deployments],[statusPath,statuses],["/actions/runs/123",run],["/actions/runs/123/jobs?per_page=100&page=1",jobs]]);
+  const calls=[];
+  try{
+    Date.now=()=>now;process.env.PATH=dir+":"+oldPath;
+    globalThis.fetch=async(url,opts)=>{
+      const prefix="https://api.github.com/repos/"+full;
+      assert.ok(url.startsWith(prefix));const path=url.slice(prefix.length);
+      assert.equal(opts.method,"GET");assert.equal(opts.redirect,"error");assert.equal(opts.headers.Authorization,"Bearer fixture-token");
+      assert.ok(data.has(path));calls.push(path);return new Response(JSON.stringify(data.get(path)));
+    };
+    const read=await readLegacyTransitionLedger({trust,token:"fixture-token"});
+    assert.equal(read.legacyLedgerReadVerified,true);assert.equal(read.allowsRelease,false);
+    assert.equal(calls.length,6);assert.deepEqual(calls.slice(-2),[list,statusPath]);
+    const verified=verifyLegacyTransitionAttestation({subjectBytes:candidate.subjectBytes,bundleBytes:Buffer.from(JSON.stringify(result)),trust:policy});
+    assert.equal(verified.signatureVerified,true);assert.equal(verified.baselineAuthenticated,false);
+    assert.equal(verified.originalArtifactVerified,false);
+    const good=globalThis.fetch;let count=0;
+    globalThis.fetch=async(url,opts)=>url.endsWith(list)&&++count===2?new Response(JSON.stringify([{...deployments[0],id:102}])):good(url,opts);
+    await assert.rejects(readLegacyTransitionLedger({trust,token:"fixture-token"}),/latest legacy record differs/);
+  }finally{globalThis.fetch=oldFetch;Date.now=oldNow;if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
+
 });
