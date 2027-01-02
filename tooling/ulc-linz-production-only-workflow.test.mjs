@@ -26,8 +26,14 @@ test("B12 permanent release is ONLY manual, on protected main, never PR/push",()
   assert.match(workflow,/GITHUB_REF" = "refs\/heads\/main"/);
   assert.match(workflow,/EXPECTED_MAIN_SHA/);
   assert.match(workflow,/PRODUCTION_OPERATOR_GO/);
-  assert.ok(workflow.includes(PERMANENT_GO));
-  assert.ok(workflow.includes('test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED:$GITHUB_SHA"'));
+  assert.ok(!workflow.includes(PERMANENT_GO));
+  const historical=workflow.split("  production-only-worker:\n")[1].split("  n4-pilot-preparation:\n")[0];
+  const selector=historical.split("\n")[0];
+  assert.match(selector,/ULC-AP18-RECOVERY-APPROVED/);
+  assert.match(selector,/ULC-V28-MIGRATION-APPROVED/);
+  assert.doesNotMatch(selector,/ULC-PRODUCTION-ONLY-APPROVED/);
+  assert.match(historical,/else\s+exit 1 # normal Worker updates require N4/);
+  assert.match(runner,/const mode=protectedN46ControllerMode\(process.env\)/);
   assert.ok(runner.includes("opsCandidate?OPS_MODE"));
   assert.ok(runner.includes('confirmation:env("PRODUCTION_OPERATOR_GO")'));
   const inputs=workflow.slice(workflow.indexOf("  workflow_dispatch:"),

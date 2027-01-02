@@ -1229,7 +1229,7 @@ test('N4.6 owner dispatch, sealed reservation, completed signer evidence and syn
   await assert.rejects(()=>exerciseFinalSource(final.args),/CREATE_CONFLICT/);
 });
 
-import {parseN46Confirmation,protectedN46Mode,inspectN46Run,inspectN46Job,inspectN46DispatchHistory,N46_SIGNER_STEPS,N46_WORKFLOW,N46_WORKFLOW_ID} from './ulc-linz-release-n46-protocol.mjs';
+import {parseN46Confirmation,protectedN46Mode,protectedN46ControllerMode,inspectN46Run,inspectN46Job,inspectN46DispatchHistory,N46_SIGNER_STEPS,N46_WORKFLOW,N46_WORKFLOW_ID} from './ulc-linz-release-n46-protocol.mjs';
 import {inspectN46CandidatePackage,inspectN46SignedPackage,n46JsDigest,inspectN46ProviderModules} from './ulc-linz-release-n46-runtime.mjs';
 import {canonicalN46Receipt} from './ulc-linz-release-final-controller.mjs';
 test('N4.6 protected three-mode history, exact owner and job inventory, no replay',()=>{
@@ -1248,6 +1248,28 @@ test('N4.6 protected three-mode history, exact owner and job inventory, no repla
   for(const mutate of [j=>j[0].conclusion='success',j=>j[2].steps.pop(),j=>j[2].steps[1].number=1,j=>j[4].steps.push({name:'unexpected'})]){
     const rows=structuredClone(jobs);mutate(rows);assert.throws(()=>inspectN46Job({jobs:rows,total_count:5},2,sha,'sign',N46_SIGNER_STEPS),/STOP/);
   }
+});
+test('N4.6 controller closes legacy normal release before and after the first generic receipt',()=>{
+  const sha='a'.repeat(40),pin='b'.repeat(64),e={GITHUB_SHA:sha,GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',
+    GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'martinirrgeher-cloud',
+    GITHUB_TRIGGERING_ACTOR:'martinirrgeher-cloud',GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_SHA:sha,
+    GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/'+N46_WORKFLOW+'@refs/heads/main',GITHUB_JOB:'production-only-worker',GITHUB_RUN_ID:'3'};
+  for(const confirmation of ['ULC-PRODUCTION-ONLY-APPROVED','ULC-PRODUCTION-ONLY-APPROVED:'+sha,'ULC-V28-MIGRATION-APPROVED:'+sha,'ULC-N4-RELEASE-APPLY:'+sha+':2:'+pin,'']){
+    assert.throws(()=>protectedN46ControllerMode({...e,PRODUCTION_OPERATOR_GO:confirmation}),/STOP/);
+  }
+  const recovery={...e,PRODUCTION_OPERATOR_GO:'ULC-AP18-RECOVERY-APPROVED:'+sha};
+  assert.equal(protectedN46ControllerMode(recovery),'ap18-recovery');
+  for(const drift of [{GITHUB_TRIGGERING_ACTOR:'other'},{GITHUB_WORKFLOW_SHA:'c'.repeat(40)},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_JOB:'n4-production-apply'},{GITHUB_RUN_ID:'0'},{PRODUCTION_OPERATOR_GO:'ULC-AP18-RECOVERY-APPROVED:'+'c'.repeat(40)}]){
+    assert.throws(()=>protectedN46ControllerMode({...recovery,...drift}),/STOP/);
+  }
+  assert.equal(protectedN46ControllerMode({...e,GITHUB_JOB:'n4-pilot-preparation',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-PREPARE:'+sha}),'prepare');
+  assert.equal(protectedN46ControllerMode({...e,GITHUB_JOB:'n4-production-apply',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-APPLY:'+sha+':2:'+pin}),'apply');
+  assert.throws(()=>protectedN46ControllerMode({...e,GITHUB_JOB:'n4-release-signing',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-SIGN:'+sha+':'+pin+':1:'+pin}),/STOP/);
+  const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
+  assert.doesNotMatch(workflow,/ULC-PRODUCTION-ONLY-APPROVED/);
+  const runner=readFileSync(new URL('./ulc-linz-production-only-release.mjs',import.meta.url),'utf8');
+  assert.match(runner,/const requireMutationMode=\(\)=>must\(\["apply","ap18-recovery"\].includes\(protectedN46ControllerMode/);
+  assert.match(runner,/async function upload\(\)\{\s*guard\(\);requireMutationMode\(\);must\(!recoveryRequested\(\)/);
 });
 test('N4.6 candidate, signed input and provider module bytes are individually pinned (synthetic only)',()=>{
   const f=signingFixture(),a=JSON.parse(f.inputs.legacyAnchorBytes),sourceSha=f.p.candidate.sourceSha,rule={workflowId:N46_WORKFLOW_ID,event:'workflow_dispatch',actor:'martinirrgeher-cloud',jobs:[{name:'n4-release-signing',steps:N46_SIGNER_STEPS}],skippedJobs:['n4-pilot-preparation','n4-production-apply','n4-signing-pilot','production-only-worker']};
@@ -1404,6 +1426,11 @@ test('N4.6 durable ciphertext-only Git archive: create once, read back, reuse wi
 test('N4.6 durable archive is mandatory before success publication and historical reuse',()=>{
   const controller=readFileSync(new URL('./ulc-linz-production-only-release.mjs',import.meta.url),'utf8').split('async function publishN46Receipt(){')[1].split('async function cleanup(){')[0];
   assert.match(controller,/await commitProtectedFinalCutover[\s\S]*await retainN46DurableReceipt[\s\S]*must\(archive.archiveVerified===true[\s\S]*receiptArchiveSha256:archive.receiptArchiveSha256[\s\S]*github\("\/deployments"/);
+  assert.match(controller,/must\(archive.archiveVerified===true[^;]*;\s*await firstAttemptOnly\(\);\s*await sourceAndMainFence\(true\);\s*await assertN46FinalLivePublication\(s,final.c,\{native:false\}\);[\s\S]*const row=await github\("\/deployments"[\s\S]*await assertN46FinalLivePublication\(s,final.c,\{native:true\}\);\s*await github\("\/deployments\/"\+row.id\+"\/statuses"/);
+  const fence=readFileSync(new URL('./ulc-linz-production-only-release.mjs',import.meta.url),'utf8').split('async function assertN46FinalLivePublication(')[1].split('async function publishN46Receipt(){')[0];
+  for(const proof of ['requireV28UploadedBytes','inspectN46ProviderModules','requireV28WriteBoundary','verifyN46PostActivation','version(K04_STAGE_WORKER)','version(K04_PRODUCTION_WORKER)','bindings(K04_STAGE_WORKER','bindings(K04_PRODUCTION_WORKER','canary(K04_PRODUCTION_URL)','assertPermanentAfterDeploy','assertOriginsStillBound','/branches/main']){
+    assert.ok(fence.includes(proof),proof);
+  }
   const successor=readFileSync(new URL('./ulc-linz-release-n46-successor.mjs',import.meta.url),'utf8');
   assert.match(successor,/await readN46DurableReceipt\(\{\.\.\.p,jobId\}\)/);
   assert.doesNotMatch(successor,/downloadProtectedReservationArtifact/);

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA; AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA; V28 separate schema activation: ULC-V28-MIGRATION-APPROVED:exact-main-SHA; N4 configuration only: ULC-N4-PILOT-PREPARE:exact-main-SHA; N4 test signature only: ULC-N4-SIGN-PILOT:exact-main-SHA:preparation-run-id; N4 candidate: ULC-N4-RELEASE-PREPARE:exact-main-SHA; N4 sign/apply: copy the prior successful run summary confirmation)"
+        description: "Independent Production GO (new Worker updates: N4 prepare/sign/apply only; historical AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA; V28 separate schema activation: ULC-V28-MIGRATION-APPROVED:exact-main-SHA; N4 configuration only: ULC-N4-PILOT-PREPARE:exact-main-SHA; N4 test signature only: ULC-N4-SIGN-PILOT:exact-main-SHA:preparation-run-id; N4 candidate: ULC-N4-RELEASE-PREPARE:exact-main-SHA; N4 sign/apply: copy the prior successful run summary confirmation)"
         required: true
         type: string
 
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   production-only-worker:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED' || inputs.confirmation == format('ULC-PRODUCTION-ONLY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-V28-MIGRATION-APPROVED:{0}', github.sha))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-V28-MIGRATION-APPROVED:{0}', github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: m4-dr
@@ -44,13 +44,15 @@ jobs:
           test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$GITHUB_ACTOR" = martinirrgeher-cloud
+          test "$GITHUB_TRIGGERING_ACTOR" = martinirrgeher-cloud
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
           if [[ "$PRODUCTION_OPERATOR_GO" == "ULC-AP18-RECOVERY-APPROVED:$GITHUB_SHA" ]]; then
             test "$GITHUB_SHA" != "075a9beef4b62bdb83a3372ebf1601b330fc77e9"
           elif [[ "$PRODUCTION_OPERATOR_GO" == "ULC-V28-MIGRATION-APPROVED:$GITHUB_SHA" ]]; then
-            test "$GITHUB_ACTOR" = martinirrgeher-cloud
-            test "$GITHUB_TRIGGERING_ACTOR" = martinirrgeher-cloud
-          elif [[ "$PRODUCTION_OPERATOR_GO" != "ULC-PRODUCTION-ONLY-APPROVED" ]]; then
-            test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED:$GITHUB_SHA"
+            : # separately approved migration only
+          else
+            exit 1 # normal Worker updates require N4 prepare/sign/apply
           fi
           test "$EXPECTED_MAIN_SHA" = "$GITHUB_SHA"
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]

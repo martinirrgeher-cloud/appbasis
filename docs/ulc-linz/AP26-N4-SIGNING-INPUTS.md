@@ -472,7 +472,7 @@ must independently bind the exact reviewed Main controller SHA and live
 legacy source/version; configuring or updating it is a separate operation.
 
 Scope: this is the **first legacy-to-generic Worker-only successor**.
-The historical legacy release and separate migration modes remain separate.
+Only the exact historical AP18 existing-upload recovery and separate V28 migration modes remain separate. The old normal Production GO is rejected by both the workflow and the executable controller, even before the first generic receipt; all new Worker updates require N4 prepare/sign/apply.
 The old automatic source admission cannot yet select an already-generic
 receipt as the predecessor of another release; absence of eligible legacy
 proof stops rather than falling back. Do not claim repeatable generic
@@ -521,7 +521,7 @@ annotated tag `ulc-n4-<anchor>-receipt-archive` is covered by the existing
 immutable tag ruleset. The SHA-256 archive commitment binds the repository,
 source, run/job, anchor, receipt, package, cutover and exact Git object and
 ciphertext identities. The job must fetch, verify and decrypt the archive
-again before the success record can contain its archive commitment.
+again before the success record can contain its archive commitment. After archival, the controller rechecks source and run admission, exact uploaded bytes, live Production and unchanged Stage versions/bindings, origins and main. After creating the non-successful deployment row, a final native database schema/ACL/target and provider/source fence must pass before publishing success. Drift stops publication without automatic retry or rollback.
 Subsequent releases require this commitment and the immutable archive;
 there is no fallback to expired Actions artifacts or unsigned evidence.
 

@@ -31,6 +31,22 @@ export function protectedN46Mode(e){
     e.GITHUB_JOB!==m.job||!new RegExp('^'+rid+'$').test(e.GITHUB_RUN_ID??'')||!Number.isSafeInteger(Number(e.GITHUB_RUN_ID)))fail();
   return m;
 }
+// The historical admission contract is not an executable approval for a new Worker.
+export function protectedN46ControllerMode(e){
+  const m=protectedN46Mode(e);
+  if(m){
+    if(m.mode!=='prepare'&&m.mode!=='apply')fail();
+    return m.mode;
+  }
+  if(e.GITHUB_JOB!=='production-only-worker'||e.GITHUB_REPOSITORY!==REPO||
+    e.GITHUB_REF!=='refs/heads/main'||e.GITHUB_EVENT_NAME!=='workflow_dispatch'||
+    e.GITHUB_ACTOR!==OWNER||e.GITHUB_TRIGGERING_ACTOR!==OWNER||e.GITHUB_RUN_ATTEMPT!=='1'||
+    !new RegExp('^'+sha+'$').test(e.GITHUB_SHA??'')||e.GITHUB_WORKFLOW_SHA!==e.GITHUB_SHA||
+    e.GITHUB_WORKFLOW_REF!==REPO+'/'+N46_WORKFLOW+'@refs/heads/main'||
+    !new RegExp('^'+rid+'$').test(e.GITHUB_RUN_ID??'')||!Number.isSafeInteger(Number(e.GITHUB_RUN_ID))||
+    e.PRODUCTION_OPERATOR_GO!=='ULC-AP18-RECOVERY-APPROVED:'+e.GITHUB_SHA)fail();
+  return 'ap18-recovery';
+}
 function owner(x){return x?.login===OWNER&&x.id===237611517&&x.type==='User';}
 function repo(x){return x?.full_name===REPO&&x.id===1331284462;}
 export function inspectN46Run(run,sourceSha,mode,expectedId,{completed=true}={}){

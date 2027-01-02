@@ -97,7 +97,7 @@ import {
 } from "./ulc-linz-production-only-contract.mjs";
 
 import {readN46HistoricalReceipt} from "./ulc-linz-release-n46-successor.mjs";
-import {protectedN46Mode,inspectN46DispatchHistory} from "./ulc-linz-release-n46-protocol.mjs";
+import {protectedN46Mode,protectedN46ControllerMode,inspectN46DispatchHistory} from "./ulc-linz-release-n46-protocol.mjs";
 import {captureN46CandidateArtifact,retainN46Candidate,loadN46SignedForApply,withN46Observation,inspectN46ProviderModules,uploadN46ExactMultipart,stageN46Receipt,sealN46Receipt,readN46RetainedReceipt,verifyN46PostActivation,cleanupN46Runtime} from "./ulc-linz-release-n46-runtime.mjs";
 import {retainN46DurableReceipt} from "./ulc-linz-release-n46-durable.mjs";
 import {verifyProtectedFinalReadback,prepareProtectedFinalUpload,startProtectedFinalActivation,commitProtectedFinalCutover} from "./ulc-linz-release-final-controller.mjs";
@@ -119,15 +119,16 @@ const must=(v,why)=>{if(!v)stop(why);};
 const env=k=>{const s=process.env[k];must(typeof s==="string"&&s.length>0,"missing "+k);return s;};
 const n46=()=>protectedN46Mode(process.env);
 const guard=()=>{
-  const mode=n46();
-  if(mode){must(["prepare","apply"].includes(mode.mode),"N4 wrong production controller mode");return true;}
+  const mode=protectedN46ControllerMode(process.env);
+  if(mode!=="ap18-recovery")return true;
+  must(recoveryRequested(),"Only exact historical AP18 recovery may use legacy controller admission");
   return assertPermanentOperator(process.env);
 };
 // Old admission is reused only after the new exact owner dispatch is
 // authenticated by firstAttemptOnly. This is source admission, not a way
 // for preparation mode to invoke any provider mutation.
 const sourceOperatorGo=()=>n46()?"ULC-PRODUCTION-ONLY-APPROVED:"+env("GITHUB_SHA"):env("PRODUCTION_OPERATOR_GO");
-const requireMutationMode=()=>must(!n46()||n46().mode==="apply","N4 preparation cannot mutate production");
+const requireMutationMode=()=>must(["apply","ap18-recovery"].includes(protectedN46ControllerMode(process.env)),"N4 preparation cannot mutate production");
 const recoveryRequested=()=>isAp18RecoveryGo(env("PRODUCTION_OPERATOR_GO"),env("GITHUB_SHA"));
 const targetSource=s=>s.recoveryPolicySha?AP18_UPLOAD.sourceSha:env("GITHUB_SHA");
 function run(bin,args,{cwd=ROOT,extras={},timeout=180000}={}){
@@ -2731,6 +2732,24 @@ async function migrateV28(){
     description:"ULC V28 committed and live runtime verified",environment_url:K04_PRODUCTION_URL}});
   console.log("V28 MIGRATION RECEIPT SIGNED "+JSON.stringify({receiptId:signed.id,policySha:policy.sha,workerReceiptId:b.receiptId,postTables:82,workerUploads:0,trafficChanges:0}));
 }
+// Read-only final fence: the archived bytes must still describe the live system.
+async function assertN46FinalLivePublication(s,c,{native}){
+  await requireV28UploadedBytes(s,s.newVersion);
+  inspectN46ProviderModules(await readV28VersionModules(s.newVersion),s.newVersion,c);
+  if(native){
+    await requireV28WriteBoundary(s);
+    await verifyN46PostActivation(c,s.newVersion);
+  }
+  const [stage,prod,prodBindings,stageBindings,prodCanary]=await Promise.all([
+    version(K04_STAGE_WORKER),version(K04_PRODUCTION_WORKER),
+    bindings(K04_PRODUCTION_WORKER,s.newVersion),bindings(K04_STAGE_WORKER,s.stageVersion),
+    canary(K04_PRODUCTION_URL),
+  ]);
+  assertPermanentAfterDeploy({before:s,after:{stageVersion:stage,productionVersion:prod,
+    productionBindings:prodBindings,stageBindings},version:s.newVersion,mainSha:targetSource(s),canary:prodCanary});
+  await assertOriginsStillBound(s);
+  must((await github("/branches/main"))?.commit?.sha===env("GITHUB_SHA"),"N4 final publication main drift");
+}
 async function publishN46Receipt(){
   guard();must(n46()?.mode==="apply","N4 apply only");const s=await readState();
   must(s.phase==="deployed"&&s.n46Predecessor,"N4 verified activation missing");
@@ -2746,11 +2765,17 @@ async function publishN46Receipt(){
   const archive=await retainN46DurableReceipt({raw:final.rawPackage,expected:{sourceSha:v.receipt.sourceSha,runId:v.receipt.runId,jobId:final.receiptJobId,
     anchorSha256:final.c.intent.legacyAnchorSha256,receiptSha256:v.receiptSha256,receiptPackageSha256:final.receiptPackageSha256,cutoverSha256:v.cutoverSha256}});
   must(archive.archiveVerified===true,"N4 durable receipt archive missing");
+  await firstAttemptOnly();
+  await sourceAndMainFence(true);
+  await assertN46FinalLivePublication(s,final.c,{native:false});
   const body={ref:env("GITHUB_SHA"),auto_merge:false,required_contexts:[],environment:PERMANENT_EVIDENCE,description:"ULC generic release LIVE verified",
     transient_environment:false,production_environment:true,payload:{kind:"ulc-generic-release-live-v1",receiptSha256:v.receiptSha256,previousReceiptSha256:v.receipt.previousReceiptSha256,
       sourceSha:v.receipt.sourceSha,targetSha256:v.receipt.targetSha256,activeWorkerVersion:v.receipt.activeWorkerVersion,runId:v.receipt.runId,receiptPackageSha256:final.receiptPackageSha256,cutoverSha256:v.cutoverSha256,anchorSha256:final.c.intent.legacyAnchorSha256,signerRunId:final.c.pins.signerRunId,receiptArchiveSha256:archive.receiptArchiveSha256}};
   const row=await github("/deployments",{method:"POST",body});
   must(Number.isSafeInteger(row?.id)&&row.id>0&&row.sha===env("GITHUB_SHA")&&row.environment===PERMANENT_EVIDENCE&&row.creator?.login==="github-actions[bot]","N4 receipt publication unknown");
+  // The new deployment is not successful yet. Recheck live after its creation;
+  // failure leaves only incomplete evidence, never a successful receipt.
+  await assertN46FinalLivePublication(s,final.c,{native:true});
   await github("/deployments/"+row.id+"/statuses",{method:"POST",body:{state:"success",auto_inactive:false,description:"ULC generic release LIVE verified",
     environment_url:K04_PRODUCTION_URL,log_url:"https://github.com/"+env("GITHUB_REPOSITORY")+"/actions/runs/"+env("GITHUB_RUN_ID")}});
   const [latest,statuses]=await Promise.all([github("/deployments?environment="+encodeURIComponent(PERMANENT_EVIDENCE)+"&per_page=1&page=1"),
