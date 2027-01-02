@@ -395,6 +395,29 @@ test("B29: signed K04 Stage incident operators are removed without deleting prov
   }
 });
 
+function assertCurrentProtectedProductionWorkflow(workflow){
+  assert.doesNotMatch(workflow,/ULC-PRODUCTION-ONLY-APPROVED/,"retired unsigned normal Production GO must stay absent");
+  const selectors=Object.fromEntries([...workflow.matchAll(/^  ([a-z0-9-]+):\n    if: (.+)$/gm)].map(([,name,condition])=>[name,condition]));
+  assert.equal(selectors["production-only-worker"],
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-V28-MIGRATION-APPROVED:{0}', github.sha))");
+  for(const [job,selector] of [
+    ["n4-pilot-preparation","ULC-N4-RELEASE-PREPARE:{0}"],
+    ["n4-release-signing","ULC-N4-RELEASE-SIGN:{0}:"],
+    ["n4-production-apply","ULC-N4-RELEASE-APPLY:{0}:"],
+  ]){
+    const condition=selectors[job];
+    assert.ok(condition?.includes(selector),"protected N4 mode missing: "+job);
+    assert.ok(condition.includes("github.event_name == 'workflow_dispatch'")&&condition.includes("github.ref == 'refs/heads/main'"),"N4 mode not restricted to manual protected main: "+job);
+    const section=workflow.split("  "+job+":\n")[1].split(/^  [a-z0-9-]+:\n/m)[0];
+    assert.match(section,/environment: m4-dr/);
+  }
+  const apply=workflow.split("  n4-production-apply:\n")[1];
+  assert.match(apply,/n46-apply-inputs[\s\S]*release\.mjs upload[\s\S]*release\.mjs deploy[\s\S]*release\.mjs record[\s\S]*n46-seal-receipt[\s\S]*n46-publish-receipt/);
+}
+test("AP26.N4.6 protected normal release replaces retired unsigned Production GO",()=>{
+  assertCurrentProtectedProductionWorkflow(readFileSync(at(".github/workflows/ulc-linz-production-only-release.yml"),"utf8"));
+});
+
 test("B30: superseded Stage operators stay retired; current Production and provenance remain guarded",()=>{
   const retired=[
     ".github/workflows/ulc-linz-t19-protected-stage-release.yml",
@@ -433,7 +456,7 @@ test("B30: superseded Stage operators stay retired; current Production and prove
     ".github/workflows/ulc-linz-t23-production-rollback.yml",
   ])assert.equal(existsSync(at(path)),true,"essential provenance/active safeguard unexpectedly removed: "+path);
   const production=readFileSync(at(".github/workflows/ulc-linz-production-only-release.yml"),"utf8");
-  assert.match(production,/ULC-PRODUCTION-ONLY-APPROVED/);
+  assertCurrentProtectedProductionWorkflow(production);
   assert.match(production,/environment: m4-dr/);
   const stage=readFileSync(at(".github/workflows/ulc-linz-stage-worker-update.yml"),"utf8");
   assert.match(stage,/B31_ACTION: \${{ inputs.action }}/);
@@ -760,7 +783,7 @@ test("B42-P3 retired private M6 refresh operators have no remaining workflow cal
   }
   const prod=readFileSync(at(".github/workflows/ulc-linz-production-only-release.yml"),"utf8");
   assert.ok(prod.includes("environment: m4-dr"));
-  assert.ok(prod.includes("ULC-PRODUCTION-ONLY-APPROVED"));
+  assertCurrentProtectedProductionWorkflow(prod);
   assert.match(prod,/workflow_dispatch:/);
   assert.match(prod,/refs\/heads\/main/);
   assert.match(prod,/GITHUB_RUN_ATTEMPT/);
@@ -768,8 +791,12 @@ test("B42-P3 retired private M6 refresh operators have no remaining workflow cal
     assert.match(readFileSync(at(path),"utf8"),/workflow_dispatch:/);
   for(const path of [".github/workflows/ulc-linz-production-only-source-policy.yml",".github/workflows/ulc-linz-k2-offline-restore.yml"])
     assert.ok(existsSync(at(path)),"protected source or recovery operator missing: "+path);
-  for(const phase of ["preflight","build","upload","deploy","record"])
-    assert.ok(prod.includes("node tooling/ulc-linz-production-only-release.mjs "+phase),"canonical release phase missing: "+phase);
+  const prepare=prod.split("  n4-pilot-preparation:\n")[1].split("  n4-signing-pilot:\n")[0];
+  const apply=prod.split("  n4-production-apply:\n")[1];
+  for(const phase of ["preflight","build"])
+    assert.ok(prepare.includes("node tooling/ulc-linz-production-only-release.mjs "+phase),"protected preparation phase missing: "+phase);
+  for(const phase of ["upload","deploy","record"])
+    assert.ok(apply.includes("node tooling/ulc-linz-production-only-release.mjs "+phase),"protected apply phase missing: "+phase);
   const closed=readFileSync(at(".github/workflows/m6-ulc-production-pilot-ingress-deactivation.yml"),"utf8");
   assert.ok(closed.includes("DEACTIVATE-ULC-M6-PILOT-INGRESS"));
 });
