@@ -119,12 +119,23 @@ describe("ULC production private protected entrypoint", () => {
 
     expect(workflow).toContain("workflow_dispatch:");
     expect(workflow).toContain("environment: m4-dr");
-    expect(workflow).toContain("ULC-PRODUCTION-ONLY-APPROVED");
+    // The old unsigned normal GO is retired; only the exact protected modes remain.
+    expect(workflow).not.toContain("ULC-PRODUCTION-ONLY-APPROVED");
+    expect(workflow).toMatch(/^  production-only-worker:\n    if: .*ULC-AP18-RECOVERY-APPROVED.*ULC-V28-MIGRATION-APPROVED/m);
+    expect(workflow).toMatch(/^  n4-pilot-preparation:\n    if: .*ULC-N4-RELEASE-PREPARE/m);
+    expect(workflow).toMatch(/^  n4-release-signing:\n    if: .*ULC-N4-RELEASE-SIGN/m);
+    expect(workflow).toMatch(/^  n4-production-apply:\n    if: .*ULC-N4-RELEASE-APPLY/m);
     expect(workflow).toContain("refs/heads/main");
     expect(workflow).toContain('test "$GITHUB_RUN_ATTEMPT" = "1"');
-    for (const phase of ["preflight", "build", "upload", "deploy", "record"]) {
-      expect(workflow).toContain(`node tooling/ulc-linz-production-only-release.mjs ${phase}`);
+    const prepare = workflow.split("  n4-pilot-preparation:\n")[1]?.split("  n4-signing-pilot:\n")[0] ?? "";
+    const apply = workflow.split("  n4-production-apply:\n")[1] ?? "";
+    for (const phase of ["preflight", "build"]) {
+      expect(prepare).toContain(`node tooling/ulc-linz-production-only-release.mjs ${phase}`);
     }
+    for (const phase of ["upload", "deploy", "record"]) {
+      expect(apply).toContain(`node tooling/ulc-linz-production-only-release.mjs ${phase}`);
+    }
+    expect(apply).toMatch(/n46-apply-inputs[\s\S]*release\.mjs upload[\s\S]*release\.mjs deploy[\s\S]*release\.mjs record[\s\S]*n46-publish-receipt/);
 
     expect(runner).toContain("renderK04CanonicalWorkerConfigs({");
     expect(runner).toContain("prodFile=join(APP,PROD_CONFIG)");
