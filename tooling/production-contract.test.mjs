@@ -52,6 +52,13 @@ test("B25 current scope fails closed on app, privacy evidence and cross-cutting 
     [app, {...contract, blockers: ["pending"]}],
     [app, {...contract, crossCutting: {...contract.crossCutting, privacy: "blocked"}}],
     [app, {...contract, evidence: {...contract.evidence,
+      applicationLifecycle: contract.evidence.applicationLifecycle.filter(x =>
+        x.path !== "apps/ulc-linz/test/production-protected.test.ts")}}],
+    [app, {...contract, evidence: {...contract.evidence,
+      applicationLifecycle: contract.evidence.applicationLifecycle.map(x =>
+        x.path === "apps/ulc-linz/test/production-protected.test.ts"
+          ? {...x, gitBlobSha: "f".repeat(40)} : x)}}],
+    [app, {...contract, evidence: {...contract.evidence,
       privacy: contract.evidence.privacy.filter(x =>
         x.path !== "apps/ulc-linz/worker/production-protected.ts")}}],
     [app, {...contract, evidence: {...contract.evidence,
