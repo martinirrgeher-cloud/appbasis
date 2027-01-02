@@ -1048,6 +1048,20 @@ export class PostgresAthleteMasterdataRepository {
     return rows.length;
   }
 
+  /** Group-only read model for consumers that do not need personal masterdata. */
+  async readTrainingGroups(organizationId: string): Promise<readonly TrainingGroup[]> {
+    const normalizedOrganizationId = requiredIdentifier(organizationId, 'Organization id');
+    const rows = await this.#client.unsafe(
+      `SELECT id, organization_id, name, short_name, description,
+              attendance_mode, is_active, sort_order
+       FROM appbasis_training_group
+       WHERE organization_id = $1
+       ORDER BY sort_order, name, id`,
+      [normalizedOrganizationId],
+    );
+    return Object.freeze(rows.map((row) => trainingGroupFromRow(row, normalizedOrganizationId)));
+  }
+
   async readOrganizationSnapshot(
     organizationId: string,
   ): Promise<AthleteMasterdataSnapshot> {

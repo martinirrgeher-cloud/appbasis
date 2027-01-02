@@ -140,6 +140,14 @@ describe("B14.2 full-repository catalog call-path and legacy-retirement audit", 
     const service = source("apps/ulc-linz/worker/exercise-catalog-service.ts");
     expect(service).toContain("readOrganizationSnapshot(organizationId)");
     expect(service).toContain("activeGroups(organizationId)");
+    // Both the regular runtime and the locked import adapter use a group-only
+    // repository read, while the service keeps the active/same-org guard.
+    expect(generic).toContain("trainingGroups: await athleteMasterdataRepository.readTrainingGroups(organizationId)");
+    expect(generic).toContain("groupSnapshot={trainingGroups:await masterdata.readTrainingGroups(organizationId)}");
+    expect(generic).toContain("await lockTrainingGroupsForRead(tx,organizationId)");
+    expect(generic.indexOf("await lockTrainingGroupsForRead(tx,organizationId)")).toBeLessThan(
+      generic.indexOf("groupSnapshot={trainingGroups:await masterdata.readTrainingGroups(organizationId)}"),
+    );
   });
 
   it("enumerates all tracked textual references, distinguishing actual runtime from tests and runbooks", () => {

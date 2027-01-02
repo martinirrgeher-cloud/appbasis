@@ -24,6 +24,79 @@ describe("ULC E6C exercise catalog UI", () => {
     expect(script).toContain("exerciseCatalogVocabulary=management?vocabulary.slice():[];");
   });
 
+  it("AP19.2 keeps catalog readiness at login but builds rows on first entry", async () => {
+    const script = ULC_EXERCISE_CATALOG_SCRIPT;
+    const source = (start: string, end: string) => {
+      const first=script.indexOf(start), last=script.indexOf(end,first+start.length);
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(last).toBeGreaterThan(first);
+      return script.slice(first,last);
+    };
+    const calls: string[] = [];
+    let resolveRequest!: (payload: unknown)=>void;
+    const api = runInNewContext([
+      'let exerciseCatalogSessionGeneration=0, exerciseCatalogReady=false, exerciseCatalogCanEdit=false, exerciseCatalogItems=[], exerciseCatalogGroups=[], exerciseCatalogSelectedId=null, exerciseCatalogBusy=false;',
+      'function applyExerciseCatalogOverviewPayload(payload){exerciseCatalogReady=true;exerciseCatalogCanEdit=true;exerciseCatalogItems=payload.items;calls.push("dependency-ready");}',
+      source('async function bootstrapExerciseCatalog()', 'function initializeExerciseCatalogFilters()'),
+      source('function prepareExerciseCatalogView()', 'function exerciseCatalogFilteredItems()'),
+      '({bootstrap:bootstrapExerciseCatalog,open:prepareExerciseCatalogView,logout(){exerciseCatalogSessionGeneration++;exerciseCatalogReady=false;exerciseCatalogItems=[];},ready(){return exerciseCatalogReady;}})',
+    ].join("\n"),{
+      elements: {}, calls, closeExerciseCatalogEditor(){}, closeExerciseCatalogImportPreview(){},
+      setExerciseCatalogFilterOpen(){}, showMessage(){}, refreshAppAvailability(){},
+      initializeExerciseCatalogFilters:()=>calls.push("filters"), renderExerciseCatalogList:()=>calls.push("rows"),
+      requestJson:(path:string)=>{expect(path).toBe("/api/modules/exercise-catalog");return new Promise(resolve=>{resolveRequest=resolve;});},
+    });
+    const pending=api.bootstrap();
+    api.open();
+    expect(calls).toEqual([]);
+    resolveRequest({items:[{id:"exercise-1"}]});
+    await pending;
+    expect(api.ready()).toBe(true);
+    expect(calls).toEqual(["dependency-ready","filters"]);
+    api.open();
+    expect(calls).toEqual(["dependency-ready","filters","rows"]);
+    calls.length=0;
+    const stale=api.bootstrap();
+    api.logout();
+    resolveRequest({items:[{id:"exercise-2"}]});
+    await stale;
+    api.open();
+    expect(api.ready()).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("AP19.2 builds list rows off-DOM and commits once, preserving group labels and empty counts", () => {
+    const script = ULC_EXERCISE_CATALOG_SCRIPT;
+    const start=script.indexOf("function renderExerciseCatalogList()"), end=script.indexOf("async function openExerciseCatalogItem",start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    type Node = { className:string; textContent:string; dataset:Record<string,string>; children:Node[]; append(...nodes:Node[]):void; setAttribute():void };
+    function node():Node {
+      return {className:"",textContent:"",dataset:{},children:[],append(...nodes){this.children.push(...nodes);},setAttribute(){}};
+    }
+    let replacements:Node[][]=[];
+    let items = [{id:"exercise-1",name:"Sprint",categoryKey:"sprint",isActive:true,isFavorite:false,groupIds:["g1","g2","unknown"],equipment:[],parameters:[],similarExerciseIds:[],videoUrls:[]}];
+    const count={textContent:""};
+    const render=runInNewContext([
+      'const exerciseCatalogItems=allItems, exerciseCatalogGroups=[{id:"g1",name:"Lang",shortName:"Kurz"},{id:"g2",name:"Gruppe",shortName:null}], exerciseCatalogCanEdit=true, EXERCISE_DIFFICULTIES=[];',
+      script.slice(start,end), 'renderExerciseCatalogList',
+    ].join("\n"),{
+      allItems:items, elements:{exerciseCatalogCount:count,exerciseCatalogList:{replaceChildren(...nodes:Node[]){replacements.push(nodes);}}},
+      document:{createElement:node,createDocumentFragment:node},
+      updateExerciseCatalogFilterBadge(){}, exerciseCatalogFilteredItems:()=>items,
+      categoryLabel:(key:string)=>key,
+    });
+    render();
+    expect(replacements).toHaveLength(1);
+    expect(replacements[0]?.[0]?.children[0]?.children[0]?.children[2]?.textContent).toBe("Kurz, Gruppe");
+    expect(count.textContent).toBe("1 / 1");
+    items=[];
+    render();
+    expect(replacements).toHaveLength(2);
+    expect(replacements[1]?.[0]?.textContent).toBe("Keine Übungen entsprechen den aktuellen Filtern.");
+    expect(count.textContent).toBe("0 / 1");
+  });
+
   it("AP19 loads supplemental detail data only on tab entry and discards stale reads", async () => {
     const script = ULC_EXERCISE_CATALOG_SCRIPT;
     const source = (start: string, end: string) => {

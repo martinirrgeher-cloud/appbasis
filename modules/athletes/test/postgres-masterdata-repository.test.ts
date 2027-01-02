@@ -4,6 +4,37 @@ import { PostgresAthleteMasterdataRepository } from '../src/postgres-masterdata-
 
 describe('PostgresAthleteMasterdataRepository', () => {
 
+  it('reads catalog training groups alone, in one tenant-scoped statement', async () => {
+    const calls: Array<{ sql: string; params: readonly unknown[] }> = [];
+    const row = {
+      id: 'group-1', organization_id: 'verein-1', name: 'U14',
+      short_name: 'U14', description: null, attendance_mode: 'trainer_roll_call',
+      is_active: true, sort_order: 10,
+    };
+    let rows = [row, { ...row, id: 'archived', is_active: false }];
+    const repository = new PostgresAthleteMasterdataRepository({
+      async unsafe(sql, params) {
+        calls.push({ sql, params: params ?? [] });
+        return rows;
+      },
+    });
+    const groups = await repository.readTrainingGroups('verein-1');
+    expect(groups.map(group => [group.id, group.isActive])).toEqual([
+      ['group-1', true], ['archived', false],
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.params).toEqual(['verein-1']);
+    expect(calls[0]?.sql).toContain('FROM appbasis_training_group');
+    expect(calls[0]?.sql).toContain('WHERE organization_id = $1');
+    expect(calls[0]?.sql).not.toMatch(/appbasis_(athlete|trainer)/);
+    await expect(repository.readTrainingGroups(' verein-1 ')).rejects.toThrow(/Organization id is invalid/);
+    expect(calls).toHaveLength(1);
+    rows = [{ ...row, organization_id: 'verein-2' }];
+    await expect(repository.readTrainingGroups('verein-1')).rejects.toThrow(/invalid shape/);
+    rows = [];
+    await expect(repository.readTrainingGroups('verein-1')).resolves.toEqual([]);
+  });
+
   it('uses the exact organization boundary when reactivating athletes and trainers', async () => {
     const calls: Array<{ sql: string; params: readonly unknown[] }> = [];
     const repository = new PostgresAthleteMasterdataRepository({

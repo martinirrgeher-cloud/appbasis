@@ -119,7 +119,7 @@ export function createUlcExerciseCatalogService({
     {
       readOrganizationSnapshot(
         organizationId: string,
-      ): Promise<AthleteMasterdataSnapshot>;
+      ): Promise<Pick<AthleteMasterdataSnapshot, "trainingGroups">>;
     },
     "readOrganizationSnapshot"
   >;

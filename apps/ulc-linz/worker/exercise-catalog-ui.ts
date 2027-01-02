@@ -1423,7 +1423,8 @@ async function bootstrapExerciseCatalog() {
     if (generation !== exerciseCatalogSessionGeneration) return;
     applyExerciseCatalogOverviewPayload(payload);
     initializeExerciseCatalogFilters();
-    renderExerciseCatalogList();
+    // Login starts on Home. Keep the data and training-block dependency ready,
+    // but build the exercise rows only when the catalog is actually opened.
   } catch (error) {
     if (generation !== exerciseCatalogSessionGeneration) return;
     showMessage(
@@ -1627,7 +1628,6 @@ function bindExerciseCatalogSwipe() {
 function prepareExerciseCatalogView() {
   if (!exerciseCatalogReady) return;
   setExerciseCatalogFilterOpen(false);
-  updateExerciseCatalogFilterBadge();
   renderExerciseCatalogList();
   if (elements.exerciseCatalogTemplate) {
     elements.exerciseCatalogTemplate.disabled = exerciseCatalogBusy;
@@ -1697,7 +1697,6 @@ function renderExerciseCatalogList() {
   updateExerciseCatalogFilterBadge();
   const container = elements.exerciseCatalogList;
   if (!container) return;
-  container.replaceChildren();
   const items = exerciseCatalogFilteredItems();
   if (elements.exerciseCatalogCount) {
     elements.exerciseCatalogCount.textContent =
@@ -1711,10 +1710,12 @@ function renderExerciseCatalogList() {
       exerciseCatalogItems.length === 0
         ? "Noch keine Übungen im Katalog."
         : "Keine Übungen entsprechen den aktuellen Filtern.";
-    container.append(empty);
+    container.replaceChildren(empty);
     return;
   }
 
+  const rows = document.createDocumentFragment();
+  const groupsById = new Map(exerciseCatalogGroups.map((group) => [group.id, group]));
   for (const item of items) {
     const row = document.createElement("article");
     row.className = "exercise-catalog-row";
@@ -1751,8 +1752,10 @@ function renderExerciseCatalogList() {
     const info = document.createElement("div");
     info.className = "exercise-catalog-row__info";
     const groupNames = item.groupIds
-      .map((id) => exerciseCatalogGroups.find((group) => group.id === id)?.shortName ||
-        exerciseCatalogGroups.find((group) => group.id === id)?.name)
+      .map((id) => {
+        const group = groupsById.get(id);
+        return group?.shortName || group?.name;
+      })
       .filter(Boolean);
     info.textContent = [
       item.equipment.length > 0 ? item.equipment.join(", ") : null,
@@ -1789,8 +1792,9 @@ function renderExerciseCatalogList() {
     }
     actions.append(favorite);
     row.append(main, actions);
-    container.append(row);
+    rows.append(row);
   }
+  container.replaceChildren(rows);
 }
 
 async function openExerciseCatalogItem(id) {
