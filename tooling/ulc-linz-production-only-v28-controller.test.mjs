@@ -176,7 +176,14 @@ test("protected runner places V28 gates before irreversible operations and prese
  assert.match(plan,/missing signed V28 lineage after schema activation/);
  before(plan,"verifyV28ActivationAnchor","regularV28SourceAnchor");
  before(plan,"verifyV28FunctionalAcceptance",'sourceMode:"reviewed-v28-update"');
- assert.match(plan,/PRODUCTION_OPERATOR_GO"\)==="ULC-PRODUCTION-ONLY-APPROVED:"\+sha/);
+ assert.match(plan,/sourceOperatorGo\(\)==="ULC-PRODUCTION-ONLY-APPROVED:"\+sha/);
+ assert.match(runner,/const sourceOperatorGo=\(\)=>n46\(\)\?"ULC-PRODUCTION-ONLY-APPROVED:"\+env\("GITHUB_SHA"\):env\("PRODUCTION_OPERATOR_GO"\)/);
+ const preflight=fn("preflight","digest");
+ before(preflight,"if(n46())await firstAttemptOnly()","sourceAndMainFence()");
+ const n46Upload=fn("n46Upload","upload");
+ before(n46Upload,"await requireV28WriteBoundary(s)","await uploadN46ExactMultipart(request)");
+ before(n46Upload,"await uploadN46ExactMultipart(request)","inspectN46ProviderModules(");
+ before(n46Upload,"inspectN46ProviderModules(","await save(next)");
  before(fn("build","upload"),"assertV28WorkerFirstBuild","await save(");
  const upload=fn("upload","deploy");
  before(upload,"await requireV28WriteBoundary(s)",'"versions","upload"');
