@@ -434,3 +434,17 @@ test("regular V28 selects at most one bounded review lane and source replay gran
  assert.match(source,/allowsRelease:false/);
  assert.doesNotMatch(source,/provider|deploy\(|upload\(|record\(|PRODUCTION_OPERATOR_GO|writeFile/);
 });
+
+// Separate source-only checkpoint does not silently increase the normal write corridor.
+test("AP26 source checkpoint and one active app update fit explicit independent API budgets",()=>{
+ const rate=remaining=>({resources:{core:{limit:1000,remaining,reset:123}}});
+ assert.equal(v28RemainingRestBudget({historicalSegments:27,phase:"checkpoint",mode:"ap26-maintenance-checkpoint"}),580);
+ for(const [phase,required] of [["admission",928],["preflight",716],["upload",474],["deploy",244]]){
+  const request={historicalSegments:2,phase,mode:"regular-update-ap26-checkpoint"};
+  assert.equal(v28RemainingRestBudget(request),required);
+  assert.equal(assertV28RestBudget({rate:rate(required),...request}).required,required);
+  assert.throws(()=>assertV28RestBudget({rate:rate(required-1),...request}),/insufficient/);
+ }
+ assert.throws(()=>assertV28RestBudget({rate:rate(1000),historicalSegments:3,phase:"admission",mode:"regular-update-ap26-checkpoint"}),/insufficient/);
+ assert.throws(()=>v28RemainingRestBudget({historicalSegments:33,phase:"checkpoint",mode:"ap26-maintenance-checkpoint"}));
+});

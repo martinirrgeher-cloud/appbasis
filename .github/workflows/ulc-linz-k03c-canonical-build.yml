@@ -21,6 +21,10 @@ on:
       - "tooling/generated-production-deploy-config.mjs"
       - "tooling/generated-preview-deploy-config.mjs"
       - "apps/ulc-linz/worker/**"
+      - "apps/ulc-linz/src/**"
+      - "apps/ulc-linz/public/**"
+      - "packages/**"
+      - "modules/**"
       - ".github/workflows/ulc-linz-k03c-canonical-build.yml"
 
 permissions:

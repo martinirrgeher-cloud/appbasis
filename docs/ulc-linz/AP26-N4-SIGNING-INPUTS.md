@@ -534,3 +534,41 @@ without an independently approved migration. Durability depends on retaining
 the repository, immutable tags, key and existing GitHub run metadata.
 Missing, conflicting, altered or unreadable archives stop the release.
 No real archive, signature or release is created by the synthetic tests.
+
+### AP26 technical maintenance checkpoint (no production release)
+
+The first Prepare attempt on `b80f8f6e4fae069f0ed49e83625284ad250383ea`
+failed before a live read: 27 source-maintenance squashes exceeded the former
+regular four-squash corridor. The signed live source stays unchanged. AP26
+is source maintenance, not a feature update, and must not manufacture a new
+live receipt, Worker version, functional acceptance or deployment.
+
+The exact 27 historical PRs are bound to their linear immutable squash and
+review-head identities. Existing CI replays each exact historical source tree,
+applicable PR gates, Main CI and independent clean bot review on the dedicated
+checkpoint PR. Canonical build applicability is reconstructed from each
+historical workflow's actual path filter; a non-triggered historical build is
+not a fake PASS. A required canonical build always needs the real job/log.
+No historical owner functional acceptance is invented for source-only changes.
+The checkpoint CI proof records only identities and review inventory digests;
+it has `allowsRelease:false`. It is not a signature, deployment or substitute
+for the independently reviewed and merged checkpoint PR itself.
+
+The next actual App update must still satisfy every regular runtime, review,
+functional, current CI, native DB, backup/restore and protected three-phase
+release gate. Only with the exact existing live source, 27-segment prefix and
+next independently reviewed checkpoint PR may the controller consume the
+checkpoint's authenticated successful first-attempt CI proof. It re-reads all
+27 historical review inventories at each source fence and rejects any drift;
+missing/expired checkpoint logs stop. The historical CI results are retained
+source-maintenance evidence, not fresh operational admission. The latest
+signed live source is never advanced by a maintenance-only commit. The whole
+chain remains bounded to 32 linear squashes and the active corridor to four.
+
+The source-only checkpoint has its own one-pass REST budget. The future
+release reserves separate explicit admission/preflight/upload/deploy budgets
+for the checkpoint and active segments, including 81 review re-reads per
+plan. The real authenticated remaining quota is mandatory; a standard 1000
+core allowance fits a checkpoint plus one real app squash, not an unbounded
+number of additional fixes. A larger pending chain stops before provider work.
+No new workflow, token, signature right or provider operation is introduced.
