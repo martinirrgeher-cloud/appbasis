@@ -99,6 +99,7 @@ import {
 import {readN46HistoricalReceipt} from "./ulc-linz-release-n46-successor.mjs";
 import {protectedN46Mode,inspectN46DispatchHistory} from "./ulc-linz-release-n46-protocol.mjs";
 import {captureN46CandidateArtifact,retainN46Candidate,loadN46SignedForApply,withN46Observation,inspectN46ProviderModules,uploadN46ExactMultipart,stageN46Receipt,sealN46Receipt,readN46RetainedReceipt,verifyN46PostActivation,cleanupN46Runtime} from "./ulc-linz-release-n46-runtime.mjs";
+import {retainN46DurableReceipt} from "./ulc-linz-release-n46-durable.mjs";
 import {verifyProtectedFinalReadback,prepareProtectedFinalUpload,startProtectedFinalActivation,commitProtectedFinalCutover} from "./ulc-linz-release-final-controller.mjs";
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
 const APP=join(ROOT,"apps/ulc-linz");
@@ -2742,9 +2743,12 @@ async function publishN46Receipt(){
   await assertOriginsStillBound(s);
   const v=await commitProtectedFinalCutover({inputs:final.c,predecessor:final.predecessor,receiptBytes:final.receiptBytes,receiptBundleBytes:final.receiptBundleBytes,receiptPackageSha256:final.receiptPackageSha256});
   must(v.signatureVerified&&v.receipt.activeWorkerVersion===s.newVersion,"N4 signed final receipt missing");
+  const archive=await retainN46DurableReceipt({raw:final.rawPackage,expected:{sourceSha:v.receipt.sourceSha,runId:v.receipt.runId,jobId:final.receiptJobId,
+    anchorSha256:final.c.intent.legacyAnchorSha256,receiptSha256:v.receiptSha256,receiptPackageSha256:final.receiptPackageSha256,cutoverSha256:v.cutoverSha256}});
+  must(archive.archiveVerified===true,"N4 durable receipt archive missing");
   const body={ref:env("GITHUB_SHA"),auto_merge:false,required_contexts:[],environment:PERMANENT_EVIDENCE,description:"ULC generic release LIVE verified",
     transient_environment:false,production_environment:true,payload:{kind:"ulc-generic-release-live-v1",receiptSha256:v.receiptSha256,previousReceiptSha256:v.receipt.previousReceiptSha256,
-      sourceSha:v.receipt.sourceSha,targetSha256:v.receipt.targetSha256,activeWorkerVersion:v.receipt.activeWorkerVersion,runId:v.receipt.runId,receiptPackageSha256:final.receiptPackageSha256,cutoverSha256:v.cutoverSha256,anchorSha256:final.c.intent.legacyAnchorSha256,signerRunId:final.c.pins.signerRunId}};
+      sourceSha:v.receipt.sourceSha,targetSha256:v.receipt.targetSha256,activeWorkerVersion:v.receipt.activeWorkerVersion,runId:v.receipt.runId,receiptPackageSha256:final.receiptPackageSha256,cutoverSha256:v.cutoverSha256,anchorSha256:final.c.intent.legacyAnchorSha256,signerRunId:final.c.pins.signerRunId,receiptArchiveSha256:archive.receiptArchiveSha256}};
   const row=await github("/deployments",{method:"POST",body});
   must(Number.isSafeInteger(row?.id)&&row.id>0&&row.sha===env("GITHUB_SHA")&&row.environment===PERMANENT_EVIDENCE&&row.creator?.login==="github-actions[bot]","N4 receipt publication unknown");
   await github("/deployments/"+row.id+"/statuses",{method:"POST",body:{state:"success",auto_inactive:false,description:"ULC generic release LIVE verified",
@@ -2755,7 +2759,7 @@ async function publishN46Receipt(){
   must(latest?.length===1&&latest[0].id===row.id&&JSON.stringify(payload)===JSON.stringify(body.payload)&&statuses?.length===1&&statuses[0].state==="success"&&statuses[0].creator?.login==="github-actions[bot]"&&
     statuses[0].description===body.description&&statuses[0].log_url==="https://github.com/"+env("GITHUB_REPOSITORY")+"/actions/runs/"+env("GITHUB_RUN_ID"),"N4 final publication readback STOP");
   await journal({...s,receiptId:row.id},"receipt-signed");
-  console.log("N4_PRODUCTION_GENERIC_RECEIPT_PASS "+JSON.stringify({deploymentId:row.id,receiptSha256:v.receiptSha256,cutoverSha256:v.cutoverSha256,receiptPackageSha256:final.receiptPackageSha256}));
+  console.log("N4_PRODUCTION_GENERIC_RECEIPT_PASS "+JSON.stringify({deploymentId:row.id,receiptSha256:v.receiptSha256,cutoverSha256:v.cutoverSha256,receiptPackageSha256:final.receiptPackageSha256,receiptArchiveSha256:archive.receiptArchiveSha256}));
 }
 async function cleanup(){
   for(const name of [STAGE_CONFIG,PROD_CONFIG])

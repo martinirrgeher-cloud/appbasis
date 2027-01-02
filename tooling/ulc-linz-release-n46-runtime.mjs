@@ -259,7 +259,7 @@ export async function readN46RetainedReceipt(){
   const c=await loadN46SignedForApply(),receiptBytes=unb64(r.receipt,65536),receiptBundleBytes=unb64(r.receiptBundle,4*1024*1024);
   stop(receiptBytes.equals(readFile('receipt.json',65536))&&same(r.predecessor,canonical(readFile('predecessor.json',65536),65536))&&
     unb64(r.workerArtifact,32*1024*1024).equals(c.artifact)&&unb64(r.buildBundle,4*1024*1024).equals(c.buildBundleBytes)&&same(r.uploadPolicy,c.intent.uploadPolicy)&&same(r.productionConfig,c.productionConfig)&&same(r.sourceRuntime,canonical(readFile('source-runtime.json',65536),65536))&&unb64(r.priorAnchor,65536).equals(c.legacyAnchorBytes)&&unb64(r.priorAnchorBundle,4*1024*1024).equals(c.legacyBundleBytes),'FINAL_PACKAGE_DRIFT');
-  return {c,receiptBytes,receiptBundleBytes,predecessor:r.predecessor,receiptPackageSha256:p.pin};
+  return {c,receiptBytes,receiptBundleBytes,predecessor:r.predecessor,receiptPackageSha256:p.pin,rawPackage:raw,receiptJobId:p.jobId};
 }
 export function cleanupN46Runtime(){
   for(const name of ['ulc-n46-runtime','ulc-n4-private-retention','ulc-n4-private-candidate','ulc-n4-private-signed','ulc-n4-private-receipt'])rmSync(join(temp(),name),{recursive:true,force:true});

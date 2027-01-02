@@ -1289,7 +1289,7 @@ test('N4.6 completed generic predecessor preserves exact prior receipt hash, pub
   const receipt=canonicalN46Receipt({candidate:f.p.candidate,predecessor:link,activeWorkerVersion:version,runId:30,recordedAt:signAt(0)});
   const pack={format:'ulc-n46-final-receipt-package-v2',receipt:receipt.receiptBytes.toString('base64'),receiptBundle:'YQ==',predecessor:link,workerArtifact:f.inputs.artifact.toString('base64'),buildBundle:'Yg==',uploadPolicy:f.p.uploadPolicy,productionConfig:f.inputs.productionConfig,sourceRuntime:{v27Phase:'post',v27WorkerSourceSha:'9'.repeat(40),v28Anchor:null},priorAnchor:f.inputs.legacyAnchorBytes.toString('base64'),priorAnchorBundle:'Yw=='};
   const cut={format:'ulc-n44h-first-successor-cutover-v1',legacyAnchorSha256:anchorSha,previousSha256:link.activationSha256,predecessor:link,predecessorSha256:hash(raw(link)),receipt:receipt.receipt,receiptSha256:receipt.receiptSha256};
-  const payload={kind:'ulc-generic-release-live-v1',receiptSha256:receipt.receiptSha256,previousReceiptSha256:receipt.receipt.previousReceiptSha256,sourceSha:source,targetSha256:receipt.receipt.targetSha256,activeWorkerVersion:version,runId:30,receiptPackageSha256:hash(raw(pack)),cutoverSha256:hash(raw(cut)),anchorSha256:anchorSha,signerRunId:29};
+  const payload={kind:'ulc-generic-release-live-v1',receiptSha256:receipt.receiptSha256,previousReceiptSha256:receipt.receipt.previousReceiptSha256,sourceSha:source,targetSha256:receipt.receipt.targetSha256,activeWorkerVersion:version,runId:30,receiptPackageSha256:hash(raw(pack)),cutoverSha256:hash(raw(cut)),anchorSha256:anchorSha,signerRunId:29,receiptArchiveSha256:"f".repeat(64)};
   const bot={login:'github-actions[bot]',type:'Bot'},environment='ulc-linz-production-only-evidence',row={id:31,creator:bot,environment,sha:source,payload,created_at:signAt(1000)};
   const statuses=[{id:32,creator:bot,environment,state:'success',description:'ULC generic release LIVE verified',log_url:'https://github.com/martinirrgeher-cloud/appbasis/actions/runs/30',environment_url:'https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev',created_at:signAt(2000)}];
   const proof=inspectN46ReceiptRow(row,statuses),checked=inspectN46CompletionPackage(raw(pack),proof);
@@ -1298,6 +1298,8 @@ test('N4.6 completed generic predecessor preserves exact prior receipt hash, pub
     const x=structuredClone(pack);mutate(x);assert.throws(()=>inspectN46CompletionPackage(raw(x),{...proof,receiptPackageSha256:hash(raw(x))}));
   }
   assert.throws(()=>inspectN46ReceiptRow({...row,payload:{...payload,signerRunId:30}},statuses),/STOP/);
+  const {receiptArchiveSha256:removedArchivePin,...withoutArchive}=payload;
+  assert.throws(()=>inspectN46ReceiptRow({...row,payload:withoutArchive},statuses),/STOP/);
   assert.throws(()=>inspectN46ReceiptRow(row,[...statuses,{...statuses[0]}]),/STOP/);
   const old={...checked,proof,jobId:33,workflowId:N46_WORKFLOW_ID},live={format:"ulc-release-bootstrap-v1",referenceValuesApproved:false,allowsRelease:false,deploymentAuthorized:false,provider:{providerReadPerformed:true,productionBuildSha:source,productionVersion:version,targetSha256:a.targetSha256,runtimeConfigSha256:a.runtimeConfigSha256,productionDatabaseSha256:a.databaseTargetSha256},database:{databaseReadPerformed:true,schema:a.schema,databaseTargetSha256:a.databaseTargetSha256,effectiveAclFormat:a.effectiveAclFormat,effectiveAclSha256:a.effectiveAclSha256}};
   const observed=inspectGenericLivePredecessor({first:old,live,last:old}),g=parseReleasePredecessor(observed.subjectBytes);
@@ -1313,4 +1315,96 @@ test('N4.6 completed generic predecessor preserves exact prior receipt hash, pub
   const policyBytes=raw(p),prepared=prepareSigningInputs({...f.inputs,legacyAnchorBytes:observed.subjectBytes,policyBytes,expectedPolicySha256:hash(policyBytes),now:f.now});
   assert.equal(prepared.legacy.predicateType,GENERIC_PREDECESSOR_PREDICATE);assert.equal(prepared.legacy.predicate.kind,GENERIC_PREDECESSOR_KIND);
   assert.equal(observed.allowsRelease,false);
+});
+
+test('N4.6 durable ciphertext-only Git archive: create once, read back, reuse without Actions artifacts and stop on drift (synthetic REST)',async t=>{
+  const {retainN46DurableReceipt,readN46DurableReceipt}=await import('./ulc-linz-release-n46-durable.mjs');
+  const {args,f}=administrativeFixture(),source=args.sourceSha,raw=Buffer.from('synthetic private receipt package (never a public Git object)'),
+    p={sourceSha:source,runId:30,jobId:33,anchorSha256:'a'.repeat(64),receiptSha256:'b'.repeat(64),receiptPackageSha256:hash(raw),cutoverSha256:'c'.repeat(64)};
+  const opts={GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:source,GITHUB_WORKFLOW_SHA:source,GITHUB_RUN_ID:'30',
+    GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main',
+    GITHUB_ACTOR:'martinirrgeher-cloud',GITHUB_TRIGGERING_ACTOR:'martinirrgeher-cloud',GITHUB_JOB:'n4-production-apply',
+    PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-APPLY:'+source+':29:'+'d'.repeat(64),
+    GH_TOKEN:'synthetic-token-not-real',ULC_N4_RETENTION_KEY:'e'.repeat(64),
+    ULC_N4_LEDGER_ADMIN_OBSERVATION:args.raw,ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:args.pin,
+    ULC_N4_FINAL_RETENTION_MODE:'N46-ENCRYPTED-ARTIFACT',ULC_N4_FINAL_LEDGER_CONFIRMATION:'PROTECTED-ULC-N4-LEDGER-ONLY'};
+  const prior=Object.fromEntries(Object.keys(opts).map(k=>[k,process.env[k]])),oldFetch=globalThis.fetch;
+  Object.assign(process.env,opts);t.after(()=>{globalThis.fetch=oldFetch;for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
+  const api='https://api.github.com/repos/martinirrgeher-cloud/appbasis',name='ulc-n4-'+p.anchorSha256+'-receipt-archive',
+    file='receipt.n46.sealed',git=(kind,b)=>createHash('sha1').update(kind+' '+b.length+'\0').update(b).digest('hex');
+  let blob,tree,commit,tag,ref,mode='ok',posts=[],refReads=0;
+  const response=(v,status=200)=>new Response(JSON.stringify(v),{status});
+  globalThis.fetch=async (url,o)=>{
+    assert.ok(url.startsWith(api));assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer synthetic-token-not-real');
+    const path=url.slice(api.length),method=o.method;
+    assert.doesNotMatch(path,/actions\/|deployments|\/git\/refs\/heads/);
+    if(method==='POST'){
+      posts.push(path);const b=JSON.parse(o.body);assert.ok(!o.body.includes(raw.toString())&&!o.body.includes(opts.ULC_N4_RETENTION_KEY));
+      if(path==='/git/blobs'){
+        assert.equal(b.encoding,'base64');const bytes=Buffer.from(b.content,'base64');
+        assert.equal(bytes.includes(raw),false);
+        blob={sha:git('blob',bytes),size:bytes.length,encoding:'base64',content:b.content.match(/.{1,60}/g).join('\n')+'\n'};
+        return response({sha:blob.sha},201);
+      }
+      if(path==='/git/trees'){
+        assert.deepEqual(b,{tree:[{path:file,mode:'100644',type:'blob',sha:blob.sha}]});
+        tree={sha:git('tree',Buffer.concat([Buffer.from('100644 '+file+'\0'),Buffer.from(blob.sha,'hex')])),truncated:false,tree:[{...b.tree[0],size:blob.size}]};
+        return response(tree,201);
+      }
+      if(path==='/git/commits'){
+        assert.deepEqual(b.parents,[source]);assert.equal(b.tree,tree.sha);
+        commit={sha:'1'.repeat(40),message:b.message,tree:{sha:b.tree},parents:b.parents.map(sha=>({sha}))};return response(commit,201);
+      }
+      if(path==='/git/tags'){
+        assert.deepEqual({tag:b.tag,object:b.object,type:b.type},{tag:name,object:commit.sha,type:'commit'});
+        tag={sha:'2'.repeat(40),tag:b.tag,message:b.message,object:{type:b.type,sha:b.object}};return response(tag,201);
+      }
+      if(path==='/git/refs'){
+        assert.deepEqual(b,{ref:'refs/tags/'+name,sha:tag.sha});
+        if(mode==='conflict'||ref)return response({},422);
+        ref={ref:b.ref,object:{type:'tag',sha:b.sha}};return response(ref,201);
+      }
+      assert.fail('Unexpected write '+path);
+    }
+    assert.equal(method,'GET');
+    if(path==='/git/ref/heads/main')return response({ref:'refs/heads/main',object:{type:'commit',sha:process.env.GITHUB_SHA}});
+    if(path==='')return response(f.repository);
+    if(path==='/rulesets?per_page=100&page=1&includes_parents=true')return response(f.inventory);
+    if(path==='/rulesets/22')return response(mode==='rules'?{...f.immutable,enforcement:'disabled'}:f.immutable);
+    if(path==='/git/ref/tags/'+name){refReads++;return mode==='missing'?response({},404):response(mode==='drift'&&refReads===2?{...ref,object:{type:'tag',sha:'3'.repeat(40)}}:ref);}
+    if(path==='/git/tags/'+tag.sha)return response(mode==='tag'?{...tag,message:'f'.repeat(64)}:tag);
+    if(path==='/git/commits/'+commit.sha)return response(mode==='parent'?{...commit,parents:[{sha:'4'.repeat(40)}]}:commit);
+    if(path==='/git/trees/'+tree.sha)return response(mode==='tree'?{...tree,tree:[...tree.tree,tree.tree[0]]}:tree);
+    if(path==='/git/blobs/'+blob.sha)return mode==='missingBlob'?response({},404):response(mode==='cipher'?{...blob,content:(blob.content[0]==='A'?'B':'A')+blob.content.slice(1)}:blob);
+    assert.fail('Unexpected read '+path);
+  };
+  mode='conflict';await assert.rejects(()=>retainN46DurableReceipt({raw,expected:p}),/STOP/);assert.equal(ref,undefined);
+  mode='ok';posts=[];const a=await retainN46DurableReceipt({raw,expected:p});
+  assert.equal(a.archiveVerified,true);assert.equal(a.allowsRelease,false);
+  assert.deepEqual(posts,['/git/blobs','/git/trees','/git/commits','/git/tags','/git/refs']);
+  // Another protected preparation reads historical evidence, even when no
+  // Actions archive endpoint is present. It cannot issue archive writes.
+  const next='8'.repeat(40);Object.assign(process.env,{GITHUB_SHA:next,GITHUB_WORKFLOW_SHA:next,GITHUB_RUN_ID:'40',GITHUB_JOB:'n4-pilot-preparation',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-PREPARE:'+next});
+  const expected={...p,receiptArchiveSha256:a.receiptArchiveSha256};posts=[];
+  assert.deepEqual(await readN46DurableReceipt(expected),raw);
+  for(const m of ['missing','missingBlob','drift','tag','parent','tree','cipher','rules']){
+    mode=m;refReads=0;await assert.rejects(()=>readN46DurableReceipt(expected),/STOP/);
+  }
+  mode='ok';
+  for(const q of [{...expected,jobId:34},{...expected,runId:31},{...expected,sourceSha:'7'.repeat(40)},{...expected,receiptPackageSha256:'f'.repeat(64)},{...expected,receiptArchiveSha256:'f'.repeat(64)},{...expected,cutoverSha256:'f'.repeat(64)}])
+    await assert.rejects(()=>readN46DurableReceipt(q),/STOP/);
+  process.env.ULC_N4_RETENTION_KEY='f'.repeat(64);await assert.rejects(()=>readN46DurableReceipt(expected),/AUTHENTICATION/);
+  process.env.ULC_N4_RETENTION_KEY=opts.ULC_N4_RETENTION_KEY;
+  await assert.rejects(()=>retainN46DurableReceipt({raw,expected:p}),/MODE/);
+  assert.deepEqual(posts,[]);
+  Object.assign(process.env,opts);await assert.rejects(()=>retainN46DurableReceipt({raw,expected:p}),/STOP/);
+  assert.equal(posts.at(-1),'/git/refs');
+});
+test('N4.6 durable archive is mandatory before success publication and historical reuse',()=>{
+  const controller=readFileSync(new URL('./ulc-linz-production-only-release.mjs',import.meta.url),'utf8').split('async function publishN46Receipt(){')[1].split('async function cleanup(){')[0];
+  assert.match(controller,/await commitProtectedFinalCutover[\s\S]*await retainN46DurableReceipt[\s\S]*must\(archive.archiveVerified===true[\s\S]*receiptArchiveSha256:archive.receiptArchiveSha256[\s\S]*github\("\/deployments"/);
+  const successor=readFileSync(new URL('./ulc-linz-release-n46-successor.mjs',import.meta.url),'utf8');
+  assert.match(successor,/await readN46DurableReceipt\(\{\.\.\.p,jobId\}\)/);
+  assert.doesNotMatch(successor,/downloadProtectedReservationArtifact/);
 });

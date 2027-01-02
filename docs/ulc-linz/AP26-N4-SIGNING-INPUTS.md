@@ -513,10 +513,24 @@ recovery is permitted by this path. Every new source still needs its own
 review, CI, prepared artifact, independently approved sign/apply and exact
 bootstrap policy revision. No prior signature authorizes new bytes.
 
-Retention: the final encrypted Actions archive requests 90 days (subject
-to repository retention limits). If the archive or protected retention key
-is no longer available, the next release fails closed. An indefinite
-archive would require a separately chosen durable protected retention
-mechanism; no additional storage or workflow is introduced here. The
-local regression suite uses synthetic inputs only; no real release has
-been executed.
+Retention: the final encrypted Actions artifact is temporary handoff only.
+Before publishing the successful completion record, the existing protected
+apply job creates a ciphertext-only Git blob, one-file tree and detached
+archive commit with the exact source as its sole parent. Its create-only
+annotated tag `ulc-n4-<anchor>-receipt-archive` is covered by the existing
+immutable tag ruleset. The SHA-256 archive commitment binds the repository,
+source, run/job, anchor, receipt, package, cutover and exact Git object and
+ciphertext identities. The job must fetch, verify and decrypt the archive
+again before the success record can contain its archive commitment.
+Subsequent releases require this commitment and the immutable archive;
+there is no fallback to expired Actions artifacts or unsigned evidence.
+
+Only authenticated ciphertext is written to the public repository, using
+the existing protected retention key with fresh HKDF salt and AES-GCM
+nonce. No branch or workflow is added. Git storage grows with each release;
+the ciphertext is publicly retrievable, so the owner must retain the
+original key securely (including backup) and must not discard an old key
+without an independently approved migration. Durability depends on retaining
+the repository, immutable tags, key and existing GitHub run metadata.
+Missing, conflicting, altered or unreadable archives stop the release.
+No real archive, signature or release is created by the synthetic tests.

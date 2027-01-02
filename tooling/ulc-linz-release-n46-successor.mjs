@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
 import {verifyStandaloneReleaseReceipt,verifyHistoricalReleaseBuild,verifyReleasePredecessorAttestation,releaseBuildIdentity} from './ulc-linz-release-attested-inputs.mjs';
-import {downloadProtectedReservationArtifact} from './ulc-linz-release-private-retention.mjs';
+import {readN46DurableReceipt} from './ulc-linz-release-n46-durable.mjs';
 import {verifyProtectedLedgerRules} from './ulc-linz-release-ledger-config.mjs';
 import {inspectN46Run,inspectN46Job,N46_WORKFLOW,N46_SIGNER_STEPS,protectedN46Mode} from './ulc-linz-release-n46-protocol.mjs';
 import {canonicalGenericPredecessor,GENERIC_PREDECESSOR_KIND,parseReleasePredecessor,predecessorIdentity} from './ulc-linz-release-transition-contract.mjs';
@@ -23,8 +23,8 @@ export const N46_APPLY_STEPS=['Validate N4 production GO','Verify N4 production 
 export function inspectN46ReceiptRow(row,statuses){
   const p=typeof row?.payload==='string'?JSON.parse(row.payload):row?.payload,s=statuses?.[0];
   stop(id(row?.id)&&bot(row.creator)&&row.environment===ENV&&hex(row.sha,40)&&stamp(row.created_at)&&
-    keys(p,['kind','receiptSha256','previousReceiptSha256','sourceSha','targetSha256','activeWorkerVersion','runId','receiptPackageSha256','cutoverSha256','anchorSha256','signerRunId'])&&
-    p.kind==='ulc-generic-release-live-v1'&&[p.receiptSha256,p.previousReceiptSha256,p.targetSha256,p.receiptPackageSha256,p.cutoverSha256,p.anchorSha256].every(x=>hex(x))&&p.sourceSha===row.sha&&uuid(p.activeWorkerVersion)&&id(p.runId)&&id(p.signerRunId)&&p.runId!==p.signerRunId,'DEPLOYMENT');
+    keys(p,['kind','receiptSha256','previousReceiptSha256','sourceSha','targetSha256','activeWorkerVersion','runId','receiptPackageSha256','cutoverSha256','anchorSha256','signerRunId','receiptArchiveSha256'])&&
+    p.kind==='ulc-generic-release-live-v1'&&[p.receiptSha256,p.previousReceiptSha256,p.targetSha256,p.receiptPackageSha256,p.cutoverSha256,p.anchorSha256,p.receiptArchiveSha256].every(x=>hex(x))&&p.sourceSha===row.sha&&uuid(p.activeWorkerVersion)&&id(p.runId)&&id(p.signerRunId)&&p.runId!==p.signerRunId,'DEPLOYMENT');
   stop(Array.isArray(statuses)&&statuses.length===1&&id(s.id)&&bot(s.creator)&&s.state==='success'&&s.environment===ENV&&s.description==='ULC generic release LIVE verified'&&
     s.log_url==='https://github.com/'+REPO+'/actions/runs/'+p.runId&&s.environment_url==='https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev'&&stamp(s.created_at)&&Date.parse(s.created_at)>=Date.parse(row.created_at),'STATUS');
   return {...p,deploymentId:row.id,statusId:s.id,createdAt:row.created_at,statusAt:s.created_at};
@@ -81,7 +81,7 @@ export async function readN46HistoricalReceipt(expected){
   stop(m.signerRunId===p.signerRunId&&Date.parse(sr.updated_at)<=Date.parse(run.created_at)&&Date.parse(run.created_at)<=Date.parse(p.createdAt)&&Date.parse(p.statusAt)<=Date.parse(run.updated_at)+999,'RUN_TIMELINE');
   await tagPin('ulc-n4-'+p.anchorSha256+'-cutover',p.sourceSha,p.cutoverSha256);
   await tagPin('ulc-n4-'+p.anchorSha256+'-receipt-package',p.sourceSha,hash(bytes({format:'ulc-n46-receipt-package-pin-v1',receiptSha256:p.receiptSha256,packageSha256:p.receiptPackageSha256,cutoverSha256:p.cutoverSha256})));
-  const raw=await downloadProtectedReservationArtifact({kind:'receipt',binding:{repositoryId:1331284462,sourceSha:p.sourceSha,runId:p.runId,jobId,anchorSha256:p.receiptPackageSha256,recordSha256:p.receiptPackageSha256}});
+  const raw=await readN46DurableReceipt({...p,jobId});
   const c=inspectN46CompletionPackage(raw,p),r=c.receipt;
   const signer={workflowPath:N46_WORKFLOW,controllerSha:p.sourceSha};
   verifyStandaloneReleaseReceipt({receiptBytes:c.receiptBytes,receiptBundleBytes:c.receiptBundleBytes,trust:signer,expectedPredicate:{kind:r.kind,receiptSha256:p.receiptSha256,sourceSha:r.sourceSha,targetSha256:r.targetSha256,runId:r.runId,recordedAt:r.recordedAt}});
