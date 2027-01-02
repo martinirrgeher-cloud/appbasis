@@ -205,3 +205,10 @@ test('one complete AP20 ledger snapshot per regular plan, separate recorder runs
  drift=true;
  await assert.rejects(assertAp20StatusHistoryUnchanged({github,statusHistory}),/ledger changed/);
 });
+
+test("only historical maintenance explicitly enables complete 32-squash inventory",()=>{
+ const baseSha='a'.repeat(40),commits=Array.from({length:32},(_,i)=>(i+1).toString(16).padStart(40,'0'));
+ const git=(...args)=>args[0]==='merge-base'?baseSha:args[0]==='rev-list'?commits.join('\n'):args[0]==='show'?(commits.indexOf(args.at(-1))===0?baseSha:commits[commits.indexOf(args.at(-1))-1]):assert.fail('unexpected');
+ assert.equal(regularV28SquashChain({baseSha,headSha:commits.at(-1),git,maintenanceBridge:true}).length,32);
+ assert.throws(()=>regularV28SquashChain({baseSha,headSha:commits.at(-1),git}));
+});

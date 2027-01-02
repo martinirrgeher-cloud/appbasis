@@ -1,4 +1,5 @@
 import {V28_ACTIVATION,verifyV28ActivationAnchor,regularV28SourceAnchor,verifyV28UpdateBuildEvidence,verifyV28FunctionalAcceptance,requiresV28FunctionalAcceptance,verifyV28UnifiedRightsEvidence,signedV28LiveCompiled,regularV28SquashChain,readRegularV28PRChecks} from "./ulc-linz-production-only-v28-update.mjs";
+import {AP26_BASE,AP26_HEAD,AP26_HISTORY,AP26_CHECKPOINT_MARKER,assertAP26History,assertAP26HistoricalIdentity,isAP26CheckpointDelta,splitAP26PendingChain,reviewInventoryDigest as ap26ReviewInventoryDigest,makeAP26CheckpointProof,readAP26CheckpointProof} from "./ulc-linz-production-only-ap26-maintenance.mjs";
 import {V28_MIGRATION_BASE,V28_MIGRATION_ENV,assertV28MigrationOperator,assertV28MigrationReceipt,assertV28MigrationPaths,applyV28MigrationInTransaction,assertV28RuntimePost} from "./ulc-linz-production-only-v28-migration.mjs";
 import {V27_MODE,V27_BRANCH,V27_PR,V27_BASE,V27_REVIEWED_HEAD,V27_REVIEWED_TREE,V27_POLICY_PATHS,V27_ROLES,verifyV27ReleaseDatabase,verifyV27ReleaseDatabaseForV28WorkerFirst,verifyV27ReleaseDatabaseForV28Update} from "./ulc-linz-production-only-v27.mjs";
 import {verifyV28WorkerFirstCheckpoint,verifyV28WorkerFirstCompiled,assertV28WorkerFirstBuild,assertV28UploadedVersion} from "./ulc-linz-production-only-v28-controller.mjs";
@@ -654,6 +655,66 @@ async function collectProductionReviewRecoveryScope({baseSha,previousSha,headSha
   }
   return buildCumulativeReviewRecoveryScope({baseSha,headSha,previousSha,segments,git});
 }
+// Existing CI only: authenticate every exact historical maintenance PR and
+// its applicable PR/Main CI gates. No deployment, provider or DB access.
+// This proof is never a release receipt and cannot by itself authorize an app update.
+export async function replayAP26TechnicalMaintenance(candidateSha,baseSha){
+  must(env("GITHUB_REPOSITORY")==="martinirrgeher-cloud/appbasis"&&env("GITHUB_EVENT_NAME")==="pull_request"&&
+    baseSha===AP26_HEAD&&candidateSha===git("rev-parse","HEAD")&&
+    git("merge-base","--all",baseSha,candidateSha)===baseSha&&
+    isAP26CheckpointDelta(baseSha,readChangedPaths(baseSha+".."+candidateSha)),"exact AP26 maintenance checkpoint PR required");
+  const main=await github("/git/ref/heads/main");
+  must(main.object?.sha===baseSha,"maintenance Main drift");
+  const chain=regularV28SquashChain({baseSha:AP26_BASE,headSha:AP26_HEAD,git,maintenanceBridge:true});
+  assertAP26History(chain);
+  await readV28RestBudget({token:env("GH_TOKEN"),historicalSegments:chain.length,phase:"checkpoint",mode:"ap26-maintenance-checkpoint"});
+  const segments=[];
+  for(const segment of chain){
+    const expected=AP26_HISTORY[segments.length];
+    const linked=await github("/commits/"+segment.mergedSha+"/pulls?per_page=100");
+    must(Array.isArray(linked)&&linked.length<100&&linked.filter(x=>x.merge_commit_sha===segment.mergedSha&&x.merged_at!==null).length===1&&
+      linked.some(x=>x.number===expected.pr&&x.merge_commit_sha===segment.mergedSha&&x.merged_at!==null),"maintenance unique merged PR missing");
+    const pr=await github("/pulls/"+expected.pr);
+    must(pr.merged===true&&pr.base?.ref==="main"&&pr.user?.login==="martinirrgeher-cloud"&&pr.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
+      pr.head.repo.owner?.login==="martinirrgeher-cloud","maintenance PR identity drift");
+    const files=readChangedPaths(segment.previousSha+".."+segment.mergedSha);
+    assertAP26HistoricalIdentity(segment,pr,files);
+    must(verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,mergedSha:segment.mergedSha,previousSha:segment.previousSha,files})&&restoreSchemaChanges(files).length===0,
+      "maintenance exact reviewed tree or schema drift");
+    const [reviews,comments,issueComments,branchPrs]=await Promise.all([
+      github("/pulls/"+pr.number+"/reviews?per_page=100"),github("/pulls/"+pr.number+"/comments?per_page=100"),
+      github("/issues/"+pr.number+"/comments?per_page=100"),github("/pulls?state=all&head="+encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+"&per_page=100&page=1")]);
+    const requireCanonical=recoveryCanonicalRequired({workflowText:exactGitText(pr.head.sha,".github/workflows/ulc-linz-k03c-canonical-build.yml"),changes:files});
+    const requirePolicy=requiresSourcePolicyAt(files,segment.mergedSha,(a,b)=>git("merge-base","--all",a,b));
+    const checks=await readRegularV28PRChecks({pr,branchPrs,github,requireCanonical,requirePolicy});
+    must((requireCanonical||checks.canonical.inventory.total_count===0)&&verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical}),"historical maintenance PR gates failed");
+    // Every AP26 historical segment had a clean independent bot review; no
+    // review exemption, synthetic owner acceptance or external fallback.
+    must(!hasExternalReviewIntent(issueComments)&&verifyV2SourceChainReview({pr,reviews,comments,issueComments,previousSha:segment.previousSha,mergedSha:segment.mergedSha}),"maintenance independent review missing #"+pr.number);
+    const mainCiRun=await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha:segment.mergedSha,token:env("GH_TOKEN")});
+    if(requireCanonical){
+      const run=checks.canonical.inventory.workflow_runs[0],job=checks.canonical.jobs.jobs.find(j=>j.name==="Canonical Stage/Production Wrangler bundles (NO PROVIDER)");
+      must(job,"maintenance canonical job missing");
+      verifyV28UpdateBuildEvidence({head:pr.head.sha,run,job,log:await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:job.id,token:env("GH_TOKEN"),maxBytes:32*1024*1024})});
+    }
+    segments.push({...expected,reviewDigest:ap26ReviewInventoryDigest(reviews,comments,issueComments),mainCiRun,
+      prRunIds:Object.values(checks).flatMap(x=>x.inventory.workflow_runs.map(r=>r.id))});
+    console.log("AP26 independently verified maintenance segment #"+pr.number);
+  }
+  must((await github("/git/ref/heads/main")).object?.sha===baseSha,"maintenance Main drift during proof");
+  const proof=makeAP26CheckpointProof({candidateSha,treeSha:git("rev-parse",candidateSha+"^{tree}"),runId:Number(env("GITHUB_RUN_ID")),segments});
+  console.log(AP26_CHECKPOINT_MARKER+JSON.stringify(proof));
+  return proof;
+}
+// Checkpoint publication is source-only; current review inventories are
+// re-read at every source fence so later findings/edits cannot be hidden.
+async function revalidateAP26MaintenanceReviews(proof){
+  for(const segment of proof.segments){
+    const [reviews,comments,issueComments]=await Promise.all([
+      github("/pulls/"+segment.pr+"/reviews?per_page=100"),github("/pulls/"+segment.pr+"/comments?per_page=100"),github("/issues/"+segment.pr+"/comments?per_page=100")]);
+    must(ap26ReviewInventoryDigest(reviews,comments,issueComments)===segment.reviewDigest,"AP26 historical review inventory changed #"+segment.pr);
+  }
+}
 async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=false,{sourceReplay=false}={}){
   // No handwritten follow-up manifest: derive the source and release baseline
   // only from the latest GitHub bot-signed successful live deployment.
@@ -720,10 +781,14 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     }
     if(!sourceReplay)must(!originalUploadVerified&&!recoveryRequested()&&env("GITHUB_ACTOR")==="martinirrgeher-cloud"&&
       sourceOperatorGo()==="ULC-PRODUCTION-ONLY-APPROVED:"+sha,"V28 requires owner SHA-specific Production GO");
-    const chain=regularV28SquashChain({baseSha:previousSha,headSha:sha,git});
     const cumulativeFiles=readChangedPaths(previousSha+".."+sha);
-    must(cumulativeFiles.some(x=>isGeneric?/^(?:apps\/ulc-linz\/(?:worker|src|public)\/|packages\/|modules\/)/.test(x.path):x.path.startsWith("apps/ulc-linz/worker/"))&&restoreSchemaChanges(cumulativeFiles).length===0,
+    must(cumulativeFiles.some(x=>isGeneric||n46()?/^(?:apps\/ulc-linz\/(?:worker|src|public)\/|packages\/|modules\/)/.test(x.path):x.path.startsWith("apps/ulc-linz/worker/"))&&restoreSchemaChanges(cumulativeFiles).length===0,
       "V28 update requires actual Worker change without schema/restore changes");
+    const bridging=previousSha===AP26_BASE&&Boolean(n46());
+    const allChain=regularV28SquashChain({baseSha:previousSha,headSha:sha,git,maintenanceBridge:bridging});
+    const {pending:chain}=bridging?splitAP26PendingChain(previousSha,allChain):{pending:allChain};
+    if(bridging&&process.argv[2]==="preflight")await readV28RestBudget({token:env("GH_TOKEN"),historicalSegments:chain.length,phase:"admission",mode:"regular-update-ap26-checkpoint"});
+    let maintenanceCheckpoint;
     const statusHistory=await readAp20StatusHistory({github});
     must(Array.isArray(statusHistory),"V28 complete AP20 status history required");
     const segments=[];
@@ -738,6 +803,8 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
         pr.user?.login==="martinirrgeher-cloud"&&pr.head?.repo?.full_name===env("GITHUB_REPOSITORY")&&
         pr.head.repo.owner?.login==="martinirrgeher-cloud","V28 PR identity drift");
       const files=readChangedPaths(parent+".."+mergedSha);
+      const checkpoint=bridging&&parent===AP26_HEAD;
+      if(checkpoint)must(isAP26CheckpointDelta(parent,files),"AP26 checkpoint exact source-only scope missing");
       must(verifyAdditiveSourceTree({prNumber:pr.number,reviewHead:pr.head.sha,mergedSha,previousSha:parent,files})&&
         restoreSchemaChanges(files).length===0&&
         files.every(x=>!/(?:migration|schema-contract|privacy-overlay|acl-contract|appbasis\.database|protected-lifecycle|retention-binding)/i.test(x.path)),
@@ -746,20 +813,33 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
         github("/pulls/"+pr.number+"/reviews?per_page=100"),github("/pulls/"+pr.number+"/comments?per_page=100"),
         github("/issues/"+pr.number+"/comments?per_page=100"),github("/pulls?state=all&head="+encodeURIComponent("martinirrgeher-cloud:"+pr.head.ref)+"&per_page=100&page=1")]);
       must([reviews,comments,issueComments,branchPrs].every(x=>Array.isArray(x)&&x.length<100),"V28 review evidence incomplete");
-      const checks=await readRegularV28PRChecks({pr,branchPrs,github});
       const requirePolicy=requiresSourcePolicyAt(files,mergedSha,(a,b)=>git("merge-base","--all",a,b));
+      const checks=await readRegularV28PRChecks({pr,branchPrs,github,requirePolicy});
       const verifiedPRGates=verifyV2PRGates({pr,checks,requirePolicy,branchPrs,requireCanonical:true});
       must(verifiedPRGates&&await verifyGreenMainCI({repo:env("GITHUB_REPOSITORY"),sha:mergedSha,token:env("GH_TOKEN")}),"V28 segment PR or Main CI missing");
+      if(checkpoint)must(!hasExternalReviewIntent(issueComments),"AP26 checkpoint requires independent bot review");
       const externalReview=await readExternalReviewEvidence({pr,previousSha:parent,mergedSha,files,issueComments,verifiedPRGates,statusHistory});
-      const unifiedRightsUpdate=requiresV28FunctionalAcceptance(files);
-      const ap20Review=!hasExternalReviewIntent(issueComments)&&!unifiedRightsUpdate&&await resolveAp20ReviewEvidence({eligible:true,pr,previousSha:parent,mergedSha,
+      const unifiedRightsUpdate=!checkpoint&&requiresV28FunctionalAcceptance(files);
+      const ap20Review=!hasExternalReviewIntent(issueComments)&&!unifiedRightsUpdate&&!checkpoint&&await resolveAp20ReviewEvidence({eligible:true,pr,previousSha:parent,mergedSha,
         targetSha:mergedSha,files,verifiedPRGates,reviews,comments,issueComments,statusHistory});
       must(ap20Review||verifyV2SourceChainReview({pr,reviews,comments,issueComments,externalReview,previousSha:parent,mergedSha}),"V28 exact segment review evidence missing: PR #"+pr.number);
       if(unifiedRightsUpdate)verifyV28FunctionalAcceptance({comments:issueComments,head:pr.head.sha,pr});
       const pgRun=checks.ci.inventory.workflow_runs[0],pgJobs=checks.ci.jobs.jobs.filter(j=>j.name==="Identity PostgreSQL E2E");
       must(pgJobs.length===1,"V28 isolated PostgreSQL job missing");
-      const pgLog=await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:pgJobs[0].id,token:env("GH_TOKEN"),maxBytes:32*1024*1024});
-      const functional=verifyV28UnifiedRightsEvidence({head:pr.head.sha,run:pgRun,job:pgJobs[0],log:pgLog});
+      let functional;
+      if(checkpoint){
+        must(!hasExternalReviewIntent(issueComments),"AP26 checkpoint requires independent bot review");
+        const quality=checks.ci.jobs.jobs.find(j=>j.name==="Quality gate");
+        must(quality,"checkpoint quality job missing");
+        const proof=readAP26CheckpointProof({head:pr.head.sha,tree:git("rev-parse",pr.head.sha+"^{tree}"),run:pgRun,job:quality,
+          log:await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:quality.id,token:env("GH_TOKEN"),maxBytes:32*1024*1024})});
+        await revalidateAP26MaintenanceReviews(proof);
+        maintenanceCheckpoint=Object.freeze({sourceSha:mergedSha,reviewHeadSha:pr.head.sha,proofSha256:proof.proofSha256,runId:pgRun.id});
+        functional=Object.freeze({technicalMaintenance:true,allowsRelease:false});
+      }else{
+        const pgLog=await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:pgJobs[0].id,token:env("GH_TOKEN"),maxBytes:32*1024*1024});
+        functional=verifyV28UnifiedRightsEvidence({head:pr.head.sha,run:pgRun,job:pgJobs[0],log:pgLog});
+      }
       const canonicalRun=checks.canonical.inventory.workflow_runs[0],job=checks.canonical.jobs.jobs.find(j=>j.name==="Canonical Stage/Production Wrangler bundles (NO PROVIDER)");
       must(job,"V28 canonical build job missing");
       const log=await fetchK2RestoreJobLog({repo:env("GITHUB_REPOSITORY"),jobId:job.id,token:env("GH_TOKEN"),maxBytes:32*1024*1024});
@@ -769,13 +849,14 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     }
     await assertAp20StatusHistoryUnchanged({github,statusHistory});
     const final=segments.at(-1);
+    if(bridging)must(maintenanceCheckpoint&&chain.length>=2&&segments.at(-1).functional?.technicalMaintenance!==true,"AP26 checkpoint is not an app release");
     if(anchor)verifyV28MigrationSource();
     return Object.freeze({version:2,releaseId:"ulc-v2-"+sha.slice(0,16),baseline:Object.freeze(liveBaseline),
       reviewed:Object.freeze({sourceSha:final.sourceSha,pullRequest:final.pullRequest,reviewHeadSha:final.reviewHeadSha}),
       risk:classifyReleaseChanges(cumulativeFiles,{baseSha:previousSha,headSha:sha}).risk,
       ...(anchor?{sourceMode:"reviewed-v28-update"}:{sourceMode:"reviewed-n4-generic"}),sourceDiffPaths:Object.freeze(readChangedPaths(liveBaseline.sourceSha+".."+sha).map(x=>x.path).sort()),
       v27Phase:"post",v27WorkerSourceSha:v27Source,...(generic?{n46GenericCompiled:final.compiled}:{}),
-      ...(anchor?{v28Update:Object.freeze({anchor,previousSha,segments:Object.freeze(segments),compiled:final.compiled,functional:final.functional,liveCompiled:generic?{status:"verified-isolated",reviewHead:generic.receipt.sourceSha,candidateJsFileSha256:generic.candidateJsFileSha256}:signedV28LiveCompiled(payload)})}:{})});
+      ...(anchor?{v28Update:Object.freeze({anchor,previousSha,segments:Object.freeze(segments),...(maintenanceCheckpoint?{maintenanceCheckpoint}:{}),compiled:final.compiled,functional:final.functional,liveCompiled:generic?{status:"verified-isolated",reviewHead:generic.receipt.sourceSha,candidateJsFileSha256:generic.candidateJsFileSha256}:signedV28LiveCompiled(payload)})}:{})});
   }
   must(!sourceReplay,"source replay is not a regular V28 release");
   must(git("merge-base","--all",V28_ACTIVATION.policySha,liveBaseline.sourceSha)!==V28_ACTIVATION.policySha,
@@ -1803,7 +1884,7 @@ async function liveFence(s,{useV28PreflightPlan=false}={}){
 async function requireV28ApiBudget(v28WorkerFirst,phase,v28Update){
   if(!v28WorkerFirst&&!v28Update)return;
   must(!(v28WorkerFirst&&v28Update),"ambiguous V28 budget lane");
-  const proof=await readV28RestBudget({token:env("GH_TOKEN"),historicalSegments:v28Update?v28Update.segments.length:v28WorkerFirst.historicalSegments,phase,mode:v28Update?"regular-update":"worker-first"});
+  const proof=await readV28RestBudget({token:env("GH_TOKEN"),historicalSegments:v28Update?v28Update.segments.length:v28WorkerFirst.historicalSegments,phase,mode:v28Update?.maintenanceCheckpoint?"regular-update-ap26-checkpoint":v28Update?"regular-update":"worker-first"});
   console.log("V28 API BUDGET "+JSON.stringify(proof));
 }
 function requireCurrentProviderEvidence(phase){

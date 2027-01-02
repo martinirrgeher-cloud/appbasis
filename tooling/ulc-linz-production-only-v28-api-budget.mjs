@@ -16,7 +16,26 @@ export const V28_FINAL_PLAN_REST_BOUND=64;
 export const V28_REGULAR_SEGMENT_REST_BOUND=37;
 export const V28_REGULAR_PLAN_FIXED_BOUND=V28_FINAL_PLAN_REST_BOUND+12;
 export const V28_REGULAR_MAX_PENDING_SQUASHES=4;
+// Source-only checkpoint has one complete independent evidence replay; it is
+// never a provider write. The later release uses the current review inventory
+// digest fence (three reads per historical PR) plus the bounded active lane.
+export const AP26_MAINTENANCE_REST_PER_SEGMENT=20;
+export const AP26_MAINTENANCE_REST_FIXED=40;
+export const AP26_MAINTENANCE_REVIEW_READS=81; // 27 x reviews, inline comments, issue comments
 export function v28RemainingRestBudget({historicalSegments,phase,mode="worker-first"}={}){
+  if(mode==="ap26-maintenance-checkpoint"){
+    must(Number.isSafeInteger(historicalSegments)&&historicalSegments>=1&&historicalSegments<=32&&phase==="checkpoint","invalid maintenance history or phase");
+    return AP26_MAINTENANCE_REST_FIXED+AP26_MAINTENANCE_REST_PER_SEGMENT*historicalSegments;
+  }
+  if(mode==="regular-update-ap26-checkpoint"){
+    must(Number.isSafeInteger(historicalSegments)&&historicalSegments>=2&&historicalSegments<=V28_REGULAR_MAX_PENDING_SQUASHES,"invalid active maintenance bridge size");
+    // Checkpoint itself is always a critical bot-reviewed maintenance commit;
+    // no functional acceptance, no AP20 recorder scan, one retained CI log.
+    const plan=V28_REGULAR_PLAN_FIXED_BOUND+18+V28_REGULAR_SEGMENT_REST_BOUND*(historicalSegments-1)+AP26_MAINTENANCE_REVIEW_READS;
+    const remaining={admission:4*plan+80,preflight:3*plan+80,upload:2*plan+50,deploy:plan+32};
+    must(Object.hasOwn(remaining,phase),"invalid checkpoint budget boundary");
+    return remaining[phase];
+  }
   must(Number.isSafeInteger(historicalSegments)&&historicalSegments>=1&&historicalSegments<=31,"invalid history size");
   must(mode==="worker-first"||mode==="regular-update"&&historicalSegments<=V28_REGULAR_MAX_PENDING_SQUASHES,"invalid budget mode or regular-update history size");
   // Each regular segment still requires its own recorder-run scan and evidence.

@@ -408,7 +408,7 @@ jobs:
     needs: pr-scope
     if: ${{ always() && (needs.pr-scope.result != 'success' || needs.pr-scope.outputs.run_heavy != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.head_ref == 'ap26-n46-maintenance-checkpoint' && 30 || 15 }}
     permissions:
       contents: read
       actions: read
@@ -460,6 +460,14 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Verify exact AP26 technical maintenance checkpoint (READ ONLY)
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == 'b80f8f6e4fae069f0ed49e83625284ad250383ea' && github.head_ref == 'ap26-n46-maintenance-checkpoint'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AP26_CHECKPOINT_BASE: ${{ github.event.pull_request.base.sha }}
+          AP26_CHECKPOINT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node --input-type=module -e 'import {replayAP26TechnicalMaintenance} from "./tooling/ulc-linz-production-only-release.mjs"; await replayAP26TechnicalMaintenance(process.env.AP26_CHECKPOINT_HEAD,process.env.AP26_CHECKPOINT_BASE)'
 
       - name: Replay real pending V28 source evidence before recovery merge (READ ONLY)
         if: github.event_name == 'pull_request' && github.head_ref == 'ap24-1-v28-runtime-recovery'
@@ -525,6 +533,7 @@ jobs:
             ./tooling/ulc-linz-production-only-review-recovery.test.mjs \
             ./tooling/ulc-linz-production-only-v28-controller.test.mjs \
             ./tooling/ulc-linz-production-only-v28-update.test.mjs \
+            ./tooling/ulc-linz-production-only-ap26-maintenance.test.mjs \
             ./tooling/ulc-linz-t41-production-evidence.test.mjs \
             ./tooling/ulc-linz-release-v2-admission.test.mjs \
             ./tooling/ulc-linz-t19-canonical-banner-release.test.mjs \
