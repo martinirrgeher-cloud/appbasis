@@ -96,6 +96,7 @@ import {
   classifyPermanentCanary,createPermanentRecoveryJournal,
 } from "./ulc-linz-production-only-contract.mjs";
 
+import {readN46HistoricalReceipt} from "./ulc-linz-release-n46-successor.mjs";
 import {protectedN46Mode,inspectN46DispatchHistory} from "./ulc-linz-release-n46-protocol.mjs";
 import {captureN46CandidateArtifact,retainN46Candidate,loadN46SignedForApply,withN46Observation,inspectN46ProviderModules,uploadN46ExactMultipart,stageN46Receipt,sealN46Receipt,readN46RetainedReceipt,verifyN46PostActivation,cleanupN46Runtime} from "./ulc-linz-release-n46-runtime.mjs";
 import {verifyProtectedFinalReadback,prepareProtectedFinalUpload,startProtectedFinalActivation,commitProtectedFinalCutover} from "./ulc-linz-release-final-controller.mjs";
@@ -664,15 +665,17 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
   const receipt=history[0];
   const payload=typeof receipt.payload==="string"
     ?JSON.parse(receipt.payload):receipt.payload;
+  const isGeneric=payload?.kind==="ulc-generic-release-live-v1";
+  const priorVersion=isGeneric?payload.activeWorkerVersion:payload?.productionVersion;
   must(receipt.creator?.login==="github-actions[bot]"&&
     receipt.environment===PERMANENT_EVIDENCE&&
-    SHA.test(receipt.sha||"")&&UUID.test(payload?.productionVersion||"")&&
+    SHA.test(receipt.sha||"")&&UUID.test(priorVersion||"")&&
     Number.isSafeInteger(receipt.id)&&receipt.id>0&&
     Number.isSafeInteger(payload?.runId)&&payload.runId>0,
     "V2 last Production receipt lacks signed identity");
   const liveBaseline={sourceSha:receipt.sha,
-    productionVersion:payload.productionVersion,
-    deploymentReceiptId:receipt.id,runId:payload.runId,
+    productionVersion:priorVersion,
+    deploymentReceiptId:receipt.id,runId:payload.runId,...(isGeneric?{genericReceiptSha256:payload.receiptSha256}:{}),
     environment:PERMANENT_EVIDENCE};
   const [statuses,run,jobs,associated]=await Promise.all([
     github("/deployments/"+receipt.id+"/statuses?per_page=100"),
@@ -680,12 +683,21 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     github("/actions/runs/"+payload.runId+"/jobs?per_page=100&page=1"),
     github("/commits/"+sha+"/pulls?per_page=100"),
   ]);
-  assertPreviousProductionReceipt({plan:{baseline:liveBaseline},receipt,statuses,run,jobs});
+  let generic;
+  if(isGeneric){
+    must(n46()&&!sourceReplay&&!originalUploadVerified,"generic receipt requires protected N4 release mode");
+    generic=await readN46HistoricalReceipt({sourceSha:liveBaseline.sourceSha,activeWorkerVersion:liveBaseline.productionVersion,deploymentId:receipt.id,runId:payload.runId,receiptSha256:payload.receiptSha256});
+    must(generic.proof.receiptSha256===payload.receiptSha256&&git("rev-parse",liveBaseline.sourceSha+"^{tree}")===generic.receipt.treeSha,"generic signed source tree differs");
+    must(generic.sourceRuntime.v27Phase==="post"&&SHA.test(generic.sourceRuntime.v27WorkerSourceSha),"generic follow-up requires established V27/V28 runtime");
+  }else assertPreviousProductionReceipt({plan:{baseline:liveBaseline},receipt,statuses,run,jobs});
   // A receipt-only policy commit is NOT deployed code. Prove its entire
   // exact reviewed tooling-only tree separately before treating it as the
   // source-admission anchor. Retain the actual live SHA for all provider
   // and cumulative-diff fences; never rewrite the signed live baseline.
-  if(payload.v28WorkerFirstSourceSha!==undefined){
+  if(isGeneric||payload.v28WorkerFirstSourceSha!==undefined){
+    let anchor,previousSha=liveBaseline.sourceSha;
+    const v27Source=generic?generic.sourceRuntime.v27WorkerSourceSha:payload.v27WorkerSourceSha;
+    if(!generic||generic.sourceRuntime.v28Anchor){
     const a=V28_ACTIVATION,b=V28_MIGRATION_BASE;
     const [activation,activationStatuses,activationRun,activationJobs,original,originalStatuses,originalRun,originalJobs]=await Promise.all([
       github("/deployments/"+a.receiptId),github("/deployments/"+a.receiptId+"/statuses?per_page=100"),
@@ -696,17 +708,19 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
       deploymentReceiptId:b.receiptId,runId:b.runId,environment:PERMANENT_EVIDENCE}},receipt:original,
       statuses:originalStatuses,run:originalRun,jobs:originalJobs});
     const originalPayload=typeof original.payload==="string"?JSON.parse(original.payload):original.payload;
-    must(SHA.test(originalPayload?.v27WorkerSourceSha||"")&&payload.v27WorkerSourceSha===originalPayload.v27WorkerSourceSha,
+    must(SHA.test(originalPayload?.v27WorkerSourceSha||"")&&v27Source===originalPayload.v27WorkerSourceSha,
       "V28 signed V27 predecessor identity drift");
-    const anchor=verifyV28ActivationAnchor({workerReceipt:original,workerPayload:originalPayload,receipt:activation,
+    anchor=verifyV28ActivationAnchor({workerReceipt:original,workerPayload:originalPayload,receipt:activation,
       statuses:activationStatuses,run:activationRun,jobs:activationJobs});
-    const previousSha=regularV28SourceAnchor({activation:anchor,live:liveBaseline,payload});
+    if(generic)must(JSON.stringify(anchor)===JSON.stringify(generic.sourceRuntime.v28Anchor),"generic V28 activation lineage drift");
+    else previousSha=regularV28SourceAnchor({activation:anchor,live:liveBaseline,payload});
     must(git("merge-base","--all",anchor.sourceAnchor,previousSha)===anchor.sourceAnchor,"V28 signed source anchor drift");
+    }
     if(!sourceReplay)must(!originalUploadVerified&&!recoveryRequested()&&env("GITHUB_ACTOR")==="martinirrgeher-cloud"&&
       sourceOperatorGo()==="ULC-PRODUCTION-ONLY-APPROVED:"+sha,"V28 requires owner SHA-specific Production GO");
     const chain=regularV28SquashChain({baseSha:previousSha,headSha:sha,git});
     const cumulativeFiles=readChangedPaths(previousSha+".."+sha);
-    must(cumulativeFiles.some(x=>x.path.startsWith("apps/ulc-linz/worker/"))&&restoreSchemaChanges(cumulativeFiles).length===0,
+    must(cumulativeFiles.some(x=>isGeneric?/^(?:apps\/ulc-linz\/(?:worker|src|public)\/|packages\/|modules\/)/.test(x.path):x.path.startsWith("apps/ulc-linz/worker/"))&&restoreSchemaChanges(cumulativeFiles).length===0,
       "V28 update requires actual Worker change without schema/restore changes");
     const statusHistory=await readAp20StatusHistory({github});
     must(Array.isArray(statusHistory),"V28 complete AP20 status history required");
@@ -753,13 +767,13 @@ async function automaticV2Plan(sha=env("GITHUB_SHA"),originalUploadVerified=fals
     }
     await assertAp20StatusHistoryUnchanged({github,statusHistory});
     const final=segments.at(-1);
-    verifyV28MigrationSource();
+    if(anchor)verifyV28MigrationSource();
     return Object.freeze({version:2,releaseId:"ulc-v2-"+sha.slice(0,16),baseline:Object.freeze(liveBaseline),
       reviewed:Object.freeze({sourceSha:final.sourceSha,pullRequest:final.pullRequest,reviewHeadSha:final.reviewHeadSha}),
       risk:classifyReleaseChanges(cumulativeFiles,{baseSha:previousSha,headSha:sha}).risk,
-      sourceMode:"reviewed-v28-update",sourceDiffPaths:Object.freeze(readChangedPaths(liveBaseline.sourceSha+".."+sha).map(x=>x.path).sort()),
-      v27Phase:"post",v27WorkerSourceSha:payload.v27WorkerSourceSha,
-      v28Update:Object.freeze({anchor,previousSha,segments:Object.freeze(segments),compiled:final.compiled,functional:final.functional,liveCompiled:signedV28LiveCompiled(payload)})});
+      ...(anchor?{sourceMode:"reviewed-v28-update"}:{sourceMode:"reviewed-n4-generic"}),sourceDiffPaths:Object.freeze(readChangedPaths(liveBaseline.sourceSha+".."+sha).map(x=>x.path).sort()),
+      v27Phase:"post",v27WorkerSourceSha:v27Source,...(generic?{n46GenericCompiled:final.compiled}:{}),
+      ...(anchor?{v28Update:Object.freeze({anchor,previousSha,segments:Object.freeze(segments),compiled:final.compiled,functional:final.functional,liveCompiled:generic?{status:"verified-isolated",reviewHead:generic.receipt.sourceSha,candidateJsFileSha256:generic.candidateJsFileSha256}:signedV28LiveCompiled(payload)})}:{})});
   }
   must(!sourceReplay,"source replay is not a regular V28 release");
   must(git("merge-base","--all",V28_ACTIVATION.policySha,liveBaseline.sourceSha)!==V28_ACTIVATION.policySha,
@@ -1668,6 +1682,11 @@ async function assertSignedPreviousProductionVersion(plan,liveVersion){
   const b=plan.baseline;
   must(liveVersion===b.productionVersion,
     "live Production does not match last approved signed version");
+  if(b.genericReceiptSha256){
+    const prior=await readN46HistoricalReceipt({sourceSha:b.sourceSha,activeWorkerVersion:b.productionVersion,deploymentId:b.deploymentReceiptId,runId:b.runId,receiptSha256:b.genericReceiptSha256});
+    inspectN46ProviderModules(await readV28VersionModules(liveVersion),liveVersion,prior);
+    return;
+  }
   const [receipt,statuses,run,jobs]=await Promise.all([
     github("/deployments/"+b.deploymentReceiptId),
     github("/deployments/"+b.deploymentReceiptId+"/statuses?per_page=100"),
@@ -1770,6 +1789,7 @@ async function liveFence(s,{useV28PreflightPlan=false}={}){
   assertAdditiveState(plan,s);
   must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 preflight lineage drift");
   must(JSON.stringify(plan.v28Update)===JSON.stringify(s.v28Update),"V28 update plan drift");
+  must(JSON.stringify(plan.n46GenericCompiled)===JSON.stringify(s.n46GenericCompiled),"N4 generic compiled source drift");
   must(JSON.stringify(plan.v28WorkerFirst)===JSON.stringify(s.v28WorkerFirst),"V28 compiled/review binding drift");
   if(s.v28WorkerFirst||s.v28Update)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 complete source plan drift");
   await firstAttemptOnly();
@@ -1895,7 +1915,7 @@ async function requireV28WriteBoundary(s){
 }
 async function preflight(){
   guard();requireCurrentProviderEvidence("preflight");if(n46())await firstAttemptOnly();const plan=await sourceAndMainFence();if(!n46())await firstAttemptOnly();
-  if(n46())must(!plan.v28WorkerFirst&&!plan.additiveMigration&&!plan.recoveryPolicySha&&restoreSchemaChanges(readChangedPaths(plan.baseline.sourceSha+".."+env("GITHUB_SHA"))).length===0,
+  if(n46())must(plan.v27Phase==="post"&&!plan.v28WorkerFirst&&!plan.additiveMigration&&!plan.recoveryPolicySha&&restoreSchemaChanges(readChangedPaths(plan.baseline.sourceSha+".."+env("GITHUB_SHA"))).length===0,
     "N4 first successor is worker-only; database/schema/recovery changes require their separate path");
   authSecret();
   let backupRunId=plan.v28WorkerFirst||plan.v28Update?null:await recentBackup({v24:plan.sourceMode===V24_BOOTSTRAP_MODE});
@@ -1983,6 +2003,7 @@ async function preflight(){
     ...(plan.additiveMigration?{additiveMigration:plan.additiveMigration,
       additiveMigrationVerified:dbEvidence.additiveMigrationVerified}:{}),
     ...((plan.v28WorkerFirst||plan.v28Update)?{v28WorkerFirst:plan.v28WorkerFirst,v28Update:plan.v28Update,v28Checkpoint,v28SourcePlan:plan,v28SourcePlanRunId:env("GITHUB_RUN_ID")}:{}),
+    ...(plan.n46GenericCompiled?{n46GenericCompiled:plan.n46GenericCompiled}:{}),
     backupRunId,restoreEvidence,stageConfig:checked.stage,
     productionConfig:checked.production,phase:"preflight"};
   if(recoveryRequested())assertAp18RecoveryState(preflightState,{policySha:env("GITHUB_SHA"),phase:"preflight"});
@@ -2076,7 +2097,7 @@ async function build(){
     assertPermanentCanonicalCandidate({mainSha:env("GITHUB_SHA"),
       stage:s.stageConfig,production:s.productionConfig,
       stageDigest:hashes[0],productionDigest:hashes[1]});
-    if(s.v28WorkerFirst||s.v28Update){const compiled=(s.v28Update??s.v28WorkerFirst).compiled;assertV28WorkerFirstBuild({compiled,reviewHead:compiled.reviewHead,bundleSha256:hashes[1]});}
+    if(s.v28WorkerFirst||s.v28Update||s.n46GenericCompiled){const compiled=s.n46GenericCompiled??(s.v28Update??s.v28WorkerFirst).compiled;assertV28WorkerFirstBuild({compiled,reviewHead:compiled.reviewHead,bundleSha256:hashes[1]});}
     await save({...s,bundleDigest:hashes[0],phase:"built"});
     await journal({...s,bundleDigest:hashes[0]},"built");
     if(n46()?.mode==="prepare"){
@@ -2102,7 +2123,7 @@ async function prepareN46Apply(){
     c.package.legacyTrust.activeWorkerVersion===s.productionVersion,"N4 signed candidate differs from current preflight");
   const checked=await verifyProtectedFinalReadback({inputs:c,legacyBundleBytes:c.legacyBundleBytes,buildBundleBytes:c.buildBundleBytes});
   must(checked.signatureVerified&&checked.runEvidenceVerified,"N4 completed signer proof missing");
-  if(s.v28Update)assertV28WorkerFirstBuild({compiled:s.v28Update.compiled,reviewHead:s.v28Update.compiled.reviewHead,bundleSha256:c.package.bundleDigest});
+  if(s.v28Update||s.n46GenericCompiled){const compiled=s.n46GenericCompiled??s.v28Update.compiled;assertV28WorkerFirstBuild({compiled,reviewHead:compiled.reviewHead,bundleSha256:c.package.bundleDigest});}
   await writeFile(join(APP,PROD_CONFIG),JSON.stringify(s.productionConfig,null,2)+"\n",{flag:"wx",mode:0o600});
   await save({...s,bundleDigest:c.package.bundleDigest,phase:"built",n46SignerRunId:c.pins.signerRunId});
   await journal({...s,bundleDigest:c.package.bundleDigest},"built");
@@ -2278,6 +2299,7 @@ async function record(){
   const plan=await sourceAndMainFence(true);await firstAttemptOnly();
   must(plan.v27Phase===s.v27Phase&&plan.v27WorkerSourceSha===s.v27WorkerSourceSha,"V27 receipt lineage drift");
   must(JSON.stringify(plan.v28Update)===JSON.stringify(s.v28Update),"V28 update plan drift");
+  must(JSON.stringify(plan.n46GenericCompiled)===JSON.stringify(s.n46GenericCompiled),"N4 generic compiled source drift");
   must(JSON.stringify(plan.v28WorkerFirst)===JSON.stringify(s.v28WorkerFirst),"V28 receipt compiled/review binding drift");
   if(s.v28WorkerFirst||s.v28Update)must(JSON.stringify(plan)===JSON.stringify(s.v28SourcePlan)&&s.v28SourcePlanRunId===env("GITHUB_RUN_ID"),"V28 receipt complete source plan drift");
   await requireV28WriteBoundary(s);
@@ -2297,7 +2319,7 @@ async function record(){
     const c=await loadN46SignedForApply();
     must(c.pins.signerRunId===s.n46SignerRunId&&s.n46Predecessor,"N4 activation lineage missing");
     inspectN46ProviderModules(await readV28VersionModules(s.newVersion),s.newVersion,c);
-    await stageN46Receipt(c,s.n46Predecessor,s.newVersion);
+    await stageN46Receipt(c,s.n46Predecessor,s.newVersion,{v27Phase:s.v27Phase??null,v27WorkerSourceSha:s.v27WorkerSourceSha??null,v28Anchor:s.v28Update?.anchor??null});
     return;
   }
   const body={
@@ -2718,11 +2740,11 @@ async function publishN46Receipt(){
   inspectN46ProviderModules(await readV28VersionModules(s.newVersion),s.newVersion,final.c);
   await verifyN46PostActivation(final.c,s.newVersion);
   await assertOriginsStillBound(s);
-  const v=await commitProtectedFinalCutover({inputs:final.c,predecessor:final.predecessor,receiptBytes:final.receiptBytes,receiptBundleBytes:final.receiptBundleBytes});
+  const v=await commitProtectedFinalCutover({inputs:final.c,predecessor:final.predecessor,receiptBytes:final.receiptBytes,receiptBundleBytes:final.receiptBundleBytes,receiptPackageSha256:final.receiptPackageSha256});
   must(v.signatureVerified&&v.receipt.activeWorkerVersion===s.newVersion,"N4 signed final receipt missing");
   const body={ref:env("GITHUB_SHA"),auto_merge:false,required_contexts:[],environment:PERMANENT_EVIDENCE,description:"ULC generic release LIVE verified",
     transient_environment:false,production_environment:true,payload:{kind:"ulc-generic-release-live-v1",receiptSha256:v.receiptSha256,previousReceiptSha256:v.receipt.previousReceiptSha256,
-      sourceSha:v.receipt.sourceSha,targetSha256:v.receipt.targetSha256,activeWorkerVersion:v.receipt.activeWorkerVersion,runId:v.receipt.runId}};
+      sourceSha:v.receipt.sourceSha,targetSha256:v.receipt.targetSha256,activeWorkerVersion:v.receipt.activeWorkerVersion,runId:v.receipt.runId,receiptPackageSha256:final.receiptPackageSha256,cutoverSha256:v.cutoverSha256,anchorSha256:final.c.intent.legacyAnchorSha256,signerRunId:final.c.pins.signerRunId}};
   const row=await github("/deployments",{method:"POST",body});
   must(Number.isSafeInteger(row?.id)&&row.id>0&&row.sha===env("GITHUB_SHA")&&row.environment===PERMANENT_EVIDENCE&&row.creator?.login==="github-actions[bot]","N4 receipt publication unknown");
   await github("/deployments/"+row.id+"/statuses",{method:"POST",body:{state:"success",auto_inactive:false,description:"ULC generic release LIVE verified",

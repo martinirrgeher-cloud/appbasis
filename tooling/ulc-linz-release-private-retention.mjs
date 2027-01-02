@@ -133,7 +133,7 @@ function archiveMember(zip,root,kind){
  */
 async function downloadReservation({binding,kind='reservation'}){
   const {e,root}=protectedContext(),token=e.GH_TOKEN;
-  stop(binding.sourceSha===e.GITHUB_SHA&&typeof token==='string'&&token.length>0&&token.length<=4096,'DOWNLOAD_CONTEXT');
+  stop((binding.sourceSha===e.GITHUB_SHA||kind==='receipt'&&['n4-pilot-preparation','n4-release-signing','n4-production-apply'].includes(e.GITHUB_JOB))&&typeof token==='string'&&token.length>0&&token.length<=4096,'DOWNLOAD_CONTEXT');
   if(e.GITHUB_JOB==='n4-release-signing'&&kind==='reservation')stop(String(binding.runId)===e.GITHUB_RUN_ID,'SIGNER_RUN');
   const first=await artifactInventory(token,binding,kind);
   const redirect=await fetch(API+'/actions/artifacts/'+first.id+'/zip',{

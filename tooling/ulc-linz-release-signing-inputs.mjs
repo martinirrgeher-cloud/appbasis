@@ -7,7 +7,7 @@
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {admitProductionPublicUpload} from "./ulc-linz-release-upload-artifact.mjs";
-import {parseLegacyTransitionSubject,LEGACY_TRANSITION_KIND,LEGACY_TRANSITION_PREDICATE} from "./ulc-linz-release-transition-contract.mjs";
+import {parseReleasePredecessor,predecessorPredicateType} from "./ulc-linz-release-transition-contract.mjs";
 import {BUILD_PREDICATE,releaseBuildIdentity} from "./ulc-linz-release-attested-inputs.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis";
@@ -89,18 +89,18 @@ export function prepareSigningInputs({policyBytes,expectedPolicySha256,legacyAnc
   stop(Number.isSafeInteger(now)&&now>0,"invalid clock");
   const observed=time(p.legacyObservedAt),issued=time(p.buildIssuedAt),expires=time(p.buildExpiresAt);
   stop(observed<=issued&&issued<=now&&now<expires&&expires-issued<=p.maxBuildAgeMs&&now-observed<=p.maxBuildAgeMs,"stale or future signing inputs");
-  const anchor=parseLegacyTransitionSubject(legacyAnchorBytes);
+  const anchor=parseReleasePredecessor(legacyAnchorBytes);
   stop(hash(legacyAnchorBytes)===p.legacyAnchorSha256&&anchor.targetSha256===c.targetSha256,"legacy anchor or live target differs");
   // No runtime-binding change is authorized by this source-only transition.
   stop(anchor.runtimeConfigSha256===c.runtimeConfigSha256,"runtime identity differs from approved legacy anchor");
   const u=p.uploadPolicy;
   stop(u?.sourceSha===c.sourceSha&&u.treeSha===c.treeSha&&u.workerArtifactSha256===c.workerArtifactSha256,"upload and candidate identities differ");
   admitProductionPublicUpload({artifact,policy:u,productionConfig});
-  const legacyPredicate={kind:LEGACY_TRANSITION_KIND,anchorSha256:p.legacyAnchorSha256,runId:p.legacySigner.runId,observedAt:p.legacyObservedAt};
+  const legacyPredicate={kind:anchor.kind,anchorSha256:p.legacyAnchorSha256,runId:p.legacySigner.runId,observedAt:p.legacyObservedAt};
   const buildPredicate={kind:"ulc-release-build-v1",...c,runId:p.buildSigner.runId,issuedAt:p.buildIssuedAt,expiresAt:p.buildExpiresAt};
   return freeze({format:"ulc-n44e-signing-inputs-v1",policySha256:expectedPolicySha256,
     publicUploadTargetSha256:u.targetSha256,metadataSha256:u.metadataSha256,
-    legacy:{subjectSha256:p.legacyAnchorSha256,predicateType:LEGACY_TRANSITION_PREDICATE,predicate:legacyPredicate,signer:p.legacySigner},
+    legacy:{subjectSha256:p.legacyAnchorSha256,predicateType:predecessorPredicateType(anchor),predicate:legacyPredicate,signer:p.legacySigner},
     build:{subjectSha256:c.workerArtifactSha256,predicateType:BUILD_PREDICATE,predicate:buildPredicate,signer:p.buildSigner},
     maxBuildAgeMs:p.maxBuildAgeMs,policyAuthenticated:false,signatureVerified:false,runEvidenceVerified:false,allowsRelease:false,deploymentAuthorized:false});
 }

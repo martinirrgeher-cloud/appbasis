@@ -1279,3 +1279,38 @@ test('N4.6 existing workflow isolates prepare, sign, apply and exact completion 
   assert.doesNotMatch(apply,/release\.mjs (?:build|migrate-v28)|LEDGER_ADMIN_TOKEN/);
   assert.equal((w.match(/^on:/mg)||[]).length,1);
 });
+
+import {inspectN46ReceiptRow,inspectN46CompletionPackage,inspectGenericLivePredecessor} from './ulc-linz-release-n46-successor.mjs';
+import {canonicalGenericPredecessor,parseReleasePredecessor,parseLegacyTransitionSubject,GENERIC_PREDECESSOR_KIND,GENERIC_PREDECESSOR_PREDICATE} from './ulc-linz-release-transition-contract.mjs';
+test('N4.6 completed generic predecessor preserves exact prior receipt hash, public evidence and live ACL (synthetic only)',()=>{
+  const f=signingFixture(),a=JSON.parse(f.inputs.legacyAnchorBytes),source=f.p.candidate.sourceSha,anchorSha=hash(f.inputs.legacyAnchorBytes),version='01234567-1234-1234-1234-0123456789ac';
+  const raw=x=>Buffer.from(JSON.stringify(x));
+  const link={kind:'ulc-first-successor-legacy-link-v1',legacyAnchorSha256:anchorSha,reservationSha256:'a'.repeat(64),approvalReceiptSha256:'b'.repeat(64),readbackSha256:'c'.repeat(64),uploadStartSha256:'d'.repeat(64),activationSha256:'e'.repeat(64)};
+  const receipt=canonicalN46Receipt({candidate:f.p.candidate,predecessor:link,activeWorkerVersion:version,runId:30,recordedAt:signAt(0)});
+  const pack={format:'ulc-n46-final-receipt-package-v2',receipt:receipt.receiptBytes.toString('base64'),receiptBundle:'YQ==',predecessor:link,workerArtifact:f.inputs.artifact.toString('base64'),buildBundle:'Yg==',uploadPolicy:f.p.uploadPolicy,productionConfig:f.inputs.productionConfig,sourceRuntime:{v27Phase:'post',v27WorkerSourceSha:'9'.repeat(40),v28Anchor:null},priorAnchor:f.inputs.legacyAnchorBytes.toString('base64'),priorAnchorBundle:'Yw=='};
+  const cut={format:'ulc-n44h-first-successor-cutover-v1',legacyAnchorSha256:anchorSha,previousSha256:link.activationSha256,predecessor:link,predecessorSha256:hash(raw(link)),receipt:receipt.receipt,receiptSha256:receipt.receiptSha256};
+  const payload={kind:'ulc-generic-release-live-v1',receiptSha256:receipt.receiptSha256,previousReceiptSha256:receipt.receipt.previousReceiptSha256,sourceSha:source,targetSha256:receipt.receipt.targetSha256,activeWorkerVersion:version,runId:30,receiptPackageSha256:hash(raw(pack)),cutoverSha256:hash(raw(cut)),anchorSha256:anchorSha,signerRunId:29};
+  const bot={login:'github-actions[bot]',type:'Bot'},environment='ulc-linz-production-only-evidence',row={id:31,creator:bot,environment,sha:source,payload,created_at:signAt(1000)};
+  const statuses=[{id:32,creator:bot,environment,state:'success',description:'ULC generic release LIVE verified',log_url:'https://github.com/martinirrgeher-cloud/appbasis/actions/runs/30',environment_url:'https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev',created_at:signAt(2000)}];
+  const proof=inspectN46ReceiptRow(row,statuses),checked=inspectN46CompletionPackage(raw(pack),proof);
+  assert.equal(checked.receipt.runId,30);
+  for(const mutate of [x=>x.receipt='YQ==',x=>x.workerArtifact='Yg==',x=>x.priorAnchor='Yw==',x=>x.predecessor.activationSha256='f'.repeat(64),x=>x.sourceRuntime.v27Phase='pre']){
+    const x=structuredClone(pack);mutate(x);assert.throws(()=>inspectN46CompletionPackage(raw(x),{...proof,receiptPackageSha256:hash(raw(x))}));
+  }
+  assert.throws(()=>inspectN46ReceiptRow({...row,payload:{...payload,signerRunId:30}},statuses),/STOP/);
+  assert.throws(()=>inspectN46ReceiptRow(row,[...statuses,{...statuses[0]}]),/STOP/);
+  const old={...checked,proof,jobId:33,workflowId:N46_WORKFLOW_ID},live={format:"ulc-release-bootstrap-v1",referenceValuesApproved:false,allowsRelease:false,deploymentAuthorized:false,provider:{providerReadPerformed:true,productionBuildSha:source,productionVersion:version,targetSha256:a.targetSha256,runtimeConfigSha256:a.runtimeConfigSha256,productionDatabaseSha256:a.databaseTargetSha256},database:{databaseReadPerformed:true,schema:a.schema,databaseTargetSha256:a.databaseTargetSha256,effectiveAclFormat:a.effectiveAclFormat,effectiveAclSha256:a.effectiveAclSha256}};
+  const observed=inspectGenericLivePredecessor({first:old,live,last:old}),g=parseReleasePredecessor(observed.subjectBytes);
+  assert.equal(g.kind,GENERIC_PREDECESSOR_KIND);assert.equal(g.prior.receiptSha256,receipt.receiptSha256);assert.throws(()=>parseLegacyTransitionSubject(observed.subjectBytes),/STOP/);
+  assert.ok(canonicalGenericPredecessor(g).equals(observed.subjectBytes));
+  assert.throws(()=>inspectGenericLivePredecessor({first:old,live:{...live,database:{...live.database,effectiveAclSha256:'f'.repeat(64)}},last:old}),/STOP/);
+  assert.throws(()=>inspectGenericLivePredecessor({first:old,live,last:{...old,proof:{...proof,statusId:99}}}),/STOP/);
+  const nextLink={kind:'ulc-generic-successor-link-v1',previousReceiptSha256:receipt.receiptSha256,legacyAnchorSha256:observed.anchorSha256,reservationSha256:'a'.repeat(64),approvalReceiptSha256:'b'.repeat(64),readbackSha256:'c'.repeat(64),uploadStartSha256:'d'.repeat(64),activationSha256:'e'.repeat(64)};
+  const next=canonicalN46Receipt({candidate:{...f.p.candidate,sourceSha:'8'.repeat(40)},predecessor:nextLink,activeWorkerVersion:'01234567-1234-1234-1234-0123456789ad',runId:40,recordedAt:signAt(4000)});
+  assert.equal(next.receipt.previousReceiptSha256,receipt.receiptSha256);
+  assert.notEqual(next.receipt.previousReceiptSha256,next.predecessorSha256);
+  const p={...f.p,legacyAnchorSha256:observed.anchorSha256};
+  const policyBytes=raw(p),prepared=prepareSigningInputs({...f.inputs,legacyAnchorBytes:observed.subjectBytes,policyBytes,expectedPolicySha256:hash(policyBytes),now:f.now});
+  assert.equal(prepared.legacy.predicateType,GENERIC_PREDECESSOR_PREDICATE);assert.equal(prepared.legacy.predicate.kind,GENERIC_PREDECESSOR_KIND);
+  assert.equal(observed.allowsRelease,false);
+});

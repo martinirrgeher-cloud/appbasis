@@ -388,6 +388,7 @@ jobs:
           retention-days: 30
           compression-level: 0
       - name: Verify retained reservation
+        id: n46-predecessor
         env:
           GH_TOKEN: ${{ github.token }}
           ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
@@ -402,7 +403,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/ulc-n46-runtime/legacy.json
-          predicate-type: https://github.com/martinirrgeher-cloud/appbasis/attestations/ulc-legacy-release-anchor-v1
+          predicate-type: ${{ steps.n46-predecessor.outputs.predecessor_predicate }}
           predicate-path: ${{ runner.temp }}/ulc-n46-runtime/legacy-predicate.json
           push-to-registry: false
           create-storage-record: false
@@ -497,6 +498,9 @@ jobs:
           ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
           ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
           ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
         run: node tooling/ulc-linz-production-only-release.mjs preflight
       - name: Verify signed N4 inputs without rebuilding
         env:
@@ -575,7 +579,7 @@ jobs:
           path: ${{ runner.temp }}/ulc-n4-private-receipt/receipt.n46.sealed
           if-no-files-found: error
           overwrite: false
-          retention-days: 30
+          retention-days: 90
           compression-level: 0
       - name: Publish N4 verified generic release receipt
         env:

@@ -33,3 +33,28 @@ export function parseLegacyTransitionSubject(bytes){
   stop(canonicalLegacyTransitionSubject(value).equals(bytes),"noncanonical legacy anchor");
   return value;
 }
+
+// A generic predecessor is a distinct subject, not a fabricated legacy
+// receipt. The previous generic receipt hash is preserved across releases.
+export const GENERIC_PREDECESSOR_KIND="ulc-generic-release-predecessor-v1";
+export const GENERIC_PREDECESSOR_PREDICATE="https://github.com/martinirrgeher-cloud/appbasis/attestations/"+GENERIC_PREDECESSOR_KIND;
+export function canonicalGenericPredecessor(x){
+  const p=x?.prior;
+  stop(keys(x,["kind","prior","targetSha256","runtimeConfigSha256","databaseTargetSha256","schema","effectiveAclFormat","effectiveAclSha256"])&&x.kind===GENERIC_PREDECESSOR_KIND&&
+    keys(p,["deploymentId","statusId","runId","workflowId","jobId","sourceSha","activeWorkerVersion","receiptSha256","workerArtifactSha256"])&&
+    [p.deploymentId,p.statusId,p.runId,p.workflowId,p.jobId].every(id)&&hex(p.sourceSha,40)&&uuid(p.activeWorkerVersion)&&
+    [p.receiptSha256,p.workerArtifactSha256,x.targetSha256,x.runtimeConfigSha256,x.databaseTargetSha256,x.effectiveAclSha256].every(v=>hex(v,64)&&v!=="0".repeat(64))&&
+    x.effectiveAclFormat==="ulc-release-effective-acl-v4"&&keys(x.schema,["format","shapeSha256","ownerAclDdlSha256"]),"invalid generic predecessor");
+  compareSchemaDumpContracts(x.schema,x.schema);
+  const {deploymentId,statusId,runId,workflowId,jobId,sourceSha,activeWorkerVersion,receiptSha256,workerArtifactSha256}=p;
+  const {format,shapeSha256,ownerAclDdlSha256}=x.schema;
+  return Buffer.from(JSON.stringify({kind:x.kind,prior:{deploymentId,statusId,runId,workflowId,jobId,sourceSha,activeWorkerVersion,receiptSha256,workerArtifactSha256},targetSha256:x.targetSha256,runtimeConfigSha256:x.runtimeConfigSha256,databaseTargetSha256:x.databaseTargetSha256,schema:{format,shapeSha256,ownerAclDdlSha256},effectiveAclFormat:x.effectiveAclFormat,effectiveAclSha256:x.effectiveAclSha256}));
+}
+export function parseReleasePredecessor(raw){
+  stop(Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=65536,"invalid predecessor");
+  let x;try{x=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));}catch{stop(false,"invalid predecessor JSON");}
+  if(x.kind===LEGACY_TRANSITION_KIND)return parseLegacyTransitionSubject(raw);
+  stop(canonicalGenericPredecessor(x).equals(raw),"noncanonical generic predecessor");return x;
+}
+export function predecessorIdentity(x){return x.kind===GENERIC_PREDECESSOR_KIND?x.prior:x.legacy;}
+export function predecessorPredicateType(x){return x.kind===GENERIC_PREDECESSOR_KIND?GENERIC_PREDECESSOR_PREDICATE:LEGACY_TRANSITION_PREDICATE;}

@@ -3,7 +3,7 @@
  */
 import { createHash } from "node:crypto";
 import { verifyReleaseAttestations, inspectStandaloneBuildAttestation, verifyStandaloneBuildAttestation,
-  inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation } from "./ulc-linz-release-attested-inputs.mjs";
+  inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation, inspectReleasePredecessorAttestation, verifyReleasePredecessorAttestation } from "./ulc-linz-release-attested-inputs.mjs";
 import {prepareSigningInputs,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 import {isDeepStrictEqual} from "node:util";
 import {snapshotSigningApprovalEnvironment,readSigningApprovalChannel,inspectSigningApprovalCandidate,inspectSigningApprovalDelivery,inspectCoordinatedDispatchApproval} from "./ulc-linz-release-signing-approval.mjs";
@@ -50,14 +50,16 @@ const payload=x=>{
 };
 function deploymentSummary(row) {
   const p=payload(row);
+  const baseKeys=["kind","receiptSha256","previousReceiptSha256","sourceSha","targetSha256","activeWorkerVersion","runId"];
+  const extended=keys(p,[...baseKeys,"receiptPackageSha256","cutoverSha256","anchorSha256","signerRunId"]);
   stop(object(row)&&id(row.id)&&row.environment===ENV&&bot(row.creator)&&hex(row.sha,40)&&
-    keys(p,["kind","receiptSha256","previousReceiptSha256","sourceSha","targetSha256","activeWorkerVersion","runId"])&&
+    (keys(p,baseKeys)||extended&&[p.receiptPackageSha256,p.cutoverSha256,p.anchorSha256].every(x=>hex(x,64)&&x!=="0".repeat(64))&&id(p.signerRunId)&&p.signerRunId!==p.runId)&&
     p.kind==="ulc-generic-release-live-v1"&&hex(p.receiptSha256,64)&&hex(p.previousReceiptSha256,64)&&
     p.sourceSha===row.sha&&hex(p.targetSha256,64)&&typeof p.activeWorkerVersion==="string"&&
     /^[a-zA-Z0-9_-]{1,128}$/.test(p.activeWorkerVersion)&&id(p.runId),"foreign or legacy deployment record");
   time(row.created_at);
   return {id:row.id,sourceSha:row.sha,createdAt:row.created_at,receiptSha256:p.receiptSha256,
-    previousReceiptSha256:p.previousReceiptSha256,targetSha256:p.targetSha256,activeWorkerVersion:p.activeWorkerVersion,runId:p.runId};
+    previousReceiptSha256:p.previousReceiptSha256,targetSha256:p.targetSha256,activeWorkerVersion:p.activeWorkerVersion,runId:p.runId,...(extended?{receiptPackageSha256:p.receiptPackageSha256,cutoverSha256:p.cutoverSha256,anchorSha256:p.anchorSha256,signerRunId:p.signerRunId}:{})};
 }
 function headPair(rows,anchor,target) {
   stop(Array.isArray(rows)&&rows.length>0&&rows.length<=2,"missing or ambiguous latest deployment");
@@ -389,7 +391,7 @@ function inspectSignerRun({prepared,legacy,build,records,now}){
 /** Synthetic CLI/REST records have no authenticity authority. */
 export function inspectPreparedSigningEvidence({inputs,legacyResult,buildResult,records,now}){
   const prepared=prepareSigningInputs({...inputs,now}),trust=signingTrust(prepared);
-  const legacy=inspectLegacyTransitionAttestation({subjectBytes:inputs.legacyAnchorBytes,result:legacyResult,trust:trust.legacy,now});
+  const legacy=inspectReleasePredecessorAttestation({subjectBytes:inputs.legacyAnchorBytes,result:legacyResult,trust:trust.legacy,now});
   const build=inspectStandaloneBuildAttestation({artifactBytes:inputs.artifact,buildResult,trust:trust.build,now});
   return inspectSignerRun({prepared,legacy,build,records,now});
 }
@@ -399,7 +401,7 @@ export function inspectPreparedSigningEvidence({inputs,legacyResult,buildResult,
  */
 export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,buildBundleBytes,token,dispatchReceipt}){
   const prepared=prepareSigningInputs({...inputs,now:Date.now()}),trust=signingTrust(prepared);
-  const legacy=verifyLegacyTransitionAttestation({subjectBytes:inputs.legacyAnchorBytes,bundleBytes:legacyBundleBytes,trust:trust.legacy});
+  const legacy=verifyReleasePredecessorAttestation({subjectBytes:inputs.legacyAnchorBytes,bundleBytes:legacyBundleBytes,trust:trust.legacy});
   const build=verifyStandaloneBuildAttestation({artifactBytes:inputs.artifact,buildBundleBytes,trust:trust.build});
   const read=reader(token);
   const readRun=async runId=>{

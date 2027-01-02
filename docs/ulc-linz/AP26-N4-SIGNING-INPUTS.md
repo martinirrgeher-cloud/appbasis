@@ -480,3 +480,43 @@ successor operation, or enable any genuine provider/signature operation
 on the basis of local synthetic tests alone. Existing CI must validate
 the exact changed head, followed by the agreed security review and
 separate live approvals.
+
+### N4.6 repeatable generic Worker-only successors
+
+This supersedes the first-successor-only source-admission limitation above.
+A completed generic release publishes the canonical receipt hash, direct
+predecessor hash, exact completion and signer run IDs, ciphertext package
+plaintext commitment, and cutover commitment. The existing immutable
+ledger additionally pins the completion-package commitment. The encrypted
+v2 completion archive includes the exact receipt and its bundle, public
+build artifact and bundle, distinct predecessor observation and bundle,
+upload policy/configuration, and authenticated V27/V28 runtime lineage.
+No auth secret is retained in the public build artifact or package.
+
+A subsequent protected preparation/sign/apply reads the latest deployment
+and its sole success status, exact completed owner first-attempt apply and
+signer jobs, both immutable tag commitments, and exact historical encrypted
+archive identity. It re-verifies all three signature subjects, the historical
+build's validity **at its signed completion time** (not fresh upload
+authority), exact source tree, artifact bytes, and source/CI/review chain.
+The previous provider executable is independently compared to the retained
+artifact. A fresh native provider/database observation compares live source,
+version, runtime target, schema and effective ACL with the authenticated
+prior evidence. A distinct generic predecessor subject and predicate bind
+the direct previous receipt digest, which is carried unchanged into the new
+receipt. The old legacy transition remains a distinct first-successor type.
+
+The scope is the established V27-post/V28 Worker-only lane, preserving the
+existing source, V28 activation lineage, functional, compiled bundle,
+backup/restore and live gates. No schema/ACL/restore contract change or
+recovery is permitted by this path. Every new source still needs its own
+review, CI, prepared artifact, independently approved sign/apply and exact
+bootstrap policy revision. No prior signature authorizes new bytes.
+
+Retention: the final encrypted Actions archive requests 90 days (subject
+to repository retention limits). If the archive or protected retention key
+is no longer available, the next release fails closed. An indefinite
+archive would require a separately chosen durable protected retention
+mechanism; no additional storage or workflow is introduced here. The
+local regression suite uses synthetic inputs only; no real release has
+been executed.

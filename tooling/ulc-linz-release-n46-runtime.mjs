@@ -8,7 +8,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {parseN4BootstrapInputs,clientWrapper,N4_CLIENT_IMAGE} from './ulc-linz-release-live-runner.mjs';
 import {observeLegacyTransition} from './ulc-linz-release-transition.mjs';
 import {observeReleaseBootstrap} from './ulc-linz-release-live-target.mjs';
-import {parseLegacyTransitionSubject} from './ulc-linz-release-transition-contract.mjs';
+import {parseReleasePredecessor,predecessorIdentity,GENERIC_PREDECESSOR_KIND} from './ulc-linz-release-transition-contract.mjs';
 import {loadSchemaReplay} from './ulc-linz-schema-replay-contract.mjs';
 import {expectedOfflinePackageDependencies,readOfflineWranglerDependency} from './ulc-linz-release-upload-app-contract.mjs';
 import {capturePublicUpload,inspectPublicUpload,admitProductionPublicUpload} from './ulc-linz-release-upload-artifact.mjs';
@@ -86,10 +86,11 @@ function signerIntent(sourceSha,legacy,candidate,uploadPolicy){
 export function inspectN46CandidatePackage(raw){
   const p=canonical(raw,60*1024*1024);
   stop(fields(p,['format','intent','legacyTrust','legacyAnchor','workerArtifact','productionConfig','bundleDigest'])&&p.format==='ulc-n46-candidate-v1'&&hex(p.bundleDigest,64),'CANDIDATE');
-  const legacyAnchorBytes=unb64(p.legacyAnchor,65536),artifact=unb64(p.workerArtifact,32*1024*1024),a=parseLegacyTransitionSubject(legacyAnchorBytes),i=p.intent;
+  const legacyAnchorBytes=unb64(p.legacyAnchor,65536),artifact=unb64(p.workerArtifact,32*1024*1024),a=parseReleasePredecessor(legacyAnchorBytes),i=p.intent;
   stop(hash(legacyAnchorBytes)===i.legacyAnchorSha256&&hash(artifact)===i.candidate.workerArtifactSha256&&
-    p.legacyTrust.sourceSha===a.legacy.sourceSha&&p.legacyTrust.activeWorkerVersion===a.legacy.activeWorkerVersion&&
-    p.legacyTrust.deploymentId===a.legacy.deploymentId&&p.legacyTrust.runId===a.legacy.runId&&p.legacyTrust.workflowId===a.legacy.workflowId&&
+    p.legacyTrust.sourceSha===predecessorIdentity(a).sourceSha&&p.legacyTrust.activeWorkerVersion===predecessorIdentity(a).activeWorkerVersion&&
+    p.legacyTrust.deploymentId===predecessorIdentity(a).deploymentId&&p.legacyTrust.runId===predecessorIdentity(a).runId&&p.legacyTrust.workflowId===predecessorIdentity(a).workflowId&&
+    (a.kind===GENERIC_PREDECESSOR_KIND?p.legacyTrust.receiptSha256===a.prior.receiptSha256:p.legacyTrust.receiptSha256===undefined)&&
     same(i.candidate.schema.contract,a.schema)&&i.candidate.targetSha256===a.targetSha256&&i.candidate.runtimeConfigSha256===a.runtimeConfigSha256,'CANDIDATE_BINDING');
   stop(same(i,signerIntent(i.candidate.sourceSha,legacyAnchorBytes,i.candidate,i.uploadPolicy)),'CANDIDATE_INTENT');
   admitProductionPublicUpload({artifact,policy:i.uploadPolicy,productionConfig:p.productionConfig});
@@ -118,8 +119,9 @@ export async function captureN46CandidateArtifact(raw,productionConfig,sourceSha
 export async function retainN46Candidate({artifact,policy,bundleDigest,productionConfig,baseline}){
   const m=mode();stop(m.mode==='prepare','PREPARE_MODE');await history();
   const old=await get('/actions/runs/'+baseline.runId);
-  const legacyTrust={deploymentId:baseline.deploymentReceiptId,runId:baseline.runId,workflowId:old.workflow_id,sourceSha:baseline.sourceSha,activeWorkerVersion:baseline.productionVersion};
-  const live=await withN46Observation(legacyTrust,observeLegacyTransition),a=parseLegacyTransitionSubject(live.subjectBytes);
+  const legacyTrust={deploymentId:baseline.deploymentReceiptId,runId:baseline.runId,workflowId:old.workflow_id,sourceSha:baseline.sourceSha,activeWorkerVersion:baseline.productionVersion,...(baseline.genericReceiptSha256?{receiptSha256:baseline.genericReceiptSha256}:{})};
+  const observe=legacyTrust.receiptSha256?(await import('./ulc-linz-release-n46-successor.mjs')).observeGenericPredecessor:observeLegacyTransition;
+  const live=await withN46Observation(legacyTrust,observe),a=parseReleasePredecessor(live.subjectBytes);
   const candidate={sourceSha:m.sourceSha,treeSha:policy.treeSha,workerArtifactSha256:policy.workerArtifactSha256,
     runtimeConfigSha256:a.runtimeConfigSha256,targetSha256:a.targetSha256,schema:{replayManifestSha256:loadSchemaReplay().manifestSha256,contract:a.schema}};
   const intent=signerIntent(m.sourceSha,live.subjectBytes,candidate,policy);
@@ -159,7 +161,8 @@ export async function confirmN46Signer(){
   const verified=await confirmProtectedFinalSigningRetention({inputs:c});
   stop(verified.retentionReadbackVerified===true&&!verified.allowsRelease,'RETENTION');
   pinFile('legacy.json',c.legacyAnchorBytes);pinFile('worker.bin',c.artifact);
-  pinFile('legacy-predicate.json',bytes(verified.legacy.predicate));pinFile('build-predicate.json',bytes(verified.build.predicate));
+  pinFile('legacy-predicate.json',bytes(verified.legacy.predicate));
+  appendFileSync(env('GITHUB_OUTPUT'),'predecessor_predicate='+verified.legacy.predicateType+'\n');pinFile('build-predicate.json',bytes(verified.build.predicate));
   pinFile('sign-start.json',bytes({...r,signStartSha256:verified.signStartSha256}));
 }
 function readBundle(path){
@@ -192,7 +195,7 @@ export async function loadN46SignedForApply(){
 }
 export async function verifyN46PostActivation(c,newVersion){
   stop(uuid(newVersion),'VERSION');return withN46Observation(c.package.legacyTrust,async o=>{
-    const a=parseLegacyTransitionSubject(c.legacyAnchorBytes),live=await observeReleaseBootstrap({...o,anchor:{...o.anchor,sourceSha:c.intent.candidate.sourceSha,activeWorkerVersion:newVersion}});
+    const a=parseReleasePredecessor(c.legacyAnchorBytes),live=await observeReleaseBootstrap({...o,anchor:{...o.anchor,sourceSha:c.intent.candidate.sourceSha,activeWorkerVersion:newVersion}});
     stop(live.provider.providerReadPerformed===true&&live.database.databaseReadPerformed===true&&live.provider.productionBuildSha===c.intent.candidate.sourceSha&&live.provider.productionVersion===newVersion&&
       live.provider.targetSha256===a.targetSha256&&live.provider.runtimeConfigSha256===a.runtimeConfigSha256&&live.database.databaseTargetSha256===a.databaseTargetSha256&&
       same(live.database.schema,a.schema)&&live.database.effectiveAclSha256===a.effectiveAclSha256,'ACTIVATION_LIVE_DRIFT');return live;
@@ -229,11 +232,11 @@ export async function uploadN46ExactMultipart(request){
   }catch{stop(false,'UPLOAD_UNKNOWN_DO_NOT_RETRY');}
   finally{request.body.fill(0);}
 }
-export async function stageN46Receipt(c,predecessor,newVersion){
+export async function stageN46Receipt(c,predecessor,newVersion,sourceRuntime){
   const {canonicalN46Receipt}=await import('./ulc-linz-release-final-controller.mjs');
   await verifyN46PostActivation(c,newVersion);
   const r=canonicalN46Receipt({candidate:c.intent.candidate,predecessor,activeWorkerVersion:newVersion,runId:Number(env('GITHUB_RUN_ID')),recordedAt:new Date().toISOString()});
-  mkdirSync(work(),{mode:0o700});pinFile('receipt.json',r.receiptBytes);pinFile('receipt-predicate.json',bytes(r.predicate));pinFile('predecessor.json',bytes(predecessor));
+  mkdirSync(work(),{mode:0o700});pinFile('receipt.json',r.receiptBytes);pinFile('receipt-predicate.json',bytes(r.predicate));pinFile('predecessor.json',bytes(predecessor));pinFile('source-runtime.json',bytes(sourceRuntime));
   return r;
 }
 export async function sealN46Receipt(){
@@ -242,8 +245,8 @@ export async function sealN46Receipt(){
   const {verifyStandaloneReleaseReceipt}=await import('./ulc-linz-release-attested-inputs.mjs');
   const predicate=canonical(readFile('receipt-predicate.json',65536),65536);
   verifyStandaloneReleaseReceipt({receiptBytes,receiptBundleBytes,trust:{workflowPath:N46_WORKFLOW,controllerSha:m.sourceSha},expectedPredicate:predicate});
-  const raw=bytes({format:'ulc-n46-final-receipt-package-v1',receipt:receiptBytes.toString('base64'),receiptBundle:receiptBundleBytes.toString('base64'),
-    predecessor,workerArtifact:c.artifact.toString('base64'),buildBundle:c.buildBundleBytes.toString('base64')});
+  const raw=bytes({format:'ulc-n46-final-receipt-package-v2',receipt:receiptBytes.toString('base64'),receiptBundle:receiptBundleBytes.toString('base64'),
+    predecessor,workerArtifact:c.artifact.toString('base64'),buildBundle:c.buildBundleBytes.toString('base64'),uploadPolicy:c.intent.uploadPolicy,productionConfig:c.productionConfig,sourceRuntime:canonical(readFile('source-runtime.json',65536),65536),priorAnchor:c.legacyAnchorBytes.toString('base64'),priorAnchorBundle:c.legacyBundleBytes.toString('base64')});
   const pin=hash(raw),runId=Number(env('GITHUB_RUN_ID')),proof=await runProof(runId,'apply',['Attest N4 release receipt'],false);
   writeProtectedReservationArtifact({raw,binding:binding(runId,proof.jobId,pin),kind:'receipt'});
   pinFile('receipt-package-pin.json',bytes({pin,jobId:proof.jobId}));
@@ -252,10 +255,10 @@ export async function readN46RetainedReceipt(){
   const m=mode(),runId=Number(env('GITHUB_RUN_ID'));stop(m.mode==='apply','APPLY_MODE');
   const p=canonical(readFile('receipt-package-pin.json',4096),4096);
   const raw=await downloadProtectedReservationArtifact({binding:binding(runId,p.jobId,p.pin),kind:'receipt'}),r=canonical(raw,60*1024*1024);
-  stop(fields(r,['format','receipt','receiptBundle','predecessor','workerArtifact','buildBundle'])&&r.format==='ulc-n46-final-receipt-package-v1','FINAL_PACKAGE');
+  stop(fields(r,['format','receipt','receiptBundle','predecessor','workerArtifact','buildBundle','uploadPolicy','productionConfig','sourceRuntime','priorAnchor','priorAnchorBundle'])&&r.format==='ulc-n46-final-receipt-package-v2','FINAL_PACKAGE');
   const c=await loadN46SignedForApply(),receiptBytes=unb64(r.receipt,65536),receiptBundleBytes=unb64(r.receiptBundle,4*1024*1024);
   stop(receiptBytes.equals(readFile('receipt.json',65536))&&same(r.predecessor,canonical(readFile('predecessor.json',65536),65536))&&
-    unb64(r.workerArtifact,32*1024*1024).equals(c.artifact)&&unb64(r.buildBundle,4*1024*1024).equals(c.buildBundleBytes),'FINAL_PACKAGE_DRIFT');
+    unb64(r.workerArtifact,32*1024*1024).equals(c.artifact)&&unb64(r.buildBundle,4*1024*1024).equals(c.buildBundleBytes)&&same(r.uploadPolicy,c.intent.uploadPolicy)&&same(r.productionConfig,c.productionConfig)&&same(r.sourceRuntime,canonical(readFile('source-runtime.json',65536),65536))&&unb64(r.priorAnchor,65536).equals(c.legacyAnchorBytes)&&unb64(r.priorAnchorBundle,4*1024*1024).equals(c.legacyBundleBytes),'FINAL_PACKAGE_DRIFT');
   return {c,receiptBytes,receiptBundleBytes,predecessor:r.predecessor,receiptPackageSha256:p.pin};
 }
 export function cleanupN46Runtime(){

@@ -10,7 +10,7 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 const digestOK=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&x!=='0'.repeat(64);
 const API='https://api.github.com/repos/martinirrgeher-cloud/appbasis';
 const stop=(ok,code)=>{if(!ok)throw Error('ULC final ledger STOP: '+code);};
-const keyOK=x=>typeof x==='string'&&/^ulc-n4-[a-f0-9]{64}-(reservation|sign-start|readback|upload-start|activation-start|cutover)$/.test(x);
+const keyOK=x=>typeof x==='string'&&/^ulc-n4-[a-f0-9]{64}-(reservation|sign-start|readback|upload-start|activation-start|cutover|receipt-package)$/.test(x);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x)&&x!=='0'.repeat(40);
 const MAX=128*1024;
 export function protectedFinalStore(){
