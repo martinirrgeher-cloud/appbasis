@@ -1,12 +1,13 @@
 # B12 permanent Production-only: one reviewed source manifest per NEW release.
 # No older K04/permanent rerun, no Stage/SQL/Secrets/ACL/provider writes before fences.
 name: ULC – Produktivupdate (Production only, geschützt)
+run-name: ${{ inputs.confirmation }}
 
 on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Independent Production GO: ULC-PRODUCTION-ONLY-APPROVED (critical maintenance: append :exact-main-SHA; AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA; V28 separate schema activation: ULC-V28-MIGRATION-APPROVED:exact-main-SHA; N4 configuration only: ULC-N4-PILOT-PREPARE:exact-main-SHA; N4 test signature only: ULC-N4-SIGN-PILOT:exact-main-SHA:preparation-run-id)"
+        description: "Independent Production GO (new Worker updates: N4 prepare/sign/apply only; historical AP18 existing upload: ULC-AP18-RECOVERY-APPROVED:exact-main-SHA; V28 separate schema activation: ULC-V28-MIGRATION-APPROVED:exact-main-SHA; N4 configuration only: ULC-N4-PILOT-PREPARE:exact-main-SHA; N4 test signature only: ULC-N4-SIGN-PILOT:exact-main-SHA:preparation-run-id; N4 candidate: ULC-N4-RELEASE-PREPARE:exact-main-SHA; N4 sign/apply: copy the prior successful run summary confirmation)"
         required: true
         type: string
 
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   production-only-worker:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == 'ULC-PRODUCTION-ONLY-APPROVED' || inputs.confirmation == format('ULC-PRODUCTION-ONLY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-V28-MIGRATION-APPROVED:{0}', github.sha))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == format('ULC-AP18-RECOVERY-APPROVED:{0}', github.sha) || inputs.confirmation == format('ULC-V28-MIGRATION-APPROVED:{0}', github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: m4-dr
@@ -43,13 +44,15 @@ jobs:
           test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$GITHUB_ACTOR" = martinirrgeher-cloud
+          test "$GITHUB_TRIGGERING_ACTOR" = martinirrgeher-cloud
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
           if [[ "$PRODUCTION_OPERATOR_GO" == "ULC-AP18-RECOVERY-APPROVED:$GITHUB_SHA" ]]; then
             test "$GITHUB_SHA" != "075a9beef4b62bdb83a3372ebf1601b330fc77e9"
           elif [[ "$PRODUCTION_OPERATOR_GO" == "ULC-V28-MIGRATION-APPROVED:$GITHUB_SHA" ]]; then
-            test "$GITHUB_ACTOR" = martinirrgeher-cloud
-            test "$GITHUB_TRIGGERING_ACTOR" = martinirrgeher-cloud
-          elif [[ "$PRODUCTION_OPERATOR_GO" != "ULC-PRODUCTION-ONLY-APPROVED" ]]; then
-            test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED:$GITHUB_SHA"
+            : # separately approved migration only
+          else
+            exit 1 # normal Worker updates require N4 prepare/sign/apply
           fi
           test "$EXPECTED_MAIN_SHA" = "$GITHUB_SHA"
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -161,14 +164,17 @@ jobs:
 
   # Mutually exclusive with the existing production job. Configuration only.
   n4-pilot-preparation:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == format('ULC-N4-PILOT-PREPARE:{0}', github.sha)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.confirmation == format('ULC-N4-PILOT-PREPARE:{0}', github.sha) || inputs.confirmation == format('ULC-N4-RELEASE-PREPARE:{0}', github.sha))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 90
     environment: m4-dr
     permissions:
       contents: read
+      actions: read
+      deployments: read
     steps:
       - name: Require independent owner preparation GO before protected input access
+        if: startsWith(inputs.confirmation, 'ULC-N4-PILOT-PREPARE:')
         shell: bash
         env:
           ULC_N4_PILOT_CONFIRMATION: ${{ inputs.confirmation }}
@@ -185,10 +191,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.19.0
       - name: Verify protected ledger configuration and tag triggers (no signature)
+        if: startsWith(inputs.confirmation, 'ULC-N4-PILOT-PREPARE:')
         env:
           GH_TOKEN: ${{ github.token }}
           ULC_N4_PILOT_CONFIRMATION: ${{ inputs.confirmation }}
@@ -196,6 +204,71 @@ jobs:
           ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
         run: |
           node --input-type=module -e 'import {inspectProtectedPilotConfiguration} from "./tooling/ulc-linz-release-ledger-config.mjs"; try { const r=await inspectProtectedPilotConfiguration(); if (!r.publicRulesMatchPolicy || !r.protectedAdministrativeSnapshotMatches || !r.workflowTriggerInventoryVerified || r.continuousAdministrativeStateVerified || r.exclusiveWriterVerified || r.writerCapabilityVerified || r.allowsSigning || r.allowsRelease) throw Error(); console.log("N4_PROTECTED_PILOT_CONFIGURATION_PASS"); } catch { console.error("N4_PROTECTED_PILOT_CONFIGURATION_STOP"); process.exitCode=1; }'
+
+      - name: Validate N4 preparation
+        if: startsWith(inputs.confirmation, 'ULC-N4-RELEASE-PREPARE:')
+        shell: bash
+        env:
+          N46_CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_TRIGGERING_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          [[ "$N46_CONFIRMATION" =~ ^ULC-N4-RELEASE-PREPARE:$GITHUB_SHA$ ]]
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: startsWith(inputs.confirmation, 'ULC-N4-RELEASE-PREPARE:')
+        with:
+          version: 11.21.0
+          run_install: false
+      - name: Install reviewed locked dependencies
+        if: startsWith(inputs.confirmation, 'ULC-N4-RELEASE-PREPARE:')
+        run: pnpm install --frozen-lockfile
+      - name: Prepare actual release candidate
+        if: startsWith(inputs.confirmation, 'ULC-N4-RELEASE-PREPARE:')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          ULC_N4_BOOTSTRAP_POLICY: ${{ secrets.ULC_N4_BOOTSTRAP_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+          PRODUCTION_OPERATOR_GO: ${{ inputs.confirmation }}
+          EXPECTED_MAIN_SHA: ${{ github.sha }}
+          ULC_RELEASE_V2_PLAN: "1"
+        run: |
+          node tooling/ulc-linz-production-only-release.mjs preflight
+          node tooling/ulc-linz-production-only-release.mjs build
+      - name: Retain encrypted candidate
+        if: startsWith(inputs.confirmation, 'ULC-N4-RELEASE-PREPARE:')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ulc-n4-private-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/ulc-n4-private-candidate/candidate.n46.sealed
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
+          compression-level: 0
+      - name: Cleanup N4 candidate preparation
+        if: always() && startsWith(inputs.confirmation, 'ULC-N4-RELEASE-PREPARE:')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCTION_OPERATOR_GO: ${{ inputs.confirmation }}
+          EXPECTED_MAIN_SHA: ${{ github.sha }}
+          ULC_RELEASE_V2_PLAN: "1"
+        run: node tooling/ulc-linz-production-only-release.mjs cleanup
 
   # Standalone TEST signature only. Never calls a production controller or ledger writer.
   n4-signing-pilot:
@@ -258,3 +331,280 @@ jobs:
         if: always()
         shell: bash
         run: rm -rf -- "$RUNNER_TEMP/ulc-n4-signing-pilot"
+
+  # N4 first-successor signer: no deployment or provider write permissions.
+  n4-release-signing:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.confirmation, format('ULC-N4-RELEASE-SIGN:{0}:', github.sha))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: m4-dr
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Validate protected inputs
+        shell: bash
+        env:
+          N46_CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_TRIGGERING_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          [[ "$N46_CONFIRMATION" =~ ^ULC-N4-RELEASE-SIGN:$GITHUB_SHA:[a-f0-9]{64}:[1-9][0-9]*:[a-f0-9]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Reserve protected release signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          ULC_N4_BOOTSTRAP_POLICY: ${{ secrets.ULC_N4_BOOTSTRAP_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+          ULC_N4_RELEASE_SIGNING_CONFIRMATION: ${{ inputs.confirmation }}
+          ULC_N4_FINAL_RETENTION_MODE: N46-ENCRYPTED-ARTIFACT
+          ULC_N4_FINAL_LEDGER_CONFIRMATION: PROTECTED-ULC-N4-RESERVE-ONLY
+        run: node --input-type=module -e 'import {runN46Signer} from "./tooling/ulc-linz-release-n46-runtime.mjs"; try { await runN46Signer("reserve"); } catch { console.error("N4_SIGNER_STOP"); process.exitCode=1; }'
+      - name: Retain encrypted reservation
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ulc-n4-private-reservation-${{ github.run_id }}
+          path: ${{ runner.temp }}/ulc-n4-private-retention/reservation.n46.sealed
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
+          compression-level: 0
+      - name: Verify retained reservation
+        id: n46-predecessor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+          ULC_N4_RELEASE_SIGNING_CONFIRMATION: ${{ inputs.confirmation }}
+          ULC_N4_FINAL_RETENTION_MODE: N46-ENCRYPTED-ARTIFACT
+          ULC_N4_FINAL_LEDGER_CONFIRMATION: PROTECTED-ULC-N4-RESERVE-ONLY
+        run: node --input-type=module -e 'import {runN46Signer} from "./tooling/ulc-linz-release-n46-runtime.mjs"; try { await runN46Signer("confirm"); } catch { console.error("N4_SIGNER_STOP"); process.exitCode=1; }'
+      - name: Attest approved legacy anchor
+        id: n46-legacy
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/ulc-n46-runtime/legacy.json
+          predicate-type: ${{ steps.n46-predecessor.outputs.predecessor_predicate }}
+          predicate-path: ${{ runner.temp }}/ulc-n46-runtime/legacy-predicate.json
+          push-to-registry: false
+          create-storage-record: false
+      - name: Attest approved public build
+        id: n46-build
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/ulc-n46-runtime/worker.bin
+          predicate-type: https://github.com/martinirrgeher-cloud/appbasis/attestations/ulc-release-build/v1
+          predicate-path: ${{ runner.temp }}/ulc-n46-runtime/build-predicate.json
+          push-to-registry: false
+          create-storage-record: false
+      - name: Seal signed release inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+          ULC_N4_RELEASE_SIGNING_CONFIRMATION: ${{ inputs.confirmation }}
+          ULC_N4_FINAL_RETENTION_MODE: N46-ENCRYPTED-ARTIFACT
+          ULC_N4_FINAL_LEDGER_CONFIRMATION: PROTECTED-ULC-N4-RESERVE-ONLY
+          N46_LEGACY_BUNDLE: ${{ steps.n46-legacy.outputs.bundle-path }}
+          N46_BUILD_BUNDLE: ${{ steps.n46-build.outputs.bundle-path }}
+        run: node --input-type=module -e 'import {runN46Signer} from "./tooling/ulc-linz-release-n46-runtime.mjs"; try { await runN46Signer("seal"); } catch { console.error("N4_SIGNER_STOP"); process.exitCode=1; }'
+      - name: Retain encrypted signed release inputs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ulc-n4-private-signed-${{ github.run_id }}
+          path: ${{ runner.temp }}/ulc-n4-private-signed/signed.n46.sealed
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
+          compression-level: 0
+      - name: Destroy transient N4 signer files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ulc-n46-runtime" "$RUNNER_TEMP/ulc-n4-private-retention" "$RUNNER_TEMP/ulc-n4-private-signed"
+
+
+  # N4 production apply is separately dispatched and the sole N4 provider writer.
+  n4-production-apply:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.confirmation, format('ULC-N4-RELEASE-APPLY:{0}:', github.sha))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: m4-dr
+    permissions:
+      contents: write
+      actions: read
+      deployments: write
+      id-token: write
+      attestations: write
+    env:
+      PRODUCTION_OPERATOR_GO: ${{ inputs.confirmation }}
+      EXPECTED_MAIN_SHA: ${{ github.sha }}
+      ULC_RELEASE_V2_PLAN: "1"
+      ULC_N4_FINAL_RETENTION_MODE: N46-ENCRYPTED-ARTIFACT
+      ULC_N4_FINAL_LEDGER_CONFIRMATION: PROTECTED-ULC-N4-LEDGER-ONLY
+      ULC_N4_FINAL_UPLOAD_CONFIRMATION: PREPARE-EXACT-ULC-UPLOAD-ONLY
+    steps:
+      - name: Validate N4 production GO
+        shell: bash
+        env:
+          N46_CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "martinirrgeher-cloud/appbasis"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_TRIGGERING_ACTOR" = "martinirrgeher-cloud"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          [[ "$N46_CONFIRMATION" =~ ^ULC-N4-RELEASE-APPLY:$GITHUB_SHA:[1-9][0-9]*:[a-f0-9]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          version: 11.21.0
+          run_install: false
+      - name: Install reviewed locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify N4 production preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_MIGRATION_DATABASE_URL }}
+          ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL: ${{ secrets.ULC_LINZ_SECURITY_LOG_INGEST_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+        run: node tooling/ulc-linz-production-only-release.mjs preflight
+      - name: Verify signed N4 inputs without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+        run: node tooling/ulc-linz-production-only-release.mjs n46-apply-inputs
+      - name: Upload exactly signed N4 Production Worker version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          ULC_N4_BOOTSTRAP_POLICY: ${{ secrets.ULC_N4_BOOTSTRAP_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-production-only-release.mjs upload
+      - name: Activate exactly verified N4 Production Worker version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          ULC_N4_BOOTSTRAP_POLICY: ${{ secrets.ULC_N4_BOOTSTRAP_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+          CLOUDFLARE_API_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_WRITE_TOKEN }}
+        run: node tooling/ulc-linz-production-only-release.mjs deploy
+      - name: Observe N4 live production and construct receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          ULC_N4_BOOTSTRAP_POLICY: ${{ secrets.ULC_N4_BOOTSTRAP_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+        run: node tooling/ulc-linz-production-only-release.mjs record
+      - name: Attest N4 release receipt
+        id: n46-receipt
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/ulc-n46-runtime/receipt.json
+          predicate-type: https://github.com/martinirrgeher-cloud/appbasis/attestations/ulc-release-receipt/v1
+          predicate-path: ${{ runner.temp }}/ulc-n46-runtime/receipt-predicate.json
+          push-to-registry: false
+          create-storage-record: false
+      - name: Seal N4 release receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+          N46_RECEIPT_BUNDLE: ${{ steps.n46-receipt.outputs.bundle-path }}
+        run: node tooling/ulc-linz-production-only-release.mjs n46-seal-receipt
+      - name: Retain encrypted final N4 receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ulc-n4-private-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/ulc-n4-private-receipt/receipt.n46.sealed
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+          compression-level: 0
+      - name: Publish N4 verified generic release receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ULC_LINZ_PRODUCTION_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_DATABASE_URL }}
+          ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET: ${{ secrets.ULC_LINZ_PRODUCTION_BETTER_AUTH_SECRET }}
+          ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL: ${{ secrets.ULC_LINZ_PRODUCTION_OWNER_DATABASE_URL }}
+          ULC_N4_BOOTSTRAP_POLICY: ${{ secrets.ULC_N4_BOOTSTRAP_POLICY }}
+          ULC_N4_POSTGRES_CA_PEM: ${{ secrets.ULC_N4_POSTGRES_CA_PEM }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION }}
+          ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256: ${{ secrets.ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256 }}
+          ULC_N4_RETENTION_KEY: ${{ secrets.ULC_N4_RETENTION_KEY }}
+        run: node tooling/ulc-linz-production-only-release.mjs n46-publish-receipt
+      - name: Preserve scrubbed N4 recovery journal
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ulc-permanent-production-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/ulc-production-only/recovery-journal.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Cleanup N4 private temporary release state
+        if: always()
+        run: node tooling/ulc-linz-production-only-release.mjs cleanup

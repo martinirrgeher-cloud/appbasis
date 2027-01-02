@@ -120,6 +120,14 @@ test('N4.4c actual canonical ULC app builds once and binds every emitted public 
     assertOfflineCanonicalMetadata(m,sourceSha,expectedDependencies,{'workers/message':'Permanent Production-only reviewed '+sourceSha,'workers/tag':'ulc-linz-permanent-production-only'});
     const approved={sourceSha,treeSha,targetSha256,metadataSha256:hash(metaBytes)};
     const artifact=capturePublicUpload(raw,approved),digest=hash(artifact);
+    // Exercise the new production capture adapter against the same real build,
+    // with synthetic bindings and without a second compiler invocation.
+    const {captureN46CandidateArtifact}=await import('./ulc-linz-release-n46-runtime.mjs');
+    const captured=await captureN46CandidateArtifact(raw,production,sourceSha,treeSha);
+    assert.ok(captured.artifact.equals(artifact));
+    assert.equal(captured.policy.workerArtifactSha256,digest);
+    assert.deepEqual(captured.policy.packageDependencies,expectedDependencies);
+    assert.match(captured.bundleDigest,/^[a-f0-9]{64}$/);
     const check=inspectPublicUpload(artifact,approved,digest);
     assert.equal(check.allowsRelease,false);assert.equal(check.signatureVerified,false);
     assert.deepEqual([...f.keys()],check.parts.map(p=>p.name));

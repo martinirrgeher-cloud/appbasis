@@ -26,6 +26,12 @@ test("T52 historical runner retains fail-closed stage, production and evidence f
   assert.match(release,/--experimental-auto-create=false/);
   assert.doesNotMatch(release,/CLOUDFLARE_API_WRITE_TOKEN|sql_statements|UPDATE appbasis_training_plan|CREATE ROLE/);
   assert.match(production,/production-only-worker:/);
-  assert.match(production,/ULC-PRODUCTION-ONLY-APPROVED/);
+  assert.doesNotMatch(production,/ULC-PRODUCTION-ONLY-APPROVED/);
+  // Historical Stage provenance must not reopen an unsigned normal Production dispatch.
+  const legacy=production.split("  production-only-worker:\n")[1].split("  n4-pilot-preparation:\n")[0];
+  assert.match(legacy,/^    if: .*ULC-AP18-RECOVERY-APPROVED.*ULC-V28-MIGRATION-APPROVED/m);
+  assert.match(production,/^  n4-pilot-preparation:\n    if: .*ULC-N4-RELEASE-PREPARE/m);
+  assert.match(production,/^  n4-release-signing:\n    if: .*ULC-N4-RELEASE-SIGN/m);
+  assert.match(production,/^  n4-production-apply:\n    if: .*ULC-N4-RELEASE-APPLY/m);
   assert.match(production,/environment: m4-dr/);
 });

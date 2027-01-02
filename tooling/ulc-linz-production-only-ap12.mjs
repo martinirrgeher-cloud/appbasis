@@ -69,7 +69,7 @@ export const LEGACY_SOURCE_POLICY_PATHS=Object.freeze([
   "releases/ulc-linz/production-only/current.json",
   "tooling/fixtures/ulc-linz-production-only-first-release.json"
 ]);
-export const SOURCE_POLICY_PATHS=Object.freeze([
+const PRE_N46_SOURCE_POLICY_PATHS=Object.freeze([
   ...LEGACY_SOURCE_POLICY_PATHS.slice(0,2),
   "apps/ulc-linz/worker/ap15-schema-readiness.ts",
   "apps/ulc-linz/worker/registration-calendar-activation.ts",
@@ -100,6 +100,9 @@ export const SOURCE_POLICY_PATHS=Object.freeze([
   "apps/ulc-linz/tsconfig.postgres-test.json",
   ...LEGACY_SOURCE_POLICY_PATHS.slice(2),
 ]);
+export const SOURCE_POLICY_PATHS=Object.freeze([...PRE_N46_SOURCE_POLICY_PATHS,"tooling/ulc-linz-release-*.mjs"]);
+// Last Main before the N4.6 protected workflow dependency expansion.
+export const SOURCE_POLICY_N46_MAIN="87ffde0c8cc17b96eef008aa1bca57229e01b2e1";
 // Last Main before the B42-P1 expansion. Only its proven ancestors use
 // the legacy classifier; all later (or unrelated) commits stay strict.
 export const SOURCE_POLICY_LEGACY_MAIN="e2d680bd3327f1f666cd94b47dd2965975934038";
@@ -112,10 +115,11 @@ const policyMatcher=patterns=>{
 };
 export const requiresLegacySourcePolicy=policyMatcher(LEGACY_SOURCE_POLICY_PATHS);
 export const requiresSourcePolicy=policyMatcher(SOURCE_POLICY_PATHS);
+const requiresPreN46SourcePolicy=policyMatcher(PRE_N46_SOURCE_POLICY_PATHS);
 export function requiresSourcePolicyAt(files,commitSha,mergeBase){
   must(sha.test(commitSha)&&typeof mergeBase==="function","invalid source-policy history reference");
   return mergeBase(commitSha,SOURCE_POLICY_LEGACY_MAIN)===commitSha
-    ?requiresLegacySourcePolicy(files):requiresSourcePolicy(files);
+    ?requiresLegacySourcePolicy(files):mergeBase(commitSha,SOURCE_POLICY_N46_MAIN)===commitSha?requiresPreN46SourcePolicy(files):requiresSourcePolicy(files);
 }
 
 export function isAp12Recovery({baseline,compare,mainSha}){

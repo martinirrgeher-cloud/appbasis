@@ -3,10 +3,10 @@
  */
 import { createHash } from "node:crypto";
 import { verifyReleaseAttestations, inspectStandaloneBuildAttestation, verifyStandaloneBuildAttestation,
-  inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation } from "./ulc-linz-release-attested-inputs.mjs";
-import {prepareSigningInputs} from "./ulc-linz-release-signing-inputs.mjs";
+  inspectLegacyTransitionAttestation, verifyLegacyTransitionAttestation, inspectReleasePredecessorAttestation, verifyReleasePredecessorAttestation } from "./ulc-linz-release-attested-inputs.mjs";
+import {prepareSigningInputs,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 import {isDeepStrictEqual} from "node:util";
-import {snapshotSigningApprovalEnvironment,readSigningApprovalChannel,inspectSigningApprovalCandidate,inspectSigningApprovalDelivery} from "./ulc-linz-release-signing-approval.mjs";
+import {snapshotSigningApprovalEnvironment,readSigningApprovalChannel,inspectSigningApprovalCandidate,inspectSigningApprovalDelivery,inspectCoordinatedDispatchApproval} from "./ulc-linz-release-signing-approval.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462;
 const API="https://api.github.com/repos/"+REPO;
@@ -50,14 +50,16 @@ const payload=x=>{
 };
 function deploymentSummary(row) {
   const p=payload(row);
+  const baseKeys=["kind","receiptSha256","previousReceiptSha256","sourceSha","targetSha256","activeWorkerVersion","runId"];
+  const extended=keys(p,[...baseKeys,"receiptPackageSha256","cutoverSha256","anchorSha256","signerRunId","receiptArchiveSha256"]);
   stop(object(row)&&id(row.id)&&row.environment===ENV&&bot(row.creator)&&hex(row.sha,40)&&
-    keys(p,["kind","receiptSha256","previousReceiptSha256","sourceSha","targetSha256","activeWorkerVersion","runId"])&&
+    (keys(p,baseKeys)||extended&&[p.receiptPackageSha256,p.cutoverSha256,p.anchorSha256,p.receiptArchiveSha256].every(x=>hex(x,64)&&x!=="0".repeat(64))&&id(p.signerRunId)&&p.signerRunId!==p.runId)&&
     p.kind==="ulc-generic-release-live-v1"&&hex(p.receiptSha256,64)&&hex(p.previousReceiptSha256,64)&&
     p.sourceSha===row.sha&&hex(p.targetSha256,64)&&typeof p.activeWorkerVersion==="string"&&
     /^[a-zA-Z0-9_-]{1,128}$/.test(p.activeWorkerVersion)&&id(p.runId),"foreign or legacy deployment record");
   time(row.created_at);
   return {id:row.id,sourceSha:row.sha,createdAt:row.created_at,receiptSha256:p.receiptSha256,
-    previousReceiptSha256:p.previousReceiptSha256,targetSha256:p.targetSha256,activeWorkerVersion:p.activeWorkerVersion,runId:p.runId};
+    previousReceiptSha256:p.previousReceiptSha256,targetSha256:p.targetSha256,activeWorkerVersion:p.activeWorkerVersion,runId:p.runId,...(extended?{receiptPackageSha256:p.receiptPackageSha256,cutoverSha256:p.cutoverSha256,anchorSha256:p.anchorSha256,signerRunId:p.signerRunId,receiptArchiveSha256:p.receiptArchiveSha256}:{})};
 }
 function headPair(rows,anchor,target) {
   stop(Array.isArray(rows)&&rows.length>0&&rows.length<=2,"missing or ambiguous latest deployment");
@@ -348,18 +350,35 @@ function inspectSignerRun({prepared,legacy,build,records,now}){
   stop(time(lp.observedAt)<=now&&now-time(lp.observedAt)<=prepared.maxBuildAgeMs&&time(bp.issuedAt)<=now&&now<time(bp.expiresAt),"signing input expired during readback");
   const check=(kind,claimedAt)=>{
     const s=prepared[kind].signer,{run,inventory}=records[kind];
-    const rule=runRule(s.rule,true);
+    const coordinated=isCoordinatedReleaseSigner(s),skipped=expectedSkippedSigningJobs(s);
+    const {skippedJobs,...rawRule}=s.rule,rule=runRule(rawRule,true);
     const summary=runSummary({run,inventory,runId:s.runId,rule,signer:s.identity,claimedAt,now});
-    // Unlike generic source CI, the signing job inventory is exact: no
-    // extra or skipped jobs, and the signed instant must be inside the
-    // independently named completed signing step of that exact run.
-    stop(inventory.jobs.length===rule.jobs.length&&inventory.jobs.every(j=>j.conclusion==="success"),"unexpected signer job inventory");
+    // Exact inventory: only the independently pinned non-signing modes may
+    // be skipped. The claim time must be inside the approved reservation
+    // step for coordinated signing, or the legacy single signing step.
+    stop(inventory.jobs.length===rule.jobs.length+skipped.length&&inventory.jobs.every(j=>skipped.includes(j.name)?
+      j.conclusion==="skipped"&&Array.isArray(j.steps)&&j.steps.length===0:
+      rule.jobs.some(x=>x.name===j.name)&&j.conclusion==="success"),"unexpected signer job inventory");
+    if(coordinated)stop(run.actor?.id===237611517&&run.actor.type==="User"&&run.triggering_actor?.login===rule.actor&&run.triggering_actor.id===237611517&&run.triggering_actor.type==="User","foreign signer triggering actor");
     const j=inventory.jobs.find(j=>j.name===s.signingJob);
-    const step=j.steps.find(x=>x.name===s.signingStep);
+    // The pinned claims are created during the approved reservation step,
+    // not retroactively during the two later attestation action steps.
+    const step=j.steps.find(x=>x.name===(coordinated?s.approvalStep:s.signingStep));
     const start=time(step.started_at),end=time(step.completed_at),claim=time(claimedAt);
     const jobStart=time(j.started_at),jobEnd=time(j.completed_at);
     stop(time(run.created_at)<=jobStart&&jobStart<=start&&start<=claim&&claim<=end+999&&
       start<=end&&end<=jobEnd&&jobEnd<=time(run.updated_at)+999&&jobEnd<=now,"signature claim outside approved signing step");
+    if(coordinated){
+      let previousEnd=end,previousNumber=step.number;
+      for(const name of ["Attest approved legacy anchor","Attest approved public build"]){
+        const matches=j.steps.filter(x=>x.name===name);
+        stop(matches.length===1,"missing or duplicate coordinated signature step");
+        const signed=matches[0],signedStart=time(signed.started_at),signedEnd=time(signed.completed_at);
+        stop(signed.status==="completed"&&signed.conclusion==="success"&&id(signed.number)&&signed.number>previousNumber&&
+          previousEnd<=signedStart&&signedStart<=signedEnd&&signedEnd<=jobEnd,"coordinated signature chronology mismatch");
+        previousEnd=signedEnd;previousNumber=signed.number;
+      }
+    }
     return {...summary,signingJobId:j.id,signingStep:s.signingStep};
   };
   return freeze({format:"ulc-n44e-signer-evidence-v1",policySha256:prepared.policySha256,
@@ -372,7 +391,7 @@ function inspectSignerRun({prepared,legacy,build,records,now}){
 /** Synthetic CLI/REST records have no authenticity authority. */
 export function inspectPreparedSigningEvidence({inputs,legacyResult,buildResult,records,now}){
   const prepared=prepareSigningInputs({...inputs,now}),trust=signingTrust(prepared);
-  const legacy=inspectLegacyTransitionAttestation({subjectBytes:inputs.legacyAnchorBytes,result:legacyResult,trust:trust.legacy,now});
+  const legacy=inspectReleasePredecessorAttestation({subjectBytes:inputs.legacyAnchorBytes,result:legacyResult,trust:trust.legacy,now});
   const build=inspectStandaloneBuildAttestation({artifactBytes:inputs.artifact,buildResult,trust:trust.build,now});
   return inspectSignerRun({prepared,legacy,build,records,now});
 }
@@ -380,9 +399,9 @@ export function inspectPreparedSigningEvidence({inputs,legacyResult,buildResult,
  * clock, signature output or signing command. The independent policy pin
  * still needs protected provisioning; this is not ledger or release approval.
  */
-export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,buildBundleBytes,token}){
+export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,buildBundleBytes,token,dispatchReceipt}){
   const prepared=prepareSigningInputs({...inputs,now:Date.now()}),trust=signingTrust(prepared);
-  const legacy=verifyLegacyTransitionAttestation({subjectBytes:inputs.legacyAnchorBytes,bundleBytes:legacyBundleBytes,trust:trust.legacy});
+  const legacy=verifyReleasePredecessorAttestation({subjectBytes:inputs.legacyAnchorBytes,bundleBytes:legacyBundleBytes,trust:trust.legacy});
   const build=verifyStandaloneBuildAttestation({artifactBytes:inputs.artifact,buildBundleBytes,trust:trust.build});
   const read=reader(token);
   const readRun=async runId=>{
@@ -391,6 +410,13 @@ export async function verifyPreparedSigningEvidence({inputs,legacyBundleBytes,bu
   };
   const [legacyRecords,buildRecords]=await Promise.all([readRun(prepared.legacy.signer.runId),readRun(prepared.build.signer.runId)]);
   const evidence=inspectSignerRun({prepared,legacy,build,records:{legacy:legacyRecords,build:buildRecords},now:Date.now()});
+  if(dispatchReceipt!==undefined){
+    const title='ULC-N4-RELEASE-SIGN:'+prepared.legacy.signer.identity.controllerSha+':'+dispatchReceipt.intentSha256+(dispatchReceipt.preparationRunId!==undefined?':'+dispatchReceipt.preparationRunId+':'+dispatchReceipt.candidatePackageSha256:'');
+    stop(dispatchReceipt.format==='ulc-n46-dispatch-receipt-v1'&&isCoordinatedReleaseSigner(prepared.legacy.signer)&&
+      createHash('sha256').update(title).digest('hex')===dispatchReceipt.dispatchSha256&&
+      [legacyRecords.run,buildRecords.run].every(run=>run.display_title===title&&run.created_at===dispatchReceipt.createdAt&&run.actor.id===dispatchReceipt.ownerId)&&
+      evidence.legacyRun.signingJobId===dispatchReceipt.legacyJobId&&evidence.buildRun.signingJobId===dispatchReceipt.buildJobId,'dispatch receipt readback');
+  }
   return freeze({...evidence,signatureVerified:true,runEvidenceVerified:true});
 }
 
@@ -419,4 +445,27 @@ export async function readProtectedSigningApproval({legacyObservation,artifact,p
   const [directComment,lastIssue,lastComments]=await Promise.all([read("/issues/comments/"+first.receipt.commentId),read(path),list()]);
   const result=inspectSigningApprovalDelivery({environment,firstIssue,firstComments,directComment,lastIssue,lastComments,records:{legacy,build},inputs,now:Date.now()});
   return freeze({...result,approvalReadVerified:true,activeRunReadVerified:true});
+}
+
+/** Authenticated read of the owner dispatch instead of a post-start secret.
+ * Double-read the actual run/job inventory; candidate data cannot choose a
+ * different run or substitute an approval result.
+ */
+export async function readProtectedDispatchApproval({legacyObservation,artifact,productionConfig}){
+  const environment={...snapshotSigningApprovalEnvironment(process.env),ULC_N4_RELEASE_SIGNING_CONFIRMATION:process.env.ULC_N4_RELEASE_SIGNING_CONFIRMATION};
+  const runId=Number(environment.GITHUB_RUN_ID);
+  stop(id(runId)&&String(runId)===environment.GITHUB_RUN_ID&&environment.GITHUB_JOB==='n4-release-signing','dispatch run ID');
+  stop(Buffer.isBuffer(artifact)&&artifact.length>0&&artifact.length<=32*1024*1024&&
+    Buffer.isBuffer(legacyObservation?.subjectBytes)&&legacyObservation.subjectBytes.length>0&&legacyObservation.subjectBytes.length<=65536,'dispatch input sizes');
+  const inputs={artifact:Buffer.from(artifact),productionConfig:structuredClone(productionConfig),
+    legacyObservation:{...structuredClone(legacyObservation),subjectBytes:Buffer.from(legacyObservation.subjectBytes)}};
+  const read=reader(process.env.GH_TOKEN),get=async()=>{
+    const [run,inventory]=await Promise.all([read('/actions/runs/'+runId),read('/actions/runs/'+runId+'/jobs?per_page=100&page=1')]);
+    return {run,inventory};
+  };
+  const first=await get(),last=await get(),now=Date.now();
+  const a=inspectCoordinatedDispatchApproval({environment,records:first,inputs,now}),
+    b=inspectCoordinatedDispatchApproval({environment,records:last,inputs,now});
+  stop(isDeepStrictEqual(a,b),'dispatch receipt drift');
+  return freeze({...b,approvalReadVerified:true,activeRunReadVerified:true});
 }

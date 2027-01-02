@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { compareSchemaDumpContracts } from "./ulc-linz-schema-dump-contract.mjs";
-import { LEGACY_TRANSITION_KIND, LEGACY_TRANSITION_PREDICATE, parseLegacyTransitionSubject } from "./ulc-linz-release-transition-contract.mjs";
+import { LEGACY_TRANSITION_KIND, LEGACY_TRANSITION_PREDICATE, parseLegacyTransitionSubject, parseReleasePredecessor, predecessorPredicateType } from "./ulc-linz-release-transition-contract.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis";
 const PREFIX="https://github.com/"+REPO+"/attestations/";
@@ -218,5 +218,54 @@ export function verifySigningPilotAttestation({context,subjectBytes,bundleBytes}
     const result=verifySubject(dir,"pilot-subject.json",raw,bundle,
       {workflowPath:".github/workflows/ulc-linz-production-only-release.yml",controllerSha:context.sourceSha},SIGNING_PILOT_PREDICATE);
     return freeze({...inspectSigningPilotAttestation({context,subjectBytes:raw,result}),pilotSignatureVerified:true});
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+
+/** Verify the current receipt's exact keyless claim before ledger publication.
+ * Full latestness/run completion is independently checked by the next reader. */
+export function verifyStandaloneReleaseReceipt({receiptBytes,receiptBundleBytes,trust,expectedPredicate}){
+  const raw=bytes(receiptBytes,MAX_JSON),bundle=bytes(receiptBundleBytes,MAX_BUNDLE),s=signer(trust);
+  const r=parse(raw),sha=hash(raw);
+  stop(r.kind==='ulc-release-receipt-v1'&&r.sourceSha===s.controllerSha&&expectedPredicate?.receiptSha256===sha&&
+    expectedPredicate.sourceSha===r.sourceSha&&expectedPredicate.targetSha256===r.targetSha256&&expectedPredicate.runId===r.runId&&
+    expectedPredicate.recordedAt===r.recordedAt&&time(r.recordedAt)<=Date.now(),'foreign receipt claim');
+  const dir=mkdtempSync(join(tmpdir(),'ulc-receipt-attest-'));
+  try{
+    const result=verifySubject(dir,'receipt.json',raw,bundle,s,RECEIPT_PREDICATE);
+    stop(isDeepStrictEqual(predicate(result,RECEIPT_PREDICATE,sha),expectedPredicate),'receipt predicate mismatch');
+    return {receiptSha256:sha,receiptSignatureVerified:true,allowsRelease:false};
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+
+export function inspectReleasePredecessorAttestation({subjectBytes,result,trust,now}){
+  const anchor=parseReleasePredecessor(subjectBytes);
+  if(anchor.kind===LEGACY_TRANSITION_KIND)return inspectLegacyTransitionAttestation({subjectBytes,result,trust,now});
+  const p=legacyTransitionPolicy(trust),anchorSha256=hash(subjectBytes),claim=predicate(result,predecessorPredicateType(anchor),anchorSha256);
+  stop(anchorSha256===p.anchorSha256&&Number.isSafeInteger(now)&&keys(claim,["kind","anchorSha256","runId","observedAt"])&&claim.kind===anchor.kind&&claim.anchorSha256===anchorSha256&&claim.runId===p.signerRunId&&time(claim.observedAt)<=now,"generic predecessor claim mismatch");
+  return {anchor,anchorSha256,signerRunId:claim.runId,observedAt:claim.observedAt,signatureVerified:false,allowsRelease:false};
+}
+export function verifyReleasePredecessorAttestation({subjectBytes,bundleBytes,trust}){
+  const anchor=parseReleasePredecessor(subjectBytes);
+  if(anchor.kind===LEGACY_TRANSITION_KIND)return verifyLegacyTransitionAttestation({subjectBytes,bundleBytes,trust});
+  const p=legacyTransitionPolicy(trust),raw=bytes(subjectBytes,MAX_JSON),bundle=bytes(bundleBytes,MAX_BUNDLE);
+  stop(hash(raw)===p.anchorSha256,"generic predecessor pin");
+  const dir=mkdtempSync(join(tmpdir(),"ulc-generic-anchor-"));
+  try{
+    const result=verifySubject(dir,"predecessor.json",raw,bundle,p.signer,predecessorPredicateType(anchor));
+    return {...inspectReleasePredecessorAttestation({subjectBytes:raw,result,trust:p,now:Date.now()}),signatureVerified:true};
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+// Historical build expiry is evaluated at the independently signed completion
+// time, never used to authorize a new upload.
+export function verifyHistoricalReleaseBuild({artifactBytes,buildBundleBytes,receipt,trust}){
+  const p=policy({...trust,receiptSigner:trust.buildSigner}),artifact=bytes(artifactBytes,MAX_ARTIFACT),bundle=bytes(buildBundleBytes,MAX_BUNDLE);
+  const completed=time(receipt.recordedAt);stop(completed<=Date.now(),"historical completion in future");
+  const dir=mkdtempSync(join(tmpdir(),"ulc-historical-build-"));
+  try{
+    const result=verifySubject(dir,"worker-artifact.bin",artifact,bundle,p.buildSigner,BUILD_PREDICATE);
+    const {candidate,build}=inspectBuildClaim({artifactSha256:hash(artifact),buildResult:result,p,now:completed});
+    const {buildEvidenceSha256,...identity}=candidate;
+    stop(isDeepStrictEqual(identity,releaseBuildIdentity(receipt)),"historical build differs from receipt");
+    return {build,buildEvidenceSha256,buildSignatureVerified:true,allowsRelease:false};
   }finally{rmSync(dir,{recursive:true,force:true});}
 }

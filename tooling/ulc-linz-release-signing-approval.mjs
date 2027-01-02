@@ -4,8 +4,9 @@
  */
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
-import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs} from "./ulc-linz-release-signing-provision.mjs";
-import {parseSigningPolicy} from "./ulc-linz-release-signing-inputs.mjs";
+import {readProvisionedSigningPolicy,inspectProvisionedSigningInputs,deriveCoordinatedDispatchGrant} from "./ulc-linz-release-signing-provision.mjs";
+import {parseN46Confirmation} from './ulc-linz-release-n46-protocol.mjs';
+import {parseSigningPolicy,isCoordinatedReleaseSigner,expectedSkippedSigningJobs} from "./ulc-linz-release-signing-inputs.mjs";
 
 const REPO="martinirrgeher-cloud/appbasis",REPO_ID=1331284462,OWNER="martinirrgeher-cloud",OWNER_ID=237611517;
 const API="https://api.github.com/repos/"+REPO;
@@ -20,7 +21,7 @@ const owner=x=>x?.id===OWNER_ID&&x.login===OWNER&&x.type==="User";
 const repo=x=>x?.id===REPO_ID&&x.full_name===REPO;
 const names=["ULC_N4_SIGNING_APPROVAL_CHANNEL","ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256","ULC_N4_SIGNING_INTENT","ULC_N4_SIGNING_INTENT_SHA256",
   "ULC_N4_SIGNING_GRANT","ULC_N4_SIGNING_GRANT_SHA256","ULC_N4_PRIVATE_SIGNING_GRANT","ULC_N4_PRIVATE_SIGNING_GRANT_SHA256","ULC_N4_SIGNING_CONFIRMATION","ULC_N4_SIGNING_KIND",
-  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR"];
+  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR"];
 export const snapshotSigningApprovalEnvironment=e=>Object.fromEntries(names.map(k=>[k,e?.[k]]));
 function canonical(raw,max,code){
   stop(typeof raw==="string"&&raw.length>0&&raw.length<=max&&Buffer.byteLength(raw)<=max,code);
@@ -52,7 +53,7 @@ export function readSigningApprovalChannel(e){
     typeof s.identity.workflowPath==="string"&&/^\.github\/workflows\/[a-zA-Z0-9_-]+\.yml$/.test(s.identity.workflowPath)&&
     s.rule?.event==="workflow_dispatch"&&e.GITHUB_SHA===s.identity.controllerSha&&e.GITHUB_WORKFLOW_SHA===s.identity.controllerSha&&
     e.GITHUB_WORKFLOW_REF===REPO+"/"+s.identity.workflowPath+"@refs/heads/main"&&
-    typeof s.rule.actor==="string"&&e.GITHUB_ACTOR===s.rule.actor&&typeof s.signingJobKey==="string"&&e.GITHUB_JOB===s.signingJobKey,"CONTEXT_PIN");
+    typeof s.rule.actor==="string"&&e.GITHUB_ACTOR===s.rule.actor&&(!isCoordinatedReleaseSigner(s)||e.GITHUB_TRIGGERING_ACTOR===s.rule.actor)&&typeof s.signingJobKey==="string"&&e.GITHUB_JOB===s.signingJobKey,"CONTEXT_PIN");
   return Object.freeze({...c,channelSha256:pin});
 }
 function issueSummary(c,issue){
@@ -110,22 +111,26 @@ function active(s,claim,records,now){
   stop(run?.id===s.runId&&run.workflow_id===s.rule.workflowId&&run.event===s.rule.event&&run.head_sha===s.identity.controllerSha&&
     run.head_branch==="main"&&run.path===s.identity.workflowPath&&repo(run.repository)&&repo(run.head_repository)&&
     run.actor?.login===s.rule.actor&&run.triggering_actor?.login===s.rule.actor&&run.run_attempt===1&&run.status==="in_progress"&&run.conclusion===null,"ACTIVE_RUN");
+  if(isCoordinatedReleaseSigner(s))stop(owner(run.actor)&&owner(run.triggering_actor),"RELEASE_SIGNER_OWNER");
   const created=time(run.created_at),updated=time(run.updated_at),claimed=time(claim);
   stop(created<=claimed&&created<=updated&&updated<=now&&claimed<=now,"RUN_TIME");
   const jobs=inventory?.jobs;
-  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&jobs.length===s.rule.jobs.length&&jobs.length>0&&jobs.length<=20,"ACTIVE_JOB_INVENTORY");
+  stop(Array.isArray(jobs)&&inventory.total_count===jobs.length&&jobs.length===s.rule.jobs.length+expectedSkippedSigningJobs(s).length&&jobs.length>0&&jobs.length<=20,"ACTIVE_JOB_INVENTORY");
   const names=new Set(),ids=new Set();
   for(const j of jobs){
+    const skipped=expectedSkippedSigningJobs(s).includes(j.name);
     stop(id(j.id)&&!ids.has(j.id)&&typeof j.name==="string"&&!names.has(j.name)&&j.run_id===s.runId&&j.run_attempt===1&&
-      j.head_sha===s.identity.controllerSha&&s.rule.jobs.some(x=>x.name===j.name)&&
-      ((j.status==="completed"&&j.conclusion==="success")||(j.status==="in_progress"&&j.conclusion===null)),"ACTIVE_JOB");
+      j.head_sha===s.identity.controllerSha&&(skipped?
+        j.status==="completed"&&j.conclusion==="skipped"&&Array.isArray(j.steps)&&j.steps.length===0:
+        s.rule.jobs.some(x=>x.name===j.name)&&((j.status==="completed"&&j.conclusion==="success")||(j.status==="in_progress"&&j.conclusion===null))),"ACTIVE_JOB");
     ids.add(j.id);names.add(j.name);
   }
   const j=jobs.find(x=>x.name===s.signingJob),expected=s.rule.jobs.find(x=>x.name===s.signingJob);
   stop(j?.status==="in_progress"&&j.conclusion===null&&j.completed_at===null&&Array.isArray(j.steps)&&j.steps.length<=200,"SIGNING_JOB");
   const started=time(j.started_at);
   stop(created<=started&&started<=claimed,"SIGNING_JOB_TIME");
-  const index=expected.steps.indexOf(s.signingStep);
+  const activeStep=isCoordinatedReleaseSigner(s)?s.approvalStep:s.signingStep;
+  const index=expected.steps.indexOf(activeStep);
   let prev=0,previousEnd=started;
   stop(index>=0&&j.steps.every(x=>id(x.number))&&new Set(j.steps.map(x=>x.number)).size===j.steps.length,"SIGNING_STEP_INVENTORY");
   for(let n=0;n<=index;n++){
@@ -165,4 +170,34 @@ export function inspectSigningApprovalDelivery({environment,firstIssue,firstComm
   return Object.freeze({format:"ulc-n44g-signing-approval-delivery-v1",receipt,receiptSha256:hash(JSON.stringify(receipt)),
     unsigned:last.unsigned,approvalExpiresAt:last.approvalExpiresAt,policyJson:JSON.stringify(last.policy),intentJson:e.ULC_N4_SIGNING_INTENT,grantJson:last.grantJson,approvalReadVerified:false,activeRunReadVerified:false,policyAuthenticated:false,
     signatureVerified:false,runEvidenceVerified:false,consumptionVerified:false,allowsRelease:false,deploymentAuthorized:false});
+}
+
+/** A protected exact owner dispatch is the independent intent approval.
+ * The run's display title is set from the dispatch input by the reviewed
+ * workflow. The private intent itself is never published. The actual
+ * fresh observation fixes dynamic timestamps only after the owner GO.
+ * Pure fixture input never claims real API authentication.
+ */
+export function inspectCoordinatedDispatchApproval({environment,records,inputs,now}){
+  const e=snapshotSigningApprovalEnvironment(environment);
+  stop(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
+    e.GITHUB_ACTOR===OWNER&&e.GITHUB_TRIGGERING_ACTOR===OWNER&&e.GITHUB_RUN_ATTEMPT==='1'&&
+    e.GITHUB_SHA===e.GITHUB_WORKFLOW_SHA&&e.GITHUB_JOB==='n4-release-signing'&&hex(e.ULC_N4_SIGNING_INTENT_SHA256),'DISPATCH_CONTEXT');
+  stop(e.ULC_N4_SIGNING_APPROVAL_CHANNEL===undefined&&e.ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256===undefined&&
+    e.ULC_N4_PRIVATE_SIGNING_GRANT===undefined&&e.ULC_N4_PRIVATE_SIGNING_GRANT_SHA256===undefined,'FOREIGN_APPROVAL_MODE');
+  const baseTitle='ULC-N4-RELEASE-SIGN:'+e.GITHUB_SHA+':'+e.ULC_N4_SIGNING_INTENT_SHA256;
+  const title=environment.ULC_N4_RELEASE_SIGNING_CONFIRMATION,mode=parseN46Confirmation(title,e.GITHUB_SHA);
+  stop((title===baseTitle||mode?.mode==='sign'&&mode.intentSha256===e.ULC_N4_SIGNING_INTENT_SHA256)&&records?.run?.display_title===title,'OWNER_DISPATCH_PIN');
+  const grant=deriveCoordinatedDispatchGrant({environment:e,legacyObservation:inputs.legacyObservation,now});
+  const unsigned=inspectProvisionedSigningInputs({...inputs,environment:grant.provision,now});
+  const p=grant.policy,legacy=active(p.legacySigner,p.legacyObservedAt,records,now),build=active(p.buildSigner,p.buildIssuedAt,records,now);
+  stop(legacy.runId===build.runId&&legacy.jobId===build.jobId&&unsigned.runId===legacy.runId,'DISPATCH_RUN_BINDING');
+  const receipt={format:'ulc-n46-dispatch-receipt-v1',intentSha256:unsigned.intentSha256,grantSha256:unsigned.grantSha256,
+    policySha256:unsigned.policySha256,ownerId:OWNER_ID,createdAt:records.run.created_at,dispatchSha256:hash(title),
+    ...(mode?{preparationRunId:mode.preparationRunId,candidatePackageSha256:mode.packageSha256}:{}),
+    legacyRunId:legacy.runId,legacyJobId:legacy.jobId,buildRunId:build.runId,buildJobId:build.jobId};
+  return {format:'ulc-n46-dispatch-delivery-v1',receipt,receiptSha256:hash(JSON.stringify(receipt)),unsigned,
+    approvalExpiresAt:grant.approvalExpiresAt,policyJson:JSON.stringify(p),intentJson:e.ULC_N4_SIGNING_INTENT,
+    grantJson:grant.grantJson,approvalReadVerified:false,activeRunReadVerified:false,policyAuthenticated:false,
+    signatureVerified:false,allowsRelease:false,deploymentAuthorized:false};
 }

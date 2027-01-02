@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 import {PERMANENT_GO,PERMANENT_WORKFLOW,PERMANENT_PLAN} from
   "./ulc-linz-production-only-contract.mjs";
 
-import {LEGACY_SOURCE_POLICY_PATHS,SOURCE_POLICY_PATHS,SOURCE_POLICY_LEGACY_MAIN,
+import {LEGACY_SOURCE_POLICY_PATHS,SOURCE_POLICY_PATHS,SOURCE_POLICY_LEGACY_MAIN,SOURCE_POLICY_N46_MAIN,
   requiresSourcePolicy,requiresLegacySourcePolicy,requiresSourcePolicyAt} from "./ulc-linz-production-only-ap12.mjs";
 
 const ROOT=resolve(fileURLToPath(new URL("../",import.meta.url)));
@@ -26,8 +26,14 @@ test("B12 permanent release is ONLY manual, on protected main, never PR/push",()
   assert.match(workflow,/GITHUB_REF" = "refs\/heads\/main"/);
   assert.match(workflow,/EXPECTED_MAIN_SHA/);
   assert.match(workflow,/PRODUCTION_OPERATOR_GO/);
-  assert.ok(workflow.includes(PERMANENT_GO));
-  assert.ok(workflow.includes('test "$PRODUCTION_OPERATOR_GO" = "ULC-PRODUCTION-ONLY-APPROVED:$GITHUB_SHA"'));
+  assert.ok(!workflow.includes(PERMANENT_GO));
+  const historical=workflow.split("  production-only-worker:\n")[1].split("  n4-pilot-preparation:\n")[0];
+  const selector=historical.split("\n")[0];
+  assert.match(selector,/ULC-AP18-RECOVERY-APPROVED/);
+  assert.match(selector,/ULC-V28-MIGRATION-APPROVED/);
+  assert.doesNotMatch(selector,/ULC-PRODUCTION-ONLY-APPROVED/);
+  assert.match(historical,/else\s+exit 1 # normal Worker updates require N4/);
+  assert.match(runner,/const mode=protectedN46ControllerMode\(process.env\)/);
   assert.ok(runner.includes("opsCandidate?OPS_MODE"));
   assert.ok(runner.includes('confirmation:env("PRODUCTION_OPERATOR_GO")'));
   const inputs=workflow.slice(workflow.indexOf("  workflow_dispatch:"),
@@ -192,7 +198,7 @@ test("AP18 existing-upload recovery skips upload/build, preserves protected depl
   for(const step of [build,upload])assert.match(step,/!startsWith\(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:'\)/);
   assert.match(prep,/if: startsWith\(inputs.confirmation, 'ULC-AP18-RECOVERY-APPROVED:'\)/);
   assert.doesNotMatch(prep,/CLOUDFLARE_API_WRITE_TOKEN/);
-  assert.match(runner,/async function upload\(\)\{\s*guard\(\);must\(!recoveryRequested\(\)/);
+  assert.match(runner,/async function upload\(\)\{\s*guard\(\);requireMutationMode\(\);must\(!recoveryRequested\(\)/);
   assert.match(runner,/async function build\(\)\{\s*guard\(\);must\(!recoveryRequested\(\)/);
   assert.match(runner,/assertAp18UploadJournal\(JSON.parse\(runCommandZip/);
   assert.match(runner,/ref:targetSource\(s\),auto_merge:false/);
@@ -222,7 +228,7 @@ test("V27 release keeps source review, signed lineage and read-only separate ret
   assert.match(policy,/v27Phase:"post"/);
   assert.match(policy,/v27SchemaAtRelease:s.v27Phase==="pre"\?"V26":"V27"/);
   assert.match(policy,/retentionDb\.client\.begin[\s\S]*?SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/);
-  assert.equal((workflow.match(/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: /g)||[]).length,2);
+  assert.equal((workflow.split(/^  n4-pilot-preparation:/m)[0].match(/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: /g)||[]).length,2);
   assert.match(workflow,/ULC_LINZ_PROTECTED_RETENTION_DATABASE_URL: [^\n]+[\s\S]*?release\.mjs preflight/);
   assert.doesNotMatch(policy,/planV27Migration\(/);
 });
@@ -320,12 +326,15 @@ test("B42-P1 admission requires new path gates without rewriting historic CI evi
     const commit="a".repeat(40);
     const classify=ancestor=>requiresSourcePolicyAt(files,commit,(a,b)=>{
       assert.equal(a,commit);
-      assert.equal(b,SOURCE_POLICY_LEGACY_MAIN);
-      return ancestor?commit:SOURCE_POLICY_LEGACY_MAIN;
+      assert.ok([SOURCE_POLICY_LEGACY_MAIN,SOURCE_POLICY_N46_MAIN].includes(b));
+      return ancestor?commit:b;
     });
     assert.equal(classify(false),true,path);
     assert.equal(classify(true),requiresLegacySourcePolicy(files),path);
   }
+  const n46Files=[{path:"tooling/ulc-linz-release-n46-protocol.mjs",status:"A"}],revision="a".repeat(40);
+  assert.equal(requiresSourcePolicyAt(n46Files,revision,(a,b)=>b===SOURCE_POLICY_N46_MAIN?a:b),false);
+  assert.equal(requiresSourcePolicyAt(n46Files,revision,(_a,b)=>b),true);
   for(const path of ["docs/unrelated.md","tooling/ulc-linz-production-only-sub/file.mjs","packages/database/src/node-runtimeXmjs"]){
     assert.equal(requiresSourcePolicy([{path}]),false,path);
   }
@@ -355,7 +364,7 @@ test("AP26 revalidates the same real backup during preflight and before every pr
 
 test("AP26 restore live-table recheck gets only the existing application-role DB secret in every required step",()=>{
   // Actions env is step-local; a global text match would miss the original P1.
-  const steps=workflow.split(/^      - /m).slice(1);
+  const steps=workflow.split(/^  n4-pilot-preparation:/m)[0].split(/^      - /m).slice(1);
   const variable="ULC_LINZ_PRODUCTION_DATABASE_URL";
   const expected="$"+"{{ secrets."+variable+" }}";
   const releaseSteps=new Map();

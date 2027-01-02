@@ -30,11 +30,18 @@ test("B16: the current V2 Production-only workflow is still protected and indepe
   assert.match(source, /github\.ref == 'refs\/heads\/main'/);
   assert.match(source, /GITHUB_RUN_ATTEMPT" = "1"/);
   assert.match(source, /environment: m4-dr/);
-  assert.match(source, /ULC-PRODUCTION-ONLY-APPROVED/);
+  assert.doesNotMatch(source, /ULC-PRODUCTION-ONLY-APPROVED/);
+  assert.match(source, /^  production-only-worker:\n    if: .*ULC-AP18-RECOVERY-APPROVED.*ULC-V28-MIGRATION-APPROVED/m);
+  assert.match(source, /^  n4-pilot-preparation:\n    if: .*ULC-N4-RELEASE-PREPARE/m);
+  assert.match(source, /^  n4-release-signing:\n    if: .*ULC-N4-RELEASE-SIGN/m);
+  assert.match(source, /^  n4-production-apply:\n    if: .*ULC-N4-RELEASE-APPLY/m);
+  const prepare=source.split("  n4-pilot-preparation:\n")[1].split("  n4-signing-pilot:\n")[0];
+  const apply=source.split("  n4-production-apply:\n")[1];
+  assert.match(apply, /n46-apply-inputs[\s\S]*release\.mjs upload[\s\S]*release\.mjs deploy[\s\S]*release\.mjs record[\s\S]*n46-publish-receipt/);
   assert.match(source, /ULC_RELEASE_V2_PLAN: "1"/);
-  assert.match(source, /run: node tooling\/ulc-linz-production-only-release\.mjs preflight/);
-  assert.match(source, /run: node tooling\/ulc-linz-production-only-release\.mjs upload/);
-  assert.match(source, /run: node tooling\/ulc-linz-production-only-release\.mjs deploy/);
+  assert.match(prepare, /^\s+node tooling\/ulc-linz-production-only-release\.mjs preflight$/m);
+  assert.match(apply, /run: node tooling\/ulc-linz-production-only-release\.mjs upload/);
+  assert.match(apply, /run: node tooling\/ulc-linz-production-only-release\.mjs deploy/);
   assert.doesNotMatch(source, /ulc-linz-k04-production-release\.mjs/);
 });
 

@@ -125,6 +125,13 @@ test("existing operator rechecks exact Git inventory before every new provider w
   assert.ok(check>=0&&write>check);
   assert.equal(migration.match(/requireCurrentProviderEvidence\(/g)?.length,1);
   assert.deepEqual([...runner.matchAll(/requireCurrentProviderEvidence\("([^"]+)"\)/g)].map(m=>m[1]).sort(),
-    ["V28 migration","deploy","preflight","upload"].sort());
+    ["V28 migration","deploy","preflight","upload","upload"].sort());
+  // The N4 upload is an independent write path, not a bypass of the check.
+  const n46=section("async function n46Upload(s,plan)","async function upload()");
+  assert.equal(n46.match(/requireCurrentProviderEvidence\("upload"\)/g)?.length,1);
+  assert.ok(n46.indexOf('requireCurrentProviderEvidence("upload")')>=0);
+  assert.ok(n46.indexOf('requireCurrentProviderEvidence("upload")')<n46.indexOf("await uploadN46ExactMultipart(request)"));
+  assert.ok(n46.indexOf("await requireV28WriteBoundary(s)")<n46.indexOf("await uploadN46ExactMultipart(request)"));
+  assert.ok(n46.indexOf("await uploadN46ExactMultipart(request)")<n46.indexOf("inspectN46ProviderModules("));
   assert.ok(!section("async function record()","async function recoveryPrepare()").includes("requireCurrentProviderEvidence("));
 });

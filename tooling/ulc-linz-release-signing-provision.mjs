@@ -17,7 +17,7 @@ const MAX_APPROVAL_WINDOW_MS=300000;
 const CONFIRM="PREPARE-ULC-N4-SIGNING-INPUTS-ONLY";
 const INTENT="ulc-n44f-signing-intent-v1",GRANT="ulc-n44f-signing-grant-v1";
 const names=["ULC_N4_SIGNING_INTENT","ULC_N4_SIGNING_INTENT_SHA256","ULC_N4_SIGNING_GRANT","ULC_N4_SIGNING_GRANT_SHA256","ULC_N4_SIGNING_CONFIRMATION","ULC_N4_SIGNING_KIND",
-  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR"];
+  "GITHUB_REPOSITORY","GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_WORKFLOW_REF","GITHUB_RUN_ID","GITHUB_JOB","GITHUB_RUN_ATTEMPT","GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR"];
 // Capture just the named values, never expose other secrets or retain env.
 const snapshot=e=>Object.fromEntries(names.map(k=>[k,e?.[k]]));
 function pinned(raw,pin,code){
@@ -33,14 +33,14 @@ function materialize(e){
   const g=pinned(e.ULC_N4_SIGNING_GRANT,e.ULC_N4_SIGNING_GRANT_SHA256,"GRANT");
   stop(keys(i,["format","legacyAnchorSha256","candidate","uploadPolicy","legacySigner","buildSigner","maxBuildAgeMs"])&&i.format===INTENT,"INTENT_FIELDS");
   for(const s of [i.legacySigner,i.buildSigner])
-    stop(keys(s,["identity","rule","signingJob","signingJobKey","signingStep"]),"INTENT_SIGNER_FIELDS");
+    stop(keys(s,["identity","rule","signingJob","signingJobKey","signingStep",...(Object.hasOwn(s??{},"approvalStep")?["approvalStep"]:[])]),"INTENT_SIGNER_FIELDS");
   stop(keys(g,["format","intentSha256","legacyRunId","buildRunId","legacyObservedAt","buildIssuedAt","buildExpiresAt","approvedAt","approvalExpiresAt","finalPolicySha256"])&&
     g.format===GRANT&&g.intentSha256===e.ULC_N4_SIGNING_INTENT_SHA256&&hex(g.finalPolicySha256)&&id(g.legacyRunId)&&id(g.buildRunId),"GRANT_FIELDS");
   const observed=time(g.legacyObservedAt),issued=time(g.buildIssuedAt),expires=time(g.buildExpiresAt),
     approved=time(g.approvedAt),approvalExpires=time(g.approvalExpiresAt);
   stop(observed<=issued&&issued<=approved&&approved<approvalExpires&&approvalExpires<=expires&&
     approvalExpires-approved<=MAX_APPROVAL_WINDOW_MS&&approvalExpires-observed<=MAX_APPROVAL_WINDOW_MS,"GRANT_CHRONOLOGY");
-  const bind=(s,runId)=>({identity:s.identity,runId,rule:s.rule,signingJob:s.signingJob,signingJobKey:s.signingJobKey,signingStep:s.signingStep});
+  const bind=(s,runId)=>({identity:s.identity,runId,rule:s.rule,signingJob:s.signingJob,signingJobKey:s.signingJobKey,signingStep:s.signingStep,...(Object.hasOwn(s,"approvalStep")?{approvalStep:s.approvalStep}:{})});
   const p={format:"ulc-n44e-signing-policy-v1",legacyAnchorSha256:i.legacyAnchorSha256,legacyObservedAt:g.legacyObservedAt,
     candidate:i.candidate,uploadPolicy:i.uploadPolicy,legacySigner:bind(i.legacySigner,g.legacyRunId),
     buildSigner:bind(i.buildSigner,g.buildRunId),buildIssuedAt:g.buildIssuedAt,buildExpiresAt:g.buildExpiresAt,maxBuildAgeMs:i.maxBuildAgeMs};
@@ -98,4 +98,39 @@ export function inspectProvisionedSigningInputs({environment,legacyObservation,a
  */
 export function prepareProvisionedSigningInputs({legacyObservation,artifact,productionConfig}){
   return inspectProvisionedSigningInputs({environment:process.env,legacyObservation,artifact,productionConfig,now:Date.now()});
+}
+
+/** Runtime materialization of an already owner-approved immutable intent.
+ * No private future run/timestamp secret is needed. The proposal is NOT an
+ * approval until the exact owner dispatch and active job are authenticated
+ * through GitHub. All static candidate fields remain independently pinned.
+ */
+export function deriveCoordinatedDispatchGrant({environment,legacyObservation,now}){
+  const e=snapshot(environment),i=pinned(e.ULC_N4_SIGNING_INTENT,e.ULC_N4_SIGNING_INTENT_SHA256,'INTENT');
+  stop(keys(i,["format","legacyAnchorSha256","candidate","uploadPolicy","legacySigner","buildSigner","maxBuildAgeMs"])&&i.format===INTENT&&
+    Number.isSafeInteger(i.maxBuildAgeMs)&&i.maxBuildAgeMs>0&&i.maxBuildAgeMs<=30*86400000,'DISPATCH_INTENT');
+  stop(e.GITHUB_JOB==='n4-release-signing'&&e.GITHUB_RUN_ATTEMPT==='1'&&/^[1-9][0-9]{0,15}$/.test(e.GITHUB_RUN_ID??'')&&
+    id(Number(e.GITHUB_RUN_ID))&&i.legacySigner?.approvalStep==='Reserve protected release signing'&&
+    i.buildSigner?.approvalStep===i.legacySigner.approvalStep,'DISPATCH_CONTEXT');
+  stop(e.ULC_N4_SIGNING_GRANT===undefined&&e.ULC_N4_SIGNING_GRANT_SHA256===undefined,'FOREIGN_GRANT_SOURCE');
+  const runId=Number(e.GITHUB_RUN_ID),observed=time(legacyObservation?.predicate?.observedAt);
+  stop(Number.isSafeInteger(now)&&observed<=now&&now-observed<MAX_APPROVAL_WINDOW_MS&&
+    legacyObservation?.predicate?.runId===runId&&legacyObservation.predicate.anchorSha256===i.legacyAnchorSha256,'OBSERVATION_BINDING');
+  const issuedAt=new Date(now).toISOString(),buildExpiresAt=new Date(now+Math.min(i.maxBuildAgeMs,60*60*1000)).toISOString(),
+    approvalExpiresAt=new Date(Math.min(observed+MAX_APPROVAL_WINDOW_MS,Date.parse(buildExpiresAt))).toISOString();
+  stop(now<Date.parse(approvalExpiresAt),'DISPATCH_WINDOW');
+  const bind=s=>({identity:s.identity,runId,rule:s.rule,signingJob:s.signingJob,signingJobKey:s.signingJobKey,signingStep:s.signingStep,approvalStep:s.approvalStep});
+  const p={format:'ulc-n44e-signing-policy-v1',legacyAnchorSha256:i.legacyAnchorSha256,legacyObservedAt:legacyObservation.predicate.observedAt,
+    candidate:i.candidate,uploadPolicy:i.uploadPolicy,legacySigner:bind(i.legacySigner),buildSigner:bind(i.buildSigner),
+    buildIssuedAt:issuedAt,buildExpiresAt,maxBuildAgeMs:i.maxBuildAgeMs};
+  const policyBytes=Buffer.from(JSON.stringify(p)),policySha256=hash(policyBytes);
+  // approvedAt is the bounded materialization time for this new dispatch
+  // protocol; actual owner authorization is the authenticated dispatch.
+  const grant={format:GRANT,intentSha256:e.ULC_N4_SIGNING_INTENT_SHA256,legacyRunId:runId,buildRunId:runId,
+    legacyObservedAt:p.legacyObservedAt,buildIssuedAt:issuedAt,buildExpiresAt,approvedAt:issuedAt,approvalExpiresAt,finalPolicySha256:policySha256};
+  const grantJson=JSON.stringify(grant),grantSha256=hash(grantJson);
+  const provision={...e,ULC_N4_SIGNING_GRANT:grantJson,ULC_N4_SIGNING_GRANT_SHA256:grantSha256};
+  const checked=readProvisionedSigningPolicy(provision);
+  stop(checked.policyBytes.equals(policyBytes)&&checked.expectedPolicySha256===policySha256,'DISPATCH_GRANT_REHYDRATION');
+  return {provision,policy:p,policyBytes,policySha256,grantJson,grantSha256,approvalExpiresAt};
 }

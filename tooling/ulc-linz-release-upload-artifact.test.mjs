@@ -783,15 +783,17 @@ test('N4.5 existing manual workflow has mutually exclusive configuration-only jo
   assert.ok(pilot);
   const oldGuard=prod.match(/^  production-only-worker:\n    if: (.*)$/m)[1];
   assert.ok(!oldGuard.includes('ULC-N4-PILOT-PREPARE'));
-  assert.match(pilot,/^    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && inputs.confirmation == format\('ULC-N4-PILOT-PREPARE:\{0\}', github.sha\)$/m);
-  assert.match(pilot,/^    permissions:\n      contents: read\n    steps:/m);
+  assert.match(pilot,/ULC-N4-PILOT-PREPARE/);
+  assert.match(pilot,/ULC-N4-RELEASE-PREPARE/);
+  assert.match(pilot,/^    permissions:\n      contents: read\n      actions: read\n      deployments: read\n    steps:/m);
   assert.match(pilot,/^    environment: m4-dr$/m);
   assert.match(pilot,/persist-credentials: false/);
-  assert.deepEqual([...pilot.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256']);
-  assert.doesNotMatch(pilot,/LEDGER_ADMIN_TOKEN|--admin-observe/);
-  assert.match(pilot,/!r.protectedAdministrativeSnapshotMatches/);
-  assert.match(pilot,/r.exclusiveWriterVerified/);
-  assert.doesNotMatch(pilot,/\b(?:write|wrangler|attest|deployments|id-token):/);
+  const config=pilot.split('      - name: Validate N4 preparation')[0];
+  assert.deepEqual([...config.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),['ULC_N4_LEDGER_ADMIN_OBSERVATION','ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256']);
+  assert.doesNotMatch(pilot,/LEDGER_ADMIN_TOKEN|--admin-observe|contents: write|id-token: write|attestations: write|deployments: write/);
+  assert.match(config,/!r.protectedAdministrativeSnapshotMatches/);
+  assert.match(config,/r.exclusiveWriterVerified/);
+  assert.match(config,/if: startsWith\(inputs.confirmation, 'ULC-N4-PILOT-PREPARE:'\)/);
   assert.match(pilot,/N4_PROTECTED_PILOT_CONFIGURATION_PASS/);
 });
 test('N4.5 protected snapshot matches current revision, reusable after initial preparation only; hidden bypass and writer identity never claimed',()=>{
@@ -983,7 +985,8 @@ test('N4.5 pilot verifier reuses exact GitHub keyless CLI restrictions (fake exe
 });
 test('N4.5 existing dispatch workflow isolates real TEST signature from all production and configuration modes',()=>{
   const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
-  const [old,pilot]=workflow.split(/^  n4-signing-pilot:\n/m);
+  const [old,rest]=workflow.split(/^  n4-signing-pilot:\n/m);
+  const [pilot]=rest.split(/^  n4-release-signing:\n/m);
   assert.ok(pilot);
   for(const guard of old.matchAll(/^    if: (.*)$/gm))assert.doesNotMatch(guard[1],/ULC-N4-SIGN-PILOT/);
   assert.match(pilot,/^    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main' && startsWith\(inputs.confirmation, format\('ULC-N4-SIGN-PILOT:\{0\}:', github.sha\)\)$/m);
@@ -995,4 +998,440 @@ test('N4.5 existing dispatch workflow isolates real TEST signature from all prod
   assert.match(pilot,/push-to-registry: false\n          create-storage-record: false/);
   assert.ok(pilot.indexOf('signing-pilot.mjs prepare')<pilot.indexOf('uses: actions/attest@'));
   assert.ok(pilot.indexOf('uses: actions/attest@')<pilot.indexOf('signing-pilot.mjs verify'));
+});
+
+function coordinatedReleaseFixture(){
+  const f=signingFixture(),p=structuredClone(f.p);
+  const job="n4-release-signing",approvalStep="Reserve protected release signing",
+    legacyStep="Attest approved legacy anchor",buildStep="Attest approved public build";
+  const skippedJobs=["n4-pilot-preparation","n4-production-apply","n4-signing-pilot","production-only-worker"];
+  const rule={workflowId:451191301,event:"workflow_dispatch",actor:"martinirrgeher-cloud",
+    jobs:[{name:job,steps:["Validate protected inputs",approvalStep,legacyStep,buildStep]}],skippedJobs};
+  const signer=signingStep=>({identity:{workflowPath:".github/workflows/ulc-linz-production-only-release.yml",controllerSha:p.candidate.sourceSha},
+    runId:21,rule:structuredClone(rule),signingJob:job,signingJobKey:job,signingStep,approvalStep});
+  p.legacySigner=signer(legacyStep);p.buildSigner=signer(buildStep);
+  const policyBytes=Buffer.from(JSON.stringify(p)),inputs={...f.inputs,policyBytes,expectedPolicySha256:hash(policyBytes)};
+  const prep=prepareSigningInputs({...inputs,now:f.now});
+  const claim=x=>[{verificationResult:{statement:{_type:"https://in-toto.io/Statement/v1",predicateType:x.predicateType,
+    subject:[{digest:{sha256:x.subjectSha256}}],predicate:structuredClone(x.predicate)}}}];
+  const provision=syntheticProvisionFixture(p,"build",f.now,f.inputs.legacyAnchorBytes);
+  provision.environment.GITHUB_TRIGGERING_ACTOR=rule.actor;
+  const approval={...syntheticApprovalFixture(provision,p,f.now),inputs:{legacyObservation:provision.legacyObservation,artifact:inputs.artifact,productionConfig:inputs.productionConfig}};
+  const owner={id:237611517,login:rule.actor,type:"User"},repo={id:1331284462,full_name:"martinirrgeher-cloud/appbasis"};
+  const base={run_id:21,head_sha:p.legacySigner.identity.controllerSha,run_attempt:1};
+  const record=complete=>{
+    const run={id:21,workflow_id:rule.workflowId,event:rule.event,head_sha:base.head_sha,head_branch:"main",path:p.legacySigner.identity.workflowPath,
+      repository:repo,head_repository:repo,actor:owner,triggering_actor:owner,run_attempt:1,status:complete?"completed":"in_progress",
+      conclusion:complete?"success":null,created_at:signAt(-10000),updated_at:signAt(complete?-100:-1000)};
+    const jobRecord={...base,id:121,name:job,status:complete?"completed":"in_progress",conclusion:complete?"success":null,started_at:signAt(-9000),completed_at:complete?signAt(-100):null,
+      steps:[{name:"Validate protected inputs",number:1,status:"completed",conclusion:"success",started_at:signAt(-8999),completed_at:signAt(-7000)},
+        {name:approvalStep,number:2,status:complete?"completed":"in_progress",conclusion:complete?"success":null,started_at:signAt(-5000),completed_at:complete?signAt(-1500):null},
+        {name:legacyStep,number:3,status:complete?"completed":"queued",conclusion:complete?"success":null,started_at:complete?signAt(-1400):null,completed_at:complete?signAt(-1000):null},
+        {name:buildStep,number:4,status:complete?"completed":"queued",conclusion:complete?"success":null,started_at:complete?signAt(-900):null,completed_at:complete?signAt(-200):null}]};
+    return {run,inventory:{total_count:5,jobs:[jobRecord,...skippedJobs.map((name,i)=>({...base,id:200+i,name,status:"completed",conclusion:"skipped",steps:[]}))]}};
+  };
+  approval.records={legacy:record(false),build:record(false)};
+  const signing={legacyResult:claim(prep.legacy),buildResult:claim(prep.build),records:{legacy:record(true),build:record(true)}};
+  return {p,inputs,approval,signing,now:f.now};
+}
+test("N4.6 protected coordinated signer accepts exactly skipped sibling modes and two later distinct signing steps",()=>{
+  const f=coordinatedReleaseFixture(),delivery=inspectSigningApprovalDelivery(f.approval);
+  const e=inspectPreparedSigningEvidence({...f.signing,inputs:f.inputs,now:f.now});
+  assert.equal(delivery.receipt.legacyJobId,delivery.receipt.buildJobId);assert.equal(e.legacyRun.signingJobId,e.buildRun.signingJobId);
+  assert.notEqual(e.legacyRun.signingStep,e.buildRun.signingStep);assert.equal(e.signatureVerified,false);assert.equal(delivery.allowsRelease,false);
+  for(const mutate of [
+    f=>f.approval.records.legacy.inventory.jobs[1].conclusion="success",
+    f=>f.approval.records.legacy.inventory.jobs[1].steps.push({name:"Unexpected",number:1}),
+    f=>f.approval.records.build.inventory.jobs[2].name="foreign",
+    f=>f.approval.records.build.inventory.jobs[0].steps[2].status="in_progress",
+    f=>f.approval.records.legacy.run.triggering_actor.id=99,
+    f=>f.approval.environment.GITHUB_TRIGGERING_ACTOR="other",
+  ]){const x=coordinatedReleaseFixture();mutate(x);assert.throws(()=>inspectSigningApprovalDelivery(x.approval),/STOP/);}
+  for(const mutate of [
+    f=>f.signing.records.legacy.inventory.jobs[1].conclusion="success",
+    f=>f.signing.records.legacy.inventory.jobs[1].steps.push({name:"Unexpected",number:1}),
+    f=>f.signing.records.build.inventory.jobs[2].name="foreign",
+    f=>f.signing.records.legacy.inventory.jobs[0].steps[2].started_at=signAt(-1600),
+    f=>f.signing.records.legacy.inventory.jobs[0].steps[3].started_at=signAt(-1100),
+    f=>f.signing.records.build.inventory.jobs[0].steps[3].conclusion="skipped",
+    f=>f.signing.records.build.run.triggering_actor.id=99,
+    f=>f.signing.records.build.inventory.jobs[0].steps[1].completed_at=signAt(-3000),
+  ]){const x=coordinatedReleaseFixture();mutate(x);assert.throws(()=>inspectPreparedSigningEvidence({...x.signing,inputs:x.inputs,now:x.now}),/STOP/);}
+  for(const mutate of [
+    p=>p.buildSigner.signingStep=p.legacySigner.signingStep,
+    p=>p.buildSigner.runId++,
+    p=>{p.legacySigner.identity.controllerSha=p.buildSigner.identity.controllerSha="7".repeat(40);},
+    p=>p.legacySigner.rule.skippedJobs.push("foreign"),
+    p=>p.legacySigner.rule.skippedJobs.pop(),
+    p=>p.buildSigner.rule.jobs[0].steps.reverse(),
+    p=>p.buildSigner.rule.actor="other",
+    p=>p.buildSigner.identity.workflowPath=".github/workflows/other.yml",
+  ]){const x=coordinatedReleaseFixture();mutate(x.p);repin(x);assert.throws(()=>prepareSigningInputs({...x.inputs,now:x.now}),/STOP/);}
+});
+test("N4.6 coordinated two-step signer composes existing reservation, signature readback, upload and activation fences (synthetic only)",async()=>{
+  const f=coordinatedReleaseFixture(),final=finalFixture();
+  final.args.approval=f.approval;final.args.signing=f.signing;
+  const result=await exerciseFinalSource(final.args);
+  assert.equal(final.records.size,6);assert.deepEqual(final.calls,["sign","before","upload","after-upload","activate","after"]);
+  assert.equal(result.syntheticOnly,true);assert.equal(result.signatureVerified,false);assert.equal(result.allowsRelease,false);
+  await assert.rejects(()=>exerciseFinalSource(final.args),/CREATE_CONFLICT/);
+});
+
+test("N4.6 protected future signing job cannot write or read upload, activation or cutover records",async t=>{
+  const original=administrativeFixture(),env={ULC_N4_LEDGER_ADMIN_OBSERVATION:original.args.raw,ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:original.args.pin,
+    GH_TOKEN:"fixture-not-real",GITHUB_WORKFLOW_SHA:original.args.sourceSha,GITHUB_SHA:original.args.sourceSha,
+    GITHUB_REPOSITORY:"martinirrgeher-cloud/appbasis",GITHUB_REF:"refs/heads/main",GITHUB_EVENT_NAME:"workflow_dispatch",
+    GITHUB_ACTOR:"martinirrgeher-cloud",GITHUB_TRIGGERING_ACTOR:"martinirrgeher-cloud",
+    GITHUB_WORKFLOW_REF:"martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main",
+    GITHUB_JOB:"n4-release-signing",GITHUB_RUN_ATTEMPT:"1",ULC_N4_FINAL_LEDGER_CONFIRMATION:"PROTECTED-ULC-N4-RESERVE-ONLY",ULC_N4_LEDGER_ADMIN_TOKEN:undefined};
+  const prior=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  const calls=[],tags=new Map(),refs=new Map();
+  const mock=t.mock.method(globalThis,"fetch",async(url,o)=>{
+    const base="https://api.github.com/repos/martinirrgeher-cloud/appbasis",path=url.slice(base.length);
+    assert.ok(url.startsWith(base));calls.push([o.method,path]);let r,status=200;
+    if(path==="")r=original.f.repository;
+    else if(path==="/git/ref/heads/main")r={ref:"refs/heads/main",object:{type:"commit",sha:original.args.sourceSha}};
+    else if(path.startsWith("/rulesets?"))r=original.f.inventory;
+    else if(path==="/rulesets/22")r=original.args.live.immutable;
+    else if(path==="/git/tags"&&o.method==="POST"){const b=JSON.parse(o.body),sha=String(tags.size+1).repeat(40);r={tag:b.tag,sha,message:b.message,object:{sha:b.object,type:b.type}};tags.set(sha,r);status=201;}
+    else if(path==="/git/refs"&&o.method==="POST"){const b=JSON.parse(o.body);r={ref:b.ref,object:{sha:b.sha,type:"tag"}};refs.set(b.ref,r);status=201;}
+    else if(path.startsWith("/git/ref/tags/"))r=refs.get("refs/tags/"+path.slice("/git/ref/tags/".length));
+    else if(path.startsWith("/git/tags/"))r=tags.get(path.slice("/git/tags/".length));
+    else assert.fail("foreign network request");
+    return new Response(JSON.stringify(r),{status});
+  });
+  const key=s=>"ulc-n4-"+"a".repeat(64)+"-"+s,raw=Buffer.from('{"synthetic":true}');
+  try{
+    const store=protectedFinalStore();
+    for(const stage of ["readback","upload-start","activation-start","cutover"]){
+      await assert.rejects(()=>store.createOnly(key(stage),raw),/INPUT/);await assert.rejects(()=>store.readDigest(key(stage)),/KEY/);
+    }
+    assert.equal(calls.length,0);
+    for(const stage of ["reservation","sign-start"]){assert.equal(await store.createOnly(key(stage),raw),true);assert.equal(await store.readDigest(key(stage)),hash(raw));}
+    assert.equal(calls.filter(([method])=>method==="POST").length,4);
+    process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION="PROTECTED-ULC-N4-LEDGER-ONLY";assert.throws(()=>protectedFinalStore(),/CONTEXT/);
+    process.env.GITHUB_JOB="production-only-worker";process.env.ULC_N4_FINAL_LEDGER_CONFIRMATION="PROTECTED-ULC-N4-RESERVE-ONLY";assert.throws(()=>protectedFinalStore(),/CONTEXT/);
+  }finally{mock.mock.restore();for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+
+test('N4.6 protected owner dispatch derives run-bound grant only from exact independently pinned intent',async()=>{
+  const {inspectCoordinatedDispatchApproval}=await import('./ulc-linz-release-signing-approval.mjs');
+  const f=coordinatedReleaseFixture(),e={...f.approval.environment},records=structuredClone(f.approval.records.legacy);
+  for(const k of ['ULC_N4_SIGNING_APPROVAL_CHANNEL','ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256','ULC_N4_PRIVATE_SIGNING_GRANT','ULC_N4_PRIVATE_SIGNING_GRANT_SHA256'])delete e[k];
+  e.ULC_N4_RELEASE_SIGNING_CONFIRMATION='ULC-N4-RELEASE-SIGN:'+e.GITHUB_SHA+':'+e.ULC_N4_SIGNING_INTENT_SHA256;
+  records.run.display_title=e.ULC_N4_RELEASE_SIGNING_CONFIRMATION;
+  const args={environment:e,records,inputs:f.approval.inputs,now:f.now};
+  const r=inspectCoordinatedDispatchApproval(args),g=JSON.parse(r.grantJson);
+  assert.equal(g.legacyRunId,21);assert.equal(g.buildRunId,21);assert.equal(r.receipt.legacyJobId,121);
+  assert.equal(r.receipt.dispatchSha256,hash(e.ULC_N4_RELEASE_SIGNING_CONFIRMATION));assert.equal(r.approvalReadVerified,false);assert.equal(r.allowsRelease,false);
+  for(const mutate of [
+    x=>x.records.run.display_title+=':other',
+    x=>x.environment.ULC_N4_RELEASE_SIGNING_CONFIRMATION+=':other',
+    x=>x.environment.ULC_N4_SIGNING_INTENT+=' ',
+    x=>x.environment.GITHUB_RUN_ID='22',
+    x=>x.records.run.actor.id=1,
+    x=>x.records.run.triggering_actor.id=1,
+    x=>x.records.run.run_attempt=2,
+    x=>x.environment.ULC_N4_PRIVATE_SIGNING_GRANT='foreign',
+    x=>x.now+=300000,
+  ]){const v=structuredClone(args);v.inputs.legacyObservation.subjectBytes=Buffer.from(v.inputs.legacyObservation.subjectBytes);v.inputs.artifact=Buffer.from(v.inputs.artifact);mutate(v);assert.throws(()=>inspectCoordinatedDispatchApproval(v),/STOP/);}
+});
+
+test('N4.6 encrypted retention uses randomized authenticated ciphertext and independent ledger/run/job binding',async()=>{
+  const {sealPrivateReservation,openPrivateReservation}=await import('./ulc-linz-release-private-retention.mjs');
+  const raw=Buffer.from(JSON.stringify({private:'private production configuration must never appear in artifact'}));
+  const binding={repositoryId:1331284462,sourceSha:'a'.repeat(40),runId:21,jobId:121,anchorSha256:'b'.repeat(64),recordSha256:hash(raw)};
+  const keyHex='c'.repeat(64),args={raw,keyHex,binding},sealed=sealPrivateReservation(args);
+  assert.ok(!sealed.includes(raw)&&!sealed.includes(Buffer.from(keyHex)));
+  assert.notDeepEqual(sealed,sealPrivateReservation(args));
+  assert.deepEqual(openPrivateReservation({sealed,keyHex,binding}),raw);
+  for(const field of ['sourceSha','runId','jobId','anchorSha256','recordSha256']){
+    const b={...binding,[field]:typeof binding[field]==='number'?binding[field]+1:'d'.repeat(binding[field].length)};
+    assert.throws(()=>openPrivateReservation({sealed,keyHex,binding:b}),/STOP/);
+  }
+  for(const i of [0,20,45,sealed.length-18,sealed.length-1]){
+    const tampered=Buffer.from(sealed);tampered[i]^=1;
+    assert.throws(()=>openPrivateReservation({sealed:tampered,keyHex,binding}),/STOP/);
+  }
+  assert.throws(()=>openPrivateReservation({sealed:sealed.subarray(0,-1),keyHex,binding}),/STOP/);
+  assert.throws(()=>openPrivateReservation({sealed,keyHex:'e'.repeat(64),binding}),/STOP/);
+  assert.throws(()=>sealPrivateReservation({...args,raw:Buffer.from('other')}),/STOP/);
+  assert.throws(()=>sealPrivateReservation({...args,keyHex:'0'.repeat(64)}),/STOP/);
+});
+
+test('N4.6 protected remote artifact readback binds API identity, archive digest and sole ciphertext member; no real network',async t=>{
+  const {sealPrivateReservation,downloadProtectedReservationArtifact,inspectPrivateReservationArtifactInventory}=await import('./ulc-linz-release-private-retention.mjs');
+  const {spawnSync}=await import('node:child_process');
+  const raw=Buffer.from('private synthetic record'),binding={repositoryId:1331284462,sourceSha:'a'.repeat(40),runId:21,jobId:121,anchorSha256:'b'.repeat(64),recordSha256:hash(raw)};
+  const keyHex='c'.repeat(64),dir=mkdtempSync(join(tmpdir(),'n46-private-'));
+  const opts={GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:binding.sourceSha,GITHUB_WORKFLOW_SHA:binding.sourceSha,
+    GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main',
+    GITHUB_ACTOR:'martinirrgeher-cloud',GITHUB_TRIGGERING_ACTOR:'martinirrgeher-cloud',GITHUB_JOB:'production-only-worker',
+    GH_TOKEN:'synthetic-token-not-real',ULC_N4_RETENTION_KEY:keyHex,RUNNER_TEMP:dir};
+  const prior=Object.fromEntries(Object.keys(opts).map(k=>[k,process.env[k]])),oldFetch=globalThis.fetch;
+  for(const [k,v] of Object.entries(opts))process.env[k]=v;
+  t.after(()=>{globalThis.fetch=oldFetch;for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}rmSync(dir,{recursive:true,force:true});});
+  const file='reservation.n46.sealed';writeFileSync(join(dir,file),sealPrivateReservation({raw,keyHex,binding}));
+  const z=spawnSync('zip',['-q','-0','artifact.zip',file],{cwd:dir});assert.equal(z.status,0);
+  const archive=readFileSync(join(dir,'artifact.zip')),now=Date.now(),api='https://api.github.com/repos/martinirrgeher-cloud/appbasis';
+  const record={id:123,name:'ulc-n4-private-reservation-21',url:api+'/actions/artifacts/123',archive_download_url:api+'/actions/artifacts/123/zip',
+    expired:false,size_in_bytes:archive.length,digest:'sha256:'+hash(archive),created_at:new Date(now-1000).toISOString(),
+    updated_at:new Date(now-1000).toISOString(),expires_at:new Date(now+100000).toISOString(),
+    workflow_run:{id:21,repository_id:1331284462,head_repository_id:1331284462,head_branch:'main',head_sha:binding.sourceSha}};
+  const inventory={total_count:1,artifacts:[record]};let reads=0,mode='ok';
+  globalThis.fetch=async (url,options)=>{
+    const u=String(url);
+    if(u===api+'/actions/runs/21/artifacts?per_page=100&page=1'){
+      reads++;const v=structuredClone(inventory);if(mode==='drift'&&reads===2)v.artifacts[0].id=124;
+      assert.equal(options.headers.Authorization,'Bearer synthetic-token-not-real');
+      return new Response(JSON.stringify(v));
+    }
+    if(u===api+'/actions/artifacts/123/zip')return new Response(null,{status:302,headers:{location:mode==='redirect'?'https://evil.invalid/f':'https://productionresultsa.blob.core.windows.net/test'}});
+    assert.equal(u,'https://productionresultsa.blob.core.windows.net/test');assert.equal(options.headers,undefined);
+    const bytes=Buffer.from(archive);if(mode==='bytes')bytes[10]^=1;
+    return new Response(bytes);
+  };
+  assert.deepEqual(await downloadProtectedReservationArtifact({binding}),raw);assert.equal(reads,2);
+  for(const m of ['drift','redirect','bytes']){mode=m;reads=0;await assert.rejects(()=>downloadProtectedReservationArtifact({binding}),/STOP/);}
+  for(const mutate of [
+    v=>v.total_count++,
+    v=>v.artifacts.push(structuredClone(v.artifacts[0])),
+    v=>v.artifacts[0].expired=true,
+    v=>v.artifacts[0].workflow_run.id++,
+    v=>v.artifacts[0].workflow_run.head_repository_id++,
+    v=>v.artifacts[0].updated_at=new Date(now).toISOString(),
+    v=>v.artifacts[0].digest='sha256:'+'0'.repeat(64),
+  ]){const v=structuredClone(inventory);mutate(v);assert.throws(()=>inspectPrivateReservationArtifactInventory(v,binding,now),/STOP/);}
+});
+
+test('N4.6 owner dispatch, sealed reservation, completed signer evidence and synthetic upload/cutover compose without release authority',async()=>{
+  const {inspectCoordinatedDispatchApproval}=await import('./ulc-linz-release-signing-approval.mjs');
+  const f=coordinatedReleaseFixture(),final=finalFixture(),e=f.approval.environment;
+  for(const k of ['ULC_N4_SIGNING_APPROVAL_CHANNEL','ULC_N4_SIGNING_APPROVAL_CHANNEL_SHA256','ULC_N4_PRIVATE_SIGNING_GRANT','ULC_N4_PRIVATE_SIGNING_GRANT_SHA256'])delete e[k];
+  e.ULC_N4_RELEASE_SIGNING_CONFIRMATION='ULC-N4-RELEASE-SIGN:'+e.GITHUB_SHA+':'+e.ULC_N4_SIGNING_INTENT_SHA256;
+  for(const r of Object.values(f.approval.records))r.run.display_title=e.ULC_N4_RELEASE_SIGNING_CONFIRMATION;
+  const delivery=inspectCoordinatedDispatchApproval({...f.approval,records:f.approval.records.legacy});
+  const p=prepareSigningInputs({...f.inputs,policyBytes:Buffer.from(delivery.policyJson),expectedPolicySha256:delivery.receipt.policySha256,now:f.now});
+  f.signing.legacyResult[0].verificationResult.statement.predicate=p.legacy.predicate;
+  f.signing.buildResult[0].verificationResult.statement.predicate=p.build.predicate;
+  for(const r of Object.values(f.signing.records)){
+    r.run.display_title=e.ULC_N4_RELEASE_SIGNING_CONFIRMATION;r.run.updated_at=signAt(4000);
+    const j=r.inventory.jobs[0];j.completed_at=signAt(3000);j.steps[1].completed_at=signAt(500);
+    j.steps[2].started_at=signAt(500);j.steps[2].completed_at=signAt(1000);
+    j.steps[3].started_at=signAt(1000);j.steps[3].completed_at=signAt(2000);
+  }
+  final.args.approval=f.approval;final.args.signing=f.signing;final.args.dispatchRetention={syntheticKeyHex:'c'.repeat(64),readbackNow:f.now+5000};
+  const r=await exerciseFinalSource(final.args);
+  assert.equal(final.records.size,6);assert.deepEqual(final.calls,['sign','before','upload','after-upload','activate','after']);
+  assert.equal(r.signatureVerified,false);assert.equal(r.allowsRelease,false);
+  await assert.rejects(()=>exerciseFinalSource(final.args),/CREATE_CONFLICT/);
+});
+
+import {parseN46Confirmation,protectedN46Mode,protectedN46ControllerMode,inspectN46Run,inspectN46Job,inspectN46DispatchHistory,N46_SIGNER_STEPS,N46_WORKFLOW,N46_WORKFLOW_ID} from './ulc-linz-release-n46-protocol.mjs';
+import {inspectN46CandidatePackage,inspectN46SignedPackage,n46JsDigest,inspectN46ProviderModules} from './ulc-linz-release-n46-runtime.mjs';
+import {canonicalN46Receipt} from './ulc-linz-release-final-controller.mjs';
+test('N4.6 protected three-mode history, exact owner and job inventory, no replay',()=>{
+  const sha='a'.repeat(40),pin='b'.repeat(64),repo={id:1331284462,full_name:'martinirrgeher-cloud/appbasis'},actor={id:237611517,login:'martinirrgeher-cloud',type:'User'};
+  const titles=['ULC-N4-RELEASE-PREPARE:'+sha,'ULC-N4-RELEASE-SIGN:'+sha+':'+pin+':1:'+pin,'ULC-N4-RELEASE-APPLY:'+sha+':2:'+pin];
+  const runs=titles.map((display_title,i)=>({display_title,id:i+1,workflow_id:N46_WORKFLOW_ID,path:N46_WORKFLOW,event:'workflow_dispatch',head_branch:'main',head_sha:sha,actor,triggering_actor:actor,repository:repo,head_repository:repo,run_attempt:1,status:i===2?'in_progress':'completed',conclusion:i===2?null:'success'}));
+  const m=parseN46Confirmation(titles[2],sha);
+  assert.equal(inspectN46DispatchHistory({workflow_runs:runs,total_count:3},m,3).sign.id,2);
+  for(const mutate of [r=>r[0].run_attempt=2,r=>r[1].display_title=titles[1].replace(':1:',':9:'),r=>r[1].conclusion='failure',r=>r[2].triggering_actor={...actor,id:99},r=>r.push(r[0])]){
+    const rows=structuredClone(runs);mutate(rows);assert.throws(()=>inspectN46DispatchHistory({workflow_runs:rows,total_count:rows.length},m,3),/STOP/);
+  }
+  const e={PRODUCTION_OPERATOR_GO:titles[2],GITHUB_SHA:sha,GITHUB_REPOSITORY:repo.full_name,GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:actor.login,GITHUB_TRIGGERING_ACTOR:actor.login,GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_SHA:sha,GITHUB_WORKFLOW_REF:repo.full_name+'/'+N46_WORKFLOW+'@refs/heads/main',GITHUB_JOB:m.job,GITHUB_RUN_ID:'3'};
+  assert.equal(protectedN46Mode(e).mode,'apply');assert.throws(()=>protectedN46Mode({...e,GITHUB_JOB:'production-only-worker'}),/STOP/);
+  const jobs=['n4-pilot-preparation','n4-signing-pilot','n4-release-signing','production-only-worker','n4-production-apply'].map((name,i)=>({name,id:i+10,run_id:2,head_sha:sha,run_attempt:1,status:'completed',conclusion:name==='n4-release-signing'?'success':'skipped',steps:name==='n4-release-signing'?N46_SIGNER_STEPS.map((name,i)=>({name,number:i+1,status:'completed',conclusion:'success'})):[]}));
+  assert.equal(inspectN46Job({jobs,total_count:5},2,sha,'sign',N46_SIGNER_STEPS),12);
+  for(const mutate of [j=>j[0].conclusion='success',j=>j[2].steps.pop(),j=>j[2].steps[1].number=1,j=>j[4].steps.push({name:'unexpected'})]){
+    const rows=structuredClone(jobs);mutate(rows);assert.throws(()=>inspectN46Job({jobs:rows,total_count:5},2,sha,'sign',N46_SIGNER_STEPS),/STOP/);
+  }
+});
+test('N4.6 controller closes legacy normal release before and after the first generic receipt',()=>{
+  const sha='a'.repeat(40),pin='b'.repeat(64),e={GITHUB_SHA:sha,GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',
+    GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'martinirrgeher-cloud',
+    GITHUB_TRIGGERING_ACTOR:'martinirrgeher-cloud',GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_SHA:sha,
+    GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/'+N46_WORKFLOW+'@refs/heads/main',GITHUB_JOB:'production-only-worker',GITHUB_RUN_ID:'3'};
+  for(const confirmation of ['ULC-PRODUCTION-ONLY-APPROVED','ULC-PRODUCTION-ONLY-APPROVED:'+sha,'ULC-V28-MIGRATION-APPROVED:'+sha,'ULC-N4-RELEASE-APPLY:'+sha+':2:'+pin,'']){
+    assert.throws(()=>protectedN46ControllerMode({...e,PRODUCTION_OPERATOR_GO:confirmation}),/STOP/);
+  }
+  const recovery={...e,PRODUCTION_OPERATOR_GO:'ULC-AP18-RECOVERY-APPROVED:'+sha};
+  assert.equal(protectedN46ControllerMode(recovery),'ap18-recovery');
+  for(const drift of [{GITHUB_TRIGGERING_ACTOR:'other'},{GITHUB_WORKFLOW_SHA:'c'.repeat(40)},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_JOB:'n4-production-apply'},{GITHUB_RUN_ID:'0'},{PRODUCTION_OPERATOR_GO:'ULC-AP18-RECOVERY-APPROVED:'+'c'.repeat(40)}]){
+    assert.throws(()=>protectedN46ControllerMode({...recovery,...drift}),/STOP/);
+  }
+  assert.equal(protectedN46ControllerMode({...e,GITHUB_JOB:'n4-pilot-preparation',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-PREPARE:'+sha}),'prepare');
+  assert.equal(protectedN46ControllerMode({...e,GITHUB_JOB:'n4-production-apply',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-APPLY:'+sha+':2:'+pin}),'apply');
+  assert.throws(()=>protectedN46ControllerMode({...e,GITHUB_JOB:'n4-release-signing',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-SIGN:'+sha+':'+pin+':1:'+pin}),/STOP/);
+  const workflow=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8');
+  assert.doesNotMatch(workflow,/ULC-PRODUCTION-ONLY-APPROVED/);
+  const runner=readFileSync(new URL('./ulc-linz-production-only-release.mjs',import.meta.url),'utf8');
+  assert.match(runner,/const requireMutationMode=\(\)=>must\(\["apply","ap18-recovery"\].includes\(protectedN46ControllerMode/);
+  assert.match(runner,/async function upload\(\)\{\s*guard\(\);requireMutationMode\(\);must\(!recoveryRequested\(\)/);
+});
+test('N4.6 candidate, signed input and provider module bytes are individually pinned (synthetic only)',()=>{
+  const f=signingFixture(),a=JSON.parse(f.inputs.legacyAnchorBytes),sourceSha=f.p.candidate.sourceSha,rule={workflowId:N46_WORKFLOW_ID,event:'workflow_dispatch',actor:'martinirrgeher-cloud',jobs:[{name:'n4-release-signing',steps:N46_SIGNER_STEPS}],skippedJobs:['n4-pilot-preparation','n4-production-apply','n4-signing-pilot','production-only-worker']};
+  const signer=signingStep=>({identity:{workflowPath:N46_WORKFLOW,controllerSha:sourceSha},rule,signingJob:'n4-release-signing',signingJobKey:'n4-release-signing',signingStep,approvalStep:'Reserve protected release signing'});
+  const intent={format:'ulc-n44f-signing-intent-v1',legacyAnchorSha256:hash(f.inputs.legacyAnchorBytes),candidate:f.p.candidate,uploadPolicy:f.p.uploadPolicy,legacySigner:signer('Attest approved legacy anchor'),buildSigner:signer('Attest approved public build'),maxBuildAgeMs:3600000};
+  const candidate={format:'ulc-n46-candidate-v1',intent,legacyTrust:{deploymentId:a.legacy.deploymentId,runId:a.legacy.runId,workflowId:a.legacy.workflowId,sourceSha:a.legacy.sourceSha,activeWorkerVersion:a.legacy.activeWorkerVersion},legacyAnchor:f.inputs.legacyAnchorBytes.toString('base64'),workerArtifact:f.inputs.artifact.toString('base64'),productionConfig:f.inputs.productionConfig,bundleDigest:n46JsDigest(f.inputs.artifact,f.p.uploadPolicy)};
+  const raw=x=>Buffer.from(JSON.stringify(x));
+  const c=inspectN46CandidatePackage(raw(candidate));assert.equal(c.intentSha256,hash(raw(intent)));
+  const signed={format:'ulc-n46-signed-v1',candidate,pins:{reservationSha256:'c'.repeat(64),signStartSha256:'d'.repeat(64),legacyAnchorSha256:intent.legacyAnchorSha256,signerRunId:1,signerJobId:2},legacyBundle:'YQ==',buildBundle:'Yg=='};
+  assert.equal(inspectN46SignedPackage(raw(signed)).pins.signerRunId,1);
+  for(const mutate of [x=>x.candidate.bundleDigest='0'.repeat(64),x=>x.candidate.legacyTrust.runId++,x=>x.candidate.intent.buildSigner.rule.skippedJobs.pop(),x=>x.pins.legacyAnchorSha256='f'.repeat(64)]){
+    const x=structuredClone(signed);mutate(x);assert.throws(()=>inspectN46SignedPackage(raw(x)),/STOP/);
+  }
+  const u=intent.uploadPolicy,version='01234567-1234-1234-1234-0123456789ab',parts=inspectPublicUpload(c.artifact,{sourceSha:u.sourceSha,treeSha:u.treeSha,targetSha256:u.targetSha256,metadataSha256:u.metadataSha256},u.workerArtifactSha256).parts;
+  const response={success:true,result:{id:version,main_module:'canonical-protected.js',modules:parts.filter(p=>p.name!=='metadata').map(p=>({name:p.name,content_type:p.type,content_base64:p.bytes.toString('base64')}))}};
+  assert.equal(inspectN46ProviderModules(response,version,c),true);
+  response.result.modules[0].content_base64='YQ==';assert.throws(()=>inspectN46ProviderModules(response,version,c),/STOP/);
+  const predecessor={kind:'ulc-first-successor-legacy-link-v1',legacyAnchorSha256:intent.legacyAnchorSha256,reservationSha256:'a'.repeat(64),approvalReceiptSha256:'b'.repeat(64),readbackSha256:'c'.repeat(64),uploadStartSha256:'d'.repeat(64),activationSha256:'e'.repeat(64)};
+  const receipt=canonicalN46Receipt({candidate:intent.candidate,predecessor,activeWorkerVersion:version,runId:3,recordedAt:signAt(0)});
+  assert.equal(receipt.receipt.previousReceiptSha256,hash(raw(predecessor)));assert.equal(receipt.receipt.runId,3);
+  assert.notEqual(receipt.receiptSha256,canonicalN46Receipt({candidate:intent.candidate,predecessor,activeWorkerVersion:version,runId:4,recordedAt:signAt(0)}).receiptSha256);
+});
+test('N4.6 existing workflow isolates prepare, sign, apply and exact completion order',()=>{
+  const w=readFileSync(new URL('../.github/workflows/ulc-linz-production-only-release.yml',import.meta.url),'utf8'),[before,tail]=w.split(/^  n4-release-signing:\n/m),[sign,apply]=tail.split(/^  n4-production-apply:\n/m);
+  assert.doesNotMatch(before,/ULC_N4_FINAL_UPLOAD_CONFIRMATION/);
+  assert.doesNotMatch(sign,/CLOUDFLARE_API_WRITE_TOKEN|deployments: write|production-only-release\.mjs (?:upload|deploy|record)/);
+  assert.match(sign,/Retain encrypted reservation[\s\S]*Verify retained reservation[\s\S]*Attest approved legacy anchor[\s\S]*Attest approved public build[\s\S]*Retain encrypted signed release inputs/);
+  assert.match(apply,/n46-apply-inputs[\s\S]*release\.mjs upload[\s\S]*release\.mjs deploy[\s\S]*release\.mjs record[\s\S]*Attest N4 release receipt[\s\S]*n46-seal-receipt[\s\S]*Retain encrypted final N4 receipt[\s\S]*n46-publish-receipt/);
+  assert.doesNotMatch(apply,/release\.mjs (?:build|migrate-v28)|LEDGER_ADMIN_TOKEN/);
+  assert.equal((w.match(/^on:/mg)||[]).length,1);
+});
+
+import {inspectN46ReceiptRow,inspectN46CompletionPackage,inspectGenericLivePredecessor} from './ulc-linz-release-n46-successor.mjs';
+import {canonicalGenericPredecessor,parseReleasePredecessor,parseLegacyTransitionSubject,GENERIC_PREDECESSOR_KIND,GENERIC_PREDECESSOR_PREDICATE} from './ulc-linz-release-transition-contract.mjs';
+test('N4.6 completed generic predecessor preserves exact prior receipt hash, public evidence and live ACL (synthetic only)',()=>{
+  const f=signingFixture(),a=JSON.parse(f.inputs.legacyAnchorBytes),source=f.p.candidate.sourceSha,anchorSha=hash(f.inputs.legacyAnchorBytes),version='01234567-1234-1234-1234-0123456789ac';
+  const raw=x=>Buffer.from(JSON.stringify(x));
+  const link={kind:'ulc-first-successor-legacy-link-v1',legacyAnchorSha256:anchorSha,reservationSha256:'a'.repeat(64),approvalReceiptSha256:'b'.repeat(64),readbackSha256:'c'.repeat(64),uploadStartSha256:'d'.repeat(64),activationSha256:'e'.repeat(64)};
+  const receipt=canonicalN46Receipt({candidate:f.p.candidate,predecessor:link,activeWorkerVersion:version,runId:30,recordedAt:signAt(0)});
+  const pack={format:'ulc-n46-final-receipt-package-v2',receipt:receipt.receiptBytes.toString('base64'),receiptBundle:'YQ==',predecessor:link,workerArtifact:f.inputs.artifact.toString('base64'),buildBundle:'Yg==',uploadPolicy:f.p.uploadPolicy,productionConfig:f.inputs.productionConfig,sourceRuntime:{v27Phase:'post',v27WorkerSourceSha:'9'.repeat(40),v28Anchor:null},priorAnchor:f.inputs.legacyAnchorBytes.toString('base64'),priorAnchorBundle:'Yw=='};
+  const cut={format:'ulc-n44h-first-successor-cutover-v1',legacyAnchorSha256:anchorSha,previousSha256:link.activationSha256,predecessor:link,predecessorSha256:hash(raw(link)),receipt:receipt.receipt,receiptSha256:receipt.receiptSha256};
+  const payload={kind:'ulc-generic-release-live-v1',receiptSha256:receipt.receiptSha256,previousReceiptSha256:receipt.receipt.previousReceiptSha256,sourceSha:source,targetSha256:receipt.receipt.targetSha256,activeWorkerVersion:version,runId:30,receiptPackageSha256:hash(raw(pack)),cutoverSha256:hash(raw(cut)),anchorSha256:anchorSha,signerRunId:29,receiptArchiveSha256:"f".repeat(64)};
+  const bot={login:'github-actions[bot]',type:'Bot'},environment='ulc-linz-production-only-evidence',row={id:31,creator:bot,environment,sha:source,payload,created_at:signAt(1000)};
+  const statuses=[{id:32,creator:bot,environment,state:'success',description:'ULC generic release LIVE verified',log_url:'https://github.com/martinirrgeher-cloud/appbasis/actions/runs/30',environment_url:'https://appbasis-ulc-linz-production.martin-irrgeher.workers.dev',created_at:signAt(2000)}];
+  const proof=inspectN46ReceiptRow(row,statuses),checked=inspectN46CompletionPackage(raw(pack),proof);
+  assert.equal(checked.receipt.runId,30);
+  for(const mutate of [x=>x.receipt='YQ==',x=>x.workerArtifact='Yg==',x=>x.priorAnchor='Yw==',x=>x.predecessor.activationSha256='f'.repeat(64),x=>x.sourceRuntime.v27Phase='pre']){
+    const x=structuredClone(pack);mutate(x);assert.throws(()=>inspectN46CompletionPackage(raw(x),{...proof,receiptPackageSha256:hash(raw(x))}));
+  }
+  assert.throws(()=>inspectN46ReceiptRow({...row,payload:{...payload,signerRunId:30}},statuses),/STOP/);
+  const {receiptArchiveSha256:removedArchivePin,...withoutArchive}=payload;
+  assert.throws(()=>inspectN46ReceiptRow({...row,payload:withoutArchive},statuses),/STOP/);
+  assert.throws(()=>inspectN46ReceiptRow(row,[...statuses,{...statuses[0]}]),/STOP/);
+  const old={...checked,proof,jobId:33,workflowId:N46_WORKFLOW_ID},live={format:"ulc-release-bootstrap-v1",referenceValuesApproved:false,allowsRelease:false,deploymentAuthorized:false,provider:{providerReadPerformed:true,productionBuildSha:source,productionVersion:version,targetSha256:a.targetSha256,runtimeConfigSha256:a.runtimeConfigSha256,productionDatabaseSha256:a.databaseTargetSha256},database:{databaseReadPerformed:true,schema:a.schema,databaseTargetSha256:a.databaseTargetSha256,effectiveAclFormat:a.effectiveAclFormat,effectiveAclSha256:a.effectiveAclSha256}};
+  const observed=inspectGenericLivePredecessor({first:old,live,last:old}),g=parseReleasePredecessor(observed.subjectBytes);
+  assert.equal(g.kind,GENERIC_PREDECESSOR_KIND);assert.equal(g.prior.receiptSha256,receipt.receiptSha256);assert.throws(()=>parseLegacyTransitionSubject(observed.subjectBytes),/STOP/);
+  assert.ok(canonicalGenericPredecessor(g).equals(observed.subjectBytes));
+  assert.throws(()=>inspectGenericLivePredecessor({first:old,live:{...live,database:{...live.database,effectiveAclSha256:'f'.repeat(64)}},last:old}),/STOP/);
+  assert.throws(()=>inspectGenericLivePredecessor({first:old,live,last:{...old,proof:{...proof,statusId:99}}}),/STOP/);
+  const nextLink={kind:'ulc-generic-successor-link-v1',previousReceiptSha256:receipt.receiptSha256,legacyAnchorSha256:observed.anchorSha256,reservationSha256:'a'.repeat(64),approvalReceiptSha256:'b'.repeat(64),readbackSha256:'c'.repeat(64),uploadStartSha256:'d'.repeat(64),activationSha256:'e'.repeat(64)};
+  const next=canonicalN46Receipt({candidate:{...f.p.candidate,sourceSha:'8'.repeat(40)},predecessor:nextLink,activeWorkerVersion:'01234567-1234-1234-1234-0123456789ad',runId:40,recordedAt:signAt(4000)});
+  assert.equal(next.receipt.previousReceiptSha256,receipt.receiptSha256);
+  assert.notEqual(next.receipt.previousReceiptSha256,next.predecessorSha256);
+  const p={...f.p,legacyAnchorSha256:observed.anchorSha256};
+  const policyBytes=raw(p),prepared=prepareSigningInputs({...f.inputs,legacyAnchorBytes:observed.subjectBytes,policyBytes,expectedPolicySha256:hash(policyBytes),now:f.now});
+  assert.equal(prepared.legacy.predicateType,GENERIC_PREDECESSOR_PREDICATE);assert.equal(prepared.legacy.predicate.kind,GENERIC_PREDECESSOR_KIND);
+  assert.equal(observed.allowsRelease,false);
+});
+
+test('N4.6 durable ciphertext-only Git archive: create once, read back, reuse without Actions artifacts and stop on drift (synthetic REST)',async t=>{
+  const {retainN46DurableReceipt,readN46DurableReceipt}=await import('./ulc-linz-release-n46-durable.mjs');
+  const {args,f}=administrativeFixture(),source=args.sourceSha,raw=Buffer.from('synthetic private receipt package (never a public Git object)'),
+    p={sourceSha:source,runId:30,jobId:33,anchorSha256:'a'.repeat(64),receiptSha256:'b'.repeat(64),receiptPackageSha256:hash(raw),cutoverSha256:'c'.repeat(64)};
+  const opts={GITHUB_REPOSITORY:'martinirrgeher-cloud/appbasis',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:source,GITHUB_WORKFLOW_SHA:source,GITHUB_RUN_ID:'30',
+    GITHUB_WORKFLOW_REF:'martinirrgeher-cloud/appbasis/.github/workflows/ulc-linz-production-only-release.yml@refs/heads/main',
+    GITHUB_ACTOR:'martinirrgeher-cloud',GITHUB_TRIGGERING_ACTOR:'martinirrgeher-cloud',GITHUB_JOB:'n4-production-apply',
+    PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-APPLY:'+source+':29:'+'d'.repeat(64),
+    GH_TOKEN:'synthetic-token-not-real',ULC_N4_RETENTION_KEY:'e'.repeat(64),
+    ULC_N4_LEDGER_ADMIN_OBSERVATION:args.raw,ULC_N4_LEDGER_ADMIN_OBSERVATION_SHA256:args.pin,
+    ULC_N4_FINAL_RETENTION_MODE:'N46-ENCRYPTED-ARTIFACT',ULC_N4_FINAL_LEDGER_CONFIRMATION:'PROTECTED-ULC-N4-LEDGER-ONLY'};
+  const prior=Object.fromEntries(Object.keys(opts).map(k=>[k,process.env[k]])),oldFetch=globalThis.fetch;
+  Object.assign(process.env,opts);t.after(()=>{globalThis.fetch=oldFetch;for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
+  const api='https://api.github.com/repos/martinirrgeher-cloud/appbasis',name='ulc-n4-'+p.anchorSha256+'-receipt-archive',
+    file='receipt.n46.sealed',git=(kind,b)=>createHash('sha1').update(kind+' '+b.length+'\0').update(b).digest('hex');
+  let blob,tree,commit,tag,ref,mode='ok',posts=[],refReads=0;
+  const response=(v,status=200)=>new Response(JSON.stringify(v),{status});
+  globalThis.fetch=async (url,o)=>{
+    assert.ok(url.startsWith(api));assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer synthetic-token-not-real');
+    const path=url.slice(api.length),method=o.method;
+    assert.doesNotMatch(path,/actions\/|deployments|\/git\/refs\/heads/);
+    if(method==='POST'){
+      posts.push(path);const b=JSON.parse(o.body);assert.ok(!o.body.includes(raw.toString())&&!o.body.includes(opts.ULC_N4_RETENTION_KEY));
+      if(path==='/git/blobs'){
+        assert.equal(b.encoding,'base64');const bytes=Buffer.from(b.content,'base64');
+        assert.equal(bytes.includes(raw),false);
+        blob={sha:git('blob',bytes),size:bytes.length,encoding:'base64',content:b.content.match(/.{1,60}/g).join('\n')+'\n'};
+        return response({sha:blob.sha},201);
+      }
+      if(path==='/git/trees'){
+        assert.deepEqual(b,{tree:[{path:file,mode:'100644',type:'blob',sha:blob.sha}]});
+        tree={sha:git('tree',Buffer.concat([Buffer.from('100644 '+file+'\0'),Buffer.from(blob.sha,'hex')])),truncated:false,tree:[{...b.tree[0],size:blob.size}]};
+        return response(tree,201);
+      }
+      if(path==='/git/commits'){
+        assert.deepEqual(b.parents,[source]);assert.equal(b.tree,tree.sha);
+        commit={sha:'1'.repeat(40),message:b.message,tree:{sha:b.tree},parents:b.parents.map(sha=>({sha}))};return response(commit,201);
+      }
+      if(path==='/git/tags'){
+        assert.deepEqual({tag:b.tag,object:b.object,type:b.type},{tag:name,object:commit.sha,type:'commit'});
+        tag={sha:'2'.repeat(40),tag:b.tag,message:b.message,object:{type:b.type,sha:b.object}};return response(tag,201);
+      }
+      if(path==='/git/refs'){
+        assert.deepEqual(b,{ref:'refs/tags/'+name,sha:tag.sha});
+        if(mode==='conflict'||ref)return response({},422);
+        ref={ref:b.ref,object:{type:'tag',sha:b.sha}};return response(ref,201);
+      }
+      assert.fail('Unexpected write '+path);
+    }
+    assert.equal(method,'GET');
+    if(path==='/git/ref/heads/main')return response({ref:'refs/heads/main',object:{type:'commit',sha:process.env.GITHUB_SHA}});
+    if(path==='')return response(f.repository);
+    if(path==='/rulesets?per_page=100&page=1&includes_parents=true')return response(f.inventory);
+    if(path==='/rulesets/22')return response(mode==='rules'?{...f.immutable,enforcement:'disabled'}:f.immutable);
+    if(path==='/git/ref/tags/'+name){refReads++;return mode==='missing'?response({},404):response(mode==='drift'&&refReads===2?{...ref,object:{type:'tag',sha:'3'.repeat(40)}}:ref);}
+    if(path==='/git/tags/'+tag.sha)return response(mode==='tag'?{...tag,message:'f'.repeat(64)}:tag);
+    if(path==='/git/commits/'+commit.sha)return response(mode==='parent'?{...commit,parents:[{sha:'4'.repeat(40)}]}:commit);
+    if(path==='/git/trees/'+tree.sha)return response(mode==='tree'?{...tree,tree:[...tree.tree,tree.tree[0]]}:tree);
+    if(path==='/git/blobs/'+blob.sha)return mode==='missingBlob'?response({},404):response(mode==='cipher'?{...blob,content:(blob.content[0]==='A'?'B':'A')+blob.content.slice(1)}:blob);
+    assert.fail('Unexpected read '+path);
+  };
+  mode='conflict';await assert.rejects(()=>retainN46DurableReceipt({raw,expected:p}),/STOP/);assert.equal(ref,undefined);
+  mode='ok';posts=[];const a=await retainN46DurableReceipt({raw,expected:p});
+  assert.equal(a.archiveVerified,true);assert.equal(a.allowsRelease,false);
+  assert.deepEqual(posts,['/git/blobs','/git/trees','/git/commits','/git/tags','/git/refs']);
+  // Another protected preparation reads historical evidence, even when no
+  // Actions archive endpoint is present. It cannot issue archive writes.
+  const next='8'.repeat(40);Object.assign(process.env,{GITHUB_SHA:next,GITHUB_WORKFLOW_SHA:next,GITHUB_RUN_ID:'40',GITHUB_JOB:'n4-pilot-preparation',PRODUCTION_OPERATOR_GO:'ULC-N4-RELEASE-PREPARE:'+next});
+  const expected={...p,receiptArchiveSha256:a.receiptArchiveSha256};posts=[];
+  assert.deepEqual(await readN46DurableReceipt(expected),raw);
+  for(const m of ['missing','missingBlob','drift','tag','parent','tree','cipher','rules']){
+    mode=m;refReads=0;await assert.rejects(()=>readN46DurableReceipt(expected),/STOP/);
+  }
+  mode='ok';
+  for(const q of [{...expected,jobId:34},{...expected,runId:31},{...expected,sourceSha:'7'.repeat(40)},{...expected,receiptPackageSha256:'f'.repeat(64)},{...expected,receiptArchiveSha256:'f'.repeat(64)},{...expected,cutoverSha256:'f'.repeat(64)}])
+    await assert.rejects(()=>readN46DurableReceipt(q),/STOP/);
+  process.env.ULC_N4_RETENTION_KEY='f'.repeat(64);await assert.rejects(()=>readN46DurableReceipt(expected),/AUTHENTICATION/);
+  process.env.ULC_N4_RETENTION_KEY=opts.ULC_N4_RETENTION_KEY;
+  await assert.rejects(()=>retainN46DurableReceipt({raw,expected:p}),/MODE/);
+  assert.deepEqual(posts,[]);
+  Object.assign(process.env,opts);await assert.rejects(()=>retainN46DurableReceipt({raw,expected:p}),/STOP/);
+  assert.equal(posts.at(-1),'/git/refs');
+});
+test('N4.6 durable archive is mandatory before success publication and historical reuse',()=>{
+  const controller=readFileSync(new URL('./ulc-linz-production-only-release.mjs',import.meta.url),'utf8').split('async function publishN46Receipt(){')[1].split('async function cleanup(){')[0];
+  assert.match(controller,/await commitProtectedFinalCutover[\s\S]*await retainN46DurableReceipt[\s\S]*must\(archive.archiveVerified===true[\s\S]*receiptArchiveSha256:archive.receiptArchiveSha256[\s\S]*github\("\/deployments"/);
+  assert.match(controller,/must\(archive.archiveVerified===true[^;]*;\s*await firstAttemptOnly\(\);\s*await sourceAndMainFence\(true\);\s*await assertN46FinalLivePublication\(s,final.c,\{native:false\}\);[\s\S]*const row=await github\("\/deployments"[\s\S]*await assertN46FinalLivePublication\(s,final.c,\{native:true\}\);\s*await github\("\/deployments\/"\+row.id\+"\/statuses"/);
+  const fence=readFileSync(new URL('./ulc-linz-production-only-release.mjs',import.meta.url),'utf8').split('async function assertN46FinalLivePublication(')[1].split('async function publishN46Receipt(){')[0];
+  for(const proof of ['requireV28UploadedBytes','inspectN46ProviderModules','requireV28WriteBoundary','verifyN46PostActivation','version(K04_STAGE_WORKER)','version(K04_PRODUCTION_WORKER)','bindings(K04_STAGE_WORKER','bindings(K04_PRODUCTION_WORKER','canary(K04_PRODUCTION_URL)','assertPermanentAfterDeploy','assertOriginsStillBound','/branches/main']){
+    assert.ok(fence.includes(proof),proof);
+  }
+  const successor=readFileSync(new URL('./ulc-linz-release-n46-successor.mjs',import.meta.url),'utf8');
+  assert.match(successor,/await readN46DurableReceipt\(\{\.\.\.p,jobId\}\)/);
+  assert.doesNotMatch(successor,/downloadProtectedReservationArtifact/);
 });

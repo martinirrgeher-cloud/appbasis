@@ -337,3 +337,200 @@ creation, production configuration, migration, upload or deployment is
 performed by the pilot. CI tests only synthetic inputs and a fake CLI;
 the real action is never invoked by PR/push CI. Real signing requires a
 separate exact Main manual dispatch and protected environment approval.
+
+### N4.6 coordinated production-signing contract (source foundation only)
+
+A future protected release signing job in the existing manual workflow
+requires a single exact owner/first-attempt run and three explicitly
+skipped sibling modes (production-only-worker, n4-pilot-preparation,
+n4-signing-pilot). A missing or unexpected sibling, an executed skipped
+job, duplicate job/step, foreign triggering actor, or failed step stops.
+This exception is confined to the pinned existing workflow ID, path,
+owner and exact reserved job name n4-release-signing; legacy signer
+policies retain their original all-success inventory rule.
+
+The common reservation step is named Reserve protected release signing.
+Both unsigned claims are created during that step; later, the two distinct
+attestation steps Attest approved legacy anchor and Attest approved public
+build must succeed in order in the same completed first-attempt job. A
+claim may not be retroactively assigned to either signature step. Both
+signers share the exact same independent policy, owner, run, job and
+prerequisite inventory; only the distinct signing step differs. The
+future signer ledger context is reservation-only, never permitted to
+write/read upload, activation or cutover markers. The existing production
+writer context and signature predicates remain separate.
+
+These source regressions exercise the complete synthetic reservation,
+signature readback, exact upload and activation chain without granting
+release authority or enabling a job. **Operational integration is still
+blocked.** In particular, the v2 private grant and retained reservation
+currently require protected values including a live run/job and comment
+identity plus exact fresh observation times. Ordinary GitHub environment
+secrets are supplied at job start and cannot safely be assumed to provide
+new values to an already active signer step. An independently authenticated
+run-bound delivery/retention mechanism must be established before wiring
+the real signing job. The completed signature evidence must then be
+bound to the actual existing production preflight, provider write fences
+and independent activation/readback/receipt publication. No existing
+production path is made eligible by this source-only foundation.
+
+### N4.6 protected owner dispatch and encrypted reservation retention
+
+The owner authorized publishing encrypted GitHub Actions artifacts (the
+repository is public). The new reservation protocol uses a random 256-bit
+key in protected environment secret `ULC_N4_RETENTION_KEY`, encoded as
+64 lowercase hexadecimal characters. Do not generate or print a live
+key in CI or place it in any repository artifact. The implementation uses
+HKDF-SHA-256 (fresh 256-bit salt) plus AES-256-GCM (fresh 96-bit nonce,
+128-bit authentication tag), and authenticates the fixed repository ID,
+exact Main/controller SHA, signer run ID, signer job ID, legacy anchor
+SHA-256 and independently pinned canonical reservation SHA-256. No
+plaintext, key or unredacted exception is written to the public archive.
+
+The proposed protected owner dispatch confirmation is
+`ULC-N4-RELEASE-SIGN:<exact-main-sha>:<protected-intent-sha256>`.
+The reviewed existing workflow must set the exact run display title from
+that input. The private intent and independently pinned digest still
+originate inside the protected environment. The real adapter double-reads
+the owner/triggering actor, run title, Main, attempt, active reservation
+step, and exact job inventory using GitHub API. It derives the bounded
+private grant after the authenticated live observation, rather than
+assuming an environment secret can be updated while the job is running.
+The same immutable intent pins both distinct unsigned subjects, candidate,
+metadata, target and signer rule. A separate receipt format distinguishes
+owner dispatch approval from the old locked-comment protocol; its original
+dispatch time and title are re-checked during completed signature readback.
+
+The protected coordinated reservation writes only
+`reservation.n46.sealed` to a new private runner-temp directory and
+creates the digest-only immutable reservation tag. It does NOT return
+signing inputs or create a sign-start marker. The reviewed workflow must
+upload only this one ciphertext file under the exact name
+`ulc-n4-private-reservation-<signer-run-id>`, without overwrite.
+A later step must call the independent remote readback adapter: exact
+artifact list and run/branch/repository identity, immutable archive ID,
+size and SHA-256, strict HTTPS Azure blob redirect with no forwarded
+GitHub credential, single ZIP member without extraction, authenticated
+decryption, second inventory read, and current immutable tag verification.
+Only then may the signer call the create-only sign-start fence, within
+the original approval expiry. Expired, absent, replaced, ambiguous,
+corrupted, wrong-context, or unauthenticated artifacts stop; no plaintext
+fallback for coordinated release signing. GitHub artifacts can expire:
+absence is a terminal stop, not an authorization to retry.
+
+Local source tests use real encryption and a real ZIP with synthetic
+REST/run records; no real artifact publication, real signing or provider
+operation is performed. The completed-signature readback and exact-upload
+preparation adapters now use the same protected retention reader.
+
+**Operational wiring is not completed by this change.** The current
+workflow remains unchanged and cannot execute the proposed dispatch.
+Before enabling a production signing or upload mode, integrate the real
+canonical application build and private signed-subject/bundle transport,
+the existing source/backup/restore/provider gates, the explicit separate
+signer/release dispatch rule (the existing production controller rejects
+multiple dispatches for one SHA), actual exact-body provider upload and
+version readback, activation, and authenticated generic receipt publication
+and next-predecessor selection. These must be tested together; do not
+relax the existing production guard or enable provider mutation on the
+basis of these synthetic proofs. No configuration or live change has
+been performed.
+
+### N4.6 first-successor workflow integration
+
+This section supersedes the earlier "workflow remains unchanged" statement.
+The existing protected Production-only workflow now has three independently
+owner-dispatched modes, sharing its original concurrency lane and environment:
+
+1. `ULC-N4-RELEASE-PREPARE:<main>`: reuse the exact reviewed source, backup,
+   restore and live admission; capture the actual production Wrangler dry-run
+   multipart bytes and compare JS parity to the offline Stage build. Retain
+   the proposed unsigned candidate as an authenticated encrypted artifact.
+   No provider writes or signing.
+2. `ULC-N4-RELEASE-SIGN:<main>:<intent-sha256>:<preparation-run-id>:<candidate-package-sha256>`:
+   exact prior successful job and encrypted candidate readback, live anchor
+   observation, single reservation, separately verified retained reservation,
+   immutable sign-start, two keyless attestations and encrypted signed package.
+   No upload or activation. The exact next confirmation is in the successful
+   run's summary.
+3. `ULC-N4-RELEASE-APPLY:<main>:<signer-run-id>:<signed-package-sha256>`:
+   independently verify the completed signer run and both signatures; repeat
+   source, backup, restore and live preflight. Never rebuild. Use the exact
+   signed public multipart artifact with the transient protected auth secret,
+   read back every uploaded module and the immutable live configuration,
+   activate exactly the new verified version at 100%, observe native live
+   database/schema/ACL and source, attest the final receipt, retain and
+   independently read back the encrypted receipt package, create the
+   cutover digest tag and publish/read back the generic release deployment
+   receipt. No new workflow or migration is introduced.
+
+All private artifacts use separate authenticated encryption domains and
+the existing protected retention key. Artifact retention is 30 days;
+missing evidence, drift, repeated dispatch or unknown mutation outcomes
+stop. The recovery journal is scrubbed. The protected bootstrap policy
+must independently bind the exact reviewed Main controller SHA and live
+legacy source/version; configuring or updating it is a separate operation.
+
+Scope: this is the **first legacy-to-generic Worker-only successor**.
+Only the exact historical AP18 existing-upload recovery and separate V28 migration modes remain separate. The old normal Production GO is rejected by both the workflow and the executable controller, even before the first generic receipt; all new Worker updates require N4 prepare/sign/apply.
+The old automatic source admission cannot yet select an already-generic
+receipt as the predecessor of another release; absence of eligible legacy
+proof stops rather than falling back. Do not claim repeatable generic
+successor operation, or enable any genuine provider/signature operation
+on the basis of local synthetic tests alone. Existing CI must validate
+the exact changed head, followed by the agreed security review and
+separate live approvals.
+
+### N4.6 repeatable generic Worker-only successors
+
+This supersedes the first-successor-only source-admission limitation above.
+A completed generic release publishes the canonical receipt hash, direct
+predecessor hash, exact completion and signer run IDs, ciphertext package
+plaintext commitment, and cutover commitment. The existing immutable
+ledger additionally pins the completion-package commitment. The encrypted
+v2 completion archive includes the exact receipt and its bundle, public
+build artifact and bundle, distinct predecessor observation and bundle,
+upload policy/configuration, and authenticated V27/V28 runtime lineage.
+No auth secret is retained in the public build artifact or package.
+
+A subsequent protected preparation/sign/apply reads the latest deployment
+and its sole success status, exact completed owner first-attempt apply and
+signer jobs, both immutable tag commitments, and exact historical encrypted
+archive identity. It re-verifies all three signature subjects, the historical
+build's validity **at its signed completion time** (not fresh upload
+authority), exact source tree, artifact bytes, and source/CI/review chain.
+The previous provider executable is independently compared to the retained
+artifact. A fresh native provider/database observation compares live source,
+version, runtime target, schema and effective ACL with the authenticated
+prior evidence. A distinct generic predecessor subject and predicate bind
+the direct previous receipt digest, which is carried unchanged into the new
+receipt. The old legacy transition remains a distinct first-successor type.
+
+The scope is the established V27-post/V28 Worker-only lane, preserving the
+existing source, V28 activation lineage, functional, compiled bundle,
+backup/restore and live gates. No schema/ACL/restore contract change or
+recovery is permitted by this path. Every new source still needs its own
+review, CI, prepared artifact, independently approved sign/apply and exact
+bootstrap policy revision. No prior signature authorizes new bytes.
+
+Retention: the final encrypted Actions artifact is temporary handoff only.
+Before publishing the successful completion record, the existing protected
+apply job creates a ciphertext-only Git blob, one-file tree and detached
+archive commit with the exact source as its sole parent. Its create-only
+annotated tag `ulc-n4-<anchor>-receipt-archive` is covered by the existing
+immutable tag ruleset. The SHA-256 archive commitment binds the repository,
+source, run/job, anchor, receipt, package, cutover and exact Git object and
+ciphertext identities. The job must fetch, verify and decrypt the archive
+again before the success record can contain its archive commitment. After archival, the controller rechecks source and run admission, exact uploaded bytes, live Production and unchanged Stage versions/bindings, origins and main. After creating the non-successful deployment row, a final native database schema/ACL/target and provider/source fence must pass before publishing success. Drift stops publication without automatic retry or rollback.
+Subsequent releases require this commitment and the immutable archive;
+there is no fallback to expired Actions artifacts or unsigned evidence.
+
+Only authenticated ciphertext is written to the public repository, using
+the existing protected retention key with fresh HKDF salt and AES-GCM
+nonce. No branch or workflow is added. Git storage grows with each release;
+the ciphertext is publicly retrievable, so the owner must retain the
+original key securely (including backup) and must not discard an old key
+without an independently approved migration. Durability depends on retaining
+the repository, immutable tags, key and existing GitHub run metadata.
+Missing, conflicting, altered or unreadable archives stop the release.
+No real archive, signature or release is created by the synthetic tests.
